@@ -229,7 +229,7 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
     companyId: string,
     role: CustomerRole,
     ids?: string[],
-  ): Promise<(Pick<CustomerRecord, "id" | "companyName" | "ico" | "dic" | "city" | "country"> & { rating: number | null; ratingReason: string; inUse: boolean })[]> {
+  ): Promise<(Pick<CustomerRecord, "id" | "companyName" | "ico" | "dic" | "city" | "country"> & { rating: number | null; ratingReason: string; inUse: boolean; approvalStatus: string })[]> {
     const clauses = [eq(customerTable.companyId, companyId), isNull(customerTable.deletedAt), arrayContains(customerTable.roles, [role])];
     // Looked up by id, a company is found whatever it is; the whole list (Trucking's and Tariffs' pickers)
     // offers only approved ones: not a new supplier still waiting for a manager, nor one declined.
@@ -248,6 +248,7 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
         // "Not in use" is a supplier only stored Inactive (Council Outlay 7, D1): left out of pickers (D16). A
         // company that is also a customer keeps its customer status there, which says nothing of its supply.
         inUse: sql<boolean>`not (${customerTable.status} = 'Inactive' and not (${arrayContains(customerTable.roles, ["customer"])}))`,
+        approvalStatus: customerTable.approvalStatus,
       })
       .from(customerTable)
       .where(and(...clauses))

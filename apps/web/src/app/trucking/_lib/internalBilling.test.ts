@@ -44,10 +44,12 @@ describe("closing a month", () => {
 describe("internal price of a consignment", () => {
   it("shows the ledger's charges of every month once written, else the price booked from the Internal tariff (TRC-2287, TRC-2908)", () => {
     // Delivered in November at 0, an exception of 300 charged in December: the server sums every month.
-    expect(internalPriceShown({ bookedCzk: 10_000, charged: { amount: 300, notPriced: false } })).toEqual({ amount: 300, notPriced: false, charged: true });
-    expect(internalPriceShown({ bookedCzk: 10_000, charged: null })).toEqual({ amount: 10_000, notPriced: false, charged: false });
-    expect(internalPriceShown({ bookedCzk: null, charged: { amount: 0, notPriced: true } })).toEqual({ amount: 0, notPriced: true, charged: true });
-    expect(internalPriceShown({ bookedCzk: null, charged: null })).toBeNull();
+    expect(internalPriceShown({ bookedCzk: 10_000, exceptionsCzk: 0, charged: { amount: 300, notPriced: false } })).toEqual({ amount: 300, notPriced: false, charged: true });
+    expect(internalPriceShown({ bookedCzk: 10_000, exceptionsCzk: 0, charged: null })).toEqual({ amount: 10_000, notPriced: false, charged: false });
+    expect(internalPriceShown({ bookedCzk: null, exceptionsCzk: 0, charged: { amount: 0, notPriced: true } })).toEqual({ amount: 0, notPriced: true, charged: true });
+    expect(internalPriceShown({ bookedCzk: null, exceptionsCzk: 0, charged: null })).toBeNull();
+    // An exception charged before the delivery is: in the booked price, and named as charged already.
+    expect(internalPriceShown({ bookedCzk: 9_500, exceptionsCzk: 2_000, charged: null })).toEqual({ amount: 9_500, notPriced: false, charged: false, exceptions: 2_000 });
     expect(internalPriceShown(null)).toBeNull();
   });
 });
@@ -65,6 +67,10 @@ describe("the Money card's internal price line", () => {
 
   it("shows the price once there is one: booked, charged, or charged not priced", () => {
     expect(internalPriceLine({ amount: 10_000, notPriced: false, charged: false }, notPriced)).toEqual({ text: `${formatMoney(10_000, "CZK")} · internal tariff at booking, charged at the POD check`, notPriced: false });
+    expect(internalPriceLine({ amount: 9_500, notPriced: false, charged: false, exceptions: 2_000 }, [])).toEqual({
+      text: `${formatMoney(9_500, "CZK")} · internal tariff at booking, charged at the POD check; ${formatMoney(2_000, "CZK")} of it exceptions, charged already`,
+      notPriced: false,
+    });
     expect(internalPriceLine({ amount: 300, notPriced: false, charged: true }, [])).toEqual({ text: `${formatMoney(300, "CZK")} · charged`, notPriced: false });
     expect(internalPriceLine({ amount: 0, notPriced: true, charged: true }, [])).toEqual({ text: `${formatMoney(0, "CZK")} · Not priced`, notPriced: true });
   });

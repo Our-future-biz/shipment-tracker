@@ -41,7 +41,7 @@ export interface GateLegFigures {
 export interface GateTripSource {
   kind: "trucking";
   tripRef: string;
-  /** Trucking's trip kind (PICKUP_RUN, LINEHAUL, DELIVERY_RUN), when the trip sent it. */
+  /** Trucking's trip kind (PICKUP_RUN, LINEHAUL, DELIVERY_RUN; CUSTOMER_DELIVERY: goods the customer brings, tripRef / tripId are the consignment's), when the trip sent it. */
   tripKind?: string;
   /** Trucking's trip id, when the trip sent it: the marker links to the trip. */
   tripId?: string;

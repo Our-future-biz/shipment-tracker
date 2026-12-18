@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   clearTripLeg,
   clearTripPickupRows,
+  CUSTOMER_DELIVERY,
   fillTripLeg,
   fromTrip,
   isTripSource,
@@ -13,7 +14,7 @@ import {
 } from "../services/tripSource";
 import { normalizeLegs } from "../services/gateMovement.service";
 import { parsePickupRows, pickupRowsFromInput } from "../services/pickupPin";
-import { gateStampedEvents } from "../services/gateEvents";
+import { gateInIsArrival, gateInLabel, gateStampedEvents } from "../services/gateEvents";
 import { DEFAULT_DOCKS } from "../services/settingsRules";
 
 // The "From trip LCZ…" marker (pure helpers) and the events a stamp owes.
@@ -46,6 +47,21 @@ describe("transport legs", () => {
     const out = protectTripLegs(stored, incoming);
     expect(out.find((l) => l.leg === "IN")).toEqual(stored.find((l) => l.leg === "IN"));
     expect(out.find((l) => l.leg === "OUT")).toEqual({ leg: "OUT", company: "Own", plate: "", driver: "", phone: "", gateTime: "" });
+  });
+
+  it("goods the customer brings: the gate's truck is kept on a save and on a repeat, the rest is Trucking's", () => {
+    const info = { tripKind: CUSTOMER_DELIVERY };
+    const none = { company: "Alfa", plate: "", driver: "", phone: "", gateTime: truck.gateTime };
+    const stored = fillTripLeg(normalizeLegs([]), "IN", "TCZ1", none, info);
+    const saved = protectTripLegs(stored, stored.map((l) => (l.leg === "IN" ? { ...l, company: "Changed", plate: "9ZZ 0000", driver: "Eva" } : l)));
+    const source = { ...src("TCZ1"), tripKind: CUSTOMER_DELIVERY };
+    expect(saved.find((l) => l.leg === "IN")).toEqual({ leg: "IN", ...none, plate: "9ZZ 0000", driver: "Eva", source });
+    const later = { ...none, gateTime: "2026-10-16T08:00:00.000Z" };
+    expect(fillTripLeg(saved, "IN", "TCZ1", later, info).find((l) => l.leg === "IN")).toEqual({ leg: "IN", ...later, plate: "9ZZ 0000", driver: "Eva", source });
+    expect(tripLabel(source)).toBe("From booking TCZ1");
+    // Outbound (import) cargo: its gate-in is the cargo arriving, not a pick-up truck.
+    expect(gateInIsArrival({ visit: "výdej", transportLegs: saved })).toBe(true);
+    expect(gateInLabel({ visit: "výdej", transportLegs: saved })).toBe("Gate-in");
   });
 
   it("clears a leg only for the trip that filled it", () => {

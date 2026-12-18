@@ -18,6 +18,7 @@ import type {
 import type { ConsignmentException, WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
 import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import { approvalCovers, attentionReasons, marginOf, ownMargin, type ConsignmentFacts, type ScreeningFacts } from "./consignmentRules";
+import { warehouseTimeOf } from "./ltlRules";
 import { legItem, ltlLegsOf } from "./ltlView";
 import { haulierCostOf, type CostPart, type LegRealCost } from "./haulierCost";
 import { avizaceNeeded } from "./avizaceRules";
@@ -56,8 +57,8 @@ export interface BookingMoney {
   /** The trips of the LTL legs: an accepted claim on a run is shared over its legs as its price is */
   tripOf?: ReadonlyMap<string, TruckingTripRecord>;
   /**
-   * What the customers of Road bookings are charged for their delivery exceptions (CHARGE_CUSTOMER), CZK by
-   * consignment id (chargedExceptionsCzk): part of the sell, as the job's selling lines and the Reports have it
+   * What is charged for the delivery exceptions, CZK by consignment id: to a Road booking's customer (CHARGE_CUSTOMER,
+   * chargedExceptionsCzk), as the job's selling lines and the Reports have it, or in the internal ledger. Part of the sell
    */
   chargedExceptionsCzk?: ReadonlyMap<string, number>;
 }
@@ -138,13 +139,13 @@ const customerChargeCzk = (c: TruckingConsignmentRecord, trip: TruckingTripRecor
  * The margin of a consignment now, and whether an approval covers it. The buy is worked out as the Reports do: real
  * where an approved haulier invoice covers it, else the estimate less the claims accepted against it (else the
  * estimate from pricing), with the booking's cancelled trucks' charges; the sell is the booking's, what its
- * customer is charged on its trucks and - a Road booking - for its delivery exceptions (an internal one's are in the
- * internal ledger). `more`: what the service read for it (BookingMoney); without it the cancelled trucks, the claims
+ * customer is charged on its trucks and for its delivery exceptions (an internal one's as the internal ledger charged
+ * them). `more`: what the service read for it (BookingMoney); without it the cancelled trucks, the claims
  * and the exceptions are not counted. A cancelled booking counts only what is charged for it all the same - its
  * cancelled trucks and its delivery exceptions, as the Reports do - and no margin when nothing is (TRC-2870).
  */
 export function moneyOf(c: TruckingConsignmentRecord, trip: TruckingTripRecord | null, floor: MarginFloor, legs: TruckingLegRecord[] = [], real: LegRealCost[] = [], more: BookingMoney = {}) {
-  const exceptionsCzk = c.internal ? 0 : (more.chargedExceptionsCzk?.get(c.id) ?? 0);
+  const exceptionsCzk = more.chargedExceptionsCzk?.get(c.id) ?? 0;
   if (c.cancelledAt) {
     const cost = haulierCostOf(costPartsOf(c, trip, legs, real, more), null);
     const sold = round2(customerChargeCzk(c, trip, more) + exceptionsCzk);
@@ -390,6 +391,7 @@ export function tripListItem(
     driverName: t.driverName,
     driverPhone: t.driverPhone,
     plannedPickupDate: t.plannedPickupDate,
+    warehouseTime: t.kind === "FTL" ? null : warehouseTimeOf(t.kind, t.warehouseTime),
     consignmentIds: consignments.map((c) => c.id),
     buy: t.buy,
     transportOrder: transportOrderState(t, link),

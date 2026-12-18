@@ -123,6 +123,8 @@ function floorSources(dir = FLOOR_DIR): string[] {
  */
 const FLOOR_HOOKS: Record<string, { file: string; calls: string[]; members?: Record<string, string[]> }> = {
   useGateLog: { file: "hooks/useGateLog.ts", calls: ["gateMovementList"] },
+  // Reads the list above again; nothing of its own.
+  useRereadGateLists: { file: "hooks/useGateLog.ts", calls: [] },
   useGateRowCache: { file: "hooks/useGateLog.ts", calls: [] },
   useGateMovement: { file: "hooks/useGateLog.ts", calls: ["gateMovementFollow", "gateMovementGet"], members: { movement: [], isLoading: [], error: [], verifyPin: ["gateMovementVerifyPin"] } },
   useStampMovement: { file: "hooks/useGateLog.ts", calls: [], members: { stamp: ["gateMovementStamp"], refresh: [] } },

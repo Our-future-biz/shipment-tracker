@@ -39,7 +39,7 @@ import {
   truckingRefYear,
 } from "../lib/consignmentRules";
 import { eventItem, factsOf, tripDetail, tripListItem, type HaulierAssessment, type TripLoadView } from "../lib/consignmentView";
-import { capacityOf, tripFill } from "../lib/ltlRules";
+import { capacityOf, cleanWarehouseTime, tripFill } from "../lib/ltlRules";
 import { avizaceWarnings } from "../lib/avizaceRules";
 import { tripQueues } from "../lib/tripQueues";
 import { buyCosts, customerChargeCosts, noCosts, plannedUpdate, tripSourceRef } from "../lib/truckingLinks";
@@ -79,6 +79,8 @@ export interface TripUpdateInput {
   trailerPlate: string;
   driverName: string;
   driverPhone: string;
+  /** LTL: the hour our warehouse expects the trip at, "HH:MM"; null or "" = the usual one; left out = kept */
+  warehouseTime?: string | null;
   version: number;
 }
 
@@ -335,6 +337,7 @@ class TripService {
       trailerPlate: normalisePlate(input.trailerPlate),
       driverName: text(input.driverName, "The driver's name"),
       driverPhone: text(input.driverPhone, "The driver's phone"),
+      ...(trip.kind === "FTL" || input.warehouseTime === undefined ? {} : { warehouseTime: cleanWarehouseTime(trip.kind, input.warehouseTime) }),
     };
     assertCzechPhone(values.driverPhone, "Driver phone");
     const changes: Record<string, { before: unknown; after: unknown }> = {};

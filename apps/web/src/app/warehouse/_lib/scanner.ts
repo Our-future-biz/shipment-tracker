@@ -153,3 +153,7 @@ export function scannedContainer(raw: string, movements: (Matchable & Parameters
   }
   return null;
 }
+
+/** What a scan that found nothing says while the Gate Log list is not read: not "No match" - the record may well be there (WHC-2566). */
+export const scanUnreadText = (q: string, unread: "failed" | "loading") =>
+  unread === "failed" ? `Could not look up “${q}” — the Gate Log did not load. Check the connection and scan again.` : `The Gate Log is still loading — scan “${q}” again in a moment.`;

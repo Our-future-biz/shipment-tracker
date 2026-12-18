@@ -12,7 +12,7 @@ interface ExpectArrivalRequest {
   shipmentId: string;
   /** The trip's reference (LCZ…). */
   tripRef: string;
-  /** FTL | PICKUP_RUN | LINEHAUL | DELIVERY_RUN */
+  /** FTL | PICKUP_RUN | LINEHAUL | DELIVERY_RUN | CUSTOMER_DELIVERY (goods the customer brings: tripRef and tripId are the consignment's) */
   tripKind: string;
   haulierName: string;
   plate: string;

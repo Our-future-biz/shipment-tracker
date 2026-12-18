@@ -83,7 +83,7 @@ function StatusCards({ m, onRefreshCustoms, refreshing }: { m: GateMovement; onR
 
   const card = `${CARD} px-4 py-3 min-w-0`;
   const line = (k: string, v: string, mono = false) => (
-    <div className="flex items-baseline gap-2 text-[13px]">
+    <div className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
       <span className="text-slate-500 shrink-0">{k}</span>
       <span className={`ml-auto text-right font-semibold text-slate-900 break-words ${mono ? "tabular-nums" : ""}`}>{v || "—"}</span>
     </div>

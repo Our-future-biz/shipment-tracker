@@ -35,7 +35,7 @@ export const HaulierApprovalCard = ({ haulier, manager, dirty, addCertificate, a
   const latest = latestCertificates(p.certificates);
   const needed = neededCertificates(p);
   const selfApproval = useHaulierSelfApproval(haulier.customerId, p.version, { enabled: manager });
-  const problem = approvalProblem(p, { manager, dirty, selfApproval });
+  const problem = approvalProblem(p, { manager, dirty, selfApproval, companyApproval: haulier.companyApproval });
 
   const handleUpload = async (kind: HaulierCertificateKind, file: File | undefined) => {
     if (!file) return;

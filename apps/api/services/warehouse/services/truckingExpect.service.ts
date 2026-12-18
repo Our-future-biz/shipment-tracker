@@ -25,11 +25,13 @@ import {
   clearTripPickupRows,
   fillTripLeg,
   fromTrip,
+  isCustomerDelivery,
   markTripFigures,
   MAX_TRIP_REF,
   sameLeg,
   setTripPickupRow,
   tripSlotWindow,
+  tripWord,
   type TripInfo,
 } from "./tripSource";
 import { cargoLeg } from "./direction";
@@ -46,6 +48,8 @@ import { isUuid } from "../../../lib/uuid";
 //                     path), the IN transport leg carries the trip's haulier / plate / driver /
 //                     phone and planned gate time, and a dock slot is booked for the expected time
 //                     when a dock is free then (else none, logged) — so it shows in Expected today.
+//                     Also called for goods the customer brings (tripKind CUSTOMER_DELIVERY): the
+//                     "trip" is then the consignment's booking, TCZ….
 //   expect-departure  the OUT leg and the shipment's pick-up row get the trip's truck, and a dock
 //                     slot is booked.
 //   cancel-expected   what the two set for that trip is cleared: its legs (unless their gate stamp
@@ -121,7 +125,7 @@ class TruckingExpectService {
   // The shipment's live position and gate record, made through the import-from-Shipments path when
   // missing (read from Shipments with the planning user's access). A position whose gate record is
   // archived is not made again: it is restored in the Gate Log.
-  private async ensurePosition(companyId: string, by: string, shipmentId: string, tripRef: string): Promise<{ task: WarehouseTaskRecord; movementId: string }> {
+  private async ensurePosition(companyId: string, by: string, shipmentId: string, tripRef: string, info: TripInfo): Promise<{ task: WarehouseTaskRecord; movementId: string }> {
     const live = await warehouseTaskRepository.findLiveForShipment(companyId, shipmentId);
     if (live) {
       const movementId = await gateMovementRepository.liveIdForTask(live.id, companyId);
@@ -138,7 +142,7 @@ class TruckingExpectService {
     }
     if (r.created) {
       await gateMovementRepository.appendEvents(r.movementId, companyId, [
-        { kind: CREATED_FOR_TRIP, label: `Position made for Trucking trip ${tripRef}`, at: new Date().toISOString(), by, detail: tripRef },
+        { kind: CREATED_FOR_TRIP, label: `Position made for Trucking ${tripWord(info)} ${tripRef}`, at: new Date().toISOString(), by, detail: tripRef },
       ]);
     }
     return { task: r.task, movementId: r.movementId };
@@ -223,7 +227,7 @@ class TruckingExpectService {
     const { tripRef, at } = checkExpected(input);
     const shipmentId = input.shipmentId.trim();
     const by = await userName(userId);
-    const { task, movementId } = await this.ensurePosition(companyId, by, shipmentId, tripRef);
+    const { task, movementId } = await this.ensurePosition(companyId, by, shipmentId, tripRef, tripInfo(input));
     const { docks } = await settingsService.effective(companyId);
     const dockSlotId = await db.transaction(async (tx) => {
       await this.lockTrip(tx, companyId, shipmentId, tripRef);
@@ -244,10 +248,10 @@ class TruckingExpectService {
       if (Object.keys(patch).length) {
         const event: GateEvent = {
           kind: "expectedFromTrip",
-          label: `Arrival expected from Trucking trip ${tripRef}`,
+          label: isCustomerDelivery(input) ? `Customer brings the goods, Trucking booking ${tripRef}` : `Arrival expected from Trucking trip ${tripRef}`,
           at: new Date().toISOString(),
           by,
-          detail: [input.tripKind, input.haulierName, input.plate, `${pragueDate(at)} ${pragueHhmm(at)}`, ...figures].filter((x) => x && String(x).trim()).join(" · "),
+          detail: [isCustomerDelivery(input) ? "" : input.tripKind, input.haulierName, input.plate, `${pragueDate(at)} ${pragueHhmm(at)}`, ...figures].filter((x) => x && String(x).trim()).join(" · "),
         };
         await gateMovementRepository.conditionalUpdate(m.id, companyId, { ...patch, updatedBy: by }, [event], undefined, tx);
       }
@@ -261,7 +265,7 @@ class TruckingExpectService {
     const { tripRef, at } = checkExpected(input);
     const shipmentId = input.shipmentId.trim();
     const by = await userName(userId);
-    const { movementId } = await this.ensurePosition(companyId, by, shipmentId, tripRef);
+    const { movementId } = await this.ensurePosition(companyId, by, shipmentId, tripRef, tripInfo(input));
     const { docks } = await settingsService.effective(companyId);
     await db.transaction(async (tx) => {
       await this.lockTrip(tx, companyId, shipmentId, tripRef);
@@ -348,7 +352,7 @@ class TruckingExpectService {
           m.id,
           companyId,
           { ...patch, updatedBy: by },
-          [{ kind: "tripCancelled", label: `Trucking trip ${tripRef} cancelled`, at: new Date().toISOString(), by, detail: `cleared: ${what.join(", ")}` }],
+          [{ kind: "tripCancelled", label: `Trucking ${tripWord(legs.find((l) => fromTrip(l, tripRef))?.source)} ${tripRef} cancelled`, at: new Date().toISOString(), by, detail: `cleared: ${what.join(", ")}` }],
           undefined,
           tx,
         );
@@ -367,7 +371,7 @@ class TruckingExpectService {
       try {
         // As a plain user: removePosition refuses a position stamped meanwhile (it checks under its
         // own locks), so a stamped position is never removed here.
-        await gateAdminService.removePosition(task.id, companyId, userId, "user", `Trucking trip ${tripRef} cancelled`);
+        await gateAdminService.removePosition(task.id, companyId, userId, "user", `No longer expected: Trucking ${tripRef} cancelled`);
       } catch (err) {
         // The trip's data is already cleared (committed): whatever keeps the position now — a stamp
         // or a container house made meanwhile, or it is gone — the cancel itself has succeeded.

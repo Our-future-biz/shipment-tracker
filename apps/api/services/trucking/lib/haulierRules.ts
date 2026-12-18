@@ -129,13 +129,12 @@ export const NOTHING_VETTED: VettedFields = {
   preferredLanes: [],
 };
 
-const vettedLaneKey = (l: VettedFields["preferredLanes"][number]) =>
-  [l.originPostcodeFrom, l.originPostcodeTo, l.destPostcodeFrom, l.destPostcodeTo, l.serviceKind, l.note].join("|");
 /** Where a lane runs and for which service, its note left out. */
 const laneWhere = (l: VettedFields["preferredLanes"][number]) => [l.originPostcodeFrom, l.originPostcodeTo, l.destPostcodeFrom, l.destPostcodeTo, l.serviceKind].join("|");
+// A lane's note is our own remark, nothing a manager vouches for: changed alone it asks for no new approval (TRC-3056).
 const sameLanes = (a: VettedFields["preferredLanes"], b: VettedFields["preferredLanes"]) => {
-  const x = a.map(vettedLaneKey).sort();
-  const y = b.map(vettedLaneKey).sort();
+  const x = a.map(laneWhere).sort();
+  const y = b.map(laneWhere).sort();
   return x.length === y.length && x.every((k, i) => k === y[i]);
 };
 const num = (v: number | null) => (v === null || v === undefined ? null : Math.round(Number(v) * 100) / 100);
@@ -218,8 +217,8 @@ export function vettedProfile(p: HaulierProfile, eurRate: number | null = null):
     // An approved lane counts only while it is still typed: one removed or changed since is a change for the worse
     // and counts at once (TRC-1841); a lane added or changed waits for a manager.
     preferredLanes: v.preferredLanes
-      .map((l, i) => ({ id: `vetted-${i}`, ...l }))
-      .filter((l) => (p.preferredLanes ?? []).some((t) => laneWhere(t) === laneWhere(l))),
+      .map((l, i) => ({ id: `vetted-${i}`, ...l, typed: (p.preferredLanes ?? []).find((t) => laneWhere(t) === laneWhere(l)) }))
+      .flatMap(({ typed, ...l }) => (typed ? [{ ...l, note: typed.note ?? "" }] : [])),
   };
 }
 

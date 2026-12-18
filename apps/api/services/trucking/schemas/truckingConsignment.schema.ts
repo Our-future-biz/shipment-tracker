@@ -57,6 +57,13 @@ export interface StoredMarginApproval {
   marginCzk: number | null;
 }
 
+/** The customer's price as it stood when an Internal tariff price took its place. */
+export interface KeptCustomerPrice {
+  price: PriceSnapshot;
+  /** A quote's price: its quote and what it was priced for, as it covers only that; null for the others */
+  covers: string | null;
+}
+
 // One road consignment: what a customer orders us to move, always under a Shipments job
 // (shipment_id, another database: bare uuid). FTL = one consignment on one trip; LTL (Phase 5) =
 // legs through our warehouse (pick-up run, line haul, delivery run or a partner's delivery), the
@@ -105,6 +112,8 @@ export const truckingConsignmentTable = pgTable(
     chargeableKg: numeric("chargeable_kg", { precision: 12, scale: 2, mode: "number" }),
     sell: jsonb("sell").$type<PriceSnapshot>(),
     sellCzk: numeric("sell_czk", { precision: 14, scale: 2, mode: "number" }),
+    /** The customer's price an Internal tariff price stands in for, kept while the job is another department's (D20); null = none */
+    customerPrice: jsonb("customer_price").$type<KeptCustomerPrice>(),
     /** The cheapest usable buy price when the consignment was priced (before a trip has its own) */
     estBuyCzk: numeric("est_buy_czk", { precision: 14, scale: 2, mode: "number" }),
     belowFloor: boolean("below_floor").notNull().default(false),
@@ -224,6 +233,8 @@ export const truckingTripTable = pgTable(
     driverName: text("driver_name").notNull().default(""),
     driverPhone: text("driver_phone").notNull().default(""),
     plannedPickupDate: date("planned_pickup_date", { mode: "string" }).notNull(),
+    /** LTL: the hour our warehouse expects the trip at that day, "HH:MM" (Prague); null = the usual one of its kind (lib/ltlRules) */
+    warehouseTime: text("warehouse_time"),
     buy: jsonb("buy").$type<PriceSnapshot>(),
     buyCzk: numeric("buy_czk", { precision: 14, scale: 2, mode: "number" }),
     buyCandidates: jsonb("buy_candidates").$type<PricedSide[]>().notNull().default([]),

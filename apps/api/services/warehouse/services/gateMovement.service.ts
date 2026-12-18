@@ -88,7 +88,7 @@ import { reweighRepository } from "../repositories/reweigh.repository";
 import type { WarehouseReweighRecord } from "../schemas/warehouseReweigh.schema";
 import { mayReweigh, needsReweigh, REWEIGH_FIRST, reweighOkSql } from "./reweigh";
 import { positionLifecycle } from "./lifecycle";
-import { countedText, exportReceiptFacts, exportReceiptShort, RECEIPT_SHORT_NOTE, RECEIPT_FIRST, RECEIPT_STAMP, receiptDateMoveRefusal, TYPED_DAY_STAMP, receiptMissing, receiptSuggestions, suggestionsNotice, tallyFirst, tallyMissing, type ReceiptFacts } from "./positionReceipt";
+import { countedText, exportReceiptFacts, exportReceiptShort, NOT_ARRIVED_NO_RELEASE, notArrived, RECEIPT_SHORT_NOTE, RECEIPT_FIRST, RECEIPT_STAMP, receiptDateMoveRefusal, TYPED_DAY_STAMP, receiptMissing, receiptSuggestions, suggestionsNotice, tallyFirst, tallyMissing, type ReceiptFacts } from "./positionReceipt";
 import { correctionNeeded } from "./correction";
 import { checkEditEvents, customsEditEvents, legEditEvents } from "./gateEditEvents";
 import { BL_FROM_SHIPMENT, BL_GATE, blPendingNote, blFollowsShipment, ownerChangeEvent, ownerChangeRefusal, setBlLineSql } from "./releaseLines";
@@ -501,6 +501,7 @@ const NOT_EDITABLE = ["pickupShipmentId", "etaWarehouse", "status", "releaseGate
 const t = gateMovementTable;
 const DIRECTION_LOCKED = "Direction cannot change once a gate stamp is recorded";
 const LEFT_NO_RELEASE = "The cargo has left in its container — there is nothing to release";
+const LEFT_NO_MRN = "The cargo has left — its MRN is no longer asked for here";
 // The release gates of a position whose direction changes (before any stamp): the defaults of the
 // new handling, keeping the lines that follow something else — the "No open exceptions" hold of an
 // open exception and the Pick-up PIN line (dropped or added right after, as the link says).
@@ -2095,6 +2096,9 @@ class GateMovementService {
     if (m.impRelease) throw APIError.failedPrecondition("Movement is already released");
     // Cargo gone in its container is not released any more (WHC-2410): the job reads Left, its button is off.
     if (m.leftAt) throw APIError.failedPrecondition(LEFT_NO_RELEASE);
+    // Nor is cargo that is not here yet, as Shipments refuses its own release request then.
+    const house = (await houseContexts([m.id], companyId)).get(m.id);
+    if (notArrived(m, house ? { tallyRequired: tallyRequired(house), gateInAt: house.container.gateInAt } : null)) throw APIError.failedPrecondition(NOT_ARRIVED_NO_RELEASE);
     const now = new Date();
     const by = await this.userName(userId);
     // The gates as the release reads them: transit cargo with an MRN is not waiting for Customs (review of C1).
@@ -2117,6 +2121,7 @@ class GateMovementService {
   async requestMrn(id: string, companyId: string, userId: string) {
     const m = await this.load(id, companyId);
     if (m.mrn.trim()) throw APIError.failedPrecondition("The MRN is already recorded");
+    if (m.impRelease || m.leftAt) throw APIError.failedPrecondition(LEFT_NO_MRN);
     const now = new Date();
     const by = await this.userName(userId);
     const row = await gateMovementRepository.conditionalUpdate(
@@ -2124,11 +2129,11 @@ class GateMovementService {
       companyId,
       { updatedBy: by },
       [{ kind: "mrnRequested", label: "MRN requested", at: now.toISOString(), by, detail: m.customsMode }],
-      sql`btrim(${t.mrn}, ${MRN_BLANKS}) = ''`,
+      sql`btrim(${t.mrn}, ${MRN_BLANKS}) = '' AND ${t.impRelease} IS NULL AND ${t.leftAt} IS NULL`,
     );
     if (!row) {
-      await this.load(id, companyId);
-      throw APIError.failedPrecondition("The MRN is already recorded");
+      const cur = await this.load(id, companyId);
+      throw APIError.failedPrecondition(cur.mrn.trim() ? "The MRN is already recorded" : LEFT_NO_MRN);
     }
     return this.get(id, companyId);
   }

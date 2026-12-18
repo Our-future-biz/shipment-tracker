@@ -10,10 +10,11 @@ import type { TruckingOutboxPayloads } from "../lib/outboxPayload";
 import type { CostSplitBasis, LtlTripKind, TripCapacity, TruckingSettings } from "../interfaces/interfaces";
 import type { Actor } from "../../../lib/rbac";
 import { splitTripCost } from "../lib/costSplit";
-import { capacityOf, ltlStatus, nextStopOrder, tripFill, tripWarnings } from "../lib/ltlRules";
+import { capacityOf, ltlStatus, nextStopOrder, tripFill, tripWarnings, warehouseTimeOf } from "../lib/ltlRules";
 import { inStopOrder, ltlFactsOf, tripLeg } from "../lib/ltlView";
 import { avizaceWarnings } from "../lib/avizaceRules";
 import { noCosts, tripJobCosts, tripJobSourceRef } from "../lib/truckingLinks";
+import { pragueInstant } from "../lib/pragueInstant";
 import type { TripLoadView } from "../lib/consignmentView";
 import type { CancelExpectedInput, ExpectArrivalInput, ExpectDepartureInput } from "../lib/warehouseLink";
 import { toProfile } from "./haulier.service";
@@ -39,25 +40,6 @@ const owe = <K extends TruckingOutboxKind>(actor: LtlActor, job: TripJobRef, kin
   actingUserId: actor.userID,
   actingRole: actor.role,
 });
-
-/** A Prague wall-clock time on a day as an instant. */
-export function pragueInstant(date: string, time: string): Date {
-  const guess = new Date(`${date}T${time}:00Z`);
-  const wall = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Europe/Prague",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(guess);
-  const offset = new Date(`${wall.replace(" ", "T")}Z`).getTime() - guess.getTime();
-  return new Date(guess.getTime() - offset);
-}
-
-/** When the warehouse should expect a trip: a pick-up run arrives in the afternoon, line hauls and delivery runs leave in the morning. */
-const EXPECTED_TIME: Record<LtlTripKind, string> = { PICKUP_RUN: "14:00", LINEHAUL: "07:00", DELIVERY_RUN: "07:00" };
 
 /** One job on a trip: its consignments and their legs. */
 interface TripJob extends TripJobRef {
@@ -90,7 +72,7 @@ export function expectPayload(trip: TruckingTripRecord, job: { shipmentId: strin
     plate: trip.tractorPlate || trip.trailerPlate,
     driver: trip.driverName,
     driverPhone: trip.driverPhone,
-    expectedAt: pragueInstant(trip.plannedPickupDate, EXPECTED_TIME[kind]).toISOString(),
+    expectedAt: pragueInstant(trip.plannedPickupDate, warehouseTimeOf(kind, trip.warehouseTime)).toISOString(),
   };
   if (kind !== "PICKUP_RUN") return base;
   const sum = (f: (c: TruckingConsignmentRecord) => number) => job.consignments.reduce((a, c) => a + f(c), 0);

@@ -50,6 +50,7 @@ import { CustomsDeadlineChip } from "@/app/warehouse/_lib/customsDeadline";
 import { movementCustomsClock } from "@/app/warehouse/_lib/customsClock";
 import { TALLY_LABEL, tallyReceives } from "@/app/warehouse/_lib/containerPlan";
 import { isWarehouseHand } from "@/lib/warehouseHand";
+import { tripLabel } from "@/lib/tripSource";
 import { lastReceipt } from "@/app/warehouse/_lib/tallyCondition";
 import type { ExceptionPrefill } from "@/app/warehouse/_lib/exceptionPrefill";
 
@@ -352,6 +353,8 @@ export function FloorPosition({ id }: { id: string }) {
           ) : (
             <div className="text-slate-500">No dock slot booked</div>
           )}
+          {/* Text, not the marker's link: a floor account opens no Trucking page. */}
+          {tripLabel(leg) && <div className="text-slate-500">{tripLabel(leg)}</div>}
           {(leg?.plate || m.plate) && (
             <div>
               <span className="text-slate-500">{TERMS.plate} </span>

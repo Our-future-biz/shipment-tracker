@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { approvalProblem, approvalText, expiresWithin, formatPsc, latestCertificates, HAULIER_CHIPS, HAULIER_STATUS_CHIP, issueFixHref, issueSummary, profileProblems, pscDigits, pscRangeProblem, sortIssues, type LaneDraft } from "./hauliers";
+import { approvalProblem, approvalText, companyApprovalText, expiresWithin, formatPsc, latestCertificates, HAULIER_CHIPS, HAULIER_STATUS_CHIP, issueFixHref, issueSummary, profileProblems, pscDigits, pscRangeProblem, sortIssues, type LaneDraft } from "./hauliers";
 
 const issue = (code: interfaces.HaulierIssueCode, severity: "block" | "warn", message: string = code): interfaces.HaulierIssue => ({ code, severity, message });
 
@@ -144,6 +144,14 @@ describe("a haulier's approval (Owl Council 3, D17, H5)", () => {
     // Four eyes (TRC-1414): the server's word when this manager prepared the profile since its last approval.
     expect(approvalProblem(p({ certificates: [cert("INSURANCE"), cert("LICENCE")] }), { manager: true, dirty: false, selfApproval: "You prepared this profile" })).toBe("You prepared this profile");
     expect(approvalProblem(p({ certificates: [cert("INSURANCE"), cert("LICENCE")], vetted: {}, approval: { at: "x", by: "Petr", legacy: false } }), { manager: true, dirty: false })).toMatch(/nothing changed/);
+  });
+
+  it("waits for the company's own approval in the Customer Database (TRC-1369)", () => {
+    const ready = p({ certificates: [cert("INSURANCE"), cert("LICENCE")] });
+    expect(approvalProblem(ready, { manager: true, dirty: false, companyApproval: "pending" })).toMatch(/still waits in Company approval/);
+    expect(approvalProblem(ready, { manager: true, dirty: false, companyApproval: "declined" })).toMatch(/was declined/);
+    expect(approvalProblem(ready, { manager: true, dirty: false, companyApproval: "" })).toBeNull();
+    expect(companyApprovalText("")).toBe("");
   });
 
   // Test Council S7-19: a renewed insurance was approved on last year's certificate.

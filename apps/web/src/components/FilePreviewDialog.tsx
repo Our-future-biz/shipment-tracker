@@ -15,7 +15,10 @@ import { PdfView } from "./PdfView";
 // frame and an SVG is shown from a data: URL, so nothing in a file ever runs in the app's page.
 
 /** What the dialog shows: a file on its way, one loaded, or one that could not be loaded. */
-export type FilePreviewState =
+export type FilePreviewState = {
+  /** Said beside the name ("uploaded by Eva Nová"). */
+  note?: string;
+} & (
   | { status: "loading"; fileName: string }
   | { status: "error"; fileName: string; message: string }
   | {
@@ -26,7 +29,8 @@ export type FilePreviewState =
       type: PreviewType;
       /** What a frame, a picture or "Open in new tab" shows (PDF, pictures, text); "" for the other kinds. */
       url: string;
-    };
+    }
+  );
 
 /** At most this much of a sheet or a CSV is drawn, so a huge file can't freeze the page. */
 const MAX_ROWS = 1000;
@@ -89,6 +93,11 @@ export function FilePreviewDialog({ state, onClose, onDownload, onRetry }: FileP
               {state?.fileName}
             </span>
             {ready && <span className={`${HINT} shrink-0`}>{formatFileSize(ready.blob.size)}</span>}
+            {state?.note && (
+              <span className={`${HINT} truncate`} title={state.note}>
+                {state.note}
+              </span>
+            )}
           </div>
           {/* On the narrowest phones the buttons take a second row among themselves. */}
           <div className="flex flex-wrap items-center justify-end gap-2">

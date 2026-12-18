@@ -17,15 +17,17 @@ export interface ShipmentUpdateOwed {
 
 // The acting user as they are now: a user of the row's company, or a superadmin who worked as it
 // (X-Acting-Company) - their record is in their own company, which the call then carries as the
-// auth handler would (homeCompanyID).
+// auth handler would (homeCompanyID). A row nobody is named on (a job the system made: Trucking's road
+// jobs) has no such user: the lookup takes ids only, and an empty one failed it on every try.
 async function actingUserNow(row: Pick<ShipmentUpdateOwed, "companyId" | "actingUserId" | "actingRole">): Promise<{ role: string; homeCompanyId?: string } | null> {
+  if (!row.actingUserId) return null;
   const authData = { userID: row.actingUserId, companyID: row.companyId, role: row.actingRole };
   const { users } = await auth.userLookup({ ids: [row.actingUserId], orSuperadmin: true }, { authData });
   const user = users.find((u) => u.id === row.actingUserId);
   return user ? { role: user.role, homeCompanyId: user.homeCompanyId } : null;
 }
 
-/** Who an owed call is made as: the acting user with their role now; permission_denied when the user is gone. */
+/** Who an owed call is made as: the acting user with their role now; permission_denied when the user is gone, or the row names nobody. */
 export async function actingAuthNow(row: Pick<ShipmentUpdateOwed, "companyId" | "actingUserId" | "actingRole">) {
   const user = await actingUserNow(row);
   if (!user) throw APIError.permissionDenied("the acting user no longer exists");

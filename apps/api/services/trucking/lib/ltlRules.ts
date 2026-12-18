@@ -31,6 +31,21 @@ const bad = (message: string) => APIError.invalidArgument(message);
 
 // ---- our warehouse -------------------------------------------------------------------------------
 
+/** The usual hour at our warehouse: a pick-up run arrives in the afternoon, line hauls and delivery runs leave in the morning. */
+const USUAL_WAREHOUSE_TIME: Record<LtlTripKind, string> = { PICKUP_RUN: "14:00", LINEHAUL: "07:00", DELIVERY_RUN: "07:00" };
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** When our warehouse expects a trip on its day, "HH:MM": the hour entered on it, else the usual one. */
+export const warehouseTimeOf = (kind: LtlTripKind, entered: string | null | undefined): string => entered || USUAL_WAREHOUSE_TIME[kind];
+
+/** The hour entered for our warehouse, as stored: null for none, and for the usual one. */
+export function cleanWarehouseTime(kind: LtlTripKind, v: unknown): string | null {
+  const time = typeof v === "string" ? v.trim() : "";
+  if (!time) return null;
+  if (!HHMM.test(time)) throw bad("The time at our warehouse must be a time like 10:00");
+  return time === USUAL_WAREHOUSE_TIME[kind] ? null : time;
+}
+
 export const EMPTY_HUB: HubAddress = { name: "", street: "", postcode: "", city: "", country: "CZ" };
 export const HUB_MISSING = "Set the warehouse address in Trucking settings";
 

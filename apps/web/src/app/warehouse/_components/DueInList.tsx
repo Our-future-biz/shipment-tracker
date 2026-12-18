@@ -3,12 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Button } from "antd";
-import { useQueryClient } from "@tanstack/react-query";
 import { Table } from "@/components/Table";
 import { AppCard } from "@/components/AppCard";
 import { useWarehouse } from "@/hooks/useWarehouse";
 import { useWarehouseDueIn } from "@/hooks/useWarehouseDueIn";
-import { invalidateAfterBringIn } from "@/hooks/warehouseKeys";
 import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import { useToast } from "@/lib/toast";
@@ -31,7 +29,6 @@ const IMPORT_MAX = 200;
 export function DueInList() {
   const due = useWarehouseDueIn();
   const { importShipments } = useWarehouse();
-  const queryClient = useQueryClient();
   const toast = useToast();
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -61,7 +58,6 @@ export function DueInList() {
     // The ones that failed stay ticked, to try again.
     setPicked(all.filter((r) => r.outcome === "failed").map((r) => r.shipmentId));
     setBusy(false);
-    await invalidateAfterBringIn(queryClient);
     const created = all.filter((r) => r.outcome === "created").length;
     if (created) toast.success(`${created} job${created === 1 ? "" : "s"} brought in`);
   };

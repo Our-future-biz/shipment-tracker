@@ -782,16 +782,27 @@ export interface QuoteTotals {
   lockedAt: string | null;
 }
 
+// What the margin's percent is taken of. A quote in another currency with every line in CZK: the lines' own CZK sums, as
+// the server takes it (quotes lib/quoteMargin) - the cents there and back made 465 of 1,725 CZK 26.9 % (TRC-1867).
+function marginShare(data: SalesQuoteData, selling: number, profit: number, live?: LivePricing): { gain: number; sold: number } {
+  const [sells, buys] = [data.sellingLines ?? [], data.buyingLines ?? []];
+  if (quoteCurrency(data) === "CZK" || !selling || ![...sells, ...buys].every((l) => l.currency === "CZK")) return { gain: profit, sold: selling };
+  const roe = roeOf(data, live) / 100;
+  const sold = roundCents(sells.reduce((n, l) => n + roundCents(lineValue(l) * roe), 0));
+  return { gain: roundCents(sold - roundCents(buys.reduce((n, l) => n + roundCents(lineValue(l)), 0))), sold };
+}
+
 export function computeTotals(data: SalesQuoteData, sheet: ExchangeRates, live?: LivePricing): QuoteTotals {
   const selling = sumLines(data.sellingLines, data, sheet, true, live);
   const buying = sumLines(data.buyingLines, data, sheet, false, live);
   const profit = roundCents(selling.total - buying.total);
+  const share = marginShare(data, selling.total, profit, live);
   return {
     currency: quoteCurrency(data),
     selling: selling.total,
     buying: buying.total,
     profit,
-    margin: selling.total ? Math.round((profit / selling.total) * 1000) / 10 : null,
+    margin: share.sold ? Math.round((share.gain / share.sold) * 1000) / 10 : null,
     missingRates: [...new Set([...selling.missingRates, ...buying.missingRates])].sort(),
     missingSellingRates: selling.missingRates,
     missingBuyingRates: buying.missingRates,

@@ -24,7 +24,7 @@ import { TripVehicleForm } from "./TripVehicleForm";
 import { TripOrderCopies } from "./TripOrderCopies";
 import { TripCoverLine } from "./TripCoverLine";
 import { pragueDate } from "../../_lib/format";
-import { RECORDED_AS_SENT, conditionsLine, recordAsSentLabel } from "../../_lib/transportOrder";
+import { RECORDED_AS_SENT, conditionsLine, orderChangedText, recordAsSentLabel } from "../../_lib/transportOrder";
 import { useTruckingSettings } from "@/hooks/useTrucking";
 
 const Line = ({ k, v }: { k: string; v: string }) => (
@@ -180,10 +180,11 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
             />
           </div>
           {trip.orderChanged && !closed && (
-            // Changed after it was sent: the haulier's confirmation was cleared (Owl Council 3, R5 · S2).
+            // Changed after it was sent: before the pick-up the haulier's confirmation was cleared (Owl Council 3, R5 · S2);
+            // after it - a return to the sender, or one undone - the confirmation stays (TRC-2981, TRC-3184).
             <p className="m-0 rounded-md bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
-              Changed after it was sent ({trip.orderChanged.changes.join(", ") || "the order"}, {businessDateTime(trip.orderChanged.at)}): the haulier&apos;s
-              confirmation was cleared — {recordAsSentLabel(true).replace("…", "").toLowerCase()} so the haulier confirms the order as it now reads.
+              Changed after it was sent ({trip.orderChanged.changes.join(", ") || "the order"}, {businessDateTime(trip.orderChanged.at)}):{" "}
+              {orderChangedText(!!order?.confirmedAt, recordAsSentLabel(true).replace("…", "").toLowerCase())}
             </p>
           )}
           <TripOrderCopies trip={trip} />

@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { Input, Modal, type GetRef } from "antd";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
+import { HINT } from "@/styles/ui";
 
 interface TruckingTextModalProps {
   title: string;
@@ -42,6 +43,7 @@ export const TruckingTextModal = ({ title, hint, placeholder, okText, danger, mi
     <Modal open title={title} okText={okText} okButtonProps={{ danger, disabled: !ready }} confirmLoading={busy} onOk={handleOk} onCancel={onClose} destroyOnHidden afterOpenChange={focus.afterOpenChange}>
       <div className="mb-2 text-[13px] text-slate-600">{hint}</div>
       <Input.TextArea ref={focus.ref} aria-label={placeholder} autoSize={{ minRows: 3, maxRows: 6 }} maxLength={500} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
+      {!ready && text.trim() !== "" && <p className={`mb-0 mt-1 ${HINT}`}>At least {minLength} characters</p>}
     </Modal>
   );
 };

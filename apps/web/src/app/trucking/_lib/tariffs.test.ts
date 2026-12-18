@@ -10,6 +10,7 @@ import {
   heatStep,
   isPriced,
   isUnpriced,
+  unitPriceText,
   modeLabel,
   ownerLabel,
   pscRangeLabel,
@@ -180,5 +181,12 @@ describe("price matrix", () => {
     expect(heatStep(200, { min: 120, max: 200 })).toBe(4);
     expect(heatStep(160, { min: 120, max: 200 })).toBe(2);
     expect(heatStep(5, undefined)).toBe(0);
+  });
+});
+
+describe("a priced line's rate", () => {
+  it("is a percent for a surcharge taken of the base price, money for the others", () => {
+    expect(unitPriceText({ unit: "base", unitPrice: 0.175 }, "CZK")).toBe("17.5 %");
+    expect(unitPriceText({ unit: "pallet", unitPrice: 75 }, "CZK")).toBe(formatMoney(75, "CZK"));
   });
 });

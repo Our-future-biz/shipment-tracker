@@ -16216,6 +16216,10 @@ export namespace controllers {
         trailerPlate: string
         driverName: string
         driverPhone: string
+        /**
+         * LTL: when our warehouse expects the trip, "HH:MM"; null = the usual hour; left out = kept
+         */
+        warehouseTime?: string | null
         version: number
     }
 
@@ -19445,6 +19449,10 @@ export namespace interfaces {
      */
     export interface InternalPriceView {
         bookedCzk: number | null
+        /**
+         * The delivery exceptions counted in bookedCzk, which the internal ledger charged already; 0 when it counts none
+         */
+        exceptionsCzk: number
         charged: {
             amount: number
             notPriced: boolean
@@ -22208,7 +22216,7 @@ export namespace interfaces {
         kind: "trucking"
         tripRef: string
         /**
-         * Trucking's trip kind (PICKUP_RUN, LINEHAUL, DELIVERY_RUN), when the trip sent it.
+         * Trucking's trip kind (PICKUP_RUN, LINEHAUL, DELIVERY_RUN; CUSTOMER_DELIVERY: goods the customer brings, tripRef / tripId are the consignment's), when the trip sent it.
          */
         tripKind?: string
 
@@ -22313,6 +22321,11 @@ export namespace interfaces {
          * ISO country of the company, as the Customer Database has it ("" when not set): with dic, whether it is a Czech VAT payer
          */
         country: string
+
+        /**
+         * "" = approved in the Customer Database; "pending" or "declined" in its Company approval: such a haulier is not listed, and cannot be approved here
+         */
+        companyApproval: string
 
         /**
          * Defaults when none is saved yet (version 0)
@@ -32442,6 +32455,10 @@ export namespace interfaces {
         driverName: string
         driverPhone: string
         plannedPickupDate: string
+        /**
+         * LTL: when our warehouse expects the trip on that day, "HH:MM" (the hour entered, else the usual one); null for FTL
+         */
+        warehouseTime: string | null
         consignmentIds: string[]
         /**
          * Haulier tariff or agreed price (source MANUAL + reason)
@@ -32601,6 +32618,10 @@ export namespace interfaces {
         driverName: string
         driverPhone: string
         plannedPickupDate: string
+        /**
+         * LTL: when our warehouse expects the trip on that day, "HH:MM" (the hour entered, else the usual one); null for FTL
+         */
+        warehouseTime: string | null
         consignmentIds: string[]
         buy: PriceSnapshot | null
         transportOrder: TransportOrderState | null

@@ -71,6 +71,7 @@ import { settingsService } from "../services/settings.service";
 import { haulierRepository } from "../repositories/haulier.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { legRepository } from "../repositories/leg.repository";
+import { customerDelivery } from "../lib/customerDelivery";
 import { buildLtlTransportOrderPdf } from "../lib/ltlTransportOrderPdf";
 import { buildManifestPdf } from "../lib/manifestPdf";
 import { buildLabelsPdf } from "../lib/labelsPdf";
@@ -271,6 +272,51 @@ describe("LTL consignment and its legs", () => {
         reprice: false,
       }),
     ).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  it("brought by the customer: our warehouse expects the goods from the booking on, and hears of every change (TRC-2905)", async () => {
+    const booking = {
+      quoteNumber: null,
+      serviceLevel: "D1" as const,
+      pickupDate: "2026-10-15",
+      pickupTime: "09:30",
+      pickup: stop(),
+      delivery: stop({ postcode: "602 00", city: "Brno" }),
+      load: load(),
+      price: { source: "TARIFF" as const },
+      scope: "LTL" as const,
+      selfDelivered: true,
+      lastMile: "OWN_RUN" as const,
+    };
+    const c = await consignmentService.create(user, { ...booking, shipmentId: SHIPMENT, customerId: CUSTOMER });
+    const { pieces, weightKg, cbm } = c.load;
+    expect(outboxOf("expect_arrival").map((r) => r.payload)).toEqual([
+      { shipmentId: SHIPMENT, tripRef: c.ref, tripKind: "CUSTOMER_DELIVERY", tripId: c.id, haulierName: c.customerName, plate: "", driver: "", driverPhone: "", expectedAt: "2026-10-15T07:30:00.000Z", pieces, weightKg, cbm },
+    ]);
+    const edit = (over: object) => consignmentService.update(user, c.id, { ...booking, version: cOf(c.id).version, reprice: false, promiseReason: "Customer asked", ...over });
+    // A note changes nothing for the warehouse; another day (no hour given: 14:00) does.
+    await edit({ pickup: stop({ notes: "Ring the bell" }) });
+    expect(outboxOf("expect_arrival")).toHaveLength(1);
+    await edit({ pickupDate: "2026-10-16", pickupTime: null });
+    expect(outboxOf("expect_arrival").at(-1)!.payload).toMatchObject({ tripRef: c.ref, expectedAt: "2026-10-16T12:00:00.000Z" });
+    // Collected after all: no longer expected from the customer - and expected again when it is brought.
+    await edit({ pickupDate: "2026-10-16", pickupTime: null, selfDelivered: false });
+    expect(outboxOf("cancel_expected").map((r) => r.payload)).toEqual([{ shipmentId: SHIPMENT, tripRef: c.ref }]);
+    await edit({ pickupDate: "2026-10-16", pickupTime: null });
+    expect(outboxOf("expect_arrival")).toHaveLength(3);
+    // Cancelled: withdrawn.
+    await consignmentService.cancel(user, c.id, "Customer called it off");
+    expect(outboxOf("cancel_expected")).toHaveLength(2);
+  });
+
+  it("collected by a pick-up run: the booking announces nothing (the trip does); after the gate-in no edit does either", async () => {
+    const collected = await ltl();
+    await consignmentService.cancel(user, collected.id, "Not needed");
+    expect(outboxOf("cancel_expected")).toEqual([]);
+    const at = new Date("2026-10-15T07:00:00.000Z");
+    expect(customerDelivery({ ...cOf(collected.id), cancelledAt: null, selfDelivered: true })).not.toBeNull();
+    expect(customerDelivery({ ...cOf(collected.id), cancelledAt: null, selfDelivered: true, gateInAt: at })).toBeNull();
+    expect(customerDelivery({ ...cOf(collected.id), cancelledAt: null, selfDelivered: true, scope: "FTL" })).toBeNull();
   });
 
   it("draws the legs again when the last mile changes while every leg is open; refuses once a leg is planned", async () => {
@@ -482,7 +528,16 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     // A new plate is announced again; a job taken off the trip is withdrawn.
     const t = await tripService.get(user, trip.id);
     await tripService.update(user, trip.id, { vehicleTypeCode: "van", tractorPlate: "1ab 2345", trailerPlate: "", driverName: "Petr", driverPhone: "+420 601 111 222", version: t.version });
-    expect(outboxOf("expect_arrival").at(-1)!.payload).toMatchObject({ plate: "1AB2345", driver: "Petr" });
+    expect(outboxOf("expect_arrival").at(-1)!.payload).toMatchObject({ plate: "1AB2345", driver: "Petr", expectedAt: "2026-10-15T12:00:00.000Z" });
+    // The hour our warehouse expects it (TRC-2951): entered, kept by a save that does not name it, and back to the usual one.
+    const vehicle = { vehicleTypeCode: "van", tractorPlate: "1AB 2345", trailerPlate: "", driverName: "Petr", driverPhone: "+420 601 111 222" };
+    const version = async () => (await tripService.get(user, trip.id)).version;
+    expect(t.warehouseTime).toBe("14:00");
+    expect(await tripService.update(user, trip.id, { ...vehicle, warehouseTime: "10:30", version: await version() })).toMatchObject({ warehouseTime: "10:30" });
+    expect(outboxOf("expect_arrival").at(-1)!.payload).toMatchObject({ expectedAt: "2026-10-15T08:30:00.000Z" });
+    expect(await tripService.update(user, trip.id, { ...vehicle, driverName: "Pavel", version: await version() })).toMatchObject({ warehouseTime: "10:30" });
+    await expect(tripService.update(user, trip.id, { ...vehicle, warehouseTime: "25:00", version: await version() })).rejects.toThrow("like 10:00");
+    expect(await tripService.update(user, trip.id, { ...vehicle, warehouseTime: null, version: await version() })).toMatchObject({ warehouseTime: "14:00" });
     const t2 = await tripService.get(user, trip.id);
     await ltlService.assignLegs(user, trip.id, { add: [], remove: [legOf(b.id, "PICKUP").id], stopOrder: null, version: t2.version });
     expect(outboxOf("cancel_expected").map((r) => r.payload)).toEqual([{ shipmentId: SHIPMENT2, tripRef: trip.ref }]);
@@ -539,6 +594,7 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
     await expect(ltlService.tripStamp(user, trip.id, "arrived", null)).rejects.toThrow("Stamp the departure first");
     const gone = await ltlService.tripStamp(user, trip.id, "departed", null);
+    await expect(transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" })).rejects.toThrow("The trip is already on its way");
     expect(gone.status).toBe("IN_TRANSIT");
     await expect(ltlService.tripStamp(user, trip.id, "departed", null)).rejects.toMatchObject({ code: "already_exists" });
     await expect(ltlService.assignLegs(user, trip.id, { add: [], remove: [legOf(a.id, "PICKUP").id], stopOrder: null, version: gone.version })).rejects.toThrow(/truck has left/);

@@ -89,6 +89,32 @@ describe("expect-arrival", () => {
     expect(publish).not.toHaveBeenCalled();
   });
 
+  it("goods the customer brings: a position under the booking, the gate types the truck, a cancel takes it back", async () => {
+    const c = randomUUID();
+    const shipmentId = randomUUID();
+    const brought = (extra: Partial<ExpectArrivalInput> = {}) => arrival(shipmentId, { tripRef: "TCZ26-0001", tripKind: "CUSTOMER_DELIVERY", haulierName: "Alfa s.r.o.", plate: "", driver: "", driverPhone: "", ...extra });
+    const a = await svc.expectArrival(c, user, brought());
+    const made = await gateMovementService.get(a.gateMovementId, c);
+    expect(made).toMatchObject({ status: "Expected", colli: 4 });
+    expect(made.events.map((e) => e.label)).toEqual(expect.arrayContaining(["Position made for Trucking booking TCZ26-0001", "Customer brings the goods, Trucking booking TCZ26-0001"]));
+    await gateMovementService.updateLeg(a.gateMovementId, c, user, { leg: "IN", plate: "9ZZ 0000" });
+    await expect(gateMovementService.updateLeg(a.gateMovementId, c, user, { leg: "IN", company: "Other" })).rejects.toMatchObject({ code: "failed_precondition" });
+    // The day moves in Trucking: the truck typed at the gate stays.
+    await svc.expectArrival(c, user, brought({ expectedAt: "2026-10-16T08:00:00.000Z" }));
+    expect((await gateMovementService.get(a.gateMovementId, c)).transportLegs.find((l) => l.leg === "IN")).toMatchObject({ company: "Alfa s.r.o.", plate: "9ZZ 0000", gateTime: "2026-10-16T08:00:00.000Z" });
+    await svc.cancelExpected(c, user, { shipmentId, tripRef: "TCZ26-0001" });
+    expect(await warehouseTaskRepository.findLiveForShipment(c, shipmentId)).toBeFalsy();
+  });
+
+  it("goods the customer brings tell Trucking of their gate-in", async () => {
+    const c = randomUUID();
+    const shipmentId = randomUUID();
+    const a = await svc.expectArrival(c, user, arrival(shipmentId, { tripRef: "TCZ26-0002", tripKind: "CUSTOMER_DELIVERY", plate: "" }));
+    publish.mockClear();
+    await gateMovementService.stamp(a.gateMovementId, c, user, "gateIn");
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ companyId: c, shipmentId, kind: "gateIn" }));
+  });
+
   it("runs twice at once and still makes one position and one slot", async () => {
     const c = randomUUID();
     const shipmentId = randomUUID();

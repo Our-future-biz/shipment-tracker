@@ -124,6 +124,11 @@ export interface BankAccountsChange {
 }
 const MAX_REASON = 500;
 
+const COMPANY_NOT_APPROVED: Record<string, string> = {
+  pending: "The company still waits in Company approval (Sales → Managers): a manager approves it there first",
+  declined: "The company was declined in Company approval (Sales → Managers): it cannot be approved as a haulier",
+};
+
 /** A haulier company as the Customer Database gives it. */
 interface HaulierCompanyItem {
   id: string;
@@ -132,6 +137,8 @@ interface HaulierCompanyItem {
   dic: string;
   city: string;
   country: string;
+  /** The Customer Database's Company approval: "" = approved */
+  approvalStatus?: string;
 }
 
 /** `lanesRead`: false when the lanes were not read (a list): what changed since the approval then leaves them out. */
@@ -273,6 +280,7 @@ class HaulierService {
       dic: company.dic,
       city: company.city,
       country: company.country ?? "",
+      companyApproval: company.approvalStatus ?? "",
       profile,
       ...assess(stored ? profile : null, today(), screening),
     };
@@ -497,6 +505,8 @@ class HaulierService {
   async approve(companyId: string, userId: string, role: string, customerId: string, version: number): Promise<HaulierDetail> {
     requireManager(role, "approve a haulier");
     const company = await this.company(customerId);
+    // A new supplier is approved as a company first (TRC-1369): until then it is in no list, and no haulier either.
+    if (company.approvalStatus) throw APIError.failedPrecondition(COMPANY_NOT_APPROVED[company.approvalStatus] ?? COMPANY_NOT_APPROVED.pending!);
     const stored = await haulierRepository.find(companyId, customerId);
     if (!stored) throw APIError.failedPrecondition("Save the haulier's profile first");
     if (stored.profile.version !== version) throw APIError.aborted(HAULIER_CONFLICT);

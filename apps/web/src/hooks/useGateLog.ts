@@ -16,6 +16,13 @@ export type GateMovement = interfaces.GateMovementItem;
 export type GateStampKind = "gateIn" | "gateOut" | "impRelease" | "expDraft" | "expReceipt";
 
 
+/**
+ * Why a list is not there to look in: its read failed, or is still on its way; null once it was read. With the
+ * network off a first read waits, neither loading nor failed: for whoever looks something up, it failed (WHC-2566).
+ */
+export const listUnread = (q: { isError: boolean; isPending: boolean; fetchStatus: string }): "failed" | "loading" | null =>
+  q.isError || (q.isPending && q.fetchStatus === "paused") ? "failed" : q.isPending ? "loading" : null;
+
 // The Gate Log; `archived` lists the archived records instead (managers restore them there).
 /**
  * The Gate Log's records. By default the live ones (Owl Council 2, T4): cargo that has not left,
@@ -29,7 +36,13 @@ export const useGateLog = ({ archived = false, all = false, enabled = true }: { 
     enabled,
   });
   // isError: a failed read must not read as "no movements".
-  return { movements: query.data?.movements ?? [], isLoading: query.isLoading, isError: query.isError };
+  return { movements: query.data?.movements ?? [], isLoading: query.isLoading, isError: query.isError, unread: listUnread(query) };
+};
+
+/** Reads the Gate Log lists on screen again (a scan while they could not be read). */
+export const useRereadGateLists = () => {
+  const queryClient = useQueryClient();
+  return useCallback(() => queryClient.refetchQueries({ queryKey: gateKeys.all, type: "active" }), [queryClient]);
 };
 
 /**
@@ -374,7 +387,7 @@ export const useGateFilePreview = () => {
   const queryClient = useQueryClient();
   const { open, modal } = useFilePreview();
   const show = (file: GateFile) =>
-    void open({ fileName: file.fileName, fileType: file.fileType, load: () => queryClient.fetchQuery(gateFileBlobQuery(file.movementId, file.id)) });
+    void open({ fileName: file.fileName, fileType: file.fileType, note: file.uploadedBy ? `uploaded by ${file.uploadedBy}` : undefined, load: () => queryClient.fetchQuery(gateFileBlobQuery(file.movementId, file.id)) });
   return { open: show, modal };
 };
 

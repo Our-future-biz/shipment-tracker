@@ -1,14 +1,14 @@
 import type { WarehouseGateStampedEvent } from "../topics";
 import type { GateTransportLeg } from "../schemas/gateMovement.schema";
-import { fromTrip, PICKUP_RUN } from "./tripSource";
+import { fromTrip, isCustomerDelivery, PICKUP_RUN } from "./tripSource";
 
 // Which `warehouse-gate-stamped` events a stamp or a void owes. Pure (no database, no Encore).
 //
 //   arrival (gateIn)    the gate-in of cargo that comes into our hub: inbound cargo (příjem), or —
 //                       decided by the TRIP, not by the visit — cargo whose IN leg is a Trucking
 //                       pick-up run delivering to the hub (an LTL consignment on an Import job is
-//                       an outbound position, yet its pick-up run brings it in). Its gate-in starts
-//                       Trucking's D+N clock. An outbound gate-in without such a trip is the
+//                       an outbound position, yet its pick-up run brings it in), or that a Trucking
+//                       customer brings here itself. Its gate-in starts Trucking's D+N clock. An outbound gate-in without such a trip is the
 //                       truck that picks the cargo up: nothing is published.
 //   departure (gateOut) the cargo leaves: the WH release (it stamps the gate-out too) on any
 //                       position, or the gate-out of outbound cargo. An inbound gate-out of its own
@@ -19,11 +19,11 @@ import { fromTrip, PICKUP_RUN } from "./tripSource";
 type ArrivalFields = { visit: string; transportLegs?: GateTransportLeg[] | null };
 type StampFields = { gateIn: Date | null; gateOut: Date | null; impRelease: Date | null };
 
-/** The IN leg was filled by a Trucking pick-up run (a trip that delivers the cargo to our hub). */
+/** The IN leg was filled by a Trucking pick-up run, or by a booking whose goods the customer brings: the cargo comes in on it. */
 export function arrivesOnPickupRun(m: Pick<ArrivalFields, "transportLegs">): boolean {
   const leg = (m.transportLegs ?? []).find((l) => l.leg === "IN");
-  // expect-arrival is called only for pick-up runs; a marker made before the kind was kept is one.
-  return !!leg && fromTrip(leg) && (leg.source!.tripKind ?? PICKUP_RUN) === PICKUP_RUN;
+  // A marker made before the kind was kept is a pick-up run's.
+  return !!leg && fromTrip(leg) && ((leg.source!.tripKind ?? PICKUP_RUN) === PICKUP_RUN || isCustomerDelivery(leg.source));
 }
 
 /** The gate-in is the cargo arriving at our hub (published as gateIn). */

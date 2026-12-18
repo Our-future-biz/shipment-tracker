@@ -48,6 +48,8 @@ export interface InternalPriceShown {
   amount: number;
   notPriced: boolean;
   charged: boolean;
+  /** Of a price not charged yet: the delivery exceptions in it, which are charged already */
+  exceptions?: number;
 }
 
 /**
@@ -58,7 +60,7 @@ export interface InternalPriceShown {
 export function internalPriceShown(p: ConsignmentDetail["internalPrice"] | undefined): InternalPriceShown | null {
   if (!p) return null;
   if (p.charged) return { ...p.charged, charged: true };
-  return p.bookedCzk === null ? null : { amount: p.bookedCzk, notPriced: false, charged: false };
+  return p.bookedCzk === null ? null : { amount: p.bookedCzk, notPriced: false, charged: false, ...(p.exceptionsCzk ? { exceptions: p.exceptionsCzk } : {}) };
 }
 
 /**
@@ -68,7 +70,7 @@ export function internalPriceShown(p: ConsignmentDetail["internalPrice"] | undef
  */
 export function internalPriceLine(shown: InternalPriceShown | null, notices: readonly Pick<ConsignmentDetail["notices"][number], "code">[]): { text: string; notPriced: boolean } {
   if (shown) {
-    const how = shown.notPriced ? " · Not priced" : shown.charged ? " · charged" : ` · ${TERMS.internalTariff.toLowerCase()} at booking, charged at the POD check`;
+    const how = shown.notPriced ? " · Not priced" : shown.charged ? " · charged" : ` · ${TERMS.internalTariff.toLowerCase()} at booking, charged at the POD check${shown.exceptions ? `; ${formatMoney(shown.exceptions, "CZK")} of it exceptions, charged already` : ""}`;
     return { text: `${formatMoney(shown.amount, "CZK")}${how}`, notPriced: shown.notPriced };
   }
   if (notices.some((n) => n.code === "INTERNAL_NOT_PRICED")) return { text: `Not priced — the ${TERMS.internalTariff} gives no price`, notPriced: true };

@@ -21,7 +21,7 @@ import { shipmentProcedureDiffering } from "../../_lib/procedureMark";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
-import { figureFromTrip, tripLabel } from "@/lib/tripSource";
+import { figureFromTrip, isCustomerDelivery, tripLabel } from "@/lib/tripSource";
 import { TripMarker } from "@/components/TripMarker";
 import { EMPTY, HINT, LABEL_TEXT, LINK, REF, TD, TH } from "@/styles/ui";
 import { TERMS, directionOfHandling } from "@/app/warehouse/_lib/glossary";
@@ -49,7 +49,7 @@ import { houseBoxSealShown } from "@/app/warehouse/_lib/containerSeam";
 import { positionRemeasurementHref } from "@/lib/warehouseLinks";
 import { ReweighSection, kgText } from "./ReweighSection";
 import { ChargesToBillCard } from "@/components/finance/ChargesToBillCard";
-import { CUSTOMS_FROM_SHIPMENT, customsFromShipment, isLooseImport, MIN_REASON, reweighMissing, type PinCheckResult } from "../../_lib/steps";
+import { CUSTOMS_FROM_SHIPMENT, customsFromShipment, evidenceLocked, isLooseImport, MIN_REASON, NOT_ARRIVED_NO_RELEASE, notArrived, reweighMissing, type PinCheckResult } from "../../_lib/steps";
 import { COPIED_MRN_NO_TRANSIT, CUSTOMS_MANAGER_ONLY, CUSTOMS_REASON_MIN, MRN_CHECK_CHAR_HINT, MRN_PLACEHOLDER, cleanMrn, customsChangeNeedsManager, departureMrnReadOnly, hasDepartureMrn, mrnCheckCharOk, mrnCopiedFromShipment, mrnProblem, showsDepartureMrn, type CustomsPatch } from "../../_lib/customsMrn";
 import { ownerChangeNeedsManager, ownerManagerHint, shipmentOwnerHint, shipmentOwnerOf } from "../../_lib/owner";
 import { legGateTime, nextCheck, settledChecks, type GateFieldChange, type GateLegChange } from "../../_lib/transportLegs";
@@ -228,13 +228,15 @@ export function OverviewTab({
           <Section
             title="Gate overview"
             icon={<SafetyCertificateOutlined />}
+            // Two columns by the card's own width, not the window's: the side menu takes its share (WHC-2574).
+            bodyClassName="p-4 @container"
             extra={
               saving
                 ? "saving…"
                 : `updated ${formatDateTime(m.updatedAt)}${m.updatedBy ? ` · ${m.updatedBy}` : ""}`
             }
           >
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">
+            <div className="grid grid-cols-1 @xl:grid-cols-2 gap-x-6">
               <div>
                 {/* This job is the position's page, so its reference is plain text. */}
                 <FieldRow label={TERMS.warehouseRef}>
@@ -325,7 +327,8 @@ export function OverviewTab({
                     <button
                       type="button"
                       className={btnInline}
-                      disabled={requesting || !!m.impRelease || !!m.leftAt}
+                      disabled={requesting || evidenceLocked(m) || notArrived(m)}
+                      title={!evidenceLocked(m) && notArrived(m) ? NOT_ARRIVED_NO_RELEASE : undefined}
                       onClick={requestRelease}
                     >
                       Ask for release
@@ -349,7 +352,7 @@ export function OverviewTab({
                     <button
                       type="button"
                       className={btnInline}
-                      disabled={requestingMrn || !!m.mrn.trim()}
+                      disabled={requestingMrn || !!m.mrn.trim() || evidenceLocked(m)}
                       onClick={requestMrn}
                     >
                       Ask for MRN number
@@ -362,8 +365,8 @@ export function OverviewTab({
           </Section>
 
           {/* ============ cargo details ============ */}
-          <Section title="Cargo details" icon={<InboxOutlined />}>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">
+          <Section title="Cargo details" icon={<InboxOutlined />} bodyClassName="p-4 @container">
+            <div className="grid grid-cols-1 @xl:grid-cols-2 gap-x-6">
               <div>
                 <FieldRow label={TERMS.pieces}>
                   <span className="flex items-center gap-2">
@@ -449,10 +452,12 @@ export function OverviewTab({
                 {m.transportLegs
                   .filter((l) => l.leg !== "CFS")
                   .map((l) => {
-                    // Filled by a Trucking trip: read-only here, changed only by the trip.
+                    // Filled by a Trucking trip: read-only here, changed only by the trip - but for the
+                    // truck of goods the customer brings, which only the gate sees.
                     if (tripLabel(l)) {
                       const shown = (v: string, cls = "") => <span className={`block py-1 ${v ? "text-slate-900" : EMPTY} ${cls}`}>{v || "—"}</span>;
                       const stamp = parseStamp(gateTimeOf(l));
+                      const typed = isCustomerDelivery(l);
                       return (
                         <tr key={l.leg} className="bg-indigo-50/40">
                           <td className={LEG_TD}>
@@ -463,9 +468,11 @@ export function OverviewTab({
                             <TripMarker x={l} className="ml-2" />
                           </td>
                           <td className={LEG_TD}>{shown(l.company)}</td>
-                          <td className={LEG_TD}>{shown(l.plate, "tabular-nums")}</td>
-                          <td className={LEG_TD}>{shown(l.driver)}</td>
-                          <td className={LEG_TD}>{shown(l.phone, "!text-slate-500")}</td>
+                          <td className={LEG_TD}>{typed ? <InlineText value={l.plate} mono onSave={(v) => setLeg(l.leg, { plate: v })} /> : shown(l.plate, "tabular-nums")}</td>
+                          <td className={LEG_TD}>{typed ? <InlineText value={l.driver} onSave={(v) => setLeg(l.leg, { driver: v })} /> : shown(l.driver)}</td>
+                          <td className={LEG_TD}>
+                            {typed ? <InlineText value={l.phone} className="!text-slate-500" onSave={(v) => setLeg(l.leg, { phone: v })} /> : shown(l.phone, "!text-slate-500")}
+                          </td>
                           <td className={LEG_TD}>{shown(stamp ? stamp.format("DD.MM.YYYY HH:mm") : "", "!text-slate-500 tabular-nums")}</td>
                         </tr>
                       );

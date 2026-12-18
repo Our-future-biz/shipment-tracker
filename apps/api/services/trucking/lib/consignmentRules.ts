@@ -1031,6 +1031,17 @@ export function transportOrderRefusal(o: {
   return null;
 }
 
+/**
+ * Why a full truck's order may not be recorded as sent now though it may be printed, or null: after the pick-up only an
+ * order changed since (a return to the sender, another unloading place) goes out again, after the delivery none does - as
+ * the "Record as sent again…" button says (web consignmentActions).
+ */
+export function resendRefusal(trip: { orderChangedAt: Date | null }, c: { pickedUpAt: Date | null; deliveredAt: Date | null }): string | null {
+  if (c.deliveredAt) return "Already delivered: the transport order is not sent any more";
+  if (c.pickedUpAt && !trip.orderChangedAt) return "Already picked up: the transport order is sent again only when it changed";
+  return null;
+}
+
 /** The transport-order e-mail text with {orderRef}, {haulier} and {date} filled in. */
 export const fillOrderText = (template: string, v: { orderRef: string; haulier: string; date: string }) =>
   template.replace(/\{orderRef\}/g, v.orderRef).replace(/\{haulier\}/g, v.haulier).replace(/\{date\}/g, v.date);

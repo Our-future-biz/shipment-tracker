@@ -72,6 +72,8 @@ interface TruckingTripUpdateRequest {
   trailerPlate: string;
   driverName: string;
   driverPhone: string;
+  /** LTL: when our warehouse expects the trip, "HH:MM"; null = the usual hour; left out = kept */
+  warehouseTime?: string | null;
   version: number;
 }
 

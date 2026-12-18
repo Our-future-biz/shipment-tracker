@@ -18,6 +18,7 @@ import {
   receiptSuggestions,
   suggestionsNotice,
   ZERO_PIECES,
+  notArrived,
 } from "./positionReceipt";
 import { keptReceivedDay, pragueDate, pragueDayStart } from "./storage";
 
@@ -199,5 +200,28 @@ describe("an export receipt that came short", () => {
     );
     // An Over is offered as before, opened or not.
     expect(suggestionsNotice(receiptSuggestions(10, 12, "Good"), 10, "Good", true)).toBe("Over 2 colli against the expected 10 — record an exception?");
+  });
+});
+
+describe("notArrived (cargo whose release cannot be asked for yet; the web's steps.ts is the same rule)", () => {
+  const at = new Date("2026-12-17T08:00:00Z");
+  const out = { visit: "výdej", receivedAt: null, loadInDate: "", impRelease: null, leftAt: null, containerNumber: "", operationType: "LCL consolidation", gateIn: null, expDraft: null, expReceipt: null };
+  it("holds loose import cargo until it is received, or its pick-up run came in", () => {
+    expect(notArrived(out, null)).toBe(true);
+    expect(notArrived({ ...out, loadInDate: "2026-12-16" }, null)).toBe(false);
+    expect(notArrived({ ...out, receivedAt: at }, null)).toBe(false);
+    expect(notArrived({ ...out, gateIn: at }, null)).toBe(false);
+  });
+  it("holds a house until its container is at the gate, never an old one-position container or FCL cargo", () => {
+    expect(notArrived(out, { tallyRequired: true, gateInAt: null })).toBe(true);
+    expect(notArrived(out, { tallyRequired: true, gateInAt: at })).toBe(false);
+    expect(notArrived(out, { tallyRequired: false, gateInAt: null })).toBe(false);
+    expect(notArrived({ ...out, containerNumber: "MSKU6119027" }, null)).toBe(true);
+    expect(notArrived({ ...out, operationType: "FCL stripping", containerNumber: "MSKU6119027" }, null)).toBe(false);
+  });
+  it("holds inbound cargo until a gate-in or a (draft) receipt", () => {
+    const inbound = { ...out, visit: "příjem" };
+    expect(notArrived(inbound, null)).toBe(true);
+    for (const k of ["gateIn", "expDraft", "expReceipt", "receivedAt"]) expect(notArrived({ ...inbound, [k]: at }, null)).toBe(false);
   });
 });

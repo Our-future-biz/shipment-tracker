@@ -6,6 +6,7 @@ import { Tooltip } from "antd";
 import { CheckCircleFilled, ClockCircleOutlined, MinusCircleOutlined, RightOutlined } from "@ant-design/icons";
 import { SectionCard } from "@/components/SectionCard";
 import type { ConsignmentDetail, Leg } from "@/hooks/useTruckingConsignments";
+import { useHauliers } from "@/hooks/useTrucking";
 import { businessDateTime } from "@/lib/date";
 import { btnInline } from "@/components/buttons";
 import { Pill } from "@/components/Pill";
@@ -41,6 +42,8 @@ export const ConsignmentLegsTimeline = ({ c, onPartner }: ConsignmentLegsTimelin
   const steps = legTimeline(c);
   const promised = promisedText(c);
   const partnerLeg = c.lastMile === "PARTNER" ? (c.legs.find((l) => l.kind === "DELIVERY") ?? null) : null;
+  const { hauliers } = useHauliers();
+  const partnerName = partnerLeg?.haulierCustomerId ? hauliers.find((h) => h.customerId === partnerLeg.haulierCustomerId)?.companyName : undefined;
 
   return (
     <SectionCard
@@ -77,6 +80,7 @@ export const ConsignmentLegsTimeline = ({ c, onPartner }: ConsignmentLegsTimelin
               )}
               {s.key === "delivery" && partnerLeg && (
                 <span className="flex flex-wrap items-center gap-x-2">
+                  {partnerName && <span className="text-slate-700">{partnerName}</span>}
                   {partnerLeg.buy ? <span className="tabular-nums text-slate-700">{formatMoney(partnerLeg.buy.total, partnerLeg.buy.currency)}</span> : <span className="text-amber-700">Partner not priced yet</span>}
                   {onPartner && (
                     <button type="button" className={btnInline} onClick={() => onPartner(partnerLeg)}>

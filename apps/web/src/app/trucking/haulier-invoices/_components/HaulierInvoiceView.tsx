@@ -20,6 +20,7 @@ import { SectionCard } from "@/components/SectionCard";
 import { CARD, EMPTY, HINT, ICON_BTN_GHOST, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { downloadDataUrl } from "@/lib/files";
 import { formatBankAccount } from "../../_lib/bankAccounts";
+import { CreditSettleHint } from "./CreditSettleHint";
 import { tripHref } from "../../_lib/consignments";
 import { truckingFileSource } from "../../_lib/fileSource";
 import { TERMS } from "../../_lib/glossary";
@@ -629,8 +630,9 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
           <p className="mt-0 text-[13px] text-slate-600">
             {credit
               ? `${formatMoney(inv.totalGross, inv.currency)} given back by ${inv.haulierName}: the day it was paid back, or taken off a payment to the haulier. Your name and the time are kept.`
-              : `${formatMoney(inv.totalGross, inv.currency)} to ${inv.haulierName}. The day the payment went; your name and the time are kept.`}
+              : `${formatMoney(inv.totalGross, inv.currency)} to ${inv.haulierName} — the day the payment went. Your name and the time are kept.`}
           </p>
+          {credit && inv.creditsInvoice && <CreditSettleHint invoiceId={inv.creditsInvoice.id} />}
           <DatePicker
             aria-label="Paid on"
             format="DD.MM.YYYY"

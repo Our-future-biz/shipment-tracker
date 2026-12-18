@@ -692,6 +692,11 @@ export const internalRepository = {
     return made.map(copy);
   }),
   chargesForConsignment: vi.fn(async (companyId: string, consignmentId: string) => store.internalCharges.filter((c) => c.companyId === companyId && c.consignmentId === consignmentId).map(copy)),
+  exceptionCharges: vi.fn(async (companyId: string, ids: string[]) => {
+    const out = new Map<string, number>();
+    for (const c of store.internalCharges) if (c.companyId === companyId && c.exceptionId && ids.includes(c.consignmentId)) out.set(c.consignmentId, (out.get(c.consignmentId) ?? 0) + c.amount);
+    return out;
+  }),
   chargesForMonths: vi.fn(async (companyId: string, months: string[]) => store.internalCharges.filter((c) => c.companyId === companyId && months.includes(c.month)).map(copy)),
   reversedAmong: vi.fn(async (companyId: string, ids: string[]) => new Set(store.internalCharges.filter((c) => c.companyId === companyId && c.reversesId && ids.includes(c.reversesId)).map((c) => c.reversesId!))),
   closedMonths: vi.fn(async (companyId: string, months: string[]) => store.closedMonths.filter((m) => m.companyId === companyId && months.includes(m.month)).map(copy)),

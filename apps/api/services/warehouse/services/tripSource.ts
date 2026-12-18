@@ -20,6 +20,12 @@ const MAX_FIELD = 200;
 
 /** Trucking's trip kind of a pick-up run: the trip that delivers cargo to our hub. */
 export const PICKUP_RUN = "PICKUP_RUN";
+/**
+ * Goods the customer brings to our hub (a Trucking groupage booking with no pick-up run): the reference
+ * is the consignment's (TCZ…) and the id is the consignment's. Trucking does not know the customer's
+ * truck, so its plate, driver and phone are typed at the gate.
+ */
+export const CUSTOMER_DELIVERY = "CUSTOMER_DELIVERY";
 const MAX_TRIP_KIND = 40;
 
 /** What Trucking tells of its trip besides the reference (both optional: older calls had neither). */
@@ -48,8 +54,18 @@ export function isTripSource(v: unknown): v is GateTripSource {
 export const fromTrip = (x: { source?: unknown } | null | undefined, tripRef?: string): boolean =>
   !!x && isTripSource(x.source) && (tripRef === undefined || x.source.tripRef === tripRef);
 
-/** "From trip LCZ…" — what the UIs show next to marked data. */
-export const tripLabel = (source: GateTripSource) => `From trip ${source.tripRef}`;
+/** Trucking announced goods the customer brings (not a trip). */
+export const isCustomerDelivery = (x: { tripKind?: string | null } | null | undefined): boolean => x?.tripKind === CUSTOMER_DELIVERY;
+
+/** What the reference names, for a sentence: a trip, or the booking of goods the customer brings. */
+export const tripWord = (x: { tripKind?: string | null } | null | undefined): "trip" | "booking" => (isCustomerDelivery(x) ? "booking" : "trip");
+
+/** "From trip LCZ…" (or "From booking TCZ…") — what the UIs show next to marked data. */
+export const tripLabel = (source: GateTripSource) => `From ${tripWord(source)} ${source.tripRef}`;
+
+/** The fields of a trip-filled leg the gate may type: the customer's truck, unknown to Trucking; none of a trip's. */
+export const openLegFields = (leg: Pick<GateTransportLeg, "source">): readonly ("plate" | "driver" | "phone")[] =>
+  fromTrip(leg) && isCustomerDelivery(leg.source) ? ["plate", "driver", "phone"] : [];
 
 const clip = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, MAX_FIELD) : "");
 
@@ -58,13 +74,14 @@ const clip = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, MAX_FIEL
 const blankLeg = (leg: GateTransportLeg["leg"]): GateTransportLeg => ({ leg, company: "", plate: "", driver: "", phone: "", gateTime: "" });
 
 /**
- * A save from Warehouse: legs a trip filled stay exactly as stored (read-only); the others are
- * taken from the save, without any marker the client sent.
+ * A save from Warehouse: legs a trip filled stay exactly as stored (read-only), but for the truck of
+ * goods the customer brings (openLegFields); the others are taken from the save, without any marker
+ * the client sent.
  */
 export function protectTripLegs(stored: GateTransportLeg[] | null | undefined, incoming: GateTransportLeg[]): GateTransportLeg[] {
   return incoming.map((l) => {
     const kept = (stored ?? []).find((s) => s.leg === l.leg);
-    if (kept && fromTrip(kept)) return kept;
+    if (kept && fromTrip(kept)) return { ...kept, ...Object.fromEntries(openLegFields(kept).map((f) => [f, l[f]])) };
     const { source: _source, figures: _figures, ...plain } = l;
     return plain;
   });
@@ -93,6 +110,8 @@ export function fillTripLeg(legs: GateTransportLeg[], leg: GateTransportLeg["leg
   // A refill by the same trip keeps the gate figures it wrote.
   const before = legs.find((l) => l.leg === leg);
   if (before?.figures && fromTrip(before, tripRef)) filled.figures = before.figures;
+  // So does the truck the gate typed for goods the customer brings.
+  if (before && fromTrip(before, tripRef)) for (const f of openLegFields(filled)) filled[f] ||= before[f];
   return legs.some((l) => l.leg === leg) ? legs.map((l) => (l.leg === leg ? filled : l)) : [...legs, filled];
 }
 

@@ -81,7 +81,8 @@ export async function oweBillingFollow(
   return true;
 }
 
-// Sent as the user who made the change; one who has left since is replaced by the company's service identity.
+// Sent as the user who made the change; one who has left since - or nobody, for a job the
+// system made - is replaced by the company's service identity.
 async function callAs(row: ShipmentPushOutboxRecord) {
   try {
     return await actingAuthNow(row);

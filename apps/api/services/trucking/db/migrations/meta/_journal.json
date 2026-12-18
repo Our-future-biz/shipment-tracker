@@ -29,6 +29,13 @@
       "when": 1797435876335,
       "tag": "0003_trucking_switch_goes",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797613855788,
+      "tag": "0004_kept_price_and_warehouse_time",
+      "breakpoints": true
     }
   ]
 }

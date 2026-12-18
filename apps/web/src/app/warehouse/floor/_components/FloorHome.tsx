@@ -7,6 +7,7 @@ import { useGateLog } from "@/hooks/useGateLog";
 import { useToast } from "@/lib/toast";
 import { directionOf } from "@/app/warehouse/_lib/glossary";
 import { expectedBecause, expectedSortKey, isExpectedToday, pragueToday } from "@/app/warehouse/_lib/worklist";
+import { scanUnreadText } from "@/app/warehouse/_lib/scanner";
 import { useScanOpen } from "@/app/warehouse/_lib/useWedgeScanner";
 import { ScanBox } from "@/app/warehouse/gate-log/_components/ScanBox";
 import { Badge, VISIT_TONE } from "@/app/warehouse/gate-log/_lib/gate";
@@ -20,7 +21,7 @@ import { FLOOR_SIDE_BTN, FLOOR_SIDE_BTN_ON, useFloorKeyboard } from "../_lib/use
 // browser supports it, and below is what is expected at the gate today, earliest dock slot first.
 export function FloorHome() {
   const toast = useToast();
-  const { movements, isLoading } = useGateLog();
+  const { movements, isLoading, unread } = useGateLog();
   const open = useScanOpen("floor");
   const [keyboard, toggleKeyboard] = useFloorKeyboard();
   const [camera, setCamera] = useState(false);
@@ -41,17 +42,18 @@ export function FloorHome() {
     (raw: string) => {
       setCamera(false);
       open(raw, movements).then(({ value, result }) => {
-        if (result.kind === "none") toast.warning(`No position for “${value || raw}”`);
+        if (result.kind === "none") toast.warning(unread ? scanUnreadText(value || raw, unread) : `No position for “${value || raw}”`);
         if (result.kind === "many") toast.info(`${result.matches.length} positions for “${value}” — type more of it, or pick one below`);
       });
     },
-    [open, movements, toast],
+    [open, movements, toast, unread],
   );
 
   return (
     <div className="flex flex-col gap-4">
       <ScanBox
         movements={movements}
+        unread={unread}
         target="floor"
         large
         scannerMode={!keyboard}

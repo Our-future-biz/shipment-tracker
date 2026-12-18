@@ -354,6 +354,8 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
               <Input.TextArea
                 autoSize={{ minRows: 3, maxRows: 8 }}
                 value={draft.driverNote}
+                readOnly={surveyLocked}
+                className={surveyLocked ? "opacity-60" : ""}
                 onChange={(e) => setDraft({ ...draft, driverNote: e.target.value })}
                 onBlur={() => (stored?.driverNote ?? "") !== draft.driverNote && persist(draft)}
               />
@@ -363,6 +365,8 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
               <Input.TextArea
                 autoSize={{ minRows: 3, maxRows: 8 }}
                 value={draft.warehouseNote}
+                readOnly={surveyLocked}
+                className={surveyLocked ? "opacity-60" : ""}
                 onChange={(e) => setDraft({ ...draft, warehouseNote: e.target.value })}
                 onBlur={() => (stored?.warehouseNote ?? "") !== draft.warehouseNote && persist(draft)}
               />

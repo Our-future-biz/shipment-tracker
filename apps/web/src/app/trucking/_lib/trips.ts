@@ -1,4 +1,4 @@
-import type { TripListItem, TripStatus } from "@/hooks/useTruckingConsignments";
+import type { TripListItem, TripStatus, TruckingEvent } from "@/hooks/useTruckingConsignments";
 
 // The work queues of the Trips tab (?view=): tiles over the grid. The server counts them over every
 // trip (the list holds only the newest 1000) and lists a queue of one status by it; the grid keeps
@@ -57,3 +57,9 @@ export function orderStateText(order: OrderStateFacts | null | undefined, when: 
   if (order?.sentAt) return "Waiting for the haulier to confirm";
   return "Not recorded as sent yet";
 }
+
+/** The events of `events` that `shown` does not list yet: one of a consignment and its trip belongs to both (its history says it once). */
+export const eventsNotIn = (events: readonly TruckingEvent[], shown: readonly TruckingEvent[]): TruckingEvent[] => {
+  const ids = new Set(shown.map((e) => e.id));
+  return events.filter((e) => !ids.has(e.id));
+};

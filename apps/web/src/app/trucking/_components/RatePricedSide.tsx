@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import type { interfaces } from "@/lib/api/client";
 import { formatDate } from "@/lib/date";
 import { CARD, HINT, TD, TD_TOTAL, TH } from "@/styles/ui";
-import { formatMoney, formatQty, versionLabel } from "../_lib/tariffs";
+import { formatMoney, formatQty, unitPriceText, versionLabel } from "../_lib/tariffs";
 
 interface RatePricedSideProps {
   title: ReactNode;
@@ -41,7 +41,7 @@ export const RatePricedSide = ({ title, side }: RatePricedSideProps) => (
             <td className={`${TD} text-right whitespace-nowrap`}>
               {formatQty(l.qty)} {l.unit}
             </td>
-            <td className={`${TD} text-right whitespace-nowrap`}>{formatMoney(l.unitPrice, side.currency)}</td>
+            <td className={`${TD} text-right whitespace-nowrap`}>{unitPriceText(l, side.currency)}</td>
             <td className={`${TD} text-right whitespace-nowrap`}>{formatMoney(l.amount, side.currency)}</td>
           </tr>
         ))}

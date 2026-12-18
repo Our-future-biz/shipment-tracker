@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { figureFromTrip, isFromTrip, splitPickupRows, tripHref, tripLabel, tripSourceOf } from "./tripSource";
+import { figureFromTrip, isCustomerDelivery, isFromTrip, splitPickupRows, tripHref, tripLabel, tripSourceOf } from "./tripSource";
 
 describe("trip marker (read-only \"From trip LCZ…\")", () => {
   it("labels only data a trip filled", () => {
@@ -18,6 +18,14 @@ describe("trip marker (read-only \"From trip LCZ…\")", () => {
     expect(tripHref(x)).toBe("/trucking/trips/6f1c2b9e-1a2b-4c3d-8e9f-0a1b2c3d4e5f");
     expect(tripHref({ source: { kind: "trucking", tripRef: "LCZ1" } })).toBeNull();
     expect(tripHref({})).toBeNull();
+  });
+
+  it("goods the customer brings name the booking and link to the consignment", () => {
+    const x = { source: { kind: "trucking", tripRef: "TCZ1", tripId: "6f1c2b9e-1a2b-4c3d-8e9f-0a1b2c3d4e5f", tripKind: "CUSTOMER_DELIVERY" } };
+    expect(tripLabel(x)).toBe("From booking TCZ1");
+    expect(tripHref(x)).toBe("/trucking/consignments/6f1c2b9e-1a2b-4c3d-8e9f-0a1b2c3d4e5f");
+    expect(isCustomerDelivery(x)).toBe(true);
+    expect(isCustomerDelivery({ source: { kind: "trucking", tripRef: "LCZ1", tripKind: "PICKUP_RUN" } })).toBe(false);
   });
 
   it("marks a gate figure only while it is as the trip wrote it", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { QueryClient } from "@tanstack/react-query";
-import { GATE_ROW_LISTS, STOCK_RECORD_KEYS, chargesToBillKeys, gateKeys, invalidateAfterGateEvent, invalidateGateRow, managersCockpitKey, sectionKeys, waiverKeys, warehouseRecordKeys, warehouseTaskKeys } from "./warehouseKeys";
+import { GATE_ROW_LISTS, STOCK_RECORD_KEYS, chargesToBillKeys, gateKeys, invalidateAfterGateEvent, invalidateGateRow, managersCockpitKey, sectionKeys, waiverKeys, warehouseDueInKey, warehouseRecordKeys, warehouseTaskKeys } from "./warehouseKeys";
 
 vi.mock("@/lib/api", () => ({ api: {} }));
 import { waiversKey } from "./useWarehouseWaivers";
@@ -19,6 +19,8 @@ describe("invalidateAfterGateEvent", () => {
         sectionKeys.all,
         sectionKeys.summary(),
         warehouseTaskKeys.all,
+        // A position removed or imported changes what is due in (WHC-2552, WHC-2553).
+        warehouseDueInKey,
       ]),
     );
   });

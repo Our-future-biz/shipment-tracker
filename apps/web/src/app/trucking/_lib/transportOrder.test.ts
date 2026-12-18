@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   mobileHint,
+  orderChangedText,
   mobileToSave,
   LINK_SHOWN_ONCE,
   PIN_EXPLANATION,
@@ -192,5 +193,12 @@ describe("the sender's mobile on the order (Owl Council 3, M7)", () => {
     expect(mobileHint("", true)).toMatch(/could not be read just now/);
     expect(mobileHint("", false)).toBe("Without it the haulier gets only your name and e-mail");
     expect(mobileHint("+420 602 000 111", true)).toMatch(/^Printed with your name/);
+  });
+});
+
+describe("an order changed after it was sent", () => {
+  it("says the confirmation was cleared, or stays once the goods are picked up (TRC-2981)", () => {
+    expect(orderChangedText(false, "record as sent again")).toMatch(/confirmation was cleared — record as sent again/);
+    expect(orderChangedText(true, "record as sent again")).toMatch(/picked up, so the haulier's confirmation stays/);
   });
 });

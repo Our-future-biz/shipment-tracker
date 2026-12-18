@@ -286,6 +286,8 @@ export interface HaulierDetail {
   city: string;
   /** ISO country of the company, as the Customer Database has it ("" when not set): with dic, whether it is a Czech VAT payer */
   country: string;
+  /** "" = approved in the Customer Database; "pending" or "declined" in its Company approval: such a haulier is not listed, and cannot be approved here */
+  companyApproval: string;
   /** Defaults when none is saved yet (version 0) */
   profile: HaulierProfile;
   status: HaulierStatus;
@@ -1056,7 +1058,10 @@ export interface TakenOffHaulier {
 
 /** An internal consignment's price: booked from the Internal tariff, and charged in the ledger (ConsignmentDetail.internalPrice). */
 export interface InternalPriceView {
+  /** With the delivery exceptions charged since, while the delivery itself is not charged yet */
   bookedCzk: number | null;
+  /** The delivery exceptions counted in bookedCzk, which the internal ledger charged already; 0 when it counts none */
+  exceptionsCzk: number;
   charged: { amount: number; notPriced: boolean } | null;
 }
 
@@ -1173,6 +1178,8 @@ export interface TripDetail {
   driverName: string;
   driverPhone: string;
   plannedPickupDate: string;
+  /** LTL: when our warehouse expects the trip on that day, "HH:MM" (the hour entered, else the usual one); null for FTL */
+  warehouseTime: string | null;
   consignmentIds: string[];
   /** Haulier tariff or agreed price (source MANUAL + reason) */
   buy: PriceSnapshot | null;
@@ -1231,6 +1238,8 @@ export interface TripListItem {
   driverName: string;
   driverPhone: string;
   plannedPickupDate: string;
+  /** LTL: when our warehouse expects the trip on that day, "HH:MM" (the hour entered, else the usual one); null for FTL */
+  warehouseTime: string | null;
   consignmentIds: string[];
   buy: PriceSnapshot | null;
   transportOrder: TransportOrderState | null;

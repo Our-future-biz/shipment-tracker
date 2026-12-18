@@ -184,8 +184,9 @@ export function renewalProblem(p: Pick<interfaces.HaulierProfile, "approval" | "
  * needs missing, or a changed insurance, licence or ADR without its new certificate.
  */
 /** `selfApproval`: the server's word when the manager prepared the profile since its last approval (four eyes). */
-export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: boolean; dirty: boolean; selfApproval?: string | null }): string | null {
+export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: boolean; dirty: boolean; selfApproval?: string | null; companyApproval?: string }): string | null {
   if (!opts.manager) return "Only a manager approves a haulier";
+  if (opts.companyApproval) return companyApprovalText(opts.companyApproval);
   if (p.version === 0) return "Save the profile first";
   if (opts.dirty) return "Save your changes first: the approval is of the profile as saved";
   const missing: string[] = [];
@@ -196,6 +197,14 @@ export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: b
   if (p.vetted && !p.pendingApproval.length) return "Approved as it is: nothing changed since";
   if (opts.selfApproval) return opts.selfApproval;
   return renewalProblem(p);
+}
+
+/** Why a company not approved in the Customer Database (Sales → Managers → Company approval) is no haulier yet; "" once it is. */
+export function companyApprovalText(status: string): string {
+  if (!status) return "";
+  return status === "declined"
+    ? "The company was declined in Company approval (Sales → Managers): it cannot be approved as a haulier"
+    : "The company still waits in Company approval (Sales → Managers): a manager approves it there first";
 }
 
 /** Where the approval stands, in a line. */

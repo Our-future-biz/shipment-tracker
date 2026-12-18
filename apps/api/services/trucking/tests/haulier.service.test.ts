@@ -27,7 +27,7 @@ const U = "00000000-0000-0000-0000-000000000002";
 const H = "00000000-0000-0000-0000-0000000000a1";
 const H2 = "00000000-0000-0000-0000-0000000000a2";
 const haulierList = vi.mocked(customers._internalHaulierList);
-const company = (id: string, companyName: string) => ({ id, companyName, ico: "12345678", dic: "CZ12345678", city: "Brno", country: "CZ", rating: null, ratingReason: "", inUse: true });
+const company = (id: string, companyName: string) => ({ id, companyName, ico: "12345678", dic: "CZ12345678", city: "Brno", country: "CZ", rating: null, ratingReason: "", inUse: true, approvalStatus: "" });
 
 
 /** A stored profile row approved as it stands (Owl Council 3, D17): its vetted values are its own fields and lanes. */
@@ -415,6 +415,17 @@ describe("approval with the certificates (Owl Council 3, D17, H5)", () => {
     repo.find.mockResolvedValue({ profile: prepared({ certificates: certs, adrCapable: true }), lanes: [] });
     await expect(haulierService.approve(C, U, "manager", H, 4)).rejects.toMatchObject({ message: "Before a manager approves the haulier: the ADR certificate" });
     await expect(haulierService.approve(C, U, "manager", H, 3)).rejects.toMatchObject({ code: "aborted" });
+  });
+
+  // TRC-1369: a supplier still waiting in Company approval was approved as a haulier.
+  it("waits for the company's own approval in the Customer Database, and says so", async () => {
+    repo.find.mockResolvedValue({ profile: prepared({ certificates: (record() as Record<string, unknown>).certificates }), lanes: [] });
+    haulierList.mockResolvedValue({ hauliers: [{ ...company(H, "Bravo Trans"), approvalStatus: "pending" }] });
+    expect((await haulierService.get(C, H)).companyApproval).toBe("pending");
+    await expect(haulierService.approve(C, U, "manager", H, 4)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("still waits in Company approval") });
+    haulierList.mockResolvedValue({ hauliers: [{ ...company(H, "Bravo Trans"), approvalStatus: "declined" }] });
+    await expect(haulierService.approve(C, U, "manager", H, 4)).rejects.toMatchObject({ message: expect.stringContaining("was declined") });
+    expect(repo.save).not.toHaveBeenCalled();
   });
 
   it("approved, the values as typed count: written with who and when, and the history says what", async () => {

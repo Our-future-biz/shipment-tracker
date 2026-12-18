@@ -16,7 +16,7 @@ import { useToast } from "@/lib/toast";
 import { useHaulier, useTruckingSettings, type HaulierDetail, type HaulierUpdate } from "@/hooks/useTrucking";
 import { useUnsavedGuard } from "@/app/warehouse/_lib/useUnsavedGuard";
 import { TERMS } from "../../_lib/glossary";
-import { COST_SPLIT_LABELS, CURRENCIES, profileProblems, type LaneDraft } from "../../_lib/hauliers";
+import { COST_SPLIT_LABELS, CURRENCIES, companyApprovalText, profileProblems, type LaneDraft } from "../../_lib/hauliers";
 import { isTruckingManager, managerOnlyReason } from "../../_lib/roles";
 import { HAULIER_CONFLICT_TEXT, followRecord, isVersionConflict, type HeldDraft } from "../../_lib/saveConflict";
 import { HaulierIssueList } from "../../_components/HaulierIssueList";
@@ -234,6 +234,9 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
       </div>
 
       <div className="max-w-[1100px] mx-auto p-4 sm:p-6 flex flex-col gap-4">
+        {haulier.companyApproval && (
+          <Alert type="warning" showIcon message={companyApprovalText(haulier.companyApproval)} description="Until then it is not in the Hauliers list; its profile can be prepared here." />
+        )}
         {p.version === 0 && <Alert type="info" showIcon message="No Trucking profile yet — fill in insurance and licence, then save. Until then the haulier stays blocked." />}
         {conflict && (
           <Alert

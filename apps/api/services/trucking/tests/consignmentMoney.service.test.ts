@@ -174,7 +174,7 @@ describe("an internal consignment is priced from the Internal tariff at booking 
   it("takes the Internal tariff's 10,000 as its price: the margin and the floor are on it, the customer's sell list is not asked", async () => {
     const d = await consignmentService.create(user, input());
     expect(d).toMatchObject({ internal: true, sellCzk: 10_000, buyCzk: 9_000, marginCzk: 1_000, sell: null, department: "Ocean Department" });
-    expect(d.internalPrice).toEqual({ bookedCzk: 10_000, charged: null });
+    expect(d.internalPrice).toEqual({ bookedCzk: 10_000, exceptionsCzk: 0, charged: null });
     expect(store.consignments[0]).toMatchObject({ sellCzk: 10_000, sell: expect.objectContaining({ internal: true, tariffVersionId: "v-int", total: 10_000 }) });
     // The floor is checked on the internal price: 1,000 of 10,000 (10 %) is above it.
     expect(d.belowFloor).toBe(false);
@@ -291,6 +291,40 @@ describe("an internal consignment is priced from the Internal tariff at booking 
     expect(store.consignments[0]).toMatchObject({ sellCzk: 10_000, notices: [] });
   });
 
+  // TRC-2326: an agreed price was lost on the way to another department and back, as no tariff gives it again.
+  it("an agreed price comes back with the job, not the sell list's", async () => {
+    const agreed = { ...side(15_500), source: "MANUAL", serviceLevel: "D1", ratedAt: "", overrideReason: "Agreed by phone" };
+    const c = await seed({ shipmentId: OCEAN_JOB, jobNumber: "CZ00000029", sellCzk: 15_500, sell: agreed as never });
+    expect(await consignmentService.get(user, c.id)).toMatchObject({ internal: true, sellCzk: 10_000, sell: null });
+    jobs("Road Department");
+    store.outbox = [];
+    const back = await consignmentService.get(user, c.id);
+    expect(back).toMatchObject({ internal: false, sellCzk: 15_500, sell: { source: "MANUAL", total: 15_500, overrideReason: "Agreed by phone" } });
+    expect(store.consignments[0]!.customerPrice).toBeNull();
+    expect(outboxOf("costs").flatMap((r) => (r.payload as { selling: { amount: number }[] }).selling).map((l) => l.amount)).toEqual([15_500]);
+  });
+
+  it("a quote's price comes back while it covers the load; another load is priced again", async () => {
+    const quoted = { ...side(13_300), source: "QUOTE", serviceLevel: "D1", ratedAt: "", overrideReason: null };
+    const c = await seed({ shipmentId: OCEAN_JOB, jobNumber: "CZ00000029", quoteNumber: "QCZROAD20261215002", sellCzk: 13_300, sell: quoted as never });
+    await consignmentService.get(user, c.id);
+    expect(store.consignments[0]!.customerPrice).toMatchObject({ price: { total: 13_300 }, covers: expect.stringContaining("QCZROAD20261215002") });
+    jobs("Road Department");
+    expect(await consignmentService.get(user, c.id)).toMatchObject({ internal: false, sellCzk: 13_300 });
+    // Moved again, its load changed there: the quote's price no longer covers it.
+    jobs("Ocean Department");
+    await consignmentService.get(user, c.id);
+    Object.assign(store.consignments[0]!, { load: { ...store.consignments[0]!.load, weightKg: 21_000 } });
+    jobs("Road Department");
+    expect((await consignmentService.get(user, c.id)).sellCzk).not.toBe(13_300);
+  });
+
+  it("an exception charged before the delivery is added to the booked price, not shown in its place", async () => {
+    const d = await consignmentService.create(user, input());
+    store.internalCharges.push({ id: "x1", companyId: COMPANY, consignmentId: d.id, month: "2026-12", amount: 500, notPriced: false, reversesId: null, exceptionId: "e1" } as TruckingInternalChargeRecord);
+    expect(await consignmentService.get(user, d.id)).toMatchObject({ sellCzk: 10_500, marginCzk: 1_500, internalPrice: { bookedCzk: 10_500, exceptionsCzk: 500, charged: null } });
+  });
+
   it("a Road consignment moved to another department is priced from the Internal tariff", async () => {
     const c = await seed({ shipmentId: OCEAN_JOB, jobNumber: "CZ00000029", sell: { ...side(12_000), source: "TARIFF", serviceLevel: "D1", ratedAt: "", overrideReason: null } as never });
     const d = await consignmentService.get(user, c.id);
@@ -305,12 +339,12 @@ describe("an internal consignment's price shows every month's charges (TRC-2287)
     const row = (month: string, amount: number, over: Partial<TruckingInternalChargeRecord> = {}) =>
       ({ id: `${month}-${amount}`, companyId: COMPANY, consignmentId: c.id, month, amount, notPriced: false, reversesId: null, exceptionId: null, ...over }) as TruckingInternalChargeRecord;
     store.internalCharges.push(row("2026-11", 0), row("2026-12", 300, { exceptionId: "e1" }));
-    expect((await consignmentService.get(user, c.id)).internalPrice).toEqual({ bookedCzk: null, charged: { amount: 300, notPriced: false } });
+    expect((await consignmentService.get(user, c.id)).internalPrice).toEqual({ bookedCzk: null, exceptionsCzk: 0, charged: { amount: 300, notPriced: false } });
   });
 });
 
 describe("an exception charged to the customer is part of the sell (TRC-2870)", () => {
-  it("adds 800 CZK to a Road consignment's sell and margin; an internal one's stays in the internal ledger", async () => {
+  it("adds 800 CZK to a Road consignment's sell and margin; an internal one's counts as the ledger charged it", async () => {
     const road = await seed();
     exception(road.id, {});
     const d = await consignmentService.get(user, road.id);
@@ -318,6 +352,9 @@ describe("an exception charged to the customer is part of the sell (TRC-2870)", 
     const internal = await seed({ internal: true, department: "Ocean Department", shipmentId: OCEAN_JOB });
     exception(internal.id, {});
     expect((await consignmentService.get(user, internal.id)).sellCzk).toBe(12_000);
+    // TRC-2287: once charged internally it is part of the internal price, so of the margin.
+    store.internalCharges.push({ id: "x1", companyId: COMPANY, consignmentId: internal.id, month: "2026-12", amount: 500, notPriced: false, reversesId: null, exceptionId: "e2" } as TruckingInternalChargeRecord);
+    expect(await consignmentService.get(user, internal.id)).toMatchObject({ sellCzk: 12_500, marginCzk: 3_500 });
   });
 
   it("a cancelled consignment counts only what is charged all the same: its exceptions, never the booking's price", async () => {

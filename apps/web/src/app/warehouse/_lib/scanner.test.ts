@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { ScanBurst, containerHref, isEditable, matchScanned, scanCandidates, scanHref, scannedContainer, type BurstStep } from "./scanner";
+import { ScanBurst, containerHref, isEditable, matchScanned, scanCandidates, scanHref, scanUnreadText, scannedContainer, type BurstStep } from "./scanner";
 
 // Feeds `text` then the terminator, `gap` ms apart; returns each step.
 function type(burst: ScanBurst, text: string, gap: number, { start = 1000, end = "Enter" } = {}): BurstStep[] {
@@ -151,5 +151,12 @@ describe("scannedContainer", () => {
   it("lets a position's own ref win", () => {
     expect(scannedContainer("WCZ2026000123", [mv({ positionRef: "WCZ2026000123", container: box })])).toBeNull();
     expect(scannedContainer("TGHU0000000", [mv({ container: box })])).toBeNull();
+  });
+});
+
+describe("scanUnreadText", () => {
+  it("never says No match while the list is not read (WHC-2566)", () => {
+    expect(scanUnreadText("WCZ1", "failed")).toMatch(/^Could not look up “WCZ1” — the Gate Log did not load/);
+    expect(scanUnreadText("WCZ1", "loading")).toMatch(/still loading/);
   });
 });

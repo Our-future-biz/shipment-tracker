@@ -76,12 +76,15 @@ export function haulierParty(
   customer: { registeredAddress: string; country: string } | null,
   contact: { name: string; phone: string; email: string } | null,
 ): DocParty {
+  const address = customer?.registeredAddress ?? "";
+  // Whole words: "Most" is not named by "Mostecká 1, Praha".
+  const words = (v: string) => ` ${v.toLowerCase().split(/[^\p{L}\d]+/u).filter(Boolean).join(" ")} `;
   return {
     name: company.companyName,
-    // The registry address is one text ("Street 1, Praha, 11000"); it is printed as it is.
-    street: customer?.registeredAddress ?? "",
+    // The registry address is one text ("Street 1, Praha, 11000"), printed as it is; the city only when it does not name it.
+    street: address,
     postcode: "",
-    city: company.city,
+    city: words(address).includes(words(company.city)) ? "" : company.city,
     country: customer?.country || "CZ",
     ico: company.ico,
     dic: company.dic,

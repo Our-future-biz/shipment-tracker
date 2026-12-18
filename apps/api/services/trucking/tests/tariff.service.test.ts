@@ -147,7 +147,7 @@ describe("tariffs", () => {
 
 // CDB-1132: the tariff page says "Not in use" beside a buy tariff's haulier without reading the whole haulier list.
 describe("a tariff's owner in use", () => {
-  const haulier = (inUse: boolean) => ({ id: H, companyName: "Rychlá doprava s.r.o.", ico: "", dic: "", city: "", country: "CZ", rating: null, ratingReason: "", inUse });
+  const haulier = (inUse: boolean) => ({ id: H, companyName: "Rychlá doprava s.r.o.", ico: "", dic: "", city: "", country: "CZ", rating: null, ratingReason: "", inUse, approvalStatus: "" });
 
   it("is false for a buy tariff whose haulier the Customer Database has Not in use", async () => {
     repo.find.mockResolvedValue(tariff({ side: "BUY", ownerCustomerId: H }));

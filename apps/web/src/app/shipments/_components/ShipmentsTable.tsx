@@ -716,7 +716,9 @@ export const ShipmentsTable = ({
         if (col.readonly || viewReadonly?.includes(col.key)) {
           const shown = col.key === "loadType" ? loadTypeLabel(val, record.freightMode) : val;
           // One line that fades out at the column's edge, whole on hover, as the editable cells (mock test S21-058).
-          return shown ? <FadeText className="text-slate-700" style={textStyle} title={WAREHOUSE_DATE_FIELDS.has(col.key) ? WAREHOUSE_DATES_BY_WAREHOUSE : undefined}>{shown}</FadeText> : <span className={EMPTY}>{"\u2014"}</span>;
+          // The warehouse's own dates say why they can't be typed, empty ones too, across the cell (WHC-2530).
+          const why = WAREHOUSE_DATE_FIELDS.has(col.key) ? WAREHOUSE_DATES_BY_WAREHOUSE : undefined;
+          return shown ? <FadeText className="text-slate-700" style={textStyle} title={why}>{shown}</FadeText> : <span className={`${EMPTY} ${why ? "block" : ""}`} title={why}>{"\u2014"}</span>;
         }
         // A T1 shipment with its Customs Office chosen keeps its procedure, unless a manager changes
         // it (the server refuses anyone else, as in the shipment's cards).

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { APIError } from "encore.dev/api";
 import { db, type Tx } from "../db/db";
 import { truckingRefCounterTable } from "../schemas/truckingConsignment.schema";
@@ -52,6 +52,17 @@ class InternalRepository {
       .from(ch)
       .where(and(eq(ch.companyId, companyId), eq(ch.consignmentId, consignmentId)))
       .orderBy(asc(ch.createdAt));
+  }
+
+  /** What these consignments are charged for their delivery exceptions, every month together: CZK by consignment id. */
+  async exceptionCharges(companyId: string, consignmentIds: string[]): Promise<Map<string, number>> {
+    if (!consignmentIds.length) return new Map();
+    const rows = await db
+      .select({ consignmentId: ch.consignmentId, amount: sql<string>`sum(${ch.amount})` })
+      .from(ch)
+      .where(and(eq(ch.companyId, companyId), inArray(ch.consignmentId, consignmentIds), isNotNull(ch.exceptionId)))
+      .groupBy(ch.consignmentId);
+    return new Map(rows.map((r) => [r.consignmentId, Number(r.amount)]));
   }
 
   async chargesForMonths(companyId: string, months: string[], reader: Reader = db): Promise<TruckingInternalChargeRecord[]> {

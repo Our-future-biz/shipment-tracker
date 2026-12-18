@@ -108,6 +108,22 @@ export const tallyMissing = (
 ) =>
   m.visit === "výdej" && !m.container && !!(m.containerNumber ?? "").trim() && !/^(FCL|Container yard)/.test(m.operationType ?? "") && !m.impRelease && !m.receivedAt && !/^\d{4}-\d{2}-\d{2}$/.test(m.loadInDate ?? "");
 
+/**
+ * Cargo that is not here yet, so nobody can ask for its release: inbound with no gate-in and no (draft) receipt; import that
+ * waits for its receipt or typed date, or whose container is not at the gate. FCL cargo has no arrival of its own here
+ * and is never held by this. The same rule as the server's notArrived (positionReceipt.ts).
+ */
+export const notArrived = (
+  m: Parameters<typeof tallyMissing>[0] & Partial<Pick<interfaces.GateMovementItem, "gateIn" | "expDraft" | "expReceipt">>,
+): boolean => {
+  if (m.visit !== "výdej") return !m.gateIn && !m.expDraft && !m.expReceipt && !m.receivedAt;
+  if (m.container) return !!m.container.tallyRequired && !m.container.gateInAt && !m.receivedAt;
+  return (receiptMissing(m) && !m.gateIn) || tallyMissing(m);
+};
+
+/** Must match the server's (positionReceipt.ts). */
+export const NOT_ARRIVED_NO_RELEASE = "The cargo has not arrived yet — its release can be asked for once it is here";
+
 /** What such a position is told at the WH release: the server's tallyFirst (positionReceipt.ts). */
 export const tallyFirst = (containerNumber: string | null | undefined) =>
   `Not received yet — it came in container ${(containerNumber ?? "").trim()}: add it to that container and tick it off at the stripping tally, or record the Received in warehouse date`;

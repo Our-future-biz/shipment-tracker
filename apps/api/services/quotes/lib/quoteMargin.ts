@@ -27,7 +27,7 @@ export interface QuoteMargin {
   buyingCzk: number;
   /** null when a rate it needs is missing (see problem), or the quote has no lines yet. */
   marginCzk: number | null;
-  /** Profit in percent of selling, to one decimal as the editor shows it; null when marginCzk is, or nothing is sold. */
+  /** Profit in percent of selling, to one decimal as the editor shows it (of the CZK figures when every line is in CZK); null when marginCzk is, or nothing is sold. */
   marginPercent: number | null;
   /** Why the margin cannot be worked out, e.g. "No ČNB rate for EUR on 2026-10-15". */
   problem: string | null;
@@ -132,6 +132,8 @@ export function quoteMargin(data: unknown, ctx: QuoteRates): QuoteMargin | null 
       : needed.map((c) => `No ČNB rate for ${c} on ${ctx.today}`).join("; ");
   const empty = !sellingLines.length && !buyingLines.length;
   const marginCzk = problem || empty ? null : allCzk ? roundCents(sellingCzk - buyingCzk) : inCzk(profit);
+  // The percent of the same figures as marginCzk: 465 of 1,725 CZK is 27 %, though the cents in EUR give 26.9.
+  const [gain, sold] = allCzk ? [roundCents(sellingCzk - buyingCzk), sellingCzk] : [profit, selling];
   return {
     currency: to,
     selling,
@@ -140,7 +142,7 @@ export function quoteMargin(data: unknown, ctx: QuoteRates): QuoteMargin | null 
     sellingCzk,
     buyingCzk,
     marginCzk,
-    marginPercent: marginCzk !== null && selling !== 0 ? Math.round((profit / selling) * 1000) / 10 : null,
+    marginPercent: marginCzk !== null && sold !== 0 ? Math.round((gain / sold) * 1000) / 10 : null,
     problem,
     empty,
   };

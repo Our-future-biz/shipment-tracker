@@ -27,11 +27,6 @@ export const warehouseTaskKeys = {
 /** The jobs due at the warehouse that are not positions yet (Positions tab). */
 export const warehouseDueInKey = ["warehouse-due-in"] as const;
 
-/** After jobs were brought in: the due-in list loses them and the positions list gains them. */
-export function invalidateAfterBringIn(qc: QueryClient): Promise<unknown> {
-  return Promise.all([qc.invalidateQueries({ queryKey: warehouseDueInKey }), qc.invalidateQueries({ queryKey: warehouseTaskKeys.all })]);
-}
-
 /** Warehouse record lists (stock, zones, bonded, containers, dock slots, reports …). */
 export const warehouseRecordKeys = {
   all: ["warehouse-records"] as const,
@@ -111,7 +106,8 @@ export function invalidateGateRow(qc: QueryClient): Promise<unknown> {
 /**
  * Everything a gate event (stamp, void, restore, archive, tally, container stamp) can change on the
  * server: the Gate Log, the stock / bonded / KPI lists built from gate events, the sections, and the
- * positions with a shipment's warehouse part.
+ * positions with a shipment's warehouse part. The jobs due in as well: one brought in leaves that list, one whose
+ * position is removed comes back (WHC-2552, WHC-2553).
  */
 export function invalidateAfterGateEvent(qc: QueryClient): Promise<unknown> {
   return Promise.all([
@@ -121,6 +117,7 @@ export function invalidateAfterGateEvent(qc: QueryClient): Promise<unknown> {
     qc.invalidateQueries({ queryKey: sectionKeys.all }),
     qc.invalidateQueries({ queryKey: sectionKeys.summary() }),
     qc.invalidateQueries({ queryKey: warehouseTaskKeys.all }),
+    qc.invalidateQueries({ queryKey: warehouseDueInKey }),
     qc.invalidateQueries({ queryKey: managersCockpitKey }),
   ]);
 }

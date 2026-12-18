@@ -13,6 +13,7 @@ import {
   raiseClaimState,
   expectedCsv,
   expectedMatches,
+  claimedOff,
   haulierChip,
   haulierRow,
   hasNoAmount,
@@ -184,6 +185,14 @@ describe("status and marks", () => {
     expect(haulierChip(haulier({ status: "NEEDS_APPROVAL" })).label).toBe("Needs approval");
     expect(haulierChip(haulier({ paidOn: "2026-11-12" })).label).toBe("Paid");
     expect(haulierChip(haulier({ status: "SOMETHING_NEW" })).label).toBe("SOMETHING_NEW");
+  });
+
+  // TRC-2248 and the 18 December run: "Claimed" stood on an invoice nobody had approved.
+  it("shows the claims taken off a haulier invoice once it is approved", () => {
+    expect(claimedOff({ status: "APPROVED", claimed: 900 })).toBe(900);
+    expect(claimedOff({ status: "NEEDS_APPROVAL", claimed: 900 })).toBe(0);
+    expect(claimedOff({ status: "REJECTED", claimed: 900 })).toBe(0);
+    expect(claimedOff({ status: "APPROVED", claimed: 0 })).toBe(0);
   });
 
   it("names every mark in plain words, overdue and claimed first", () => {

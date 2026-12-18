@@ -604,6 +604,21 @@ describe("the one lock order: the job's consignments before the trip (Test Counc
     expect(store.consignments.find((x) => x.id === c.id)).toMatchObject({ status: "PICKED_UP", confirmedBy: "Jana Nováková" });
   });
 
+  // TRC-2981: the server took a send the screen's button refuses.
+  it("is not recorded as sent once more after the pick-up, unless it changed since; never after the delivery", async () => {
+    const { trip, c } = await planned();
+    const send = () => transportOrderService.send(user, trip.id, { pickupPin: null, language: "cs", to: [], note: "" });
+    await send();
+    const row = store.consignments.find((x) => x.id === c.id)!;
+    Object.assign(row, { pickedUpAt: new Date("2026-10-15T09:00:00Z"), status: "PICKED_UP" });
+    await expect(send()).rejects.toMatchObject({ code: "failed_precondition", message: "Already picked up: the transport order is sent again only when it changed" });
+    Object.assign(store.trips.find((x) => x.id === trip.id)!, { orderChangedAt: new Date("2026-10-15T09:30:00Z"), orderChanges: ["delivery"] });
+    await expect(send()).resolves.toMatchObject({ recordedOnly: true });
+    Object.assign(store.trips.find((x) => x.id === trip.id)!, { orderChangedAt: new Date("2026-10-15T09:40:00Z") });
+    Object.assign(row, { deliveredAt: new Date("2026-10-15T09:50:00Z") });
+    await expect(send()).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
   it("an order is not sent as its consignment read before the lock: an edit that landed meanwhile turns the send back, nothing sent", async () => {
     const { truckingDocumentBucket } = await import("../storage/documentBucket");
     const { trip, c } = await planned();

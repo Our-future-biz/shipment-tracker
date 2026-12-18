@@ -23,6 +23,7 @@ import {
   fillOrderText,
   ORDER_CHANGED_SEND_FIRST,
   measuredLoadDay,
+  resendRefusal,
   transportOrderRefusal,
   tripStatus,
 } from "../lib/consignmentRules";
@@ -368,6 +369,8 @@ class TransportOrderService {
     const companyId = actor.companyID;
     if ((await tripService.load(companyId, tripId)).kind !== "FTL") return this.sendLtl(actor, tripId, lang, pin, to, note);
     const { trip, c, settings, haulier } = await this.ready(actor, tripId);
+    const late = resendRefusal(trip, c);
+    if (late) throw APIError.failedPrecondition(late);
     const our = await withDispatcher(await ourCompany(), companyId, actor.userID);
     // A haulier with portal users answers there: its order carries no link (Owl Council 3, D27).
     const portal = await hasPortalUsers(companyId, trip.haulierCustomerId);
@@ -749,6 +752,8 @@ class TransportOrderService {
   ): Promise<TransportOrderSent> {
     const companyId = actor.companyID;
     const { trip, settings, haulier, docLegs, consignments } = await this.readyLtl(actor, tripId);
+    if (trip.arrivedAt) throw APIError.failedPrecondition("The trip is closed");
+    if (trip.departedAt) throw APIError.failedPrecondition("The trip is already on its way");
     const our = await withDispatcher(await ourCompany(), companyId, actor.userID);
     const file = pdfFile(`${trip.ref}.pdf`, await this.buildLtl(trip, docLegs, lang, pin, haulier, settings, our));
     // Recorded first (trip locked, version checked), mailed after: a send that loses a race mails nothing.

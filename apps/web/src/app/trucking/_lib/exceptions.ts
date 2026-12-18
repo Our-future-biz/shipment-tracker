@@ -1,4 +1,5 @@
 import type { DeliveryException, ExceptionCause, ExceptionClaimAgainst, ExceptionDecision, ExceptionKind, FailedReason, NoShowChoice } from "@/hooks/useTruckingControl";
+import type { ConsignmentListItem } from "@/hooks/useTruckingConsignments";
 import type { ActionState, StatusChip } from "./consignments";
 
 // Delivery exceptions: what went wrong at delivery, who bears it and whether it is settled.
@@ -45,10 +46,16 @@ export const PIECE_KINDS: readonly ExceptionKind[] = ["DAMAGE", "SHORTAGE", "OVE
 /** Open: not decided yet, or decided and not closed. An open exception keeps its consignment from Ready to bill. */
 export const isExceptionOpen = (e: Pick<DeliveryException, "decision" | "closedAt">) => e.decision === "PENDING" || !e.closedAt;
 
+/** What an open exception does to its consignment's billing: one raised once the job is in Billing takes nothing back. */
+export const openExceptionText = (status: ConsignmentListItem["status"]): string =>
+  status === "READY_TO_BILL"
+    ? "The consignment is Ready to bill already and stays so: decide and close the exception before the job is invoiced."
+    : "Until it is decided and closed, an exception keeps the consignment from Ready to bill.";
+
 export function exceptionChip(e: Pick<DeliveryException, "decision" | "closedAt">): StatusChip {
   if (e.closedAt) return { label: "Closed", tone: "g", hint: "Decided and closed" };
-  if (e.decision === "PENDING") return { label: "Open", tone: "r", hint: "Waiting for a decision — keeps the consignment from Ready to bill" };
-  return { label: "Decided", tone: "a", hint: "Decided; close it when it is settled — until then the consignment is not Ready to bill" };
+  if (e.decision === "PENDING") return { label: "Open", tone: "r", hint: "Waiting for a decision — a consignment not Ready to bill yet waits for it" };
+  return { label: "Decided", tone: "a", hint: "Decided; close it when it is settled — a consignment not Ready to bill yet waits for that" };
 }
 
 const yes: ActionState = { allowed: true, reason: "" };

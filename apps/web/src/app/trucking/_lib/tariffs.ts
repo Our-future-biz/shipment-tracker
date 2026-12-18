@@ -17,6 +17,10 @@ export type TariffVersionStatus = interfaces.TariffVersionStatus;
 export type ServiceLevelCode = interfaces.ServiceLevelCode;
 export type ChipTone = "green" | "amber" | "red" | "slate";
 
+/** A priced line's rate: a surcharge taken of the base price (unit "base") is a share of it, the others money. */
+export const unitPriceText = (l: Pick<interfaces.PriceLine, "unit" | "unitPrice">, currency: string): string =>
+  l.unit === "base" ? formatPercent(l.unitPrice * 100) : formatMoney(l.unitPrice, currency);
+
 export const TARIFF_SIDES: { key: TariffSide; label: string; hint: string }[] = [
   { key: "BUY", label: "Buy", hint: "What hauliers charge us" },
   { key: "SELL", label: "Sell", hint: "What we charge customers; the Standard list and customer tariffs" },

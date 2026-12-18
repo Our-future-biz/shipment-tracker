@@ -48,13 +48,15 @@ type StampFields = {
 };
 
 /**
- * The IN leg was filled by a Trucking pick-up run that brings the cargo to our hub (as the server's
- * services/gateEvents arrivesOnPickupRun; a marker without a trip kind is a pick-up run).
+ * The IN leg was filled by a Trucking pick-up run that brings the cargo to our hub, or by a booking
+ * whose goods the customer brings (as the server's services/gateEvents arrivesOnPickupRun; a marker
+ * without a trip kind is a pick-up run).
  */
 export function inOnPickupRun(m: { transportLegs?: { leg: string; source?: unknown }[] | null }): boolean {
   const s = (m.transportLegs ?? []).find((l) => l.leg === "IN")?.source as { kind?: unknown; tripRef?: unknown; tripKind?: unknown } | null | undefined;
   if (!s || s.kind !== "trucking" || typeof s.tripRef !== "string" || !s.tripRef.trim()) return false;
-  return (typeof s.tripKind === "string" && s.tripKind ? s.tripKind : "PICKUP_RUN") === "PICKUP_RUN";
+  const kind = typeof s.tripKind === "string" && s.tripKind ? s.tripKind : "PICKUP_RUN";
+  return kind === "PICKUP_RUN" || kind === "CUSTOMER_DELIVERY";
 }
 
 /**

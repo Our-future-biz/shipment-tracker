@@ -46,7 +46,7 @@ const others = vi.hoisted(() => {
         _internalHaulierList: vi.fn(async ({ ids }: { ids?: string[] }) => ({
           hauliers: (ids ?? [...companies.keys()])
             .filter((id) => companies.get(id)?.dic)
-            .map((id) => ({ id, ...companies.get(id)!, rating: null, ratingReason: "", inUse: true })),
+            .map((id) => ({ id, ...companies.get(id)!, rating: null, ratingReason: "", inUse: true, approvalStatus: "" })),
         })),
         // The Czech VAT register is never asked: the haulier is Slovak, and the read is stood in too.
         _internalVatRegisterCheck: ok({}),

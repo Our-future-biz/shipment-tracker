@@ -369,6 +369,8 @@ export interface RoleCompanyItem {
   ratingReason: string;
   /** False for a supplier set "Not in use" (stored Inactive): pickers leave it out, lists and old records keep it (D16). */
   inUse: boolean;
+  /** "" = approved; "pending" or "declined" in Company approval: only a lookup by id answers such a company */
+  approvalStatus: string;
 }
 
 /** A customer as another service links to it: id, current name and account type. */

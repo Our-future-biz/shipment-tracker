@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { inTripView, orderStateText, tripViewOf, tripViewStatus } from "./trips";
+import { eventsNotIn, inTripView, orderStateText, tripViewOf, tripViewStatus } from "./trips";
 
 const TODAY = "2026-10-16";
 const trip = (status: string, plannedPickupDate = "2026-10-20") => ({ status, plannedPickupDate }) as Parameters<typeof inTripView>[0];
+
+describe("a consignment's history beside its trip's", () => {
+  it("lists an event of both once", () => {
+    const e = (id: string) => ({ id }) as Parameters<typeof eventsNotIn>[0][number];
+    expect(eventsNotIn([e("a"), e("b"), e("c")], [e("b")]).map((x) => x.id)).toEqual(["a", "c"]);
+    expect(eventsNotIn([e("a")], [e("a")])).toEqual([]);
+  });
+});
 
 describe("trips work queues", () => {
   it("sort trips into Draft, Ordered not confirmed and In transit today", () => {

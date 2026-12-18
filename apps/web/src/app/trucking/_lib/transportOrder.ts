@@ -12,6 +12,12 @@ import { formatFileSize } from "@/lib/files";
  */
 export const recordAsSentLabel = (alreadySent: boolean) => (alreadySent ? "Record as sent again…" : "Record as sent…");
 
+/** What an order changed after it was sent means for the haulier's confirmation; `send` names the action ("record as sent again"). */
+export const orderChangedText = (confirmed: boolean, send: string): string =>
+  confirmed
+    ? `the goods are picked up, so the haulier's confirmation stays — ${send} so the haulier has the order as it now reads.`
+    : `the haulier's confirmation was cleared — ${send} so the haulier confirms the order as it now reads.`;
+
 /** The column of the Trips list and the line of the trip page that show when the order was recorded as sent. */
 export const RECORDED_AS_SENT = "Recorded as sent";
 

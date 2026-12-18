@@ -65,6 +65,7 @@ describe("inOnPickupRun — a Trucking pick-up run brings the cargo in on the IN
     const trip = (tripKind?: string) => [{ leg: "IN", source: { kind: "trucking", tripRef: "LCZ1", ...(tripKind ? { tripKind } : {}) } }];
     expect(inOnPickupRun({ transportLegs: trip("PICKUP_RUN") })).toBe(true);
     expect(inOnPickupRun({ transportLegs: trip() })).toBe(true);
+    expect(inOnPickupRun({ transportLegs: trip("CUSTOMER_DELIVERY") })).toBe(true);
     expect(inOnPickupRun({ transportLegs: trip("DELIVERY_RUN") })).toBe(false);
     expect(inOnPickupRun({ transportLegs: [{ leg: "IN" }] })).toBe(false);
     expect(inOnPickupRun({})).toBe(false);

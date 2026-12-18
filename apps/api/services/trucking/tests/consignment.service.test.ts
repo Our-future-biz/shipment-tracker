@@ -1486,6 +1486,15 @@ describe("Express fixed date: the day agreed at booking is the promised date", (
     expect(outboxOf("planned")).toHaveLength(2);
   });
 
+  it("a pick-up day moved before any trip reaches the job, with the promise counted from it (TRC-2657)", async () => {
+    const { c } = await seed({ promisedDate: "2026-10-19" });
+    await consignmentService.update(user, c.id, fields({ pickupDate: "2026-10-20", promiseReason: "Customer asked" }));
+    expect(outboxOf("planned").map((o) => o.payload)).toEqual([{ pickupDate: "2026-10-20", plannedDeliveryDate: row(c.id).promisedDate }]);
+    // Another hour the same day is no news for the job.
+    await consignmentService.update(user, c.id, fields({ version: 2, pickupDate: "2026-10-20", pickupTime: "09:00", promiseReason: "Customer asked" }));
+    expect(outboxOf("planned")).toHaveLength(1);
+  });
+
   it("after the pick-up it may not change, and an older one without a date still takes notes", async () => {
     const { c } = await seed({ serviceLevel: "EXP_FIXED", promisedDate: "2026-10-21", pickedUpAt: new Date(), status: "PICKED_UP" });
     const delivery = stop({ city: "Brno", postcode: "602 00", notes: "Gate 4" });

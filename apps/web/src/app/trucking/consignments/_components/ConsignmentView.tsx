@@ -21,6 +21,7 @@ import { CONSIGNMENT_STATUS_CHIP, STAMP_LABELS, consignmentActions, haulierHitTe
 import { isExceptionOpen, offersHaulierExtra } from "../../_lib/exceptions";
 import { internalPriceShown } from "../../_lib/internalBilling";
 import { podWait } from "../../_lib/podMissing";
+import { eventsNotIn } from "../../_lib/trips";
 import { POD_TO_CHECK_PREFIX, haulierPodWord, hubNotedDamage, podCheckText } from "../../_lib/podCheck";
 import { replacePodCheckOffered } from "../../_lib/podReplace";
 import { waitingFreeOf } from "../../_lib/settings";
@@ -170,6 +171,8 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const ltl = c.scope === "LTL";
   // A partner delivery is set until the goods leave our warehouse; after that a manager may still change the given
   // partner's price, with a reason (the server's buy-price lock), until it is ready to bill.
+  // An event of both the consignment and its trip is listed once, with the consignment's.
+  const tripEvents = trip ? eventsNotIn(trip.events, c.events) : [];
   const partnerPriceOnly = ltl && statusRank(c.status) >= statusRank("ON_LINEHAUL");
   const partnerGiven = c.legs.some((l) => l.kind === "DELIVERY" && !!l.haulierCustomerId);
   const partnerOpen =
@@ -412,12 +415,12 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           <section className={`${CARD} p-4`}>
             <TruckingSendAgain consignmentId={c.id} manager={isTruckingManager(user)} />
             <TruckingHistory events={c.events} />
-            {trip && trip.events.length > 0 && (
+            {trip && tripEvents.length > 0 && (
               <>
                 <h3 className={`${LABEL_TEXT} mb-2 mt-5`}>
                   {TERMS.trip} {trip.ref}
                 </h3>
-                <TruckingHistory events={trip.events} />
+                <TruckingHistory events={tripEvents} />
               </>
             )}
           </section>
@@ -657,7 +660,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
       {dialog?.kind === "exception" && dialog.action === "close" && (
         <TruckingTextModal
           title="Close exception"
-          hint="Closes the decided exception. When no other exception is open, the consignment can become Ready to bill."
+          hint="Closes the decided exception. When no other exception is open, nothing of them keeps the consignment from Ready to bill."
           placeholder="Note (optional)"
           okText="Close exception"
           minLength={0}

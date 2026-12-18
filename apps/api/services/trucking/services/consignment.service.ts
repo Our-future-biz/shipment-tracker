@@ -122,6 +122,7 @@ import { settingsService } from "./settings.service";
 import { addUnsentReasons, deliverDue } from "./truckingOutbox.service";
 import { STALE_PENDING_MINUTES } from "../lib/outboxPayload";
 import { ltlTrips } from "./ltlTrips";
+import { customerDelivery } from "../lib/customerDelivery";
 import { lockTripCargo } from "./lockOrder";
 import { internalBillingService, type InternalPrice } from "./internalBilling.service";
 import { keepingConfirmation } from "../lib/orderCopies";
@@ -492,33 +493,42 @@ class ConsignmentService {
   }
 
   /**
-   * What the customers of these Road bookings are charged for their delivery exceptions, CZK by consignment (BookingMoney):
+   * What is charged for these bookings' delivery exceptions, CZK by consignment (BookingMoney). To a Road one's customer:
    * EUR at the ČNB rate of the delivery day - of the day it was cancelled for a cancelled one - as the Reports count it (of today before either). An amount with no
-   * rate is left out of the margin and logged. An internal booking's exceptions are in the internal ledger.
+   * rate is left out of the margin and logged. An internal booking's are what the internal ledger charged for them, in CZK:
+   * part of its internal price, so of its margin too (TRC-2287).
    */
   private async exceptionCharges(companyId: string, rows: TruckingConsignmentRecord[]): Promise<Map<string, number>> {
     const road = rows.filter((r) => !r.internal);
     const charged = (await exceptionRepository.forConsignments(companyId, road.map((r) => r.id)))
       .filter((e) => e.decision === "CHARGE_CUSTOMER" && (e.amount ?? 0) > 0)
       .map((e) => ({ consignmentId: e.consignmentId, amount: e.amount ?? 0, currency: e.currency }));
-    if (!charged.length) return new Map();
+    const internalRows = rows.filter((r) => r.internal).map((r) => r.id);
+    const internalCzk = internalRows.length ? await internalRepository.exceptionCharges(companyId, internalRows) : new Map<string, number>();
+    if (!charged.length) return internalCzk;
     const dayOf = new Map(road.map((r) => [r.id, businessDay(r.deliveredAt ?? r.cancelledAt ?? new Date())]));
     const days = [...new Set(charged.filter((e) => e.currency === "EUR").map((e) => dayOf.get(e.consignmentId)!))];
     const rates = new Map(await Promise.all(days.map(async (day) => [day, await eurRate(day).then((r) => r?.rate ?? null, () => null)] as const)));
     const { czk, unconverted } = chargedExceptionsCzk(charged, dayOf, rates);
     if (unconverted.length) log.warn("trucking: an EUR exception charge has no ČNB rate; the margin leaves it out", { companyId, consignmentIds: unconverted });
-    return czk;
+    return new Map([...czk, ...internalCzk]);
   }
 
   /**
    * An internal consignment's price (D20): from the Internal tariff at booking, and its charges in the ledger, every month
-   * together (the job's one internal line: an exception charged in a later month counts too); null for a Road one.
+   * together (the job's one internal line: an exception charged in a later month counts too); null for a Road one. Before its
+   * delivery is charged the ledger holds at most its exceptions: they are added to the booked price, not shown in its place.
    */
   private async internalPrice(c: TruckingConsignmentRecord): Promise<InternalPriceView | null> {
     if (!c.internal) return null;
     const rows = await internalRepository.chargesForConsignment(c.companyId, c.id);
+    const booked = c.sell?.internal ? c.sell.totalCzk : null;
+    const delivery = unreversed(rows).some((r) => !r.exceptionId && !r.reversesId);
+    const exceptions = roundToStep(rows.reduce((sum, r) => sum + (r.exceptionId ? r.amount : 0), 0), 0.01);
+    if (booked !== null && !delivery) return { bookedCzk: roundToStep(booked + exceptions, 0.01), exceptionsCzk: exceptions, charged: null };
     return {
-      bookedCzk: c.sell?.internal ? c.sell.totalCzk : null,
+      bookedCzk: booked,
+      exceptionsCzk: 0,
       charged: rows.length ? { amount: roundToStep(rows.reduce((sum, r) => sum + r.amount, 0), 0.01), notPriced: unreversed(rows).some((r) => r.notPriced) } : null,
     };
   }
@@ -1127,6 +1137,9 @@ class ConsignmentService {
       if (existingJob && row.serviceLevel === FIXED_LEVEL && row.promisedDate) {
         await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "planned", { plannedDeliveryDate: row.promisedDate })]);
       }
+      // Goods the customer brings: no pick-up run announces them, so the booking does.
+      const brought = customerDelivery(row);
+      if (brought) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "expect_arrival", brought)]);
       return row;
     }).catch(async (err: unknown) => {
       // The job made for this consignment above (another database) is taken back: no empty job is
@@ -1234,6 +1247,7 @@ class ConsignmentService {
           : promisedHour(level, promisedDate, f.delivery),
       ...(ltl ? { selfDelivered: ltl.selfDelivered, lastMile: ltl.lastMile, partnerHaulierCustomerId: ltl.partnerHaulierCustomerId } : {}),
       ...(priced ? { sell: priced.sell, sellCzk: priced.sell?.totalCzk ?? null, estBuyCzk: priced.estBuyCzk, chargeableKg: priced.chargeableKg } : (flip?.values ?? {})),
+      ...customerPriceKept(c, internal),
       belowFloor,
       ...(carriedOnEdit ? { marginApproval: carriedOnEdit } : {}),
       department,
@@ -1323,10 +1337,19 @@ class ConsignmentService {
         // as set at the send: a pick-up moved later carries it as far (the haulier uploads the POD
         // through it); one moved earlier never shortens it.
         linkExpiresAt = (await tripRepository.extendLink(tx, companyId, liveTrip.id, linkExpiry(f.pickupDate)))?.expiresAt ?? null;
+      } else if (f.pickupDate !== c.pickupDate) {
+        // No trip yet: a moved pick-up day reaches the job all the same, with the promise counted from it
+        // (TRC-2657) - else the job keeps the old day, and a later change there is not taken here.
+        owes.push(owed(actor, row, "planned", { pickupDate: f.pickupDate, ...(promisedDate ? { plannedDeliveryDate: promisedDate } : {}) }));
       } else if ((fixedMoved || leftFixed) && promisedDate) {
         // No trip yet: the job still learns the new agreed day, or the new level's day in place of it.
         owes.push(owed(actor, row, "planned", { plannedDeliveryDate: promisedDate }));
       }
+      // Goods the customer brings: our warehouse hears of a moved day, a changed load, or that they are collected after all.
+      const [expectedBefore, expectedNow] = [customerDelivery(c), customerDelivery(row)];
+      if (expectedNow) {
+        if (stableJson(expectedNow) !== stableJson(expectedBefore)) owes.push(owed(actor, row, "expect_arrival", expectedNow));
+      } else if (expectedBefore) owes.push(owed(actor, row, "cancel_expected", { shipmentId: c.shipmentId, tripRef: c.ref }));
       await appendEvent(tx, companyId, {
         kind: "consignment_updated",
         consignmentId: id,
@@ -1460,8 +1483,9 @@ class ConsignmentService {
    * The price a consignment takes when its job changes sides (Road ↔ another department, D20), worked out before the
    * transaction (no call under the job's locks, services/lockOrder.ts). Internal now: the Internal tariff's price, the
    * margin on it; when no Internal tariff prices it the price stays and a notice says so, as a department change in
-   * Shipments cannot be refused. The customer's again after an Internal tariff price (that price is never sold): priced
-   * again from the customer's source (`f.price`: the tariff, the quote, an agreed price), as the Internal side is; only
+   * Shipments cannot be refused. The customer's again after an Internal tariff price (that price is never sold): an
+   * agreed price, and a quote's that still covers the load, as it was kept (customer_price, TRC-2326); else priced
+   * again from the customer's source (`f.price`: the tariff, the quote, an agreed price), as the Internal side is. Only
    * when that fails it has no price and a notice asks for one, which Edit → Price again then gives - after the pick-up
    * too (update). `f`: the fields to price.
    */
@@ -1483,6 +1507,10 @@ class ConsignmentService {
     }
     // The customer's price kept all along stays; an Internal tariff price, or none (booked unpriced), is priced now.
     if (c.sell ? !c.sell.internal : c.sellCzk !== null) return { values: {}, notice: null };
+    const kept = c.customerPrice;
+    if (kept && kept.price.source !== "TARIFF" && (kept.covers === null || kept.covers === quoteCovers(c.quoteNumber, f))) {
+      return { values: { sell: kept.price, sellCzk: kept.price.totalCzk }, notice: null };
+    }
     try {
       const p = await this.sourcePrice(c.companyId, c.customerId, f, c.id);
       return { values: { sell: p.sell, sellCzk: p.sell.totalCzk, chargeableKg: p.chargeableKg ?? c.chargeableKg }, notice: null };
@@ -1587,7 +1615,7 @@ class ConsignmentService {
     return inTx(async (tx) => {
       // A flip settles an LTL consignment's trips again: their consignments and the trips first (services/lockOrder.ts).
       if (c.scope === "LTL" && plan.kind === "refresh" && plan.internal !== c.internal && !(await this.lockWithLtlTrips(tx, companyId, c, false))) return false;
-      const values: ConsignmentValues = plan.kind === "refresh" ? { department: plan.department, internal: plan.internal, ...priceValues } : { department: plan.department };
+      const values: ConsignmentValues = plan.kind === "refresh" ? { department: plan.department, internal: plan.internal, ...priceValues, ...customerPriceKept(c, plan.internal) } : { department: plan.department };
       const row = await consignmentRepository.update(tx, companyId, c.id, values, plan.kind === "refresh" ? { version: c.version, stampEmpty: "podReceived" } : { version: c.version, live: true });
       if (!row) return false;
       if (flips) await consignmentRepository.removeNotices(tx, companyId, c.id, [otherSidePriceNotice(c.id, plan.internal)]);
@@ -1739,6 +1767,7 @@ class ConsignmentService {
     if (!row) return false;
     const owes: TruckingOutboxInput[] = [owed(actor, c, "costs", noCosts(consignmentSourceRef(c.id), differenceLabel(c.ref)))];
     if (c.scope === "LTL") {
+      if (customerDelivery(c)) owes.push(owed(actor, c, "cancel_expected", { shipmentId: c.shipmentId, tripRef: c.ref }));
       // Its legs leave their trips (whose prices are split again over the legs left) and a partner's delivery lines go.
       const legs = ltlLegsOf(c.id, await legRepository.forConsignments(companyId, [c.id], tx));
       for (const l of legs.filter((x) => x.buy && !x.tripId)) owes.push(owed(actor, c, "costs", noCosts(legSourceRef(l.id))));
@@ -2687,6 +2716,20 @@ const COMPARED: (keyof ConsignmentValues)[] = [
   "lastMile",
   "partnerHaulierCustomerId",
 ];
+
+/** What a quote's price covers: its quote, and the lane and load it was priced for (quoteCoverKey). */
+const quoteCovers = (quoteNumber: string | null, f: ConsignmentFields): string =>
+  `${quoteNumber ?? ""}|${quoteCoverKey(f, { fromPostcode: f.pickup.postcode, toPostcode: f.delivery.postcode })}`;
+
+/**
+ * The customer's price an Internal tariff price takes the place of, kept for the day the job comes back to Road (TRC-2326:
+ * an agreed price was lost, as no tariff gives it again); nothing more to keep once the consignment is the customer's.
+ */
+function customerPriceKept(c: TruckingConsignmentRecord, internal: boolean): ConsignmentValues {
+  if (!internal) return c.customerPrice ? { customerPrice: null } : {};
+  if (!c.sell || c.sell.internal) return {};
+  return { customerPrice: { price: c.sell, covers: c.sell.source === "QUOTE" ? quoteCovers(c.quoteNumber, storedFields(c)) : null } };
+}
 
 /** The fields an update changes, with before and after. */
 function changedFields(c: TruckingConsignmentRecord, v: ConsignmentValues): Record<string, { before: unknown; after: unknown }> {

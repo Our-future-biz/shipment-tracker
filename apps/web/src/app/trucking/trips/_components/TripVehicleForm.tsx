@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Alert, Button, Input, Select } from "antd";
+import dayjs from "dayjs";
+import { Alert, Button, Input, Select, TimePicker } from "antd";
 import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { useTruckingSettings } from "@/hooks/useTrucking";
@@ -19,6 +20,7 @@ const draftOf = (t: TripDetail): VehicleDraft => ({
   trailerPlate: t.trailerPlate,
   driverName: t.driverName,
   driverPhone: t.driverPhone,
+  ...(t.kind === "FTL" ? {} : { warehouseTime: t.warehouseTime }),
 });
 const heldOf = (t: TripDetail): HeldDraft<VehicleDraft> => ({ draft: draftOf(t), version: t.version });
 const same = (a: VehicleDraft, b: VehicleDraft) => JSON.stringify(a) === JSON.stringify(b);
@@ -106,6 +108,20 @@ export const TripVehicleForm = ({ trip, readOnly }: TripVehicleFormProps) => {
         <TruckingField label="Driver">
           <Input aria-label="Driver" disabled={readOnly} value={draft.driverName} onChange={(e) => set("driverName", e.target.value)} />
         </TruckingField>
+        {trip.kind !== "FTL" && (
+          <TruckingField label={trip.kind === "PICKUP_RUN" ? "Arrives at our warehouse" : "Leaves our warehouse"} hint="Empty = the usual hour">
+            <TimePicker
+              aria-label={trip.kind === "PICKUP_RUN" ? "Arrives at our warehouse" : "Leaves our warehouse"}
+              className="w-full"
+              format="HH:mm"
+              minuteStep={5}
+              needConfirm={false}
+              disabled={readOnly}
+              value={draft.warehouseTime ? dayjs(`2000-01-01T${draft.warehouseTime}`) : null}
+              onChange={(t) => set("warehouseTime", t ? t.format("HH:mm") : null)}
+            />
+          </TruckingField>
+        )}
         <TruckingField label="Driver phone">
           <Input aria-label="Driver phone" disabled={readOnly} inputMode="tel" value={draft.driverPhone} onChange={(e) => set("driverPhone", limitCzechPhone(e.target.value))} />
         </TruckingField>

@@ -20,6 +20,13 @@ describe("one transport leg field merged into the stored legs (W2)", () => {
     expect(mergeLegChange(trip, { leg: "OUT", plate: "2AB" })).not.toBeNull();
   });
 
+  it("takes the truck of goods the customer brings, not who brings them or when", () => {
+    const brought = normalizeLegs([{ leg: "IN", company: "Alfa", plate: "", driver: "", phone: "", gateTime: "", source: { kind: "trucking", tripRef: "TCZ1", tripKind: "CUSTOMER_DELIVERY" } }]);
+    expect(mergeLegChange(brought, { leg: "IN", plate: " 2AB ", driver: "Eva", phone: "+420" })!.find((l) => l.leg === "IN")).toMatchObject({ company: "Alfa", plate: "2AB", driver: "Eva", phone: "+420", source: { tripRef: "TCZ1" } });
+    expect(mergeLegChange(brought, { leg: "IN", company: "Other" })).toBeNull();
+    expect(mergeLegChange(brought, { leg: "IN", plate: "2AB", gateTime: "" })).toBeNull();
+  });
+
   it("checks what is sent", () => {
     expect(legChangeProblem({ leg: "OUT", driver: "Jan" })).toBeNull();
     expect(legChangeProblem({ leg: "OUT" })).toMatch(/Nothing to change/);

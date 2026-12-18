@@ -11,7 +11,7 @@ import type { TruckingOutboxPayload } from "../lib/outboxPayload";
  *  - delivered: the shipment's actual delivery date (ShipmentUpdate)
  *  - billing: every consignment of the job has POD - the shipment goes to "Billing"
  *  - costs: the Trucking lines of the job's Costs Breakdown (replaced by sourceRef in invoicing)
- *  - expect_arrival / expect_departure: an LTL trip announced to our warehouse (lib/warehouseLink)
+ *  - expect_arrival / expect_departure: an LTL trip, or goods the customer brings (lib/customerDelivery), announced to our warehouse (lib/warehouseLink)
  *  - cancel_expected: that announcement withdrawn (the job left the trip, or the trip was cancelled)
  *  - real_costs: an approved haulier invoice's real cost on the job's Trucking buying rows (by sourceRef in invoicing)
  *  - pod: the POD file and its stamp handed to the job's Documents and timeline

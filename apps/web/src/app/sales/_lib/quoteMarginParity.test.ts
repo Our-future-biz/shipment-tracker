@@ -99,6 +99,16 @@ describe("the server's quote margin and the editor's totals", () => {
     });
   }
 
+  // TRC-1867: taken there and back through EUR the percent was a tenth off the CZK figures beside it.
+  it("both take the percent of a EUR quote whose lines are all in CZK from the CZK amounts", () => {
+    const data = quote({ serviceType: "Road", currency: "EUR", quoteStatus: "draft", sellingLines: [line(1500, "CZK"), line(75, "CZK"), line(150, "CZK")], buyingLines: [line(1260, "CZK")] });
+    const { editor, server } = both(data);
+    // 102 % ROE on the selling lines: 1,759.50 sold, 499.50 gained.
+    expect(server).toMatchObject({ sellingCzk: 1759.5, marginCzk: 499.5, marginPercent: 28.4 });
+    expect(editor.margin).toBe(28.4);
+    expect([server.selling, server.buying, server.profit]).toEqual([editor.selling, editor.buying, editor.profit]);
+  });
+
   it("both leave out a line no rate converts, and name the rate", () => {
     const data = quote({ serviceType: "Air", currency: "EUR", sellingLines: [line(900, "EUR"), line(4000, "CNY")], buyingLines: [line(700, "EUR")] });
     const { editor, server } = both(data);

@@ -709,6 +709,20 @@ describe("gate movement flow", () => {
     expect((await gateMovementService.stamp(m.id, c, user, "impRelease")).impRelease).not.toBeNull();
   });
 
+  it("refuses asking for the release of cargo that has not arrived, as Shipments does; once it is here it is asked", async () => {
+    const c = company();
+    const message = "The cargo has not arrived yet — its release can be asked for once it is here";
+    const loose = await gateMovementService.create(c, user, { gateRef: "WCZ2026121701", visit: "výdej", handling: "Import" });
+    await expect(gateMovementService.requestRelease(loose.id, c, user)).rejects.toMatchObject({ message });
+    expect((await gateMovementService.get(loose.id, c)).events.some((e) => e.kind === "releaseRequested")).toBe(false);
+    await gateMovementService.update(loose.id, c, user, { loadInDate: received() });
+    expect((await gateMovementService.requestRelease(loose.id, c, user)).events.at(-1)).toMatchObject({ kind: "releaseRequested" });
+    const inbound = await gateMovementService.create(c, user, { gateRef: "WCZ2026121702", visit: "příjem", handling: "Export" });
+    await expect(gateMovementService.requestRelease(inbound.id, c, user)).rejects.toMatchObject({ message });
+    await gateMovementService.stamp(inbound.id, c, user, "gateIn");
+    expect((await gateMovementService.requestRelease(inbound.id, c, user)).events.at(-1)).toMatchObject({ kind: "releaseRequested" });
+  });
+
   it("passes the Customs line of outbound T1 cargo with its departure MRN, not without one, and never a T2L (mock council C1 / R27; Owl Council 2, C1)", async () => {
     const c = company();
     const notCustoms = (gates: ReturnType<typeof defaultReleaseGates>) => gates.map((g) => (g.g === "Customs" ? g : { ...g, s: "OK" as const }));
@@ -726,6 +740,7 @@ describe("gate movement flow", () => {
     await db.update(gateMovementTable).set({ leftAt: new Date() }).where(eq(gateMovementTable.id, gone.id));
     await expect(gateMovementService.requestRelease(gone.id, c, user)).rejects.toMatchObject({ message: "The cargo has left in its container — there is nothing to release" });
     expect((await gateMovementService.get(gone.id, c)).events.some((e) => e.kind === "releaseRequested")).toBe(false);
+    await expect(gateMovementService.requestMrn(gone.id, c, user)).rejects.toMatchObject({ message: "The cargo has left — its MRN is no longer asked for here" });
     const asked = await gateMovementService.requestRelease(t1.id, c, user);
     expect(asked.events.find((e) => e.kind === "releaseRequested")!.detail ?? "").not.toMatch(/Customs/);
     await gateMovementService.stamp(t1.id, c, user, "gateIn");

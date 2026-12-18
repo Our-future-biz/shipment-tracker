@@ -11,7 +11,8 @@ import { FilePreviewDialog, type FilePreviewState } from "@/components/FilePrevi
  * A file to look at. Either a signed link the API hands out (`contentUrl`, opened without the login
  * header), with `refreshUrl` giving a fresh one when it has expired (links last an hour), or a
  * `load` that brings the bytes any other way: an endpoint behind the login header, base64 or a data
- * URL from JSON, a PDF made in the browser, a file the user just picked.
+ * URL from JSON, a PDF made in the browser, a file the user just picked. `note`: said beside its name
+ * ("uploaded by …").
  */
 export type PreviewSource =
   | {
@@ -20,8 +21,9 @@ export type PreviewSource =
       /** The type the file was stored with, a hint next to its bytes. */
       fileType?: string;
       refreshUrl?: () => Promise<string | null | undefined>;
+      note?: string;
     }
-  | { fileName: string; load: () => Promise<Blob>; fileType?: string };
+  | { fileName: string; load: () => Promise<Blob>; fileType?: string; note?: string };
 
 /** A link that no longer leads to the file: expired (after an hour) or the file is gone. */
 class GoneError extends Error {}
@@ -136,7 +138,7 @@ export function useFilePreview() {
     const mine = ++request.current;
     shown.current = source;
     // The dialog opens at once, so a big file is never a click that seems to do nothing.
-    setState({ status: "loading", fileName: source.fileName });
+    setState({ status: "loading", fileName: source.fileName, note: source.note });
     try {
       const blob = await loadPreviewSource(source);
       const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer());
@@ -149,9 +151,9 @@ export function useFilePreview() {
         if (url.startsWith("blob:")) URL.revokeObjectURL(url);
         return;
       }
-      setState({ status: "ready", fileName: source.fileName, blob, type, url });
+      setState({ status: "ready", fileName: source.fileName, note: source.note, blob, type, url });
     } catch (err) {
-      if (mine === request.current) setState({ status: "error", fileName: source.fileName, message: failureMessage(err) });
+      if (mine === request.current) setState({ status: "error", fileName: source.fileName, note: source.note, message: failureMessage(err) });
     }
   };
 

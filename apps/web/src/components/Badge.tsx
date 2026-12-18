@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentPropsWithRef } from "react";
 import { PILL_CLASS } from "./Pill";
 
 // Badge tones: g green (emerald) · a amber · r red · b sky (in progress, information) · i indigo · "" grey (slate).
@@ -15,10 +15,11 @@ const TONE_CLASS: Record<Tone, string> = {
 };
 
 // A status mark of the Warehouse and Trucking screens ("Released", "Internal"), in the shape of every pill (PILL_CLASS).
-export function Badge({ tone = "", children, className = "", onClick, title }: { tone?: Tone; children: ReactNode; className?: string; onClick?: () => void; title?: string }) {
+// The rest of a span's props and its ref go through, so an antd Tooltip around it opens (WHC-2556).
+export function Badge({ tone = "", children, className = "", onClick, ...rest }: { tone?: Tone } & ComponentPropsWithRef<"span">) {
   return (
     <span
-      title={title}
+      {...rest}
       onClick={onClick}
       className={`${PILL_CLASS} ${TONE_CLASS[tone]} ${onClick ? "cursor-pointer" : ""} ${className}`}
     >

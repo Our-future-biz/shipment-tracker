@@ -12,7 +12,7 @@ import { remeasurementHref } from "@/lib/warehouseLinks";
 import { btnDefault, btnPrimary } from "@/components/buttons";
 import { SectionCard } from "@/components/SectionCard";
 import { CARD, EMPTY, HINT, LINK, TD, TH } from "@/styles/ui";
-import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, FAILED_REASON_LABELS, closeState, decideState, exceptionChip } from "../../_lib/exceptions";
+import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, FAILED_REASON_LABELS, closeState, decideState, exceptionChip, openExceptionText } from "../../_lib/exceptions";
 import type { ActionState } from "../../_lib/consignments";
 import { truckingFileSource } from "../../_lib/fileSource";
 import { formatMoney } from "../../_lib/tariffs";
@@ -138,7 +138,7 @@ export const ConsignmentExceptionsTab = ({ c, manager = false, onCreate, onActio
       {preview.modal}
       <div className="flex flex-wrap items-center gap-3">
         <p className="m-0 flex-1 text-[13px] text-slate-500">
-          An open exception keeps {c.ref} from Ready to bill until it is decided and closed. Charging the customer, claiming from the haulier or absorbing a cost above 0 is a
+          {openExceptionText(c.status)} Charging the customer, claiming from the haulier or absorbing a cost above 0 is a
           manager&apos;s decision.
         </p>
         {c.status !== "CANCELLED" && (

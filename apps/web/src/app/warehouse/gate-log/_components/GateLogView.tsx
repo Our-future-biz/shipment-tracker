@@ -217,7 +217,7 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
   // left and the records changed in the last 30 days (Owl Council 2, T4).
   const [olderParam, setOlderParam] = useUrlParam("older", ["0", "1"] as const, "0");
   const older = olderParam === "1" && !archived;
-  const { movements, isLoading, isError } = useGateLog({ archived, all: older });
+  const { movements, isLoading, isError, unread } = useGateLog({ archived, all: older });
   const [selection, setSelection] = useState<{ rows: GateMovement[]; clear: (ids?: readonly string[]) => void }>({ rows: [], clear: () => {} });
   const [stampAction, setStampAction] = useState<StampAction | null>(null);
   const [stamping, setStamping] = useState(false);
@@ -384,7 +384,7 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
   // The gate desk: scan or type to open a job, and what is expected today.
   const gateDesk = (
     <>
-      <ScanBox movements={movements} />
+      <ScanBox movements={movements} unread={unread} />
       <ExpectedTodayPanel movements={movements} />
     </>
   );

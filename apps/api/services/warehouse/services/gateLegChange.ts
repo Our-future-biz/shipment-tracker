@@ -1,6 +1,6 @@
 import type { MaxLen } from "encore.dev/validate";
 import type { GateCheckState, GateChecklist, GateTransportLeg } from "../schemas/gateMovement.schema";
-import { fromTrip } from "./tripSource";
+import { fromTrip, openLegFields } from "./tripSource";
 
 // One field save of the gate job, merged into the record as stored (user council W2, 20 Nov 2026).
 // Each field of a transport leg, and each gate checklist icon, used to send the whole legs list
@@ -52,11 +52,15 @@ export function checkChangeProblem(change: GateCheckChange): string | null {
 
 /**
  * The legs as stored (always the three, in order) with `change` merged into its leg: only the
- * fields sent change, trimmed. A leg a Trucking trip filled is read-only (null: refuse the change).
+ * fields sent change, trimmed. A leg a Trucking trip filled is read-only (null: refuse the change),
+ * but for the truck of goods the customer brings (openLegFields).
  */
 export function mergeLegChange(stored: GateTransportLeg[], change: GateLegChange): GateTransportLeg[] | null {
   const target = stored.find((l) => l.leg === change.leg);
-  if (target && fromTrip(target)) return null;
+  if (target && fromTrip(target)) {
+    const open: readonly string[] = openLegFields(target);
+    if (LEG_FIELDS.some((f) => change[f] !== undefined && !open.includes(f))) return null;
+  }
   const patch: Partial<GateTransportLeg> = {};
   for (const f of LEG_FIELDS) {
     const v = change[f];

@@ -5,7 +5,7 @@ import { Input, Modal, Radio, Select } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import type { ExceptionCause, ExceptionCreate, ExceptionCurrency, ExceptionKind, FailedReason } from "@/hooks/useTruckingControl";
 import type { ConsignmentDetail } from "@/hooks/useTruckingConsignments";
-import { CAUSE_LABELS, EXCEPTION_KIND_LABELS, FAILED_REASON_LABELS, PIECE_KINDS, exceptionDraftProblems, noShowState, noShowTripLabel, waitingText } from "../../_lib/exceptions";
+import { CAUSE_LABELS, EXCEPTION_KIND_LABELS, FAILED_REASON_LABELS, PIECE_KINDS, exceptionDraftProblems, noShowState, noShowTripLabel, openExceptionText, waitingText } from "../../_lib/exceptions";
 import { CURRENCIES } from "../../_lib/hauliers";
 import { TruckingField } from "../../_components/TruckingField";
 import { HINT } from "@/styles/ui";
@@ -147,7 +147,7 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
         {kind === "FAILED_DELIVERY" && (
           <p className={`m-0 ${HINT}`}>A failed delivery does not change the status: the consignment stays not delivered until a redelivery or a return is recorded.</p>
         )}
-        <p className={`m-0 ${HINT}`}>Until it is decided and closed, the consignment cannot become Ready to bill. Photos are added afterwards.</p>
+        <p className={`m-0 ${HINT}`}>{openExceptionText(c.status)} Photos are added afterwards.</p>
       </div>
     </Modal>
   );

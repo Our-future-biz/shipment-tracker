@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const warehouse = vi.hoisted(() => ({ gateMovementFollow: vi.fn(), gateMovementGet: vi.fn() }));
 vi.mock("@/lib/api", () => ({ api: { warehouse } }));
 
-import { followAllText, followChangedRecords, gateKeys, readFollowed } from "./useGateLog";
+import { followAllText, followChangedRecords, gateKeys, listUnread, readFollowed } from "./useGateLog";
 
 // Mock test S21-117: a record opened follows its shipment first (a renumbered job's number, its customs status),
 // not only on the 5-minute run or the job's Refresh - which is gone once released.
@@ -83,5 +83,14 @@ describe("gateKeys.byTask", () => {
   it("sits under the Gate Log's key, apart from any record's own", () => {
     expect(gateKeys.byTask("t1").slice(0, gateKeys.all.length)).toEqual([...gateKeys.all]);
     expect(gateKeys.byTask("t1")).not.toEqual(gateKeys.one("t1"));
+  });
+});
+
+describe("listUnread", () => {
+  it("tells a list not read from one with nothing in it, a first read waiting for the network included (WHC-2566)", () => {
+    expect(listUnread({ isError: true, isPending: false, fetchStatus: "idle" })).toBe("failed");
+    expect(listUnread({ isError: false, isPending: true, fetchStatus: "paused" })).toBe("failed");
+    expect(listUnread({ isError: false, isPending: true, fetchStatus: "fetching" })).toBe("loading");
+    expect(listUnread({ isError: false, isPending: false, fetchStatus: "paused" })).toBe(null);
   });
 });

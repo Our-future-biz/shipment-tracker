@@ -249,7 +249,7 @@ describe("no two tags of one meaning", () => {
     // should they change there, this says so before the cockpits show the same thing twice.
     it("matches the words the Warehouse cockpit still writes", () => {
       const source = readFileSync(new URL("../../warehouse/services/managersCockpit.ts", import.meta.url), "utf8");
-      for (const words of ["return `Not arrived: dock slot ", "return `Not arrived: trip ", "`Not arrived: expected ", "`Arrived ${stampText(m.gateIn)}, not received (", "`Ready for release, no pick-up booked · "]) {
+      for (const words of ["return `Not arrived: dock slot ", "return `Not arrived: ${tripWord(leg.source)} ", "`Not arrived: expected ", "`Arrived ${stampText(m.gateIn)}, not received (", "`Ready for release, no pick-up booked · "]) {
         expect(source).toContain(words);
       }
     });

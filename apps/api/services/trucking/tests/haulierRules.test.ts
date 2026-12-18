@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
-import { cleanLane, cleanProfileInput, defaultProfile, formatDay, haulierIssues, haulierPreparers, haulierStatus, lowerCover, normaliseCzPostcode, SELF_APPROVAL_REFUSAL, selfApprovalRefusal, vettedOf, vettedProfile } from "../lib/haulierRules";
+import { cleanLane, cleanProfileInput, defaultProfile, formatDay, haulierIssues, haulierPreparers, haulierStatus, lowerCover, normaliseCzPostcode, pendingChanges, SELF_APPROVAL_REFUSAL, selfApprovalRefusal, vettedOf, vettedProfile } from "../lib/haulierRules";
 import type { HaulierProfile, HaulierProfileInput, PreferredLaneInput } from "../interfaces/interfaces";
 
 const TODAY = "2026-10-15";
@@ -114,6 +114,16 @@ describe("the profile as its rules read it: the stricter of approved and typed",
   it("unchanged since the approval, it reads as approved", () => {
     expect(vettedProfile(typed())).toMatchObject(approvedAs);
     expect(blockCodes(typed())).toEqual([]);
+  });
+
+  // TRC-3056: a lane's note is our own remark.
+  it("a lane's changed note counts at once and asks for no approval; another area does ask", () => {
+    const l = (over: object = {}) => ({ id: "l1", originPostcodeFrom: "10000", originPostcodeTo: "19999", destPostcodeFrom: "60000", destPostcodeTo: "69999", serviceKind: "ANY" as const, note: "daily", ...over });
+    const vetted = vettedOf({ ...good(), ...approvedAs, preferredLanes: [l()] });
+    const p = (lanes: ReturnType<typeof l>[]) => good({ ...approvedAs, vetted, preferredLanes: lanes });
+    expect(pendingChanges(vetted, vettedOf(p([l({ note: "weekly" })])))).toEqual([]);
+    expect(vettedProfile(p([l({ note: "weekly" })])).preferredLanes).toMatchObject([{ note: "weekly", destPostcodeFrom: "60000" }]);
+    expect(pendingChanges(vetted, vettedOf(p([l({ destPostcodeTo: "79999" })])))).toEqual(["preferred lanes"]);
   });
 
   it("an insurance end date typed earlier counts at once; a later one waits for a manager", () => {

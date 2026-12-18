@@ -6,9 +6,9 @@ import { useRouter } from "next/navigation";
 import { Input, type InputRef } from "antd";
 import { ScanOutlined } from "@ant-design/icons";
 import { useToast } from "@/lib/toast";
-import { useCreateWalkIn, type GateMovement } from "@/hooks/useGateLog";
+import { useCreateWalkIn, useRereadGateLists, type GateMovement } from "@/hooks/useGateLog";
 import { confirmLeave } from "@/app/warehouse/_lib/useUnsavedGuard";
-import { ScanBurst, containerHref, matchScanned, scanHref, scannedContainer, type ScanTarget } from "@/app/warehouse/_lib/scanner";
+import { ScanBurst, containerHref, matchScanned, scanHref, scanUnreadText, scannedContainer, type ScanTarget } from "@/app/warehouse/_lib/scanner";
 import { dialogOpen } from "@/app/warehouse/_lib/useWedgeScanner";
 import { errorMessage } from "../_lib/gate";
 import { btnInline } from "./job/fields";
@@ -29,15 +29,21 @@ import { CARD, CARD_TITLE, REF } from "@/styles/ui";
 // Floor mode (`target="floor"`, `large`): opens the floor screen, the box is 56 px tall, and it
 // takes the focus back whenever nothing else needs it (after a tap elsewhere). With `scannerMode`
 // the phone's on-screen keyboard stays hidden (a Bluetooth / built-in scanner still types).
+//
+// With the list not read (`unread`), nothing found says nothing about the truck: it is said so, the
+// list is read again and no walk-in is offered (WHC-2566).
 const nothingFocused = () => !document.activeElement || document.activeElement === document.body;
 export function ScanBox({
   movements,
+  unread = null,
   target = "gate",
   large = false,
   scannerMode = false,
   extra,
 }: {
   movements: GateMovement[];
+  /** Why `movements` is not the whole list: its read failed, or is still on its way. */
+  unread?: "failed" | "loading" | null;
   target?: ScanTarget;
   large?: boolean;
   scannerMode?: boolean;
@@ -47,8 +53,9 @@ export function ScanBox({
   const router = useRouter();
   const toast = useToast();
   const createWalkIn = useCreateWalkIn();
+  const reread = useRereadGateLists();
   const [value, setValue] = useState("");
-  const [result, setResult] = useState<{ q: string; matches: GateMovement[] } | null>(null);
+  const [result, setResult] = useState<{ q: string; matches: GateMovement[]; unread?: "failed" | "loading" | null } | null>(null);
   // A typed / scanned container number that matched: said as a position match is (W11).
   const [openingContainer, setOpeningContainer] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -102,7 +109,8 @@ export function ScanBox({
       if (confirmLeave()) router.push(scanHref(target, r.movement.id));
       else refocus();
     } else {
-      setResult({ q: r.kind === "many" ? used : q, matches: r.kind === "many" ? r.matches : [] });
+      setResult({ q: r.kind === "many" ? used : q, matches: r.kind === "many" ? r.matches : [], unread });
+      if (r.kind === "none" && unread === "failed") void reread();
       refocus();
     }
   };
@@ -123,7 +131,7 @@ export function ScanBox({
     }
   };
 
-  const status = openingContainer ? `Match — opening container ${openingContainer}` : !result ? "" : result.matches.length === 1 ? `Match — opening ${result.matches[0]!.positionRef || result.matches[0]!.gateRef}` : result.matches.length > 1 ? `${result.matches.length} matches for “${result.q}”` : `No match for “${result.q}”`;
+  const status = openingContainer ? `Match — opening container ${openingContainer}` : !result ? "" : result.matches.length === 1 ? `Match — opening ${result.matches[0]!.positionRef || result.matches[0]!.gateRef}` : result.matches.length > 1 ? `${result.matches.length} matches for “${result.q}”` : result.unread ? scanUnreadText(result.q, result.unread) : `No match for “${result.q}”`;
 
   return (
     <div data-scan-box className={large ? `${CARD} p-3` : `mt-4 ${CARD} px-4 py-3`}>
@@ -178,7 +186,7 @@ export function ScanBox({
           ))}
         </ul>
       )}
-      {result && result.matches.length === 0 && (
+      {result && result.matches.length === 0 && !result.unread && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-700">
           No match — an unannounced truck? Record a walk-in:
           <button type="button" className={large ? `${btnInline} !min-h-[48px] !px-3 !text-sm` : btnInline} disabled={creating} onClick={() => void walkIn("In")}>

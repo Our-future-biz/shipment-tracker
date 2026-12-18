@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { chargeableWaitingBlocks, claimAgainstState, closeState, decideManagerOnly, decideState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, extraChangeProblem, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, waitingText } from "./exceptions";
+import { chargeableWaitingBlocks, claimAgainstState, closeState, decideManagerOnly, decideState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, extraChangeProblem, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, openExceptionText, waitingText } from "./exceptions";
 
 describe("exception open / closed", () => {
+  it("does not say a Ready to bill consignment waits for it", () => {
+    expect(openExceptionText("DELIVERED")).toMatch(/keeps the consignment from Ready to bill/);
+    expect(openExceptionText("READY_TO_BILL")).toMatch(/Ready to bill already and stays so/);
+  });
+
   it("is open until decided and closed", () => {
     expect(isExceptionOpen({ decision: "PENDING", closedAt: null })).toBe(true);
     expect(isExceptionOpen({ decision: "ABSORB", closedAt: null })).toBe(true);

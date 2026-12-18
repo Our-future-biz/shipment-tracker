@@ -7,7 +7,7 @@ import { CUSTOMS_CLEARED } from "./customs";
 import { isDomestic } from "./direction";
 import { DEFAULT_FREE_DAYS, dayNo, pragueDate } from "./storage";
 import { customsClock, customsRegime, type CustomsClockInfo } from "./warehouseStockCustoms";
-import { isTripSource } from "./tripSource";
+import { isTripSource, tripWord } from "./tripSource";
 import { FLOOR_WRITE_LOST_EVENT } from "./correction";
 import { CUSTOMS_GATE, customsHolds, transitPassesCustoms } from "./overrideCustoms";
 import {
@@ -170,7 +170,7 @@ export function notArrivedReason(m: Item, today: string, now: Date): string | nu
   const leg = (m.transportLegs ?? []).find((l) => l.leg === "IN");
   if (leg && isTripSource(leg.source)) {
     const late = hoursSince(leg.gateTime, now);
-    if (late !== null && late >= TRIP_LATE_HOURS) return `Not arrived: trip ${leg.source.tripRef} due ${stampText(leg.gateTime)}`;
+    if (late !== null && late >= TRIP_LATE_HOURS) return `Not arrived: ${tripWord(leg.source)} ${leg.source.tripRef} due ${stampText(leg.gateTime)}`;
   }
   const passed = [dayOf(m.slot), ...m.subPositions.map((s) => dayOf(s.etw))].filter((d) => d && d < today).sort()[0];
   return passed ? `Not arrived: expected ${dayText(passed)}` : null;
@@ -324,7 +324,7 @@ export function recordSignals(m: Item, today: string, now: Date, ctx: RecordCont
     if (!isTripSource(leg.source) || dayOf(leg.gateTime) !== today) continue;
     if (leg.leg === "IN" ? !!m.gateIn : leg.leg === "OUT" ? !!(m.gateOut || m.impRelease) : true) continue;
     const ref = leg.source.tripRef;
-    if (!m.dockSlots.some((s) => liveSlot(s) && s.tripRef === ref)) out.push(attention(`Trip ${ref} today ${stampText(leg.gateTime).slice(-5)}, no dock slot`, 450));
+    if (!m.dockSlots.some((s) => liveSlot(s) && s.tripRef === ref)) out.push(attention(`${tripWord(leg.source) === "trip" ? "Trip" : "Booking"} ${ref} today ${stampText(leg.gateTime).slice(-5)}, no dock slot`, 450));
   }
 
   // History that needs a hand.

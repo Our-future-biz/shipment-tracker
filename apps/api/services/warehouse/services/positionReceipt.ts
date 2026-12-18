@@ -227,6 +227,23 @@ export function tallyMissing(
   );
 }
 
+/**
+ * Cargo that is not here yet, so nobody can ask for its release: inbound with no gate-in and no (draft) receipt; import that
+ * waits for its receipt or typed date, or whose container (`house`, a house received by its tally) is not at the gate.
+ * FCL cargo has no arrival of its own here and is never held by this. The web's notArrived (steps.ts) is the same rule.
+ */
+export function notArrived(
+  m: Parameters<typeof tallyMissing>[0] & { gateIn: Date | null; expDraft: Date | null; expReceipt: Date | null },
+  house: { tallyRequired: boolean; gateInAt: Date | null } | null,
+): boolean {
+  if (m.visit !== "výdej") return !m.gateIn && !m.expDraft && !m.expReceipt && !m.receivedAt;
+  if (house) return house.tallyRequired && !house.gateInAt && !m.receivedAt;
+  return (receiptMissing(m, false) && !m.gateIn) || tallyMissing(m, false);
+}
+
+/** Must match NOT_ARRIVED_NO_RELEASE on the web (gate-log/_lib/steps.ts). */
+export const NOT_ARRIVED_NO_RELEASE = "The cargo has not arrived yet — its release can be asked for once it is here";
+
 /** What such a position is told at the WH release. Must match tallyFirst on the web (gate-log/_lib/steps.ts). */
 export const tallyFirst = (containerNumber: string | null | undefined) =>
   `Not received yet — it came in container ${(containerNumber ?? "").trim()}: add it to that container and tick it off at the stripping tally, or record the Received in warehouse date`;

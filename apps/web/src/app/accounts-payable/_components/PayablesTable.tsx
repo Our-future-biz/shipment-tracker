@@ -11,7 +11,7 @@ import { formatAmount } from "@/lib/money";
 import { EMPTY, LINK, REF } from "@/styles/ui";
 import { PayableLines } from "./PayableLines";
 import { MarkPills } from "./MarkPills";
-import { haulierChip, haulierInvoiceHref, statusChip, type PayableRow } from "../_lib/payables";
+import { claimedOff, haulierChip, haulierInvoiceHref, statusChip, type PayableRow } from "../_lib/payables";
 import { shownColumns } from "@/lib/tableModel";
 
 // The invoices of a tab: one row per supplier invoice (D1), opened to its lines; Trucking's haulier invoices
@@ -151,9 +151,9 @@ const columns: ColumnsType<PayableRow> = [
             </Tooltip>
           )}
           {r.haulier.daysOverdue > 0 && <Pill tone="red">{`${r.haulier.daysOverdue} ${r.haulier.daysOverdue === 1 ? "day" : "days"} overdue`}</Pill>}
-          {r.haulier.claimed > 0 && (
-            <Tooltip title="Trucking nets a haulier's claims off the lines">
-              <Pill tone="amber">Claimed {formatAmount(r.haulier.claimed, r.haulier.currency)}</Pill>
+          {claimedOff(r.haulier) > 0 && (
+            <Tooltip title="Claims the haulier accepted, taken off what its invoice was checked against">
+              <Pill tone="amber">Claimed {formatAmount(claimedOff(r.haulier), r.haulier.currency)}</Pill>
             </Tooltip>
           )}
         </div>
