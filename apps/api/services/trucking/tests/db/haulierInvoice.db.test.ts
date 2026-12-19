@@ -75,3 +75,29 @@ describe("Entered in Pohoda by hand", () => {
     expect(back).toMatchObject({ pohodaExportedAt: null, pohodaByHandBy: null, version: marked!.version + 1 });
   });
 });
+
+describe("payments read back from the bank (Owl Council 4, step 8)", () => {
+  it("hands over what waits, what was noted by hand lately and what the entries paid - the company's own only", async () => {
+    const company = randomUUID();
+    const approved = { status: "APPROVED" as const, approvedAt: new Date(), approvedBy: "Jana" };
+    const [entryId, otherEntry] = [randomUUID(), randomUUID()];
+    const make = async (over: Partial<NewTruckingHaulierInvoiceRecord>, c = company) => (await insert(values(c, over))).invoice.id;
+    const toPay = await make(approved);
+    const open = await make({});
+    const byHand = await make({ ...approved, paidOn: "2026-11-20" });
+    const noted = await make({ ...approved, paidOn: "2026-11-21", paidBankEntryId: entryId });
+    await make({ ...approved, paidOn: "2026-11-01" });
+    await make({ ...approved, paidOn: "2026-11-21", paidBankEntryId: otherEntry });
+    await make({ status: "REJECTED", rejectedAt: new Date() });
+    await make(approved, randomUUID());
+    const ids = async (entries: string[]) => (await haulierInvoiceRepository.forBank(company, entries, "2026-11-10", 100)).map((r) => r.id);
+    expect(await ids([entryId])).toEqual([noted, toPay, open, byHand]);
+    expect(await ids([])).toEqual([toPay, open, byHand]);
+    expect((await inTx((tx) => haulierInvoiceRepository.lockBankEntry(tx, company, entryId))).map((r) => r.id)).toEqual([noted]);
+    expect(await inTx((tx) => haulierInvoiceRepository.lockBankEntry(tx, randomUUID(), entryId))).toEqual([]);
+  });
+
+  it("never keeps a bank entry on an invoice that is not paid", async () => {
+    await expect(insert(values(randomUUID(), { paidBankEntryId: randomUUID() }))).rejects.toThrow();
+  });
+});

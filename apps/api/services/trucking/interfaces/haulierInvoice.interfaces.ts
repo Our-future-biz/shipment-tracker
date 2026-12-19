@@ -92,7 +92,13 @@ export interface HaulierInvoice {
   /** Who rejected it (REJECTED), when and why; null otherwise */
   rejection: { byName: string; at: string; reason: string } | null;
   /** When it was paid (YYYY-MM-DD), who noted it and when; null while unpaid. Only an approved invoice is paid. */
-  payment: { paidOn: string; byName: string; at: string } | null;
+  payment: {
+    paidOn: string;
+    byName: string;
+    at: string;
+    /** The bank statement it was read back from, in words (Owl Council 4, step 8); null = noted by hand */
+    bank: string | null;
+  } | null;
   /**
    * Days past our due date today, of an approved invoice we still owe; 0 = not overdue. A credit note has nothing to
    * pay, and one whose payment is not tracked here may have been paid: neither is ever overdue.
@@ -178,6 +184,43 @@ export interface UnpaidHaulierInvoice {
   paymentTracked: boolean;
   /** A credit note not settled yet: what it gives back (totalGross is then below 0) */
   creditNote: boolean;
+}
+
+/**
+ * A haulier invoice or credit note as Invoicing matches a bank statement's money out to it (Owl Council 4, step 8:
+ * payments read back). `state`: to_pay = approved and not paid; not_approved = still open, so nothing should have been
+ * paid on it; by_hand = noted as paid by hand; noted = paid by one of the entries asked about.
+ */
+export interface BankPayableDocument {
+  id: string;
+  invoiceNumber: string;
+  haulierCustomerId: string;
+  haulierName: string;
+  creditNote: boolean;
+  issueDate: string;
+  dueDate: string | null;
+  /** With VAT, always positive (a credit note's is taken off) */
+  totalGross: number;
+  currency: "CZK" | "EUR";
+  bankAccount: string;
+  state: "to_pay" | "not_approved" | "by_hand" | "noted";
+  paidOn: string | null;
+  paidBy: string;
+  bankEntryId: string | null;
+  version: number;
+}
+
+/** An entry of a bank statement (money out) as Invoicing hands it over to be noted as a payment of haulier invoices. */
+export interface BankPaymentEntry {
+  id: string;
+  amount: number;
+  currency: string;
+  /** The day the bank booked it (YYYY-MM-DD): the day paid */
+  day: string;
+  /** The account the money went to, as the bank writes it; "" when the bank did not say */
+  account: string;
+  /** Which statement, in words: "Bank statement november.xml" */
+  text: string;
 }
 
 /**

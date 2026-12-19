@@ -23,10 +23,18 @@ export type EntryStatus = "proposed" | "no_match" | "confirmed" | "ignored" | "n
 export interface EntryFacts {
   status: EntryStatus;
   credit: boolean;
+  /** Money out: what it is to Trucking's haulier invoices (Owl Council 4, step 8) */
+  haulier?: { state: "noted" | "waiting" | "by_hand" | "none" } | null;
 }
+
+/** Money out that seems to pay haulier invoices: a manager confirms it or sets it aside. */
+export const isHaulierOpen = (e: EntryFacts): boolean => !e.credit && e.status === "not_incoming" && e.haulier?.state === "waiting";
 
 /** The entry's state in words. Money out (and a reversal) is never a customer's payment. */
 export function entryStatusLabel(e: EntryFacts): string {
+  if (isHaulierOpen(e)) return "Haulier payment to confirm";
+  if (!e.credit && e.status === "not_incoming" && e.haulier?.state === "noted") return "Haulier paid";
+  if (!e.credit && e.status === "not_incoming" && e.haulier?.state === "by_hand") return "Haulier paid, noted by hand";
   if (e.status === "not_incoming") return e.credit ? "Not a customer payment (a reversal)" : "Money out (not a customer payment)";
   if (e.status === "proposed") return "To confirm";
   if (e.status === "no_match") return "No invoice found";
@@ -35,6 +43,8 @@ export function entryStatusLabel(e: EntryFacts): string {
 }
 
 export function entryStatusTone(e: EntryFacts): PillTone {
+  if (isHaulierOpen(e)) return "indigo";
+  if (!e.credit && e.status === "not_incoming" && e.haulier?.state === "noted") return "green";
   if (e.status === "proposed") return "indigo";
   if (e.status === "no_match") return "amber";
   if (e.status === "confirmed") return "green";
@@ -57,14 +67,14 @@ export const ENTRY_TABS: { key: EntryTab; label: string; dividerBefore?: boolean
 /** Whether an entry is listed under a tab. */
 export function inEntryTab(e: EntryFacts, tab: EntryTab): boolean {
   if (tab === "all") return true;
-  if (tab === "decide") return isOpenEntry(e);
+  if (tab === "decide") return isOpenEntry(e) || isHaulierOpen(e);
   if (tab === "confirmed") return e.status === "confirmed";
   if (tab === "ignored") return e.status === "ignored";
   return e.status === "not_incoming" || !e.credit;
 }
 
 /** The tab a statement opens on: To decide while something waits, else All. */
-export const firstEntryTab = (entries: readonly EntryFacts[]): EntryTab => (entries.some(isOpenEntry) ? "decide" : "all");
+export const firstEntryTab = (entries: readonly EntryFacts[]): EntryTab => (entries.some((e) => isOpenEntry(e) || isHaulierOpen(e)) ? "decide" : "all");
 
 /** "01.11.2026 – 30.11.2026"; one day once; "—" for none. */
 export function periodText(from: string | null, to: string | null): string {
@@ -201,6 +211,33 @@ export function checkAllocations(entry: EntryMoney & { currency: string }, rows:
 /** Setting an entry aside needs a reason (the server's words). */
 export const ignoreProblem = (reason: string): string => (reason.trim().length < MIN_REASON ? "Say why this entry is set aside" : "");
 
+export const haulierInvoicePath = (id: string) => `/trucking/haulier-invoices/${id}`;
+
+/**
+ * The haulier documents shown at once: those that fit the payment. All of them when nothing fits; none of the others
+ * when the payment names an invoice that is not approved - that one is what it paid.
+ */
+export const haulierShownFirst = (h: { candidates: readonly { id: string }[]; suggested: readonly string[]; notApproved: readonly unknown[] }): ReadonlySet<string> =>
+  new Set(h.suggested.length || h.notApproved.length ? h.suggested : h.candidates.map((c) => c.id));
+
+export interface HaulierCheck {
+  /** Why it cannot be confirmed as it is ("" when it can) */
+  problem: string;
+  /** The invoices chosen less the credit notes */
+  total: number;
+  /** What was paid less that: below 0 = less was paid. Not a refusal: the server then asks for a reason */
+  off: number;
+  items: { id: string; version: number }[];
+}
+
+/** The haulier documents ticked as paid by an entry of `amount`. */
+export function haulierCheck(amount: number, documents: readonly { id: string; version: number; total: number; creditNote: boolean }[], chosen: readonly string[]): HaulierCheck {
+  const picked = documents.filter((d) => chosen.includes(d.id));
+  const totalCents = picked.reduce((sum, d) => sum + (d.creditNote ? -cents(d.total) : cents(d.total)), 0);
+  const problem = !picked.length ? "Choose at least one haulier invoice this payment pays" : totalCents <= 0 ? "The credit notes chosen are not less than the invoices" : "";
+  return { problem, total: totalCents / 100, off: (cents(amount) - totalCents) / 100, items: picked.map((d) => ({ id: d.id, version: d.version })) };
+}
+
 /** Why a chosen file is not sent ("" when it is): a CAMT.053 statement is an .xml file of at most 10 MB. */
 export function fileProblem(file: { name: string; size: number }): string {
   if (!/\.xml$/i.test(file.name)) return "Choose the bank's CAMT.053 statement: an .xml file";
@@ -210,9 +247,10 @@ export function fileProblem(file: { name: string; size: number }): string {
 }
 
 /** The counts of a statement in words: "3 to decide · 5 confirmed · 1 set aside · 4 money out (not customer payments)". */
-export function countsText(c: { toDecide: number; confirmed: number; ignored: number; notIncoming: number; seenBefore: number }): string {
+export function countsText(c: { toDecide: number; confirmed: number; ignored: number; notIncoming: number; seenBefore: number; hauliersToDecide?: number }): string {
   const parts = [
     c.toDecide ? `${c.toDecide} to decide` : "",
+    c.hauliersToDecide ? `${c.hauliersToDecide} haulier ${c.hauliersToDecide === 1 ? "payment" : "payments"} to confirm` : "",
     c.confirmed ? `${c.confirmed} confirmed` : "",
     c.ignored ? `${c.ignored} set aside` : "",
     c.notIncoming ? `${c.notIncoming} money out (not customer payments)` : "",

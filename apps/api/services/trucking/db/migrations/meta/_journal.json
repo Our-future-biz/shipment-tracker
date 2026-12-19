@@ -120,6 +120,13 @@
       "when": 1797688108524,
       "tag": "0016_failed_next_step",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797690691905,
+      "tag": "0017_paid_from_bank",
+      "breakpoints": true
     }
   ]
 }

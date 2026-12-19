@@ -1625,6 +1625,7 @@ export namespace invoicing {
             this.bankStatementIgnore = this.bankStatementIgnore.bind(this)
             this.bankStatementImport = this.bankStatementImport.bind(this)
             this.bankStatementList = this.bankStatementList.bind(this)
+            this.bankStatementPayHauliers = this.bankStatementPayHauliers.bind(this)
             this.creditNoteRequestDecide = this.creditNoteRequestDecide.bind(this)
             this.creditNoteRequestForMe = this.creditNoteRequestForMe.bind(this)
             this.creditNoteRequestList = this.creditNoteRequestList.bind(this)
@@ -1743,6 +1744,12 @@ export namespace invoicing {
         public async bankStatementIgnore(id: string, entryId: string, params: controllers.IgnoreRequest): Promise<interfaces.BankStatementDetailResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/receivables/bank-statements/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/ignore`, JSON.stringify(params))
+            return await resp.json() as interfaces.BankStatementDetailResponse
+        }
+
+        public async bankStatementPayHauliers(id: string, entryId: string, params: controllers.HaulierPaymentRequest): Promise<interfaces.BankStatementDetailResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/receivables/bank-statements/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/haulier-payment`, JSON.stringify(params))
             return await resp.json() as interfaces.BankStatementDetailResponse
         }
 
@@ -12233,6 +12240,21 @@ export namespace controllers {
         fileName: string
     }
 
+    export interface HaulierPaymentRequest {
+        /**
+         * The haulier invoices it paid, and the credit notes taken off it, each with the version the manager saw
+         */
+        items: {
+            id: string
+            version: number
+        }[]
+
+        /**
+         * Asked for when something is against the payment (the refusal's payReasons): why it is noted all the same
+         */
+        reason?: string
+    }
+
     export interface IgnoreRequest {
         version: number
         reason: string
@@ -17461,6 +17483,11 @@ export namespace interfaces {
         ignored: number
         notIncoming: number
         /**
+         * Money out that seems to pay haulier invoices and waits for a manager; 0 when Trucking could not be read
+         */
+        hauliersToDecide: number
+
+        /**
          * Entries of this file that were read before from another file (shown under this one, decided there)
          */
         seenBefore: number
@@ -17484,7 +17511,73 @@ export namespace interfaces {
          */
         candidatesCapped: boolean
 
+        /**
+         * False: there is money out and Trucking could not be read just now, so nothing says whether it paid haulier invoices
+         */
+        hauliersRead: boolean
+
+        /**
+         * More haulier invoices wait than the matching looked at
+         */
+        hauliersCapped: boolean
+
         today: string
+    }
+
+    /**
+     * A haulier's invoice or credit note money out may have paid, as Trucking has it now.
+     */
+    export interface BankEntryHaulierDocument {
+        id: string
+        number: string
+        haulier: string
+        creditNote: boolean
+        dueDate: string | null
+        /**
+         * With VAT; a credit note's is taken off the payment
+         */
+        total: number
+
+        currency: string
+        /**
+         * Why it was proposed
+         */
+        reasons: string[]
+
+        /**
+         * Noted as paid: the day and who noted it
+         */
+        paidOn: string | null
+
+        paidBy: string
+        /**
+         * The invoice's version: sent back on confirm
+         */
+        version: number
+    }
+
+    /**
+     * Money out as a payment of haulier invoices. What is paid is kept in Trucking, on the invoice; this is how it stands now.
+     */
+    export interface BankEntryHaulierItem {
+        /**
+         * noted: the payment of `noted`; waiting: a manager confirms; by_hand: `byHand` were noted as paid by hand already; none: nothing of a haulier's
+         */
+        state: "noted" | "waiting" | "by_hand" | "none"
+
+        candidates: BankEntryHaulierDocument[]
+        /**
+         * The candidates that fit the payment best (ids): ticked for the manager to check
+         */
+        suggested: string[]
+
+        /**
+         * Named in the payment but not approved in Trucking: they should not have been paid yet
+         */
+        notApproved: BankEntryHaulierDocument[]
+
+        byHand: BankEntryHaulierDocument[]
+        noted: BankEntryHaulierDocument[]
     }
 
     export interface BankStatementEntryItem {
@@ -17514,6 +17607,11 @@ export namespace interfaces {
 
         allocations: BankEntryAllocationItem[]
         /**
+         * Money out only, and only when Trucking was read; null otherwise
+         */
+        haulier: BankEntryHaulierItem | null
+
+        /**
          * Confirmed: the amount not put on any invoice (an overpayment, money for something else). Reopened: what is free to
          * confirm again (the entry's amount less its payments not taken back).
          */
@@ -17540,6 +17638,11 @@ export namespace interfaces {
 
     export interface BankStatementListResponse {
         statements: BankStatementSummary[]
+        /**
+         * False: Trucking could not be read just now, so hauliersToDecide is not known
+         */
+        hauliersRead: boolean
+
         canAct: boolean
     }
 
@@ -23599,6 +23702,10 @@ export namespace interfaces {
             paidOn: string
             byName: string
             at: string
+            /**
+             * The bank statement it was read back from, in words; null = noted by hand
+             */
+            bank: string | null
         } | null
 
         /**

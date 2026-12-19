@@ -7,6 +7,8 @@ import {
   fileProblem,
   firstEntryTab,
   freeAmount,
+  haulierCheck,
+  haulierShownFirst,
   ignoreProblem,
   inEntryTab,
   isOpenEntry,
@@ -151,5 +153,33 @@ describe("files and reasons", () => {
   it("needs a reason to set aside", () => {
     expect(ignoreProblem(" ab ")).toBe("Say why this entry is set aside");
     expect(ignoreProblem("Our own transfer")).toBe("");
+  });
+});
+
+describe("money out that paid hauliers (Owl Council 4, step 8)", () => {
+  const out = (state: "noted" | "waiting" | "by_hand" | "none") => ({ status: "not_incoming" as const, credit: false, haulier: { state } });
+  it("waits under To decide, and says what it is", () => {
+    expect(inEntryTab(out("waiting"), "decide")).toBe(true);
+    expect(inEntryTab(out("waiting"), "out")).toBe(true);
+    expect(inEntryTab(out("noted"), "decide")).toBe(false);
+    expect(firstEntryTab([out("none"), out("waiting")])).toBe("decide");
+    expect(["waiting", "noted", "by_hand", "none"].map((s) => entryStatusLabel(out(s as "noted")))).toEqual(["Haulier payment to confirm", "Haulier paid", "Haulier paid, noted by hand", "Money out (not a customer payment)"]);
+    expect(entryStatusLabel({ ...out("waiting"), status: "ignored" })).toBe("Set aside");
+  });
+  it("shows what fits first, all of them when nothing fits", () => {
+    const candidates = [{ id: "a" }, { id: "b" }];
+    expect([...haulierShownFirst({ candidates, suggested: ["a"], notApproved: [] })]).toEqual(["a"]);
+    expect([...haulierShownFirst({ candidates, suggested: [], notApproved: [] })]).toEqual(["a", "b"]);
+    expect([...haulierShownFirst({ candidates, suggested: [], notApproved: [{}] })]).toEqual([]);
+  });
+  it("adds up what is ticked, credit notes taken off, and says what is missing", () => {
+    const docs = [
+      { id: "a", version: 2, total: 12100.1, creditNote: false },
+      { id: "c", version: 1, total: 1000, creditNote: true },
+    ];
+    expect(haulierCheck(11100.1, docs, ["a", "c"])).toEqual({ problem: "", total: 11100.1, off: 0, items: [{ id: "a", version: 2 }, { id: "c", version: 1 }] });
+    expect(haulierCheck(12000, docs, ["a"])).toMatchObject({ problem: "", off: -100.1 });
+    expect(haulierCheck(12000, docs, []).problem).toMatch(/at least one/);
+    expect(haulierCheck(1000, docs, ["c"]).problem).toMatch(/not less/);
   });
 });

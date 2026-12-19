@@ -86,6 +86,10 @@ export const truckingHaulierInvoiceTable = pgTable(
     paidAt: timestamp("paid_at", { withTimezone: true }),
     paidByUserId: uuid("paid_by_user_id"),
     paidBy: text("paid_by"),
+    // The bank statement entry (Invoicing's) its payment was read back from, and which statement, in words (Owl
+    // Council 4, step 8); null = noted by hand. Taking the payment back clears both, so the entry waits again.
+    paidBankEntryId: uuid("paid_bank_entry_id"),
+    paidBankText: text("paid_bank_text"),
     fileName: text("file_name"),
     fileContentType: text("file_content_type"),
     fileSizeBytes: integer("file_size_bytes"),
@@ -106,6 +110,7 @@ export const truckingHaulierInvoiceTable = pgTable(
       .where(sql`deleted_at IS NULL AND status <> 'REJECTED'`),
     index("trucking_haulier_invoice_haulier_idx").on(table.companyId, table.haulierCustomerId, table.issueDate),
     index("trucking_haulier_invoice_status_idx").on(table.companyId, table.status),
+    index("trucking_haulier_invoice_bank_entry_idx").on(table.companyId, table.paidBankEntryId).where(sql`paid_bank_entry_id IS NOT NULL`),
     index("trucking_haulier_invoice_credits_idx").on(table.companyId, table.creditsInvoiceId).where(sql`credits_invoice_id IS NOT NULL`),
     foreignKey({ name: "trucking_haulier_invoice_credits_fk", columns: [table.creditsInvoiceId], foreignColumns: [table.id] }).onDelete("restrict"),
     // A credit note, and only a credit note, names the invoice it gives part of back.
@@ -120,6 +125,7 @@ export const truckingHaulierInvoiceTable = pgTable(
     check("trucking_haulier_invoice_rejected_check", sql`(${table.status} = 'REJECTED') = (${table.rejectedAt} IS NOT NULL)`),
     // Only an approved invoice is paid: payment is never noted on one that may not be paid.
     check("trucking_haulier_invoice_paid_check", sql`${table.paidOn} IS NULL OR ${table.status} = 'APPROVED'`),
+    check("trucking_haulier_invoice_bank_entry_check", sql`${table.paidBankEntryId} IS NULL OR ${table.paidOn} IS NOT NULL`),
   ],
 );
 

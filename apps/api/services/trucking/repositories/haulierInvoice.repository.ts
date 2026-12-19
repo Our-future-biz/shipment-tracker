@@ -530,6 +530,44 @@ class HaulierInvoiceRepository {
       .limit(limit);
   }
 
+  // ---- payments read back from the bank (Owl Council 4, step 8) -------------------------------------
+
+  /**
+   * What a bank statement's money out may have paid: every document approved and not paid or still open, those noted as
+   * paid by hand on or after `handSince`, and those the entries paid. The soonest due first, at most `limit`.
+   */
+  async forBank(companyId: string, entryIds: string[], handSince: string, limit: number): Promise<TruckingHaulierInvoiceRecord[]> {
+    const mine = and(eq(i.companyId, companyId), isNull(i.deletedAt));
+    const [unpaid, byHand, ...noted] = await Promise.all([
+      db
+        .select()
+        .from(i)
+        .where(and(mine, isNull(i.paidOn), inArray(i.status, ["APPROVED", ...OPEN])))
+        .orderBy(sql`${i.status} = 'APPROVED' DESC`, sql`${i.dueDate} ASC NULLS LAST`, asc(i.id))
+        .limit(limit),
+      db
+        .select()
+        .from(i)
+        .where(and(mine, gte(i.paidOn, handSince), isNull(i.paidBankEntryId)))
+        .orderBy(desc(i.paidOn), asc(i.id))
+        .limit(limit),
+      ...Array.from({ length: Math.ceil(entryIds.length / 5000) }, (_, k) =>
+        db
+          .select()
+          .from(i)
+          .where(and(mine, inArray(i.paidBankEntryId, entryIds.slice(k * 5000, (k + 1) * 5000))))
+          .orderBy(asc(i.invoiceNumber), asc(i.id)),
+      ),
+    ]);
+    return [...noted.flat(), ...unpaid, ...byHand];
+  }
+
+  /** Holds the bank entry until the transaction ends, and answers the documents it paid already: an entry is noted once. */
+  async lockBankEntry(tx: Tx, companyId: string, entryId: string): Promise<TruckingHaulierInvoiceRecord[]> {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`trucking-bank-entry:${companyId}:${entryId}`}))`);
+    return tx.select().from(i).where(and(eq(i.companyId, companyId), isNull(i.deletedAt), eq(i.paidBankEntryId, entryId)));
+  }
+
   // ---- what a haulier may invoice ---------------------------------------------------------------
 
   /** The haulier's done, priced, not cancelled trips that no approved invoice has billed yet. */

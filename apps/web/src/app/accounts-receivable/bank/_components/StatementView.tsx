@@ -14,7 +14,8 @@ import { EntryCard } from "./EntryCard";
 
 // One bank statement: what was read from the file and its entries. Money in still to decide shows the invoices it may
 // pay (worked out again at each read from the invoices owed now); a manager puts it on one or several and confirms,
-// or sets it aside with a reason. Decided entries say who decided and when; money out is shown for the record only.
+// or sets it aside with a reason. Decided entries say who decided and when; money out waits too
+// when it seems to pay haulier invoices (Owl Council 4, step 8), all other money out is shown for the record only.
 
 const PAGE_SIZE = 25;
 
@@ -103,12 +104,15 @@ export function StatementView({ id, onBack, onOpen }: { id: string; onBack: () =
 
       <div className={HINT}>
         The file itself is not kept: only what was read from it. A payment is noted only when a manager confirms it, on the day the bank booked it, with the bank&apos;s
-        reference; each amount at most what is left to pay on its invoice, together at most the payment.
+        reference; each amount at most what is left to pay on its invoice, together at most the payment. Money out that seems to pay haulier invoices waits here too: confirmed, it
+        is noted on them in Trucking.
         {!canAct && " Only a manager confirms a payment or sets an entry aside."}
       </div>
       {data.candidatesCapped && (
         <Alert type="warning" showIcon message="More invoices are owed than the matching looked at: an invoice may be missing from the proposals. Choose it under “Another invoice”." />
       )}
+      {!data.hauliersRead && <Alert type="warning" showIcon message="Trucking could not be read just now: which money out paid haulier invoices is not shown. Open the statement again in a moment." />}
+      {data.hauliersCapped && <Alert type="warning" showIcon message="More haulier invoices wait to be paid than the matching looked at: note one that is not proposed on the invoice itself." />}
       {query.isError && <Alert type="warning" showIcon message={`Could not read the statement again: ${apiErrorMessage(query.error)}. What is shown may be out of date.`} />}
 
       <div className="flex flex-col gap-3">

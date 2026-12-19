@@ -12,6 +12,7 @@ import { businessDateTime, formatDate } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { BTN, BTN_PRIMARY, CARD, EMPTY, HINT, ICON_BTN_DANGER, LABEL_TEXT, LINK, REF, TD, TEXTAREA, TH } from "@/styles/ui";
 import { amountText } from "../../_lib/receivables";
+import { HaulierFacts, HaulierPaymentForm } from "./HaulierPayment";
 import { FieldProblem } from "../../_components/ReceivableActions";
 import {
   addAllocation,
@@ -20,6 +21,7 @@ import {
   entryStatusTone,
   freeAmount,
   ignoreProblem,
+  isHaulierOpen,
   isOpenEntry,
   MIN_REASON,
   prefillAllocations,
@@ -30,7 +32,8 @@ import {
 
 // One entry of a bank statement: what the bank says about it, and what was decided. Money in still to decide shows
 // the invoices it may pay; a manager puts it on them (the best one is filled in, never confirmed by itself) and
-// confirms, or sets it aside with a reason. Money out is greyed: it is never a customer's payment.
+// confirms, or sets it aside with a reason. Money out is greyed: it is never a customer's payment - unless it paid
+// haulier invoices (HaulierPayment).
 
 const choiceOf = (c: BankEntryCandidate): InvoiceChoice => ({ invoiceId: c.invoiceId, number: c.number, customer: c.customer, currency: c.currency, leftToPay: c.leftToPay, version: c.version });
 
@@ -364,7 +367,9 @@ export function EntryCard({
   owedLoading: boolean;
   onOpenStatement: (id: string) => void;
 }) {
-  const out = !entry.credit || entry.status === "not_incoming";
+  const haulier = entry.haulier && entry.haulier.state !== "none" ? entry.haulier : null;
+  const out = (!entry.credit || entry.status === "not_incoming") && !haulier;
+  const haulierOpen = isHaulierOpen(entry);
   const open = isOpenEntry(entry);
   const elsewhere = entry.firstReadIn;
   return (
@@ -376,10 +381,12 @@ export function EntryCard({
           <button type="button" onClick={() => onOpenStatement(elsewhere.statementId)} className={`bg-transparent border-0 p-0 cursor-pointer ${LINK}`}>
             {elsewhere.fileName || "another statement"}
           </button>
-          , read first: {open ? "decide it there." : "it was decided there."}
+          , read first: {open || haulierOpen ? "decide it there." : haulier || entry.credit ? "it was decided there." : "it is kept there."}
         </div>
       )}
       <Decision entry={entry} />
+      {haulier && <HaulierFacts haulier={haulier} currency={entry.currency} />}
+      {haulier && haulierOpen && !elsewhere && canAct && <HaulierPaymentForm key={haulier.candidates.map((c) => `${c.id}:${c.version}`).join()} statementId={statementId} entry={entry} haulier={haulier} />}
       {entry.reopened && (
         <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-[13px] text-slate-700 flex flex-col gap-1">
           <div>

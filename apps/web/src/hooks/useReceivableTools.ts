@@ -3,8 +3,10 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, isNotFound } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api";
+import { payReasonsOf } from "@/lib/payReasons";
 import { CREDIT_REREAD_MS, receivableKeys } from "./useReceivables";
 import { salesManagersKeys } from "./salesQueryKeys";
+import { invalidateAfterHaulierInvoiceWrite } from "./truckingRefresh";
 
 // Finance → Accounts Receivable's tools (step 7): bank statements, month-end, the export to Pohoda and the reminder
 // settings. Their keys sit under receivableKeys.all, so a payment noted anywhere reads them again too. Nothing here
@@ -14,6 +16,8 @@ export type BankStatementList = interfaces.BankStatementListResponse;
 export type BankStatementSummary = interfaces.BankStatementSummary;
 export type BankStatementDetail = interfaces.BankStatementDetailResponse;
 export type BankStatementEntry = interfaces.BankStatementEntryItem;
+export type BankHaulierItem = interfaces.BankEntryHaulierItem;
+export type BankHaulierDocument = interfaces.BankEntryHaulierDocument;
 export type BankEntryCandidate = interfaces.BankEntryCandidateItem;
 export type ReceivablesAsAt = interfaces.ReceivablesAsAtResponse;
 export type ReceivableAsAtRow = interfaces.ReceivableAsAtRow;
@@ -149,7 +153,18 @@ export const useBankEntryActions = () => {
     mutationFn: ({ statementId, entry, reason }: EntryTarget & { reason: string }) => api.invoicing.bankStatementIgnore(statementId, entry.id, { version: entry.version, reason }),
     onSettled: (data, _e, vars) => settleBankIgnore(queryClient, data, vars.statementId),
   });
-  return { confirm, ignore, pending: confirm.isPending || ignore.isPending };
+  // Money out as the payment of haulier invoices: noted in Trucking, so its lists and What we owe are read again too.
+  const payHauliers = useMutation({
+    mutationFn: ({ statementId, entry, items, reason }: EntryTarget & { items: { id: string; version: number }[]; reason?: string }) =>
+      api.invoicing.bankStatementPayHauliers(statementId, entry.id, { items, reason }),
+    onSettled: (data, err, vars) => {
+      // Refused for want of a reason: nothing changed, and the form stays as it is.
+      if (payReasonsOf(err)) return;
+      settleEntry(queryClient, data, vars.statementId);
+      void invalidateAfterHaulierInvoiceWrite(queryClient);
+    },
+  });
+  return { confirm, ignore, payHauliers, pending: confirm.isPending || ignore.isPending || payHauliers.isPending };
 };
 
 // ── Month-end ──

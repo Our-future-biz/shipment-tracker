@@ -164,6 +164,8 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
   return {
     haulierInvoiceRepository: {
       paymentTrackingSince: vi.fn(async () => trackingSince.value),
+      lockBankEntry: vi.fn(async (_tx: unknown, _c: string, entryId: string) => mem.invoices.filter((i) => i.paidBankEntryId === entryId)),
+      forBank: vi.fn(async () => mem.invoices),
       viewCounts: vi.fn(async () => ({ toPay: 0, overdue: 0, notInPohoda: 0 })),
       lockHaulier: vi.fn(async () => undefined),
       findByNumber: vi.fn(async (_tx: unknown, _c: string, h: string, key: string, except?: string) =>
@@ -629,6 +631,43 @@ describe("approve and reject", () => {
     expect(back.payment).toBeNull();
     expect(mem.events.at(-1)).toMatchObject({ kind: "haulier_invoice_unpaid", payload: { reason: "Noted on the wrong invoice" } });
     await expect(haulierInvoiceService.markUnpaid(manager, inv.id, "Again")).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  it("a bank entry is noted once on the invoices it paid, with the statement; another amount or account asks for a reason (Owl Council 4, step 8)", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/211" }));
+    const entry = { id: "7f3b1c2d-0000-4000-8000-000000000001", amount: inv.totalGross, currency: "CZK", day: "2026-10-20", account: inv.bankAccount, text: "Bank statement november.xml" };
+    const items = [{ id: inv.id, version: inv.version }];
+    await expect(haulierInvoiceService.paidFromBank(user, entry, items)).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(haulierInvoiceService.paidFromBank(manager, { ...entry, currency: "EUR" }, items)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("in CZK, the payment in EUR") });
+    await expect(haulierInvoiceService.paidFromBank(manager, { ...entry, day: "2026-10-09" }, items)).rejects.toMatchObject({ message: expect.stringContaining("FV 2026/211: The day it was paid cannot be before") });
+    await expect(haulierInvoiceService.paidFromBank(manager, entry, [{ id: inv.id, version: inv.version + 1 }])).rejects.toMatchObject({ code: "aborted" });
+
+    const odd = await haulierInvoiceService.paidFromBank(manager, { ...entry, amount: entry.amount - 100, account: "2000145399/0800" }, items);
+    expect(odd).toMatchObject({ noted: false, reasons: [expect.stringContaining("100.00 CZK less was paid"), expect.stringContaining("The money went to account 2000145399/0800")] });
+    expect((await haulierInvoiceService.get(user, inv.id)).payment).toBeNull();
+
+    expect(await haulierInvoiceService.paidFromBank(manager, entry, items)).toEqual({ noted: true, reasons: [] });
+    expect((await haulierInvoiceService.get(user, inv.id)).payment).toMatchObject({ paidOn: "2026-10-20", bank: "Bank statement november.xml" });
+    expect(mem.events.at(-1)).toMatchObject({ kind: "haulier_invoice_paid", payload: { summary: expect.stringContaining("(Bank statement november.xml)") } });
+    // The same again is done already; another invoice on the same entry is not.
+    const events = mem.events.length;
+    expect(await haulierInvoiceService.paidFromBank(manager, entry, items)).toEqual({ noted: true, reasons: [] });
+    expect(mem.events).toHaveLength(events);
+
+    // Taken back on the invoice, the entry is free again.
+    expect((await haulierInvoiceService.markUnpaid(manager, inv.id, "Wrong invoice")).payment).toBeNull();
+    expect(mem.invoices.find((i) => i.id === inv.id)).toMatchObject({ paidBankEntryId: null, paidBankText: null });
+    const now = await haulierInvoiceService.get(user, inv.id);
+    expect(await haulierInvoiceService.paidFromBank(manager, { ...entry, amount: entry.amount - 100 }, [{ id: inv.id, version: now.version }], "The bank kept its fee")).toMatchObject({ noted: true });
+    expect(mem.events.at(-1)).toMatchObject({ payload: { reason: "The bank kept its fee", summary: expect.stringContaining("although: The bank paid") } });
+  });
+
+  it("an entry that paid one invoice already is refused for another", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/212" }));
+    const id = "7f3b1c2d-0000-4000-8000-000000000002";
+    mem.invoices.push({ ...mem.invoices.find((i) => i.id === inv.id)!, id: "7f3b1c2d-0000-4000-8000-000000000099", invoiceNumber: "FV 2026/OLD", paidOn: "2026-10-20", paidBankEntryId: id });
+    const entry = { id, amount: inv.totalGross, currency: "CZK", day: "2026-10-20", account: "", text: "Bank statement x.xml" };
+    await expect(haulierInvoiceService.paidFromBank(manager, entry, [{ id: inv.id, version: inv.version }])).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("noted on FV 2026/OLD already") });
   });
 
   it("says an approved invoice from before payments were noted here is not tracked, until it is marked paid (K2)", async () => {

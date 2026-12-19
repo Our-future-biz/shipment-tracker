@@ -9,6 +9,7 @@ import { DownloadOutlined } from "@ant-design/icons";
 import { apiErrorMessage, isNotFound } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDate, businessDateTime, businessToday } from "@/lib/date";
+import { payReasonsOf } from "@/lib/payReasons";
 import { useToast } from "@/lib/toast";
 import { useHaulier } from "@/hooks/useTrucking";
 import { fetchHaulierInvoiceFile, useHaulierInvoice, type HaulierInvoiceLine } from "@/hooks/useTruckingMoney";
@@ -35,7 +36,6 @@ import {
   invoiceDecisionState,
   overdueText,
   payReasonProblem,
-  payReasonsOf,
   paymentState,
   resaveRequest,
   resaveState,
@@ -396,7 +396,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
             className="mt-3"
             type="success"
             showIcon
-            message={`${credit ? "Settled" : "Paid"} on ${formatDate(inv.payment.paidOn)}${inv.payment.byName ? `, noted by ${inv.payment.byName}` : ""}${inv.payment.at ? ` on ${businessDateTime(inv.payment.at)}` : ""}`}
+            message={`${credit ? "Settled" : "Paid"} on ${formatDate(inv.payment.paidOn)}${inv.payment.byName ? `, noted by ${inv.payment.byName}` : ""}${inv.payment.at ? ` on ${businessDateTime(inv.payment.at)}` : ""}${inv.payment.bank ? ` · ${inv.payment.bank}` : ""}`}
           />
         )}
 
@@ -632,7 +632,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
           <p className="mt-0 text-[13px] text-slate-600">
             {credit
               ? `${formatMoney(inv.totalGross, inv.currency)} given back by ${inv.haulierName}: the day it was paid back, or taken off a payment to the haulier. Your name and the time are kept.`
-              : `${formatMoney(inv.totalGross, inv.currency)} to ${inv.haulierName} — the day the payment went. Your name and the time are kept.`}
+              : `${formatMoney(inv.totalGross, inv.currency)} to ${inv.haulierName} — the day the payment went. Your name and the time are kept. A payment is also read back from the bank: Finance → Accounts Receivable → Bank statements.`}
           </p>
           {credit && inv.creditsInvoice && <CreditSettleHint invoiceId={inv.creditsInvoice.id} />}
           <DatePicker

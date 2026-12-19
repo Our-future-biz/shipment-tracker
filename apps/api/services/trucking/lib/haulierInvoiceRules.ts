@@ -811,3 +811,20 @@ export function cleanReason(v: unknown, what: string): string {
   if (s.length < 3 || s.length > MAX_REASON) throw bad(`Give a reason for the ${what} (3 to ${MAX_REASON} characters)`);
   return s;
 }
+
+// ---- payments read back from the bank (Owl Council 4, step 8) ---------------------------------------
+
+/** What the bank paid is not what the documents come to (invoices less credit notes); null when it is, to the cent. */
+export function bankSumReason(documents: number, paid: number, currency: string): string | null {
+  const off = Math.round((paid - documents) * 100) / 100;
+  if (off === 0) return null;
+  return `The bank paid ${paid.toFixed(2)} ${currency}, the invoices chosen come to ${documents.toFixed(2)} ${currency}: ${Math.abs(off).toFixed(2)} ${currency} ${off < 0 ? "less" : "more"} was paid`;
+}
+
+/** The money went to another account than the invoice's; null when it is the same, or the bank did not name one the app can read. */
+export function bankAccountReason(paidTo: string, invoiceAccount: string): string | null {
+  const to = normaliseBankAccount(paidTo);
+  const asked = normaliseBankAccount(invoiceAccount);
+  if (!to || !asked || to === asked) return null;
+  return `The money went to account ${to}, the invoice asks for ${asked}`;
+}

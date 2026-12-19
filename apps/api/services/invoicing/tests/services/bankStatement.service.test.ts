@@ -14,6 +14,8 @@ const repo = vi.hoisted(() => ({
   fileNames: vi.fn(),
   confirm: vi.fn(),
   ignore: vi.fn(),
+  ignoreOutgoing: vi.fn(),
+  outgoingSince: vi.fn(),
   takenBack: vi.fn(),
   takenBackKinds: vi.fn(),
 }));
@@ -24,6 +26,8 @@ const followups = vi.hoisted(() => ({ deliverInvoiceFollowups: vi.fn() }));
 vi.mock("../../services/invoiceFollowups.service", () => followups);
 const users = vi.hoisted(() => ({ userEmailOf: vi.fn() }));
 vi.mock("../../../../lib/companyUsers", () => users);
+const trucking = vi.hoisted(() => ({ _internalHaulierBankDocuments: vi.fn(), _internalHaulierPaidFromBank: vi.fn() }));
+vi.mock("~encore/clients", () => ({ trucking }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
 
@@ -137,6 +141,8 @@ beforeEach(() => {
   repo.entriesOf.mockResolvedValue([]);
   repo.fileNames.mockResolvedValue(new Map());
   repo.statusCounts.mockResolvedValue([]);
+  repo.outgoingSince.mockResolvedValue([]);
+  trucking._internalHaulierBankDocuments.mockResolvedValue({ documents: [], cut: false });
   repo.takenBack.mockResolvedValue(new Set());
   // The kinds as the take-backs say (a test that names reversed ones sets them itself).
   repo.takenBackKinds.mockImplementation(async (c: string, ids: string[]) => ({ takenBack: await repo.takenBack(c, ids), reversed: new Set<string>() }));
@@ -422,5 +428,98 @@ describe("setting an entry aside", () => {
     expect((await code(service.ignore(manager, ST, E1, { version: 1, reason: "Owner's loan" }))).message).toBe("This entry was confirmed already by petr@cto.cz");
     expect((await code(service.ignore(clerk, ST, E1, { version: 1, reason: "Owner's loan" }))).code).toBe("permission_denied");
     expect(repo.ignore).not.toHaveBeenCalled();
+  });
+});
+
+describe("money out that paid haulier invoices (Owl Council 4, step 8)", () => {
+  const FV = "6e1d8b2f-0000-4000-8000-000000000001";
+  const documents = (over: Record<string, unknown> = {}) => ({
+    documents: [
+      {
+        id: FV,
+        invoiceNumber: "FV 2026/0123",
+        haulierCustomerId: "h1",
+        haulierName: "Dopravce s.r.o.",
+        creditNote: false,
+        issueDate: "2026-11-01",
+        dueDate: "2026-11-30",
+        totalGross: 8400,
+        currency: "CZK",
+        bankAccount: "",
+        state: "to_pay",
+        paidOn: null,
+        paidBy: "",
+        bankEntryId: null,
+        version: 3,
+        ...over,
+      },
+    ],
+    cut: false,
+  });
+  const paidOut = (over: Record<string, unknown> = {}) =>
+    entry({ credit: false, status: "not_incoming", amount: "8400.00", variableSymbol: "20260123", endToEndId: "", counterpartyName: "Dopravce s.r.o.", counterpartyAccount: "19-2000145399/0800", ...over });
+
+  it("the statement proposes the invoice, and says when Trucking could not be read", async () => {
+    repo.entriesOf.mockResolvedValue([paidOut()]);
+    trucking._internalHaulierBankDocuments.mockResolvedValue(documents());
+    const d = await service.detail(manager, ST);
+    // Payments noted by hand are asked for from ten days before the first entry.
+    expect(trucking._internalHaulierBankDocuments).toHaveBeenCalledWith({ entryIds: [E1], handSince: "2026-11-07" });
+    expect(d.entries[0]!.haulier).toMatchObject({ state: "waiting", suggested: [FV], candidates: [{ id: FV, number: "FV 2026/0123", total: 8400, version: 3 }] });
+    expect(d).toMatchObject({ hauliersRead: true, statement: { counts: { toDecide: 0, hauliersToDecide: 1 } } });
+    trucking._internalHaulierBankDocuments.mockRejectedValue(new Error("down"));
+    expect(await service.detail(manager, ST)).toMatchObject({ hauliersRead: false, entries: [{ haulier: null }], statement: { counts: { hauliersToDecide: 0 } } });
+  });
+
+  it("a statement without money out never asks Trucking", async () => {
+    repo.entriesOf.mockResolvedValue([entry()]);
+    owed();
+    expect(await service.detail(manager, ST)).toMatchObject({ hauliersRead: true, entries: [{ haulier: null }] });
+    expect(trucking._internalHaulierBankDocuments).not.toHaveBeenCalled();
+  });
+
+  it("the list counts them on the statement that read them", async () => {
+    repo.list.mockResolvedValue([statement(), statement({ id: ST_OLD })]);
+    repo.outgoingSince.mockResolvedValue([paidOut({ statementId: ST_OLD })]);
+    trucking._internalHaulierBankDocuments.mockResolvedValue(documents());
+    const { statements, hauliersRead } = await service.list(manager);
+    expect(hauliersRead).toBe(true);
+    expect(statements.map((s) => s.counts.hauliersToDecide)).toEqual([0, 1]);
+  });
+
+  it("a manager confirms: Trucking notes it on the booking day, and nothing is written here", async () => {
+    repo.entryOf.mockResolvedValue(paidOut());
+    trucking._internalHaulierPaidFromBank.mockResolvedValue({ noted: true, reasons: [] });
+    await service.payHauliers(manager, ST, E1, { items: [{ id: FV, version: 3 }] });
+    expect(trucking._internalHaulierPaidFromBank).toHaveBeenCalledWith({
+      entry: { id: E1, amount: 8400, currency: "CZK", day: "2026-11-17", account: "19-2000145399/0800", text: "Bank statement vypis-2026-11-17.xml" },
+      items: [{ id: FV, version: 3 }],
+      reason: undefined,
+    });
+    expect(repo.confirm).not.toHaveBeenCalled();
+    expect(await code(service.payHauliers(clerk, ST, E1, { items: [{ id: FV, version: 3 }] }))).toMatchObject({ code: "permission_denied" });
+    expect(await code(service.payHauliers(manager, ST, E1, { items: [] }))).toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("what stands against it comes back with its reasons; money in and an entry set aside are refused", async () => {
+    repo.entryOf.mockResolvedValue(paidOut());
+    trucking._internalHaulierPaidFromBank.mockResolvedValue({ noted: false, reasons: ["100.00 CZK less was paid"] });
+    await expect(service.payHauliers(manager, ST, E1, { items: [{ id: FV, version: 3 }] })).rejects.toMatchObject({ code: "failed_precondition", details: { payReasons: ["100.00 CZK less was paid"] } });
+    trucking._internalHaulierPaidFromBank.mockClear();
+    repo.entryOf.mockResolvedValue(entry());
+    expect(await code(service.payHauliers(manager, ST, E1, { items: [{ id: FV, version: 3 }] }))).toMatchObject({ code: "failed_precondition" });
+    repo.entryOf.mockResolvedValue(paidOut({ status: "ignored", decidedBy: "jana@cto.cz" }));
+    expect((await code(service.payHauliers(manager, ST, E1, { items: [{ id: FV, version: 3 }] }))).message).toContain("set aside already");
+    expect(trucking._internalHaulierPaidFromBank).not.toHaveBeenCalled();
+  });
+
+  it("money out that only looks like a haulier's is set aside with a reason, and no longer matched", async () => {
+    repo.entryOf.mockResolvedValue(paidOut());
+    repo.ignoreOutgoing.mockResolvedValue(paidOut({ status: "ignored" }));
+    repo.entriesOf.mockResolvedValue([paidOut({ status: "ignored" })]);
+    const d = await service.ignore(manager, ST, E1, { version: 1, reason: "A deposit" });
+    expect(repo.ignoreOutgoing).toHaveBeenCalledWith(COMPANY, E1, 1, { userId: "u-boss", by: "jana@cto.cz", reason: "A deposit" });
+    expect(repo.ignore).not.toHaveBeenCalled();
+    expect(d.entries[0]).toMatchObject({ status: "ignored", haulier: null });
   });
 });

@@ -171,6 +171,30 @@ class BankStatementRepository {
     });
   }
 
+  /**
+   * The company's money out booked on or after `since` and not set aside (the list's "haulier payments to decide"): the
+   * newest first, at most `limit`.
+   */
+  async outgoingSince(companyId: string, since: string, limit: number): Promise<BankStatementEntryRecord[]> {
+    return db
+      .select()
+      .from(e)
+      .where(and(eq(e.companyId, companyId), isNull(e.deletedAt), eq(e.credit, false), eq(e.status, "not_incoming"), gte(e.bookingDate, since)))
+      .orderBy(desc(e.bookingDate), desc(e.id))
+      .limit(limit);
+  }
+
+  /** Sets money out aside with a reason: it only looks like a haulier's payment (Owl Council 4, step 8); null when it changed meanwhile. */
+  async ignoreOutgoing(companyId: string, entryId: string, version: number, decision: Decision): Promise<BankStatementEntryRecord | null> {
+    const now = new Date();
+    const [row] = await db
+      .update(e)
+      .set({ status: "ignored", version: version + 1, decidedAt: now, decidedByUserId: decision.userId, decidedBy: decision.by, decisionReason: decision.reason ?? "", updatedAt: now })
+      .where(and(eq(e.companyId, companyId), eq(e.id, entryId), eq(e.version, version), isNull(e.deletedAt), eq(e.credit, false), eq(e.status, "not_incoming")))
+      .returning();
+    return row ?? null;
+  }
+
   /** Sets an open entry aside with a reason, from the version the manager saw; null when it changed meanwhile. */
   async ignore(companyId: string, entryId: string, version: number, decision: Decision, reopened = false): Promise<BankStatementEntryRecord | null> {
     const now = new Date();

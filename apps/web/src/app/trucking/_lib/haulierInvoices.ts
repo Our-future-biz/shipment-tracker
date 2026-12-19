@@ -5,7 +5,6 @@ import { bankAccountProblem, isCzechAccount, isPublishedAccount, normaliseBankAc
 import type { StatusChip } from "./consignments";
 import { formatMoney } from "./tariffs";
 import { round2 } from "@/lib/money";
-import { ErrCode, isAPIError } from "@/lib/api/client";
 
 // Haulier invoices: matched line by line against what the trips and partner legs should cost.
 // Exact match only — any difference waits for a manager. Never approved while the haulier or its
@@ -313,16 +312,6 @@ export function paymentState(invoice: Pick<HaulierInvoice, "status" | "payment">
   if (invoice.payment) return { pay: "Already paid", unpay: manager ? null : notManager };
   if (invoice.status !== "APPROVED") return { pay: "Only an approved invoice is paid", unpay: "Not paid" };
   return { pay: manager ? null : notManager, unpay: "Not paid" };
-}
-
-/**
- * Why the server refused to note the payment on the day chosen (its details' payReasons: the VAT register
- * check, the haulier's VAT status or account on that day); null when it refused for something else.
- */
-export function payReasonsOf(err: unknown): string[] | null {
-  if (!isAPIError(err) || err.code !== ErrCode.FailedPrecondition) return null;
-  const reasons: unknown = err.details?.payReasons;
-  return Array.isArray(reasons) && reasons.length && reasons.every((r) => typeof r === "string") ? (reasons as string[]) : null;
 }
 
 /** What Mark paid still lacks: while something is against paying, why it was paid all the same. */

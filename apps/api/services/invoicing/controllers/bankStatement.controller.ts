@@ -45,6 +45,22 @@ export const bankStatementConfirm = api(
     bankStatementService.confirm(requireRole(), id, entryId, { version, items }),
 );
 
+interface HaulierPaymentRequest {
+  id: string;
+  entryId: string;
+  /** The haulier invoices it paid, and the credit notes taken off it, each with the version the manager saw */
+  items: { id: string & MaxLen<64>; version: number }[] & MaxLen<100>;
+  /** Asked for when something is against the payment (the refusal's payReasons): why it is noted all the same */
+  reason?: string & MaxLen<500>;
+}
+
+// Managers only: money out confirmed as the payment of haulier invoices, noted on them in Trucking (Owl Council 4, step 8).
+export const bankStatementPayHauliers = api(
+  { expose: true, auth: true, method: "POST", path: "/receivables/bank-statements/:id/entries/:entryId/haulier-payment" },
+  async ({ id, entryId, items, reason }: HaulierPaymentRequest): Promise<BankStatementDetailResponse> =>
+    bankStatementService.payHauliers(requireRole(), id, entryId, { items, reason }),
+);
+
 interface IgnoreRequest {
   id: string;
   entryId: string;

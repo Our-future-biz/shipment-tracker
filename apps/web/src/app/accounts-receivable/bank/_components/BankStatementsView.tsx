@@ -60,8 +60,14 @@ const columns: ColumnsType<BankStatementSummary> = [
     key: "state",
     render: (_, s) => (
       <div className="flex flex-wrap items-center gap-1.5 max-w-[360px]">
-        {s.counts.toDecide > 0 ? <Pill tone="amber">{s.counts.toDecide} to decide</Pill> : <Pill tone="green">All decided</Pill>}
-        <span className={HINT}>{countsText({ ...s.counts, toDecide: 0 })}</span>
+        {s.counts.toDecide > 0 && <Pill tone="amber">{s.counts.toDecide} to decide</Pill>}
+        {s.counts.hauliersToDecide > 0 && (
+          <Pill tone="indigo">
+            {s.counts.hauliersToDecide} haulier {s.counts.hauliersToDecide === 1 ? "payment" : "payments"} to confirm
+          </Pill>
+        )}
+        {s.counts.toDecide === 0 && s.counts.hauliersToDecide === 0 && <Pill tone="green">All decided</Pill>}
+        <span className={HINT}>{countsText({ ...s.counts, toDecide: 0, hauliersToDecide: 0 })}</span>
       </div>
     ),
   },
@@ -103,7 +109,7 @@ export function BankStatementsView() {
       const contentBase64 = await fileToBase64(file);
       const data = await importFile.mutateAsync({ fileName: file.name, contentBase64 });
       const s = data.statement;
-      toast.success(`Read ${file.name}: ${s.entries} ${s.entries === 1 ? "entry" : "entries"}, ${s.counts.toDecide} to decide`);
+      toast.success(`Read ${file.name}: ${s.entries} ${s.entries === 1 ? "entry" : "entries"}, ${s.counts.toDecide + s.counts.hauliersToDecide} to decide`);
       setOpen(s.id);
     } catch (e) {
       setRefusal(`${file.name} was not read: ${apiErrorMessage(e)}`);
@@ -156,10 +162,12 @@ export function BankStatementsView() {
       <div className={HINT}>
         A manager reads the bank&apos;s statement (CAMT.053 XML). Each incoming payment is matched to the invoices it may pay, by the invoice number in its message, the
         variable symbol and the amount; nothing is noted as paid until a manager confirms it. The file itself is not kept: only what was read from it. The same file twice is
-        refused; a payment that is in two files is kept once.
+        refused; a payment that is in two files is kept once. Payments to hauliers are matched to their invoices in Trucking the same way (money out of the last 60 days is
+        counted in this list).
         {!canAct && list.data && " Only a manager reads a statement and confirms its payments."}
       </div>
 
+      {list.data && !list.data.hauliersRead && <Alert type="warning" showIcon message="Trucking could not be read just now: haulier payments to confirm are not counted here." />}
       {refusal && <Alert type="error" showIcon closable onClose={() => setRefusal("")} message={refusal} />}
       {list.isError && !list.data && (isForbidden(list.error) ? <Alert type="info" showIcon message={MANAGERS_ONLY_TEXT} /> : <Alert type="error" showIcon message={`Could not load the bank statements: ${apiErrorMessage(list.error)}`} />)}
 

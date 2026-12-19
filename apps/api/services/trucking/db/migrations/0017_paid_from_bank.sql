@@ -1,0 +1,4 @@
+ALTER TABLE "trucking_haulier_invoice" ADD COLUMN "paid_bank_entry_id" uuid;--> statement-breakpoint
+ALTER TABLE "trucking_haulier_invoice" ADD COLUMN "paid_bank_text" text;--> statement-breakpoint
+CREATE INDEX "trucking_haulier_invoice_bank_entry_idx" ON "trucking_haulier_invoice" USING btree ("company_id","paid_bank_entry_id") WHERE paid_bank_entry_id IS NOT NULL;--> statement-breakpoint
+ALTER TABLE "trucking_haulier_invoice" ADD CONSTRAINT "trucking_haulier_invoice_bank_entry_check" CHECK ("trucking_haulier_invoice"."paid_bank_entry_id" IS NULL OR "trucking_haulier_invoice"."paid_on" IS NOT NULL);

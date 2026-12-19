@@ -61,6 +61,7 @@ const HELPERS: Record<string, Does> = {
   "haulierInvoice.service.ts:assertCreditRoom": "neither",
   "haulierInvoice.service.ts:assertFree": "neither",
   "haulierInvoice.service.ts:event": "neither",
+  "haulierInvoice.service.ts:notePaid": "neither",
   "haulierInvoice.service.ts:writeCredit": "neither",
   "haulierInvoice.service.ts:writeReal": "neither",
   "internalBilling.service.ts:lineOwed": "neither",

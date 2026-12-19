@@ -318,3 +318,22 @@ describe("an entry opened again by a take-back, and when statements were read (n
     expect(await repo.lastImportAt(randomUUID())).toBeNull();
   });
 });
+
+describe("money out that looks like a haulier's payment (Owl Council 4, step 8)", () => {
+  it("is listed from its day on until it is set aside, once, from the version seen; money in never is", async () => {
+    const company = randomUUID();
+    await repo.importStatement(statement(company), [
+      entry(company, "out-1", { credit: false, status: "not_incoming" }),
+      entry(company, "out-old", { credit: false, status: "not_incoming", bookingDate: "2026-09-01" }),
+      entry(company, "in-1"),
+    ]);
+    const listed = await repo.outgoingSince(company, "2026-11-01", 100);
+    expect(listed.map((x) => x.entryKey)).toEqual(["out-1"]);
+    expect(await repo.ignoreOutgoing(randomUUID(), listed[0]!.id, 1, { ...decision, reason: "A deposit" })).toBeNull();
+    expect(await repo.ignoreOutgoing(company, listed[0]!.id, 1, { ...decision, reason: "A deposit" })).toMatchObject({ status: "ignored", version: 2, decisionReason: "A deposit" });
+    expect(await repo.ignoreOutgoing(company, listed[0]!.id, 2, { ...decision, reason: "Again" })).toBeNull();
+    expect(await repo.outgoingSince(company, "2026-11-01", 100)).toEqual([]);
+    const [incoming] = await db.select().from(e).where(eq(e.companyId, company)).then((rows) => rows.filter((r) => r.credit));
+    expect(await repo.ignoreOutgoing(company, incoming!.id, 1, { ...decision, reason: "No" })).toBeNull();
+  });
+});

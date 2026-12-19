@@ -22,6 +22,8 @@ import type { ClaimTargetKind } from "../schemas/avizace.schema";
 import type { TruckingEventKind } from "../schemas/truckingEvent.schema";
 import type { FileDownload, HaulierProfile, PriceSnapshot } from "../interfaces/interfaces";
 import type {
+  BankPayableDocument,
+  BankPaymentEntry,
   HaulierCreditNoteInput,
   HaulierInvoice,
   HaulierInvoiceCandidate,
@@ -45,6 +47,8 @@ import {
   autoApprovalHolds,
   priceRaisedRefusal,
   bankAccountCheck,
+  bankAccountReason,
+  bankSumReason,
   claimGivenUpHolds,
   claimGivenUpRefusal,
   claimedBackOnLine,
@@ -232,6 +236,11 @@ const MAX_MONEY = 3000;
 /** At most this many of a haulier's unpaid invoices are handed to What we owe at once. */
 const MAX_UNPAID = 10_000;
 
+/** At most this many documents not paid (and as many noted by hand) are matched to a bank statement. */
+const MAX_BANK_DOCUMENTS = 5000;
+/** At most this many documents in one bank payment. */
+const MAX_BANK_ITEMS = 100;
+
 /**
  * Whether an invoice's payment is noted here (Council Review 5, K2): one approved before payments were noted in
  * this system and not marked paid since may have been paid already.
@@ -408,7 +417,7 @@ function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile
     pohodaExportedAt: r.pohodaExportedAt ? r.pohodaExportedAt.toISOString() : null,
     pohodaByHand: r.pohodaExportedAt && r.pohodaByHandBy ? { by: r.pohodaByHandBy, reason: r.pohodaByHandReason ?? "" } : null,
     rejection: r.rejectedAt ? { byName: r.rejectedBy ?? "", at: r.rejectedAt.toISOString(), reason: r.rejectReason ?? "" } : null,
-    payment: r.paidOn ? { paidOn: r.paidOn, byName: r.paidBy ?? "", at: r.paidAt ? r.paidAt.toISOString() : "" } : null,
+    payment: r.paidOn ? { paidOn: r.paidOn, byName: r.paidBy ?? "", at: r.paidAt ? r.paidAt.toISOString() : "", bank: r.paidBankText || null } : null,
     paymentTracked: paymentTracked(r, trackingSince),
     // Overdue only once approved (Council Outlay 16, F7); the day sum is the one of lib/businessDate, as in Accounts Payable.
     // ON PURPOSE not Accounts Payable's rule for its own supplier invoices (invoicing supplierInvoice.service), which
@@ -1359,8 +1368,8 @@ class HaulierInvoiceService {
 
   /**
    * Manager only. Notes that an approved invoice was paid, on `paidOn` (a day not after today nor before the
-   * invoice's issue day; today when not given). There is no accounting link yet: this is what "paid" means
-   * (Council Outlay 7, step 6b, E7).
+   * invoice's issue day; today when not given) - by hand (Council Outlay 7, step 6b, E7); a payment read back from the
+   * bank is paidFromBank.
    */
   async markPaid(actor: Actor, id: string, paidOn: unknown, reason?: unknown): Promise<HaulierInvoice> {
     requireManager(actor.role, "note a haulier invoice as paid");
@@ -1369,57 +1378,171 @@ class HaulierInvoiceService {
     const day = paidOn === undefined || paidOn === null || paidOn === "" ? today : paidOnDay(paidOn);
     if (day > today) throw APIError.invalidArgument("The day it was paid cannot be after today");
     const cur = await this.load(companyId, id);
-    if (cur.invoice.status !== "APPROVED") throw APIError.failedPrecondition("Only an approved invoice can be paid");
-    if (cur.invoice.paidOn) throw APIError.failedPrecondition(`The invoice was already noted as paid on ${cur.invoice.paidOn}`);
-    // A haulier blocked for fraud is paid nothing, also with a reason: another manager lifts the block first (Owl Council 4, K23).
-    if (cur.invoice.kind === "INVOICE" && (await this.profile(companyId, cur.invoice.haulierCustomerId))?.blockKind === "FRAUD") throw APIError.failedPrecondition(FRAUD_HOLDS);
-    if (day < cur.invoice.issueDate) throw APIError.invalidArgument(`The day it was paid cannot be before the invoice was issued (${cur.invoice.issueDate})`);
-    // Checked again on the day paid (Owl Council 3, D14 (a), H1): the haulier's VAT status and account as
-    // they are now, and a VAT register check of the last 7 days. A payment made already despite them is
-    // noted with the manager's reason, which the history keeps.
-    // And its claims (D15): one open in the job's claims file, or a credit owed back for one accepted since the approval.
-    // A credit note is settled (the haulier paid it back, or it was taken off a payment): nothing is paid to it.
+    await this.assertPayable(companyId, cur, day);
     const credit = cur.invoice.kind === "CREDIT_NOTE";
     // The VAT register read on the day paid (Owl Council 3, D14 (b)); out of reach, the manual rule decides.
     const registerRead = credit ? true : await refreshHaulierVat([cur.invoice.haulierCustomerId]);
-    const extras = credit ? NO_EXTRAS : await this.readExtras(companyId, [cur]);
-    const claims = lineClaimStates(cur.lines, extras.claims, givenBack(extras.credited), cur.invoice.differenceDecision, waitingBack(extras.credited));
-    const reasons = credit
-      ? []
-      : [
-          ...(await this.payStops(companyId, cur, day)),
-          ...claimPayReasons(claims),
-          ...podPayReasons(proofsOfLines(extras.proofs, cur.lines), cur.invoice.holdReasons ?? []),
-          // One approved before the copy and the DUZP were asked for (Test Council S6-09 (b)).
-          ...paperPayReasons({ hasCopy: !!cur.invoice.fileStorageKey, duzp: cur.invoice.duzp, vatPayer: vatPayer(identityOf(cur.invoice)) }),
-        ];
+    const reasons = await this.payReasonsOn(companyId, cur, day);
     const why = reasons.length && typeof reason === "string" && reason.trim() ? cleanReason(reason, "payment") : null;
     if (reasons.length && !why) {
       throw APIError.failedPrecondition(`Before noting the payment: ${reasons.join("; ")}${registerRead ? "" : ` (${NOT_REACHED})`}. If it was paid already, note it with the reason`).withDetails({ payReasons: reasons });
     }
     const by = await userName(actor.userID);
-    await inTx(async (tx) => {
-      const row = await haulierInvoiceRepository.update(tx, companyId, cur.invoice.id, cur.invoice.version, ["APPROVED"], {
-        paidOn: day,
-        paidAt: new Date(),
-        paidByUserId: actor.userID || null,
-        paidBy: by,
-      });
-      if (!row) throw APIError.aborted(INVOICE_CONFLICT);
-      await this.event(
-        tx,
-        companyId,
-        actor,
-        by,
-        "haulier_invoice_paid",
-        row,
-        credit
-          ? `Credit note ${row.invoiceNumber} settled on ${day}: ${row.totalGross.toFixed(2)} ${row.currency} given back`
-          : `Haulier invoice ${row.invoiceNumber} paid on ${day}: ${row.totalGross.toFixed(2)} ${row.currency}${why ? ` - although: ${reasons.join("; ")}` : ""}`,
-        why ?? undefined,
-      );
-    });
+    await inTx((tx) => this.notePaid(tx, actor, by, cur, day, reasons, why, null));
     return this.get(actor, id);
+  }
+
+  /** What stands against noting this document as paid at all on `day`, also with a reason. */
+  private async assertPayable(companyId: string, cur: StoredInvoice, day: string): Promise<void> {
+    if (cur.invoice.status !== "APPROVED") throw APIError.failedPrecondition("Only an approved invoice can be paid");
+    if (cur.invoice.paidOn) throw APIError.failedPrecondition(`The invoice was already noted as paid on ${cur.invoice.paidOn}`);
+    // A haulier blocked for fraud is paid nothing, also with a reason: another manager lifts the block first (Owl Council 4, K23).
+    if (cur.invoice.kind === "INVOICE" && (await this.profile(companyId, cur.invoice.haulierCustomerId))?.blockKind === "FRAUD") throw APIError.failedPrecondition(FRAUD_HOLDS);
+    if (day < cur.invoice.issueDate) throw APIError.invalidArgument(`The day it was paid cannot be before the invoice was issued (${cur.invoice.issueDate})`);
+  }
+
+  /**
+   * Why the invoice may not be paid on `day`, which a manager's reason overrules. Checked again on the day paid (Owl
+   * Council 3, D14 (a), H1): the haulier's VAT status and account as they are now, and a VAT register check of the last
+   * 7 days. A payment made already despite them is noted with the manager's reason, which the history keeps. And its
+   * claims (D15): one open in the job's claims file, or a credit owed back for one accepted since the approval. A credit
+   * note is settled (the haulier paid it back, or it was taken off a payment): nothing is paid to it.
+   */
+  private async payReasonsOn(companyId: string, cur: StoredInvoice, day: string): Promise<string[]> {
+    if (cur.invoice.kind === "CREDIT_NOTE") return [];
+    const extras = await this.readExtras(companyId, [cur]);
+    const claims = lineClaimStates(cur.lines, extras.claims, givenBack(extras.credited), cur.invoice.differenceDecision, waitingBack(extras.credited));
+    return [
+      ...(await this.payStops(companyId, cur, day)),
+      ...claimPayReasons(claims),
+      ...podPayReasons(proofsOfLines(extras.proofs, cur.lines), cur.invoice.holdReasons ?? []),
+      // One approved before the copy and the DUZP were asked for (Test Council S6-09 (b)).
+      ...paperPayReasons({ hasCopy: !!cur.invoice.fileStorageKey, duzp: cur.invoice.duzp, vatPayer: vatPayer(identityOf(cur.invoice)) }),
+    ];
+  }
+
+  /** Writes the payment and its line in the history; `bank`: the statement entry it was read back from (null = by hand). */
+  private async notePaid(tx: Tx, actor: Actor, by: string, cur: StoredInvoice, day: string, reasons: string[], why: string | null, bank: Pick<BankPaymentEntry, "id" | "text"> | null): Promise<void> {
+    const companyId = actor.companyID;
+    const row = await haulierInvoiceRepository.update(tx, companyId, cur.invoice.id, cur.invoice.version, ["APPROVED"], {
+      paidOn: day,
+      paidAt: new Date(),
+      paidByUserId: actor.userID || null,
+      paidBy: by,
+      paidBankEntryId: bank?.id ?? null,
+      paidBankText: bank?.text ?? null,
+    });
+    if (!row) throw APIError.aborted(INVOICE_CONFLICT);
+    const money = `${row.totalGross.toFixed(2)} ${row.currency}`;
+    const from = bank ? ` (${bank.text})` : "";
+    const although = why ? ` - although: ${reasons.join("; ")}` : "";
+    await this.event(
+      tx,
+      companyId,
+      actor,
+      by,
+      "haulier_invoice_paid",
+      row,
+      row.kind === "CREDIT_NOTE" ? `Credit note ${row.invoiceNumber} settled on ${day}: ${money} given back${from}${although}` : `Haulier invoice ${row.invoiceNumber} paid on ${day}: ${money}${from}${although}`,
+      why ?? undefined,
+    );
+  }
+
+  // ---- payments read back from the bank (Owl Council 4, step 8) -----------------------------------
+
+  /**
+   * Manager only. The documents a bank statement's money out may have paid, for Invoicing to match (its
+   * lib/haulierBankMatch): approved and not paid, still open, noted by hand on or after `handSince`, and those the
+   * entries paid. Nothing is decided here.
+   */
+  async bankDocuments(actor: Actor, entryIds: string[], handSince: string): Promise<{ documents: BankPayableDocument[]; cut: boolean }> {
+    requireManager(actor.role, "read the payments of a bank statement");
+    const ids = [...new Set(entryIds)].filter((x) => isUuid(x));
+    const rows = await haulierInvoiceRepository.forBank(actor.companyID, ids, paidOnDay(handSince), MAX_BANK_DOCUMENTS + 1);
+    const documents = rows.map(
+      (r): BankPayableDocument => ({
+        id: r.id,
+        invoiceNumber: r.invoiceNumber,
+        haulierCustomerId: r.haulierCustomerId,
+        haulierName: r.haulierName,
+        creditNote: r.kind === "CREDIT_NOTE",
+        issueDate: r.issueDate,
+        dueDate: r.dueDate,
+        totalGross: r.totalGross,
+        currency: r.currency,
+        bankAccount: r.bankAccount,
+        state: r.paidOn ? (r.paidBankEntryId ? "noted" : "by_hand") : r.status === "APPROVED" ? "to_pay" : "not_approved",
+        paidOn: r.paidOn,
+        paidBy: r.paidBy ?? "",
+        bankEntryId: r.paidBankEntryId,
+        version: r.version,
+      }),
+    );
+    return { documents, cut: documents.filter((d) => !d.paidOn).length > MAX_BANK_DOCUMENTS || documents.filter((d) => d.state === "by_hand").length > MAX_BANK_DOCUMENTS };
+  }
+
+  /**
+   * Manager only. Notes one bank entry (money out, read from a statement) as the payment of these approved documents -
+   * all or nothing, on the day the bank booked it; credit notes are what was taken off the payment. The checks are
+   * Mark paid's, and two of its own: what the documents come to is the amount the bank paid, and the money went to the
+   * account on the invoice. Any of them asks for a reason (`reasons`, nothing noted). An entry is noted once: the same
+   * documents again are answered as done, others are refused until its payments are taken back.
+   */
+  async paidFromBank(actor: Actor, entry: BankPaymentEntry, items: { id: string; version: number }[], reason?: unknown): Promise<{ noted: boolean; reasons: string[] }> {
+    requireManager(actor.role, "note a haulier invoice as paid");
+    const companyId = actor.companyID;
+    if (!isUuid(entry.id) || !(entry.amount > 0)) throw bad("Unknown bank entry");
+    const day = paidOnDay(entry.day);
+    if (day > businessDay(new Date())) throw bad("The day it was paid cannot be after today");
+    const ids = [...new Set(items.map((x) => x.id))].sort();
+    if (!ids.length) throw bad("Choose at least one haulier invoice this payment pays");
+    if (ids.length !== items.length) throw bad("An invoice is chosen twice");
+    if (ids.length > MAX_BANK_ITEMS) throw bad(`At most ${MAX_BANK_ITEMS} invoices in one payment`);
+    const docs: StoredInvoice[] = [];
+    for (const id of ids) docs.push(await this.load(companyId, id));
+    const alreadyAll = (paid: { id: string }[]) => paid.length === ids.length && paid.every((p) => ids.includes(p.id));
+    if (docs.every((d) => d.invoice.paidBankEntryId === entry.id)) return { noted: true, reasons: [] };
+
+    for (const d of docs) {
+      if (d.invoice.currency !== entry.currency) throw APIError.failedPrecondition(`${d.invoice.invoiceNumber} is in ${d.invoice.currency}, the payment in ${entry.currency}: note it on the invoice by hand`);
+      await this.assertPayable(companyId, d, day).catch((err: unknown) => {
+        throw err instanceof APIError ? new APIError(err.code, `${d.invoice.invoiceNumber}: ${err.message}`) : err;
+      });
+      if (d.invoice.version !== items.find((x) => x.id === d.invoice.id)!.version) throw APIError.aborted(`${d.invoice.invoiceNumber}: ${INVOICE_CONFLICT}`);
+    }
+    const total = round2(docs.reduce((sum, d) => sum + (d.invoice.kind === "CREDIT_NOTE" ? -d.invoice.totalGross : d.invoice.totalGross), 0));
+    if (total <= 0) throw APIError.failedPrecondition("The credit notes chosen are not less than the invoices: nothing would have been paid");
+    const invoices = docs.filter((d) => d.invoice.kind === "INVOICE");
+    const registerRead = await refreshHaulierVat(invoices.map((d) => d.invoice.haulierCustomerId));
+    // About the payment as a whole (first), then about each document: its line in the history names only its own.
+    const whole = bankSumReason(total, entry.amount, entry.currency);
+    const own = new Map<string, string[]>();
+    // The register out of reach is said only beside what Mark paid checks: it has nothing to do with an amount.
+    let checked = false;
+    for (const d of docs) {
+      const account = d.invoice.kind === "INVOICE" ? bankAccountReason(entry.account, d.invoice.bankAccount) : null;
+      const stops = await this.payReasonsOn(companyId, d, day);
+      checked ||= stops.length > 0;
+      own.set(d.invoice.id, [...(account ? [account] : []), ...stops]);
+    }
+    const reasons = [...(whole ? [whole] : []), ...docs.flatMap((d) => own.get(d.invoice.id)!.map((r) => `${d.invoice.invoiceNumber}: ${r}`))];
+    const why = reasons.length && typeof reason === "string" && reason.trim() ? cleanReason(reason, "payment") : null;
+    if (reasons.length && !why) return { noted: false, reasons: registerRead || !checked ? reasons : [...reasons, NOT_REACHED] };
+
+    const by = await userName(actor.userID);
+    await inTx(async (tx) => {
+      const paid = await haulierInvoiceRepository.lockBankEntry(tx, companyId, entry.id);
+      if (paid.length) {
+        // A double click: the first one noted exactly these.
+        if (alreadyAll(paid)) return;
+        throw APIError.failedPrecondition(`This payment is noted on ${paid.map((p) => p.invoiceNumber).join(", ")} already: take that payment back on the invoice first`);
+      }
+      for (const d of docs) {
+        const mine = [...(whole ? [whole] : []), ...own.get(d.invoice.id)!];
+        await this.notePaid(tx, actor, by, d, day, mine, mine.length ? why : null, entry);
+      }
+    });
+    return { noted: true, reasons: [] };
   }
 
   /**
@@ -1449,7 +1572,7 @@ class HaulierInvoiceService {
     if (!cur.invoice.paidOn) throw APIError.failedPrecondition("The invoice is not noted as paid");
     const by = await userName(actor.userID);
     await inTx(async (tx) => {
-      const row = await haulierInvoiceRepository.update(tx, companyId, cur.invoice.id, cur.invoice.version, ["APPROVED"], { paidOn: null, paidAt: null, paidByUserId: null, paidBy: null });
+      const row = await haulierInvoiceRepository.update(tx, companyId, cur.invoice.id, cur.invoice.version, ["APPROVED"], { paidOn: null, paidAt: null, paidByUserId: null, paidBy: null, paidBankEntryId: null, paidBankText: null });
       if (!row) throw APIError.aborted(INVOICE_CONFLICT);
       await this.event(tx, companyId, actor, by, "haulier_invoice_unpaid", row, `${docWord(row)} ${row.invoiceNumber}: the ${row.kind === "CREDIT_NOTE" ? "settlement" : "payment"} of ${cur.invoice.paidOn} taken back`, why);
     });

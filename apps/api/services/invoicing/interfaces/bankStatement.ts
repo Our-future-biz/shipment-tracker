@@ -11,6 +11,8 @@ export interface BankStatementCounts {
   confirmed: number;
   ignored: number;
   notIncoming: number;
+  /** Money out that seems to pay haulier invoices and waits for a manager (Owl Council 4, step 8); 0 when Trucking could not be read */
+  hauliersToDecide: number;
   /** Entries of this file that were read before from another file (shown under this one, decided there) */
   seenBefore: number;
 }
@@ -57,6 +59,38 @@ export interface BankEntryAllocationItem {
   takenBack: boolean;
 }
 
+/** A haulier's invoice or credit note money out may have paid, as Trucking has it now. */
+export interface BankEntryHaulierDocument {
+  id: string;
+  number: string;
+  haulier: string;
+  creditNote: boolean;
+  dueDate: string | null;
+  /** With VAT; a credit note's is taken off the payment */
+  total: number;
+  currency: string;
+  /** Why it was proposed */
+  reasons: string[];
+  /** Noted as paid: the day and who noted it */
+  paidOn: string | null;
+  paidBy: string;
+  /** The invoice's version: sent back on confirm */
+  version: number;
+}
+
+/** Money out as a payment of haulier invoices. What is paid is kept in Trucking, on the invoice; this is how it stands now. */
+export interface BankEntryHaulierItem {
+  /** noted: the payment of `noted`; waiting: a manager confirms; by_hand: `byHand` were noted as paid by hand already; none: nothing of a haulier's */
+  state: "noted" | "waiting" | "by_hand" | "none";
+  candidates: BankEntryHaulierDocument[];
+  /** The candidates that fit the payment best (ids): ticked for the manager to check */
+  suggested: string[];
+  /** Named in the payment but not approved in Trucking: they should not have been paid yet */
+  notApproved: BankEntryHaulierDocument[];
+  byHand: BankEntryHaulierDocument[];
+  noted: BankEntryHaulierDocument[];
+}
+
 export interface BankStatementEntryItem {
   id: string;
   /** The bank's reference of the entry (with the account): the bank reference on the payments noted from it */
@@ -77,6 +111,8 @@ export interface BankStatementEntryItem {
   /** For an open entry: worked out now; for a decided one: as they were when it was read */
   candidates: BankEntryCandidateItem[];
   allocations: BankEntryAllocationItem[];
+  /** Money out only, and only when Trucking was read; null otherwise */
+  haulier: BankEntryHaulierItem | null;
   /**
    * Confirmed: the amount not put on any invoice (an overpayment, money for something else). Reopened: what is free to
    * confirm again (the entry's amount less its payments not taken back).
@@ -104,10 +140,16 @@ export interface BankStatementDetailResponse {
   fileKept: boolean;
   /** More invoices are owed than the matching looked at (2000): an invoice may be missing from the candidates */
   candidatesCapped: boolean;
+  /** False: there is money out and Trucking could not be read just now, so nothing says whether it paid haulier invoices */
+  hauliersRead: boolean;
+  /** More haulier invoices wait than the matching looked at */
+  hauliersCapped: boolean;
   today: string;
 }
 
 export interface BankStatementListResponse {
   statements: BankStatementSummary[];
+  /** False: Trucking could not be read just now, so hauliersToDecide is not known */
+  hauliersRead: boolean;
   canAct: boolean;
 }

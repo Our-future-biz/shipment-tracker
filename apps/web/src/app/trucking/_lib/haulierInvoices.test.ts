@@ -29,7 +29,6 @@ import {
   paperWarnings,
   papersVatPayer,
   payReasonProblem,
-  payReasonsOf,
   resaveRequest,
   resaveState,
   vatBlockers,
@@ -38,6 +37,7 @@ import {
   type EntryHeader,
   type EntryLine,
 } from "./haulierInvoices";
+import { payReasonsOf } from "@/lib/payReasons";
 
 /** The server's word on the reader (HaulierInvoicePermissions). */
 const MAY = { canApprove: true, approveRefusal: null };
@@ -194,7 +194,7 @@ describe("approve / reject", () => {
 
 describe("paymentState (Council Outlay 7, step 6b)", () => {
   it("lets a manager note an approved invoice as paid, and take a payment back; nobody pays an invoice not approved", () => {
-    const paid = { paidOn: "2026-10-20", byName: "Jana", at: "2026-10-20T09:00:00Z" };
+    const paid = { paidOn: "2026-10-20", byName: "Jana", at: "2026-10-20T09:00:00Z", bank: null };
     expect(paymentState({ status: "APPROVED", payment: null }, true)).toEqual({ pay: null, unpay: "Not paid" });
     expect(paymentState({ status: "APPROVED", payment: null }, false).pay).toMatch(/Only a manager/);
     expect(paymentState({ status: "APPROVED", payment: paid }, true)).toEqual({ pay: "Already paid", unpay: null });
