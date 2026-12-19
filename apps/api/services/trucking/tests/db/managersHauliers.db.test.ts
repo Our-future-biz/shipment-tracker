@@ -78,10 +78,15 @@ describe("whether a blocked haulier still has an order to finish (D25)", () => {
     await consignment(company, { tripId: t.id, ...booking });
     return haulierOpenWorkRepository.hasRunningOrder(company, haulier);
   };
-  it("a full truck until its POD is in, unless never sent, rejected or cancelled", async () => {
-    expect(await ftl({})).toBe(true);
+  it("a full truck it confirmed, or took all the same, until its POD is in; never one only sent, rejected or cancelled", async () => {
+    // Sent and never confirmed is new work: the haulier can no longer confirm it, so it keeps no portal for it.
+    expect(await ftl({}, { pickedUpAt: null, deliveredAt: null })).toBe(false);
+    expect(await ftl({ confirmedAt: SENT, status: "CONFIRMED" }, { pickedUpAt: null, deliveredAt: null })).toBe(true);
+    // Not confirmed, but a manager stamped the goods picked up.
+    expect(await ftl({ status: "IN_TRANSIT" }, { pickedUpAt: SENT, deliveredAt: null })).toBe(true);
     expect(await ftl({ status: "DONE" }, { pickedUpAt: SENT, deliveredAt: SENT })).toBe(true);
     expect(await ftl({ status: "DONE" }, { pickedUpAt: SENT, deliveredAt: SENT, podReceivedAt: SENT })).toBe(false);
+    expect(await ftl({ confirmedAt: SENT, status: "DONE" }, { pickedUpAt: SENT, deliveredAt: SENT, podReceivedAt: SENT })).toBe(false);
     expect(await ftl({ orderSentAt: null, status: "DRAFT" })).toBe(false);
     expect(await ftl({ rejectedAt: SENT })).toBe(false);
     expect(await ftl({ status: "CANCELLED", cancelledAt: SENT })).toBe(false);
@@ -97,6 +102,8 @@ describe("whether a blocked haulier still has an order to finish (D25)", () => {
       return haulierOpenWorkRepository.hasRunningOrder(company, haulier);
     };
     expect([await run("PICKUP_RUN", {}), await run("PICKUP_RUN", { arrivedAt: SENT }), await run("DELIVERY_RUN", { arrivedAt: SENT })]).toEqual([true, false, true]);
+    // A run sent and not confirmed holds no portal, unless it left all the same.
+    expect([await run("PICKUP_RUN", { confirmedAt: null, status: "ORDERED" }), await run("PICKUP_RUN", { confirmedAt: null, status: "IN_TRANSIT", departedAt: SENT })]).toEqual([false, true]);
     const partner = async (podReceivedAt: Date | null) => {
       const [company, haulier] = [randomUUID(), randomUUID()];
       await leg(company, (await consignment(company, { scope: "LTL", pickedUpAt: SENT, deliveredAt: SENT, podReceivedAt })).id, { haulierCustomerId: haulier, status: "DONE" });

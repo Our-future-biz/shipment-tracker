@@ -20,10 +20,15 @@ const czk = (n: number) => formatMoney(n, "CZK");
 // weeks. This is the one haulier accrual: Accounts Payable → Expected lists the same costs marked Trucking
 // and leaves them out of its total.
 export const ReportMonthEndSection = () => {
+  // Trucking → Managers → Money opens the month it counted. Keyed on it: another link while Reports is open shows
+  // that month, and the month picked by hand stays until then.
+  const asked = useSearchParams().get("month");
+  return <MonthEnd key={asked ?? ""} asked={asked} />;
+};
+
+const MonthEnd = ({ asked }: { asked: string | null }) => {
   const today = businessToday();
   const options = monthOptions(today);
-  // Trucking → Managers → Money opens the month it counted.
-  const asked = useSearchParams().get("month");
   const [month, setMonth] = useState((options.find((o) => o.value === asked) ?? options[0]!).value);
   const { monthEnd: m, isLoading, error } = useTruckingMonthEnd(month);
 

@@ -13,7 +13,17 @@ import { gateKeys, sectionKeys } from "./warehouseKeys";
 /** The warehouse rows Trucking fills arrive through an outbox, a moment after the write answers. */
 export const OUTBOX_SETTLE_MS = 2500;
 
-const invalidateAll = (queryClient: QueryClient, keys: readonly QueryKey[]) => Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+/**
+ * The bell's figure of Trucking → Managers → Approvals is on every page for every manager: a write leaves it stale - it is
+ * read again on the bell's own clock, or when the window is come back to - and never asks the eight queues at once.
+ */
+export const markApprovalsBellStale = (queryClient: QueryClient) => queryClient.invalidateQueries({ queryKey: truckingKeys.managersApprovalsBell(), refetchType: "none" });
+
+/** The Approvals tab is read again at once where it is open; the bell's figure is only left stale. */
+export const invalidateTruckingApprovals = (queryClient: QueryClient) => Promise.all([queryClient.invalidateQueries({ queryKey: truckingKeys.managersApprovals() }), markApprovalsBellStale(queryClient)]);
+
+/** Every list below can move what waits for a manager, so each leaves the bell's figure stale as well. */
+const invalidateAll = (queryClient: QueryClient, keys: readonly QueryKey[]) => Promise.all([...keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })), markApprovalsBellStale(queryClient)]);
 
 function invalidateWarehouse(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: gateKeys.all });

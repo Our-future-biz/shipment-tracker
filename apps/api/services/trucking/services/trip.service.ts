@@ -8,8 +8,8 @@ import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { requireManager } from "../lib/roles";
-import { tripCoverOf } from "./cover.service";
-import { answerOf } from "../lib/managersApprovals";
+import { coverSources, tripCoverOf } from "./cover.service";
+import { answerOf, noteAuthorOf } from "../lib/managersApprovals";
 import { approvalNoteRepository } from "../repositories/approvalNote.repository";
 import { screeningsOf } from "./screeningRead";
 import { hasPortalUsers } from "./portalUsers";
@@ -154,13 +154,21 @@ class TripService {
    */
   async list(
     actor: Actor,
-    q: { status?: TripStatus; search?: string },
+    q: { status?: TripStatus; search?: string; haulier?: string },
   ): Promise<{ trips: TripListItem[]; listed: number; total: number; truncated: boolean; counts: TripQueueCounts }> {
-    const [trips, statusCounts] = await Promise.all([
-      tripRepository.list(actor.companyID, { status: q.status }),
+    // One haulier's trips (?haulier=) are narrowed by the query, before the newest 1000 are cut: its older trips are listed.
+    const haulierCustomerId = q.haulier || undefined;
+    if (haulierCustomerId && !isUuid(haulierCustomerId)) throw APIError.invalidArgument("Unknown haulier");
+    const filter = { status: q.status, haulierCustomerId };
+    const [trips, statusCounts, ofHaulier] = await Promise.all([
+      tripRepository.list(actor.companyID, filter),
       tripRepository.statusCounts(actor.companyID, businessDay(new Date())),
+      haulierCustomerId ? tripRepository.count(actor.companyID, filter) : null,
     ]);
-    const { total, counts } = tripQueues(statusCounts, q.status);
+    // The work queues stay the company's; how many match is the haulier's own when narrowed to one.
+    const queues = tripQueues(statusCounts, q.status);
+    const { counts } = queues;
+    const total = ofHaulier ?? queues.total;
     const settings = await settingsService.get(actor.companyID);
     const [consignments, assessments, loads] = await Promise.all([
       consignmentRepository.findByTrips(actor.companyID, trips.filter((t) => t.kind === "FTL").map((t) => t.id)),
@@ -418,11 +426,15 @@ class TripService {
       consignmentRepository.findByTrips(companyId, toSend.filter((t) => t.kind === "FTL").map((t) => t.id)),
       consignmentRepository.findMany(companyId, [...new Set(legs.map((l) => l.consignmentId))]),
     ]);
+    const valued = toSend
+      .map((trip) => ({ trip, carried: trip.kind === "FTL" ? ftl.filter((c) => c.tripId === trip.id) : ltl.filter((c) => legs.some((l) => l.tripId === trip.id && l.consignmentId === c.id)) }))
+      .filter((x) => x.carried.some((c) => c.load.goodsValue));
+    if (!valued.length) return [];
+    // The hauliers and today's rate are read once for all of them too, not once a trip.
+    const sources = await coverSources(companyId, valued.map((x) => x.trip.haulierCustomerId));
     const out: { trip: TruckingTripRecord; carried: TruckingConsignmentRecord[]; cover: TripCover }[] = [];
-    for (const trip of toSend) {
-      const carried = trip.kind === "FTL" ? ftl.filter((c) => c.tripId === trip.id) : ltl.filter((c) => legs.some((l) => l.tripId === trip.id && l.consignmentId === c.id));
-      if (!carried.some((c) => c.load.goodsValue)) continue;
-      const cover = await tripCoverOf(companyId, trip, carried);
+    for (const { trip, carried } of valued) {
+      const cover = await tripCoverOf(companyId, trip, carried, sources);
       if (cover.over && !cover.released) out.push({ trip, carried, cover });
     }
     return out;
@@ -459,7 +471,7 @@ class TripService {
           changes: {},
           reason: why,
           summary: `Goods of ${Math.round(release.goodsCzk).toLocaleString("en-GB")} CZK released above ${trip.haulierName}'s cover of ${Math.round(release.limitCzk).toLocaleString("en-GB")} CZK: ${why}`,
-          answer: answerOf(`Released above cover · ${trip.ref}`, `/trucking/trips/${id}`, [trip.createdByUserId, note?.byUserId], actor.userID),
+          answer: answerOf(`Released above cover · ${trip.ref}`, `/trucking/trips/${id}`, [trip.createdByUserId, noteAuthorOf(note, trip.coverRelease?.at)], actor.userID),
         },
       });
     });

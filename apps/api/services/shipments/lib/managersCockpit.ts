@@ -1187,7 +1187,7 @@ export function jobSignals(
     ...deliverySignals(job, day).filter((s) => s.rank !== OPS_RANK.deliveryPassed || !truckingSaysLateDelivery(job.id, handover)),
     // Step 2's own, but not where the warehouse or Trucking says the same itself (lib/managersCockpitHandover).
     ...warehouseSignals(job, day).filter((s) => stepTwoWarehouseTagStays(s, job.id, handover)),
-    ...(truckingSpeaksForRoad(job.id, handover) ? [] : roadSignals(job, timeline, day)),
+    ...(truckingSpeaksForRoad(job.id, handover, isTruckingJob(job)) ? [] : roadSignals(job, timeline, day)),
     ...handoverSignals(job.id, handover, says),
     ...(isTruckingJob(job) ? cancelledJobSignals(job.id, handover) : []),
     ...bolSignals(job, day),

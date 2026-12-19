@@ -244,6 +244,13 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
           .filter((i) => (!f.statuses || f.statuses.includes(i.status)) && (!f.haulierCustomerId || i.haulierCustomerId === f.haulierCustomerId))
           .map((invoice) => ({ invoice, lines: linesOf(invoice.id) })),
       ),
+      oldestOpen: vi.fn(async (_c: string, statuses: string[], limit: number) =>
+        mem.invoices
+          .filter((i) => statuses.includes(i.status))
+          .sort((x, y) => (x.createdAt as Date).getTime() - (y.createdAt as Date).getTime())
+          .slice(0, limit)
+          .map((invoice) => ({ invoice, lines: linesOf(invoice.id) })),
+      ),
       page: vi.fn(async (_c: string, f: { statuses?: string[]; ids?: string[] }, limit: number, offset: number) => {
         const all = mem.invoices.filter((i) => (!f.statuses && !f.ids) || (f.statuses ?? []).includes(i.status) || (f.ids ?? []).includes(i.id));
         return { stored: all.slice(offset, offset + limit).map((invoice) => ({ invoice, lines: linesOf(invoice.id) })), total: all.length };
@@ -866,6 +873,10 @@ describe("what waits for a manager (Council Outlay 16, step 4)", () => {
     expect(screened).toBeTruthy();
     await expect(haulierInvoiceService.approve(manager, inv.id, "Agreed by phone")).rejects.toMatchObject({ message: screened });
     asked.mockImplementation(clear);
+
+    // The longest entered are read, and one more than are shown, to say when there are more.
+    expect(await haulierInvoiceService.waitingForApproval(manager)).toMatchObject({ cut: false });
+    expect(vi.mocked(haulierInvoiceRepository.oldestOpen).mock.calls.at(-1)!.slice(1)).toEqual([["DRAFT", "NEEDS_APPROVAL", "BLOCKED"], 1001]);
 
     await haulierInvoiceService.approve(manager, inv.id, "Agreed by phone", { action: "ABSORB" } as never);
     expect((await haulierInvoiceService.waitingForApproval(manager)).waiting).toEqual([]);

@@ -1,4 +1,4 @@
-import { addDays, businessDay } from "../../../lib/businessDate";
+import { addDays, businessDay, daysOverdue } from "../../../lib/businessDate";
 import { invoiceNumberKey } from "./invoiceLines";
 import { qtyOrOne, round2 } from "./invoiceCalc";
 import { nameKey } from "./supplierCosts";
@@ -73,11 +73,8 @@ export function dueDayOf(
   return { due: null, source: "none" };
 }
 
-/** Days past the due day (0 when not overdue or not known). */
-export function daysOverdue(due: string | null, today: string): number {
-  if (!due || due >= today) return 0;
-  return Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${due}T00:00:00Z`)) / 86_400_000);
-}
+// Days past the due day (0 when not overdue or not known): the one sum of lib/businessDate, which Trucking counts its haulier invoices by too.
+export { daysOverdue };
 
 /** What a supplier's record in the Customer Database says (customers _internalSupplierFacts). */
 export interface SupplierFactsLike {

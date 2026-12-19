@@ -158,7 +158,9 @@ describe("the basics of jobs", () => {
 describe("the booker on a job nobody handles (Council Outlay 16, D18)", () => {
   const JANA = "00000000-0000-0000-0000-0000000000a1";
   const JOB = "00000000-0000-0000-0000-0000000000b1";
-  const job = (personInCharge: string) => vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValue({ id: JOB, personInCharge } as never);
+  const ROAD = { tradeDirection: "Domestic", department: "Road Department" };
+  const job = (personInCharge: string, over: { tradeDirection: string; department: string } = ROAD) =>
+    vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValue({ id: JOB, personInCharge, ...over } as never);
 
   beforeEach(() => {
     vi.mocked(auth.usersList).mockResolvedValue({ users: [{ id: JANA, email: "Jana@Firma.cz", displayName: "Jana Nováková" }] } as never);
@@ -179,6 +181,30 @@ describe("the booker on a job nobody handles (Council Outlay 16, D18)", () => {
     job("");
     await roadJobService.nameHandledBy("company", JOB, "00000000-0000-0000-0000-0000000000a9");
     expect(shipmentService.update).not.toHaveBeenCalled();
+  });
+
+  it("names nobody on a job that is not Trucking's: the booker of a delivery truck on a sea job is not that job's Handled By", async () => {
+    job("", { tradeDirection: "Import", department: "Operation Department" });
+    await roadJobService.nameHandledBy("company", JOB, JANA);
+    job("", { tradeDirection: "Export", department: "Operation Department" });
+    await roadJobService.nameHandledBy("company", JOB, JANA);
+    expect(shipmentService.update).not.toHaveBeenCalled();
+    // Either mark of a Trucking job is enough: the Road Department, or Domestic.
+    job("", { tradeDirection: "Import", department: "Road Department" });
+    await roadJobService.nameHandledBy("company", JOB, JANA);
+    job("", { tradeDirection: "Domestic", department: "" });
+    await roadJobService.nameHandledBy("company", JOB, JANA);
+    expect(shipmentService.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("changes nothing when the same call comes a second time, or late: the one named by the first stays", async () => {
+    job("");
+    await roadJobService.nameHandledBy("company", JOB, JANA);
+    // The first call wrote its name; the job as it is read from then on.
+    job(vi.mocked(shipmentService.update).mock.calls[0]![2].personInCharge as string);
+    await roadJobService.nameHandledBy("company", JOB, JANA);
+    await roadJobService.nameHandledBy("company", JOB, JANA);
+    expect(shipmentService.update).toHaveBeenCalledTimes(1);
   });
 
   it("is refused for a job that is not the company's", async () => {

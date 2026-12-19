@@ -122,7 +122,7 @@ import { carriedApproval, quoteBookingRefusal, quoteCoverKey, quoteLaneRefusal, 
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { isManager, requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
-import { answerOf } from "../lib/managersApprovals";
+import { answerOf, noteAuthorOf } from "../lib/managersApprovals";
 import { approvalNoteRepository } from "../repositories/approvalNote.repository";
 import { eurRate, rateService } from "./rate.service";
 import { settingsService } from "./settings.service";
@@ -734,7 +734,7 @@ class ConsignmentService {
       return trip && !trip.cancelledAt ? [[c.id, trip.haulierCustomerId] as const] : [];
     }));
     // Groupage can be planned only with our warehouse's address (ltl.service): how many wait for it.
-    const ltlWithoutHub = hubIsSet(settings.hub) ? 0 : rows.filter((c) => c.scope === "LTL" && !c.cancelledAt && !c.deliveredAt).length;
+    const ltlWithoutHub = hubIsSet(settings.hub) ? [] : rows.filter((c) => c.scope === "LTL" && !c.cancelledAt && !c.deliveredAt).map((c) => c.id);
     return { judged, flags, screenings, haulierOf, holidays: extraHolidays, holidaysKnown: holidays !== null, claimsKnown: facts.claimsKnown, ltlWithoutHub };
   }
 
@@ -1184,6 +1184,10 @@ class ConsignmentService {
       // Goods the customer brings: no pick-up run announces them, so the booking does.
       const brought = customerDelivery(row);
       if (brought) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "expect_arrival", brought)]);
+      // Who books on a job nobody handles is its Handled By from then on, as on a job Trucking makes (Council Outlay
+      // 16, D18). Owed with the booking, so it reaches Shipments even when it does not answer now; Shipments names
+      // them only while it is still nobody.
+      if (existingJob && !existingJob.handledBy.trim()) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "handled_by", {})]);
       return row;
     }).catch(async (err: unknown) => {
       // The job made for this consignment above (another database) is taken back: no empty job is
@@ -1193,22 +1197,8 @@ class ConsignmentService {
       if (isQuoteTaken(err)) throw quoteTakenMeanwhile(priced.quoteNumber ?? f.quoteNumber);
       throw err;
     });
-    if (existingJob && !existingJob.handledBy.trim()) await this.nameBooker(existingJob.shipmentId, existingJob.jobNumber);
     await deliverDue(created.id);
     return this.get(actor, created.id);
-  }
-
-  /**
-   * Who books on a job nobody handles is its Handled By from then on, as on a job Trucking makes (Council Outlay 16,
-   * D18). Shipments names them only while it is still nobody. A failure is logged, not thrown: the consignment is
-   * booked, and Trucking → Managers shows the job as nobody's.
-   */
-  private async nameBooker(shipmentId: string, jobNumber: string): Promise<void> {
-    try {
-      await shipments._internalShipmentRoadHandledBy({ shipmentId });
-    } catch (err) {
-      log.warn("trucking: the booker was not named in Handled By", { jobNumber, error: err instanceof Error ? err.message : String(err) });
-    }
   }
 
   /**
@@ -2033,9 +2023,9 @@ class ConsignmentService {
     const planner = trip && !trip.cancelledAt && trip.createdByUserId && trip.createdByUserId !== c.createdByUserId ? await userName(trip.createdByUserId) : "";
     const people = [booker ? `booked by ${booker}` : "", planner ? `trip planned by ${planner}` : ""].filter(Boolean).join(", ");
     const approval = { byUserId: actor.userID, byName: by, at: new Date().toISOString(), reason: why, marginCzk: m.marginCzk };
-    // Told in their bell: who booked it, planned its trip or left the manager a note (Council Outlay 16, D15).
+    // Told in their bell: who booked it, planned its trip or left the manager a note that still stands (Council Outlay 16, D15).
     const note = await approvalNoteRepository.find(actor.companyID, "margin", id);
-    const told = [c.createdByUserId, liveTripId ? trip!.createdByUserId : null, note?.byUserId];
+    const told = [c.createdByUserId, liveTripId ? trip!.createdByUserId : null, noteAuthorOf(note, c.marginApproval?.at)];
     await inTx(async (tx) => {
       const row = await consignmentRepository.update(tx, actor.companyID, id, { marginApproval: approval }, { version: c.version, live: true });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
@@ -2937,8 +2927,8 @@ export interface JudgedInWork {
   haulierOf: ReadonlyMap<string, string>;
   /** False when the cargo claims of the jobs could not be read: none is said */
   claimsKnown: boolean;
-  /** LTL consignments not delivered that nobody can plan: our warehouse's address is not set */
-  ltlWithoutHub: number;
+  /** The ids of the LTL consignments not delivered that nobody can plan: our warehouse's address is not set */
+  ltlWithoutHub: string[];
   /** The company's own days off around the day; [] when they could not be read */
   holidays: readonly string[];
   /** False when the company's own days off could not be read: weekends and public holidays only */

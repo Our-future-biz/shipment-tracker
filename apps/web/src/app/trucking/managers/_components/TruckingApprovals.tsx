@@ -50,14 +50,16 @@ export function TruckingApprovals({ approvals, isLoading, isError }: TruckingApp
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <Segmented
-          value={view}
-          onChange={(v) => setView(v as typeof view)}
-          options={[
-            { value: "waiting", label: `Waiting (${approvals.waiting})` },
-            { value: "answered", label: "Answered (30 days)" },
-          ]}
-        />
+        <div role="group" aria-label="Waiting or answered">
+          <Segmented
+            value={view}
+            onChange={(v) => setView(v as typeof view)}
+            options={[
+              { value: "waiting", label: `Waiting (${approvals.waiting})` },
+              { value: "answered", label: "Answered (30 days)" },
+            ]}
+          />
+        </div>
         <span className={HINT}>
           {approvals.yours} of {approvals.waiting} yours to answer
         </span>

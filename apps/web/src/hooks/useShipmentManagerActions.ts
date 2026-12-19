@@ -4,6 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClie
 import { api } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { truckingKeys } from "./truckingKeys";
+import { markApprovalsBellStale } from "./truckingRefresh";
 import { invalidateShipmentDerivedViews } from "@/hooks/useShipments";
 
 export type HandOverResult = interfaces.HandOverResult;
@@ -24,6 +25,8 @@ export const MANAGERS_COCKPIT_KEY = ["shipments-managers-cockpit"] as const;
 export function invalidateAfterManagerAction(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: MANAGERS_COCKPIT_KEY });
   queryClient.invalidateQueries({ queryKey: truckingKeys.consignments() });
+  // The bell's figure of Trucking's approvals is on every page: left stale, not asked again at once.
+  void markApprovalsBellStale(queryClient);
   queryClient.invalidateQueries({ queryKey: ["shipments"] });
   invalidateShipmentDerivedViews(queryClient);
 }

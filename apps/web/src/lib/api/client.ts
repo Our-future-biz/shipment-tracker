@@ -158,6 +158,10 @@ export namespace lib {
          * The Trucking consignment it speaks of: the tag leads there (Shipments → Managers; Council Outlay 16, D4).
          */
         consignmentId?: string
+        /**
+         * The shipment whose claims file it speaks of: the tag leads there (Trucking → Managers).
+         */
+        claimsOf?: string
     }
 }
 
@@ -6138,6 +6142,7 @@ export namespace trucking {
             this.truckingGoChecklist = this.truckingGoChecklist.bind(this)
             this.truckingBell = this.truckingBell.bind(this)
             this.truckingBellRead = this.truckingBellRead.bind(this)
+            this.truckingManagersCockpit = this.truckingManagersCockpit.bind(this)
             this.truckingManagersApprovals = this.truckingManagersApprovals.bind(this)
             this.truckingManagersMoney = this.truckingManagersMoney.bind(this)
             this.truckingManagersAudit = this.truckingManagersAudit.bind(this)
@@ -7491,8 +7496,9 @@ export namespace trucking {
         public async truckingTripList(params: controllers.TruckingTripListRequest): Promise<controllers.TruckingTripListResponse> {
             // Convert our params into the objects we need for the request
             const query = makeRecord<string, string | string[]>({
-                search: params.search,
-                status: params.status === undefined ? undefined : String(params.status),
+                haulier: params.haulier,
+                search:  params.search,
+                status:  params.status === undefined ? undefined : String(params.status),
             })
 
             // Now make the actual call to the API
@@ -16259,12 +16265,16 @@ export namespace controllers {
          * Ref, haulier, plate, driver or consignment ref
          */
         search?: string
+        /**
+         * Only this haulier's trips (its customer id): read by the server, so its older trips are among them
+         */
+        haulier?: string
     }
 
     export interface TruckingTripListResponse {
         trips: interfaces.TripListItem[]
         /**
-         * How many of the newest trips of the status were read (at most 1000), before the search
+         * How many of the newest trips of the status (and the haulier, when given) were read (at most 1000), before the search
          */
         listed: number
 

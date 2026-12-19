@@ -45,3 +45,10 @@ it("read no job and no limits when there is no claim; a claim nobody filled in i
   expect(repo.claims).toHaveBeenCalledWith("c1", [ROAD]);
   expect(repo.jobs).not.toHaveBeenCalled();
 });
+
+it("refuse a delivery time that is no moment, plainly and before anything is read", async () => {
+  for (const deliveredAt of ["yesterday", "2026-13-45T10:00:00Z"]) {
+    await expect(of([{ id: "A", shipmentId: ROAD, deliveredAt }])).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("delivery time") });
+  }
+  expect(repo.claims).not.toHaveBeenCalled();
+});

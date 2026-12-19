@@ -18,16 +18,22 @@ export interface GapAsked {
   lastDay: string;
 }
 
+/** A gap's unique key within its company, as one text to sort by. */
+const keyOf = (x: RateGapInput) => [x.side, x.scope, x.serviceLevel ?? "", x.postcode, x.reason].join("\u0000");
+
 // Coverage gaps: one row per (company, side, scope, service level, postcode, reason), counted.
 class RateGapRepository {
   /** Adds one to each gap (a new gap gets a row), in all and on its Prague day. `gaps` must not repeat a key (lib/rateGaps.ts gapsOf). */
   async record(companyId: string, gaps: RateGapInput[], at = new Date()): Promise<void> {
     if (!gaps.length) return;
     const day = businessDay(at);
+    // Always in the order of their keys: two pricings that hit the same gaps at once take the row locks in one order
+    // and wait for each other, where the order each came in could deadlock. The days follow in the same order.
+    const inOrder = [...gaps].sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0));
     await db.transaction(async (tx) => {
       const ids = await tx
         .insert(g)
-        .values(gaps.map((x) => ({ companyId, side: x.side, scope: x.scope, serviceLevel: x.serviceLevel ?? "", postcode: x.postcode, reason: x.reason, firstAt: at, lastAt: at })))
+        .values(inOrder.map((x) => ({ companyId, side: x.side, scope: x.scope, serviceLevel: x.serviceLevel ?? "", postcode: x.postcode, reason: x.reason, firstAt: at, lastAt: at })))
         .onConflictDoUpdate({
           target: [g.companyId, g.side, g.scope, g.serviceLevel, g.postcode, g.reason],
           set: { count: sql`${g.count} + 1`, lastAt: at },

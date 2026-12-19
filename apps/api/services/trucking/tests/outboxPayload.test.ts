@@ -8,6 +8,7 @@ describe("parseOutboxRow", () => {
   it("gives each kind its payload", () => {
     expect(parseOutboxRow(row("planned", { pickupDate: "2026-10-20" }))).toEqual({ kind: "planned", payload: { pickupDate: "2026-10-20" } });
     expect(parseOutboxRow(row("billing", {}))).toEqual({ kind: "billing", payload: {} });
+    expect(parseOutboxRow(row("handled_by", {}))).toEqual({ kind: "handled_by", payload: {} });
     const costs = { sourceRef: "trucking:c1", buying: [], selling: [] };
     expect(parseOutboxRow(row("costs", costs))).toEqual({ kind: "costs", payload: costs });
     expect(parseOutboxRow(row("real_costs", { sourceRef: "trucking:t1", realLines: [] })).kind).toBe("real_costs");

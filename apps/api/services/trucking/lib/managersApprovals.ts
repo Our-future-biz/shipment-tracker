@@ -79,6 +79,13 @@ export function noteFor(note: TruckingApprovalNote | undefined, answeredAt: stri
   return answeredAt && note.at <= answeredAt ? null : note;
 }
 
+/**
+ * Who wrote the note that still stands (noteFor), to be told of the answer: nobody for a note taken back (emptied) or
+ * written before the last answer, which was for that one.
+ */
+export const noteAuthorOf = (note: { text: string; at: Date; byUserId: string | null } | null | undefined, answeredAt: string | null | undefined): string | null =>
+  note && noteFor({ text: note.text, byName: "", at: note.at.toISOString() }, answeredAt) ? note.byUserId : null;
+
 /** Whom an answer is for: each once, never the one who gave it. */
 export const tellOf = (ids: readonly (string | null | undefined)[], answeredBy: string): string[] => [...new Set(ids.filter((id): id is string => !!id && id !== answeredBy))];
 

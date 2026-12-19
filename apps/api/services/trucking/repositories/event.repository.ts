@@ -144,7 +144,8 @@ const AUDIT: Record<TruckingAuditKey, SQL> = {
   cover_released: and(kinds("trip_updated"), answered)!,
   price_after_order: priceChanged,
   sanctions_override: and(kinds("consignment_updated"), sql`${e.payload} -> 'facts' -> 'screeningOverride' IS NOT NULL`)!,
-  blocked_override: and(kinds("consignment_updated"), fact("blockedOverride"))!,
+  // Picked up of an FTL order, or Departed of an LTL run, that the blocked haulier had not confirmed.
+  blocked_override: and(kinds("consignment_updated", "trip_stamp_set"), fact("blockedOverride"))!,
   // Anyone may take back the haulier's confirmation; the other stamps are a manager's to void (voidNeedsManager).
   stamp_voided: and(kinds("stamp_voided"), sql`${e.payload} -> 'facts' ->> 'kind' <> 'confirmed'`)!,
   pod_without_file: and(kinds("stamp_set"), fact("withoutFile"))!,

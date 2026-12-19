@@ -694,6 +694,11 @@ describe("A14: a waiting status that has not moved", () => {
     expect(shownStatus(job({ ...pending, actualDeliveryDate: null }))).toBe(pending.status);
     expect(shownStatus(job({ ...pending, status: "Billing [DOM]" }))).toBe("Billing [DOM]");
     expect(shownStatus(job({ ...pending, status: "Booking Confirmation Pending [IMP]", tradeDirection: "Import" }))).toBe("Booking Confirmation Pending [IMP]");
+    // Only the status Trucking itself sets: a Road Department job keeps any other waiting status a person gave it.
+    for (const status of ["Booking Confirmation Pending [EXP]", "Arrival Notice Sent - Waiting For Instructions [IMP]"]) {
+      expect(shownStatus(job({ ...pending, status, tradeDirection: "Export", department: "Road Department" }))).toBe(status);
+    }
+    expect(shownStatus(job({ ...pending, tradeDirection: "Export", department: "Road Department" }))).toBe("Delivered [DOM]");
   });
 
   it("says nothing on a Trucking job: its status is set once when Trucking creates it and stands for its whole life", () => {

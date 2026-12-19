@@ -23,6 +23,16 @@ export function addDays(ymd: string, n: number): string {
   return day.toISOString().slice(0, 10);
 }
 
+/**
+ * Days a due day is past on `today` (both Prague days, YYYY-MM-DD); 0 on and before it, and when there is none.
+ * The one sum behind every "… days overdue": Accounts Payable, Accounts Receivable and Trucking's haulier invoices.
+ */
+export function daysOverdue(due: string | null, today: string): number {
+  if (!due || due >= today) return 0;
+  // Calendar days are counted in UTC, where no day is 23 or 25 hours long.
+  return Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${due}T00:00:00Z`)) / 86_400_000);
+}
+
 /** Whether a text is a calendar day that exists, written as YYYY-MM-DD (2026-02-31 is not one). */
 export function isRealYmd(s: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;

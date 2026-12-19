@@ -200,7 +200,7 @@ export const fetchConsignmentCmr = async (id: string): Promise<TruckingFile> => 
 
 export function useTrips(filters: Parameters<typeof api.trucking.truckingTripList>[0] = {}, { enabled = true } = {}) {
   const query = useQuery({
-    queryKey: truckingKeys.tripList({ status: filters.status, search: filters.search }),
+    queryKey: truckingKeys.tripList({ status: filters.status, search: filters.search, haulier: filters.haulier }),
     queryFn: () => api.trucking.truckingTripList(filters),
     enabled,
     // A queue tile lists by status: the tiles keep their counts while the next queue loads.

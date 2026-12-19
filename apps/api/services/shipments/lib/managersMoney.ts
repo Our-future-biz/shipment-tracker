@@ -377,22 +377,23 @@ export interface MoneySignal extends CockpitSignal {
 const urgent = (rank: number, kind: MoneyKind, text: string): MoneySignal => ({ rank, text, urgent: true, kind });
 const attention = (rank: number, kind: MoneyKind, text: string): MoneySignal => ({ rank, text, urgent: false, kind });
 
-// On the cockpit's scale (lib/managersCockpit OPS_RANK), lower first. URGENT 20-29, so the money
-// signals sort among themselves: a release that is due today before money that is already lost,
-// then what grows by the day. ATTENTION 300-399: what waits for an invoice, the margin, the
-// suppliers' side, the customer's credit, and what was never charged on.
+// On the cockpit's scale (lib/managersCockpit OPS_RANK), lower first. URGENT 19-29, below OPS_RANK's
+// first (30), so the money signals sort among themselves: a release that is due today before money
+// that is already lost, then what grows by the day. Each has its own number, so the order of a row's
+// tags never hangs on the order the rules are called in. ATTENTION 300-399: what waits for an invoice,
+// the margin, the suppliers' side, the customer's credit, and what was never charged on.
 export const MONEY_RANK = {
-  creditReleaseDue: 20,
-  loss: 21,
-  costAfterBillingAbove: 22,
-  supplierInvoiceOverdue: 23,
+  creditReleaseDue: 19,
+  loss: 20,
+  costAfterBillingAbove: 21,
+  supplierInvoiceOverdue: 22,
   haulierInvoiceOverdue: 23,
-  haulierInvoiceBlocked: 24,
   notInvoicedLate: 24,
-  accrualLate: 25,
-  costClaimOld: 26,
-  chargeAfterInvoicing: 27,
-  haulierInvoiceToApproveDue: 28,
+  haulierInvoiceBlocked: 25,
+  accrualLate: 26,
+  costClaimOld: 27,
+  chargeAfterInvoicing: 28,
+  haulierInvoiceToApproveDue: 29,
   // ATTENTION
   notInvoiced: 300,
   creditOwed: 301,

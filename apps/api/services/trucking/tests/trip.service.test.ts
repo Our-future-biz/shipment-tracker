@@ -170,6 +170,17 @@ describe("FTL trip: haulier and buy price", () => {
     // The repository reads at most 1000: fewer rows than the trips there are is a cut list.
     vi.mocked(tripRepository.list).mockResolvedValueOnce(store.trips.slice(0, 3).map((t) => ({ ...t })));
     expect(await tripService.list(user, {})).toMatchObject({ listed: 3, total: 8, truncated: true, counts: all.counts });
+    // One haulier's trips are narrowed by the query, before the cut: the totals are its own, the queues the company's.
+    store.trips[0]!.haulierCustomerId = HAULIER2;
+    const ofOne = await tripService.list(user, { haulier: HAULIER2 });
+    expect(ofOne).toMatchObject({ listed: 1, total: 1, truncated: false, counts: all.counts });
+    expect(ofOne.trips.map((t) => t.haulierCustomerId)).toEqual([HAULIER2]);
+    expect(vi.mocked(tripRepository.list).mock.calls.at(-1)).toEqual([COMPANY, { status: undefined, haulierCustomerId: HAULIER2 }]);
+    expect(await tripService.list(user, { haulier: HAULIER2, status: "DONE" })).toMatchObject({ listed: 0, total: 0, truncated: false });
+    // Its older trips past the 1000 read are said to be cut, by its own count.
+    vi.mocked(tripRepository.count).mockResolvedValueOnce(1200);
+    expect(await tripService.list(user, { haulier: HAULIER2 })).toMatchObject({ listed: 1, total: 1200, truncated: true });
+    await expect(tripService.list(user, { haulier: "not-an-id" })).rejects.toMatchObject({ code: "invalid_argument", message: "Unknown haulier" });
   });
 
   it("owes the job the planned dates and the buy lines (outbox rows written with the plan)", async () => {
@@ -348,7 +359,10 @@ describe("trip update and cancel", () => {
     await expect(tripService.releaseCover(user, trip.id, "Extra cover bought")).rejects.toMatchObject({ code: "permission_denied" });
     store.trips[0]!.createdByUserId = "planner"; // not the manager who answers: they are never told their own answer
     // On the managers' Approvals until it is released, and whoever planned it is told (Council Outlay 16, step 4).
+    vi.mocked(haulierRepository.findMany).mockClear();
     expect(await tripService.coverWaiting(manager.companyID, [trip.id, trip.id])).toMatchObject([{ trip: { id: trip.id }, cover: { over: true } }]);
+    // The hauliers are read once for the list, not once a trip.
+    expect(vi.mocked(haulierRepository.findMany).mock.calls).toEqual([[manager.companyID, [HAULIER]]]);
     const t = await tripService.releaseCover(manager, trip.id, "Extra cover bought for this load");
     expect(await tripService.coverWaiting(manager.companyID, [trip.id])).toEqual([]);
     expect((eventsOf("trip_updated") as unknown as { payload: { answer?: unknown } }[]).map((e) => e.payload.answer).find(Boolean)).toMatchObject({ href: `/trucking/trips/${trip.id}`, to: ["planner"] });

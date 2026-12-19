@@ -18,7 +18,7 @@ vi.mock("../repositories/event.repository", () => ({ answerEvents: vi.fn(async (
 vi.mock("../services/consignment.service", () => ({ consignmentService: { judgedInWork: vi.fn(), load: vi.fn() } }));
 vi.mock("../services/exception.service", () => ({ exceptionService: { list: vi.fn(async () => []) } }));
 vi.mock("../services/haulier.service", () => ({ haulierService: { waitingForApproval: vi.fn(async () => []) } }));
-vi.mock("../services/haulierInvoice.service", () => ({ haulierInvoiceService: { waitingForApproval: vi.fn(async () => ({ waiting: [], claimsRead: true })) } }));
+vi.mock("../services/haulierInvoice.service", () => ({ haulierInvoiceService: { waitingForApproval: vi.fn(async () => ({ waiting: [], claimsRead: true, cut: false })) } }));
 vi.mock("../services/tariff.service", () => ({ tariffService: { buyRisesWaiting: vi.fn(async () => []) } }));
 vi.mock("../services/trip.service", () => ({ tripService: { coverWaiting: vi.fn(async () => []), load: vi.fn() } }));
 
@@ -57,7 +57,7 @@ beforeEach(() => {
   vi.mocked(auth.absencesList).mockResolvedValue({ absences: [] } as never);
   vi.mocked(customers.supplierApprovalList).mockResolvedValue({ approvals: [] } as never);
   // clearAllMocks keeps what a test made them answer.
-  vi.mocked(haulierInvoiceService.waitingForApproval).mockResolvedValue({ waiting: [], claimsRead: true });
+  vi.mocked(haulierInvoiceService.waitingForApproval).mockResolvedValue({ waiting: [], claimsRead: true, cut: false });
   vi.mocked(legRepository.forConsignments).mockResolvedValue([]);
   vi.mocked(haulierService.waitingForApproval).mockResolvedValue([]);
   vi.mocked(exceptionService.list).mockResolvedValue([]);
@@ -173,10 +173,17 @@ describe("goods above the cover", () => {
 });
 
 describe("what cannot be read", () => {
+  it("more open haulier invoices than are read at once are named: the list is not all of them", async () => {
+    vi.mocked(haulierInvoiceService.waitingForApproval).mockResolvedValue({ waiting: [], claimsRead: true, cut: true });
+    const a = await read();
+    expect(a.notKnown).toEqual(["the newest haulier invoices (there are too many open ones to read at once: the ones that waited longest are listed)"]);
+    expect(a.queues.invoice).toEqual([]);
+  });
+
   it("the notices alone leave the margins, and unread claims are named", async () => {
     vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ judged: [judged("A", ["notice"])], haulierOf: new Map() } as never);
     vi.mocked(consignmentRepository.findMany).mockRejectedValueOnce(new Error("down"));
-    vi.mocked(haulierInvoiceService.waitingForApproval).mockResolvedValue({ waiting: [], claimsRead: false });
+    vi.mocked(haulierInvoiceService.waitingForApproval).mockResolvedValue({ waiting: [], claimsRead: false, cut: false });
     const a = await read();
     expect(a.queues).toMatchObject({ margin: [], notice: null, charges: null, invoice: [] });
     expect(a.notKnown).toHaveLength(2);
@@ -199,6 +206,22 @@ describe("what cannot be read", () => {
 
 describe("the note for the manager (D15)", () => {
   const save = (req: { queue: string; id: string; text: string }) => (truckingApprovalNoteSave as unknown as (r: typeof req) => Promise<unknown>)(req);
+
+  const written = (text: string) => ({ text, byName: "Jana", byUserId: "m1", at: new Date("2026-12-02T08:00:00.000Z") }) as never;
+  beforeEach(() => {
+    vi.mocked(consignmentService.load).mockResolvedValue({ c: { marginApproval: null }, trip: null } as never);
+    vi.mocked(tripService.load).mockResolvedValue({ coverRelease: null } as never);
+  });
+
+  it("is read back while it stands: not once taken back, nor when the last answer came after it", async () => {
+    vi.mocked(approvalNoteRepository.find).mockResolvedValue(written("Key customer"));
+    expect(await save({ queue: "margin", id: "A", text: "Key customer" })).toEqual({ note: { text: "Key customer", byName: "Jana", at: "2026-12-02T08:00:00.000Z" } });
+    vi.mocked(consignmentService.load).mockResolvedValue({ c: { marginApproval: { at: "2026-12-03T08:00:00.000Z" } }, trip: null } as never);
+    expect(await save({ queue: "margin", id: "A", text: "Key customer" })).toEqual({ note: null });
+    vi.mocked(approvalNoteRepository.find).mockResolvedValue(written(""));
+    expect(await save({ queue: "cover", id: "T", text: "" })).toEqual({ note: null });
+    vi.mocked(approvalNoteRepository.find).mockResolvedValue(null);
+  });
 
   it("is any user's to write, on a consignment or a trip of their company", async () => {
     me.role = "user";

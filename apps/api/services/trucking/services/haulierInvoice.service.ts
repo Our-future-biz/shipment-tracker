@@ -37,7 +37,7 @@ import type {
 } from "../interfaces/haulierInvoice.interfaces";
 import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
-import { businessDay, isRealYmd } from "../../../lib/businessDate";
+import { businessDay, daysOverdue, isRealYmd } from "../../../lib/businessDate";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { servedFileType } from "../../../lib/fileType";
 import {
@@ -233,9 +233,6 @@ const MAX_UNPAID = 10_000;
 const paymentTracked = (r: Pick<TruckingHaulierInvoiceRecord, "paidOn" | "approvedAt">, since: Date | null) =>
   !!r.paidOn || !r.approvedAt || !since || r.approvedAt >= since;
 
-/** Days a due date is past on `today`; 0 when it is not, or there is none. */
-const daysPast = (due: string | null, today: string): number => (due && due < today ? Math.round((Date.parse(today) - Date.parse(due)) / 86_400_000) : 0);
-
 const targetKey = (kind: HaulierInvoiceTargetKind, id: string) => `${kind}:${id}`;
 
 export const TARGETS_CHANGED = "A trip or delivery of the invoice changed while it was being approved. Reload and try again.";
@@ -405,7 +402,10 @@ function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile
     rejection: r.rejectedAt ? { byName: r.rejectedBy ?? "", at: r.rejectedAt.toISOString(), reason: r.rejectReason ?? "" } : null,
     payment: r.paidOn ? { paidOn: r.paidOn, byName: r.paidBy ?? "", at: r.paidAt ? r.paidAt.toISOString() : "" } : null,
     paymentTracked: paymentTracked(r, trackingSince),
-    daysOverdue: r.status === "APPROVED" && !r.paidOn && !credit && paymentTracked(r, trackingSince) ? daysPast(r.dueDate, businessDay(new Date())) : 0,
+    // Overdue only once approved (Council Outlay 16, F7); the day sum is the one of lib/businessDate, as in Accounts Payable.
+    // ON PURPOSE not Accounts Payable's rule for its own supplier invoices (invoicing supplierInvoice.service), which
+    // count as overdue while they still wait for approval (the Accounts Payable council). Do not make the two alike without a decision.
+    daysOverdue: r.status === "APPROVED" && !r.paidOn && !credit && paymentTracked(r, trackingSince) ? daysOverdue(r.dueDate, businessDay(new Date())) : 0,
     fileName: r.fileName,
     createdAt: r.createdAt.toISOString(),
     createdBy: r.createdBy,
@@ -506,6 +506,9 @@ async function screeningHolds(haulierId: string, name: string): Promise<string[]
   const stop = screeningStop((await screeningsOf([haulierId])).get(haulierId), name || "The haulier");
   return stop ? [stop] : [];
 }
+
+/** How many open invoices waitingForApproval reads: the longest entered ones, when there are more. */
+const MAX_WAITING = 1000;
 
 /** A document that needs a manager's approval, as waitingForApproval says it. */
 export interface HaulierInvoiceWaiting {
@@ -1793,10 +1796,13 @@ class HaulierInvoiceService {
   /**
    * The invoices and credit notes that need a manager's approval now, each with why a given manager may not give it
    * (Council Outlay 16, step 4): the list's own status and refusal, asked of anybody and not only of the reader.
+   * `cut`: there are more open ones than are read at once, so the newest entered are not among them.
    */
-  async waitingForApproval(actor: Actor): Promise<{ waiting: HaulierInvoiceWaiting[]; claimsRead: boolean }> {
+  async waitingForApproval(actor: Actor): Promise<{ waiting: HaulierInvoiceWaiting[]; claimsRead: boolean; cut: boolean }> {
     const companyId = actor.companyID;
-    const stored = await haulierInvoiceRepository.list(companyId, { statuses: OPEN_STATUSES });
+    // The longest entered first: past the limit it is the newest that are left out, and the answer says so (`cut`).
+    const read = await haulierInvoiceRepository.oldestOpen(companyId, OPEN_STATUSES, MAX_WAITING + 1);
+    const stored = read.slice(0, MAX_WAITING);
     const [profiles, extras, since] = await Promise.all([
       haulierRepository.findMany(companyId, [...new Set(stored.map((s) => s.invoice.haulierCustomerId))]),
       this.readExtras(companyId, stored),
@@ -1826,7 +1832,7 @@ class HaulierInvoiceService {
         refusalFor: (p) => approveRefusalOf({ userID: p.userId, role: p.role as Actor["role"] }, s, profile, extras.claims),
       };
     });
-    return { waiting, claimsRead: extras.claims !== null };
+    return { waiting, claimsRead: extras.claims !== null, cut: read.length > MAX_WAITING };
   }
 
   /**

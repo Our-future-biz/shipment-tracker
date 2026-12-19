@@ -235,16 +235,16 @@ describe("create and price sources", () => {
     await expect(consignmentService.create(user, input())).resolves.toMatchObject({ jobNumber: "CZ00000042" });
   });
 
-  it("names the booker on a job nobody handles, and books all the same when that fails (Council Outlay 16, D18)", async () => {
+  it("owes Shipments the booker's name on a job nobody handles, with the booking: it is sent again until it gets there (Council Outlay 16, D18)", async () => {
     const job = (personInCharge: string) => vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: SHIPMENT, jobNumber: "CZ00000042", customerId: CUSTOMER, personInCharge }] } as never);
     job("jana@firma.cz");
     await consignmentService.create(user, input());
-    expect(shipments._internalShipmentRoadHandledBy).not.toHaveBeenCalled();
+    expect(outboxOf("handled_by")).toEqual([]);
     job("");
-    await consignmentService.create(user, input());
-    expect(shipments._internalShipmentRoadHandledBy).toHaveBeenCalledExactlyOnceWith({ shipmentId: SHIPMENT });
-    vi.mocked(shipments._internalShipmentRoadHandledBy).mockRejectedValueOnce(new Error("down"));
-    await expect(consignmentService.create(user, input())).resolves.toMatchObject({ jobNumber: "CZ00000042" });
+    const booked = await consignmentService.create(user, input());
+    expect(outboxOf("handled_by")).toMatchObject([{ consignmentId: booked.id, shipmentId: SHIPMENT, payload: {}, actingUserId: user.userID, actingRole: user.role }]);
+    // Through the outbox only: never a call of its own that a Shipments that is down would lose.
+    expect(shipments._internalShipmentRoadHandledBy).not.toHaveBeenCalled();
   });
 
   it("refuses a job cancelled in Shipments: its cancel may have gone through while Trucking could not be asked", async () => {

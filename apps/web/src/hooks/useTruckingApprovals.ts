@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { interfaces } from "@/lib/api";
 import { truckingKeys } from "./truckingKeys";
-import { invalidateAfterTruckingWrite } from "./truckingRefresh";
+import { invalidateAfterTruckingWrite, invalidateTruckingApprovals } from "./truckingRefresh";
 
 export type TruckingManagersApprovals = interfaces.TruckingManagersApprovals;
 export type TruckingApprovalQueue = interfaces.TruckingApprovalQueue;
@@ -12,17 +12,23 @@ export type TruckingApprovalRow = interfaces.TruckingApprovalRow;
 export type TruckingApprovalNoteQueue = interfaces.TruckingApprovalNoteQueue;
 
 const PAGE_EVERY_MS = 60_000;
-/** The bell is on every page: it asks less often, and at once after a Trucking write of the user's own. */
+/** The bell is on every page: it asks less often, and a write only leaves its figure stale (truckingKeys.managersApprovalsBell). */
 const BELL_EVERY_MS = 5 * 60_000;
 
 /**
  * What waits for a manager in Trucking (Council Outlay 16, step 4): one read for the Approvals tab, its badge and the
- * bell. Managers only: `enabled: false` asks nothing.
+ * bell. Managers only: `enabled: false` asks nothing. The bell keeps its own copy, which no write reads again at once;
+ * the tab's read, fresh after each write, fills that copy too, so the two never show different figures on the tab.
  */
 export function useTruckingApprovals({ enabled = true, bell = false }: { enabled?: boolean; bell?: boolean } = {}) {
+  const queryClient = useQueryClient();
   const query = useQuery({
-    queryKey: truckingKeys.managersApprovals(),
-    queryFn: async () => (await api.trucking.truckingManagersApprovals()).approvals,
+    queryKey: bell ? truckingKeys.managersApprovalsBell() : truckingKeys.managersApprovals(),
+    queryFn: async () => {
+      const { approvals } = await api.trucking.truckingManagersApprovals();
+      if (!bell) queryClient.setQueryData(truckingKeys.managersApprovalsBell(), approvals);
+      return approvals;
+    },
     refetchInterval: bell ? BELL_EVERY_MS : PAGE_EVERY_MS,
     staleTime: bell ? BELL_EVERY_MS : 0,
     enabled,
@@ -53,7 +59,7 @@ export function useTruckingApprovalNote(queue: TruckingApprovalNoteQueue, id: st
     mutationFn: (text: string) => api.trucking.truckingApprovalNoteSave(queue, id, { text }),
     onSuccess: (res) => {
       queryClient.setQueryData(queryKey, res.note);
-      return queryClient.invalidateQueries({ queryKey: truckingKeys.managersApprovals() });
+      return invalidateTruckingApprovals(queryClient);
     },
   });
   return { note: query.data ?? null, hasLoaded: query.data !== undefined, isError: query.isError, save: save.mutateAsync };

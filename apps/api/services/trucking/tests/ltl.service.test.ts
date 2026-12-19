@@ -73,6 +73,7 @@ import { haulierRepository } from "../repositories/haulier.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { customerDelivery } from "../lib/customerDelivery";
+import { ORDER_ON_HOLD_HAULIER } from "../lib/consignmentRules";
 import { buildLtlTransportOrderPdf } from "../lib/ltlTransportOrderPdf";
 import { buildManifestPdf } from "../lib/manifestPdf";
 import { buildLabelsPdf } from "../lib/labelsPdf";
@@ -613,6 +614,43 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     const back = await ltlService.tripStamp(user, trip.id, "arrived", null);
     expect(back.status).toBe("DONE");
     expect(cOf(a.id)).toMatchObject({ status: "PICKED_UP", pickedUpBy: "Jana Nováková" });
+  });
+
+  it("a run a blocked haulier had not confirmed leaves only on a manager's stamp, which the audit line counts (Council Outlay 16, D25 (c))", async () => {
+    const a = await ltl();
+    const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    vi.mocked(haulierRepository.find).mockResolvedValue({ profile: { blocked: true } } as never);
+    try {
+      await expect(ltlService.tripStamp(user, trip.id, "departed", null)).rejects.toMatchObject({
+        code: "failed_precondition",
+        message: "Bravo is blocked and had not confirmed the order: only a manager stamps Departed now",
+      });
+      await expect(ltlService.tripStampChecked(user, trip.id, "departed", null, { by: "Bravo driver" })).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_ON_HOLD_HAULIER });
+      expect(eventsOf("trip_stamp_set")).toHaveLength(0);
+      expect((await ltlService.tripStamp(manager, trip.id, "departed", null)).status).toBe("IN_TRANSIT");
+      expect(eventsOf("trip_stamp_set").at(-1)).toMatchObject({ tripId: trip.id, payload: { facts: { source: "USER", blockedOverride: true } } });
+      // Once it left, the run is running work: anyone stamps its arrival, and it is no override.
+      expect((await ltlService.tripStamp(user, trip.id, "arrived", null)).status).toBe("DONE");
+      expect(eventsOf("trip_stamp_set").at(-1)).toMatchObject({ payload: { facts: { source: "USER" } } });
+      expect((eventsOf("trip_stamp_set").at(-1)!.payload as { facts: object }).facts).not.toHaveProperty("blockedOverride");
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(null as never);
+    }
+  });
+
+  it("a confirmed run of a blocked haulier leaves on anyone's stamp: the block stops new work only", async () => {
+    const a = await ltl();
+    const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    store.trips.find((t) => t.id === trip.id)!.confirmedAt = new Date();
+    vi.mocked(haulierRepository.find).mockResolvedValue({ profile: { blocked: true } } as never);
+    try {
+      expect((await ltlService.tripStamp(user, trip.id, "departed", null)).status).toBe("IN_TRANSIT");
+      expect((eventsOf("trip_stamp_set").at(-1)!.payload as { facts: object }).facts).not.toHaveProperty("blockedOverride");
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(null as never);
+    }
   });
 
   it("refuses a run's stamp dated before its bookings: the first for a departure, every one an arrival picks up (Council Outlay 16, D32)", async () => {

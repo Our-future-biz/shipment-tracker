@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { supplierInvoiceKeys } from "./supplierInvoiceKeys";
 import { truckingKeys } from "./truckingKeys";
 import {
@@ -10,6 +10,7 @@ import {
   invalidateAfterRetentionRun,
   invalidateAfterTruckingWrite,
   invalidateGoChecklist,
+  invalidateTruckingApprovals,
   SCREENING_TRUCKING_KEYS,
 } from "./truckingRefresh";
 
@@ -67,6 +68,38 @@ describe("a consignment or trip write", () => {
     ]) {
       expect(stale(key), JSON.stringify(key)).toBe(true);
     }
+  });
+});
+
+describe("what waits for a manager", () => {
+  /** Both reads mounted, as on the Approvals tab (the page) and on every other page (the bell): how often each was asked. */
+  function mounted() {
+    const qc = new QueryClient();
+    const asked = { page: 0, bell: 0 };
+    const page = new QueryObserver(qc, { queryKey: truckingKeys.managersApprovals(), queryFn: () => ++asked.page });
+    const bell = new QueryObserver(qc, { queryKey: truckingKeys.managersApprovalsBell(), queryFn: () => ++asked.bell, staleTime: 300_000 });
+    const off = [page.subscribe(() => {}), bell.subscribe(() => {})];
+    const bellStale = () => qc.getQueryState(truckingKeys.managersApprovalsBell())?.isInvalidated ?? false;
+    return { qc, asked, bellStale, unmount: () => off.forEach((un) => un()) };
+  }
+
+  it("a write reads the Approvals tab again at once, and only leaves the bell's figure stale", async () => {
+    for (const write of [invalidateAfterTruckingWrite, invalidateAfterHaulierInvoiceWrite, invalidateAfterHaulierChange, invalidateTruckingApprovals, invalidateAfterPohodaExport]) {
+      const { qc, asked, bellStale, unmount } = mounted();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked, write.name).toEqual({ page: 1, bell: 1 });
+      await write(qc);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked, write.name).toEqual({ page: 2, bell: 1 });
+      expect(bellStale(), write.name).toBe(true);
+      unmount();
+    }
+  });
+
+  it("the bell's figure is under no other Trucking key", () => {
+    const { qc, stale } = holding([truckingKeys.managersApprovalsBell()]);
+    void qc.invalidateQueries({ queryKey: truckingKeys.all });
+    expect(stale(truckingKeys.managersApprovalsBell())).toBe(false);
   });
 });
 

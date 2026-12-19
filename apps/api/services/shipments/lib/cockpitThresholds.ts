@@ -271,9 +271,6 @@ export const DELIVERY_ORDER_URGENT_WORKING_DAYS = 3;
 export const DELIVERY_ORDER_RULE_FROM = "2026-11-19";
 // ─── end of builder B's step 6 block ───
 
-// ─── Step 6: who is away (builder A's block; lib/managersCockpitTeam) ──────────
-// ─── end of builder A's block ───
-
 // ─── Step 6: cargo claims (builder C's block; lib/managersCockpitClaims) ──────────
 /** "Cargo claim open since dd.mm.": an open cargo claim asks for a look this many days after it was raised. */
 export const CLAIM_OPEN_ATTENTION_DAYS = 14;

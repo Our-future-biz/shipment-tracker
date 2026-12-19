@@ -4,8 +4,9 @@ import { personEmail } from "../../../lib/cockpitPeopleRules";
 import { companyUsers } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { shipmentRepository } from "../repositories/shipment.repository";
-import { billingStatusFor } from "../lib/roadBilling";
+import { billingStatusFor, TRUCKING_JOB_CREATED_STATUS } from "../lib/roadBilling";
 import { personIn, TRUCKING_PREFIX } from "../lib/people";
+import { isTruckingJob } from "../lib/trackingEvents";
 import { shipmentService } from "./shipment.service";
 import type { RoadJobBasics, RoadJobInput } from "../interfaces/interfaces";
 
@@ -59,7 +60,7 @@ class RoadJobService {
       consignee: input.consignee,
       freightMode: "Road Freight",
       tradeDirection: "Domestic",
-      status: "Booking Confirmation Pending [DOM]",
+      status: TRUCKING_JOB_CREATED_STATUS,
       loadType: input.loadType === "Consolidation" ? "Consolidation" : "Full Load",
       department: "Road Department",
       serviceName: "Domestic",
@@ -99,13 +100,16 @@ class RoadJobService {
 
   /**
    * Names the user who booked a consignment on this job in its Handled By, when nobody is named
-   * (Council Outlay 16, D18): an app's write like the Billing step, with its history line. Nobody is
-   * ever replaced: one named meanwhile stays. Nothing for Trucking's service identity, no person.
+   * (Council Outlay 16, D18): an app's write like the Billing step, with its history line. Only on a
+   * Trucking job (Domestic, Road Department) - D18 names the owner of the ROAD job: whoever books a
+   * delivery truck on a sea or an air job does not become that job's Handled By. Nobody is ever
+   * replaced: one named meanwhile stays, so a call that comes twice or late changes nothing. Nothing
+   * for Trucking's service identity, no person.
    */
   async nameHandledBy(companyId: string, shipmentId: string, userId: string): Promise<void> {
     const existing = isUuid(shipmentId) ? await shipmentRepository.getByIdForCompany(shipmentId, companyId) : null;
     if (!existing) throw APIError.notFound("Shipment not found");
-    if (personEmail(existing.personInCharge)) return;
+    if (!isTruckingJob(existing) || personEmail(existing.personInCharge)) return;
     const email = await this.creatorEmail(userId);
     if (!email) return;
     await shipmentService.update(shipmentId, companyId, { personInCharge: email }, userId, undefined, undefined, (current) => {

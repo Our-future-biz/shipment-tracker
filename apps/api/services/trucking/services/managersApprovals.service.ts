@@ -44,6 +44,7 @@ const NOT_READ = {
   notice: "the notices and the charges",
   invoice: "the haulier invoices",
   claims: "the claims on the haulier invoices (who gave one up may not approve)",
+  invoicesCut: "the newest haulier invoices (there are too many open ones to read at once: the ones that waited longest are listed)",
   haulier: "the hauliers",
   company: "the new companies of Company approval",
   buyPrice: "the buy prices",
@@ -182,8 +183,9 @@ class TruckingManagersApprovalsService {
   }
 
   private async invoices(actor: Actor, days: Days, notKnown: string[]): Promise<WaitingItem[]> {
-    const { waiting, claimsRead } = await haulierInvoiceService.waitingForApproval(actor);
+    const { waiting, claimsRead, cut } = await haulierInvoiceService.waitingForApproval(actor);
     if (!claimsRead) notKnown.push(NOT_READ.claims);
+    if (cut) notKnown.push(NOT_READ.invoicesCut);
     return waiting.map(({ invoice: i, first, refusalFor }) => ({
       id: `invoice:${i.id}`,
       ref: i.invoiceNumber,
@@ -305,25 +307,28 @@ class TruckingManagersApprovalsService {
 
   // ---- the optional note (D15) -------------------------------------------------------------------
 
-  /** Any user of the company reads and writes it; the consignment or the trip has to be the company's own. */
-  private async subject(companyId: string, queue: unknown, id: string): Promise<TruckingApprovalNoteQueue> {
-    if (queue === "margin") await consignmentService.load(companyId, id);
-    else if (queue === "cover") await tripService.load(companyId, id);
-    else throw APIError.invalidArgument("A note is for a margin or for goods above the cover");
-    return queue;
+  /**
+   * Any user of the company reads and writes it; the consignment or the trip has to be the company's own. With when the
+   * last answer was given: a note written before it was for that one (noteFor).
+   */
+  private async subject(companyId: string, queue: unknown, id: string): Promise<{ queue: TruckingApprovalNoteQueue; answeredAt: string | null }> {
+    if (queue === "margin") return { queue, answeredAt: (await consignmentService.load(companyId, id)).c.marginApproval?.at ?? null };
+    if (queue === "cover") return { queue, answeredAt: (await tripService.load(companyId, id)).coverRelease?.at ?? null };
+    throw APIError.invalidArgument("A note is for a margin or for goods above the cover");
   }
 
+  /** The note that stands, as the Approvals tab shows it: null for one taken back or written before the last answer. */
   async note(actor: Actor, queue: unknown, id: string): Promise<TruckingApprovalNote | null> {
-    const found = await approvalNoteRepository.find(actor.companyID, await this.subject(actor.companyID, queue, id), id);
-    return found?.text ? noteOf(found)! : null;
+    const about = await this.subject(actor.companyID, queue, id);
+    return noteFor(noteOf((await approvalNoteRepository.find(actor.companyID, about.queue, id)) ?? undefined), about.answeredAt);
   }
 
   async saveNote(actor: Actor, queue: unknown, id: string, text: unknown): Promise<TruckingApprovalNote | null> {
     const about = await this.subject(actor.companyID, queue, id);
     const value = typeof text === "string" ? text.trim() : "";
     if (value.length > MAX_NOTE) throw APIError.invalidArgument(`The note can be at most ${MAX_NOTE} characters long`);
-    await approvalNoteRepository.save(actor.companyID, about, id, { text: value, byUserId: actor.userID || null, byName: await userName(actor.userID) });
-    return this.note(actor, about, id);
+    await approvalNoteRepository.save(actor.companyID, about.queue, id, { text: value, byUserId: actor.userID || null, byName: await userName(actor.userID) });
+    return this.note(actor, about.queue, id);
   }
 }
 

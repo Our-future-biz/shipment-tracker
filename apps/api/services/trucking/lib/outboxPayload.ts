@@ -89,6 +89,8 @@ export interface TruckingOutboxPayloads {
   stamp: StampPayload;
   claim: ClaimFilePayload;
   exception_notice: ExceptionNoticePayload;
+  /** Nothing: the job is the row's, the booker its acting user. */
+  handled_by: Record<string, never>;
 }
 
 export type TruckingOutboxPayload = TruckingOutboxPayloads[TruckingOutboxKind];
@@ -140,6 +142,7 @@ export function parseOutboxRow(row: { id: string; kind: TruckingOutboxKind; payl
       case "delivered":
         return isShipmentFields(p) ? { kind: row.kind, payload: p } : null;
       case "billing":
+      case "handled_by":
         return { kind: row.kind, payload: {} };
       case "costs":
         return isCosts(p) ? { kind: row.kind, payload: p } : null;

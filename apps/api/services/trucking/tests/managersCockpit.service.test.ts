@@ -49,7 +49,7 @@ const inWork = (over: object = {}) => ({
   holidays: [],
   holidaysKnown: true,
   claimsKnown: true,
-  ltlWithoutHub: 2,
+  ltlWithoutHub: ["A", "C"],
   ...over,
 });
 const held = (over: object = {}) => vi.mocked(consignmentService.judgedInWork).mockResolvedValue(inWork(over) as never);
@@ -118,7 +118,10 @@ describe("narrowed to a person", () => {
   it("holds only the consignments of the jobs they handle, on every tile; the company's lines stay whole", async () => {
     const jana = await read({ person: " Jana@firma.cz " });
     expect(jana).toMatchObject({ lists: { pickupToday: 1 }, signals: { noTruck: 1, late: 0, nobody: 0 }, urgent: { total: 1, rows: [{ ref: "A", handledBy: "Jana@firma.cz" }] }, hauliers: { blocked: 1 }, away: { people: 1 } });
+    // The groupage waiting for our warehouse's address is theirs too, not the company's (2).
+    expect(jana.ltlWithoutHub).toBe(1);
     expect((await read({ person: "nobody" })).urgent.rows.map((r) => r.ref)).toEqual(["B"]);
+    expect((await read({ person: "nobody" })).ltlWithoutHub).toBe(0);
     expect((await read({ person: "petr@firma.cz" })).urgent.total).toBe(0);
   });
 

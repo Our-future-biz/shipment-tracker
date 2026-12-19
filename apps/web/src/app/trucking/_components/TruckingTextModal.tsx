@@ -14,15 +14,17 @@ interface TruckingTextModalProps {
   danger?: boolean;
   /** The text must have at least this many characters (a reason: 3). 0 = optional. */
   minLength?: number;
+  /** The text the dialog opens with (a note being changed); empty when not given. */
+  initialText?: string;
   onClose: () => void;
   /** Rejects to keep the dialog open with the text typed (the caller reports the error). */
   onSubmit: (text: string) => Promise<unknown>;
 }
 
 // A dialog asking for one text before an action: the reason of a cancel, a margin approval or a
-// voided stamp, the note of a confirmation. Rendered only while open, so each opening starts empty.
-export const TruckingTextModal = ({ title, hint, placeholder, okText, danger, minLength = 3, onClose, onSubmit }: TruckingTextModalProps) => {
-  const [text, setText] = useState("");
+// voided stamp, the note of a confirmation. Rendered only while open, so each opening starts empty (or with initialText).
+export const TruckingTextModal = ({ title, hint, placeholder, okText, danger, minLength = 3, initialText = "", onClose, onSubmit }: TruckingTextModalProps) => {
+  const [text, setText] = useState(initialText);
   const [busy, setBusy] = useState(false);
   const focus = useFocusOnOpen<GetRef<typeof Input.TextArea>>();
   const ready = text.trim().length >= minLength;

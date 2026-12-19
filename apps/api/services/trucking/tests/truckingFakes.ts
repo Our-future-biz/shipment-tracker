@@ -336,7 +336,13 @@ export const tripRepository = {
   listLtl: vi.fn(async (companyId: string, kind: string, date: string) =>
     store.trips.filter((t) => t.companyId === companyId && !t.cancelledAt && t.kind === kind && t.plannedPickupDate === date).map(copy),
   ),
-  list: vi.fn(async (companyId: string, f: { status?: string } = {}) => store.trips.filter((t) => t.companyId === companyId && (!f.status || t.status === f.status)).map(copy)),
+  list: vi.fn(async (companyId: string, f: { status?: string; haulierCustomerId?: string } = {}) =>
+    store.trips.filter((t) => t.companyId === companyId && (!f.status || t.status === f.status) && (!f.haulierCustomerId || t.haulierCustomerId === f.haulierCustomerId)).map(copy),
+  ),
+  count: vi.fn(
+    async (companyId: string, f: { status?: string; haulierCustomerId?: string } = {}) =>
+      store.trips.filter((t) => t.companyId === companyId && (!f.status || t.status === f.status) && (!f.haulierCustomerId || t.haulierCustomerId === f.haulierCustomerId)).length,
+  ),
   statusCounts: vi.fn(async (companyId: string, day: string) => {
     const of = new Map<string, { status: TruckingTripRecord["status"]; n: number; pickupToday: number }>();
     for (const t of store.trips.filter((x) => x.companyId === companyId && !x.deletedAt)) {

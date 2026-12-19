@@ -15,6 +15,8 @@ import { PersonText } from "@/components/cockpit/PeopleParts";
 import { CARD_TAG_LIMIT, showingLabel } from "@/components/cockpit/signals";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { useTruckingManagersCockpit, type TruckingCockpitRow } from "@/hooks/useTruckingManagersCockpit";
+import { useTruckingManagersTeam } from "@/hooks/useTruckingManagersTeam";
+import type { HandOverResult } from "@/hooks/useShipmentManagerActions";
 import { formatDate } from "@/lib/date";
 import { handOverToast, nudgeToast, type ActionToast } from "@/lib/managerActions";
 import { personName } from "@/lib/personNames";
@@ -125,6 +127,23 @@ const dialogColumns = (signal: SignalFamily | null, menu: MenuOf): ColumnsType<T
   { title: MENU_TITLE, key: "menu", width: 48, align: "right", render: (_: unknown, r) => menu(r) },
 ];
 
+/**
+ * One job's hand-over. The people come from the Team tab's read, asked only while the dialog is open, so a Handled By
+ * who is no longer a user is marked "(not a user)" in the preview as on the Team tab.
+ */
+function RowHandOver({ row, onClose, onDone }: { row: RowWithPeople; onClose(): void; onDone(result: HandOverResult): void }) {
+  const { team } = useTruckingManagersTeam();
+  return (
+    <HandOverDialog
+      open
+      jobs={[{ id: row.shipmentId, jobNumber: row.jobNumber, handledBy: row.handledBy, holidayCover: row.holidayCover }]}
+      people={team?.people ?? []}
+      onClose={onClose}
+      onDone={onDone}
+    />
+  );
+}
+
 export function TruckingCockpit() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -231,13 +250,7 @@ export function TruckingCockpit() {
       />
 
       {action?.kind === "handOver" && (
-        <HandOverDialog
-          open
-          jobs={[{ id: action.row.shipmentId, jobNumber: action.row.jobNumber, handledBy: action.row.handledBy, holidayCover: action.row.holidayCover }]}
-          people={[]}
-          onClose={() => setAction(null)}
-          onDone={(result) => say(handOverToast(result))}
-        />
+        <RowHandOver row={action.row} onClose={() => setAction(null)} onDone={(result) => say(handOverToast(result))} />
       )}
       {action?.kind === "nudge" && (
         <NudgeDialog

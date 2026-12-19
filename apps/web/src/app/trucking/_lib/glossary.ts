@@ -341,7 +341,7 @@ export const GLOSSARY: { term: string; meaning: string; replaces?: string }[] = 
   {
     term: TERMS.portalUser,
     meaning:
-      "A person at a haulier who signs in to the haulier portal. Not an app user: a manager adds one on the haulier page and can reset its password or disable it (with a reason). Five wrong passwords lock it for 15 minutes; a blocked haulier's users cannot get in.",
+      "A person at a haulier who signs in to the haulier portal. Not an app user: a manager adds one on the haulier page and can reset its password or disable it (with a reason). Five wrong passwords lock it for 15 minutes; a blocked haulier's users get in only while it has an order of ours to finish (one it confirmed or already picked up).",
     replaces: "uživatel dopravce, přístup dopravce",
   },
   {

@@ -348,13 +348,18 @@ class TariffService {
     if (!drafts.length) return [];
     const names = await customerNames(tariffs.map((t) => t.ownerCustomerId));
     const day = today();
+    // The activated versions of the tariffs with a draft, then the drafts that have one to be compared with: one read
+    // each for the whole list (the approvals are asked every minute), not one a tariff and one a draft.
+    const everActivated = await tariffRepository.activatedVersionsOf(companyId, [...new Set(drafts.map((d) => d.tariffId))]);
+    const compared = new Set(everActivated.map((x) => x.tariffId));
+    const rows = new Map((await tariffRepository.findVersions(companyId, drafts.filter((d) => compared.has(d.tariffId)).map((d) => d.id))).map((x) => [x.id, x]));
     const out: BuyRiseWaiting[] = [];
     for (const tariff of tariffs) {
       const own = drafts.filter((d) => d.tariffId === tariff.id);
       if (!own.length) continue;
-      const activated = await tariffRepository.activatedVersions(companyId, tariff.id);
+      const activated = everActivated.filter((x) => x.tariffId === tariff.id);
       for (const d of own) {
-        const row = activated.length ? await tariffRepository.findVersion(companyId, d.id) : null;
+        const row = rows.get(d.id);
         const rise = row ? riseOf(row.input, activated, d.validFrom < day ? day : d.validFrom) : [];
         if (!rise.length) continue;
         out.push({

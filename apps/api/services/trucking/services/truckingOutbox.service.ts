@@ -41,6 +41,7 @@ export const OUTBOX_WHAT: Record<TruckingOutboxKind, string> = {
   stamp: "stamp on the shipment's timeline",
   claim: "claim against the haulier in the job's claims file",
   exception_notice: "exception in the job's chat (a damage or shortage on its claims file)",
+  handled_by: "the booker as the job's Handled By",
 };
 
 // What users see of a failed delivery (stored as last_error and in the history): our own
@@ -84,6 +85,10 @@ export async function sendRow(row: TruckingOutboxRecord): Promise<void> {
       return;
     case "billing":
       await shipments._internalShipmentMarkBilling({ shipmentId: row.shipmentId }, { authData });
+      return;
+    case "handled_by":
+      // Shipments names the row's user only while the job is still nobody's: a send repeated changes nothing.
+      await shipments._internalShipmentRoadHandledBy({ shipmentId: row.shipmentId }, { authData });
       return;
     case "real_costs":
       await invoicing._internalInvoicingTruckingReal({ shipmentId: row.shipmentId, ...message.payload }, { authData });

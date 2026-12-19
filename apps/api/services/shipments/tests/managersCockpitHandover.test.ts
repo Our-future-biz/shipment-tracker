@@ -153,36 +153,39 @@ describe("no two tags of one meaning", () => {
     const inPlay = truckingJob("id-1", [consignment("TCZ00031", [])]);
 
     it("is Trucking's on a job it answered about - a consignment in play there - when it read its issues", () => {
-      expect(truckingSpeaksForRoad("id-1", read([], [inPlay]))).toBe(true);
+      expect(truckingSpeaksForRoad("id-1", read([], [inPlay]), true)).toBe(true);
       // Its holidays not read leave its issues whole.
-      expect(truckingSpeaksForRoad("id-1", handoverFactsOf(answer([]), truckingAnswer([inPlay], ["the company's holidays (POD missing counted on public holidays only)"])))).toBe(true);
+      expect(truckingSpeaksForRoad("id-1", handoverFactsOf(answer([]), truckingAnswer([inPlay], ["the company's holidays (POD missing counted on public holidays only)"])), true)).toBe(true);
       // The warehouse has no say in it.
-      expect(truckingSpeaksForRoad("id-1", handoverFactsOf(null, truckingAnswer([inPlay])))).toBe(true);
+      expect(truckingSpeaksForRoad("id-1", handoverFactsOf(null, truckingAnswer([inPlay])), true)).toBe(true);
     });
 
     it("stays step 2's on a job Trucking has nothing of, or lists for its updates only: Trucking cannot judge its truck", () => {
-      expect(truckingSpeaksForRoad("id-2", read([], [inPlay]))).toBe(false);
-      expect(truckingSpeaksForRoad("id-1", read())).toBe(false);
-      expect(truckingSpeaksForRoad("id-1", read([], [truckingJob("id-1", [], { updatesWaiting: 2 })]))).toBe(false);
+      expect(truckingSpeaksForRoad("id-2", read([], [inPlay]), true)).toBe(false);
+      expect(truckingSpeaksForRoad("id-1", read(), true)).toBe(false);
+      expect(truckingSpeaksForRoad("id-1", read([], [truckingJob("id-1", [], { updatesWaiting: 2 })]), true)).toBe(false);
     });
 
     it("is Trucking's on a job whose consignments are all cancelled, and it says so (D35)", () => {
       const facts = read([], [truckingJob("id-1", [], { cancelledRefs: ["TCZ00031"] }), truckingJob("id-2", [], { cancelledRefs: ["TCZ00032", "TCZ00033"] })]);
-      expect(truckingSpeaksForRoad("id-1", facts)).toBe(true);
+      expect(truckingSpeaksForRoad("id-1", facts, true)).toBe(true);
+      // Another department's job: nothing says "cancelled" there, so its own road tags stay.
+      expect(truckingSpeaksForRoad("id-1", facts, false)).toBe(false);
+      expect(truckingSpeaksForRoad("id-1", read([], [inPlay]), false)).toBe(true);
       expect(show(cancelledJobSignals("id-1", facts))).toEqual(["attention 252 road tracking · Trucking · TCZ00031: consignment cancelled, job still open"]);
       expect(cancelledJobSignals("id-2", facts).map((s) => s.text)).toEqual(["Trucking · TCZ00032, TCZ00033: consignments cancelled, job still open"]);
       expect(cancelledJobSignals("id-3", facts)).toEqual([]);
       // Not read whole: the job's own timeline speaks, as on any job.
       const partly = handoverFactsOf(answer([]), truckingAnswer([truckingJob("id-1", [], { cancelledRefs: ["TCZ00031"] })], ["Trucking's trips"], { issuesRead: false }));
-      expect(truckingSpeaksForRoad("id-1", partly)).toBe(false);
+      expect(truckingSpeaksForRoad("id-1", partly, true)).toBe(false);
       expect(cancelledJobSignals("id-1", partly)).toEqual([]);
     });
 
     it("stays step 2's when Trucking could not be read, did not answer in time, or could not read its issues: the fallback", () => {
-      expect(truckingSpeaksForRoad("id-1", handoverFactsOf(answer([]), null))).toBe(false);
-      expect(truckingSpeaksForRoad("id-1", handoverFactsOf(answer([]), "late"))).toBe(false);
-      expect(truckingSpeaksForRoad("id-1", handoverFactsOf(answer([]), truckingAnswer([inPlay], ["Trucking's trips (haulier and pick-up issues)"], { issuesRead: false })))).toBe(false);
-      expect(truckingSpeaksForRoad("id-1", NO_HANDOVER_FACTS)).toBe(false);
+      expect(truckingSpeaksForRoad("id-1", handoverFactsOf(answer([]), null), true)).toBe(false);
+      expect(truckingSpeaksForRoad("id-1", handoverFactsOf(answer([]), "late"), true)).toBe(false);
+      expect(truckingSpeaksForRoad("id-1", handoverFactsOf(answer([]), truckingAnswer([inPlay], ["Trucking's trips (haulier and pick-up issues)"], { issuesRead: false })), true)).toBe(false);
+      expect(truckingSpeaksForRoad("id-1", NO_HANDOVER_FACTS, true)).toBe(false);
     });
   });
 

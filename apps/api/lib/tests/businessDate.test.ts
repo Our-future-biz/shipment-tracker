@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, businessDay, businessMinutes, isRealYmd } from "../businessDate";
+import { addDays, businessDay, businessMinutes, daysOverdue, isRealYmd } from "../businessDate";
 
 describe("businessDay", () => {
   it("is the calendar day in Prague, not in UTC", () => {
@@ -41,6 +41,23 @@ describe("addDays", () => {
   it("goes back with a negative number", () => {
     expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
     expect(addDays("2026-10-10", -3)).toBe("2026-10-07");
+  });
+});
+
+describe("daysOverdue", () => {
+  it("counts the calendar days past the due day", () => {
+    expect(daysOverdue("2026-11-10", "2026-11-17")).toBe(7);
+    expect(daysOverdue("2025-12-31", "2026-01-01")).toBe(1);
+    expect(daysOverdue("2024-02-28", "2024-03-01")).toBe(2);
+    // Over both changes of clocks (25 Oct, 29 Mar): calendar days, not hours.
+    expect(daysOverdue("2026-10-20", "2026-10-30")).toBe(10);
+    expect(daysOverdue("2026-03-28", "2026-03-30")).toBe(2);
+  });
+
+  it("is 0 on and before the due day, and when there is none", () => {
+    expect(daysOverdue("2026-11-17", "2026-11-17")).toBe(0);
+    expect(daysOverdue("2026-11-30", "2026-11-17")).toBe(0);
+    expect(daysOverdue(null, "2026-11-17")).toBe(0);
   });
 });
 

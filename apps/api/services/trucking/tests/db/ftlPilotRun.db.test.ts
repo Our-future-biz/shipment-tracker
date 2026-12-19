@@ -389,7 +389,12 @@ describe("the scripted FTL day, end to end", () => {
     expect(trip.orderSentAt).not.toBeNull();
     // A copy of the order as sent is kept (T8); the PIN goes nowhere but the PDF.
     expect(trip.orderCopies).toHaveLength(1);
-    expect(JSON.stringify(trip)).not.toContain("4711");
+    // Ids and file hashes are random hex and may hold these four digits by chance: they are taken out first, and the
+    // PIN is looked for as a number of its own, not as part of a longer one (a time, an amount).
+    const stored = JSON.stringify(trip)
+      .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "<id>")
+      .replace(/\b[0-9a-f]{32,}\b/gi, "<hash>");
+    expect(stored).not.toMatch(/(?<!\d)4711(?!\d)/);
     // Only the token's hash is stored, valid 30 days after the planned pick-up.
     const links = await db.select().from(truckingHaulierLinkTable).where(eq(truckingHaulierLinkTable.tripId, tripId));
     expect(links).toHaveLength(1);

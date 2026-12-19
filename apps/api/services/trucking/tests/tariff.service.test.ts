@@ -12,6 +12,8 @@ const repo = vi.hoisted(() => ({
   findVersion: vi.fn(),
   bindingOn: vi.fn(),
   activatedVersions: vi.fn(),
+  activatedVersionsOf: vi.fn(),
+  findVersions: vi.fn(),
   createVersion: vi.fn(),
   activate: vi.fn(),
   discard: vi.fn(),
@@ -271,9 +273,16 @@ describe("a haulier's buy-price rise (Owl Council 3, D17, H5)", () => {
     binding(4);
     repo.list.mockResolvedValue([tariff({ side: "BUY", ownerCustomerId: H, name: "Rychlá doprava LTL" })]);
     repo.versionSummaries.mockResolvedValue([version(), version({ id: "broken", errorCount: 1 }), old(4)]);
-    repo.findVersion.mockResolvedValue(version({ input: rate(5) }));
+    // Read once for the whole list: the activated versions of the tariffs with a draft, then those drafts.
+    repo.activatedVersionsOf.mockResolvedValue([old(4)]);
+    repo.findVersions.mockResolvedValue([version({ input: rate(5) })]);
+    repo.findVersion.mockReset();
     const [waiting, ...more] = await tariffService.buyRisesWaiting(C);
     expect(more).toEqual([]);
+    expect(repo.activatedVersionsOf.mock.calls).toEqual([[C, [version().tariffId]]]);
+    expect(repo.findVersions.mock.calls).toEqual([[C, [V]]]);
+    expect(repo.findVersion).not.toHaveBeenCalled();
+    repo.findVersion.mockResolvedValue(version({ input: rate(5) }));
     expect(waiting).toMatchObject({ versionId: V, name: "Rychlá doprava LTL v2", haulierName: "Rychlá doprava s.r.o.", rise: ["1 price up (at most +25 %)"] });
     expect([waiting!.refusalFor({ userId: U, role: "manager" }), waiting!.refusalFor({ userId: OTHER, role: "manager" })]).toEqual([BUY_RISE_FOUR_EYES, null]);
 
@@ -287,8 +296,14 @@ describe("a haulier's buy-price rise (Owl Council 3, D17, H5)", () => {
     expect(await tariffService.buyRisesWaiting(C)).toEqual([]);
     repo.versionSummaries.mockResolvedValue([version()]);
     // A draft that does not rise waits for nobody.
-    repo.findVersion.mockResolvedValue(version({ input: rate(4) }));
+    repo.findVersions.mockResolvedValue([version({ input: rate(4) })]);
     expect(await tariffService.buyRisesWaiting(C)).toEqual([]);
+    // Nor one of a tariff never activated: there is nothing it rises above, and its file is not read.
+    repo.activatedVersionsOf.mockResolvedValue([]);
+    repo.findVersions.mockClear();
+    repo.findVersions.mockResolvedValue([]);
+    expect(await tariffService.buyRisesWaiting(C)).toEqual([]);
+    expect(repo.findVersions.mock.calls).toEqual([[C, []]]);
   });
 
   it("is checked against the version binding on the day it starts", async () => {

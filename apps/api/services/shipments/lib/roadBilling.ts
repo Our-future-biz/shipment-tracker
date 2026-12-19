@@ -6,6 +6,9 @@ import { CANCELLED_STATUS } from "./fieldDefaults";
 // the status's own suffix wins, then the Trade Direction; a domestic road job is billed as
 // [DOM]. Pure.
 
+/** The status Trucking creates its road job with (services/roadJob.service create) and never moves until Billing: its stamps are set in Trucking. */
+export const TRUCKING_JOB_CREATED_STATUS = "Booking Confirmation Pending [DOM]";
+
 const DONE = /^(Billing|Billed) \[(IMP|EXP|DOM)\]$/;
 
 /** The status to set, or null when the job stays as it is. */

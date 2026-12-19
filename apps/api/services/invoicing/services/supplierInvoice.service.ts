@@ -318,6 +318,10 @@ class SupplierInvoiceService {
         issueDate: h.issueDate,
         due,
         dueSource: source,
+        // Overdue from the due day on, approved or not (the Accounts Payable council's rule): the supplier waits for its
+        // money whoever holds the invoice up here, so one still waiting for approval ages too. ON PURPOSE not the rule of a
+        // haulier's invoice (trucking haulierInvoice.service, Council Outlay 16, F7), overdue only once approved - until
+        // then Trucking chases it as "to approve, due soon". Do not make the two alike without a decision.
         daysOverdue: h.status === "refused" || h.paidOn ? 0 : daysOverdue(due, today),
         bookedOn: businessDay(bookedAt),
         paidNotBefore: paidNotBefore(h),

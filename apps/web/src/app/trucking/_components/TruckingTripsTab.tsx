@@ -131,10 +131,12 @@ export const TruckingTripsTab = () => {
   // Work queues (?view=): counted by the server over every trip; a queue of one status is listed by
   // it, In transit today kept here from the newest trips (it carries status and pick-up day).
   const view = tripViewOf(searchParams.get("view"));
-  const { trips, counts, cap, isLoading, isError } = useTrips({ status: tripViewStatus(view) });
+  // One haulier's trips (?haulier=): where a manager's signal about it leads. The server narrows to it before it cuts
+  // the list to the newest, so its older open trips are listed too.
+  const haulier = searchParams.get("haulier") || undefined;
+  const { trips, counts, cap, isLoading, isError } = useTrips({ status: tripViewStatus(view), haulier });
   const today = businessToday();
-  // One haulier's trips (?haulier=): where a manager's signal about it leads.
-  const haulier = searchParams.get("haulier");
+  // While the haulier's list loads, the rows kept from the list before are not its own: they are left out.
   const rows = useMemo(() => trips.filter((t) => (!view || inTripView(t, view, today)) && (!haulier || t.haulierCustomerId === haulier)), [trips, view, today, haulier]);
   const haulierName = haulier ? trips.find((t) => t.haulierCustomerId === haulier)?.haulierName : undefined;
   const handleAllHauliers = () => {

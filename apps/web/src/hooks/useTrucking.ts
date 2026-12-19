@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { truckingKeys } from "./truckingKeys";
-import { invalidateAfterHaulierChange, invalidateAfterHaulierVatCheck, invalidateAfterRetentionRun, invalidateGoChecklist } from "./truckingRefresh";
+import { invalidateAfterHaulierChange, invalidateAfterHaulierVatCheck, invalidateAfterRetentionRun, invalidateGoChecklist, invalidateTruckingApprovals } from "./truckingRefresh";
 
 // Trucking settings and hauliers (Phase 1). Request shapes are taken from the client methods, so
 // they follow the API when the client is regenerated.
@@ -33,7 +33,7 @@ export function useTruckingSettings() {
     mutationFn: (req: TruckingSettingsUpdate) => api.trucking.truckingSettingsUpdate(req),
     onSuccess: (res) => {
       queryClient.setQueryData(truckingKeys.settings(), res);
-      return Promise.all([invalidateGoChecklist(queryClient), queryClient.invalidateQueries({ queryKey: truckingKeys.managersApprovals() })]);
+      return Promise.all([invalidateGoChecklist(queryClient), invalidateTruckingApprovals(queryClient)]);
     },
   });
 
@@ -221,7 +221,7 @@ export function useTariff(id: string) {
 
   // A version change moves the statuses of the others too (the previous one gets its end date),
   // so the tariff, the list and every version read are refreshed - and the setup checklist, which counts the price lists.
-  const refresh = () => Promise.all([queryClient.invalidateQueries({ queryKey: truckingKeys.tariffs() }), queryClient.invalidateQueries({ queryKey: truckingKeys.managersApprovals() }), queryClient.invalidateQueries({ queryKey: truckingKeys.managersHauliers() }), invalidateGoChecklist(queryClient)]);
+  const refresh = () => Promise.all([queryClient.invalidateQueries({ queryKey: truckingKeys.tariffs() }), invalidateTruckingApprovals(queryClient), queryClient.invalidateQueries({ queryKey: truckingKeys.managersHauliers() }), invalidateGoChecklist(queryClient)]);
 
   const update = useMutation({
     mutationFn: (req: TariffUpdate) => api.trucking.truckingTariffUpdate(id, req),

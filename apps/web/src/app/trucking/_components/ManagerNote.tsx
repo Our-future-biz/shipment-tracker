@@ -18,9 +18,24 @@ interface ManagerNoteProps {
 // is asked for here; the note only says why it should go.
 export const ManagerNote = ({ queue, id }: ManagerNoteProps) => {
   const toast = useToast();
-  const { note, hasLoaded, save } = useTruckingApprovalNote(queue, id);
+  const { note, hasLoaded, isError, save } = useTruckingApprovalNote(queue, id);
   const [open, setOpen] = useState(false);
-  if (!hasLoaded) return null;
+  const [takingBack, setTakingBack] = useState(false);
+  // A failed read must not look like "no note": writing one now would replace a note nobody saw.
+  if (!hasLoaded) return isError ? <div className="mt-1.5 text-amber-700">The note could not be read.</div> : null;
+
+  const handleTakeBack = async () => {
+    setTakingBack(true);
+    try {
+      await save("");
+      toast.success("Note taken back");
+    } catch (e) {
+      toast.error(`Could not take the note back: ${apiErrorMessage(e)}`);
+    } finally {
+      setTakingBack(false);
+    }
+  };
+
   return (
     <div className="mt-1.5">
       {note ? (
@@ -30,16 +45,23 @@ export const ManagerNote = ({ queue, id }: ManagerNoteProps) => {
       ) : (
         <div>It waits on the managers&apos; Approvals already.</div>
       )}
-      <button type="button" className={`${btnInline} mt-1`} onClick={() => setOpen(true)}>
-        {note ? "Change the note…" : "Add a note for the manager…"}
-      </button>
+      <div className="mt-1 flex flex-wrap gap-2">
+        <button type="button" className={btnInline} onClick={() => setOpen(true)}>
+          {note ? "Change the note…" : "Add a note for the manager…"}
+        </button>
+        {note && (
+          <button type="button" className={btnInline} disabled={takingBack} onClick={handleTakeBack}>
+            Take the note back
+          </button>
+        )}
+      </div>
       {open && (
         <TruckingTextModal
           title="Note for the manager"
-          hint={`Shown beside it on Trucking → Managers → Approvals. The answer comes to your bell.${note ? " It replaces the note there now; leave it empty to take that one back." : ""}`}
+          hint={`Shown beside it on Trucking → Managers → Approvals. The answer comes to your bell.${note ? " What you save replaces the note there now." : ""}`}
           placeholder="Why it should go"
           okText="Save note"
-          minLength={note ? 0 : 3}
+          initialText={note?.text ?? ""}
           onClose={() => setOpen(false)}
           onSubmit={(text) =>
             save(text)

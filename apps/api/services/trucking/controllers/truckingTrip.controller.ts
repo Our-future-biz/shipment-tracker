@@ -43,13 +43,15 @@ interface TruckingTripListRequest {
   status?: TripStatus;
   /** Ref, haulier, plate, driver or consignment ref */
   search?: string;
+  /** Only this haulier's trips (its customer id): read by the server, so its older trips are among them */
+  haulier?: string;
 }
 
 interface TruckingTripListResponse {
   trips: TripListItem[];
-  /** How many of the newest trips of the status were read (at most 1000), before the search */
+  /** How many of the newest trips of the status (and the haulier, when given) were read (at most 1000), before the search */
   listed: number;
-  /** How many trips the status matches, listed or not */
+  /** How many trips the status (and the haulier, when given) matches, listed or not */
   total: number;
   /** More trips match than were read: the oldest are not listed */
   truncated: boolean;

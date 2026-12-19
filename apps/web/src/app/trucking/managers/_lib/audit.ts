@@ -8,7 +8,7 @@ export const AUDIT_LABELS: Record<TruckingAuditKey, string> = {
   cover_released: "Goods released above a haulier's cover",
   price_after_order: "Buy prices changed after the order",
   sanctions_override: "Stamped despite a sanctions match",
-  blocked_override: "Picked up stamped for a blocked haulier",
+  blocked_override: "Stamped for a blocked haulier that had not confirmed",
   stamp_voided: "Stamps voided",
   pod_without_file: "PODs received without a file",
   pod_over_remarks: "PODs called clean over the haulier's remarks",

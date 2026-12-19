@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, sql, type SQL } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import {
   truckingHaulierLinkTable,
@@ -42,6 +42,21 @@ function guardSql(g: TripGuard): SQL[] {
   return out;
 }
 
+/** What the trips list is narrowed by. */
+export interface TripListFilter {
+  status?: TripStatus;
+  /** Only this haulier's trips */
+  haulierCustomerId?: string;
+}
+
+/** The company's live trips the filter matches: one rule for the list and for its count. */
+function listClause(companyId: string, filter: TripListFilter): SQL {
+  const clauses: SQL[] = [eq(t.companyId, companyId), isNull(t.deletedAt)];
+  if (filter.status) clauses.push(eq(t.status, filter.status));
+  if (filter.haulierCustomerId) clauses.push(eq(t.haulierCustomerId, filter.haulierCustomerId));
+  return and(...clauses)!;
+}
+
 class TripRepository {
   async insert(tx: Tx, values: NewTruckingTripRecord): Promise<TruckingTripRecord> {
     const [row] = await tx.insert(t).values(values).returning();
@@ -58,11 +73,15 @@ class TripRepository {
     return reader.select().from(t).where(and(eq(t.companyId, companyId), inArray(t.id, ids), isNull(t.deletedAt)));
   }
 
-  /** The trips list: by status, newest pick-up first (at most 1000; statusCounts says how many there are). */
-  async list(companyId: string, filter: { status?: TripStatus }): Promise<TruckingTripRecord[]> {
-    const clauses: SQL[] = [eq(t.companyId, companyId), isNull(t.deletedAt)];
-    if (filter.status) clauses.push(eq(t.status, filter.status));
-    return db.select().from(t).where(and(...clauses)).orderBy(desc(t.plannedPickupDate), desc(t.createdAt)).limit(MAX_LIST);
+  /** The trips list: by status and, when given, haulier, newest pick-up first (at most 1000; statusCounts, or count for one haulier, says how many there are). */
+  async list(companyId: string, filter: TripListFilter): Promise<TruckingTripRecord[]> {
+    return db.select().from(t).where(listClause(companyId, filter)).orderBy(desc(t.plannedPickupDate), desc(t.createdAt)).limit(MAX_LIST);
+  }
+
+  /** How many live trips `list` would hold without its limit. */
+  async count(companyId: string, filter: TripListFilter): Promise<number> {
+    const [row] = await db.select({ n: count() }).from(t).where(listClause(companyId, filter));
+    return Number(row?.n ?? 0);
   }
 
   /**

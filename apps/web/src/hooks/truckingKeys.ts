@@ -29,8 +29,13 @@ export const truckingKeys = {
   managersCockpit: (scope: string | null, signal: string | null, person: string | null) => [...truckingKeys.consignments(), "managers-cockpit", scope, signal, person] as const,
   /** Its Team tab: a hand-over reads it again too (useShipmentManagerActions). */
   managersTeam: () => [...truckingKeys.consignments(), "managers-team"] as const,
-  /** Its Approvals tab, and the bell's figure: every write that moves a consignment, a trip or an invoice reads it again. */
+  /** Its Approvals tab and the tab's badge: every write that moves a consignment, a trip or an invoice reads it again. */
   managersApprovals: () => [...truckingKeys.consignments(), "managers-approvals"] as const,
+  /**
+   * The same read for the bell, which is on every page: apart from every other Trucking key, so no write reads it again
+   * at once. A write leaves it stale (truckingRefresh's markApprovalsBellStale) and the open Approvals tab fills it.
+   */
+  managersApprovalsBell: () => ["trucking-approvals-bell"] as const,
   /** The rows behind a figure of its audit line. */
   managersAudit: (key: string | null) => [...truckingKeys.consignments(), "managers-audit", key] as const,
   /** Its Hauliers and prices tab: the hauliers, tariffs and the fuel index read it again as well. The signal left out: every one of them. */

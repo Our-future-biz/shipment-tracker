@@ -859,12 +859,22 @@ describe("not recharged", () => {
 });
 
 describe("the ranks", () => {
-  it("keeps the URGENT money signals within 20-29 and the ATTENTION ones within 300-399", () => {
+  it("keeps the URGENT money signals within 19-29 and the ATTENTION ones within 300-399", () => {
     const urgentKeys = ["creditReleaseDue", "loss", "costAfterBillingAbove", "supplierInvoiceOverdue", "notInvoicedLate", "accrualLate", "costClaimOld", "chargeAfterInvoicing", "haulierInvoiceOverdue", "haulierInvoiceBlocked", "haulierInvoiceToApproveDue"];
     for (const [key, rank] of Object.entries(MONEY_RANK)) {
-      if (urgentKeys.includes(key)) expect(rank >= 20 && rank <= 29, key).toBe(true);
+      if (urgentKeys.includes(key)) expect(rank >= 19 && rank <= 29, key).toBe(true);
       else expect(rank >= 300 && rank <= 399, key).toBe(true);
     }
+  });
+
+  it("gives every signal its own rank: no order hangs on which rule is called first", () => {
+    const ranks = Object.values(MONEY_RANK);
+    expect(new Set(ranks).size).toBe(ranks.length);
+  });
+
+  it("keeps the order two shared numbers used to give: a supplier's overdue invoice before a haulier's, late invoicing before a blocked haulier invoice", () => {
+    const order = (Object.keys(MONEY_RANK) as (keyof typeof MONEY_RANK)[]).sort((a, b) => MONEY_RANK[a] - MONEY_RANK[b]).slice(0, 11);
+    expect(order).toEqual(["creditReleaseDue", "loss", "costAfterBillingAbove", "supplierInvoiceOverdue", "haulierInvoiceOverdue", "notInvoicedLate", "haulierInvoiceBlocked", "accrualLate", "costClaimOld", "chargeAfterInvoicing", "haulierInvoiceToApproveDue"]);
   });
 });
 

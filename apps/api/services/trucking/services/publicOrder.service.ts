@@ -222,8 +222,11 @@ class PublicOrderService {
     if (!link || !tokenMatches(link.tokenHash, token) || link.revokedAt || link.expiresAt.getTime() < Date.now()) throw invalid();
     const trip = await tripRepository.find(link.companyId, link.tripId);
     if (!trip || trip.cancelledAt) throw invalid();
-    // A blocked haulier keeps the links of the orders it already has, for the POD (Council Outlay 16, D25 (c)); it
-    // confirms no more of them (assertConfirmable), and no new order goes out to it.
+    // PUBLIC SURFACE (non-negotiable 4): a block on the haulier does NOT close this link (Council Outlay 16, D25 (c): a
+    // block stops new work only). With a live token a blocked haulier still opens the order and its PDF, and uploads
+    // the POD of an order it confirmed. What the block does stop here: Confirm (assertConfirmable answers "on hold"),
+    // and so the POD of an order it never confirmed (CONFIRM_BEFORE_POD); no new order or link goes out to it either.
+    // The link is closed as for anyone: revoked, expired, or the trip or consignment cancelled.
     const c = await consignmentRepository.findByTrip(link.companyId, trip.id);
     if (!c || c.cancelledAt) throw invalid();
     return { link, trip, c };

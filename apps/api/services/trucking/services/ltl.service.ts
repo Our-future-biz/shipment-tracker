@@ -7,6 +7,7 @@ import { consignmentRepository, type ConsignmentValues } from "../repositories/c
 import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { tariffRepository } from "../repositories/tariff.repository";
+import { haulierRepository } from "../repositories/haulier.repository";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
 import { appendEvent } from "../repositories/event.repository";
@@ -29,7 +30,7 @@ import type {
 import type { Actor } from "../../../lib/rbac";
 import { addDays, businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
-import { cleanPrice, cleanReason, promiseIsFinal, promiseMove, promiseStateOf, stampTime, truckingRefYear } from "../lib/consignmentRules";
+import { cleanPrice, cleanReason, ORDER_ON_HOLD_HAULIER, promiseIsFinal, promiseMove, promiseStateOf, stampTime, truckingRefYear } from "../lib/consignmentRules";
 import { assertBuyChangeAllowed } from "../lib/buyPriceLock";
 import { isManager } from "../lib/roles";
 import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
@@ -628,6 +629,14 @@ class LtlService {
     if (leavesWarehouse) assertGatedIn(aboard);
     const time = runStampTime(at, trip, aboard, departed);
     if (!departed && trip.departedAt && time < trip.departedAt) throw bad(`The arrival cannot be before the departure (${stampText(trip.departedAt)})`);
+    // A run a blocked haulier has not confirmed is new work, as an FTL order is (Council Outlay 16, D25 (c);
+    // consignmentService.stampChecked): it does not leave for it. Goods it took all the same are stamped by a manager,
+    // and the audit line counts it. Once it left, the run is running work and arrives as any other.
+    const overBlocked = departed && !trip.confirmedAt && !!(await haulierRepository.find(companyId, trip.haulierCustomerId))?.profile.blocked;
+    if (overBlocked) {
+      if (haulier) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
+      if (!isManager(actor.role)) throw APIError.failedPrecondition(`${trip.haulierName} is blocked and had not confirmed the order: only a manager stamps Departed now`);
+    }
     const by = haulier ? haulier.by : await userName(actor.userID);
     const byUserId = haulier ? null : actor.userID || null;
     const source = haulier ? "HAULIER" : "USER";
@@ -673,8 +682,8 @@ class LtlService {
         byName: by,
         payload: {
           changes: { [kind as string]: { before: null, after: time.toISOString() } },
-          summary: `${trip.ref} ${departed ? "departed" : "arrived"}: ${stampText(time)}${haulier ? " (by the haulier)" : ""}`,
-          facts: { source },
+          summary: `${trip.ref} ${departed ? "departed" : "arrived"}: ${stampText(time)}${haulier ? " (by the haulier)" : ""}${overBlocked ? ` — stamped by a manager although ${trip.haulierName} is blocked and had not confirmed the order` : ""}`,
+          facts: { source, ...(overBlocked ? { blockedOverride: true } : {}) },
         },
       });
     });

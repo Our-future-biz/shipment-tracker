@@ -8,6 +8,7 @@ vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), erro
 vi.mock("~encore/clients", () => ({
   shipments: {
     _internalShipmentMarkBilling: vi.fn(),
+    _internalShipmentRoadHandledBy: vi.fn(),
     shipmentUpdate: vi.fn(),
     _internalModuleDocument: vi.fn(),
     _internalModuleDocumentReplaced: vi.fn(),
@@ -73,6 +74,11 @@ describe("outbox delivery", () => {
   it("asks Shipments for the Billing step, and pushes the cost lines to invoicing", async () => {
     await sendRow(row("billing", {}));
     expect(shipments._internalShipmentMarkBilling).toHaveBeenCalledWith({ shipmentId: S }, { authData });
+  });
+
+  it("names the booker as the job's Handled By, as the user who booked (Council Outlay 16, D18)", async () => {
+    await sendRow(row("handled_by", {}));
+    expect(shipments._internalShipmentRoadHandledBy).toHaveBeenCalledExactlyOnceWith({ shipmentId: S }, { authData });
   });
 
   it("hands the POD to the job's Documents once per file, and to its timeline once per stamp", async () => {

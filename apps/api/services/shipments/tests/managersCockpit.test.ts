@@ -2646,6 +2646,15 @@ describe("the warehouse and Trucking", () => {
       expect(c.attention.total).toBe(1);
     });
 
+    it("keeps the own road tags of an Export Road Freight job outside the Road Department whose only truck in Trucking was cancelled: no job goes silent", () => {
+      const road = job({ tradeDirection: "Export", freightMode: "Road Freight", pickupDate: "2026-11-16" });
+      const handover = handoverFactsOf(warehouseOf([]), truckingOf([{ shipmentId: road.id, cancelledRefs: ["TCZ00034"] }]));
+      expect(tagsOf(cockpit([road], { handover }))).toEqual([[road.jobNumber, ["Pick-up 16.11. passed, not picked up"]]]);
+      // With a consignment in play there, Trucking speaks for its truck as on any job.
+      const inTrucking = handoverFactsOf(warehouseOf([]), truckingOf(inPlay(road)));
+      expect(tagsOf(cockpit([road], { handover: inTrucking }))).toEqual([]);
+    });
+
     it("does not count a job Trucking lists for its updates only: it has no consignment in play there", () => {
       const all = jobs();
       const c = cockpit(all, { handover: handoverFactsOf(warehouseOf([]), truckingOf(all.map((j) => ({ shipmentId: j.id, updatesWaiting: 1 })))) });

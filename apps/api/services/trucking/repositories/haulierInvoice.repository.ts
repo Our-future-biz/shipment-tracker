@@ -386,6 +386,20 @@ class HaulierInvoiceRepository {
   }
 
   /**
+   * The live invoices of these statuses, the longest entered first, each with its lines: at most `limit`, so that when
+   * there are more it is the newest that are left out, never the ones that waited longest (the managers' Approvals).
+   */
+  async oldestOpen(companyId: string, statuses: HaulierInvoiceStatus[], limit: number): Promise<StoredInvoice[]> {
+    const invoices = await db
+      .select()
+      .from(i)
+      .where(and(eq(i.companyId, companyId), isNull(i.deletedAt), inArray(i.status, statuses)))
+      .orderBy(asc(i.createdAt), asc(i.id))
+      .limit(limit);
+    return this.withLines(companyId, invoices);
+  }
+
+  /**
    * A page of live invoices, newest issued first then by id (so pages never overlap), each with its lines, and how
    * many match in all. An invoice matches when its stored status is one of `statuses` or its id is one of `ids`
    * (an open invoice whose status as worked out now was asked for); with neither given, every invoice matches.

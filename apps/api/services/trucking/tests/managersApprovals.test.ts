@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APPROVAL_QUEUES, answerOf, approvalCounts, approvalRow, noteFor, sortedRows, type WaitingItem } from "../lib/managersApprovals";
+import { APPROVAL_QUEUES, answerOf, approvalCounts, approvalRow, noteAuthorOf, noteFor, sortedRows, type WaitingItem } from "../lib/managersApprovals";
 import { answerLines } from "../lib/truckingBell";
 
 const item = (over: Partial<WaitingItem> = {}): WaitingItem => ({ id: "x", ref: "X", who: "", text: "", by: "", since: "2026-12-01T08:00:00.000Z", level: null, note: null, amount: null, href: "/x", ...over });
@@ -47,6 +47,15 @@ describe("the note and the answer (D15)", () => {
     expect(noteFor(note, "2026-12-01T08:00:00.000Z")).toBe(note);
     expect(noteFor(note, "2026-12-03T08:00:00.000Z")).toBeNull();
     expect(noteFor({ ...note, text: "" }, null)).toBeNull();
+  });
+
+  it("tells the note's author of the answer only while the note stands: not one taken back, nor one the last answer was for", () => {
+    const note = { text: "Key customer", byUserId: "u1", at: new Date("2026-12-02T08:00:00.000Z") };
+    expect(noteAuthorOf(note, null)).toBe("u1");
+    expect(noteAuthorOf(note, "2026-12-01T08:00:00.000Z")).toBe("u1");
+    expect(noteAuthorOf(note, "2026-12-03T08:00:00.000Z")).toBeNull();
+    expect(noteAuthorOf({ ...note, text: "" }, null)).toBeNull();
+    expect(noteAuthorOf(null, null)).toBeNull();
   });
 
   it("is for whoever booked it, once, never for who answered", () => {
