@@ -92,19 +92,20 @@ export function bellLines(
 // ---- a customer's contract list about to end (Owl Council 3, S8) ------------------------------------
 
 /** How long before a customer's sell list ends the bell warns. */
-export const SELL_LIST_WARN_DAYS = 30;
+export const LIST_WARN_DAYS = 30;
 
 const dayDiff = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 const czDay = (d: string) => `${Number(d.slice(8, 10))}. ${Number(d.slice(5, 7))}. ${d.slice(0, 4)}`;
 
 const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
-/** A customer's sell list about to end: the version that ends, and the next one when it leaves days uncovered. */
-export interface SellListEnding {
+/** A customer's sell list, or a haulier's buy list, about to end: the version that ends, and the next one when it leaves days uncovered. */
+export interface ListEnding {
   tariffId: string;
   /** The version that ends: each ending is a bell line of its own (Test Council S12-06) */
   versionId: string;
   name: string;
+  /** Whose it is: the customer, or the haulier of a buy list */
   customerId: string;
   endsOn: string;
   daysLeft: number;
@@ -116,21 +117,27 @@ export interface SellListEnding {
  * The customers' sell lists whose version binding today ends within 30 days with no binding version after it, or
  * with one that starts later than the day after (Test Council S12-08: ends 31.12, next from 15.1 - the two weeks
  * between were priced at Standard with no warning): the customer would be priced at Standard from the day after.
+ * With `side` BUY the hauliers' buy lists by the same rule: the haulier would have no price (Council Outlay 16, F4),
+ * and one that ended within the last 30 days stays, its `daysLeft` below 0.
  * `versions` are the binding (activated, not superseded) versions of the tariffs.
  */
-export function sellListsEnding(
+export function listsEnding(
   tariffs: readonly { id: string; name: string; side: string; ownerCustomerId: string | null }[],
   versions: readonly { id: string; tariffId: string; validFrom: string; validTo: string | null }[],
   today: string,
-): SellListEnding[] {
-  const out: SellListEnding[] = [];
+  side: "SELL" | "BUY" = "SELL",
+): ListEnding[] {
+  const out: ListEnding[] = [];
   for (const t of tariffs) {
-    if (t.side !== "SELL" || !t.ownerCustomerId) continue;
+    if (t.side !== side || !t.ownerCustomerId) continue;
     const own = versions.filter((v) => v.tariffId === t.id);
-    const now = own.find((v) => v.validFrom <= today && (!v.validTo || v.validTo >= today));
+    const now =
+      own.find((v) => v.validFrom <= today && (!v.validTo || v.validTo >= today)) ??
+      // A haulier's list that ended lately has no price today; a customer's is priced at Standard, and was told.
+      (side === "BUY" ? own.filter((v) => v.validTo && v.validTo < today).sort((a, b) => b.validTo!.localeCompare(a.validTo!))[0] : undefined);
     if (!now?.validTo) continue;
     const daysLeft = dayDiff(today, now.validTo);
-    if (daysLeft > SELL_LIST_WARN_DAYS) continue;
+    if (Math.abs(daysLeft) > LIST_WARN_DAYS) continue;
     const next = own.filter((v) => v.validFrom > now.validTo!).sort((a, b) => a.validFrom.localeCompare(b.validFrom))[0];
     if (next && next.validFrom === nextDay(now.validTo)) continue;
     out.push({ tariffId: t.id, versionId: now.id, name: t.name, customerId: t.ownerCustomerId, endsOn: now.validTo, daysLeft, nextFrom: next?.validFrom ?? null });
@@ -143,7 +150,7 @@ export function sellListsEnding(
  * Database could not give (`customerName` "") is still a line for the managers, without the name (S12-08).
  */
 export function sellListLines(
-  ending: readonly (SellListEnding & { customerName: string; salesOwnerUserId: string | null })[],
+  ending: readonly (ListEnding & { customerName: string; salesOwnerUserId: string | null })[],
   viewer: { userId: string; manager: boolean },
   seen: BellSeen,
 ): TruckingBellNotice[] {

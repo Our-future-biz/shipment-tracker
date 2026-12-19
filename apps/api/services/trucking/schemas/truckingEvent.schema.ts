@@ -153,6 +153,8 @@ export const truckingEventTable = pgTable(
     index("trucking_event_trip_idx").on(table.tripId, table.at.desc()),
     // The bell asks every minute for the answers of the last 30 days: only they are in it.
     index("trucking_event_answer_idx").on(table.companyId, table.at.desc()).where(sql`payload -> 'answer' IS NOT NULL`),
+    // The prices a manager changed after the order went out (Trucking → Managers → Money).
+    index("trucking_event_after_order_idx").on(table.companyId, table.at.desc()).where(sql`payload -> 'facts' ->> 'afterOrder' = 'true'`),
   ],
 );
 

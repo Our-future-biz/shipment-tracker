@@ -7,7 +7,7 @@ import { isUuid } from "../../../lib/uuid";
 import type { TruckingBellNotice } from "../interfaces/interfaces";
 import { ANSWERED_SHOWN_DAYS } from "../lib/managersApprovals";
 import { answerEvents } from "../repositories/event.repository";
-import { BELL_REJECTED_DAYS, answerLines, bellLines, sellListLines, sellListsEnding } from "../lib/truckingBell";
+import { BELL_REJECTED_DAYS, answerLines, bellLines, sellListLines, listsEnding } from "../lib/truckingBell";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { customers } from "~encore/clients";
 import { czHolidays } from "../lib/czHolidays";
@@ -62,7 +62,7 @@ class TruckingBellService {
       const own = tariffs.filter((t) => t.ownerCustomerId);
       if (!own.length) return [];
       const versions = (await tariffRepository.versionSummaries(companyId, own.map((t) => t.id))).filter((v) => v.activatedAt && !v.supersededAt);
-      const ending = sellListsEnding(own, versions, today);
+      const ending = listsEnding(own, versions, today);
       if (!ending.length) return [];
       // One customer the Customer Database cannot give (deleted, out of reach) leaves out its own name and
       // owner only: every other list's line still shows (Test Council S12-08).

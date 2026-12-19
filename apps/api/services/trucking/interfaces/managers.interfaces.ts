@@ -1,4 +1,4 @@
-import type { ConsignmentScope, ConsignmentStatus } from "./interfaces";
+import type { ConsignmentScope, ConsignmentStatus, TripStatus } from "./interfaces";
 
 // Trucking → Managers (Council Outlay 16): what the page's Cockpit tab shows. Plain shapes; the rules
 // are lib/consignmentSignals (what is wrong) and lib/managersCockpit (which card, tile and order).
@@ -79,7 +79,7 @@ export interface TruckingCockpitHauliers {
   waitingApproval: number;
   /** Blocked by a manager */
   blocked: number;
-  /** …and the trips those still have open */
+  /** …and the trips and partner deliveries those still have open */
   blockedOpenTrips: number;
   /** An approved insurance or licence ends within 30 days */
   expiring: number;
@@ -297,6 +297,84 @@ export interface TruckingManagersMoney {
   urgent: TruckingMoneyList;
   attention: TruckingMoneyList;
   thisMonth: TruckingMoneyMonth;
+  /** What could not be read, in plain words */
+  notKnown: string[];
+}
+
+// ---- the Hauliers and prices tab (Council Outlay 16, step 6) ----------------------------------------
+
+/** The signal tiles of the Hauliers and prices tab; each narrows its two cards (?signal=). */
+export type TruckingHaulierSignal = "blocked" | "sanctions" | "vat" | "papers" | "scorecard" | "lists" | "fuel" | "gaps";
+
+export interface TruckingHaulierTag {
+  text: string;
+  urgent: boolean;
+  kind: TruckingHaulierSignal;
+}
+
+/** A trip or a partner delivery a haulier has not finished. */
+export interface TruckingOpenWork {
+  /** It goes on if the haulier is blocked: confirmed or on its way. False: an order not sent or not confirmed, which then needs another haulier */
+  runsOn: boolean;
+  /** The trip's number; a partner delivery's consignment number */
+  ref: string;
+  /** The planned pick-up; a partner delivery's promised day */
+  day: string;
+  /** A trip's status; null for a partner delivery */
+  status: TripStatus | null;
+  href: string;
+}
+
+/** A haulier, a buy list, the fuel index or a lane that needs someone. */
+export interface TruckingHaulierRow {
+  /** Unique on the page */
+  id: string;
+  /** "Bravo Trans", "Bravo FTL buy", "Fuel index", "LTL to 602 00" */
+  ref: string;
+  /** What more there is to know: who blocked it and why, what is priced meanwhile; "" when nothing */
+  note: string;
+  /** The record the row opens */
+  href: string;
+  /** What the haulier still has open, the soonest first, when a signal is about it; at most 20 */
+  work: TruckingOpenWork[];
+  /** Every one of them */
+  workTotal: number;
+  /** The haulier of the row, to list its trips; null when the row is no haulier's */
+  haulierId: string | null;
+  /** The urgent ones first */
+  tags: TruckingHaulierTag[];
+}
+
+export interface TruckingHaulierRows {
+  /** Every row of the card, also those past the limit */
+  total: number;
+  rows: TruckingHaulierRow[];
+}
+
+/** A haulier whose bank account changed lately: its invoices wait for a manager until the hold ends. */
+export interface TruckingBankHold {
+  haulierId: string;
+  name: string;
+  /** "" when not known */
+  changedBy: string;
+  /** Prague days */
+  changedOn: string;
+  until: string;
+  /** Null when the invoices could not be read */
+  unpaidInvoices: number | null;
+}
+
+export interface TruckingManagersHauliers {
+  /** When it was worked out (ISO) */
+  asOf: string;
+  /** The Prague day it was judged by */
+  today: string;
+  /** Per tile: how many rows have the signal; null when its part could not be read */
+  signals: Record<TruckingHaulierSignal, number | null>;
+  urgent: TruckingHaulierRows;
+  attention: TruckingHaulierRows;
+  /** Null when not read */
+  bankHolds: TruckingBankHold[] | null;
   /** What could not be read, in plain words */
   notKnown: string[];
 }

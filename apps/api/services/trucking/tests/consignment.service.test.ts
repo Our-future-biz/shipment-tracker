@@ -27,7 +27,7 @@ vi.mock("../repositories/truckingDocument.repository", async () => ({ truckingDo
 vi.mock("../repositories/truckingOutbox.repository", async () => ({ truckingOutboxRepository: (await import("./truckingFakes")).truckingOutboxRepository }));
 vi.mock("../repositories/event.repository", async () => (await import("./truckingFakes")).eventModule);
 // No haulier has a profile: none is approved for ADR.
-vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []) } }));
+vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []), find: vi.fn(async () => null) } }));
 vi.mock("../repositories/exception.repository", async () => ({ exceptionRepository: (await import("./truckingFakes")).exceptionRepository }));
 vi.mock("../repositories/internal.repository", async () => ({ internalRepository: (await import("./truckingFakes")).internalRepository }));
 vi.mock("../services/rate.service", () => ({ rateService: { rate: vi.fn() }, eurRate: vi.fn() }));
@@ -626,6 +626,19 @@ describe("stamps", () => {
       summary: "Picked up stamped although Bravo Trans's sanctions screening found a match: Same name, another company: cleared with compliance by phone",
       facts: { screeningOverride: "match" },
     });
+  });
+
+  it("an unconfirmed order of a blocked haulier: never confirmed for it, and only a manager stamps what it took (Council Outlay 16, D25)", async () => {
+    const { haulierRepository } = await import("../repositories/haulier.repository");
+    const { c } = await seed({}, { trip: true, sent: true });
+    vi.mocked(haulierRepository.find).mockResolvedValue({ profile: { blocked: true }, lanes: [] } as never);
+    try {
+      for (const who of [user, manager]) await expect(consignmentService.stamp(who, c.id, "confirmed", null)).rejects.toThrow(/is blocked and had not confirmed/);
+      await expect(consignmentService.stamp(user, c.id, "pickedUp", null)).rejects.toThrow(/only a manager stamps Picked up now/);
+      expect((await consignmentService.stamp(manager, c.id, "pickedUp", null)).status).toBe("PICKED_UP");
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(null);
+    }
   });
 
   it("a vehicle change that asked for the order again while the stamp waited for the job: Confirmed and Picked up are refused, the trip's cleared confirmation stays cleared (Test Council review 26)", async () => {

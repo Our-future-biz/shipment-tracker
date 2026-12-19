@@ -15,6 +15,8 @@ vi.mock("../repositories/portal.repository", async () => ({ portalRepository: (a
 vi.mock("../repositories/event.repository", async () => (await import("./truckingFakes")).eventModule);
 const hauliers = vi.hoisted(() => ({ find: vi.fn() }));
 vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: hauliers }));
+const openWork = vi.hoisted(() => ({ hasRunningOrder: vi.fn(async () => false) }));
+vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: openWork }));
 vi.mock("../services/haulier.service", () => ({ haulierService: { get: vi.fn(async () => ({ companyName: "Bravo Trans" })) } }));
 vi.mock("../services/transportOrder.service", () => ({ ourCompany: vi.fn(async () => ({ name: "SSL Forwarding s.r.o." })) }));
 import { ourCompany } from "../services/transportOrder.service";
@@ -409,6 +411,19 @@ describe("the session every portal endpoint checks", () => {
     expect(portalStore.sessions.every((s) => s.revokedAt)).toBe(true);
     hauliers.find.mockResolvedValue({ profile: { blocked: false }, lanes: [] });
     await expect(portalAuthService.authenticate(b.session)).rejects.toMatchObject({ code: "unauthenticated" });
+  });
+
+  // Council Outlay 16, D25 (c): the driver on the road still stamps and sends the POD.
+  it("a blocked haulier keeps the portal while it has an order to finish, and loses it after", async () => {
+    await active();
+    hauliers.find.mockResolvedValue({ profile: { blocked: true }, lanes: [] });
+    openWork.hasRunningOrder.mockResolvedValue(true);
+    const { session } = await login();
+    await expect(portalAuthService.authenticate(session)).resolves.toMatchObject({ haulierId: HAULIER });
+    expect(openWork.hasRunningOrder).toHaveBeenCalledWith(COMPANY, HAULIER);
+    openWork.hasRunningOrder.mockResolvedValue(false);
+    await expect(portalAuthService.authenticate(session)).rejects.toMatchObject({ code: "permission_denied", message: HAULIER_BLOCKED });
+    expect(portalStore.sessions[0]!.revokedAt).not.toBeNull();
   });
 
   it("a session the block already ended is told the company is blocked, not just to log in again", async () => {

@@ -98,6 +98,12 @@ describe("the setup checklist", () => {
     }
   });
 
+  it("a haulier change reads Managers → Hauliers and prices again, whatever its tile", async () => {
+    const { qc, stale } = holding([truckingKeys.managersHauliers("papers"), truckingKeys.managersMoney("overdue")]);
+    await invalidateAfterHaulierChange(qc);
+    expect([stale(truckingKeys.managersHauliers("papers")), stale(truckingKeys.managersMoney("overdue"))]).toEqual([true, false]);
+  });
+
   it("Clear now reads the bookings and trips again", async () => {
     const cleared = holding(SCREENS);
     await invalidateAfterRetentionRun(cleared.qc);

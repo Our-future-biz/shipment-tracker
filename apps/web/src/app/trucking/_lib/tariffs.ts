@@ -1,5 +1,6 @@
+import dayjs from "dayjs";
 import type { interfaces } from "@/lib/api/client";
-import { formatDate } from "@/lib/date";
+import { businessToday, formatDate } from "@/lib/date";
 import { formatPercent, formatQty } from "@/lib/number";
 import { formatAmount } from "@/lib/money";
 
@@ -100,13 +101,24 @@ export function versionLabel(v: Pick<interfaces.TariffVersionSummary, "versionNo
   return `v${v.versionNo}`;
 }
 
+/** A version ending within so many days is said, as the managers and the bell are told (apps/api trucking/lib/truckingBell). */
+const ENDS_SOON_DAYS = 30;
+
 /** The chip of a tariff in the list: what prices with it today. */
-export function tariffListStatus(t: interfaces.TariffListItem): { label: string; tone: ChipTone; hint: string } {
+export function tariffListStatus(t: interfaces.TariffListItem, today = businessToday()): { label: string; tone: ChipTone; hint: string } {
   if (t.mode === "DISCOUNT") return { label: "Follows Standard", tone: "green", hint: "Priced from the Standard sell list active on the rating day, with the discount" };
+  const ends = t.activeVersion?.validTo;
+  // A list that ends with nothing after it read "Active" to its last day (Council Outlay 16, F4).
+  if (t.activeVersion && ends && ends <= dayjs(today).add(ENDS_SOON_DAYS, "day").format("YYYY-MM-DD")) {
+    const next = t.nextVersion;
+    if (!next || next.validFrom > dayjs(ends).add(1, "day").format("YYYY-MM-DD")) {
+      return { label: "Ends soon", tone: "amber", hint: `${versionLabel(t.activeVersion)} ends on ${formatDate(ends)}, ${next ? `and ${versionLabel(next)} starts only on ${formatDate(next.validFrom)}` : "with no next version"}` };
+    }
+  }
   if (t.activeVersion) return { label: "Active", tone: "green", hint: `${versionLabel(t.activeVersion)} prices consignments today` };
   if (t.nextVersion) return { label: "Scheduled", tone: "amber", hint: `Nothing active today; ${versionLabel(t.nextVersion)} starts on ${formatDate(t.nextVersion.validFrom)}` };
   if (t.draftCount) return { label: "Draft only", tone: "slate", hint: "Only drafts — activate one to use the tariff" };
-  return { label: "No versions", tone: "red", hint: "No prices yet — the tariff is not used" };
+  return { label: "No valid version", tone: "red", hint: "No version is valid today or later — the tariff is not used" };
 }
 
 const BASIS_UNIT: Record<interfaces.BandBasis, [one: string, many: string]> = {

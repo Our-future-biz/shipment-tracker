@@ -43,7 +43,7 @@ vi.mock("../repositories/truckingOutbox.repository", async () => ({ truckingOutb
 vi.mock("../repositories/event.repository", async () => (await import("./truckingFakes")).eventModule);
 vi.mock("../repositories/exception.repository", async () => ({ exceptionRepository: (await import("./truckingFakes")).exceptionRepository }));
 vi.mock("../repositories/internal.repository", async () => ({ internalRepository: (await import("./truckingFakes")).internalRepository }));
-vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []) } }));
+vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []), find: vi.fn(async () => null) } }));
 const invoices = vi.hoisted(() => ({ lockHaulier: vi.fn(async () => undefined), targetUses: vi.fn(async (): Promise<{ invoiceNumber: string }[]> => []) }));
 vi.mock("../repositories/haulierInvoice.repository", () => ({ haulierInvoiceRepository: invoices }));
 vi.mock("../repositories/tariff.repository", () => ({ tariffRepository: { list: vi.fn(async () => []), bindingOn: vi.fn(async () => []) } }));
@@ -410,6 +410,14 @@ describe("pick-up runs: legs, cost split and costs per job", () => {
     await expect(pickupRun([])).rejects.toThrow("Bravo cannot be put on a trip: Blocked: claims");
     vi.mocked(settingsService.get).mockResolvedValue(withHub({ name: "", street: "", postcode: "", city: "", country: "CZ" }));
     await expect(pickupRun([])).rejects.toThrow("Set the warehouse address in Trucking settings");
+  });
+
+  it("puts no more goods on a blocked haulier's run; taking off stays (Council Outlay 16, D25)", async () => {
+    const [a, b] = [await ltl(), await ltl({ shipment: SHIPMENT2 })];
+    const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(1000));
+    vi.mocked(haulierService.get).mockResolvedValue(haulier(HAULIER, "Bravo", { status: "blocked", issues: [{ code: "blocked", severity: "block", message: "Blocked: claims" }] }));
+    await expect(ltlService.assignLegs(user, trip.id, { add: [legOf(b.id, "PICKUP").id], remove: [], stopOrder: null, version: trip.version })).rejects.toThrow("Bravo cannot be put on a trip: Blocked: claims");
+    expect((await ltlService.assignLegs(user, trip.id, { add: [], remove: [legOf(a.id, "PICKUP").id], stopOrder: null, version: trip.version })).legs).toEqual([]);
   });
 
   it("adds and removes legs with the version read; a removed job's lines are removed and the price split again", async () => {

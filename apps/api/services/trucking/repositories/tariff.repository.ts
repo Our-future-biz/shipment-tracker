@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, max, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, max, or, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import {
   truckingTariffTable,
@@ -129,6 +129,18 @@ class TariffRepository extends TenantRepository<typeof truckingTariffTable> {
       .select()
       .from(v)
       .where(and(eq(v.companyId, companyId), inArray(v.tariffId, tariffIds), binding, lte(v.validFrom, day), or(isNull(v.validTo), gte(v.validTo, day))));
+  }
+
+  /** How many tariffs have a version binding on `day` that charges fuel by the monthly index. */
+  async chargingFuelByIndex(companyId: string, day: string): Promise<number> {
+    const [row] = await db
+      .select({ n: sql<number>`count(DISTINCT ${v.tariffId})::int` })
+      .from(v)
+      .innerJoin(t, and(eq(t.id, v.tariffId), isNull(t.deletedAt)))
+      .where(
+        and(eq(v.companyId, companyId), binding, lte(v.validFrom, day), or(isNull(v.validTo), gte(v.validTo, day)), sql`${v.input} -> 'surcharges' @> '[{"code":"FUEL","calc":"FUEL_INDEX"}]'::jsonb`),
+      );
+    return row?.n ?? 0;
   }
 
   /**

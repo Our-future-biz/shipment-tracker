@@ -436,6 +436,7 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
 
       <HaulierBlockDialog
         open={blockMode !== null}
+        customerId={haulier.customerId}
         mode={blockMode ?? "block"}
         companyName={haulier.companyName}
         loading={isBlocking}

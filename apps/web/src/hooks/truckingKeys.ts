@@ -13,6 +13,7 @@ export const truckingKeys = {
   hauliers: () => [...truckingKeys.all, "hauliers"] as const,
   haulierList: () => [...truckingKeys.hauliers(), "list"] as const,
   haulier: (customerId: string) => [...truckingKeys.hauliers(), "one", customerId] as const,
+  haulierOpenWork: (customerId: string) => [...truckingKeys.hauliers(), "open-work", customerId] as const,
   portalUsers: (customerId: string) => [...truckingKeys.hauliers(), "portal-users", customerId] as const,
   tariffs: () => [...truckingKeys.all, "tariffs"] as const,
   tariffList: () => [...truckingKeys.tariffs(), "list"] as const,
@@ -28,6 +29,8 @@ export const truckingKeys = {
   managersCockpit: (scope: string | null, signal: string | null) => [...truckingKeys.consignments(), "managers-cockpit", scope, signal] as const,
   /** Its Approvals tab, and the bell's figure: every write that moves a consignment, a trip or an invoice reads it again. */
   managersApprovals: () => [...truckingKeys.consignments(), "managers-approvals"] as const,
+  /** Its Hauliers and prices tab: the hauliers, tariffs and the fuel index read it again as well. The signal left out: every one of them. */
+  managersHauliers: (signal?: string | null) => [...truckingKeys.consignments(), "managers-hauliers", ...(signal === undefined ? [] : [signal])] as const,
   /** Its Money tab: the trips' prices, the exceptions and the invoices move it, and all their writes read the consignments again. */
   managersMoney: (signal?: string | null) => [...truckingKeys.consignments(), "managers-money", ...(signal === undefined ? [] : [signal])] as const,
   approvalNote: (queue: string, id: string) => [...truckingKeys.consignments(), "approval-note", queue, id] as const,

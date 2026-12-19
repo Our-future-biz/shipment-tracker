@@ -77,7 +77,7 @@ export const haulierInvoicesWaiting = (counts: { NEEDS_APPROVAL: number; BLOCKED
  * ?kind= and ?date=, the Haulier invoices ?status= and ?view=, the Tariffs ?side=, the Internal billing ?month= and
  * the Reports ?period=, ?from=, ?to= and ?month=. They do not follow the user into another tab.
  */
-export const TAB_OWN_PARAMS = ["status", "view", "scope", "job", "kind", "date", "side", "month", "period", "from", "to"] as const;
+export const TAB_OWN_PARAMS = ["status", "view", "scope", "job", "kind", "date", "side", "month", "period", "from", "to", "haulier"] as const;
 
 /** The address of another tab: the tab's own filters dropped, the first tab without ?tab=. */
 export function tabSearch(current: string, tab: TruckingTab): string {

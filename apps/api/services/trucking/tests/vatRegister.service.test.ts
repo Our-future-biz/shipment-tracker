@@ -5,6 +5,8 @@ vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), erro
 const check = vi.hoisted(() => vi.fn());
 vi.mock("~encore/clients", () => ({ customers: { _internalVatRegisterCheck: check } }));
 vi.mock("../../../lib/outbox/serviceIdentity", () => ({ serviceActor: vi.fn(async (companyId: string) => ({ userID: "svc", companyID: companyId, role: "user" })) }));
+const runs = vi.hoisted(() => ({ record: vi.fn(async () => undefined) }));
+vi.mock("../repositories/vatRun.repository", () => ({ vatRunRepository: runs }));
 const owed = vi.hoisted(() => ({ value: new Map<string, string[]>() }));
 vi.mock("../repositories/haulierInvoice.repository", () => ({
   haulierInvoiceRepository: { hauliersOwed: vi.fn(async () => owed.value) },
@@ -15,6 +17,7 @@ import { checkHaulierVatNow, dailyVatCheck, refreshHaulierVat, vatCheckOutcome, 
 // The Czech VAT register for hauliers, from Trucking (Owl Council 3, D14 (b)).
 
 beforeEach(() => {
+  runs.record.mockClear();
   check.mockReset();
   check.mockResolvedValue({ checks: [] });
   owed.value = new Map([
@@ -78,7 +81,9 @@ describe("the daily run", () => {
 
   it("goes on to the next company when one company's service user cannot be read (S7-18)", async () => {
     vi.mocked(serviceActor).mockRejectedValueOnce(new Error("no service user"));
+    runs.record.mockRejectedValueOnce(new Error("db")); // a run that cannot be noted stops nothing
     expect(await dailyVatCheck()).toEqual({ companies: 2, hauliers: 3, failed: 1 });
+    expect(runs.record.mock.calls).toEqual([["co1", true], ["co2", false]]);
     expect(check).toHaveBeenCalledTimes(1);
     expect(check).toHaveBeenCalledWith({ customerIds: ["h3"] }, expect.anything());
   });

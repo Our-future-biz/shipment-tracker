@@ -69,7 +69,7 @@ class TruckingManagersCockpitService {
 
     const hauliers = await part(NOT_READ.hauliers, notKnown, async () => {
       const { blockedIds, ...figures } = haulierFigures(await haulierService.list(companyId, {}), inWork.day);
-      return { ...figures, blockedOpenTrips: await haulierOpenWorkRepository.openTripsOf(companyId, blockedIds) };
+      return { ...figures, blockedOpenTrips: (await haulierOpenWorkRepository.openWorkOf(companyId, blockedIds)).length };
     });
     const health = await part(NOT_READ.health, notKnown, async () => {
       const unsent = await truckingOutboxRepository.unsentByConsignment(companyId, STALE_PENDING_MINUTES);

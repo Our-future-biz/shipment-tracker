@@ -14,7 +14,7 @@ vi.mock("../services/consignment.service", () => ({
 vi.mock("../services/goChecklist.service", () => ({ goChecklistOf: vi.fn() }));
 vi.mock("../services/haulier.service", () => ({ haulierService: { list: vi.fn() } }));
 vi.mock("../services/truckingOutbox.service", () => ({ STALE_PENDING_MINUTES: 10 }));
-vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: { openTripsOf: vi.fn() } }));
+vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: { openWorkOf: vi.fn() } }));
 vi.mock("../repositories/truckingOutbox.repository", () => ({ truckingOutboxRepository: { unsentByConsignment: vi.fn() } }));
 
 import { truckingManagersCockpit } from "../controllers/truckingManagersCockpit.controller";
@@ -54,7 +54,7 @@ beforeEach(() => {
   auth.role = "manager";
   held();
   vi.mocked(haulierService.list).mockResolvedValue([{ customerId: "h1", hasProfile: true, issues: [{ code: "blocked" }], insuranceValidTo: null, licenceValidTo: null }] as never);
-  vi.mocked(haulierOpenWorkRepository.openTripsOf).mockResolvedValue(3);
+  vi.mocked(haulierOpenWorkRepository.openWorkOf).mockResolvedValue([{}, {}, {}] as never);
   vi.mocked(truckingOutboxRepository.unsentByConsignment).mockResolvedValue([
     { consignmentId: "k1", ref: "TCZ1", failed: 2, waiting: 1 },
     { consignmentId: "k2", ref: "TCZ2", failed: 0, waiting: 4 },
@@ -89,7 +89,7 @@ describe("the answer", () => {
       ltlWithoutHub: 2,
       notKnown: [],
     });
-    expect(haulierOpenWorkRepository.openTripsOf).toHaveBeenCalledWith("c1", ["h1"]);
+    expect(haulierOpenWorkRepository.openWorkOf).toHaveBeenCalledWith("c1", ["h1"]);
   });
 
   it("narrows to FTL or LTL and to a signal, and refuses an unknown one", async () => {

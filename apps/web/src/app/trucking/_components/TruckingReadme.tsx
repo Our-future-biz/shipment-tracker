@@ -45,7 +45,9 @@ export const TruckingReadme = () => (
         <b>ATTENTION</b> up to the next working day. It says what the Consignments list says under Needs attention; a tile narrows the cards or opens the list it counted.
         Its <b>Approvals</b> tab holds everything that waits for a manager: nothing has to be asked for, and the answer comes to the bell of whoever booked it.
         A note for the manager can be added on the consignment or the trip. Its <b>Money</b> tab shows the haulier invoices overdue, due soon, blocked or waiting,
-        the credit hauliers owe back, exceptions charged and still open, prices changed after the order, and what the month end and the internal months need.
+        the credit hauliers owe back, exceptions charged and still open, prices changed after the order, and what the month end and the internal months need. Its <b>Hauliers and prices</b> tab shows the hauliers blocked with work
+        open, insurance and licences ending, sanctions and VAT findings, poor scorecards of the last 30 days, buy lists ending with no next version, a fuel index
+        not set, lanes no haulier prices, and bank accounts changed in the last 30 days.
       </p>
     </Part>
 
@@ -176,7 +178,9 @@ export const TruckingReadme = () => (
       <ul>
         <li>
           <b>Blocked</b> — cannot be put on a trip: blocked by a manager (with a reason), no valid insurance or licence, or an{" "}
-          {TERMS.unreliableVatPayer.toLowerCase()}. A haulier without a Trucking profile yet is blocked until one is filled in.
+          {TERMS.unreliableVatPayer.toLowerCase()}. A haulier without a Trucking profile yet is blocked until one is filled in. A manager&apos;s block stops new
+          work only: the dialog lists what is open. Orders the haulier confirmed run on, with the portal until they are done; an order not confirmed yet, or
+          changed after the block, needs another haulier.
         </li>
         <li>
           <b>Warning</b> — can be used, but insurance or licence ends within 30 days, or the VAT register was last checked more than 30 days ago.
@@ -205,7 +209,8 @@ export const TruckingReadme = () => (
         </li>
         <li>
           <b>Reset password…</b> signs the user out and gives a new one-time link; <b>Disable…</b> (with a reason) signs it out and keeps it out until{" "}
-          <b>Enable…</b>. Five wrong passwords lock a user for 15 minutes. A blocked haulier&apos;s users cannot get in.
+          <b>Enable…</b>. Five wrong passwords lock a user for 15 minutes. A blocked haulier&apos;s users get in only while it
+          has an order of ours to finish.
         </li>
         <li>
           <b>In the portal</b> the user sees Open and Done orders (each says what still needs doing), confirms or rejects an order once, stamps{" "}

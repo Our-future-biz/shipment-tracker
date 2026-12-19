@@ -3,6 +3,7 @@ import { showingLabel } from "@/components/cockpit/signals";
 import type { CockpitCardDef, CockpitCardKey } from "@/components/cockpit/CockpitCard";
 import type { TruckingCockpitScope, TruckingCockpitSignal, TruckingManagersCockpit } from "@/hooks/useTruckingManagersCockpit";
 import type { TruckingMoneySignal } from "@/hooks/useTruckingManagersMoney";
+import type { TruckingHaulierSignal } from "@/hooks/useTruckingManagersHauliers";
 import type { ConsignmentView } from "@/hooks/useTruckingConsignments";
 
 // What Trucking → Managers says and where it leads. What is wrong, and how urgent, is worked out on the
@@ -48,13 +49,13 @@ export const scopeOf = (param: string | null): TruckingCockpitScope | null => SC
 /** The tile ?signal= names; null for none, or an unknown one. */
 export const signalOf = (param: string | null): SignalFamily | null => SIGNAL_FAMILIES.find((f) => f.key === param) ?? null;
 
-export type ManagersTab = "cockpit" | "approvals" | "money";
-const MANAGERS_TABS: readonly ManagersTab[] = ["cockpit", "approvals", "money"];
+export type ManagersTab = "cockpit" | "approvals" | "money" | "hauliers";
+const MANAGERS_TABS: readonly ManagersTab[] = ["cockpit", "approvals", "money", "hauliers"];
 /** The tab ?tab= names; the Cockpit for none, or an unknown one. */
 export const managersTabOf = (param: string | null): ManagersTab => MANAGERS_TABS.find((t) => t === param) ?? "cockpit";
 
-/** The signal is the Cockpit's, or with ?tab=money the Money tab's. */
-export function managersHref({ tab = "cockpit", scope, signal }: { tab?: ManagersTab; scope: TruckingCockpitScope | null; signal: TruckingCockpitSignal | TruckingMoneySignal | null }): string {
+/** The signal is one of the tab's own. */
+export function managersHref({ tab = "cockpit", scope, signal }: { tab?: ManagersTab; scope: TruckingCockpitScope | null; signal: TruckingCockpitSignal | TruckingMoneySignal | TruckingHaulierSignal | null }): string {
   const params = new URLSearchParams();
   if (tab !== "cockpit") params.set("tab", tab);
   if (scope) params.set("scope", scope);

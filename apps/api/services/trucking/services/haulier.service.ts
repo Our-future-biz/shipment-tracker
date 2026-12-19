@@ -5,6 +5,8 @@ import { checkUpload } from "../lib/truckingFiles";
 import { servedFileType } from "../../../lib/fileType";
 import { haulierRepository, type StoredProfile } from "../repositories/haulier.repository";
 import type { HaulierOpenWorkCounts } from "../repositories/haulierOpenWork.repository";
+import type { TruckingOpenWork } from "../interfaces/managers.interfaces";
+import { openWorkShown } from "../lib/managersHauliers";
 import { portalRepository } from "../repositories/portal.repository";
 import type {
   FileDownload,
@@ -455,6 +457,13 @@ class HaulierService {
     return haulierOpenWorkRepository.openWork(companyId, customerId);
   }
 
+  /** Its trips not done and partner deliveries not done, by day: what a block would leave running (Council Outlay 16, F3). */
+  async openWorkList(companyId: string, customerId: string): Promise<TruckingOpenWork[]> {
+    if (!isUuid(customerId)) throw APIError.notFound("Haulier not found");
+    const { haulierOpenWorkRepository } = await import("../repositories/haulierOpenWork.repository");
+    return (await haulierOpenWorkRepository.openWorkOf(companyId, [customerId])).map(openWorkShown);
+  }
+
   // ---- approval with the certificates (Owl Council 3, D17, H5) --------------------------------------
 
   /**
@@ -654,8 +663,12 @@ class HaulierService {
       },
     });
     if (!saved) throw APIError.aborted(HAULIER_CONFLICT);
-    // A blocked haulier's portal users are logged out (and refused until the block is lifted).
-    if (blocked) await portalRepository.revokeSessionsOfHaulier(companyId, customerId);
+    // Its portal users are logged out, and refused until the block is lifted - unless it still has an order to finish
+    // (Council Outlay 16, D25 (c)): then the portal closes by itself once that is done (portalAuth.service portalClosed).
+    if (blocked) {
+      const { haulierOpenWorkRepository } = await import("../repositories/haulierOpenWork.repository");
+      if (!(await haulierOpenWorkRepository.hasRunningOrder(companyId, customerId))) await portalRepository.revokeSessionsOfHaulier(companyId, customerId);
+    }
     return this.get(companyId, customerId);
   }
 }

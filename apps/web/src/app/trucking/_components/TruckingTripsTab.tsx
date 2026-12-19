@@ -29,7 +29,7 @@ const STATUSES = Object.keys(TRIP_STATUS_CHIP) as TripStatus[];
 const tripsEmptyText = (isLoading: boolean, isError: boolean, filtered: boolean) => {
   if (isLoading) return LOADING_TEXT;
   if (isError) return "The trips could not be loaded.";
-  if (filtered) return "No trips in this queue.";
+  if (filtered) return "No trips here.";
   return "No trips yet. An FTL trip is made from its consignment (Plan trip), LTL trips on the Planning tab.";
 };
 
@@ -133,7 +133,15 @@ export const TruckingTripsTab = () => {
   const view = tripViewOf(searchParams.get("view"));
   const { trips, counts, cap, isLoading, isError } = useTrips({ status: tripViewStatus(view) });
   const today = businessToday();
-  const rows = useMemo(() => (view ? trips.filter((t) => inTripView(t, view, today)) : trips), [trips, view, today]);
+  // One haulier's trips (?haulier=): where a manager's signal about it leads.
+  const haulier = searchParams.get("haulier");
+  const rows = useMemo(() => trips.filter((t) => (!view || inTripView(t, view, today)) && (!haulier || t.haulierCustomerId === haulier)), [trips, view, today, haulier]);
+  const haulierName = haulier ? trips.find((t) => t.haulierCustomerId === haulier)?.haulierName : undefined;
+  const handleAllHauliers = () => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("haulier");
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+  };
   const handleView = (next: TripView | null) => {
     const params = new URLSearchParams(searchParams.toString());
     if (next) params.set("view", next);
@@ -157,6 +165,16 @@ export const TruckingTripsTab = () => {
       subHeader={
         <>
           <TripTiles active={view} counts={counts} onSelect={handleView} />
+          {haulier && (
+            <div className="mt-3 flex items-center gap-2 text-[13px] text-slate-600">
+              <span>
+                Only the trips of <b>{haulierName ?? "one haulier"}</b>
+              </span>
+              <button type="button" onClick={handleAllHauliers} className={LINK}>
+                Show all hauliers
+              </button>
+            </div>
+          )}
           {cap && (
             <div className="mt-3">
               <ListCapNotice shown={cap.listed} total={cap.total} noun="trips" hint="older ones are not listed or searched here; the tiles count every trip" />
@@ -172,8 +190,8 @@ export const TruckingTripsTab = () => {
       onRowClick={(t) => router.push(tripHref(t.id))}
       storageKey="trucking:trips:v1"
       exportFilePrefix="trips"
-      emptyText={tripsEmptyText(isLoading, isError, !!view)}
-      resetKey={view ?? ""}
+      emptyText={tripsEmptyText(isLoading, isError, !!view || !!haulier)}
+      resetKey={`${view ?? ""}:${haulier ?? ""}`}
     />
   );
 };

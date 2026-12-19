@@ -5,6 +5,7 @@ import { auth, customers } from "~encore/clients";
 import { db, inTx } from "../db/db";
 import { portalRepository } from "../repositories/portal.repository";
 import { haulierRepository } from "../repositories/haulier.repository";
+import { haulierOpenWorkRepository } from "../repositories/haulierOpenWork.repository";
 import { appendEvent } from "../repositories/event.repository";
 import type { PortalSessionRecord, PortalUserRecord } from "../schemas/portal.schema";
 import type { PortalMe, PortalSetPasswordLink } from "../interfaces/portal.interfaces";
@@ -75,15 +76,19 @@ const event = (u: PortalUserRecord, kind: "portal_login" | "portal_login_failed"
 });
 
 class PortalAuthService {
-  /** Whether the haulier is blocked (Phase 1 block): the portal is closed to its users. */
-  async haulierBlocked(companyId: string, haulierId: string): Promise<boolean> {
-    return (await haulierRepository.find(companyId, haulierId))?.profile.blocked ?? false;
+  /**
+   * Whether the portal is closed to the haulier's users: a manager blocked it and it has no order of ours left to
+   * finish. A block stops new work only (Council Outlay 16, D25 (c)): the driver on the road still stamps and sends the POD.
+   */
+  async portalClosed(companyId: string, haulierId: string): Promise<boolean> {
+    if (!(await haulierRepository.find(companyId, haulierId))?.profile.blocked) return false;
+    return !(await haulierOpenWorkRepository.hasRunningOrder(companyId, haulierId));
   }
 
   /**
    * The caller of a portal endpoint from its X-Portal-Session header. A missing, malformed,
-   * unknown, expired or revoked session - and a disabled user - get the same 401. A blocked
-   * haulier ends its users' sessions and is told so, also on a session the block already ended.
+   * unknown, expired or revoked session - and a disabled user - get the same 401. A blocked haulier with
+   * nothing left to finish ends its users' sessions and is told so, also on a session the block already ended.
    * Slides the session's expiry.
    */
   async authenticate(token: unknown): Promise<PortalCaller> {
@@ -95,7 +100,7 @@ class PortalAuthService {
     if (session.revokedAt) {
       // Blocking a haulier ends its sessions at once; its user is told why, not just sent to log in.
       const owner = await portalRepository.findUser(session.companyId, session.userId);
-      if (owner && (await this.haulierBlocked(owner.companyId, owner.haulierCustomerId))) throw APIError.permissionDenied(HAULIER_BLOCKED);
+      if (owner && (await this.portalClosed(owner.companyId, owner.haulierCustomerId))) throw APIError.permissionDenied(HAULIER_BLOCKED);
       throw again();
     }
     if (session.expiresAt.getTime() <= now.getTime() || session.absoluteExpiresAt.getTime() <= now.getTime()) throw again();
@@ -104,7 +109,7 @@ class PortalAuthService {
       await portalRepository.revokeSessionsOf(db, session.companyId, [session.userId]);
       throw again();
     }
-    if (await this.haulierBlocked(user.companyId, user.haulierCustomerId)) {
+    if (await this.portalClosed(user.companyId, user.haulierCustomerId)) {
       await portalRepository.revokeSessionsOfHaulier(user.companyId, user.haulierCustomerId);
       throw APIError.permissionDenied(HAULIER_BLOCKED);
     }
@@ -163,7 +168,7 @@ class PortalAuthService {
     }
     const usable: PortalUserRecord[] = [];
     for (const u of matched) {
-      if (await this.haulierBlocked(u.companyId, u.haulierCustomerId)) {
+      if (await this.portalClosed(u.companyId, u.haulierCustomerId)) {
         await appendEvent(db, u.companyId, event(u, "portal_login_failed", "Portal login refused: the haulier is blocked", { reason: "blocked" }));
         continue;
       }

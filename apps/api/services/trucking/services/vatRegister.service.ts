@@ -4,6 +4,7 @@ import { customers } from "~encore/clients";
 import type { Actor } from "../../../lib/rbac";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
+import { vatRunRepository } from "../repositories/vatRun.repository";
 import { requireManager } from "../lib/roles";
 import type { CallAs } from "./transportOrder.service";
 
@@ -84,20 +85,22 @@ export async function checkHaulierVatNow(actor: Actor, haulierId: string): Promi
  * The daily run: every company's hauliers with an invoice open or approved and not paid, as the company's service user.
  * The run rewrites the suppliers' VAT flags and bank-account lists in the Customer Database, which Accounts Payable
  * pays from too. One company that fails (its service user cannot be read) no longer stops the companies
- * after it (S7-18).
+ * after it (S7-18). How the company's run ended is kept for Trucking → Managers (Council Outlay 16, step 6).
  */
 export async function dailyVatCheck(): Promise<{ companies: number; hauliers: number; failed: number }> {
   const owed = await haulierInvoiceRepository.hauliersOwed();
   let failed = 0;
   let hauliers = 0;
   for (const [companyId, ids] of owed) {
+    hauliers += ids.length;
+    let read = false;
     try {
-      hauliers += ids.length;
-      if (!(await refreshHaulierVat(ids, await serviceActor(companyId)))) failed++;
+      read = await refreshHaulierVat(ids, await serviceActor(companyId));
     } catch (err) {
       log.warn(err, "trucking: the daily VAT register check failed for a company", { companyId });
-      failed++;
     }
+    if (!read) failed++;
+    await vatRunRepository.record(companyId, !read).catch((err: unknown) => log.warn(err, "trucking: the VAT register run was not noted", { companyId }));
   }
   return { companies: owed.size, hauliers, failed };
 }

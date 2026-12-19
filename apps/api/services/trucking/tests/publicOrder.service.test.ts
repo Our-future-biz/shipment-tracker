@@ -42,7 +42,6 @@ import { tripRepository } from "../repositories/trip.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
 import { truckingDocumentBucket } from "../storage/documentBucket";
 import { newToken } from "../lib/haulierToken";
-import { HAULIER_BLOCKED_LINK } from "../lib/portalRules";
 import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, TX, eventsOf, load, outboxOf, resetStore, stop, store, settings } from "./truckingFakes";
 import { CONDITIONS_CHANGED, CONDITIONS_NOT_ACCEPTED, ORDER_CHANGED_HAULIER, ORDER_ON_HOLD_HAULIER, ORDER_SENT_AGAIN } from "../lib/consignmentRules";
 
@@ -97,12 +96,18 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("the link", () => {
-  it("is refused to a blocked haulier, as the portal is: no view, no answer", async () => {
+  // Council Outlay 16, D25 (c): a block stops new work only.
+  it("stays with a blocked haulier, which confirms no more orders but may still say no", async () => {
     const { token } = await ordered();
-    hauliers.find.mockResolvedValueOnce({ profile: { blocked: true } }).mockResolvedValueOnce({ profile: { blocked: true } });
-    await expect(publicOrderService.get(token)).rejects.toMatchObject({ code: "permission_denied", message: HAULIER_BLOCKED_LINK });
-    await expect(publicOrderService.respond(token, { action: "confirm", name: "Petr", reason: "" })).rejects.toMatchObject({ code: "permission_denied" });
-    expect(hauliers.find).toHaveBeenCalledWith(COMPANY, HAULIER);
+    hauliers.find.mockResolvedValue({ profile: { blocked: true } });
+    try {
+      expect(await publicOrderService.get(token)).toMatchObject({ status: "AWAITING_CONFIRMATION" });
+      await expect(publicOrderService.respond(token, { action: "CONFIRM", name: "Petr", reason: "" })).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_ON_HOLD_HAULIER });
+      expect(hauliers.find).toHaveBeenCalledWith(COMPANY, HAULIER);
+      expect(await publicOrderService.respond(token, { action: "REJECT", name: "Petr", reason: "No truck" })).toMatchObject({ status: "REJECTED" });
+    } finally {
+      hauliers.find.mockResolvedValue(null);
+    }
   });
 
   it("shows the order without the customer's price: the buy price only, no site ids", async () => {

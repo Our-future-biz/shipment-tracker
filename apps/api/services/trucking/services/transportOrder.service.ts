@@ -49,6 +49,7 @@ import { SCREENING_UNREAD, screeningStop } from "../lib/haulierScreening";
 import { haulierHit, hitWords, screeningsOf } from "./screeningRead";
 import { tripCoverOf } from "./cover.service";
 import { hasPortalUsers } from "./portalUsers";
+import { haulierRepository } from "../repositories/haulier.repository";
 import { haulierService } from "./haulier.service";
 import { CONSIGNMENT_CONFLICT, consignmentService, owed } from "./consignment.service";
 import { changedSinceRead, lockJob, lockTripCargo } from "./lockOrder";
@@ -519,6 +520,10 @@ class TransportOrderService {
       throw APIError.failedPrecondition(
         `${trip.haulierName}: its sanctions screening found ${hitWords(hit)} — no confirmation is recorded until a manager clears it in the Customer Database`,
       );
+    }
+    // An order not confirmed yet is new work, and a blocked haulier takes none (Council Outlay 16, D25 (c)): as its own Confirm.
+    if ((await haulierRepository.find(companyId, trip.haulierCustomerId))?.profile.blocked) {
+      throw APIError.failedPrecondition(`${trip.haulierName} is blocked: no confirmation is recorded until a manager unblocks it, or give the trip to another haulier`);
     }
     const onTrip = await consignmentRepository.findByTrip(companyId, trip.id);
     // Who confirmed and how, as the dialog asks for it (3 to 500 characters).

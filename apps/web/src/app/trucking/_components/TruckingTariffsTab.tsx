@@ -20,8 +20,8 @@ import { LOADING_TEXT, byText } from "../_lib/format";
 export const tariffHref = (id: string) => `/trucking/tariffs/${id}`;
 
 const SIDE_PARAM: Record<string, TariffSide> = { buy: "BUY", sell: "SELL", internal: "INTERNAL" };
-const DEFAULT_SIDE: TariffSide = "SELL";
-
+// Without ?side= the first side that has tariffs: an empty Sell list hid the buy tariffs behind it (Council Outlay 16, F14).
+const SIDES_OPENED: readonly TariffSide[] = ["SELL", "BUY", "INTERNAL"];
 
 const VersionCell = ({ version }: { version: TariffVersionSummary | null }) => {
   if (!version) return <span className={EMPTY}>—</span>;
@@ -81,7 +81,7 @@ const COLUMNS: AppGridColumn<TariffListItem>[] = [
     key: "status",
     title: "Status",
     text: (t) => tariffListStatus(t).label,
-    filterOptions: ["Active", "Follows Standard", "Scheduled", "Draft only", "No versions"],
+    filterOptions: ["Active", "Ends soon", "Follows Standard", "Scheduled", "Draft only", "No valid version"],
     render: (_, t) => {
       const s = tariffListStatus(t);
       return (
@@ -93,7 +93,7 @@ const COLUMNS: AppGridColumn<TariffListItem>[] = [
   },
 ];
 
-// The tariffs of one side (?side=buy|sell|internal, sell by default): who they belong to, how they
+// The tariffs of one side (?side=buy|sell|internal): who they belong to, how they
 // price and which version prices today. A row opens the tariff; a manager creates new ones.
 export const TruckingTariffsTab = () => {
   const router = useRouter();
@@ -104,7 +104,6 @@ export const TruckingTariffsTab = () => {
   const { tariffs, isLoading, create, isCreating } = useTariffs();
   const [createOpen, setCreateOpen] = useState(false);
 
-  const side = SIDE_PARAM[searchParams.get("side") ?? ""] ?? DEFAULT_SIDE;
   const setSide = (next: TariffSide) => {
     const params = new URLSearchParams(searchParams.toString());
     params.set("side", next.toLowerCase());
@@ -116,6 +115,7 @@ export const TruckingTariffsTab = () => {
     for (const t of tariffs) out[t.side] += 1;
     return out;
   }, [tariffs]);
+  const side = SIDE_PARAM[searchParams.get("side") ?? ""] ?? SIDES_OPENED.find((s) => counts[s] > 0) ?? "SELL";
   const rows = useMemo(() => tariffs.filter((t) => t.side === side), [tariffs, side]);
   const sideInfo = TARIFF_SIDES.find((s) => s.key === side)!;
 

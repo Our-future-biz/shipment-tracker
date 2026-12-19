@@ -10,9 +10,11 @@ import { approvalsBadge } from "../_lib/approvals";
 import { managersHref, managersTabOf, type ManagersTab } from "../_lib/cockpit";
 import { TruckingApprovals } from "./TruckingApprovals";
 import { TruckingCockpit } from "./TruckingCockpit";
+import { TruckingHauliers } from "./TruckingHauliers";
 import { TruckingMoney } from "./TruckingMoney";
 
-// Trucking → Managers (Council Outlay 16): the Cockpit, what waits for a manager's answer, and the money. The tab lives in the
+// Trucking → Managers (Council Outlay 16): the Cockpit, what waits for a manager's answer, the money, and the hauliers and
+// prices. The tab lives in the
 // address (?tab=approvals): a bell line opens it, and it survives a reload and the way back from a record.
 export function TruckingManagers() {
   const router = useRouter();
@@ -45,11 +47,13 @@ export function TruckingManagers() {
               ),
             },
             { key: "money", label: "Money" },
+            { key: "hauliers", label: "Hauliers and prices" },
           ]}
         />
       </div>
       {tab === "approvals" && <TruckingApprovals {...state} />}
       {tab === "money" && <TruckingMoney />}
+      {tab === "hauliers" && <TruckingHauliers />}
       {tab === "cockpit" && <TruckingCockpit />}
     </div>
   );

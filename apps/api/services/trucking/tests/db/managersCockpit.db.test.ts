@@ -99,8 +99,8 @@ describe("the open trips of blocked hauliers", () => {
     await trip(company, blocked, { status: "CANCELLED", cancelledAt: new Date() });
     await trip(company, other);
     await trip(randomUUID(), blocked);
-    expect(await haulierOpenWorkRepository.openTripsOf(company, [blocked])).toBe(2);
-    expect(await haulierOpenWorkRepository.openTripsOf(company, [])).toBe(0);
+    expect(await haulierOpenWorkRepository.openWorkOf(company, [blocked])).toHaveLength(2);
+    expect(await haulierOpenWorkRepository.openWorkOf(company, [])).toEqual([]);
   });
 });
 

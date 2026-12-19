@@ -49,6 +49,7 @@ import type { QuoteRoadPricing } from "../../quotes/interfaces/interfaces";
 import { addDays, businessDay, businessInstant, businessMinutes, businessTime, isRealYmd } from "../../../lib/businessDate";
 import { isLate } from "../../../lib/roadWork";
 import { isScreeningHit } from "../../../lib/screening";
+import { haulierRepository } from "../repositories/haulier.repository";
 import { haulierHit, hitWords, screeningsOf } from "./screeningRead";
 import { coverRefusal } from "../lib/cover";
 import { tripCoverOf } from "./cover.service";
@@ -2249,6 +2250,14 @@ class ConsignmentService {
       if (who.source === "HAULIER") throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
       if (!who.manager || !who.overrideReason) {
         throw APIError.failedPrecondition(`${trip.haulierName}: its sanctions screening found ${hitWords(hit)} — only a manager stamps ${STAMP_LABEL[kind]} now, with the reason`);
+      }
+    }
+    // An order a blocked haulier has not confirmed is new work (Council Outlay 16, D25 (c)): it is not confirmed for it, and
+    // goods it took all the same are stamped by a manager.
+    if ((kind === "confirmed" || kind === "pickedUp") && c.scope !== "LTL" && trip && !trip.cancelledAt && !trip.confirmedAt && !(kind === "pickedUp" && who.manager)) {
+      if ((await haulierRepository.find(c.companyId, trip.haulierCustomerId))?.profile.blocked) {
+        if (who.source === "HAULIER") throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
+        throw APIError.failedPrecondition(`${trip.haulierName} is blocked and had not confirmed the order: ${kind === "confirmed" ? "a manager unblocks it first, or give the trip to another haulier" : "only a manager stamps Picked up now"}`);
       }
     }
     // A manager's POD stamp with no POD file says why, and the history says "without a POD file" (Test Council S6-Q2 (b)).

@@ -4,7 +4,6 @@ import { inTx, type Tx } from "../db/db";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { haulierRepository } from "../repositories/haulier.repository";
-import { HAULIER_BLOCKED_LINK } from "../lib/portalRules";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
 import { appendEvent } from "../repositories/event.repository";
 import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
@@ -192,12 +191,14 @@ export interface ConfirmInput {
 /**
  * Why the haulier's Confirm is not taken now, before anything is written (link and portal alike):
  * the order changed and is not sent again yet (Test Council S10-01); the page it comes from was
- * opened before the order was sent again (S8-11); the haulier has a sanctions hit (S10-Q1).
+ * opened before the order was sent again (S8-11); the haulier has a sanctions hit (S10-Q1) or a manager blocked it:
+ * an order not confirmed yet is new work (Council Outlay 16, D25 (c)).
  */
 export async function assertConfirmable(trip: TruckingTripRecord, input: ConfirmInput, as: { userID: string; companyID: string; role: string }): Promise<void> {
   if (trip.orderChangedAt) throw APIError.failedPrecondition(ORDER_CHANGED_HAULIER);
   if (typeof input.orderSentAt === "string" && trip.orderSentAt && Date.parse(input.orderSentAt) !== trip.orderSentAt.getTime()) throw APIError.failedPrecondition(ORDER_SENT_AGAIN);
-  if (await haulierHit(trip.haulierCustomerId, as)) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
+  const blocked = (await haulierRepository.find(trip.companyId, trip.haulierCustomerId))?.profile.blocked;
+  if (blocked || (await haulierHit(trip.haulierCustomerId, as))) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
 }
 
 /** Our carrier conditions to accept at Confirm (D27); null while none are set. */
@@ -221,11 +222,8 @@ class PublicOrderService {
     if (!link || !tokenMatches(link.tokenHash, token) || link.revokedAt || link.expiresAt.getTime() < Date.now()) throw invalid();
     const trip = await tripRepository.find(link.companyId, link.tripId);
     if (!trip || trip.cancelledAt) throw invalid();
-    // A blocked haulier is refused here as in the portal: no view, confirmation or POD (the block
-    // ends its portal sessions; its links answer this until the block is lifted).
-    if (trip.haulierCustomerId && (await haulierRepository.find(link.companyId, trip.haulierCustomerId))?.profile.blocked) {
-      throw APIError.permissionDenied(HAULIER_BLOCKED_LINK);
-    }
+    // A blocked haulier keeps the links of the orders it already has, for the POD (Council Outlay 16, D25 (c)); it
+    // confirms no more of them (assertConfirmable), and no new order goes out to it.
     const c = await consignmentRepository.findByTrip(link.companyId, trip.id);
     if (!c || c.cancelledAt) throw invalid();
     return { link, trip, c };

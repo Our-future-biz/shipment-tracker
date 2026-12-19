@@ -6,8 +6,9 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 // Screened clear unless a test says otherwise (Owl Council 3, C7).
 vi.mock("~encore/clients", () => ({ customers: { _internalHaulierList: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) } }));
+const openWork = vi.hoisted(() => ({ hasRunningOrder: vi.fn(async () => false), openWorkOf: vi.fn() }));
 const repo = vi.hoisted(() => ({ find: vi.fn(), listWithLaneCounts: vi.fn(), save: vi.fn(), preparationEvents: vi.fn(), preparationEventsOf: vi.fn(), openWork: vi.fn() }));
-vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: { openWork: repo.openWork } }));
+vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: { openWork: repo.openWork, ...openWork } }));
 const portal = vi.hoisted(() => ({ revokeSessionsOfHaulier: vi.fn(async () => undefined) }));
 vi.mock("../repositories/portal.repository", () => ({ portalRepository: portal }));
 vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: repo }));
@@ -205,6 +206,27 @@ describe("block and unblock", () => {
     expect(event).toMatchObject({ kind: "haulier_blocked", payload: { reason: "Cargo damaged", changes: { blocked: { before: false, after: true } } } });
     repo.find.mockResolvedValue({ profile: record({ blocked: true, blockReason: "x" }), lanes: [] });
     await expect(haulierService.block(C, U, "manager", H, "Again")).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  it("a block leaves the portal users of a haulier with an order to finish logged in", async () => {
+    repo.find.mockResolvedValue({ profile: record(), lanes: [] });
+    repo.save.mockResolvedValue(record({ version: 5 }));
+    openWork.hasRunningOrder.mockResolvedValueOnce(true);
+    await haulierService.block(C, U, "manager", H, "Cargo damaged");
+    expect(portal.revokeSessionsOfHaulier).not.toHaveBeenCalled();
+  });
+
+  it("tells what a block would leave running, with where each leads", async () => {
+    openWork.openWorkOf.mockResolvedValueOnce([
+      { kind: "TRIP", id: "t1", haulierId: H, ref: "LCZ1", day: "2026-10-16", status: "ORDERED", confirmed: false },
+      { kind: "DELIVERY", id: "c1", haulierId: H, ref: "TCZ1", day: "2026-10-17", status: null, confirmed: true },
+    ]);
+    expect(await haulierService.openWorkList(C, H)).toEqual([
+      { ref: "LCZ1", day: "2026-10-16", status: "ORDERED", runsOn: false, href: "/trucking/trips/t1" },
+      { ref: "TCZ1", day: "2026-10-17", status: null, runsOn: true, href: "/trucking/consignments/c1" },
+    ]);
+    expect(openWork.openWorkOf).toHaveBeenCalledWith(C, [H]);
+    await expect(haulierService.openWorkList(C, "x")).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("a block logs the haulier's portal users out; an unblock does not touch sessions", async () => {

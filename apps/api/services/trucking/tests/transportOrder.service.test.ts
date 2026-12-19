@@ -34,7 +34,7 @@ vi.mock("../repositories/truckingOutbox.repository", async () => ({ truckingOutb
 vi.mock("../repositories/event.repository", async () => (await import("./truckingFakes")).eventModule);
 vi.mock("../repositories/exception.repository", async () => ({ exceptionRepository: (await import("./truckingFakes")).exceptionRepository }));
 vi.mock("../repositories/internal.repository", async () => ({ internalRepository: (await import("./truckingFakes")).internalRepository }));
-vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []) } }));
+vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []), find: vi.fn(async () => null) } }));
 vi.mock("../services/haulier.service", async (orig) => ({ ...(await orig<object>()), haulierService: { get: vi.fn() } }));
 vi.mock("../services/rate.service", () => ({ rateService: { rate: vi.fn() }, eurRate: vi.fn() }));
 // A named ADR safety adviser: the orders here carry dangerous goods (Owl Council 3, C3).
@@ -547,6 +547,14 @@ describe("transport order: send and confirm", () => {
     });
     await expect(transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "cs" })).rejects.toMatchObject({ code: "failed_precondition" });
     expect(store.trips[0]!.orderSentAt ?? null).toBeNull();
+  });
+
+  it("no confirmation is recorded for a haulier blocked since the send: an unconfirmed order is new work (Council Outlay 16, D25)", async () => {
+    const { trip } = await planned();
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "cs", to: [], note: "" });
+    const { haulierRepository } = await import("../repositories/haulier.repository");
+    vi.mocked(haulierRepository.find).mockResolvedValueOnce({ profile: { blocked: true }, lanes: [] } as never);
+    await expect(transportOrderService.confirm(user, trip.id, "Called")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("is blocked: no confirmation is recorded") });
   });
 
   it("a recorded confirmation is refused for a haulier with a sanctions hit found since the send (Test Council S10-Q1)", async () => {

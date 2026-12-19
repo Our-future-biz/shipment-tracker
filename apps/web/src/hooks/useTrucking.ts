@@ -221,7 +221,7 @@ export function useTariff(id: string) {
 
   // A version change moves the statuses of the others too (the previous one gets its end date),
   // so the tariff, the list and every version read are refreshed - and the setup checklist, which counts the price lists.
-  const refresh = () => Promise.all([queryClient.invalidateQueries({ queryKey: truckingKeys.tariffs() }), queryClient.invalidateQueries({ queryKey: truckingKeys.managersApprovals() }), invalidateGoChecklist(queryClient)]);
+  const refresh = () => Promise.all([queryClient.invalidateQueries({ queryKey: truckingKeys.tariffs() }), queryClient.invalidateQueries({ queryKey: truckingKeys.managersApprovals() }), queryClient.invalidateQueries({ queryKey: truckingKeys.managersHauliers() }), invalidateGoChecklist(queryClient)]);
 
   const update = useMutation({
     mutationFn: (req: TariffUpdate) => api.trucking.truckingTariffUpdate(id, req),
@@ -276,6 +276,7 @@ export function useFuelIndex() {
     mutationFn: (req: FuelIndexSet) => api.trucking.truckingFuelIndexSet(req),
     onSuccess: (res) => {
       queryClient.setQueryData(truckingKeys.fuelIndex(), res);
+      void queryClient.invalidateQueries({ queryKey: truckingKeys.managersHauliers() });
       return invalidateGoChecklist(queryClient);
     },
   });

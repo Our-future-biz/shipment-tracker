@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import {
   truckingHaulierProfileTable,
@@ -114,6 +114,14 @@ class HaulierRepository extends TenantRepository<typeof truckingHaulierProfileTa
     ]);
     const byProfile = new Map(counts.map((c) => [c.profileId, Number(c.n)]));
     return profiles.map((profile) => ({ profile, laneCount: byProfile.get(profile.id) ?? 0 }));
+  }
+
+  /** The profiles a manager blocked, and those whose bank accounts changed since `since`, of the company. */
+  async blockedOrBankChanged(companyId: string, since: Date): Promise<TruckingHaulierProfileRecord[]> {
+    return db
+      .select()
+      .from(p)
+      .where(and(eq(p.companyId, companyId), isNull(p.deletedAt), or(eq(p.blocked, true), gte(p.bankAccountsChangedAt, since))));
   }
 
   // Writes the profile only if it is still at `expectedVersion` (0 = none saved yet), together with

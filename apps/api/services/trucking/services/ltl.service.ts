@@ -464,6 +464,8 @@ class LtlService {
     const onTrip = await legRepository.forTrips(companyId, [trip.id]);
     const notOn = remove.find((id) => !onTrip.some((l) => l.id === id));
     if (notOn) throw APIError.failedPrecondition("A leg to remove is not on this trip");
+    // More goods are new work: not for a haulier that is blocked (Council Outlay 16, D25 (c)). Taking off and ordering stay.
+    if (add.length) await this.usableHaulier(companyId, trip.haulierCustomerId);
     const added = await this.legsFor(companyId, kind, add);
     const kept = onTrip.filter((l) => !remove.includes(l.id));
     const after = [...kept, ...added.legs];

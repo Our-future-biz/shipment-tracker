@@ -2,6 +2,7 @@ import { api } from "encore.dev/api";
 import { requireRole } from "../../../lib/rbac";
 import { haulierService } from "../services/haulier.service";
 import type { TruckingHaulierResponse } from "../interfaces/interfaces";
+import type { TruckingOpenWork } from "../interfaces/managers.interfaces";
 
 interface TruckingHaulierBlockRequest {
   customerId: string;
@@ -9,7 +10,15 @@ interface TruckingHaulierBlockRequest {
   reason: string;
 }
 
-// Blocks a haulier (manager): it cannot be put on a trip until unblocked.
+// Its trips not done and partner deliveries not done: the block dialog lists them, as a block leaves them running.
+export const truckingHaulierOpenWork = api(
+  { expose: true, auth: true, method: "GET", path: "/trucking/hauliers/:customerId/open-work" },
+  async ({ customerId }: { customerId: string }): Promise<{ work: TruckingOpenWork[] }> => {
+    return { work: await haulierService.openWorkList(requireRole().companyID, customerId) };
+  },
+);
+
+// Blocks a haulier (manager): it takes no new trip or order until unblocked; what it already has runs on (D25 (c)).
 export const truckingHaulierBlock = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/hauliers/:customerId/block" },
   async ({ customerId, reason }: TruckingHaulierBlockRequest): Promise<TruckingHaulierResponse> => {

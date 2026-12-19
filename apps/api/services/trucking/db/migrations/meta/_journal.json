@@ -43,6 +43,13 @@
       "when": 1797659344898,
       "tag": "0005_managers_approvals",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797662451810,
+      "tag": "0006_managers_hauliers",
+      "breakpoints": true
     }
   ]
 }

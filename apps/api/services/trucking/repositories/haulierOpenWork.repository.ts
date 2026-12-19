@@ -1,7 +1,8 @@
-import { and, count, eq, gte, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { db } from "../db/db";
 import { truckingConsignmentTable, truckingLegTable, truckingTripTable } from "../schemas/truckingConsignment.schema";
 import { truckingHaulierInvoiceLineTable, truckingHaulierInvoiceTable } from "../schemas/haulierInvoice.schema";
+import type { TripStatus } from "../interfaces/interfaces";
 import { countsAsUnpaid } from "../lib/haulierOpenWork";
 import { haulierInvoiceRepository } from "./haulierInvoice.repository";
 
@@ -20,18 +21,91 @@ export interface HaulierOpenWorkCounts {
   notInvoiced: number;
 }
 
+/** A trip or a partner delivery a haulier has not finished. */
+export interface OpenWorkItem {
+  kind: "TRIP" | "DELIVERY";
+  /** The trip's id; a partner delivery's consignment */
+  id: string;
+  haulierId: string;
+  ref: string;
+  /** The planned pick-up; a partner delivery's promised day */
+  day: string;
+  /** Null for a partner delivery */
+  status: TripStatus | null;
+  /** The haulier confirmed its transport order; a partner delivery has nothing to confirm */
+  confirmed: boolean;
+}
+
 // A read only, kept apart from haulier.repository (whose profile writes run in a transaction) so the
 // lock-order rule that looks for transactions over trips does not mistake it for one.
 export const haulierOpenWorkRepository = {
-  /** How many trips of these hauliers are not done and not cancelled (Trucking → Managers: what a blocked one still runs). */
-  async openTripsOf(companyId: string, haulierCustomerIds: string[]): Promise<number> {
-    if (!haulierCustomerIds.length) return 0;
+  /**
+   * The trips not done and not cancelled, and the partner deliveries not done, of these hauliers (null: of every one), by
+   * day: what still runs with a blocked haulier (Council Outlay 16, F3). The two are the rules of openTrips and openLegs.
+   */
+  async openWorkOf(companyId: string, haulierCustomerIds: string[] | null): Promise<OpenWorkItem[]> {
+    if (haulierCustomerIds && !haulierCustomerIds.length) return [];
     const t = truckingTripTable;
-    const [row] = await db
-      .select({ n: count() })
-      .from(t)
-      .where(and(eq(t.companyId, companyId), inArray(t.haulierCustomerId, haulierCustomerIds), isNull(t.deletedAt), notInArray(t.status, ["DONE", "CANCELLED"])));
-    return Number(row?.n ?? 0);
+    const leg = truckingLegTable;
+    const c = truckingConsignmentTable;
+    const of = (column: AnyColumn) => (haulierCustomerIds ? inArray(column, haulierCustomerIds) : isNotNull(column));
+    const [trips, legs] = await Promise.all([
+      db
+        .select({ id: t.id, haulierId: t.haulierCustomerId, ref: t.ref, day: t.plannedPickupDate, status: t.status, confirmedAt: t.confirmedAt })
+        .from(t)
+        .where(and(eq(t.companyId, companyId), of(t.haulierCustomerId), isNull(t.deletedAt), notInArray(t.status, ["DONE", "CANCELLED"])))
+        .orderBy(asc(t.plannedPickupDate), asc(t.ref)),
+      db
+        .select({ id: c.id, haulierId: sql<string>`${leg.haulierCustomerId}`, ref: c.ref, day: sql<string>`coalesce(${c.promisedDate}, ${c.pickupDate})::text` })
+        .from(leg)
+        .innerJoin(c, and(eq(c.id, leg.consignmentId), eq(c.companyId, companyId)))
+        .where(and(eq(leg.companyId, companyId), of(leg.haulierCustomerId), isNull(leg.tripId), isNull(leg.deletedAt), ne(leg.status, "DONE"), isNull(c.deletedAt), ne(c.status, "CANCELLED")))
+        .orderBy(asc(c.ref)),
+    ]);
+    return [
+      ...trips.map(({ confirmedAt, ...x }): OpenWorkItem => ({ ...x, kind: "TRIP", confirmed: !!confirmedAt })),
+      ...legs.map((x): OpenWorkItem => ({ ...x, kind: "DELIVERY", status: null, confirmed: true })),
+    ].sort((a, b) => a.day.localeCompare(b.day) || a.ref.localeCompare(b.ref));
+  },
+
+  /**
+   * Whether the haulier still has an order of ours to finish: one sent, not cancelled and not rejected, whose run has not
+   * arrived or whose delivery has no POD yet, or a partner delivery without its POD. A blocked haulier keeps the portal
+   * until then (D25 (c)). As the portal's own "open" (portalOrder.service isDone).
+   */
+  async hasRunningOrder(companyId: string, haulierCustomerId: string): Promise<boolean> {
+    const out = await db.execute(sql`
+      SELECT EXISTS (
+        SELECT 1 FROM trucking_trip t
+        WHERE t.company_id = ${companyId} AND t.haulier_customer_id = ${haulierCustomerId} AND t.deleted_at IS NULL AND t.cancelled_at IS NULL
+          AND t.order_sent_at IS NOT NULL AND (t.rejected_at IS NULL OR t.confirmed_at IS NOT NULL)
+          AND CASE WHEN t.kind IN ('PICKUP_RUN', 'LINEHAUL') THEN t.arrived_at IS NULL
+            ELSE EXISTS (
+              SELECT 1 FROM trucking_consignment c
+              WHERE c.company_id = t.company_id AND c.deleted_at IS NULL AND c.cancelled_at IS NULL AND c.pod_received_at IS NULL
+                AND (c.trip_id = t.id OR c.id IN (SELECT g.consignment_id FROM trucking_leg g WHERE g.company_id = t.company_id AND g.trip_id = t.id AND g.deleted_at IS NULL)))
+            END
+        UNION ALL
+        SELECT 1 FROM trucking_leg g JOIN trucking_consignment c ON c.id = g.consignment_id AND c.company_id = g.company_id
+        WHERE g.company_id = ${companyId} AND g.haulier_customer_id = ${haulierCustomerId} AND g.deleted_at IS NULL AND g.trip_id IS NULL
+          AND g.kind = 'DELIVERY' AND g.status <> 'OPEN' AND c.deleted_at IS NULL AND c.cancelled_at IS NULL AND c.pod_received_at IS NULL
+      ) AS running`);
+    return (out.rows[0] as { running: boolean }).running;
+  },
+
+  /** How many invoices of each haulier are unpaid (credit notes are not: nothing is paid to the haulier for one). */
+  async unpaidInvoicesOf(companyId: string): Promise<Map<string, number>> {
+    const i = truckingHaulierInvoiceTable;
+    const [trackingSince, invoices] = await Promise.all([
+      haulierInvoiceRepository.paymentTrackingSince(),
+      db
+        .select({ haulierId: i.haulierCustomerId, kind: i.kind, status: i.status, paidOn: i.paidOn, approvedAt: i.approvedAt })
+        .from(i)
+        .where(and(eq(i.companyId, companyId), eq(i.kind, "INVOICE"), isNull(i.deletedAt), ne(i.status, "REJECTED"), isNull(i.paidOn))),
+    ]);
+    const out = new Map<string, number>();
+    for (const inv of invoices) if (countsAsUnpaid(inv, trackingSince)) out.set(inv.haulierId, (out.get(inv.haulierId) ?? 0) + 1);
+    return out;
   },
 
   /** What the haulier still has open in the company: trips, partner deliveries and invoices (HaulierOpenWorkCounts). */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bellLines, sellListLines, sellListsEnding, type BellTrip, type SellListEnding } from "../lib/truckingBell";
+import { bellLines, sellListLines, listsEnding, type BellTrip, type ListEnding } from "../lib/truckingBell";
 import { roadDay } from "../../../lib/roadWork";
 
 const SENDER = "00000000-0000-0000-0000-0000000000a1";
@@ -79,8 +79,8 @@ describe("a customer's contract list about to end (Owl Council 3, S8)", () => {
   const alfa = { tariffId: "t1", versionId: "v1", name: "Alfa 2026", customerId: "c1", endsOn: "2026-12-15", daysLeft: 18, nextFrom: null };
 
   it("finds a customer's list ending within 30 days with no next version", () => {
-    expect(sellListsEnding(tariffs, versions, "2026-11-27")).toEqual([alfa]);
-    expect(sellListsEnding(tariffs, versions, "2026-11-01")).toEqual([]);
+    expect(listsEnding(tariffs, versions, "2026-11-27")).toEqual([alfa]);
+    expect(listsEnding(tariffs, versions, "2026-11-01")).toEqual([]);
   });
 
   it("is a line for the customer's sales owner and the managers, opening the tariff", () => {
@@ -105,22 +105,22 @@ describe("a customer's contract list about to end (Owl Council 3, S8)", () => {
 
   it("warns again at the next ending of the same list: the line read last time does not hide it (Test Council S12-06)", () => {
     const boss = { userId: "u-boss", manager: true };
-    const named = (e: SellListEnding[]) => e.map((x) => ({ ...x, customerName: "Alfa a.s.", salesOwnerUserId: null }));
+    const named = (e: ListEnding[]) => e.map((x) => ({ ...x, customerName: "Alfa a.s.", salesOwnerUserId: null }));
     // 2 Dec: the first ending is read.
-    const first = sellListLines(named(sellListsEnding(tariffs, versions, "2026-12-02")), boss, new Set());
+    const first = sellListLines(named(listsEnding(tariffs, versions, "2026-12-02")), boss, new Set());
     expect(first.map((l) => [l.id, l.read])).toEqual([["v1:SELL_LIST_ENDING", false]]);
     const seen = new Set(first.map((l) => l.id));
     // A new version for the first quarter of 2027 follows the day after: no line.
     const renewed = [...versions, { id: "v7", tariffId: "t1", validFrom: "2026-12-16", validTo: "2027-03-31" }];
-    expect(sellListsEnding(tariffs, renewed, "2026-12-02").map((e) => e.tariffId)).toEqual([]);
+    expect(listsEnding(tariffs, renewed, "2026-12-02").map((e) => e.tariffId)).toEqual([]);
     // 25 Mar 2027: the same list ends again - a new, unread, urgent line.
-    const second = sellListLines(named(sellListsEnding(tariffs, renewed, "2027-03-25").filter((e) => e.tariffId === "t1")), boss, seen);
+    const second = sellListLines(named(listsEnding(tariffs, renewed, "2027-03-25").filter((e) => e.tariffId === "t1")), boss, seen);
     expect(second.map((l) => [l.id, l.read, l.urgent])).toEqual([["v7:SELL_LIST_ENDING", false, true]]);
   });
 
   it("warns of days left uncovered before the next version, and keeps a line whose customer could not be read (Test Council S12-08)", () => {
     const gap = [...versions, { id: "v8", tariffId: "t1", validFrom: "2027-01-15", validTo: null }];
-    const ending = sellListsEnding(tariffs, gap, "2026-12-10");
+    const ending = listsEnding(tariffs, gap, "2026-12-10");
     expect(ending).toEqual([{ ...alfa, daysLeft: 5, nextFrom: "2027-01-15" }]);
     const boss = { userId: "u-boss", manager: true };
     expect(sellListLines([{ ...ending[0]!, customerName: "Alfa a.s.", salesOwnerUserId: "u-sales" }], boss, new Set())[0]!.text).toBe(

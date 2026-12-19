@@ -6,6 +6,7 @@ import { notKnownText } from "@/components/cockpit/signals";
 import type { TruckingCockpitScope, TruckingManagersCockpit } from "@/hooks/useTruckingManagersCockpit";
 import { consignmentHref } from "@/lib/truckingLinks";
 import { LINK, REF } from "@/styles/ui";
+import { managersHref } from "../_lib/cockpit";
 
 // The quiet lines under the cards: the hauliers, who is not screened, what Trucking owes the jobs and what
 // the setup still needs, and what could not be read. A part that was not read has no line: the last one says so.
@@ -33,7 +34,11 @@ function HauliersLine({ hauliers: h, both }: { hauliers: NonNullable<TruckingMan
     <CockpitLine label={`Hauliers${both}`}>
       <Figure label="Waiting for approval" value={h.waitingApproval} href={hauliersHref("waiting")} hot title="A profile, or a change to one, that no manager has approved" />
       <Figure label="Blocked by a manager" value={h.blocked} href={hauliersHref("blocked")} title="Takes no new trip or order until a manager unblocks it" />
-      {h.blockedOpenTrips > 0 && <span className="text-red-600">{plural(h.blockedOpenTrips, "open trip")} still with a blocked haulier</span>}
+      {h.blockedOpenTrips > 0 && (
+        <Link href={managersHref({ tab: "hauliers", scope: null, signal: "blocked" })} className="text-red-600 hover:underline">
+          {plural(h.blockedOpenTrips, "open job")} still with a blocked haulier
+        </Link>
+      )}
       <Figure label="Insurance or licence ending within 30 days" value={h.expiring} href={hauliersHref("expiring")} hot />
     </CockpitLine>
   );
