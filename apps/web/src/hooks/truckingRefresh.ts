@@ -70,7 +70,7 @@ export const RETENTION_RUN_KEYS: readonly QueryKey[] = [truckingKeys.consignment
 export const invalidateAfterRetentionRun = (queryClient: QueryClient) => invalidateAll(queryClient, RETENTION_RUN_KEYS);
 
 /** A haulier's profile, block, certificate or approval changed: its status is on the list, and the setup checklist counts the hauliers. */
-export const haulierChangeKeys = (): readonly QueryKey[] => [truckingKeys.haulierList(), truckingKeys.goChecklist()];
+export const haulierChangeKeys = (): readonly QueryKey[] => [truckingKeys.haulierList(), truckingKeys.goChecklist(), truckingKeys.managersApprovals()];
 
 /**
  * "Check the VAT register now" saves the haulier's supplier terms in the Customer Database (unreliable or not, the

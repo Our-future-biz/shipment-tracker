@@ -47,8 +47,13 @@ export const scopeOf = (param: string | null): TruckingCockpitScope | null => SC
 /** The tile ?signal= names; null for none, or an unknown one. */
 export const signalOf = (param: string | null): SignalFamily | null => SIGNAL_FAMILIES.find((f) => f.key === param) ?? null;
 
-export function managersHref({ scope, signal }: { scope: TruckingCockpitScope | null; signal: TruckingCockpitSignal | null }): string {
+export type ManagersTab = "cockpit" | "approvals";
+/** The tab ?tab= names; the Cockpit for none, or an unknown one. */
+export const managersTabOf = (param: string | null): ManagersTab => (param === "approvals" ? param : "cockpit");
+
+export function managersHref({ tab = "cockpit", scope, signal }: { tab?: ManagersTab; scope: TruckingCockpitScope | null; signal: TruckingCockpitSignal | null }): string {
   const params = new URLSearchParams();
+  if (tab !== "cockpit") params.set("tab", tab);
   if (scope) params.set("scope", scope);
   if (signal) params.set("signal", signal);
   const search = params.toString();

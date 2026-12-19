@@ -94,6 +94,7 @@ import { haulierClaims, type TargetClaims } from "../lib/haulierClaims";
 import type { CreditNoteRef, TargetCredits } from "../repositories/haulierInvoice.repository";
 import { isInternalDepartment } from "../lib/internalRules";
 import { checkUpload, type CheckedFile } from "../lib/truckingFiles";
+import { answerOf } from "../lib/managersApprovals";
 import { isManager, requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { screeningsOf } from "./screeningRead";
@@ -492,6 +493,15 @@ const savers = (inv: Pick<TruckingHaulierInvoiceRecord, "createdByUserId" | "ent
 async function screeningHolds(haulierId: string, name: string): Promise<string[]> {
   const stop = screeningStop((await screeningsOf([haulierId])).get(haulierId), name || "The haulier");
   return stop ? [stop] : [];
+}
+
+/** A document that needs a manager's approval, as waitingForApproval says it. */
+export interface HaulierInvoiceWaiting {
+  invoice: HaulierInvoice;
+  /** What stops every manager for now - its papers, the haulier's screening, an open claim - or null */
+  first: string | null;
+  /** Four eyes: why this person may not approve it, or null */
+  refusalFor: (person: { userId: string; role: string }) => string | null;
 }
 
 class HaulierInvoiceService {
@@ -950,7 +960,7 @@ class HaulierInvoiceService {
     };
   }
 
-  private async event(tx: Tx, companyId: string, actor: Actor, by: string, kind: TruckingEventKind, invoice: TruckingHaulierInvoiceRecord, summary: string, reason?: string) {
+  private async event(tx: Tx, companyId: string, actor: Actor, by: string, kind: TruckingEventKind, invoice: TruckingHaulierInvoiceRecord, summary: string, reason?: string, answer?: string) {
     await appendEvent(tx, companyId, {
       kind,
       customerId: invoice.haulierCustomerId,
@@ -961,6 +971,8 @@ class HaulierInvoiceService {
         reason,
         summary,
         facts: { invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, status: invoice.status, difference: invoice.difference },
+        // A manager's own answer, not an automatic approval: told to who entered it (Council Outlay 16, D15).
+        ...(answer ? { answer: answerOf(`${docWord(invoice)} ${answer} · ${invoice.invoiceNumber}`, `/trucking/haulier-invoices/${invoice.id}`, savers(invoice), actor.userID) } : {}),
       },
     });
   }
@@ -1303,7 +1315,7 @@ class HaulierInvoiceService {
       if (extra.length) await truckingOutboxRepository.enqueue(tx, companyId, extra);
       const said = difference ? `; what is above the expected cost is ${DIFFERENCE_ACTION_LABEL[difference.action]}${difference.chargeCode ? ` (${difference.chargeCode})` : ""}` : "";
       const although = openNow.length ? `; open at the approval: ${openNow.join("; ")}` : "";
-      await this.event(tx, companyId, actor, by, "haulier_invoice_approved", row, `Haulier invoice ${row.invoiceNumber} approved with a difference of ${row.difference.toFixed(2)} ${row.currency}${said}${although}`, why);
+      await this.event(tx, companyId, actor, by, "haulier_invoice_approved", row, `Haulier invoice ${row.invoiceNumber} approved with a difference of ${row.difference.toFixed(2)} ${row.currency}${said}${although}`, why, "approved");
       return [...new Set([...owed, ...extra.map((o) => o.consignmentId)])];
     });
     await this.deliver(owed);
@@ -1454,7 +1466,7 @@ class HaulierInvoiceService {
       });
       if (!row) throw APIError.aborted(INVOICE_CONFLICT);
       await haulierInvoiceRepository.releaseLines(tx, companyId, row.id);
-      await this.event(tx, companyId, actor, by, "haulier_invoice_rejected", row, `${docWord(row)} ${row.invoiceNumber} rejected`, why);
+      await this.event(tx, companyId, actor, by, "haulier_invoice_rejected", row, `${docWord(row)} ${row.invoiceNumber} rejected`, why, "rejected");
     });
     return this.shownOne(actor, await this.load(companyId, cur.invoice.id));
   }
@@ -1692,7 +1704,7 @@ class HaulierInvoiceService {
       });
       if (!row) throw APIError.aborted(INVOICE_CONFLICT);
       const owed = await this.writeCredit(tx, companyId, plan, cur.lines);
-      await this.event(tx, companyId, actor, by, "haulier_invoice_approved", row, `Credit note ${row.invoiceNumber} approved: the real cost of its trips lowered`, why);
+      await this.event(tx, companyId, actor, by, "haulier_invoice_approved", row, `Credit note ${row.invoiceNumber} approved: the real cost of its trips lowered`, why, "approved");
       return owed;
     });
     await this.deliver(owed);
@@ -1757,6 +1769,45 @@ class HaulierInvoiceService {
       truncated: matching > stored.length,
       counts,
     };
+  }
+
+  /**
+   * The invoices and credit notes that need a manager's approval now, each with why a given manager may not give it
+   * (Council Outlay 16, step 4): the list's own status and refusal, asked of anybody and not only of the reader.
+   */
+  async waitingForApproval(actor: Actor): Promise<{ waiting: HaulierInvoiceWaiting[]; claimsRead: boolean }> {
+    const companyId = actor.companyID;
+    const stored = await haulierInvoiceRepository.list(companyId, { statuses: OPEN_STATUSES });
+    const [profiles, extras, since] = await Promise.all([
+      haulierRepository.findMany(companyId, [...new Set(stored.map((s) => s.invoice.haulierCustomerId))]),
+      this.readExtras(companyId, stored),
+      haulierInvoiceRepository.paymentTrackingSince(),
+    ]);
+    const profileOf = new Map(profiles.map((p) => [p.profile.customerId, toProfile(p)]));
+    const asked = stored.flatMap((s) => {
+      const profile = profileOf.get(s.invoice.haulierCustomerId) ?? null;
+      const invoice = toInvoice(s, profile, since, extras, actor);
+      return invoice.status === "NEEDS_APPROVAL" ? [{ s, profile, invoice }] : [];
+    });
+    const screenings = await screeningsOf(asked.map((a) => a.s.invoice.haulierCustomerId));
+    const waiting = asked.map(({ s, profile, invoice }): HaulierInvoiceWaiting => {
+      const { haulierVatId: dic, haulierCountry: country, haulierCustomerId } = s.invoice;
+      // The VAT id as saved with the invoice: approve() reads today's.
+      const party = stricterIdentity({ dic, country }, approvedIdentity(profile));
+      const papers = approvalPapersRefusal({ hasCopy: !!s.invoice.fileStorageKey, duzp: s.invoice.duzp, vatPayer: vatPayer(party) });
+      // A credit note gives money back: approveCredit asks for its papers only.
+      const stopped =
+        s.invoice.kind === "CREDIT_NOTE"
+          ? null
+          : (screeningStop(screenings.get(haulierCustomerId), s.invoice.haulierName || "The haulier") ??
+            claimHolds(s.lines.map((l) => ({ ref: l.targetRef, open: extras.claims?.get(l.targetId)?.open ?? 0, currency: s.invoice.currency })))[0]);
+      return {
+        invoice,
+        first: papers ?? stopped ?? null,
+        refusalFor: (p) => approveRefusalOf({ userID: p.userId, role: p.role as Actor["role"] }, s, profile, extras.claims),
+      };
+    });
+    return { waiting, claimsRead: extras.claims !== null };
   }
 
   /**

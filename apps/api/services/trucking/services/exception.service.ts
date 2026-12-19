@@ -36,6 +36,7 @@ import type { TripExtra } from "../lib/tripCharges";
 import { checkUpload } from "../lib/truckingFiles";
 import { isManager } from "../lib/roles";
 import { userName } from "../lib/users";
+import { answerOf } from "../lib/managersApprovals";
 import { consignmentService, owed } from "./consignment.service";
 import { claimAgainst, noShowChoice } from "./exceptionTargets";
 import { lockJob } from "./lockOrder";
@@ -329,6 +330,8 @@ class ExceptionService {
           reason: d.reason,
           summary: `${text}: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]}${d.amount ? ` ${d.amount} ${d.currency}` : ""}${c.internal && d.decision === "CHARGE_CUSTOMER" ? " (internal charge)" : ""}${extraTrip ? `; the haulier is paid ${d.haulierExtra} ${extraTrip.buy!.currency} extra on ${extraTrip.ref}` : ""}: ${d.reason}`,
           facts: { exceptionId: e.id, decision: d.decision, amount: d.amount, claimTarget: claim && { kind: claim.kind, id: claim.id, haulierCustomerId: claim.haulierCustomerId } },
+          // A dispatcher absorbing one that costs nothing is no manager's answer.
+          ...(isManager(actor.role) ? { answer: answerOf(`${text} decided: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]} · ${c.ref}`, `/trucking/consignments/${c.id}`, [e.createdByUserId], actor.userID) } : {}),
         },
       });
       if (claim && approved) {

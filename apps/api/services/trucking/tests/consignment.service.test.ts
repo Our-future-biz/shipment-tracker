@@ -16,6 +16,7 @@ vi.mock("~encore/clients", () => ({
 }));
 vi.mock("../db/db", async () => (await import("./truckingFakes")).dbModule);
 vi.mock("../../../lib/outbox/serviceIdentity", async () => (await import("./truckingFakes")).serviceIdentityModule);
+vi.mock("../repositories/approvalNote.repository", () => ({ approvalNoteRepository: { find: vi.fn(async () => null) } }));
 vi.mock("../repositories/consignment.repository", async (orig) => ({
   ...(await orig<object>()),
   consignmentRepository: (await import("./truckingFakes")).consignmentRepository,

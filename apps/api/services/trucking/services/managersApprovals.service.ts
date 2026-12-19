@@ -1,0 +1,341 @@
+import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
+import { auth, customers } from "~encore/clients";
+import { addDays, businessDay } from "../../../lib/businessDate";
+import { companyUsersWithRoles } from "../../../lib/companyUsers";
+import type { Actor } from "../../../lib/rbac";
+import { addWorkingDays } from "../../../lib/workingDays";
+import type { TruckingApprovalAnswer, TruckingApprovalNote, TruckingApprovalNoteQueue, TruckingApprovalQueue, TruckingApprovalRow, TruckingManagersApprovals } from "../interfaces/managers.interfaces";
+import { exceptionLineText } from "../lib/avizaceRules";
+import { BEFORE_PICKUP, lastPricedBy, OWN_MARGIN, ownMargin, setsPrice } from "../lib/consignmentRules";
+import { czHolidays } from "../lib/czHolidays";
+import { formatDay } from "../lib/format";
+import { ANSWERED_SHOWN_DAYS, approvalCounts, approvalRow, noteFor, sortedRows, type Answerer, type WaitingItem } from "../lib/managersApprovals";
+import { isManager } from "../lib/roles";
+import { userName } from "../lib/users";
+import { approvalNoteRepository, type ApprovalNoteRecord } from "../repositories/approvalNote.repository";
+import { consignmentRepository } from "../repositories/consignment.repository";
+import { answerEvents, priceEvents } from "../repositories/event.repository";
+import { legRepository } from "../repositories/leg.repository";
+import { tripRepository } from "../repositories/trip.repository";
+import { consignmentService, type JudgedInWork } from "./consignment.service";
+import { exceptionService } from "./exception.service";
+import { haulierService } from "./haulier.service";
+import { haulierInvoiceService } from "./haulierInvoice.service";
+import { tariffService } from "./tariff.service";
+import { tripService } from "./trip.service";
+
+// Trucking → Managers, the Approvals tab (Council Outlay 16, step 4). READ ONLY. There is no table of requests: what
+// waits is worked out from the records each time, with the rules and the refusals of the actions themselves, so a row
+// is here exactly while the server would still take its answer. Only the dispatcher's optional note is stored. A queue
+// that cannot be read is null and named, never an empty one (D29).
+
+const MAX_NOTE = 500;
+/** An invoice is asked about after this many working days, and is urgent when due within so many. */
+const INVOICE_WAITS_WORKING_DAYS = 2;
+const INVOICE_DUE_WORKING_DAYS = 3;
+/** A buy price that starts within so many working days is asked about; one whose day has passed is urgent. */
+const PRICE_STARTS_WORKING_DAYS = 5;
+
+/** The notices that ask a manager to record charges on a trip (D14: on the trip, which the row opens; cleared here when there are none). */
+const CHARGES_NOTICES: readonly string[] = ["CANCELLED_AFTER_CONFIRM", "RETURNED_TO_SENDER"];
+
+const NOT_READ = {
+  holidays: "the company's holidays (counting only weekends and public holidays)",
+  consignments: "the margins, the notices, the charges and the goods above cover",
+  margin: "the margins",
+  notice: "the notices and the charges",
+  invoice: "the haulier invoices",
+  claims: "the claims on the haulier invoices (who gave one up may not approve)",
+  haulier: "the hauliers",
+  company: "the new companies of Company approval",
+  buyPrice: "the buy prices",
+  cover: "the goods above cover",
+  exception: "the exceptions",
+  managers: "which managers are at work today",
+  answered: "the answers given",
+} as const;
+
+async function part<T>(name: string, notKnown: string[], read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch (err) {
+    log.warn("trucking: managers approvals part not read", { part: name, error: err instanceof Error ? err.message : String(err) });
+    notKnown.push(name);
+    return null;
+  }
+}
+
+const consignmentHref = (id: string) => `/trucking/consignments/${id}`;
+const czk = (n: number) => `${Math.round(n).toLocaleString("en-GB")} CZK`;
+const noteOf = (n: ApprovalNoteRecord | undefined): TruckingApprovalNote | undefined => n && { text: n.text, byName: n.byName, at: n.at.toISOString() };
+const names = (ids: readonly (string | null | undefined)[], nameOf: ReadonlyMap<string, string>) => [...new Set(ids.map((id) => (id && nameOf.get(id)) || "").filter(Boolean))].join(", ");
+
+interface Days {
+  today: string;
+  next: string;
+  holidays: string[];
+}
+
+class TruckingManagersApprovalsService {
+  async approvals(actor: Actor, now = new Date()): Promise<TruckingManagersApprovals> {
+    const companyId = actor.companyID;
+    const notKnown: string[] = [];
+    const today = businessDay(now);
+    const holidays = (await part(NOT_READ.holidays, notKnown, () => czHolidays(companyId, addDays(today, -21), addDays(today, 21), actor.userID))) ?? [];
+    const days: Days = { today, next: addWorkingDays(today, 1, holidays), holidays };
+    const people = await part(NOT_READ.managers, notKnown, () => this.people(actor, today));
+    const nameOf = people?.nameOf ?? new Map<string, string>();
+
+    // One after another, as the Cockpit's quiet lines: one manager must not hold the pool.
+    const inWork = await part(NOT_READ.consignments, notKnown, () => consignmentService.judgedInWork(actor));
+    const queues: Record<TruckingApprovalQueue, WaitingItem[] | null> = {
+      margin: inWork && (await part(NOT_READ.margin, notKnown, () => this.margins(companyId, inWork, days, nameOf))),
+      ...((inWork && (await part(NOT_READ.notice, notKnown, async () => this.notices(await this.noticesOf(companyId, inWork), inWork)))) ?? { notice: null, charges: null }),
+      invoice: await part(NOT_READ.invoice, notKnown, () => this.invoices(actor, days, notKnown)),
+      haulier: await part(NOT_READ.haulier, notKnown, () => this.hauliers(companyId, inWork, days, nameOf)),
+      buyPrice: await part(NOT_READ.buyPrice, notKnown, () => this.buyPrices(companyId, days)),
+      cover: inWork && (await part(NOT_READ.cover, notKnown, () => this.covers(companyId, inWork, days, nameOf))),
+      exception: await part(NOT_READ.exception, notKnown, () => this.exceptions(actor, inWork)),
+    };
+    // A new haulier company waits for Company approval first; one decision, here or on Sales → Managers (D27).
+    const companies = await part(NOT_READ.company, notKnown, () => this.companies());
+    if (companies && queues.haulier) queues.haulier = [...companies, ...queues.haulier];
+    const answered = await part(NOT_READ.answered, notKnown, () => this.answered(companyId, now));
+
+    const reader: Answerer = { userId: actor.userID, role: actor.role };
+    const shown = Object.fromEntries(
+      Object.entries(queues).map(([queue, items]) => [queue, items && sortedRows(items.map((i) => approvalRow(i, reader, people?.present ?? null)))]),
+    ) as Record<TruckingApprovalQueue, TruckingApprovalRow[] | null>;
+    return { asOf: now.toISOString(), queues: shown, ...approvalCounts(shown), answered, notKnown };
+  }
+
+  /** The managers at work today (the reader among them) and everybody's name. */
+  private async people(actor: Actor, today: string): Promise<{ present: Answerer[]; nameOf: Map<string, string> }> {
+    const [users, { absences }] = await Promise.all([companyUsersWithRoles(), auth.absencesList({ since: today })]);
+    const away = new Set(absences.filter((a) => a.fromDate <= today && a.toDate >= today).map((a) => a.userId));
+    const present = users.filter((u) => isManager(u.role) && !away.has(u.id)).map((u) => ({ userId: u.id, role: u.role }));
+    // Reading this, they are here: also a superadmin of another company, who is in no list of this one.
+    if (!present.some((p) => p.userId === actor.userID)) present.push({ userId: actor.userID, role: actor.role });
+    return { present, nameOf: new Map(users.map((u) => [u.id, u.displayName || u.email])) };
+  }
+
+  private async margins(companyId: string, { judged }: JudgedInWork, days: Days, nameOf: ReadonlyMap<string, string>): Promise<WaitingItem[]> {
+    const items = judged.filter((j) => j.signals.some((s) => s.kind === "margin_below_floor")).map((j) => j.item);
+    if (!items.length) return [];
+    const ids = items.map((i) => i.id);
+    const [stored, events, notes] = await Promise.all([consignmentRepository.findMany(companyId, ids), priceEvents(companyId, ids), approvalNoteRepository.list(companyId, "margin")]);
+    const trips = await tripRepository.findMany(companyId, stored.map((c) => c.tripId).filter((id): id is string => !!id));
+    return items.flatMap((i): WaitingItem[] => {
+      const c = stored.find((x) => x.id === i.id);
+      if (!c) return [];
+      const trip = trips.find((t) => t.id === c.tripId) ?? null;
+      const own = events.filter((e) => e.consignmentId === c.id);
+      const liveTripId = trip && !trip.cancelledAt ? trip.id : null;
+      const priced = lastPricedBy(own, liveTripId);
+      // Since its price was last set: an edit of anything else does not make it new.
+      const since = own.find((e) => setsPrice(e, liveTripId))?.at ?? c.createdAt;
+      return [
+        {
+          id: `margin:${c.id}`,
+          ref: c.ref,
+          who: c.customerName,
+          text: `Margin ${i.marginCzk === null ? "not known" : czk(i.marginCzk)}${i.marginPercent === null ? "" : ` (${i.marginPercent} %)`}, below the floor · pick-up ${formatDay(i.pickupDate)}`,
+          by: names([c.createdByUserId, trip?.createdByUserId], nameOf),
+          since: since.toISOString(),
+          level: BEFORE_PICKUP.includes(i.status) && i.pickupDate <= days.next ? "urgent" : "attention",
+          note: noteFor(noteOf(notes.find((n) => n.subjectId === c.id)), c.marginApproval?.at),
+          amount: null,
+          href: consignmentHref(c.id),
+          act: { kind: "margin", id: c.id, key: "" },
+          // approveMargin's own two checks.
+          refusalFor: (p) => (ownMargin(p.userId, c, trip) || priced.includes(p.userId) ? OWN_MARGIN : null),
+        },
+      ];
+    });
+  }
+
+  private noticesOf(companyId: string, { judged }: JudgedInWork) {
+    return consignmentRepository.findMany(companyId, judged.filter((j) => j.signals.some((s) => s.kind === "notice")).map((j) => j.item.id));
+  }
+
+  /** The notices only a manager clears, and apart from them those that ask for a cancelled or returned trip's charges. */
+  private notices(stored: Awaited<ReturnType<TruckingManagersApprovalsService["noticesOf"]>>, { judged }: JudgedInWork): { notice: WaitingItem[]; charges: WaitingItem[] } {
+    const all = stored.flatMap((c) =>
+      (c.notices ?? []).map((n) => {
+        const charges = CHARGES_NOTICES.includes(n.code);
+        const tripId = n.key.startsWith("cancel-charges:") ? n.key.slice("cancel-charges:".length) : judged.find((j) => j.item.id === c.id)?.item.tripId;
+        const item: WaitingItem = {
+          id: `notice:${c.id}:${n.key}`,
+          ref: c.ref,
+          who: c.customerName,
+          text: n.text,
+          by: "",
+          since: n.at,
+          level: "attention",
+          note: null,
+          amount: null,
+          href: charges && tripId ? `/trucking/trips/${tripId}` : consignmentHref(c.id),
+          act: { kind: "notice", id: c.id, key: n.key },
+        };
+        return { charges, item };
+      }),
+    );
+    return { notice: all.filter((x) => !x.charges).map((x) => x.item), charges: all.filter((x) => x.charges).map((x) => x.item) };
+  }
+
+  private async invoices(actor: Actor, days: Days, notKnown: string[]): Promise<WaitingItem[]> {
+    const { waiting, claimsRead } = await haulierInvoiceService.waitingForApproval(actor);
+    if (!claimsRead) notKnown.push(NOT_READ.claims);
+    const dueSoon = addWorkingDays(days.today, INVOICE_DUE_WORKING_DAYS, days.holidays);
+    return waiting.map(({ invoice: i, first, refusalFor }) => {
+      const reasons = i.holdReasons.length ? i.holdReasons.join("; ") : `${Math.abs(i.difference).toLocaleString("en-GB")} ${i.currency} ${i.difference < 0 ? "below" : "above"} the expected cost`;
+      const waits = addWorkingDays(businessDay(new Date(i.createdAt)), INVOICE_WAITS_WORKING_DAYS, days.holidays) <= days.today;
+      return {
+        id: `invoice:${i.id}`,
+        ref: i.invoiceNumber,
+        who: i.haulierName,
+        text: `${i.kind === "CREDIT_NOTE" ? "Credit note" : "Invoice"}: ${reasons}${i.dueDate ? ` · due ${formatDay(i.dueDate)}` : ""}`,
+        by: i.createdBy,
+        since: i.createdAt,
+        level: i.kind === "INVOICE" && i.dueDate && i.dueDate <= dueSoon ? "urgent" : waits ? "attention" : null,
+        note: null,
+        amount: { value: i.totalNet, currency: i.currency },
+        href: `/trucking/haulier-invoices/${i.id}`,
+        first,
+        refusalFor,
+      };
+    });
+  }
+
+  private async hauliers(companyId: string, inWork: JudgedInWork | null, days: Days, nameOf: ReadonlyMap<string, string>): Promise<WaitingItem[]> {
+    // On a truck that picks up by the next working day.
+    const soon = new Set((inWork?.judged ?? []).filter((j) => BEFORE_PICKUP.includes(j.item.status) && j.item.pickupDate <= days.next).map((j) => inWork!.haulierOf.get(j.item.id)));
+    return (await haulierService.waitingForApproval(companyId)).map((h) => ({
+      id: `haulier:${h.customerId}`,
+      ref: h.name,
+      who: "",
+      text: `${h.isNew ? "Never approved: kept off trips until it is" : `Changed since the approval: ${h.changed.join(", ")}`}${soon.has(h.customerId) ? " · on a trip picking up by the next working day" : ""}`,
+      by: names(h.preparers, nameOf),
+      since: h.since,
+      level: soon.has(h.customerId) ? "urgent" : null,
+      note: null,
+      amount: null,
+      href: `/trucking/hauliers/${h.customerId}`,
+      first: h.missing,
+      refusalFor: h.refusalFor,
+    }));
+  }
+
+  private async companies(): Promise<WaitingItem[]> {
+    const { approvals } = await customers.supplierApprovalList();
+    return approvals
+      .filter((a) => a.status === "pending" && a.roles.includes("haulier"))
+      .map((a) => ({
+        id: `company:${a.threadId}`,
+        ref: a.companyName,
+        who: "",
+        text: "Company approval first: the same request as on Sales → Managers. Its haulier profile is approved after it",
+        by: a.requestedBy,
+        since: a.requestedAt || null,
+        level: "attention",
+        note: null,
+        amount: null,
+        href: "/sales/managers?tab=approvals",
+        act: { kind: "company", id: a.threadId, key: "" },
+      }));
+  }
+
+  private async buyPrices(companyId: string, days: Days): Promise<WaitingItem[]> {
+    const soon = addWorkingDays(days.today, PRICE_STARTS_WORKING_DAYS, days.holidays);
+    return (await tariffService.buyRisesWaiting(companyId)).map((b) => ({
+      id: `buyPrice:${b.versionId}`,
+      ref: b.name,
+      who: b.haulierName,
+      text: `${b.rise.join("; ")} · valid from ${formatDay(b.validFrom)}`,
+      by: b.createdBy,
+      since: b.createdAt,
+      level: b.validFrom < days.today ? "urgent" : b.validFrom <= soon ? "attention" : null,
+      note: null,
+      amount: null,
+      href: `/trucking/tariffs/${b.tariffId}/versions/${b.versionId}#compare`,
+      refusalFor: b.refusalFor,
+    }));
+  }
+
+  private async covers(companyId: string, { judged }: JudgedInWork, days: Days, nameOf: ReadonlyMap<string, string>): Promise<WaitingItem[]> {
+    const ftl = judged.filter((j) => j.item.scope === "FTL" && BEFORE_PICKUP.includes(j.item.status)).flatMap((j) => (j.item.tripId ? [j.item.tripId] : []));
+    // Every truck an LTL consignment still has ahead of it: the list row names the first only.
+    const legs = await legRepository.forConsignments(companyId, judged.filter((j) => j.item.scope === "LTL").map((j) => j.item.id));
+    const tripIds = [...ftl, ...legs.flatMap((l) => (l.status === "PLANNED" && l.tripId ? [l.tripId] : []))];
+    const waiting = await tripService.coverWaiting(companyId, tripIds);
+    const notes = waiting.length ? await approvalNoteRepository.list(companyId, "cover") : [];
+    return waiting.map(({ trip, cover }) => ({
+      id: `cover:${trip.id}`,
+      ref: trip.ref,
+      who: trip.haulierName,
+      text: `Goods of ${czk(cover.goodsCzk ?? 0)} against a cover of ${czk(cover.limitCzk ?? 0)}${cover.insuranceEnds ? ` (its insurance ends ${formatDay(cover.insuranceEnds)})` : ""}: the order is held · pick-up ${formatDay(trip.plannedPickupDate)}`,
+      by: names([trip.createdByUserId], nameOf),
+      since: trip.createdAt.toISOString(),
+      level: trip.plannedPickupDate <= days.next ? "urgent" : "attention",
+      note: noteFor(noteOf(notes.find((n) => n.subjectId === trip.id)), trip.coverRelease?.at),
+      amount: null,
+      href: `/trucking/trips/${trip.id}`,
+    }));
+  }
+
+  /** Every open exception: to decide first, then the decided ones still to be closed. How urgent is the Cockpit's own signal. */
+  private async exceptions(actor: Actor, inWork: JudgedInWork | null): Promise<WaitingItem[]> {
+    const signalsOf = new Map((inWork?.judged ?? []).map((j) => [j.item.id, j.signals.filter((s) => s.kind === "failed_delivery" || s.kind === "exception_open")]));
+    return (await exceptionService.list(actor, { open: true })).map((e) => {
+      const signals = signalsOf.get(e.consignmentId) ?? [];
+      const decided = e.decision !== "PENDING";
+      return {
+        id: `exception:${e.id}`,
+        ref: e.consignmentRef,
+        who: e.customerName,
+        text: `${exceptionLineText(e)} · cause: ${CAUSE_TEXT[e.cause]}${decided ? ` · decided: ${DECISION_TEXT[e.decision]}, to be closed` : ""}`,
+        by: e.createdBy,
+        since: e.createdAt,
+        level: signals.some((s) => s.urgent) ? "urgent" : signals.length ? "attention" : null,
+        note: null,
+        amount: e.amount ? { value: e.amount, currency: e.currency } : null,
+        href: consignmentHref(e.consignmentId),
+        decided,
+      };
+    });
+  }
+
+  private async answered(companyId: string, now: Date): Promise<TruckingApprovalAnswer[]> {
+    const events = await answerEvents(companyId, new Date(now.getTime() - ANSWERED_SHOWN_DAYS * 86_400_000));
+    return events.map((e) => ({ id: e.id, title: e.payload.answer!.title, reason: e.payload.reason ?? "", byName: e.byName, at: e.at.toISOString(), href: e.payload.answer!.href }));
+  }
+
+  // ---- the optional note (D15) -------------------------------------------------------------------
+
+  /** Any user of the company reads and writes it; the consignment or the trip has to be the company's own. */
+  private async subject(companyId: string, queue: unknown, id: string): Promise<TruckingApprovalNoteQueue> {
+    if (queue === "margin") await consignmentService.load(companyId, id);
+    else if (queue === "cover") await tripService.load(companyId, id);
+    else throw APIError.invalidArgument("A note is for a margin or for goods above the cover");
+    return queue;
+  }
+
+  async note(actor: Actor, queue: unknown, id: string): Promise<TruckingApprovalNote | null> {
+    const found = await approvalNoteRepository.find(actor.companyID, await this.subject(actor.companyID, queue, id), id);
+    return found?.text ? noteOf(found)! : null;
+  }
+
+  async saveNote(actor: Actor, queue: unknown, id: string, text: unknown): Promise<TruckingApprovalNote | null> {
+    const about = await this.subject(actor.companyID, queue, id);
+    const value = typeof text === "string" ? text.trim() : "";
+    if (value.length > MAX_NOTE) throw APIError.invalidArgument(`The note can be at most ${MAX_NOTE} characters long`);
+    await approvalNoteRepository.save(actor.companyID, about, id, { text: value, byUserId: actor.userID || null, byName: await userName(actor.userID) });
+    return this.note(actor, about, id);
+  }
+}
+
+const CAUSE_TEXT = { CUSTOMER: "the customer", HAULIER: "the haulier", US: "us", UNKNOWN: "not known" } as const;
+const DECISION_TEXT = { CHARGE_CUSTOMER: "charged to the customer", CLAIM_HAULIER: "claimed from the haulier", ABSORB: "absorbed", PENDING: "" } as const;
+
+export const truckingManagersApprovalsService = new TruckingManagersApprovalsService();

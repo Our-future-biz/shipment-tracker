@@ -533,6 +533,8 @@ export interface TariffVersionSummary {
   createdAt: string;
   /** Display name */
   createdBy: string | null;
+  /** Who uploaded it: another manager rejects their buy prices with a reason (Council Outlay 16, D26) */
+  createdByUserId: string | null;
   activatedAt: string | null;
   /** Display name */
   activatedBy: string | null;
@@ -1658,8 +1660,11 @@ export interface TruckingOperationsFacts {
 export interface TruckingBellNotice {
   /** "tripId:kind" */
   id: string;
-  /** SELL_LIST_ENDING (Owl Council 3, S8): tripId is the tariff, tripRef its name, haulierName the customer, pickupDate the day it ends */
-  kind: "REJECTED" | "NOT_CONFIRMED" | "SELL_LIST_ENDING";
+  /**
+   * SELL_LIST_ENDING (Owl Council 3, S8): tripId is the tariff, tripRef its name, haulierName the customer, pickupDate the day it ends.
+   * ANSWERED (Council Outlay 16, D15): a manager's answer - tripId is its event, tripRef its title, haulierName who answered, pickupDate "".
+   */
+  kind: "REJECTED" | "NOT_CONFIRMED" | "SELL_LIST_ENDING" | "ANSWERED";
   tripId: string;
   tripRef: string;
   /** Where the line opens, when not the trip (a tariff) */

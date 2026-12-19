@@ -9,6 +9,8 @@ import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { requireManager } from "../lib/roles";
 import { tripCoverOf } from "./cover.service";
+import { answerOf } from "../lib/managersApprovals";
+import { approvalNoteRepository } from "../repositories/approvalNote.repository";
 import { screeningsOf } from "./screeningRead";
 import { hasPortalUsers } from "./portalUsers";
 import { haulierRepository } from "../repositories/haulier.repository";
@@ -16,7 +18,7 @@ import { truckingOutboxRepository, type TruckingOutboxInput } from "../repositor
 import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
 import { appendEvent, listEvents } from "../repositories/event.repository";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
-import type { ConsignmentDetail, PricedSide, PriceSnapshot, TripDetail, TripListItem, TripPriceInput, TripCancelCause, TripQueueCounts, TripStatus } from "../interfaces/interfaces";
+import type { TripCover, ConsignmentDetail, PricedSide, PriceSnapshot, TripDetail, TripListItem, TripPriceInput, TripCancelCause, TripQueueCounts, TripStatus } from "../interfaces/interfaces";
 import type { Actor } from "../../../lib/rbac";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
@@ -396,6 +398,35 @@ class TripService {
     return this.get(actor, id);
   }
 
+  /** The consignments on a trip: an FTL trip's one, or those of an LTL trip's legs. */
+  private async carriedBy(companyId: string, trip: TruckingTripRecord): Promise<TruckingConsignmentRecord[]> {
+    if (trip.kind === "FTL") return [await consignmentRepository.findByTrip(companyId, trip.id)].filter((x): x is TruckingConsignmentRecord => !!x);
+    return consignmentRepository.findMany(companyId, [...new Set((await legRepository.forTrips(companyId, [trip.id])).map((l) => l.consignmentId))]);
+  }
+
+  /**
+   * The trips among `tripIds` whose order is still to go and is held because the goods are worth more than the haulier's
+   * cover (Council Outlay 16, step 4): releaseCover's own judgement. One with no ČNB rate to compare by is not among
+   * them: no manager can release it either.
+   */
+  async coverWaiting(companyId: string, tripIds: string[]): Promise<{ trip: TruckingTripRecord; carried: TruckingConsignmentRecord[]; cover: TripCover }[]> {
+    const toSend = (await tripRepository.findMany(companyId, [...new Set(tripIds)])).filter((t) => !t.cancelledAt && (!t.orderSentAt || t.orderChangedAt));
+    // What they carry is read for all of them at once (carriedBy, one trip at a time): the bell asks this too.
+    const legs = await legRepository.forTrips(companyId, toSend.filter((t) => t.kind !== "FTL").map((t) => t.id));
+    const [ftl, ltl] = await Promise.all([
+      consignmentRepository.findByTrips(companyId, toSend.filter((t) => t.kind === "FTL").map((t) => t.id)),
+      consignmentRepository.findMany(companyId, [...new Set(legs.map((l) => l.consignmentId))]),
+    ]);
+    const out: { trip: TruckingTripRecord; carried: TruckingConsignmentRecord[]; cover: TripCover }[] = [];
+    for (const trip of toSend) {
+      const carried = trip.kind === "FTL" ? ftl.filter((c) => c.tripId === trip.id) : ltl.filter((c) => legs.some((l) => l.tripId === trip.id && l.consignmentId === c.id));
+      if (!carried.some((c) => c.load.goodsValue)) continue;
+      const cover = await tripCoverOf(companyId, trip, carried);
+      if (cover.over && !cover.released) out.push({ trip, carried, cover });
+    }
+    return out;
+  }
+
   /**
    * Manager, with the reason: releases a truck whose goods are worth more than its haulier's
    * approved cargo cover (Owl Council 3, D25) - the haulier bought extra cover for it, say. The
@@ -407,15 +438,13 @@ class TripService {
     const companyId = actor.companyID;
     const trip = await this.load(companyId, id);
     if (trip.cancelledAt) throw APIError.failedPrecondition("The trip is cancelled");
-    const carried =
-      trip.kind === "FTL"
-        ? [await consignmentRepository.findByTrip(companyId, trip.id)].filter((x): x is TruckingConsignmentRecord => !!x)
-        : await consignmentRepository.findMany(companyId, [...new Set((await legRepository.forTrips(companyId, [trip.id])).map((l) => l.consignmentId))]);
+    const carried = await this.carriedBy(companyId, trip);
     const cover = await tripCoverOf(companyId, trip, carried);
     if (!cover.over && !cover.unknown) throw APIError.failedPrecondition("The goods are within the haulier's cover: nothing to release");
     if (cover.goodsCzk === null || cover.limitCzk === null) throw APIError.failedPrecondition("The goods value cannot be compared yet (no ČNB rate): try again later");
     const by = await userName(actor.userID);
     const release = { at: new Date().toISOString(), by, byUserId: actor.userID || null, reason: why, goodsCzk: cover.goodsCzk, limitCzk: cover.limitCzk };
+    const note = await approvalNoteRepository.find(companyId, "cover", id);
     await inTx(async (tx) => {
       const row = await tripRepository.update(tx, companyId, id, { coverRelease: release }, { live: true, version: trip.version });
       if (!row) throw APIError.aborted(TRIP_CONFLICT);
@@ -429,6 +458,7 @@ class TripService {
           changes: {},
           reason: why,
           summary: `Goods of ${Math.round(release.goodsCzk).toLocaleString("en-GB")} CZK released above ${trip.haulierName}'s cover of ${Math.round(release.limitCzk).toLocaleString("en-GB")} CZK: ${why}`,
+          answer: answerOf(`Released above cover · ${trip.ref}`, `/trucking/trips/${id}`, [trip.createdByUserId, note?.byUserId], actor.userID),
         },
       });
     });

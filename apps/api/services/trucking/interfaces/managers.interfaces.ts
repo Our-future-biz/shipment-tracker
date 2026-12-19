@@ -120,3 +120,81 @@ export interface TruckingManagersCockpit {
   /** What could not be read, in plain words */
   notKnown: string[];
 }
+
+// ---- the Approvals tab (Council Outlay 16, step 4) ------------------------------------------------
+
+/** What waits for a manager, in the order of the page. */
+export type TruckingApprovalQueue = "margin" | "notice" | "invoice" | "haulier" | "buyPrice" | "cover" | "exception" | "charges";
+
+/** What is answered on the page itself (D14); every other row opens its record. */
+export interface TruckingApprovalAct {
+  kind: "margin" | "notice" | "company";
+  /** The consignment, or the company waiting for Company approval (Sales → Managers) */
+  id: string;
+  /** A notice's key; "" otherwise */
+  key: string;
+}
+
+/**
+ * yours: the reader may answer it; another: four eyes, another manager must; waitsFirst: something else comes
+ * first (papers missing); decided: an exception decided and not closed, listed so nothing open is out of sight.
+ */
+export type TruckingApprovalState = "yours" | "another" | "waitsFirst" | "decided";
+
+export interface TruckingApprovalRow {
+  /** Unique on the page */
+  id: string;
+  /** "TCZ2026000001", "FV 2026/0070", a haulier's or a tariff's name */
+  ref: string;
+  /** The customer or the haulier it is about */
+  who: string;
+  /** What is asked for, in a sentence */
+  text: string;
+  /** Who booked, entered or prepared it; "" when not known */
+  by: string;
+  /** Since when it waits (ISO); null when not kept */
+  since: string | null;
+  level: "urgent" | "attention" | null;
+  state: TruckingApprovalState;
+  /** Why the reader may not answer it, or what comes first; "" when they may */
+  why: string;
+  /** Every manager at work today is barred by four eyes (D17) */
+  nobodyHere: boolean;
+  /** The optional note of whoever booked it (D15) */
+  note: { text: string; byName: string; at: string } | null;
+  amount: { value: number; currency: "CZK" | "EUR" } | null;
+  href: string;
+  act: TruckingApprovalAct | null;
+}
+
+/** An answer given in the last 30 days. */
+export interface TruckingApprovalAnswer {
+  id: string;
+  title: string;
+  reason: string;
+  byName: string;
+  at: string;
+  href: string;
+}
+
+export interface TruckingManagersApprovals {
+  asOf: string;
+  /** Each queue's rows; null when it could not be read (not known is not zero) */
+  queues: Record<TruckingApprovalQueue, TruckingApprovalRow[] | null>;
+  /** Waiting for a manager now, without what waits for something else first or is decided already */
+  waiting: number;
+  /** Of those, the ones the reader may answer: the bell's figure (D16) */
+  yours: number;
+  answered: TruckingApprovalAnswer[] | null;
+  /** What could not be read, in plain words */
+  notKnown: string[];
+}
+
+/** The queues a dispatcher may leave a note for. */
+export type TruckingApprovalNoteQueue = "margin" | "cover";
+
+export interface TruckingApprovalNote {
+  text: string;
+  byName: string;
+  at: string;
+}

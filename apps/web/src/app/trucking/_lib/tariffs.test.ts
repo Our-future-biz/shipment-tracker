@@ -18,6 +18,7 @@ import {
   tariffListStatus,
   validityLabel,
   VERSION_STATUS_CHIP,
+  rejectsAnother,
 } from "./tariffs";
 
 const band = (basis: interfaces.BandBasis, fromExcl: number, toIncl: number | null, id = "b") => ({ id, basis, fromExcl, toIncl });
@@ -89,6 +90,7 @@ describe("tariff labels", () => {
     validFrom: "2026-10-01",
     validTo: null,
     createdAt: "",
+    createdByUserId: null,
     createdBy: null,
     activatedAt: null,
     activatedBy: null,
@@ -188,5 +190,14 @@ describe("a priced line's rate", () => {
   it("is a percent for a surcharge taken of the base price, money for the others", () => {
     expect(unitPriceText({ unit: "base", unitPrice: 0.175 }, "CZK")).toBe("17.5 %");
     expect(unitPriceText({ unit: "pallet", unitPrice: 75 }, "CZK")).toBe(formatMoney(75, "CZK"));
+  });
+});
+
+describe("throwing a draft away (Council Outlay 16, D26)", () => {
+  it("asks for a reason only for another manager's buy prices", () => {
+    expect(rejectsAnother({ createdByUserId: "u1" }, "BUY", "u2")).toBe(true);
+    expect(rejectsAnother({ createdByUserId: "u1" }, "BUY", "u1")).toBe(false);
+    expect(rejectsAnother({ createdByUserId: "u1" }, "SELL", "u2")).toBe(false);
+    expect(rejectsAnother({ createdByUserId: null }, "BUY", "u2")).toBe(false);
   });
 });

@@ -6,7 +6,7 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 // Screened clear unless a test says otherwise (Owl Council 3, C7).
 vi.mock("~encore/clients", () => ({ customers: { _internalHaulierList: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) } }));
-const repo = vi.hoisted(() => ({ find: vi.fn(), listWithLaneCounts: vi.fn(), save: vi.fn(), preparationEvents: vi.fn(), openWork: vi.fn() }));
+const repo = vi.hoisted(() => ({ find: vi.fn(), listWithLaneCounts: vi.fn(), save: vi.fn(), preparationEvents: vi.fn(), preparationEventsOf: vi.fn(), openWork: vi.fn() }));
 vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: { openWork: repo.openWork } }));
 const portal = vi.hoisted(() => ({ revokeSessionsOfHaulier: vi.fn(async () => undefined) }));
 vi.mock("../repositories/portal.repository", () => ({ portalRepository: portal }));
@@ -415,6 +415,27 @@ describe("approval with the certificates (Owl Council 3, D17, H5)", () => {
     repo.find.mockResolvedValue({ profile: prepared({ certificates: certs, adrCapable: true }), lanes: [] });
     await expect(haulierService.approve(C, U, "manager", H, 4)).rejects.toMatchObject({ message: "Before a manager approves the haulier: the ADR certificate" });
     await expect(haulierService.approve(C, U, "manager", H, 3)).rejects.toMatchObject({ code: "aborted" });
+  });
+
+  it("waits for a manager exactly while approve() would take an answer, and not for who prepared it (Council Outlay 16, step 4)", async () => {
+    const at = new Date("2026-10-12T08:00:00Z");
+    const events = [{ kind: "profile_updated", customerId: H, byUserId: U, at, changes: { insuranceLimit: {} } }];
+    repo.preparationEventsOf.mockResolvedValue(events);
+    repo.preparationEvents.mockResolvedValue(events);
+    repo.listWithLaneCounts.mockResolvedValue([{ profile: prepared(), laneCount: 0 }, { profile: record({ customerId: H2 }), laneCount: 0 }]);
+    const [papers, ...more] = await haulierService.waitingForApproval(C);
+    expect(more).toEqual([]);
+    expect(papers).toMatchObject({ customerId: H, isNew: true, missing: "Before a manager approves the haulier: the insurance certificate, the road transport licence (koncese)" });
+
+    const ready = record({ vetted: null, approvedAt: null, approvedBy: null, approvedByUserId: null });
+    repo.listWithLaneCounts.mockResolvedValue([{ profile: ready, laneCount: 0 }]);
+    repo.find.mockResolvedValue({ profile: ready, lanes: [] });
+    const [w] = await haulierService.waitingForApproval(C);
+    expect(w).toMatchObject({ missing: null, preparers: [U], since: at.toISOString() });
+    const own = w!.refusalFor({ userId: U, role: "manager" });
+    expect(own).toBeTruthy();
+    await expect(haulierService.approve(C, U, "manager", H, 4)).rejects.toMatchObject({ message: own });
+    expect(w!.refusalFor({ userId: "someone-else", role: "manager" })).toBeNull();
   });
 
   // TRC-1369: a supplier still waiting in Company approval was approved as a haulier.

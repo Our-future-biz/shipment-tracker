@@ -8,6 +8,7 @@ import { btnInline } from "@/components/buttons";
 import { Pill } from "@/components/Pill";
 import { SectionCard } from "@/components/SectionCard";
 import { EMPTY } from "@/styles/ui";
+import { ManagerNote } from "../../_components/ManagerNote";
 import { buyLabel, buyShown, marginBlocks, marginText, type ActionState } from "../../_lib/consignments";
 import { promisedText } from "../../_lib/planning";
 import { promiseCauseText } from "../../_lib/promise";
@@ -170,6 +171,8 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
                     </button>
                   </span>
                 </Tooltip>
+                {/* Ready to bill is out of the work the managers' Approvals are read from: the button above still answers it. */}
+                {c.status !== "CANCELLED" && c.status !== "READY_TO_BILL" && <ManagerNote queue="margin" id={c.id} />}
               </>
             )}
           </div>

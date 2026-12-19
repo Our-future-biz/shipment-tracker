@@ -82,14 +82,20 @@ class HaulierRepository extends TenantRepository<typeof truckingHaulierProfileTa
    * approval reads as having prepared it.
    */
   async preparationEvents(companyId: string, customerId: string) {
+    return this.preparationEventsOf(companyId, [customerId]);
+  }
+
+  /** The same of several hauliers at once, each event with its haulier. */
+  async preparationEventsOf(companyId: string, customerIds: string[]) {
+    if (!customerIds.length) return [];
     const e = truckingEventTable;
     return db
-      .select({ kind: e.kind, byUserId: e.byUserId, changes: sql<Record<string, unknown> | null>`${e.payload}->'changes'`, at: e.at })
+      .select({ customerId: e.customerId, kind: e.kind, byUserId: e.byUserId, changes: sql<Record<string, unknown> | null>`${e.payload}->'changes'`, at: e.at })
       .from(e)
       .where(
         and(
           eq(e.companyId, companyId),
-          eq(e.customerId, customerId),
+          inArray(e.customerId, customerIds),
           inArray(e.kind, ["haulier_approved", "profile_created", "profile_updated", "haulier_certificate_added"]),
         ),
       )

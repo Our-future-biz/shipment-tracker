@@ -121,6 +121,8 @@ import { carriedApproval, quoteBookingRefusal, quoteCoverKey, quoteLaneRefusal, 
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { isManager, requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
+import { answerOf } from "../lib/managersApprovals";
+import { approvalNoteRepository } from "../repositories/approvalNote.repository";
 import { eurRate, rateService } from "./rate.service";
 import { settingsService } from "./settings.service";
 import { addUnsentReasons, deliverDue } from "./truckingOutbox.service";
@@ -1750,7 +1752,7 @@ class ConsignmentService {
         consignmentId: id,
         byUserId: actor.userID || null,
         byName: by,
-        payload: { changes: {}, reason: why, summary: `Cleared: ${removed[0]!.text} — ${why}`, facts: { noticeKey: key, code: removed[0]!.code } },
+        payload: { changes: {}, reason: why, summary: `Cleared: ${removed[0]!.text} — ${why}`, facts: { noticeKey: key, code: removed[0]!.code }, answer: answerOf(`Notice cleared · ${c.ref}`, `/trucking/consignments/${id}`, [], actor.userID) },
       });
     });
     return this.get(actor, id);
@@ -2016,6 +2018,9 @@ class ConsignmentService {
     const planner = trip && !trip.cancelledAt && trip.createdByUserId && trip.createdByUserId !== c.createdByUserId ? await userName(trip.createdByUserId) : "";
     const people = [booker ? `booked by ${booker}` : "", planner ? `trip planned by ${planner}` : ""].filter(Boolean).join(", ");
     const approval = { byUserId: actor.userID, byName: by, at: new Date().toISOString(), reason: why, marginCzk: m.marginCzk };
+    // Told in their bell: who booked it, planned its trip or left the manager a note (Council Outlay 16, D15).
+    const note = await approvalNoteRepository.find(actor.companyID, "margin", id);
+    const told = [c.createdByUserId, liveTripId ? trip!.createdByUserId : null, note?.byUserId];
     await inTx(async (tx) => {
       const row = await consignmentRepository.update(tx, actor.companyID, id, { marginApproval: approval }, { version: c.version, live: true });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
@@ -2029,6 +2034,7 @@ class ConsignmentService {
           reason: why,
           summary: `Margin ${m.marginCzk === null ? "" : money(m.marginCzk, "CZK")} approved below the floor by ${by}${people ? ` (${people})` : ""}: ${why}`,
           facts: { marginCzk: m.marginCzk, marginPercent: m.marginPercent },
+          answer: answerOf(`Margin approved · ${c.ref}`, `/trucking/consignments/${id}`, told, actor.userID),
         },
       });
     });

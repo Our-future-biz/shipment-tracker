@@ -1,4 +1,4 @@
-import { and, desc, eq, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import { truckingEventTable, type NewTruckingEventRecord } from "../schemas/truckingEvent.schema";
 
@@ -46,6 +46,34 @@ export async function listEvents(companyId: string, about: { consignmentId?: str
     .select()
     .from(e)
     .where(and(eq(e.companyId, companyId), or(...which)))
+    .orderBy(desc(e.at), desc(e.id))
+    .limit(MAX_EVENTS);
+}
+
+/** The changes of the consignments' prices, newest first: whose margin it is (lib/consignmentRules lastPricedBy). */
+export async function priceEvents(companyId: string, consignmentIds: string[]) {
+  if (!consignmentIds.length) return [];
+  return db
+    .select()
+    .from(e)
+    .where(and(eq(e.companyId, companyId), inArray(e.consignmentId, consignmentIds), inArray(e.kind, ["consignment_updated", "trip_repriced"])))
+    .orderBy(desc(e.at), desc(e.id));
+}
+
+/** The managers' answers since `since`, newest first (at most 200); with `userId`, those this user is told of. */
+export async function answerEvents(companyId: string, since: Date, userId?: string) {
+  return db
+    .select()
+    .from(e)
+    .where(
+      and(
+        eq(e.companyId, companyId),
+        gte(e.at, since),
+        // As the partial index trucking_event_answer_idx says it.
+        sql`payload -> 'answer' IS NOT NULL`,
+        userId ? sql`${e.payload} -> 'answer' -> 'to' @> ${JSON.stringify([userId])}::jsonb` : undefined,
+      ),
+    )
     .orderBy(desc(e.at), desc(e.id))
     .limit(MAX_EVENTS);
 }

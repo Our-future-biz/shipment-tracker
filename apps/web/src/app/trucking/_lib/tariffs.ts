@@ -217,3 +217,7 @@ export function heatStep(amount: number, range: { min: number; max: number } | u
   const share = (amount - range.min) / (range.max - range.min);
   return Math.min(HEAT_STEPS - 1, Math.max(0, Math.floor(share * HEAT_STEPS)));
 }
+
+/** Another manager's buy prices are rejected with a reason they are told; anything else is discarded (Council Outlay 16, D26). */
+export const rejectsAnother = (version: { createdByUserId: string | null }, side: TariffSide | undefined, userId: string | undefined): boolean =>
+  side === "BUY" && !!version.createdByUserId && version.createdByUserId !== userId;

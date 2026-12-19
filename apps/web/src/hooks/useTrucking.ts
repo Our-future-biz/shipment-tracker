@@ -27,12 +27,13 @@ export function useTruckingSettings() {
     refetchOnWindowFocus: true,
   });
 
-  // The setup checklist reads the settings (conditions, ADR, e-mail, insurance line): read again after a save.
+  // The setup checklist reads the settings (conditions, ADR, e-mail, insurance line), the managers' Approvals the
+  // margin floor: read again after a save.
   const update = useMutation({
     mutationFn: (req: TruckingSettingsUpdate) => api.trucking.truckingSettingsUpdate(req),
     onSuccess: (res) => {
       queryClient.setQueryData(truckingKeys.settings(), res);
-      return invalidateGoChecklist(queryClient);
+      return Promise.all([invalidateGoChecklist(queryClient), queryClient.invalidateQueries({ queryKey: truckingKeys.managersApprovals() })]);
     },
   });
 
@@ -220,7 +221,7 @@ export function useTariff(id: string) {
 
   // A version change moves the statuses of the others too (the previous one gets its end date),
   // so the tariff, the list and every version read are refreshed - and the setup checklist, which counts the price lists.
-  const refresh = () => Promise.all([queryClient.invalidateQueries({ queryKey: truckingKeys.tariffs() }), invalidateGoChecklist(queryClient)]);
+  const refresh = () => Promise.all([queryClient.invalidateQueries({ queryKey: truckingKeys.tariffs() }), queryClient.invalidateQueries({ queryKey: truckingKeys.managersApprovals() }), invalidateGoChecklist(queryClient)]);
 
   const update = useMutation({
     mutationFn: (req: TariffUpdate) => api.trucking.truckingTariffUpdate(id, req),
@@ -234,7 +235,7 @@ export function useTariff(id: string) {
     onSuccess: refresh,
   });
   const discard = useMutation({
-    mutationFn: (versionId: string) => api.trucking.truckingTariffVersionDiscard(versionId),
+    mutationFn: ({ versionId, reason }: { versionId: string; reason?: string }) => api.trucking.truckingTariffVersionDiscard(versionId, { reason }),
     onSuccess: refresh,
   });
 

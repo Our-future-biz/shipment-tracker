@@ -32,9 +32,10 @@ import { ApprovalChatDrawer } from "@/components/ApprovalChatDrawer";
 import { useCustomsOfficeAnswers, type CustomsOfficeRequestItem } from "@/hooks/useCustomsOfficeRequests";
 import { useCustomsVerdictNotices, type CustomsVerdictNotice } from "@/hooks/useShipmentAlerts";
 import { useTrackingBell, useTrackingMarkRead, type TrackingBellNotice } from "@/hooks/useShipmentTracking";
+import { useTruckingApprovals } from "@/hooks/useTruckingApprovals";
 import { useTruckingBell } from "@/hooks/useTruckingBell";
 import { consignmentHref, tripHref as truckingTripHref } from "@/lib/truckingLinks";
-import { truckingBellTitle } from "@/lib/truckingBell";
+import { TRUCKING_APPROVALS_HREF, truckingApprovalsTitle, truckingBellTitle } from "@/lib/truckingBell";
 import { useCoverNotesBell, useCoverNotesMarkRead, type CoverNotesNotice } from "@/hooks/useShipmentNotes";
 import { useDocumentChangeAnswers, type DocumentChangeRequestItem } from "@/hooks/useDocumentChangeRequests";
 import { HINT, ICON_BTN_GHOST, LABEL_TEXT } from "@/styles/ui";
@@ -268,6 +269,10 @@ export function NotificationBell() {
   const { queues: approvalQueues, allRead: approvalsAllRead } = useOperationsApprovalsWaiting(isOperationsManager);
   const approvalsLine = operationsApprovalsLine(approvalQueues);
   const approvalsWaiting = approvalsLine?.count ?? 0;
+  // And what this manager may answer on Trucking → Managers → Approvals (Council Outlay 16, D16).
+  const { approvals: truckingApprovals } = useTruckingApprovals({ enabled: isOperationsManager, bell: true });
+  const truckingToAnswer = truckingApprovals?.yours ?? 0;
+  const truckingLine = truckingApprovalsTitle(truckingToAnswer);
   // Customs approved or declined a document of a shipment this user is the Person in Charge or Holiday Cover of.
   const { verdicts, hasLoaded: verdictsLoaded, seen: verdictSeen } = useCustomsVerdictNotices();
   // A date of a shipment this user is on moved, waits to be confirmed, or no longer holds what the customer was told.
@@ -356,6 +361,7 @@ export function NotificationBell() {
   const changeAnswersShown = (view === "unread" ? unreadChangeAnswers : changeAnswers).filter((a) => matchesAll(query, changeAnswerTitle(a), changeAnswerText(a), a.decidedByName));
   // Both stay until acted on, whatever the view: the count until the invoices are approved, a booked one until opened
   // (the server lists it only until then).
+  const truckingLineShown = truckingLine && matchesAll(query, truckingLine, "Approvals") ? 1 : 0;
   const payablesWaitingShown = payablesToApprove > 0 && matchesAll(query, payablesWaitingTitle(payablesToApprove), "Accounts Payable") ? 1 : 0;
   // Stays until a manager sent them again (or dismissed them) on the record.
   const handoversShown = handoversFailed > 0 && matchesAll(query, handoversTitle(handoversFailed), "Warehouse") ? 1 : 0;
@@ -465,6 +471,16 @@ export function NotificationBell() {
     seenReleaseAnswers.current = new Set(releaseAnswers.map(key));
     for (const a of fresh) toast.notify({ title: releaseAnswerTitle(a), description: releaseAnswerText(a), type: a.status === "approved" ? "info" : "warning" });
   }, [releaseAnswers, releaseAnswersLoaded, toast]);
+
+  // And for Trucking's: only when more wait than a moment ago, never what was found on load.
+  const seenTruckingToAnswer = useRef<number | null>(null);
+  useEffect(() => {
+    // A queue not read this time would be missing now and "new" the next time.
+    if (!truckingApprovals || Object.values(truckingApprovals.queues).includes(null)) return;
+    const before = seenTruckingToAnswer.current;
+    if (before !== null && truckingToAnswer > before && truckingLine) toast.notify({ title: truckingLine, description: "Waiting on Trucking → Managers", type: "warning" });
+    seenTruckingToAnswer.current = truckingToAnswer;
+  }, [truckingApprovals, truckingToAnswer, truckingLine, toast]);
 
   // The same for the operations approvals: only when more wait than a moment ago, never the backlog found on
   // load. The counts are compared only once all three queues have been read at least once: a queue that failed
@@ -635,7 +651,7 @@ export function NotificationBell() {
   const total =
     importInstructions.length +
     approvalChats.length +
-    unreadTracking.length + unreadTrucking.length + coverNotices.length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
+    unreadTracking.length + unreadTrucking.length + coverNotices.length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (truckingLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
   const openSupplierAnswer = (a: SupplierApprovalItem) => {
     if (!a.answerSeen) supplierSeen.mutate([a.threadId]);
     go(a.quoteNumber ? `/sales/quote/${encodeURIComponent(a.quoteNumber)}` : a.decision === "approved" && a.customerId ? `/customers/${a.customerId}` : "/customers");
@@ -1024,7 +1040,16 @@ export function NotificationBell() {
           </span>
         </button>
       ))}
-      {truckingShown.length > 0 && <div className={headingClass}>Trucking</div>}
+      {truckingShown.length + truckingLineShown > 0 && <div className={headingClass}>Trucking</div>}
+      {truckingLineShown > 0 && (
+        <button type="button" onClick={() => go(TRUCKING_APPROVALS_HREF)} className={rowClass}>
+          <span className="flex items-center gap-2">
+            <span role="img" aria-label="Waiting" className="shrink-0 w-2 h-2 rounded-full bg-amber-500" />
+            <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{truckingLine}</span>
+          </span>
+          <span className="text-[12px] text-slate-700">Answer them on Trucking → Managers → Approvals</span>
+        </button>
+      )}
       {truckingShown.map((n) => (
         <button
           key={n.id}
@@ -1110,7 +1135,7 @@ export function NotificationBell() {
         </button>
       ))}
       {/* Every list shown above counts, the company approval chats and Import Instructions too (CDB#26). */}
-      {importInstructions.length + approvalChats.length + trackingShown.length + truckingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && (
+      {importInstructions.length + approvalChats.length + trackingShown.length + truckingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + truckingLineShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && (
         <p className={`px-4 py-6 text-center ${HINT}`}>
           {query.trim() ? `Nothing matches “${query.trim()}”.` : view === "unread" ? "Nothing new." : `Nothing in the last ${READ_KEEP_DAYS} days.`}
         </p>

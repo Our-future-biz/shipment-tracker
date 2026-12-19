@@ -6138,6 +6138,9 @@ export namespace trucking {
             this.truckingGoChecklist = this.truckingGoChecklist.bind(this)
             this.truckingBell = this.truckingBell.bind(this)
             this.truckingBellRead = this.truckingBellRead.bind(this)
+            this.truckingManagersApprovals = this.truckingManagersApprovals.bind(this)
+            this.truckingApprovalNoteGet = this.truckingApprovalNoteGet.bind(this)
+            this.truckingApprovalNoteSave = this.truckingApprovalNoteSave.bind(this)
             this.truckingMyContact = this.truckingMyContact.bind(this)
             this.truckingMyContactSave = this.truckingMyContactSave.bind(this)
             this.truckingTripCreateFtl = this.truckingTripCreateFtl.bind(this)
@@ -7038,6 +7041,27 @@ export namespace trucking {
         }
 
         /**
+         * Trucking → Managers, the Approvals tab: what waits for a manager and who may answer it. Superadmins, admins and managers.
+         */
+        public async truckingManagersApprovals(): Promise<{ approvals: interfaces.TruckingManagersApprovals }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-approvals`)
+            return await resp.json() as { approvals: interfaces.TruckingManagersApprovals }
+        }
+
+        /**
+         * The optional note whoever booked it leaves for the manager: "margin" (a consignment) or "cover" (a trip).
+         */
+        public async truckingApprovalNoteGet(queue: interfaces.TruckingApprovalNoteQueue, id: string): Promise<{ note: interfaces.TruckingApprovalNote | null }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/approval-notes/${encodeURIComponent(queue)}/${encodeURIComponent(id)}`)
+            return await resp.json() as { note: interfaces.TruckingApprovalNote | null }
+        }
+
+        public async truckingApprovalNoteSave(queue: interfaces.TruckingApprovalNoteQueue, id: string, params: { text: string }): Promise<{ note: interfaces.TruckingApprovalNote | null }> {
+            const resp = await this.baseClient.callTypedAPI("PUT", `/trucking/approval-notes/${encodeURIComponent(queue)}/${encodeURIComponent(id)}`, JSON.stringify(params))
+            return await resp.json() as { note: interfaces.TruckingApprovalNote | null }
+        }
+
+        /**
          * Trucking → Managers, the Cockpit tab: what Trucking needs from a manager today. Superadmins, admins and managers.
          */
         public async truckingManagersCockpit(params: { scope?: interfaces.ConsignmentScope; signal?: interfaces.TruckingCockpitSignal }): Promise<{ cockpit: interfaces.TruckingManagersCockpit }> {
@@ -7213,11 +7237,11 @@ export namespace trucking {
         }
 
         /**
-         * Throws a draft away (manager; soft delete).
+         * Throws a draft away (manager; soft delete). Another manager's buy prices need a reason: the uploader is told.
          */
-        public async truckingTariffVersionDiscard(id: string): Promise<controllers.TruckingTariffVersionDiscardResponse> {
+        public async truckingTariffVersionDiscard(id: string, params: { reason?: string } = {}): Promise<controllers.TruckingTariffVersionDiscardResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/tariff-versions/${encodeURIComponent(id)}/discard`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/tariff-versions/${encodeURIComponent(id)}/discard`, JSON.stringify(params))
             return await resp.json() as controllers.TruckingTariffVersionDiscardResponse
         }
 
@@ -20071,6 +20095,82 @@ export namespace interfaces {
         failedOn: { id: string; ref: string }[]
     }
 
+    /** What waits for a manager, in the order of the page. */
+    export type TruckingApprovalQueue = "margin" | "notice" | "invoice" | "haulier" | "buyPrice" | "cover" | "exception" | "charges";
+
+    /** What is answered on the page itself (D14); every other row opens its record. */
+    export interface TruckingApprovalAct {
+        kind: "margin" | "notice" | "company";
+        /** The consignment, or the company waiting for Company approval (Sales → Managers) */
+        id: string;
+        /** A notice's key; "" otherwise */
+        key: string;
+    }
+
+    /**
+     * yours: the reader may answer it; another: four eyes, another manager must; waitsFirst: something else comes
+     * first (papers missing); decided: an exception decided and not closed, listed so nothing open is out of sight.
+     */
+    export type TruckingApprovalState = "yours" | "another" | "waitsFirst" | "decided";
+
+    export interface TruckingApprovalRow {
+        /** Unique on the page */
+        id: string;
+        /** "TCZ2026000001", "FV 2026/0070", a haulier's or a tariff's name */
+        ref: string;
+        /** The customer or the haulier it is about */
+        who: string;
+        /** What is asked for, in a sentence */
+        text: string;
+        /** Who booked, entered or prepared it; "" when not known */
+        by: string;
+        /** Since when it waits (ISO); null when not kept */
+        since: string | null;
+        level: "urgent" | "attention" | null;
+        state: TruckingApprovalState;
+        /** Why the reader may not answer it, or what comes first; "" when they may */
+        why: string;
+        /** Every manager at work today is barred by four eyes (D17) */
+        nobodyHere: boolean;
+        /** The optional note of whoever booked it (D15) */
+        note: { text: string; byName: string; at: string } | null;
+        amount: { value: number; currency: "CZK" | "EUR" } | null;
+        href: string;
+        act: TruckingApprovalAct | null;
+    }
+
+    /** An answer given in the last 30 days. */
+    export interface TruckingApprovalAnswer {
+        id: string;
+        title: string;
+        reason: string;
+        byName: string;
+        at: string;
+        href: string;
+    }
+
+    export interface TruckingManagersApprovals {
+        asOf: string;
+        /** Each queue's rows; null when it could not be read (not known is not zero) */
+        queues: Record<TruckingApprovalQueue, TruckingApprovalRow[] | null>;
+        /** Waiting for a manager now, without what waits for something else first or is decided already */
+        waiting: number;
+        /** Of those, the ones the reader may answer: the bell's figure (D16) */
+        yours: number;
+        answered: TruckingApprovalAnswer[] | null;
+        /** What could not be read, in plain words */
+        notKnown: string[];
+    }
+
+    /** The queues a dispatcher may leave a note for. */
+    export type TruckingApprovalNoteQueue = "margin" | "cover";
+
+    export interface TruckingApprovalNote {
+        text: string;
+        byName: string;
+        at: string;
+    }
+
     export interface TruckingManagersCockpit {
         /** When it was worked out (ISO) */
         asOf: string
@@ -32016,6 +32116,7 @@ export namespace interfaces {
          * Display name
          */
         createdBy: string | null
+        createdByUserId: string | null
 
         activatedAt: string | null
         /**
@@ -32101,6 +32202,7 @@ export namespace interfaces {
          * Display name
          */
         createdBy: string | null
+        createdByUserId: string | null
 
         activatedAt: string | null
         /**
@@ -32997,7 +33099,7 @@ export namespace interfaces {
          * "tripId:kind"
          */
         id: string
-        kind: "REJECTED" | "NOT_CONFIRMED" | "SELL_LIST_ENDING"
+        kind: "REJECTED" | "NOT_CONFIRMED" | "SELL_LIST_ENDING" | "ANSWERED"
         tripId: string
         tripRef: string
 

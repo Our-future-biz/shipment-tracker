@@ -15,6 +15,8 @@ import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import { requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
+import { answerOf } from "../lib/managersApprovals";
+import { cleanReason } from "../lib/consignmentRules";
 import { formatDay } from "../lib/format";
 import {
   cleanTariffCreate,
@@ -47,6 +49,7 @@ export function toSummary(r: VersionSummaryRecord, day: string): TariffVersionSu
     validTo: r.validTo,
     createdAt: r.createdAt.toISOString(),
     createdBy: r.createdBy,
+    createdByUserId: r.createdByUserId,
     activatedAt: iso(r.activatedAt),
     activatedBy: r.activatedBy,
     serviceLevels: r.serviceLevels,
@@ -99,6 +102,36 @@ function listItem(t: TruckingTariffRecord, versions: VersionSummaryRecord[], nam
     nextVersion: scheduled[0] ?? null,
     draftCount: summaries.filter((s) => s.status === "DRAFT").length,
   };
+}
+
+/**
+ * How a version raises the prices, in words ([] when it does not): against the version binding on its first day, else
+ * the last one before it - a list that ended on 31 December is still what the 1 January list rises from (Test Council
+ * S7-05). Only the tariff's very first version has nothing to rise from. What the baseline leaves out - a zone or a
+ * price taken out for a day - is compared with the last version that had it (Review of system-26).
+ */
+function riseOf(input: TariffVersionInput, activated: readonly TruckingTariffVersionRecord[], validFrom: string): string[] {
+  const baseline = riseBaseline(activated, validFrom);
+  return priceRise(
+    input,
+    baseline?.input ?? null,
+    riseFallbacks(activated, baseline).map((v) => v.input),
+  );
+}
+
+const versionHref = (tariffId: string, versionId: string) => `/trucking/tariffs/${tariffId}/versions/${versionId}`;
+
+/** A draft that raises a haulier's buy prices and waits for a second manager. */
+export interface BuyRiseWaiting {
+  tariffId: string;
+  versionId: string;
+  name: string;
+  haulierName: string;
+  validFrom: string;
+  rise: string[];
+  createdBy: string;
+  createdAt: string;
+  refusalFor: (person: { userId: string; role: string }) => string | null;
 }
 
 class TariffService {
@@ -276,20 +309,12 @@ class TariffService {
     const tariff = await this.tariff(companyId, draft.tariffId);
     // A haulier's buy-price rise is activated by a second manager, never the one who uploaded it (Owl Council 3, D17, H5).
     if (tariff.side === "BUY" && row.createdByUserId && row.createdByUserId === userId) {
-      // Against the version binding on its first day, else the last one before it: a list that ended on
-      // 31 December is still what the 1 January list rises from (Test Council S7-05). Only the tariff's
-      // very first version has nothing to rise from. What the baseline leaves out - a zone or a price taken
-      // out for a day - is compared with the last version that had it (Review of system-26).
-      const activated = (await tariffRepository.activatedVersions(companyId, tariff.id)).filter((x) => x.id !== id);
-      const baseline = riseBaseline(activated, validFrom);
-      const rise = priceRise(
-        draft.input,
-        baseline?.input ?? null,
-        riseFallbacks(activated, baseline).map((v) => v.input),
-      );
+      const rise = riseOf(draft.input, (await tariffRepository.activatedVersions(companyId, tariff.id)).filter((x) => x.id !== id), validFrom);
       if (rise.length) throw APIError.permissionDenied(`${BUY_RISE_FOUR_EYES}: ${rise.join("; ")}`).withDetails({ rise });
     }
     const by = await userName(userId);
+    // A buy price activated by another manager answers the one who uploaded it (Council Outlay 16, D15).
+    const answered = tariff.side === "BUY" ? { answer: answerOf(`Buy prices activated · ${tariff.name} v${row.versionNo}`, versionHref(tariff.id, id), [row.createdByUserId], userId) } : {};
     const result = await tariffRepository.activate(
       companyId,
       id,
@@ -300,7 +325,7 @@ class TariffService {
         customerId: tariff.ownerCustomerId,
         byUserId: userId || null,
         byName: by,
-        payload: { changes: { validFrom: { before: draft.validFrom, after: validFrom }, validTo: { before: draft.validTo, after: validTo } } },
+        payload: { changes: { validFrom: { before: draft.validFrom, after: validFrom }, validTo: { before: draft.validTo, after: validTo } }, ...answered },
       },
     );
     if (!result.ok) {
@@ -310,19 +335,68 @@ class TariffService {
     return toDetail(result.version, today());
   }
 
-  /** Manager only: a draft is thrown away (soft delete). */
-  async discard(companyId: string, userId: string, role: string, id: string): Promise<void> {
+  /**
+   * The drafts that raise a haulier's buy prices, for the second manager (Council Outlay 16, step 4): activate()'s own
+   * judgement, as if activated on the day they say (or today, when it has gone). A draft with errors waits for its file.
+   */
+  async buyRisesWaiting(companyId: string): Promise<BuyRiseWaiting[]> {
+    const tariffs = await tariffRepository.list(companyId, { side: "BUY" });
+    const drafts = (await tariffRepository.versionSummaries(companyId, tariffs.map((t) => t.id))).filter(
+      // One whose last day has gone can only be thrown away: activate() refuses it on any day from today.
+      (v) => !v.activatedAt && !v.errorCount && (!v.validTo || v.validTo >= today()),
+    );
+    if (!drafts.length) return [];
+    const names = await customerNames(tariffs.map((t) => t.ownerCustomerId));
+    const day = today();
+    const out: BuyRiseWaiting[] = [];
+    for (const tariff of tariffs) {
+      const own = drafts.filter((d) => d.tariffId === tariff.id);
+      if (!own.length) continue;
+      const activated = await tariffRepository.activatedVersions(companyId, tariff.id);
+      for (const d of own) {
+        const row = activated.length ? await tariffRepository.findVersion(companyId, d.id) : null;
+        const rise = row ? riseOf(row.input, activated, d.validFrom < day ? day : d.validFrom) : [];
+        if (!rise.length) continue;
+        out.push({
+          tariffId: tariff.id,
+          versionId: d.id,
+          name: `${tariff.name} v${d.versionNo}`,
+          haulierName: (tariff.ownerCustomerId && names.get(tariff.ownerCustomerId)) || "",
+          validFrom: d.validFrom,
+          rise,
+          createdBy: d.createdBy ?? "",
+          createdAt: d.createdAt.toISOString(),
+          refusalFor: (p) => (d.createdByUserId && d.createdByUserId === p.userId ? BUY_RISE_FOUR_EYES : null),
+        });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Manager only: a draft is thrown away (soft delete). Another manager's buy prices are rejected with a reason, which
+   * the one who uploaded them is told (Council Outlay 16, D26); one's own draft needs none.
+   */
+  async discard(companyId: string, userId: string, role: string, id: string, reason?: unknown): Promise<void> {
     requireManager(role, "discard a tariff version");
-    const draft = await this.getVersion(companyId, id);
+    const stored = await this.versionRow(companyId, id);
+    const draft = toDetail(stored, today());
     if (draft.status !== "DRAFT") throw APIError.failedPrecondition("Only a draft can be discarded");
     const tariff = await this.tariff(companyId, draft.tariffId);
+    const others = tariff.side === "BUY" && !!stored.createdByUserId && stored.createdByUserId !== userId;
+    const why = others || (typeof reason === "string" && reason.trim()) ? cleanReason(reason, "a reason: the one who uploaded the prices is told") : undefined;
     const by = await userName(userId);
     const row = await tariffRepository.discard(companyId, id, {
       kind: "tariff_version_discarded",
       customerId: tariff.ownerCustomerId,
       byUserId: userId || null,
       byName: by,
-      payload: { changes: { versionNo: { before: draft.versionNo, after: null } } },
+      payload: {
+        changes: { versionNo: { before: draft.versionNo, after: null } },
+        ...(why ? { reason: why } : {}),
+        // The draft is gone: its line opens the tariff.
+        ...(others ? { answer: answerOf(`Buy prices rejected · ${tariff.name} v${draft.versionNo}`, `/trucking/tariffs/${tariff.id}`, [stored.createdByUserId], userId) } : {}),
+      },
     });
     if (!row) throw APIError.aborted(VERSION_CONFLICT);
   }

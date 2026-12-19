@@ -11,6 +11,7 @@ vi.mock("~encore/clients", () => ({
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
 }));
 vi.mock("../db/db", async () => (await import("./truckingFakes")).dbModule);
+vi.mock("../repositories/approvalNote.repository", () => ({ approvalNoteRepository: { find: vi.fn(async () => null) } }));
 vi.mock("../repositories/consignment.repository", async (orig) => ({
   ...(await orig<object>()),
   consignmentRepository: (await import("./truckingFakes")).consignmentRepository,
@@ -345,7 +346,12 @@ describe("trip update and cancel", () => {
     const before = await tripService.get(user, trip.id);
     expect(before.cover).toMatchObject({ goodsCzk: 8_000_000, limitCzk: 3_000_000, over: true, released: null });
     await expect(tripService.releaseCover(user, trip.id, "Extra cover bought")).rejects.toMatchObject({ code: "permission_denied" });
+    store.trips[0]!.createdByUserId = "planner"; // not the manager who answers: they are never told their own answer
+    // On the managers' Approvals until it is released, and whoever planned it is told (Council Outlay 16, step 4).
+    expect(await tripService.coverWaiting(manager.companyID, [trip.id, trip.id])).toMatchObject([{ trip: { id: trip.id }, cover: { over: true } }]);
     const t = await tripService.releaseCover(manager, trip.id, "Extra cover bought for this load");
+    expect(await tripService.coverWaiting(manager.companyID, [trip.id])).toEqual([]);
+    expect((eventsOf("trip_updated") as unknown as { payload: { answer?: unknown } }[]).map((e) => e.payload.answer).find(Boolean)).toMatchObject({ href: `/trucking/trips/${trip.id}`, to: ["planner"] });
     expect(t.cover?.released).toMatchObject({ reason: "Extra cover bought for this load", goodsCzk: 8_000_000, limitCzk: 3_000_000 });
     store.consignments[0]!.load = { ...store.consignments[0]!.load, goodsValue: 1_000_000 };
     await expect(tripService.releaseCover(manager, trip.id, "Again")).rejects.toMatchObject({ message: "The goods are within the haulier's cover: nothing to release" });

@@ -46,6 +46,7 @@ import {
 } from "../lib/haulierRules";
 import { czechVatPayer, sameIdentity } from "../lib/haulierInvoiceRules";
 import { requireManager } from "../lib/roles";
+import { answerOf } from "../lib/managersApprovals";
 import { userName } from "../lib/users";
 import { settingsService } from "./settings.service";
 import { screeningsOf } from "./screeningRead";
@@ -255,6 +256,20 @@ function withIdentityChange(profile: HaulierProfile, company: { dic?: string | n
   const says = !approved ? VAT_IDENTITY_NOT_KEPT : sameIdentity(approved, identityOf(company)) ? null : VAT_IDENTITY_CHANGED;
   if (!says || profile.pendingApproval.includes(says)) return profile;
   return { ...profile, pendingApproval: [...profile.pendingApproval, says] };
+}
+
+/** A haulier that waits for a manager, as waitingForApproval says it. */
+export interface HaulierWaiting {
+  customerId: string;
+  name: string;
+  /** Never approved; else changed since the approval */
+  isNew: boolean;
+  changed: string[];
+  /** What a manager needs before approving (papers), or null */
+  missing: string | null;
+  preparers: string[];
+  since: string | null;
+  refusalFor: (person: { userId: string; role: string }) => string | null;
 }
 
 class HaulierService {
@@ -514,7 +529,8 @@ class HaulierService {
     const refusal = approvalRefusal(cur);
     if (refusal) throw APIError.failedPrecondition(refusal);
     // Four eyes: who prepared the profile since its last approval does not approve it (a superadmin may).
-    const own = selfApprovalRefusal(role, userId, await this.preparers(companyId, customerId, stored));
+    const preparers = await this.preparers(companyId, customerId, stored);
+    const own = selfApprovalRefusal(role, userId, preparers);
     if (own) throw APIError.failedPrecondition(own);
     // A changed insurance, licence or ADR is approved on its NEW certificate (Test Council S7-19).
     const renewal = renewalRefusal(cur, pendingChanges(cur.vetted, vettedOf(cur)));
@@ -539,11 +555,44 @@ class HaulierService {
           changes: {},
           summary: `Approved with its certificates${cur.vetted ? ` (changed: ${changed.join(", ") || "nothing"})` : ""}: insured to ${vetted.insuranceValidTo}, licence ${vetted.licenceUnlimited ? "unlimited" : `to ${vetted.licenceValidTo}`}${vetted.adrCapable ? ", ADR-capable" : ""}, ${lanes} preferred lane${lanes === 1 ? "" : "s"}`,
           facts: { vetted, certificates: cur.certificates.map((c) => c.id) },
+          answer: answerOf(`Haulier approved · ${company.companyName}`, `/trucking/hauliers/${customerId}`, [...preparers], userId),
         },
       },
     );
     if (!saved) throw APIError.aborted(HAULIER_CONFLICT);
     return await this.detail(company, await haulierRepository.find(companyId, customerId));
+  }
+
+  /**
+   * The hauliers in use a manager has still to approve, or whose changes wait for one (Council Outlay 16, step 4): the
+   * list's own "not approved" and "changed since the approval", with approve()'s refusals.
+   */
+  async waitingForApproval(companyId: string): Promise<HaulierWaiting[]> {
+    const [{ hauliers }, profiles] = await Promise.all([customers._internalHaulierList({}), haulierRepository.listWithLaneCounts(companyId)]);
+    const byCustomer = new Map(profiles.map((x) => [x.profile.customerId, x.profile]));
+    const waiting = hauliers.flatMap((h) => {
+      const stored = byCustomer.get(h.id);
+      if (!stored || !h.inUse) return [];
+      const profile = withIdentityChange(toProfile({ profile: stored, lanes: [] }, false), h);
+      return !profile.vetted || profile.pendingApproval.length ? [{ company: h, stored, profile }] : [];
+    });
+    const events = await haulierRepository.preparationEventsOf(companyId, waiting.map((w) => w.company.id));
+    return waiting.map(({ company, stored, profile }) => {
+      const own = events.filter((e) => e.customerId === company.id);
+      const preparers = haulierPreparers(own, stored.approvedAt ?? null);
+      // Since the first change not approved yet; what nobody here prepared (a new VAT id) has no moment of its own.
+      const first = own.find((e) => e.byUserId && preparers.has(e.byUserId) && (!stored.approvedAt || e.at > stored.approvedAt));
+      return {
+        customerId: company.id,
+        name: company.companyName,
+        isNew: !profile.vetted,
+        changed: profile.pendingApproval,
+        missing: approvalRefusal(profile) ?? renewalRefusal(profile, profile.pendingApproval),
+        preparers: [...preparers],
+        since: first ? first.at.toISOString() : null,
+        refusalFor: (p) => selfApprovalRefusal(p.role, p.userId, preparers),
+      };
+    });
   }
 
   /**

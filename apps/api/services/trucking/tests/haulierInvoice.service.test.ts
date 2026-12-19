@@ -835,6 +835,40 @@ describe("file and reading", () => {
   });
 });
 
+describe("what waits for a manager (Council Outlay 16, step 4)", () => {
+  it("says of each invoice what approve() would: four eyes per person, and what stops everybody for now", async () => {
+    const lines = [{ targetKind: "TRIP" as const, targetId: FTL, invoiced: 10200, note: "" }];
+    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 10200, lines }));
+    const row = async () => (await haulierInvoiceService.waitingForApproval(manager)).waiting.find((w) => w.invoice.id === inv.id)!;
+    const asManager = { userId: manager.userID, role: "manager" };
+    expect((await row()).first).toBeNull();
+    expect((await row()).refusalFor(asManager)).toBeNull();
+    expect((await row()).refusalFor({ userId: user.userID, role: "manager" })).toBe(FOUR_EYES);
+
+    // Its copy missing: nobody approves it, with approve()'s own words.
+    const stored = mem.invoices.find((i) => i.id === inv.id)!;
+    const copy = stored.fileStorageKey;
+    stored.fileStorageKey = null;
+    const { first } = await row();
+    expect(first).toBeTruthy();
+    await expect(haulierInvoiceService.approve(manager, inv.id, "Agreed by phone")).rejects.toMatchObject({ message: first });
+    stored.fileStorageKey = copy;
+
+    const asked = vi.mocked(customers._internalScreeningOf);
+    const clear = asked.getMockImplementation()!;
+    asked.mockImplementation(async ({ customerIds }) => ({ parties: customerIds!.map((id: string) => ({ id, companyName: "", result: "match", screenedAt: new Date().toISOString() })) }) as never);
+    const screened = (await row()).first;
+    expect(screened).toBeTruthy();
+    await expect(haulierInvoiceService.approve(manager, inv.id, "Agreed by phone")).rejects.toMatchObject({ message: screened });
+    asked.mockImplementation(clear);
+
+    await haulierInvoiceService.approve(manager, inv.id, "Agreed by phone", { action: "ABSORB" } as never);
+    expect((await haulierInvoiceService.waitingForApproval(manager)).waiting).toEqual([]);
+    const answer = mem.events.map((e) => (e.payload as { answer?: { to: string[] } }).answer).find(Boolean);
+    expect(answer).toMatchObject({ to: [user.userID] });
+  });
+});
+
 describe("four eyes and today's figures on approval", () => {
   it("who entered the invoice cannot approve its payment", async () => {
     const inv = await haulierInvoiceService.create(manager, invoice({ totalNet: 10200, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10200, note: "" }] }));

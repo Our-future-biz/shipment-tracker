@@ -5,7 +5,9 @@ import { addDays } from "../../../lib/businessDate";
 import { isWorkingDay, roadDay } from "../../../lib/roadWork";
 import { isUuid } from "../../../lib/uuid";
 import type { TruckingBellNotice } from "../interfaces/interfaces";
-import { BELL_REJECTED_DAYS, bellLines, sellListLines, sellListsEnding } from "../lib/truckingBell";
+import { ANSWERED_SHOWN_DAYS } from "../lib/managersApprovals";
+import { answerEvents } from "../repositories/event.repository";
+import { BELL_REJECTED_DAYS, answerLines, bellLines, sellListLines, sellListsEnding } from "../lib/truckingBell";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { customers } from "~encore/clients";
 import { czHolidays } from "../lib/czHolidays";
@@ -40,7 +42,13 @@ class TruckingBellService {
     ]);
     const consignmentOf = new Map(consignments.filter((c) => c.tripId).map((c) => [c.tripId!, c.id]));
     const viewer = { userId: actor.userID, manager: isManager(actor.role) };
-    return [...bellLines(trips, day, viewer, seen, consignmentOf), ...(await this.sellListLines(companyId, viewer, day.today))];
+    return [...(await this.answerLines(companyId, actor.userID, now)), ...bellLines(trips, day, viewer, seen, consignmentOf), ...(await this.sellListLines(companyId, viewer, day.today))];
+  }
+
+  /** A manager's answers to what the user booked, entered or prepared, of the last 30 days (Council Outlay 16, D15). */
+  private async answerLines(companyId: string, userId: string, now: Date): Promise<TruckingBellNotice[]> {
+    const events = await answerEvents(companyId, new Date(now.getTime() - ANSWERED_SHOWN_DAYS * 86_400_000), userId);
+    return answerLines(events, await truckingBellRepository.seen(companyId, userId, events.map((e) => e.id)));
   }
 
   /**
@@ -80,12 +88,12 @@ class TruckingBellService {
     }
   }
 
-  /** The user has seen these lines ("tripId:kind"; a contract list ending: "versionId:SELL_LIST_ENDING"). */
+  /** The user has seen these lines ("tripId:kind"; a contract list ending: "versionId:SELL_LIST_ENDING"; an answer: "eventId:ANSWERED"). */
   async markRead(actor: Actor, ids: unknown): Promise<void> {
     if (!Array.isArray(ids) || ids.length > 200) throw APIError.invalidArgument("Give the bell lines read");
     const lines = ids.map((id) => {
       const [tripId, kind] = typeof id === "string" ? id.split(":") : [];
-      if (!tripId || !isUuid(tripId) || (kind !== "REJECTED" && kind !== "NOT_CONFIRMED" && kind !== "SELL_LIST_ENDING")) throw APIError.invalidArgument("Unknown bell line");
+      if (!tripId || !isUuid(tripId) || (kind !== "REJECTED" && kind !== "NOT_CONFIRMED" && kind !== "SELL_LIST_ENDING" && kind !== "ANSWERED")) throw APIError.invalidArgument("Unknown bell line");
       return { tripId, kind: kind as TruckingBellKind };
     });
     await truckingBellRepository.markSeen(actor.companyID, actor.userID, lines);

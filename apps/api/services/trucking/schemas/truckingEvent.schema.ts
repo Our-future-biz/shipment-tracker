@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { pgTable, text, uuid, jsonb, timestamp, index } from "drizzle-orm/pg-core";
 import { tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
@@ -95,6 +96,19 @@ export interface TruckingFieldChange {
   after: unknown;
 }
 
+/**
+ * A manager's answer to something that waited for one (Council Outlay 16, D15): its line in the bell of whoever booked,
+ * entered or prepared it, and on Trucking → Managers → Approvals.
+ */
+export interface TruckingEventAnswer {
+  /** "Margin approved · TCZ2026000001" */
+  title: string;
+  /** Where it opens */
+  href: string;
+  /** The users told; never the one who answered */
+  to: string[];
+}
+
 export interface TruckingEventPayload {
   changes: Record<string, TruckingFieldChange>;
   reason?: string;
@@ -105,6 +119,7 @@ export interface TruckingEventPayload {
   file?: { name: string; sha256: string; errorCount: number; warningCount: number };
   /** Consignment and trip events: the plain-English line the history shows */
   summary?: string;
+  answer?: TruckingEventAnswer;
   /** Free facts of consignment and trip events (never a Pick-up PIN: only whether one was printed) */
   facts?: Record<string, unknown>;
 }
@@ -136,6 +151,8 @@ export const truckingEventTable = pgTable(
     index("trucking_event_customer_idx").on(table.companyId, table.customerId, table.at.desc()),
     index("trucking_event_consignment_idx").on(table.consignmentId, table.at.desc()),
     index("trucking_event_trip_idx").on(table.tripId, table.at.desc()),
+    // The bell asks every minute for the answers of the last 30 days: only they are in it.
+    index("trucking_event_answer_idx").on(table.companyId, table.at.desc()).where(sql`payload -> 'answer' IS NOT NULL`),
   ],
 );
 

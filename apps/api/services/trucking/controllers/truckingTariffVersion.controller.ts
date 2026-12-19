@@ -52,16 +52,22 @@ export const truckingTariffVersionActivate = api(
   },
 );
 
+interface TruckingTariffVersionDiscardRequest {
+  id: string;
+  /** Why: required for a haulier's buy prices another manager uploaded - the uploader is told (Council Outlay 16, D26) */
+  reason?: string;
+}
+
 interface TruckingTariffVersionDiscardResponse {
   ok: boolean;
 }
 
-// Throws a draft away (manager; soft delete).
+// Throws a draft away, or rejects another manager's buy prices with a reason (manager; soft delete).
 export const truckingTariffVersionDiscard = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/tariff-versions/:id/discard" },
-  async ({ id }: TruckingTariffVersionGetRequest): Promise<TruckingTariffVersionDiscardResponse> => {
+  async ({ id, reason }: TruckingTariffVersionDiscardRequest): Promise<TruckingTariffVersionDiscardResponse> => {
     const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
-    await tariffService.discard(companyID, userID, role, id);
+    await tariffService.discard(companyID, userID, role, id, reason);
     return { ok: true };
   },
 );

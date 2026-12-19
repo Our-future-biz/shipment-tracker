@@ -137,9 +137,15 @@ export function lastPricedBy(
   events: readonly { kind: string; tripId: string | null; byUserId: string | null; payload: { changes?: Record<string, unknown> } }[],
   liveTripId: string | null,
 ): string[] {
-  const sell = events.find((e) => e.kind === "consignment_updated" && !!e.payload.changes && "sell" in e.payload.changes);
-  const buy = liveTripId ? events.find((e) => e.kind === "trip_repriced" && e.tripId === liveTripId) : undefined;
+  const sell = events.find((e) => e.kind === "consignment_updated" && setsPrice(e, liveTripId));
+  const buy = events.find((e) => e.kind === "trip_repriced" && setsPrice(e, liveTripId));
   return [sell?.byUserId, buy?.byUserId].filter((x): x is string => !!x);
+}
+
+/** Whether a line of the history set a price the margin is made of: the sell price, or the live trip's buy price. */
+export function setsPrice(e: { kind: string; tripId: string | null; payload: { changes?: Record<string, unknown> } }, liveTripId: string | null): boolean {
+  if (e.kind === "consignment_updated") return !!e.payload.changes && "sell" in e.payload.changes;
+  return e.kind === "trip_repriced" && !!liveTripId && e.tripId === liveTripId;
 }
 
 /** True when the user booked the consignment or planned its trip: their own margin, approved by another manager. */

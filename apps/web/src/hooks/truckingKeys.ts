@@ -26,6 +26,9 @@ export const truckingKeys = {
   consignmentList: (filters: Record<string, string | undefined>) => [...truckingKeys.consignments(), "list", filters] as const,
   /** Trucking → Managers: under the consignments, so every write that moves those reads it again. */
   managersCockpit: (scope: string | null, signal: string | null) => [...truckingKeys.consignments(), "managers-cockpit", scope, signal] as const,
+  /** Its Approvals tab, and the bell's figure: every write that moves a consignment, a trip or an invoice reads it again. */
+  managersApprovals: () => [...truckingKeys.consignments(), "managers-approvals"] as const,
+  approvalNote: (queue: string, id: string) => [...truckingKeys.consignments(), "approval-note", queue, id] as const,
   consignment: (id: string) => [...truckingKeys.consignments(), "one", id] as const,
   consignmentDocuments: (id: string) => [...truckingKeys.consignments(), "documents", id] as const,
   trips: () => [...truckingKeys.all, "trips"] as const,

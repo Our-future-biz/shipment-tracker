@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { Alert, Button, Input, Radio, Spin } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import { UploadOutlined } from "@ant-design/icons";
-import { ConfirmModal } from "@/components/ConfirmModal";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { apiErrorMessage, isNotFound } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -19,6 +18,7 @@ import { isTruckingManager } from "../../_lib/roles";
 import { SCOPE_LABELS, TARIFF_SIDES, ZONE_BY_LABELS, discountLabel, modeLabel, ownerLabel, versionLabel } from "../../_lib/tariffs";
 import { TruckingField } from "../../_components/TruckingField";
 import { TariffActivateDialog } from "./TariffActivateDialog";
+import { TariffDiscardDialog } from "./TariffDiscardDialog";
 import { TariffDownloadButton } from "./TariffDownloadButton";
 import { TariffVersionsTable } from "./TariffVersionsTable";
 import { BackLink } from "@/components/BackLink";
@@ -123,14 +123,15 @@ export const TariffView = ({ tariffId }: TariffViewProps) => {
     toast.success(`${versionLabel(activating)} activated`);
     setActivating(null);
   };
-  const handleDiscard = async () => {
+  const handleDiscard = async (reason?: string) => {
     if (!discarding) return;
     try {
-      await discard(discarding.id);
-      toast.success(`Draft ${versionLabel(discarding)} discarded`);
+      await discard({ versionId: discarding.id, reason });
+      toast.success(`Draft ${versionLabel(discarding)} ${reason ? "rejected" : "discarded"}`);
       setDiscarding(null);
     } catch (e) {
-      toast.error(`Could not discard the draft: ${apiErrorMessage(e)}`);
+      toast.error(`Could not ${reason ? "reject" : "discard"} the draft: ${apiErrorMessage(e)}`);
+      throw e;
     }
   };
 
@@ -247,16 +248,7 @@ export const TariffView = ({ tariffId }: TariffViewProps) => {
       </div>
 
       <TariffActivateDialog version={activating} loading={isActivating} onClose={() => setActivating(null)} onActivate={handleActivate} buy={tariff.side === "BUY"} />
-      <ConfirmModal
-        open={!!discarding}
-        onClose={() => setDiscarding(null)}
-        onConfirm={handleDiscard}
-        title={discarding ? `Discard draft ${versionLabel(discarding)}?` : "Discard draft?"}
-        description="The draft is removed from the versions. It was never used for pricing."
-        confirmLabel="Discard draft"
-        danger
-        loading={isDiscarding}
-      />
+      <TariffDiscardDialog version={discarding} side={tariff.side} loading={isDiscarding} onClose={() => setDiscarding(null)} onDiscard={handleDiscard} />
     </div>
   );
 };

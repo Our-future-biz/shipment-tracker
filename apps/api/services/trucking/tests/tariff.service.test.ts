@@ -266,6 +266,31 @@ describe("a haulier's buy-price rise (Owl Council 3, D17, H5)", () => {
     expect((await tariffService.activate(C, OTHER, "manager", V, "2026-11-01")).status).toBe("SCHEDULED");
   });
 
+  it("waits for a second manager while it rises, and is rejected by them with a reason its uploader is told (Council Outlay 16, D26)", async () => {
+    buyTariff();
+    binding(4);
+    repo.list.mockResolvedValue([tariff({ side: "BUY", ownerCustomerId: H, name: "Rychlá doprava LTL" })]);
+    repo.versionSummaries.mockResolvedValue([version(), version({ id: "broken", errorCount: 1 }), old(4)]);
+    repo.findVersion.mockResolvedValue(version({ input: rate(5) }));
+    const [waiting, ...more] = await tariffService.buyRisesWaiting(C);
+    expect(more).toEqual([]);
+    expect(waiting).toMatchObject({ versionId: V, name: "Rychlá doprava LTL v2", haulierName: "Rychlá doprava s.r.o.", rise: ["1 price up (at most +25 %)"] });
+    expect([waiting!.refusalFor({ userId: U, role: "manager" }), waiting!.refusalFor({ userId: OTHER, role: "manager" })]).toEqual([BUY_RISE_FOUR_EYES, null]);
+
+    await expect(tariffService.discard(C, OTHER, "manager", V)).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(repo.discard).not.toHaveBeenCalled();
+    repo.discard.mockResolvedValue(version({ deletedAt: new Date() }));
+    await tariffService.discard(C, OTHER, "manager", V, "Too dear");
+    expect(repo.discard.mock.calls[0]![2].payload).toMatchObject({ reason: "Too dear", answer: { title: "Buy prices rejected · Rychlá doprava LTL v2", to: [U] } });
+    // Nor does one whose last day has gone: it cannot be activated any more.
+    repo.versionSummaries.mockResolvedValue([version({ validFrom: "2026-09-01", validTo: "2026-10-14" })]);
+    expect(await tariffService.buyRisesWaiting(C)).toEqual([]);
+    repo.versionSummaries.mockResolvedValue([version()]);
+    // A draft that does not rise waits for nobody.
+    repo.findVersion.mockResolvedValue(version({ input: rate(4) }));
+    expect(await tariffService.buyRisesWaiting(C)).toEqual([]);
+  });
+
   it("is checked against the version binding on the day it starts", async () => {
     buyTariff();
     binding(4);

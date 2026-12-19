@@ -15,6 +15,7 @@ import * as avizaceSchema from "../schemas/avizace.schema";
 import * as internalSchema from "../schemas/internal.schema";
 import * as rateGapSchema from "../schemas/rateGap.schema";
 import * as portalSchema from "../schemas/portal.schema";
+import * as truckingApprovalNoteSchema from "../schemas/truckingApprovalNote.schema";
 import * as truckingBellSchema from "../schemas/truckingBell.schema";
 import * as truckingRetentionRunSchema from "../schemas/truckingRetentionRun.schema";
 import * as paymentTrackingSchema from "../schemas/paymentTracking.schema";
@@ -39,7 +40,8 @@ export const db = drizzle(pool, {
     ...internalSchema,
     ...rateGapSchema,
     ...portalSchema,
-    ...truckingBellSchema,
+    ...truckingApprovalNoteSchema,
+  ...truckingBellSchema,
     ...truckingRetentionRunSchema,
     ...paymentTrackingSchema,
   },

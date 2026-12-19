@@ -3,6 +3,7 @@
 import { businessDateTime } from "@/lib/date";
 import type { TripDetail } from "@/hooks/useTruckingConsignments";
 import { btnDefault } from "@/components/buttons";
+import { ManagerNote } from "../../_components/ManagerNote";
 import { coverText } from "../../_lib/cover";
 
 interface TripCoverLineProps {
@@ -33,6 +34,12 @@ export const TripCoverLine = ({ trip, manager, closed, onRelease }: TripCoverLin
         <button type="button" className={`${btnDefault} ml-auto`} onClick={onRelease}>
           Release above cover…
         </button>
+      )}
+      {/* Without a rate it is on no manager's list: there is nothing to release yet. */}
+      {held && !c.unknown && (
+        <div className="basis-full text-[12px]">
+          <ManagerNote queue="cover" id={trip.id} />
+        </div>
       )}
     </div>
   );

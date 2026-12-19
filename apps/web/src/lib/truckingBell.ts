@@ -9,5 +9,11 @@ export function truckingBellTitle(kind: string, name: string): string {
   if (kind === "REJECTED") return `Rejected · ${name}`;
   if (kind === "NOT_CONFIRMED") return `Not confirmed · ${name}`;
   if (kind === "SELL_LIST_ENDING") return `Contract list ends · ${name}`;
+  // A manager's answer: its title says it whole (Council Outlay 16, D15).
   return name;
 }
+
+export const TRUCKING_APPROVALS_HREF = "/trucking/managers?tab=approvals";
+
+/** For a manager: what they may answer in Trucking, as one line (Council Outlay 16, D16); null when nothing is. */
+export const truckingApprovalsTitle = (yours: number): string | null => (yours > 0 ? `Trucking: ${yours} waiting for a manager` : null);

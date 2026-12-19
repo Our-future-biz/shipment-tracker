@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Alert, Button, Spin } from "antd";
-import { ConfirmModal } from "@/components/ConfirmModal";
 import { InfoRow } from "@/components/InfoRow";
 import { Pill } from "@/components/Pill";
 import { CountChip, PillTabs, SectionCard } from "@/components/SectionCard";
@@ -15,9 +14,10 @@ import { useToast } from "@/lib/toast";
 import { fetchTariffTemplate, fetchTariffVersionSource, useTariff, useTariffVersion, useTruckingSettings } from "@/hooks/useTrucking";
 import { HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { isTruckingManager } from "../../_lib/roles";
-import { buildLevelMatrices, countErrors, formatMoney, formatQty, validityLabel, versionLabel, type ServiceLevelCode } from "../../_lib/tariffs";
+import { buildLevelMatrices, countErrors, rejectsAnother, formatMoney, formatQty, validityLabel, versionLabel, type ServiceLevelCode } from "../../_lib/tariffs";
 import { TariffVersionStatusChip } from "../../_components/TariffVersionStatusChip";
 import { TariffActivateDialog } from "./TariffActivateDialog";
+import { TariffDiscardDialog } from "./TariffDiscardDialog";
 import { TariffDiffPanel } from "./TariffDiffPanel";
 import { TariffDownloadButton } from "./TariffDownloadButton";
 import { TariffFindingList } from "./TariffFindingList";
@@ -85,13 +85,15 @@ export const TariffVersionView = ({ tariffId, versionId }: TariffVersionViewProp
     toast.success(`${versionLabel(version)} activated`);
     setActivateOpen(false);
   };
-  const handleDiscard = async () => {
+  const rejects = rejectsAnother(version, tariff?.side, user?.id);
+  const handleDiscard = async (reason?: string) => {
     try {
-      await discard(version.id);
-      toast.success(`Draft ${versionLabel(version)} discarded`);
+      await discard({ versionId: version.id, reason });
+      toast.success(`Draft ${versionLabel(version)} ${rejects ? "rejected" : "discarded"}`);
       router.push(tariffHref);
     } catch (e) {
-      toast.error(`Could not discard the draft: ${apiErrorMessage(e)}`);
+      toast.error(`Could not ${rejects ? "reject" : "discard"} the draft: ${apiErrorMessage(e)}`);
+      throw e;
     }
   };
 
@@ -136,7 +138,7 @@ export const TariffVersionView = ({ tariffId, versionId }: TariffVersionViewProp
                 Activate…
               </Button>
               <Button danger onClick={() => setDiscardOpen(true)}>
-                Discard draft
+                {rejects ? "Reject…" : "Discard draft"}
               </Button>
             </div>
           )}
@@ -195,16 +197,7 @@ export const TariffVersionView = ({ tariffId, versionId }: TariffVersionViewProp
       </div>
 
       <TariffActivateDialog version={activateOpen ? version : null} loading={isActivating} onClose={() => setActivateOpen(false)} onActivate={handleActivate} buy={tariff?.side === "BUY"} />
-      <ConfirmModal
-        open={discardOpen}
-        onClose={() => setDiscardOpen(false)}
-        onConfirm={handleDiscard}
-        title={`Discard draft ${versionLabel(version)}?`}
-        description="The draft is removed from the versions. It was never used for pricing."
-        confirmLabel="Discard draft"
-        danger
-        loading={isDiscarding}
-      />
+      <TariffDiscardDialog version={discardOpen ? version : null} side={tariff?.side} loading={isDiscarding} onClose={() => setDiscardOpen(false)} onDiscard={handleDiscard} />
     </div>
   );
 };

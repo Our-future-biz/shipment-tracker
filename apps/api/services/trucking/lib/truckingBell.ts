@@ -3,6 +3,7 @@ import { chaseNotConfirmed, pickupWhen, weekdayDate, type RoadDay } from "../../
 
 const laterOf = (a: Date, b: Date) => (a.getTime() >= b.getTime() ? a : b);
 import type { TruckingBellNotice } from "../interfaces/interfaces";
+import type { TruckingEventPayload } from "../schemas/truckingEvent.schema";
 
 // The Trucking bell's lines (Owl Council 3, M7): worked out from the trips each time, the same
 // working-day rule as the worklist and Shipments → Managers (lib/roadWork). Pure.
@@ -181,4 +182,16 @@ export function sellListLines(
  */
 export function bellLinesOnce<K extends string>(lines: readonly { tripId: string; kind: K }[]): { tripId: string; kind: K }[] {
   return [...new Map(lines.map((x) => [`${x.tripId.toLowerCase()}:${x.kind}`, { tripId: x.tripId.toLowerCase(), kind: x.kind }])).values()];
+}
+
+/** A manager's answers as bell lines of those they are for, newest first (Council Outlay 16, D15): one event, one line. */
+export function answerLines(events: readonly { id: string; at: Date; byName: string; payload: Pick<TruckingEventPayload, "answer" | "reason"> }[], seen: BellSeen): TruckingBellNotice[] {
+  return events.flatMap((e) => {
+    const { answer, reason } = e.payload;
+    if (!answer) return [];
+    const id = `${e.id}:ANSWERED`;
+    return [
+      { id, kind: "ANSWERED" as const, tripId: e.id, tripRef: answer.title, consignmentId: null, haulierName: e.byName, pickupDate: "", href: answer.href, text: reason ?? "", at: e.at.toISOString(), urgent: false, read: seen.has(id) },
+    ];
+  });
 }

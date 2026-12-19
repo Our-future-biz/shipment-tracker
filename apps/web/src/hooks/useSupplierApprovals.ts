@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { interfaces } from "@/lib/api";
 import { approvalStatusChanged } from "@/app/sales/_lib/supplierApproval";
+import { truckingKeys } from "./truckingKeys";
 import { refreshCustomerLists } from "./useCustomers";
 
 export type SupplierApprovalItem = interfaces.SupplierApprovalItem;
@@ -35,6 +36,8 @@ export const useSupplierApprovals = ({ enabled = true }: { enabled?: boolean } =
     // Approved it is offered as any supplier; declined it leaves the Customer Database, taken back it is there again.
     refreshCustomerLists(queryClient);
     void queryClient.invalidateQueries({ queryKey: ["deleted-customers"] });
+    // A new haulier waits on Trucking → Managers → Approvals too (Council Outlay 16, D27).
+    void queryClient.invalidateQueries({ queryKey: truckingKeys.managersApprovals() });
   };
   const decide = useMutation({
     mutationFn: ({ id, ...answer }: { id: string; decision: "approve" | "decline"; comment?: string }) => api.customers.supplierApprovalDecide(id, answer),
