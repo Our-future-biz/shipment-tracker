@@ -42,6 +42,43 @@ class ExceptionRepository {
     return reader.select().from(e).where(and(...live(companyId), inArray(e.consignmentId, consignmentIds))).orderBy(desc(e.createdAt));
   }
 
+  /** The exceptions of these consignments not closed (the partial index trucking_exception_open_idx), newest first. */
+  async openFor(companyId: string, consignmentIds: string[]): Promise<TruckingExceptionRecord[]> {
+    if (!consignmentIds.length) return [];
+    return db
+      .select()
+      .from(e)
+      .where(and(...live(companyId), inArray(e.consignmentId, consignmentIds), isNull(e.closedAt)))
+      .orderBy(desc(e.createdAt));
+  }
+
+  /** How many waiting times were recorded on each consignment, the closed ones too. */
+  async waitingCounts(companyId: string, consignmentIds: string[]): Promise<Map<string, number>> {
+    if (!consignmentIds.length) return new Map();
+    const rows = await db
+      .select({ consignmentId: e.consignmentId, n: sql<number>`count(*)::int` })
+      .from(e)
+      .where(and(...live(companyId), inArray(e.consignmentId, consignmentIds), eq(e.kind, "WAITING_TIME")))
+      .groupBy(e.consignmentId);
+    return new Map(rows.map((r) => [r.consignmentId, Number(r.n)]));
+  }
+
+  /**
+   * The consignments whose damage or shortage is on each of these claims of the jobs. Only of a claim one of them
+   * opened: one written by hand, which a damage joined later, can be about any of the job's goods and is left out.
+   */
+  async consignmentsOfClaims(companyId: string, claimIds: string[]): Promise<Map<string, Set<string>>> {
+    if (!claimIds.length) return new Map();
+    const rows = await db
+      .select({ claimId: e.jobClaimId, consignmentId: e.consignmentId, opened: e.jobClaimOpened })
+      .from(e)
+      .where(and(...live(companyId), inArray(e.jobClaimId, claimIds)));
+    const opened = new Set(rows.flatMap((r) => (r.opened && r.claimId ? [r.claimId] : [])));
+    const out = new Map<string, Set<string>>();
+    for (const r of rows) if (r.claimId && opened.has(r.claimId)) out.set(r.claimId, (out.get(r.claimId) ?? new Set()).add(r.consignmentId));
+    return out;
+  }
+
   /** How many exceptions of each consignment are not closed. */
   async openCounts(companyId: string, consignmentIds: string[], reader: Tx | typeof db = db): Promise<Map<string, number>> {
     if (!consignmentIds.length) return new Map();

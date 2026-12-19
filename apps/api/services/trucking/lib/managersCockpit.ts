@@ -1,0 +1,136 @@
+import { attentionSignal, cockpitCard, rankRow, urgentSignal, type CockpitSignal, type RankedRow } from "../../../lib/cockpit";
+import { addDays } from "../../../lib/businessDate";
+import type { ConsignmentListItem, HaulierListItem } from "../interfaces/interfaces";
+import type { TruckingCockpitHauliers, TruckingCockpitList, TruckingCockpitRow, TruckingCockpitSignal, TruckingCockpitSignals } from "../interfaces/managers.interfaces";
+import type { ConsignmentSignal, ConsignmentSignalKind } from "./consignmentSignals";
+
+// Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2): the consignments in work that need
+// someone, in two cards. What is wrong and whether it is urgent is the one rule's to say
+// (lib/consignmentSignals): nothing is judged here, only sorted into tiles and put in order. URGENT is
+// today or passed, ATTENTION up to the next working day (D3). Pure; tested in tests/managersCockpit.test.ts.
+
+/** The most rows a card carries; its count is always the whole. */
+export const COCKPIT_ROW_LIMIT = 200;
+
+/** Lower comes first in its card: a truck missing at the loading, then a delivery, then the papers and the money. */
+interface Place {
+  signal: TruckingCockpitSignal;
+  rank: number;
+}
+
+/** Where each signal goes; null for one the cards leave out. A new kind has to say. */
+export const COCKPIT_PLACE: Readonly<Record<ConsignmentSignalKind, Place | null>> = {
+  not_picked_up: { signal: "notPickedUp", rank: 10 },
+  no_show: { signal: "notPickedUp", rank: 11 },
+  no_haulier: { signal: "noTruck", rank: 20 },
+  order_not_sent: { signal: "noTruck", rank: 21 },
+  haulier_not_confirmed: { signal: "haulier", rank: 22 },
+  order_changed: { signal: "noTruck", rank: 23 },
+  adr_stopped: { signal: "noTruck", rank: 19 },
+  hub_no_onward: { signal: "noTruck", rank: 32 },
+  screening_hit: { signal: "toApprove", rank: 24 },
+  margin_below_floor: { signal: "toApprove", rank: 25 },
+  truck_missing: { signal: "toComplete", rank: 26 },
+  late: { signal: "late", rank: 30 },
+  delivery_unstamped: { signal: "late", rank: 31 },
+  notice_due: { signal: "noticeDue", rank: 35 },
+  failed_delivery: { signal: "exceptions", rank: 40 },
+  exception_open: { signal: "exceptions", rank: 41 },
+  job_claim: { signal: "exceptions", rank: 42 },
+  promise_untold: { signal: "toTell", rank: 50 },
+  goods_value_missing: { signal: "toComplete", rank: 60 },
+  window_not_on_order: { signal: "toComplete", rank: 61 },
+  fixed_day_missing: { signal: "toComplete", rank: 62 },
+  no_promise: { signal: "toComplete", rank: 63 },
+  waiting_uncharged: { signal: "toComplete", rank: 64 },
+  pod_missing: { signal: "podMissing", rank: 70 },
+  pod_to_check: { signal: "podToCheck", rank: 71 },
+  notice: { signal: "toApprove", rank: 80 },
+  margin_negative: { signal: "toApprove", rank: 81 },
+  price_fallback: { signal: "toComplete", rank: 90 },
+  // Nearly every new customer is one: they would fill the cards. Counted on a line of their own (D6).
+  screening: null,
+};
+
+const NO_SIGNALS: TruckingCockpitSignals = { noTruck: 0, haulier: 0, notPickedUp: 0, late: 0, exceptions: 0, podMissing: 0, podToCheck: 0, noticeDue: 0, toApprove: 0, toTell: 0, toComplete: 0 };
+export const COCKPIT_SIGNALS = Object.keys(NO_SIGNALS) as TruckingCockpitSignal[];
+
+export interface JudgedConsignment {
+  item: ConsignmentListItem;
+  signals: readonly ConsignmentSignal[];
+}
+
+type Tagged = CockpitSignal & { kind: TruckingCockpitSignal };
+
+/** The consignment's tags on the cockpit. A negative margin a manager approved is answered: the list keeps saying it, the cockpit does not ask again. */
+function tagsOf({ item, signals }: JudgedConsignment): Tagged[] {
+  return signals.flatMap((s) => {
+    const place = COCKPIT_PLACE[s.kind];
+    if (!place || s.early || (s.kind === "margin_negative" && item.marginApproved)) return [];
+    const tag = (s.urgent ? urgentSignal : attentionSignal)(place.rank, s.text, place.signal) as Tagged;
+    // A claim is worked on in the job's claims file: its tag opens it.
+    return [s.kind === "job_claim" ? { ...tag, claimsOf: item.shipmentId } : tag];
+  });
+}
+
+/** The rows of a card: the earliest pick-up first among equals. */
+const byPickup = (a: TruckingCockpitRow, b: TruckingCockpitRow) => (a.pickupDate < b.pickupDate ? -1 : a.pickupDate > b.pickupDate ? 1 : a.ref.localeCompare(b.ref));
+
+/**
+ * The two cards and the signal tiles. The tiles count every row, whatever the cards are narrowed to; `only` narrows the
+ * cards before they are cut, so a tile opens every row it counts. A row stays in the card its worst signal puts it in.
+ */
+export function cockpitCards(consignments: readonly JudgedConsignment[], only: TruckingCockpitSignal | null = null): { signals: TruckingCockpitSignals; urgent: TruckingCockpitList; attention: TruckingCockpitList } {
+  const counts = { ...NO_SIGNALS };
+  const rows: RankedRow<TruckingCockpitRow>[] = [];
+  for (const c of consignments) {
+    const tags = tagsOf(c);
+    const kinds = new Set(tags.map((t) => t.kind));
+    for (const kind of kinds) counts[kind] += 1;
+    if (only && !kinds.has(only)) continue;
+    const { item: i } = c;
+    const row = rankRow<TruckingCockpitRow>(
+      {
+        id: i.id,
+        ref: i.ref,
+        shipmentId: i.shipmentId,
+        jobNumber: i.jobNumber,
+        scope: i.scope,
+        status: i.status,
+        customer: i.customerName,
+        haulier: i.haulierName ?? "",
+        pickupDate: i.pickupDate,
+        promisedDate: i.promisedDate,
+      },
+      tags,
+    );
+    if (row) rows.push(row);
+  }
+  return {
+    signals: counts,
+    urgent: cockpitCard(rows.filter((r) => r.urgent), COCKPIT_ROW_LIMIT, byPickup),
+    attention: cockpitCard(rows.filter((r) => !r.urgent), COCKPIT_ROW_LIMIT, byPickup),
+  };
+}
+
+/** Days ahead in which an ending insurance or licence is counted: the Hauliers tab's "Expiring in 30 days" chip. */
+const EXPIRING_DAYS = 30;
+
+type HaulierFacts = Pick<HaulierListItem, "customerId" | "hasProfile" | "issues" | "insuranceValidTo" | "licenceValidTo">;
+
+/**
+ * The hauliers line, each figure by the rule of the Hauliers tab's chip it opens (apps/web trucking/_lib/hauliers
+ * HAULIER_CHIPS), and the blocked ones' ids, for the trips they still have open.
+ */
+export function haulierFigures(hauliers: readonly HaulierFacts[], today: string): Omit<TruckingCockpitHauliers, "blockedOpenTrips"> & { blockedIds: string[] } {
+  const until = addDays(today, EXPIRING_DAYS);
+  const ends = (day: string | null) => !!day && day >= today && day <= until;
+  const has = (h: HaulierFacts, code: string) => h.issues.some((i) => i.code === code);
+  const blockedIds = hauliers.filter((h) => has(h, "blocked")).map((h) => h.customerId);
+  return {
+    waitingApproval: hauliers.filter((h) => has(h, "pending_approval") || (h.hasProfile && has(h, "not_approved"))).length,
+    blocked: blockedIds.length,
+    expiring: hauliers.filter((h) => ends(h.insuranceValidTo) || ends(h.licenceValidTo)).length,
+    blockedIds,
+  };
+}

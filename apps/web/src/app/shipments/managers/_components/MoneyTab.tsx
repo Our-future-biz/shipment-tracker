@@ -34,8 +34,10 @@ import {
   type MoneyPage,
   type MoneyPersonRow,
 } from "../_lib/cockpitMoney";
-import { CARD_TAG_LIMIT, figureText, listWithSignal, type ShownList, type SignalFamily } from "../_lib/cockpitSignals";
-import { PersonText, SignalChip, SignalTile, TileGroup, columnHead as head, dash, figure, modeChip, tagList } from "./CockpitParts";
+import { figureText, listWithSignal, type ShownList, type SignalFamily } from "../_lib/cockpitSignals";
+import { SignalChip, SignalTile, TileGroup, tagList } from "@/components/cockpit/CockpitSignals";
+import { CARD_TAG_LIMIT } from "@/components/cockpit/signals";
+import { PersonText, columnHead as head, dash, figure, modeChip } from "./CockpitParts";
 
 // The Money tab of Shipments → Managers (Council Outlay 11, step 4): what the money of the active
 // jobs - and of the jobs invoiced in the last 90 days whose money still asks for a look - asks of a manager. Top to bottom: the work not yet invoiced (per currency, never added

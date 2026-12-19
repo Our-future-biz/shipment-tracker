@@ -12,6 +12,7 @@ import {
   consignmentActions,
   consignmentLifecycle,
   consignmentViewOf,
+  narrowedText,
   jobConsignmentsHref,
   loadText,
   marginState,
@@ -301,6 +302,15 @@ describe("worklist tiles and chips", () => {
     // The "Pick-up date passed" tile opens its own view (mock council R23).
     expect(consignmentViewOf("pickupPassed")).toBe("pickupPassed");
     expect(CONSIGNMENT_CHIPS.map((c) => c.id)).not.toContain("pickupPassed");
+  });
+
+  it("say what a tile of Trucking → Managers narrowed the list to, where no chip or tile shows it", () => {
+    const none = { view: null, status: null, scope: null };
+    expect(narrowedText(none)).toBeNull();
+    expect(narrowedText({ ...none, view: "pickupToday" })).toBeNull();
+    expect(narrowedText({ ...none, view: "pickupToday", scope: "FTL" })).toBe("FTL consignments");
+    expect(narrowedText({ ...none, view: consignmentViewOf("onRoad"), scope: "LTL" })).toBe("LTL consignments, on the road");
+    expect(narrowedText({ ...none, status: "BOOKED" })).toMatch(/^consignments, with status /);
   });
 
   it("link to one job's consignments", () => {

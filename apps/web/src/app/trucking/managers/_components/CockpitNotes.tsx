@@ -1,0 +1,120 @@
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { CockpitLine, CockpitNote, NOTE_TONES } from "@/components/cockpit/CockpitLine";
+import { plural } from "@/components/cockpit/CockpitCard";
+import { notKnownText } from "@/components/cockpit/signals";
+import type { TruckingCockpitScope, TruckingManagersCockpit } from "@/hooks/useTruckingManagersCockpit";
+import { consignmentHref } from "@/lib/truckingLinks";
+import { LINK, REF } from "@/styles/ui";
+
+// The quiet lines under the cards: the hauliers, who is not screened, what Trucking owes the jobs and what
+// the setup still needs, and what could not be read. A part that was not read has no line: the last one says so.
+
+/** A figure that leads somewhere while it counts something. */
+const Figure = ({ label, value, href, hot, title }: { label: string; value: number; href?: string; hot?: boolean; title?: string }) => {
+  const figure = (
+    <>
+      {label} <b className={`tabular-nums ${hot && value > 0 ? "text-red-600" : "text-slate-900"}`}>{value}</b>
+    </>
+  );
+  return href && value > 0 ? (
+    <Link href={href} title={title} className={LINK}>
+      {figure}
+    </Link>
+  ) : (
+    <span title={title}>{figure}</span>
+  );
+};
+
+const hauliersHref = (view: string) => `/trucking?tab=hauliers&view=${view}`;
+
+function HauliersLine({ hauliers: h, both }: { hauliers: NonNullable<TruckingManagersCockpit["hauliers"]>; both: string }) {
+  return (
+    <CockpitLine label={`Hauliers${both}`}>
+      <Figure label="Waiting for approval" value={h.waitingApproval} href={hauliersHref("waiting")} hot title="A profile, or a change to one, that no manager has approved" />
+      <Figure label="Blocked by a manager" value={h.blocked} href={hauliersHref("blocked")} title="Takes no new trip or order until a manager unblocks it" />
+      {h.blockedOpenTrips > 0 && <span className="text-red-600">{plural(h.blockedOpenTrips, "open trip")} still with a blocked haulier</span>}
+      <Figure label="Insurance or licence ending within 30 days" value={h.expiring} href={hauliersHref("expiring")} hot />
+    </CockpitLine>
+  );
+}
+
+function ScreeningLine({ screening: s }: { screening: NonNullable<TruckingManagersCockpit["screening"]> }) {
+  return (
+    <CockpitLine label="Compliance">
+      <span>Not screened against the sanctions lists, or not lately, before a pick-up:</span>
+      <Figure label="Customers" value={s.customers} />
+      <Figure label="Hauliers" value={s.hauliers} />
+      <span className="text-slate-500">Screened in the Customer Database, on the company&apos;s card</span>
+    </CockpitLine>
+  );
+}
+
+function Failed({ health: h, both }: { health: NonNullable<TruckingManagersCockpit["health"]>; both: string }) {
+  return (
+    <span className="text-red-700">
+      {plural(h.failed, "update")} to the jobs failed{both}: send again on{" "}
+      {h.failedOn.map((c, i) => (
+        <span key={c.id}>
+          {i > 0 && ", "}
+          <Link href={consignmentHref(c.id)} className={`${REF} font-semibold ${LINK}`}>
+            {c.ref}
+          </Link>
+        </span>
+      ))}
+      {h.failedConsignments > h.failedOn.length && ` and ${plural(h.failedConsignments - h.failedOn.length, "more consignment")}`}
+    </span>
+  );
+}
+
+function HealthLine({ health, setupToDo, both }: Pick<TruckingManagersCockpit, "health" | "setupToDo"> & { both: string }) {
+  const parts: ReactNode[] = [];
+  if (health?.failed) parts.push(<Failed key="failed" health={health} both={both} />);
+  if (health?.waiting) {
+    parts.push(
+      <span key="waiting">
+        {plural(health.waiting, "update")} to the jobs waiting longer than {health.staleMinutes} minutes{both}
+      </span>,
+    );
+  }
+  if (setupToDo?.length) {
+    parts.push(
+      <span key="setup">
+        <Link href="/trucking/settings" className={LINK}>
+          Setup checklist: {setupToDo.length} to do
+        </Link>{" "}
+        ({setupToDo.join(", ")})
+      </span>,
+    );
+  }
+  // "Everything went through" only where everything was read.
+  if (!parts.length) return health && setupToDo ? <CockpitNote>Every update to the jobs went through, and the setup checklist has nothing to do.</CockpitNote> : null;
+  return <CockpitNote tone={health?.failed ? NOTE_TONES.red : NOTE_TONES.amber}>{parts}</CockpitNote>;
+}
+
+/** Above the tiles: without our warehouse's address no groupage run can be planned at all. */
+export function HubMissing({ waiting }: { waiting: number }) {
+  return (
+    <CockpitNote tone={NOTE_TONES.red}>
+      <span>
+        {plural(waiting, "LTL consignment")} cannot be planned: our warehouse&apos;s address is not set.{" "}
+        <Link href="/trucking/settings" className={LINK}>
+          Set it in Trucking settings
+        </Link>
+      </span>
+    </CockpitNote>
+  );
+}
+
+export function CockpitNotes({ cockpit, scope }: { cockpit: TruckingManagersCockpit; scope: TruckingCockpitScope | null }) {
+  // The hauliers and the updates are the whole company's: said where the page is narrowed to one of the two.
+  const both = scope ? " (FTL and LTL)" : "";
+  return (
+    <div className="flex flex-col gap-2">
+      {cockpit.hauliers && <HauliersLine hauliers={cockpit.hauliers} both={both} />}
+      {cockpit.screening && <ScreeningLine screening={cockpit.screening} />}
+      <HealthLine health={cockpit.health} setupToDo={cockpit.setupToDo} both={both} />
+      {cockpit.notKnown.length > 0 && <CockpitNote tone={NOTE_TONES.amber}>Not known right now: {notKnownText(cockpit.notKnown)}</CockpitNote>}
+    </div>
+  );
+}

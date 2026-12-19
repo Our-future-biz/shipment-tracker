@@ -1,7 +1,8 @@
-import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { APIError } from "encore.dev/api";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db, type Tx } from "../db/db";
+import { BEFORE_PICKUP } from "../lib/consignmentRules";
 import {
   truckingConsignmentTable,
   truckingLegTable,
@@ -10,7 +11,7 @@ import {
   type TruckingConsignmentRecord,
   type TruckingRefSequence,
 } from "../schemas/truckingConsignment.schema";
-import type { ConsignmentNotice, ConsignmentStatus, StampKind } from "../interfaces/interfaces";
+import type { ConsignmentNotice, ConsignmentScope, ConsignmentStatus, StampKind } from "../interfaces/interfaces";
 import { formatTruckingRef, MAX_REF_NUMBER } from "../lib/consignmentRules";
 import type { LegRealCost } from "../lib/haulierCost";
 import { legCostParts } from "./legCost.sql";
@@ -22,10 +23,11 @@ import { containsAllWords } from "../../../lib/db/textSearch";
 const c = truckingConsignmentTable;
 const MAX_LIST = 1000;
 
-/** The worklist's filter in the database (Owl Council 3, T4): status, job and the search text. */
+/** The worklist's filter in the database (Owl Council 3, T4): status, job, FTL or LTL, and the search text. */
 export interface WorklistFilter {
   status?: ConsignmentStatus;
   shipmentId?: string;
+  scope?: ConsignmentScope;
   search?: string;
 }
 
@@ -69,10 +71,11 @@ function worklistClauses(companyId: string, filter: WorklistFilter): SQL[] {
 }
 
 /** What the worklist is narrowed by in SQL: the company, the status, the job. */
-function listClauses(companyId: string, filter: { status?: ConsignmentStatus; shipmentId?: string }): SQL[] {
+function listClauses(companyId: string, filter: { status?: ConsignmentStatus; shipmentId?: string; scope?: ConsignmentScope }): SQL[] {
   const clauses: SQL[] = [eq(c.companyId, companyId), isNull(c.deletedAt)];
   if (filter.status) clauses.push(eq(c.status, filter.status));
   if (filter.shipmentId) clauses.push(eq(c.shipmentId, filter.shipmentId));
+  if (filter.scope) clauses.push(eq(c.scope, filter.scope));
   return clauses;
 }
 
@@ -209,6 +212,15 @@ class ConsignmentRepository {
         ),
       )
       .orderBy(desc(c.pickupDate), desc(c.createdAt));
+  }
+
+  /** The live dangerous-goods consignments not picked up yet, earliest pick-up first (the setup checklist's ADR item). */
+  async adrBeforePickup(companyId: string): Promise<{ ref: string; pickupDate: string }[]> {
+    return db
+      .select({ ref: c.ref, pickupDate: c.pickupDate })
+      .from(c)
+      .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), isNull(c.cancelledAt), inArray(c.status, [...BEFORE_PICKUP]), sql`${c.load}->>'adr' = 'true'`))
+      .orderBy(asc(c.pickupDate), asc(c.ref));
   }
 
   /** One page of the worklist the filter matches, newest pick-up first (T4: paged, not capped). */

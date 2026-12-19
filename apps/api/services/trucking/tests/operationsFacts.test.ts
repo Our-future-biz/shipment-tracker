@@ -2,20 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
+import { consignmentIssues, inPlay, shownTrip, truckingShipmentFacts } from "../lib/operationsFacts";
 import {
-  EXCEPTION_ATTENTION_HOURS,
-  EXCEPTION_URGENT_HOURS,
+  DAMAGE_URGENT_WORKING_DAYS,
+  EXCEPTION_ATTENTION_WORKING_DAYS,
+  EXCEPTION_URGENT_WORKING_DAYS,
   POD_MISSING_URGENT_WORKING_DAYS,
-  exceptionIssues,
-  haulierIssues,
-  inPlay,
-  podIssue,
-  shownTrip,
-  truckingShipmentFacts,
   workingDaysSince,
-  type IssueClock,
-} from "../lib/operationsFacts";
-import { attentionReasons } from "../lib/consignmentRules";
+  type SignalClock,
+} from "../lib/consignmentSignals";
 import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { TruckingExceptionRecord } from "../schemas/avizace.schema";
 
@@ -26,7 +21,7 @@ import type { TruckingExceptionRecord } from "../schemas/avizace.schema";
 const TODAY = "2026-11-18";
 /** 09:00 Prague (CET = UTC+1) */
 const MORNING = new Date("2026-11-18T08:00:00Z");
-const clock = (now = MORNING, holidays: string[] = []): IssueClock => ({ today: TODAY, now, holidays });
+const clock = (now = MORNING, holidays: string[] = []): SignalClock => ({ today: TODAY, now, holidays });
 const hoursAgo = (h: number, from = MORNING) => new Date(from.getTime() - h * 3_600_000);
 
 const consignment = (over: Partial<TruckingConsignmentRecord> = {}) =>
@@ -78,6 +73,13 @@ const exception = (over: Partial<TruckingExceptionRecord> = {}) =>
     ...over,
   }) as TruckingExceptionRecord;
 
+// The issues by family, as Shipments → Managers gets them of one consignment.
+const haulierIssues = (c: TruckingConsignmentRecord, t: TruckingTripRecord | null | undefined, at: SignalClock) =>
+  consignmentIssues(c, t, [], at).filter((i) => i.kind !== "pod_missing");
+const exceptionIssues = (c: TruckingConsignmentRecord, exceptions: TruckingExceptionRecord[] | undefined, at: SignalClock) =>
+  consignmentIssues(c, undefined, exceptions, at).filter((i) => i.kind !== "pod_missing");
+const podIssue = (c: TruckingConsignmentRecord, at: SignalClock) => consignmentIssues(c, undefined, [], at)[0] ?? null;
+
 describe("no haulier and the haulier not confirmed (the Consignments list's rules)", () => {
   it("says nothing when the trips were not read", () => {
     expect(haulierIssues(consignment(), undefined, clock())).toEqual([]);
@@ -95,7 +97,7 @@ describe("no haulier and the haulier not confirmed (the Consignments list's rule
   it("PLANNED up to the next working day: the transport order is not sent, since the trip was made", () => {
     const t = trip();
     expect(haulierIssues(consignment({ status: "PLANNED", tripId: "t1", pickupDate: "2026-11-19" }), t, clock())).toEqual([
-      { kind: "haulier_not_confirmed", text: "Pick-up on Thu 19.11. and the transport order is not sent", urgent: false, since: "2026-11-12T09:00:00.000Z" },
+      { kind: "order_not_sent", text: "Pick-up on Thu 19.11. and the transport order is not sent", urgent: false, since: "2026-11-12T09:00:00.000Z" },
     ]);
     expect(haulierIssues(consignment({ status: "PLANNED", tripId: "t1", pickupDate: TODAY }), t, clock())[0]).toMatchObject({
       text: "Pick-up today and the transport order is not sent",
@@ -128,7 +130,7 @@ describe("no haulier and the haulier not confirmed (the Consignments list's rule
 
   it("the next working day: on a Friday afternoon a Monday pick-up counts, and the weekend between", () => {
     // Fri 20 Nov 2026, 14:00 Prague.
-    const friday = (holidays: string[] = []): IssueClock => ({ today: "2026-11-20", now: new Date("2026-11-20T13:00:00Z"), holidays });
+    const friday = (holidays: string[] = []): SignalClock => ({ today: "2026-11-20", now: new Date("2026-11-20T13:00:00Z"), holidays });
     const t = trip({ orderSentAt: new Date("2026-11-19T10:00:00Z") });
     const far = { promisedDate: "2026-11-30" };
     const booked = (pickupDate: string, at = friday()) => haulierIssues(consignment({ pickupDate, ...far }), null, at);
@@ -152,7 +154,7 @@ describe("no haulier and the haulier not confirmed (the Consignments list's rule
     expect(booked("2026-11-24", friday(["2026-11-23"]))[0]).toMatchObject({ kind: "no_haulier", text: "Pick-up on Tue 24.11. and no trip" });
     expect(ordered("2026-11-24", friday(["2026-11-23"]))[0]!.text).toBe("Ordered, not confirmed by the haulier — pick-up on Tue 24.11.");
     // A public holiday: on Mon 16 Nov the next working day is Wed 18 (17 Nov).
-    const monday: IssueClock = { today: "2026-11-16", now: new Date("2026-11-16T13:00:00Z"), holidays: [] };
+    const monday: SignalClock = { today: "2026-11-16", now: new Date("2026-11-16T13:00:00Z"), holidays: [] };
     expect(haulierIssues(consignment({ pickupDate: "2026-11-18" }), null, monday)[0]).toMatchObject({ kind: "no_haulier", text: "Pick-up on Wed 18.11. and no trip", urgent: false });
     // Today and a passed day say so (User Council T6).
     expect(haulierIssues(consignment({ pickupDate: "2026-11-16" }), null, monday)[0]).toMatchObject({ text: "Pick-up today and no trip", urgent: true });
@@ -167,10 +169,10 @@ describe("no haulier and the haulier not confirmed (the Consignments list's rule
     expect(haulierIssues(consignment({ scope: "LTL", status: "ORDERED" }), trip({ orderSentAt: hoursAgo(30) }), clock())).toEqual([]);
   });
 
-  it("a rejected order: said whatever the day, urgent on the pick-up day; no longer once confirmed", () => {
+  it("a rejected order: urgent whatever the pick-up day (D7); no longer once confirmed", () => {
     const rejected = trip({ orderSentAt: hoursAgo(30), rejectedAt: new Date("2026-11-17T15:00:00Z") });
     expect(haulierIssues(consignment({ status: "ORDERED", tripId: "t1", pickupDate: "2026-11-24", promisedDate: "2026-11-26" }), rejected, clock())).toEqual([
-      { kind: "haulier_not_confirmed", text: "The haulier rejected the transport order", urgent: false, since: "2026-11-17T15:00:00.000Z" },
+      { kind: "haulier_not_confirmed", text: "The haulier rejected the transport order", urgent: true, since: "2026-11-17T15:00:00.000Z" },
     ]);
     expect(haulierIssues(consignment({ status: "ORDERED", tripId: "t1" }), rejected, clock())).toEqual([
       { kind: "haulier_not_confirmed", text: "The haulier rejected the transport order", urgent: true, since: "2026-11-17T15:00:00.000Z" },
@@ -233,50 +235,6 @@ describe("the worklist's same-day rules reach Shipments → Managers (Test Counc
     ]);
     expect(haulierIssues({ ...c, status: "PICKED_UP" }, changed, clock())).toEqual([]);
   });
-
-  it("says what the Consignments list says, word for word", () => {
-    const window = { ...consignment().pickup, windowTo: "2026-11-18T12:00" } as TruckingConsignmentRecord["pickup"];
-    const cases: [TruckingConsignmentRecord, TruckingTripRecord | null][] = [
-      [consignment(), null],
-      [consignment({ status: "PLANNED", tripId: "t1", pickupDate: "2026-11-19" }), trip()],
-      [consignment({ status: "ORDERED", tripId: "t1" }), trip({ orderSentAt: hoursAgo(20) })],
-      [consignment({ status: "ORDERED", tripId: "t1", pickupDate: "2026-11-19" }), trip({ orderSentAt: hoursAgo(20), orderChangedAt: hoursAgo(1), orderChanges: ["load"] })],
-      [confirmed({ pickup: window, promisedDate: TODAY, promisedTime: "10:00" }), t],
-      [confirmed({ pickupDate: "2026-11-13", promisedDate: "2026-11-16" }), t],
-    ];
-    for (const [c, tr] of cases) {
-      const list = attentionReasons(
-        {
-          cancelledAt: null,
-          tripId: c.tripId,
-          orderSentAt: tr?.orderSentAt ?? null,
-          confirmedAt: c.confirmedAt,
-          pickedUpAt: null,
-          deliveredAt: null,
-          podReceivedAt: null,
-          readyToBillAt: null,
-          status: c.status,
-          pickupDate: c.pickupDate,
-          promisedDate: c.promisedDate,
-          promisedTime: c.promisedTime,
-          serviceLevel: "D2",
-          belowFloor: false,
-          marginApproved: false,
-          marginCzk: 100,
-          tripRejectedAt: tr?.rejectedAt ?? null,
-          orderChanges: tr?.orderChangedAt ? tr.orderChanges : null,
-          scope: c.scope,
-          pickupTime: c.pickupTime,
-          pickupWindowTo: c.pickup.windowTo ?? null,
-        },
-        TODAY,
-        afternoon.now,
-      );
-      const cockpit = haulierIssues(c, tr, afternoon).map((i) => i.text);
-      expect(cockpit.length).toBeGreaterThan(0);
-      expect([...cockpit].sort()).toEqual([...list].sort());
-    }
-  });
 });
 
 describe("the trip a consignment is judged on", () => {
@@ -312,9 +270,9 @@ describe("delivery exceptions not closed", () => {
     expect(exceptionIssues(consignment(), [decided], clock())).toEqual([
       { kind: "failed_delivery", text: "Failed delivery: Nobody there — decided, not delivered yet", urgent: false, since: hoursAgo(5).toISOString() },
     ]);
-    // Delivered since: a decided exception not closed, after 24 h from the decision.
+    // Delivered since: a decided exception not closed, 1 working day after the decision.
     expect(exceptionIssues(consignment({ deliveredAt: hoursAgo(1) }), [decided], clock())).toEqual([]);
-    expect(exceptionIssues(consignment({ deliveredAt: hoursAgo(1) }), [{ ...decided, decidedAt: hoursAgo(30) }], clock())[0]).toMatchObject({
+    expect(exceptionIssues(consignment({ deliveredAt: hoursAgo(1) }), [{ ...decided, decidedAt: hoursAgo(50) }], clock())[0]).toMatchObject({
       kind: "exception_open",
       text: "Failed delivery: decided, not closed",
       urgent: false,
@@ -322,30 +280,55 @@ describe("delivery exceptions not closed", () => {
     expect(exceptionIssues(consignment(), [{ ...decided, closedAt: hoursAgo(1) }], clock())).toEqual([]);
   });
 
-  it("a failed delivery delivered since is an exception to decide like any other", () => {
-    const delivered = consignment({ deliveredAt: hoursAgo(5) });
-    expect(exceptionIssues(delivered, [exception({ kind: "FAILED_DELIVERY", failedReason: "ABSENT", createdAt: hoursAgo(23) })], clock())).toEqual([]);
-    expect(exceptionIssues(delivered, [exception({ kind: "FAILED_DELIVERY", failedReason: "ABSENT", createdAt: hoursAgo(30) })], clock())).toEqual([
-      { kind: "exception_open", text: "Failed delivery: not decided", urgent: false, since: hoursAgo(30).toISOString() },
+  it("a failed delivery delivered since is an exception to decide like any other; a refusal is fresh damage's rule", () => {
+    const delivered = consignment({ deliveredAt: hoursAgo(1) });
+    const failed = (over: Partial<TruckingExceptionRecord>) => exceptionIssues(delivered, [exception({ kind: "FAILED_DELIVERY", failedReason: "ABSENT", ...over })], clock());
+    expect(failed({ createdAt: hoursAgo(2) })).toEqual([]);
+    expect(failed({ createdAt: new Date("2026-11-16T12:00:00Z") })).toEqual([
+      { kind: "exception_open", text: "Failed delivery: not decided", urgent: false, since: "2026-11-16T12:00:00.000Z" },
     ]);
+    expect(failed({ createdAt: hoursAgo(2), failedReason: "REFUSED" })).toMatchObject([{ kind: "exception_open", urgent: false }]);
+    expect(failed({ createdAt: new Date("2026-11-16T12:00:00Z"), failedReason: "REFUSED_DAMAGED" })).toMatchObject([{ urgent: true }]);
   });
 
-  it("not decided: attention from 24 h, urgent from 48 h, in Trucking's line text", () => {
-    expect([EXCEPTION_ATTENTION_HOURS, EXCEPTION_URGENT_HOURS]).toEqual([24, 48]);
-    const at = (h: number, over: Partial<TruckingExceptionRecord> = {}) => exceptionIssues(consignment(), [exception({ createdAt: hoursAgo(h), ...over })], clock());
-    expect(at(23.9)).toEqual([]);
-    expect(at(24)).toEqual([{ kind: "exception_open", text: "Damage: not decided", urgent: false, since: hoursAgo(24).toISOString() }]);
-    expect(at(47.9)[0]!.urgent).toBe(false);
-    expect(at(48)[0]!.urgent).toBe(true);
-    expect(at(30, { kind: "WAITING_TIME", waitingMinutes: 45 })[0]!.text).toBe("Waiting time 45 min: not decided");
-    expect(at(30, { kind: "OTHER", description: "Pallet left at the gate" })[0]!.text).toBe("Pallet left at the gate: not decided");
+  // Wed 18 Nov; Tue 17 Nov is a public holiday, so Mon 16 Nov is 1 working day ago and Fri 13 Nov 2.
+  const on = (ymd: string) => new Date(`${ymd}T12:00:00Z`);
+
+  it("not decided: attention after 1 working day, urgent after 2, in Trucking's line text (D8)", () => {
+    expect([EXCEPTION_ATTENTION_WORKING_DAYS, EXCEPTION_URGENT_WORKING_DAYS]).toEqual([1, 2]);
+    const at = (createdAt: Date, over: Partial<TruckingExceptionRecord> = {}, when = clock()) => exceptionIssues(consignment(), [exception({ kind: "OVERAGE", createdAt, ...over })], when);
+    expect(at(hoursAgo(1))).toEqual([]);
+    // 45 hours ago, over the holiday: one working day.
+    expect(at(on("2026-11-16"))).toEqual([{ kind: "exception_open", text: "Overage: not decided", urgent: false, since: "2026-11-16T12:00:00.000Z" }]);
+    expect(at(on("2026-11-13"))[0]!.urgent).toBe(true);
+    // The company's own day off does not count.
+    expect(at(on("2026-11-13"), {}, clock(MORNING, ["2026-11-16"]))[0]!.urgent).toBe(false);
+    expect(at(on("2026-11-16"), { kind: "WAITING_TIME", waitingMinutes: 45 })[0]!.text).toBe("Waiting time 45 min: not decided");
+    expect(at(on("2026-11-16"), { kind: "OTHER", description: "Pallet left at the gate" })[0]!.text).toBe("Pallet left at the gate: not decided");
   });
 
-  it("decided and not closed: attention 24 h after the decision, never urgent; a closed one says nothing", () => {
-    const decided = (h: number) => exception({ decision: "ABSORB", createdAt: hoursAgo(200), decidedAt: hoursAgo(h) });
-    expect(exceptionIssues(consignment(), [decided(23)], clock())).toEqual([]);
-    expect(exceptionIssues(consignment(), [decided(100)], clock())).toEqual([
-      { kind: "exception_open", text: "Damage: decided, not closed", urgent: false, since: hoursAgo(100).toISOString() },
+  it("one recorded on a Friday evening is not chased over the weekend", () => {
+    const friday = exception({ kind: "OVERAGE", createdAt: new Date("2026-11-20T17:00:00Z") });
+    const at = (today: string) => exceptionIssues(consignment({ pickupDate: "2026-11-30", promisedDate: null }), [friday], { today, now: new Date(`${today}T08:00:00Z`), holidays: [] });
+    expect(at("2026-11-21")).toEqual([]);
+    expect(at("2026-11-22")).toEqual([]);
+    expect(at("2026-11-23")).toMatchObject([{ urgent: false }]);
+    expect(at("2026-11-24")).toMatchObject([{ urgent: true }]);
+  });
+
+  it("damage and a shortage: attention at once, urgent after 1 working day (D8)", () => {
+    expect(DAMAGE_URGENT_WORKING_DAYS).toBe(1);
+    for (const kind of ["DAMAGE", "SHORTAGE"] as const) {
+      expect(exceptionIssues(consignment(), [exception({ kind, createdAt: hoursAgo(1) })], clock())).toMatchObject([{ kind: "exception_open", urgent: false }]);
+      expect(exceptionIssues(consignment(), [exception({ kind, createdAt: on("2026-11-16") })], clock())).toMatchObject([{ urgent: true }]);
+    }
+  });
+
+  it("decided and not closed: attention 1 working day after the decision, never urgent; a closed one says nothing", () => {
+    const decided = (decidedAt: Date) => exception({ decision: "ABSORB", createdAt: hoursAgo(200), decidedAt });
+    expect(exceptionIssues(consignment(), [decided(hoursAgo(2))], clock())).toEqual([]);
+    expect(exceptionIssues(consignment(), [decided(on("2026-11-12"))], clock())).toEqual([
+      { kind: "exception_open", text: "Damage: decided, not closed", urgent: false, since: "2026-11-12T12:00:00.000Z" },
     ]);
     expect(exceptionIssues(consignment(), [exception({ createdAt: hoursAgo(100), decision: "ABSORB", decidedAt: hoursAgo(90), closedAt: hoursAgo(80) })], clock())).toEqual([]);
   });
@@ -432,10 +415,11 @@ describe("the jobs' facts", () => {
         { id: "a", ref: "TCZ2026000005", status: "Picked up", pickupDate: "2026-11-17", deliveryDate: "2026-11-20", issues: [] },
         { id: "b", ref: "TCZ2026000009", status: "Booked", pickupDate: "2026-11-25", deliveryDate: "2026-11-20", issues: [] },
       ],
+      cancelledRefs: [],
       updatesWaiting: 0,
       updatesFailed: 0,
     });
-    expect(facts[1]).toEqual({ shipmentId: "s3", consignments: [], updatesWaiting: 2, updatesFailed: 1 });
+    expect(facts[1]).toEqual({ shipmentId: "s3", consignments: [], cancelledRefs: [], updatesWaiting: 2, updatesFailed: 1 });
   });
 
   it("a part not read gives none of its issues or figures", () => {
@@ -445,6 +429,7 @@ describe("the jobs' facts", () => {
       {
         shipmentId: "s1",
         consignments: [expect.objectContaining({ status: "Delivered", issues: [expect.objectContaining({ kind: "pod_missing", urgent: true })] })],
+        cancelledRefs: [],
         updatesWaiting: null,
         updatesFailed: null,
       },
@@ -457,5 +442,18 @@ describe("the jobs' facts", () => {
     const c = consignment({ shipmentId: "s2", status: "POD_RECEIVED", deliveredAt: hoursAgo(80), podReceivedAt: hoursAgo(70) });
     const facts = truckingShipmentFacts({ ...base, consignments: [c], exceptions: [exception({ createdAt: hoursAgo(60) })] });
     expect(facts[0]).toMatchObject({ shipmentId: "s2", consignments: [{ status: "POD received", issues: [{ kind: "exception_open", text: "Damage: not decided", urgent: true }] }] });
+  });
+
+  it("a job whose consignments are all cancelled names them; one with another, or done, does not (D35)", () => {
+    const gone = (ref: string, shipmentId: string) => consignment({ id: ref, ref, shipmentId, status: "CANCELLED", cancelledAt: hoursAgo(5) });
+    const facts = truckingShipmentFacts({
+      ...base,
+      updates: new Map(),
+      consignments: [gone("TCZ2", "s1"), gone("TCZ1", "s1"), gone("TCZ3", "s2"), consignment({ id: "new", shipmentId: "s2" }), gone("TCZ4", "s3"), consignment({ id: "done", shipmentId: "s3", status: "READY_TO_BILL", deliveredAt: hoursAgo(80), podReceivedAt: hoursAgo(70), readyToBillAt: hoursAgo(60) })],
+    });
+    expect(facts.map((f) => [f.shipmentId, f.cancelledRefs, f.consignments.length])).toEqual([
+      ["s1", ["TCZ1", "TCZ2"], 0],
+      ["s2", [], 1],
+    ]);
   });
 });

@@ -38,7 +38,7 @@ import { clockApplies } from "./detentionClock";
 import { isCreditApproved } from "./fieldDefaults";
 import { NO_CLAIM_FACTS, claimSignals, type ClaimFacts } from "./managersCockpitClaims";
 import { workingDayEnd } from "./managersCockpitExtra";
-import { NO_HANDOVER_FACTS, handoverLine, handoverSignals, stepTwoWarehouseTagStays, truckingSaysLateDelivery, truckingSpeaksForRoad, type HandoverFacts } from "./managersCockpitHandover";
+import { NO_HANDOVER_FACTS, cancelledJobSignals, handoverLine, handoverSignals, stepTwoWarehouseTagStays, truckingSaysLateDelivery, truckingSpeaksForRoad, type HandoverFacts } from "./managersCockpitHandover";
 import { highLoadAbove, type TeamFacts } from "./managersCockpitTeam";
 import { personEmail } from "./shipmentEditRule";
 import { attentionFlags, workingDaysSince, type AttentionFacts, type AttentionRules, type AttentionShipment } from "./trackingAttention";
@@ -1188,6 +1188,7 @@ export function jobSignals(
     ...warehouseSignals(job, day).filter((s) => stepTwoWarehouseTagStays(s, job.id, handover)),
     ...(truckingSpeaksForRoad(job.id, handover) ? [] : roadSignals(job, timeline, day)),
     ...handoverSignals(job.id, handover, says),
+    ...(isTruckingJob(job) ? cancelledJobSignals(job.id, handover) : []),
     ...bolSignals(job, day),
     ...arrivalNoticeSignals(job, day.today, day.holidays),
     ...boxSignals(job, input.boxes ? (input.boxes.get(job.id) ?? []) : null, day.today, day.holidays),

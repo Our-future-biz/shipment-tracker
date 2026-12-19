@@ -1,20 +1,23 @@
 import { businessDay } from "../../../lib/businessDate";
 import { goChecklist, type GoChecklist } from "../lib/goChecklist";
+import { consignmentRepository } from "../repositories/consignment.repository";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { fuelIndexService } from "./fuelIndex.service";
 import { settingsService } from "./settings.service";
 
 /**
  * Ready for the go (Owl Council 3, step 8): the company's checklist read from what is set up now - the price lists
- * valid today, the service levels, the settings, the carrier conditions. Read only.
+ * valid today, the service levels, the settings, the carrier conditions - and from the
+ * dangerous goods waiting for their pick-up. Read only.
  */
 export async function goChecklistOf(companyId: string, now = new Date()): Promise<GoChecklist> {
   const day = businessDay(now);
-  const [sell, buy, settings, fuel] = await Promise.all([
+  const [sell, buy, settings, fuel, adrWaiting] = await Promise.all([
     tariffRepository.list(companyId, { side: "SELL", scope: "FTL" }),
     tariffRepository.list(companyId, { side: "BUY", scope: "FTL" }),
     settingsService.get(companyId),
     fuelIndexService.list(companyId),
+    consignmentRepository.adrBeforePickup(companyId),
   ]);
   const binding = await tariffRepository.bindingOn(
     companyId,
@@ -33,6 +36,7 @@ export async function goChecklistOf(companyId: string, now = new Date()): Promis
     settings: { savedAt: settings.updatedAt, savedBy: settings.updatedBy },
     carrierConditions: !!settings.carrierConditions?.text?.trim(),
     adrAdviser: !!settings.adrSafetyAdviser?.name?.trim(),
+    adrWaiting,
     emailConfigured: settings.emailConfigured,
     fuelByIndex: binding.some((v) => v.input.surcharges.some((x) => x.code === "FUEL" && x.calc === "FUEL_INDEX")),
     fuelIndexSet: fuel.some((m) => m.month === day.slice(0, 7)),

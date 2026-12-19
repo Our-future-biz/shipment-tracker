@@ -10,6 +10,7 @@ import {
   WAREHOUSE_SAME_MEANING,
   handoverFactsOf,
   handoverLine,
+  cancelledJobSignals,
   handoverSignals,
   saidByTheJob,
   stepTwoWarehouseTagStays,
@@ -36,6 +37,7 @@ const record = (ref: string, signals: { text: string; urgent: boolean }[]) => ({
 const truckingJob = (shipmentId: string, consignments: TruckingShipmentFacts["consignments"] = [], over: Partial<TruckingShipmentFacts> = {}): TruckingShipmentFacts => ({
   shipmentId,
   consignments,
+  cancelledRefs: [],
   updatesWaiting: 0,
   updatesFailed: 0,
   ...over,
@@ -117,6 +119,8 @@ describe("the tags", () => {
       "attention 252 road tracking · Trucking · TCZ00032: Delivered 3 working days ago — POD missing",
       "attention 252 road tracking · Trucking · TCZ00032: Damage: not decided",
     ]);
+    // Each leads to its consignment (Council Outlay 16, D4); the warehouse's lead nowhere of their own.
+    expect(tags.every((t) => !!t.consignmentId)).toBe(true);
   });
 
   it("are none for a job a module has nothing of, and none of a module that was not read", () => {
@@ -160,6 +164,18 @@ describe("no two tags of one meaning", () => {
       expect(truckingSpeaksForRoad("id-2", read([], [inPlay]))).toBe(false);
       expect(truckingSpeaksForRoad("id-1", read())).toBe(false);
       expect(truckingSpeaksForRoad("id-1", read([], [truckingJob("id-1", [], { updatesWaiting: 2 })]))).toBe(false);
+    });
+
+    it("is Trucking's on a job whose consignments are all cancelled, and it says so (D35)", () => {
+      const facts = read([], [truckingJob("id-1", [], { cancelledRefs: ["TCZ00031"] }), truckingJob("id-2", [], { cancelledRefs: ["TCZ00032", "TCZ00033"] })]);
+      expect(truckingSpeaksForRoad("id-1", facts)).toBe(true);
+      expect(show(cancelledJobSignals("id-1", facts))).toEqual(["attention 252 road tracking · Trucking · TCZ00031: consignment cancelled, job still open"]);
+      expect(cancelledJobSignals("id-2", facts).map((s) => s.text)).toEqual(["Trucking · TCZ00032, TCZ00033: consignments cancelled, job still open"]);
+      expect(cancelledJobSignals("id-3", facts)).toEqual([]);
+      // Not read whole: the job's own timeline speaks, as on any job.
+      const partly = handoverFactsOf(answer([]), truckingAnswer([truckingJob("id-1", [], { cancelledRefs: ["TCZ00031"] })], ["Trucking's trips"], { issuesRead: false }));
+      expect(truckingSpeaksForRoad("id-1", partly)).toBe(false);
+      expect(cancelledJobSignals("id-1", partly)).toEqual([]);
     });
 
     it("stays step 2's when Trucking could not be read, did not answer in time, or could not read its issues: the fallback", () => {

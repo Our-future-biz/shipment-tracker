@@ -19,27 +19,39 @@ export interface CameFrom {
 const segmentsOf = (href: string) => href.replace(/\?.*$/, "").split("/").filter(Boolean);
 
 // Pages that sit where a section's records do without being one: /shipments/managers is the
-// managers' cockpit, not a shipment called "managers".
-const OWN_PAGES: Record<string, ReadonlySet<string>> = { shipments: new Set(["managers"]) };
+// managers' cockpit, not a shipment called "managers". Trucking's, /trucking/managers, sits beside
+// its consignments (/trucking/consignments/<id>).
+const MANAGERS_PAGE: ReadonlySet<string> = new Set(["managers"]);
+const OWN_PAGES: Record<string, ReadonlySet<string>> = { shipments: MANAGERS_PAGE, trucking: MANAGERS_PAGE };
+/** The module a section belongs to: "trucking" of "trucking/consignments". */
+const moduleOf = (section: string) => section.split("/")[0]!;
 const isOwnPage = (section: string, href: string) => {
   const [first, second] = segmentsOf(href);
-  return first === section && !!second && !!OWN_PAGES[section]?.has(second);
+  return first === moduleOf(section) && !!second && !!OWN_PAGES[first]?.has(second);
 };
 
 /** The id of the `section` record a page shows (/customers/<id>/), or null for any other page. */
 export function recordIdOf(section: string, href: string): string | null {
-  const [first, id] = segmentsOf(href);
-  return first === section && id && !isOwnPage(section, href) ? id : null;
+  const path = section.split("/");
+  const segments = segmentsOf(href);
+  const id = segments[path.length];
+  return path.every((part, i) => segments[i] === part) && id && !isOwnPage(section, href) ? id : null;
 }
 
 // What to remember after moving from `previous` to `current`. Only opening a record's page changes
 // it. Coming from the section's own list or another of its records there is nothing to offer beyond
 // the link to the list; moving within the same record's page keeps what was noted when it opened.
 // A page of its own under the section (Shipments' Managers) is a place to go back to like any other.
+// Another kind of record of the same module (a consignment's trip) is a step aside: coming back from
+// it to the same record keeps the note.
 export function nextCameFrom(section: string, stored: CameFrom | null, previous: string | null, current: string): CameFrom | null {
   const id = recordIdOf(section, current);
   if (!id || previous === null) return stored;
-  if (segmentsOf(previous)[0] === section && !isOwnPage(section, previous)) return recordIdOf(section, previous) === id ? stored : null;
+  const [first, second] = segmentsOf(previous);
+  if (first === moduleOf(section) && !isOwnPage(section, previous)) {
+    const beside = !!second && recordIdOf(section, previous) === null;
+    return (beside ? stored?.id : recordIdOf(section, previous)) === id ? stored : null;
+  }
   return { id, href: previous };
 }
 
@@ -102,7 +114,8 @@ function cameFromStore(section: string, key: string) {
 
 export const customerCameFrom = cameFromStore("customers", "customers:came-from");
 export const shipmentCameFrom = cameFromStore("shipments", "shipments:came-from");
-const STORES = [customerCameFrom, shipmentCameFrom];
+export const consignmentCameFrom = cameFromStore("trucking/consignments", "trucking-consignments:came-from");
+const STORES = [customerCameFrom, shipmentCameFrom, consignmentCameFrom];
 
 let lastHref: string | null = null;
 

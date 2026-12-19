@@ -20,6 +20,7 @@ import { LINK_BTN, LINK_BTN_PRIMARY } from "../../_lib/linkButtons";
 import { CONSIGNMENT_STATUS_CHIP, STAMP_LABELS, consignmentActions, haulierHitText, consignmentLifecycle, jobCostsHref, reasonsBesideNotices, stampOf, statusRank, tripHref, type ActionState } from "../../_lib/consignments";
 import { isExceptionOpen, offersHaulierExtra } from "../../_lib/exceptions";
 import { internalPriceShown } from "../../_lib/internalBilling";
+import { useConsignmentCameFrom } from "../../_lib/consignmentCameFrom";
 import { podWait } from "../../_lib/podMissing";
 import { eventsNotIn } from "../../_lib/trips";
 import { POD_TO_CHECK_PREFIX, haulierPodWord, hubNotedDamage, podCheckText } from "../../_lib/podCheck";
@@ -108,6 +109,7 @@ interface ConsignmentViewProps {
 export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const toast = useToast();
   const { user } = useAuth();
+  const cameFrom = useConsignmentCameFrom(consignmentId);
   const { settings } = useTruckingSettings();
   const { consignment: c, isLoading, error, update, cancel, returnToSender, undoReturn, stopTimes, approveMargin, promiseTold, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
   // A cancelled consignment keeps the trip cancelled with it, for its lifecycle and History.
@@ -215,7 +217,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const internalDepartment = c.department || "another department";
   const handleExceptionAction = (exception: DeliveryException, action: ExceptionAction) => setDialog({ kind: "exception", action, exception });
   // The POD to check has its own line with the button below.
-  const otherAttention = reasonsBesideNotices(c).filter((r) => !r.startsWith(POD_TO_CHECK_PREFIX));
+  const otherAttention = reasonsBesideNotices(c).filter((r) => !r.startsWith(POD_TO_CHECK_PREFIX) && r !== podWaiting?.text);
   const podDoc = documents.find((d) => d.kind === "POD");
   const hubDamage = c.scope === "LTL" && hubNotedDamage(c.warehouseExceptions ?? []);
   const podToCheck = c.status !== "CANCELLED" && !!c.podReceivedAt && !c.podCheck;
@@ -226,7 +228,15 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex min-w-[240px] flex-1 items-start gap-2">
             <div className="min-w-0">
-<BackLink href={LIST_HREF} className="mb-1">Consignments</BackLink>
+              <div className="mb-1 flex flex-wrap items-center gap-x-2">
+                {cameFrom && (
+                  <>
+                    <BackLink href={cameFrom.href}>{cameFrom.label}</BackLink>
+                    <span aria-hidden className="text-[13px] text-slate-300">·</span>
+                  </>
+                )}
+                <BackLink href={LIST_HREF} arrow={!cameFrom}>Consignments</BackLink>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className={`${PAGE_TITLE} ${REF}`}>{c.ref}</h1>
                 <TruckingStatusChip chip={CONSIGNMENT_STATUS_CHIP[c.status]} />

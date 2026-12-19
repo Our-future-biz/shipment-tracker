@@ -41,6 +41,8 @@ describe("avizace", () => {
     expect(avizaceNeeded(consignment())).toBe(false);
     const b2c = consignment({ load: load({ b2c: true }) });
     expect(avizaceNeeded(b2c)).toBe(true);
+    // Back to the sender: nobody is told of that delivery.
+    expect(avizaceNeeded({ ...b2c, returned: {} as never })).toBe(false);
     const marked = consignment({ delivery: { ...consignment().delivery, avizaceRequired: true } });
     expect(avizacePending(marked)).toBe(true);
     expect(avizacePending({ ...marked, avizace: cleanAvizace({ channel: "PHONE", contact: "Eva", agreedFrom: null, agreedTo: null, note: "" }, new Date(), "Jana") })).toBe(false);

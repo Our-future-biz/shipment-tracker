@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { OpsCockpitRow, OpsCockpitTiles } from "@/hooks/useShipmentsManagersCockpit";
 import { shipmentsManagersHref } from "./cockpitAddress";
+import { CARD_TAG_LIMIT, notKnownText, showingLabel, tagsShown } from "@/components/cockpit/signals";
 import {
-  CARD_TAG_LIMIT,
   EMPTY_WITH_SIGNAL,
   SIGNAL_FAMILIES,
   LOAD_FAILED,
@@ -13,12 +13,9 @@ import {
   isAnswerLoading,
   listWithSignal,
   loadFailedText,
-  notKnownText,
   serverCard,
-  showingLabel,
   signalFigure,
   signalOf,
-  tagsShown,
   windowWithSignal,
   type SignalFamily,
 } from "./cockpitSignals";

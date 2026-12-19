@@ -27,6 +27,7 @@ import type {
   ConsignmentFields,
   ConsignmentListItem,
   ConsignmentNotice,
+  ConsignmentScope,
   ConsignmentStatus,
   ConsignmentView,
   HubAddress,
@@ -51,8 +52,9 @@ import { isScreeningHit } from "../../../lib/screening";
 import { haulierHit, hitWords, screeningsOf } from "./screeningRead";
 import { coverRefusal } from "../lib/cover";
 import { tripCoverOf } from "./cover.service";
+import { signalFactsOf } from "./signalFacts.service";
 import { promisedHourOf } from "../lib/settingsRules";
-import { nextWorkingDay } from "../../../lib/workingDays";
+import { addWorkingDays, nextWorkingDay } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
 import type { Actor } from "../../../lib/rbac";
 import { sameSalesReference } from "../../../lib/salesReference";
@@ -96,7 +98,9 @@ import {
   type ConsignmentFacts,
   type PodCheckValues,
 } from "../lib/consignmentRules";
-import { chargedExceptionsCzk, detail, eventItem, factsOf, listItem, moneyOf, type BookingMoney } from "../lib/consignmentView";
+import { chargedExceptionsCzk, detail, eventItem, factsOf, judgedItem, moneyOf, type BookingMoney } from "../lib/consignmentView";
+import type { ConsignmentSignal } from "../lib/consignmentSignals";
+import type { ScreeningRead } from "../lib/haulierScreening";
 import { internalRepository } from "../repositories/internal.repository";
 import { unreversed } from "../lib/internalBilling";
 import { haulierClaims, type ClaimTarget } from "../lib/haulierClaims";
@@ -104,7 +108,7 @@ import { buyCosts, consignmentSourceRef, differenceLabel, internalSourceRef, leg
 import { departmentPlan, isInternalDepartment, ROAD_DEPARTMENT, type DepartmentPlan } from "../lib/internalRules";
 import { avizacePending, exceptionItem, exceptionLineText, podMissing } from "../lib/avizaceRules";
 import { exceptionNoticeOf } from "../lib/exceptionNotice";
-import { cleanLtlChoice, hubPlace, LEG_SEQ, legEnds, legKindsFor, ltlPromise, ltlStampRefusal, ltlStatus, type LtlChoice } from "../lib/ltlRules";
+import { cleanLtlChoice, hubPlace, LEG_SEQ, legEnds, legKindsFor, ltlPromise, ltlStampRefusal, ltlStatus, type LtlChoice, hubIsSet } from "../lib/ltlRules";
 import { ltlFactsOf, ltlLegsOf } from "../lib/ltlView";
 import { isPriced, promise, roundToStep, showPostcode } from "../lib/rateEngine";
 import { fuelLabel } from "../../../lib/roadLines";
@@ -258,6 +262,8 @@ export interface ConsignmentListQuery {
   view?: ConsignmentView;
   search?: string;
   shipmentId?: string;
+  /** FTL or LTL only (Trucking → Managers' switch); both when left out */
+  scope?: ConsignmentScope;
   /** 1-based; the worklist is listed a page at a time (Owl Council 3, T4) */
   page?: number;
   pageSize?: number;
@@ -570,13 +576,14 @@ class ConsignmentService {
     const screening = screened ? { customer: screened.get(c.customerId), haulier: liveShown ? screened.get(liveShown.haulierCustomerId) : undefined, haulierName: liveShown?.haulierName ?? "" } : undefined;
     // What the New exception and Decide dialogs ask, by the rules the exceptions are recorded and decided by: worked out
     // here, with the page they open from.
-    const [noShow, shownExceptions, more, internalPrice] = await Promise.all([
+    const [noShow, shownExceptions, more, internalPrice, facts] = await Promise.all([
       noShowChoice(actor.companyID, c),
       Promise.all(
         exceptions.map(async (e) => ({ ...exceptionItem(e), claimAgainst: e.decision === "PENDING" && !e.closedAt ? await claimAgainstShown(actor.companyID, c, e) : null })),
       ),
       this.bookingMoney(actor.companyID, [c], legs, ltl?.tripOf ?? new Map()),
       this.internalPrice(c),
+      signalFactsOf(actor.companyID, [c], () => shownTrip, settings, holidays),
     ]);
     const page = detail(
       c,
@@ -603,6 +610,7 @@ class ConsignmentService {
       holidays,
       screening,
       more,
+      facts.of(c.id),
     );
     // "Not sent to the job" in its Needs attention, as the list has it.
     const [shown] = await addUnsentReasons(actor.companyID, [{ ...page, noShowChoice: noShow, internalPrice }]);
@@ -615,12 +623,29 @@ class ConsignmentService {
    * weekends and statutory holidays still count (lib/workingDays).
    */
   private async holidaysAround(companyId: string, day: string): Promise<string[]> {
+    return (await this.holidaysRead(companyId, day)) ?? [];
+  }
+
+  /** The same days, null when they cannot be read: Trucking → Managers says so. */
+  private async holidaysRead(companyId: string, day: string): Promise<string[] | null> {
     try {
       return await czHolidays(companyId, addDays(day, -HOLIDAY_WINDOW_DAYS), addDays(day, 14));
     } catch (err) {
       log.warn("trucking: company holidays not read", { error: err instanceof Error ? err.message : String(err) });
-      return [];
+      return null;
     }
+  }
+
+  /**
+   * Every consignment in work (inWork) with its list row and the signals its "Needs attention" says, for Trucking →
+   * Managers (Council Outlay 16, step 2). Read by the list's own code, so the cockpit's figures are the list's. Nothing is
+   * written: the departments are not refreshed from Shipments as the list does, and "Not sent to the job" is not added
+   * (the cockpit counts it on a line of its own).
+   */
+  async judgedInWork(actor: Actor, scope?: ConsignmentScope): Promise<JudgedInWork> {
+    const day = today();
+    const rows = await consignmentRepository.inWork(actor.companyID, { scope }, STALE_PENDING_MINUTES);
+    return { day, ...(await this.judgedItems(actor, rows, day)) };
   }
 
   /**
@@ -633,7 +658,7 @@ class ConsignmentService {
     const page = Math.max(Math.trunc(Number(q.page)) || 1, 1);
     if (q.shipmentId && !isUuid(q.shipmentId)) return { consignments: [], counts: emptyCounts(), total: 0, page, pageSize };
     const companyId = actor.companyID;
-    const filter: WorklistFilter = { status: q.status, shipmentId: q.shipmentId, search: (q.search ?? "").trim().slice(0, 100) };
+    const filter: WorklistFilter = { status: q.status, shipmentId: q.shipmentId, scope: q.scope, search: (q.search ?? "").trim().slice(0, 100) };
     const found = await consignmentRepository.inWork(companyId, filter, STALE_PENDING_MINUTES);
     // Before the POD a consignment follows its job's department as Shipments has it now (C7).
     const inWork = (await this.refreshDepartments(actor, found, { warn: false })) ? await consignmentRepository.inWork(companyId, filter, STALE_PENDING_MINUTES) : found;
@@ -659,17 +684,27 @@ class ConsignmentService {
 
   /** The list rows of these consignments, with what the views need beside them (ViewFlags). */
   private async listItems(actor: Actor, rows: TruckingConsignmentRecord[], day: string): Promise<{ items: ConsignmentListItem[]; flags: ViewFlags }> {
+    const { judged, flags } = await this.judgedItems(actor, rows, day);
+    // Job updates that failed or wait too long need attention too.
+    return { items: await addUnsentReasons(actor.companyID, judged.map((j) => j.item)), flags };
+  }
+
+  /** The same rows with their signals (lib/consignmentSignals), and what was read of the sanctions screening and the holidays. */
+  private async judgedItems(actor: Actor, rows: TruckingConsignmentRecord[], day: string): Promise<Omit<JudgedInWork, "day">> {
     const companyId = actor.companyID;
     const tripIds = [...new Set(rows.map((r) => r.tripId).filter((x): x is string => !!x))];
-    const [trips, settings, ltl, openExceptions, real, extraHolidays] = await Promise.all([
+    const [trips, settings, ltl, exceptions, real, holidays] = await Promise.all([
       tripRepository.findMany(companyId, tripIds),
       settingsService.get(companyId),
       this.ltlContext(companyId, rows.filter((r) => r.scope === "LTL").map((r) => r.id)),
-      exceptionRepository.openCounts(companyId, rows.map((r) => r.id)),
+      exceptionRepository.openFor(companyId, rows.map((r) => r.id)),
       consignmentRepository.legRealCosts(companyId, rows.map((r) => r.id)),
       // Company holidays of the last weeks ("POD missing" in working days) and the next two (the next working day, R3).
-      this.holidaysAround(companyId, day),
+      this.holidaysRead(companyId, day),
     ]);
+    const extraHolidays = holidays ?? [];
+    const exceptionsOf = new Map<string, typeof exceptions>();
+    for (const e of exceptions) exceptionsOf.set(e.consignmentId, [...(exceptionsOf.get(e.consignmentId) ?? []), e]);
     const tripOf = new Map([...trips.map((t) => [t.id, t] as const), ...ltl.tripOf]);
     const tripFor = (c: TruckingConsignmentRecord) => (c.scope === "LTL" ? currentTrip(c.id, ltl.legs, ltl.tripOf) : c.tripId ? (tripOf.get(c.tripId) ?? null) : null);
     // The sanctions screening of the customers and their hauliers, asked before the pick-up (Owl Council 3, C7).
@@ -683,15 +718,21 @@ class ConsignmentService {
     const now = new Date();
     const flags: ViewFlags = {
       nextWorkingDay: nextWorkingDay(day, extraHolidays),
+      soon: addWorkingDays(day, SOON_WORKING_DAYS, extraHolidays),
       minutes: businessMinutes(now),
       podMissing: new Set(rows.filter((c) => podMissing(c, day, extraHolidays)).map((c) => c.id)),
       avizacePending: new Set(rows.filter(avizacePending).map((c) => c.id)),
       selfDelivered: new Set(rows.filter((c) => c.scope === "LTL" && c.selfDelivered).map((c) => c.id)),
     };
-    const more = await this.bookingMoney(companyId, rows, ltl.legs, ltl.tripOf);
-    const listed = rows.map((c) => listItem(c, tripFor(c), settings.marginFloor, day, now, ltl.legs, openExceptions.get(c.id) ?? 0, real, extraHolidays, screeningFor(c), more));
-    // Job updates that failed or wait too long need attention too.
-    return { items: await addUnsentReasons(companyId, listed), flags };
+    const [more, facts] = await Promise.all([this.bookingMoney(companyId, rows, ltl.legs, ltl.tripOf), signalFactsOf(companyId, rows, tripFor, settings, extraHolidays)]);
+    const judged = rows.map((c) => judgedItem(c, tripFor(c), settings.marginFloor, day, now, ltl.legs, exceptionsOf.get(c.id) ?? [], real, extraHolidays, screeningFor(c), more, facts.of(c.id)));
+    const haulierOf = new Map(rows.flatMap((c) => {
+      const trip = tripFor(c);
+      return trip && !trip.cancelledAt ? [[c.id, trip.haulierCustomerId] as const] : [];
+    }));
+    // Groupage can be planned only with our warehouse's address (ltl.service): how many wait for it.
+    const ltlWithoutHub = hubIsSet(settings.hub) ? 0 : rows.filter((c) => c.scope === "LTL" && !c.cancelledAt && !c.deliveredAt).length;
+    return { judged, flags, screenings, haulierOf, holidaysKnown: holidays !== null, claimsKnown: facts.claimsKnown, ltlWithoutHub };
   }
 
   // ---- pricing -----------------------------------------------------------------------------------
@@ -2822,6 +2863,8 @@ const DELIVERED_OR_LATER: ConsignmentStatus[] = ["DELIVERED", "POD_RECEIVED", "R
 export interface ViewFlags {
   /** The first working day after today (a Friday: Monday) - "Pick-ups next working day" (R3) */
   nextWorkingDay?: string;
+  /** The last day of "soon": two working days ahead (a Friday: Tuesday), for the ADR and Express tiles (Council Outlay 16, D3) */
+  soon?: string;
   /** Prague clock now, minutes since midnight: an Express hour passed today is late (R5 · S2) */
   minutes?: number;
   /** Delivered more than 2 working days ago without POD */
@@ -2832,7 +2875,33 @@ export interface ViewFlags {
   selfDelivered: ReadonlySet<string>;
 }
 
+/** How far ahead the ADR and Express tiles look (D3): far enough to find another truck. */
+export const SOON_WORKING_DAYS = 2;
+
+/** Every consignment in work as the list shows it, with its signals and what they were read from. */
+export interface JudgedInWork {
+  /** The Prague day judged by */
+  day: string;
+  judged: { item: ConsignmentListItem; signals: ConsignmentSignal[] }[];
+  flags: ViewFlags;
+  /** The sanctions screening of the customers and hauliers asked before the pick-up, by company id */
+  screenings: ReadonlyMap<string, ScreeningRead>;
+  /** The haulier (company id) of each consignment's trip */
+  haulierOf: ReadonlyMap<string, string>;
+  /** False when the cargo claims of the jobs could not be read: none is said */
+  claimsKnown: boolean;
+  /** LTL consignments not delivered that nobody can plan: our warehouse's address is not set */
+  ltlWithoutHub: number;
+  /** False when the company's own days off could not be read: weekends and public holidays only */
+  holidaysKnown: boolean;
+}
+
+const ON_THE_ROAD: readonly ConsignmentStatus[] = ["PICKED_UP", "ON_LINEHAUL", "OUT_FOR_DELIVERY"];
+
 const NO_FLAGS: ViewFlags = { podMissing: new Set(), avizacePending: new Set(), selfDelivered: new Set() };
+
+/** Not picked up, and its pick-up is at most two working days ahead (one whose day has passed too). */
+const pickupSoon = (i: ConsignmentListItem, flags: ViewFlags) => !!flags.soon && i.pickupDate <= flags.soon && BEFORE_PICKUP.includes(i.status);
 
 /** Whether a consignment is in a worklist view. */
 export function inView(i: ConsignmentListItem, view: ConsignmentView, day: string, flags: ViewFlags = NO_FLAGS): boolean {
@@ -2869,6 +2938,14 @@ export function inView(i: ConsignmentListItem, view: ConsignmentView, day: strin
       // has gone and no truck is ordered - no trip yet, or its transport order not sent. Groupage the
       // customer brings in gets no pick-up truck, so ordering one cannot clear it: it is not counted.
       return i.pickupDate < day && (i.status === "BOOKED" || i.status === "PLANNED") && !flags.selfDelivered.has(i.id);
+    case "onRoad":
+      return ON_THE_ROAD.includes(i.status);
+    case "atWarehouse":
+      return i.status === "AT_HUB";
+    case "adrSoon":
+      return i.adr && pickupSoon(i, flags);
+    case "expressSoon":
+      return !!i.serviceLevel?.startsWith("EXP_") && pickupSoon(i, flags);
   }
 }
 

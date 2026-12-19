@@ -29,8 +29,9 @@ describe("a haulier's sanctions screening", () => {
 
   it("Needs attention names the customer and the haulier before the pick-up", () => {
     expect(screeningReasons({ customer: "none", haulier: "match", haulierName: "Bravo" })).toEqual([
-      "Customer: not screened against the sanctions lists",
-      "Bravo: its sanctions screening found a match",
+      { text: "Customer: not screened against the sanctions lists", hit: false },
+      // A match stops the order: urgent, and in the cards of Trucking → Managers.
+      { text: "Bravo: its sanctions screening found a match", hit: true },
     ]);
     expect(screeningReasons({ customer: "clear", haulier: "unread", haulierName: "Bravo" })).toEqual([]);
     expect(screeningReasons(undefined)).toEqual([]);
@@ -44,8 +45,8 @@ describe("a haulier's sanctions screening", () => {
     expect(issue!.message).not.toMatch(/year/);
     expect(screeningStop("changed", "Bravo")).toBeNull();
     expect(screeningReasons({ customer: "changed", haulier: "due", haulierName: "Bravo" })).toEqual([
-      "Customer: its name, VAT number or country changed after its sanctions screening",
-      "Bravo: its sanctions screening is over a year old",
+      { text: "Customer: its name, VAT number or country changed after its sanctions screening", hit: false },
+      { text: "Bravo: its sanctions screening is over a year old", hit: false },
     ]);
   });
 

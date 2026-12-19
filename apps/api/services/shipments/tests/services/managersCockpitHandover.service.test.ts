@@ -26,7 +26,7 @@ const WAREHOUSE = {
   ],
   notKnown: [],
 };
-const TRUCKING = { shipments: [{ shipmentId: "id-2", consignments: [], updatesWaiting: 0, updatesFailed: 2 }], notKnown: [], issuesRead: true, updatesRead: true };
+const TRUCKING = { shipments: [{ shipmentId: "id-2", consignments: [], cancelledRefs: [], updatesWaiting: 0, updatesFailed: 2 }], notKnown: [], issuesRead: true, updatesRead: true };
 const ask = (now = NOW, ids = IDS, companyId = COMPANY) => handoverFacts(ids, { companyId, now });
 /** Lets the answers' bookkeeping (kept, or forgotten once they failed) run. */
 const settle = () => new Promise((done) => setTimeout(done, 0));

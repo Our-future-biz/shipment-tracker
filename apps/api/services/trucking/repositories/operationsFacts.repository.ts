@@ -1,37 +1,27 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import { truckingConsignmentTable, type TruckingConsignmentRecord } from "../schemas/truckingConsignment.schema";
-import { truckingExceptionTable, type TruckingExceptionRecord } from "../schemas/avizace.schema";
 import { truckingOutboxTable } from "../schemas/truckingOutbox.schema";
 
 // The grouped reads of Shipments → Managers' Trucking facts (services/operationsFacts.service.ts):
 // one statement per family for all the jobs asked. Read only. The legs and trips come from the
-// neighbours' repositories (legRepository.forConsignments, tripRepository.findMany).
+// neighbours' repositories (legRepository.forConsignments, tripRepository.findMany, exceptionRepository.openFor).
 
 const c = truckingConsignmentTable;
-const e = truckingExceptionTable;
 const o = truckingOutboxTable;
 
 class OperationsFactsRepository {
   /**
-   * The jobs' consignments not cancelled (live rows), the ones still in play among them (lib/operationsFacts.ts inPlay).
+   * The jobs' consignments (live rows); which are still in play is lib/operationsFacts.ts inPlay's to say.
    * Ready to bill ones too: one with a delivery exception still open stays in play, as on the Trucking worklist.
+   * Cancelled ones too: a job left with nothing else is said so (D35).
    */
   async consignmentsOf(companyId: string, shipmentIds: string[]): Promise<TruckingConsignmentRecord[]> {
     if (!shipmentIds.length) return [];
     return db
       .select()
       .from(c)
-      .where(and(eq(c.companyId, companyId), inArray(c.shipmentId, shipmentIds), isNull(c.deletedAt), isNull(c.cancelledAt)));
-  }
-
-  /** The delivery exceptions of these consignments not closed (the partial index trucking_exception_open_idx). */
-  async openExceptions(companyId: string, consignmentIds: string[]): Promise<TruckingExceptionRecord[]> {
-    if (!consignmentIds.length) return [];
-    return db
-      .select()
-      .from(e)
-      .where(and(eq(e.companyId, companyId), inArray(e.consignmentId, consignmentIds), isNull(e.closedAt), isNull(e.deletedAt)));
+      .where(and(eq(c.companyId, companyId), inArray(c.shipmentId, shipmentIds), isNull(c.deletedAt)));
   }
 
   /**

@@ -556,7 +556,7 @@ describe("Shipments → Managers' reads", () => {
       ],
       notKnown: [],
     };
-    const truckingAnswer = { shipments: [{ shipmentId: "id-1", consignments: [consignment("TCZ00031", [issue()])], updatesWaiting: 1, updatesFailed: 0 }], notKnown: [], issuesRead: true, updatesRead: true };
+    const truckingAnswer = { shipments: [{ shipmentId: "id-1", consignments: [consignment("TCZ00031", [issue()])], cancelledRefs: [], updatesWaiting: 1, updatesFailed: 0 }], notKnown: [], issuesRead: true, updatesRead: true };
     const byJob = (c: Awaited<ReturnType<typeof managersCockpitService.cockpit>>) =>
       [...c.urgent.rows, ...c.attention.rows].map((r) => [r.jobNumber, r.tags.map((t) => t.text)]);
 

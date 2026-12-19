@@ -1,0 +1,95 @@
+import log from "encore.dev/log";
+import { shipments } from "~encore/clients";
+import type { TruckingSettings } from "../interfaces/interfaces";
+import { BEFORE_PICKUP } from "../lib/consignmentRules";
+import type { JobClaimFact } from "../lib/consignmentSignals";
+import { vettedProfile } from "../lib/haulierRules";
+import { safetyAdviserNamed } from "../lib/settingsRules";
+import { adrStops, waitingStops, type ReadFacts } from "../lib/signalFacts";
+import { exceptionRepository } from "../repositories/exception.repository";
+import { haulierRepository } from "../repositories/haulier.repository";
+import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
+import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
+import { toProfile } from "./haulier.service";
+
+// What the signal rule needs beside the consignments' own rows (Council Outlay 16, step 3): what stops
+// dangerous goods, the waiting times recorded and the open cargo claims of the jobs. READ ONLY. Each is
+// asked only for the consignments it can concern, so a list with none of them reads nothing more.
+
+/** As many consignments as _internalTruckingCargoClaims takes at once. */
+const CLAIMS_PER_CALL = 500;
+
+type TripOf = (c: TruckingConsignmentRecord) => TruckingTripRecord | null;
+
+async function adrStopsOf(companyId: string, rows: TruckingConsignmentRecord[], liveTrip: TripOf, settings: TruckingSettings): Promise<Map<string, string[]>> {
+  const adr = rows.filter((c) => c.load.adr && !c.cancelledAt && BEFORE_PICKUP.includes(c.status));
+  if (!adr.length) return new Map();
+  const [profiles, documents] = await Promise.all([
+    haulierRepository.findMany(companyId, [...new Set(adr.flatMap((c) => liveTrip(c)?.haulierCustomerId ?? []))]),
+    truckingDocumentRepository.withAdrDocument(companyId, adr.map((c) => c.id)),
+  ]);
+  const capable = new Set(profiles.filter((p) => vettedProfile(toProfile(p)).adrCapable).map((p) => p.profile.customerId));
+  const adviserNamed = safetyAdviserNamed(settings.adrSafetyAdviser);
+  return new Map(
+    adr.map((c) => {
+      const trip = liveTrip(c);
+      return [c.id, adrStops(c, trip, { adviserNamed, haulierCapable: !!trip && capable.has(trip.haulierCustomerId), documentOnFile: documents.has(c.id) })];
+    }),
+  );
+}
+
+async function waitingOf(companyId: string, rows: TruckingConsignmentRecord[], settings: TruckingSettings): Promise<Map<string, ReadFacts["waiting"]>> {
+  const stood = rows.flatMap((c) => {
+    const stops = c.cancelledAt || c.readyToBillAt ? [] : waitingStops(c, settings.waitingFreeTime);
+    return stops.length ? [{ id: c.id, stops }] : [];
+  });
+  if (!stood.length) return new Map();
+  const recorded = await exceptionRepository.waitingCounts(companyId, stood.map((s) => s.id));
+  return new Map(stood.map((s) => [s.id, { stops: s.stops, recorded: recorded.get(s.id) ?? 0 }]));
+}
+
+/**
+ * The open cargo claims of the consignments' road jobs, as Shipments judges them, counted from the
+ * consignment's own delivery; null when they cannot be read. A claim a damage or shortage of ours opened
+ * is said on the consignments it is for; one written on the job by hand, on each of the job's consignments asked.
+ */
+async function jobClaimsOf(companyId: string, rows: TruckingConsignmentRecord[], holidays: readonly string[]): Promise<Map<string, JobClaimFact[]> | null> {
+  const carried = rows.filter((c) => (c.pickedUpAt || c.gateInAt) && !c.cancelledAt && !c.readyToBillAt);
+  if (!carried.length) return new Map();
+  try {
+    const claims = [];
+    for (let i = 0; i < carried.length; i += CLAIMS_PER_CALL) {
+      const asked = carried.slice(i, i + CLAIMS_PER_CALL).map((c) => ({ id: c.id, shipmentId: c.shipmentId, deliveredAt: c.deliveredAt?.toISOString() ?? null }));
+      claims.push(...(await shipments._internalTruckingCargoClaims({ consignments: asked, holidays: [...holidays] })).claims);
+    }
+    const ours = await exceptionRepository.consignmentsOfClaims(companyId, [...new Set(claims.map((x) => x.claimId))]);
+    const out = new Map<string, JobClaimFact[]>();
+    for (const { consignmentId, claimId, text, urgent } of claims) {
+      const on = ours.get(claimId);
+      if (on && !on.has(consignmentId)) continue;
+      const list = out.get(consignmentId) ?? [];
+      if (!list.some((x) => x.text === text)) list.push({ text, urgent });
+      out.set(consignmentId, list);
+    }
+    return out;
+  } catch (err) {
+    log.warn(err, "trucking: the cargo claims of the jobs were not read");
+    return null;
+  }
+}
+
+/** The facts of each consignment, and whether its job's claims are among them. */
+export async function signalFactsOf(
+  companyId: string,
+  rows: TruckingConsignmentRecord[],
+  tripFor: TripOf,
+  settings: TruckingSettings,
+  holidays: readonly string[],
+): Promise<{ of: (id: string) => ReadFacts; claimsKnown: boolean }> {
+  const liveTrip: TripOf = (c) => {
+    const trip = tripFor(c);
+    return trip && !trip.cancelledAt ? trip : null;
+  };
+  const [adr, waiting, claims] = await Promise.all([adrStopsOf(companyId, rows, liveTrip, settings), waitingOf(companyId, rows, settings), jobClaimsOf(companyId, rows, holidays)]);
+  return { of: (id) => ({ adrStops: adr.get(id), waiting: waiting.get(id), jobClaims: claims?.get(id) }), claimsKnown: claims !== null };
+}

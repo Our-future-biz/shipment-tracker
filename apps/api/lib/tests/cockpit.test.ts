@@ -47,6 +47,11 @@ describe("a ranked row", () => {
     expect(JSON.stringify(ranked("A", urgentSignal(2, "now"))!.row)).toBe('{"ref":"A","tags":[{"text":"now","urgent":true}]}');
   });
 
+  it("carries the Trucking consignment a signal speaks of, only where there is one", () => {
+    const r = ranked("A", { ...urgentSignal(1, "late", "road"), consignmentId: "k1" }, urgentSignal(2, "now", "road"))!;
+    expect(r.row.tags).toEqual([{ text: "late", urgent: true, kind: "road", consignmentId: "k1" }, { text: "now", urgent: true, kind: "road" }]);
+  });
+
   it("is urgent when any signal is, and ranks by its best urgent signal: an attention one never lifts it", () => {
     expect(ranked("A", attentionSignal(0, "soon"), urgentSignal(5, "late"), urgentSignal(7, "later"))).toMatchObject({ urgent: true, rank: 5 });
   });

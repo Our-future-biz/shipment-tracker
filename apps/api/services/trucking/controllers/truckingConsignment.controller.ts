@@ -23,6 +23,8 @@ interface TruckingConsignmentListRequest {
   /** Ref, job number, customer, reference, city, postcode, trip ref or haulier - searched in the database */
   search?: string;
   shipmentId?: string;
+  /** FTL or LTL only; both when left out */
+  scope?: ConsignmentScope;
   /** 1-based page (default 1) */
   page?: number;
   /** Consignments per page (default 500, at most 1000) */

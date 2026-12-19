@@ -5,7 +5,8 @@ import { formatAmount } from "@/lib/money";
 import { EVERYONE, NOBODY, shipmentsManagersHref } from "./cockpitAddress";
 import { NO_NAMES, type PeopleNames } from "@/app/shipments/_lib/personNames";
 import { filterValueOf, isNotUser, personName } from "./cockpitPeople";
-import { cardWithSignal, familyOf, notKnownText, type ShownList, type SignalFamily, type SignalFigure } from "./cockpitSignals";
+import { notKnownText } from "@/components/cockpit/signals";
+import { cardWithSignal, familyOf, type ShownList, type SignalFamily, type SignalFigure } from "./cockpitSignals";
 
 // The Money tab of Shipments → Managers (Council Outlay 11, step 4): what the money of the active
 // jobs - and of the jobs invoiced in the last 90 days that still have money to look at - asks of a manager. The server judges every job (apps/api services/shipments

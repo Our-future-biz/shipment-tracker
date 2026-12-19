@@ -33,6 +33,8 @@ export interface GoFacts {
   settings: { savedAt: string | null; savedBy: string | null };
   carrierConditions: boolean;
   adrAdviser: boolean;
+  /** Live dangerous-goods consignments not picked up yet, earliest pick-up first */
+  adrWaiting: { ref: string; pickupDate: string }[];
   emailConfigured: boolean;
   /** Some binding list prices fuel by the index; whether the day's month has one */
   fuelByIndex: boolean;
@@ -109,7 +111,16 @@ export function goChecklist(f: GoFacts): GoChecklist {
   items.push(
     f.adrAdviser
       ? item("adr", "ADR safety adviser", "ok", "Named: ADR orders can go out with the ADR document.", SETTINGS)
-      : item("adr", "ADR safety adviser", "warn", "Not named: no ADR order can be sent. Fine while no dangerous goods are carried (D28).", SETTINGS),
+      : f.adrWaiting.length
+        ? item(
+            "adr",
+            "ADR safety adviser",
+            "todo",
+            `Not named, and ${f.adrWaiting.length === 1 ? "1 consignment with dangerous goods waits" : `${f.adrWaiting.length} consignments with dangerous goods wait`} for pick-up: no ADR order can be sent until the adviser is named.`,
+            SETTINGS,
+            f.adrWaiting.map((c) => `${c.ref}: pick-up ${czDay(c.pickupDate)}`),
+          )
+        : item("adr", "ADR safety adviser", "warn", "Not named: no ADR order can be sent. Fine while no dangerous goods are carried (D28).", SETTINGS),
   );
 
   items.push(

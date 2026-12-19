@@ -3417,3 +3417,19 @@ export interface WarehouseDueInShipment {
   /** The declared cargo in one line: pieces and packing, weight, volume. "" when nothing is declared. */
   dimensionsSummary: string;
 }
+
+/** A Trucking consignment asked about for its job's cargo claims. */
+export interface TruckingClaimConsignment {
+  id: string;
+  shipmentId: string;
+  /** When it was delivered (ISO): the claim's deadlines count from here; null = not yet */
+  deliveredAt: string | null;
+}
+
+/** What is said of one open cargo claim on one consignment, in the words of Shipments → Managers. */
+export interface TruckingCargoClaimTag {
+  consignmentId: string;
+  claimId: string;
+  text: string;
+  urgent: boolean;
+}

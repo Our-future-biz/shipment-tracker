@@ -591,6 +591,8 @@ function exceptionMatches(e: TruckingExceptionRecord, g: ExceptionGuard): boolea
 }
 
 export const exceptionRepository = {
+  waitingCounts: vi.fn(async () => new Map<string, number>()),
+  consignmentsOfClaims: vi.fn(async () => new Map<string, Set<string>>()),
   insert: vi.fn(async (_tx: unknown, values: Partial<TruckingExceptionRecord>) => {
     remember(values);
     const row = {
@@ -630,6 +632,7 @@ export const exceptionRepository = {
   }),
   find: vi.fn(async (companyId: string, id: string) => copy(store.exceptions.find((e) => e.companyId === companyId && e.id === id) ?? null)),
   forConsignments: vi.fn(async (companyId: string, ids: string[]) => store.exceptions.filter((e) => e.companyId === companyId && ids.includes(e.consignmentId)).reverse().map(copy)),
+  openFor: vi.fn(async (companyId: string, ids: string[]) => store.exceptions.filter((e) => e.companyId === companyId && ids.includes(e.consignmentId) && !e.closedAt).reverse().map(copy)),
   openCounts: vi.fn(async (companyId: string, ids: string[]) => {
     const out = new Map<string, number>();
     for (const e of store.exceptions.filter((x) => x.companyId === companyId && ids.includes(x.consignmentId) && !x.closedAt)) out.set(e.consignmentId, (out.get(e.consignmentId) ?? 0) + 1);

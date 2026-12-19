@@ -1,6 +1,7 @@
 import type {
   ConsignmentDetail,
   ConsignmentListItem,
+  ConsignmentScope,
   ConsignmentStatus,
   ConsignmentView,
   StampKind,
@@ -199,12 +200,12 @@ export function attentionSummary(reasons: readonly string[]): { first: string; m
   return { first: reasons[0]!, more: reasons.length - 1 };
 }
 
-/** The views the chips filter by; the tiles' own views belong to their tiles. */
-export type ChipView = Exclude<ConsignmentView, "openFtl" | "pickupPassed" | "pickupNext" | "notConfirmed" | "late">;
+/** The views the chips filter by; the tiles' own views, and those of Trucking → Managers, belong to their tiles. */
+export type ChipView = Exclude<ConsignmentView, "openFtl" | "pickupPassed" | "pickupNext" | "notConfirmed" | "late" | keyof typeof MANAGERS_VIEWS>;
 
 /** Quick filters of the Consignments tab (?view=); the server counts and filters them. */
 export const CONSIGNMENT_CHIPS: { id: ChipView; label: string; hint: string; danger?: boolean }[] = [
-  { id: "attention", label: "Needs attention", hint: "Something is late or missing: no trip close to the pick-up, no confirmation, no POD, a margin waiting for approval", danger: true },
+  { id: "attention", label: "Needs attention", hint: "Something is late or missing: no trip close to the pick-up, no confirmation, a delivery exception not decided, no POD, a margin waiting for approval", danger: true },
   { id: "pickupToday", label: "Pick-up today", hint: "Planned to be picked up today (Prague)" },
   { id: "deliveryToday", label: "Delivery today", hint: "Promised for delivery today (Prague), and the late ones not delivered yet: they stay after midnight" },
   { id: "avizacePending", label: "Delivery notice pending", hint: "B2C or the delivery stop asks for a delivery notice, and none is recorded yet" },
@@ -230,9 +231,24 @@ export const CONSIGNMENT_TILES: {
   { id: "late", label: "Late", hint: "The promised delivery day has passed and it is not delivered", view: "late" },
 ];
 
-/** The view a ?view= value names (a chip's or a tile's), or null for none or an unknown one. */
+/** The views with no chip or tile on the list: the list tiles of Trucking → Managers open them, and the list says so. */
+const MANAGERS_VIEWS = {
+  onRoad: "on the road",
+  atWarehouse: "at our warehouse",
+  adrSoon: "with dangerous goods (ADR), picking up by two working days ahead",
+  expressSoon: "Express, picking up by two working days ahead",
+} satisfies Partial<Record<ConsignmentView, string>>;
+
+/** What the list is narrowed to by an address and shows no chip or tile for ("FTL consignments, on the road"); null when nothing is. */
+export function narrowedText({ view, status, scope }: { view: ConsignmentView | null; status: ConsignmentStatus | null; scope: ConsignmentScope | null }): string | null {
+  const where = [status && `with status ${CONSIGNMENT_STATUS_CHIP[status].label}`, view && view in MANAGERS_VIEWS && MANAGERS_VIEWS[view as keyof typeof MANAGERS_VIEWS]].filter(Boolean);
+  if (!scope && !where.length) return null;
+  return [`${scope ? `${scope} ` : ""}consignments`, ...where].join(", ");
+}
+
+/** The view a ?view= value names (a chip's, a tile's or a Managers tile's), or null for none or an unknown one. */
 export function consignmentViewOf(param: string | null): ConsignmentView | null {
-  const views: ConsignmentView[] = [...CONSIGNMENT_CHIPS.map((c) => c.id), ...CONSIGNMENT_TILES.map((t) => t.view)];
+  const views: ConsignmentView[] = [...CONSIGNMENT_CHIPS.map((c) => c.id), ...CONSIGNMENT_TILES.map((t) => t.view), ...(Object.keys(MANAGERS_VIEWS) as ConsignmentView[])];
   return views.find((v) => v === param) ?? null;
 }
 

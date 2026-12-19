@@ -1,3 +1,4 @@
+import { isOf, showingLabel, type CockpitSignalFamily, type KindTag } from "@/components/cockpit/signals";
 import type { OpsCockpitRow, ShipmentsManagersCockpit } from "@/hooks/useShipmentsManagersCockpit";
 
 // The signal tiles of Shipments → Managers. Every tag on a row says what kind of signal it is
@@ -10,20 +11,8 @@ import type { OpsCockpitRow, ShipmentsManagersCockpit } from "@/hooks/useShipmen
 // a card the server cut at its limit is narrowed among the rows listed, and the page says so. What
 // narrows, cuts and orders tags here takes any row that carries tags with a kind.
 
-/** What a signal tile stands for: one kind of tag, or a few that are worked on together. */
-export interface SignalFamily {
-  /** The value of ?signal= in the address. */
-  key: string;
-  /** The tags' kinds the family holds; a row with any of them is one of its rows. */
-  kinds: readonly string[];
-  /** The tile's label. */
-  label: string;
-  /** What the "Showing only" chip says, where the cards then hold more than the tile's label names. */
-  showing?: string;
-  /** What the tile counts, in one line, shown on hover. */
-  hint: string;
-  /** A second line on hover: what a click shows beyond the figure, or where the work is done. */
-  note?: string;
+/** What a signal tile stands for (components/cockpit/signals), and the figure it shows. */
+export interface SignalFamily extends CockpitSignalFamily {
   /**
    * A figure the server counts by a narrower rule than "any tag of these kinds". Without it the
    * tile counts the rows carrying a tag of the family.
@@ -137,17 +126,10 @@ export function familyOf(families: readonly SignalFamily[], value: string | null
   return families.find((f) => f.key === named) ?? families.find((f) => f.kinds.includes(named)) ?? null;
 }
 
-/** A tag as the tiles read it: by its kind (a tag from before step 2 has none). */
-interface KindTag {
-  kind?: string;
-}
-
 /** A row the tiles can narrow to: the cockpit's, the Money tab's. */
 interface TaggedRow {
   tags: readonly KindTag[];
 }
-
-const isOf = (family: SignalFamily) => (tag: KindTag) => !!tag.kind && family.kinds.includes(tag.kind);
 
 /** Whether a row carries a tag of the family. */
 export const hasSignal = (row: TaggedRow, family: SignalFamily): boolean => row.tags.some(isOf(family));
@@ -200,9 +182,6 @@ export const EMPTY_WITH_SIGNAL = {
   attention: "No ATTENTION job with this signal.",
 } as const;
 
-/** What the cards are narrowed to, as the chip and the dialog's title name it. */
-export const showingLabel = (family: SignalFamily): string => family.showing ?? family.label;
-
 /**
  * A card in the words of what it shows now: as it is for no family; narrowed to one, its window
  * says among how many when the server cut it, its empty text claims no more than "none with this
@@ -243,19 +222,6 @@ export function signalFigure(family: SignalFamily, cockpit: Counted): SignalFigu
 /** The figure as the tile shows it; "–" for one that is not known (not known is not zero). */
 export const figureText = ({ count, atLeast }: SignalFigure): string => (count === null ? "–" : `${count}${atLeast ? "+" : ""}`);
 
-/** How many tags a card's row shows before "+N more"; the dialog shows them all. */
-export const CARD_TAG_LIMIT = 4;
-
-/**
- * The tags a row shows: the server's order (the urgent ones first), with the tags of the family
- * the cards are narrowed to in front - so the reason a row is listed is never behind "+N more".
- * `more` holds what did not fit under `limit`.
- */
-export function tagsShown<T extends KindTag>(tags: readonly T[], family: SignalFamily | null, limit = Infinity): { shown: T[]; more: T[] } {
-  const ordered = family ? [...tags.filter(isOf(family)), ...tags.filter((t) => !isOf(family)(t))] : [...tags];
-  return { shown: ordered.slice(0, limit), more: ordered.slice(limit) };
-}
-
 /**
  * Whether an answer the page asks for is still to come: the question is asked (`enabled`) and no
  * answer to it is there yet - none at all (`isPending`: also while the request is held back, as
@@ -280,9 +246,3 @@ export function loadFailedText(error: unknown, plain: string = LOAD_FAILED): str
   const { code, message } = error as { code?: unknown; message?: unknown };
   return code === "unavailable" && typeof message === "string" && message.trim() ? message.trim() : plain;
 }
-
-/**
- * The parts that could not be read, as one line. With commas between them - with semicolons when
- * a part's own name has a comma ("tracking events (Closing, holds…)").
- */
-export const notKnownText = (parts: readonly string[]): string => parts.join(parts.some((p) => p.includes(",")) ? "; " : ", ");

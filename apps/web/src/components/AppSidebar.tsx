@@ -110,7 +110,14 @@ const NAV_ITEMS: NavItem[] = [
     roles: ["superadmin", "admin", "manager", "user"],
     children: [{ path: "/warehouse/managers", label: "Managers", roles: MANAGER_ROLES }],
   },
-  { path: "/trucking", label: "Trucking", icon: TruckIcon, roles: ["superadmin", "admin", "manager", "user"] },
+  // Trucking opens its own page too; its Managers cockpit is a page of its own under it (Council Outlay 16, D1).
+  {
+    path: "/trucking",
+    label: "Trucking",
+    icon: TruckIcon,
+    roles: ["superadmin", "admin", "manager", "user"],
+    children: [{ path: "/trucking/managers", label: "Managers", roles: MANAGER_ROLES }],
+  },
   {
     path: "/calendar",
     label: "Calendar",

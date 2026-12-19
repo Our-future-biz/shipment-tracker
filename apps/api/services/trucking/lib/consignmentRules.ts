@@ -1,14 +1,13 @@
 import { APIError } from "encore.dev/api";
-import { businessDay, businessInstant, businessMinutes, businessTime, isRealYmd } from "../../../lib/businessDate";
+import { businessDay, businessInstant, businessTime, isRealYmd } from "../../../lib/businessDate";
 import { czechPhoneProblem } from "../../../lib/phone";
-import { chaseNotConfirmed, clockText, isLate, isWorkingDay, noShowFrom, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
+import { weekdayDate } from "../../../lib/roadWork";
 import type { ScreeningRead } from "./haulierScreening";
-import { addWorkingDays, nextWorkingDay } from "../../../lib/workingDays";
+import { addWorkingDays } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
 import { normaliseCzPostcode } from "./haulierRules";
 import { SERVICE_LEVEL_CODES } from "./settingsRules";
 import { roundToStep } from "./rateEngine";
-import { QUOTE_PRICE_NOTE } from "./fuelAtBooking";
 import type {
   ConsignmentFields,
   ConsignmentNotice,
@@ -541,45 +540,7 @@ export function approvalCovers(approval: { marginCzk: number | null } | null, ma
   return marginCzk >= approval.marginCzk - 0.005;
 }
 
-// ---- attention -----------------------------------------------------------------------------------
-
-/** What the worklist needs to know of a consignment. */
-export interface AttentionFacts extends ConsignmentFacts {
-  status: ConsignmentStatus;
-  pickupDate: string;
-  promisedDate: string | null;
-  /** Its service level: an Express fixed date one without its agreed day is named (mock council R24) */
-  serviceLevel?: string | null;
-  belowFloor: boolean;
-  marginApproved: boolean;
-  marginCzk: number | null;
-  tripRejectedAt: Date | null;
-  /** The texts of the consignment's notices (a price change after the invoice, a credit from the haulier, …) */
-  notices?: string[];
-  /** What the rate engine priced on a fallback (a missing or an earlier month's fuel index) */
-  findings?: string[];
-  /** Our team checked the POD (Owl Council 3, R9 · C2): a POD in and not checked needs attention */
-  podCheckedAt?: Date | null;
-  /** FTL or LTL: "not confirmed" is an FTL trip's (an LTL consignment's orders go per run) */
-  scope?: ConsignmentScope;
-  /** The Express hour it is promised by ("10:00") */
-  promisedTime?: string | null;
-  /** The sanctions screening of the customer and the trip's haulier, before the pick-up (Owl Council 3, C7) */
-  screening?: ScreeningFacts;
-  /** Moves of the promise, the customer to be told of the last untold one (D11) */
-  promiseChanges?: PromiseChange[] | null;
-  /** The order changed after it was sent and is not sent again yet: what changed (R5 · S2) */
-  orderChanges?: string[] | null;
-  /** "HH:MM" agreed at booking, and the loading window's end (ISO, Prague): when no pick-up is a no-show */
-  pickupTime?: string | null;
-  pickupWindowTo?: string | null;
-  /** No goods value on the booking: the haulier's cover is then not checked at the send (Test Council S10-Q2) */
-  goodsValueMissing?: boolean;
-  /** The trip has no truck plate or driver yet - the haulier confirmed with "not known yet", or by phone (S10-Q3) */
-  truckMissing?: boolean;
-  /** A window agreed with the consignee after the pick-up that the haulier's order does not say (S8-04) */
-  windowNotOnOrder?: boolean;
-}
+// ---- attention (the rule itself: lib/consignmentSignals.ts) -----------------------------------------
 
 /** Test Council S10-Q2: the goods value stays optional, but the desk is told before the send that nothing is checked. */
 export const NO_GOODS_VALUE = "No goods value: the haulier's cargo cover is not checked — give it in Edit";
@@ -775,14 +736,19 @@ const SCREENING_WORDS: Partial<Record<ScreeningRead, string>> = {
   changed: "its name, VAT number or country changed after its sanctions screening",
 };
 
-/** What Needs attention says of the screening before the pick-up; nothing when clear or not read. */
-export function screeningReasons(s: ScreeningFacts | undefined): string[] {
+const isHit = (state: ScreeningRead) => state === "match" || state === "possible_match";
+
+/**
+ * What Needs attention says of the screening before the pick-up; nothing when clear or not read. `hit`: a match or a
+ * possible match, which stops the order, apart from a company nobody screened (yet, or lately).
+ */
+export function screeningReasons(s: ScreeningFacts | undefined): { text: string; hit: boolean }[] {
   if (!s) return [];
-  const out: string[] = [];
+  const out: { text: string; hit: boolean }[] = [];
   const customer = s.customer ? SCREENING_WORDS[s.customer] : undefined;
-  if (customer) out.push(`Customer: ${customer}`);
+  if (s.customer && customer) out.push({ text: `Customer: ${customer}`, hit: isHit(s.customer) });
   const haulier = s.haulier ? SCREENING_WORDS[s.haulier] : undefined;
-  if (haulier) out.push(`${s.haulierName || "Haulier"}: ${haulier}`);
+  if (s.haulier && haulier) out.push({ text: `${s.haulierName || "Haulier"}: ${haulier}`, hit: isHit(s.haulier) });
   return out;
 }
 
@@ -855,7 +821,7 @@ export const sendAgainText = (changes: readonly string[]) =>
 /** The haulier has the transport order and has not confirmed it (Owl Council 3, R3). */
 export const NOT_CONFIRMED = "Ordered, not confirmed by the haulier";
 
-/** Working days after the delivery when a missing POD shows in "POD missing" and in Needs attention. */
+/** Working days after the delivery when a missing POD shows in "POD missing" and in Needs attention (lib/consignmentSignals). */
 export const POD_MISSING_WORKING_DAYS = 2;
 
 /** Delivered more than 2 working days before `today` (Prague) and no POD. */
@@ -866,63 +832,6 @@ export function podMissing(c: Pick<ConsignmentFacts, "deliveredAt" | "podReceive
 
 /** An Express fixed date consignment with no agreed day (one booked before it was asked). */
 export const FIXED_DAY_MISSING = "Express fixed date without the agreed delivery day: give it in Edit";
-
-/**
- * Plain-English reasons the consignment needs someone now ([] when none). `today` is the Prague day;
- * `holidays` the company's own days off, for the next working day (Owl Council 3, R3: on a Friday
- * Monday's pick-ups are seen, and the same rules as Shipments → Managers, lib/roadWork).
- */
-export function attentionReasons(c: AttentionFacts, today: string, now: Date, holidays: readonly string[] = []): string[] {
-  // A notice stays until a manager clears it, also on a cancelled consignment (a cancel after the invoice).
-  const notices = c.notices ?? [];
-  if (c.cancelledAt) return [...notices];
-  const reasons: string[] = [...notices];
-  // A price on a fallback matters until the job is billed.
-  // A note on a quote's price as it is (a fuel line kept as Sales changed it, Test Council S12-Q1) is no fallback: shown as written.
-  if (!c.readyToBillAt) reasons.push(...(c.findings ?? []).map((f) => (f.startsWith(QUOTE_PRICE_NOTE) ? f : `Priced on a fallback: ${f}`)));
-  const day: RoadDay = { today, nextWorkingDay: nextWorkingDay(today, holidays), minutes: businessMinutes(now), workingDay: isWorkingDay(today, holidays) };
-  // Today and up to the next working day (a Friday: through Monday); a day already gone says so (User Council T6).
-  const pickup = pickupWhen(c.pickupDate, day);
-  const when = pickup === "passed" ? "date passed" : pickup === "today" ? "today" : `on ${weekdayDate(c.pickupDate)}`;
-  if (c.status === "BOOKED" && pickup) reasons.push(`Pick-up ${when} and no trip`);
-  if (c.status === "PLANNED" && pickup) reasons.push(`Pick-up ${when} and the transport order is not sent`);
-  if (c.tripRejectedAt && !c.confirmedAt) reasons.push("The haulier rejected the transport order");
-  if (c.orderChanges && BEFORE_PICKUP.includes(c.status)) reasons.push(sendAgainText(c.orderChanges));
-  // Said once a trip is planned and until its order goes out: the moment the cover is checked (S10-Q2).
-  if (c.goodsValueMissing && c.status === "PLANNED" && c.scope !== "LTL") reasons.push(NO_GOODS_VALUE);
-  if (c.truckMissing && c.status === "CONFIRMED" && pickup) reasons.push(`${TRUCK_NOT_GIVEN} — pick-up ${when}`);
-  if (c.windowNotOnOrder && c.pickedUpAt && !c.deliveredAt) reasons.push(WINDOW_NOT_ON_ORDER);
-  const untold = promiseUntoldText(c.promiseChanges);
-  if (untold) reasons.push(untold);
-  reasons.push(...screeningReasons(c.screening));
-  // Ordered and not confirmed: on the day at once, for the next working day from 14:00 (R3, M7).
-  if (c.status === "ORDERED" && !c.tripRejectedAt && c.scope !== "LTL") {
-    const chase = chaseNotConfirmed(c.pickupDate, day);
-    if (chase) reasons.push(`${NOT_CONFIRMED} — pick-up ${chase === "urgent" ? "today" : `on ${weekdayDate(c.pickupDate)}`}`);
-  }
-  // A no-show is seen the same day, from the end of the loading window (R3).
-  if ((c.status === "ORDERED" || c.status === "CONFIRMED") && c.pickupDate === today) {
-    const by = noShowFrom(c.pickupWindowTo, c.pickupTime, c.pickupDate);
-    if (day.minutes >= by) reasons.push(`No pick-up stamped by ${clockText(by)} today`);
-  }
-  // Late stays on the list after midnight (R3).
-  if (isLate(c.promisedDate, !!c.deliveredAt, today, c.promisedTime ?? null, day.minutes)) {
-    const promised = c.promisedDate === today ? `today by ${c.promisedTime}` : `${weekdayDate(c.promisedDate!)}${c.promisedTime ? ` by ${c.promisedTime}` : ""}`;
-    reasons.push(`Late: promised ${promised}, not delivered`);
-  }
-  if (c.belowFloor && !c.marginApproved) reasons.push("Margin below the floor: needs a manager's approval");
-  if (c.marginCzk !== null && c.marginCzk < 0) reasons.push("Negative margin");
-  if ((c.status === "ORDERED" || c.status === "CONFIRMED") && c.pickupDate < today) reasons.push("Pick-up date passed and no pick-up stamped");
-  // One booked before the agreed day was asked (User Council Q13) has none; its edits pass without
-  // it, so it is found here before its delivery day (mock council R24, X-4). After the pick-up the
-  // day can no longer be given, so it is not asked for then.
-  if (c.serviceLevel === "EXP_FIXED" && !c.promisedDate && BEFORE_PICKUP.includes(c.status)) reasons.push(FIXED_DAY_MISSING);
-  // The same working-day rule as the POD missing chip, the KPI and Shipments → Managers (a Friday delivery is not missing on Monday).
-  if (podMissing(c, today, holidays)) reasons.push(`POD missing for more than ${POD_MISSING_WORKING_DAYS} working days`);
-  // Only when the check is known to be missing (null): a caller that passes no check says nothing of it.
-  if (c.podReceivedAt && c.podCheckedAt === null) reasons.push(POD_TO_CHECK);
-  return reasons;
-}
 
 // ---- the POD check (Owl Council 3, R9 · C2) ------------------------------------------------------
 

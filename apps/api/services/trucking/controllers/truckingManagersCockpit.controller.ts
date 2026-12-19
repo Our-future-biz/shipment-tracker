@@ -1,0 +1,36 @@
+import { APIError, api, type Query } from "encore.dev/api";
+import { requireRole } from "../../../lib/rbac";
+import type { ConsignmentScope } from "../interfaces/interfaces";
+import type { TruckingCockpitSignal, TruckingManagersCockpit } from "../interfaces/managers.interfaces";
+import { COCKPIT_SIGNALS } from "../lib/managersCockpit";
+import { requireManager } from "../lib/roles";
+import { truckingManagersCockpitService } from "../services/managersCockpit.service";
+
+interface TruckingManagersCockpitRequest {
+  /** FTL or LTL; both when left out */
+  scope?: Query<string>;
+  /** A signal tile: the two cards hold only its rows. The tiles are counted as without it. */
+  signal?: Query<string>;
+}
+
+const SCOPES: readonly ConsignmentScope[] = ["FTL", "LTL"];
+
+/** The one of `values` asked for; undefined when nothing was asked. An unknown one is refused, never read as "all". */
+function oneOf<T extends string>(name: string, values: readonly T[], asked: string | undefined): T | undefined {
+  if (asked === undefined) return undefined;
+  const found = values.find((v) => v === asked);
+  if (!found) throw APIError.invalidArgument(`${name} must be one of ${values.join(", ")}`);
+  return found;
+}
+
+// Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2): what Trucking needs from a manager
+// today. Read only; for superadmins, admins and managers. The page asks every minute.
+export const truckingManagersCockpit = api(
+  { expose: true, auth: true, method: "GET", path: "/trucking/managers-cockpit" },
+  async ({ scope, signal }: TruckingManagersCockpitRequest): Promise<{ cockpit: TruckingManagersCockpit }> => {
+    const actor = requireRole();
+    requireManager(actor.role, "open Trucking → Managers");
+    const narrowed = { scope: oneOf("scope", SCOPES, scope), signal: oneOf<TruckingCockpitSignal>("signal", COCKPIT_SIGNALS, signal) ?? null };
+    return { cockpit: await truckingManagersCockpitService.cockpit(actor, narrowed) };
+  },
+);

@@ -5,7 +5,6 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 import {
   ADR_TUNNEL_CODES,
   agreedPriceChanged,
-  attentionReasons,
   cleanConfirmDetails,
   cleanFields,
   cleanLoad,
@@ -33,8 +32,12 @@ import {
   PROMISE_REASON_NEEDED,
   type PromiseState,
 } from "../lib/consignmentRules";
+import { consignmentSignals, type SignalFacts } from "../lib/consignmentSignals";
 import { hashToken, linkExpiry, looksLikeToken, newToken, tokenMatches } from "../lib/haulierToken";
 import { load, stop } from "./truckingFakes";
+
+/** What the Consignments list says under Needs attention: the signals' texts. */
+const attentionReasons = (c: SignalFacts, today: string, now: Date, holidays: readonly string[] = []) => consignmentSignals(c, { today, now, holidays }).map((s) => s.text);
 
 const none: ConsignmentFacts = { cancelledAt: null, tripId: null, orderSentAt: null, confirmedAt: null, pickedUpAt: null, deliveredAt: null, podReceivedAt: null, readyToBillAt: null };
 const t = (iso: string) => new Date(iso);
@@ -135,13 +138,13 @@ describe("margin, gates and attention", () => {
       "Negative margin",
     ]);
     const delivered = { ...base, status: "DELIVERED" as const, deliveredAt: t("2026-10-12T10:00:00Z") };
-    expect(attentionReasons(delivered, "2026-10-15", now)).toEqual(["POD missing for more than 2 working days"]);
+    expect(attentionReasons(delivered, "2026-10-15", now)).toEqual(["Delivered 3 working days ago — POD missing"]);
     // By working days, as the POD missing chip, the KPI and Shipments → Managers: a Friday delivery is not missing on Monday (T6).
     const friday = { ...delivered, deliveredAt: t("2026-10-16T10:00:00Z") };
     const late = t("2026-10-19T10:00:00Z");
     expect(attentionReasons({ ...friday, pickupDate: "2026-10-16" }, "2026-10-19", late)).toEqual([]);
     expect(attentionReasons({ ...friday, pickupDate: "2026-10-16" }, "2026-10-20", late)).toEqual([]);
-    expect(attentionReasons({ ...friday, pickupDate: "2026-10-16" }, "2026-10-21", late)).toEqual(["POD missing for more than 2 working days"]);
+    expect(attentionReasons({ ...friday, pickupDate: "2026-10-16" }, "2026-10-21", late)).toEqual(["Delivered 3 working days ago — POD missing"]);
     // A company day off counts too.
     expect(attentionReasons({ ...friday, pickupDate: "2026-10-16" }, "2026-10-21", late, ["2026-10-20"])).toEqual([]);
     expect(attentionReasons({ ...base, cancelledAt: now }, "2026-10-15", now)).toEqual([]);

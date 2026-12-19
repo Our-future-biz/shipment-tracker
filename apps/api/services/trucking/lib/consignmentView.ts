@@ -17,11 +17,13 @@ import type {
 } from "../interfaces/interfaces";
 import type { ConsignmentException, WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
 import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
-import { approvalCovers, attentionReasons, marginOf, ownMargin, type ConsignmentFacts, type ScreeningFacts } from "./consignmentRules";
+import { consignmentSignals, recordFacts, type ConsignmentSignal, type SignalException } from "./consignmentSignals";
+import { approvalCovers, marginOf, ownMargin, type ConsignmentFacts, type ScreeningFacts } from "./consignmentRules";
 import { warehouseTimeOf } from "./ltlRules";
 import { legItem, ltlLegsOf } from "./ltlView";
 import { haulierCostOf, type CostPart, type LegRealCost } from "./haulierCost";
-import { avizaceNeeded } from "./avizaceRules";
+import { avizaceNeeded, avizacePending } from "./avizaceRules";
+import { onwardMissing, type ReadFacts } from "./signalFacts";
 import { chargedPrice } from "./tripCharges";
 import { roundToStep } from "./rateEngine";
 
@@ -163,26 +165,54 @@ export function moneyOf(c: TruckingConsignmentRecord, trip: TruckingTripRecord |
 
 /**
  * `trip`: an FTL consignment's trip; for LTL the trip of the leg under way (shown in the list).
- * `legs`: the LTL legs (any consignments'; this one's are picked). `openExceptions`: its
- * delivery exceptions not closed. `real`: approved haulier invoice costs of legs (any consignments').
- * `more`: what its margin counts besides its trip and legs (BookingMoney).
+ * `legs`: the LTL legs (any consignments'; this one's are picked). `exceptions`: its
+ * delivery exceptions (the closed ones count for nothing). `real`: approved haulier invoice costs of legs (any consignments').
+ * `more`: what its margin counts besides its trip and legs (BookingMoney). `facts`: what else was read for its
+ * signals (services/signalFacts.service).
  */
-export function listItem(
+export const listItem = (...args: Parameters<typeof judgedItem>): ConsignmentListItem => judgedItem(...args).item;
+
+/** The list row with the signals its "Needs attention" says, each with its kind and whether it is urgent (Trucking → Managers ranks them). */
+export function judgedItem(
   c: TruckingConsignmentRecord,
   trip: TruckingTripRecord | null,
   floor: MarginFloor,
   today: string,
   now: Date,
   legs: TruckingLegRecord[] = [],
-  openExceptions = 0,
+  exceptions: readonly SignalException[] = [],
   real: LegRealCost[] = [],
   holidays: readonly string[] = [],
   screening?: ScreeningFacts,
   more: BookingMoney = {},
-): ConsignmentListItem {
+  facts: ReadFacts = {},
+): { item: ConsignmentListItem; signals: ConsignmentSignal[] } {
   const money = moneyOf(c, trip, floor, legs, real, more);
   const liveTrip = trip && !trip.cancelledAt ? trip : null;
-  return {
+  const signals = consignmentSignals(
+    {
+      ...recordFacts(c, trip),
+      exceptions,
+      belowFloor: money.belowFloor,
+      marginApproved: money.marginApproved,
+      marginCzk: money.marginCzk,
+      promiseChanges: c.promiseChanges ?? [],
+      notices: (c.notices ?? []).map((n) => n.text),
+      findings: [...(c.internal ? [] : (c.sell?.findings ?? [])), ...(liveTrip?.buy?.findings ?? [])],
+      podCheckedAt: c.podCheckedAt ?? null,
+      goodsValueMissing: (c.load.goodsValue ?? null) === null,
+      truckMissing: !!liveTrip && liveTrip.kind === "FTL" && (!liveTrip.tractorPlate || !liveTrip.driverName),
+      // A window agreed after the order last went out (the order prints the agreed window, lib/truckingDocs).
+      windowNotOnOrder:
+        !!liveTrip && liveTrip.kind === "FTL" && !!liveTrip.orderSentAt && !!c.avizace && !!(c.avizace.agreedFrom || c.avizace.agreedTo) && Date.parse(c.avizace.at) > liveTrip.orderSentAt.getTime(),
+      screening,
+      noticePending: avizacePending(c),
+      onwardMissing: onwardMissing(c, legs),
+      ...facts,
+    },
+    { today, now, holidays },
+  );
+  const item: ConsignmentListItem = {
     id: c.id,
     ref: c.ref,
     shipmentId: c.shipmentId,
@@ -218,41 +248,11 @@ export function listItem(
     marginApproved: money.marginApproved,
     podReceivedAt: iso(c.podReceivedAt),
     podCheckedAt: iso(c.podCheckedAt ?? null),
-    needsAttention: attentionReasons(
-      {
-        ...factsOf(c, trip),
-        status: c.status,
-        pickupDate: c.pickupDate,
-        promisedDate: c.promisedDate,
-        promisedTime: c.promisedTime ?? null,
-        serviceLevel: c.serviceLevel,
-        belowFloor: money.belowFloor,
-        marginApproved: money.marginApproved,
-        marginCzk: money.marginCzk,
-        tripRejectedAt: liveTrip?.rejectedAt ?? null,
-        orderChanges: liveTrip?.orderChangedAt ? (liveTrip.orderChanges ?? []) : null,
-        promiseChanges: c.promiseChanges ?? [],
-        notices: (c.notices ?? []).map((n) => n.text),
-        findings: [...(c.internal ? [] : (c.sell?.findings ?? [])), ...(liveTrip?.buy?.findings ?? [])],
-        podCheckedAt: c.podCheckedAt ?? null,
-        scope: c.scope,
-        pickupTime: c.pickupTime,
-        pickupWindowTo: c.pickup.windowTo ?? null,
-        goodsValueMissing: (c.load.goodsValue ?? null) === null,
-        truckMissing: !!liveTrip && liveTrip.kind === "FTL" && (!liveTrip.tractorPlate || !liveTrip.driverName),
-        // A window agreed after the order last went out (the order prints the agreed window, lib/truckingDocs).
-        windowNotOnOrder:
-          !!liveTrip && liveTrip.kind === "FTL" && !!liveTrip.orderSentAt && !!c.avizace && !!(c.avizace.agreedFrom || c.avizace.agreedTo) && Date.parse(c.avizace.at) > liveTrip.orderSentAt.getTime(),
-        screening,
-      },
-      today,
-      now,
-      holidays,
-    ),
+    needsAttention: signals.map((s) => s.text),
     createdAt: c.createdAt.toISOString(),
     avizaceNeeded: avizaceNeeded(c),
     avizaceDone: !!c.avizace,
-    openExceptions,
+    openExceptions: exceptions.filter((e) => !e.closedAt).length,
     internal: c.internal,
     pickedUpAt: iso(c.pickedUpAt),
     deliveredAt: iso(c.deliveredAt),
@@ -261,6 +261,7 @@ export function listItem(
     driverName: liveTrip?.driverName ?? "",
     driverPhone: liveTrip?.driverPhone ?? "",
   };
+  return { item, signals };
 }
 
 export const eventItem = (e: { id: string; kind: string; at: Date; byName: string; payload: { summary?: string } }): TruckingEventItem => ({
@@ -290,8 +291,9 @@ export function detail(
   holidays: readonly string[] = [],
   screening?: ScreeningFacts,
   more: BookingMoney = {},
+  facts: ReadFacts = {},
 ): Omit<ConsignmentDetail, "noShowChoice" | "internalPrice"> {
-  const item = listItem(c, trip, floor, today, now, legs, exceptions.filter((e) => !e.closedAt).length, real, holidays, screening, more);
+  const item = listItem(c, trip, floor, today, now, legs, exceptions, real, holidays, screening, more, facts);
   const own = ownMargin(viewer.userId, c, trip) || !!viewer.priced;
   const stamps: Record<StampKind, { at: string; by: string } | null> = {
     confirmed: stamp(c.confirmedAt, c.confirmedBy),

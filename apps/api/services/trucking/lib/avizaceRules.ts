@@ -41,11 +41,11 @@ const isoOrNull = (v: unknown, what: string): string | null => {
 
 // ---- avizace -----------------------------------------------------------------------------------
 
-/** A B2C delivery, or a delivery stop marked so, is announced to the consignee before it goes. */
-export const avizaceNeeded = (c: Pick<TruckingConsignmentRecord, "delivery" | "load">): boolean => c.delivery.avizaceRequired || c.load.b2c;
+/** A B2C delivery, or a delivery stop marked so, is announced to the consignee before it goes; goods going back to their sender are not. */
+export const avizaceNeeded = (c: Pick<TruckingConsignmentRecord, "delivery" | "load"> & Partial<Pick<TruckingConsignmentRecord, "returned">>): boolean => !c.returned && (c.delivery.avizaceRequired || c.load.b2c);
 
 /** Still to be done: needed, none recorded, the consignment live and not delivered yet. */
-export const avizacePending = (c: Pick<TruckingConsignmentRecord, "delivery" | "load" | "avizace" | "cancelledAt" | "deliveredAt">): boolean =>
+export const avizacePending = (c: Pick<TruckingConsignmentRecord, "delivery" | "load" | "avizace" | "cancelledAt" | "deliveredAt"> & Partial<Pick<TruckingConsignmentRecord, "returned">>): boolean =>
   avizaceNeeded(c) && !c.avizace && !c.cancelledAt && !c.deliveredAt;
 
 export const AVIZACE_CHANNELS: readonly AvizaceChannel[] = ["PHONE", "EMAIL", "SMS", "OTHER"];

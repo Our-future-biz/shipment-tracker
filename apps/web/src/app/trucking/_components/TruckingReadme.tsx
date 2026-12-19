@@ -40,6 +40,10 @@ export const TruckingReadme = () => (
           </li>
         ))}
       </ul>
+      <p>
+        <b>Managers</b> (for managers, in the menu under Trucking and beside the gear) shows what needs a manager today: <b>URGENT</b> is today or passed,{" "}
+        <b>ATTENTION</b> up to the next working day. It says what the Consignments list says under Needs attention; a tile narrows the cards or opens the list it counted.
+      </p>
     </Part>
 
     <Part title="A direct delivery (FTL), end to end">

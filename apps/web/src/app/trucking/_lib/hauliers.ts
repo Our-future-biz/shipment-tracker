@@ -76,10 +76,20 @@ export function expiresWithin(date: string | null | undefined, today: string, da
 }
 
 /** Quick filters of the Hauliers tab. */
-export type HaulierChipId = "attention" | "expiring" | "adr" | "noProfile";
+export type HaulierChipId = "attention" | "waiting" | "blocked" | "expiring" | "adr" | "noProfile";
+
+const hasIssue = (h: interfaces.HaulierListItem, code: interfaces.HaulierIssueCode) => h.issues.some((i) => i.code === code);
 
 export const HAULIER_CHIPS: { id: HaulierChipId; label: string; hint: string; danger?: boolean; match: (h: interfaces.HaulierListItem, today: string) => boolean }[] = [
   { id: "attention", label: "Needs attention", hint: "Blocked or with a warning", danger: true, match: (h) => h.status !== "ok" },
+  // These two and "Expiring" are counted on Trucking → Managers by the same rules (apps/api trucking/lib/managersCockpit haulierFigures).
+  {
+    id: "waiting",
+    label: "Waiting for approval",
+    hint: "A profile, or a change to one, that a manager has not approved",
+    match: (h) => hasIssue(h, "pending_approval") || (h.hasProfile && hasIssue(h, "not_approved")),
+  },
+  { id: "blocked", label: "Blocked by a manager", hint: "A manager blocked it: no new trip or order until unblocked", match: (h) => hasIssue(h, "blocked") },
   {
     id: "expiring",
     label: `Expiring in ${EXPIRY_WARNING_DAYS} days`,

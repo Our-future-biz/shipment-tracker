@@ -76,7 +76,7 @@ const NO_DOCUMENTS: TruckingDocument[] = [];
  * job must never show the previous job's consignments.
  */
 export function useConsignments(filters: ConsignmentListRequest = {}, { enabled = true, keepPrevious = false } = {}) {
-  const key = { view: filters.view, status: filters.status, search: filters.search, shipmentId: filters.shipmentId, page: filters.page === undefined ? undefined : String(filters.page), pageSize: filters.pageSize === undefined ? undefined : String(filters.pageSize) };
+  const key = { view: filters.view, status: filters.status, search: filters.search, shipmentId: filters.shipmentId, scope: filters.scope, page: filters.page === undefined ? undefined : String(filters.page), pageSize: filters.pageSize === undefined ? undefined : String(filters.pageSize) };
   const query = useQuery({
     queryKey: truckingKeys.consignmentList(key),
     queryFn: () => api.trucking.truckingConsignmentList(filters),

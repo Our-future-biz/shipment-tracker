@@ -61,7 +61,7 @@ export const truckingSettingsUpdate = api(
 export const truckingRetentionRun = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/settings/retention-run" },
   async (): Promise<TruckingSettingsResponse> => {
-    const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
+    const { userID, companyID, role } = requireRole();
     await clearNow(companyID, userID, role);
     return { settings: await settingsService.forScreen(companyID) };
   },

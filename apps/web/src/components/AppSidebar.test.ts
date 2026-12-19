@@ -279,7 +279,7 @@ describe("the menu", () => {
       }
       return solid;
     };
-    const pages = ["/dashboard", "/shipments", "/co-loading", "/co-loading/import-shanghai","/shipments/CZFCL00000025", "/shipments/managers", "/customers", "/sales", "/sales/pipeline", "/sales/managers", "/sales/quote/Q-1", "/tariffs", "/invoicing", "/calendar", "/calendar/public-holidays", "/warehouse/gate-log", "/warehouse/managers"];
+    const pages = ["/dashboard", "/shipments", "/co-loading", "/co-loading/import-shanghai","/shipments/CZFCL00000025", "/shipments/managers", "/customers", "/sales", "/sales/pipeline", "/sales/managers", "/sales/quote/Q-1", "/tariffs", "/invoicing", "/calendar", "/calendar/public-holidays", "/warehouse/gate-log", "/warehouse/managers", "/trucking", "/trucking/trips/t1", "/trucking/managers"];
     const clicks: NavGroupEvent[] = [
       { type: "open", group: "/sales" },
       { type: "open", group: "/tariffs" },
@@ -306,6 +306,14 @@ describe("the menu", () => {
         }
       }
     }
+  });
+
+  it("lists Trucking's Managers under Trucking for managers only", () => {
+    const trucking = (role: string) => visibleNavItems({ role }).find((i) => i.label === "Trucking");
+    for (const role of ["manager", "admin", "superadmin"]) expect(trucking(role)?.children?.map((c) => c.path), role).toEqual(["/trucking/managers"]);
+    expect(trucking("user")?.path).toBe("/trucking");
+    expect(trucking("user")?.children).toBeUndefined();
+    expect(navGroupHolding(visibleNavItems({ role: "manager" }), "/trucking/managers")).toBe("/trucking");
   });
 
   it("names a page as the user's own menu does", () => {

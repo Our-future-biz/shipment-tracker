@@ -73,11 +73,11 @@ export const TAB_COUNT_LABELS: Partial<Record<TruckingTab, string>> = { hauliers
 export const haulierInvoicesWaiting = (counts: { NEEDS_APPROVAL: number; BLOCKED: number }) => counts.NEEDS_APPROVAL + counts.BLOCKED;
 
 /**
- * A tab's own filters: the Consignments ?status=, ?view= and ?job=, the Trips ?view=, the Planning
+ * A tab's own filters: the Consignments ?status=, ?view=, ?scope= and ?job=, the Trips ?view=, the Planning
  * ?kind= and ?date=, the Tariffs ?side=, the Internal billing ?month= and the Reports ?period=,
  * ?from=, ?to=. They do not follow the user into another tab.
  */
-export const TAB_OWN_PARAMS = ["status", "view", "job", "kind", "date", "side", "month", "period", "from", "to"] as const;
+export const TAB_OWN_PARAMS = ["status", "view", "scope", "job", "kind", "date", "side", "month", "period", "from", "to"] as const;
 
 /** The address of another tab: the tab's own filters dropped, the first tab without ?tab=. */
 export function tabSearch(current: string, tab: TruckingTab): string {

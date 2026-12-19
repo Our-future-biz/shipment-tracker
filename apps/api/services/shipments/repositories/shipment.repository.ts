@@ -950,6 +950,22 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
     };
   }
 
+  /** How these live jobs travel and when they arrived: what a cargo claim's deadlines are worked out from (lib/claimTimeLimits). */
+  async claimJobsByIds(companyId: string, ids: string[]) {
+    if (!ids.length) return [];
+    return this.db
+      .select({
+        id: shipmentTable.id,
+        tradeDirection: shipmentTable.tradeDirection,
+        freightMode: shipmentTable.freightMode,
+        department: shipmentTable.department,
+        actualDeliveryDate: shipmentTable.actualDeliveryDate,
+        actualArrival: shipmentTable.actualArrival,
+      })
+      .from(shipmentTable)
+      .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, ids), isNull(shipmentTable.deletedAt)));
+  }
+
   /**
    * A few fields of the company's live shipments among `ids` (Trucking's view of its jobs, who
    * Accounts Payable asks about a supplier invoice, and the job of a warehouse record the main

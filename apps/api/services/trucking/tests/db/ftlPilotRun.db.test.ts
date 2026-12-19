@@ -70,6 +70,7 @@ const others = vi.hoisted(() => {
         _internalModuleDocument: ok({}),
         _internalModuleDocumentReplaced: ok({}),
         _internalTruckingClaimStates: ok({ claims: [] }),
+        _internalTruckingCargoClaims: ok({ claims: [] }),
         _internalTruckingClaimFile: ok({}),
         _internalTruckingExceptionNotice: ok({ claimId: null, claimOpened: false }),
       },

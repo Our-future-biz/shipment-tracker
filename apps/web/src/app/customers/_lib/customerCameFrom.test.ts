@@ -95,6 +95,24 @@ describe("where a shipment's page was opened from", () => {
     expect(next("customers", null, MANAGERS, "/customers/alza-id/")).toEqual({ id: "alza-id", href: MANAGERS });
   });
 
+  it("leads a consignment back to a managers' page or a job, and keeps that over its trip", () => {
+    const CONSIGNMENT = "/trucking/consignments/k1/";
+    const MANAGERS = "/trucking/managers/?scope=FTL&signal=late";
+    const note = { id: "k1", href: MANAGERS };
+    const open = (stored: Parameters<typeof next>[1], previous: string | null, current = CONSIGNMENT) => next("trucking/consignments", stored, previous, current);
+    expect(recordIdOf("trucking/consignments", CONSIGNMENT)).toBe("k1");
+    for (const href of [MANAGERS, "/trucking/", "/trucking/trips/t1/", "/shipments/k1/"]) expect(recordIdOf("trucking/consignments", href)).toBeNull();
+    expect(open(null, MANAGERS)).toEqual(note);
+    expect(open(null, "/shipments/managers/?signal=road")).toEqual({ id: "k1", href: "/shipments/managers/?signal=road" });
+    expect(open(note, CONSIGNMENT, `${CONSIGNMENT}?tab=trip`)).toBe(note);
+    expect(open(note, CONSIGNMENT, "/trucking/trips/t1/")).toBe(note);
+    expect(open(note, "/trucking/trips/t1/")).toBe(note);
+    expect(open(note, "/trucking/?view=late")).toBeNull();
+    expect(open(note, "/trucking/consignments/k2/")).toBeNull();
+    expect(open(note, "/trucking/trips/t1/", "/trucking/consignments/k2/")).toBeNull();
+    expect(cameFromLabel(MANAGERS, { role: "manager" })).toBe("Managers");
+  });
+
   it("knows which master job the page had open", () => {
     expect(openMasterJobOf(fromMasterJob)).toBe("mj-id");
     expect(openMasterJobOf("/master-jobs/")).toBeNull();

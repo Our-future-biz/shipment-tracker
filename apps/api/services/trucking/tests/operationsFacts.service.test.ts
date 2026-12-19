@@ -11,14 +11,16 @@ vi.mock("../db/db", () => ({ db: {}, inTx: vi.fn() }));
 vi.mock("../services/truckingOutbox.service", () => ({ STALE_PENDING_MINUTES: 10 }));
 vi.mock("../lib/czHolidays", () => ({ czHolidays: vi.fn(async () => [] as string[]) }));
 vi.mock("../repositories/operationsFacts.repository", () => ({
-  operationsFactsRepository: { consignmentsOf: vi.fn(), openExceptions: vi.fn(), unsentCounts: vi.fn() },
+  operationsFactsRepository: { consignmentsOf: vi.fn(), unsentCounts: vi.fn() },
 }));
+vi.mock("../repositories/exception.repository", () => ({ exceptionRepository: { openFor: vi.fn() } }));
 vi.mock("../repositories/leg.repository", () => ({ legRepository: { forConsignments: vi.fn() } }));
 vi.mock("../repositories/trip.repository", () => ({ tripRepository: { findMany: vi.fn() } }));
 
 import { _internalTruckingOperationsFacts } from "../controllers/_internalOperationsFacts.controller";
 import { operationsFactsService, TRUCKING_FACT_PARTS } from "../services/operationsFacts.service";
 import { operationsFactsRepository } from "../repositories/operationsFacts.repository";
+import { exceptionRepository } from "../repositories/exception.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { czHolidays } from "../lib/czHolidays";
@@ -59,7 +61,7 @@ const ltlLeg = { id: "l1", consignmentId: "k2", kind: "PICKUP", seq: 1, status: 
 
 beforeEach(() => {
   vi.mocked(operationsFactsRepository.consignmentsOf).mockReset().mockResolvedValue([ordered, ltl, delivered, podIn]);
-  vi.mocked(operationsFactsRepository.openExceptions).mockReset().mockResolvedValue([damage]);
+  vi.mocked(exceptionRepository.openFor).mockReset().mockResolvedValue([damage]);
   vi.mocked(operationsFactsRepository.unsentCounts).mockReset().mockResolvedValue(new Map([[S1, { waiting: 1, failed: 2 }]]));
   vi.mocked(legRepository.forConsignments).mockReset().mockResolvedValue([ltlLeg]);
   vi.mocked(tripRepository.findMany).mockReset().mockResolvedValue([trip]);
@@ -76,7 +78,7 @@ describe("Trucking's facts for the operations cockpit", () => {
     expect(operationsFactsRepository.consignmentsOf).toHaveBeenCalledTimes(1);
     expect(operationsFactsRepository.consignmentsOf).toHaveBeenCalledWith("c1", [S1, S2, S3]);
     expect(operationsFactsRepository.unsentCounts).toHaveBeenCalledWith("c1", [S1, S2, S3], 10);
-    expect(operationsFactsRepository.openExceptions).toHaveBeenCalledWith("c1", ["k1", "k2", "k3", "k4"]);
+    expect(exceptionRepository.openFor).toHaveBeenCalledWith("c1", ["k1", "k2", "k3", "k4"]);
     expect(legRepository.forConsignments).toHaveBeenCalledWith("c1", ["k2"]);
     expect(tripRepository.findMany).toHaveBeenCalledWith("c1", ["t1"]);
     // One holidays call, named for the company and the caller, over the Consignments list's window.
@@ -104,7 +106,7 @@ describe("Trucking's facts for the operations cockpit", () => {
   });
 
   it("a family that fails is named and gives none of its issues; the others still answer", async () => {
-    vi.mocked(operationsFactsRepository.openExceptions).mockRejectedValue(new Error("connection reset"));
+    vi.mocked(exceptionRepository.openFor).mockRejectedValue(new Error("connection reset"));
     const facts = await operationsFactsService.forJobs("c1", "u1", [S1, S2], NOW);
     expect(facts.notKnown).toEqual([TRUCKING_FACT_PARTS.exceptions]);
     expect(facts).toMatchObject({ issuesRead: false, updatesRead: true });
@@ -116,9 +118,18 @@ describe("Trucking's facts for the operations cockpit", () => {
     const billed = consignment({ id: "k6", ref: "TCZ2026000006", shipmentId: S3, status: "READY_TO_BILL", pickupDate: "2026-11-02", deliveredAt: new Date("2026-11-03T10:00:00Z"), podReceivedAt: new Date("2026-11-04T10:00:00Z"), readyToBillAt: new Date("2026-11-05T10:00:00Z") });
     const billedDone = consignment({ id: "k7", ref: "TCZ2026000007", shipmentId: S3, status: "READY_TO_BILL", pickupDate: "2026-11-02", deliveredAt: new Date("2026-11-03T10:00:00Z"), podReceivedAt: new Date("2026-11-04T10:00:00Z"), readyToBillAt: new Date("2026-11-05T10:00:00Z") });
     vi.mocked(operationsFactsRepository.consignmentsOf).mockResolvedValue([billed, billedDone]);
-    vi.mocked(operationsFactsRepository.openExceptions).mockResolvedValue([{ ...damage, consignmentId: "k6" }]);
+    vi.mocked(exceptionRepository.openFor).mockResolvedValue([{ ...damage, consignmentId: "k6" }]);
     const facts = await operationsFactsService.forJobs("c1", "u1", [S3], NOW);
     expect(kinds(facts)).toEqual({ TCZ2026000006: ["exception_open!"] });
+  });
+
+  it("a job with only cancelled consignments is said so, and nothing more is read for them (D35)", async () => {
+    const cancelled = consignment({ id: "k8", ref: "TCZ2026000008", shipmentId: S3, status: "CANCELLED", cancelledAt: new Date("2026-11-17T10:00:00Z") });
+    vi.mocked(operationsFactsRepository.consignmentsOf).mockResolvedValue([cancelled]);
+    const facts = await operationsFactsService.forJobs("c1", "u1", [S3], NOW);
+    expect(facts.shipments).toEqual([{ shipmentId: S3, consignments: [], cancelledRefs: ["TCZ2026000008"], updatesWaiting: 0, updatesFailed: 0 }]);
+    expect(exceptionRepository.openFor).not.toHaveBeenCalled();
+    expect(czHolidays).not.toHaveBeenCalled();
   });
 
   it("the updates not read: their counts are null, not 0", async () => {
@@ -141,21 +152,29 @@ describe("Trucking's facts for the operations cockpit", () => {
     expect(kinds(facts)).toEqual({ TCZ2026000001: [], TCZ2026000002: [], TCZ2026000003: ["pod_missing!"], TCZ2026000004: ["exception_open!"] });
 
     vi.mocked(operationsFactsRepository.consignmentsOf).mockRejectedValue(new Error("timeout"));
-    vi.mocked(operationsFactsRepository.openExceptions).mockClear();
+    vi.mocked(exceptionRepository.openFor).mockClear();
     vi.mocked(tripRepository.findMany).mockClear();
     facts = await operationsFactsService.forJobs("c1", "u1", [S1, S2], NOW);
     expect(facts.notKnown).toEqual([TRUCKING_FACT_PARTS.consignments]);
-    expect(operationsFactsRepository.openExceptions).not.toHaveBeenCalled();
+    expect(exceptionRepository.openFor).not.toHaveBeenCalled();
     expect(tripRepository.findMany).not.toHaveBeenCalled();
-    expect(facts.shipments).toEqual([{ shipmentId: S1, consignments: [], updatesWaiting: 1, updatesFailed: 2 }]);
+    expect(facts.shipments).toEqual([{ shipmentId: S1, consignments: [], cancelledRefs: [], updatesWaiting: 1, updatesFailed: 2 }]);
     expect(facts).toMatchObject({ issuesRead: false, updatesRead: true });
   });
 
-  it("the holidays: asked when a consignment waits for its haulier or its POD, else not; not read → statutory only, and said", async () => {
+  it("the holidays: asked when a consignment waits for its haulier or its POD or has an open exception, else not; not read → statutory only, and said", async () => {
     const onTheRoad = consignment({ id: "k5", ref: "TCZ2026000005", shipmentId: S1, status: "PICKED_UP", tripId: "t1", pickupDate: "2026-11-17" });
-    vi.mocked(operationsFactsRepository.consignmentsOf).mockResolvedValue([onTheRoad, podIn]);
+    vi.mocked(operationsFactsRepository.consignmentsOf).mockResolvedValue([onTheRoad]);
+    vi.mocked(exceptionRepository.openFor).mockResolvedValue([]);
     await operationsFactsService.forJobs("c1", "u1", [S1, S2], NOW);
     expect(czHolidays).not.toHaveBeenCalled();
+    // An open exception's clock counts working days (D8).
+    vi.mocked(operationsFactsRepository.consignmentsOf).mockResolvedValue([podIn]);
+    vi.mocked(exceptionRepository.openFor).mockResolvedValue([damage]);
+    await operationsFactsService.forJobs("c1", "u1", [S2], NOW);
+    expect(czHolidays).toHaveBeenCalledTimes(1);
+    vi.mocked(czHolidays).mockClear();
+    vi.mocked(exceptionRepository.openFor).mockResolvedValue([]);
     vi.mocked(operationsFactsRepository.consignmentsOf).mockResolvedValue([ltl]);
     await operationsFactsService.forJobs("c1", "u1", [S1], NOW);
     expect(czHolidays).toHaveBeenCalledTimes(1);

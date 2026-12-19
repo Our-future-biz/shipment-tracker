@@ -13,7 +13,7 @@ interface TruckingHaulierBlockRequest {
 export const truckingHaulierBlock = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/hauliers/:customerId/block" },
   async ({ customerId, reason }: TruckingHaulierBlockRequest): Promise<TruckingHaulierResponse> => {
-    const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
+    const { userID, companyID, role } = requireRole();
     return { haulier: await haulierService.block(companyID, userID, role, customerId, reason) };
   },
 );
@@ -22,7 +22,7 @@ export const truckingHaulierBlock = api(
 export const truckingHaulierUnblock = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/hauliers/:customerId/unblock" },
   async ({ customerId, reason }: TruckingHaulierBlockRequest): Promise<TruckingHaulierResponse> => {
-    const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
+    const { userID, companyID, role } = requireRole();
     return { haulier: await haulierService.unblock(companyID, userID, role, customerId, reason) };
   },
 );

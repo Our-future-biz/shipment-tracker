@@ -78,17 +78,17 @@ export function claimFactsByJob(
 }
 
 /** One open cargo claim's tags on `today`. */
-function oneClaim(claim: CargoClaimFact, job: ClaimJob, limits: ClaimTimeLimits | null, today: string, holidays: readonly string[]): OpsSignal[] {
+function oneClaim(claim: CargoClaimFact, job: ClaimJob, limits: ClaimTimeLimits | null, today: string, holidays: readonly string[], who: string): OpsSignal[] {
   const out: OpsSignal[] = [];
   if (limits?.enabled) {
     const { noticeBy, suitBy } = claimDeadlines(job, limits);
     if (!claim.noticeDate) {
-      if (!noticeBy) out.push(tag(false, CLAIM_RANK.notNotified, "Cargo claim: carrier not notified"));
-      else if (noticeBy < today) out.push(tag(true, CLAIM_RANK.noticeUrgent, `Cargo claim: carrier not notified, notice deadline ${dm(noticeBy)} passed`));
+      if (!noticeBy) out.push(tag(false, CLAIM_RANK.notNotified, `Cargo claim: ${who} not notified`));
+      else if (noticeBy < today) out.push(tag(true, CLAIM_RANK.noticeUrgent, `Cargo claim: ${who} not notified, notice deadline ${dm(noticeBy)} passed`));
       // From the working day before the deadline (D6): a deadline on a Monday is URGENT on the Friday before.
       else if (noticeBy <= workingDayEnd(today, CLAIM_NOTICE_URGENT_DAYS_BEFORE, holidays)) {
-        out.push(tag(true, CLAIM_RANK.noticeUrgent, noticeBy === today ? "Cargo claim: notify the carrier today" : `Cargo claim: notify the carrier by ${dm(noticeBy)}`));
-      } else out.push(tag(false, CLAIM_RANK.notNotified, `Cargo claim: carrier not notified · notice by ${dm(noticeBy)}`));
+        out.push(tag(true, CLAIM_RANK.noticeUrgent, noticeBy === today ? `Cargo claim: notify the ${who} today` : `Cargo claim: notify the ${who} by ${dm(noticeBy)}`));
+      } else out.push(tag(false, CLAIM_RANK.notNotified, `Cargo claim: ${who} not notified · notice by ${dm(noticeBy)}`));
     }
     if (suitBy) {
       const left = daysBetween(today, suitBy);
@@ -107,14 +107,15 @@ function oneClaim(claim: CargoClaimFact, job: ClaimJob, limits: ClaimTimeLimits 
 /**
  * The tags of a job's open cargo claims on `today` (the Prague day). The same words twice - two
  * claims of one job at the same stage - are said once. Nothing when the claims could not be read.
- * `holidays`: the company's own days off, for the notice deadline's working day before.
+ * `holidays`: the company's own days off, for the notice deadline's working day before. `who` must be
+ * told: the carrier, on Trucking's page the haulier.
  */
-export function claimSignals(job: ClaimJob & { id: string }, facts: ClaimFacts, today: string, holidays: readonly string[] = []): OpsSignal[] {
+export function claimSignals(job: ClaimJob & { id: string }, facts: ClaimFacts, today: string, holidays: readonly string[] = [], who = "carrier"): OpsSignal[] {
   const claims = facts.byJob?.get(job.id);
   if (!claims?.length) return [];
   const seen = new Set<string>();
   return claims
-    .flatMap((c) => oneClaim(c, job, facts.limits, today, holidays))
+    .flatMap((c) => oneClaim(c, job, facts.limits, today, holidays, who))
     .filter((s) => {
       if (seen.has(s.text)) return false;
       seen.add(s.text);

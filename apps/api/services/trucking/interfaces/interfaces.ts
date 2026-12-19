@@ -1309,7 +1309,12 @@ export type ConsignmentView =
   | "pickupPassed"
   | "pickupNext"
   | "notConfirmed"
-  | "late";
+  | "late"
+  // What the tiles of Trucking → Managers open (Council Outlay 16, step 2)
+  | "onRoad"
+  | "atWarehouse"
+  | "adrSoon"
+  | "expressSoon";
 
 export interface ConsignmentCounts {
   attention: number;
@@ -1585,6 +1590,8 @@ export interface TruckingLinksNormalizeResult {
 /** What Trucking judges wrong with a consignment now. */
 export type TruckingIssueKind =
   | "no_haulier"
+  // The trip is planned and its transport order has not gone out (the Trucking cockpit counts it with "no trip").
+  | "order_not_sent"
   | "haulier_not_confirmed"
   | "not_picked_up"
   // Test Council S8-02: the worklist's same-day no-show, late and "changed after sending" reach the cockpit too.
@@ -1622,6 +1629,8 @@ export interface TruckingConsignmentFacts {
 export interface TruckingShipmentFacts {
   shipmentId: string;
   consignments: TruckingConsignmentFacts[];
+  /** The refs of its consignments when every one of them is cancelled (Council Outlay 16, D35); else empty */
+  cancelledRefs: string[];
   /** Trucking's updates to this job pending longer than its stale limit (10 min); null when the updates could not be read */
   updatesWaiting: number | null;
   /** …and those that failed for good (a manager can send them again); null when not read */
@@ -1629,7 +1638,7 @@ export interface TruckingShipmentFacts {
 }
 
 export interface TruckingOperationsFacts {
-  /** The jobs asked that have a consignment in play or an update waiting / failed, in the order asked; the others are left out */
+  /** The jobs asked that have a consignment in play, only cancelled ones, or an update waiting / failed, in the order asked; the others are left out */
   shipments: TruckingShipmentFacts[];
   /** What could not be read, in plain words; its issues / figures are not given */
   notKnown: string[];

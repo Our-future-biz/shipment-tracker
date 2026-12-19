@@ -24,6 +24,8 @@ export const truckingKeys = {
   rate: (req: unknown, round: number) => [...truckingKeys.all, "rate", req, round] as const,
   consignments: () => [...truckingKeys.all, "consignments"] as const,
   consignmentList: (filters: Record<string, string | undefined>) => [...truckingKeys.consignments(), "list", filters] as const,
+  /** Trucking → Managers: under the consignments, so every write that moves those reads it again. */
+  managersCockpit: (scope: string | null, signal: string | null) => [...truckingKeys.consignments(), "managers-cockpit", scope, signal] as const,
   consignment: (id: string) => [...truckingKeys.consignments(), "one", id] as const,
   consignmentDocuments: (id: string) => [...truckingKeys.consignments(), "documents", id] as const,
   trips: () => [...truckingKeys.all, "trips"] as const,

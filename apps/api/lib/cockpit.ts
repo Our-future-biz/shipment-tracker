@@ -13,6 +13,10 @@ export interface CockpitTag {
    * Managers). A cockpit that sets none has none in its answer: the Sales and Warehouse twins.
    */
   kind?: string;
+  /** The Trucking consignment it speaks of: the tag leads there (Shipments → Managers; Council Outlay 16, D4). */
+  consignmentId?: string;
+  /** The shipment whose claims file it speaks of: the tag leads there (Trucking → Managers). */
+  claimsOf?: string;
 }
 
 export interface CockpitSignal extends CockpitTag {
@@ -39,7 +43,13 @@ export function rankRow<R extends { tags: CockpitTag[] }>(row: Omit<R, "tags">, 
   const ordered = [...signals].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.rank - b.rank);
   // An attention signal never lifts a row within URGENT: only the signals of its own card rank it.
   const lead = ordered.filter((s) => s.urgent === isUrgent);
-  const tags: CockpitTag[] = ordered.map(({ text, urgent, kind }) => (kind === undefined ? { text, urgent } : { text, urgent, kind }));
+  const tags: CockpitTag[] = ordered.map(({ text, urgent, kind, consignmentId, claimsOf }) => ({
+    text,
+    urgent,
+    ...(kind === undefined ? {} : { kind }),
+    ...(consignmentId === undefined ? {} : { consignmentId }),
+    ...(claimsOf === undefined ? {} : { claimsOf }),
+  }));
   return { row: { ...row, tags } as R, urgent: isUrgent, rank: Math.min(...lead.map((s) => s.rank)) };
 }
 

@@ -3,6 +3,7 @@ import { addDays, businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import { czHolidays } from "../lib/czHolidays";
 import { truckingShipmentFacts, type OperationsFactsInput } from "../lib/operationsFacts";
+import { exceptionRepository } from "../repositories/exception.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { operationsFactsRepository } from "../repositories/operationsFacts.repository";
 import { tripRepository } from "../repositories/trip.repository";
@@ -21,7 +22,7 @@ import type { TruckingOperationsFacts } from "../interfaces/interfaces";
 // left out (null counts), never a 0 that isn't (D29), while the others still answer. Statements per
 // call: consignments and the update counts together, then the LTL legs, the open exceptions and the
 // company's holidays (one call to holidays, only when a consignment waits for its POD or for its haulier -
-// "tomorrow" is the next working day), then the trips - five statements and at most one call, whatever
+// "tomorrow" is the next working day - or an exception is open: its clock counts working days), then the trips - five statements and at most one call, whatever
 // the number of jobs. `issuesRead` / `updatesRead` say whether the issues and the update counts are whole.
 
 /** The families, as the cockpit names one that could not be read. */
@@ -63,20 +64,21 @@ class OperationsFactsService {
       part(TRUCKING_FACT_PARTS.updates, notKnown, () => operationsFactsRepository.unsentCounts(companyId, ids, STALE_PENDING_MINUTES)),
     ]);
 
-    const rows = consignments ?? [];
+    // The cancelled ones only tell that a job has nothing else: nothing more is read for them.
+    const rows = (consignments ?? []).filter((c) => !c.cancelledAt);
     const ltlIds = rows.filter((c) => c.scope === "LTL").map((c) => c.id);
-    const needsHolidays = rows.some((c) => (c.deliveredAt && !c.podReceivedAt) || BEFORE_HAULIER.includes(c.status));
-    const [legs, exceptions, holidays] = await Promise.all([
+    const [legs, exceptions] = await Promise.all([
       ltlIds.length ? part(TRUCKING_FACT_PARTS.trips, notKnown, () => legRepository.forConsignments(companyId, ltlIds)) : Promise.resolve([]),
       consignments
         ? rows.length
-          ? part(TRUCKING_FACT_PARTS.exceptions, notKnown, () => operationsFactsRepository.openExceptions(companyId, rows.map((c) => c.id)))
+          ? part(TRUCKING_FACT_PARTS.exceptions, notKnown, () => exceptionRepository.openFor(companyId, rows.map((c) => c.id)))
           : Promise.resolve([])
         : Promise.resolve(undefined),
-      needsHolidays
-        ? part(TRUCKING_FACT_PARTS.holidays, notKnown, () => czHolidays(companyId, addDays(today, -HOLIDAY_WINDOW_DAYS), addDays(today, HOLIDAY_AHEAD_DAYS), userId))
-        : Promise.resolve([]),
     ]);
+    const needsHolidays = !!exceptions?.length || rows.some((c) => (c.deliveredAt && !c.podReceivedAt) || BEFORE_HAULIER.includes(c.status));
+    const holidays = needsHolidays
+      ? await part(TRUCKING_FACT_PARTS.holidays, notKnown, () => czHolidays(companyId, addDays(today, -HOLIDAY_WINDOW_DAYS), addDays(today, HOLIDAY_AHEAD_DAYS), userId))
+      : [];
 
     let trips: OperationsFactsInput["trips"];
     if (legs) {

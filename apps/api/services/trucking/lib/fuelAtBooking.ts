@@ -11,7 +11,7 @@ const isFuelLine = (l: PriceLine) => l.code === "road_fuel" || l.code === "FUEL"
 const isDiscountLine = (l: PriceLine) => l.unit === "base" && l.unitPrice < 0 && (l.code === "DISCOUNT" || /discount/i.test(l.label));
 
 /**
- * What the consignment's Needs attention says of a quote price as it is (lib/consignmentRules attentionReasons):
+ * What the consignment's Needs attention says of a quote price as it is (lib/consignmentSignals):
  * a finding that starts with these words is shown as written, not as "Priced on a fallback".
  */
 export const QUOTE_PRICE_NOTE = "Quote price: ";

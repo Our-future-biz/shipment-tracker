@@ -24,7 +24,8 @@ import {
   notYetInvoicedListHint,
   notYetInvoicedView,
 } from "./cockpitMoney";
-import { SIGNAL_FAMILIES, figureText, listWithSignal, tagsShown, type SignalFamily } from "./cockpitSignals";
+import { tagsShown } from "@/components/cockpit/signals";
+import { SIGNAL_FAMILIES, figureText, listWithSignal, type SignalFamily } from "./cockpitSignals";
 
 // The families of the server's money tags (apps/api services/shipments/lib/managersMoney MONEY_SIGNAL_KINDS).
 const SERVER_KINDS = ["margin", "not_invoiced", "unticked", "cost_after_billing", "accrual", "supplier_invoice", "cost_claim", "credit", "not_recharged"];

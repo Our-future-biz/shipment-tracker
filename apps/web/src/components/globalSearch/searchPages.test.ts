@@ -72,12 +72,12 @@ describe("the managers' pages in the app's own menu", () => {
     }
   });
 
-  it("tells the three managers' pages apart by their section", () => {
+  it("tells the four managers' pages apart by their section", () => {
     const found = (role: string) => matchPages(pagesOf(role, true), "managers", 10).map((p) => p.label);
-    expect(found("manager")).toEqual(["Shipments › Managers", "Sales › Managers", "Warehouse › Managers"]);
-    expect(found("superadmin")).toEqual(["Shipments › Managers", "Sales › Managers", "Warehouse › Managers"]);
+    expect(found("manager")).toEqual(["Shipments › Managers", "Sales › Managers", "Warehouse › Managers", "Trucking › Managers"]);
+    expect(found("superadmin")).toEqual(["Shipments › Managers", "Sales › Managers", "Warehouse › Managers", "Trucking › Managers"]);
     // Sales' own gate is untouched: its managers' page follows the server's answer, not the role.
-    expect(matchPages(pagesOf("manager", false), "managers", 10).map((p) => p.label)).toEqual(["Shipments › Managers", "Warehouse › Managers"]);
+    expect(matchPages(pagesOf("manager", false), "managers", 10).map((p) => p.label)).toEqual(["Shipments › Managers", "Warehouse › Managers", "Trucking › Managers"]);
     expect(matchPages(pagesOf("user", true), "managers", 10).map((p) => p.label)).toEqual(["Sales › Managers"]);
     // Typed with its section, only the one meant.
     expect(matchPages(pagesOf("admin", true), "shipments managers", 10).map((p) => p.path)).toEqual(["/shipments/managers"]);

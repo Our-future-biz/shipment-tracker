@@ -11,7 +11,9 @@ import { SectionBackLink } from "@/components/SectionBackLink";
 import { StatusBadge } from "@/components/StatusBadge";
 import { CockpitCard, cockpitCards, type CockpitCardKey } from "@/components/cockpit/CockpitCard";
 import { CockpitLine, CockpitNote, NOTE_TONES } from "@/components/cockpit/CockpitLine";
+import { PRAGUE_TIME, SignalChip, SignalTile, TileGroup, tagList } from "@/components/cockpit/CockpitSignals";
 import { CockpitTiles, tileValue } from "@/components/cockpit/CockpitTiles";
+import { CARD_TAG_LIMIT, notKnownText } from "@/components/cockpit/signals";
 import { useCustomsOfficeApprovals } from "@/hooks/useCustomsOfficeRequests";
 import { useDocumentChangeApprovals } from "@/hooks/useDocumentChangeRequests";
 import {
@@ -55,11 +57,11 @@ import {
 import { HANDOVER_HINT, HANDOVER_LABEL, HANDOVER_NOT_KNOWN, handoverParts, type HandoverFigure } from "../_lib/cockpitHandover";
 import { MONEY_LOAD_FAILED, moneyHandledByOptions, moneySignalOf } from "../_lib/cockpitMoney";
 import { filterValueOf, handledByOptions, isNotUser, personFigures, personName, teamOf } from "../_lib/cockpitPeople";
-import { CARD_TAG_LIMIT, SIGNAL_FAMILIES, cardWithSignal, figureText, loadFailedText, notKnownText, serverCard, signalFigure, signalOf, type ShownList, type SignalFamily } from "../_lib/cockpitSignals";
+import { SIGNAL_FAMILIES, cardWithSignal, figureText, loadFailedText, serverCard, signalFigure, signalOf, type ShownList, type SignalFamily } from "../_lib/cockpitSignals";
 import { ApprovalLinks } from "./ApprovalLinks";
 import { AuditLine } from "./AuditLine";
 import { ClaimTimeLimitsPanel } from "./ClaimTimeLimitsPanel";
-import { PRAGUE_TIME, PersonText, SignalChip, SignalTile, TileGroup, dash, modeChip, tagList } from "./CockpitParts";
+import { PersonText, dash, modeChip } from "./CockpitParts";
 import { CustomsOfficeApprovals } from "./CustomsOfficeApprovals";
 import { DismissCutoffDialog } from "./DismissCutoffDialog";
 import { HandOverDialog } from "./HandOverDialog";

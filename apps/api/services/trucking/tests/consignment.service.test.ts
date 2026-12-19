@@ -6,7 +6,7 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
   customers: { customerGet: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) },
-  shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn(), _internalShipmentRoadRetire: vi.fn() },
+  shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn(), _internalShipmentRoadRetire: vi.fn(), _internalTruckingCargoClaims: vi.fn(async () => ({ claims: [] })) },
   quotes: { salesQuoteGet: vi.fn() },
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
   // The warehouse's exceptions of a job (none, unless a test says so).
@@ -25,6 +25,8 @@ vi.mock("../repositories/leg.repository", async () => ({ legRepository: (await i
 vi.mock("../repositories/truckingDocument.repository", async () => ({ truckingDocumentRepository: (await import("./truckingFakes")).truckingDocumentRepository }));
 vi.mock("../repositories/truckingOutbox.repository", async () => ({ truckingOutboxRepository: (await import("./truckingFakes")).truckingOutboxRepository }));
 vi.mock("../repositories/event.repository", async () => (await import("./truckingFakes")).eventModule);
+// No haulier has a profile: none is approved for ADR.
+vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []) } }));
 vi.mock("../repositories/exception.repository", async () => ({ exceptionRepository: (await import("./truckingFakes")).exceptionRepository }));
 vi.mock("../repositories/internal.repository", async () => ({ internalRepository: (await import("./truckingFakes")).internalRepository }));
 vi.mock("../services/rate.service", () => ({ rateService: { rate: vi.fn() }, eurRate: vi.fn() }));
@@ -41,7 +43,7 @@ vi.mock("../services/cover.service", () => ({ tripCoverOf: vi.fn(async () => ({ 
 vi.mock("../services/fuelIndex.service", () => ({ fuelIndexService: { list: vi.fn(async () => []) } }));
 
 import { customers, quotes, shipments, warehouse } from "~encore/clients";
-import { consignmentService, countsOf, tariffRefusal, type ConsignmentCreateInput } from "../services/consignment.service";
+import { consignmentService, countsOf, inView, tariffRefusal, type ConsignmentCreateInput } from "../services/consignment.service";
 import { shipmentChangesService } from "../services/shipmentChanges.service";
 import { tripService } from "../services/trip.service";
 import { APIError } from "../../../lib/tests/encoreApi.stub";
@@ -2038,5 +2040,36 @@ describe("the warehouse exceptions on the consignment page", () => {
     const { c } = await seed({ scope: "FTL" } as Partial<TruckingConsignmentRecord>);
     vi.mocked(warehouse._internalWarehouseExceptionsForShipments).mockRejectedValueOnce(new Error("down"));
     expect((await consignmentService.get(user, c.id)).warehouseExceptions).toEqual([]);
+  });
+});
+
+// Council Outlay 16, step 2: Trucking → Managers counts its tiles with the list's own view rule.
+describe("what Trucking → Managers reads", () => {
+  const item = (over: Partial<ConsignmentListItem>) => ({ id: "k", status: "BOOKED", pickupDate: "2026-11-20", adr: false, serviceLevel: "D1", ...over }) as ConsignmentListItem;
+  const flags = { soon: "2026-11-24" } as Parameters<typeof inView>[3];
+  const day = "2026-11-20";
+
+  it("ADR and Express: not picked up, with a pick-up at most two working days ahead", () => {
+    for (const [view, mark] of [["adrSoon", { adr: true }], ["expressSoon", { serviceLevel: "EXP_1000" }]] as const) {
+      expect(inView(item(mark), view, day, flags)).toBe(true);
+      expect(inView(item({ ...mark, pickupDate: "2026-11-24", status: "CONFIRMED" }), view, day, flags)).toBe(true);
+      expect(inView(item({ ...mark, pickupDate: "2026-11-25" }), view, day, flags)).toBe(false);
+      expect(inView(item({ ...mark, status: "PICKED_UP" }), view, day, flags)).toBe(false);
+      expect(inView(item({}), view, day, flags)).toBe(false);
+    }
+  });
+
+  it("on the road and at our warehouse, by status", () => {
+    const on = (view: "onRoad" | "atWarehouse") => (["CONFIRMED", "PICKED_UP", "AT_HUB", "ON_LINEHAUL", "OUT_FOR_DELIVERY", "DELIVERED"] as const).filter((status) => inView(item({ status }), view, day, flags));
+    expect(on("onRoad")).toEqual(["PICKED_UP", "ON_LINEHAUL", "OUT_FOR_DELIVERY"]);
+    expect(on("atWarehouse")).toEqual(["AT_HUB"]);
+  });
+
+  it("the same consignments and reasons as the list", async () => {
+    await consignmentService.create(manager, input());
+    const listed = (await consignmentService.list(manager, {})).consignments;
+    const { judged } = await consignmentService.judgedInWork(manager);
+    expect(judged.map((j) => j.item)).toEqual(listed);
+    expect(judged.map((j) => j.signals.map((s) => s.text))).toEqual(listed.map((i) => i.needsAttention));
   });
 });

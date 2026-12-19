@@ -1,4 +1,4 @@
-import { and, count, eq, gte, isNotNull, isNull, ne, notExists, notInArray, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, count, eq, gte, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { db } from "../db/db";
 import { truckingConsignmentTable, truckingLegTable, truckingTripTable } from "../schemas/truckingConsignment.schema";
 import { truckingHaulierInvoiceLineTable, truckingHaulierInvoiceTable } from "../schemas/haulierInvoice.schema";
@@ -23,6 +23,17 @@ export interface HaulierOpenWorkCounts {
 // A read only, kept apart from haulier.repository (whose profile writes run in a transaction) so the
 // lock-order rule that looks for transactions over trips does not mistake it for one.
 export const haulierOpenWorkRepository = {
+  /** How many trips of these hauliers are not done and not cancelled (Trucking → Managers: what a blocked one still runs). */
+  async openTripsOf(companyId: string, haulierCustomerIds: string[]): Promise<number> {
+    if (!haulierCustomerIds.length) return 0;
+    const t = truckingTripTable;
+    const [row] = await db
+      .select({ n: count() })
+      .from(t)
+      .where(and(eq(t.companyId, companyId), inArray(t.haulierCustomerId, haulierCustomerIds), isNull(t.deletedAt), notInArray(t.status, ["DONE", "CANCELLED"])));
+    return Number(row?.n ?? 0);
+  },
+
   /** What the haulier still has open in the company: trips, partner deliveries and invoices (HaulierOpenWorkCounts). */
   async openWork(companyId: string, haulierCustomerId: string): Promise<HaulierOpenWorkCounts> {
     const t = truckingTripTable;

@@ -1,0 +1,170 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
+
+import type { PromiseChange } from "../interfaces/interfaces";
+import { consignmentSignals, type ConsignmentSignalKind, type SignalFacts } from "../lib/consignmentSignals";
+import { adrStops, onwardMissing, waitingStops } from "../lib/signalFacts";
+import type { TruckingConsignmentRecord, TruckingLegRecord } from "../schemas/truckingConsignment.schema";
+
+// The signals Council Outlay 16 added (step 3: D9-D13, D23). Wed 18 Nov 2026, 15:30 Prague unless a test says
+// otherwise; Tue 17 Nov is a public holiday.
+
+const at = (ymd: string, time = "10:00") => new Date(`${ymd}T${time}:00+01:00`);
+const AFTERNOON = at("2026-11-18", "15:30");
+const facts = (over: Partial<SignalFacts> = {}): SignalFacts =>
+  ({ status: "PICKED_UP", scope: "FTL", pickupDate: "2026-11-18", promisedDate: "2026-11-25", cancelledAt: null, confirmedAt: at("2026-11-13"), pickedUpAt: at("2026-11-18", "08:00"), deliveredAt: null, podReceivedAt: null, readyToBillAt: null, orderSentAt: at("2026-11-13"), tripRejectedAt: null, ...over }) as SignalFacts;
+const before = (over: Partial<SignalFacts> = {}) => facts({ status: "PLANNED", pickedUpAt: null, confirmedAt: null, orderSentAt: null, pickupDate: "2026-11-19", ...over });
+/** "urgent" / "attention" with the words, or undefined when it is not said. */
+const said = (kind: ConsignmentSignalKind, c: SignalFacts, now = AFTERNOON, holidays: string[] = []) => {
+  const today = new Date(now.getTime() + 3_600_000).toISOString().slice(0, 10);
+  const s = consignmentSignals(c, { today, now, holidays }).find((x) => x.kind === kind);
+  return s && `${s.urgent ? "urgent" : "attention"}: ${s.text}`;
+};
+
+describe("a delivery promised today and not stamped (D9)", () => {
+  const today = facts({ promisedDate: "2026-11-18" });
+  it("needs attention from 15:00, not before, and is the late signal's the next day", () => {
+    expect(said("delivery_unstamped", today, at("2026-11-18", "14:59"))).toBeUndefined();
+    expect(said("delivery_unstamped", today, at("2026-11-18", "15:00"))).toBe("attention: Promised today and no delivery stamped by 15:00");
+    expect(said("delivery_unstamped", today, at("2026-11-19", "15:30"))).toBeUndefined();
+    expect(said("late", today, at("2026-11-19", "15:30"))).toMatch(/^urgent/);
+  });
+  it("is not said when it is known to be late or failed, is delivered, or is not picked up", () => {
+    expect(said("delivery_unstamped", { ...today, promisedTime: "10:00" })).toBeUndefined();
+    expect(said("delivery_unstamped", { ...today, exceptions: [{ kind: "FAILED_DELIVERY", failedReason: "ABSENT", decision: "PENDING", description: "", waitingMinutes: null, createdAt: AFTERNOON, decidedAt: null, closedAt: null }] })).toBeUndefined();
+    expect(said("delivery_unstamped", { ...today, deliveredAt: AFTERNOON })).toBeUndefined();
+    expect(said("delivery_unstamped", { ...today, pickedUpAt: null })).toBeUndefined();
+  });
+});
+
+describe("a delivery notice not made (D10)", () => {
+  const due = (promisedDate: string | null, over: Partial<SignalFacts> = {}) => said("notice_due", facts({ noticePending: true, promisedDate, ...over }));
+  it("needs attention the working day before and is urgent on the day", () => {
+    expect(due("2026-11-20")).toBeUndefined();
+    expect(due("2026-11-19")).toBe("attention: Delivery notice not made — delivery on Thu 19.11.");
+    expect(due("2026-11-18")).toBe("urgent: Delivery notice not made — delivery today");
+    expect(due("2026-11-16")).toBe("urgent: Delivery notice not made — delivery was promised Mon 16.11.");
+  });
+  it("on a Friday looks to Monday, over the company's own day off too", () => {
+    const monday = facts({ noticePending: true, promisedDate: "2026-11-23" });
+    expect(said("notice_due", monday, at("2026-11-20"))).toMatch(/^attention/);
+    expect(said("notice_due", monday, at("2026-11-19"))).toBeUndefined();
+    expect(said("notice_due", monday, at("2026-11-19"), ["2026-11-20"])).toMatch(/^attention/);
+  });
+  it("is not said once made, delivered, or with no promised day", () => {
+    expect(due("2026-11-18", { noticePending: false })).toBeUndefined();
+    expect(due("2026-11-18", { deliveredAt: AFTERNOON })).toBeUndefined();
+    expect(due(null)).toBeUndefined();
+  });
+});
+
+describe("LTL goods at our warehouse with no onward trip (D11)", () => {
+  const hub = (promisedDate: string | null, onward = true) => said("hub_no_onward", facts({ status: "AT_HUB", scope: "LTL", onwardMissing: onward, gateInAt: at("2026-11-18"), promisedDate }));
+  it("go by the promised day: two working days ahead attention, up to the next one urgent", () => {
+    expect(hub("2026-11-23")).toBeUndefined();
+    expect(hub("2026-11-20")).toBe("attention: At our warehouse with no onward trip — promised Fri 20.11.");
+    expect(hub("2026-11-19")).toMatch(/^urgent/);
+    expect(hub("2026-11-18")).toBe("urgent: At our warehouse with no onward trip — promised today");
+    expect(hub("2026-11-19", false)).toBeUndefined();
+  });
+  it("is what its next leg says: open, and not on a trip or with a partner", () => {
+    const c = { id: "c1", scope: "LTL", status: "AT_HUB" } as TruckingConsignmentRecord;
+    const legs = (...l: [string, string][]) => l.map(([kind, status], i) => ({ consignmentId: "c1", kind, status, seq: i + 1 }) as TruckingLegRecord);
+    expect(onwardMissing(c, legs(["PICKUP", "DONE"], ["DELIVERY", "OPEN"]))).toBe(true);
+    expect(onwardMissing(c, legs(["PICKUP", "DONE"], ["DELIVERY", "PLANNED"]))).toBe(false);
+    // The line haul is on a trip: the partner's delivery after it can still wait.
+    expect(onwardMissing(c, legs(["LINEHAUL", "PLANNED"], ["DELIVERY", "OPEN"]))).toBe(false);
+    expect(onwardMissing({ ...c, status: "PICKED_UP" }, legs(["DELIVERY", "OPEN"]))).toBe(false);
+  });
+});
+
+describe("a POD nobody checked (D12)", () => {
+  const pod = (received: string, now = AFTERNOON) =>
+    consignmentSignals(facts({ status: "POD_RECEIVED", deliveredAt: at("2026-11-09"), podReceivedAt: at(received), podCheckedAt: null }), { today: "2026-11-18", now, holidays: [] }).find((s) => s.kind === "pod_to_check");
+  it("is on the list at once, a manager's after 1 working day, and urgent after 3", () => {
+    expect(pod("2026-11-18")).toMatchObject({ urgent: false, early: true });
+    // Monday: Tuesday was a holiday, so Wednesday is one working day after.
+    expect(pod("2026-11-16")).toMatchObject({ urgent: false });
+    expect(pod("2026-11-16")).not.toHaveProperty("early");
+    expect(pod("2026-11-13")).toMatchObject({ urgent: false });
+    expect(pod("2026-11-12")).toMatchObject({ urgent: true });
+  });
+});
+
+describe("dangerous goods that cannot go (D13)", () => {
+  const c = (over = {}) => ({ status: "PLANNED", cancelledAt: null, load: { adr: true }, ...over }) as TruckingConsignmentRecord;
+  const trip = (over = {}) => ({ haulierName: "Bravo", orderSentAt: null, orderChangedAt: null, ...over });
+  const none = { adviserNamed: false, haulierCapable: false, documentOnFile: false };
+  it("name what the order's own check refuses", () => {
+    expect(adrStops(c(), trip(), none)).toEqual(["Bravo is not approved as ADR-capable", "no ADR safety adviser is named in Trucking settings", "the ADR transport document is not uploaded"]);
+    expect(adrStops(c(), trip(), { adviserNamed: true, haulierCapable: true, documentOnFile: true })).toEqual([]);
+    expect(adrStops(c({ status: "BOOKED" }), null, none)).toEqual(["no ADR safety adviser is named in Trucking settings"]);
+  });
+  it("ask only for the haulier once the order is out, and for nothing after the pick-up or without ADR", () => {
+    const sent = trip({ orderSentAt: at("2026-11-16") });
+    expect(adrStops(c({ status: "ORDERED" }), sent, none)).toEqual(["Bravo is not approved as ADR-capable"]);
+    expect(adrStops(c({ status: "ORDERED" }), { ...sent, orderChangedAt: at("2026-11-17") }, none)).toHaveLength(3);
+    expect(adrStops(c({ status: "PICKED_UP" }), sent, none)).toEqual([]);
+    expect(adrStops(c({ load: { adr: false } }), trip(), none)).toEqual([]);
+  });
+  it("are urgent with the pick-up at most the next working day away, not earlier", () => {
+    expect(said("adr_stopped", before({ adrStops: ["no adviser"] }))).toBe("urgent: ADR, the goods cannot go: no adviser — pick-up on Thu 19.11.");
+    expect(said("adr_stopped", before({ adrStops: ["no adviser"], pickupDate: "2026-11-20" }))).toBeUndefined();
+    expect(said("adr_stopped", before({ adrStops: [] }))).toBeUndefined();
+  });
+});
+
+describe("waiting over the free time with no waiting time recorded (D23)", () => {
+  const stop = (from: string | null, to: string | null) => ({ actualArrival: from && at("2026-11-18", from).toISOString(), actualDeparture: to && at("2026-11-18", to).toISOString() });
+  const c = (pickup: object, delivery: object, scope = "FTL") => ({ scope, pickup, delivery }) as unknown as TruckingConsignmentRecord;
+  const free = { ftlMinutes: 120, ltlMinutes: 30 };
+  it("is worked out from the stop times and the free minutes of FTL and LTL", () => {
+    expect(waitingStops(c(stop("08:00", "11:10"), stop("13:00", "15:00")), free)).toEqual([{ place: "pick-up", minutes: 190, over: 70 }]);
+    expect(waitingStops(c(stop("08:00", "09:00"), stop(null, null), "LTL"), free)).toEqual([{ place: "pick-up", minutes: 60, over: 30 }]);
+    expect(waitingStops(c(stop("08:00", null), stop(null, null)), free)).toEqual([]);
+  });
+  it("is said until as many waiting times are recorded as stops waited at", () => {
+    const pickup = { place: "pick-up" as const, minutes: 190, over: 70 };
+    const delivery = { place: "delivery" as const, minutes: 180, over: 60 };
+    expect(said("waiting_uncharged", facts({ waiting: { stops: [pickup], recorded: 0 } }))).toBe("attention: The truck waited 3 h 10 min at the pick-up (1 h 10 min over the free time): no waiting time recorded");
+    expect(said("waiting_uncharged", facts({ waiting: { stops: [pickup], recorded: 1 } }))).toBeUndefined();
+    expect(said("waiting_uncharged", facts({ waiting: { stops: [pickup, delivery], recorded: 1 } }))).toMatch(/ and 3 h at the delivery \(1 h over the free time\): only 1 waiting time recorded$/);
+    expect(said("waiting_uncharged", facts({ waiting: { stops: [pickup], recorded: 0 }, readyToBillAt: AFTERNOON }))).toBeUndefined();
+  });
+});
+
+describe("the rest of step 3", () => {
+  it("goods on the way two working days with no promised day can never turn late", () => {
+    // Friday to Wednesday over the holiday: two working days. Monday: one.
+    expect(said("no_promise", facts({ promisedDate: null, pickedUpAt: at("2026-11-13") }))).toMatch(/^attention/);
+    expect(said("no_promise", facts({ promisedDate: null, pickedUpAt: at("2026-11-16") }))).toBeUndefined();
+    expect(said("no_promise", facts({ promisedDate: null, pickedUpAt: null, gateInAt: at("2026-11-13") }))).toMatch(/^attention/);
+    expect(said("no_promise", facts({ pickedUpAt: at("2026-11-13") }))).toBeUndefined();
+  });
+  it("the service level that gives the day is asked for while it still can be, with the pick-up at most the next working day away", () => {
+    expect(said("no_promise", before({ promisedDate: null, serviceLevel: null }))).toBe("attention: No promised delivery day: choose a service level before the pick-up, or it can never turn late");
+    expect(said("no_promise", before({ promisedDate: null, serviceLevel: null, pickupDate: "2026-11-20" }))).toBeUndefined();
+    expect(said("no_promise", before({ promisedDate: null, serviceLevel: "EXP_FIXED" }))).toBeUndefined();
+    expect(said("no_promise", before({ serviceLevel: null }))).toBeUndefined();
+  });
+  it("a moved promise nobody told the customer of is urgent from the next working day, by the oldest untold move", () => {
+    const move = (day: string, toldAt: string | null = null): PromiseChange => ({ at: at(day).toISOString(), by: "Jana", from: "2026-11-24", fromTime: null, to: "2026-11-25", toTime: null, reason: "breakdown", toldAt, toldBy: null });
+    expect(said("promise_untold", facts({ promiseChanges: [move("2026-11-18")] }))).toMatch(/^attention/);
+    expect(said("promise_untold", facts({ promiseChanges: [move("2026-11-16"), move("2026-11-18")] }))).toMatch(/^urgent/);
+    expect(said("promise_untold", facts({ promiseChanges: [move("2026-11-16", "2026-11-16T12:00:00Z"), move("2026-11-18")] }))).toMatch(/^attention/);
+    expect(said("promise_untold", facts({ promiseChanges: [move("2026-11-16")], deliveredAt: AFTERNOON }))).toMatch(/^attention/);
+  });
+  it("an Express pick-up of the next working day not confirmed is urgent from 12:00; another is chased from 14:00", () => {
+    const ordered = (serviceLevel: string) => before({ status: "ORDERED", orderSentAt: at("2026-11-16"), serviceLevel });
+    expect(said("haulier_not_confirmed", ordered("EXP_1000"), at("2026-11-18", "11:59"))).toBeUndefined();
+    expect(said("haulier_not_confirmed", ordered("EXP_1000"), at("2026-11-18", "12:00"))).toMatch(/^urgent: .* — pick-up on Thu 19\.11\.$/);
+    expect(said("haulier_not_confirmed", ordered("D1"), at("2026-11-18", "12:00"))).toBeUndefined();
+    expect(said("haulier_not_confirmed", ordered("D1"))).toMatch(/^attention/);
+  });
+  it("a job's cargo claim is said in Shipments' words, until the consignment is ready to bill", () => {
+    const jobClaims = [{ text: "Cargo claim: notify the haulier today", urgent: true }];
+    expect(said("job_claim", facts({ jobClaims }))).toBe("urgent: Cargo claim: notify the haulier today");
+    expect(said("job_claim", facts({ jobClaims, readyToBillAt: AFTERNOON }))).toBeUndefined();
+  });
+});

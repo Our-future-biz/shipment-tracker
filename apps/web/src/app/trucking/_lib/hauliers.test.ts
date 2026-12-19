@@ -83,6 +83,16 @@ describe("quick filters", () => {
     expect(chip("adr").match({ ...base, adrCapable: true }, "2026-10-15")).toBe(true);
     expect(chip("noProfile").match({ ...base, hasProfile: false }, "2026-10-15")).toBe(true);
   });
+
+  // Trucking → Managers counts them by the same rules (apps/api trucking/tests/managersCockpit.test.ts).
+  it("list who waits for a manager's approval, and who a manager blocked", () => {
+    const today = "2026-10-15";
+    expect(chip("waiting").match({ ...base, issues: [issue("pending_approval", "warn")] }, today)).toBe(true);
+    expect(chip("waiting").match({ ...base, issues: [issue("not_approved", "block")] }, today)).toBe(true);
+    expect(chip("waiting").match({ ...base, hasProfile: false, issues: [issue("not_approved", "block")] }, today)).toBe(false);
+    expect(chip("blocked").match({ ...base, issues: [issue("blocked", "block")] }, today)).toBe(true);
+    expect(chip("blocked").match({ ...base, status: "blocked", issues: [issue("missing_licence", "block")] }, today)).toBe(false);
+  });
 });
 
 describe("profileProblems", () => {

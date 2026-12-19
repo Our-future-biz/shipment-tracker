@@ -22,6 +22,7 @@ import {
   consignmentHref,
   consignmentViewOf,
   consignmentsEmptyText,
+  narrowedText,
   jobCostsHref,
   marginBlocks,
   marginState,
@@ -204,18 +205,21 @@ export const TruckingConsignmentsTab = () => {
   const status = STATUSES.find((s) => s === searchParams.get("status")) ?? null;
   // ?job= (a job's shipment id): the consignments of one job, as Shipments and the Costs tab link here.
   const job = searchParams.get("job");
+  // ?scope=: FTL or LTL only, as the tiles of Trucking → Managers link here.
+  const scope = (["FTL", "LTL"] as const).find((s) => s === searchParams.get("scope")) ?? null;
+  const narrowed = narrowedText({ view, status, scope });
   // Searched and paged on the server (Owl Council 3, T4): the search reaches every consignment, the tiles count them all.
   const [search, setSearch] = useState("");
   const serverSearch = useDebounced(search.trim(), 350);
   const [page, setPage] = useState(1);
-  const pageKey = `${view ?? ""}|${status ?? ""}|${job ?? ""}|${serverSearch}`;
+  const pageKey = `${view ?? ""}|${status ?? ""}|${scope ?? ""}|${job ?? ""}|${serverSearch}`;
   const [pageFor, setPageFor] = useState(pageKey);
   if (pageFor !== pageKey) {
     setPageFor(pageKey);
     setPage(1);
   }
   const { consignments, counts, paging, isLoading, isError } = useConsignments(
-    { view: view ?? undefined, status: status ?? undefined, shipmentId: job ?? undefined, search: serverSearch || undefined, page, pageSize: WORKLIST_PAGE },
+    { view: view ?? undefined, status: status ?? undefined, scope: scope ?? undefined, shipmentId: job ?? undefined, search: serverSearch || undefined, page, pageSize: WORKLIST_PAGE },
     { keepPrevious: true },
   );
   const pages = paging ? Math.max(1, Math.ceil(paging.total / paging.pageSize)) : 1;
@@ -223,7 +227,7 @@ export const TruckingConsignmentsTab = () => {
   const chipView = CONSIGNMENT_CHIPS.find((c) => c.id === view)?.id ?? null;
   const jobNumber = job ? (consignments[0]?.jobNumber ?? null) : null;
 
-  const setFilter = (next: { view?: string | null; status?: string | null; job?: string | null }) => {
+  const setFilter = (next: { view?: string | null; status?: string | null; scope?: string | null; job?: string | null }) => {
     const params = new URLSearchParams(searchParams.toString());
     for (const [key, value] of Object.entries(next)) {
       if (value) params.set(key, value);
@@ -241,7 +245,7 @@ export const TruckingConsignmentsTab = () => {
     return buildColumns((code) => (code ? (labels.get(code) ?? code) : "—"));
   }, [settings]);
 
-  let emptyText = consignmentsEmptyText({ filtered: !!(view || status || job), search: serverSearch });
+  let emptyText = consignmentsEmptyText({ filtered: !!(view || status || scope || job), search: serverSearch });
   if (isLoading) emptyText = LOADING_TEXT;
   else if (isError) emptyText = "The consignments could not be loaded.";
 
@@ -265,6 +269,16 @@ export const TruckingConsignmentsTab = () => {
                 <Button size="small" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>
                   Older
                 </Button>
+              </div>
+            )}
+            {narrowed && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-slate-500">
+                <span>
+                  Only the <span className="font-semibold text-slate-900">{narrowed}</span>
+                </span>
+                <button type="button" className={`${LINK} font-semibold cursor-pointer`} onClick={() => setFilter({ view: null, status: null, scope: null })}>
+                  Show all consignments
+                </button>
               </div>
             )}
             {job && (
@@ -291,7 +305,7 @@ export const TruckingConsignmentsTab = () => {
         storageKey="trucking:consignments:v1"
         exportFilePrefix="consignments"
         emptyText={emptyText}
-        resetKey={`${view ?? ""}|${status ?? ""}|${job ?? ""}`}
+        resetKey={`${view ?? ""}|${status ?? ""}|${scope ?? ""}|${job ?? ""}`}
         bulkActions={(selected) => (
           <Button size="small" icon={<TagsOutlined />} onClick={() => setLabelsFor(selected)}>
             Labels PDF…

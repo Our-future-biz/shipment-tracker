@@ -1,9 +1,11 @@
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import { truckingOutboxTable, type NewTruckingOutboxRecord, type TruckingOutboxRecord } from "../schemas/truckingOutbox.schema";
+import { truckingConsignmentTable } from "../schemas/truckingConsignment.schema";
 import { OutboxRepository } from "../../../lib/outbox/outboxRepository";
 
 const o = truckingOutboxTable;
+const c = truckingConsignmentTable;
 
 /** A row to enqueue, without the company (added here). */
 export type TruckingOutboxInput = Omit<NewTruckingOutboxRecord, "companyId" | "id">;
@@ -66,6 +68,27 @@ class TruckingOutboxRepository extends OutboxRepository<typeof truckingOutboxTab
         ),
       )
       .orderBy(asc(o.createdAt), asc(o.id));
+  }
+
+  /**
+   * The company's updates to jobs not delivered in time, by consignment (the worst first): how many failed for good and
+   * how many are pending longer than `minutes`. The health line of Trucking → Managers.
+   */
+  async unsentByConsignment(companyId: string, minutes: number): Promise<{ consignmentId: string; ref: string; failed: number; waiting: number }[]> {
+    const failed = sql<number>`(count(*) FILTER (WHERE ${o.status} = 'failed'))::int`;
+    return db
+      .select({ consignmentId: o.consignmentId, ref: c.ref, failed, waiting: sql<number>`(count(*) FILTER (WHERE ${o.status} = 'pending'))::int` })
+      .from(o)
+      .innerJoin(c, and(eq(c.id, o.consignmentId), eq(c.companyId, o.companyId)))
+      .where(
+        and(
+          eq(o.companyId, companyId),
+          isNull(o.deletedAt),
+          or(eq(o.status, "failed"), and(eq(o.status, "pending"), sql`${o.createdAt} < now() - make_interval(mins => ${minutes})`)),
+        ),
+      )
+      .groupBy(o.consignmentId, c.ref)
+      .orderBy(desc(failed), asc(c.ref));
   }
 
   /** A deleted job: everything still owed to it (pending or failed) is cancelled. */

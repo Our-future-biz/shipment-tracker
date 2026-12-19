@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { Tabs, Tooltip } from "antd";
 import { QuestionCircleOutlined, SettingOutlined } from "@ant-design/icons";
-import { ICON_BTN_GHOST } from "@/styles/ui";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { ICON_BTN_GHOST, LINK } from "@/styles/ui";
 import { LINK_ICON_BTN_GHOST } from "../_lib/linkButtons";
+import { isTruckingManager } from "../_lib/roles";
 import { TRUCKING_TABS, type TruckingTab } from "../_lib/tabs";
 
 interface TruckingTabsProps {
@@ -19,9 +21,20 @@ interface TruckingTabsProps {
   onHelp: () => void;
 }
 
+// The managers' cockpit is a page of its own (Council Outlay 16, D1); only managers have it.
+const ManagersLink = () => {
+  const { user } = useAuth();
+  if (!isTruckingManager(user)) return null;
+  return (
+    <Link href="/trucking/managers" title="What needs a manager today" className={`${LINK} mr-2 text-[13px] font-medium`}>
+      Managers
+    </Link>
+  );
+};
+
 // Real tabs (keyboard: Tab to the bar, arrow keys between tabs), used as the tab bar only — each
 // tab's content renders below it. Same bar as the Warehouse module; settings and help are the app's frameless icon buttons.
-export const TruckingTabs = ({ active, counts, queues = {}, labels = {}, onChange, onHelp }:TruckingTabsProps) => (
+export const TruckingTabs = ({ active, counts, queues = {}, labels = {}, onChange, onHelp }: TruckingTabsProps) => (
   <Tabs
     activeKey={active}
     onChange={(k) => onChange(k as TruckingTab)}
@@ -29,6 +42,7 @@ export const TruckingTabs = ({ active, counts, queues = {}, labels = {}, onChang
     tabBarExtraContent={{
       right: (
         <span className="flex items-center gap-1">
+          <ManagersLink />
           <Tooltip title="Trucking settings — service levels, vehicle types, margin floor, free waiting time, transport-order e-mail, fuel index">
             <Link href="/trucking/settings" aria-label="Trucking settings" className={LINK_ICON_BTN_GHOST}>
               <SettingOutlined />

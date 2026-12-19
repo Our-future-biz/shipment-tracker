@@ -25,6 +25,7 @@ const ready = (over: Partial<GoFacts> = {}): GoFacts => ({
   settings: { savedAt: "2026-12-01T09:00:00.000Z", savedBy: "Head of road" },
   carrierConditions: true,
   adrAdviser: true,
+  adrWaiting: [],
   emailConfigured: true,
   fuelByIndex: true,
   fuelIndexSet: true,
@@ -70,6 +71,23 @@ describe("ready for the go", () => {
     const noStandard = stateOf(ready({ contractLists: [], standardSell: false }), "customers").detail;
     expect(noStandard).not.toMatch(/priced from the Standard list/);
     expect(noStandard).toMatch(/by hand/);
+  });
+
+  it("turns the ADR adviser red while dangerous goods wait for their pick-up, and names them (Council Outlay 16, F1)", () => {
+    const waiting = [
+      { ref: "TCZ2026000059", pickupDate: "2026-12-21" },
+      { ref: "TCZ2026000060", pickupDate: "2026-12-22" },
+    ];
+    const red = ready({ adrAdviser: false, adrWaiting: waiting });
+    expect(stateOf(red, "adr")).toMatchObject({
+      state: "todo",
+      detail: "Not named, and 2 consignments with dangerous goods wait for pick-up: no ADR order can be sent until the adviser is named.",
+      lines: ["TCZ2026000059: pick-up 21.12.2026", "TCZ2026000060: pick-up 22.12.2026"],
+    });
+    expect(goChecklist(red).ready).toBe(false);
+    expect(stateOf(ready({ adrAdviser: false, adrWaiting: waiting.slice(0, 1) }), "adr").detail).toMatch(/^Not named, and 1 consignment with dangerous goods waits for pick-up/);
+    // Named: nothing is said of them.
+    expect(stateOf(ready({ adrWaiting: waiting }), "adr")).toMatchObject({ state: "ok", lines: [] });
   });
 
   it("warns of a Standard list, buy prices or an Insurance line missing or set", () => {

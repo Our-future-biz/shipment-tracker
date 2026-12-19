@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import {
-  attentionReasons,
   cleanHaulierPodWord,
   cleanPodCheck,
   HUB_NOTED_DAMAGE,
@@ -12,9 +11,12 @@ import {
   POD_TO_CHECK,
   podCheckRefusal,
   podRemarksException,
-  type AttentionFacts,
 } from "../lib/consignmentRules";
+import { consignmentSignals, type SignalFacts } from "../lib/consignmentSignals";
 import { podHolds } from "../lib/haulierInvoiceRules";
+
+/** What the Consignments list says under Needs attention: the signals' texts. */
+const attentionReasons = (c: SignalFacts, today: string, now: Date, holidays: readonly string[] = []) => consignmentSignals(c, { today, now, holidays }).map((s) => s.text);
 
 // Owl Council 3, R9 · C2 and D12: our team's check of a POD, the haulier's own word on its upload, and
 // what a haulier's payment waits for. Pure rules.
@@ -45,8 +47,8 @@ describe("our team's check of a POD", () => {
   });
 
   it("a POD in and not checked needs attention; a caller that passes no check says nothing of it", () => {
-    const facts = (over: Partial<AttentionFacts>): AttentionFacts => ({
-      cancelledAt: null, tripId: "t", orderSentAt: new Date(), confirmedAt: new Date(), pickedUpAt: new Date(), deliveredAt: new Date(), podReceivedAt: new Date(), readyToBillAt: null,
+    const facts = (over: Partial<SignalFacts>): SignalFacts => ({
+      cancelledAt: null, orderSentAt: new Date(), confirmedAt: new Date(), pickedUpAt: new Date(), deliveredAt: new Date(), podReceivedAt: new Date(), readyToBillAt: null,
       status: "POD_RECEIVED", pickupDate: "2026-10-14", promisedDate: "2026-10-15", belowFloor: false, marginApproved: false, marginCzk: 1000, tripRejectedAt: null, ...over,
     });
     const now = new Date("2026-10-15T10:00:00Z");

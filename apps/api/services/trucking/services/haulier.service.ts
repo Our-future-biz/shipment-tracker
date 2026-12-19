@@ -551,6 +551,7 @@ class HaulierService {
    * so before the manager tries. Null when no profile is saved yet (nothing to approve).
    */
   async selfApprovalCheck(companyId: string, userId: string, role: string, customerId: string): Promise<string | null> {
+    requireManager(role, "approve a haulier");
     if (!isUuid(customerId)) throw APIError.notFound("Haulier not found");
     const stored = await haulierRepository.find(companyId, customerId);
     if (!stored) return null;

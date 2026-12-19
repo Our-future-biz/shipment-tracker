@@ -15,7 +15,7 @@ import type { OpsSignal } from "./managersCockpit";
 // and columns (lib/managersCockpit roadSignals, warehouseSignals); where the module now says it
 // itself, its word stands and the other goes:
 //   road       step 2's road tags go on a job Trucking answered about - one with a consignment in
-//              play there - when Trucking read its consignments, trips and exceptions
+//              play there, or with only cancelled ones - when Trucking read its consignments, trips and exceptions
 //              (`issuesRead`): its issues, or none, are then the word on that truck. A job Trucking
 //              has nothing of (a Domestic job nobody booked in Trucking yet, a road job Trucking
 //              does not run) keeps them, and so does every job when Trucking could not say.
@@ -154,7 +154,10 @@ export function warehouseTags(facts: WarehouseShipmentFacts | undefined, says: J
 /** Each issue Trucking sees with a consignment of the job: "Trucking · TCZ00031: Pick-up date passed and no pick-up stamped". */
 export function truckingTags(facts: TruckingShipmentFacts | undefined): OpsSignal[] {
   return (facts?.consignments ?? []).flatMap((c) =>
-    c.issues.map((i) => tag(i.urgent, i.urgent ? HANDOVER_RANK.truckingUrgent : HANDOVER_RANK.trucking, "road", `Trucking · ${c.ref}: ${i.text}`)),
+    c.issues.map((i) => ({
+      ...tag(i.urgent, i.urgent ? HANDOVER_RANK.truckingUrgent : HANDOVER_RANK.trucking, "road", `Trucking · ${c.ref}: ${i.text}`),
+      consignmentId: c.id,
+    })),
   );
 }
 
@@ -170,11 +173,26 @@ export const handoverSignals = (jobId: string, facts: HandoverFacts, says: JobSa
  * Whether step 2's road tags of a job (lib/managersCockpit roadSignals: "Pick-up today, haulier
  * not confirmed", "Pick-up 17.11. passed, not picked up", "Delivered 12.11., no POD · 4 working
  * days") give way to Trucking's: when Trucking read its consignments, trips and exceptions
- * (`issuesRead`) and answered about the job - it has a consignment in play there. A job Trucking
- * has nothing of is one it cannot judge: its own timeline still speaks for it.
+ * (`issuesRead`) and answered about the job - it has a consignment in play there, or only cancelled
+ * ones (cancelledJobSignals). A job Trucking has nothing of is one it cannot judge: its own timeline still speaks for it.
  */
 export const truckingSpeaksForRoad = (jobId: string, facts: HandoverFacts): boolean =>
-  !!facts.trucking?.issuesRead && (facts.trucking.byJob.get(jobId)?.consignments.length ?? 0) > 0;
+  !!facts.trucking?.issuesRead && ((facts.trucking.byJob.get(jobId)?.consignments.length ?? 0) > 0 || cancelledInTrucking(jobId, facts).length > 0);
+
+/** The refs of a job's consignments when Trucking says every one of them is cancelled; [] otherwise (an older Trucking sends none). */
+const cancelledInTrucking = (jobId: string, facts: HandoverFacts): readonly string[] => facts.trucking?.byJob.get(jobId)?.cancelledRefs ?? [];
+
+/**
+ * A Trucking job whose consignments are all cancelled while it is still open (Council Outlay 16, D35): book the
+ * truck again or close the job. Said in place of the job's own "Pick-up on …, haulier not confirmed", which sent a
+ * manager after a haulier there is none of. The caller asks it of Trucking's own jobs only: on a sea or an air job
+ * a cancelled delivery truck says nothing about the job.
+ */
+export const cancelledJobSignals = (jobId: string, facts: HandoverFacts): OpsSignal[] => {
+  const refs = cancelledInTrucking(jobId, facts);
+  if (!facts.trucking?.issuesRead || !refs.length) return [];
+  return [tag(false, HANDOVER_RANK.trucking, "road", `Trucking · ${refs.join(", ")}: ${refs.length === 1 ? "consignment" : "consignments"} cancelled, job still open`)];
+};
 
 /**
  * Whether Trucking itself says a consignment of the job is delivered late ("Late: promised …", issue kind `late`),

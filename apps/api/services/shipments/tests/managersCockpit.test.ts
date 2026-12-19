@@ -2552,11 +2552,11 @@ describe("the warehouse and Trucking", () => {
     notKnown,
   });
   const truckingOf = (
-    shipments: { shipmentId: string; consignments?: ReturnType<typeof consignment>[]; updatesWaiting?: number | null; updatesFailed?: number | null }[],
+    shipments: { shipmentId: string; consignments?: ReturnType<typeof consignment>[]; cancelledRefs?: string[]; updatesWaiting?: number | null; updatesFailed?: number | null }[],
     notKnown: string[] = [],
     read: { issuesRead?: boolean; updatesRead?: boolean } = {},
   ) => ({
-    shipments: shipments.map((s) => ({ consignments: [], updatesWaiting: 0, updatesFailed: 0, ...s })),
+    shipments: shipments.map((s) => ({ consignments: [], cancelledRefs: [], updatesWaiting: 0, updatesFailed: 0, ...s })),
     notKnown,
     issuesRead: read.issuesRead ?? true,
     updatesRead: read.updatesRead ?? true,
@@ -2627,6 +2627,16 @@ describe("the warehouse and Trucking", () => {
         [delivered!.jobNumber, ["Delivered 10.11., no POD · 5 working days"]],
         [passed!.jobNumber, ["Trucking · TCZ00031: Pick-up date passed and no pick-up stamped"]],
       ]);
+    });
+
+    it("says a Trucking job's only consignment is cancelled instead of chasing a haulier; a job of another mode says nothing of it (D35)", () => {
+      const road = trucking({ pickupDate: TODAY });
+      const sea = job();
+      const c = cockpit([road, sea], {
+        handover: handoverFactsOf(warehouseOf([]), truckingOf([{ shipmentId: road.id, cancelledRefs: ["TCZ00031"] }, { shipmentId: sea.id, cancelledRefs: ["TCZ00032"] }])),
+      });
+      expect(tagsOf(c)).toEqual([[road.jobNumber, ["Trucking · TCZ00031: consignment cancelled, job still open"]]]);
+      expect(c.attention.total).toBe(1);
     });
 
     it("does not count a job Trucking lists for its updates only: it has no consignment in play there", () => {

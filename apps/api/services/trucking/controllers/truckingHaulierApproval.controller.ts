@@ -42,7 +42,7 @@ interface HaulierApproveRequest {
 export const truckingHaulierApprove = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/hauliers/:customerId/approve" },
   async ({ customerId, version }: HaulierApproveRequest): Promise<TruckingHaulierResponse> => {
-    const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
+    const { userID, companyID, role } = requireRole();
     return { haulier: await haulierService.approve(companyID, userID, role, customerId, version) };
   },
 );
@@ -61,7 +61,7 @@ interface HaulierApprovalCheckResponse {
 export const truckingHaulierApprovalCheck = api(
   { expose: true, auth: true, method: "GET", path: "/trucking/hauliers/:customerId/approval-check" },
   async ({ customerId }: HaulierApprovalCheckRequest): Promise<HaulierApprovalCheckResponse> => {
-    const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
+    const { userID, companyID, role } = requireRole();
     return { selfApproval: await haulierService.selfApprovalCheck(companyID, userID, role, customerId) };
   },
 );
@@ -75,7 +75,7 @@ interface HaulierVatCheckRequest {
 export const truckingHaulierVatCheck = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/hauliers/:customerId/vat-check" },
   async ({ customerId }: HaulierVatCheckRequest): Promise<TruckingHaulierVatCheckResponse> => {
-    const actor = requireRole("superadmin", "admin", "manager");
+    const actor = requireRole();
     // What the check did is answered with the haulier (Test Council S7-09): "checked" only when something was written.
     const check = await checkHaulierVatNow(actor, customerId);
     return { haulier: await haulierService.get(actor.companyID, customerId), check };
