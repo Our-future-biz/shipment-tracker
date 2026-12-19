@@ -13,6 +13,7 @@ vi.mock("../services/consignment.service", () => ({
 }));
 vi.mock("../services/goChecklist.service", () => ({ goChecklistOf: vi.fn() }));
 vi.mock("../services/haulier.service", () => ({ haulierService: { list: vi.fn() } }));
+vi.mock("../services/managersAudit.service", () => ({ truckingManagersAuditService: { line: vi.fn(async () => ({ days: 7, items: [] })) } }));
 vi.mock("../services/truckingOutbox.service", () => ({ STALE_PENDING_MINUTES: 10 }));
 vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: { openWorkOf: vi.fn() } }));
 vi.mock("../repositories/truckingOutbox.repository", () => ({ truckingOutboxRepository: { unsentByConsignment: vi.fn() } }));

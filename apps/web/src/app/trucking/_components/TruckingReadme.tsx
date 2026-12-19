@@ -47,7 +47,8 @@ export const TruckingReadme = () => (
         A note for the manager can be added on the consignment or the trip. Its <b>Money</b> tab shows the haulier invoices overdue, due soon, blocked or waiting,
         the credit hauliers owe back, exceptions charged and still open, prices changed after the order, and what the month end and the internal months need. Its <b>Hauliers and prices</b> tab shows the hauliers blocked with work
         open, insurance and licences ending, sanctions and VAT findings, poor scorecards of the last 30 days, buy lists ending with no next version, a fuel index
-        not set, lanes no haulier prices, and bank accounts changed in the last 30 days.
+        not set, lanes no haulier prices, and bank accounts changed in the last 30 days. Under the cards, the <b>Audit</b> line counts what was decided or overridden in
+        the last 7 days; a figure opens who, when, on what and why.
       </p>
     </Part>
 

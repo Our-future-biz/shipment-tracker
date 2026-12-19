@@ -2175,7 +2175,7 @@ class ConsignmentService {
         changes: {},
         summary: `${check.condition === "CLEAN" ? "POD checked: clean, no remarks" : `POD checked: with remarks (${check.remarkKind?.toLowerCase()}): ${check.remarks.slice(0, 200)}`}${note}`,
         ...(note && check.reason ? { reason: check.reason } : {}),
-        facts: { condition: check.condition, remarkKind: check.remarkKind },
+        facts: { condition: check.condition, remarkKind: check.remarkKind, ...(note ? { overRemarks: true } : {}) },
       },
     });
     // A job of another department is charged from the Internal tariff once OUR TEAM has checked the POD, as Billing
@@ -2254,8 +2254,11 @@ class ConsignmentService {
     }
     // An order a blocked haulier has not confirmed is new work (Council Outlay 16, D25 (c)): it is not confirmed for it, and
     // goods it took all the same are stamped by a manager.
-    if ((kind === "confirmed" || kind === "pickedUp") && c.scope !== "LTL" && trip && !trip.cancelledAt && !trip.confirmedAt && !(kind === "pickedUp" && who.manager)) {
-      if ((await haulierRepository.find(c.companyId, trip.haulierCustomerId))?.profile.blocked) {
+    let overBlocked = false;
+    if ((kind === "confirmed" || kind === "pickedUp") && c.scope !== "LTL" && trip && !trip.cancelledAt && !trip.confirmedAt) {
+      const blocked = !!(await haulierRepository.find(c.companyId, trip.haulierCustomerId))?.profile.blocked;
+      overBlocked = blocked && kind === "pickedUp" && who.manager;
+      if (blocked && !overBlocked) {
         if (who.source === "HAULIER") throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
         throw APIError.failedPrecondition(`${trip.haulierName} is blocked and had not confirmed the order: ${kind === "confirmed" ? "a manager unblocks it first, or give the trip to another haulier" : "only a manager stamps Picked up now"}`);
       }
@@ -2286,6 +2289,20 @@ class ConsignmentService {
             reason: who.overrideReason,
             summary: `${STAMP_LABEL[kind]} stamped although ${trip.haulierName}'s sanctions screening found ${hitWords(hit)}: ${who.overrideReason}`,
             facts: { screeningOverride: hit },
+          },
+        });
+      }
+      if (overBlocked && trip) {
+        await appendEvent(tx, actor.companyID, {
+          kind: "consignment_updated",
+          consignmentId: c.id,
+          tripId: trip.id,
+          byUserId: actor.userID || null,
+          byName: who.by,
+          payload: {
+            changes: {},
+            summary: `${STAMP_LABEL[kind]} stamped by a manager although ${trip.haulierName} is blocked and had not confirmed the order`,
+            facts: { blockedOverride: true },
           },
         });
       }

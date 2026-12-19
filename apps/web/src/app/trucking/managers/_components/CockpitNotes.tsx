@@ -7,9 +7,10 @@ import type { TruckingCockpitScope, TruckingManagersCockpit } from "@/hooks/useT
 import { consignmentHref } from "@/lib/truckingLinks";
 import { LINK, REF } from "@/styles/ui";
 import { managersHref } from "../_lib/cockpit";
+import { AuditLine } from "./AuditLine";
 
 // The quiet lines under the cards: the hauliers, who is not screened, what Trucking owes the jobs and what
-// the setup still needs, and what could not be read. A part that was not read has no line: the last one says so.
+// the setup still needs, what managers overrode lately, and what could not be read. A part that was not read has no line: the last one says so.
 
 /** A figure that leads somewhere while it counts something. */
 const Figure = ({ label, value, href, hot, title }: { label: string; value: number; href?: string; hot?: boolean; title?: string }) => {
@@ -119,6 +120,7 @@ export function CockpitNotes({ cockpit, scope }: { cockpit: TruckingManagersCock
       {cockpit.hauliers && <HauliersLine hauliers={cockpit.hauliers} both={both} />}
       {cockpit.screening && <ScreeningLine screening={cockpit.screening} />}
       <HealthLine health={cockpit.health} setupToDo={cockpit.setupToDo} both={both} />
+      {cockpit.audit && <AuditLine audit={cockpit.audit} both={both} />}
       {cockpit.notKnown.length > 0 && <CockpitNote tone={NOTE_TONES.amber}>Not known right now: {notKnownText(cockpit.notKnown)}</CockpitNote>}
     </div>
   );

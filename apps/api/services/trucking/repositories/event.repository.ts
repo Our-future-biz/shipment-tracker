@@ -1,6 +1,8 @@
-import { and, desc, eq, gte, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
-import { truckingEventTable, type NewTruckingEventRecord } from "../schemas/truckingEvent.schema";
+import type { TruckingAuditKey } from "../interfaces/managers.interfaces";
+import { truckingConsignmentTable, truckingTripTable } from "../schemas/truckingConsignment.schema";
+import { truckingEventTable, type NewTruckingEventRecord, type TruckingEventKind, type TruckingEventPayload } from "../schemas/truckingEvent.schema";
 
 /** An event to append, without the company (the repository that writes it adds it). */
 export type TruckingEventInput = Omit<NewTruckingEventRecord, "companyId" | "id" | "at">;
@@ -60,12 +62,22 @@ export async function priceEvents(companyId: string, consignmentIds: string[]) {
     .orderBy(desc(e.at), desc(e.id));
 }
 
+/**
+ * A buy price changed after the order went out: a trip's, or a partner delivery's. The same price again (another depot or
+ * partner at it) is no change.
+ */
+const priceChanged = and(
+  inArray(e.kind, ["trip_repriced", "partner_delivery_set"]),
+  sql`${e.payload} -> 'facts' ->> 'afterOrder' = 'true'`,
+  sql`(${e.payload} -> 'facts' -> 'priceBefore' = ${e.payload} -> 'facts' -> 'priceAfter') IS NOT TRUE`,
+)!;
+
 /** The buy prices a manager changed since `since` after the order went out (a trip's, or a partner delivery's), newest first. */
 export async function priceChangesAfterOrder(companyId: string, since: Date) {
   return db
     .select()
     .from(e)
-    .where(and(eq(e.companyId, companyId), gte(e.at, since), inArray(e.kind, ["trip_repriced", "partner_delivery_set"]), sql`${e.payload} -> 'facts' ->> 'afterOrder' = 'true'`))
+    .where(and(eq(e.companyId, companyId), gte(e.at, since), priceChanged))
     .orderBy(desc(e.at), desc(e.id));
 }
 
@@ -85,4 +97,77 @@ export async function answerEvents(companyId: string, since: Date, userId?: stri
     )
     .orderBy(desc(e.at), desc(e.id))
     .limit(MAX_EVENTS);
+}
+
+const fact = (name: string) => sql`${e.payload} -> 'facts' ->> ${sql.raw(`'${name}'`)} = 'true'`;
+/** A manager's own answer (managersApprovals): of the trip's changes only a release above the cover is one. */
+const answered = sql`${e.payload} -> 'answer' IS NOT NULL`;
+const kinds = (...of: TruckingEventKind[]) => inArray(e.kind, of);
+
+/**
+ * Which events each figure of the audit line counts (Council Outlay 16, D34 (a)): one rule for the count and for the
+ * list behind it. Most are a manager's alone; a POD is checked by anyone. What the app did by itself (an exact invoice approved, a Billing stamp that fell with a POD) has no
+ * user, or no reason or answer of a manager, and is not counted.
+ */
+const AUDIT: Record<TruckingAuditKey, SQL> = {
+  margin_approved: kinds("margin_approved"),
+  cover_released: and(kinds("trip_updated"), answered)!,
+  price_after_order: priceChanged,
+  sanctions_override: and(kinds("consignment_updated"), sql`${e.payload} -> 'facts' -> 'screeningOverride' IS NOT NULL`)!,
+  blocked_override: and(kinds("consignment_updated"), fact("blockedOverride"))!,
+  // Anyone may take back the haulier's confirmation; the other stamps are a manager's to void (voidNeedsManager).
+  stamp_voided: and(kinds("stamp_voided"), sql`${e.payload} -> 'facts' ->> 'kind' <> 'confirmed'`)!,
+  pod_without_file: and(kinds("stamp_set"), fact("withoutFile"))!,
+  pod_over_remarks: and(kinds("pod_checked"), fact("overRemarks"))!,
+  pod_replaced: and(kinds("document_replaced"), sql`${e.payload} -> 'facts' -> 'replacedDocumentId' IS NOT NULL`)!,
+  return_undone: and(kinds("consignment_returned"), fact("undone"))!,
+  notice_cleared: kinds("notice_cleared"),
+  invoice_approved: and(kinds("haulier_invoice_approved"), answered)!,
+  invoice_rejected: kinds("haulier_invoice_rejected"),
+  paid_although: and(kinds("haulier_invoice_paid"), sql`${e.payload} ->> 'reason' <> ''`)!,
+  payment_taken_back: kinds("haulier_invoice_unpaid"),
+  pohoda_by_hand: and(kinds("haulier_invoice_updated"), sql`${e.payload} -> 'facts' -> 'pohodaByHand' IS NOT NULL`)!,
+  month_closed: kinds("internal_month_closed"),
+  haulier_approved: kinds("haulier_approved"),
+  haulier_blocked: kinds("haulier_blocked"),
+  haulier_unblocked: kinds("haulier_unblocked"),
+  // A DISCOUNT tariff has no versions: its discount is its price.
+  tariff_activated: or(kinds("tariff_version_activated"), and(kinds("tariff_updated"), sql`${e.payload} -> 'changes' -> 'discountPercent' IS NOT NULL`))!,
+  tariff_discarded: kinds("tariff_version_discarded"),
+  settings_changed: kinds("settings_updated", "fuel_index_set"),
+};
+const audited = (companyId: string, since: Date) => and(eq(e.companyId, companyId), gte(e.at, since), isNotNull(e.byUserId));
+
+/** How often each thing the audit line counts happened since `since`. */
+export async function auditCounts(companyId: string, since: Date): Promise<Record<TruckingAuditKey, number>> {
+  const counted = Object.fromEntries(Object.entries(AUDIT).map(([key, rule]) => [key, sql<number>`(count(*) FILTER (WHERE ${rule}))::int`])) as Record<TruckingAuditKey, SQL<number>>;
+  const [row] = await db.select(counted).from(e).where(audited(companyId, since));
+  return row!;
+}
+
+export interface AuditEvent {
+  id: string;
+  kind: TruckingEventKind;
+  customerId: string | null;
+  consignmentId: string | null;
+  consignmentRef: string | null;
+  tripId: string | null;
+  tripRef: string | null;
+  byName: string;
+  at: Date;
+  payload: TruckingEventPayload;
+}
+
+/** The events behind one figure, newest first. */
+export async function auditEvents(companyId: string, key: TruckingAuditKey, since: Date, limit: number): Promise<AuditEvent[]> {
+  const c = truckingConsignmentTable;
+  const t = truckingTripTable;
+  return db
+    .select({ id: e.id, kind: e.kind, customerId: e.customerId, consignmentId: e.consignmentId, consignmentRef: c.ref, tripId: e.tripId, tripRef: t.ref, byName: e.byName, at: e.at, payload: e.payload })
+    .from(e)
+    .leftJoin(c, and(eq(c.id, e.consignmentId), eq(c.companyId, e.companyId)))
+    .leftJoin(t, and(eq(t.id, e.tripId), eq(t.companyId, e.companyId)))
+    .where(and(audited(companyId, since), AUDIT[key]))
+    .orderBy(desc(e.at), desc(e.id))
+    .limit(limit);
 }

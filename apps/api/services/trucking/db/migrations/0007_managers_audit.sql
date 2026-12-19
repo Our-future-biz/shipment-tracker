@@ -1,0 +1,1 @@
+CREATE INDEX "trucking_event_company_at_idx" ON "trucking_event" USING btree ("company_id","at" DESC NULLS LAST);

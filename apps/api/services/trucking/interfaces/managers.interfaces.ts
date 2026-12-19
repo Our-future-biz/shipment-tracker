@@ -98,6 +98,57 @@ export interface TruckingCockpitHealth {
   failedOn: { id: string; ref: string }[];
 }
 
+/** What the audit line counts, in the order it shows them (Council Outlay 16, step 7). */
+export type TruckingAuditKey =
+  | "margin_approved"
+  | "cover_released"
+  | "price_after_order"
+  | "sanctions_override"
+  | "blocked_override"
+  | "stamp_voided"
+  | "pod_without_file"
+  | "pod_over_remarks"
+  | "pod_replaced"
+  | "return_undone"
+  | "notice_cleared"
+  | "invoice_approved"
+  | "invoice_rejected"
+  | "paid_although"
+  | "payment_taken_back"
+  | "pohoda_by_hand"
+  | "month_closed"
+  | "haulier_approved"
+  | "haulier_blocked"
+  | "haulier_unblocked"
+  | "tariff_activated"
+  | "tariff_discarded"
+  | "settings_changed";
+
+export interface TruckingAudit {
+  days: number;
+  items: { key: TruckingAuditKey; count: number }[];
+}
+
+/** One thing that happened, behind a figure of the audit line. */
+export interface TruckingAuditRow {
+  id: string;
+  /** "TCZ2026000001", "FV 2026/0070", a haulier's or a tariff's name; "Trucking settings" */
+  ref: string;
+  href: string;
+  who: string;
+  at: string;
+  what: string;
+  /** The reason typed; "" when none was asked for */
+  reason: string;
+}
+
+export interface TruckingAuditList {
+  days: number;
+  rows: TruckingAuditRow[];
+  /** There were more: the newest are listed */
+  capped: boolean;
+}
+
 export interface TruckingManagersCockpit {
   /** When it was worked out (ISO) */
   asOf: string;
@@ -117,6 +168,8 @@ export interface TruckingManagersCockpit {
   health: TruckingCockpitHealth | null;
   /** What the setup checklist (Trucking settings) still has "to do", by title */
   setupToDo: string[] | null;
+  /** What managers decided or overrode in the last days: a count per kind, only those that happened */
+  audit: TruckingAudit | null;
   /** What could not be read, in plain words */
   notKnown: string[];
 }

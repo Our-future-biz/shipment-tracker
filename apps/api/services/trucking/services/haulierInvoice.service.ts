@@ -972,7 +972,7 @@ class HaulierInvoiceService {
     };
   }
 
-  private async event(tx: Tx, companyId: string, actor: Actor, by: string, kind: TruckingEventKind, invoice: TruckingHaulierInvoiceRecord, summary: string, reason?: string, answer?: string) {
+  private async event(tx: Tx, companyId: string, actor: Actor, by: string, kind: TruckingEventKind, invoice: TruckingHaulierInvoiceRecord, summary: string, reason?: string, answer?: string, facts: Record<string, unknown> = {}) {
     await appendEvent(tx, companyId, {
       kind,
       customerId: invoice.haulierCustomerId,
@@ -982,7 +982,7 @@ class HaulierInvoiceService {
         changes: {},
         reason,
         summary,
-        facts: { invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, status: invoice.status, difference: invoice.difference },
+        facts: { invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, status: invoice.status, difference: invoice.difference, ...facts },
         // A manager's own answer, not an automatic approval: told to who entered it (Council Outlay 16, D15).
         ...(answer ? { answer: answerOf(`${docWord(invoice)} ${answer} · ${invoice.invoiceNumber}`, `/trucking/haulier-invoices/${invoice.id}`, savers(invoice), actor.userID) } : {}),
       },
@@ -1454,7 +1454,7 @@ class HaulierInvoiceService {
       // version read alone would let the mark write over an export of the same moment), and taken back only while it is the mark.
       const row = await haulierInvoiceRepository.setPohodaByHand(tx, companyId, inv.id, inv.version, entered ? { by, reason: why } : null);
       if (!row) throw APIError.aborted(POHODA_MARK_CONFLICT);
-      await this.event(tx, companyId, actor, by, "haulier_invoice_updated", row, `${docWord(row)} ${row.invoiceNumber} ${entered ? "marked as entered in Pohoda by hand" : "no longer marked as entered in Pohoda by hand"}`, why);
+      await this.event(tx, companyId, actor, by, "haulier_invoice_updated", row, `${docWord(row)} ${row.invoiceNumber} ${entered ? "marked as entered in Pohoda by hand" : "no longer marked as entered in Pohoda by hand"}`, why, undefined, { pohodaByHand: entered });
     });
     return this.get(actor, id);
   }

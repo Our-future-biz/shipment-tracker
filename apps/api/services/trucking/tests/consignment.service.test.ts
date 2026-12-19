@@ -636,6 +636,10 @@ describe("stamps", () => {
       for (const who of [user, manager]) await expect(consignmentService.stamp(who, c.id, "confirmed", null)).rejects.toThrow(/is blocked and had not confirmed/);
       await expect(consignmentService.stamp(user, c.id, "pickedUp", null)).rejects.toThrow(/only a manager stamps Picked up now/);
       expect((await consignmentService.stamp(manager, c.id, "pickedUp", null)).status).toBe("PICKED_UP");
+      expect(eventsOf("consignment_updated").at(-1)!.payload).toMatchObject({
+        summary: "Picked up stamped by a manager although Bravo Trans is blocked and had not confirmed the order",
+        facts: { blockedOverride: true },
+      });
     } finally {
       vi.mocked(haulierRepository.find).mockResolvedValue(null);
     }

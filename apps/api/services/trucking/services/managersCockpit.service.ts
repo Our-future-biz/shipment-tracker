@@ -9,6 +9,7 @@ import { truckingOutboxRepository } from "../repositories/truckingOutbox.reposit
 import { consignmentService, inView, type JudgedInWork } from "./consignment.service";
 import { goChecklistOf } from "./goChecklist.service";
 import { haulierService } from "./haulier.service";
+import { truckingManagersAuditService } from "./managersAudit.service";
 import { STALE_PENDING_MINUTES } from "./truckingOutbox.service";
 
 // Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2). READ ONLY: nothing is stamped, sent
@@ -29,6 +30,7 @@ const NOT_READ = {
   hauliers: "the hauliers",
   health: "the updates to the jobs",
   setup: "the setup checklist",
+  audit: "what managers overrode in the last days",
 } as const;
 
 async function part<T>(name: string, notKnown: string[], read: () => Promise<T>): Promise<T | null> {
@@ -85,6 +87,8 @@ class TruckingManagersCockpitService {
     });
     const setupToDo = await part(NOT_READ.setup, notKnown, async () => (await goChecklistOf(companyId, now)).items.filter((i) => i.state === "todo").map((i) => i.title));
 
+    const audit = await part(NOT_READ.audit, notKnown, () => truckingManagersAuditService.line(companyId, now));
+
     return {
       asOf: now.toISOString(),
       today: inWork.day,
@@ -96,6 +100,7 @@ class TruckingManagersCockpitService {
       hauliers,
       health,
       setupToDo,
+      audit,
       notKnown,
     };
   }

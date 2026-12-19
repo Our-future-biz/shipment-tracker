@@ -50,6 +50,13 @@
       "when": 1797662451810,
       "tag": "0006_managers_hauliers",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797663846593,
+      "tag": "0007_managers_audit",
+      "breakpoints": true
     }
   ]
 }

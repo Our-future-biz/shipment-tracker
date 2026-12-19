@@ -6140,6 +6140,7 @@ export namespace trucking {
             this.truckingBellRead = this.truckingBellRead.bind(this)
             this.truckingManagersApprovals = this.truckingManagersApprovals.bind(this)
             this.truckingManagersMoney = this.truckingManagersMoney.bind(this)
+            this.truckingManagersAudit = this.truckingManagersAudit.bind(this)
             this.truckingManagersHauliers = this.truckingManagersHauliers.bind(this)
             this.truckingHaulierOpenWork = this.truckingHaulierOpenWork.bind(this)
             this.truckingApprovalNoteGet = this.truckingApprovalNoteGet.bind(this)
@@ -7068,6 +7069,15 @@ export namespace trucking {
             const query = makeRecord<string, string | string[]>({ signal: params.signal })
             const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-hauliers`, undefined, {query})
             return await resp.json() as { hauliers: interfaces.TruckingManagersHauliers }
+        }
+
+        /**
+         * Trucking → Managers, behind a figure of the audit line: who, when, on what and why in the last 7 days. Superadmins, admins and managers.
+         */
+        public async truckingManagersAudit(params: { key: string }): Promise<{ list: interfaces.TruckingAuditList }> {
+            const query = makeRecord<string, string | string[]>({ key: params.key })
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-audit`, undefined, {query})
+            return await resp.json() as { list: interfaces.TruckingAuditList }
         }
 
         /**
@@ -20386,6 +20396,57 @@ export namespace interfaces {
       notKnown: string[];
     }
 
+    /** What the audit line counts, in the order it shows them (Council Outlay 16, step 7). */
+    export type TruckingAuditKey =
+      | "margin_approved"
+      | "cover_released"
+      | "price_after_order"
+      | "sanctions_override"
+      | "blocked_override"
+      | "stamp_voided"
+      | "pod_without_file"
+      | "pod_over_remarks"
+      | "pod_replaced"
+      | "return_undone"
+      | "notice_cleared"
+      | "invoice_approved"
+      | "invoice_rejected"
+      | "paid_although"
+      | "payment_taken_back"
+      | "pohoda_by_hand"
+      | "month_closed"
+      | "haulier_approved"
+      | "haulier_blocked"
+      | "haulier_unblocked"
+      | "tariff_activated"
+      | "tariff_discarded"
+      | "settings_changed";
+
+    export interface TruckingAudit {
+      days: number;
+      items: { key: TruckingAuditKey; count: number }[];
+    }
+
+    /** One thing that happened, behind a figure of the audit line. */
+    export interface TruckingAuditRow {
+      id: string;
+      /** "TCZ2026000001", "FV 2026/0070", a haulier's or a tariff's name; "Trucking settings" */
+      ref: string;
+      href: string;
+      who: string;
+      at: string;
+      what: string;
+      /** The reason typed; "" when none was asked for */
+      reason: string;
+    }
+
+    export interface TruckingAuditList {
+      days: number;
+      rows: TruckingAuditRow[];
+      /** There were more: the newest are listed */
+      capped: boolean;
+    }
+
     export interface TruckingManagersCockpit {
         /** When it was worked out (ISO) */
         asOf: string
@@ -20405,6 +20466,8 @@ export namespace interfaces {
         health: TruckingCockpitHealth | null
         /** What the setup checklist (Trucking settings) still has "to do", by title */
         setupToDo: string[] | null
+        /** What managers decided or overrode in the last days: a count per kind, only those that happened */
+        audit: TruckingAudit | null
         /** What could not be read, in plain words */
         notKnown: string[]
     }
