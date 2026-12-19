@@ -22,7 +22,7 @@ import type { TruckingOperationsFacts } from "../interfaces/interfaces";
 // left out (null counts), never a 0 that isn't (D29), while the others still answer. Statements per
 // call: consignments and the update counts together, then the LTL legs, the open exceptions and the
 // company's holidays (one call to holidays, only when a consignment waits for its POD or for its haulier -
-// "tomorrow" is the next working day - or an exception is open: its clock counts working days), then the trips - five statements and at most one call, whatever
+// "tomorrow" is the next working day - or an exception is open: its clock counts working days), then the trips - six statements and at most one call, whatever
 // the number of jobs. `issuesRead` / `updatesRead` say whether the issues and the update counts are whole.
 
 /** The families, as the cockpit names one that could not be read. */
@@ -38,8 +38,8 @@ export const TRUCKING_FACT_PARTS = {
 const HOLIDAY_WINDOW_DAYS = 45;
 /** …and ahead of today, for the next working day (a long holiday stretch included). */
 const HOLIDAY_AHEAD_DAYS = 14;
-/** The statuses whose haulier rules look at the next working day. */
-const BEFORE_HAULIER: readonly string[] = ["BOOKED", "PLANNED", "ORDERED"];
+/** The statuses whose haulier rules look at the next working day (an LTL consignment's runs do until it is delivered). */
+const BEFORE_HAULIER: readonly string[] = ["BOOKED", "PLANNED", "ORDERED", "CONFIRMED"];
 
 /** Runs a read; on failure logs it, names it in `notKnown` and gives undefined. */
 async function part<T>(name: string, notKnown: string[], read: () => Promise<T>): Promise<T | undefined> {
@@ -75,7 +75,7 @@ class OperationsFactsService {
           : Promise.resolve([])
         : Promise.resolve(undefined),
     ]);
-    const needsHolidays = !!exceptions?.length || rows.some((c) => (c.deliveredAt && !c.podReceivedAt) || BEFORE_HAULIER.includes(c.status));
+    const needsHolidays = !!exceptions?.length || rows.some((c) => (c.deliveredAt && !c.podReceivedAt) || BEFORE_HAULIER.includes(c.status) || (c.scope === "LTL" && !c.deliveredAt));
     const holidays = needsHolidays
       ? await part(TRUCKING_FACT_PARTS.holidays, notKnown, () => czHolidays(companyId, addDays(today, -HOLIDAY_WINDOW_DAYS), addDays(today, HOLIDAY_AHEAD_DAYS), userId))
       : [];
@@ -88,11 +88,16 @@ class OperationsFactsService {
       if (found) trips = { legs: ltlLegs, tripOf: new Map(found.map((t) => [t.id, t])) };
     }
 
+    // Only a failed delivery asks for its next step.
+    const failed = [...new Set((exceptions ?? []).filter((e) => e.kind === "FAILED_DELIVERY").map((e) => e.consignmentId))];
+    const redeliveries = failed.length ? await part(TRUCKING_FACT_PARTS.exceptions, notKnown, () => exceptionRepository.redeliveredAt(companyId, failed)) : undefined;
+
     const shipments = truckingShipmentFacts({
       shipmentIds: ids,
       consignments,
       trips,
       exceptions,
+      redeliveries,
       updates,
       clock: { today, now, holidays: holidays ?? [] },
     });

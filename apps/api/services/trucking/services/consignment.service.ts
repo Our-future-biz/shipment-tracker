@@ -586,7 +586,7 @@ class ConsignmentService {
       ),
       this.bookingMoney(actor.companyID, [c], legs, ltl?.tripOf ?? new Map()),
       this.internalPrice(c),
-      signalFactsOf(actor.companyID, [c], () => shownTrip, settings, holidays),
+      signalFactsOf(actor.companyID, [c], () => shownTrip, { legs, tripOf: ltl?.tripOf ?? new Map() }, settings, holidays),
     ]);
     const page = detail(
       c,
@@ -727,7 +727,7 @@ class ConsignmentService {
       avizacePending: new Set(rows.filter(avizacePending).map((c) => c.id)),
       selfDelivered: new Set(rows.filter((c) => c.scope === "LTL" && c.selfDelivered).map((c) => c.id)),
     };
-    const [more, facts] = await Promise.all([this.bookingMoney(companyId, rows, ltl.legs, ltl.tripOf), signalFactsOf(companyId, rows, tripFor, settings, extraHolidays)]);
+    const [more, facts] = await Promise.all([this.bookingMoney(companyId, rows, ltl.legs, ltl.tripOf), signalFactsOf(companyId, rows, tripFor, ltl, settings, extraHolidays)]);
     const judged = rows.map((c) => judgedItem(c, tripFor(c), settings.marginFloor, day, now, ltl.legs, exceptionsOf.get(c.id) ?? [], real, extraHolidays, screeningFor(c), more, facts.of(c.id)));
     const haulierOf = new Map(rows.flatMap((c) => {
       const trip = tripFor(c);
@@ -1493,6 +1493,43 @@ class ConsignmentService {
         payload: { changes: {}, summary: `The customer was told the promised day moved to ${movedTo ? formatDay(movedTo) : "—"}` },
       });
     });
+    return this.get(actor, id);
+  }
+
+  /**
+   * Any user: the promised day of LTL goods moved once the gate-in made it final (Owl Council 4, F2 · K4). Before that it
+   * is an estimate and follows the booking; after it no edit can move it, and goods that will come late had no honest
+   * way out. With the reason and who asked, as any move: the first promise is kept (D11), the job learns the new day
+   * and Needs attention asks to tell the customer.
+   */
+  async movePromise(actor: Actor, id: string, input: { date: string; reason: string; cause?: string }): Promise<ConsignmentDetail> {
+    const companyId = actor.companyID;
+    const { c } = await this.load(companyId, id);
+    if (c.cancelledAt) throw APIError.failedPrecondition("The consignment is cancelled");
+    if (c.deliveredAt) throw APIError.failedPrecondition("The goods are delivered: the promised day can no longer move");
+    if (c.scope !== "LTL" || !c.gateInAt || !c.promisedFinal) throw APIError.failedPrecondition("The promised day is moved here once LTL goods have their gate-in; before that, edit the consignment");
+    if (typeof input.date !== "string" || !isRealYmd(input.date)) throw bad("The new day must be a date like 2026-12-31");
+    if (input.date < today()) throw bad("The new promised day cannot be in the past");
+    if (input.date === c.promisedDate) throw bad("That is the promised day already");
+    const by = await userName(actor.userID);
+    const moved = promiseMove(promiseStateOf(c), { date: input.date, time: c.promisedTime ?? null, final: true }, input.reason, by, new Date(), cleanPromiseCause(input.cause));
+    await inTx(async (tx) => {
+      const row = await consignmentRepository.update(tx, companyId, id, { promisedDate: input.date, ...moved }, { version: c.version, live: true });
+      if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+      await appendEvent(tx, companyId, {
+        kind: "consignment_updated",
+        consignmentId: id,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: {
+          changes: { promisedDate: { before: c.promisedDate, after: input.date } },
+          reason: input.reason.trim(),
+          summary: `Promised day moved${c.promisedDate ? ` from ${formatDay(c.promisedDate)}` : ""} to ${formatDay(input.date)}: ${input.reason.trim()}`,
+        },
+      });
+      await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "planned", { plannedDeliveryDate: input.date })]);
+    });
+    await deliverDue(id);
     return this.get(actor, id);
   }
 

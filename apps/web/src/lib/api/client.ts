@@ -6043,6 +6043,7 @@ export namespace trucking {
             this.truckingCmrPdf = this.truckingCmrPdf.bind(this)
             this.truckingConsignmentApproveMargin = this.truckingConsignmentApproveMargin.bind(this)
             this.truckingConsignmentPromiseTold = this.truckingConsignmentPromiseTold.bind(this)
+            this.truckingConsignmentPromiseMove = this.truckingConsignmentPromiseMove.bind(this)
             this.truckingConsignmentCancel = this.truckingConsignmentCancel.bind(this)
             this.truckingConsignmentClearNotice = this.truckingConsignmentClearNotice.bind(this)
             this.truckingConsignmentCreate = this.truckingConsignmentCreate.bind(this)
@@ -6157,6 +6158,7 @@ export namespace trucking {
             this.truckingTripCreateLtl = this.truckingTripCreateLtl.bind(this)
             this.truckingTripGet = this.truckingTripGet.bind(this)
             this.truckingTripList = this.truckingTripList.bind(this)
+            this.truckingTripNotLoaded = this.truckingTripNotLoaded.bind(this)
             this.truckingTripReprice = this.truckingTripReprice.bind(this)
             this.truckingTripSendAgain = this.truckingTripSendAgain.bind(this)
             this.truckingTripStamp = this.truckingTripStamp.bind(this)
@@ -6429,6 +6431,12 @@ export namespace trucking {
         public async truckingConsignmentPromiseTold(id: string): Promise<controllers.TruckingConsignmentResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/promise-told`)
+            return await resp.json() as controllers.TruckingConsignmentResponse
+        }
+
+        public async truckingConsignmentPromiseMove(id: string, params: controllers.TruckingConsignmentPromiseMoveRequest): Promise<controllers.TruckingConsignmentResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/promise`, JSON.stringify(params))
             return await resp.json() as controllers.TruckingConsignmentResponse
         }
 
@@ -7510,6 +7518,12 @@ export namespace trucking {
          * An LTL trip priced again (the tariff now, or an agreed price with the reason), split over its legs.
          * Once the transport order is sent: a manager with a reason; never once the trip is on a haulier invoice.
          */
+        public async truckingTripNotLoaded(id: string, params: controllers.TruckingTripNotLoadedRequest): Promise<controllers.TruckingTripResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/trips/${encodeURIComponent(id)}/not-loaded`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingTripResponse
+        }
+
         public async truckingTripReprice(id: string, params: controllers.TruckingTripRepriceRequest): Promise<controllers.TruckingTripResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/trips/${encodeURIComponent(id)}/price`, JSON.stringify(params))
@@ -16133,6 +16147,35 @@ export namespace controllers {
          * which has no link.
          */
         haulierLink: string | null
+    }
+
+    export interface TruckingConsignmentPromiseMoveRequest {
+        /**
+         * The new promised day, YYYY-MM-DD, today or later
+         */
+        date: string
+
+        /**
+         * Why it moves (at least 3 characters); the customer is told
+         */
+        reason: string
+
+        /**
+         * Who asked: CUSTOMER | US | HAULIER | CORRECTION
+         */
+        cause?: string
+    }
+
+    export interface TruckingTripNotLoadedRequest {
+        /**
+         * The leg of the goods left at the shipper
+         */
+        legId: string
+
+        /**
+         * Why they were not loaded (at least 3 characters)
+         */
+        reason: string
     }
 
     export interface TruckingTripAssignLegsRequest {

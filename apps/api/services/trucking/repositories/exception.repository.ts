@@ -63,6 +63,17 @@ class ExceptionRepository {
     return new Map(rows.map((r) => [r.consignmentId, Number(r.n)]));
   }
 
+  /** When each consignment's last redelivery was recorded, the closed ones too: the next step of a failed delivery (Owl Council 4, K15). */
+  async redeliveredAt(companyId: string, consignmentIds: string[]): Promise<Map<string, Date>> {
+    if (!consignmentIds.length) return new Map();
+    const rows = await db
+      .select({ consignmentId: e.consignmentId, at: e.createdAt })
+      .from(e)
+      .where(and(...live(companyId), inArray(e.consignmentId, consignmentIds), eq(e.kind, "REDELIVERY")))
+      .orderBy(e.createdAt);
+    return new Map(rows.map((r) => [r.consignmentId, r.at]));
+  }
+
   /**
    * The consignments whose damage or shortage is on each of these claims of the jobs. Only of a claim one of them
    * opened: one written by hand, which a damage joined later, can be about any of the job's goods and is left out.

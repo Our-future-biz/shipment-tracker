@@ -16,10 +16,10 @@ const family = (key: TruckingCockpitSignal, label: string, hint: string): Signal
 /** The signal tiles, in the order the work goes: a truck, the pick-up, the delivery, the papers, the money. */
 export const SIGNAL_FAMILIES: readonly SignalFamily[] = [
   family("nobody", "Nobody handles it", "The consignment is in work and its road job has nobody in Handled By: nobody is nudged, and it is on nobody's row of the Team tab. Hand the job over from the row"),
-  family("noTruck", "No trip or order to do", "The pick-up is due and there is no trip, its transport order has not gone out or cannot (dangerous goods), or the order changed after it was sent; LTL goods at our warehouse with no onward trip"),
-  family("haulier", "Haulier not confirmed", "The transport order is sent and the haulier has not confirmed it, or rejected it"),
-  family("notPickedUp", "Not picked up", "The pick-up time or day has passed and the goods are not loaded, or the haulier did not come"),
-  family("late", "Late", "The promised delivery day or time has passed and it is not delivered; from 15:00 also one promised today with no delivery stamped"),
+  family("noTruck", "No trip or order to do", "The pick-up is due and there is no trip, its transport order has not gone out or cannot (dangerous goods), or the order changed after it was sent; LTL goods at our warehouse with no onward trip. URGENT from 14:00 the working day before"),
+  family("haulier", "Haulier not confirmed", "The transport order is sent and the haulier has not confirmed it, or rejected it; the LTL runs too, named"),
+  family("notPickedUp", "Not picked up", "The pick-up time or day has passed and the goods are not loaded, the haulier did not come, the truck stands at the loading over the free time, or a pick-up run arrived and the goods have no gate-in"),
+  family("late", "Late", "The promised delivery day or time has passed and it is not delivered; from 15:00 also one promised today with no delivery stamped, and LTL goods whose planned run gets there after the promised day"),
   family("exceptions", "Failed or exception", "A delivery that failed, an exception not yet decided and closed, or a cargo claim open on the road job"),
   family("podMissing", "POD missing", "Delivered, and the proof of delivery is not in yet"),
   family("podToCheck", "POD to check", "The proof of delivery came in a working day ago or more, and nobody of ours has checked it"),

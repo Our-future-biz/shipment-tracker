@@ -6,17 +6,20 @@ import { consignmentHref } from "../../_lib/consignments";
 import { TERMS } from "../../_lib/glossary";
 import { formatMoney, formatQty } from "../../_lib/tariffs";
 import { place } from "../../_lib/format";
+import { btnInline } from "@/components/buttons";
 import { EMPTY, LINK, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 
 const placeOrDash = (psc: string, city: string) => place(psc, city) || <span className={EMPTY}>—</span>;
 
 interface TripLegsTableProps {
   trip: TripDetail;
+  /** Marks goods the run left at the shipper; given only for a pick-up run that has left. */
+  onNotLoaded?: (leg: TripDetail["legs"][number]) => void;
 }
 
 // The legs an LTL trip carries, in stop order, with what each weighs and its share of the trip's
 // buy price (split by the haulier's cost-split basis, exact to the cent).
-export const TripLegsTable = ({ trip }: TripLegsTableProps) => {
+export const TripLegsTable = ({ trip, onNotLoaded }: TripLegsTableProps) => {
   const byId = new Map(trip.legs.map((l) => [l.legId, l]));
   // The stop order names every leg; one it misses (an older answer) goes last.
   const legs = [...trip.stopOrder.map((id) => byId.get(id)).filter((l) => !!l), ...trip.legs.filter((l) => !trip.stopOrder.includes(l.legId))];
@@ -39,6 +42,7 @@ export const TripLegsTable = ({ trip }: TripLegsTableProps) => {
             <th className={`${TH} !text-right`}>kg</th>
             <th className={TH}>{TERMS.adr}</th>
             <th className={`${TH} !text-right`}>Cost share</th>
+            {onNotLoaded && <th className={TH} aria-label="Actions" />}
           </tr>
         </thead>
         <tbody>
@@ -58,6 +62,15 @@ export const TripLegsTable = ({ trip }: TripLegsTableProps) => {
               <td className={`${TD} text-right tabular-nums`}>{formatQty(l.weightKg)}</td>
               <td className={TD}>{l.adr ? <span className="font-semibold text-amber-700">{TERMS.adr}</span> : <span className={EMPTY}>—</span>}</td>
               <td className={`${TD} text-right tabular-nums`}>{formatMoney(l.costShareCzk, "CZK")}</td>
+              {onNotLoaded && (
+                <td className={`${TD} text-right`}>
+                  {l.status === "PLANNED" && (
+                    <button type="button" className={btnInline} aria-label={`Not loaded: ${l.consignmentRef}`} onClick={() => onNotLoaded(l)}>
+                      Not loaded…
+                    </button>
+                  )}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -71,6 +84,7 @@ export const TripLegsTable = ({ trip }: TripLegsTableProps) => {
             <td className={`${TD_TOTAL} text-right tabular-nums`}>{sum((l) => l.weightKg)}</td>
             <td className={TD_TOTAL} />
             <td className={`${TD_TOTAL} text-right tabular-nums`}>{formatMoney(legs.reduce((s, l) => s + (l.costShareCzk ?? 0), 0), "CZK")}</td>
+            {onNotLoaded && <td className={TD_TOTAL} />}
           </tr>
         </tfoot>
       </table>

@@ -17,6 +17,7 @@ import { vehicleCapacity } from "../../_lib/planning";
 import { formatQty } from "../../_lib/tariffs";
 import { LabelsModal } from "../../_components/LabelsModal";
 import { ManifestModal } from "../../_components/ManifestModal";
+import { TruckingTextModal } from "../../_components/TruckingTextModal";
 import { TripFillBars } from "../../_components/TripFillBars";
 import { TripLegsTable } from "./TripLegsTable";
 
@@ -33,7 +34,8 @@ interface TripLtlSectionsProps {
 export const TripLtlSections = ({ trip }: TripLtlSectionsProps) => {
   const toast = useToast();
   const { settings } = useTruckingSettings();
-  const { stamp, isStamping } = useTrip(trip.id);
+  const { stamp, isStamping, notLoaded } = useTrip(trip.id);
+  const [left, setLeft] = useState<TripDetail["legs"][number] | null>(null);
   const [dialog, setDialog] = useState<"manifest" | "labels" | TripStampKind | null>(null);
   const capacity = vehicleCapacity(settings?.vehicleTypes ?? [], trip.vehicleTypeCode);
   const closed = trip.status === "CANCELLED" || trip.status === "DONE";
@@ -60,7 +62,7 @@ export const TripLtlSections = ({ trip }: TripLtlSectionsProps) => {
         }
         bodyClassName="px-2"
       >
-        <TripLegsTable trip={trip} />
+        <TripLegsTable trip={trip} onNotLoaded={trip.kind === "PICKUP_RUN" && trip.stamps.departed && trip.status !== "CANCELLED" ? setLeft : undefined} />
       </SectionCard>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -109,6 +111,24 @@ export const TripLtlSections = ({ trip }: TripLtlSectionsProps) => {
         </SectionCard>
       </div>
 
+      {left && (
+        <TruckingTextModal
+          title={`${left.consignmentRef} was not loaded`}
+          hint={`It comes off ${trip.ref} and waits for another pick-up run. The run's price is split over what it did carry${trip.legs.length === 1 ? " — nothing, so it is on no job's costs" : ""}, and our warehouse no longer expects these goods from it.`}
+          placeholder="Why it was not loaded (required)"
+          okText="Not loaded"
+          danger
+          onClose={() => setLeft(null)}
+          onSubmit={(reason) =>
+            notLoaded({ legId: left.legId, reason })
+              .then(() => toast.success(`${left.consignmentRef} is off the run — plan it on another one`))
+              .catch((e: unknown) => {
+                toast.error(`Not recorded: ${apiErrorMessage(e)}`);
+                throw e;
+              })
+          }
+        />
+      )}
       {dialog === "manifest" && <ManifestModal tripId={trip.id} tripRef={trip.ref} onClose={() => setDialog(null)} />}
       {dialog === "labels" && <LabelsModal consignmentIds={consignmentIds} what={trip.ref} onClose={() => setDialog(null)} />}
       {(dialog === "departed" || dialog === "arrived") && (

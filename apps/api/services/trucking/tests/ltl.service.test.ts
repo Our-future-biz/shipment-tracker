@@ -435,6 +435,8 @@ describe("pick-up runs: legs, cost split and costs per job", () => {
     expect(lastCostsOf(`trucking:trip:${trip.id}:job:${SHIPMENT2}`)).toEqual({ sourceRef: `trucking:trip:${trip.id}:job:${SHIPMENT2}`, buying: [], selling: [] });
     expect(lastCostsOf(`trucking:trip:${trip.id}:job:${SHIPMENT}`)!.buying[0]).toMatchObject({ amount: 1000, description: `${trip.ref} pick-up run share (2 of 2 consignments)` });
     expect(legOf(b.id, "PICKUP")).toMatchObject({ tripId: null, status: "OPEN", costShareCzk: null });
+    // Taken off, it waits for a trip again and says so.
+    expect(cOf(b.id).status).toBe("BOOKED");
     const reordered = await ltlService.assignLegs(user, trip.id, { add: [], remove: [], stopOrder: [legOf(c.id, "PICKUP").id, legOf(a.id, "PICKUP").id], version: next.version });
     expect(reordered.legs.map((l) => l.consignmentRef)).toEqual([c.ref, a.ref]);
     expect(eventsOf("legs_planned").map((e) => (e.payload as { summary: string }).summary)).toContain(`Pick-up taken off ${trip.ref} (Bravo)`);
@@ -616,6 +618,38 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     expect(cOf(a.id)).toMatchObject({ status: "PICKED_UP", pickedUpBy: "Jana Nováková" });
   });
 
+  it("goods a pick-up run left at the shipper come off it and wait for another (Owl Council 4, K5)", async () => {
+    const a = await ltl({ weightKg: 500 });
+    const b = await ltl({ weightKg: 500, shipment: SHIPMENT2 });
+    const leg = legOf(b.id, "PICKUP");
+    const trip = await pickupRun([legOf(a.id, "PICKUP"), leg], manual(1000));
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    await expect(ltlService.notLoaded(user, trip.id, leg.id, "Not ready")).rejects.toThrow("has not left yet");
+    await ltlService.tripStamp(user, trip.id, "departed", null);
+    await ltlService.tripStamp(user, trip.id, "arrived", null);
+    expect(cOf(b.id)).toMatchObject({ status: "PICKED_UP" });
+    await expect(ltlService.notLoaded(user, trip.id, leg.id, "x")).rejects.toThrow();
+    const after = await ltlService.notLoaded(user, trip.id, leg.id, "Not ready at the ramp");
+    expect(after.legs.map((l) => [l.consignmentRef, l.costShareCzk])).toEqual([[a.ref, 1000]]);
+    expect(legOf(b.id, "PICKUP")).toMatchObject({ tripId: null, status: "OPEN", costShareCzk: null });
+    expect(cOf(b.id)).toMatchObject({ status: "BOOKED", pickedUpAt: null, pickedUpBy: null });
+    expect(cOf(a.id)).toMatchObject({ status: "PICKED_UP" });
+    expect(lastCostsOf(`trucking:trip:${trip.id}:job:${SHIPMENT2}`)).toMatchObject({ buying: [] });
+    expect(eventsOf("stamp_voided").at(-1)).toMatchObject({ consignmentId: b.id, payload: { reason: "Not ready at the ramp", facts: { kind: "pickedUp" } } });
+    await expect(ltlService.notLoaded(user, trip.id, leg.id, "Again")).rejects.toThrow("not on this run");
+  });
+
+  it("goods somebody stamped picked up are not marked Not loaded before a manager voids that stamp", async () => {
+    const a = await ltl();
+    const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    await consignmentService.stamp(user, a.id, "pickedUp", null);
+    vi.setSystemTime(Date.now() + 60_000);
+    await ltlService.tripStamp(user, trip.id, "departed", null);
+    await ltlService.tripStamp(user, trip.id, "arrived", null);
+    await expect(ltlService.notLoaded(user, trip.id, legOf(a.id, "PICKUP").id, "Left behind")).rejects.toThrow("a manager voids that stamp first");
+  });
+
   it("a run a blocked haulier had not confirmed leaves only on a manager's stamp, which the audit line counts (Council Outlay 16, D25 (c))", async () => {
     const a = await ltl();
     const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
@@ -712,6 +746,25 @@ describe("the warehouse's gate", () => {
     expect(eventsOf("gate_in")).toHaveLength(events);
     const detail = await consignmentService.get(user, a.id);
     expect(detail).toMatchObject({ gateInAt: "2026-10-15T11:00:00.000Z", promisedFinal: true });
+  });
+
+  it("the promised day moves after the gate-in with its reason, and the customer is to be told (Owl Council 4, K4)", async () => {
+    const a = await ltl({ promisedDate: "2026-10-16" });
+    const move = (date: string, reason = "Line haul full") => consignmentService.movePromise(user, a.id, { date, reason, cause: "US" });
+    const far = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+    await expect(move(far)).rejects.toThrow("once LTL goods have their gate-in");
+    await pickupRun([legOf(a.id, "PICKUP")]);
+    await ltlService.handleGateStamped(gate("gateIn", "2026-10-15T11:00:00.000Z"));
+    const first = cOf(a.id).promisedDate;
+    await expect(move("2020-01-01")).rejects.toThrow("in the past");
+    await expect(move("not a day")).rejects.toThrow("must be a date");
+    await expect(move(far, "x")).rejects.toThrow();
+    const moved = await move(far);
+    expect(moved.promisedDate).toBe(far);
+    expect(moved.firstPromise).toMatchObject({ date: first });
+    expect(moved.promiseChanges.at(-1)).toMatchObject({ from: first, to: far, cause: "US", toldAt: null });
+    expect(moved.needsAttention.join()).toContain("tell the customer");
+    expect(outboxOf("planned").at(-1)!.payload).toEqual({ plannedDeliveryDate: far });
   });
 
   it("a gate-in that arrives after its void stays taken back; a new stamp after the void counts", async () => {

@@ -1283,9 +1283,9 @@ describe("the road signals, from the job's timeline", () => {
   describe("A21: tomorrow's pick-up with no haulier confirmed", () => {
     const tomorrow = (time: string, over: Partial<OpsCockpitJob> = {}, facts = timeline(), day = TODAY) => roadSignals(trucking({ pickupDate: "2026-11-19", ...over }), facts, opsDay(at(day, time)));
 
-    it("is ATTENTION from 14:00: the morning is the dispatcher's", () => {
+    it("is URGENT from 14:00 (Owl Council 4, K13): the morning is the dispatcher's", () => {
       expect(tomorrow("13:59")).toEqual([]);
-      expect(show(tomorrow("14:00"))).toEqual(["attention 244 road tracking · Pick-up tomorrow, haulier not confirmed"]);
+      expect(show(tomorrow("14:00"))).toEqual(["URGENT 59 road tracking · Pick-up tomorrow, haulier not confirmed"]);
       expect(tomorrow("23:59")).toHaveLength(1);
     });
 

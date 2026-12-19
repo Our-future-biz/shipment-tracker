@@ -521,6 +521,63 @@ class LtlService {
         },
       });
       await ltlTrips.settle(tx, actor, row, stopOrder);
+      // settle reads the trip's legs as they are now: those taken off wait for a trip again, and their consignments say so.
+      await ltlTrips.refreshStatuses(tx, companyId, [...new Set(removed.map((l) => l.consignmentId))]);
+    });
+    await deliverDue();
+    return tripService.get(actor, trip.id);
+  }
+
+  /**
+   * Any user: goods a pick-up run that has left did not load (Owl Council 4, F3 · K5). Their leg comes off the run and
+   * waits for another one, the run's price is split over what it did carry, our warehouse no longer expects them, and
+   * the pick-up the run's own arrival stamped is taken back. One stamped by somebody - the driver, a user - says the
+   * goods were loaded: a manager voids that first. Never once our warehouse has them.
+   */
+  async notLoaded(actor: Actor, tripId: string, legId: string, rawReason: string): Promise<TripDetail> {
+    const companyId = actor.companyID;
+    const trip = await tripService.load(companyId, tripId);
+    if (trip.kind !== "PICKUP_RUN") throw APIError.failedPrecondition("Only a pick-up run can leave goods at the shipper");
+    if (trip.cancelledAt) throw APIError.failedPrecondition("The trip is cancelled");
+    if (!trip.departedAt) throw APIError.failedPrecondition("The run has not left yet: take the leg off it on the Planning tab");
+    const reason = cleanReason(rawReason, "why the goods were not loaded");
+    const by = await userName(actor.userID);
+    await inTx(async (tx) => {
+      const cargo = await lockTripCargo(tx, companyId, [trip.id]);
+      const locked = cargo.trips[0];
+      if (!locked || locked.cancelledAt) throw APIError.aborted(TRIP_CONFLICT);
+      const leg = (await legRepository.forTrips(companyId, [trip.id], tx)).find((l) => l.id === legId);
+      const c = leg && cargo.consignments.find((x) => x.id === leg.consignmentId);
+      if (!leg || !c) throw APIError.failedPrecondition("The goods are not on this run");
+      if (c.gateInAt) throw APIError.failedPrecondition(`${c.ref} has its gate-in at our warehouse: it was loaded`);
+      const byArrival = !!c.pickedUpAt && c.pickedUpAt.getTime() === locked.arrivedAt?.getTime();
+      if (c.pickedUpAt && !byArrival) throw APIError.failedPrecondition(`${c.ref} was stamped picked up by ${c.pickedUpBy || "the haulier"}: a manager voids that stamp first`);
+      const off = await legRepository.update(tx, companyId, leg.id, { tripId: null, status: "OPEN", costShareCzk: null, haulierCustomerId: null }, { tripId: trip.id, status: "PLANNED" });
+      if (!off) throw APIError.aborted(TRIP_CONFLICT);
+      if (c.pickedUpAt) {
+        const at = c.pickedUpAt.toISOString();
+        const row = await consignmentRepository.update(tx, companyId, c.id, { pickedUpAt: null, pickedUpBy: null }, { stampSet: "pickedUp", live: true });
+        if (!row) throw APIError.aborted(TRIP_CONFLICT);
+        await appendEvent(tx, companyId, {
+          kind: "stamp_voided",
+          consignmentId: c.id,
+          tripId: trip.id,
+          byUserId: actor.userID || null,
+          byName: by,
+          payload: { changes: { pickedUp: { before: at, after: null } }, reason, summary: `Picked up voided: not loaded on ${trip.ref} — ${reason}`, facts: { kind: "pickedUp" } },
+        });
+        await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "stamp", { stamp: "pickedUp", at, voided: true })]);
+      }
+      await this.legEvents(tx, companyId, locked, [leg], new Map([[c.id, c]]), by, actor, "off");
+      await appendEvent(tx, companyId, {
+        kind: "trip_legs_changed",
+        tripId: trip.id,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: { changes: {}, reason, summary: `${trip.ref}: ${c.ref} not loaded — ${reason}` },
+      });
+      await ltlTrips.settle(tx, actor, locked);
+      await ltlTrips.refreshStatuses(tx, companyId, [c.id]);
     });
     await deliverDue();
     return tripService.get(actor, trip.id);

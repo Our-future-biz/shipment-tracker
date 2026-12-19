@@ -200,6 +200,24 @@ export const truckingConsignmentPromiseTold = api(
   },
 );
 
+interface TruckingConsignmentPromiseMoveRequest {
+  id: string;
+  /** The new promised day, YYYY-MM-DD, today or later */
+  date: string;
+  /** Why it moves (at least 3 characters); the customer is told */
+  reason: string;
+  /** Who asked: CUSTOMER | US | HAULIER | CORRECTION */
+  cause?: string;
+}
+
+// The promised day of LTL goods moved after their gate-in (Owl Council 4, K4); Needs attention then asks to tell the customer.
+export const truckingConsignmentPromiseMove = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/promise" },
+  async ({ id, ...input }: TruckingConsignmentPromiseMoveRequest): Promise<TruckingConsignmentResponse> => {
+    return { consignment: await consignmentService.movePromise(requireRole(), id, input) };
+  },
+);
+
 // Approves a margin below the floor (manager), so the transport order may go out.
 export const truckingConsignmentApproveMargin = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/margin-approval" },

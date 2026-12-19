@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import type { PromiseChange } from "../interfaces/interfaces";
-import { consignmentSignals, type ConsignmentSignalKind, type SignalFacts } from "../lib/consignmentSignals";
-import { adrStops, onwardMissing, waitingStops } from "../lib/signalFacts";
-import type { TruckingConsignmentRecord, TruckingLegRecord } from "../schemas/truckingConsignment.schema";
+import { consignmentSignals, type ConsignmentSignalKind, type RunFacts, type SignalFacts } from "../lib/consignmentSignals";
+import { adrStops, onwardMissing, runsOf, waitingStops } from "../lib/signalFacts";
+import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 
 // The signals Council Outlay 16 added (step 3: D9-D13, D23). Wed 18 Nov 2026, 15:30 Prague unless a test says
 // otherwise; Tue 17 Nov is a public holiday.
@@ -160,16 +160,124 @@ describe("the rest of step 3", () => {
     expect(said("promise_untold", facts({ promiseChanges: [move("CUSTOMER")] }))).toMatch(/^attention.*: confirm the new day to the customer$/);
     expect(said("promise_untold", facts({ promiseChanges: [move("US"), move("CUSTOMER")] }))).toMatch(/^urgent.*: tell the customer$/);
   });
-  it("an Express pick-up of the next working day not confirmed is urgent from 12:00; another is chased from 14:00", () => {
+  it("an Express pick-up of the next working day not confirmed is urgent from 12:00; another from 14:00", () => {
     const ordered = (serviceLevel: string) => before({ status: "ORDERED", orderSentAt: at("2026-11-16"), serviceLevel });
     expect(said("haulier_not_confirmed", ordered("EXP_1000"), at("2026-11-18", "11:59"))).toBeUndefined();
     expect(said("haulier_not_confirmed", ordered("EXP_1000"), at("2026-11-18", "12:00"))).toMatch(/^urgent: .* — pick-up on Thu 19\.11\.$/);
     expect(said("haulier_not_confirmed", ordered("D1"), at("2026-11-18", "12:00"))).toBeUndefined();
-    expect(said("haulier_not_confirmed", ordered("D1"))).toMatch(/^attention/);
+    expect(said("haulier_not_confirmed", ordered("D1"), at("2026-11-18", "14:00"))).toMatch(/^urgent/);
   });
   it("a job's cargo claim is said in Shipments' words, until the consignment is ready to bill", () => {
     const jobClaims = [{ text: "Cargo claim: notify the haulier today", urgent: true }];
     expect(said("job_claim", facts({ jobClaims }))).toBe("urgent: Cargo claim: notify the haulier today");
     expect(said("job_claim", facts({ jobClaims, readyToBillAt: AFTERNOON }))).toBeUndefined();
+  });
+});
+
+// Owl Council 4, step 2: groupage is judged as a full truck is.
+describe("the runs of an LTL consignment (F1)", () => {
+  const run = (over: Partial<RunFacts> = {}): RunFacts => ({ ref: "LCZ1", kind: "PICKUP_RUN", day: "2026-11-19", createdAt: at("2026-11-13"), orderSentAt: at("2026-11-16"), confirmedAt: null, rejectedAt: null, truckMissing: false, departedAt: null, arrivedAt: null, ...over });
+  const ltl = (r: RunFacts[], over: Partial<SignalFacts> = {}) => before({ scope: "LTL", status: "ORDERED", runs: r, ...over });
+  const morning = at("2026-11-18", "13:59");
+
+  it("not confirmed is urgent from 14:00 the working day before, and names the run", () => {
+    expect(said("haulier_not_confirmed", ltl([run()]), morning)).toBeUndefined();
+    expect(said("haulier_not_confirmed", ltl([run()]), at("2026-11-18", "14:00"))).toBe("urgent: Pick-up run LCZ1, Thu 19.11.: not confirmed by the haulier");
+    expect(said("haulier_not_confirmed", ltl([run({ rejectedAt: at("2026-11-17"), day: "2026-11-25" })], { pickupDate: "2026-11-25" }), morning)).toBe("urgent: Pick-up run LCZ1, Wed 25.11.: the haulier rejected the transport order");
+    // The pick-up day passed: said once, as not picked up.
+    const passed = ltl([run({ day: "2026-11-16" })], { pickupDate: "2026-11-16" });
+    expect(said("haulier_not_confirmed", passed)).toBeUndefined();
+    expect(said("not_picked_up", passed)).toMatch(/^urgent/);
+  });
+
+  it("an order not sent and a truck not given are said of the run, the delivery run of goods still being collected too", () => {
+    const draft = run({ orderSentAt: null });
+    expect(said("order_not_sent", ltl([draft], { status: "PLANNED" }), morning)).toBe("attention: Pick-up run LCZ1, Thu 19.11.: the transport order is not sent");
+    expect(said("order_not_sent", ltl([draft], { status: "PLANNED" }))).toMatch(/^urgent/);
+    // Booked with its pick-up on a draft run: it has a trip.
+    const booked = ltl([draft], { status: "BOOKED" });
+    expect([said("no_haulier", booked), said("order_not_sent", booked)]).toEqual([undefined, expect.stringContaining("Pick-up run LCZ1")]);
+    expect(said("no_haulier", ltl([run({ kind: "DELIVERY_RUN" })], { status: "BOOKED" }))).toBe("urgent: Pick-up on Thu 19.11. and no trip");
+    // Planned after the agreed day: judged by the day the customer waits.
+    expect(said("order_not_sent", ltl([run({ orderSentAt: null, day: "2026-11-24" })], { status: "BOOKED" }))).toBe("urgent: Pick-up run LCZ1, Tue 24.11. for a pick-up on Thu 19.11.: the transport order is not sent");
+    expect(said("truck_missing", ltl([run({ confirmedAt: at("2026-11-17"), truckMissing: true })]))).toMatch(/^attention: Pick-up run LCZ1, Thu 19\.11\.: confirmed without the truck/);
+    expect(said("haulier_not_confirmed", facts({ scope: "LTL", runs: [run({ kind: "DELIVERY_RUN" })] }))).toMatch(/^urgent: Delivery run LCZ1/);
+    expect(said("haulier_not_confirmed", facts({ scope: "LTL", runs: [run({ kind: "DELIVERY_RUN", departedAt: AFTERNOON })] }))).toBeUndefined();
+  });
+
+  it("are the live trips of the legs still to be done", () => {
+    const leg = (kind: string, status: string, tripId: string | null, seq: number) => ({ consignmentId: "c1", kind, status, tripId, seq }) as TruckingLegRecord;
+    const trip = (ref: string, kind: string, over = {}) => ({ ref, kind, plannedPickupDate: "2026-11-19", tractorPlate: "1A", driverName: "", cancelledAt: null, ...over }) as TruckingTripRecord;
+    const tripOf = new Map([["p", trip("P", "PICKUP_RUN")], ["l", trip("L", "LINEHAUL", { cancelledAt: AFTERNOON })], ["d", trip("D", "DELIVERY_RUN")]]);
+    const legs = [leg("PICKUP", "DONE", "p", 1), leg("LINEHAUL", "PLANNED", "l", 2), leg("DELIVERY", "PLANNED", "d", 3)];
+    expect(runsOf({ id: "c1", scope: "LTL" }, legs, tripOf)).toMatchObject([{ ref: "D", kind: "DELIVERY_RUN", day: "2026-11-19", truckMissing: true }]);
+    expect(runsOf({ id: "c1", scope: "FTL" }, legs, tripOf)).toEqual([]);
+  });
+
+  it("goods the customer brings have no truck of ours to miss", () => {
+    const own = (pickupDate: string) => before({ scope: "LTL", status: "BOOKED", selfDelivered: true, pickupDate });
+    expect(said("no_haulier", own("2026-11-18"))).toBeUndefined();
+    expect(said("not_picked_up", own("2026-11-18"))).toBeUndefined();
+    expect(said("order_not_sent", { ...own("2026-11-18"), status: "PLANNED" })).toBeUndefined();
+    expect(said("not_picked_up", own("2026-11-16"))).toMatch(/^urgent: The customer was to bring the goods/);
+  });
+
+  it("a run on its way is not a no-show at noon: it stamps its pick-ups when it arrives", () => {
+    const today = (r: RunFacts, over = {}) => ltl([r], { pickupDate: "2026-11-18", ...over });
+    const gone = run({ day: "2026-11-18", confirmedAt: at("2026-11-17"), departedAt: at("2026-11-18", "07:00") });
+    expect(said("no_show", today(gone))).toBeUndefined();
+    expect(said("no_show", today(gone), at("2026-11-18", "16:00"))).toBe("urgent: No pick-up stamped by 16:00 today");
+    expect(said("no_show", today({ ...gone, departedAt: null }))).toBe("urgent: No pick-up stamped by 12:00 today");
+    expect(said("no_show", today(gone, { pickupTime: "09:00" }))).toBe("urgent: No pick-up stamped by 11:00 today");
+  });
+
+  it("arrived with no gate-in: said 2 hours after, urgent the next working day, never once gated in (F3)", () => {
+    const left = (time: Date, gateInAt: Date | null = null) => said("not_gated_in", facts({ scope: "LTL", gateInAt, runs: [run({ departedAt: at("2026-11-16", "07:00"), arrivedAt: time })] }));
+    expect(left(at("2026-11-18", "13:31"))).toBeUndefined();
+    expect(left(at("2026-11-18", "13:30"))).toMatch(/^attention: Pick-up run LCZ1 arrived at 13:30 and the goods have no gate-in/);
+    // Monday: Tuesday was a holiday.
+    expect(left(at("2026-11-16", "15:00"))).toMatch(/^urgent: Pick-up run LCZ1 arrived Mon 16\.11\. at 15:00/);
+    expect(left(at("2026-11-16", "15:00"), AFTERNOON)).toBeUndefined();
+  });
+});
+
+describe("an onward run that gets there after the promised day (F2)", () => {
+  const late = (kind: RunFacts["kind"], day: string, over: Partial<SignalFacts> = {}, departedAt: Date | null = null) =>
+    said("planned_late", facts({ scope: "LTL", status: "AT_HUB", gateInAt: at("2026-11-18"), promisedDate: "2026-11-20", promisedFinal: true, runs: [{ ref: "LCZ2", kind, day, createdAt: AFTERNOON, orderSentAt: AFTERNOON, confirmedAt: AFTERNOON, rejectedAt: null, truckMissing: false, departedAt, arrivedAt: null }], ...over }));
+  it("is urgent once the promise is final, attention while it is an estimate", () => {
+    expect(late("DELIVERY_RUN", "2026-11-20")).toBeUndefined();
+    expect(late("DELIVERY_RUN", "2026-11-23")).toBe("urgent: Delivery run LCZ2 gets there Mon 23.11. at the earliest, promised Fri 20.11.: plan a faster trip or move the promised day");
+    expect(late("LINEHAUL", "2026-11-19")).toBeUndefined();
+    expect(late("LINEHAUL", "2026-11-20")).toMatch(/^urgent: Line haul LCZ2 gets there Mon 23\.11\./);
+    expect(late("DELIVERY_RUN", "2026-11-23", { promisedFinal: false })).toMatch(/^attention: .*estimated for/);
+  });
+  it("goes with a moved promise, and is the late signal's once the day has passed", () => {
+    expect(late("DELIVERY_RUN", "2026-11-23", { promisedDate: "2026-11-23" })).toBeUndefined();
+    expect(late("DELIVERY_RUN", "2026-11-23", { promisedDate: "2026-11-16" })).toBeUndefined();
+    // Already on the road: only the day can still move.
+    expect(late("LINEHAUL", "2026-11-18", { promisedDate: "2026-11-18" }, at("2026-11-18"))).toMatch(/: move the promised day$/);
+  });
+});
+
+describe("the truck recorded at the pick-up (m2)", () => {
+  const c = (atPickup: SignalFacts["atPickup"]) => before({ status: "CONFIRMED", pickupDate: "2026-11-18", confirmedAt: at("2026-11-16"), orderSentAt: at("2026-11-16"), freeMinutes: 120, atPickup });
+  const iso = (time: string) => at("2026-11-18", time).toISOString();
+  it("is no no-show: it is said standing beyond the free time, and to be stamped once it left", () => {
+    expect(said("no_show", c(undefined))).toBe("urgent: No pick-up stamped by 12:00 today");
+    expect(said("no_show", c({ arrived: iso("12:25") }))).toBeUndefined();
+    expect(said("at_loading", c({ arrived: iso("13:30") }))).toBeUndefined();
+    expect(said("at_loading", c({ arrived: iso("12:25") }))).toBe("attention: At loading since 12:25, 1 h 5 min over the free time, still standing");
+    expect(said("at_loading", c({ arrived: iso("12:25"), left: iso("14:00") }))).toBe("attention: The truck left the pick-up at 14:00: stamp the pick-up");
+  });
+});
+
+describe("a failed delivery decided (K15)", () => {
+  const failed = at("2026-11-18", "11:00");
+  const decided = { kind: "FAILED_DELIVERY", failedReason: "ABSENT", decision: "ABSORB", description: "", waitingMinutes: null, createdAt: failed, decidedAt: AFTERNOON, closedAt: null } as const;
+  const c = (over: Partial<SignalFacts> = {}) => said("failed_delivery", facts({ exceptions: [decided], tripCreatedAt: at("2026-11-13"), ...over }));
+  it("stays urgent until a redelivery, a return, a delivery notice or a new trip, made after it failed", () => {
+    expect(c()).toBe("urgent: Failed delivery: Nobody there — decided, but no redelivery or return arranged");
+    for (const next of [{ redeliveryAt: AFTERNOON }, { arrangedAt: [AFTERNOON.toISOString()] }, { tripCreatedAt: AFTERNOON }]) expect(c(next)).toMatch(/^attention: .*not delivered yet$/);
+    for (const before of [{ redeliveryAt: at("2026-11-17") }, { arrangedAt: [at("2026-11-17").toISOString()] }]) expect(c(before)).toMatch(/^urgent/);
   });
 });

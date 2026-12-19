@@ -1,8 +1,8 @@
-import type { WaitingFreeTime } from "../interfaces/interfaces";
+import type { LtlTripKind, WaitingFreeTime } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import { freeMinutesFor } from "./avizaceRules";
 import { BEFORE_PICKUP } from "./consignmentRules";
-import type { JobClaimFact, WaitingFacts } from "./consignmentSignals";
+import type { JobClaimFact, RunFacts, WaitingFacts } from "./consignmentSignals";
 import { waitingOver } from "./stopTimes";
 import { ltlLegsOf } from "./ltlView";
 
@@ -14,6 +14,25 @@ export interface ReadFacts {
   adrStops?: readonly string[];
   waiting?: WaitingFacts;
   jobClaims?: readonly JobClaimFact[];
+  runs?: readonly RunFacts[];
+  freeMinutes?: number;
+  redeliveryAt?: Date;
+}
+
+export type RunTrip = Pick<
+  TruckingTripRecord,
+  "ref" | "kind" | "plannedPickupDate" | "createdAt" | "orderSentAt" | "confirmedAt" | "rejectedAt" | "tractorPlate" | "driverName" | "departedAt" | "arrivedAt" | "cancelledAt"
+>;
+
+/** The live runs of an LTL consignment's legs still to be done, in road order (Owl Council 4, F1-F3). */
+export function runsOf(c: Pick<TruckingConsignmentRecord, "id" | "scope">, legs: TruckingLegRecord[], tripOf: ReadonlyMap<string, RunTrip>): RunFacts[] {
+  if (c.scope !== "LTL") return [];
+  return ltlLegsOf(c.id, legs).flatMap((l) => {
+    const t = l.status === "PLANNED" && l.tripId ? tripOf.get(l.tripId) : undefined;
+    if (!t || t.cancelledAt || t.kind === "FTL") return [];
+    const kind: LtlTripKind = t.kind;
+    return [{ ref: t.ref, kind, day: t.plannedPickupDate, createdAt: t.createdAt, orderSentAt: t.orderSentAt, confirmedAt: t.confirmedAt, rejectedAt: t.rejectedAt, truckMissing: !t.tractorPlate || !t.driverName, departedAt: t.departedAt, arrivedAt: t.arrivedAt }];
+  });
 }
 
 /**

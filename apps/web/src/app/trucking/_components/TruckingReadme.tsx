@@ -132,7 +132,7 @@ export const TruckingReadme = () => (
           → On line haul / Out for delivery → Delivered → POD received → Ready to bill.
         </li>
         <li>
-          <b>The warehouse stamps the gates</b>, not Trucking: a pick-up run arriving is not the gate-in. The gate-in the warehouse confirms moves the
+          <b>The warehouse stamps the gates</b>, not Trucking: a pick-up run arriving is not the gate-in; goods it left at the shipper are marked <b>Not loaded</b> on the run and wait for another one. The gate-in the warehouse confirms moves the
           consignment to At our warehouse; its gate-out moves it on by the next leg. A voided gate stamp takes the step back.
         </li>
         <li>

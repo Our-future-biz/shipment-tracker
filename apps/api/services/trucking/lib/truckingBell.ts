@@ -1,5 +1,5 @@
 import { businessInstant } from "../../../lib/businessDate";
-import { chaseNotConfirmed, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
+import { pickupPresses, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
 
 const laterOf = (a: Date, b: Date) => (a.getTime() >= b.getTime() ? a : b);
 import type { TruckingBellNotice } from "../interfaces/interfaces";
@@ -71,8 +71,7 @@ export function bellLines(
     }
     if (t.status !== "ORDERED") continue;
     const when = pickupWhen(t.plannedPickupDate, day);
-    const chase = when === "passed" ? "urgent" : chaseNotConfirmed(t.plannedPickupDate, day);
-    if (!chase) continue;
+    if (!pickupPresses(t.plannedPickupDate, day)) continue;
     const id = `${t.id}:NOT_CONFIRMED`;
     const pickup = when === "passed" ? `pick-up ${weekdayDate(t.plannedPickupDate)} passed` : when === "today" ? "pick-up today" : `pick-up ${weekdayDate(t.plannedPickupDate)}`;
     out.push({
@@ -81,9 +80,9 @@ export function bellLines(
       kind: "NOT_CONFIRMED",
       text: `${t.ref} not confirmed by ${t.haulierName} — ${pickup}`,
       at: t.orderSentAt.toISOString(),
-      urgent: chase === "urgent",
-      // Read before the order last went out, or before the line turned urgent (the pick-up day began), it rings again.
-      read: readSince(seen, id, chase === "urgent" ? laterOf(t.orderSentAt, businessInstant(t.plannedPickupDate, "00:00")) : t.orderSentAt),
+      urgent: true,
+      // Read before the order last went out, or before the pick-up day began, it rings again.
+      read: readSince(seen, id, when !== "next" ? laterOf(t.orderSentAt, businessInstant(t.plannedPickupDate, "00:00")) : t.orderSentAt),
     });
   }
   return out.sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.pickupDate.localeCompare(b.pickupDate) || a.tripRef.localeCompare(b.tripRef));

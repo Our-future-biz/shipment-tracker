@@ -5,11 +5,12 @@ import { BEFORE_PICKUP } from "../lib/consignmentRules";
 import type { JobClaimFact } from "../lib/consignmentSignals";
 import { vettedProfile } from "../lib/haulierRules";
 import { safetyAdviserNamed } from "../lib/settingsRules";
-import { adrStops, waitingStops, type ReadFacts } from "../lib/signalFacts";
+import { freeMinutesFor } from "../lib/avizaceRules";
+import { adrStops, runsOf, waitingStops, type ReadFacts } from "../lib/signalFacts";
 import { exceptionRepository } from "../repositories/exception.repository";
 import { haulierRepository } from "../repositories/haulier.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
-import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
+import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import { toProfile } from "./haulier.service";
 
 // What the signal rule needs beside the consignments' own rows (Council Outlay 16, step 3): what stops
@@ -83,6 +84,7 @@ export async function signalFactsOf(
   companyId: string,
   rows: TruckingConsignmentRecord[],
   tripFor: TripOf,
+  ltl: { legs: TruckingLegRecord[]; tripOf: ReadonlyMap<string, TruckingTripRecord> },
   settings: TruckingSettings,
   holidays: readonly string[],
 ): Promise<{ of: (id: string) => ReadFacts; claimsKnown: boolean }> {
@@ -90,6 +92,8 @@ export async function signalFactsOf(
     const trip = tripFor(c);
     return trip && !trip.cancelledAt ? trip : null;
   };
-  const [adr, waiting, claims] = await Promise.all([adrStopsOf(companyId, rows, liveTrip, settings), waitingOf(companyId, rows, settings), jobClaimsOf(companyId, rows, holidays)]);
-  return { of: (id) => ({ adrStops: adr.get(id), waiting: waiting.get(id), jobClaims: claims?.get(id) }), claimsKnown: claims !== null };
+  const onTheWay = rows.filter((c) => (c.pickedUpAt || c.gateInAt) && !c.deliveredAt && !c.cancelledAt).map((c) => c.id);
+  const [adr, waiting, claims, redelivered] = await Promise.all([adrStopsOf(companyId, rows, liveTrip, settings), waitingOf(companyId, rows, settings), jobClaimsOf(companyId, rows, holidays), exceptionRepository.redeliveredAt(companyId, onTheWay)]);
+  const byId = new Map(rows.map((c) => [c.id, { runs: runsOf(c, ltl.legs, ltl.tripOf), freeMinutes: freeMinutesFor(c.scope, settings.waitingFreeTime) }]));
+  return { of: (id) => ({ ...byId.get(id), redeliveryAt: redelivered.get(id), adrStops: adr.get(id), waiting: waiting.get(id), jobClaims: claims?.get(id) }), claimsKnown: claims !== null };
 }

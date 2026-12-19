@@ -18,7 +18,7 @@ import { truckingBellRepository } from "../repositories/truckingBell.repository"
 import type { TruckingBellKind } from "../schemas/truckingBell.schema";
 
 // The Trucking bell (Owl Council 3, M7): a rejection on the haulier's link, or a transport order
-// not confirmed by 14:00 the day before the pick-up, for the user who sent it and the managers.
+// not confirmed by 14:00 the working day before the pick-up, for the user who sent it and the managers.
 
 const MAX_MOBILE = 40;
 

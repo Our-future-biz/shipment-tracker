@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { chaseNotConfirmed, clockText, isWorkingDay, noShowFrom, roadDay } from "../roadWork";
+import { clockText, isWorkingDay, noShowFrom, pickupPresses, roadDay } from "../roadWork";
 
 // The road worklist's day rules. Test Council S8-06: on a day off the next working day's pick-up is
-// chased all day - but only where the caller says what kind of day it is (Trucking does); a caller
+// pressing all day - but only where the caller says what kind of day it is (Trucking does); a caller
 // that does not, Shipments → Managers' own rule for jobs without Trucking, keeps the 14:00 on any day.
-describe("the not-confirmed chase on a day off", () => {
+describe("a pick-up that presses, on a day off", () => {
   // Sat 17 Oct 2026, 09:00 Prague; the next working day is Mon 19 Oct.
   const saturday = roadDay(new Date("2026-10-17T07:00:00Z"));
 
@@ -15,13 +15,14 @@ describe("the not-confirmed chase on a day off", () => {
     expect(isWorkingDay("2026-10-16", ["2026-10-16"])).toBe(false);
   });
 
-  it("chases all day once the day is said to be off; says nothing new when it is not said", () => {
+  it("presses all day once the day is said to be off; nothing new when it is not said", () => {
     expect(saturday.nextWorkingDay).toBe("2026-10-19");
-    expect(chaseNotConfirmed("2026-10-19", saturday)).toBeNull();
-    expect(chaseNotConfirmed("2026-10-19", { ...saturday, workingDay: false })).toBe("attention");
-    expect(chaseNotConfirmed("2026-10-19", { ...saturday, workingDay: true })).toBeNull();
-    expect(chaseNotConfirmed("2026-10-20", { ...saturday, workingDay: false })).toBeNull();
-    expect(chaseNotConfirmed("2026-10-17", { ...saturday, workingDay: false })).toBe("urgent");
+    expect(pickupPresses("2026-10-19", saturday)).toBe(false);
+    expect(pickupPresses("2026-10-19", { ...saturday, workingDay: false })).toBe(true);
+    expect(pickupPresses("2026-10-19", { ...saturday, workingDay: true })).toBe(false);
+    expect(pickupPresses("2026-10-20", { ...saturday, workingDay: false })).toBe(false);
+    expect(pickupPresses("2026-10-17", saturday)).toBe(true);
+    expect(pickupPresses("2026-10-16", saturday)).toBe(true);
   });
 });
 
@@ -50,12 +51,12 @@ describe("the no-show minute of a window that ends at midnight or on a later day
     expect(noShowFrom("2026-12-05T10:00:00.000Z", null, "2026-12-01")).toBe(23 * 60 + 59);
   });
 
-  it("keeps the window's end on the pick-up day, the pick-up time and two hours, and 16:00 as they were", () => {
+  it("keeps the window's end on the pick-up day, the pick-up time and two hours, else 12:00 (Owl Council 4, K14)", () => {
     expect(noShowFrom("2026-12-01T11:00:00.000Z", null, "2026-12-01")).toBe(12 * 60);
     expect(noShowFrom("2026-12-01T12:00", null, "2026-12-01")).toBe(12 * 60);
     expect(noShowFrom("12:00", null)).toBe(12 * 60);
     expect(noShowFrom(null, "09:30", "2026-12-01")).toBe(11 * 60 + 30);
     expect(noShowFrom(null, "23:00", "2026-12-01")).toBe(23 * 60 + 59);
-    expect(noShowFrom(null, null, "2026-12-01")).toBe(16 * 60);
+    expect(noShowFrom(null, null, "2026-12-01")).toBe(12 * 60);
   });
 });

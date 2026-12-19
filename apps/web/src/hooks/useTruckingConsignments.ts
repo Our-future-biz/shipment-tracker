@@ -34,6 +34,7 @@ export type TripCancelCause = NonNullable<NonNullable<TripDetail["cancellation"]
 export type TripListItem = Awaited<ReturnType<typeof api.trucking.truckingTripList>>["trips"][number];
 export type TripStatus = TripDetail["status"];
 export type TripCreateFtl = Parameters<typeof api.trucking.truckingTripCreateFtl>[0];
+export type PromiseMoveRequest = Parameters<typeof api.trucking.truckingConsignmentPromiseMove>[1];
 export type TripUpdate = Parameters<typeof api.trucking.truckingTripUpdate>[1];
 export type TransportOrderPdfRequest = Parameters<typeof api.trucking.truckingTransportOrderPdf>[1];
 export type TransportOrderSendRequest = Parameters<typeof api.trucking.truckingTransportOrderSend>[1];
@@ -143,6 +144,8 @@ export function useConsignment(id: string) {
   const approveMargin = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentApproveMargin(id, { reason }), onSuccess: onChanged });
   // The customer was told the promised day moved (Owl Council 3, D11).
   const promiseTold = useMutation({ mutationFn: () => api.trucking.truckingConsignmentPromiseTold(id), onSuccess: onChanged });
+  // The promised day of LTL goods moved after their gate-in (Owl Council 4, K4).
+  const movePromise = useMutation({ mutationFn: (req: PromiseMoveRequest) => api.trucking.truckingConsignmentPromiseMove(id, req), onSuccess: onChanged });
   // A manager clears a notice (price change after the invoice, credit from the haulier, …) saying how it was dealt with.
   const clearNotice = useMutation({ mutationFn: ({ key, reason }: { key: string; reason: string }) => api.trucking.truckingConsignmentClearNotice(id, { key, reason }), onSuccess: onChanged });
   // POD received comes with how the POD came back (Owl Council 3, R9 · C2).
@@ -183,6 +186,7 @@ export function useConsignment(id: string) {
     stopTimes: stopTimes.mutateAsync,
     approveMargin: approveMargin.mutateAsync,
     promiseTold: promiseTold.mutateAsync,
+    movePromise: movePromise.mutateAsync,
     clearNotice: clearNotice.mutateAsync,
     stamp: stamp.mutateAsync,
     isStamping: stamp.isPending,
@@ -256,6 +260,8 @@ export function useTrip(id: string | null) {
     mutationFn: ({ kind, at }: { kind: TripStampKind; at: string | null }) => api.trucking.truckingTripStamp(id as string, kind, { at }),
     onSuccess: onChanged,
   });
+  // Goods a pick-up run that has left did not load: off the run, waiting for another (Owl Council 4, K5).
+  const notLoaded = useMutation({ mutationFn: (req: { legId: string; reason: string }) => api.trucking.truckingTripNotLoaded(id as string, req), onSuccess: onChanged });
   // Any user, with the reason and its cause (Owl Council 3, D7); swap = the haulier is taken off to plan another one.
   const cancel = useMutation({
     mutationFn: (req: { reason: string; cause: TripCancelCause; swap?: boolean; noShow?: boolean }) => api.trucking.truckingTripCancel(id as string, req),
@@ -291,6 +297,7 @@ export function useTrip(id: string | null) {
     isAssigning: assignLegs.isPending,
     stamp: tripStamp.mutateAsync,
     isStamping: tripStamp.isPending,
+    notLoaded: notLoaded.mutateAsync,
   };
 }
 

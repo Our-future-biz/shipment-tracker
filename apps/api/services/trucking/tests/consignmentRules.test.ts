@@ -196,10 +196,10 @@ describe("margin, gates and attention", () => {
       expect(attentionReasons({ ...ordered, pickupDate: "2026-10-16", scope: "LTL" as const }, "2026-10-16", friday)).toEqual([]);
     });
 
-    it("sees a no-show the same day: from the end of the window, else the pick-up time and two hours, else 16:00", () => {
+    it("sees a no-show the same day: from the end of the window, else the pick-up time and two hours, else 12:00", () => {
       const confirmed = { ...base, status: "CONFIRMED" as const, pickupDate: "2026-10-16", confirmedAt: friday, scope: "FTL" as const };
       expect(attentionReasons(confirmed, "2026-10-16", friday)).toEqual([]);
-      expect(attentionReasons(confirmed, "2026-10-16", t("2026-10-16T14:00:00Z"))).toEqual(["No pick-up stamped by 16:00 today"]);
+      expect(attentionReasons(confirmed, "2026-10-16", t("2026-10-16T10:00:00Z"))).toEqual(["No pick-up stamped by 12:00 today"]);
       expect(attentionReasons({ ...confirmed, pickupTime: "08:00" }, "2026-10-16", friday)).toEqual(["No pick-up stamped by 10:00 today"]);
       expect(attentionReasons({ ...confirmed, pickupWindowTo: "2026-10-16T08:30:00Z" }, "2026-10-16", friday)).toEqual(["No pick-up stamped by 10:30 today"]);
       expect(attentionReasons({ ...confirmed, pickupWindowTo: "2026-10-16T12:00" }, "2026-10-16", friday)).toEqual([]);

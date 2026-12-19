@@ -44,7 +44,7 @@ import type { TeamFacts } from "./managersCockpitTeam";
 import { personEmail } from "./shipmentEditRule";
 import { attentionFlags, type AttentionFacts, type AttentionRules, type AttentionShipment } from "./trackingAttention";
 import { freightKindOf, isTruckingJob, type FreightKind } from "./trackingEvents";
-import { chaseNotConfirmed } from "../../../lib/roadWork";
+import { pickupPresses } from "../../../lib/roadWork";
 
 // The operations managers' cockpit (Shipments → Managers, Council Outlay 11), worked out from the
 // company's active jobs, what Needs Attention knows about them and what their timelines say. Pure:
@@ -490,6 +490,7 @@ export const OPS_RANK = {
   deliveryPassed: 58,
   warehousePassed: 58,
   haulierToday: 59,
+  haulierTomorrow: 59,
   pickupPassed: 59,
   podUrgent: 59,
   nobody: 100,
@@ -501,7 +502,6 @@ export const OPS_RANK = {
   arrivalNotice: 206,
   freeTimeMissing: 208,
   deliveryNoPlate: 242,
-  haulierTomorrow: 244,
   warehouseIdle: 246,
   pod: 248,
   houseBol: 249,
@@ -1084,7 +1084,7 @@ export function warehouseSignals(
  *
  *   U14  a Trucking job's pick-up is today and no haulier confirmed;
  *        a road job's pick-up day passed and it was not picked up
- *   A21  a Trucking job's pick-up is on the next working day and no haulier confirmed, from 14:00
+ *   A21  a Trucking job's pick-up is on the next working day and no haulier confirmed, from 14:00 (URGENT, Owl Council 4, K13)
  *   A22  a Trucking job delivered, no POD after 2 working days - URGENT at 5: it holds Billing
  */
 export function roadSignals(
@@ -1097,11 +1097,11 @@ export function roadSignals(
   const pickup = job.pickupDate;
   if (pickup && !timeline.pickedUp && !hasLeft(job)) {
     const waitsForHaulier = isTruckingJob(job) && !timeline.haulierConfirmed;
-    // The same rule as Trucking's worklist and bell (lib/roadWork chaseNotConfirmed, Owl Council 3, R3).
-    const chase = waitsForHaulier ? chaseNotConfirmed(pickup, { today: day.today, nextWorkingDay: day.urgentUntil, minutes: day.minutes }) : null;
+    // The same rule as Trucking's worklist and bell (lib/roadWork pickupPresses; Owl Council 3, R3, and 4, K13).
+    const chase = waitsForHaulier && pickupPresses(pickup, { today: day.today, nextWorkingDay: day.urgentUntil, minutes: day.minutes });
     if (pickup < day.today) out.push(urgent(OPS_RANK.pickupPassed, "road", "tracking", `Pick-up ${dm(pickup)} passed, not picked up`));
-    else if (chase === "urgent") out.push(urgent(OPS_RANK.haulierToday, "road", "tracking", "Pick-up today, haulier not confirmed"));
-    else if (chase === "attention") out.push(attention(OPS_RANK.haulierTomorrow, "road", "tracking", `Pick-up ${dueWords(pickup, day.today)}, haulier not confirmed`));
+    else if (chase && pickup === day.today) out.push(urgent(OPS_RANK.haulierToday, "road", "tracking", "Pick-up today, haulier not confirmed"));
+    else if (chase) out.push(urgent(OPS_RANK.haulierTomorrow, "road", "tracking", `Pick-up ${dueWords(pickup, day.today)}, haulier not confirmed`));
   }
   if (isTruckingJob(job) && job.actualDeliveryDate && !timeline.podReceived) {
     const waited = workingDaysSince(job.actualDeliveryDate, day.today, day.holidays);

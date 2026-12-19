@@ -88,10 +88,10 @@ const CASES: Case[] = [
   ["no trip, pick-up today", ["no_haulier"], {}],
   ["no trip, pick-up passed", ["no_haulier"], { pickupDate: "2026-11-13" }],
   ["order not sent", ["order_not_sent"], { ...planned, pickupDate: "2026-11-19" }, { orderSentAt: null }],
-  ["not confirmed, pick-up today", ["haulier_not_confirmed"], ordered, {}],
+  ["not confirmed, pick-up today", ["haulier_not_confirmed", "no_show"], ordered, {}],
   ["not confirmed, next working day", ["haulier_not_confirmed"], { ...ordered, pickupDate: "2026-11-19" }, {}],
   ["rejected, pick-up next week", ["haulier_not_confirmed"], { ...ordered, pickupDate: "2026-11-25" }, { rejectedAt: on("2026-11-16") }],
-  ["rejected, pick-up today", ["haulier_not_confirmed"], ordered, { rejectedAt: on("2026-11-16") }],
+  ["rejected, pick-up today", ["haulier_not_confirmed", "no_show"], ordered, { rejectedAt: on("2026-11-16") }],
   ["a cancelled trip is none", ["no_haulier"], { tripId: "t1" }, { cancelledAt: on("2026-11-16"), rejectedAt: on("2026-11-16") }],
   ["changed after sending", ["order_changed"], { ...ordered, pickupDate: "2026-11-25" }, { orderChangedAt: on("2026-11-16"), orderChanges: ["load"] }],
   ["no-show", ["no_show"], { ...confirmed, pickupTime: "10:00" }, {}],
@@ -128,7 +128,7 @@ const both = ([, , c, t, e]: Case, holidays: string[] = []) => {
 };
 
 /** What the list says that the cockpit leaves out, by its own words. */
-const LIST_ONLY = [/^A credit is owed$/, /^Margin below the floor/, /^Negative margin$/, /^Confirmed without the truck/];
+const LIST_ONLY = [/^A credit is owed$/, /^Margin below the floor/, /^Negative margin$/, /^Confirmed without the truck/, /^At loading since/];
 
 describe("the Consignments list and Shipments → Managers say the same of a consignment", () => {
   it.each(CASES)("%s", (...one) => {

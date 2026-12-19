@@ -62,6 +62,22 @@ export const truckingTripAssignLegs = api(
   },
 );
 
+interface TruckingTripNotLoadedRequest {
+  id: string;
+  /** The leg of the goods left at the shipper */
+  legId: string;
+  /** Why they were not loaded (at least 3 characters) */
+  reason: string;
+}
+
+// Goods a pick-up run that has left did not load: off the run, waiting for another one (Owl Council 4, K5).
+export const truckingTripNotLoaded = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/trips/:id/not-loaded" },
+  async ({ id, legId, reason }: TruckingTripNotLoadedRequest): Promise<TruckingTripResponse> => {
+    return { trip: await ltlService.notLoaded(requireRole(), id, legId, reason) };
+  },
+);
+
 interface TruckingTripRepriceRequest {
   id: string;
   price: TripPriceInput;

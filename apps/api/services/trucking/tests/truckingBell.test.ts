@@ -36,7 +36,7 @@ describe("the Trucking bell (Owl Council 3, M7)", () => {
   it("rings for an order not confirmed by 14:00 the working day before - Friday for Monday", () => {
     expect(bellLines([trip()], at("2026-10-16T11:30:00Z"), sender, new Set())).toEqual([]);
     const [line] = bellLines([trip()], at("2026-10-16T12:00:00Z"), sender, new Set());
-    expect(line).toMatchObject({ kind: "NOT_CONFIRMED", urgent: false, text: "LCZ2026000001 not confirmed by Bravo Trans — pick-up Mon 19.10." });
+    expect(line).toMatchObject({ kind: "NOT_CONFIRMED", urgent: true, text: "LCZ2026000001 not confirmed by Bravo Trans — pick-up Mon 19.10." });
     // On the day, and after it, at once and urgent.
     expect(bellLines([trip({ plannedPickupDate: "2026-10-16" })], at("2026-10-16T05:00:00Z"), sender, new Set())[0]).toMatchObject({ urgent: true, text: "LCZ2026000001 not confirmed by Bravo Trans — pick-up today" });
     expect(bellLines([trip({ plannedPickupDate: "2026-10-15" })], at("2026-10-16T05:00:00Z"), sender, new Set())[0]!.text).toMatch(/pick-up Thu 15.10. passed/);
@@ -142,9 +142,9 @@ describe("a bell line read before a new event rings again", () => {
     const monday = trip();
     // Read on Friday afternoon; still read on Sunday.
     const read = seenAt("t1:NOT_CONFIRMED", "2026-10-16T12:30:00Z");
-    expect(bellLines([monday], at("2026-10-16T13:00:00Z"), sender, read)[0]).toMatchObject({ urgent: false, read: true });
-    expect(bellLines([monday], { ...at("2026-10-18T13:00:00Z"), workingDay: false }, sender, read)[0]).toMatchObject({ urgent: false, read: true });
-    // Monday 07:00 Prague: urgent, and it rings again.
+    expect(bellLines([monday], at("2026-10-16T13:00:00Z"), sender, read)[0]).toMatchObject({ read: true });
+    expect(bellLines([monday], { ...at("2026-10-18T13:00:00Z"), workingDay: false }, sender, read)[0]).toMatchObject({ read: true });
+    // Monday 07:00 Prague: the day has come, and it rings again.
     expect(bellLines([monday], at("2026-10-19T05:00:00Z"), sender, read)[0]).toMatchObject({ urgent: true, read: false });
     // Read on the day itself, it stays read.
     expect(bellLines([monday], at("2026-10-19T08:00:00Z"), sender, seenAt("t1:NOT_CONFIRMED", "2026-10-19T05:10:00Z"))[0]).toMatchObject({ urgent: true, read: true });

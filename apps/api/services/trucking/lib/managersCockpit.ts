@@ -24,6 +24,8 @@ interface Place {
 export const COCKPIT_PLACE: Readonly<Record<ConsignmentSignalKind, Place | null>> = {
   not_picked_up: { signal: "notPickedUp", rank: 10 },
   no_show: { signal: "notPickedUp", rank: 11 },
+  not_gated_in: { signal: "notPickedUp", rank: 12 },
+  at_loading: { signal: "notPickedUp", rank: 13 },
   no_haulier: { signal: "noTruck", rank: 20 },
   order_not_sent: { signal: "noTruck", rank: 21 },
   haulier_not_confirmed: { signal: "haulier", rank: 22 },
@@ -34,7 +36,8 @@ export const COCKPIT_PLACE: Readonly<Record<ConsignmentSignalKind, Place | null>
   margin_below_floor: { signal: "toApprove", rank: 25 },
   truck_missing: { signal: "toComplete", rank: 26 },
   late: { signal: "late", rank: 30 },
-  delivery_unstamped: { signal: "late", rank: 31 },
+  planned_late: { signal: "late", rank: 31 },
+  delivery_unstamped: { signal: "late", rank: 33 },
   notice_due: { signal: "noticeDue", rank: 35 },
   failed_delivery: { signal: "exceptions", rank: 40 },
   exception_open: { signal: "exceptions", rank: 41 },

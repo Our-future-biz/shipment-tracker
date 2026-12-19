@@ -4,7 +4,7 @@ import { truckingBellService } from "../services/truckingBell.service";
 import type { TruckingBellNotice } from "../interfaces/interfaces";
 
 // The Trucking bell (Owl Council 3, M7): the transport orders the haulier rejected, or has not
-// confirmed by 14:00 the day before the pick-up - the user's own, or every one for a manager.
+// confirmed by 14:00 the working day before the pick-up - the user's own, or every one for a manager.
 export const truckingBell = api(
   { expose: true, auth: true, method: "GET", path: "/trucking/bell" },
   async (): Promise<{ notices: TruckingBellNotice[] }> => {

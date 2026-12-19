@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ shipments: { _internalTruckingCargoClaims: vi.fn() } }));
-vi.mock("../repositories/exception.repository", () => ({ exceptionRepository: { waitingCounts: vi.fn(), consignmentsOfClaims: vi.fn() } }));
+vi.mock("../repositories/exception.repository", () => ({ exceptionRepository: { waitingCounts: vi.fn(), redeliveredAt: vi.fn(async () => new Map()), consignmentsOfClaims: vi.fn() } }));
 vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn() } }));
 vi.mock("../repositories/truckingDocument.repository", () => ({ truckingDocumentRepository: { withAdrDocument: vi.fn() } }));
 vi.mock("../services/haulier.service", () => ({ toProfile: (p: unknown) => p }));
@@ -22,7 +22,7 @@ import { signalFactsOf } from "../services/signalFacts.service";
 const settings = { adrSafetyAdviser: { name: "Eva", phone: "1", email: "" }, waitingFreeTime: { ftlMinutes: 120, ltlMinutes: 30 } } as TruckingSettings;
 const row = (id: string, over: object = {}) =>
   ({ id, shipmentId: "s1", scope: "FTL", status: "PICKED_UP", load: { adr: false }, pickup: {}, delivery: {}, pickedUpAt: new Date(), gateInAt: null, deliveredAt: null, readyToBillAt: null, cancelledAt: null, ...over }) as unknown as TruckingConsignmentRecord;
-const read = (rows: TruckingConsignmentRecord[], trip: Partial<TruckingTripRecord> | null = null) => signalFactsOf("c1", rows, () => trip as TruckingTripRecord | null, settings, ["2026-12-28"]);
+const read = (rows: TruckingConsignmentRecord[], trip: Partial<TruckingTripRecord> | null = null) => signalFactsOf("c1", rows, () => trip as TruckingTripRecord | null, { legs: [], tripOf: new Map() }, settings, ["2026-12-28"]);
 const claimsAre = (...claims: [consignmentId: string, claimId: string, text: string][]) =>
   vi.mocked(shipments._internalTruckingCargoClaims).mockResolvedValue({ claims: claims.map(([consignmentId, claimId, text]) => ({ consignmentId, claimId, text, urgent: false })) });
 
@@ -37,7 +37,7 @@ beforeEach(() => {
 
 it("reads nothing for consignments none of it can concern", async () => {
   const { of, claimsKnown } = await read([row("A", { status: "BOOKED", pickedUpAt: null })]);
-  expect([of("A"), claimsKnown]).toEqual([{}, true]);
+  expect([of("A"), claimsKnown]).toEqual([{ runs: [], freeMinutes: 120 }, true]);
   for (const read of [shipments._internalTruckingCargoClaims, exceptionRepository.waitingCounts, haulierRepository.findMany, truckingDocumentRepository.withAdrDocument]) expect(read).not.toHaveBeenCalled();
 });
 

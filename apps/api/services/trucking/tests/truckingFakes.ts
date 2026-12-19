@@ -598,6 +598,7 @@ function exceptionMatches(e: TruckingExceptionRecord, g: ExceptionGuard): boolea
 
 export const exceptionRepository = {
   waitingCounts: vi.fn(async () => new Map<string, number>()),
+  redeliveredAt: vi.fn(async () => new Map<string, Date>()),
   consignmentsOfClaims: vi.fn(async () => new Map<string, Set<string>>()),
   insert: vi.fn(async (_tx: unknown, values: Partial<TruckingExceptionRecord>) => {
     remember(values);

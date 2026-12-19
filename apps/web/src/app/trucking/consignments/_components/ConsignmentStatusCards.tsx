@@ -45,6 +45,8 @@ interface ConsignmentStatusCardsProps {
   internalPrice: InternalPriceShown | null;
   /** Records that the customer was told the promised day moved (Owl Council 3, D11) */
   onPromiseTold?: () => void;
+  /** Opens the dialog that moves the promised day (LTL after the gate-in, when an edit no longer can). */
+  onMovePromise?: () => void;
 }
 
 /** "ADR UN 1203 cl. 3 PG II · Petrol (D/E) · 200 l": every ADR detail saved on the load. */
@@ -61,7 +63,7 @@ const promiseWords = (date: string | null, time: string | null) => (date ? `${fo
 
 // Three cards under the header: Route (stops, dates, promise), Load (what is carried) and Money
 // (sell — or, for an internal consignment, its internal price —, buy, margin against the floor and its approval).
-export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onApproveMargin, internalPrice, onPromiseTold }: ConsignmentStatusCardsProps) => {
+export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onApproveMargin, internalPrice, onPromiseTold, onMovePromise }: ConsignmentStatusCardsProps) => {
   const l = c.load;
   const promised = promisedText(c);
   const ltl = c.scope === "LTL";
@@ -89,6 +91,11 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
               )
             }
           />
+          {onMovePromise && ltl && c.gateInAt && c.promisedFinal && !c.deliveredAt && c.status !== "CANCELLED" && (
+            <button type="button" className={`${btnInline} ml-auto`} onClick={onMovePromise}>
+              Move the promised day…
+            </button>
+          )}
           {/* The first promise is kept and on-time is measured against it; each move shows its reason (D11). */}
           {c.promiseChanges.length > 0 && c.firstPromise && (
             <>

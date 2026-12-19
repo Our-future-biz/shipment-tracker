@@ -52,6 +52,7 @@ import { ConsignmentStepBar } from "./ConsignmentStepBar";
 import { DocumentUploadModal } from "./DocumentUploadModal";
 import { ExceptionCreateModal } from "./ExceptionCreateModal";
 import { ExceptionDecideModal } from "./ExceptionDecideModal";
+import { PromiseMoveModal } from "./PromiseMoveModal";
 import { ExceptionPhotoModal } from "./ExceptionPhotoModal";
 import { PartnerLegModal } from "./PartnerLegModal";
 import { PlanTripModal } from "./PlanTripModal";
@@ -83,6 +84,7 @@ type Dialog =
   | { kind: "partner"; leg: Leg }
   | { kind: "labels" }
   | { kind: "avizaceRecord" }
+  | { kind: "movePromise" }
   | { kind: "exceptionCreate" }
   | { kind: "exception"; action: ExceptionAction; exception: DeliveryException }
   | null;
@@ -111,7 +113,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const { user } = useAuth();
   const cameFrom = useConsignmentCameFrom(consignmentId);
   const { settings } = useTruckingSettings();
-  const { consignment: c, isLoading, error, update, cancel, returnToSender, undoReturn, stopTimes, approveMargin, promiseTold, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
+  const { consignment: c, isLoading, error, update, cancel, returnToSender, undoReturn, stopTimes, approveMargin, promiseTold, movePromise, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
   // A cancelled consignment keeps the trip cancelled with it, for its lifecycle and History.
   const { trip } = useTrip(c?.tripId ?? c?.lastTripId ?? null);
   const { documents, isLoading: docsLoading, upload, replacePod } = useConsignmentDocuments(consignmentId);
@@ -360,6 +362,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           approveMargin={actions.approveMargin}
           onApproveMargin={() => setDialog({ kind: "approve" })}
           internalPrice={internalPrice}
+          onMovePromise={() => setDialog({ kind: "movePromise" })}
           onPromiseTold={() =>
             void promiseTold()
               .then(() => toast.success("Recorded: the customer was told"))
@@ -615,6 +618,17 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           setDialog({ kind: "avizaceRecord" });
         }}
       />
+      {dialog?.kind === "movePromise" && (
+        <PromiseMoveModal
+          consignmentRef={c.ref}
+          onClose={close}
+          onSave={(req) =>
+            movePromise(req)
+              .then(() => toast.success("Promised day moved — tell the customer"))
+              .catch(fail("Could not move the promised day"))
+          }
+        />
+      )}
       {dialog?.kind === "avizaceRecord" && (
         <AvizaceRecordModal
           defaultContact={c.delivery.contactPhone || c.delivery.contactName}

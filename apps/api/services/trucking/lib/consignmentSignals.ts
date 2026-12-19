@@ -1,11 +1,12 @@
-import { businessDay, businessMinutes } from "../../../lib/businessDate";
-import { chaseNotConfirmed, clockText, isLate, isWorkingDay, noShowFrom, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
+import { businessDay, businessMinutes, businessTime } from "../../../lib/businessDate";
+import { clockText, isLate, isWorkingDay, noShowFrom, pickupPresses, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
 import { addWorkingDays, nextWorkingDay, workingDaysSince } from "../../../lib/workingDays";
-import type { ConsignmentScope, ConsignmentStatus, PromiseChange, TruckingIssue, TruckingIssueKind } from "../interfaces/interfaces";
+import type { ConsignmentScope, ConsignmentStatus, LtlTripKind, PromiseChange, TruckingIssue, TruckingIssueKind } from "../interfaces/interfaces";
 import type { FailedReason } from "../interfaces/avizace.interfaces";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { TruckingExceptionRecord } from "../schemas/avizace.schema";
 import { exceptionLineText, podMissing } from "./avizaceRules";
+import { TRANSIT_DAYS, TRIP_KIND_LABEL } from "./ltlRules";
 import {
   BEFORE_PICKUP,
   FIXED_DAY_MISSING,
@@ -52,7 +53,11 @@ export type ListOnlySignalKind =
   | "delivery_unstamped"
   | "no_promise"
   | "waiting_uncharged"
-  | "job_claim";
+  | "job_claim"
+  // Owl Council 4, step 2.
+  | "not_gated_in"
+  | "planned_late"
+  | "at_loading";
 
 export type ConsignmentSignalKind = TruckingIssueKind | ListOnlySignalKind;
 
@@ -94,6 +99,9 @@ export const SHOWN_ON_SHIPMENTS: Readonly<Record<TruckingIssueKind, true> & Reco
   waiting_uncharged: false,
   // Shipments → Managers says the job's claims itself.
   job_claim: false,
+  not_gated_in: false,
+  planned_late: false,
+  at_loading: false,
 };
 
 export const shownOnShipments = (s: ConsignmentSignal): s is TruckingIssue => SHOWN_ON_SHIPMENTS[s.kind];
@@ -119,6 +127,12 @@ export const HUB_ONWARD_WORKING_DAYS = 2;
 export const NO_PROMISE_WORKING_DAYS = 2;
 /** An Express pick-up of the next working day, not confirmed by this Prague minute (12:00), is URGENT: there is no day to lose. */
 export const EXPRESS_NOT_CONFIRMED_FROM = 12 * 60;
+
+/** Minutes since midnight from which goods with no loading hour, on a pick-up run that has left, are asked about. */
+const RUN_NO_SHOW_FROM = 16 * 60;
+
+/** A pick-up run at our warehouse whose goods have no gate-in is asked about from this many hours after it arrived (Owl Council 4, F3), and is URGENT from the next working day. */
+export const NOT_GATED_IN_HOURS = 2;
 
 /** A failed delivery's reason as the Trucking pages show it (apps/web/src/app/trucking/_lib/exceptions.ts). */
 export const FAILED_REASON_LABEL: Record<FailedReason, string> = {
@@ -201,6 +215,36 @@ export interface SignalFacts extends Omit<ConsignmentFacts, "tripId" | "orderCha
   waiting?: WaitingFacts;
   /** The open cargo claims of its road job, as Shipments judges them */
   jobClaims?: readonly JobClaimFact[];
+  /** LTL: the customer brings the goods to our warehouse, no truck of ours picks them up */
+  selfDelivered?: boolean;
+  /** LTL: the live runs its legs still to be done are on, in road order (lib/signalFacts runsOf) */
+  runs?: readonly RunFacts[];
+  /** The promised day counts from the confirmed gate-in, or was agreed; else it is an estimate */
+  promisedFinal?: boolean;
+  /** When the truck arrived at the pick-up and left it, as recorded (ISO) */
+  atPickup?: { arrived?: string | null; left?: string | null };
+  /** The free minutes at a stop, to say it stands beyond them */
+  freeMinutes?: number;
+  /** What was arranged for the goods, each with its moment: sent back, a delivery notice given (a failed delivery asks for a next step) */
+  arrangedAt?: readonly string[];
+  /** When its last redelivery was recorded, a closed one too */
+  redeliveryAt?: Date | null;
+}
+
+/** A run that carries a leg of the consignment, with what the rule asks of it: as of a full truck (Owl Council 4, F1). */
+export interface RunFacts {
+  ref: string;
+  kind: LtlTripKind;
+  /** Its planned day */
+  day: string;
+  createdAt: Date;
+  orderSentAt: Date | null;
+  confirmedAt: Date | null;
+  rejectedAt: Date | null;
+  /** No plate or no driver yet */
+  truckMissing: boolean;
+  departedAt: Date | null;
+  arrivedAt: Date | null;
 }
 
 /** A truck that stood at the stops longer than the free time (lib/signalFacts waitingFactsOf). */
@@ -234,6 +278,10 @@ export type SignalConsignment = Pick<
   | "readyToBillAt"
   | "cancelledAt"
   | "createdAt"
+  | "selfDelivered"
+  | "promisedFinal"
+  | "returned"
+  | "avizace"
 >;
 export type SignalTrip = Pick<TruckingTripRecord, "createdAt" | "orderSentAt" | "confirmedAt" | "rejectedAt" | "cancelledAt" | "orderChangedAt" | "orderChanges">;
 
@@ -263,6 +311,10 @@ export function recordFacts(c: SignalConsignment, shown: SignalTrip | null): Sig
     tripRejectedAt: trip?.rejectedAt ?? null,
     orderChangedAt: trip?.orderChangedAt ?? null,
     orderChanges: trip?.orderChangedAt ? (trip.orderChanges ?? []) : null,
+    selfDelivered: c.scope === "LTL" && c.selfDelivered,
+    promisedFinal: c.promisedFinal || c.serviceLevel === "EXP_FIXED",
+    atPickup: { arrived: c.pickup?.actualArrival, left: c.pickup?.actualDeparture },
+    arrangedAt: [c.returned?.at, c.avizace?.at].filter((at): at is string => !!at),
   };
 }
 
@@ -270,8 +322,10 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
 /**
  * The delivery exceptions not closed (D8), by working days since the day each was recorded:
- *  - a failed delivery while the consignment is not delivered: not decided → URGENT at once; decided (a
- *    redelivery planned, a charge) → attention until it is delivered or closed (failed_delivery)
+ *  - a failed delivery while the consignment is not delivered: URGENT until somebody decided who bears it
+ *    AND the goods have a next step - a redelivery, a delivery day agreed, a new trip, the way back (Owl
+ *    Council 4, K15: the decision is about the money, not the goods); then attention until it is
+ *    delivered or closed (failed_delivery)
  *  - damage, a shortage, a refusal, not decided → attention at once, URGENT after 1 working day
  *  - any other not decided (a failed delivery after a later delivery included) → attention after 1
  *    working day, URGENT after 2
@@ -285,8 +339,9 @@ function exceptionSignals(c: SignalFacts, clock: SignalClock): ConsignmentSignal
     const recorded = new Date(e.createdAt);
     if (e.kind === "FAILED_DELIVERY" && !c.deliveredAt) {
       const reason = e.failedReason ? FAILED_REASON_LABEL[e.failedReason] : null;
-      const text = `${reason ? `Failed delivery: ${reason}` : "Failed delivery"}${decided ? " — decided, not delivered yet" : ""}`;
-      out.push({ kind: "failed_delivery", text, urgent: !decided, since: iso(recorded) });
+      const next = hasNextStep(c, recorded);
+      const text = `${reason ? `Failed delivery: ${reason}` : "Failed delivery"}${decided ? (next ? " — decided, not delivered yet" : " — decided, but no redelivery or return arranged") : ""}`;
+      out.push({ kind: "failed_delivery", text, urgent: !decided || !next, since: iso(recorded) });
       continue;
     }
     const from = decided && e.decidedAt ? new Date(e.decidedAt) : recorded;
@@ -302,6 +357,11 @@ function exceptionSignals(c: SignalFacts, clock: SignalClock): ConsignmentSignal
   }
   return out;
 }
+
+/** Whether something was arranged for the goods since their delivery failed. */
+const hasNextStep = (c: SignalFacts, failed: Date): boolean =>
+  (c.arrangedAt ?? []).some((at) => new Date(at) > failed) ||
+  [c.tripCreatedAt, c.redeliveryAt, ...(c.runs ?? []).map((r) => r.createdAt)].some((at) => !!at && at > failed);
 
 /** "Delivered 3 working days ago — POD missing" (D33): the one wording, as the consignment's page says it too. */
 function podSignal(c: SignalFacts, clock: SignalClock): ConsignmentSignal | null {
@@ -323,6 +383,70 @@ function waitingText(w: WaitingFacts | undefined): string | null {
   if (!w || w.stops.length <= w.recorded) return null;
   const stood = w.stops.map((s) => `${duration(s.minutes)} at the ${s.place} (${duration(s.over)} over the free time)`).join(" and ");
   return `The truck waited ${stood}: ${w.recorded ? `only ${w.recorded} waiting time recorded` : "no waiting time recorded"}`;
+}
+
+/**
+ * The runs an LTL consignment waits for or is on, by the limits of a full truck (Owl Council 4, F1): the order not
+ * sent, rejected or not confirmed, no plate - for every leg still to be done, as the delivery run of tomorrow is
+ * missing a truck while the goods are still being collected. Then what only a run can do: arrive with goods
+ * nobody gated in (F3), or be planned so that the goods come after the promised day (F2).
+ */
+function runSignals(c: SignalFacts, day: RoadDay, clock: SignalClock, late: boolean): ConsignmentSignal[] {
+  const out: ConsignmentSignal[] = [];
+  const say = (kind: ConsignmentSignalKind, text: string, urgent: boolean, from: Date | null) => void out.push({ kind, text, urgent, since: iso(from) });
+  for (const r of c.runs ?? []) {
+    const name = `${TRIP_KIND_LABEL[r.kind].en} ${r.ref}`;
+    // Goods stamped picked up have their truck.
+    if (!r.departedAt && !(r.kind === "PICKUP_RUN" && c.pickedUpAt)) {
+      // A run planned after the agreed pick-up day is judged by that day: the customer waits with the goods then.
+      const tooLate = r.kind === "PICKUP_RUN" && c.pickupDate < r.day;
+      const dueDay = tooLate ? c.pickupDate : r.day;
+      const near = pickupWhen(dueDay, day);
+      const runDay = r.day === clock.today ? "today" : `${weekdayDate(r.day)}${r.day < clock.today ? " (passed)" : ""}`;
+      const run = `${name}, ${runDay}${tooLate ? ` for a pick-up on ${weekdayDate(c.pickupDate)}` : ""}`;
+      const presses = pickupPresses(dueDay, day);
+      if (!r.orderSentAt) {
+        if (near) say("order_not_sent", `${run}: the transport order is not sent`, presses, r.createdAt);
+      } else if (r.confirmedAt) {
+        if (r.truckMissing && near) say("truck_missing", `${run}: ${TRUCK_NOT_GIVEN.charAt(0).toLowerCase()}${TRUCK_NOT_GIVEN.slice(1)}`, near !== "next", r.confirmedAt);
+      } else if (r.rejectedAt) say("haulier_not_confirmed", `${run}: the haulier rejected the transport order`, true, r.rejectedAt);
+      // A pick-up whose day has passed is said once, as not picked up.
+      else if (presses && !(r.kind === "PICKUP_RUN" && c.pickupDate < clock.today)) say("haulier_not_confirmed", `${run}: not confirmed by the haulier`, true, r.orderSentAt);
+    }
+    if (r.kind === "PICKUP_RUN" && r.arrivedAt && !c.gateInAt && clock.now.getTime() - r.arrivedAt.getTime() >= NOT_GATED_IN_HOURS * 3_600_000) {
+      const arrived = businessDay(r.arrivedAt);
+      say(
+        "not_gated_in",
+        `${name} arrived ${arrived === clock.today ? "" : `${weekdayDate(arrived)} `}at ${businessTime(r.arrivedAt)} and the goods have no gate-in: find them, or mark them Not loaded on the run`,
+        workingDaysSince(arrived, clock.today, clock.holidays) >= 1,
+        r.arrivedAt,
+      );
+    }
+  }
+  // The onward run that gets there last. One that has not left by its day leaves today at the earliest.
+  const onward = (c.runs ?? []).filter((r) => r.kind === "LINEHAUL" || (r.kind === "DELIVERY_RUN" && !r.departedAt));
+  const there = onward
+    .map((r) => ({ r, day: addWorkingDays(r.departedAt ? businessDay(r.departedAt) : r.day < clock.today ? clock.today : r.day, TRANSIT_DAYS[r.kind], [...clock.holidays]) }))
+    .sort((a, b) => b.day.localeCompare(a.day))[0];
+  if (there && !late && !c.deliveredAt && c.promisedDate && there.day > c.promisedDate) {
+    say(
+      "planned_late",
+      `${TRIP_KIND_LABEL[there.r.kind].en} ${there.r.ref} gets there ${weekdayDate(there.day)} at the earliest, ${c.promisedFinal ? "promised" : "estimated for"} ${weekdayDate(c.promisedDate)}: ${c.promisedFinal ? `${there.r.departedAt ? "" : "plan a faster trip or "}move the promised day` : "plan a faster trip"}`,
+      !!c.promisedFinal,
+      there.r.createdAt,
+    );
+  }
+  return out;
+}
+
+/** What the stop times say of the truck at the pick-up while no pick-up is stamped (Owl Council 4, m2): it stands there beyond the free time - somebody can still call - or has left. */
+function atLoadingText(c: SignalFacts, clock: SignalClock): string | null {
+  if (!c.atPickup?.arrived) return null;
+  const at = (moment: Date) => `${businessDay(moment) === clock.today ? "" : `${weekdayDate(businessDay(moment))} `}${businessTime(moment)}`;
+  if (c.atPickup.left) return `The truck left the pick-up at ${at(new Date(c.atPickup.left))}: stamp the pick-up`;
+  const arrived = new Date(c.atPickup.arrived);
+  const over = c.freeMinutes === undefined ? 0 : Math.floor((clock.now.getTime() - arrived.getTime()) / 60_000) - c.freeMinutes;
+  return over > 0 ? `At loading since ${at(arrived)}, ${duration(over)} over the free time, still standing` : null;
 }
 
 /**
@@ -349,15 +473,19 @@ export function consignmentSignals(c: SignalFacts, clock: SignalClock): Consignm
   const due = pickup === "passed" || pickup === "today";
   const when = pickup === "passed" ? "date passed" : pickup === "today" ? "today" : `on ${weekdayDate(c.pickupDate)}`;
   const beforePickup = BEFORE_PICKUP.includes(c.status);
+  // URGENT from 14:00 the working day before: in the morning there is no truck to buy (Owl Council 4, K13).
+  const presses = pickupPresses(c.pickupDate, day);
+  // Groupage: what its runs still miss is said of the runs (runSignals), named; with none for the pick-up there is no trip.
+  const onRun = !!c.runs?.length;
 
-  if (c.status === "BOOKED" && pickup) say("no_haulier", `Pick-up ${when} and no trip`, due, iso(c.createdAt));
-  if (c.status === "PLANNED" && pickup) say("order_not_sent", `Pick-up ${when} and the transport order is not sent`, due, iso(c.tripCreatedAt));
+  if (c.status === "BOOKED" && pickup && !c.selfDelivered && !c.runs?.some((r) => r.kind === "PICKUP_RUN")) say("no_haulier", `Pick-up ${when} and no trip`, presses, iso(c.createdAt));
+  if (c.status === "PLANNED" && pickup && !onRun && !c.selfDelivered) say("order_not_sent", `Pick-up ${when} and the transport order is not sent`, presses, iso(c.tripCreatedAt));
   // Dangerous goods whose order cannot go out, or whose haulier may not carry them: URGENT while there is still a day to mend it (D13).
   if (c.adrStops?.length && beforePickup && pickup) say("adr_stopped", `ADR, the goods cannot go: ${c.adrStops.join("; ")} — pick-up ${when}`, true);
   const confirmed = c.confirmedAt ?? c.tripConfirmedAt ?? null;
   const rejected = !!c.tripRejectedAt && !confirmed;
   // URGENT whatever the pick-up day (D7), as the bell rings it: there is no truck, and nobody else will look for one.
-  if (rejected) say("haulier_not_confirmed", "The haulier rejected the transport order", true, iso(c.tripRejectedAt));
+  if (rejected && !onRun) say("haulier_not_confirmed", "The haulier rejected the transport order", true, iso(c.tripRejectedAt));
   if (c.orderChanges && beforePickup) say("order_changed", sendAgainText(c.orderChanges), due, iso(c.orderChangedAt));
   // Said once a trip is planned and until its order goes out: the moment the cover is checked (S10-Q2).
   if (c.goodsValueMissing && c.status === "PLANNED" && c.scope !== "LTL") say("goods_value_missing", NO_GOODS_VALUE);
@@ -373,24 +501,32 @@ export function consignmentSignals(c: SignalFacts, clock: SignalClock): Consignm
     say("promise_untold", untold, !c.deliveredAt && !!moved && since(moved) >= 1, moved ?? first(open));
   }
   for (const { text, hit } of screeningReasons(c.screening)) say(hit ? "screening_hit" : "screening", text, hit);
-  // Ordered and not confirmed: on the day at once, for the next working day from 14:00 (R3, M7). A groupage booking's run is chased, not the booking.
+  // Ordered and not confirmed: from 14:00 the working day before (R3, M7). A groupage booking's run is judged, not the booking.
   if (c.status === "ORDERED" && !rejected && !confirmed && c.scope !== "LTL") {
     const express = !!c.serviceLevel?.startsWith("EXP_") && pickup === "next" && (!day.workingDay || day.minutes >= EXPRESS_NOT_CONFIRMED_FROM);
-    const chase = express ? "urgent" : chaseNotConfirmed(c.pickupDate, day);
-    if (chase) say("haulier_not_confirmed", `${NOT_CONFIRMED} — pick-up ${when}`, chase === "urgent", iso(c.orderSentAt));
+    if (express || (presses && pickup !== "passed")) say("haulier_not_confirmed", `${NOT_CONFIRMED} — pick-up ${when}`, true, iso(c.orderSentAt));
   }
-  if (c.status === "ORDERED" || c.status === "CONFIRMED") {
+  if (c.selfDelivered) {
+    // No truck of ours comes for them: only the customer can be late.
+    if (beforePickup && pickup === "passed") say("not_picked_up", "The customer was to bring the goods: the day has passed and they are not at our warehouse", true, c.pickupDate);
+  } else if (c.status === "ORDERED" || c.status === "CONFIRMED") {
     // A no-show is seen the same day, from the end of the loading window (R3).
-    const by = noShowFrom(c.pickupWindowTo, c.pickupTime, c.pickupDate);
+    // A pick-up run on its way stamps its pick-ups when it arrives at our warehouse (usually 14:00): with no hour of its own it is asked later.
+    const collecting = !c.pickupWindowTo && !c.pickupTime && !!c.runs?.some((r) => r.kind === "PICKUP_RUN" && r.departedAt);
+    const by = collecting ? RUN_NO_SHOW_FROM : noShowFrom(c.pickupWindowTo, c.pickupTime, c.pickupDate);
     if (pickup === "passed") say("not_picked_up", "Pick-up date passed and no pick-up stamped", true, c.pickupDate);
-    else if (pickup === "today" && day.minutes >= by) say("no_show", `No pick-up stamped by ${clockText(by)} today`, true, c.pickupDate);
+    // A truck recorded at the ramp came (Owl Council 4, m2).
+    else if (pickup === "today" && day.minutes >= by && !c.atPickup?.arrived) say("no_show", `No pick-up stamped by ${clockText(by)} today`, true, c.pickupDate);
   }
+  const atLoading = beforePickup && !c.pickedUpAt ? atLoadingText(c, clock) : null;
+  if (atLoading) say("at_loading", atLoading, false, c.atPickup?.arrived ?? null);
   // Late stays on the list after midnight (R3).
   const late = isLate(c.promisedDate, !!c.deliveredAt, today, c.promisedTime ?? null, day.minutes);
   if (late) {
     const promised = c.promisedDate === today ? `today by ${c.promisedTime}` : `${weekdayDate(c.promisedDate!)}${c.promisedTime ? ` by ${c.promisedTime}` : ""}`;
     say("late", `Late: promised ${promised}, not delivered`, true, c.promisedDate);
   }
+  out.push(...runSignals(c, day, clock, late));
   // Given by the service level, and only before the pick-up (the edit refuses it after).
   if (beforePickup && pickup && !c.promisedDate && c.serviceLevel === null) say("no_promise", "No promised delivery day: choose a service level before the pick-up, or it can never turn late", false, c.pickupDate);
   const here = c.pickedUpAt ?? c.gateInAt ?? null;
