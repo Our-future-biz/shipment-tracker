@@ -75,6 +75,8 @@ export type TruckingEventKind =
   | "exception_proposed"
   | "exception_closed"
   | "exception_photo_added"
+  // Owl Council 4, step 8: what happens to the goods after a failed delivery
+  | "exception_next_step"
   | "internal_charged"
   | "internal_reversed"
   | "internal_month_closed"

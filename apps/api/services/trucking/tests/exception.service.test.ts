@@ -208,6 +208,65 @@ describe("avizace", () => {
   });
 });
 
+describe("what next after a failed delivery (Owl Council 4, step 8)", () => {
+  const failed = (id: string) => exceptionService.create(user, id, exception({ kind: "FAILED_DELIVERY", failedReason: "ABSENT", pieces: null, amount: null }));
+  const promised = { promisedDate: "2026-10-14", firstPromisedDate: "2026-10-14" };
+  const row = () => store.consignments[0]!;
+
+  it("redeliver on a later day: the promise moves, the first is kept, the job learns the day and the history says it", async () => {
+    const { c } = await seed(promised);
+    const e = await failed(c.id);
+    const saved = await exceptionService.setNextStep(user, e.id, { step: "REDELIVER", day: "2026-10-19", note: "", cause: "US" });
+    expect(saved.nextStep).toEqual({ step: "REDELIVER", day: "2026-10-19", note: "", at: "2026-10-15T10:00:00.000Z", by: "Jana Nováková" });
+    expect(row()).toMatchObject({ promisedDate: "2026-10-19", firstPromisedDate: "2026-10-14", promiseChanges: [expect.objectContaining({ to: "2026-10-19", cause: "US", toldAt: null })] });
+    expect(outboxOf("planned").at(-1)!.payload).toEqual({ plannedDeliveryDate: "2026-10-19" });
+    expect(eventsOf("exception_next_step")[0]!.payload).toMatchObject({ summary: expect.stringContaining("what next: redelivery on Mon 19.10.") });
+  });
+
+  it("a day within the promise, an estimate, and the two notes leave the promise alone", async () => {
+    const { c } = await seed({ promisedDate: "2026-10-20", firstPromisedDate: "2026-10-20" });
+    const e = await failed(c.id);
+    await exceptionService.setNextStep(user, e.id, { step: "REDELIVER", day: "2026-10-16" });
+    Object.assign(row(), { scope: "LTL", promisedFinal: false, promisedDate: "2026-10-14" });
+    await exceptionService.setNextStep(user, e.id, { step: "REDELIVER", day: "2026-10-19" });
+    const stored = await exceptionService.setNextStep(user, e.id, { step: "STORE", day: "2026-10-19", note: "Gate 2" });
+    expect(stored.nextStep).toMatchObject({ step: "STORE", day: null, note: "Gate 2" });
+    expect([row().promisedDate, row().promiseChanges ?? [], eventsOf("exception_next_step").length]).toEqual(["2026-10-14", [], 3]);
+    // LTL goods going back are noted only.
+    await exceptionService.setNextStep(user, e.id, { step: "RETURN", note: "Refused for good" });
+    expect(row().returned ?? null).toBeNull();
+  });
+
+  it("back to the sender turns a full truck round with it; undone, the next step is asked again", async () => {
+    const { c } = await seed(promised);
+    const e = await failed(c.id);
+    const back = await exceptionService.setNextStep(user, e.id, { step: "RETURN", note: "Refused for good" });
+    expect(back.nextStep).toMatchObject({ step: "RETURN", note: "Refused for good" });
+    expect(row().returned).toMatchObject({ reason: "Refused for good" });
+    await expect(exceptionService.setNextStep(user, e.id, { step: "STORE" })).rejects.toMatchObject({ code: "failed_precondition" });
+    await consignmentService.undoReturn(manager, c.id, "The consignee takes it after all");
+    expect(store.exceptions[0]!.nextStep).toBeNull();
+    await expect(exceptionService.setNextStep(user, e.id, { step: "STORE" })).resolves.toBeTruthy();
+  });
+
+  it("is refused without its day or reason, for another kind, and once delivered or closed", async () => {
+    const { c } = await seed(promised);
+    const e = await failed(c.id);
+    for (const bad of [{}, { step: "SELL" }, { step: "REDELIVER" }, { step: "REDELIVER", day: "2026-10-14" }, { step: "REDELIVER", day: "2026-02-31" }, { step: "RETURN" }, { step: "STORE", note: "x".repeat(501) }, { step: "STORE", cause: "ME" }]) {
+      await expect(exceptionService.setNextStep(user, e.id, bad)).rejects.toMatchObject({ code: "invalid_argument" });
+    }
+    const damage = await exceptionService.create(user, c.id, exception());
+    await expect(exceptionService.setNextStep(user, damage.id, { step: "STORE" })).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(exceptionService.setNextStep({ ...user, companyID: "other" }, e.id, { step: "STORE" })).rejects.toMatchObject({ code: "not_found" });
+    row().deliveredAt = new Date("2026-10-15T09:00:00Z");
+    await expect(exceptionService.setNextStep(user, e.id, { step: "STORE" })).rejects.toMatchObject({ code: "failed_precondition" });
+    Object.assign(row(), { deliveredAt: null });
+    store.exceptions[0]!.closedAt = new Date();
+    await expect(exceptionService.setNextStep(user, e.id, { step: "STORE" })).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(eventsOf("exception_next_step")).toHaveLength(0);
+  });
+});
+
 describe("exceptions", () => {
   it("is recorded pending, decided once by a manager, closed; the consignment counts it open until then", async () => {
     const { c } = await seed();

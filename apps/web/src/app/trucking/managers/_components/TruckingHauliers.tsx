@@ -9,13 +9,14 @@ import { CockpitLine, CockpitNote, NOTE_TONES } from "@/components/cockpit/Cockp
 import { PRAGUE_TIME, SignalChip, SignalTile, TileGroup, tagList } from "@/components/cockpit/CockpitSignals";
 import { tileValue } from "@/components/cockpit/CockpitTiles";
 import { CARD_TAG_LIMIT, notKnownText } from "@/components/cockpit/signals";
-import { useTruckingManagersHauliers, type TruckingBankHold, type TruckingHaulierRow, type TruckingHaulierSignal } from "@/hooks/useTruckingManagersHauliers";
+import { useTruckingManagersHauliers, type TruckingBankHold, type TruckingHaulierDependence, type TruckingHaulierRow, type TruckingHaulierSignal } from "@/hooks/useTruckingManagersHauliers";
 import { formatDate } from "@/lib/date";
 import { LINK, REF } from "@/styles/ui";
 import { TRIP_STATUS_CHIP } from "../../_lib/consignments";
 import { dash } from "../../_lib/format";
 import { cardShown, managersHref } from "../_lib/cockpit";
-import { NOT_SCREENED_HREF, haulierFigure, haulierSignalOf, haulierSignals, haulierTripsHref, type HaulierFamily } from "../_lib/hauliers";
+import { NOT_SCREENED_HREF, dependenceLabel, haulierFigure, haulierSignalOf, haulierSignals, haulierTripsHref, lanesHint, laneText, type HaulierFamily } from "../_lib/hauliers";
+import type { Limits } from "../_lib/limits";
 
 // Trucking → Managers, the Hauliers and prices tab (Council Outlay 16, step 6). Nothing is changed from here: a row opens
 // its haulier, buy list or setting. It is no second haulier list: who needs nothing is not on it.
@@ -111,6 +112,37 @@ function BankLine({ holds }: { holds: TruckingBankHold[] }) {
   );
 }
 
+/** How much goes to one haulier (K32): amber above the limit, else only said. */
+function DependenceLine({ d, limits }: { d: TruckingHaulierDependence; limits: Limits }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <CockpitLine label={dependenceLabel(limits)}>
+      <span>
+        <Link href={`/trucking/hauliers/${d.haulierId}`} className={`font-semibold ${LINK}`}>
+          {d.name || "Haulier"}
+        </Link>{" "}
+        <b className={d.high ? "text-amber-700" : "text-slate-900"}>{d.percent} %</b>
+        {d.high && ` · above ${limits.dependencePercent} %`}
+      </span>
+      {d.lanesTotal > 0 && (
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={LINK} title={lanesHint(limits)}>
+          {plural(d.lanesTotal, "lane")} with one haulier only
+        </button>
+      )}
+      {open &&
+        d.lanes.map((l) => (
+          <span key={`${l.scope}:${l.postcode}`}>
+            {laneText(l)}{" "}
+            <Link href={`/trucking/hauliers/${l.haulierId}`} className={LINK}>
+              {l.name || "Haulier"}
+            </Link>
+          </span>
+        ))}
+      {open && d.lanesTotal > d.lanes.length && <span className="text-slate-500">+{d.lanesTotal - d.lanes.length} more</span>}
+    </CockpitLine>
+  );
+}
+
 export function TruckingHauliers() {
   const router = useRouter();
   const signal = haulierSignalOf(useSearchParams().get("signal"));
@@ -181,6 +213,7 @@ export function TruckingHauliers() {
             </CockpitLine>
           )}
           {!!hauliers.bankHolds?.length && <BankLine holds={hauliers.bankHolds} />}
+          {hauliers.dependence && <DependenceLine d={hauliers.dependence} limits={hauliers.limits} />}
           {hauliers.notKnown.length > 0 && <CockpitNote tone={NOTE_TONES.amber}>Not known right now: {notKnownText(hauliers.notKnown)}</CockpitNote>}
         </div>
       )}

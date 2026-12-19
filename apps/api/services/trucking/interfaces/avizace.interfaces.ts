@@ -68,6 +68,22 @@ export interface DeliveryException {
   jobClaim: { id: string; opened: boolean } | null;
   /** Decided by one manager, above the limit a second one confirms (Owl Council 4, K21): nothing is booked until then; null = nothing waits */
   proposal: ExceptionProposalItem | null;
+  /** A failed delivery: what happens to the goods next (Owl Council 4, step 8); null = nobody said yet, and for other exceptions */
+  nextStep: FailedNextStep | null;
+}
+
+/** After a failed delivery: redeliver on a day, take the goods back to the sender, or store them at our warehouse. */
+export type FailedNextStepKind = "REDELIVER" | "RETURN" | "STORE";
+
+export interface FailedNextStep {
+  step: FailedNextStepKind;
+  /** YYYY-MM-DD, the day of the redelivery; null for the others */
+  day: string | null;
+  note: string;
+  /** ISO */
+  at: string;
+  /** Display name */
+  by: string;
 }
 
 export interface ExceptionProposalItem {

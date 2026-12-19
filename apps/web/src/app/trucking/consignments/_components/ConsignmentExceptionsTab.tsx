@@ -7,19 +7,20 @@ import { CameraOutlined, PaperClipOutlined, PlusOutlined } from "@ant-design/ico
 import type { DeliveryException } from "@/hooks/useTruckingControl";
 import { fetchTruckingDocument, type ConsignmentDetail } from "@/hooks/useTruckingConsignments";
 import { useFilePreview } from "@/hooks/useFilePreview";
-import { businessDateTime } from "@/lib/date";
+import { businessDateTime, businessToday } from "@/lib/date";
 import { remeasurementHref } from "@/lib/warehouseLinks";
 import { btnDefault, btnPrimary } from "@/components/buttons";
 import { SectionCard } from "@/components/SectionCard";
 import { CARD, EMPTY, HINT, LINK, TD, TH } from "@/styles/ui";
 import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, FAILED_REASON_LABELS, closeState, confirmState, decideState, exceptionChip, openExceptionText } from "../../_lib/exceptions";
 import type { ActionState } from "../../_lib/consignments";
+import { asksNextStep, nextStepText } from "../../_lib/nextStep";
 import { exceptionTold } from "../../_lib/customerTold";
 import { truckingFileSource } from "../../_lib/fileSource";
 import { formatMoney } from "../../_lib/tariffs";
 import { TruckingStatusChip } from "../../_components/TruckingStatusChip";
 
-export type ExceptionAction = "decide" | "confirm" | "close" | "photo" | "extra";
+export type ExceptionAction = "decide" | "next" | "confirm" | "close" | "photo" | "extra";
 type Photo = DeliveryException["photos"][number];
 
 // A cell of the Warehouse exceptions table: a note may run onto several lines, so the row keeps to the top.
@@ -47,6 +48,7 @@ const ExceptionCard = ({
   canChangeExtra,
   confirm,
   told,
+  asksNext,
   onAction,
   onPhoto,
 }: {
@@ -57,6 +59,8 @@ const ExceptionCard = ({
   confirm: ActionState | null;
   /** Whether the customer was told of it; null = not asked about */
   told: ReturnType<typeof exceptionTold>;
+  /** A failed delivery of goods still not delivered: what happens next is asked */
+  asksNext: boolean;
   onAction: (e: DeliveryException, action: ExceptionAction) => void;
   onPhoto: (p: Photo) => void;
 }) => {
@@ -77,6 +81,7 @@ const ExceptionCard = ({
           <span className="ml-auto flex flex-wrap gap-2">
             {/* Decided once: the button goes (the server refuses a second decision). */}
             {decideState(e).allowed && <ActionButton state={decideState(e)} label={e.proposal ? "Decide otherwise…" : "Decide…"} onClick={() => onAction(e, "decide")} />}
+            {asksNext && <ActionButton state={{ allowed: true, reason: "" }} label={e.nextStep ? "Change what next…" : "What next…"} onClick={() => onAction(e, "next")} />}
             <ActionButton state={closeState(e)} label="Close…" onClick={() => onAction(e, "close")} />
             <ActionButton state={{ allowed: true, reason: "" }} label="Add photo…" icon={<CameraOutlined />} onClick={() => onAction(e, "photo")} />
           </span>
@@ -90,6 +95,17 @@ const ExceptionCard = ({
           </span>
           <ActionButton state={confirm} label="Confirm" onClick={() => onAction(e, "confirm")} />
         </div>
+      )}
+      {e.nextStep ? (
+        <p className="mt-0 mb-2 text-[13px] text-slate-700 [overflow-wrap:anywhere]">
+          <b className="text-slate-900">What next:</b> {nextStepText(e.nextStep, businessToday(), asksNext)}
+          <span className={HINT}>
+            {" "}
+            · {e.nextStep.by}, {businessDateTime(e.nextStep.at)}
+          </span>
+        </p>
+      ) : (
+        asksNext && <p className="mt-0 mb-2 text-[13px] font-semibold text-amber-700">Nobody said yet what happens to the goods next.</p>
       )}
       <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
         <Fact k="Cause" v={CAUSE_LABELS[e.cause]} />
@@ -169,7 +185,7 @@ export const ConsignmentExceptionsTab = ({ c, manager = false, user = null, onCr
       {c.exceptions.length === 0 ? (
         <div className={`${CARD} px-6 py-8 text-center text-[13px] text-slate-500`}>No exceptions on this consignment.</div>
       ) : (
-        c.exceptions.map((e) => <ExceptionCard key={e.id} e={e} legText={legText(e.legId)} canChangeExtra={manager && c.status !== "CANCELLED"} confirm={e.proposal && confirmState(e.proposal, user, manager)} told={exceptionTold(c, e.id)} onAction={onAction} onPhoto={showPhoto} />)
+        c.exceptions.map((e) => <ExceptionCard key={e.id} e={e} legText={legText(e.legId)} canChangeExtra={manager && c.status !== "CANCELLED"} confirm={e.proposal && confirmState(e.proposal, user, manager)} told={exceptionTold(c, e.id)} asksNext={asksNextStep(e, c)} onAction={onAction} onPhoto={showPhoto} />)
       )}
 
       <SectionCard

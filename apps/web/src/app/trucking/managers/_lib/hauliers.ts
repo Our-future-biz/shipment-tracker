@@ -1,5 +1,5 @@
 import type { CockpitSignalFamily } from "@/components/cockpit/signals";
-import type { TruckingHaulierSignal, TruckingManagersHauliers } from "@/hooks/useTruckingManagersHauliers";
+import type { TruckingHaulierDependence, TruckingHaulierSignal, TruckingManagersHauliers } from "@/hooks/useTruckingManagersHauliers";
 import { limitText, workingDays, type Limits, type LimitText } from "./limits";
 
 // What Trucking → Managers → Hauliers and prices says (Council Outlay 16, step 6). Which haulier or price needs someone,
@@ -49,6 +49,12 @@ export function haulierFigure(key: TruckingHaulierSignal, { signals, notScreened
   const count = String(signals[key] ?? "–");
   return key === "sanctions" && notScreened ? `${count} · ${notScreened} not screened` : count;
 }
+
+export const dependenceLabel = (l: Limits): string => `Biggest haulier · share of what hauliers cost in ${l.spendDays} days`;
+export const lanesHint = (l: Limits): string => `Destinations with ${l.laneLeast} deliveries or more in ${l.spendDays} days, every one by the same haulier`;
+/** "LTL to 602 00, 5 deliveries" */
+export const laneText = (l: Pick<TruckingHaulierDependence["lanes"][number], "scope" | "postcode" | "deliveries">): string =>
+  `${l.scope} to ${/^\d{5}$/.test(l.postcode) ? `${l.postcode.slice(0, 3)} ${l.postcode.slice(3)}` : l.postcode}, ${l.deliveries} deliveries`;
 
 export const NOT_SCREENED_HREF = "/trucking?tab=hauliers&view=notScreened";
 

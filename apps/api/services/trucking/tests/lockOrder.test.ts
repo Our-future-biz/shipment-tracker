@@ -37,6 +37,7 @@ const HELPERS: Record<string, Does> = {
   "consignment.service.ts:cancelInTx": "locksConsignments",
   "publicOrder.service.ts:recordAnswer": "locksConsignments",
   "consignment.service.ts:addNotice": "writesConsignment",
+  "consignment.service.ts:movePromiseInTx": "writesConsignment",
   "consignment.service.ts:settleBilling": "writesConsignment",
   "consignment.service.ts:unsettleBilling": "writesConsignment",
   "consignment.service.ts:settleJobDelivery": "writesConsignment",

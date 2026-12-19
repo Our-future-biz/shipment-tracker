@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { pgTable, text, integer, numeric, jsonb, uuid, timestamp, index, check, foreignKey, boolean } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
-import type { ExceptionCause, ExceptionDecision, ExceptionKind, FailedReason } from "../interfaces/avizace.interfaces";
+import type { ExceptionCause, ExceptionDecision, ExceptionKind, FailedNextStep, FailedReason } from "../interfaces/avizace.interfaces";
 import type { ExceptionProposal } from "../lib/avizaceRules";
 import { truckingConsignmentTable, truckingLegTable } from "./truckingConsignment.schema";
 
@@ -65,6 +65,8 @@ export const truckingExceptionTable = pgTable(
     photos: jsonb("photos").$type<{ id: string; fileName: string }[]>().notNull().default([]),
     /** What one manager decided and a second one still has to confirm: an absorbed cost or a haulier's extra above the limit (Owl Council 4, K21) */
     proposal: jsonb("proposal").$type<ExceptionProposal>(),
+    /** A failed delivery: what happens to the goods next, as it was last said (Owl Council 4, step 8); each one is in the history */
+    nextStep: jsonb("next_step").$type<FailedNextStep>(),
     version: integer("version").notNull().default(1),
   },
   (table) => [

@@ -183,7 +183,7 @@ class ReportsService {
    * invoice is matched against the price less it. The claims files are Shipments': when they cannot be read the
    * estimates go without them, and that is logged.
    */
-  private async withClaims(scope: ReportScope): Promise<ReportScope> {
+  async withClaims(scope: ReportScope): Promise<ReportScope> {
     const targets = await reportsRepository.claimTargets(scope);
     if (!targets.length) return scope;
     try {

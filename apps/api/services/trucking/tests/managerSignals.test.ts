@@ -280,4 +280,22 @@ describe("a failed delivery decided (K15)", () => {
     for (const next of [{ redeliveryAt: AFTERNOON }, { arrangedAt: [AFTERNOON.toISOString()] }, { tripCreatedAt: AFTERNOON }]) expect(c(next)).toMatch(/^attention: .*not delivered yet$/);
     for (const before of [{ redeliveryAt: at("2026-11-17") }, { arrangedAt: [at("2026-11-17").toISOString()] }]) expect(c(before)).toMatch(/^urgent/);
   });
+
+  const step = (nextStep: object, over: object = {}) => c({ exceptions: [{ ...decided, nextStep: { day: null, note: "", at: AFTERNOON.toISOString(), by: "Eva", ...nextStep } as never, ...over }] });
+  it("the next step said on it ends the urgency and is named (step 8)", () => {
+    expect(step({ step: "REDELIVER", day: "2026-11-18" })).toBe("attention: Failed delivery: Nobody there — decided, redelivery on Wed 18.11.");
+    expect(step({ step: "STORE" })).toBe("attention: Failed delivery: Nobody there — decided, to be stored at our warehouse");
+    expect(step({ step: "RETURN" })).toBe("attention: Failed delivery: Nobody there — decided, back to the sender");
+    // Who bears it is still to be decided: urgent as before, the step is said.
+    expect(step({ step: "STORE" }, { decision: "PENDING", decidedAt: null })).toBe("urgent: Failed delivery: Nobody there — to be stored at our warehouse, who bears the cost is not decided");
+  });
+  it("a redelivery whose day passed is urgent again, until something newer is arranged", () => {
+    const passed = { step: "REDELIVER", day: "2026-11-17", at: at("2026-11-16").toISOString() };
+    expect(step(passed, { createdAt: at("2026-11-16", "09:00") })).toBe("urgent: Failed delivery: Nobody there — decided, the redelivery of Tue 17.11. did not happen");
+    const old = { ...decided, createdAt: at("2026-11-16", "09:00"), nextStep: { note: "", by: "Eva", ...passed } } as never;
+    expect(c({ exceptions: [old], arrangedAt: [at("2026-11-18", "08:00").toISOString()] })).toMatch(/^attention/);
+    // It failed once more: the newer one asks for the next step.
+    const all = consignmentSignals(facts({ exceptions: [decided, old], tripCreatedAt: at("2026-11-13") }), { today: "2026-11-18", now: AFTERNOON, holidays: [] }).filter((s) => s.kind === "failed_delivery");
+    expect(all.map((s) => s.urgent)).toEqual([true, false]);
+  });
 });

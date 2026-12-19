@@ -4,7 +4,8 @@ import { addWorkingDays, nextWorkingDay, workingDaysSince } from "../../../lib/w
 import type { ConsignmentScope, ConsignmentStatus, CustomerTold, CustomerToTell, LtlTripKind, PromiseChange, TruckingIssue, TruckingIssueKind } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { TruckingExceptionRecord } from "../schemas/avizace.schema";
-import { exceptionLineText, FAILED_REASON_LABEL, podMissing } from "./avizaceRules";
+import type { FailedNextStep } from "../interfaces/avizace.interfaces";
+import { exceptionLineText, FAILED_REASON_LABEL, nextStepText, podMissing } from "./avizaceRules";
 import { customerToTell, toTellText } from "./customerToTell";
 import { TRANSIT_DAYS, TRIP_KIND_LABEL } from "./ltlRules";
 import { deliveryStopOf } from "./truckingDocs";
@@ -131,6 +132,7 @@ export interface SignalClock {
 /** A delivery exception as stored (dates) or as the API gives it (ISO). */
 export type SignalException = Pick<TruckingExceptionRecord, "kind" | "failedReason" | "decision" | "description" | "waitingMinutes"> & {
   id?: string;
+  nextStep?: FailedNextStep | null;
   createdAt: Date | string;
   decidedAt: Date | string | null;
   closedAt: Date | string | null;
@@ -330,7 +332,7 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
  *  - a failed delivery while the consignment is not delivered: URGENT until somebody decided who bears it
  *    AND the goods have a next step - a redelivery, a delivery day agreed, a new trip, the way back (Owl
  *    Council 4, K15: the decision is about the money, not the goods); then attention until it is
- *    delivered or closed (failed_delivery)
+ *    delivered or closed (failed_delivery). A redelivery whose day has passed is no next step any more
  *  - damage, a shortage, a refusal, not decided → attention at once, URGENT after 1 working day
  *  - any other not decided (a failed delivery after a later delivery included) → attention after 1
  *    working day, URGENT after 2
@@ -344,8 +346,20 @@ function exceptionSignals(c: SignalFacts, clock: SignalClock): ConsignmentSignal
     const recorded = new Date(e.createdAt);
     if (e.kind === "FAILED_DELIVERY" && !c.deliveredAt) {
       const reason = e.failedReason ? FAILED_REASON_LABEL[e.failedReason] : null;
-      const next = hasNextStep(c, recorded);
-      const text = `${reason ? `Failed delivery: ${reason}` : "Failed delivery"}${decided ? (next ? " — decided, not delivered yet" : " — decided, but no redelivery or return arranged") : ""}`;
+      const said = e.nextStep ?? null;
+      const missed = said?.step === "REDELIVER" && !!said.day && said.day < clock.today;
+      // It failed once more since: the newer one asks for the next step.
+      const again = (c.exceptions ?? []).some((x) => x.kind === "FAILED_DELIVERY" && !x.closedAt && new Date(x.createdAt) > recorded);
+      const next = again || (said && !missed) || hasNextStep(c, missed ? new Date(said!.at) : recorded);
+      const step = !next && missed ? `the redelivery of ${weekdayDate(said!.day!)} did not happen` : said && !missed && !again ? nextStepText(said) : null;
+      const rest = decided
+        ? step
+          ? `decided, ${step}`
+          : next
+            ? "decided, not delivered yet"
+            : "decided, but no redelivery or return arranged"
+        : step && `${step}, who bears the cost is not decided`;
+      const text = `${reason ? `Failed delivery: ${reason}` : "Failed delivery"}${rest ? ` — ${rest}` : ""}`;
       out.push({ kind: "failed_delivery", text, urgent: !decided || !next, since: iso(recorded) });
       continue;
     }

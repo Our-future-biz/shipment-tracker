@@ -6074,6 +6074,7 @@ export namespace trucking {
             this.truckingExceptionCreate = this.truckingExceptionCreate.bind(this)
             this.truckingExceptionConfirm = this.truckingExceptionConfirm.bind(this)
             this.truckingExceptionDecide = this.truckingExceptionDecide.bind(this)
+            this.truckingExceptionNextStep = this.truckingExceptionNextStep.bind(this)
             this.truckingExceptionHaulierExtra = this.truckingExceptionHaulierExtra.bind(this)
             this.truckingExceptionList = this.truckingExceptionList.bind(this)
             this.truckingExceptionPhoto = this.truckingExceptionPhoto.bind(this)
@@ -6679,6 +6680,15 @@ export namespace trucking {
         public async truckingExceptionDecide(id: string, params: controllers.TruckingExceptionDecideRequest): Promise<controllers.TruckingExceptionResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/exceptions/${encodeURIComponent(id)}/decide`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingExceptionResponse
+        }
+
+        /**
+         * What happens to the goods after a failed delivery (any user): redeliver on a day, back to the sender, or store them at our warehouse.
+         */
+        public async truckingExceptionNextStep(id: string, params: controllers.TruckingExceptionNextStepRequest): Promise<controllers.TruckingExceptionResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/exceptions/${encodeURIComponent(id)}/next-step`, JSON.stringify(params))
             return await resp.json() as controllers.TruckingExceptionResponse
         }
 
@@ -15747,6 +15757,23 @@ export namespace controllers {
         exception: interfaces.DeliveryException
     }
 
+    export interface TruckingExceptionNextStepRequest {
+        step: interfaces.FailedNextStepKind
+        /**
+         * YYYY-MM-DD: needed for REDELIVER
+         */
+        day: string | null
+
+        /**
+         * At most 500 characters; needed for RETURN (why the goods go back)
+         */
+        note: string
+        /**
+         * Who asked for the new day, when the promised day moves with it; left out = it counts as ours
+         */
+        cause?: interfaces.PromiseCause | null
+    }
+
     export interface TruckingExceptionHaulierExtraRequest {
         /**
          * The extra as it should be, in the trip's currency; null or 0 takes it back
@@ -20087,6 +20114,10 @@ export namespace interfaces {
          * Decided by one manager, above the limit a second one confirms (Owl Council 4, K21); null = nothing waits
          */
         proposal: interfaces.ExceptionProposalItem | null
+        /**
+         * A failed delivery: what happens to the goods next; null = nobody said yet, and for other exceptions
+         */
+        nextStep: interfaces.FailedNextStep | null
     }
 
     export interface ConsignmentListItem {
@@ -20452,6 +20483,9 @@ export namespace interfaces {
       scoreOnTime: number;
       scoreLetDown: number;
       scoreLeast: number;
+      spendDays: number;
+      dependencePercent: number;
+      laneLeast: number;
     }
 
     /** A scheduled job of Trucking that has not finished when it should have (Owl Council 4, K35). */
@@ -20677,6 +20711,19 @@ export namespace interfaces {
       unpaidInvoices: number | null;
     }
 
+    /** How much of the hauliers' cost goes to the biggest one (Owl Council 4, K32). */
+    export interface TruckingHaulierDependence {
+      haulierId: string;
+      name: string;
+      /** Of the cost of what was delivered in the last limits.spendDays days; rounded down */
+      percent: number;
+      /** Above limits.dependencePercent */
+      high: boolean;
+      /** Destinations (full truck and LTL apart) with limits.laneLeast deliveries or more, every one by the same haulier; the most deliveries first, at most 20 */
+      lanes: { scope: "FTL" | "LTL"; postcode: string; haulierId: string; name: string; deliveries: number }[];
+      lanesTotal: number;
+    }
+
     export interface TruckingManagersHauliers {
       /** When it was worked out (ISO) */
       asOf: string;
@@ -20692,6 +20739,8 @@ export namespace interfaces {
       notScreened: number | null;
       /** Null when not read */
       bankHolds: TruckingBankHold[] | null;
+      /** Null when nothing was delivered at a known cost, or not read (then named in notKnown) */
+      dependence: TruckingHaulierDependence | null;
       /** What could not be read, in plain words */
       notKnown: string[];
     }
@@ -21786,6 +21835,26 @@ export namespace interfaces {
          * Decided by one manager, above the limit a second one confirms (Owl Council 4, K21): nothing is booked until then; null = nothing waits
          */
         proposal: ExceptionProposalItem | null
+        /**
+         * A failed delivery: what happens to the goods next; null = nobody said yet, and for other exceptions
+         */
+        nextStep: FailedNextStep | null
+    }
+
+    /**
+     * After a failed delivery: redeliver on a day, take the goods back to the sender, or store them at our warehouse.
+     */
+    export type FailedNextStepKind = "REDELIVER" | "RETURN" | "STORE"
+
+    export interface FailedNextStep {
+        step: FailedNextStepKind
+        /**
+         * YYYY-MM-DD, the day of the redelivery; null for the others
+         */
+        day: string | null
+        note: string
+        at: string
+        by: string
     }
 
     export interface ExceptionProposalItem {
@@ -21869,6 +21938,10 @@ export namespace interfaces {
          * Decided by one manager, above the limit a second one confirms (Owl Council 4, K21): nothing is booked until then; null = nothing waits
          */
         proposal: ExceptionProposalItem | null
+        /**
+         * A failed delivery: what happens to the goods next; null = nobody said yet, and for other exceptions
+         */
+        nextStep: FailedNextStep | null
     }
 
     /**

@@ -55,6 +55,7 @@ import { ConsignmentStepBar } from "./ConsignmentStepBar";
 import { DocumentUploadModal } from "./DocumentUploadModal";
 import { ExceptionCreateModal } from "./ExceptionCreateModal";
 import { ExceptionDecideModal } from "./ExceptionDecideModal";
+import { NextStepModal } from "./NextStepModal";
 import { PromiseMoveModal } from "./PromiseMoveModal";
 import { ExceptionPhotoModal } from "./ExceptionPhotoModal";
 import { PartnerLegModal } from "./PartnerLegModal";
@@ -124,7 +125,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [tripDialog, setTripDialog] = useState<TripDialog>(null);
   const [avizaceTextOpen, setAvizaceTextOpen] = useState(false);
-  const { recordAvizace, createException, decideException, confirmException, changeHaulierExtra, closeException, addPhoto } = useConsignmentControl(consignmentId);
+  const { recordAvizace, createException, decideException, confirmException, changeHaulierExtra, setNextStep, closeException, addPhoto } = useConsignmentControl(consignmentId);
 
   if (isLoading) {
     return (
@@ -690,6 +691,18 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
             decideException({ id: dialog.exception.id, req })
               .then((res) => decisionSaved(res, "Decision saved"))
               .catch(fail("Could not save the decision"))
+          }
+        />
+      )}
+      {dialog?.kind === "exception" && dialog.action === "next" && (
+        <NextStepModal
+          c={c}
+          exception={dialog.exception}
+          onClose={close}
+          onSave={(req) =>
+            setNextStep({ id: dialog.exception.id, req })
+              .then(() => toast.success("Next step saved"))
+              .catch(fail("Could not save the next step"))
           }
         />
       )}

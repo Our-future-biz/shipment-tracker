@@ -17,6 +17,8 @@ export type AvizaceRecord = NonNullable<ConsignmentDetail["avizace"]>;
 export type DeliveryException = ConsignmentDetail["exceptions"][number];
 export type ExceptionCreate = Parameters<typeof api.trucking.truckingExceptionCreate>[1];
 export type ExceptionDecide = Parameters<typeof api.trucking.truckingExceptionDecide>[1];
+/** What happens to the goods after a failed delivery (Owl Council 4, step 8). */
+export type ExceptionNextStep = Parameters<typeof api.trucking.truckingExceptionNextStep>[1];
 export type ExceptionPhoto = Parameters<typeof api.trucking.truckingExceptionPhoto>[1];
 /** Whom "claim from the haulier" would be against, or why it is refused (Test Council S9-01); carried on the exception. */
 export type ExceptionClaimAgainst = NonNullable<DeliveryException["claimAgainst"]>;
@@ -78,6 +80,10 @@ export function useConsignmentControl(consignmentId: string) {
     mutationFn: ({ id, amount, reason }: { id: string; amount: number | null; reason: string }) => api.trucking.truckingExceptionHaulierExtra(id, { amount, reason }),
     onSuccess: refreshConsignment,
   });
+  const setNextStep = useMutation({
+    mutationFn: ({ id, req }: { id: string; req: ExceptionNextStep }) => api.trucking.truckingExceptionNextStep(id, req),
+    onSuccess: refreshConsignment,
+  });
   const closeException = useMutation({
     mutationFn: ({ id, note }: { id: string; note: string }) => api.trucking.truckingExceptionClose(id, { note }),
     onSuccess: refreshConsignment,
@@ -93,6 +99,7 @@ export function useConsignmentControl(consignmentId: string) {
     decideException: decideException.mutateAsync,
     confirmException: confirmException.mutateAsync,
     changeHaulierExtra: changeHaulierExtra.mutateAsync,
+    setNextStep: setNextStep.mutateAsync,
     closeException: closeException.mutateAsync,
     addPhoto: addPhoto.mutateAsync,
   };

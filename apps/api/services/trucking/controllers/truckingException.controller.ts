@@ -7,8 +7,10 @@ import type {
   ExceptionCause,
   ExceptionDecision,
   ExceptionKind,
+  FailedNextStepKind,
   FailedReason,
 } from "../interfaces/avizace.interfaces";
+import type { PromiseCause } from "../interfaces/interfaces";
 
 interface TruckingExceptionResponse {
   exception: DeliveryException;
@@ -92,6 +94,25 @@ export const truckingExceptionHaulierExtra = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/exceptions/:id/haulier-extra" },
   async ({ id, ...input }: TruckingExceptionHaulierExtraRequest): Promise<TruckingExceptionResponse> => {
     return { exception: await exceptionService.changeHaulierExtra(requireRole(), id, input) };
+  },
+);
+
+interface TruckingExceptionNextStepRequest {
+  id: string;
+  step: FailedNextStepKind;
+  /** YYYY-MM-DD: needed for REDELIVER */
+  day: string | null;
+  /** At most 500 characters; needed for RETURN (why the goods go back) */
+  note: string;
+  /** Who asked for the new day, when the promised day moves with it; left out = it counts as ours */
+  cause?: PromiseCause | null;
+}
+
+// What happens to the goods after a failed delivery (any user): redeliver on a day, back to the sender, or store them at our warehouse.
+export const truckingExceptionNextStep = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/exceptions/:id/next-step" },
+  async ({ id, ...input }: TruckingExceptionNextStepRequest): Promise<TruckingExceptionResponse> => {
+    return { exception: await exceptionService.setNextStep(requireRole(), id, input) };
   },
 );
 

@@ -31,6 +31,14 @@ class ExceptionRepository {
     await db.update(e).set({ jobClaimId: claimId, jobClaimOpened: opened }).where(and(eq(e.companyId, companyId), eq(e.id, id)));
   }
 
+  /** The return of the goods was undone: the failed deliveries that said "back to the sender" have no next step again. */
+  async clearReturnStep(tx: Tx, companyId: string, consignmentId: string): Promise<void> {
+    await tx
+      .update(e)
+      .set({ nextStep: null, version: sql`${e.version} + 1` })
+      .where(and(...live(companyId), eq(e.consignmentId, consignmentId), isNull(e.closedAt), sql`${e.nextStep} ->> 'step' = 'RETURN'`));
+  }
+
   async find(companyId: string, id: string, reader: Tx | typeof db = db): Promise<TruckingExceptionRecord | null> {
     const [row] = await reader.select().from(e).where(and(...live(companyId), eq(e.id, id)));
     return row ?? null;

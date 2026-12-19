@@ -1,4 +1,6 @@
 import { APIError } from "encore.dev/api";
+import { isRealYmd } from "../../../lib/businessDate";
+import { weekdayDate } from "../../../lib/roadWork";
 import { isUuid } from "../../../lib/uuid";
 import type { TariffSurcharge, TariffScope, WaitingFreeTime } from "../interfaces/interfaces";
 import type {
@@ -9,6 +11,8 @@ import type {
   ExceptionCause,
   ExceptionDecision,
   ExceptionKind,
+  FailedNextStep,
+  FailedNextStepKind,
   FailedReason,
 } from "../interfaces/avizace.interfaces";
 import type { TruckingConsignmentRecord } from "../schemas/truckingConsignment.schema";
@@ -376,4 +380,27 @@ export const exceptionItem = (e: TruckingExceptionRecord): DeliveryException => 
   haulierExtra: e.haulierExtra !== null && e.haulierExtra !== undefined ? { amount: e.haulierExtra, currency: e.haulierExtraCurrency ?? "CZK" } : null,
   jobClaim: e.jobClaimId ? { id: e.jobClaimId, opened: e.jobClaimOpened ?? false } : null,
   proposal: e.proposal ? { at: e.proposal.at, by: e.proposal.by, byUserId: e.proposal.byUserId, text: e.proposal.text, reason: e.proposal.reason } : null,
+  nextStep: e.nextStep ?? null,
 });
+
+// ---- what next after a failed delivery (Owl Council 4, step 8; Council Outlay 16, D31) -----------
+
+const NEXT_STEPS: readonly FailedNextStepKind[] = ["REDELIVER", "RETURN", "STORE"];
+const MAX_NEXT_NOTE = 500;
+
+/** The next step as sent: a redelivery needs its day, the way back its reason. */
+export function cleanNextStep(raw: { step?: unknown; day?: unknown; note?: unknown }, today: string): { step: FailedNextStepKind; day: string | null; note: string } {
+  const step = raw.step as FailedNextStepKind;
+  if (!NEXT_STEPS.includes(step)) throw APIError.invalidArgument("Choose what happens next: redeliver, back to the sender or store at our warehouse");
+  const note = typeof raw.note === "string" ? raw.note.trim() : "";
+  if (note.length > MAX_NEXT_NOTE) throw APIError.invalidArgument(`The note can be at most ${MAX_NEXT_NOTE} characters long`);
+  if (step === "RETURN" && note.length < 3) throw APIError.invalidArgument("Say why the goods go back (3 to 500 characters)");
+  if (step !== "REDELIVER") return { step, day: null, note };
+  if (typeof raw.day !== "string" || !isRealYmd(raw.day)) throw APIError.invalidArgument("Give the day of the redelivery, like 2026-12-31");
+  if (raw.day < today) throw APIError.invalidArgument("The redelivery cannot be in the past");
+  return { step, day: raw.day, note };
+}
+
+/** "redelivery on Mon 23.11." */
+export const nextStepText = (n: Pick<FailedNextStep, "step" | "day">): string =>
+  n.step === "REDELIVER" ? `redelivery on ${weekdayDate(n.day!)}` : n.step === "RETURN" ? "back to the sender" : "to be stored at our warehouse";

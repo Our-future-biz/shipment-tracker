@@ -645,6 +645,7 @@ export const exceptionRepository = {
       closedBy: null,
       closeNote: null,
       photos: [],
+      nextStep: null,
       jobClaimId: null,
       jobClaimOpened: false,
       version: 1,
@@ -678,6 +679,9 @@ export const exceptionRepository = {
     if (!row || !exceptionMatches(row, guard)) return null;
     Object.assign(row, values, { version: row.version + 1, updatedAt: new Date() });
     return copy(row);
+  }),
+  clearReturnStep: vi.fn(async (_tx: unknown, companyId: string, consignmentId: string) => {
+    for (const e of store.exceptions) if (e.companyId === companyId && e.consignmentId === consignmentId && !e.closedAt && e.nextStep?.step === "RETURN") Object.assign(e, { nextStep: null, version: e.version + 1 });
   }),
   claimsFor: vi.fn(async (companyId: string, ids: string[]) =>
     store.exceptions

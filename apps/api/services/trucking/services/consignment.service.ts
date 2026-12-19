@@ -36,6 +36,7 @@ import type {
   PriceLine,
   PriceSnapshot,
   PricedSide,
+  PromiseCause,
   RateRequest,
   ServiceLevelCode,
   StampKind,
@@ -1546,26 +1547,30 @@ class ConsignmentService {
     if (typeof input.date !== "string" || !isRealYmd(input.date)) throw bad("The new day must be a date like 2026-12-31");
     if (input.date < today()) throw bad("The new promised day cannot be in the past");
     if (input.date === c.promisedDate) throw bad("That is the promised day already");
+    const cause = cleanPromiseCause(input.cause);
     const by = await userName(actor.userID);
-    const moved = promiseMove(promiseStateOf(c), { date: input.date, time: c.promisedTime ?? null, final: true }, input.reason, by, new Date(), cleanPromiseCause(input.cause));
-    await inTx(async (tx) => {
-      const row = await consignmentRepository.update(tx, companyId, id, { promisedDate: input.date, ...moved }, { version: c.version, live: true });
-      if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
-      await appendEvent(tx, companyId, {
-        kind: "consignment_updated",
-        consignmentId: id,
-        byUserId: actor.userID || null,
-        byName: by,
-        payload: {
-          changes: { promisedDate: { before: c.promisedDate, after: input.date } },
-          reason: input.reason.trim(),
-          summary: `Promised day moved${c.promisedDate ? ` from ${formatDay(c.promisedDate)}` : ""} to ${formatDay(input.date)}: ${input.reason.trim()}`,
-        },
-      });
-      await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "planned", { plannedDeliveryDate: input.date })]);
-    });
+    await inTx((tx) => this.movePromiseInTx(tx, actor, c, input.date, input.reason, cause, by));
     await deliverDue(id);
     return this.get(actor, id);
+  }
+
+  /** The move itself, in the caller's transaction; the caller checked that the day may move (a redelivery's does too, exception.service). */
+  async movePromiseInTx(tx: Tx, actor: Actor, c: TruckingConsignmentRecord, date: string, reason: string, cause: PromiseCause | null, by: string): Promise<void> {
+    const moved = promiseMove(promiseStateOf(c), { date, time: c.promisedTime ?? null, final: true }, reason, by, new Date(), cause);
+    const row = await consignmentRepository.update(tx, actor.companyID, c.id, { promisedDate: date, ...moved }, { version: c.version, live: true });
+    if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+    await appendEvent(tx, actor.companyID, {
+      kind: "consignment_updated",
+      consignmentId: c.id,
+      byUserId: actor.userID || null,
+      byName: by,
+      payload: {
+        changes: { promisedDate: { before: c.promisedDate, after: date } },
+        reason: reason.trim(),
+        summary: `Promised day moved${c.promisedDate ? ` from ${formatDay(c.promisedDate)}` : ""} to ${formatDay(date)}: ${reason.trim()}`,
+      },
+    });
+    await truckingOutboxRepository.enqueue(tx, actor.companyID, [owed(actor, c, "planned", { plannedDeliveryDate: date })]);
   }
 
   /**
@@ -1960,9 +1965,10 @@ class ConsignmentService {
    * The goods go back to the sender after loading (Owl Council 3, R7 · H6): any user, with the reason,
    * on a full truck picked up and not delivered. The delivery stop becomes the pick-up place (the one
    * it was is kept), an order already sent is to be sent again, and Needs attention asks a manager to
-   * record what the haulier and the customer are charged on the trip.
+   * record what the haulier and the customer are charged on the trip. `also`: what is written with it
+   * (the next step of a failed delivery, exception.service).
    */
-  async returnToSender(actor: Actor, id: string, reason: unknown): Promise<ConsignmentDetail> {
+  async returnToSender(actor: Actor, id: string, reason: unknown, also?: (tx: Tx, by: string) => Promise<void>): Promise<ConsignmentDetail> {
     const why = cleanReason(reason, "why the goods go back");
     const companyId = actor.companyID;
     const { c, trip } = await this.load(companyId, id);
@@ -2007,6 +2013,7 @@ class ConsignmentService {
           summary: `Goods go back to the sender after loading: ${why}`,
         },
       });
+      await also?.(tx, by);
     });
     return this.get(actor, id);
   }
@@ -2049,6 +2056,8 @@ class ConsignmentService {
         await tripRepository.update(tx, companyId, trip.id, { orderChangedAt: before.changedAt ? new Date(before.changedAt) : null, orderChanges: before.changes }, { live: true });
       }
       await consignmentRepository.removeNotices(tx, companyId, c.id, [`returned:${c.id}`]);
+      // A failed delivery asks for its next step again.
+      await exceptionRepository.clearReturnStep(tx, companyId, c.id);
       await appendEvent(tx, companyId, {
         kind: "consignment_returned",
         consignmentId: c.id,

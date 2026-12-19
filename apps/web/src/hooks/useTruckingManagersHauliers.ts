@@ -8,6 +8,7 @@ import { truckingKeys } from "./truckingKeys";
 export type TruckingManagersHauliers = interfaces.TruckingManagersHauliers;
 export type TruckingHaulierRow = interfaces.TruckingHaulierRow;
 export type TruckingHaulierSignal = interfaces.TruckingHaulierSignal;
+export type TruckingHaulierDependence = interfaces.TruckingHaulierDependence;
 export type TruckingBankHold = interfaces.TruckingBankHold;
 
 /** Papers and prices move by the day: read again every five minutes, as the Money tab, and at once after a write. */

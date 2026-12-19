@@ -4,7 +4,7 @@ import type { Actor } from "../../../lib/rbac";
 import type { TruckingBankHold, TruckingHaulierSignal, TruckingManagersHauliers } from "../interfaces/managers.interfaces";
 import { czHolidays } from "../lib/czHolidays";
 import { BANK_HOLD_DAYS, bankHoldUntil } from "../lib/haulierRules";
-import { fuelItems, gapItems, haulierCards, haulierItem, laneDemand, listItem, nextFuelMonth, vatRunItem, type HaulierItem, type HaulierMarks } from "../lib/managersHauliers";
+import { fuelItems, gapItems, haulierCards, haulierDependence, haulierItem, laneDemand, listItem, nextFuelMonth, vatRunItem, type HaulierItem, type HaulierMarks } from "../lib/managersHauliers";
 import { userName } from "../lib/users";
 import { listsEnding } from "../lib/truckingBell";
 import { haulierRepository } from "../repositories/haulier.repository";
@@ -15,8 +15,9 @@ import { tariffRepository } from "../repositories/tariff.repository";
 import { vatRunRepository } from "../repositories/vatRun.repository";
 import { fuelIndexService } from "./fuelIndex.service";
 import { haulierService } from "./haulier.service";
+import { reportsService } from "./reports.service";
 import { settingsService } from "./settings.service";
-import { GAP_DAYS, SCORE_DAYS, managersLimits } from "../lib/managersLimits";
+import { GAP_DAYS, LANE_LEAST, SCORE_DAYS, SPEND_DAYS, managersLimits } from "../lib/managersLimits";
 
 // Trucking → Managers, the Hauliers and prices tab (Council Outlay 16, step 6). READ ONLY. Each part is read on its own,
 // one after another (one manager must not hold the pool); one that fails is named in `notKnown` and is null on its
@@ -34,6 +35,7 @@ const NOT_READ = {
   lists: "the buy lists",
   fuel: "the fuel index",
   gaps: "the lanes no haulier prices",
+  dependence: "how much goes to one haulier",
 } as const;
 
 class TruckingManagersHauliersService {
@@ -77,6 +79,12 @@ class TruckingManagersHauliersService {
       if (!lanes.length) return [];
       const labels = new Map((await settingsService.get(companyId)).serviceLevels.map((l) => [l.code as string, l.label]));
       return gapItems(lanes, (code) => labels.get(code) ?? code);
+    });
+
+    const spent = await part(NOT_READ.dependence, [], async () => {
+      const settings = await settingsService.get(companyId);
+      const scope = { companyId, period: { from: addDays(today, 1 - SPEND_DAYS), to: today }, factors: settings.factors, floor: settings.marginFloor };
+      return reportsRepository.haulierSpend(await reportsService.withClaims(scope), LANE_LEAST);
     });
 
     const named = new Map((hauliers ?? []).map((h) => [h.customerId, h]));
@@ -124,7 +132,7 @@ class TruckingManagersHauliersService {
       })
       .sort((a, b) => (b.unpaidInvoices ?? 0) - (a.unpaidInvoices ?? 0) || a.until.localeCompare(b.until));
 
-    return { asOf: now.toISOString(), limits: managersLimits(), today, ...haulierCards(items, only, unread), notScreened, bankHolds: profiles && bankHolds, notKnown };
+    return { asOf: now.toISOString(), limits: managersLimits(), today, ...haulierCards(items, only, unread), notScreened, bankHolds: profiles && bankHolds, dependence: spent && haulierDependence(spent.spend, spent.lanes, (id) => named.get(id)?.companyName), notKnown };
   }
 
   /** The buy lists whose version ends soon with none after it, by the rule the customers' lists have. */

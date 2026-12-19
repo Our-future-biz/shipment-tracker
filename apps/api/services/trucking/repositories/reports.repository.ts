@@ -4,7 +4,7 @@ import type { TripCharges, TripExtra } from "../lib/tripCharges";
 import type { PriceSnapshot } from "../interfaces/interfaces";
 import { db } from "../db/db";
 import { legCostParts } from "./legCost.sql";
-import type { ChargeableFactors, MarginFloor } from "../interfaces/interfaces";
+import type { ChargeableFactors, MarginFloor, TariffScope } from "../interfaces/interfaces";
 import type {
   CancelledCharges,
   DeliveredGroup,
@@ -371,6 +371,26 @@ class ReportsRepository {
       costCzk: n(r.cost_czk),
       costKg: n(r.cost_kg),
     }));
+  }
+
+  /**
+   * What each haulier cost on the period's delivered consignments, and the destinations with `least` deliveries or more
+   * that one haulier drove alone (full truck and LTL apart), in one read of the cost parts (Owl Council 4, K32).
+   */
+  async haulierSpend(q: ReportScope, least: number): Promise<{ spend: { haulierId: string; haulierName: string; costCzk: number }[]; lanes: { scope: TariffScope; postcode: string; haulierId: string; haulierName: string; deliveries: number }[] }> {
+    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor, q.acceptedClaims, q.eurRates)}
+      SELECT 'spend' AS what, haulier_id::text AS haulier_id, max(haulier_name) AS haulier_name, sum(coalesce(real_czk, est_czk)) AS n, '' AS scope, '' AS postcode
+      FROM p WHERE haulier_id IS NOT NULL GROUP BY haulier_id HAVING sum(coalesce(real_czk, est_czk)) > 0
+      UNION ALL
+      SELECT 'lane', min(p.haulier_id::text), max(p.haulier_name), count(DISTINCT dc.id), dc.scope, replace(dc.to_pc, ' ', '')
+      FROM p JOIN dc ON dc.id = p.consignment_id WHERE p.haulier_id IS NOT NULL AND dc.to_pc <> ''
+      GROUP BY dc.scope, replace(dc.to_pc, ' ', '') HAVING count(DISTINCT p.haulier_id) = 1 AND count(DISTINCT dc.id) >= ${least}`);
+    const of = (what: string) => out.filter((r) => r.what === what);
+    const haulier = (r: Record<string, unknown>) => ({ haulierId: String(r.haulier_id), haulierName: s(r.haulier_name) ?? "" });
+    return {
+      spend: of("spend").map((r) => ({ ...haulier(r), costCzk: n(r.n) })),
+      lanes: of("lane").map((r) => ({ ...haulier(r), scope: r.scope as TariffScope, postcode: String(r.postcode), deliveries: n(r.n) })),
+    };
   }
 
   /** Failed-delivery exceptions of the period's delivered consignments, per reason. */

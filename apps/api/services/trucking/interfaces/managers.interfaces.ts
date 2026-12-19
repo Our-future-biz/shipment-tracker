@@ -1,4 +1,4 @@
-import type { ConsignmentScope, ConsignmentStatus, TripStatus } from "./interfaces";
+import type { ConsignmentScope, ConsignmentStatus, TariffScope, TripStatus } from "./interfaces";
 
 // Trucking → Managers (Council Outlay 16): what the page's Cockpit tab shows. Plain shapes; the rules
 // are lib/consignmentSignals (what is wrong) and lib/managersCockpit (which card, tile and order).
@@ -254,6 +254,9 @@ export interface TruckingManagersLimits {
   scoreOnTime: number;
   scoreLetDown: number;
   scoreLeast: number;
+  spendDays: number;
+  dependencePercent: number;
+  laneLeast: number;
 }
 
 /** A scheduled job of Trucking that has not finished when it should have (Owl Council 4, K35). */
@@ -594,6 +597,19 @@ export interface TruckingBankHold {
   unpaidInvoices: number | null;
 }
 
+/** How much of the hauliers' cost goes to the biggest one (Owl Council 4, K32). */
+export interface TruckingHaulierDependence {
+  haulierId: string;
+  name: string;
+  /** Of the cost of what was delivered in the last limits.spendDays days; rounded down */
+  percent: number;
+  /** Above limits.dependencePercent */
+  high: boolean;
+  /** Destinations (full truck and LTL apart) with limits.laneLeast deliveries or more, every one by the same haulier; the most deliveries first, at most 20 */
+  lanes: { scope: TariffScope; postcode: string; haulierId: string; name: string; deliveries: number }[];
+  lanesTotal: number;
+}
+
 export interface TruckingManagersHauliers {
   /** When it was worked out (ISO) */
   asOf: string;
@@ -609,6 +625,8 @@ export interface TruckingManagersHauliers {
   notScreened: number | null;
   /** Null when not read */
   bankHolds: TruckingBankHold[] | null;
+  /** Null when nothing was delivered at a known cost, or not read (then named in notKnown) */
+  dependence: TruckingHaulierDependence | null;
   /** What could not be read, in plain words */
   notKnown: string[];
 }

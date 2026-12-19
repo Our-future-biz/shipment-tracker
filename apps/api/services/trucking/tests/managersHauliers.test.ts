@@ -5,7 +5,7 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("../repositories/haulierOpenWork.repository", () => ({}));
 
 import type { HaulierIssueCode } from "../interfaces/interfaces";
-import { fuelItems, gapItems, haulierCards, haulierItem, laneDemand, listItem, nextFuelMonth, openWorkShown, vatRunItem, type HaulierFacts, type HaulierItem, type HaulierMarks, type LaneAsked } from "../lib/managersHauliers";
+import { fuelItems, gapItems, haulierCards, haulierDependence, haulierItem, laneDemand, listItem, nextFuelMonth, openWorkShown, vatRunItem, type HaulierFacts, type HaulierItem, type HaulierMarks, type LaneAsked } from "../lib/managersHauliers";
 import { listsEnding } from "../lib/truckingBell";
 
 // The rules of Trucking → Managers → Hauliers and prices (Council Outlay 16, step 6).
@@ -32,6 +32,20 @@ describe("a haulier blocked by a manager", () => {
     expect(tags(item)).toEqual(["!blocked: Blocked with 2 jobs open"]);
     // 00:30 in Prague is the next day.
     expect(item.row).toMatchObject({ note: "Blocked 16 Dec 2026 by Eva: Damage", workTotal: 2, work: [{ ref: "LCZ-2026-12-17", href: "/trucking/trips/LCZ-2026-12-17" }, {}] });
+  });
+});
+
+describe("dependence on one haulier (Owl Council 4, K32)", () => {
+  const spend = (...costs: number[]) => costs.map((costCzk, i) => ({ haulierId: `h${i}`, haulierName: `H${i}`, costCzk }));
+  const of = (...costs: number[]) => haulierDependence(spend(...costs), [], () => undefined);
+  it("is marked above 40 %, not at it, and is none when nothing was spent", () => {
+    expect([of(40, 30, 30), of(401, 300, 299), of(1), of()].map((d) => d && [d.percent, d.high])).toEqual([[40, false], [40, true], [100, true], null]);
+    expect(of(10, 90)).toMatchObject({ haulierId: "h1", name: "H1", percent: 90 });
+  });
+  it("names the lanes one haulier drives, the busiest first, at most 20", () => {
+    const lanes = Array.from({ length: 25 }, (_, i) => ({ scope: "FTL" as const, postcode: String(10000 + i), haulierId: "h0", haulierName: "", deliveries: i + 3 }));
+    const d = haulierDependence(spend(1), lanes, () => "Bravo")!;
+    expect([d.lanes.length, d.lanesTotal, d.lanes[0]]).toEqual([20, 25, { scope: "FTL", postcode: "10024", haulierId: "h0", name: "Bravo", deliveries: 27 }]);
   });
 });
 

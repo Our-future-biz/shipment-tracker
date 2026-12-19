@@ -17,6 +17,8 @@ import { isUuid } from "../../../lib/uuid";
 import {
   aboveSecondLimit,
   cleanDecision,
+  cleanNextStep,
+  nextStepText,
   proposalRefusal,
   EXTRA_KINDS,
   cleanException,
@@ -39,6 +41,7 @@ import { exceptionNoticeOf } from "../lib/exceptionNotice";
 import type { TripExtra } from "../lib/tripCharges";
 import { checkUpload } from "../lib/truckingFiles";
 import { isManager } from "../lib/roles";
+import { cleanPromiseCause, promiseIsFinal } from "../lib/consignmentRules";
 import { userName } from "../lib/users";
 import { businessDay } from "../../../lib/businessDate";
 import { eurRate } from "./rate.service";
@@ -507,6 +510,58 @@ class ExceptionService {
     });
     await deliverDue(c.id);
     return exceptionItem(row);
+  }
+
+  /**
+   * Any user: what happens to the goods after a failed delivery (Owl Council 4, step 8; D31), one choice instead of three
+   * places. Redeliver on a day: the promised day moves with it when it is later, so the first promise is kept, the job
+   * learns the day and the customer is to be told. Back to the sender: a full truck is turned round at once
+   * (returnToSender); LTL goods are only noted, as Trucking plans no run back. Store at our warehouse: noted. Said again,
+   * it replaces the last one, which stays in the history; a truck turned round first has its return undone.
+   */
+  async setNextStep(actor: Actor, id: string, input: { step?: unknown; day?: unknown; note?: unknown; cause?: unknown }): Promise<DeliveryException> {
+    const companyId = actor.companyID;
+    const now = new Date();
+    const x = cleanNextStep(input, businessDay(now));
+    const cause = cleanPromiseCause(input.cause);
+    const e = await this.load(companyId, id);
+    if (e.kind !== "FAILED_DELIVERY") throw APIError.failedPrecondition("Only a failed delivery is asked what happens next");
+    if (e.closedAt) throw APIError.failedPrecondition("The exception is closed");
+    const { c } = await consignmentService.load(companyId, e.consignmentId);
+    if (c.cancelledAt) throw APIError.failedPrecondition("The consignment is cancelled");
+    if (c.deliveredAt) throw APIError.failedPrecondition("The goods are delivered");
+    if (c.returned && x.step !== "RETURN") throw APIError.failedPrecondition("The goods are on their way back to the sender: a manager undoes the return first");
+    const write = async (tx: Tx, by: string) => {
+      const nextStep = { ...x, at: now.toISOString(), by };
+      const row = await exceptionRepository.update(tx, companyId, e.id, { nextStep }, { version: e.version, open: true });
+      if (!row) throw APIError.aborted(EXCEPTION_CONFLICT);
+      await appendEvent(tx, companyId, {
+        kind: "exception_next_step",
+        consignmentId: c.id,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: {
+          changes: { nextStep: { before: e.nextStep ?? null, after: nextStep } },
+          summary: `${exceptionLineText(e)}, what next: ${nextStepText(x)}${x.note ? `: ${x.note}` : ""}`,
+          facts: { exceptionId: e.id, step: x.step, day: x.day },
+        },
+      });
+    };
+    if (x.step === "RETURN" && c.scope === "FTL" && !c.returned) {
+      await consignmentService.returnToSender(actor, c.id, x.note, write);
+    } else {
+      const by = await userName(actor.userID);
+      await inTx(async (tx) => {
+        // The job's consignments before the exception, as every write of both.
+        await lockJob(tx, companyId, c.shipmentId);
+        // An estimate (LTL before its gate-in) follows the booking and is not moved.
+        const later = !!x.day && !!c.promisedDate && x.day > c.promisedDate && promiseIsFinal(c.scope, c.serviceLevel, c.promisedFinal, c.promisedDate);
+        if (later) await consignmentService.movePromiseInTx(tx, actor, c, x.day!, x.note.length >= 3 ? x.note : "The delivery failed, it is delivered again", cause, by);
+        await write(tx, by);
+      });
+      await deliverDue(c.id);
+    }
+    return exceptionItem(await this.load(companyId, id));
   }
 
   /** Any user, once decided. The job's Billing is settled again (this may have been the last open exception). */

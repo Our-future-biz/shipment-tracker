@@ -2,13 +2,13 @@ import { addDays, businessDay } from "../../../lib/businessDate";
 import { attentionSignal, cockpitCard, rankRow, urgentSignal, type CockpitSignal, type RankedRow } from "../../../lib/cockpit";
 import { previousWorkingDay } from "../../../lib/workingDays";
 import type { FuelIndexMonth, HaulierIssueCode, HaulierListItem, TariffScope } from "../interfaces/interfaces";
-import type { TruckingHaulierRow, TruckingHaulierRows, TruckingHaulierSignal, TruckingOpenWork } from "../interfaces/managers.interfaces";
+import type { TruckingHaulierDependence, TruckingHaulierRow, TruckingHaulierRows, TruckingHaulierSignal, TruckingOpenWork } from "../interfaces/managers.interfaces";
 import type { OpenWorkItem } from "../repositories/haulierOpenWork.repository";
 import { formatDay } from "./format";
 import { monthName } from "./managersMoney";
 import { fuelIndexFor } from "./rateEngine";
 import type { ListEnding } from "./truckingBell";
-import { ENDED_SHOWN_DAYS, ENDS_SOON_DAYS, ENDS_URGENT_DAYS, FUEL_WORKING_DAYS, GAP_DAYS, GAP_TIMES, SCORE } from "./managersLimits";
+import { DEPENDENCE_PERCENT, ENDED_SHOWN_DAYS, ENDS_SOON_DAYS, ENDS_URGENT_DAYS, FUEL_WORKING_DAYS, GAP_DAYS, GAP_TIMES, SCORE } from "./managersLimits";
 
 // Trucking → Managers, the Hauliers and prices tab (Council Outlay 16, step 6): which haulier, buy list, fuel index or
 // lane needs a manager, and how urgently. Pure; its limits are lib/managersLimits. A haulier we neither use nor owe, with
@@ -228,6 +228,29 @@ export const vatRunItem = (run: { lastRunAt: Date; failed: boolean } | null, tod
         order: "",
       }
     : null;
+
+const LANES_NAMED = 20;
+
+/** The share of the biggest haulier, and the lanes one haulier drives alone; null when nothing cost anything. */
+export function haulierDependence(
+  spend: readonly { haulierId: string; haulierName: string; costCzk: number }[],
+  lanes: readonly { scope: TariffScope; postcode: string; haulierId: string; haulierName: string; deliveries: number }[],
+  nameOf: (id: string) => string | undefined,
+): TruckingHaulierDependence | null {
+  const total = spend.reduce((sum, h) => sum + h.costCzk, 0);
+  const top = [...spend].sort((a, b) => b.costCzk - a.costCzk || a.haulierId.localeCompare(b.haulierId))[0];
+  if (!top || total <= 0) return null;
+  const share = (top.costCzk / total) * 100;
+  const alone = [...lanes].sort((a, b) => b.deliveries - a.deliveries || a.postcode.localeCompare(b.postcode));
+  return {
+    haulierId: top.haulierId,
+    name: nameOf(top.haulierId) ?? top.haulierName,
+    percent: Math.floor(share),
+    high: share > DEPENDENCE_PERCENT,
+    lanes: alone.slice(0, LANES_NAMED).map(({ haulierName, ...l }) => ({ ...l, name: nameOf(l.haulierId) ?? haulierName })),
+    lanesTotal: alone.length,
+  };
+}
 
 /** The most rows a card carries; its count is always the whole. */
 export const HAULIER_ROW_LIMIT = 200;

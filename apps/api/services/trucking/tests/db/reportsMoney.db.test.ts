@@ -124,3 +124,25 @@ describe("the Reports' money of a delivered booking", () => {
     expect(await trend(scope(company, { [ftl.id]: 1_200, [partner!.id]: 1_000 }))).toMatchObject({ costCzk: 11_800, sellCzk: 21_000 });
   });
 });
+
+describe("dependence on one haulier (Owl Council 4, K32)", () => {
+  it("adds up what each haulier cost, and finds the destinations only one drove, full truck and LTL apart", async () => {
+    const [company, bravo, delta] = [randomUUID(), randomUUID(), randomUUID()];
+    const deliver = async (haulier: string, postcode: string, over: Partial<NewTruckingConsignmentRecord> = {}) => {
+      const t = await trip(company, { haulierCustomerId: haulier });
+      const c = await consignment(company, { tripId: t.id, delivery: { ...stopOf("DELIVERY"), postcode }, ...over });
+      await db.insert(truckingLegTable).values({ companyId: company, consignmentId: c.id, tripId: t.id, kind: "DIRECT", status: "DONE" });
+    };
+    for (const pc of ["602 00", "60200", "60200", "70030", "70030", "70030", "30100", "30100"]) await deliver(bravo, pc);
+    await deliver(delta, "70030");
+    // Another company's, and one delivered before the period.
+    await consignment(randomUUID());
+    await deliver(delta, "60200", { deliveredAt: new Date("2026-10-24T14:00:00Z") });
+    const { spend, lanes } = await reportsRepository.haulierSpend(scope(company), 3);
+    expect(spend.sort((a, b) => b.costCzk - a.costCzk)).toEqual([
+      { haulierId: bravo, haulierName: "Bravo", costCzk: 80_000 },
+      { haulierId: delta, haulierName: "Bravo", costCzk: 10_000 },
+    ]);
+    expect(lanes).toEqual([{ scope: "FTL", postcode: "60200", haulierId: bravo, haulierName: "Bravo", deliveries: 3 }]);
+  });
+});

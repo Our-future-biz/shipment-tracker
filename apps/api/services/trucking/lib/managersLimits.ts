@@ -105,6 +105,12 @@ export const GAP_DAYS = 7;
 export const SCORE_DAYS = 30;
 export const SCORE = { accepted: 80, onTime: 90, letDown: 2, least: 3 };
 
+/** What went to one haulier is read for this many days; above this share of it we depend on it (Owl Council 4, K32). */
+export const SPEND_DAYS = 90;
+export const DEPENDENCE_PERCENT = 40;
+/** A lane is driven by one haulier only when all of at least this many deliveries were its. */
+export const LANE_LEAST = 3;
+
 // ---- the audit line and the job updates --------------------------------------------------------------
 
 export const AUDIT_DAYS = 7;
@@ -152,4 +158,7 @@ export const managersLimits = (): TruckingManagersLimits => ({
   scoreOnTime: SCORE.onTime,
   scoreLetDown: SCORE.letDown,
   scoreLeast: SCORE.least,
+  spendDays: SPEND_DAYS,
+  dependencePercent: DEPENDENCE_PERCENT,
+  laneLeast: LANE_LEAST,
 });
