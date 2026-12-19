@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api";
 import { INVOICE_KEYS } from "./useInvoiceQueue";
 import { invoicingKey } from "./useInvoicing";
@@ -70,10 +72,10 @@ export const useInvoiceChangeRequests = () => {
 /** The bell: requests waiting, for a manager, and answers (expired ones too) to what the user asked. */
 export const useInvoiceChangeRequestBell = () => {
   const queryClient = useQueryClient();
+  useBellBeat(invoiceChangeRequestKeys.forMe, 30_000);
   const query = useQuery({
     queryKey: invoiceChangeRequestKeys.forMe,
-    queryFn: () => api.invoicing.invoiceChangeRequestForMe(),
-    refetchInterval: 30_000,
+    queryFn: () => bellRead("invoiceChanges", () => api.invoicing.invoiceChangeRequestForMe()),
   });
   const seen = useMutation({
     mutationFn: (ids: string[]) => api.invoicing.invoiceChangeRequestSeen({ ids }),

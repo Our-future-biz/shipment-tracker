@@ -3,6 +3,8 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api";
 import { approvalStatusChanged } from "@/app/sales/_lib/supplierApproval";
 import { invalidateTruckingApprovals } from "./truckingRefresh";
@@ -18,17 +20,17 @@ export const supplierApprovalKeys = { all: ["supplier-approvals"] as const };
 
 export const useSupplierApprovals = ({ enabled = true }: { enabled?: boolean } = {}) => {
   const queryClient = useQueryClient();
+  useBellBeat(supplierApprovalKeys.all, 60_000, enabled);
   const query = useQuery({
     queryKey: supplierApprovalKeys.all,
     queryFn: async () => {
-      const approvals = (await api.customers.supplierApprovalList()).approvals;
+      const approvals = (await bellRead("supplierApprovals", () => api.customers.supplierApprovalList())).approvals;
       // An answer (or a supplier added, or a decline taken back) seen here first: the Customer Database
       // lists - the pickers and a quote's lines - are read again, so they say the same. Once per read,
       // however many fields use the list.
       if (approvalStatusChanged(queryClient.getQueryData<SupplierApprovalItem[]>(supplierApprovalKeys.all), approvals)) refreshCustomerLists(queryClient);
       return approvals;
     },
-    refetchInterval: 60_000,
     enabled,
   });
   const refresh = () => {

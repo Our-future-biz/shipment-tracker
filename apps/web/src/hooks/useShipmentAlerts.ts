@@ -3,6 +3,8 @@
 import { useCallback, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api/client";
 import { useShipmentAttachments, type AttachmentItem } from "@/hooks/useShipmentAttachments";
 import { remeasureInformedKey } from "@/lib/informOperations";
@@ -58,10 +60,10 @@ const CUSTOMS_VERDICTS_KEY = ["customs-verdict-notices"] as const;
  */
 export const useCustomsVerdictNotices = () => {
   const queryClient = useQueryClient();
+  useBellBeat(CUSTOMS_VERDICTS_KEY, 30_000);
   const query = useQuery({
     queryKey: CUSTOMS_VERDICTS_KEY,
-    queryFn: async () => (await api.shipments.customsVerdictNotices()).verdicts,
-    refetchInterval: 30_000,
+    queryFn: async () => (await bellRead("customsVerdicts", () => api.shipments.customsVerdictNotices())).verdicts,
   });
   const seen = useMutation({
     mutationFn: (shipmentId: string) => api.shipments.alertMarkRead(shipmentId),

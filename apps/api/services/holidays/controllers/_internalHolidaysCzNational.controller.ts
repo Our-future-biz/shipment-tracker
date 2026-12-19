@@ -20,6 +20,6 @@ interface HolidaysCzNationalResponse {
 export const _internalHolidaysCzNational = api(
   { expose: false, auth: true, method: "GET", path: "/internal/holidays/cz-national" },
   async (req: HolidaysCzNationalRequest): Promise<HolidaysCzNationalResponse> => {
-    return { dates: await holidaysService.czNationalDates(getAuthData()!.companyID, req.from, req.to) };
+    return { dates: await holidaysService.nationalDates(getAuthData()!.companyID, "CZ", req.from, req.to) };
   },
 );

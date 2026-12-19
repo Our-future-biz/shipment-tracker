@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api/client";
 
 export type CustomsOfficeRequestItem = interfaces.CustomsOfficeRequestItem;
@@ -66,10 +68,10 @@ export const useCustomsOfficeApprovals = () => {
 /** The bell: the answers to the signed-in user's own requests. */
 export const useCustomsOfficeAnswers = () => {
   const queryClient = useQueryClient();
+  useBellBeat(keys.answers, 30_000);
   const query = useQuery({
     queryKey: keys.answers,
-    queryFn: async () => (await api.shipments.customsOfficeRequestAnswers()).answers,
-    refetchInterval: 30_000,
+    queryFn: async () => (await bellRead("customsOfficeAnswers", () => api.shipments.customsOfficeRequestAnswers())).answers,
   });
   const seen = useMutation({
     mutationFn: (id: string) => api.shipments.customsOfficeRequestSeen(id),

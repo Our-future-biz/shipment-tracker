@@ -37,6 +37,7 @@ const BROWSER = typeof globalThis === "object" && ("window" in globalThis);
 export default class Client {
     public readonly auth: auth.ServiceClient
     public readonly automation: automation.ServiceClient
+    public readonly bell: bell.ServiceClient
     public readonly customers: customers.ServiceClient
     public readonly extraction: extraction.ServiceClient
     public readonly fx: fx.ServiceClient
@@ -65,6 +66,7 @@ export default class Client {
         const base = new BaseClient(this.target, this.options)
         this.auth = new auth.ServiceClient(base)
         this.automation = new automation.ServiceClient(base)
+        this.bell = new bell.ServiceClient(base)
         this.customers = new customers.ServiceClient(base)
         this.extraction = new extraction.ServiceClient(base)
         this.fx = new fx.ServiceClient(base)
@@ -602,6 +604,38 @@ export namespace automation {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/automation/trigger`, JSON.stringify(params))
             return await resp.json() as controllers.AutomationTriggerResponse
+        }
+    }
+}
+
+/**
+ * The bell in the top bar: one read in place of one per kind of notice (Owl Council 4, step 8). It keeps
+ * no data: each part is the owning service's own endpoint, asked as the signed-in user.
+ * A warehouse account (role "warehouse") works in Warehouse only: lib/warehouseRole.
+ */
+export namespace bell {
+
+    export class ServiceClient {
+        private baseClient: BaseClient
+
+        constructor(baseClient: BaseClient) {
+            this.baseClient = baseClient
+            this.bellRead = this.bellRead.bind(this)
+        }
+
+        /**
+         * What the bell shows, in one read (Owl Council 4, step 8). Every part is asked of its own endpoint as the
+         * signed-in user, so who may see what stays decided there; one that fails leaves the others standing.
+         */
+        public async bellRead(params: controllers.BellReadRequest): Promise<controllers.BellReadResponse> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                parts: params.parts,
+            })
+
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/bell`, undefined, {query})
+            return await resp.json() as controllers.BellReadResponse
         }
     }
 }
@@ -9154,6 +9188,17 @@ export namespace warehouse {
 }
 
 export namespace controllers {
+    export interface BellReadRequest {
+        /**
+         * The parts to read, comma separated: "shipmentMentions,noticeboard"
+         */
+        parts: string
+    }
+
+    export interface BellReadResponse {
+        parts: interfaces.BellPart[]
+    }
+
     export interface AbsenceCreateRequest {
         /**
          * Who is away; left out: the caller. Somebody else's only for a manager, an admin or a superadmin.
@@ -17041,6 +17086,25 @@ export namespace geo {
 }
 
 export namespace interfaces {
+    export interface BellPart {
+        /**
+         * As asked for ("shipmentMentions")
+         */
+        part: string
+
+        /**
+         * The answer of the part's own endpoint; left out when it failed
+         */
+        data?: any
+
+        /**
+         * Why it failed, as that endpoint's error code ("permission_denied"); "not_found": no such part
+         */
+        code?: string
+
+        message?: string
+    }
+
     /**
      * An export's file built again from its recorded documents, the same bytes as recorded ("Download again").
      */

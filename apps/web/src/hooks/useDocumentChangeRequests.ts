@@ -3,6 +3,8 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api/client";
 import { fileToBase64 } from "@/lib/files";
 import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
@@ -80,10 +82,10 @@ export const useDocumentChangeApprovals = () => {
 /** The bell: the answers to the signed-in user's own requests. */
 export const useDocumentChangeAnswers = () => {
   const queryClient = useQueryClient();
+  useBellBeat(keys.answers, 30_000);
   const query = useQuery({
     queryKey: keys.answers,
-    queryFn: async () => (await api.shipments.documentChangeRequestAnswers()).answers,
-    refetchInterval: 30_000,
+    queryFn: async () => (await bellRead("documentChangeAnswers", () => api.shipments.documentChangeRequestAnswers())).answers,
   });
   const seen = useMutation({
     mutationFn: (id: string) => api.shipments.documentChangeRequestSeen(id),

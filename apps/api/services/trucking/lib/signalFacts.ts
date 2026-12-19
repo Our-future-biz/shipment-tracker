@@ -18,6 +18,7 @@ export interface ReadFacts {
   runs?: readonly RunFacts[];
   freeMinutes?: number;
   redeliveryAt?: Date;
+  closedStops?: readonly string[];
   /** Since when its margin waits for a manager */
   marginAskedAt?: Date;
 }

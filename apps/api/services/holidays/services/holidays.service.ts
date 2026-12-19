@@ -53,13 +53,14 @@ class HolidaysService {
     return { added: fresh.length, skipped };
   }
 
-  // The company's uploaded national Czech holidays (country code CZ, no regions) as single
+  // The company's uploaded national holidays of a country (ISO code, no regions) as single
   // yyyy-mm-dd days within from..to, sorted and without repeats. Callers add them to the
-  // statutory calendar in lib/workingDays.ts, which already knows the days set by law.
-  async czNationalDates(companyId: string, from: string, to: string): Promise<string[]> {
+  // statutory calendar in lib/workingDays.ts, which already knows the Czech and Slovak days set by law.
+  async nationalDates(companyId: string, countryCode: string, from: string, to: string): Promise<string[]> {
+    if (!/^[A-Z]{2}$/.test(countryCode)) throw APIError.invalidArgument("The country must be a two-letter code (e.g. SK)");
     if (!isRealYmd(from) || !isRealYmd(to)) throw APIError.invalidArgument("From and to must be real dates (YYYY-MM-DD)");
     if (from > to) throw APIError.invalidArgument("From must not be after to");
-    const rows = await publicHolidayRepository.listCzNationalOverlapping(companyId, from, to);
+    const rows = await publicHolidayRepository.listNationalOverlapping(companyId, countryCode, from, to);
     const dates = new Set<string>();
     for (const r of rows) {
       if (!r.nationalStart) continue;

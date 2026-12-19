@@ -3,6 +3,8 @@
 import { useCallback } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { controllers } from "@/lib/api/client";
 import { invalidateInvoicingDerived } from "./useInvoiceQueue";
 
@@ -89,7 +91,8 @@ export function ratesReadState(query: { data: unknown; isLoading: boolean; error
 
 /** ČNB fixings still missing after the 16:00 pull (admins only). */
 export function useFxAlerts(enabled: boolean) {
-  return useQuery({ queryKey: FX_KEYS.alerts, queryFn: () => api.fx.fxAlerts(), enabled, refetchInterval: 60_000 });
+  useBellBeat(FX_KEYS.alerts, 60_000, enabled);
+  return useQuery({ queryKey: FX_KEYS.alerts, queryFn: () => bellRead("fxAlerts", () => api.fx.fxAlerts()), enabled });
 }
 
 /** The ČNB rates a job uses: locked at ATA / ATD, provisional by ETA / ETD until then. */

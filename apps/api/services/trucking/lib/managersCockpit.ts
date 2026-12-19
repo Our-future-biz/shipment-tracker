@@ -42,6 +42,7 @@ export const COCKPIT_PLACE: Readonly<Record<ConsignmentSignalKind, Place | null>
   planned_late: { signal: "late", rank: 31 },
   slot_missed: { signal: "late", rank: 31 },
   delivery_unstamped: { signal: "late", rank: 33 },
+  stop_closed: { signal: "toComplete", rank: 59 },
   notice_due: { signal: "noticeDue", rank: 35 },
   failed_delivery: { signal: "exceptions", rank: 40 },
   exception_open: { signal: "exceptions", rank: 41 },

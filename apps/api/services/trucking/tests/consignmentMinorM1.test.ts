@@ -8,7 +8,7 @@ vi.mock("~encore/clients", () => ({
   customers: { customerGet: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) },
   shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn(), _internalShipmentRoadRetire: vi.fn() },
   quotes: { salesQuoteGet: vi.fn() },
-  holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
+  holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })), _internalHolidaysNational: vi.fn(async () => ({ dates: [] })) },
   // The warehouse's exceptions of a job (none, unless a test says so).
   warehouse: {
     _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] as unknown[] })),

@@ -1,7 +1,7 @@
 # Shipment Tracker
 
 A freight-forwarding app for Czech forwarders:
-- **Backend:** an Encore.ts app in `apps/api`, with 14 services, one Postgres database per service, and Drizzle ORM.
+- **Backend:** an Encore.ts app in `apps/api`, with 15 services, one Postgres database per service (none for `extraction` and `bell`), and Drizzle ORM.
 - **Frontend:** a Next.js 15 app in `apps/web`.
 - **Multi-tenant:** every row belongs to exactly one company.
 

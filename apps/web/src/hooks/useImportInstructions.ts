@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import { shipmentDetailKey } from "@/hooks/useShipment";
 import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
 import type { interfaces } from "@/lib/api/client";
@@ -32,6 +34,7 @@ export const useImportInstructions = (shipmentId: string, { enabled = true }: { 
 
 /** The completed forms waiting for the user: the bell. */
 export const useImportInstructionsWaiting = () => {
-  const query = useQuery({ queryKey: WAITING_KEY, queryFn: async () => (await api.shipments.importInstructionsWaiting()).waiting, refetchInterval: 60_000 });
+  useBellBeat(WAITING_KEY, 60_000);
+  const query = useQuery({ queryKey: WAITING_KEY, queryFn: async () => (await bellRead("importInstructions", () => api.shipments.importInstructionsWaiting())).waiting });
   return { waiting: query.data ?? [] };
 };

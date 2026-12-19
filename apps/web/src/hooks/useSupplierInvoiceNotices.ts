@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api";
 import { supplierInvoiceKeys } from "./supplierInvoiceKeys";
 
@@ -15,10 +17,10 @@ export type PayableNotice = interfaces.PayableNoticeItem;
  */
 export const useSupplierInvoiceNotices = () => {
   const queryClient = useQueryClient();
+  useBellBeat(supplierInvoiceKeys.forMe, 30_000);
   const query = useQuery({
     queryKey: supplierInvoiceKeys.forMe,
-    queryFn: () => api.invoicing.supplierInvoiceForMe(),
-    refetchInterval: 30_000,
+    queryFn: () => bellRead("supplierInvoices", () => api.invoicing.supplierInvoiceForMe()),
   });
   // Opened from the bell: the server stops listing it, so the bell reads the list again.
   const seen = useMutation({

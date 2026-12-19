@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import { truckingKeys } from "./truckingKeys";
 
 export type TruckingBellNotice = Awaited<ReturnType<typeof api.trucking.truckingBell>>["notices"][number];
@@ -16,10 +18,10 @@ const NO_NOTICES: TruckingBellNotice[] = [];
  */
 export function useTruckingBell() {
   const queryClient = useQueryClient();
+  useBellBeat(BELL_KEY, 60_000);
   const query = useQuery({
     queryKey: BELL_KEY,
-    queryFn: async () => (await api.trucking.truckingBell()).notices,
-    refetchInterval: 60_000,
+    queryFn: async () => (await bellRead("truckingNotices", () => api.trucking.truckingBell())).notices,
   });
   const read = useMutation({
     mutationFn: (ids: string[]) => api.trucking.truckingBellRead({ ids }),

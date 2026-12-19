@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api";
 
 export type WarehouseInquiryItem = interfaces.QuoteWarehouseInquiryItem;
@@ -43,10 +45,10 @@ export const useWarehouseInquiries = ({ enabled = true }: { enabled?: boolean } 
 /** The bell: answers to the signed-in user's own questions, not opened yet. */
 export const useWarehouseInquiryAnswers = () => {
   const queryClient = useQueryClient();
+  useBellBeat(warehouseInquiryKeys.answers, 30_000);
   const query = useQuery({
     queryKey: warehouseInquiryKeys.answers,
-    queryFn: async () => (await api.quotes.salesQuoteWarehouseInquiryAnswers()).answers,
-    refetchInterval: 30_000,
+    queryFn: async () => (await bellRead("warehouseAnswers", () => api.quotes.salesQuoteWarehouseInquiryAnswers())).answers,
   });
   const seen = useMutation({
     mutationFn: ({ quoteNumber, inquiryId }: { quoteNumber: string; inquiryId: string }) => api.quotes.salesQuoteWarehouseInquirySeen(quoteNumber, { inquiryId }),

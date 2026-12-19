@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api";
 import { salesManagersKeys } from "@/hooks/salesQueryKeys";
 
@@ -92,10 +94,10 @@ export const useMarginInquiries = ({ enabled = true }: { enabled?: boolean } = {
 /** The bell: questions the user is told about, and answers to their questions or their quotes. */
 export const useMarginInquiryBell = () => {
   const queryClient = useQueryClient();
+  useBellBeat(marginInquiryKeys.forMe, 30_000);
   const query = useQuery({
     queryKey: marginInquiryKeys.forMe,
-    queryFn: () => api.quotes.salesQuoteMarginInquiryForMe(),
-    refetchInterval: 30_000,
+    queryFn: () => bellRead("marginInquiries", () => api.quotes.salesQuoteMarginInquiryForMe()),
   });
   const seen = useMutation({
     mutationFn: (ids: string[]) => api.quotes.salesQuoteMarginInquirySeen({ ids }),

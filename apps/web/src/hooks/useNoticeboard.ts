@@ -2,6 +2,8 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { controllers, services } from "@/lib/api";
 import { fileToDataUrl } from "@/lib/files";
 
@@ -18,7 +20,8 @@ const NO_ANNOUNCEMENTS: Announcement[] = [];
 export const useNoticeboard = () => {
   const qc = useQueryClient();
   // Polled so a colleague's new notice reaches the bell and the boards without a reload.
-  const query = useQuery({ queryKey: KEY, queryFn: () => api.auth.announcementList(), refetchInterval: 15000 });
+  useBellBeat(KEY, 15_000);
+  const query = useQuery({ queryKey: KEY, queryFn: () => bellRead("noticeboard", () => api.auth.announcementList()) });
   const invalidate = () => qc.invalidateQueries({ queryKey: KEY });
 
   const create = useMutation({

@@ -2,6 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { handoversForMeKey } from "./warehouseKeys";
 
@@ -15,11 +17,11 @@ export const asksHandovers = (user: { role: string } | null | undefined): boolea
  */
 export function useWarehouseHandovers() {
   const { user } = useAuth();
+  useBellBeat(handoversForMeKey, 60_000, asksHandovers(user));
   const { data } = useQuery({
     queryKey: handoversForMeKey,
-    queryFn: () => api.warehouse.warehouseHandoversForMe(),
+    queryFn: () => bellRead("warehouseHandovers", () => api.warehouse.warehouseHandoversForMe()),
     enabled: asksHandovers(user),
-    refetchInterval: 60_000,
   });
   return { shipmentUpdatesFailed: data?.shipmentUpdatesFailed ?? 0, truckingFailed: data?.truckingFailed ?? 0 };
 }

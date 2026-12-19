@@ -246,7 +246,7 @@ class TripService {
       buy = await manualSnapshot(price.total, price.currency, price.reason, c.serviceLevel, c.pickupDate);
     }
     // D+N of an FTL counts from the planned pick-up date; Express fixed date keeps the day agreed at booking (Q13).
-    const promisedDate = await consignmentService.promiseFor(companyId, c.serviceLevel, c.pickupDate, c.pickupTime, c.promisedDate);
+    const promisedDate = await consignmentService.promiseFor(companyId, c, c.serviceLevel, c.pickupDate, c.pickupTime, c.promisedDate);
     const belowFloor = marginOf(c.sellCzk, buy.totalCzk, settings.marginFloor).belowFloor;
     const by = await userName(actor.userID);
     // Counted again from the planned pick-up: a different day is a move of the first promise (D11).

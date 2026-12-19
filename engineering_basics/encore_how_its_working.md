@@ -10,7 +10,7 @@ Related: [Service Architecture](service_architecture_patterns.md), [Code Standar
 
 | Encore primitive | Import | In this app |
 |---|---|---|
-| Service | `new Service("…")` from `encore.dev/service` | 14 services, one `encore.service.ts` each in `apps/api/services/<name>/` |
+| Service | `new Service("…")` from `encore.dev/service` | 15 services, one `encore.service.ts` each in `apps/api/services/<name>/` |
 | API endpoint | `api(...)`, `api.raw(...)` from `encore.dev/api` | about 970 endpoints in about 430 controller files |
 | Auth handler + gateway | `authHandler`, `Gateway` | `apps/api/lib/auth.handler.ts` |
 | SQL database | `new SQLDatabase("…")` from `encore.dev/storage/sqldb` | one per service (14; extraction has none), used through Drizzle |

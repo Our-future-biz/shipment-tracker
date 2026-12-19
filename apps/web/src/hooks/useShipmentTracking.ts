@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import { useToast } from "@/lib/toast";
 import type { interfaces } from "@/lib/api/client";
 import { invalidateSailingNotices } from "./useCoLoadingServices";
@@ -38,10 +40,10 @@ const BELL_KEY = ["tracking-bell"] as const;
 
 /** The bell: moved dates, dates to confirm, and what the customer was told that no longer holds. */
 export function useTrackingBell() {
+  useBellBeat(BELL_KEY, 30_000);
   const query = useQuery({
     queryKey: BELL_KEY,
-    queryFn: async () => (await api.shipments.trackingBellNotices()).notices,
-    refetchInterval: 30_000,
+    queryFn: async () => (await bellRead("trackingNotices", () => api.shipments.trackingBellNotices())).notices,
   });
   return { notices: query.data ?? [], hasLoaded: query.data !== undefined };
 }

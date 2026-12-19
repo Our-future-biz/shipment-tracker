@@ -15,11 +15,11 @@ apps/web (Next, browser)
 Encore gateway ── auth handler (lib/auth.handler.ts) ── AuthData { userID, companyID, role, ... }
       │
       ▼
-14 Encore services  (auth, customers, shipments, quotes, sales, invoicing, trucking, tariffs,
-                     fx, holidays, warehouse, loadingPlanner, automation,
+15 Encore services  (auth, customers, shipments, quotes, sales, invoicing, trucking, tariffs,
+                     fx, holidays, warehouse, loadingPlanner, automation, bell,
                      extraction)
       │   each: controllers → services → repositories → its own Postgres database
-      │         (extraction has none)
+      │         (extraction and bell have none)
       │
       ├── calls each other through ~encore/clients (typed, internal, carries the user)
       ├── publishes and subscribes to Pub/Sub topics

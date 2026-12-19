@@ -9,7 +9,7 @@ vi.mock("~encore/clients", () => ({
   customers: { customerGet: vi.fn(), _internalHaulierList: vi.fn(async () => ({ hauliers: [{ id: "00000000-0000-0000-0000-0000000000a2", companyName: "Gama Partner" }] })) },
   shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn() },
   quotes: { salesQuoteGet: vi.fn() },
-  holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
+  holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })), _internalHolidaysNational: vi.fn(async () => ({ dates: [] })) },
   warehouse: { _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] })) },
   invoicing: { invoiceProfileGet: vi.fn(async () => Promise.reject(new Error("no profile"))) },
   sales: { prefGet: vi.fn(async () => Promise.reject(new Error("no prefs"))) },

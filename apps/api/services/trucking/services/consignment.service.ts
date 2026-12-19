@@ -4,6 +4,8 @@ import { cleanStopTimes } from "../lib/stopTimes";
 import { sameValue, stableJson } from "../lib/sameValue";
 import { returnStop, type ReturnRecord } from "../lib/tripCharges";
 import { czHolidays } from "../lib/czHolidays";
+import type { Lane } from "../lib/stopDays";
+import { stopDaysOff } from "../lib/stopHolidays";
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers, quotes, shipments, warehouse } from "~encore/clients";
@@ -752,15 +754,13 @@ class ConsignmentService {
    * The promised delivery date of a level for a pick-up (D+N in working days); null without a level.
    * Express fixed date: `fixedDate`, the day agreed at booking (Q13).
    */
-  async promiseFor(companyId: string, level: ServiceLevelCode | null, pickupDate: string, pickupTime: string | null, fixedDate: string | null = null): Promise<string | null> {
+  async promiseFor(companyId: string, lane: Lane, level: ServiceLevelCode | null, pickupDate: string, pickupTime: string | null, fixedDate: string | null = null): Promise<string | null> {
     if (!level) return null;
     if (level === FIXED_LEVEL) return fixedDate;
-    const [settings, extra] = await Promise.all([
-      settingsService.get(companyId),
-      czHolidays(companyId, pickupDate, addDays(pickupDate, HOLIDAY_WINDOW_DAYS)),
-    ]);
+    const to = addDays(pickupDate, HOLIDAY_WINDOW_DAYS);
+    const [settings, extra, stops] = await Promise.all([settingsService.get(companyId), czHolidays(companyId, pickupDate, to), stopDaysOff(companyId, lane, pickupDate, to)]);
     const setting = settings.serviceLevels.find((l) => l.code === level);
-    return setting ? promise(setting, pickupDate, pickupTime, "FTL", extra).promisedDate : null;
+    return setting ? promise(setting, pickupDate, pickupTime, "FTL", extra, stops).promisedDate : null;
   }
 
   /**
@@ -795,7 +795,7 @@ class ConsignmentService {
       sell,
       estBuyCzk: await this.cheapestBuy(companyId, customerId, f),
       serviceLevel: f.serviceLevel,
-      promisedDate: await this.promiseFor(companyId, f.serviceLevel, f.pickupDate, f.pickupTime),
+      promisedDate: await this.promiseFor(companyId, f, f.serviceLevel, f.pickupDate, f.pickupTime),
       chargeableKg: null,
     };
   }
@@ -815,7 +815,7 @@ class ConsignmentService {
       notPriced: why,
       estBuyCzk,
       serviceLevel: level,
-      promisedDate: await this.promiseFor(companyId, level, f.pickupDate, f.pickupTime),
+      promisedDate: await this.promiseFor(companyId, f, level, f.pickupDate, f.pickupTime),
       chargeableKg: null,
     });
     if (!level || !bothCz(f)) return none(INTERNAL_NEEDS_TARIFF);
@@ -941,7 +941,7 @@ class ConsignmentService {
       },
       estBuyCzk: rp.buy?.totalCzk ?? null,
       serviceLevel: level,
-      promisedDate: await this.promiseFor(companyId, level, f.pickupDate, f.pickupTime),
+      promisedDate: await this.promiseFor(companyId, f, level, f.pickupDate, f.pickupTime),
       chargeableKg: null,
       quoteNumber: quote.quoteNumber,
       quote,
@@ -1015,15 +1015,13 @@ class ConsignmentService {
   }
 
   /** The promised date counted from a confirmed gate-in for a level; `fallback` when the level gives none. */
-  async promiseFromGateIn(companyId: string, level: ServiceLevelCode | null, gateInAt: Date, fallback: string | null): Promise<string | null> {
+  async promiseFromGateIn(companyId: string, lane: Lane, level: ServiceLevelCode | null, gateInAt: Date, fallback: string | null): Promise<string | null> {
     if (!level) return fallback;
     const day = businessDay(gateInAt);
-    const [settings, extra] = await Promise.all([
-      settingsService.get(companyId),
-      czHolidays(companyId, day, addDays(day, HOLIDAY_WINDOW_DAYS)),
-    ]);
+    const to = addDays(day, HOLIDAY_WINDOW_DAYS);
+    const [settings, extra, stops] = await Promise.all([settingsService.get(companyId), czHolidays(companyId, day, to), stopDaysOff(companyId, lane, day, to)]);
     const setting = settings.serviceLevels.find((l) => l.code === level) ?? null;
-    return ltlPromise(setting, gateInAt, day, extra)?.promisedDate ?? fallback;
+    return ltlPromise(setting, gateInAt, day, extra, stops)?.promisedDate ?? fallback;
   }
 
   // ---- create / update ---------------------------------------------------------------------------
@@ -1265,13 +1263,15 @@ class ConsignmentService {
     const fixedMoved = level === FIXED_LEVEL && fixed !== c.promisedDate;
     // Away from Express fixed date: the job holds the old agreed day, so it learns the new promise too.
     const leftFixed = c.serviceLevel === FIXED_LEVEL && level !== FIXED_LEVEL;
-    const dateMoved = f.pickupDate !== c.pickupDate || f.pickupTime !== c.pickupTime || level !== c.serviceLevel || fixedMoved;
+    // Another country has other days off (K38).
+    const countryMoved = f.pickup.country !== c.pickup.country || f.delivery.country !== c.delivery.country;
+    const dateMoved = countryMoved || f.pickupDate !== c.pickupDate || f.pickupTime !== c.pickupTime || level !== c.serviceLevel || fixedMoved;
     // A plain agreed-price change is priced again for its costs only: the promised day stays as it is, as no job is
     // told of a new one (mock test run F2, m2). "Price again" or a moved date or level promises anew.
     const promisedAgain = (input.reprice && !afterPickup) || dateMoved;
-    let promisedDate = priced && promisedAgain ? priced.promisedDate : dateMoved ? await this.promiseFor(companyId, level, f.pickupDate, f.pickupTime, fixed) : c.promisedDate;
+    let promisedDate = priced && promisedAgain ? priced.promisedDate : dateMoved ? await this.promiseFor(companyId, f, level, f.pickupDate, f.pickupTime, fixed) : c.promisedDate;
     // LTL after the gate-in: the date counts from the confirmed gate-in (the level may have changed).
-    if (ltl && c.promisedFinal && c.gateInAt) promisedDate = level === c.serviceLevel ? c.promisedDate : await this.promiseFromGateIn(companyId, level, c.gateInAt, c.promisedDate);
+    if (ltl && c.promisedFinal && c.gateInAt) promisedDate = level === c.serviceLevel ? c.promisedDate : await this.promiseFromGateIn(companyId, f, level, c.gateInAt, c.promisedDate);
     const { marginFloor, hub } = await settingsService.get(companyId);
     const sell = priced?.sell ?? (flip && "sell" in flip.values ? (flip.values.sell ?? null) : c.sell);
     const estBuyCzk = priced ? priced.estBuyCzk : c.estBuyCzk;

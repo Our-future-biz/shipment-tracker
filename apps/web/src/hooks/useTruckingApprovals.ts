@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api";
 import { truckingKeys } from "./truckingKeys";
 import { invalidateAfterTruckingWrite, invalidateTruckingApprovals } from "./truckingRefresh";
@@ -24,14 +26,15 @@ const BELL_EVERY_MS = 5 * 60_000;
  */
 export function useTruckingApprovals({ enabled = true, bell = false }: { enabled?: boolean; bell?: boolean } = {}) {
   const queryClient = useQueryClient();
+  useBellBeat(truckingKeys.managersApprovalsBell(), BELL_EVERY_MS, enabled && bell);
   const query = useQuery({
     queryKey: bell ? truckingKeys.managersApprovalsBell() : truckingKeys.managersApprovals(),
     queryFn: async () => {
-      const { approvals } = await api.trucking.truckingManagersApprovals();
+      const { approvals } = await (bell ? bellRead("truckingApprovals", () => api.trucking.truckingManagersApprovals()) : api.trucking.truckingManagersApprovals());
       if (!bell) queryClient.setQueryData(truckingKeys.managersApprovalsBell(), approvals);
       return approvals;
     },
-    refetchInterval: bell ? BELL_EVERY_MS : PAGE_EVERY_MS,
+    refetchInterval: bell ? false : PAGE_EVERY_MS,
     staleTime: bell ? BELL_EVERY_MS : 0,
     enabled,
   });

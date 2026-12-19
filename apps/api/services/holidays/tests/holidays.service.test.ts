@@ -4,7 +4,7 @@ const repo = vi.hoisted(() => ({
   listAllForCompany: vi.fn(),
   insertMany: vi.fn(),
   softDeleteForCompany: vi.fn(),
-  listCzNationalOverlapping: vi.fn(),
+  listNationalOverlapping: vi.fn(),
 }));
 vi.mock("../repositories/publicHoliday.repository", () => ({ publicHolidayRepository: repo }));
 // The Encore runtime isn't loaded under vitest; APIError only needs to carry its message here.
@@ -73,24 +73,25 @@ describe("holidaysService.remove", () => {
   });
 });
 
-describe("holidaysService.czNationalDates", () => {
+describe("holidaysService.nationalDates", () => {
   it("spreads each holiday over its days, clipped to the range, sorted and without repeats", async () => {
-    repo.listCzNationalOverlapping.mockResolvedValue([
+    repo.listNationalOverlapping.mockResolvedValue([
       { nationalStart: "2026-12-31", nationalEnd: "2027-01-02" },
       { nationalStart: "2026-12-28", nationalEnd: null },
       { nationalStart: "2026-12-28", nationalEnd: "2026-12-28" },
       { nationalStart: null, nationalEnd: null },
     ]);
-    expect(await holidaysService.czNationalDates(COMPANY, "2026-12-01", "2027-01-01")).toEqual([
+    expect(await holidaysService.nationalDates(COMPANY, "SK", "2026-12-01", "2027-01-01")).toEqual([
       "2026-12-28",
       "2026-12-31",
       "2027-01-01",
     ]);
-    expect(repo.listCzNationalOverlapping).toHaveBeenCalledWith(COMPANY, "2026-12-01", "2027-01-01");
+    expect(repo.listNationalOverlapping).toHaveBeenCalledWith(COMPANY, "SK", "2026-12-01", "2027-01-01");
   });
 
   it("refuses dates that are not real or in the wrong order", async () => {
-    await expect(holidaysService.czNationalDates(COMPANY, "2026-02-31", "2026-03-01")).rejects.toThrow("real dates");
-    await expect(holidaysService.czNationalDates(COMPANY, "2026-03-02", "2026-03-01")).rejects.toThrow("after");
+    await expect(holidaysService.nationalDates(COMPANY, "SK", "2026-02-31", "2026-03-01")).rejects.toThrow("real dates");
+    await expect(holidaysService.nationalDates(COMPANY, "SK", "2026-03-02", "2026-03-01")).rejects.toThrow("after");
+    await expect(holidaysService.nationalDates(COMPANY, "Slovakia", "2026-03-01", "2026-03-02")).rejects.toThrow("two-letter");
   });
 });

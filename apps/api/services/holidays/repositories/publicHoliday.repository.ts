@@ -17,8 +17,8 @@ class PublicHolidayRepository extends TenantRepository<typeof publicHolidayTable
       .orderBy(asc(publicHolidayTable.country), asc(publicHolidayTable.nationalStart), asc(publicHolidayTable.regionalStart));
   }
 
-  // National (not regional) Czech holidays that overlap from..to, both yyyy-mm-dd.
-  async listCzNationalOverlapping(companyId: string, from: string, to: string): Promise<PublicHolidayRecord[]> {
+  // National (not regional) holidays of a country (ISO code) that overlap from..to, both yyyy-mm-dd.
+  async listNationalOverlapping(companyId: string, countryCode: string, from: string, to: string): Promise<PublicHolidayRecord[]> {
     return this.db
       .select()
       .from(publicHolidayTable)
@@ -26,7 +26,7 @@ class PublicHolidayRepository extends TenantRepository<typeof publicHolidayTable
         and(
           eq(publicHolidayTable.companyId, companyId),
           isNull(publicHolidayTable.deletedAt),
-          eq(publicHolidayTable.countryCode, "CZ"),
+          eq(publicHolidayTable.countryCode, countryCode),
           eq(publicHolidayTable.regions, ""),
           lte(publicHolidayTable.nationalStart, to),
           gte(sql`coalesce(${publicHolidayTable.nationalEnd}, ${publicHolidayTable.nationalStart})`, from),

@@ -1,5 +1,7 @@
 import log from "encore.dev/log";
 import { czHolidays } from "../lib/czHolidays";
+import { NO_STOP_DAYS_OFF, type StopDaysOff } from "../lib/stopDays";
+import { stopDaysOff } from "../lib/stopHolidays";
 import { APIError } from "encore.dev/api";
 import { customers } from "~encore/clients";
 import { inTx, type Tx } from "../db/db";
@@ -916,6 +918,12 @@ class LtlService {
       settingsService.get(companyId),
       czHolidays(companyId, addDays(day, -10), addDays(day, HOLIDAY_WINDOW_DAYS)),
     ]);
+    // The days off of the stops abroad, read before the rows are locked (K38).
+    const stopsOf = new Map<string, StopDaysOff>();
+    if (event.kind !== "gateOut" && shipmentId) {
+      const abroad = (await consignmentRepository.forShipment(companyId, shipmentId)).filter((c) => c.scope === "LTL" && (c.pickup.country !== "CZ" || c.delivery.country !== "CZ"));
+      for (const c of abroad) stopsOf.set(c.id, await stopDaysOff(companyId, c, addDays(day, -10), addDays(day, HOLIDAY_WINDOW_DAYS)));
+    }
     let touched = 0;
     await inTx(async (tx) => {
       // A gate-out can reach us before its gate-in (both retried after an outage). Recorded now it
@@ -962,7 +970,7 @@ class LtlService {
         if ("gateInAt" in change) {
           const level = settings.serviceLevels.find((l) => l.code === c.serviceLevel) ?? null;
           const estimateDay = pickup?.tripId ? (tripOf.get(pickup.tripId)?.plannedPickupDate ?? c.pickupDate) : c.pickupDate;
-          const promised = ltlPromise(level, change.gateInAt ?? null, estimateDay, extra);
+          const promised = ltlPromise(level, change.gateInAt ?? null, estimateDay, extra, stopsOf.get(c.id) ?? NO_STOP_DAYS_OFF);
           if (promised) {
             Object.assign(values, { promisedDate: promised.promisedDate, promisedFinal: promised.final });
             // The gate-in makes the promise final: kept as the first, or a move of it (D10, D11).

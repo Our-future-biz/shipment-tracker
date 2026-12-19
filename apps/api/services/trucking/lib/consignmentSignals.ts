@@ -63,7 +63,9 @@ export type ListOnlySignalKind =
   | "margin_refused"
   // Owl Council 4, step 6.
   | "customer_untold"
-  | "slot_missed";
+  | "slot_missed"
+  // Owl Council 4, step 8.
+  | "stop_closed";
 
 export type ConsignmentSignalKind = TruckingIssueKind | ListOnlySignalKind;
 
@@ -114,6 +116,7 @@ export const SHOWN_ON_SHIPMENTS: Readonly<Record<TruckingIssueKind, true> & Reco
   at_loading: false,
   customer_untold: false,
   slot_missed: false,
+  stop_closed: false,
 };
 
 export const shownOnShipments = (s: ConsignmentSignal): s is TruckingIssue => SHOWN_ON_SHIPMENTS[s.kind];
@@ -205,6 +208,8 @@ export interface SignalFacts extends Omit<ConsignmentFacts, "tripId" | "orderCha
   waiting?: WaitingFacts;
   /** The open cargo claims of its road job, as Shipments judges them */
   jobClaims?: readonly JobClaimFact[];
+  /** A pick-up or a delivery abroad planned on a day off there (lib/stopDays) */
+  closedStops?: readonly string[];
   /** LTL: the customer brings the goods to our warehouse, no truck of ours picks them up */
   selfDelivered?: boolean;
   /** LTL: the live runs its legs still to be done are on, in road order (lib/signalFacts runsOf) */
@@ -575,6 +580,7 @@ export function consignmentSignals(c: SignalFacts, clock: SignalClock): Consignm
   }
   const slot = late ? null : slotSignal(c, clock);
   if (slot) out.push(slot);
+  for (const text of c.closedStops ?? []) say("stop_closed", text);
   // At once, and URGENT from the next working day (Owl Council 4, K17).
   const tell = customerToTell(c, today, day.minutes);
   if (tell.length) {

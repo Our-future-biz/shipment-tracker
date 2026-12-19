@@ -90,10 +90,11 @@ describe("Trucking's guard", () => {
   });
 
   // A call from another service runs Trucking's guard as its user: an exposed endpoint would refuse
-  // Sales' users - the road quote and the overnight check (T1, trap 2).
+  // Sales' users - the road quote and the overnight check (T1, trap 2). The bell asks what the signed-in
+  // user's own browser asked before it (services/bell), so there the guard's answer is the one it wants.
   it("is called by the other services through its internal endpoints only", () => {
     const calls: string[] = [];
-    for (const dir of readdirSync(SERVICES).filter((d) => d !== "trucking" && statSync(join(SERVICES, d)).isDirectory())) {
+    for (const dir of readdirSync(SERVICES).filter((d) => d !== "trucking" && d !== "bell" && statSync(join(SERVICES, d)).isDirectory())) {
       for (const file of sources(join(SERVICES, dir))) {
         const text = readFileSync(join(SERVICES, dir, file), "utf8");
         if (!/import \{[^}]*\btrucking\b[^}]*\} from "~encore\/clients"/.test(text)) continue;

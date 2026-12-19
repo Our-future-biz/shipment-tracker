@@ -1,6 +1,6 @@
 # Controllers & API Endpoints
 
-A controller declares an Encore endpoint and hands the work to a service. Controllers live in `apps/api/services/<service>/controllers/`. There are about 430 controller files across 14 services (exact counts per service: [inventory](inventory.md#services)).
+A controller declares an Encore endpoint and hands the work to a service. Controllers live in `apps/api/services/<service>/controllers/`. There are about 430 controller files across 15 services (exact counts per service: [inventory](inventory.md#services)).
 
 Related: [Code Standards](code_standards_in_encore.md), [DTO](dto.md), [Errors](errors.md), [API Pagination](api_pagination_standards.md), [Naming](naming_convention.md).
 

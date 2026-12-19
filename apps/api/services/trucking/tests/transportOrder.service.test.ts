@@ -18,7 +18,7 @@ vi.mock("~encore/clients", () => ({
   sales: { prefGet: vi.fn() },
   shipments: {},
   quotes: {},
-  holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
+  holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })), _internalHolidaysNational: vi.fn(async () => ({ dates: [] })) },
   // The sender's name and e-mail for the order (M7); unread by default, so our company's own contact prints.
   auth: { userLookup: vi.fn(async () => Promise.reject(new Error("not read"))) },
 }));

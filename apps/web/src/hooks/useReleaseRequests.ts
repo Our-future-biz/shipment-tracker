@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api/client";
 import { invalidateAfterManagerAction, MANAGERS_COCKPIT_KEY } from "@/hooks/useShipmentManagerActions";
 import { passRereadAt, releasePassRead, releasePassUsable, type ReleasePassRead } from "@/lib/paymentWarnings";
@@ -261,10 +263,10 @@ const NO_ANSWERS: ReleaseRequestItem[] = [];
 /** The bell: the answers to the signed-in user's own requests - approved (usable, used or run out) and rejected. */
 export const useReleaseRequestAnswers = () => {
   const queryClient = useQueryClient();
+  useBellBeat(keys.answers, 30_000);
   const query = useQuery({
     queryKey: keys.answers,
-    queryFn: async () => (await api.shipments.releaseRequestAnswers()).answers,
-    refetchInterval: 30_000,
+    queryFn: async () => (await bellRead("releaseAnswers", () => api.shipments.releaseRequestAnswers())).answers,
   });
   const seen = useMutation({
     mutationFn: (id: string) => api.shipments.releaseRequestSeen(id),

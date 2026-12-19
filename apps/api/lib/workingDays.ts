@@ -51,6 +51,27 @@ export function czechHolidays(year: number): string[] {
   return [...FIXED_HOLIDAYS.map((md) => `${year}-${md}`), addDays(easter, -2), addDays(easter, 1)];
 }
 
+// Slovak days off by law (zákon 241/1993 Z. z.), as MM-DD. 1 September and 17 November are state
+// holidays but ordinary working days (since 2024 and 2025), 28 October never was a day off. 8 May and
+// 15 September were worked in 2026, as an exception for that year.
+const SK_FIXED_HOLIDAYS = ["01-01", "01-06", "05-01", "05-08", "07-05", "08-29", "09-15", "11-01", "12-24", "12-25", "12-26"];
+const SK_WORKED = ["2026-05-08", "2026-09-15"];
+
+/** The Slovak statutory days off of a year, YYYY-MM-DD. */
+export function slovakHolidays(year: number): string[] {
+  const easter = easterSunday(year);
+  return [...SK_FIXED_HOLIDAYS.map((md) => `${year}-${md}`), addDays(easter, -2), addDays(easter, 1)].filter((d) => !SK_WORKED.includes(d));
+}
+
+/** The statutory days off of a country (ISO code) from `from` to `to`; none for a country whose law is not known here. */
+export function statutoryHolidays(country: string, from: string, to: string): string[] {
+  const ofYear = { CZ: czechHolidays, SK: slovakHolidays }[country];
+  if (!ofYear) return [];
+  const out: string[] = [];
+  for (let year = Number(from.slice(0, 4)); year <= Number(to.slice(0, 4)); year++) out.push(...ofYear(year));
+  return out.filter((d) => d >= from && d <= to).sort();
+}
+
 /**
  * Working days after `from` up to and including `to` (YYYY-MM-DD; 0 when `to` is not later):
  * how many have passed since `from`. Counted by whole weeks, then the holidays - not day by day,

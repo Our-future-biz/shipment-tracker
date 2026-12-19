@@ -51,7 +51,7 @@ apps/api/
                               # provision-superadmin.ts, test-db-urls.ts)
 ```
 
-Not every service has every folder. `extraction` has no database.
+Not every service has every folder. `extraction` and `bell` have no database.
 
 Services: `auth` (sign-in, users, companies, departments and branches, places, announcements),
 `customers` (customer and supplier database), `shipments` (shipments, master jobs, tracking,
@@ -59,7 +59,8 @@ customer links), `quotes` (sales quotes), `sales` (follow-up tasks, pipeline, ma
 `invoicing`, `fx` (ČNB exchange rates), `tariffs` (ocean, rail and collection tariffs),
 `trucking` (road transport by subcontracted hauliers, haulier portal),
 `warehouse` (gate log, warehouse tasks), `holidays`, `automation`, `extraction` (AI reading
-of documents), `loadingPlanner` (saved container loading plans).
+of documents), `loadingPlanner` (saved container loading plans), `bell` (one read of everything the bell shows, asked of the
+other services as the signed-in user).
 
 `encore.service.ts` holds the `Service` with its middleware and, where needed, start-up code (for
 example `configureAppEnvironment(appMeta().environment)` in customers, shipments and trucking).

@@ -22,7 +22,7 @@ vi.mock("~encore/clients", () => ({
   sales: { prefGet: vi.fn(async () => ({ value: null })) },
   shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn() },
   quotes: {},
-  holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
+  holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })), _internalHolidaysNational: vi.fn(async () => ({ dates: [] as string[] })) },
   // No switch method: no company has a warehouse switch, and LTL is booked and planned for every company.
   warehouse: {
     // What our warehouse noted on the job (none unless a test says).
@@ -788,6 +788,15 @@ describe("the warehouse's gate", () => {
     await pickupRun([legOf(a.id, "PICKUP")]);
     await ltlService.handleGateStamped({ ...gate("gateIn", "2026-10-15T11:00:00.000Z"), userId: "" });
     expect(outboxOf("planned").at(-1)).toMatchObject({ payload: { plannedDeliveryDate: "2026-10-19" }, actingUserId: SERVICE_USER, actingRole: "user" });
+  });
+
+  it("gate-in of goods for Slovakia: the final day is one the consignee's country works (K38)", async () => {
+    vi.mocked(holidays._internalHolidaysNational).mockResolvedValueOnce({ dates: ["2026-10-19"] });
+    const a = await ltl({ promisedDate: "2026-10-16" });
+    Object.assign(cOf(a.id), { delivery: { ...cOf(a.id).delivery, country: "SK" } });
+    await pickupRun([legOf(a.id, "PICKUP")]);
+    await ltlService.handleGateStamped(gate("gateIn", "2026-10-15T11:00:00.000Z"));
+    expect(cOf(a.id)).toMatchObject({ promisedDate: "2026-10-20", promisedFinal: true });
   });
 
   it("gate event: the holidays read names the company itself (a pub/sub message carries no login)", async () => {

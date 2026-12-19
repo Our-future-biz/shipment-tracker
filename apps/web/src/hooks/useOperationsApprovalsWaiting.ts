@@ -2,6 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import { RELEASE_REQUESTS_KEY } from "@/hooks/useReleaseRequests";
 import { useAuth } from "@/lib/auth/AuthContext";
 import type { ApprovalQueueCount } from "@/lib/operationsApprovals";
@@ -23,23 +25,23 @@ const EVERY_MINUTE = 60_000;
  */
 export const useOperationsApprovalsWaiting = (enabled: boolean): { queues: ApprovalQueueCount[]; allRead: boolean } => {
   const { user } = useAuth();
+  useBellBeat(["document-change-requests"], EVERY_MINUTE, enabled);
   const documents = useQuery({
     queryKey: ["document-change-requests"],
-    queryFn: async () => (await api.shipments.documentChangeRequestList()).requests,
+    queryFn: async () => (await bellRead("documentChangeWaiting", () => api.shipments.documentChangeRequestList())).requests,
     enabled,
-    refetchInterval: EVERY_MINUTE,
   });
+  useBellBeat(["customs-office-requests"], EVERY_MINUTE, enabled);
   const offices = useQuery({
     queryKey: ["customs-office-requests"],
-    queryFn: async () => (await api.shipments.customsOfficeRequestList()).requests,
+    queryFn: async () => (await bellRead("customsOfficeWaiting", () => api.shipments.customsOfficeRequestList())).requests,
     enabled,
-    refetchInterval: EVERY_MINUTE,
   });
+  useBellBeat(RELEASE_REQUESTS_KEY, EVERY_MINUTE, enabled);
   const releases = useQuery({
     queryKey: RELEASE_REQUESTS_KEY,
-    queryFn: async () => (await api.shipments.releaseRequestList()).requests,
+    queryFn: async () => (await bellRead("releaseWaiting", () => api.shipments.releaseRequestList())).requests,
     enabled,
-    refetchInterval: EVERY_MINUTE,
   });
   if (!enabled) return { queues: [], allRead: false };
   const all = [documents, offices, releases];

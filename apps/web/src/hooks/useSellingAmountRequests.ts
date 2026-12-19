@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api";
 
 export type SellingAmountRequest = interfaces.SellingAmountRequestItem;
@@ -68,10 +70,10 @@ export const useSellingAmountRequests = () => {
 /** The bell: requests waiting, for a manager, and answers to what the user asked. */
 export const useSellingAmountBell = () => {
   const queryClient = useQueryClient();
+  useBellBeat(sellingAmountRequestKeys.forMe, 30_000);
   const query = useQuery({
     queryKey: sellingAmountRequestKeys.forMe,
-    queryFn: () => api.invoicing.sellingAmountRequestForMe(),
-    refetchInterval: 30_000,
+    queryFn: () => bellRead("sellingAmounts", () => api.invoicing.sellingAmountRequestForMe()),
   });
   const seen = useMutation({
     mutationFn: (ids: string[]) => api.invoicing.sellingAmountRequestSeen({ ids }),

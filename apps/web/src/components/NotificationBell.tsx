@@ -6,6 +6,8 @@ import { BellOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import { useWarehouseHandovers } from "@/hooks/useWarehouseHandovers";
 import { useToast } from "@/lib/toast";
 import { useNoticeboard } from "@/hooks/useNoticeboard";
@@ -208,17 +210,18 @@ const NOTICE_TOAST_TYPE: Record<string, "info" | "warning" | "error"> = { info: 
 export function NotificationBell() {
   const router = useRouter();
   const toast = useToast();
+  // Everything below is read on one beat, as one request (lib/bellRead).
+  useBellBeat(["shipment-comments", "mentions"], 15_000);
   const { data: mentionData } = useQuery({
     queryKey: ["shipment-comments", "mentions"],
-    queryFn: () => api.shipments.commentMentions(),
-    refetchInterval: 15000,
+    queryFn: () => bellRead("shipmentMentions", () => api.shipments.commentMentions()),
   });
   // Unread mentions and read ones of the last 7 days (the server says which is which).
   // …and in a quote's chat (a thread shared by the quote and its revisions).
+  useBellBeat(["sales-quote-comments", "mentions"], 15_000);
   const { data: quoteMentionData } = useQuery({
     queryKey: ["sales-quote-comments", "mentions"],
-    queryFn: () => api.quotes.quoteCommentMentions(),
-    refetchInterval: 15000,
+    queryFn: () => bellRead("quoteMentions", () => api.quotes.quoteCommentMentions()),
   });
   // Each kind as the bell lists it: where it was said (job no. or Sales Reference) and where a
   // click leads; undefined while its answer is not here. Both together, newest first.

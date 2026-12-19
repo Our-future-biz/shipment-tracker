@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, isNotFound } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { controllers, interfaces } from "@/lib/api";
 import { salesManagersKeys } from "./salesQueryKeys";
 
@@ -113,12 +115,13 @@ export const CREDIT_REREAD_MS = 3000;
 export const creditKeysOf = (customerId: string) => [["customers", customerId] as const, creditWarningKey(customerId), salesManagersKeys.cockpit] as const;
 
 /** The bell (D18): overdue invoices of the user's jobs and customers, and late ones paid. */
-export const useReceivableNotices = () =>
-  useQuery({
+export const useReceivableNotices = () => {
+  useBellBeat(receivableKeys.forMe, 60_000);
+  return useQuery({
     queryKey: receivableKeys.forMe,
-    queryFn: () => api.invoicing.receivableForMe(),
-    refetchInterval: 60_000,
+    queryFn: () => bellRead("receivables", () => api.invoicing.receivableForMe()),
   });
+};
 
 export const useReceivableSeen = () => {
   const queryClient = useQueryClient();

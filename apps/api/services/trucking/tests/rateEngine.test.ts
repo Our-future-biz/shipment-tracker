@@ -393,6 +393,23 @@ describe("buy side", () => {
   });
 });
 
+describe("promised date with a stop abroad (K38)", () => {
+  const level = (code: ServiceLevelCode) => DEFAULT_SERVICE_LEVELS.find((l) => l.code === code)!;
+  const slovak = ["2027-01-01", "2027-01-06"];
+  it("is delivered on a day the consignee's country works, and counted on the Czech days", () => {
+    expect(promise(level("D1"), "2027-01-05", null, "FTL", []).promisedDate).toBe("2027-01-06");
+    expect(promise(level("D1"), "2027-01-05", null, "FTL", [], { pickup: [], delivery: slovak }).promisedDate).toBe("2027-01-07");
+    // Only passed on the way: the truck drives.
+    expect(promise(level("D2"), "2027-01-05", null, "FTL", [], { pickup: [], delivery: slovak }).promisedDate).toBe("2027-01-07");
+    expect(promise(level("EXP_1000"), "2027-01-05", null, "FTL", [], { pickup: [], delivery: slovak })).toMatchObject({ promisedDate: "2027-01-07", promisedTime: "by 10:00" });
+  });
+  it("starts on a day the shipper's country works", () => {
+    const p = promise(level("D1"), "2027-01-06", null, "FTL", [], { pickup: slovak, delivery: [] });
+    expect(p.promisedDate).toBe("2027-01-08");
+    expect(p.promiseNote).toMatch(/is not a working day: counted from/);
+  });
+});
+
 describe("promised date", () => {
   const level = (code: ServiceLevelCode) => DEFAULT_SERVICE_LEVELS.find((l) => l.code === code)!;
 

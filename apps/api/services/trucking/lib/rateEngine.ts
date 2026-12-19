@@ -1,5 +1,6 @@
 import { addWorkingDays, effectiveStartDate, isWorkingDay } from "../../../lib/workingDays";
 import { formatDay } from "./format";
+import { NO_STOP_DAYS_OFF, type StopDaysOff } from "./stopDays";
 import type {
   BandBasis,
   FuelIndexMonth,
@@ -534,7 +535,8 @@ export interface DeliveryPromise {
 /**
  * When the level delivers a shipment picked up on `pickupDate` at `pickupTime` (null = before the
  * cut-off). Counts from the effective start day (the next working day after the level's cut-off
- * or on a non-working day), Czech holidays plus `extraHolidays` excluded.
+ * or on a non-working day), Czech holidays plus `extraHolidays` excluded. `stops`: the days off where a stop
+ * abroad is - the count starts on a day the pick-up's country works too, and ends on one the delivery's does (K38).
  */
 export function promise(
   level: ServiceLevelSetting,
@@ -542,15 +544,17 @@ export function promise(
   pickupTime: string | null,
   scope: TariffScope,
   extraHolidays: readonly string[],
+  stops: StopDaysOff = NO_STOP_DAYS_OFF,
 ): DeliveryPromise {
   // Express fixed date has no date of its own: the day agreed with the customer is asked when the
   // consignment is booked and stored as its promised date (User Council Q13).
   if (level.code === "EXP_FIXED") return { promisedDate: null, promisedTime: null, promiseNote: FIXED_DATE_NOTE };
-  const start = effectiveStartDate({ date: pickupDate, time: pickupTime ?? level.cutoff }, level.cutoff, extraHolidays);
+  const start = effectiveStartDate({ date: pickupDate, time: pickupTime ?? level.cutoff }, level.cutoff, [...extraHolidays, ...stops.pickup]);
+  const delivered = (day: string) => addWorkingDays(day, 0, [...extraHolidays, ...stops.delivery]);
   const notes: string[] = [];
   if (start !== pickupDate) {
     notes.push(
-      isWorkingDay(pickupDate, extraHolidays)
+      isWorkingDay(pickupDate, [...extraHolidays, ...stops.pickup])
         ? `Ordered after the ${level.cutoff} cut-off: counted from ${formatDay(start)}`
         : `${formatDay(pickupDate)} is not a working day: counted from ${formatDay(start)}`,
     );
@@ -561,12 +565,12 @@ export function promise(
   const promiseNote = notes.join(". ");
   switch (level.code) {
     case "EXP_SAMEDAY":
-      return { promisedDate: start, promisedTime: "same day", promiseNote };
+      return { promisedDate: delivered(start), promisedTime: "same day", promiseNote };
     case "EXP_1000":
-      return { promisedDate: addWorkingDays(start, 1, extraHolidays), promisedTime: "by 10:00", promiseNote };
+      return { promisedDate: delivered(addWorkingDays(start, 1, extraHolidays)), promisedTime: "by 10:00", promiseNote };
     case "EXP_1200":
-      return { promisedDate: addWorkingDays(start, 1, extraHolidays), promisedTime: "by 12:00", promiseNote };
+      return { promisedDate: delivered(addWorkingDays(start, 1, extraHolidays)), promisedTime: "by 12:00", promiseNote };
     default:
-      return { promisedDate: addWorkingDays(start, level.workingDays, extraHolidays), promisedTime: null, promiseNote };
+      return { promisedDate: delivered(addWorkingDays(start, level.workingDays, extraHolidays)), promisedTime: null, promiseNote };
   }
 }

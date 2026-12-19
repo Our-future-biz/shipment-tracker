@@ -7,6 +7,8 @@ import {
   isWorkingDay,
   nextWorkingDay,
   previousWorkingDay,
+  slovakHolidays,
+  statutoryHolidays,
   workingDaysAfter,
 } from "../workingDays";
 import { addDays } from "../businessDate";
@@ -25,6 +27,20 @@ describe("Czech public holidays", () => {
       expect(isCzechHoliday(`2026-${md}`)).toBe(true);
     }
     expect(isCzechHoliday("2026-12-27")).toBe(false);
+  });
+});
+
+describe("Slovak public holidays", () => {
+  it("are the days off by law: the state holidays that are worked are not among them, nor 8 May and 15 September of 2026", () => {
+    const y2026 = slovakHolidays(2026);
+    for (const d of ["2026-01-06", "2026-04-03", "2026-04-06", "2026-08-29", "2026-11-01", "2026-12-24"]) expect(y2026).toContain(d);
+    for (const d of ["2026-05-08", "2026-09-15", "2026-09-01", "2026-10-28", "2026-11-17", "2026-07-06"]) expect(y2026).not.toContain(d);
+    expect(slovakHolidays(2027)).toEqual(expect.arrayContaining(["2027-05-08", "2027-09-15", "2027-03-29"]));
+  });
+  it("are given between two days, over a year's end; a country whose law is not known here has none", () => {
+    expect(statutoryHolidays("SK", "2026-12-25", "2027-01-06")).toEqual(["2026-12-25", "2026-12-26", "2027-01-01", "2027-01-06"]);
+    expect(statutoryHolidays("CZ", "2026-12-25", "2027-01-06")).toEqual(["2026-12-25", "2026-12-26", "2027-01-01"]);
+    expect(statutoryHolidays("DE", "2026-12-25", "2027-01-06")).toEqual([]);
   });
 });
 

@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api/client";
 
 // The links a company registers itself through, and what the form calls the terms.
@@ -34,7 +36,8 @@ const chatKey = (threadId: string) => ["approval-chat", threadId] as const;
 const UNREAD_KEY = ["approval-chats-unread"] as const;
 
 export const useApprovalChatsUnread = () => {
-  const query = useQuery({ queryKey: UNREAD_KEY, queryFn: async () => (await api.customers.approvalChatUnread()).chats, refetchInterval: 60_000 });
+  useBellBeat(UNREAD_KEY, 60_000);
+  const query = useQuery({ queryKey: UNREAD_KEY, queryFn: async () => (await bellRead("approvalChats", () => api.customers.approvalChatUnread())).chats });
   return { chats: query.data ?? [] };
 };
 

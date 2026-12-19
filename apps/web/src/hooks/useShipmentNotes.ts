@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
+import { bellRead } from "@/lib/bellRead";
+import { useBellBeat } from "@/hooks/useBellBeat";
 import { useToast } from "@/lib/toast";
 import type { interfaces } from "@/lib/api/client";
 
@@ -59,10 +61,10 @@ export function useShipmentNotes(shipmentId: string) {
  * open to-dos, until the user opens the shipment's Notes To-Do tab. Polled like the bell's other requests.
  */
 export function useCoverNotesBell() {
+  useBellBeat(COVER_BELL_KEY, 30_000);
   const query = useQuery({
     queryKey: COVER_BELL_KEY,
-    queryFn: async () => (await api.shipments.coverNotesForMe()).notices,
-    refetchInterval: 30_000,
+    queryFn: async () => (await bellRead("coverNotes", () => api.shipments.coverNotesForMe())).notices,
   });
   return { notices: query.data ?? [], hasLoaded: query.data !== undefined };
 }

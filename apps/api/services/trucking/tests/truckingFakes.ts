@@ -213,6 +213,7 @@ export const consignmentRepository = {
   }),
   find: vi.fn(async (companyId: string, id: string) => copy(store.consignments.find((c) => c.companyId === companyId && c.id === id) ?? null)),
   findMany: vi.fn(async (companyId: string, ids: string[]) => store.consignments.filter((c) => c.companyId === companyId && ids.includes(c.id)).map(copy)),
+  forShipment: vi.fn(async (companyId: string, shipmentId: string) => store.consignments.filter((c) => c.companyId === companyId && c.shipmentId === shipmentId).map(copy)),
   ltlForShipmentLocked: vi.fn(async (_tx: unknown, companyId: string, shipmentId: string) =>
     store.consignments.filter((c) => c.companyId === companyId && c.shipmentId === shipmentId && c.scope === "LTL" && !c.cancelledAt).map(copy),
   ),

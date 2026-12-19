@@ -5,6 +5,7 @@ import { isUuid } from "../../../lib/uuid";
 import { normaliseCzPostcode } from "./haulierRules";
 import { fmt, promise, roundToStep, showPostcode } from "./rateEngine";
 import { formatDay } from "./format";
+import { NO_STOP_DAYS_OFF, type StopDaysOff } from "./stopDays";
 import type {
   ConsignmentStatus,
   Deadline,
@@ -248,11 +249,13 @@ export function ltlPromise(
   gateInAt: Date | null,
   estimateDay: string,
   extraHolidays: readonly string[],
+  /** The days off where a stop abroad is (K38) */
+  stops: StopDaysOff = NO_STOP_DAYS_OFF,
 ): { promisedDate: string | null; final: boolean } | null {
   if (!level || level.code === "EXP_FIXED") return null;
-  if (!gateInAt) return { promisedDate: promise(level, estimateDay, null, "LTL", extraHolidays).promisedDate, final: false };
+  if (!gateInAt) return { promisedDate: promise(level, estimateDay, null, "LTL", extraHolidays, stops).promisedDate, final: false };
   const start = effectiveStartDate(gateInAt, level.cutoff, extraHolidays);
-  return { promisedDate: addWorkingDays(start, level.workingDays, extraHolidays), final: true };
+  return { promisedDate: addWorkingDays(addWorkingDays(start, level.workingDays, extraHolidays), 0, [...extraHolidays, ...stops.delivery]), final: true };
 }
 
 // ---- planning board ------------------------------------------------------------------------------

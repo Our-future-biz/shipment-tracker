@@ -34,7 +34,7 @@ describe("moving a database onto the baselines", () => {
   });
 
   it("knows every database, and each service has exactly the baseline", () => {
-    const services = readdirSync(path.join(__dirname, "../../services")).filter((s) => s !== "extraction");
+    const services = readdirSync(path.join(__dirname, "../../services")).filter((s) => !["extraction", "bell"].includes(s));
     expect(DATABASES.map((d) => d.service).sort()).toEqual(services.sort());
     for (const { service, renumbered } of DATABASES) {
       const dir = path.join(__dirname, "../../services", service, "db/migrations");
