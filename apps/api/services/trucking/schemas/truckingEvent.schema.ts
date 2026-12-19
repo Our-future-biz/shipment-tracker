@@ -22,6 +22,8 @@ export type TruckingEventKind =
   | "consignment_updated"
   | "consignment_cancelled"
   | "margin_approved"
+  // Owl Council 4, F7: "Not at this price"
+  | "margin_refused"
   | "stamp_set"
   | "stamp_voided"
   // Our team looked at the POD: clean, or with remarks (Owl Council 3, R9 · C2)

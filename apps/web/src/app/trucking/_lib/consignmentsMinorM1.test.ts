@@ -25,7 +25,7 @@ describe("cancelled-consignment-loses-trip", () => {
 
 describe("ltl-cancel-reason-at-hub", () => {
   it("says At our warehouse for goods the customer brought in", () => {
-    const c = { status: "AT_HUB" as const, tripId: null, belowFloor: false, marginApproved: false, permissions: { ...MANAGER, canCancel: false }, scope: "LTL" as const, selfDelivered: true };
+    const c = { status: "AT_HUB" as const, tripId: null, belowFloor: false, marginApproved: false, marginRefused: false, permissions: { ...MANAGER, canCancel: false }, scope: "LTL" as const, selfDelivered: true };
     expect(consignmentActions(c, null, false).cancel).toEqual({ allowed: false, reason: "At our warehouse — it can no longer be cancelled" });
   });
 });

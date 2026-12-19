@@ -56,6 +56,7 @@ import { screeningFactsOf } from "../lib/signalFacts";
 import { coverRefusal } from "../lib/cover";
 import { tripCoverOf } from "./cover.service";
 import { signalFactsOf } from "./signalFacts.service";
+import { handlersOfJobs } from "./jobHandler";
 import { promisedHourOf } from "../lib/settingsRules";
 import { addWorkingDays, nextWorkingDay } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
@@ -125,7 +126,7 @@ import { carriedApproval, quoteBookingRefusal, quoteCoverKey, quoteLaneRefusal, 
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { isManager, requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
-import { answerOf, noteAuthorOf } from "../lib/managersApprovals";
+import { answerOf, marginAnsweredAt, noteAuthorOf } from "../lib/managersApprovals";
 import { approvalNoteRepository } from "../repositories/approvalNote.repository";
 import { eurRate, rateService } from "./rate.service";
 import { settingsService } from "./settings.service";
@@ -338,6 +339,9 @@ async function jobDepartments(actor: BillingActor, shipmentIds: string[]): Promi
   }
   return out;
 }
+
+/** Below the floor and waiting for a manager's answer. */
+const marginWaits = (m: { belowFloor: boolean; marginApproved: boolean; marginRefused: boolean }) => m.belowFloor && !m.marginApproved && !m.marginRefused;
 
 const toStop = (s: StopInput, kind: Stop["kind"], before?: Stop): Stop => ({
   ...s,
@@ -582,15 +586,16 @@ class ConsignmentService {
     const screening = screened ? { customer: screened.get(c.customerId), haulier: liveShown ? screened.get(liveShown.haulierCustomerId) : undefined, haulierName: liveShown?.haulierName ?? "" } : undefined;
     // What the New exception and Decide dialogs ask, by the rules the exceptions are recorded and decided by: worked out
     // here, with the page they open from.
-    const [noShow, shownExceptions, more, internalPrice, facts] = await Promise.all([
+    const [noShow, shownExceptions, more, internalPrice] = await Promise.all([
       noShowChoice(actor.companyID, c),
       Promise.all(
         exceptions.map(async (e) => ({ ...exceptionItem(e), claimAgainst: e.decision === "PENDING" && !e.closedAt ? await claimAgainstShown(actor.companyID, c, e) : null })),
       ),
       this.bookingMoney(actor.companyID, [c], legs, ltl?.tripOf ?? new Map()),
       this.internalPrice(c),
-      signalFactsOf(actor.companyID, [c], () => shownTrip, { legs, tripOf: ltl?.tripOf ?? new Map() }, settings, holidays),
     ]);
+    const money = moneyOf(c, shownTrip, settings.marginFloor, legs, real, more);
+    const facts = await signalFactsOf(actor.companyID, [c], () => shownTrip, { legs, tripOf: ltl?.tripOf ?? new Map() }, settings, holidays, () => marginWaits(money));
     const page = detail(
       c,
       shownTrip,
@@ -726,7 +731,8 @@ class ConsignmentService {
       avizacePending: new Set(rows.filter(avizacePending).map((c) => c.id)),
       selfDelivered: new Set(rows.filter((c) => c.scope === "LTL" && c.selfDelivered).map((c) => c.id)),
     };
-    const [more, facts] = await Promise.all([this.bookingMoney(companyId, rows, ltl.legs, ltl.tripOf), signalFactsOf(companyId, rows, tripFor, ltl, settings, extraHolidays)]);
+    const more = await this.bookingMoney(companyId, rows, ltl.legs, ltl.tripOf);
+    const facts = await signalFactsOf(companyId, rows, tripFor, ltl, settings, extraHolidays, (c) => marginWaits(moneyOf(c, tripFor(c), settings.marginFloor, ltl.legs, real, more)));
     const judged = rows.map((c) => judgedItem(c, tripFor(c), settings.marginFloor, day, now, ltl.legs, exceptionsOf.get(c.id) ?? [], real, extraHolidays, screeningFor(c), more, facts.of(c.id)));
     const haulierOf = new Map(rows.flatMap((c) => {
       const trip = tripFor(c);
@@ -1788,6 +1794,7 @@ class ConsignmentService {
     const { c } = await this.load(actor.companyID, id);
     if (typeof key !== "string" || !(c.notices ?? []).some((n) => n.key === key)) throw APIError.notFound("Notice not found");
     const by = await userName(actor.userID);
+    const told = await handlersOfJobs([c.shipmentId]);
     await inTx(async (tx) => {
       const removed = await consignmentRepository.removeNotices(tx, actor.companyID, id, [key]);
       if (!removed.length) return;
@@ -1796,7 +1803,7 @@ class ConsignmentService {
         consignmentId: id,
         byUserId: actor.userID || null,
         byName: by,
-        payload: { changes: {}, reason: why, summary: `Cleared: ${removed[0]!.text} — ${why}`, facts: { noticeKey: key, code: removed[0]!.code }, answer: answerOf(`Notice cleared · ${c.ref}`, `/trucking/consignments/${id}`, [], actor.userID) },
+        payload: { changes: {}, reason: why, summary: `Cleared: ${removed[0]!.text} — ${why}`, facts: { noticeKey: key, code: removed[0]!.code }, answer: answerOf(`Notice cleared · ${c.ref}`, `/trucking/consignments/${id}`, told, actor.userID) },
       });
     });
     return this.get(actor, id);
@@ -2037,52 +2044,91 @@ class ConsignmentService {
    * not by who booked the consignment or planned its trip (Owl Council 3, M2 · R6).
    */
   async approveMargin(actor: Actor, id: string, reason: unknown): Promise<ConsignmentDetail> {
-    requireManager(actor.role, "approve a margin below the floor");
-    const why = cleanReason(reason, "a reason for the approval");
+    return this.answerMargin(actor, id, reason, true);
+  }
+
+  /**
+   * "Not at this price" (Owl Council 4, F7): the same manager who may approve it refuses it, with the reason. The
+   * transport order stays stopped; it waits for a manager again once the margin is better, or the desk asks again
+   * with a note (askMarginAgain). It may still be approved after all.
+   */
+  async refuseMargin(actor: Actor, id: string, reason: unknown): Promise<ConsignmentDetail> {
+    return this.answerMargin(actor, id, reason, false);
+  }
+
+  /**
+   * The margin as its page shows it. LTL: judged with its legs' shares of their trips and its partner's price; real
+   * where invoiced and approved; with its cancelled trucks' charges and the claims accepted.
+   */
+  private async moneyNow(companyId: string, c: TruckingConsignmentRecord, trip: TruckingTripRecord | null) {
+    const [{ marginFloor }, { legs, tripOf }, real] = await Promise.all([
+      settingsService.get(companyId),
+      c.scope === "LTL" ? this.ltlContext(companyId, [c.id]) : Promise.resolve({ legs: [], tripOf: new Map<string, TruckingTripRecord>() }),
+      consignmentRepository.legRealCosts(companyId, [c.id]),
+    ]);
+    return moneyOf(c, trip, marginFloor, legs, real, await this.bookingMoney(companyId, [c], legs, tripOf));
+  }
+
+  private async answerMargin(actor: Actor, id: string, reason: unknown, approved: boolean): Promise<ConsignmentDetail> {
+    requireManager(actor.role, `${approved ? "approve" : "refuse"} a margin below the floor`);
+    const why = cleanReason(reason, approved ? "a reason for the approval" : "why not at this price");
     const { c, trip } = await this.load(actor.companyID, id);
     if (c.cancelledAt) throw APIError.failedPrecondition("The consignment is cancelled");
     if (ownMargin(actor.userID, c, trip)) throw APIError.permissionDenied(OWN_MARGIN);
     // Nor by whoever last changed the price the margin is made of (Test Council S8-Q1).
     const liveTripId = trip && !trip.cancelledAt ? trip.id : null;
     if (lastPricedBy(await listEvents(actor.companyID, { consignmentId: c.id }), liveTripId).includes(actor.userID)) throw APIError.permissionDenied(OWN_MARGIN);
-    const { marginFloor } = await settingsService.get(actor.companyID);
-    // LTL: judged with its legs' shares of their trips and its partner's price; real where invoiced and approved; with
-    // its cancelled trucks' charges and the claims accepted, as its page shows the margin.
-    const [{ legs, tripOf }, real] = await Promise.all([
-      c.scope === "LTL" ? this.ltlContext(actor.companyID, [c.id]) : Promise.resolve({ legs: [], tripOf: new Map<string, TruckingTripRecord>() }),
-      consignmentRepository.legRealCosts(actor.companyID, [c.id]),
-    ]);
-    const m = moneyOf(c, trip, marginFloor, legs, real, await this.bookingMoney(actor.companyID, [c], legs, tripOf));
+    const m = await this.moneyNow(actor.companyID, c, trip);
     if (!m.belowFloor) throw APIError.failedPrecondition("The margin is not below the floor");
     if (m.marginApproved) throw APIError.failedPrecondition("This margin is already approved");
+    if (!approved && m.marginRefused) throw APIError.failedPrecondition("This margin is already refused");
     const by = await userName(actor.userID);
     // The approval line names both people (Test Council S8-Q2): one person with two logins books with
     // one and approves with the other - the server can only compare user ids, the history shows the names.
     const booker = c.createdByUserId ? await userName(c.createdByUserId) : "";
     const planner = trip && !trip.cancelledAt && trip.createdByUserId && trip.createdByUserId !== c.createdByUserId ? await userName(trip.createdByUserId) : "";
     const people = [booker ? `booked by ${booker}` : "", planner ? `trip planned by ${planner}` : ""].filter(Boolean).join(", ");
-    const approval = { byUserId: actor.userID, byName: by, at: new Date().toISOString(), reason: why, marginCzk: m.marginCzk };
-    // Told in their bell: who booked it, planned its trip or left the manager a note that still stands (Council Outlay 16, D15).
+    const answer = { byUserId: actor.userID, byName: by, at: new Date().toISOString(), reason: why, marginCzk: m.marginCzk };
+    // Told in their bell: who booked it, planned its trip, is in Handled By on the job or left the manager a note that still stands (Council Outlay 16, D15).
     const note = await approvalNoteRepository.find(actor.companyID, "margin", id);
-    const told = [c.createdByUserId, liveTripId ? trip!.createdByUserId : null, noteAuthorOf(note, c.marginApproval?.at)];
+    const told = [c.createdByUserId, liveTripId ? trip!.createdByUserId : null, noteAuthorOf(note, marginAnsweredAt(c)), ...(await handlersOfJobs([c.shipmentId]))];
     await inTx(async (tx) => {
-      const row = await consignmentRepository.update(tx, actor.companyID, id, { marginApproval: approval }, { version: c.version, live: true });
+      const row = await consignmentRepository.update(tx, actor.companyID, id, approved ? { marginApproval: answer, marginRefusal: null } : { marginRefusal: answer }, { version: c.version, live: true });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
       await appendEvent(tx, actor.companyID, {
-        kind: "margin_approved",
+        kind: approved ? "margin_approved" : "margin_refused",
         consignmentId: id,
         byUserId: actor.userID || null,
         byName: by,
         payload: {
           changes: {},
           reason: why,
-          summary: `Margin ${m.marginCzk === null ? "" : money(m.marginCzk, "CZK")} approved below the floor by ${by}${people ? ` (${people})` : ""}: ${why}`,
+          summary: `Margin ${m.marginCzk === null ? "" : money(m.marginCzk, "CZK")} ${approved ? "approved below the floor" : "refused, not at this price,"} by ${by}${people ? ` (${people})` : ""}: ${why}`,
           facts: { marginCzk: m.marginCzk, marginPercent: m.marginPercent },
-          answer: answerOf(`Margin approved · ${c.ref}`, `/trucking/consignments/${id}`, told, actor.userID),
+          answer: answerOf(`Margin ${approved ? "approved" : "refused"} · ${c.ref}`, `/trucking/consignments/${id}`, told, actor.userID),
         },
       });
     });
     return this.get(actor, id);
+  }
+
+  /** The desk asks for a refused margin again, with a note: it waits for a manager once more. Nothing to do when no refusal stands. */
+  async askMarginAgain(actor: Actor, id: string, text: string): Promise<void> {
+    const { c, trip } = await this.load(actor.companyID, id);
+    const refusal = c.marginRefusal;
+    if (c.cancelledAt || !refusal || !(await this.moneyNow(actor.companyID, c, trip)).marginRefused) return;
+    const by = await userName(actor.userID);
+    await inTx(async (tx) => {
+      const row = await consignmentRepository.update(tx, actor.companyID, id, { marginRefusal: { ...refusal, askedAgainAt: new Date().toISOString() } }, { version: c.version, live: true });
+      if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+      await appendEvent(tx, actor.companyID, {
+        kind: "consignment_updated",
+        consignmentId: id,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: { changes: {}, summary: `Asked a manager again about the refused margin: ${text}`, facts: { marginAskedAgain: true } },
+      });
+    });
   }
 
   // ---- stamps ------------------------------------------------------------------------------------

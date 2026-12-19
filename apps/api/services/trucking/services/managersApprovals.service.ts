@@ -5,14 +5,14 @@ import { addDays, businessDay } from "../../../lib/businessDate";
 import { companyUsersWithRoles } from "../../../lib/companyUsers";
 import type { Actor } from "../../../lib/rbac";
 import { addWorkingDays } from "../../../lib/workingDays";
-import type { TruckingApprovalAnswer, TruckingApprovalNote, TruckingApprovalNoteQueue, TruckingApprovalQueue, TruckingApprovalRow, TruckingManagersApprovals } from "../interfaces/managers.interfaces";
+import type { TruckingApprovalAnswer, TruckingApprovalNote, TruckingApprovalNoteQueue, TruckingApprovalNoteView, TruckingApprovalQueue, TruckingApprovalRow, TruckingManagersApprovals } from "../interfaces/managers.interfaces";
 import { exceptionLineText } from "../lib/avizaceRules";
 import { ownCoverRefusal } from "../lib/cover";
 import { proposalRefusal } from "../lib/avizaceRules";
-import { BEFORE_PICKUP, lastPricedBy, OWN_MARGIN, ownMargin, setsPrice } from "../lib/consignmentRules";
+import { BEFORE_PICKUP, lastPricedBy, marginAskedAt, marginFloorCzk, OWN_MARGIN, ownMargin } from "../lib/consignmentRules";
 import { czHolidays } from "../lib/czHolidays";
 import { formatDay } from "../lib/format";
-import { ANSWERED_SHOWN_DAYS, approvalCounts, approvalRow, invoiceApprovalLevel, invoiceAsks, noteFor, sortedRows, type Answerer, type WaitingItem } from "../lib/managersApprovals";
+import { ANSWERED_SHOWN_DAYS, approvalCounts, approvalRow, invoiceApprovalLevel, invoiceAsks, marginAnsweredAt, noteFor, sortedRows, type Answerer, type WaitingItem } from "../lib/managersApprovals";
 import { gross } from "../lib/managersMoney";
 import { isManager } from "../lib/roles";
 import { userName } from "../lib/users";
@@ -21,11 +21,13 @@ import { consignmentRepository } from "../repositories/consignment.repository";
 import { answerEvents, priceEvents } from "../repositories/event.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { tripRepository } from "../repositories/trip.repository";
+import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import { consignmentService, type JudgedInWork } from "./consignment.service";
 import { exceptionService } from "./exception.service";
 import { haulierService } from "./haulier.service";
 import { haulierInvoiceService } from "./haulierInvoice.service";
 import { newHaulierCompanies } from "./newHaulierCompanies";
+import { settingsService } from "./settings.service";
 import { tariffService } from "./tariff.service";
 import { tripService } from "./trip.service";
 
@@ -81,6 +83,18 @@ interface Days {
   holidays: string[];
 }
 
+interface NoteSubject {
+  queue: TruckingApprovalNoteQueue;
+  answeredAt: string | null;
+  waits: () => Promise<{ since: Date; refusalFor: (person: Answerer) => string | null }>;
+}
+
+/** Why a person may not answer this margin: the own two checks of consignmentService.approveMargin and refuseMargin. */
+function marginRefusalFor(c: TruckingConsignmentRecord, trip: TruckingTripRecord | null, events: Awaited<ReturnType<typeof priceEvents>>): (person: Answerer) => string | null {
+  const priced = lastPricedBy(events, trip && !trip.cancelledAt ? trip.id : null);
+  return (p) => (ownMargin(p.userId, c, trip) || priced.includes(p.userId) ? OWN_MARGIN : null);
+}
+
 class TruckingManagersApprovalsService {
   async approvals(actor: Actor, now = new Date()): Promise<TruckingManagersApprovals> {
     const companyId = actor.companyID;
@@ -120,7 +134,7 @@ class TruckingManagersApprovalsService {
     const away = new Set(absences.filter((a) => a.fromDate <= today && a.toDate >= today).map((a) => a.userId));
     const present = users.filter((u) => isManager(u.role) && !away.has(u.id)).map((u) => ({ userId: u.id, role: u.role }));
     // Reading this, they are here: also a superadmin of another company, who is in no list of this one.
-    if (!present.some((p) => p.userId === actor.userID)) present.push({ userId: actor.userID, role: actor.role });
+    if (isManager(actor.role) && !present.some((p) => p.userId === actor.userID)) present.push({ userId: actor.userID, role: actor.role });
     return { present, nameOf: new Map(users.map((u) => [u.id, u.displayName || u.email])) };
   }
 
@@ -129,32 +143,31 @@ class TruckingManagersApprovalsService {
     if (!waiting.length) return [];
     const items = waiting.map((w) => w.item);
     const ids = items.map((i) => i.id);
-    const [stored, events, notes] = await Promise.all([consignmentRepository.findMany(companyId, ids), priceEvents(companyId, ids), approvalNoteRepository.list(companyId, "margin")]);
+    const [stored, events, notes, { marginFloor }] = await Promise.all([consignmentRepository.findMany(companyId, ids), priceEvents(companyId, ids), approvalNoteRepository.list(companyId, "margin"), settingsService.get(companyId)]);
     const trips = await tripRepository.findMany(companyId, stored.map((c) => c.tripId).filter((id): id is string => !!id));
     return waiting.flatMap(({ item: i, urgent }): WaitingItem[] => {
       const c = stored.find((x) => x.id === i.id);
       if (!c) return [];
       const trip = trips.find((t) => t.id === c.tripId) ?? null;
       const own = events.filter((e) => e.consignmentId === c.id);
-      const liveTripId = trip && !trip.cancelledAt ? trip.id : null;
-      const priced = lastPricedBy(own, liveTripId);
-      // Since its price was last set: an edit of anything else does not make it new.
-      const since = own.find((e) => setsPrice(e, liveTripId))?.at ?? c.createdAt;
+      const liveTrip = trip && !trip.cancelledAt ? trip : null;
+      const refusalFor = marginRefusalFor(c, trip, own);
+      const refused = c.marginRefusal;
       return [
         {
           id: `margin:${c.id}`,
           ref: c.ref,
           who: c.customerName,
-          text: `Margin ${i.marginCzk === null ? "not known" : czk(i.marginCzk)}${percentText(i.marginPercent)}, below the floor · pick-up ${formatDay(i.pickupDate)}`,
+          text: `Margin ${i.marginCzk === null ? "not known" : czk(i.marginCzk)}${percentText(i.marginPercent)}, below the floor · pick-up ${formatDay(i.pickupDate)}${refused ? ` · refused before by ${refused.byName || "a manager"}${refused.marginCzk === null ? "" : ` at ${czk(refused.marginCzk)}`}: “${refused.reason}”` : ""}`,
           by: names([c.createdByUserId, trip?.createdByUserId], nameOf),
-          since: since.toISOString(),
+          since: marginAskedAt(c, liveTrip, own).toISOString(),
           level: urgent ? "urgent" : "attention",
-          note: noteFor(noteOf(notes.find((n) => n.subjectId === c.id)), c.marginApproval?.at),
+          note: noteFor(noteOf(notes.find((n) => n.subjectId === c.id)), marginAnsweredAt(c)),
           amount: null,
           href: consignmentHref(c.id),
           act: { kind: "margin", id: c.id, key: "" },
-          // approveMargin's own two checks.
-          refusalFor: (p) => (ownMargin(p.userId, c, trip) || priced.includes(p.userId) ? OWN_MARGIN : null),
+          margin: { sellCzk: i.sellCzk, buyCzk: i.buyCzk, buyReal: i.buyReal, marginCzk: i.marginCzk, marginPercent: i.marginPercent, floorCzk: marginFloorCzk(i.sellCzk, marginFloor), haulier: i.haulierName ?? "" },
+          refusalFor,
         },
       ];
     });
@@ -326,10 +339,45 @@ class TruckingManagersApprovalsService {
    * Any user of the company reads and writes it; the consignment or the trip has to be the company's own. With when the
    * last answer was given: a note written before it was for that one (noteFor).
    */
-  private async subject(companyId: string, queue: unknown, id: string): Promise<{ queue: TruckingApprovalNoteQueue; answeredAt: string | null }> {
-    if (queue === "margin") return { queue, answeredAt: (await consignmentService.load(companyId, id)).c.marginApproval?.at ?? null };
-    if (queue === "cover") return { queue, answeredAt: (await tripService.load(companyId, id)).coverRelease?.at ?? null };
+  private async subject(companyId: string, queue: unknown, id: string): Promise<NoteSubject> {
+    if (queue === "margin") {
+      const { c, trip } = await consignmentService.load(companyId, id);
+      return {
+        queue,
+        answeredAt: marginAnsweredAt(c),
+        waits: async () => {
+          const own = await priceEvents(companyId, [c.id]);
+          return { since: marginAskedAt(c, trip && !trip.cancelledAt ? trip : null, own), refusalFor: marginRefusalFor(c, trip, own) };
+        },
+      };
+    }
+    if (queue === "cover") {
+      const trip = await tripService.load(companyId, id);
+      return {
+        queue,
+        answeredAt: trip.coverRelease?.at ?? null,
+        waits: async () => {
+          const carried = await tripService.carriedBy(companyId, trip);
+          return { since: trip.createdAt, refusalFor: (p) => ownCoverRefusal(p.role, p.userId, trip, carried) };
+        },
+      };
+    }
     throw APIError.invalidArgument("A note is for a margin or for goods above the cover");
+  }
+
+  /** The note that stands, since when it waits and which managers at work today may answer it: what whoever booked it asks (Owl Council 4, step 4). */
+  async noteView(actor: Actor, queue: unknown, id: string): Promise<TruckingApprovalNoteView> {
+    const about = await this.subject(actor.companyID, queue, id);
+    const [found, { since, refusalFor }, people] = await Promise.all([
+      approvalNoteRepository.find(actor.companyID, about.queue, id),
+      about.waits(),
+      part(NOT_READ.managers, [], () => this.people(actor, businessDay(new Date()))),
+    ]);
+    const able = people && people.present.filter((p) => refusalFor(p) === null);
+    return {
+      note: noteFor(noteOf(found ?? undefined), about.answeredAt),
+      standing: { since: since.toISOString(), canAnswer: able && able.map((p) => people.nameOf.get(p.userId) ?? "").filter(Boolean), nobodyHere: !!able && !able.length },
+    };
   }
 
   /** The note that stands, as the Approvals tab shows it: null for one taken back or written before the last answer. */
@@ -342,6 +390,8 @@ class TruckingManagersApprovalsService {
     const about = await this.subject(actor.companyID, queue, id);
     const value = typeof text === "string" ? text.trim() : "";
     if (value.length > MAX_NOTE) throw APIError.invalidArgument(`The note can be at most ${MAX_NOTE} characters long`);
+    // Written after a refusal, the note is the question asked again (Owl Council 4, F7).
+    if (about.queue === "margin" && value) await consignmentService.askMarginAgain(actor, id, value);
     await approvalNoteRepository.save(actor.companyID, about.queue, id, { text: value, byUserId: actor.userID || null, byName: await userName(actor.userID) });
     return this.note(actor, about.queue, id);
   }

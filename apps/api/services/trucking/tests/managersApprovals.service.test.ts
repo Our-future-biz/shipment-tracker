@@ -15,16 +15,17 @@ vi.mock("../repositories/consignment.repository", () => ({ consignmentRepository
 vi.mock("../repositories/trip.repository", () => ({ tripRepository: { findMany: vi.fn() } }));
 vi.mock("../repositories/leg.repository", () => ({ legRepository: { forConsignments: vi.fn() } }));
 vi.mock("../repositories/event.repository", () => ({ answerEvents: vi.fn(async () => []), priceEvents: vi.fn(async () => []) }));
-vi.mock("../services/consignment.service", () => ({ consignmentService: { judgedInWork: vi.fn(), load: vi.fn() } }));
+vi.mock("../services/consignment.service", () => ({ consignmentService: { judgedInWork: vi.fn(), load: vi.fn(), askMarginAgain: vi.fn() } }));
 vi.mock("../services/exception.service", () => ({ exceptionService: { list: vi.fn(async () => []) } }));
 vi.mock("../services/haulier.service", () => ({ haulierService: { waitingForApproval: vi.fn(async () => []) } }));
 vi.mock("../services/haulierInvoice.service", () => ({ haulierInvoiceService: { waitingForApproval: vi.fn(async () => ({ waiting: [], claimsRead: true, cut: false })) } }));
+vi.mock("../services/settings.service", () => ({ settingsService: { get: vi.fn(async () => ({ marginFloor: { percent: 8, minAmountCzk: 300 } })) } }));
 vi.mock("../services/tariff.service", () => ({ tariffService: { buyRisesWaiting: vi.fn(async () => []) } }));
-vi.mock("../services/trip.service", () => ({ tripService: { coverWaiting: vi.fn(async () => []), load: vi.fn() } }));
+vi.mock("../services/trip.service", () => ({ tripService: { coverWaiting: vi.fn(async () => []), load: vi.fn(), carriedBy: vi.fn(async () => []) } }));
 
 import { auth, customers } from "~encore/clients";
 import { companyUsersWithRoles } from "../../../lib/companyUsers";
-import { truckingApprovalNoteSave, truckingManagersApprovals } from "../controllers/truckingManagersApprovals.controller";
+import { truckingApprovalNoteGet, truckingApprovalNoteSave, truckingManagersApprovals } from "../controllers/truckingManagersApprovals.controller";
 import { approvalNoteRepository } from "../repositories/approvalNote.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { priceEvents } from "../repositories/event.repository";
@@ -105,6 +106,23 @@ describe("a margin below the floor", () => {
     expect((await read()).queues.margin![0]).toMatchObject({ nobodyHere: true, level: "urgent" });
     away("2026-12-17", "2026-12-18");
     expect((await read()).queues.margin![0]).toMatchObject({ nobodyHere: false });
+  });
+});
+
+describe("a margin's figures and its first refusal (Owl Council 4, F7)", () => {
+  it("come with the row: sell, buy, margin, floor, haulier; and who refused it before", async () => {
+    vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ judged: [judged("A", ["margin_below_floor"], { sellCzk: 10000, buyCzk: 9900, buyReal: false, marginCzk: 100, marginPercent: 1, haulierName: "Bravo" })], haulierOf: new Map() } as never);
+    vi.mocked(consignmentRepository.findMany).mockResolvedValue([stored("A", { marginRefusal: { byUserId: "m2", byName: "Petr", at: "2026-12-14T08:00:00.000Z", reason: "Too low", marginCzk: 50, askedAgainAt: "2026-12-15T08:00:00.000Z" } })] as never);
+    const [r] = (await read()).queues.margin!;
+    expect(r).toMatchObject({ since: "2026-12-15T08:00:00.000Z", margin: { sellCzk: 10000, buyCzk: 9900, buyReal: false, marginCzk: 100, marginPercent: 1, floorCzk: 800, haulier: "Bravo" } });
+    expect(r!.text).toMatch(/refused before by Petr at .*: “Too low”/);
+  });
+
+  it("the admins' figure: what nobody at work may answer (K31)", async () => {
+    expect(await read()).toMatchObject({ waiting: 1, nobody: 0 });
+    vi.mocked(consignmentRepository.findMany).mockResolvedValue([stored("A", { createdByUserId: "m1" })] as never);
+    vi.mocked(auth.absencesList).mockResolvedValueOnce({ absences: [{ userId: "m2", fromDate: "2026-12-16", toDate: "2026-12-18" }] } as never);
+    expect(await read()).toMatchObject({ waiting: 1, yours: 0, nobody: 1 });
   });
 });
 
@@ -209,6 +227,33 @@ describe("what cannot be read", () => {
   });
 });
 
+describe("where it stands, for whoever booked it (Owl Council 4, step 4)", () => {
+  const view = (queue: string, id: string) => (truckingApprovalNoteGet as unknown as (r: object) => Promise<{ standing: object }>)({ queue, id });
+  beforeEach(() => {
+    me.role = "user";
+    me.userID = "u1";
+    return () => void (me.userID = "m1");
+  });
+
+  it("names the managers at work who may answer a margin, not who is barred, nor the reader", async () => {
+    vi.mocked(consignmentService.load).mockResolvedValue({ c: stored("A", { createdByUserId: "m1" }), trip: null } as never);
+    expect((await view("margin", "A")).standing).toEqual({ since: "2026-12-10T08:00:00.000Z", canAnswer: ["Petr"], nobodyHere: false });
+    vi.mocked(auth.absencesList).mockResolvedValue({ absences: [{ userId: "m2", fromDate: "2020-01-01", toDate: "2099-01-01" }] } as never);
+    expect((await view("margin", "A")).standing).toMatchObject({ canAnswer: [], nobodyHere: true });
+  });
+
+  it("goods above the cover: as releaseCover judges it", async () => {
+    vi.mocked(tripService.load).mockResolvedValue({ id: "T", createdByUserId: "m2", coverRelease: null, createdAt: new Date("2026-12-11T08:00:00Z") } as never);
+    expect((await view("cover", "T")).standing).toEqual({ since: "2026-12-11T08:00:00.000Z", canAnswer: ["Eva"], nobodyHere: false });
+  });
+
+  it("says when who may answer cannot be read, never that nobody may", async () => {
+    vi.mocked(consignmentService.load).mockResolvedValue({ c: stored("A"), trip: null } as never);
+    vi.mocked(companyUsersWithRoles).mockRejectedValueOnce(new Error("auth is down"));
+    expect((await view("margin", "A")).standing).toMatchObject({ canAnswer: null, nobodyHere: false });
+  });
+});
+
 describe("the note for the manager (D15)", () => {
   const save = (req: { queue: string; id: string; text: string }) => (truckingApprovalNoteSave as unknown as (r: typeof req) => Promise<unknown>)(req);
 
@@ -232,6 +277,8 @@ describe("the note for the manager (D15)", () => {
     me.role = "user";
     await save({ queue: "margin", id: "A", text: " Key customer " });
     expect(consignmentService.load).toHaveBeenCalledWith("c1", "A");
+    // Under a refused margin the note asks again.
+    expect(consignmentService.askMarginAgain).toHaveBeenCalledWith(expect.anything(), "A", "Key customer");
     expect(approvalNoteRepository.save).toHaveBeenCalledWith("c1", "margin", "A", { text: "Key customer", byUserId: "m1", byName: "Jana" });
   });
 

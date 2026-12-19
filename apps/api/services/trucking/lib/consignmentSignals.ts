@@ -20,6 +20,7 @@ import {
   WINDOW_NOT_ON_ORDER,
   type ConsignmentFacts,
   type ScreeningFacts,
+  marginRefusedText,
 } from "./consignmentRules";
 import { QUOTE_PRICE_NOTE } from "./fuelAtBooking";
 
@@ -54,7 +55,9 @@ export type ListOnlySignalKind =
   // Owl Council 4, step 2.
   | "not_gated_in"
   | "planned_late"
-  | "at_loading";
+  | "at_loading"
+  // Owl Council 4, step 4.
+  | "margin_refused";
 
 export type ConsignmentSignalKind = TruckingIssueKind | ListOnlySignalKind;
 
@@ -87,6 +90,7 @@ export const SHOWN_ON_SHIPMENTS: Readonly<Record<TruckingIssueKind, true> & Reco
   promise_untold: false,
   screening: false,
   margin_below_floor: false,
+  margin_refused: false,
   margin_negative: false,
   fixed_day_missing: false,
   pod_to_check: false,
@@ -103,6 +107,9 @@ export const SHOWN_ON_SHIPMENTS: Readonly<Record<TruckingIssueKind, true> & Reco
 };
 
 export const shownOnShipments = (s: ConsignmentSignal): s is TruckingIssue => SHOWN_ON_SHIPMENTS[s.kind];
+
+/** A margin nobody answered for so long is URGENT (Owl Council 4, K8). */
+const MARGIN_URGENT_WORKING_DAYS = 1;
 
 // The exceptions' clocks count working days (D8): one recorded on a Friday evening is not URGENT on Sunday.
 /** An exception not decided needs attention from this many working days after it was recorded… */
@@ -184,6 +191,10 @@ export interface SignalFacts extends Omit<ConsignmentFacts, "tripId" | "orderCha
   exceptions?: readonly SignalException[];
   belowFloor?: boolean;
   marginApproved?: boolean;
+  /** The manager's refusal of the margin while it stands (Owl Council 4, F7) */
+  marginRefusal?: { byName: string; reason: string; at: string } | null;
+  /** Since when the margin waits for a manager (consignmentRules marginAskedAt) */
+  marginAskedAt?: Date | null;
   marginCzk?: number | null;
   /** The texts of the consignment's notices (a price change after the invoice, a credit from the haulier, …) */
   notices?: string[];
@@ -550,7 +561,12 @@ export function consignmentSignals(c: SignalFacts, clock: SignalClock): Consignm
   }
   // The order cannot go out without the approval: URGENT while it has not gone and the pick-up is up to the next working
   // day, when it has to go. The Approvals tab reads its level here (Owl Council 4, F6).
-  if (c.belowFloor && !c.marginApproved) say("margin_below_floor", "Margin below the floor: needs a manager's approval", !!pickup && !c.orderSentAt && beforePickup);
+  // No answer for a working day is URGENT too, however far the pick-up is (K8). One refused waits for the desk: its price, or a note.
+  if (c.belowFloor && !c.marginApproved) {
+    const stopsOrder = beforePickup && (!c.orderSentAt || !!c.orderChanges);
+    if (c.marginRefusal) say("margin_refused", marginRefusedText(c.marginRefusal), stopsOrder && !!pickup, c.marginRefusal.at);
+    else say("margin_below_floor", "Margin below the floor: needs a manager's approval", stopsOrder && (!!pickup || (!!c.marginAskedAt && since(c.marginAskedAt) >= MARGIN_URGENT_WORKING_DAYS)), iso(c.marginAskedAt));
+  }
   if ((c.marginCzk ?? 0) < 0) say("margin_negative", "Negative margin");
   // One booked before the agreed day was asked (User Council Q13) has none; its edits pass without
   // it, so it is found here before its delivery day (mock council R24, X-4). After the pick-up the

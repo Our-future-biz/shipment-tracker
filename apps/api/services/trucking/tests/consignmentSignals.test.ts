@@ -166,6 +166,20 @@ describe("the margin below the floor", () => {
     expect(urgent({ ...planned, pickupDate: "2026-11-20" }, null)).toBe(false);
     expect(urgent(ordered, on("2026-11-13"))).toBe(false);
   });
+
+  const judge = (more: object, c: Partial<TruckingConsignmentRecord> = { ...planned, pickupDate: "2026-12-10" }, orderSentAt: Date | null = null) =>
+    consignmentSignals({ ...recordFacts(consignment(c), trip({ orderSentAt })), belowFloor: true, marginApproved: false, marginCzk: 10, ...more }, { today: TODAY, now: NOW, holidays: [] }).filter((s) => s.kind.startsWith("margin_"));
+  it("is urgent after a working day with no answer, however far the pick-up is (Owl Council 4, K8)", () => {
+    expect(judge({ marginAskedAt: on(TODAY) })[0]).toMatchObject({ kind: "margin_below_floor", urgent: false });
+    expect(judge({ marginAskedAt: on("2026-11-17") })[0]).toMatchObject({ urgent: true });
+    expect(judge({ marginAskedAt: on("2026-11-17") }, ordered, on("2026-11-13"))[0]).toMatchObject({ urgent: false });
+  });
+
+  it("refused, it says who and why instead, and is urgent by the pick-up only (F7)", () => {
+    const marginRefusal = { byName: "Eva", reason: "Too low", at: "2026-11-10T08:00:00.000Z" };
+    expect(judge({ marginRefusal })).toEqual([expect.objectContaining({ kind: "margin_refused", urgent: false, text: expect.stringContaining("refused by Eva: “Too low”") })]);
+    expect(judge({ marginRefusal }, planned)[0]).toMatchObject({ kind: "margin_refused", urgent: true });
+  });
 });
 
 describe("an LTL consignment confirmed with its run", () => {

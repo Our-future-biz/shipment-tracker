@@ -18,6 +18,8 @@ export interface ReadFacts {
   runs?: readonly RunFacts[];
   freeMinutes?: number;
   redeliveryAt?: Date;
+  /** Since when its margin waits for a manager */
+  marginAskedAt?: Date;
 }
 
 export type RunTrip = Pick<

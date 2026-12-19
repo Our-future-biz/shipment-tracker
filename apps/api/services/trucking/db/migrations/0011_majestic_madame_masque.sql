@@ -1,0 +1,1 @@
+ALTER TABLE "trucking_consignment" ADD COLUMN "margin_refusal" jsonb;

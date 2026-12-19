@@ -141,6 +141,7 @@ const kinds = (...of: TruckingEventKind[]) => inArray(e.kind, of);
  */
 const AUDIT: Record<TruckingAuditKey, SQL> = {
   margin_approved: kinds("margin_approved"),
+  margin_refused: kinds("margin_refused"),
   cover_released: and(kinds("trip_updated"), answered)!,
   price_after_order: priceChanged,
   sanctions_override: and(kinds("consignment_updated"), sql`${e.payload} -> 'facts' -> 'screeningOverride' IS NOT NULL`)!,

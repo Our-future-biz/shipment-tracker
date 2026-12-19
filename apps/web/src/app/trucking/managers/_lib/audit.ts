@@ -5,6 +5,7 @@ import type { TruckingAuditKey } from "@/hooks/useTruckingManagersAudit";
 
 export const AUDIT_LABELS: Record<TruckingAuditKey, string> = {
   margin_approved: "Margins approved below the floor",
+  margin_refused: "Margins refused, not at this price",
   cover_released: "Goods released above a haulier's cover",
   price_after_order: "Buy prices changed after the order",
   sanctions_override: "Stamped despite a sanctions match",

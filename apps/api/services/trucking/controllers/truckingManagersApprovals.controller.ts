@@ -1,6 +1,6 @@
 import { api } from "encore.dev/api";
 import { requireRole } from "../../../lib/rbac";
-import type { TruckingApprovalNote, TruckingManagersApprovals } from "../interfaces/managers.interfaces";
+import type { TruckingApprovalNote, TruckingApprovalNoteView, TruckingManagersApprovals } from "../interfaces/managers.interfaces";
 import { requireManager } from "../lib/roles";
 import { truckingManagersApprovalsService } from "../services/managersApprovals.service";
 
@@ -26,11 +26,12 @@ interface TruckingApprovalNoteSaveRequest extends TruckingApprovalNoteRequest {
   text: string;
 }
 
-// The optional note whoever booked it leaves for the manager (D15). Any user of the company.
+// The optional note whoever booked it leaves for the manager (D15), with since when it waits and who may answer it
+// (Owl Council 4, step 4). Any user of the company.
 export const truckingApprovalNoteGet = api(
   { expose: true, auth: true, method: "GET", path: "/trucking/approval-notes/:queue/:id" },
-  async ({ queue, id }: TruckingApprovalNoteRequest): Promise<{ note: TruckingApprovalNote | null }> => {
-    return { note: await truckingManagersApprovalsService.note(requireRole(), queue, id) };
+  async ({ queue, id }: TruckingApprovalNoteRequest): Promise<TruckingApprovalNoteView> => {
+    return truckingManagersApprovalsService.noteView(requireRole(), queue, id);
   },
 );
 

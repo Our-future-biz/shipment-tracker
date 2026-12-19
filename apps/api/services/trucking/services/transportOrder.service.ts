@@ -286,6 +286,7 @@ class TransportOrderService {
       tripCancelled: !!trip.cancelledAt,
       belowFloor: money.belowFloor,
       marginApproved: money.marginApproved,
+      marginRefusal: money.marginRefused ? c.marginRefusal : null,
       haulierName: trip.haulierName,
       haulierBlockIssues: haulier.detail.issues.filter((i) => i.severity === "block").map((i) => i.message),
       adr,
@@ -610,8 +611,9 @@ class TransportOrderService {
       consignmentRepository.legRealCosts(companyId, consignments.map((c) => c.id)),
       consignmentService.bookingMoney(companyId, consignments, allLegs, tripOf),
     ]);
+    const moneyFor = (c: TruckingConsignmentRecord) => moneyOf(c, null, settings.marginFloor, allLegs, real, more);
     const low = consignments.find((c) => {
-      const m = moneyOf(c, null, settings.marginFloor, allLegs, real, more);
+      const m = moneyFor(c);
       return m.belowFloor && !m.marginApproved;
     });
     // Dangerous goods go FTL only (D28): a run carrying any is refused.
@@ -621,6 +623,7 @@ class TransportOrderService {
       tripCancelled: !!trip.cancelledAt,
       belowFloor: !!low,
       marginApproved: false,
+      marginRefusal: low && moneyFor(low).marginRefused ? low.marginRefusal : null,
       haulierName: trip.haulierName,
       haulierBlockIssues: haulier.detail.issues.filter((i) => i.severity === "block").map((i) => i.message),
       adr: dangerous ? { ltl: true, haulierAdrCapable: false, documentOnFile: false, safetyAdviserNamed: false } : null,

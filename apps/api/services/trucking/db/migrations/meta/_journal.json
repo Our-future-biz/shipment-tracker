@@ -78,6 +78,13 @@
       "when": 1797678366428,
       "tag": "0010_stops_and_cover",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797681248935,
+      "tag": "0011_majestic_madame_masque",
+      "breakpoints": true
     }
   ]
 }

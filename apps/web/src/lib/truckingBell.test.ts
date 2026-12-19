@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { truckingApprovalsTitle, truckingBellTitle } from "./truckingBell";
+import { truckingApprovalsTitle, truckingBellTitle, truckingNobodyTitle } from "./truckingBell";
 
 describe("the title of a Trucking bell line", () => {
   it("names a contract list ending as one, not as an order not confirmed (Test Council S12-07)", () => {
@@ -12,5 +12,9 @@ describe("the title of a Trucking bell line", () => {
 
   it("has one line for a manager who may answer something, and none for nothing (Council Outlay 16, D16)", () => {
     expect([truckingApprovalsTitle(0), truckingApprovalsTitle(3)]).toEqual([null, "Trucking: 3 waiting for a manager"]);
+  });
+
+  it("has one line for an admin about what nobody at work can approve (Owl Council 4, K31)", () => {
+    expect([truckingNobodyTitle(0), truckingNobodyTitle(2)]).toEqual([null, "Trucking: nobody at work can approve 2"]);
   });
 });

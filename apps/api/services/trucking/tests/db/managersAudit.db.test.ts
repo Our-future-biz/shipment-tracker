@@ -12,6 +12,7 @@ import { truckingEventTable } from "../../schemas/truckingEvent.schema";
 type Event = [kind: TruckingEventInput["kind"], payload?: object];
 const COUNTED: Record<TruckingAuditKey, Event[]> = {
   margin_approved: [["margin_approved"]],
+  margin_refused: [["margin_refused"]],
   cover_released: [["trip_updated", { answer: { title: "", href: "", to: [] } }]],
   price_after_order: [
     ["trip_repriced", { facts: { afterOrder: true, priceBefore: null, priceAfter: { total: 1, currency: "CZK" } } }],

@@ -34,6 +34,8 @@ export const COCKPIT_PLACE: Readonly<Record<ConsignmentSignalKind, Place | null>
   hub_no_onward: { signal: "noTruck", rank: 32 },
   screening_hit: { signal: "toApprove", rank: 24 },
   margin_below_floor: { signal: "toApprove", rank: 25 },
+  // Answered: the desk changes the price or asks again.
+  margin_refused: { signal: "toComplete", rank: 25 },
   truck_missing: { signal: "toComplete", rank: 26 },
   late: { signal: "late", rank: 30 },
   planned_late: { signal: "late", rank: 31 },

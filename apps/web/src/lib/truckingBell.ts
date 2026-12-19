@@ -15,5 +15,8 @@ export function truckingBellTitle(kind: string, name: string): string {
 
 export const TRUCKING_APPROVALS_HREF = "/trucking/managers?tab=approvals";
 
+/** For an admin: what no manager at work today may answer (Owl Council 4, K31); null when there is none. */
+export const truckingNobodyTitle = (nobody: number): string | null => (nobody > 0 ? `Trucking: nobody at work can approve ${nobody}` : null);
+
 /** For a manager: what they may answer in Trucking, as one line (Council Outlay 16, D16); null when nothing is. */
 export const truckingApprovalsTitle = (yours: number): string | null => (yours > 0 ? `Trucking: ${yours} waiting for a manager` : null);

@@ -313,11 +313,13 @@ export function buyShown(c: BuyFacts, toPay: TripDetail["toPay"] | null | undefi
 /** Whether the margin stops the transport order: below the floor and not approved by a manager. */
 export const marginBlocks = (c: Pick<ConsignmentListItem, "belowFloor" | "marginApproved">) => c.belowFloor && !c.marginApproved;
 
+export const MARGIN_REFUSED_TEXT = "A manager refused this margin — change the price, or ask again with a note, before the transport order goes out.";
 export const MARGIN_BLOCK_TEXT = "The margin is below the floor — a manager must approve it before the transport order goes out.";
 
-/** The margin's state in words, so it is not told by colour alone: "Needs approval" or "Approved" below the floor, else null. */
-export function marginState(c: Pick<ConsignmentListItem, "belowFloor" | "marginApproved">): { label: "Needs approval" | "Approved"; tone: Tone; hint: string } | null {
+/** The margin's state in words, so it is not told by colour alone: "Needs approval", "Approved" or "Refused" below the floor, else null. */
+export function marginState(c: Pick<ConsignmentListItem, "belowFloor" | "marginApproved" | "marginRefused">): { label: "Needs approval" | "Approved" | "Refused"; tone: Tone; hint: string } | null {
   if (!c.belowFloor) return null;
+  if (c.marginRefused) return { label: "Refused", tone: "r", hint: "A manager refused this margin — change the price, or ask again with a note" };
   return c.marginApproved
     ? { label: "Approved", tone: "a", hint: "Below the margin floor — approved by a manager" }
     : { label: "Needs approval", tone: "r", hint: "Below the margin floor — needs a manager's approval before the transport order goes out" };
@@ -358,7 +360,7 @@ type ActionTrip = (Pick<TripDetail, "status" | "haulierStatus" | "haulierIssues"
 
 /** What a consignment allows now, by its status, trip, margin and the user's permissions (from the server). */
 export function consignmentActions(
-  c: Pick<ConsignmentDetail, "status" | "tripId" | "belowFloor" | "marginApproved" | "permissions"> & Partial<Pick<ConsignmentDetail, "scope" | "selfDelivered">>,
+  c: Pick<ConsignmentDetail, "status" | "tripId" | "belowFloor" | "marginApproved" | "marginRefused" | "permissions"> & Partial<Pick<ConsignmentDetail, "scope" | "selfDelivered">>,
   trip: ActionTrip,
   hasPod: boolean,
 ): ConsignmentActions {
@@ -373,7 +375,7 @@ export function consignmentActions(
     if (cancelled) return no("The consignment is cancelled");
     if (!c.tripId || !liveTrip) return no("Plan the trip first");
     if (rank >= statusRank("DELIVERED")) return no("Already delivered");
-    if (marginBlocks(c)) return no(MARGIN_BLOCK_TEXT);
+    if (marginBlocks(c)) return no(c.marginRefused ? MARGIN_REFUSED_TEXT : MARGIN_BLOCK_TEXT);
     if (blockedHaulier) return no(`The haulier is blocked: ${trip.haulierIssues.filter((i) => i.severity === "block").map((i) => i.message).join("; ") || "see its page"}`);
     return yes;
   };

@@ -179,6 +179,7 @@ export const consignmentRepository = {
       estBuyCzk: null,
       belowFloor: false,
       marginApproval: null,
+      marginRefusal: null,
       tripId: null,
       confirmedAt: null,
       confirmedBy: null,
@@ -517,6 +518,10 @@ export const truckingOutboxRepository = {
 };
 
 export const eventModule = {
+  /** Newest first, as the real one reads them. */
+  priceEvents: vi.fn(async (companyId: string, ids: string[]) =>
+    store.events.filter((e) => e.companyId === companyId && ids.includes(String(e.consignmentId)) && ["consignment_updated", "trip_repriced"].includes(String(e.kind))).reverse(),
+  ),
   appendEvent: vi.fn(async (_tx: unknown, companyId: string, event: Record<string, unknown>) => {
     remember(event);
     store.events.push({ ...event, companyId, id: randomUUID(), at: new Date() });

@@ -46,6 +46,7 @@ const consignment = (status: ConsignmentStatus, extra: Partial<ActionInput> = {}
   tripId: status === "BOOKED" ? null : "trip-1",
   belowFloor: false,
   marginApproved: false,
+  marginRefused: false,
   permissions: USER,
   ...extra,
 });
@@ -129,6 +130,8 @@ describe("consignmentActions", () => {
   it("offers the margin approval to a manager when below the floor", () => {
     expect(consignmentActions(consignment("BOOKED", { belowFloor: true }), null, false).approveMargin.reason).toMatch(/Only a manager/);
     expect(consignmentActions(consignment("BOOKED", { belowFloor: true, permissions: MANAGER }), null, false).approveMargin.allowed).toBe(true);
+    // A refused margin can still be approved (Owl Council 4, F7).
+    expect(consignmentActions(consignment("BOOKED", { belowFloor: true, marginRefused: true, permissions: MANAGER }), null, false).approveMargin.allowed).toBe(true);
     expect(consignmentActions(consignment("BOOKED", { permissions: MANAGER }), null, false).approveMargin.reason).toMatch(/above the floor/);
   });
 
@@ -343,9 +346,10 @@ describe("worklist tiles and chips", () => {
 
 describe("margin state", () => {
   it("says in words whether a margin below the floor needs approval or is approved, not by colour alone", () => {
-    expect(marginState({ belowFloor: false, marginApproved: false })).toBeNull();
-    expect(marginState({ belowFloor: true, marginApproved: false })).toMatchObject({ label: "Needs approval", tone: "r" });
-    expect(marginState({ belowFloor: true, marginApproved: true })).toMatchObject({ label: "Approved", tone: "a" });
+    expect(marginState({ belowFloor: false, marginApproved: false, marginRefused: false })).toBeNull();
+    expect(marginState({ belowFloor: true, marginApproved: false, marginRefused: false })).toMatchObject({ label: "Needs approval", tone: "r" });
+    expect(marginState({ belowFloor: true, marginApproved: true, marginRefused: false })).toMatchObject({ label: "Approved", tone: "a" });
+    expect(marginState({ belowFloor: true, marginApproved: false, marginRefused: true })).toMatchObject({ label: "Refused", tone: "r" });
   });
 });
 

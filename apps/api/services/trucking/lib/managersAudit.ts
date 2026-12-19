@@ -13,6 +13,7 @@ export const AUDIT_LIST_LIMIT = 200;
 /** In the order the line shows them: the jobs, the money, then the hauliers, prices and settings. */
 export const AUDIT_KEYS = [
   "margin_approved",
+  "margin_refused",
   "cover_released",
   "price_after_order",
   "sanctions_override",

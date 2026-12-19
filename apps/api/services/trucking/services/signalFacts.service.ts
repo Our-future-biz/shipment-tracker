@@ -1,12 +1,13 @@
 import log from "encore.dev/log";
 import { shipments } from "~encore/clients";
 import type { TruckingSettings } from "../interfaces/interfaces";
-import { BEFORE_PICKUP } from "../lib/consignmentRules";
+import { BEFORE_PICKUP, marginAskedAt } from "../lib/consignmentRules";
 import type { JobClaimFact } from "../lib/consignmentSignals";
 import { vettedProfile } from "../lib/haulierRules";
 import { safetyAdviserNamed } from "../lib/settingsRules";
 import { freeMinutesFor } from "../lib/avizaceRules";
 import { adrStops, runsOf, waitingStops, type ReadFacts } from "../lib/signalFacts";
+import { priceEvents } from "../repositories/event.repository";
 import { exceptionRepository } from "../repositories/exception.repository";
 import { haulierRepository } from "../repositories/haulier.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
@@ -80,6 +81,13 @@ async function jobClaimsOf(companyId: string, rows: TruckingConsignmentRecord[],
   }
 }
 
+/** Since when each margin below the floor waits for a manager, before its pick-up (K8); nothing is read when none waits. */
+async function marginsAsked(companyId: string, waiting: TruckingConsignmentRecord[], liveTrip: TripOf): Promise<Map<string, Date>> {
+  if (!waiting.length) return new Map();
+  const events = await priceEvents(companyId, waiting.map((c) => c.id));
+  return new Map(waiting.map((c) => [c.id, marginAskedAt(c, liveTrip(c), events.filter((e) => e.consignmentId === c.id))]));
+}
+
 /** The facts of each consignment, and whether its job's claims are among them. */
 export async function signalFactsOf(
   companyId: string,
@@ -88,13 +96,16 @@ export async function signalFactsOf(
   ltl: { legs: TruckingLegRecord[]; tripOf: ReadonlyMap<string, TruckingTripRecord> },
   settings: TruckingSettings,
   holidays: readonly string[],
+  /** Whether its margin is below the floor with no answer that stands */
+  marginWaits: (c: TruckingConsignmentRecord) => boolean,
 ): Promise<{ of: (id: string) => ReadFacts; claimsKnown: boolean }> {
   const liveTrip: TripOf = (c) => {
     const trip = tripFor(c);
     return trip && !trip.cancelledAt ? trip : null;
   };
   const onTheWay = rows.filter((c) => (c.pickedUpAt || c.gateInAt) && !c.deliveredAt && !c.cancelledAt).map((c) => c.id);
-  const [adr, waiting, claims, redelivered] = await Promise.all([adrStopsOf(companyId, rows, liveTrip, settings), waitingOf(companyId, rows, settings), jobClaimsOf(companyId, rows, holidays), exceptionRepository.redeliveredAt(companyId, onTheWay)]);
+  const unanswered = rows.filter((c) => BEFORE_PICKUP.includes(c.status) && !c.cancelledAt && marginWaits(c));
+  const [adr, waiting, claims, redelivered, asked] = await Promise.all([adrStopsOf(companyId, rows, liveTrip, settings), waitingOf(companyId, rows, settings), jobClaimsOf(companyId, rows, holidays), exceptionRepository.redeliveredAt(companyId, onTheWay), marginsAsked(companyId, unanswered, liveTrip)]);
   const byId = new Map(rows.map((c) => [c.id, { runs: runsOf(c, ltl.legs, ltl.tripOf), freeMinutes: freeMinutesFor(c.scope, settings.waitingFreeTime) }]));
-  return { of: (id) => ({ ...byId.get(id), redeliveryAt: redelivered.get(id), adrStops: adr.get(id), waiting: waiting.get(id), jobClaims: claims?.get(id) }), claimsKnown: claims !== null };
+  return { of: (id) => ({ ...byId.get(id), redeliveryAt: redelivered.get(id), marginAskedAt: asked.get(id), adrStops: adr.get(id), waiting: waiting.get(id), jobClaims: claims?.get(id) }), claimsKnown: claims !== null };
 }

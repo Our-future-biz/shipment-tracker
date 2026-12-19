@@ -36,7 +36,7 @@ describe("who may answer what waits (Council Outlay 16, D14, D17)", () => {
     ];
     expect(sortedRows(rows).map((r) => r.id)).toEqual(["urgent", "theirs", "old", "new", "papers", "decided"]);
     const queues = Object.fromEntries(APPROVAL_QUEUES.map((q) => [q, null])) as Parameters<typeof approvalCounts>[0];
-    expect(approvalCounts({ ...queues, margin: rows })).toEqual({ waiting: 4, yours: 3 });
+    expect(approvalCounts({ ...queues, margin: rows })).toEqual({ waiting: 4, yours: 3, nobody: 0 });
   });
 });
 

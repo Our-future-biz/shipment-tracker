@@ -22,6 +22,9 @@ import {
   stampTime,
   earliestDelivery,
   haulierDeliveryTime,
+  marginAskedAt,
+  marginFloorCzk,
+  refusalStands,
   transportOrderRefusal,
   tripStatus,
   truckingRefYear,
@@ -144,7 +147,28 @@ describe("margin, gates and attention", () => {
     expect(transportOrderRefusal(ok)).toBeNull();
     expect(transportOrderRefusal({ ...ok, belowFloor: true })).toMatch(/manager must approve/);
     expect(transportOrderRefusal({ ...ok, belowFloor: true, marginApproved: true })).toBeNull();
+    expect(transportOrderRefusal({ ...ok, belowFloor: true, marginRefusal: { byName: "Eva", reason: "Too low" } })).toBe("Margin refused by Eva: “Too low” — change the price, or ask again with a note for the manager");
     expect(transportOrderRefusal({ ...ok, haulierBlockIssues: ["Insurance expired"] })).toBe("Bravo cannot be used: Insurance expired");
+  });
+
+  it("a refusal stands until the margin is better or it was asked again (Owl Council 4, F7)", () => {
+    expect(refusalStands(null, 100)).toBe(false);
+    expect([99, 100, 101].map((m) => refusalStands({ marginCzk: 100 }, m))).toEqual([true, true, false]);
+    expect(refusalStands({ marginCzk: 100, askedAgainAt: "2026-10-15T10:00:00Z" }, 100)).toBe(false);
+  });
+
+  it("the floor is its percentage or its least amount, whichever asks more", () => {
+    const floor = { percent: 8, minAmountCzk: 300 };
+    expect([10000, 1000, null].map((sell) => marginFloorCzk(sell, floor))).toEqual([800, 300, null]);
+  });
+
+  it("a margin waits since its price, its trip or the second asking, whichever is last", () => {
+    const at = (day: number) => t(`2026-10-${day}T10:00:00Z`);
+    const price = (day: number, tripId: string | null = null) => ({ kind: tripId ? "trip_repriced" : "consignment_updated", tripId, at: at(day), payload: { changes: tripId ? {} : { sell: {} } } });
+    expect(marginAskedAt({ createdAt: at(10) }, null, [])).toEqual(at(10));
+    expect(marginAskedAt({ createdAt: at(10) }, { id: "t1", createdAt: at(11) }, [])).toEqual(at(11));
+    expect(marginAskedAt({ createdAt: at(10) }, { id: "t1", createdAt: at(11) }, [price(13, "another"), price(12, "t1")])).toEqual(at(12));
+    expect(marginAskedAt({ createdAt: at(10), marginRefusal: { askedAgainAt: at(14).toISOString() } }, null, [price(12)])).toEqual(at(14));
   });
 
   it("names what needs attention", () => {

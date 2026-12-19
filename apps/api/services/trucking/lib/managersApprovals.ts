@@ -38,7 +38,8 @@ export interface Answerer {
 }
 
 /** What waits, before it is known who reads it. */
-export interface WaitingItem extends Omit<TruckingApprovalRow, "state" | "why" | "nobodyHere" | "act"> {
+export interface WaitingItem extends Omit<TruckingApprovalRow, "state" | "why" | "nobodyHere" | "act" | "margin"> {
+  margin?: TruckingApprovalRow["margin"];
   act?: TruckingApprovalRow["act"];
   /** Why this manager may not answer it, or null: the action's own refusal. Left out: any manager may. */
   refusalFor?: (person: Answerer) => string | null;
@@ -49,8 +50,8 @@ export interface WaitingItem extends Omit<TruckingApprovalRow, "state" | "why" |
 }
 
 /** `present`: the managers at work today; null when they could not be read, and then nobody is said to be missing. */
-export function approvalRow({ refusalFor, first, decided, act, ...item }: WaitingItem, reader: Answerer, present: readonly Answerer[] | null): TruckingApprovalRow {
-  const base = { ...item, act: null, nobodyHere: false, why: "" };
+export function approvalRow({ refusalFor, first, decided, act, margin, ...item }: WaitingItem, reader: Answerer, present: readonly Answerer[] | null): TruckingApprovalRow {
+  const base = { ...item, margin: margin ?? null, act: null, nobodyHere: false, why: "" };
   if (decided) return { ...base, state: "decided" };
   if (first) return { ...base, state: "waitsFirst", why: first };
   const refusal = refusalFor?.(reader) ?? null;
@@ -67,10 +68,10 @@ export const sortedRows = (rows: readonly TruckingApprovalRow[]): TruckingApprov
   [...rows].sort((a, b) => rank(a) - rank(b) || (a.since ?? "~").localeCompare(b.since ?? "~") || a.ref.localeCompare(b.ref));
 
 /** What the tab's badge and the bell count. */
-export function approvalCounts(queues: TruckingManagersApprovals["queues"]): { waiting: number; yours: number } {
+export function approvalCounts(queues: TruckingManagersApprovals["queues"]): { waiting: number; yours: number; nobody: number } {
   const rows = APPROVAL_QUEUES.flatMap((q) => queues[q] ?? []);
   const yours = rows.filter((r) => r.state === "yours").length;
-  return { yours, waiting: yours + rows.filter((r) => r.state === "another").length };
+  return { yours, nobody: rows.filter((r) => r.nobodyHere).length, waiting: yours + rows.filter((r) => r.state === "another").length };
 }
 
 /** A note counts for what waits now: one written before the last answer belongs to that one. */
@@ -85,6 +86,10 @@ export function noteFor(note: TruckingApprovalNote | undefined, answeredAt: stri
  */
 export const noteAuthorOf = (note: { text: string; at: Date; byUserId: string | null } | null | undefined, answeredAt: string | null | undefined): string | null =>
   note && noteFor({ text: note.text, byName: "", at: note.at.toISOString() }, answeredAt) ? note.byUserId : null;
+
+/** When a manager last answered a margin, yes or no: a note written before it was for that answer. */
+export const marginAnsweredAt = (c: { marginApproval: { at: string } | null; marginRefusal?: { at: string } | null }): string | null =>
+  [c.marginApproval?.at, c.marginRefusal?.at].filter((at): at is string => !!at).sort().at(-1) ?? null;
 
 /** Whom an answer is for: each once, never the one who gave it. */
 export const tellOf = (ids: readonly (string | null | undefined)[], answeredBy: string): string[] => [...new Set(ids.filter((id): id is string => !!id && id !== answeredBy))];

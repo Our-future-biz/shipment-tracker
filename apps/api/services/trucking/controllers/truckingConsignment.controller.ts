@@ -226,6 +226,14 @@ export const truckingConsignmentApproveMargin = api(
   },
 );
 
+// "Not at this price": refuses it (manager), with the reason told to whoever booked it (Owl Council 4, F7).
+export const truckingConsignmentRefuseMargin = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/margin-refusal" },
+  async ({ id, reason }: TruckingConsignmentReasonRequest): Promise<TruckingConsignmentResponse> => {
+    return { consignment: await consignmentService.refuseMargin(requireRole(), id, reason) };
+  },
+);
+
 interface TruckingConsignmentStampRequest {
   id: string;
   /** confirmed | pickedUp | delivered | podReceived */

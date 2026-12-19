@@ -35,6 +35,7 @@ import { MenuLabel } from "../../_components/MenuLabel";
 import { TruckingHistory } from "../../_components/TruckingHistory";
 import { TruckingSendAgain } from "../../_components/TruckingSendAgain";
 import { TruckingStatusChip } from "../../_components/TruckingStatusChip";
+import { MarginAnswerModal } from "../../_components/MarginAnswerModal";
 import { TruckingTextModal } from "../../_components/TruckingTextModal";
 import { TripDialogs, type TripDialog } from "../../trips/_components/TripDialogs";
 import { TripPanel } from "../../trips/_components/TripPanel";
@@ -114,7 +115,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const { user } = useAuth();
   const cameFrom = useConsignmentCameFrom(consignmentId);
   const { settings } = useTruckingSettings();
-  const { consignment: c, isLoading, error, update, cancel, returnToSender, undoReturn, stopTimes, approveMargin, promiseTold, movePromise, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
+  const { consignment: c, isLoading, error, update, cancel, returnToSender, undoReturn, stopTimes, approveMargin, refuseMargin, promiseTold, movePromise, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
   // A cancelled consignment keeps the trip cancelled with it, for its lifecycle and History.
   const { trip } = useTrip(c?.tripId ?? c?.lastTripId ?? null);
   const { documents, isLoading: docsLoading, upload, replacePod } = useConsignmentDocuments(consignmentId);
@@ -197,7 +198,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
     { key: "labels", label: "Labels PDF…", onClick: () => setDialog({ kind: "labels" }) },
     {
       key: "approve",
-      label: <MenuLabel label="Approve margin…" reason={actions.approveMargin.reason} />,
+      label: <MenuLabel label="Answer the margin…" reason={actions.approveMargin.reason} />,
       disabled: !actions.approveMargin.allowed,
       onClick: () => setDialog({ kind: "approve" }),
     },
@@ -569,16 +570,15 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
         />
       )}
       {dialog?.kind === "approve" && (
-        <TruckingTextModal
-          title="Approve margin"
-          hint={`The margin of ${c.ref} is below the ${TERMS.marginFloor.toLowerCase()}. Approving lets the transport order go out at this margin; your name, the time and the reason are kept.`}
-          placeholder="Reason (required)"
-          okText="Approve margin"
+        <MarginAnswerModal
+          name={c.ref}
+          figures={{ sellCzk: c.sellCzk, buyCzk: c.buyCzk, buyReal: c.buyReal, marginCzk: c.marginCzk, marginPercent: c.marginPercent, floorCzk: c.marginFloorCzk, haulier: c.haulierName ?? "" }}
+          refused={c.marginRefused && c.marginRefusal ? `Refused by ${c.marginRefusal.byName}: “${c.marginRefusal.reason}”. You can still approve it.` : undefined}
           onClose={close}
-          onSubmit={(reason) =>
-            approveMargin(reason)
-              .then(() => toast.success("Margin approved"))
-              .catch(fail("Could not approve the margin"))
+          onAnswer={(answer, reason) =>
+            (answer === "approve" ? approveMargin : refuseMargin)(reason)
+              .then(() => toast.success(answer === "approve" ? "Margin approved" : "Margin refused"))
+              .catch(fail("The margin was not answered"))
           }
         />
       )}

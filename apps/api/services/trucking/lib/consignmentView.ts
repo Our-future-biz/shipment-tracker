@@ -18,7 +18,7 @@ import type {
 import type { ConsignmentException, WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
 import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import { consignmentSignals, recordFacts, type ConsignmentSignal, type SignalException } from "./consignmentSignals";
-import { approvalCovers, goodsValueMissing, marginOf, ownMargin, type ConsignmentFacts, type ScreeningFacts } from "./consignmentRules";
+import { approvalCovers, goodsValueMissing, marginFloorCzk, marginOf, ownMargin, refusalStands, type ConsignmentFacts, type ScreeningFacts } from "./consignmentRules";
 import { warehouseTimeOf } from "./ltlRules";
 import { legItem, ltlLegsOf } from "./ltlView";
 import { haulierCostOf, type CostPart, type LegRealCost } from "./haulierCost";
@@ -151,16 +151,16 @@ export function moneyOf(c: TruckingConsignmentRecord, trip: TruckingTripRecord |
   if (c.cancelledAt) {
     const cost = haulierCostOf(costPartsOf(c, trip, legs, real, more), null);
     const sold = round2(customerChargeCzk(c, trip, more) + exceptionsCzk);
-    if (!sold && !cost.buyCzk) return { sellCzk: null, ...cost, buyCzk: null, marginCzk: null, marginPercent: null, belowFloor: false, marginApproved: false };
+    if (!sold && !cost.buyCzk) return { sellCzk: null, ...cost, buyCzk: null, marginCzk: null, marginPercent: null, belowFloor: false, marginApproved: false, marginRefused: false };
     const buyCzk = cost.buyCzk ?? 0;
     // Nothing is left to approve on it: never below the floor, as in the margin tables.
-    return { sellCzk: sold, ...cost, buyCzk, ...marginOf(sold, buyCzk, floor), belowFloor: false, marginApproved: false };
+    return { sellCzk: sold, ...cost, buyCzk, ...marginOf(sold, buyCzk, floor), belowFloor: false, marginApproved: false, marginRefused: false };
   }
   const buy = haulierCostOf(costPartsOf(c, trip, legs, real, more), c.estBuyCzk);
   const sellCzk = c.sellCzk === null ? null : round2(c.sellCzk + customerChargeCzk(c, trip, more) + exceptionsCzk);
   const m = marginOf(sellCzk, buy.buyCzk, floor);
   const approved = m.belowFloor && approvalCovers(c.marginApproval, m.marginCzk);
-  return { sellCzk, ...buy, ...m, marginApproved: approved };
+  return { sellCzk, ...buy, ...m, marginApproved: approved, marginRefused: m.belowFloor && !approved && refusalStands(c.marginRefusal, m.marginCzk) };
 }
 
 /**
@@ -195,6 +195,7 @@ export function judgedItem(
       exceptions,
       belowFloor: money.belowFloor,
       marginApproved: money.marginApproved,
+      marginRefusal: money.marginRefused ? c.marginRefusal : null,
       marginCzk: money.marginCzk,
       promiseChanges: c.promiseChanges ?? [],
       notices: (c.notices ?? []).map((n) => n.text),
@@ -246,6 +247,7 @@ export function judgedItem(
     marginPercent: money.marginPercent,
     belowFloor: money.belowFloor,
     marginApproved: money.marginApproved,
+    marginRefused: money.marginRefused,
     podReceivedAt: iso(c.podReceivedAt),
     podCheckedAt: iso(c.podCheckedAt ?? null),
     needsAttention: signals.map((s) => s.text),
@@ -330,6 +332,8 @@ export function detail(
     marginApproval: c.marginApproval
       ? { byName: c.marginApproval.byName, at: c.marginApproval.at, reason: c.marginApproval.reason, marginCzk: c.marginApproval.marginCzk ?? 0 }
       : null,
+    marginRefusal: c.marginRefusal ? { byName: c.marginRefusal.byName, at: c.marginRefusal.at, reason: c.marginRefusal.reason, marginCzk: c.marginRefusal.marginCzk } : null,
+    marginFloorCzk: marginFloorCzk(item.sellCzk, floor),
     version: c.version,
     events,
     takenOff: viewer.takenOff ?? [],

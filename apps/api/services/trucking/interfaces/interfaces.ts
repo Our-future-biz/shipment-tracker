@@ -1025,6 +1025,8 @@ export interface ConsignmentListItem {
   marginPercent: number | null;
   belowFloor: boolean;
   marginApproved: boolean;
+  /** A manager said "Not at this price", and neither the price nor a note asks again since */
+  marginRefused: boolean;
   podReceivedAt: string | null;
   /** Our team checked the POD (null = not yet; Billing and the haulier's payment wait for it) */
   podCheckedAt: string | null;
@@ -1125,6 +1127,10 @@ export interface ConsignmentDetail extends ConsignmentListItem {
   /** Our team's check of the POD (Owl Council 3, R9 · C2); null until a person checked it */
   podCheck: PodCheck | null;
   marginApproval: { byName: string; at: string; reason: string; marginCzk: number } | null;
+  /** The last refusal of its margin; whether it still stands is `marginRefused` */
+  marginRefusal: { byName: string; at: string; reason: string; marginCzk: number | null } | null;
+  /** The lowest margin that needs no approval at this sell price (CZK); null without a price */
+  marginFloorCzk: number | null;
   version: number;
   /** Newest first */
   events: TruckingEventItem[];

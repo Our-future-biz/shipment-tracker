@@ -35,7 +35,7 @@ import { useTrackingBell, useTrackingMarkRead, type TrackingBellNotice } from "@
 import { useTruckingApprovals } from "@/hooks/useTruckingApprovals";
 import { useTruckingBell } from "@/hooks/useTruckingBell";
 import { consignmentHref, tripHref as truckingTripHref } from "@/lib/truckingLinks";
-import { TRUCKING_APPROVALS_HREF, truckingApprovalsTitle, truckingBellTitle } from "@/lib/truckingBell";
+import { TRUCKING_APPROVALS_HREF, truckingApprovalsTitle, truckingBellTitle, truckingNobodyTitle } from "@/lib/truckingBell";
 import { useCoverNotesBell, useCoverNotesMarkRead, type CoverNotesNotice } from "@/hooks/useShipmentNotes";
 import { useDocumentChangeAnswers, type DocumentChangeRequestItem } from "@/hooks/useDocumentChangeRequests";
 import { HINT, ICON_BTN_GHOST, LABEL_TEXT } from "@/styles/ui";
@@ -273,6 +273,8 @@ export function NotificationBell() {
   const { approvals: truckingApprovals } = useTruckingApprovals({ enabled: isOperationsManager, bell: true });
   const truckingToAnswer = truckingApprovals?.yours ?? 0;
   const truckingLine = truckingApprovalsTitle(truckingToAnswer);
+  // For an admin: what every manager at work is barred from. One more manager, or one coming back, answers it.
+  const truckingNobodyLine = isAdmin ? truckingNobodyTitle(truckingApprovals?.nobody ?? 0) : null;
   // Customs approved or declined a document of a shipment this user is the Person in Charge or Holiday Cover of.
   const { verdicts, hasLoaded: verdictsLoaded, seen: verdictSeen } = useCustomsVerdictNotices();
   // A date of a shipment this user is on moved, waits to be confirmed, or no longer holds what the customer was told.
@@ -362,6 +364,7 @@ export function NotificationBell() {
   // Both stay until acted on, whatever the view: the count until the invoices are approved, a booked one until opened
   // (the server lists it only until then).
   const truckingLineShown = truckingLine && matchesAll(query, truckingLine, "Approvals") ? 1 : 0;
+  const truckingNobodyShown = truckingNobodyLine && matchesAll(query, truckingNobodyLine, "Approvals") ? 1 : 0;
   const payablesWaitingShown = payablesToApprove > 0 && matchesAll(query, payablesWaitingTitle(payablesToApprove), "Accounts Payable") ? 1 : 0;
   // Stays until a manager sent them again (or dismissed them) on the record.
   const handoversShown = handoversFailed > 0 && matchesAll(query, handoversTitle(handoversFailed), "Warehouse") ? 1 : 0;
@@ -651,7 +654,7 @@ export function NotificationBell() {
   const total =
     importInstructions.length +
     approvalChats.length +
-    unreadTracking.length + unreadTrucking.length + coverNotices.length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (truckingLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
+    unreadTracking.length + unreadTrucking.length + coverNotices.length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (truckingLine ? 1 : 0) + (truckingNobodyLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
   const openSupplierAnswer = (a: SupplierApprovalItem) => {
     if (!a.answerSeen) supplierSeen.mutate([a.threadId]);
     go(a.quoteNumber ? `/sales/quote/${encodeURIComponent(a.quoteNumber)}` : a.decision === "approved" && a.customerId ? `/customers/${a.customerId}` : "/customers");
@@ -1040,7 +1043,7 @@ export function NotificationBell() {
           </span>
         </button>
       ))}
-      {truckingShown.length + truckingLineShown > 0 && <div className={headingClass}>Trucking</div>}
+      {truckingShown.length + truckingLineShown + truckingNobodyShown > 0 && <div className={headingClass}>Trucking</div>}
       {truckingLineShown > 0 && (
         <button type="button" onClick={() => go(TRUCKING_APPROVALS_HREF)} className={rowClass}>
           <span className="flex items-center gap-2">
@@ -1048,6 +1051,15 @@ export function NotificationBell() {
             <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{truckingLine}</span>
           </span>
           <span className="text-[12px] text-slate-700">Answer them on Trucking → Managers → Approvals</span>
+        </button>
+      )}
+      {truckingNobodyShown > 0 && (
+        <button type="button" onClick={() => go(TRUCKING_APPROVALS_HREF)} className={rowClass}>
+          <span className="flex items-center gap-2">
+            <span role="img" aria-label="Urgent" className="shrink-0 w-2 h-2 rounded-full bg-red-500" />
+            <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{truckingNobodyLine}</span>
+          </span>
+          <span className="text-[12px] text-slate-700">Every manager at work is barred: make one more user a manager, or it waits for one to come back</span>
         </button>
       )}
       {truckingShown.map((n) => (
@@ -1135,7 +1147,7 @@ export function NotificationBell() {
         </button>
       ))}
       {/* Every list shown above counts, the company approval chats and Import Instructions too (CDB#26). */}
-      {importInstructions.length + approvalChats.length + trackingShown.length + truckingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + truckingLineShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && (
+      {importInstructions.length + approvalChats.length + trackingShown.length + truckingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + truckingLineShown + truckingNobodyShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && (
         <p className={`px-4 py-6 text-center ${HINT}`}>
           {query.trim() ? `Nothing matches “${query.trim()}”.` : view === "unread" ? "Nothing new." : `Nothing in the last ${READ_KEEP_DAYS} days.`}
         </p>

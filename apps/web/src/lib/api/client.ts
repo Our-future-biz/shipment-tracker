@@ -6042,6 +6042,7 @@ export namespace trucking {
             this.truckingAvizaceTemplate = this.truckingAvizaceTemplate.bind(this)
             this.truckingCmrPdf = this.truckingCmrPdf.bind(this)
             this.truckingConsignmentApproveMargin = this.truckingConsignmentApproveMargin.bind(this)
+            this.truckingConsignmentRefuseMargin = this.truckingConsignmentRefuseMargin.bind(this)
             this.truckingConsignmentPromiseTold = this.truckingConsignmentPromiseTold.bind(this)
             this.truckingConsignmentPromiseMove = this.truckingConsignmentPromiseMove.bind(this)
             this.truckingConsignmentCancel = this.truckingConsignmentCancel.bind(this)
@@ -6444,6 +6445,14 @@ export namespace trucking {
         public async truckingConsignmentApproveMargin(id: string, params: controllers.TruckingConsignmentReasonRequest): Promise<controllers.TruckingConsignmentResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/margin-approval`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingConsignmentResponse
+        }
+
+        /**
+         * "Not at this price": a manager refuses a margin below the floor, with the reason.
+         */
+        public async truckingConsignmentRefuseMargin(id: string, params: controllers.TruckingConsignmentReasonRequest): Promise<controllers.TruckingConsignmentResponse> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/margin-refusal`, JSON.stringify(params))
             return await resp.json() as controllers.TruckingConsignmentResponse
         }
 
@@ -7124,9 +7133,9 @@ export namespace trucking {
         /**
          * The optional note whoever booked it leaves for the manager: "margin" (a consignment) or "cover" (a trip).
          */
-        public async truckingApprovalNoteGet(queue: interfaces.TruckingApprovalNoteQueue, id: string): Promise<{ note: interfaces.TruckingApprovalNote | null }> {
+        public async truckingApprovalNoteGet(queue: interfaces.TruckingApprovalNoteQueue, id: string): Promise<interfaces.TruckingApprovalNoteView> {
             const resp = await this.baseClient.callTypedAPI("GET", `/trucking/approval-notes/${encodeURIComponent(queue)}/${encodeURIComponent(id)}`)
-            return await resp.json() as { note: interfaces.TruckingApprovalNote | null }
+            return await resp.json() as interfaces.TruckingApprovalNoteView
         }
 
         public async truckingApprovalNoteSave(queue: interfaces.TruckingApprovalNoteQueue, id: string, params: { text: string }): Promise<{ note: interfaces.TruckingApprovalNote | null }> {
@@ -19760,6 +19769,19 @@ export namespace interfaces {
             reason: string
             marginCzk: number
         } | null
+        /**
+         * The last refusal of its margin; whether it still stands is `marginRefused`
+         */
+        marginRefusal: {
+            byName: string
+            at: string
+            reason: string
+            marginCzk: number | null
+        } | null
+        /**
+         * The lowest margin that needs no approval at this sell price (CZK); null without a price
+         */
+        marginFloorCzk: number | null
         version: number
         /**
          * Newest first
@@ -19880,6 +19902,10 @@ export namespace interfaces {
         marginPercent: number | null
         belowFloor: boolean
         marginApproved: boolean
+        /**
+         * A manager said "Not at this price", and neither the price nor a note asks again since
+         */
+        marginRefused: boolean
         podReceivedAt: string | null
         /**
          * Our team checked the POD (null = not yet; Billing and the haulier's payment wait for it)
@@ -20057,6 +20083,10 @@ export namespace interfaces {
         marginPercent: number | null
         belowFloor: boolean
         marginApproved: boolean
+        /**
+         * A manager said "Not at this price", and neither the price nor a note asks again since
+         */
+        marginRefused: boolean
         podReceivedAt: string | null
         /**
          * Our team checked the POD (null = not yet; Billing and the haulier's payment wait for it)
@@ -20293,6 +20323,22 @@ export namespace interfaces {
         amount: { value: number; currency: "CZK" | "EUR"; withVat?: true } | null;
         href: string;
         act: TruckingApprovalAct | null;
+        /** What a margin is answered by; null for everything else */
+        margin: TruckingApprovalMargin | null;
+    }
+
+    /** The figures of a margin below the floor, in CZK. */
+    export interface TruckingApprovalMargin {
+        sellCzk: number | null;
+        buyCzk: number | null;
+        /** The buy price is the haulier's approved invoice, not an estimate */
+        buyReal: boolean;
+        marginCzk: number | null;
+        marginPercent: number | null;
+        /** The lowest margin that needs no approval at this sell price */
+        floorCzk: number | null;
+        /** "" while there is no trip */
+        haulier: string;
     }
 
     /** An answer given in the last 30 days. */
@@ -20313,6 +20359,8 @@ export namespace interfaces {
         waiting: number;
         /** Of those, the ones the reader may answer: the bell's figure (D16) */
         yours: number;
+        /** Of those waiting, the ones no manager at work today may answer: the admins' bell */
+        nobody: number;
         answered: TruckingApprovalAnswer[] | null;
         /** What could not be read, in plain words */
         notKnown: string[];
@@ -20325,6 +20373,21 @@ export namespace interfaces {
         text: string;
         byName: string;
         at: string;
+    }
+
+    /** Where a margin or goods above the cover stand, for whoever booked them. */
+    export interface TruckingApprovalStanding {
+        /** Since when it waits (ISO) */
+        since: string;
+        /** The managers at work today who may answer it, by name; null when they could not be read */
+        canAnswer: string[] | null;
+        /** None of those at work may: the admins are told in their bell */
+        nobodyHere: boolean;
+    }
+
+    export interface TruckingApprovalNoteView {
+        note: TruckingApprovalNote | null;
+        standing: TruckingApprovalStanding;
     }
 
     /** An amount in its own currency: amounts of different currencies are never added. */
@@ -20510,6 +20573,7 @@ export namespace interfaces {
     /** What the audit line counts, in the order it shows them (Council Outlay 16, step 7). */
     export type TruckingAuditKey =
       | "margin_approved"
+      | "margin_refused"
       | "cover_released"
       | "price_after_order"
       | "sanctions_override"

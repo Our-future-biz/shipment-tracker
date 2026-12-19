@@ -9,6 +9,8 @@ import { invalidateAfterTruckingWrite, invalidateTruckingApprovals } from "./tru
 export type TruckingManagersApprovals = interfaces.TruckingManagersApprovals;
 export type TruckingApprovalQueue = interfaces.TruckingApprovalQueue;
 export type TruckingApprovalRow = interfaces.TruckingApprovalRow;
+export type TruckingApprovalMargin = interfaces.TruckingApprovalMargin;
+export type TruckingApprovalStanding = interfaces.TruckingApprovalStanding;
 export type TruckingApprovalNoteQueue = interfaces.TruckingApprovalNoteQueue;
 
 const PAGE_EVERY_MS = 60_000;
@@ -41,26 +43,28 @@ export function useTruckingApprovals({ enabled = true, bell = false }: { enabled
   };
 }
 
-/** The two answers given on the page itself (D14): any other row opens its record. */
+/** The answers given on the page itself (D14): any other row opens its record. */
 export function useTruckingApprovalAnswers() {
   const queryClient = useQueryClient();
   const onSettled = () => invalidateAfterTruckingWrite(queryClient);
   const approveMargin = useMutation({ mutationFn: ({ id, reason }: { id: string; reason: string }) => api.trucking.truckingConsignmentApproveMargin(id, { reason }), onSettled });
+  const refuseMargin = useMutation({ mutationFn: ({ id, reason }: { id: string; reason: string }) => api.trucking.truckingConsignmentRefuseMargin(id, { reason }), onSettled });
   const clearNotice = useMutation({ mutationFn: ({ id, key, reason }: { id: string; key: string; reason: string }) => api.trucking.truckingConsignmentClearNotice(id, { key, reason }), onSettled });
-  return { approveMargin: approveMargin.mutateAsync, clearNotice: clearNotice.mutateAsync };
+  return { approveMargin: approveMargin.mutateAsync, refuseMargin: refuseMargin.mutateAsync, clearNotice: clearNotice.mutateAsync };
 }
 
-/** The optional note for the manager, on the consignment (margin) or the trip (goods above cover). */
+/** Since when it waits and who may answer, with the optional note for the manager, on the consignment (margin) or the trip (goods above cover). */
 export function useTruckingApprovalNote(queue: TruckingApprovalNoteQueue, id: string) {
   const queryClient = useQueryClient();
   const queryKey = truckingKeys.approvalNote(queue, id);
-  const query = useQuery({ queryKey, queryFn: async () => (await api.trucking.truckingApprovalNoteGet(queue, id)).note });
+  const query = useQuery({ queryKey, queryFn: () => api.trucking.truckingApprovalNoteGet(queue, id) });
   const save = useMutation({
     mutationFn: (text: string) => api.trucking.truckingApprovalNoteSave(queue, id, { text }),
     onSuccess: (res) => {
-      queryClient.setQueryData(queryKey, res.note);
-      return invalidateTruckingApprovals(queryClient);
+      queryClient.setQueryData(queryKey, (was: interfaces.TruckingApprovalNoteView | undefined) => was && { ...was, note: res.note });
+      // Under a refused margin the note asks again: the consignment waits for a manager once more.
+      return queue === "margin" ? invalidateAfterTruckingWrite(queryClient) : invalidateTruckingApprovals(queryClient);
     },
   });
-  return { note: query.data ?? null, hasLoaded: query.data !== undefined, isError: query.isError, save: save.mutateAsync };
+  return { note: query.data?.note ?? null, standing: query.data?.standing ?? null, hasLoaded: query.data !== undefined, isError: query.isError, save: save.mutateAsync };
 }

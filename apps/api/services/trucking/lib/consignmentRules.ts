@@ -566,6 +566,35 @@ export function approvalCovers(approval: { marginCzk: number | null } | null, ma
   return marginCzk >= approval.marginCzk - 0.005;
 }
 
+/** A refusal stands until the margin is better than the one refused, or the desk asked again (Owl Council 4, F7). */
+export function refusalStands(refusal: { marginCzk: number | null; askedAgainAt?: string } | null | undefined, marginCzk: number | null): boolean {
+  if (!refusal || refusal.askedAgainAt) return false;
+  if (refusal.marginCzk === null || marginCzk === null) return true;
+  return marginCzk <= refusal.marginCzk + 0.005;
+}
+
+/** What the desk reads, and the refusal of the order, while a manager's "Not at this price" stands. */
+export const marginRefusedText = (r: { byName: string; reason: string }): string =>
+  `Margin refused by ${r.byName || "a manager"}: “${r.reason}” — change the price, or ask again with a note for the manager`;
+
+/** The lowest margin that needs no approval at this sell price: the floor's percentage or its least amount, whichever asks more. */
+export const marginFloorCzk = (sellCzk: number | null, floor: { percent: number; minAmountCzk: number }): number | null =>
+  sellCzk === null ? null : roundToStep(Math.max((Math.max(sellCzk, 0) * floor.percent) / 100, floor.minAmountCzk), 0.01);
+
+/**
+ * Since when the margin waits for a manager: its price was last set, its trip was planned, or the desk asked again -
+ * an edit of anything else does not make it new. `events`: the consignment's price changes, newest first.
+ */
+export function marginAskedAt(
+  c: { createdAt: Date; marginRefusal?: { askedAgainAt?: string } | null },
+  liveTrip: { id: string; createdAt: Date } | null,
+  events: readonly { kind: string; tripId: string | null; at: Date; payload: { changes?: Record<string, unknown> } }[],
+): Date {
+  const again = c.marginRefusal?.askedAgainAt;
+  const moments = [c.createdAt, liveTrip?.createdAt, events.find((e) => setsPrice(e, liveTrip?.id ?? null))?.at, again ? new Date(again) : undefined];
+  return moments.reduce<Date>((last, at) => (at && at > last ? at : last), c.createdAt);
+}
+
 // ---- attention (the rule itself: lib/consignmentSignals.ts) -----------------------------------------
 
 /**
@@ -956,6 +985,8 @@ export function transportOrderRefusal(o: {
   tripCancelled: boolean;
   belowFloor: boolean;
   marginApproved: boolean;
+  /** A manager refused it and it was not asked again: who and why */
+  marginRefusal?: { byName: string; reason: string } | null;
   haulierName: string;
   haulierBlockIssues: string[];
   /** Dangerous goods on the order (Owl Council 3, C3, D28), and what they need before it goes out */
@@ -963,6 +994,7 @@ export function transportOrderRefusal(o: {
 }): string | null {
   if (o.consignmentCancelled) return "The consignment is cancelled";
   if (o.tripCancelled) return "The trip is cancelled";
+  if (o.belowFloor && !o.marginApproved && o.marginRefusal) return marginRefusedText(o.marginRefusal);
   if (o.belowFloor && !o.marginApproved) return "The margin is below the floor: a manager must approve it before the transport order goes out";
   if (o.haulierBlockIssues.length) return `${o.haulierName} cannot be used: ${o.haulierBlockIssues.join("; ")}`;
   if (o.adr) {

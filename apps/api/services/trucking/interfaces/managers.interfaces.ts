@@ -114,6 +114,7 @@ export interface TruckingCockpitHealth {
 /** What the audit line counts, in the order it shows them (Council Outlay 16, step 7). */
 export type TruckingAuditKey =
   | "margin_approved"
+  | "margin_refused"
   | "cover_released"
   | "price_after_order"
   | "sanctions_override"
@@ -239,6 +240,22 @@ export interface TruckingApprovalRow {
   amount: { value: number; currency: "CZK" | "EUR"; withVat?: true } | null;
   href: string;
   act: TruckingApprovalAct | null;
+  /** What a margin is answered by (F7); null for everything else */
+  margin: TruckingApprovalMargin | null;
+}
+
+/** The figures of a margin below the floor, in CZK. */
+export interface TruckingApprovalMargin {
+  sellCzk: number | null;
+  buyCzk: number | null;
+  /** The buy price is the haulier's approved invoice, not an estimate */
+  buyReal: boolean;
+  marginCzk: number | null;
+  marginPercent: number | null;
+  /** The lowest margin that needs no approval at this sell price */
+  floorCzk: number | null;
+  /** "" while there is no trip */
+  haulier: string;
 }
 
 /** An answer given in the last 30 days. */
@@ -259,6 +276,8 @@ export interface TruckingManagersApprovals {
   waiting: number;
   /** Of those, the ones the reader may answer: the bell's figure (D16) */
   yours: number;
+  /** Of those, the ones no manager at work today may answer: the admins' bell (Owl Council 4, K31) */
+  nobody: number;
   answered: TruckingApprovalAnswer[] | null;
   /** What could not be read, in plain words */
   notKnown: string[];
@@ -271,6 +290,21 @@ export interface TruckingApprovalNote {
   text: string;
   byName: string;
   at: string;
+}
+
+/** Where a margin or goods above the cover stand, for whoever booked them (Owl Council 4, step 4). */
+export interface TruckingApprovalStanding {
+  /** Since when it waits (ISO) */
+  since: string;
+  /** The managers at work today who may answer it, by name; null when they could not be read */
+  canAnswer: string[] | null;
+  /** None of those at work may: the admins are told in their bell */
+  nobodyHere: boolean;
+}
+
+export interface TruckingApprovalNoteView {
+  note: TruckingApprovalNote | null;
+  standing: TruckingApprovalStanding;
 }
 
 // ---- the Money tab (Council Outlay 16, step 5) -----------------------------------------------------

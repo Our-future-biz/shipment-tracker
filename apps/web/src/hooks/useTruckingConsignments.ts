@@ -142,6 +142,7 @@ export function useConsignment(id: string) {
     onSuccess: onChanged,
   });
   const approveMargin = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentApproveMargin(id, { reason }), onSuccess: onChanged });
+  const refuseMargin = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentRefuseMargin(id, { reason }), onSuccess: onChanged });
   // The customer was told the promised day moved (Owl Council 3, D11).
   const promiseTold = useMutation({ mutationFn: () => api.trucking.truckingConsignmentPromiseTold(id), onSuccess: onChanged });
   // The promised day of LTL goods moved after their gate-in (Owl Council 4, K4).
@@ -185,6 +186,7 @@ export function useConsignment(id: string) {
     undoReturn: undoReturn.mutateAsync,
     stopTimes: stopTimes.mutateAsync,
     approveMargin: approveMargin.mutateAsync,
+    refuseMargin: refuseMargin.mutateAsync,
     promiseTold: promiseTold.mutateAsync,
     movePromise: movePromise.mutateAsync,
     clearNotice: clearNotice.mutateAsync,

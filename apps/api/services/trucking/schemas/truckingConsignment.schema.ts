@@ -57,6 +57,12 @@ export interface StoredMarginApproval {
   marginCzk: number | null;
 }
 
+/** A manager's "Not at this price" to a margin below the floor (Owl Council 4, F7). */
+export interface StoredMarginRefusal extends StoredMarginApproval {
+  /** The desk asked again with a note: it waits for a manager once more */
+  askedAgainAt?: string;
+}
+
 /** The customer's price as it stood when an Internal tariff price took its place. */
 export interface KeptCustomerPrice {
   price: PriceSnapshot;
@@ -118,6 +124,8 @@ export const truckingConsignmentTable = pgTable(
     estBuyCzk: numeric("est_buy_czk", { precision: 14, scale: 2, mode: "number" }),
     belowFloor: boolean("below_floor").notNull().default(false),
     marginApproval: jsonb("margin_approval").$type<StoredMarginApproval>(),
+    /** The last refusal of its margin; an approval takes it away */
+    marginRefusal: jsonb("margin_refusal").$type<StoredMarginRefusal>(),
     tripId: uuid("trip_id"),
     confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
     confirmedBy: text("confirmed_by"),

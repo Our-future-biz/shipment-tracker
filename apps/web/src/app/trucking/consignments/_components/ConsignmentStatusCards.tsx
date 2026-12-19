@@ -169,17 +169,27 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
               </>
             ) : (
               <>
-                <span className="font-semibold">Below the {TERMS.marginFloor.toLowerCase()}</span> — needs a manager&apos;s approval before the transport order goes out.
+                {c.marginRefused && c.marginRefusal ? (
+                  <>
+                    <span className="font-semibold">Margin refused</span> by {c.marginRefusal.byName} on {businessDateTime(c.marginRefusal.at)}
+                    {c.marginRefusal.marginCzk !== null && ` at ${formatMoney(c.marginRefusal.marginCzk, "CZK")}`}: “{c.marginRefusal.reason}”. Change the price, or ask again with a note.
+                  </>
+                ) : (
+                  <>
+                    <span className="font-semibold">Below the {TERMS.marginFloor.toLowerCase()}</span>
+                    {c.marginFloorCzk !== null && ` (${formatMoney(c.marginFloorCzk, "CZK")} at this price)`} — needs a manager&apos;s approval before the transport order goes out.
+                  </>
+                )}
                 {c.marginApproval && ` The earlier approval at ${formatMoney(c.marginApproval.marginCzk, "CZK")} no longer covers it.`}
                 <Tooltip title={approveMargin.allowed ? undefined : approveMargin.reason}>
                   <span className="mt-1.5 flex">
                     <button type="button" className={btnInline} disabled={!approveMargin.allowed} onClick={onApproveMargin}>
-                      Approve margin…
+                      Answer the margin…
                     </button>
                   </span>
                 </Tooltip>
                 {/* Ready to bill is out of the work the managers' Approvals are read from: the button above still answers it. */}
-                {c.status !== "CANCELLED" && c.status !== "READY_TO_BILL" && <ManagerNote queue="margin" id={c.id} />}
+                {c.status !== "CANCELLED" && c.status !== "READY_TO_BILL" && <ManagerNote queue="margin" id={c.id} refused={c.marginRefused} />}
               </>
             )}
           </div>

@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { Segmented } from "antd";
 import { Pill } from "@/components/Pill";
+import { MarginAnswerModal } from "../../_components/MarginAnswerModal";
 import { TruckingTextModal } from "../../_components/TruckingTextModal";
 import { useSupplierApprovals } from "@/hooks/useSupplierApprovals";
 import { useTruckingApprovalAnswers, type TruckingApprovalRow, type TruckingManagersApprovals } from "@/hooks/useTruckingApprovals";
@@ -16,7 +17,12 @@ import { QUEUES, queueFigure, statePill, stateText } from "../_lib/approvals";
 
 const HEAD = `${TH} !px-4`;
 // A word without a break (typed by hand) must not push the Answer column away.
-const CELL = `${TD} !px-4 !py-3 !align-top [overflow-wrap:anywhere]`;
+const CELL = `${TD} !px-4 !py-3 !align-top [overflow-wrap:anywhere] max-lg:block max-lg:!border-0 max-lg:!py-1`;
+// On a phone or a tablet each row is a block of its own, so its answer is on the screen (Owl Council 4, m10).
+const TABLE = "w-full border-collapse text-[13px] max-lg:block";
+const TABLE_HEAD = "max-lg:hidden";
+const TABLE_BODY = "max-lg:block";
+const ROW = "max-lg:block max-lg:border-0 max-lg:border-b max-lg:border-solid max-lg:border-slate-200 max-lg:py-2 max-lg:last:border-b-0";
 
 /** As many answers as the server gives (MAX_EVENTS). */
 const ANSWERED_MAX = 200;
@@ -93,8 +99,8 @@ export function TruckingApprovals({ approvals, isLoading, isError }: TruckingApp
 function QueueTable({ rows, onAnswer }: { rows: readonly TruckingApprovalRow[]; onAnswer: (a: Answering) => void }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[860px] border-collapse text-[13px]">
-        <thead>
+      <table className={`${TABLE} lg:min-w-[860px]`}>
+        <thead className={TABLE_HEAD}>
           <tr>
             <th className={`${HEAD} w-[210px]`}>Record</th>
             <th className={HEAD}>What waits</th>
@@ -102,12 +108,12 @@ function QueueTable({ rows, onAnswer }: { rows: readonly TruckingApprovalRow[]; 
             <th className={`${HEAD} w-[290px]`}>Answer</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody className={TABLE_BODY}>
           {rows.map((r) => {
             const pill = statePill(r);
             const text = stateText(r);
             return (
-              <tr key={r.id}>
+              <tr key={r.id} className={ROW}>
                 <td className={CELL}>
                   <Link href={r.href} className={`${REF} font-bold ${LINK}`}>
                     {r.ref || "Open"}
@@ -115,7 +121,7 @@ function QueueTable({ rows, onAnswer }: { rows: readonly TruckingApprovalRow[]; 
                   {r.who && <div className={HINT}>{r.who}</div>}
                 </td>
                 <td className={CELL}>
-                  <div className="flex items-start gap-2">
+                  <div className="flex items-start gap-2 max-sm:flex-col max-sm:gap-1">
                     {r.level && <Pill tone={r.level === "urgent" ? "red" : "amber"}>{r.level === "urgent" ? "URGENT" : "ATTENTION"}</Pill>}
                     <div className="min-w-0">
                       {r.text}
@@ -162,7 +168,7 @@ function AnswerButtons({ row, onAnswer }: { row: TruckingApprovalRow; onAnswer: 
     );
   }
   if (row.act) {
-    const label = row.act.kind === "margin" ? "Approve margin…" : "Clear notice…";
+    const label = row.act.kind === "margin" ? "Answer the margin…" : "Clear notice…";
     return (
       <div className="flex items-center gap-3">
         {/* Charges are recorded on the trip; the notice is cleared here when there are none. */}
@@ -186,7 +192,7 @@ function AnswerButtons({ row, onAnswer }: { row: TruckingApprovalRow; onAnswer: 
 
 function AnswerDialog({ row, decline = false, onClose }: Answering & { onClose: () => void }) {
   const toast = useToast();
-  const { approveMargin, clearNotice } = useTruckingApprovalAnswers();
+  const { approveMargin, refuseMargin, clearNotice } = useTruckingApprovalAnswers();
   const { decide } = useSupplierApprovals();
   const act = row.act;
   if (!act) return null;
@@ -198,15 +204,13 @@ function AnswerDialog({ row, decline = false, onClose }: Answering & { onClose: 
         toast.error(apiErrorMessage(e));
         throw e;
       });
-  if (act.kind === "margin") {
+  if (act.kind === "margin" && row.margin) {
     return (
-      <TruckingTextModal
-        title={`Approve the margin of ${row.ref}`}
-        hint={`${row.text}. Approving lets the transport order go out at this margin. Your name and the reason are kept, and whoever booked it is told.`}
-        placeholder="Reason (required)"
-        okText="Approve margin"
+      <MarginAnswerModal
+        name={row.ref}
+        figures={row.margin}
         onClose={onClose}
-        onSubmit={(reason) => say(`Margin of ${row.ref} approved`, approveMargin({ id: act.id, reason }))}
+        onAnswer={(answer, reason) => say(`Margin of ${row.ref} ${answer === "approve" ? "approved" : "refused"}`, (answer === "approve" ? approveMargin : refuseMargin)({ id: act.id, reason }))}
       />
     );
   }
@@ -250,17 +254,17 @@ function AnsweredList({ approvals }: { approvals: TruckingManagersApprovals }) {
         <p className={`${EMPTY_STATE} m-0 px-4 ${answered ? "" : "!text-red-600"}`}>{answered ? "No answers in the last 30 days." : "Could not load the answers."}</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] border-collapse text-[13px]">
-            <thead>
+          <table className={`${TABLE} lg:min-w-[720px]`}>
+            <thead className={TABLE_HEAD}>
               <tr>
                 <th className={HEAD}>Answer</th>
                 <th className={HEAD}>Reason</th>
                 <th className={`${HEAD} w-[200px]`}>By</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className={TABLE_BODY}>
               {answered.map((a) => (
-                <tr key={a.id}>
+                <tr key={a.id} className={ROW}>
                   <td className={CELL}>
                     <Link href={a.href} className={LINK}>
                       {a.title}

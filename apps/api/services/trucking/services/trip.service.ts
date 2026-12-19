@@ -11,6 +11,7 @@ import { requireManager } from "../lib/roles";
 import { ownCoverRefusal } from "../lib/cover";
 import { coverSources, tripCoverOf } from "./cover.service";
 import { answerOf, noteAuthorOf } from "../lib/managersApprovals";
+import { handlersOfJobs } from "./jobHandler";
 import { approvalNoteRepository } from "../repositories/approvalNote.repository";
 import { screeningsOf } from "./screeningRead";
 import { hasPortalUsers } from "./portalUsers";
@@ -409,7 +410,7 @@ class TripService {
   }
 
   /** The consignments on a trip: an FTL trip's one, or those of an LTL trip's legs. */
-  private async carriedBy(companyId: string, trip: TruckingTripRecord): Promise<TruckingConsignmentRecord[]> {
+  async carriedBy(companyId: string, trip: TruckingTripRecord): Promise<TruckingConsignmentRecord[]> {
     if (trip.kind === "FTL") return [await consignmentRepository.findByTrip(companyId, trip.id)].filter((x): x is TruckingConsignmentRecord => !!x);
     return consignmentRepository.findMany(companyId, [...new Set((await legRepository.forTrips(companyId, [trip.id])).map((l) => l.consignmentId))]);
   }
@@ -462,6 +463,7 @@ class TripService {
     const by = await userName(actor.userID);
     const release = { at: new Date().toISOString(), by, byUserId: actor.userID || null, reason: why, goodsCzk: cover.goodsCzk, limitCzk: cover.limitCzk };
     const note = await approvalNoteRepository.find(companyId, "cover", id);
+    const told = [trip.createdByUserId, noteAuthorOf(note, trip.coverRelease?.at), ...(await handlersOfJobs(carried.map((x) => x.shipmentId)))];
     await inTx(async (tx) => {
       const row = await tripRepository.update(tx, companyId, id, { coverRelease: release }, { live: true, version: trip.version });
       if (!row) throw APIError.aborted(TRIP_CONFLICT);
@@ -475,7 +477,7 @@ class TripService {
           changes: {},
           reason: why,
           summary: `Goods of ${Math.round(release.goodsCzk).toLocaleString("en-GB")} CZK released above ${trip.haulierName}'s cover of ${Math.round(release.limitCzk).toLocaleString("en-GB")} CZK: ${why}`,
-          answer: answerOf(`Released above cover · ${trip.ref}`, `/trucking/trips/${id}`, [trip.createdByUserId, noteAuthorOf(note, trip.coverRelease?.at)], actor.userID),
+          answer: answerOf(`Released above cover · ${trip.ref}`, `/trucking/trips/${id}`, told, actor.userID),
         },
       });
     });

@@ -15,6 +15,7 @@ vi.mock("~encore/clients", () => ({
   },
 }));
 vi.mock("../db/db", async () => (await import("./truckingFakes")).dbModule);
+vi.mock("../../../lib/companyUsers", async (original) => ({ ...(await original<typeof import("../../../lib/companyUsers")>()), companyUsers: vi.fn(async () => []) }));
 vi.mock("../../../lib/outbox/serviceIdentity", async () => (await import("./truckingFakes")).serviceIdentityModule);
 vi.mock("../repositories/approvalNote.repository", () => ({ approvalNoteRepository: { find: vi.fn(async () => null) } }));
 vi.mock("../repositories/consignment.repository", async (orig) => ({
@@ -46,6 +47,7 @@ vi.mock("../repositories/tariff.repository", () => ({ tariffRepository: { findVe
 vi.mock("../services/cover.service", () => ({ tripCoverOf: vi.fn(async () => ({ goodsCzk: 0, limitCzk: 1_000_000, missing: 0, over: false, unknown: false, released: null })) }));
 vi.mock("../services/fuelIndex.service", () => ({ fuelIndexService: { list: vi.fn(async () => []) } }));
 
+import { companyUsers } from "../../../lib/companyUsers";
 import { customers, quotes, shipments, warehouse } from "~encore/clients";
 import { consignmentService, countsOf, inView, tariffRefusal, type ConsignmentCreateInput } from "../services/consignment.service";
 import { shipmentChangesService } from "../services/shipmentChanges.service";
@@ -970,6 +972,58 @@ describe("cancel and margin approval", () => {
     await expect(consignmentService.approveMargin(manager, c.id, "Again")).rejects.toMatchObject({ message: "This margin is already approved" });
     const fine = await seed({ sellCzk: 12000, estBuyCzk: 9000 });
     await expect(consignmentService.approveMargin(manager, fine.c.id, "No need")).rejects.toMatchObject({ message: "The margin is not below the floor" });
+  });
+
+  describe("Not at this price (Owl Council 4, F7)", () => {
+    const HANDLER = "00000000-0000-0000-0000-0000000000b1";
+    const low = (over: object = {}) => seed({ sellCzk: 10000, estBuyCzk: 9900, createdByUserId: "00000000-0000-0000-0000-0000000000a7", ...over });
+    const kinds = async (id: string) => (await consignmentService.judgedInWork(manager)).judged.find((j) => j.item.id === id)!.signals.map((s) => s.kind);
+
+    it("is a manager's, with a reason, never of their own booking; the booker and the job's Handled By are told", async () => {
+      vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: SHIPMENT, jobNumber: "CZ00000042", customerId: CUSTOMER, personInCharge: "Petr@x.cz" }] } as never);
+      vi.mocked(companyUsers).mockResolvedValue([{ id: HANDLER, email: "petr@x.cz", displayName: "Petr", role: "user" }]);
+      const { c } = await low();
+      await expect(consignmentService.refuseMargin(user, c.id, "Too low")).rejects.toMatchObject({ code: "permission_denied" });
+      await expect(consignmentService.refuseMargin(manager, c.id, " ")).rejects.toMatchObject({ code: "invalid_argument" });
+      const own = await low({ createdByUserId: USER });
+      await expect(consignmentService.refuseMargin(manager, own.c.id, "Too low")).rejects.toMatchObject({ message: OWN_MARGIN });
+      const d = await consignmentService.refuseMargin(manager, c.id, "Too low");
+      expect(d).toMatchObject({ belowFloor: true, marginApproved: false, marginRefused: true, marginRefusal: { reason: "Too low", marginCzk: 100 }, marginFloorCzk: 800 });
+      expect(eventsOf("margin_refused").at(-1)!.payload).toMatchObject({ reason: "Too low", answer: { title: `Margin refused · ${c.ref}`, to: expect.arrayContaining(["00000000-0000-0000-0000-0000000000a7", HANDLER]) } });
+      await expect(consignmentService.refuseMargin(manager, c.id, "Again")).rejects.toMatchObject({ message: "This margin is already refused" });
+    });
+
+    it("is given all the same when the job's Handled By cannot be read", async () => {
+      const { c } = await low();
+      vi.mocked(companyUsers).mockRejectedValueOnce(new Error("auth is down"));
+      vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: SHIPMENT, jobNumber: "CZ00000042", customerId: CUSTOMER, personInCharge: "petr@x.cz" }] } as never);
+      expect((await consignmentService.refuseMargin(manager, c.id, "Too low")).marginRefused).toBe(true);
+    });
+
+    it("waits for the desk, not for a manager, until the margin is better or a note asks again", async () => {
+      const { c } = await low();
+      expect(await kinds(c.id)).toContain("margin_below_floor");
+      await consignmentService.refuseMargin(manager, c.id, "Too low");
+      expect(await kinds(c.id)).toContain("margin_refused");
+      expect(await kinds(c.id)).not.toContain("margin_below_floor");
+      await consignmentService.askMarginAgain(user, c.id, "Key customer");
+      expect(row(c.id).marginRefusal).toMatchObject({ reason: "Too low", askedAgainAt: expect.any(String) });
+      expect(await kinds(c.id)).toContain("margin_below_floor");
+      // Asked already: a changed note asks nothing more, and does not make it new.
+      const asked = row(c.id).marginRefusal;
+      await consignmentService.askMarginAgain(user, c.id, "Key customer, please");
+      expect(row(c.id).marginRefusal).toEqual(asked);
+      const better = await low();
+      await consignmentService.refuseMargin(manager, better.c.id, "Too low");
+      row(better.c.id).estBuyCzk = 9700;
+      expect(await kinds(better.c.id)).toContain("margin_below_floor");
+    });
+
+    it("can be approved after all: the refusal is gone", async () => {
+      const { c } = await low();
+      await consignmentService.refuseMargin(manager, c.id, "Too low");
+      expect(await consignmentService.approveMargin(manager, c.id, "The customer is worth it")).toMatchObject({ marginApproved: true, marginRefused: false, marginRefusal: null });
+    });
   });
 });
 

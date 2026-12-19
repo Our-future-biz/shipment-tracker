@@ -45,6 +45,7 @@ import { eurRate } from "./rate.service";
 import { answerOf } from "../lib/managersApprovals";
 import { consignmentService, owed } from "./consignment.service";
 import { claimAgainst, noShowChoice } from "./exceptionTargets";
+import { handlersOfJobs } from "./jobHandler";
 import { lockJob } from "./lockOrder";
 import { internalBillingService } from "./internalBilling.service";
 import { settingsService } from "./settings.service";
@@ -305,6 +306,7 @@ class ExceptionService {
     const confirmedBy = await userName(actor.userID);
     const by = first ? `${first.by}, confirmed by ${confirmedBy}` : confirmedBy;
     const text = exceptionLineText(e);
+    const handlers = isManager(actor.role) ? await handlersOfJobs([c.shipmentId]) : [];
     const row = await inTx(async (tx) => {
       // The haulier's invoice lock first (step 0 of the one lock order, services/lockOrder.ts), as an invoice's save and
       // its approval take it: whether the trip's invoice is approved is read under it, so an approval that came after
@@ -390,7 +392,7 @@ class ExceptionService {
           summary: `${text}: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]}${d.amount ? ` ${d.amount} ${d.currency}` : ""}${c.internal && d.decision === "CHARGE_CUSTOMER" ? " (internal charge)" : ""}${extraTrip ? `; the haulier is paid ${d.haulierExtra} ${extraTrip.buy!.currency} extra on ${extraTrip.ref}` : ""}${first ? ` (decided by ${first.by}, confirmed by ${confirmedBy})` : ""}: ${d.reason}`,
           facts: { exceptionId: e.id, decision: d.decision, amount: d.amount, ...(first ? { firstByUserId: first.byUserId } : {}), claimTarget: claim && { kind: claim.kind, id: claim.id, haulierCustomerId: claim.haulierCustomerId } },
           // A dispatcher absorbing one that costs nothing is no manager's answer.
-          ...(isManager(actor.role) ? { answer: answerOf(`${text} decided: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]} · ${c.ref}`, `/trucking/consignments/${c.id}`, [e.createdByUserId, first?.byUserId], actor.userID) } : {}),
+          ...(isManager(actor.role) ? { answer: answerOf(`${text} decided: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]} · ${c.ref}`, `/trucking/consignments/${c.id}`, [e.createdByUserId, first?.byUserId, ...handlers], actor.userID) } : {}),
         },
       });
       if (claim && approved) {
