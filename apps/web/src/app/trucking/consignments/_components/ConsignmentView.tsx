@@ -453,6 +453,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
       )}
       {dialog?.kind === "stamp" && (
         <StampModal
+          bookedAt={c.createdAt}
           kind={dialog.stamp}
           note={dialog.stamp === "podReceived" && !hasPod ? "No POD document is uploaded: as a manager you stamp it without one, and say why (logged). The haulier's invoice then waits for a manager." : undefined}
           noPodFile={dialog.stamp === "podReceived" && !hasPod}

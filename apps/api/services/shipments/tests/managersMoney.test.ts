@@ -208,6 +208,14 @@ const person = (handledBy: string, over: Partial<OpsMoneyPerson> = {}): OpsMoney
 /** A job with a loss: URGENT once it is billed. */
 const LOSS = { totals: { profitCzk: -100, marginPct: -1 } };
 
+it("the rows of a delivered Trucking job read Delivered (Council Outlay 16, F15: lib/managersCockpitExtra shownStatus)", () => {
+  const road = job({ tradeDirection: "Domestic", freightMode: "", department: "Road Department", status: "Booking Confirmation Pending [DOM]", actualDeliveryDate: "2026-11-02" });
+  const out = answer([road], { claims: new Map([[road.id, []]]), invoicing: facts(money(road.id, { notYetInvoiced: [{ currency: "CZK", amount: 100 }] } as never)) });
+  const statuses = [...JSON.stringify(out).matchAll(/"status":"([^"]*)"/g)].map((m) => m[1]);
+  expect(statuses.length).toBeGreaterThan(0);
+  expect(new Set(statuses)).toEqual(new Set(["Delivered [DOM]"]));
+});
+
 describe("how money is written in a tag", () => {
   it("writes an amount with its thousands apart, two decimals and the currency after it", () => {
     expect(moneyText(1450, "EUR")).toBe("1,450.00 EUR");

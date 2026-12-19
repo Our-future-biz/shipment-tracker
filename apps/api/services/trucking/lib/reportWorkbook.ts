@@ -2,7 +2,8 @@ import ExcelJS from "exceljs";
 import type { MarginRow, TruckingReport } from "../interfaces/reports.interfaces";
 
 // The Reports tab as an Excel workbook (Phase 7): one sheet per section, the figures as the
-// report gives them (CZK).
+// report gives them (CZK). A part the report does not carry (the margin and the department result, for
+// anyone but a manager) has no sheet.
 
 export const REPORT_SHEETS = ["KPIs", "Margin by customer", "Margin by lane", "Margin by service level", "Hauliers", "Coverage gaps", "Department"] as const;
 
@@ -60,9 +61,9 @@ export async function buildReportWorkbook(report: TruckingReport): Promise<Buffe
   kpis.addRow([]);
   kpis.addRow([period]);
 
-  sheet(wb, "Margin by customer", [{ header: "Customer", width: 40 }, ...MARGIN_COLUMNS], report.marginByCustomer.map((r) => [r.label, ...marginCells(r)]));
-  sheet(wb, "Margin by lane", [{ header: "Lane", width: 40 }, ...MARGIN_COLUMNS], report.marginByLane.map((r) => [r.label, ...marginCells(r)]));
-  sheet(wb, "Margin by service level", [{ header: "Service level", width: 24 }, ...MARGIN_COLUMNS], report.marginByServiceLevel.map((r) => [r.label, ...marginCells(r)]));
+  if (report.marginByCustomer) sheet(wb, "Margin by customer", [{ header: "Customer", width: 40 }, ...MARGIN_COLUMNS], report.marginByCustomer.map((r) => [r.label, ...marginCells(r)]));
+  if (report.marginByLane) sheet(wb, "Margin by lane", [{ header: "Lane", width: 40 }, ...MARGIN_COLUMNS], report.marginByLane.map((r) => [r.label, ...marginCells(r)]));
+  if (report.marginByServiceLevel) sheet(wb, "Margin by service level", [{ header: "Service level", width: 24 }, ...MARGIN_COLUMNS], report.marginByServiceLevel.map((r) => [r.label, ...marginCells(r)]));
 
   sheet(
     wb,
@@ -133,30 +134,32 @@ export async function buildReportWorkbook(report: TruckingReport): Promise<Buffe
   );
 
   const d = report.department;
-  const dep = sheet(
-    wb,
-    "Department",
-    [
-      { header: "Line", width: 40 },
-      { header: "CZK", width: 18, money: true },
-      { header: "Consignments", width: 14 },
-    ],
-    [
-      ["External sell (Road)", d.externalSellCzk, null],
-      ["+ Exceptions charged to customers", d.exceptionChargesCzk, null],
-      ["+ Internal charges", d.internalChargesCzk, null],
-      ["− Haulier cost", d.haulierCostCzk, null],
-      ["= Result", d.resultCzk, null],
-      ["Claimed from hauliers (in the haulier cost once taken off or credited)", d.haulierClaimsCzk, null],
-      ...(d.unconvertedAmounts ? [[`Left out: ${d.unconvertedAmounts} EUR amount(s) without a ČNB rate`, null, null]] : []),
-      [],
-      ["Internal charges by department", null, null],
-      ...d.internalByDepartment.map((x) => [x.department, x.amountCzk, x.consignments]),
-    ],
-  );
-  dep.getRow(6).font = { bold: true };
-  dep.addRow([]);
-  dep.addRow([period]);
+  if (d) {
+    const dep = sheet(
+      wb,
+      "Department",
+      [
+        { header: "Line", width: 40 },
+        { header: "CZK", width: 18, money: true },
+        { header: "Consignments", width: 14 },
+      ],
+      [
+        ["External sell (Road)", d.externalSellCzk, null],
+        ["+ Exceptions charged to customers", d.exceptionChargesCzk, null],
+        ["+ Internal charges", d.internalChargesCzk, null],
+        ["− Haulier cost", d.haulierCostCzk, null],
+        ["= Result", d.resultCzk, null],
+        ["Claimed from hauliers (in the haulier cost once taken off or credited)", d.haulierClaimsCzk, null],
+        ...(d.unconvertedAmounts ? [[`Left out: ${d.unconvertedAmounts} EUR amount(s) without a ČNB rate`, null, null]] : []),
+        [],
+        ["Internal charges by department", null, null],
+        ...d.internalByDepartment.map((x) => [x.department, x.amountCzk, x.consignments]),
+      ],
+    );
+    dep.getRow(6).font = { bold: true };
+    dep.addRow([]);
+    dep.addRow([period]);
+  }
 
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

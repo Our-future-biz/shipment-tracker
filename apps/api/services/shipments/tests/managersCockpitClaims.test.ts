@@ -21,6 +21,12 @@ describe("with the claim time limits on", () => {
     expect(tags(job(), facts([claim()]), "2026-11-20")).toEqual([`URGENT ${CLAIM_RANK.noticeUrgent} claim Cargo claim: carrier not notified, notice deadline 19.11. passed`]);
   });
 
+  it("speaks of the haulier on a road job (Council Outlay 16, F15)", () => {
+    // Road: 7 days from the 16th - the 23rd.
+    expect(tags(job({ tradeDirection: "Domestic", freightMode: "" }), facts([claim()]))).toEqual([`attention ${CLAIM_RANK.notNotified} claim Cargo claim: haulier not notified · notice by 23.11.`]);
+    expect(tags(job({ freightMode: "Road Freight" }), facts([claim()]), "2026-11-23")).toEqual([`URGENT ${CLAIM_RANK.noticeUrgent} claim Cargo claim: notify the haulier today`]);
+  });
+
   it("is URGENT from the WORKING day before the deadline: a Monday deadline from the Friday before (Y5)", () => {
     // Delivered Friday the 20th: sea notice by Monday the 23rd.
     const friday = job({ actualDeliveryDate: "2026-11-20" });

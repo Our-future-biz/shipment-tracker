@@ -2,6 +2,7 @@
 // Cover, so the reason is where the conversation is. Built here from the shipment as stored, so who
 // is tagged is never what a browser said. Pure, so it is unit-tested.
 
+import { claimCarrierOf } from "./claimTimeLimits";
 import { userByEmail, type CompanyUser } from "../../../lib/personPick";
 
 // A person is kept by e-mail; an old value may carry a name after it ("a@b.cz — Name").
@@ -118,7 +119,7 @@ export interface TruckingExceptionFacts {
  * Person, never the one who recorded it. Pure.
  */
 export function truckingExceptionNotice(
-  shipment: { personInCharge: string; holidayCover: string; salesPerson?: string | null },
+  shipment: { personInCharge: string; holidayCover: string; salesPerson?: string | null } & Parameters<typeof claimCarrierOf>[0],
   users: readonly CompanyUser[],
   e: TruckingExceptionFacts,
   authorId: string,
@@ -129,9 +130,10 @@ export function truckingExceptionNotice(
     if (user && user.id !== authorId && !tagged.includes(user)) tagged.push(user);
   }
   const pieces = e.pieces ? `, ${e.pieces} colli` : "";
+  const notify = `Tell the customer, and notify the ${claimCarrierOf(shipment)} within the claim period.`;
   const lines = [`Trucking exception on ${e.consignmentRef}: ${e.label}${pieces}${e.note.trim() ? ` — ${e.note.trim()}` : ""}`];
-  if (e.claim === "opened") lines.push("A cargo claim is opened on the job (Claims tab). Tell the customer, and notify the carrier within the claim period.");
-  else if (e.claim === "joined") lines.push("Added to the job's open cargo claim (Claims tab). Tell the customer, and notify the carrier within the claim period.");
+  if (e.claim === "opened") lines.push(`A cargo claim is opened on the job (Claims tab). ${notify}`);
+  else if (e.claim === "joined") lines.push(`Added to the job's open cargo claim (Claims tab). ${notify}`);
   else lines.push("Tell the customer if it changes the delivery. Trucking decides who pays for it.");
   if (tagged.length) lines.push(tagged.map((u) => `@${u.displayName || u.email}`).join(" "));
   return { message: lines.join("\n"), tagged };

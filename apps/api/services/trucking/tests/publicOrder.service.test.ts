@@ -67,6 +67,7 @@ async function ordered(opts: { expiresAt?: Date; confirmed?: boolean } = {}) {
   const c = await consignmentRepository.insert(TX as never, {
     companyId: COMPANY,
     ref: "TCZ2026000005",
+    createdAt: new Date("2026-10-13T08:00:00Z"),
     shipmentId: SHIPMENT,
     jobNumber: "CZ00000042",
     customerId: CUSTOMER,

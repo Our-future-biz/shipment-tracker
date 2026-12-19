@@ -25,7 +25,7 @@ class TruckingCargoClaimsService {
       if (!job) return [];
       const delivered = { ...job, actualDeliveryDate: c.deliveredAt ? businessDay(new Date(c.deliveredAt)) : null, actualArrival: null };
       return (byJob.get(job.id) ?? []).flatMap((claim) =>
-        claimSignals(delivered, { byJob: new Map([[job.id, [claim]]]), limits }, today, holidays, "haulier").map(({ text, urgent }) => ({ consignmentId: c.id, claimId: claim.id, text, urgent })),
+        claimSignals(delivered, { byJob: new Map([[job.id, [claim]]]), limits }, today, holidays).map(({ text, urgent }) => ({ consignmentId: c.id, claimId: claim.id, text, urgent })),
       );
     });
   }

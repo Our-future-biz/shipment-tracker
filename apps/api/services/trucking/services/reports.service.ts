@@ -8,11 +8,12 @@ import { rateGapRepository } from "../repositories/rateGap.repository";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { haulierRepository } from "../repositories/haulier.repository";
 import type { FileDownload, HaulierStatus, TruckingSettings } from "../interfaces/interfaces";
-import type { CoverageGap, TruckingMonthEnd, TruckingReport } from "../interfaces/reports.interfaces";
+import type { CoverageGap, DepartmentResult, MarginRow, TruckingMonthEnd, TruckingReport } from "../interfaces/reports.interfaces";
 import { accrualRows, accrualTotals, monthBounds, monthOf, trendWeeks } from "../lib/monthEnd";
 import { buildKpis, departmentResult, haulierScores, marginTables, resolvePeriod, withCancelledCharges, type FillTrip, type HaulierAmount, type ReportPeriod } from "../lib/reportCalc";
 import { buildReportWorkbook } from "../lib/reportWorkbook";
 import { coverageGapItem } from "../lib/rateGaps";
+import { isManager } from "../lib/roles";
 import { findZone } from "../lib/rateEngine";
 import { assess, toProfile } from "./haulier.service";
 import { eurRate } from "./rate.service";
@@ -23,15 +24,35 @@ import { haulierClaims } from "../lib/haulierClaims";
 // The Reports tab of Trucking (Phase 7): the grouped queries of the period (reports repository),
 // the company's holidays, hauliers and ČNB rates they need, and the KPIs, margin tables, haulier
 // scorecard, coverage gaps and department result worked out of them (lib/reportCalc.ts). Read
-// only; any user of the company.
+// only; any user of the company - the margin, the department result and the month-end managers only
+// (Council Outlay 16, D20).
 
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const MAX_GAPS = 50;
 
 type Query = { from?: string; to?: string };
 
+/** The report with every part in it, before the caller's role is looked at. */
+interface WholeReport extends TruckingReport {
+  marginByCustomer: MarginRow[];
+  marginByLane: MarginRow[];
+  marginByServiceLevel: MarginRow[];
+  department: DepartmentResult;
+}
+
+/** The report for anyone but a manager: the service figures, without the margin and the department result (Council Outlay 16, D20). */
+const withoutMargins = (r: TruckingReport): TruckingReport => ({
+  ...r,
+  kpis: r.kpis.filter((k) => k.key !== "margin"),
+  marginByCustomer: null,
+  marginByLane: null,
+  marginByServiceLevel: null,
+  department: null,
+});
+
 class ReportsService {
-  async report(companyId: string, q: Query, now = new Date()): Promise<TruckingReport> {
+  /** The whole report of a period. What leaves the service goes through reportFor, which looks at the role. */
+  async report(companyId: string, q: Query, now = new Date()): Promise<WholeReport> {
     const period = resolvePeriod(q.from, q.to, now);
     if ("error" in period) throw APIError.invalidArgument(period.error);
     const today = businessDay(now);
@@ -131,8 +152,14 @@ class ReportsService {
     };
   }
 
-  async exportReport(companyId: string, q: Query): Promise<FileDownload> {
-    const report = await this.report(companyId, q);
+  /** The report as `role` may see it: the margin and the department result go to managers only (Council Outlay 16, D20). */
+  async reportFor(companyId: string, role: string | undefined | null, q: Query, now = new Date()): Promise<TruckingReport> {
+    const report = await this.report(companyId, q, now);
+    return isManager(role) ? report : withoutMargins(report);
+  }
+
+  async exportReport(companyId: string, role: string | undefined | null, q: Query): Promise<FileDownload> {
+    const report = await this.reportFor(companyId, role, q);
     const bytes = await buildReportWorkbook(report);
     return { fileName: `trucking-report-${report.from}-${report.to}.xlsx`, fileBase64: bytes.toString("base64"), contentType: XLSX };
   }

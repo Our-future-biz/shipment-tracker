@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ANY_CLAIM_STATUSES,
-  CARRIER_DAY_NEEDED,
+  carrierDayNeeded,
   INSURER_DAY_NEEDED,
   SETTLED_AMOUNT_NEEDED,
   cargoClaimColumns,
@@ -50,7 +50,8 @@ describe("a cargo claim's own fields", () => {
 
 describe("what a cargo claim's status asks for", () => {
   it("notified the carrier's day, with the insurer the insurer's, settled the amount and its currency", () => {
-    expect(cargoStateProblem({ ...state, status: "notified" })).toBe(CARRIER_DAY_NEEDED);
+    expect(cargoStateProblem({ ...state, status: "notified" })).toBe(carrierDayNeeded());
+    expect(cargoStateProblem({ ...state, status: "notified" }, "haulier")).toBe("Say when the haulier was notified: fill in the notice date");
     expect(cargoStateProblem({ ...state, status: "notified", noticeDate: "2026-11-11" })).toBeNull();
     expect(cargoStateProblem({ ...state, status: "with_insurer" })).toBe(INSURER_DAY_NEEDED);
     expect(cargoStateProblem({ ...state, status: "settled", settledAmount: "5" })).toBe(SETTLED_AMOUNT_NEEDED);
@@ -72,6 +73,8 @@ describe("a claim in the job's history", () => {
   it("is summed up with its amount, status and note", () => {
     expect(claimSummary({ ...base, kind: "cargo", cargoState: "Lost", claimAmount: "1200.00", claimCurrency: "EUR", note: "Pallet missing" })).toBe("Cargo claim (Lost) · 1200.00 EUR · Open · Pallet missing");
     expect(claimSummary({ ...base, kind: "cost", supplier: "X", amount: "50 EUR", reason: "Double", status: "withdrawn" })).toBe("Claim on costs (X) · 50 EUR · Withdrawn · Double");
+    expect(claimSummary({ ...base, kind: "cargo", status: "notified" }, "haulier")).toBe("Cargo claim · Haulier notified");
+    expect(claimSummary({ ...base, kind: "cargo", status: "notified" })).toBe("Cargo claim · Carrier notified");
     expect(claimSummary({ ...base, kind: "cargo", note: "a".repeat(250) })).toBe(`Cargo claim · Open · ${"a".repeat(200)}…`);
   });
 });

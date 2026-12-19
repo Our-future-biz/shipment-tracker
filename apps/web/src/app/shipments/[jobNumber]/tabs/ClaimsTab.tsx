@@ -18,7 +18,7 @@ import { noticeWords } from "./tracking/trackingText";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { ClaimFormModal, type ClaimValues } from "./ClaimFormModal";
-import { claimAmountText, claimDeadlines, claimStatusOf, deadlineFromText, figureText, truckingDecisionLocked, type Claim } from "./claimValues";
+import { carrierLabel, claimAmountText, claimCarrierOf, claimDeadlines, claimStatusOf, deadlineFromText, figureText, truckingDecisionLocked, type Claim } from "./claimValues";
 import { apInvoiceHref } from "@/lib/accountsPayable";
 import { supplierInvoiceOptions } from "./supplierInvoiceLink";
 
@@ -48,6 +48,8 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
     queryFn: () => api.shipments.claimList(shipment.id),
   });
   const claims = data?.claims ?? [];
+  // On a road job it is the haulier who is notified.
+  const who = claimCarrierOf(shipment);
   // Until the answer says so, nothing can be added, changed or deleted here.
   const mayEditOf = (kind: "cargo" | "cost") => (kind === "cargo" ? (data?.mayEdit ?? false) : (data?.mayEditCost ?? false));
   const mayDelete = data?.mayDelete ?? false;
@@ -186,6 +188,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
       {form && (
         <ClaimFormModal
           kind={form.kind}
+          who={who}
           claim={form.claim}
           invoiceOptions={invoiceOptions}
           decisionLocked={decisionLocked(form.claim)}
@@ -222,8 +225,8 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
           claims
             .filter((c) => c.kind === "cargo")
             .map((c) => {
-              const status = claimStatusOf(c.status, "cargo");
-              const deadlines = claimDeadlines(c, timeLimitsOn, today);
+              const status = claimStatusOf(c.status, "cargo", who);
+              const deadlines = claimDeadlines(c, timeLimitsOn, today, who);
               const from = deadlineFromText(c.deadlineFrom);
               const settled = figureText(c.settledAmount, c.settledCurrency);
               const afterDelivery = noticeWords(shipment.actualDeliveryDate, c.noticeDate);
@@ -262,7 +265,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
                     {c.noticeDate || c.insurerNotifiedOn ? (
                       <>
                         {c.noticeDate && (
-                          <div className="text-[13px] text-slate-900 whitespace-nowrap tabular-nums">Carrier {formatDate(c.noticeDate)}</div>
+                          <div className="text-[13px] text-slate-900 whitespace-nowrap tabular-nums">{carrierLabel(who)} {formatDate(c.noticeDate)}</div>
                         )}
                         {afterDelivery && <div className={HINT}>{afterDelivery}</div>}
                         {c.insurerNotifiedOn && (

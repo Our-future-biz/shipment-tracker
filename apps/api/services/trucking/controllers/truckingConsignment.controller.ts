@@ -212,7 +212,7 @@ interface TruckingConsignmentStampRequest {
   id: string;
   /** confirmed | pickedUp | delivered | podReceived */
   kind: string;
-  /** null = now; a past time within 7 days is allowed */
+  /** null = now; a past time within 7 days is allowed, never before the booking */
   at: string | null;
   /** POD received: how the POD came back (required for it; Owl Council 3, R9 · C2) */
   podCheck?: PodCheckInput | null;

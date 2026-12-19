@@ -1,4 +1,5 @@
 import { isRealYmd } from "../../../lib/businessDate";
+import type { ClaimCarrier } from "./claimTimeLimits";
 import type { AnyClaimStatus, CargoClaimStatus, ClaimKind } from "../interfaces/interfaces";
 import { CLAIM_STATUSES, amountProblem, currencyProblem } from "./costClaim";
 
@@ -22,8 +23,7 @@ export const statusesOf = (kind: ClaimKind): readonly AnyClaimStatus[] => (kind 
 /** Whether a claim is still open: a cargo claim until settled, rejected or withdrawn; a claim on costs until accepted, rejected or withdrawn. */
 export const isOpenClaim = (kind: ClaimKind, status: AnyClaimStatus): boolean => (kind === "cargo" ? !CARGO_CLOSED.includes(status) : status === "open");
 
-/** A status as the job's history writes it. */
-export const CLAIM_STATUS_WORDS: Record<AnyClaimStatus, string> = {
+const CLAIM_STATUS_WORDS: Record<AnyClaimStatus, string> = {
   open: "Open",
   notified: "Carrier notified",
   with_insurer: "With the insurer",
@@ -32,6 +32,10 @@ export const CLAIM_STATUS_WORDS: Record<AnyClaimStatus, string> = {
   rejected: "Rejected",
   withdrawn: "Withdrawn",
 };
+
+/** A status as the job's history writes it; `who`: whom a cargo claim is notified to, the haulier on a road job. */
+export const claimStatusWords = (status: AnyClaimStatus, who: ClaimCarrier = "carrier"): string =>
+  status === "notified" && who === "haulier" ? "Haulier notified" : (CLAIM_STATUS_WORDS[status] ?? status);
 
 /** Why this status can't be given to a claim of this kind, or null when it can. */
 export function statusProblem(kind: ClaimKind, status: string): string | null {
@@ -91,16 +95,16 @@ export interface CargoClaimState {
   settledCurrency: string;
 }
 
-export const CARRIER_DAY_NEEDED = "Say when the carrier was notified: fill in the notice date";
+export const carrierDayNeeded = (who: ClaimCarrier = "carrier"): string => `Say when the ${who} was notified: fill in the notice date`;
 export const INSURER_DAY_NEEDED = "Say when the insurer was notified: fill in the day";
 export const SETTLED_AMOUNT_NEEDED = "Say what was settled: the settled amount and its currency";
 
 /**
- * Why a cargo claim can't stand so, or null when it can: "notified" needs the day the carrier was
+ * Why a cargo claim can't stand so, or null when it can: "notified" needs the day the carrier (a road job's haulier) was
  * told, "with the insurer" the day the insurer was, "settled" the amount settled and its currency.
  */
-export function cargoStateProblem(claim: CargoClaimState): string | null {
-  if (claim.status === "notified" && !claim.noticeDate) return CARRIER_DAY_NEEDED;
+export function cargoStateProblem(claim: CargoClaimState, who: ClaimCarrier = "carrier"): string | null {
+  if (claim.status === "notified" && !claim.noticeDate) return carrierDayNeeded(who);
   if (claim.status === "with_insurer" && !claim.insurerNotifiedOn) return INSURER_DAY_NEEDED;
   if (claim.status === "settled" && (!claim.settledAmount || !claim.settledCurrency)) return SETTLED_AMOUNT_NEEDED;
   return null;
@@ -125,10 +129,10 @@ export function claimSummary(claim: {
   claimAmount: string | null;
   claimCurrency: string;
   status: AnyClaimStatus;
-}): string {
+}, who: ClaimCarrier = "carrier"): string {
   const amount = claim.claimAmount ? [claim.claimAmount, claim.claimCurrency].filter(Boolean).join(" ") : claim.amount.trim();
   const said = (claim.kind === "cargo" ? claim.note : claim.reason).trim();
-  return [claimWords(claim), amount, CLAIM_STATUS_WORDS[claim.status] ?? claim.status, said.length > 200 ? `${said.slice(0, 200)}…` : said].filter(Boolean).join(" · ");
+  return [claimWords(claim), amount, claimStatusWords(claim.status, who), said.length > 200 ? `${said.slice(0, 200)}…` : said].filter(Boolean).join(" · ");
 }
 
 /** The fields the job's history keeps a claim's life under (shipment_audit.field). The job's own Claim field (Yes / No) is "claim". */

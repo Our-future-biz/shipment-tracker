@@ -216,7 +216,7 @@ export const GLOSSARY: { term: string; meaning: string; replaces?: string }[] = 
   {
     term: TERMS.stamp,
     meaning:
-      "A step of a consignment recorded with its time and who did it: Confirmed, Picked up, Delivered, POD received. Each is stamped once, in order, now or up to 7 days back; a manager may void one with a reason, and the history keeps both.",
+      "A step of a consignment recorded with its time and who did it: Confirmed, Picked up, Delivered, POD received. Each is stamped once, in order, now or up to 7 days back but never before the booking; a manager may void one with a reason, and the history keeps both.",
     replaces: "potvrzení kroku, odpis",
   },
   {

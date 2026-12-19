@@ -35,6 +35,7 @@ import {
   statusStuckSignals,
   underClearanceSignals,
   waitedWorkingDays,
+  shownStatus,
   watchesStatus,
   workingDayEnd,
   workingDaysAhead,
@@ -685,6 +686,14 @@ describe("A14: a waiting status that has not moved", () => {
     expect(statusStuckSignals(job({ status: "Delivery Date Pending From Customer [IMP]", createdAt: at("2026-11-16 09:00") }), null, NOW, NONE)).toEqual([]);
     expect(statusStuckSignals({ ...created, createdAt: null }, null, NOW, NONE)).toEqual([]);
     expect(statusStuckSignals({ ...created, createdAt: "long ago" }, null, NOW, NONE)).toEqual([]);
+  });
+
+  it("a delivered Trucking job reads Delivered, not the status it was created with (Council Outlay 16, F15)", () => {
+    const pending = { status: "Booking Confirmation Pending [DOM]", tradeDirection: "Domestic", actualDeliveryDate: "2026-11-16" };
+    expect(shownStatus(job(pending))).toBe("Delivered [DOM]");
+    expect(shownStatus(job({ ...pending, actualDeliveryDate: null }))).toBe(pending.status);
+    expect(shownStatus(job({ ...pending, status: "Billing [DOM]" }))).toBe("Billing [DOM]");
+    expect(shownStatus(job({ ...pending, status: "Booking Confirmation Pending [IMP]", tradeDirection: "Import" }))).toBe("Booking Confirmation Pending [IMP]");
   });
 
   it("says nothing on a Trucking job: its status is set once when Trucking creates it and stands for its whole life", () => {

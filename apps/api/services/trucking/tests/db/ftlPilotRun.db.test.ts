@@ -103,8 +103,9 @@ vi.setConfig({ testTimeout: 30_000 });
 
 // The day the run is played on, pinned (Test Council review 26, B9): the booking's day, the link's 30 days and the
 // TCZ / LCZ year were each read from the clock at another moment, so a run across midnight - or New Year's Eve -
-// failed for no fault of the code. The clock runs on from here; the database's own clock is not moved, and nothing
-// below compares the two (what the outbox has due is the database's own question).
+// failed for no fault of the code. The clock runs on from here; the database's own clock is not moved. The one
+// place below that compares the two is the haulier's delivery time, never before the booking (Council Outlay 16, D32):
+// ordered() books on the run's clock. What the outbox has due is the database's own question.
 const RUN_AT = new Date("2026-12-02T09:00:00.000Z");
 beforeAll(() => {
   vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
@@ -282,6 +283,7 @@ const stampsOf = async (consignmentId: string, kind: string) =>
 /** Booked, planned and ordered: the consignment, its trip and the haulier's link token. */
 async function ordered(w: World, haulierId: string) {
   const booked = await consignmentService.create(w.dispatcher, booking(w));
+  await db.update(truckingConsignmentTable).set({ createdAt: new Date() }).where(eq(truckingConsignmentTable.id, booked.id));
   const { trip } = await tripService.createFtl(w.dispatcher, { consignmentId: booked.id, haulierCustomerId: haulierId, vehicleTypeCode: null, price: agreedBuy });
   const sent = await transportOrderService.send(w.dispatcher, trip.id, { pickupPin: null, language: "both", to: [], note: "" });
   return { consignmentId: booked.id, tripId: trip.id, token: tokenOf(sent.haulierLink) };

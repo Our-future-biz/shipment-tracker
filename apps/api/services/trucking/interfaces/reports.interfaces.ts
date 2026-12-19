@@ -143,12 +143,13 @@ export interface TruckingReport {
   from: string;
   to: string;
   kpis: TruckingKpi[];
-  marginByCustomer: MarginRow[];
-  marginByLane: MarginRow[];
-  marginByServiceLevel: MarginRow[];
+  /** The margin tables and the department result are the managers' (Council Outlay 16, D20): null for anyone else, whose `kpis` have no "margin" either. */
+  marginByCustomer: MarginRow[] | null;
+  marginByLane: MarginRow[] | null;
+  marginByServiceLevel: MarginRow[] | null;
   hauliers: HaulierScore[];
   coverageGaps: CoverageGap[];
-  department: DepartmentResult;
+  department: DepartmentResult | null;
 }
 
 /** Where the haulier invoice of a cost still to accrue stands (Test Council S11-03). */

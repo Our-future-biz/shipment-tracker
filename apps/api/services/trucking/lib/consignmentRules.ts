@@ -466,13 +466,21 @@ export function voidRefusal(kind: StampKind, c: ConsignmentFacts): string | null
   return after[kind] ? "Void the later stamp first" : null;
 }
 
-/** The time a stamp is recorded at: now, or a past time within STAMP_BACKDATE_DAYS (not in the future). */
-export function stampTime(at: string | null | undefined, now: Date): Date {
+/** A booking's moment to the minute: the pickers give a stamp's time in whole minutes. */
+export const bookedMinute = (bookedAt: Date): Date => new Date(Math.floor(bookedAt.getTime() / 60_000) * 60_000);
+
+/**
+ * The time a stamp is recorded at: now, or a past time within STAMP_BACKDATE_DAYS (not in the future), never before
+ * the consignment was booked (Council Outlay 16, D32): such a stamp counted as on time and started the claim clock early.
+ * `what` names the booking in the refusal, where several are stamped at once.
+ */
+export function stampTime(at: string | null | undefined, now: Date, bookedAt: Date, what = "the consignment"): Date {
   if (at === null || at === undefined || at === "") return now;
   const t = Date.parse(at);
   if (Number.isNaN(t)) throw bad("The stamp time must be a date and time");
   if (t > now.getTime() + FUTURE_SKEW_MS) throw bad("The stamp time cannot be in the future");
   if (t < now.getTime() - STAMP_BACKDATE_DAYS * 86_400_000) throw bad(`The stamp time can be at most ${STAMP_BACKDATE_DAYS} days back`);
+  if (t < bookedMinute(bookedAt).getTime()) throw bad(`The stamp time cannot be before ${what} was booked (${stampDayTime(bookedAt)}, Prague time)`);
   return new Date(t);
 }
 
@@ -494,7 +502,9 @@ export function haulierDeliveryTime(at: string | null | undefined, now: Date, ea
         ? `The delivery cannot be before the pick-up (${when}, Prague time) / Doručení nemůže být před nakládkou (${when}, čas v Praze)`
         : earliest.what === "ORDER_SENT"
           ? `The delivery cannot be before this order was sent (${when}, Prague time) / Doručení nemůže být před odesláním této objednávky (${when}, čas v Praze)`
-          : `The delivery cannot be before the pick-up day (${when.slice(0, 10)}) / Doručení nemůže být před dnem nakládky (${when.slice(0, 10)})`,
+          : earliest.what === "BOOKED"
+            ? `The delivery cannot be before this transport was booked (${when}, Prague time) / Doručení nemůže být před objednáním této přepravy (${when}, čas v Praze)`
+            : `The delivery cannot be before the pick-up day (${when.slice(0, 10)}) / Doručení nemůže být před dnem nakládky (${when.slice(0, 10)})`,
     );
   }
   return new Date(t);
@@ -502,18 +512,25 @@ export function haulierDeliveryTime(at: string | null | undefined, now: Date, ea
 
 export interface EarliestDelivery {
   at: Date;
-  what: "PICKUP" | "PICKUP_DAY" | "ORDER_SENT";
+  what: "PICKUP" | "PICKUP_DAY" | "ORDER_SENT" | "BOOKED";
 }
 
 /**
  * The earliest moment a haulier's delivery time may name (Test Council S6-05): the pick-up as stamped; without one,
  * the start of the planned pick-up day (Prague) or the moment the order was sent, whichever is earlier - a truck that
- * loads a day early is real, a delivery before the order existed and before its pick-up day is a typing error.
+ * loads a day early is real, a delivery before the order existed and before its pick-up day is a typing error. Never
+ * before the booking, as our own stamps (stampTime): a pick-up booked for the same day starts after its
+ * day does, and a gate-in recorded offline may be older than the booking.
  */
-export function earliestDelivery(pickedUpAt: Date | null, pickupDay: string, orderSentAt: Date | null): EarliestDelivery {
-  if (pickedUpAt) return { at: pickedUpAt, what: "PICKUP" };
+export function earliestDelivery(pickedUpAt: Date | null, pickupDay: string, orderSentAt: Date | null, bookedAt: Date): EarliestDelivery {
   const dayStart = businessInstant(pickupDay, "00:00");
-  return orderSentAt && orderSentAt < dayStart ? { at: orderSentAt, what: "ORDER_SENT" } : { at: dayStart, what: "PICKUP_DAY" };
+  const earliest: EarliestDelivery = pickedUpAt
+    ? { at: pickedUpAt, what: "PICKUP" }
+    : orderSentAt && orderSentAt < dayStart
+      ? { at: orderSentAt, what: "ORDER_SENT" }
+      : { at: dayStart, what: "PICKUP_DAY" };
+  const booked = bookedMinute(bookedAt);
+  return earliest.at < booked ? { at: booked, what: "BOOKED" } : earliest;
 }
 
 /** "15.10.2026 10:30" in Prague time, for a sentence a haulier reads in either language. */

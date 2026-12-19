@@ -638,6 +638,14 @@ export function isWaitingStatus(status: string): boolean {
 export const watchesStatus = (job: Pick<ExtraJob, "status" | "tradeDirection" | "department">): boolean => isWaitingStatus(job.status) && !isTruckingJob(job);
 
 /**
+ * The status a managers' list shows for a job. A Trucking job stands in "Booking Confirmation Pending [DOM]" from its
+ * booking to its Billing, so a delivered one reads "Delivered" there (Council Outlay 16, F15). Only shown: the stored
+ * status, and every rule that reads it, stay as they are.
+ */
+export const shownStatus = (job: Pick<ExtraJob, "status" | "tradeDirection" | "department" | "actualDeliveryDate">): string =>
+  isTruckingJob(job) && job.actualDeliveryDate && isWaitingStatus(job.status) ? "Delivered [DOM]" : job.status;
+
+/**
  * A waiting status that has stood for longer than STATUS_STUCK_WORKING_DAYS (watchesStatus: never
  * on a Trucking job). `changedAt`: when the status last changed, from the job's history; null
  * when it never did - then it has stood since the job was created.

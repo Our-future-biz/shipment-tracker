@@ -69,7 +69,7 @@ export const SIGNAL_FAMILIES: readonly SignalFamily[] = [
     key: "claim",
     kinds: ["claim"],
     label: "Cargo claims",
-    hint: "A cargo claim open for 14 days or longer; with the claim time limits switched on, also the carrier not notified and a notice deadline or suit time bar coming close",
+    hint: "A cargo claim open for 14 days or longer; with the claim time limits switched on, also the carrier (road: the haulier) not notified and a notice deadline or suit time bar coming close",
     note: "The claim time limits are switched on or off on the Settings tab.",
   },
   // Counted in jobs, and only once a request has waited: the Approvals tab's count is every request

@@ -615,6 +615,25 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     expect(cOf(a.id)).toMatchObject({ status: "PICKED_UP", pickedUpBy: "Jana Nováková" });
   });
 
+  it("refuses a run's stamp dated before its bookings: the first for a departure, every one an arrival picks up (Council Outlay 16, D32)", async () => {
+    const [first, last] = [await ltl(), await ltl()];
+    const trip = await pickupRun([legOf(first.id, "PICKUP"), legOf(last.id, "PICKUP")], manual(600));
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000);
+    cOf(first.id).createdAt = ago(5);
+    cOf(last.id).createdAt = ago(2);
+    const before = (ref: string) => `The stamp time cannot be before ${ref} was booked`;
+    await expect(ltlService.tripStamp(user, trip.id, "departed", ago(6).toISOString())).rejects.toThrow(before(first.ref));
+    expect((await ltlService.tripStamp(user, trip.id, "departed", ago(4).toISOString())).status).toBe("IN_TRANSIT");
+    await expect(ltlService.tripStamp(user, trip.id, "arrived", ago(3).toISOString())).rejects.toThrow(before(last.ref));
+    expect(cOf(last.id).pickedUpAt ?? null).toBeNull();
+    // Asked again of the rows under the lock: a booking that came onto the run after the first check.
+    vi.mocked(consignmentRepository.findMany).mockResolvedValueOnce([cOf(first.id)]);
+    await expect(ltlService.tripStamp(user, trip.id, "arrived", ago(3).toISOString())).rejects.toThrow(before(last.ref));
+    expect(cOf(first.id).pickedUpAt ?? null).toBeNull();
+    expect((await ltlService.tripStamp(user, trip.id, "arrived", ago(1).toISOString())).status).toBe("DONE");
+  });
+
   it("a delivery run (or line haul) leaves only once every consignment on it passed our gate-in", async () => {
     const a = await ltl({ selfDelivered: true });
     const run = await ltlService.createTrip(user, { kind: "DELIVERY_RUN", date: "2026-10-16", haulierCustomerId: HAULIER, vehicleTypeCode: "van", legIds: [legOf(a.id, "DELIVERY").id], price: manual(600) });

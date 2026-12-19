@@ -94,6 +94,10 @@ export const NO_DEADLINES: ClaimDeadlines = { from: null, noticeBy: null, suitBy
 /** How the job travels, for its limits: sea when nothing says otherwise, road for a Trucking job. */
 export const claimModeOf = (job: Pick<ClaimJob, "tradeDirection" | "freightMode" | "department">): ClaimMode => freightKindOf(job);
 
+/** Who a job's cargo claim is notified to, in words: on a road job it is the haulier (Council Outlay 16, F15). */
+export type ClaimCarrier = "carrier" | "haulier";
+export const claimCarrierOf = (job: Pick<ClaimJob, "tradeDirection" | "freightMode" | "department">): ClaimCarrier => (claimModeOf(job) === "road" ? "haulier" : "carrier");
+
 /**
  * A cargo claim's deadlines on its job: counted from the actual delivery, else the ATA, with the
  * job's mode's numbers. None while the limits are off, or when the job has neither day.

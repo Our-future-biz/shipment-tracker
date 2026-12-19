@@ -293,7 +293,7 @@ class PublicOrderService {
     const now = new Date();
     // Only a delivery not stamped yet takes the haulier's time; one our dispatcher stamped keeps its stamp, and the time
     // is not even read (Test Council S6-03: a POD sent more than 7 days after the delivery was refused for it).
-    const deliveredAt = o.c.deliveredAt ? now : haulierDeliveryTime(input.deliveredAt, now, earliestDelivery(o.c.pickedUpAt, trip.plannedPickupDate, trip.orderSentAt));
+    const deliveredAt = o.c.deliveredAt ? now : haulierDeliveryTime(input.deliveredAt, now, earliestDelivery(o.c.pickedUpAt, trip.plannedPickupDate, trip.orderSentAt, o.c.createdAt));
     const by = `${trip.haulierName} (haulier)`;
     // What the haulier causes is sent to the job as the service identity ("Trucking (system)");
     // the haulier is named in the events.

@@ -4,7 +4,7 @@ import { useState } from "react";
 import dayjs from "dayjs";
 import { Alert, DatePicker, Input, Modal, Radio } from "antd";
 import type { PodCheckInput, StampKind } from "@/hooks/useTruckingConsignments";
-import { addDays, businessToday } from "@/lib/date";
+import { addDays, businessDayOf, businessToday } from "@/lib/date";
 import { STAMP_LABELS, stampTimeProblem } from "../../_lib/consignments";
 import { podCheckDraft, podCheckProblem, podCheckToSend, podReasonAsked } from "../../_lib/podCheck";
 import { PodCheckFields } from "./PodCheckFields";
@@ -18,6 +18,8 @@ const MEANING: Record<StampKind, string> = {
 };
 
 interface StampModalProps {
+  /** When the consignment was booked: no stamp is dated before it (Council Outlay 16, D32). */
+  bookedAt: string;
   kind: StampKind;
   /** A manager stamping POD received without a POD document: said in the dialog. */
   note?: string;
@@ -35,20 +37,23 @@ interface StampModalProps {
   onSubmit: (at: string | null, podCheck?: PodCheckInput, overrideReason?: string) => Promise<unknown>;
 }
 
-// Stamps a step of a consignment, now or at an earlier time (up to 7 days back). Stamps are final:
+// Stamps a step of a consignment, now or at an earlier time (up to 7 days back, not before the booking). Stamps are final:
 // a manager may void one, with a reason, and the history keeps both. POD received also says how the
 // POD came back - clean, or with remarks, which open an exception (Owl Council 3, R9 · C2).
-export const StampModal = ({ kind, note, noPodFile = false, haulierPod = null, hubDamage = false, haulierHit = null, manager = false, onClose, onSubmit }: StampModalProps) => {
+export const StampModal = ({ bookedAt, kind, note, noPodFile = false, haulierPod = null, hubDamage = false, haulierHit = null, manager = false, onClose, onSubmit }: StampModalProps) => {
   const [when, setWhen] = useState<"now" | "earlier">("now");
   const [at, setAt] = useState<string | null>(null);
   const [check, setCheck] = useState(() => podCheckDraft(haulierPod));
   const [busy, setBusy] = useState(false);
   const pod = kind === "podReceived";
   const chosen = when === "now" ? null : at;
-  const timeProblem = when === "earlier" ? (at ? stampTimeProblem(at) : "Pick the time") : null;
+  const timeProblem = when === "earlier" ? (at ? stampTimeProblem(at, bookedAt) : "Pick the time") : null;
   const reasonAsked = pod ? podReasonAsked(check, { noFile: noPodFile, haulierCondition: haulierPod?.haulierCondition ?? null }) : null;
   const checkProblem = pod ? podCheckProblem(check, hubDamage, !!reasonAsked) : null;
   const label = STAMP_LABELS[kind];
+  const weekBack = addDays(businessToday(), -7);
+  const bookedDay = businessDayOf(bookedAt);
+  const firstDay = bookedDay > weekBack ? bookedDay : weekBack;
   const [override, setOverride] = useState("");
   const hit = kind === "pickedUp" ? haulierHit : null;
   const hitProblem = hit && (!manager || override.trim().length < 3);
@@ -114,8 +119,8 @@ export const StampModal = ({ kind, note, noPodFile = false, haulierPod = null, h
             format="DD.MM.YYYY HH:mm"
             className="w-full"
             value={at ? dayjs(at) : null}
-            // The warehouse's calendar (Prague), not the browser's: today and up to 7 days back.
-            disabledDate={(d) => d.format("YYYY-MM-DD") > businessToday() || d.format("YYYY-MM-DD") < addDays(businessToday(), -7)}
+            // The warehouse's calendar (Prague), not the browser's: today and up to 7 days back, from the day it was booked.
+            disabledDate={(d) => d.format("YYYY-MM-DD") > businessToday() || d.format("YYYY-MM-DD") < firstDay}
             onChange={(d) => setAt(d ? d.toISOString() : null)}
           />
           {timeProblem && at && <div className="mt-1 text-[12px] text-red-600">{timeProblem}</div>}

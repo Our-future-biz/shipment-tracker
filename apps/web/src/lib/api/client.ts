@@ -7028,7 +7028,7 @@ export namespace trucking {
         /**
          * Reports tab: the KPIs of the period (delivered date, Prague), the margin tables, the haulier
          * scorecard, the coverage gaps and the department result. Any logged-in user of the company (all
-         * users see buy prices).
+         * users see buy prices); the margin and the department result go to managers only (Council Outlay 16, D20).
          */
         public async truckingReport(params: controllers.TruckingReportRequest): Promise<{
     report: interfaces.TruckingReport
@@ -7125,7 +7125,7 @@ export namespace trucking {
         }
 
         /**
-         * Month-end (Owl Council 3, F1 · M6): the haulier costs to accrue, the PODs still out and the 13-week trend.
+         * Month-end (Owl Council 3, F1 · M6): the haulier costs to accrue, the PODs still out and the 13-week trend. Managers only (Council Outlay 16, D20).
          */
         public async truckingMonthEnd(params: { month?: string }): Promise<{ monthEnd: TruckingMonthEnd }> {
             // Convert our params into the objects we need for the request
@@ -7140,7 +7140,7 @@ export namespace trucking {
 
         /**
          * The same report as an Excel workbook (sheets KPIs, Margin by customer / lane / service level,
-         * Hauliers, Coverage gaps, Department).
+         * Hauliers, Coverage gaps, Department); without the margin and department sheets for anyone but a manager (D20).
          */
         public async truckingReportExport(params: controllers.TruckingReportRequest): Promise<{
     file: interfaces.FileDownload
@@ -12938,7 +12938,7 @@ export namespace controllers {
 
         receiverName: string
         /**
-         * When it was delivered: required unless the delivery is stamped already (null = not given); never in the future, and as far back as the pick-up - its stamp (an LTL consignment's gate-out or gate-in at our warehouse), or without one the planned pick-up day or the order's send, whichever is earlier (Test Council S6-03, S6-05)
+         * When it was delivered: required unless the delivery is stamped already (null = not given); never in the future, and as far back as the pick-up - its stamp (an LTL consignment's gate-out or gate-in at our warehouse), or without one the planned pick-up day or the order's send, whichever is earlier (Test Council S6-03, S6-05) - and never before the booking (Council Outlay 16, D32)
          */
         deliveredAt: string | null
 
@@ -13154,7 +13154,7 @@ export namespace controllers {
         fileBase64: string
 
         /**
-         * When it was delivered: required unless the delivery is stamped already (null = not given); never in the future, and as far back as the pick-up - its stamp, or without one the planned pick-up day or the order's send, whichever is earlier (Test Council S6-03, S6-05)
+         * When it was delivered: required unless the delivery is stamped already (null = not given); never in the future, and as far back as the pick-up - its stamp, or without one the planned pick-up day or the order's send, whichever is earlier (Test Council S6-03, S6-05) - and never before the booking (Council Outlay 16, D32)
          */
         deliveredAt: string | null
 
@@ -15410,7 +15410,7 @@ export namespace controllers {
 
     export interface TruckingConsignmentStampRequest {
         /**
-         * null = now; a past time within 7 days is allowed
+         * null = now; a past time within 7 days is allowed, never before the booking
          */
         at: string | null
 
@@ -16306,7 +16306,7 @@ export namespace controllers {
 
     export interface TruckingTripStampRequest {
         /**
-         * null = now; a past time within 7 days is allowed
+         * null = now; a past time within 7 days is allowed, never before the booking
          */
         at: string | null
     }
@@ -33282,7 +33282,7 @@ export namespace interfaces {
     export interface TripQueueCounts {
         draft: number
         /**
-         * Ordered, not confirmed by the haulier yet (a rejected order too): the Trips tab's count
+         * Trips ordered, not confirmed by the haulier yet (a rejected order too; LTL runs too): the Trips tab's count
          */
         notConfirmed: number
 
@@ -33688,12 +33688,16 @@ export namespace interfaces {
 
         to: string
         kpis: TruckingKpi[]
-        marginByCustomer: MarginRow[]
-        marginByLane: MarginRow[]
-        marginByServiceLevel: MarginRow[]
+        /**
+         * The margin tables and the department result are the managers' (Council Outlay 16, D20): null for anyone else, whose `kpis` have no "margin" either.
+         */
+        marginByCustomer: MarginRow[] | null
+
+        marginByLane: MarginRow[] | null
+        marginByServiceLevel: MarginRow[] | null
         hauliers: HaulierScore[]
         coverageGaps: CoverageGap[]
-        department: DepartmentResult
+        department: DepartmentResult | null
     }
 
     export interface TruckingSettings {

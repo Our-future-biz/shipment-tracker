@@ -95,6 +95,7 @@ async function consignment(over: Partial<TruckingConsignmentRecord> = {}) {
   return consignmentRepository.insert(TX as never, {
     companyId: COMPANY,
     ref: `TCZ2026${String(refNo).padStart(6, "0")}`,
+    createdAt: new Date("2026-10-13T08:00:00Z"),
     shipmentId: SHIPMENT,
     jobNumber: "CZ00000042",
     customerId: CUSTOMER,
@@ -374,6 +375,20 @@ describe("order views", () => {
     await expect(send("2026-10-15T09:00:00Z")).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("The delivery cannot be before the pick-up (") });
     await send("2026-10-17T08:30:00Z");
     expect(store.consignments.find((x) => x.id === c.id)!.deliveredAt!.toISOString()).toBe("2026-10-17T08:30:00.000Z");
+  });
+
+  it("refuses Loaded on a run before any of its bookings, with none of them stamped, and a POD time before the booking (Council Outlay 16, D32)", async () => {
+    const a = await ltl({ createdAt: new Date("2026-10-15T06:00:00Z") });
+    const b = await ltl({ createdAt: new Date("2026-10-15T08:00:00Z") });
+    const { trip: r } = await run("PICKUP_RUN", [a, b], { confirmedAt: new Date("2026-10-14T09:00:00Z"), status: "CONFIRMED" });
+    await expect(portalOrderService.stamp(eva, r.id, { kind: "LOADED", at: "2026-10-15T07:00:00Z" })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining(`before ${b.ref} was booked`) });
+    expect([cOf(a.id).pickedUpAt ?? null, cOf(b.id).pickedUpAt ?? null]).toEqual([null, null]);
+
+    const { trip: t, c } = await ftl({ confirmedAt: new Date("2026-10-14T09:00:00Z"), status: "CONFIRMED" });
+    Object.assign(cOf(c.id), { createdAt: new Date("2026-10-15T08:00:00Z"), pickedUpAt: new Date("2026-10-15T07:00:00Z"), status: "PICKED_UP" });
+    await expect(portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T07:30:00Z", condition: "CLEAN" })).rejects.toMatchObject({
+      message: expect.stringContaining("before this transport was booked (15.10.2026 10:00"),
+    });
   });
 
   it("the history shows the order's own steps in our words, never an internal summary", async () => {

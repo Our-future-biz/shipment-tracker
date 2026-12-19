@@ -159,7 +159,7 @@ describe("a Trucking exception in the shipment's chat", () => {
   const JAN = { id: "u1", email: "jan@firma.cz", displayName: "Jan" };
   const EVA = { id: "u2", email: "eva@firma.cz", displayName: "Eva" };
   const SALES = { id: "u9", email: "sales@firma.cz", displayName: "Sára" };
-  const job = { personInCharge: "jan@firma.cz", holidayCover: "eva@firma.cz — Eva", salesPerson: "sales@firma.cz" };
+  const job = { personInCharge: "jan@firma.cz", holidayCover: "eva@firma.cz — Eva", salesPerson: "sales@firma.cz", tradeDirection: "Import", freightMode: "Sea Freight", department: "" };
   const e = { kind: "DAMAGE", label: "Damage", consignmentRef: "TCZ2026000017", pieces: 2, note: " two cartons crushed ", claim: "opened" as const };
 
   it("says what happened on which consignment, that a cargo claim is opened, tagging the job's people", () => {
@@ -174,6 +174,11 @@ describe("a Trucking exception in the shipment's chat", () => {
     expect(out.tagged).toEqual([JAN, EVA, SALES]);
   });
 
+  it("on a road job tells them to notify the haulier (Council Outlay 16, F15)", () => {
+    const road = { ...job, tradeDirection: "Domestic", freightMode: "" };
+    for (const claim of ["opened", "joined"] as const) expect(truckingExceptionNotice(road, [JAN], { ...e, claim }, "x").message).toContain("notify the haulier within the claim period");
+  });
+
   it("says when it joined the job's open claim, and what an exception with no claim means", () => {
     expect(truckingExceptionNotice(job, [JAN], { ...e, claim: "joined" }, "x").message.split("\n")[1]).toBe(
       "Added to the job's open cargo claim (Claims tab). Tell the customer, and notify the carrier within the claim period.",
@@ -183,7 +188,7 @@ describe("a Trucking exception in the shipment's chat", () => {
   });
 
   it("never tags the one who recorded it, nor anyone twice", () => {
-    expect(truckingExceptionNotice({ personInCharge: "jan@firma.cz", holidayCover: "", salesPerson: "jan@firma.cz" }, [JAN, EVA], e, EVA.id).tagged).toEqual([JAN]);
-    expect(truckingExceptionNotice({ personInCharge: "jan@firma.cz", holidayCover: "" }, [JAN], e, JAN.id).tagged).toEqual([]);
+    expect(truckingExceptionNotice({ ...job, holidayCover: "", salesPerson: "jan@firma.cz" }, [JAN, EVA], e, EVA.id).tagged).toEqual([JAN]);
+    expect(truckingExceptionNotice({ ...job, holidayCover: "", salesPerson: "" }, [JAN], e, JAN.id).tagged).toEqual([]);
   });
 });

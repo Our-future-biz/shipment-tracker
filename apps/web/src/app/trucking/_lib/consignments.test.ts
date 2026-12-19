@@ -31,6 +31,7 @@ import {
   tripCancelState,
   defaultCancelCause,
 } from "./consignments";
+import { TRIP_TILES } from "./trips";
 import { formatPsc } from "./hauliers";
 
 const NO_STAMPS = { confirmed: null, pickedUp: null, delivered: null, podReceived: null };
@@ -235,12 +236,20 @@ describe("the Money card's buy and the haulier's foreign price", () => {
 
 describe("stampTimeProblem", () => {
   const now = new Date("2026-10-15T12:00:00Z");
+  const booked = "2026-10-01T08:00:00.000Z";
   it("allows now and up to 7 days back, never the future", () => {
-    expect(stampTimeProblem(null, now)).toBeNull();
-    expect(stampTimeProblem("2026-10-10T12:00:00Z", now)).toBeNull();
-    expect(stampTimeProblem("2026-10-07T12:00:00Z", now)).toBe("At most 7 days back");
-    expect(stampTimeProblem("2026-10-15T14:00:00Z", now)).toBe("The time cannot be in the future");
-    expect(stampTimeProblem("nonsense", now)).toBe("Not a valid time");
+    expect(stampTimeProblem(null, booked, now)).toBeNull();
+    expect(stampTimeProblem("2026-10-10T12:00:00Z", booked, now)).toBeNull();
+    expect(stampTimeProblem("2026-10-07T12:00:00Z", booked, now)).toBe("At most 7 days back");
+    expect(stampTimeProblem("2026-10-15T14:00:00Z", booked, now)).toBe("The time cannot be in the future");
+    expect(stampTimeProblem("nonsense", booked, now)).toBe("Not a valid time");
+  });
+
+  it("is not before the minute the consignment was booked (Council Outlay 16, D32)", () => {
+    const late = "2026-10-14T08:30:40.000Z";
+    expect(stampTimeProblem("2026-10-14T08:29:00Z", late, now)).toBe("Not before it was booked (14.10.2026 10:30)");
+    expect(stampTimeProblem("2026-10-14T08:30:00Z", late, now)).toBeNull();
+    expect(stampTimeProblem(null, late, now)).toBeNull();
   });
 });
 
@@ -283,6 +292,11 @@ describe("LTL consignments", () => {
 });
 
 describe("worklist tiles and chips", () => {
+  it("name what they count: no tile of the Consignments tab reads as one of the Trips tab's (Council Outlay 16, F11)", () => {
+    const trips = new Set(TRIP_TILES.map((t) => t.label));
+    expect(CONSIGNMENT_TILES.filter((t) => trips.has(t.label))).toEqual([]);
+  });
+
   it("open exactly the server view a tile counts: Open FTL without haulier is the openFtl view, not every booked one", () => {
     expect(CONSIGNMENT_TILES.map((t) => [t.id, t.view])).toEqual([
       ["openFtlWithoutHaulier", "openFtl"],

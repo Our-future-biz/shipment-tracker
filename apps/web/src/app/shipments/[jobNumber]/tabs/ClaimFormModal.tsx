@@ -12,15 +12,17 @@ import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";
 import { UserPicker } from "@/components/UserPicker";
 import { useUsers } from "@/hooks/useUsers";
 import {
-  CARGO_CLAIM_STATUSES,
   CLAIM_STATUSES,
   cargoClaimProblem,
+  carrierLabel,
   claimChanges,
   claimFilled,
   claimSendable,
   isOpenStatus,
+  statusesOf,
   TRUCKING_CLAIM_LOCKED,
   type Claim,
+  type ClaimCarrier,
   type ClaimValues,
 } from "./claimValues";
 import { apInvoiceHref } from "@/lib/accountsPayable";
@@ -46,6 +48,8 @@ interface ClaimFormModalProps {
    * are a manager's to change - shown, not editable. The server refuses them too.
    */
   decisionLocked?: boolean;
+  /** Who a cargo claim is notified to: a road job's haulier; else the carrier. */
+  who?: ClaimCarrier;
   saving: boolean;
   onClose: () => void;
   /** Saves the values (for a claim being changed, only the fields changed); rejects when the server refuses them (the dialog then stays open). */
@@ -62,7 +66,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /** A claim's fields in a dialog: "+" opens it empty, ⋯ > Edit with the claim's values. */
-export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, decisionLocked = false, saving, onClose, onSave }: ClaimFormModalProps) {
+export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, decisionLocked = false, who = "carrier", saving, onClose, onSave }: ClaimFormModalProps) {
   const [values, setValues] = useState<ClaimValues>(() => ({
     ...(kind === "cargo"
       ? {
@@ -105,7 +109,7 @@ export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, deci
   const changed = claimChanges(claim, claimSendable(values));
   const filled = claimFilled(values);
   // A cargo claim's status asks for its day or its amount (the server refuses it without, in the same words).
-  const problem = kind === "cargo" ? cargoClaimProblem(values) : null;
+  const problem = kind === "cargo" ? cargoClaimProblem(values, who) : null;
   const blocked = (!claim && !filled) || !!problem;
   const save = () => {
     if (blocked) return;
@@ -134,7 +138,7 @@ export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, deci
     >
       <div className="flex flex-col gap-4 py-1">
         {kind === "cargo" ? (
-          <CargoClaimFields claim={claim} values={values} set={set} problem={problem} firstSelect={firstSelect} />
+          <CargoClaimFields who={who} claim={claim} values={values} set={set} problem={problem} firstSelect={firstSelect} />
         ) : (
           <CostClaimFields claim={claim} values={values} set={set} invoiceOptions={invoiceOptions} firstInput={firstInput} decisionLocked={decisionLocked} />
         )}
@@ -312,6 +316,7 @@ function CostClaimFields({ claim, values, set, invoiceOptions, firstInput, decis
 }
 
 interface CargoClaimFieldsProps {
+  who: ClaimCarrier;
   claim?: Claim;
   values: ClaimValues;
   set: (patch: ClaimValues) => void;
@@ -324,7 +329,7 @@ interface CargoClaimFieldsProps {
 // looks after it, what is claimed, when the carrier and the insurer were told and what was settled. "Carrier
 // notified" asks for the day the carrier was told, "With the insurer" the day the insurer was, "Settled" the
 // amount and its currency; settled, rejected or withdrawn closes it.
-function CargoClaimFields({ claim, values, set, problem, firstSelect }: CargoClaimFieldsProps) {
+function CargoClaimFields({ who, claim, values, set, problem, firstSelect }: CargoClaimFieldsProps) {
   const { users } = useUsers();
   const status = values.status || "open";
   // The owner is kept by id; the picker shows and picks e-mails. One no longer a user shows as their e-mail, marked.
@@ -336,7 +341,7 @@ function CargoClaimFields({ claim, values, set, problem, firstSelect }: CargoCla
       <Field label="Status">
         <Select
           value={status}
-          options={CARGO_CLAIM_STATUSES.map(({ value, label }) => ({ value, label }))}
+          options={statusesOf("cargo", who).map(({ value, label }) => ({ value, label }))}
           onChange={(v: string) => set({ status: v })}
           ref={firstSelect}
         />
@@ -370,7 +375,7 @@ function CargoClaimFields({ claim, values, set, problem, firstSelect }: CargoCla
         onChange={(claimAmount, claimCurrency) => set({ claimAmount, claimCurrency })}
       />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <DayField label="Carrier notified on" value={values.noticeDate} onChange={(noticeDate) => set({ noticeDate })} />
+        <DayField label={`${carrierLabel(who)} notified on`} value={values.noticeDate} onChange={(noticeDate) => set({ noticeDate })} />
         <DayField label="Insurer notified on" value={values.insurerNotifiedOn} onChange={(insurerNotifiedOn) => set({ insurerNotifiedOn })} />
       </div>
       <AmountField

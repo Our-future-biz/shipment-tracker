@@ -296,7 +296,7 @@ describe("Trucking report", () => {
 
 describe("Trucking report export", () => {
   it("builds an xlsx with the seven sheets", async () => {
-    const file = await reportsService.exportReport(C, { from: "2026-10-01", to: "2026-10-30" });
+    const file = await reportsService.exportReport(C, "manager", { from: "2026-10-01", to: "2026-10-30" });
     expect(file).toMatchObject({ fileName: "trucking-report-2026-10-01-2026-10-30.xlsx", contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(Buffer.from(file.fileBase64, "base64") as unknown as ArrayBuffer);
@@ -313,6 +313,34 @@ describe("Trucking report export", () => {
     expect(dep.getRow(6).values).toEqual([undefined, "= Result", 4000]);
     expect(dep.getRow(7).values).toEqual([undefined, "Claimed from hauliers (in the haulier cost once taken off or credited)", 500]);
     expect(dep.getRow(10).values).toEqual([undefined, "Air", 3000, 2]);
+  });
+});
+
+describe("the margin for managers only (Council Outlay 16, D20)", () => {
+  const PERIOD = { from: "2026-10-01", to: "2026-10-30" };
+
+  it("gives a user the service figures without the margin and the department result", async () => {
+    const r = await reportsService.reportFor(C, "user", PERIOD, NOW);
+    expect(r).toMatchObject({ marginByCustomer: null, marginByLane: null, marginByServiceLevel: null, department: null });
+    expect(r.kpis.map((k) => k.key)).not.toContain("margin");
+    const whole = await reportsService.report(C, PERIOD, NOW);
+    expect(r.kpis).toEqual(whole.kpis.filter((k) => k.key !== "margin"));
+    expect(r.hauliers).toEqual(whole.hauliers);
+    expect(r.coverageGaps).toEqual(whole.coverageGaps);
+  });
+
+  it.each(["manager", "admin", "superadmin"])("gives a %s the whole report", async (role) => {
+    expect(await reportsService.reportFor(C, role, PERIOD, NOW)).toEqual(await reportsService.report(C, PERIOD, NOW));
+  });
+
+  it("leaves the margin and department sheets out of a user's export", async () => {
+    const file = await reportsService.exportReport(C, "user", PERIOD);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.from(file.fileBase64, "base64") as unknown as ArrayBuffer);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(["KPIs", "Hauliers", "Coverage gaps"]);
+    const kpis = wb.getWorksheet("KPIs")!.getColumn(1).values;
+    expect(kpis).toContain("On time");
+    expect(kpis.some((v) => /margin/i.test(String(v ?? "")))).toBe(false);
   });
 });
 

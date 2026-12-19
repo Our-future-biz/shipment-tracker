@@ -701,11 +701,20 @@ describe("stamps", () => {
   });
 
   it("allows a past time within 7 days, not a future one, and not a delivery before the pick-up", async () => {
-    const { c } = await seed({}, { trip: true, sent: true });
+    const { c } = await seed({ createdAt: new Date("2026-10-13T08:00:00Z") }, { trip: true, sent: true });
     await expect(consignmentService.stamp(user, c.id, "pickedUp", "2026-10-01T10:00:00Z")).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(consignmentService.stamp(user, c.id, "pickedUp", "2026-10-15T12:00:00Z")).rejects.toMatchObject({ code: "invalid_argument" });
     await consignmentService.stamp(user, c.id, "pickedUp", "2026-10-15T08:00:00Z");
     await expect(consignmentService.stamp(user, c.id, "delivered", "2026-10-15T07:00:00Z")).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("refuses a time before the consignment was booked, whoever stamps (Council Outlay 16, D32)", async () => {
+    const { c } = await seed({ createdAt: new Date("2026-10-15T07:30:00Z") }, { trip: true, sent: true });
+    for (const who of [user, manager]) {
+      await expect(consignmentService.stamp(who, c.id, "pickedUp", "2026-10-15T07:00:00Z")).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("before the consignment was booked (15.10.2026 09:30") });
+    }
+    expect(row(c.id).pickedUpAt ?? null).toBeNull();
+    await consignmentService.stamp(user, c.id, "pickedUp", "2026-10-15T07:30:00Z");
   });
 
   it("owes the job its actual delivery date when delivered", async () => {
@@ -716,8 +725,8 @@ describe("stamps", () => {
   });
 
   it("a job with two deliveries gets its delivery date only once both are delivered, the last day; a void takes it away (Owl Council 3, F6 · S7)", async () => {
-    const first = (await seed({ pickedUpAt: new Date("2026-10-15T06:00:00Z"), status: "PICKED_UP" }, { trip: true, sent: true })).c;
-    const second = (await seed({ pickedUpAt: new Date("2026-10-15T06:30:00Z"), status: "PICKED_UP" }, { trip: true, sent: true })).c;
+    const first = (await seed({ pickedUpAt: new Date("2026-10-15T06:00:00Z"), status: "PICKED_UP", createdAt: new Date("2026-10-13T08:00:00Z") }, { trip: true, sent: true })).c;
+    const second = (await seed({ pickedUpAt: new Date("2026-10-15T06:30:00Z"), status: "PICKED_UP", createdAt: new Date("2026-10-13T08:00:00Z") }, { trip: true, sent: true })).c;
     await consignmentService.stamp(user, first.id, "delivered", "2026-10-15T08:00:00Z");
     expect(outboxOf("delivered")).toEqual([]);
     await consignmentService.stamp(user, second.id, "delivered", null);

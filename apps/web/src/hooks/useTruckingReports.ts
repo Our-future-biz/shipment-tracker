@@ -12,10 +12,10 @@ import type { TruckingFile } from "./useTruckingConsignments";
 
 export type TruckingReport = Awaited<ReturnType<typeof api.trucking.truckingReport>>["report"];
 export type TruckingKpi = TruckingReport["kpis"][number];
-export type MarginRow = TruckingReport["marginByCustomer"][number];
+export type MarginRow = NonNullable<TruckingReport["marginByCustomer"]>[number];
 export type HaulierScore = TruckingReport["hauliers"][number];
 export type CoverageGap = TruckingReport["coverageGaps"][number];
-export type DepartmentResult = TruckingReport["department"];
+export type DepartmentResult = NonNullable<TruckingReport["department"]>;
 
 /** The report of a period; the figures of the previous period stay on screen while the next one loads. */
 export function useTruckingReport(range: KpiRange) {

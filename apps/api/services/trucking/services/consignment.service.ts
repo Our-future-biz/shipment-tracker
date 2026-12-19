@@ -2285,7 +2285,7 @@ class ConsignmentService {
       // "Clean" asks why, as the check does (Review 4, minor 2; Test Council S6-Q1 (b)).
       if (overHaulierRemarks(onFile, who.check)) throw bad(POD_CLEAN_REASON_NEEDED);
     }
-    const time = stampTime(at, new Date());
+    const time = stampTime(at, new Date(), c.createdAt);
     assertAfterEarlier(kind, facts, time);
     // A user's POD stamp is checked with it, and the check charges an internal job: priced before the lock.
     const check = kind === "podReceived" && who.check ? await this.withInternalPrice(c, who.check) : who.check;
@@ -2968,7 +2968,7 @@ export function inView(i: ConsignmentListItem, view: ConsignmentView, day: strin
       // Friday sees Monday's pick-ups (R3).
       return !!flags.nextWorkingDay && i.pickupDate > day && i.pickupDate <= flags.nextWorkingDay && ["BOOKED", "PLANNED", "ORDERED", "CONFIRMED"].includes(i.status);
     case "notConfirmed":
-      // As the Trips tab's "Ordered, not confirmed": the order sent, no confirmation (a rejected one too).
+      // As the Trips tab's "Trips not confirmed" reads its trips: the order sent, no confirmation (a rejected one too). FTL only: an LTL run is a trip of its own.
       return i.scope === "FTL" && i.status === "ORDERED";
     case "late":
       return isLate(i.promisedDate, DELIVERED_OR_LATER.includes(i.status), day, i.promisedTime ?? null, flags.minutes ?? null);

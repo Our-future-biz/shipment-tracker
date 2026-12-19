@@ -104,7 +104,7 @@ interface TruckingTripStampRequest {
   id: string;
   /** departed | arrived */
   kind: string;
-  /** null = now; a past time within 7 days is allowed */
+  /** null = now; a past time within 7 days is allowed, never before the booking */
   at: string | null;
 }
 

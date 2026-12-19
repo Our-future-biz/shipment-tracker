@@ -38,7 +38,7 @@ import {
   MONEY_TAG_NAMES,
 } from "./cockpitThresholds";
 import { byActiveThenEmail, handledByFilter, inDirection, inMode, isHandledBy, isOfReports, isUnbilledArrival, modeOf, unbilledTaxDate, type OpsCockpitJob } from "./managersCockpit";
-import { waitedWorkingDays } from "./managersCockpitExtra";
+import { shownStatus, waitedWorkingDays } from "./managersCockpitExtra";
 import { personEmail } from "./shipmentEditRule";
 import { TAX_DATE_LATE_DAYS } from "./trackingThresholds";
 
@@ -880,7 +880,7 @@ function judge(job: MoneyJob, input: OpsMoneyInput): Judged {
     customer: job.customer,
     mode: modeOf(job),
     tradeDirection: job.tradeDirection,
-    status: job.status,
+    status: shownStatus(job),
     handledBy: job.personInCharge.trim(),
     holidayCover: job.holidayCover.trim(),
     invoiced: input.invoicedIds.has(job.id),
@@ -996,7 +996,7 @@ function unbilledListOf(jobs: readonly Judged[]): OpsMoneyUnbilledList {
       id: job.id,
       jobNumber: job.jobNumber,
       customer: job.customer,
-      status: job.status,
+      status: shownStatus(job),
       invoiced,
       handledBy: job.personInCharge.trim(),
       holidayCover: job.holidayCover.trim(),

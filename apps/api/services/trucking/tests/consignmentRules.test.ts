@@ -20,6 +20,8 @@ import {
   normalisePlate,
   stampRefusal,
   stampTime,
+  earliestDelivery,
+  haulierDeliveryTime,
   transportOrderRefusal,
   tripStatus,
   truckingRefYear,
@@ -91,11 +93,33 @@ describe("stamp order", () => {
 
   it("takes now, or a past time within 7 days", () => {
     const now = t("2026-10-15T10:00:00Z");
-    expect(stampTime(null, now)).toBe(now);
-    expect(stampTime("2026-10-09T10:00:00Z", now).toISOString()).toBe("2026-10-09T10:00:00.000Z");
-    expect(() => stampTime("2026-10-08T09:00:00Z", now)).toThrow(/7 days/);
-    expect(() => stampTime("2026-10-15T11:00:00Z", now)).toThrow(/future/);
-    expect(() => stampTime("yesterday", now)).toThrow();
+    const booked = t("2026-10-01");
+    expect(stampTime(null, now, booked)).toBe(now);
+    expect(stampTime("2026-10-09T10:00:00Z", now, booked).toISOString()).toBe("2026-10-09T10:00:00.000Z");
+    expect(() => stampTime("2026-10-08T09:00:00Z", now, booked)).toThrow(/7 days/);
+    expect(() => stampTime("2026-10-15T11:00:00Z", now, booked)).toThrow(/future/);
+    expect(() => stampTime("yesterday", now, booked)).toThrow();
+  });
+
+  it("refuses a time before the consignment was booked (Council Outlay 16, D32)", () => {
+    const now = t("2026-10-15T10:00:00Z");
+    const booked = t("2026-10-14T08:30:40Z");
+    expect(() => stampTime("2026-10-14T08:29:00Z", now, booked)).toThrow("The stamp time cannot be before the consignment was booked (14.10.2026 10:30, Prague time)");
+    // The minute it was booked in is fine: the picker has no seconds.
+    expect(stampTime("2026-10-14T08:30:00Z", now, booked).toISOString()).toBe("2026-10-14T08:30:00.000Z");
+    expect(stampTime(null, now, booked)).toBe(now);
+  });
+
+  it("starts a haulier's delivery time at the booking when the pick-up day began before it", () => {
+    const booked = t("2026-10-14T08:30:40Z");
+    expect(earliestDelivery(null, "2026-10-14", t("2026-10-14T09:00:00Z"), booked)).toEqual({ at: t("2026-10-14T08:30:00Z"), what: "BOOKED" });
+    expect(earliestDelivery(null, "2026-10-15", null, booked).what).toBe("PICKUP_DAY");
+    expect(earliestDelivery(null, "2026-10-16", t("2026-10-15T09:00:00Z"), booked).what).toBe("ORDER_SENT");
+    expect(earliestDelivery(t("2026-10-14T12:00:00Z"), "2026-10-14", null, booked).what).toBe("PICKUP");
+    // A gate-in recorded offline, older than the booking.
+    expect(earliestDelivery(t("2026-10-14T07:00:00Z"), "2026-10-14", null, booked)).toEqual({ at: t("2026-10-14T08:30:00Z"), what: "BOOKED" });
+    const early = () => haulierDeliveryTime("2026-10-14T07:00:00Z", t("2026-10-15T10:00:00Z"), earliestDelivery(null, "2026-10-14", null, booked));
+    expect(early).toThrow(/before this transport was booked \(14\.10\.2026 10:30.*před objednáním této přepravy/);
   });
 });
 

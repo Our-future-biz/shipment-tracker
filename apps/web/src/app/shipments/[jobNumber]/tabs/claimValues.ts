@@ -2,6 +2,7 @@ import type { controllers, interfaces } from "@/lib/api/client";
 import { formatDate } from "@/lib/date";
 import { money, normaliseAmount, parseMoney } from "@/lib/money";
 import type { PillTone } from "@/components/Pill";
+import { isRoadJob } from "../freightModeFields";
 
 // What the claim dialog sends, and what the Claims tab says of a claim. Pure, so it is unit-tested.
 
@@ -40,12 +41,19 @@ export const CARGO_CLAIM_STATUSES: { value: interfaces.CargoClaimStatus; label: 
   { value: "withdrawn", label: "Withdrawn", tone: "slate" },
 ];
 
-/** The statuses of a claim of this kind. */
-export const statusesOf = (kind: interfaces.ClaimKind) => (kind === "cargo" ? CARGO_CLAIM_STATUSES : CLAIM_STATUSES);
+/** Who a cargo claim is notified to: the carrier, on a road job the haulier (the server's lib/claimTimeLimits claimCarrierOf; Council Outlay 16, F15). */
+export type ClaimCarrier = "carrier" | "haulier";
+export const claimCarrierOf = (job: Parameters<typeof isRoadJob>[0]): ClaimCarrier => (isRoadJob(job) ? "haulier" : "carrier");
+/** "Carrier" / "Haulier", to start a label with. */
+export const carrierLabel = (who: ClaimCarrier): string => (who === "haulier" ? "Haulier" : "Carrier");
+
+/** The statuses of a claim of this kind, a road job's in the haulier's words. */
+export const statusesOf = (kind: interfaces.ClaimKind, who: ClaimCarrier = "carrier") =>
+  kind === "cargo" ? CARGO_CLAIM_STATUSES.map((s) => (s.value === "notified" ? { ...s, label: `${carrierLabel(who)} notified` } : s)) : CLAIM_STATUSES;
 
 /** A claim's status by name; an unknown one as Open. Of a claim on costs unless the kind is given. */
-export const claimStatusOf = (status: string, kind: interfaces.ClaimKind = "cost") => {
-  const list = statusesOf(kind);
+export const claimStatusOf = (status: string, kind: interfaces.ClaimKind = "cost", who: ClaimCarrier = "carrier") => {
+  const list = statusesOf(kind, who);
   return list.find((s) => s.value === status) ?? list[0]!;
 };
 
@@ -55,7 +63,7 @@ const CARGO_CLOSED: readonly string[] = ["settled", "rejected", "withdrawn"];
 export const isOpenStatus = (kind: interfaces.ClaimKind, status: string): boolean => (kind === "cargo" ? !CARGO_CLOSED.includes(status) : status === "open");
 
 // The server's sentences, so the dialog says the same before it is asked (lib/cargoClaim).
-export const CARRIER_DAY_NEEDED = "Say when the carrier was notified: fill in the notice date";
+export const carrierDayNeeded = (who: ClaimCarrier = "carrier"): string => `Say when the ${who} was notified: fill in the notice date`;
 export const INSURER_DAY_NEEDED = "Say when the insurer was notified: fill in the day";
 export const SETTLED_AMOUNT_NEEDED = "Say what was settled: the settled amount and its currency";
 
@@ -63,9 +71,9 @@ export const SETTLED_AMOUNT_NEEDED = "Say what was settled: the settled amount a
  * Why a cargo claim can't be saved so, or null when it can: "Carrier notified" needs the day the carrier was
  * told, "With the insurer" the day the insurer was, "Settled" the amount settled and its currency.
  */
-export function cargoClaimProblem(values: Pick<ClaimValues, "status" | "noticeDate" | "insurerNotifiedOn" | "settledAmount" | "settledCurrency">): string | null {
+export function cargoClaimProblem(values: Pick<ClaimValues, "status" | "noticeDate" | "insurerNotifiedOn" | "settledAmount" | "settledCurrency">, who: ClaimCarrier = "carrier"): string | null {
   const filled = (v: string | undefined) => (v ?? "").trim() !== "";
-  if (values.status === "notified" && !filled(values.noticeDate)) return CARRIER_DAY_NEEDED;
+  if (values.status === "notified" && !filled(values.noticeDate)) return carrierDayNeeded(who);
   if (values.status === "with_insurer" && !filled(values.insurerNotifiedOn)) return INSURER_DAY_NEEDED;
   if (values.status === "settled" && (!filled(values.settledAmount) || !filled(values.settledCurrency))) return SETTLED_AMOUNT_NEEDED;
   return null;
@@ -133,7 +141,7 @@ export function claimAmountText(claim: Pick<Claim, "claimAmount" | "claimCurrenc
 }
 
 export interface DeadlineLine {
-  /** "Notify the carrier by" / "Time bar for a suit". */
+  /** "Notify the carrier by" (a road job: the haulier) / "Time bar for a suit". */
   label: string;
   /** DD.MM.YYYY */
   day: string;
@@ -149,11 +157,12 @@ export function claimDeadlines(
   claim: Pick<Claim, "kind" | "isOpen" | "noticeDate" | "noticeDeadline" | "suitDeadline">,
   timeLimitsOn: boolean,
   today: string,
+  who: ClaimCarrier = "carrier",
 ): DeadlineLine[] {
   if (!timeLimitsOn || claim.kind !== "cargo") return [];
   const lines: DeadlineLine[] = [];
   if (claim.noticeDeadline && !claim.noticeDate && claim.isOpen) {
-    lines.push({ label: "Notify the carrier by", day: formatDate(claim.noticeDeadline), passed: claim.noticeDeadline < today });
+    lines.push({ label: `Notify the ${who} by`, day: formatDate(claim.noticeDeadline), passed: claim.noticeDeadline < today });
   }
   if (claim.suitDeadline && claim.isOpen) {
     lines.push({ label: "Time bar for a suit", day: formatDate(claim.suitDeadline), passed: claim.suitDeadline < today });

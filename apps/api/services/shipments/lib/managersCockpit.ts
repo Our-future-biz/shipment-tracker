@@ -38,7 +38,7 @@ import {
 import { clockApplies } from "./detentionClock";
 import { isCreditApproved } from "./fieldDefaults";
 import { NO_CLAIM_FACTS, claimSignals, type ClaimFacts } from "./managersCockpitClaims";
-import { workingDayEnd } from "./managersCockpitExtra";
+import { shownStatus, workingDayEnd } from "./managersCockpitExtra";
 import { NO_HANDOVER_FACTS, cancelledJobSignals, handoverLine, handoverSignals, stepTwoWarehouseTagStays, truckingSaysLateDelivery, truckingSpeaksForRoad, type HandoverFacts } from "./managersCockpitHandover";
 import type { TeamFacts } from "./managersCockpitTeam";
 import { personEmail } from "./shipmentEditRule";
@@ -1229,7 +1229,7 @@ function judged(job: OpsCockpitJob, signals: OpsSignal[], flags: TrackingAttenti
     customer: job.customer,
     mode: modeOf(job),
     tradeDirection: job.tradeDirection,
-    status: job.status,
+    status: shownStatus(job),
     handledBy: job.personInCharge.trim(),
     holidayCover: job.holidayCover.trim(),
     area: firstArea(signals),

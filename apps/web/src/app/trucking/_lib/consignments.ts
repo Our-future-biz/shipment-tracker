@@ -225,7 +225,7 @@ export const CONSIGNMENT_TILES: {
   { id: "openFtlWithoutHaulier", label: "Open FTL without haulier", hint: "Booked FTL consignments not yet on a trip", view: "openFtl" },
   // The dispatcher's most urgent case gets its own count (User Council T6, mock council R23).
   { id: "pickupPassed", label: "Pick-up date passed", hint: "The pick-up day has gone and no truck is ordered: no trip yet, or its transport order not sent", view: "pickupPassed" },
-  { id: "notConfirmed", label: "Ordered, not confirmed", hint: "The transport order is sent and the haulier has not confirmed it (or rejected it) — as the Trips tab counts it", view: "notConfirmed" },
+  { id: "notConfirmed", label: "Consignments not confirmed", hint: "FTL consignments whose transport order is sent and the haulier has not confirmed it (or rejected it). The Trips tab counts trips, the LTL runs too", view: "notConfirmed" },
   { id: "pickupToday", label: "Pick-up today", hint: "Planned to be picked up today (Prague)", view: "pickupToday" },
   { id: "pickupNext", label: "Pick-up next working day", hint: "Planned for the days up to the next working day — on a Friday, Saturday to Monday", view: "pickupNext" },
   { id: "late", label: "Late", hint: "The promised delivery day has passed and it is not delivered", view: "late" },
@@ -499,13 +499,14 @@ export function nextStep(c: Pick<ConsignmentDetail, "status"> & Partial<Pick<Con
 
 const STAMP_WINDOW_DAYS = 7;
 
-/** Why a stamp time cannot be used (null = now is fine): not in the future, at most 7 days back. */
-export function stampTimeProblem(at: string | null, now: Date = new Date()): string | null {
+/** Why a stamp time cannot be used (null = now is fine): not in the future, at most 7 days back, not before the booking (its minute). */
+export function stampTimeProblem(at: string | null, bookedAt: string, now: Date = new Date()): string | null {
   if (at == null) return null;
   const t = Date.parse(at);
   if (Number.isNaN(t)) return "Not a valid time";
   if (t > now.getTime() + 60_000) return "The time cannot be in the future";
   if (t < now.getTime() - STAMP_WINDOW_DAYS * 86_400_000) return `At most ${STAMP_WINDOW_DAYS} days back`;
+  if (t < Math.floor(Date.parse(bookedAt) / 60_000) * 60_000) return `Not before it was booked (${businessDateTime(bookedAt)})`;
   return null;
 }
 

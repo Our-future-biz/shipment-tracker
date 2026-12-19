@@ -171,6 +171,13 @@ const cockpit = (jobs: OpsCockpitJob[], over: Partial<OpsCockpitInput> = {}) =>
     ...over,
   });
 const AIR = { sea: 0, air: 1, rail: 0, road: 0 };
+
+it("a row of a delivered Trucking job reads Delivered (Council Outlay 16, F15: lib/managersCockpitExtra shownStatus)", () => {
+  const road = job({ tradeDirection: "Domestic", freightMode: "", department: "Road Department", status: "Booking Confirmation Pending [DOM]", actualDeliveryDate: "2026-11-02", personInCharge: "" });
+  const out = cockpit([road]);
+  expect([...out.urgent.rows, ...out.attention.rows].find((r) => r.id === road.id)?.status).toBe("Delivered [DOM]");
+});
+
 /** A person of the people line with nothing on them but their jobs, all by sea. */
 const person = (handledBy: string, counts: { isUser?: boolean | null; active?: number; urgent?: number; attention?: number; covers?: number } = {}, over: Partial<ReturnType<typeof cockpit>["people"][number]> = {}) => ({
   handledBy,

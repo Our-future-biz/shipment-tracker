@@ -11,7 +11,7 @@ import type { FileDownload, LoadInput, StampKind, StopInput } from "../interface
 import type { PortalOrder, PortalOrderItem, PortalOrderKind, PortalStop } from "../interfaces/portal.interfaces";
 import type { TruckingEventPayload } from "../schemas/truckingEvent.schema";
 import { isUuid } from "../../../lib/uuid";
-import { cleanHaulierPodWord, earliestDelivery, haulierDeliveryTime, POD_DELIVERED_AT_NEEDED, stampRefusal } from "../lib/consignmentRules";
+import { cleanHaulierPodWord, earliestDelivery, haulierDeliveryTime, POD_DELIVERED_AT_NEEDED, stampRefusal, stampTime } from "../lib/consignmentRules";
 import { factsOf } from "../lib/consignmentView";
 import { ltlStampRefusal, type LtlFacts } from "../lib/ltlRules";
 import { inStopOrder, ltlFactsOf } from "../lib/ltlView";
@@ -390,6 +390,8 @@ class PortalOrderService {
       for (const c of open) {
         const refusal = await consignmentService.stampRefusalOf(c, o.kind === "FTL" ? trip : null, "pickedUp", false);
         if (refusal) throw APIError.failedPrecondition(o.kind === "FTL" ? refusal : `${c.ref}: ${refusal}`);
+        // Each is stamped by itself below: a time before one's booking is refused before any of them is.
+        stampTime(input.at, new Date(), c.createdAt, c.ref);
       }
       for (const c of open) await consignmentService.stampChecked(actor, c.id, "pickedUp", input.at ?? null, who);
     } else if (input.kind === "DEPARTED" || input.kind === "ARRIVED") {
@@ -455,7 +457,7 @@ class PortalOrderService {
     // rather than 7 days (Test Council S6-03, S6-05); for a stamped delivery the time is not read.
     const deliveredAt = c.deliveredAt
       ? now
-      : haulierDeliveryTime(input.deliveredAt, now, earliestDelivery(c.pickedUpAt ?? c.gateOutAt ?? c.gateInAt, o.trip?.plannedPickupDate ?? c.pickupDate, o.trip?.orderSentAt ?? null));
+      : haulierDeliveryTime(input.deliveredAt, now, earliestDelivery(c.pickedUpAt ?? c.gateOutAt ?? c.gateInAt, o.trip?.plannedPickupDate ?? c.pickupDate, o.trip?.orderSentAt ?? null, c.createdAt));
     if (!c.deliveredAt) {
       const first = trip && !c.pickedUpAt ? "pickedUp" : "delivered";
       const refusal = await consignmentService.stampRefusalOf(c, trip, first, false);

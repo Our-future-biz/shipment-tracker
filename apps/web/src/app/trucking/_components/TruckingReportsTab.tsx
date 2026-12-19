@@ -9,9 +9,12 @@ import { useKpiPeriod } from "@/hooks/useKpis";
 import { useTruckingSettings } from "@/hooks/useTrucking";
 import { fetchTruckingReportExport, useTruckingReport } from "@/hooks/useTruckingReports";
 import { apiErrorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { downloadDataUrl } from "@/lib/files";
 import { useToast } from "@/lib/toast";
-import { reportFileName, sortKpis, truckingKpiTone } from "../_lib/reports";
+import { HINT } from "@/styles/ui";
+import { MANAGERS_SEE_MARGINS, reportFileName, sortKpis, truckingKpiTone } from "../_lib/reports";
+import { isTruckingManager } from "../_lib/roles";
 import { fileDataUrl } from "../_lib/tariffUpload";
 import { ReportCard } from "./ReportCard";
 import { ReportCoverageGaps } from "./ReportCoverageGaps";
@@ -22,9 +25,12 @@ import { ReportMarginSection } from "./ReportMarginSection";
 
 // Reports: the period's KPIs (each says how it is measured; a figure that cannot be measured says
 // why), margin, haulier scorecard, coverage gaps and the department result, all worked out on the
-// server. The period sits in the URL like the Warehouse reports (?period=, ?from=, ?to=).
+// server. The margin, the department result and the month-end are the managers' (Council Outlay 16, D20): the
+// server sends them to nobody else. The period sits in the URL like the Warehouse reports (?period=, ?from=, ?to=).
 export const TruckingReportsTab = () => {
   const toast = useToast();
+  const { user } = useAuth();
+  const manager = isTruckingManager(user);
   const period = useKpiPeriod();
   const { report, isLoading, isFetching, error } = useTruckingReport(period.range);
   const { settings } = useTruckingSettings();
@@ -66,20 +72,22 @@ export const TruckingReportsTab = () => {
               <KpiCard key={k.key} kpi={k} tone={truckingKpiTone(k)} />
             ))}
           </div>
-          <ReportMarginSection report={report} />
+          {report.marginByCustomer && <ReportMarginSection report={report} />}
           <ReportCard title="Haulier scorecard">
             <ReportHaulierScorecard hauliers={report.hauliers} />
           </ReportCard>
           <ReportCard title="Coverage gaps">
             <ReportCoverageGaps gaps={report.coverageGaps} levelLabel={levelLabel} />
           </ReportCard>
-          <ReportCard title="Department result">
-            <ReportDepartmentCard department={report.department} />
-          </ReportCard>
+          {report.department && (
+            <ReportCard title="Department result">
+              <ReportDepartmentCard department={report.department} />
+            </ReportCard>
+          )}
         </>
       )}
-      {/* Month-end, its own month whatever the period above (Owl Council 3, F1 · M6). */}
-      <ReportMonthEndSection />
+      {/* Month-end, its own month whatever the period above (Owl Council 3, F1 · M6). Managers only (Council Outlay 16, D20). */}
+      {manager ? <ReportMonthEndSection /> : user && <p className={`m-0 ${HINT}`}>{MANAGERS_SEE_MARGINS}</p>}
     </div>
   );
 };

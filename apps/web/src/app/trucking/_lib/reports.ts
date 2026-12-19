@@ -44,6 +44,9 @@ export function truckingKpiTone(k: Pick<Kpi, "key" | "value">): "amber" | "red" 
   return undefined;
 }
 
+/** What Reports says to anyone but a manager, where those parts would be. */
+export const MANAGERS_SEE_MARGINS = "The margin, the department result and the month-end are shown to managers only.";
+
 export type MarginView = "customer" | "lane" | "serviceLevel";
 
 export const MARGIN_VIEWS: { value: MarginView; label: string }[] = [
@@ -54,10 +57,10 @@ export const MARGIN_VIEWS: { value: MarginView; label: string }[] = [
 
 export const isMarginView = (v: string | null | undefined): v is MarginView => MARGIN_VIEWS.some((m) => m.value === v);
 
-/** The margin rows of a view, largest sell first (then by name). */
+/** The margin rows of a view, largest sell first (then by name); none when the server sent none (it sends them to managers only). */
 export function marginRows(report: Pick<Report, "marginByCustomer" | "marginByLane" | "marginByServiceLevel">, view: MarginView): MarginRow[] {
   const rows = view === "customer" ? report.marginByCustomer : view === "lane" ? report.marginByLane : report.marginByServiceLevel;
-  return [...rows].sort((a, b) => b.sellCzk - a.sellCzk || a.label.localeCompare(b.label, "cs"));
+  return [...(rows ?? [])].sort((a, b) => b.sellCzk - a.sellCzk || a.label.localeCompare(b.label, "cs"));
 }
 
 /** "−1 200 CZK (loss)": a negative margin says so in words, not only in red. */

@@ -1256,7 +1256,7 @@ export interface TripListItem {
 /** The Trips tab's work queues, over every trip (not only the newest listed). */
 export interface TripQueueCounts {
   draft: number;
-  /** Ordered, not confirmed by the haulier yet (a rejected order too): the Trips tab's count */
+  /** Trips ordered, not confirmed by the haulier yet (a rejected order too; LTL runs too): the Trips tab's count */
   notConfirmed: number;
   /** On the road, or ordered or confirmed for pick-up today (the company's day, Prague) */
   inTransitToday: number;

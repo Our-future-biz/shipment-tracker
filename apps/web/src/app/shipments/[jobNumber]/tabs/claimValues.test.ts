@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import {
-  CARRIER_DAY_NEEDED,
+  carrierDayNeeded,
   INSURER_DAY_NEEDED,
   SETTLED_AMOUNT_NEEDED,
   cargoClaimProblem,
@@ -117,6 +117,7 @@ describe("a claim on the shipment", () => {
   it("knows its own statuses by name, an unknown one as Open, apart from a claim on costs", () => {
     expect(claimStatusOf("with_insurer", "cargo").label).toBe("With the insurer");
     expect(claimStatusOf("notified", "cargo").label).toBe("Carrier notified");
+    expect(claimStatusOf("notified", "cargo", "haulier")).toMatchObject({ label: "Haulier notified", tone: "indigo" });
     expect(claimStatusOf("accepted", "cargo").label).toBe("Open");
     expect(claimStatusOf("settled").label).toBe("Open");
   });
@@ -130,7 +131,7 @@ describe("a claim on the shipment", () => {
 
   it("asks for the day or the amount its status needs, in the server's words", () => {
     expect(cargoClaimProblem({ status: "open" })).toBeNull();
-    expect(cargoClaimProblem({ status: "notified", noticeDate: "" })).toBe(CARRIER_DAY_NEEDED);
+    expect(cargoClaimProblem({ status: "notified", noticeDate: "" })).toBe(carrierDayNeeded());
     expect(cargoClaimProblem({ status: "notified", noticeDate: "2026-11-18" })).toBeNull();
     expect(cargoClaimProblem({ status: "with_insurer", noticeDate: "2026-11-18" })).toBe(INSURER_DAY_NEEDED);
     expect(cargoClaimProblem({ status: "with_insurer", insurerNotifiedOn: "2026-11-19" })).toBeNull();
@@ -172,6 +173,7 @@ describe("a claim on the shipment", () => {
       { label: "Time bar for a suit", day: "17.11.2027", passed: false },
     ]);
     expect(claimDeadlines(dated, true, "2026-11-21")[0]).toEqual({ label: "Notify the carrier by", day: "20.11.2026", passed: true });
+    expect(claimDeadlines(dated, true, "2026-11-21", "haulier")[0]!.label).toBe("Notify the haulier by");
     expect(claimDeadlines({ ...dated, noticeDate: "2026-11-19" }, true, "2026-11-21").map((d) => d.label)).toEqual(["Time bar for a suit"]);
     // a closed claim has nothing due
     expect(claimDeadlines({ ...dated, isOpen: false }, true, "2026-11-19")).toEqual([]);

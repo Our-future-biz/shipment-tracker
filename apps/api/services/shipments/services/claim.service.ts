@@ -21,9 +21,9 @@ import { isUniqueViolation } from "../../../lib/db/errors";
 import {
   ANY_CLAIM_STATUSES,
   CLAIM_HISTORY,
-  CLAIM_STATUS_WORDS,
   cargoClaimColumns,
   cargoStateProblem,
+  claimStatusWords,
   claimSummary,
   claimWords,
   fillsCargoFields,
@@ -31,7 +31,7 @@ import {
   statusProblem,
   type CargoClaimInput,
 } from "../lib/cargoClaim";
-import { claimDeadlines, NO_DEADLINES, TIME_LIMITS_OFF, type ClaimTimeLimits } from "../lib/claimTimeLimits";
+import { claimCarrierOf, claimDeadlines, NO_DEADLINES, TIME_LIMITS_OFF, type ClaimCarrier, type ClaimTimeLimits } from "../lib/claimTimeLimits";
 import { changesClaimDecision, closingStamps, costClaimColumns, isClosedStatus, TRUCKING_CLAIM_REFUSAL, type CostClaimInput } from "../lib/costClaim";
 import { isDetailsManager } from "../lib/shipmentEditRule";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
@@ -287,8 +287,8 @@ async function assertMayEdit(kind: ClaimKind, shipment: ShipmentRecord, actor: A
 const limitsForAnswer = (companyId: string): Promise<ClaimTimeLimits> => claimTimeLimitsService.of(companyId).catch(() => TIME_LIMITS_OFF);
 
 /** A cargo claim's state after a write: what its status asks for is checked on it. */
-function checkCargoState(after: Pick<ShipmentClaimRecord, "status" | "noticeDate" | "insurerNotifiedOn" | "settledAmount" | "settledCurrency">): void {
-  const problem = cargoStateProblem(after);
+function checkCargoState(after: Pick<ShipmentClaimRecord, "status" | "noticeDate" | "insurerNotifiedOn" | "settledAmount" | "settledCurrency">, who: ClaimCarrier): void {
+  const problem = cargoStateProblem(after, who);
   if (problem) throw APIError.invalidArgument(problem);
 }
 
@@ -302,10 +302,10 @@ async function recordAndSync(tx: Tx, actor: Actor, shipmentId: string, lines: re
   for (const line of all) await shipmentAuditRepository.create({ companyId: actor.companyID, shipmentId, userId: actor.userID, ...line }, tx);
 }
 
-const statusLine = (claim: Parameters<typeof claimWords>[0], before: AnyClaimStatus, after: AnyClaimStatus): Line => ({
+const statusLine = (claim: Parameters<typeof claimWords>[0], before: AnyClaimStatus, after: AnyClaimStatus, who: ClaimCarrier): Line => ({
   field: CLAIM_HISTORY.status,
-  oldValue: `${claimWords(claim)}: ${CLAIM_STATUS_WORDS[before]}`,
-  newValue: `${claimWords(claim)}: ${CLAIM_STATUS_WORDS[after]}`,
+  oldValue: `${claimWords(claim)}: ${claimStatusWords(before, who)}`,
+  newValue: `${claimWords(claim)}: ${claimStatusWords(after, who)}`,
 });
 
 class ClaimService {
@@ -352,14 +352,14 @@ class ClaimService {
           : { ownerUserId: actor.userID, ownerName: await userEmailOf(actor.userID).catch(() => "") };
     const values = { shipmentId, kind, ...parts.text, ...parts.columns, ...owner, ...(parts.status !== undefined ? { status } : {}) };
     if (kind === "cargo") {
-      checkCargoState({ status, noticeDate: values.noticeDate ?? null, insurerNotifiedOn: values.insurerNotifiedOn ?? null, settledAmount: values.settledAmount ?? null, settledCurrency: values.settledCurrency ?? "" });
+      checkCargoState({ status, noticeDate: values.noticeDate ?? null, insurerNotifiedOn: values.insurerNotifiedOn ?? null, settledAmount: values.settledAmount ?? null, settledCurrency: values.settledCurrency ?? "" }, claimCarrierOf(shipment));
     }
     // A new claim starts open; one created closed is stamped as closed now.
     const stamps = await stampsFor(parts.status as AnyClaimStatus | undefined, "open", actor.userID);
     const limits = await limitsForAnswer(actor.companyID);
     const row = await shipmentClaimRepository.inTransaction(async (tx) => {
       const created = await shipmentClaimRepository.insertClaim(actor.companyID, { ...values, ...stamps }, tx);
-      await recordAndSync(tx, actor, shipmentId, [{ field: CLAIM_HISTORY.created, oldValue: null, newValue: claimSummary(created) }]);
+      await recordAndSync(tx, actor, shipmentId, [{ field: CLAIM_HISTORY.created, oldValue: null, newValue: claimSummary(created, claimCarrierOf(shipment)) }]);
       return created;
     });
     return claimView(row, this.deadlines(shipment, limits));
@@ -386,7 +386,7 @@ class ClaimService {
     // Who changed it is kept: Trucking refuses that manager the approval of the haulier's full payment.
     if (existing.truckingExceptionId && changesClaimDecision(existing, data)) data.decisionByUserId = actor.userID || null;
     const after = { ...existing, ...data } as ShipmentClaimRecord;
-    if (existing.kind === "cargo") checkCargoState(after);
+    if (existing.kind === "cargo") checkCargoState(after, claimCarrierOf(shipment));
     // The status decides whether the stamps move.
     Object.assign(data, await stampsFor(status, existing.status, actor.userID));
     const limits = await limitsForAnswer(actor.companyID);
@@ -403,7 +403,7 @@ class ClaimService {
       const saved = await shipmentClaimRepository.updateClaim(existing.id, shipmentId, actor.companyID, data, tx);
       if (!saved) throw APIError.notFound("Claim not found");
       const lines: Line[] = [];
-      if (saved.status !== existing.status) lines.push(statusLine(saved, existing.status, saved.status));
+      if (saved.status !== existing.status) lines.push(statusLine(saved, existing.status, saved.status, claimCarrierOf(shipment)));
       if (saved.ownerUserId !== existing.ownerUserId) {
         lines.push({ field: CLAIM_HISTORY.owner, oldValue: `${claimWords(saved)}: ${existing.ownerName || "nobody"}`, newValue: `${claimWords(saved)}: ${saved.ownerName || "nobody"}` });
       }
@@ -416,12 +416,12 @@ class ClaimService {
   /** A manager only; what was deleted is kept in the job's history. */
   async delete(actor: Actor, shipmentId: string, id: string): Promise<void> {
     if (!isDetailsManager(actor.role)) throw APIError.permissionDenied(CLAIM_DELETE_REFUSAL);
-    await liveShipment(shipmentId, actor.companyID);
+    const shipment = await liveShipment(shipmentId, actor.companyID);
     if (!isUuid(id)) throw APIError.notFound("Claim not found");
     await shipmentClaimRepository.inTransaction(async (tx) => {
       const deleted = await shipmentClaimRepository.deleteClaim(id, shipmentId, actor.companyID, tx, actor.userID || undefined);
       if (!deleted) throw APIError.notFound("Claim not found");
-      await recordAndSync(tx, actor, shipmentId, [{ field: CLAIM_HISTORY.deleted, oldValue: claimSummary(deleted), newValue: null }]);
+      await recordAndSync(tx, actor, shipmentId, [{ field: CLAIM_HISTORY.deleted, oldValue: claimSummary(deleted, claimCarrierOf(shipment)), newValue: null }]);
     });
   }
 

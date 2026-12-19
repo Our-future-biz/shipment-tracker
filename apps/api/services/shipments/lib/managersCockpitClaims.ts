@@ -1,6 +1,6 @@
 import { businessDay } from "../../../lib/businessDate";
 import type { AnyClaimStatus } from "../interfaces/interfaces";
-import { claimDeadlines, TIME_LIMITS_OFF, type ClaimJob, type ClaimTimeLimits } from "./claimTimeLimits";
+import { claimCarrierOf, claimDeadlines, TIME_LIMITS_OFF, type ClaimJob, type ClaimTimeLimits } from "./claimTimeLimits";
 import { CLAIM_NOTICE_URGENT_DAYS_BEFORE, CLAIM_OPEN_ATTENTION_DAYS, CLAIM_SUIT_ATTENTION_DAYS, CLAIM_SUIT_URGENT_DAYS } from "./cockpitThresholds";
 import type { OpsSignal } from "./managersCockpit";
 import { workingDayEnd } from "./managersCockpitExtra";
@@ -107,12 +107,13 @@ function oneClaim(claim: CargoClaimFact, job: ClaimJob, limits: ClaimTimeLimits 
 /**
  * The tags of a job's open cargo claims on `today` (the Prague day). The same words twice - two
  * claims of one job at the same stage - are said once. Nothing when the claims could not be read.
- * `holidays`: the company's own days off, for the notice deadline's working day before. `who` must be
- * told: the carrier, on Trucking's page the haulier.
+ * `holidays`: the company's own days off, for the notice deadline's working day before. The
+ * carrier must be told, on a road job the haulier.
  */
-export function claimSignals(job: ClaimJob & { id: string }, facts: ClaimFacts, today: string, holidays: readonly string[] = [], who = "carrier"): OpsSignal[] {
+export function claimSignals(job: ClaimJob & { id: string }, facts: ClaimFacts, today: string, holidays: readonly string[] = []): OpsSignal[] {
   const claims = facts.byJob?.get(job.id);
   if (!claims?.length) return [];
+  const who = claimCarrierOf(job);
   const seen = new Set<string>();
   return claims
     .flatMap((c) => oneClaim(c, job, facts.limits, today, holidays, who))

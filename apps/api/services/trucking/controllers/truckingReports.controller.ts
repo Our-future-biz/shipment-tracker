@@ -1,5 +1,6 @@
 import { api, type Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
+import { requireManager } from "../lib/roles";
 import { reportsService } from "../services/reports.service";
 import type { FileDownload } from "../interfaces/interfaces";
 import type { TruckingMonthEnd, TruckingReport } from "../interfaces/reports.interfaces";
@@ -13,20 +14,22 @@ interface TruckingReportRequest {
 
 // Reports tab: the KPIs of the period (delivered date, Prague), the margin tables, the haulier
 // scorecard, the coverage gaps and the department result. Any logged-in user of the company (all
-// users see buy prices).
+// users see buy prices); the margin and the department result go to managers only (Council Outlay 16, D20).
 export const truckingReport = api(
   { expose: true, auth: true, method: "GET", path: "/trucking/reports" },
   async ({ from, to }: TruckingReportRequest): Promise<{ report: TruckingReport }> => {
-    return { report: await reportsService.report(getAuthData()!.companyID, { from, to }) };
+    const { companyID, role } = getAuthData()!;
+    return { report: await reportsService.reportFor(companyID, role, { from, to }) };
   },
 );
 
 // The same report as an Excel workbook (sheets KPIs, Margin by customer / lane / service level,
-// Hauliers, Coverage gaps, Department).
+// Hauliers, Coverage gaps, Department); without the margin and department sheets for anyone but a manager (D20).
 export const truckingReportExport = api(
   { expose: true, auth: true, method: "GET", path: "/trucking/reports/export" },
   async ({ from, to }: TruckingReportRequest): Promise<{ file: FileDownload }> => {
-    return { file: await reportsService.exportReport(getAuthData()!.companyID, { from, to }) };
+    const { companyID, role } = getAuthData()!;
+    return { file: await reportsService.exportReport(companyID, role, { from, to }) };
   },
 );
 
@@ -36,10 +39,12 @@ interface TruckingMonthEndRequest {
 }
 
 // Month-end (Owl Council 3, F1 · M6): the haulier costs to accrue (done by the month's last day, no haulier
-// invoice in), the PODs still out and the 13-week trend. Any logged-in user of the company.
+// invoice in), the PODs still out and the 13-week trend. Managers only (Council Outlay 16, D20).
 export const truckingMonthEnd = api(
   { expose: true, auth: true, method: "GET", path: "/trucking/reports/month-end" },
   async ({ month }: TruckingMonthEndRequest): Promise<{ monthEnd: TruckingMonthEnd }> => {
-    return { monthEnd: await reportsService.monthEnd(getAuthData()!.companyID, month) };
+    const { companyID, role } = getAuthData()!;
+    requireManager(role, "see Trucking's month-end");
+    return { monthEnd: await reportsService.monthEnd(companyID, month) };
   },
 );

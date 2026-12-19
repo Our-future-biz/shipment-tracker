@@ -116,6 +116,24 @@ const ymd = (v: unknown, what: string): string => {
   return v;
 };
 
+/**
+ * The booking a run's stamp may not be before (Council Outlay 16, D32). An arriving pick-up run stamps its consignments
+ * picked up, so none of them may have been booked after it; anything else only cannot be before the run's first booking.
+ * Null: nothing on it to be before.
+ */
+function runBooking(trip: Pick<TruckingTripRecord, "kind">, aboard: readonly TruckingConsignmentRecord[], departed: boolean): TruckingConsignmentRecord | null {
+  const picksUp = !departed && trip.kind === "PICKUP_RUN";
+  const asked = picksUp ? aboard.filter((c) => !c.pickedUpAt && !c.cancelledAt) : [...aboard];
+  const byBooking = asked.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  return (picksUp ? byBooking.at(-1) : byBooking[0]) ?? null;
+}
+
+/** The time of a run's stamp, checked against that booking; the refusal names it. */
+function runStampTime(at: string | null, trip: Pick<TruckingTripRecord, "kind">, aboard: readonly TruckingConsignmentRecord[], departed: boolean): Date {
+  const booking = runBooking(trip, aboard, departed);
+  return stampTime(at, new Date(), booking?.createdAt ?? new Date(0), booking?.ref);
+}
+
 /** A truck leaving our warehouse carries only goods its gate-in was stamped for (cancelled ones stay behind). */
 function assertGatedIn(consignments: TruckingConsignmentRecord[]): void {
   const notIn = consignments.filter((c) => !c.cancelledAt && !c.gateInAt).map((c) => c.ref);
@@ -579,7 +597,7 @@ class LtlService {
 
   /**
    * Any user. The departure / arrival of an LTL trip (once each, in order; a past time within 7
-   * days). A pick-up run's arrival at our warehouse is not the gate-in (the warehouse stamps that)
+   * days, never before the booking: runBooking). A pick-up run's arrival at our warehouse is not the gate-in (the warehouse stamps that)
    * but it stamps the pick-up of every consignment it carried that has none yet. A line haul or a
    * delivery run leaves only once our warehouse stamped the gate-in of everything on it. A line haul's
    * arrival at the depot finishes its legs. A delivery run's deliveries are the consignments'
@@ -606,11 +624,9 @@ class LtlService {
     if (!departed && !trip.departedAt) throw APIError.failedPrecondition("Stamp the departure first");
     // A line haul or delivery run carries goods out of our warehouse: they must have passed its gate-in.
     const leavesWarehouse = departed && trip.kind !== "PICKUP_RUN";
-    if (leavesWarehouse) {
-      const legs = await legRepository.forTrips(companyId, [trip.id]);
-      assertGatedIn(await consignmentRepository.findMany(companyId, [...new Set(legs.map((l) => l.consignmentId))]));
-    }
-    const time = stampTime(at, new Date());
+    const aboard = await consignmentRepository.findMany(companyId, [...new Set((await legRepository.forTrips(companyId, [trip.id])).map((l) => l.consignmentId))]);
+    if (leavesWarehouse) assertGatedIn(aboard);
+    const time = runStampTime(at, trip, aboard, departed);
     if (!departed && trip.departedAt && time < trip.departedAt) throw bad(`The arrival cannot be before the departure (${stampText(trip.departedAt)})`);
     const by = haulier ? haulier.by : await userName(actor.userID);
     const byUserId = haulier ? null : actor.userID || null;
@@ -625,6 +641,8 @@ class LtlService {
       // Asked again of the consignments as the lock returns them: since the check above our warehouse may have
       // voided a gate-in, or a leg come onto the trip.
       if (leavesWarehouse) assertGatedIn(cargo.consignments);
+      // So is the booking: one that came onto the run meanwhile is not picked up before it was booked.
+      if (at) runStampTime(at, trip, cargo.consignments, departed);
       const values = departed ? { departedAt: time, departedBy: by } : { arrivedAt: time, arrivedBy: by };
       await tripRepository.update(tx, companyId, trip.id, { ...values, status: ltlTripStatus({ ...locked, ...values }) }, { live: true });
       const legs = await legRepository.forTrips(companyId, [trip.id], tx);

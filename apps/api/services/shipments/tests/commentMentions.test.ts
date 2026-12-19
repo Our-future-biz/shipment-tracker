@@ -232,7 +232,7 @@ describe("a Trucking exception told to the shipment's people", () => {
   const e = { kind: "SHORTAGE", label: "Shortage", consignmentRef: "TCZ2026000017", pieces: 1, note: "one pallet missing", claim: "opened" as const };
 
   it("posts the line as the one who recorded it, tags the job's people, and keeps the exception's id in the history", async () => {
-    shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "" } as never);
+    shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "", tradeDirection: "Domestic", freightMode: "", department: "Road Department" } as never);
     // Through the "told once" write, keyed by the exception's id: two deliveries at the same moment post one line.
     repo.createWithHistory.mockClear();
     repo.createWithHistoryOnce.mockClear();
@@ -251,7 +251,7 @@ describe("a Trucking exception told to the shipment's people", () => {
   });
 
   it("posts nothing when another delivery of the same exception wrote the line between the look and the write", async () => {
-    shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "" } as never);
+    shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "", tradeDirection: "Domestic", freightMode: "", department: "Road Department" } as never);
     repo.createWithHistoryOnce.mockClear();
     repo.createWithHistoryOnce.mockResolvedValueOnce(null);
     expect(await commentService.postTruckingExceptionNotice("s1", "c1", "u-me", e, "e-2")).toBe(false);
@@ -259,7 +259,7 @@ describe("a Trucking exception told to the shipment's people", () => {
   });
 
   it("posts nothing when the same exception comes again", async () => {
-    shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "" } as never);
+    shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "", tradeDirection: "Domestic", freightMode: "", department: "Road Department" } as never);
     vi.mocked(shipmentAuditRepository.hasValue).mockResolvedValueOnce(true);
     repo.createWithHistory.mockClear();
     repo.createWithHistoryOnce.mockClear();

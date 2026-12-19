@@ -90,7 +90,7 @@ export const TruckingReadme = () => (
           <b>Record confirmation…</b>.
         </li>
         <li>
-          <b>{TERMS.stamp}s</b> — Picked up, Delivered and POD received are stamped in order, now or up to 7 days back, each once (a second try says
+          <b>{TERMS.stamp}s</b> — Picked up, Delivered and POD received are stamped in order, now or up to 7 days back but never before the booking, each once (a second try says
           &quot;Already stamped&quot;). Delivered writes the job&apos;s actual delivery date. A manager may void a stamp with a reason; the history keeps both.
         </li>
         <li>
@@ -105,7 +105,7 @@ export const TruckingReadme = () => (
         <b>swap its haulier</b>, which sends its consignment back to Booked, saying why: &ldquo;The haulier let us down&rdquo; counts on the haulier&apos;s
         scorecard. Managers keep the money decisions, and nobody approves the margin of a consignment they booked or a trip they planned. The Consignments tab tiles count open FTL consignments without a haulier and today&apos;s pick-ups and
         deliveries, and each opens exactly the consignments it counts; its chips show what needs attention, POD missing and ready to bill. The Trips tab
-        lists every trip with its haulier, vehicle and order, with tiles for <b>Planned</b> (the transport order not recorded as sent yet), <b>Ordered, not confirmed</b> and <b>In transit today</b>. The
+        lists every trip with its haulier, vehicle and order, with tiles for <b>Planned</b> (the transport order not recorded as sent yet), <b>Trips not confirmed</b> (ordered, the LTL runs too) and <b>In transit today</b>. The
         tab bar counts the work waiting, in red: consignments that need attention, trips not confirmed yet and haulier invoices that need approval or are
         blocked; it also shows how many hauliers are on file and how many tariffs there are. A margin below the floor says{" "}
         <b>Needs approval</b> or <b>Approved</b> in words. Times are shown in Prague time everywhere.
@@ -389,7 +389,8 @@ export const TruckingReadme = () => (
         The <b>Reports</b> tab shows how Trucking did in a period: <b>Today</b>, <b>7 days</b>, <b>30 days</b> or <b>Custom</b> (at most 366 Prague days; the
         period stays in the address, so a link shows the same figures). Unless a figure says otherwise, a consignment counts in the period of its{" "}
         <b>delivered</b> day. Everything is worked out on the server from the stamps, prices, trips, exceptions and invoices — nothing is typed in. Money is in
-        CZK; EUR prices at the rate stored with each price. <b>Export to Excel</b> downloads the same figures, one sheet per section.
+        CZK; EUR prices at the rate stored with each price. <b>Export to Excel</b> downloads the same figures, one sheet per section. The <b>margin</b>, the{" "}
+        <b>{TERMS.departmentResult.toLowerCase()}</b> and the <b>month-end</b> are shown to managers only, in the export too; everyone sees the service figures.
       </p>
       <p>
         <b>KPIs.</b> Each card shows its value, how many records it counts and a <b>How it is measured</b> note (start → stop, which records, the rule). A
