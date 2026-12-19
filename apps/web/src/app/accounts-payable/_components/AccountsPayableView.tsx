@@ -12,7 +12,6 @@ import { KPI_GRID_CLASS, KpiTile } from "@/components/KpiTile";
 import { SectionBackLink } from "@/components/SectionBackLink";
 import { downloadCsv } from "@/lib/csv";
 import { businessToday } from "@/lib/date";
-import { formatAmount } from "@/lib/money";
 import { useSupplierInvoices } from "@/hooks/useSupplierInvoices";
 import { useTableControls } from "@/hooks/useTableControls";
 import { matchesTableFilters } from "@/lib/tableModel";
@@ -31,6 +30,7 @@ import {
   isPayableTab,
   matchesFilters,
   mergeRows,
+  payableTileHints,
   PAYABLE_TABS,
   supplierOptions,
   tabCount,
@@ -98,6 +98,8 @@ export function AccountsPayableView() {
 
   const totals = data?.totals;
   const counts = data?.counts;
+  const overdue = counts ? tabCount("overdue", counts, hauliers) : undefined;
+  const hints = data ? payableTileHints(data.counts, data.totals.overdue, data.haulier) : undefined;
   const resetKey = `${tab}|${JSON.stringify(filters)}|${JSON.stringify(controls.filters)}`;
 
   return (
@@ -174,15 +176,15 @@ export function AccountsPayableView() {
           <KpiTile
             label="To pay"
             value={totals ? <Amounts list={totals.toPay} /> : "—"}
-            hint={counts ? `${counts.toPay} approved · without VAT` : undefined}
+            hint={hints?.toPay}
             onClick={() => setTab("to_pay")}
           />
           <KpiTile
             label="Overdue"
-            value={counts ? counts.overdue : "—"}
-            tone={counts && counts.overdue > 0 ? "red" : undefined}
-            hint={totals?.overdue.length ? totals.overdue.map((a) => formatAmount(a.amount, a.currency)).join(" · ") : "none overdue"}
-            hintTone={totals?.overdue.length ? "red" : undefined}
+            value={overdue ?? "—"}
+            tone={overdue ? "red" : undefined}
+            hint={hints?.overdue}
+            hintTone={overdue ? "red" : undefined}
             onClick={() => setTab("overdue")}
           />
           {/* Booked or approved, due today or in the next 7 days: no tab of its own. */}

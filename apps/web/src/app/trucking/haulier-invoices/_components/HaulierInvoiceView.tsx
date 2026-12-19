@@ -33,6 +33,7 @@ import {
   haulierInvoiceHref,
   haulierVatCardHref,
   invoiceDecisionState,
+  overdueText,
   payReasonProblem,
   payReasonsOf,
   paymentState,
@@ -174,6 +175,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
                 <h1 className={`${PAGE_TITLE} ${REF}`}>{inv.invoiceNumber}</h1>
                 {credit && <Pill tone="slate">Credit note</Pill>}
                 <TruckingStatusChip chip={INVOICE_STATUS_CHIP[inv.status]} />
+                {inv.daysOverdue > 0 && <Pill tone="red">{overdueText(inv)}</Pill>}
               </div>
               <div className={`mt-0.5 ${PAGE_SUBTITLE}`}>
                 {credit ? "Credit note" : TERMS.haulierInvoice} from{" "}
@@ -402,7 +404,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
           <SectionCard title="Dates" dense bodyClassName="px-4 py-3 flex flex-col gap-0.5">
             <Line k="Issued" v={formatDate(inv.issueDate)} />
             {inv.receivedOn && <Line k="Received" v={formatDate(inv.receivedOn)} />}
-            {!credit && <Line k="Due (ours)" v={formatDate(inv.dueDate)} />}
+            {!credit && <Line k="Due (ours)" v={[formatDate(inv.dueDate), overdueText(inv)].filter(Boolean).join(" · ")} tone={inv.daysOverdue > 0 ? "text-red-600" : undefined} />}
             {!credit && inv.statedDueDate && inv.statedDueDate !== inv.dueDate && <Line k="Due on the invoice" v={formatDate(inv.statedDueDate)} />}
             <Line k="DUZP" v={formatDate(inv.duzp)} />
             {inv.dueDateNote && <div className="mt-1 text-[12px] text-amber-700">{inv.dueDateNote}</div>}

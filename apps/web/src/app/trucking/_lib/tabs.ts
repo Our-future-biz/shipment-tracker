@@ -74,8 +74,8 @@ export const haulierInvoicesWaiting = (counts: { NEEDS_APPROVAL: number; BLOCKED
 
 /**
  * A tab's own filters: the Consignments ?status=, ?view=, ?scope= and ?job=, the Trips ?view=, the Planning
- * ?kind= and ?date=, the Tariffs ?side=, the Internal billing ?month= and the Reports ?period=,
- * ?from=, ?to=. They do not follow the user into another tab.
+ * ?kind= and ?date=, the Haulier invoices ?status= and ?view=, the Tariffs ?side=, the Internal billing ?month= and
+ * the Reports ?period=, ?from=, ?to= and ?month=. They do not follow the user into another tab.
  */
 export const TAB_OWN_PARAMS = ["status", "view", "scope", "job", "kind", "date", "side", "month", "period", "from", "to"] as const;
 

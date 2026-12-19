@@ -1,0 +1,89 @@
+import type { CockpitTile } from "@/components/cockpit/CockpitTiles";
+import type { CockpitSignalFamily } from "@/components/cockpit/signals";
+import type { TruckingManagersMoney, TruckingMoneyFigure, TruckingMoneySignal } from "@/hooks/useTruckingManagersMoney";
+import { amountsText } from "@/lib/amounts";
+import { managersHref } from "./cockpit";
+
+// What Trucking → Managers → Money says and where it leads (Council Outlay 16, step 5). Which money needs someone, and
+// how urgently, is the server's to say (apps/api trucking/lib/managersMoney); this names it. An amount is never added
+// to one of another currency, and what could not be read is "–", never 0.
+
+export type MoneyFamily = CockpitSignalFamily & { key: TruckingMoneySignal };
+
+const family = (key: TruckingMoneySignal, label: string, hint: string): MoneyFamily => ({ key, kinds: [key], label, hint });
+
+/** The signal tiles: what we pay the hauliers, what is owed back, what we charge on, then the books. */
+export const MONEY_SIGNALS: readonly MoneyFamily[] = [
+  family("overdue", "Haulier invoices overdue", "Approved, not paid, and past our due date. With VAT"),
+  family("dueSoon", "Due within 7 days", "Approved, not paid, and due today or in the next 7 days. With VAT"),
+  family("blocked", "Blocked", "The haulier is an unreliable VAT payer, or the account is not one published in the VAT register: nobody can approve the invoice until that is put right. With VAT"),
+  family("toApprove", "Waiting for approval", "Haulier invoices and credit notes a manager has not decided for 2 working days, or due within 3. They are decided on the invoice. With VAT; a credit note takes off"),
+  family("creditOwed", "Credit owed back", "A haulier owes us a credit note on an invoice approved more than 14 days ago; urgent at once when the invoice is already paid. Without VAT"),
+  family("exceptionCharged", "Charged, exception still open", "An exception charged to the customer a working day ago or more and not closed: it keeps the consignment from Ready to bill"),
+  family("repriced", "Price changed after the order", "A manager changed a haulier's price in the last 7 days, after the transport order went out"),
+  family("internalMonth", "Internal months", "An internal billing month over and not closed by the 3rd working day of the next one, or a month with charges no Internal tariff priced"),
+  family("monthEnd", "Month-end to accrue", "In the last 3 and the first 3 working days of a month: what the hauliers will still invoice for it. Without VAT"),
+  family("notInPohoda", "Not in Pohoda", "Haulier invoices and credit notes approved 2 working days ago or more that went to Pohoda neither in an export nor by hand"),
+];
+
+/** The tile ?signal= names; null for none, or an unknown one. */
+export const moneySignalOf = (param: string | null): MoneyFamily | null => MONEY_SIGNALS.find((f) => f.key === param) ?? null;
+
+/** "2 · 14,520.00 CZK"; "0" for none, "–" for what was not read. */
+export function figureText(figure: TruckingMoneyFigure | null): string {
+  if (!figure) return "–";
+  return figure.count && figure.sums.length ? `${figure.count} · ${amountsText(figure.sums)}` : String(figure.count);
+}
+
+const INVOICES = "/trucking?tab=haulierInvoices";
+export const MONTH_END_HREF = (month: string) => `/trucking?tab=reports&month=${month}`;
+/** Work not yet invoiced to customers is judged there for every job; its Road filter is Trucking's. */
+export const BILLING_HREF = "/shipments/managers?tab=money&mode=road";
+
+/** "December 2026" */
+export const monthLabel = (month: string): string => new Date(`${month}-01T12:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+
+/** The whole sums behind the signals, each leading to the list it adds up. */
+export function moneyFigures({ figures: f }: Pick<TruckingManagersMoney, "figures">): CockpitTile[] {
+  const monthEnd = f.monthEnd;
+  return [
+    { key: "toApprove", label: "To approve", value: figureText(f.toApprove), href: managersHref({ tab: "approvals", scope: null, signal: null }), hint: "Every haulier invoice and credit note waiting for a manager. With VAT; a credit note takes off" },
+    {
+      key: "toPay",
+      label: "Approved, to pay",
+      value: figureText(f.toPay),
+      href: `${INVOICES}&view=toPay`,
+      hint: `Approved haulier invoices not paid yet. With VAT${f.paymentNotTracked ? `. Not in it: ${f.paymentNotTracked} approved before payments were noted here, which may have been paid` : ""}`,
+    },
+    { key: "creditOwed", label: "Credit owed back", value: figureText(f.creditOwed), hint: "What hauliers still owe back on approved invoices. Without VAT" },
+    { key: "exceptionCharged", label: "Charged, exception open", value: figureText(f.exceptionCharged), hint: "Every exception charged to the customer and not closed yet" },
+    { key: "notInPohoda", label: "Not in Pohoda", value: f.notInPohoda === null ? "–" : String(f.notInPohoda), href: `${INVOICES}&view=notInPohoda`, hint: "Every approved haulier invoice and credit note that has not gone to Pohoda" },
+    {
+      key: "monthEnd",
+      label: monthEnd ? `To accrue, ${monthLabel(monthEnd.month)}` : "To accrue",
+      value: monthEnd ? figureText(monthEndTotal(monthEnd)) : "–",
+      href: monthEnd ? MONTH_END_HREF(monthEnd.month) : undefined,
+      hint: monthEnd
+        ? `What the hauliers will still invoice, without VAT. No invoice in: ${figureText(monthEnd.noInvoice)}. Invoice waiting for approval: ${figureText(monthEnd.waiting)}. Approved, not in Pohoda: ${figureText(monthEnd.approved)}`
+        : undefined,
+    },
+  ];
+}
+
+function monthEndTotal(m: NonNullable<TruckingManagersMoney["figures"]["monthEnd"]>): TruckingMoneyFigure {
+  const parts = [m.noInvoice, m.waiting, m.approved];
+  const sum = (currency: "CZK" | "EUR") => Math.round(parts.flatMap((p) => p.sums).reduce((n, s) => n + (s.currency === currency ? s.amount : 0), 0) * 100) / 100;
+  return {
+    count: parts.reduce((n, p) => n + p.count, 0),
+    sums: (["CZK", "EUR"] as const).map((currency) => ({ currency, amount: sum(currency) })).filter((s) => s.amount !== 0),
+  };
+}
+
+/** The "this month" line: what was given away, passed on and changed. */
+export const monthFigures = ({ thisMonth: m }: Pick<TruckingManagersMoney, "thisMonth">): { label: string; value: string }[] => [
+  { label: "Extras to hauliers absorbed", value: figureText(m.extrasAbsorbed) },
+  { label: "Invoice differences absorbed", value: figureText(m.absorbed) },
+  { label: "charged on", value: figureText(m.recharged) },
+  { label: "claimed back", value: figureText(m.claimed) },
+  { label: "Prices changed after the order", value: m.repriced === null ? "–" : String(m.repriced) },
+];

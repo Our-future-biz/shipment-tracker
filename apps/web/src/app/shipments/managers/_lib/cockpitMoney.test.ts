@@ -28,7 +28,7 @@ import { tagsShown } from "@/components/cockpit/signals";
 import { SIGNAL_FAMILIES, figureText, listWithSignal, type SignalFamily } from "./cockpitSignals";
 
 // The families of the server's money tags (apps/api services/shipments/lib/managersMoney MONEY_SIGNAL_KINDS).
-const SERVER_KINDS = ["margin", "not_invoiced", "unticked", "cost_after_billing", "accrual", "supplier_invoice", "cost_claim", "credit", "not_recharged"];
+const SERVER_KINDS = ["margin", "not_invoiced", "unticked", "cost_after_billing", "accrual", "supplier_invoice", "haulier_invoice", "cost_claim", "credit", "not_recharged"];
 
 const family = (key: string): SignalFamily => {
   const found = MONEY_FAMILIES.find((f) => f.key === key);
@@ -87,6 +87,7 @@ describe("Shipments → Managers, Money: the signal tiles", () => {
       "Costs after billing",
       "Estimates with no invoice",
       "Supplier invoices",
+      "Haulier invoices",
       "Cost claims",
       "Customers over limit or overdue",
       "Not recharged",
@@ -185,7 +186,7 @@ describe("Shipments → Managers, Money: a tile the server could not judge", () 
 
   it("with every family not known - Invoicing, the cost claims and the credit all unread - has no figure at all", () => {
     const money = { tiles: tiles({ signalsNotKnown: [...SERVER_KINDS] }) };
-    expect(MONEY_FAMILIES.map((f) => figureText(moneySignalFigure(f, money)))).toEqual(Array(9).fill("–"));
+    expect(MONEY_FAMILIES.map((f) => figureText(moneySignalFigure(f, money)))).toEqual(Array(10).fill("–"));
   });
 
   it("shows rows found of a family it lists all the same as the least there are", () => {

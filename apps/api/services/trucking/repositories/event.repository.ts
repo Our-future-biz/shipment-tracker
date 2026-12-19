@@ -60,6 +60,15 @@ export async function priceEvents(companyId: string, consignmentIds: string[]) {
     .orderBy(desc(e.at), desc(e.id));
 }
 
+/** The buy prices a manager changed since `since` after the order went out (a trip's, or a partner delivery's), newest first. */
+export async function priceChangesAfterOrder(companyId: string, since: Date) {
+  return db
+    .select()
+    .from(e)
+    .where(and(eq(e.companyId, companyId), gte(e.at, since), inArray(e.kind, ["trip_repriced", "partner_delivery_set"]), sql`${e.payload} -> 'facts' ->> 'afterOrder' = 'true'`))
+    .orderBy(desc(e.at), desc(e.id));
+}
+
 /** The managers' answers since `since`, newest first (at most 200); with `userId`, those this user is told of. */
 export async function answerEvents(companyId: string, since: Date, userId?: string) {
   return db

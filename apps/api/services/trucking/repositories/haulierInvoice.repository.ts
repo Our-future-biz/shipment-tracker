@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import {
   truckingHaulierInvoiceLineTable,
@@ -19,13 +19,26 @@ import {
   type TruckingLegRecord,
   type TruckingTripRecord,
 } from "../schemas/truckingConsignment.schema";
-import type { HaulierInvoiceStatus, HaulierInvoiceTargetKind } from "../interfaces/haulierInvoice.interfaces";
+import type { HaulierInvoiceStatus, HaulierInvoiceTargetKind, HaulierInvoiceView, HaulierInvoiceViewCounts } from "../interfaces/haulierInvoice.interfaces";
 import { truckingPaymentTrackingTable } from "../schemas/paymentTracking.schema";
+import { businessDay } from "../../../lib/businessDate";
 import { enteredOrderTimes } from "../lib/haulierInvoiceRules";
 
 const i = truckingHaulierInvoiceTable;
 const li = truckingHaulierInvoiceLineTable;
 const MAX_LIST = 1000;
+const OPEN: HaulierInvoiceStatus[] = ["DRAFT", "MATCHED", "NEEDS_APPROVAL", "BLOCKED"];
+
+/**
+ * A view of the list as a condition on an approved invoice, on `today`. `trackedSince`: since when payments are noted
+ * here - one approved before may have been paid. "Overdue" is the rule of a shown invoice's `daysOverdue`.
+ */
+export function invoiceViewClause(view: HaulierInvoiceView, today: string, trackedSince: Date | null): SQL {
+  if (view === "notInPohoda") return isNull(i.pohodaExportedAt);
+  const owed = [eq(i.kind, "INVOICE"), isNull(i.paidOn), ...(trackedSince ? [gte(i.approvedAt, trackedSince)] : [])];
+  return and(...owed, ...(view === "overdue" ? [lt(i.dueDate, today)] : []))!;
+}
+
 
 export interface StoredInvoice {
   invoice: TruckingHaulierInvoiceRecord;
@@ -140,8 +153,8 @@ class HaulierInvoiceRepository {
   ): Promise<Map<string, TargetCredits>> {
     const out = new Map<string, TargetCredits>();
     if (!targets.length) return out;
-    const which = or(...targets.map((t) => and(eq(li.targetKind, t.kind), eq(li.targetId, t.id))));
-    const clauses: SQL[] = [liveLine(companyId)!, eq(li.live, true), eq(li.credit, true), which!, isNull(i.deletedAt), ne(i.status, "REJECTED")];
+    // By id alone: an id names one trip or one leg, and a condition per target would be thousands of them on the Money tab.
+    const clauses: SQL[] = [liveLine(companyId)!, eq(li.live, true), eq(li.credit, true), inArray(li.targetId, [...new Set(targets.map((t) => t.id))]), isNull(i.deletedAt), ne(i.status, "REJECTED")];
     if (exceptId) clauses.push(ne(li.invoiceId, exceptId));
     const rows = await reader
       .select({ targetKind: li.targetKind, targetId: li.targetId, approved: sql<boolean>`${i.status} = 'APPROVED'`, amount: sql<string>`sum(${li.invoiced})` })
@@ -358,8 +371,9 @@ class HaulierInvoiceRepository {
   }
 
   /** Invoices, newest first (at most 1000), each with its lines. */
-  async list(companyId: string, filter: { statuses?: HaulierInvoiceStatus[]; haulierCustomerId?: string }): Promise<StoredInvoice[]> {
+  async list(companyId: string, filter: { statuses?: HaulierInvoiceStatus[]; haulierCustomerId?: string; view?: HaulierInvoiceView; today?: string }): Promise<StoredInvoice[]> {
     const clauses: SQL[] = [eq(i.companyId, companyId), isNull(i.deletedAt)];
+    if (filter.view) clauses.push(invoiceViewClause(filter.view, filter.today ?? businessDay(new Date()), await this.paymentTrackingSince()));
     if (filter.statuses) clauses.push(inArray(i.status, filter.statuses));
     if (filter.haulierCustomerId) clauses.push(eq(i.haulierCustomerId, filter.haulierCustomerId));
     const invoices = await db
@@ -407,7 +421,73 @@ class HaulierInvoiceRepository {
       .from(li)
       .where(and(liveLine(companyId), inArray(li.invoiceId, invoices.map((x) => x.id))))
       .orderBy(asc(li.createdAt), asc(li.id));
-    return invoices.map((invoice) => ({ invoice, lines: lines.filter((l) => l.invoiceId === invoice.id) }));
+    const of = new Map<string, TruckingHaulierInvoiceLineRecord[]>();
+    for (const l of lines) of.set(l.invoiceId, [...(of.get(l.invoiceId) ?? []), l]);
+    return invoices.map((invoice) => ({ invoice, lines: of.get(invoice.id) ?? [] }));
+  }
+
+  /** How many invoices (of the haulier) are in each view, on `today`. */
+  async viewCounts(companyId: string, today: string, haulierCustomerId?: string): Promise<HaulierInvoiceViewCounts> {
+    const since = await this.paymentTrackingSince();
+    const clauses: SQL[] = [eq(i.companyId, companyId), isNull(i.deletedAt), eq(i.status, "APPROVED")];
+    if (haulierCustomerId) clauses.push(eq(i.haulierCustomerId, haulierCustomerId));
+    const n = (view: HaulierInvoiceView) => sql<number>`(count(*) FILTER (WHERE ${invoiceViewClause(view, today, since)}))::int`;
+    const [row] = await db.select({ toPay: n("toPay"), overdue: n("overdue"), notInPohoda: n("notInPohoda") }).from(i).where(and(...clauses));
+    return { toPay: Number(row?.toPay ?? 0), overdue: Number(row?.overdue ?? 0), notInPohoda: Number(row?.notInPohoda ?? 0) };
+  }
+
+  /**
+   * What the managers' Money tab looks at: every invoice and credit note still open, not paid or not in Pohoda, and the
+   * settled ones approved since `since` (a claim accepted later still makes their haulier owe a credit). At most
+   * `limit`: what is open or still to pay first, then what only waits for Pohoda, so a cut leaves out the settled ones.
+   */
+  async forMoney(companyId: string, since: Date, limit: number): Promise<StoredInvoice[]> {
+    const unsettled = or(inArray(i.status, OPEN), and(eq(i.status, "APPROVED"), or(isNull(i.paidOn), isNull(i.pohodaExportedAt))))!;
+    const owed = or(inArray(i.status, OPEN), and(eq(i.status, "APPROVED"), invoiceViewClause("toPay", "", await this.paymentTrackingSince())))!;
+    const invoices = await db
+      .select()
+      .from(i)
+      .where(and(eq(i.companyId, companyId), isNull(i.deletedAt), or(unsettled, and(eq(i.status, "APPROVED"), gte(i.approvedAt, since)))))
+      .orderBy(desc(owed), desc(unsettled), desc(i.issueDate), desc(i.id))
+      .limit(limit);
+    return this.withLines(companyId, invoices);
+  }
+
+  /** The invoices not settled that bill a trip or a partner delivery of these jobs (forJobs): open, or approved and not paid. */
+  async unsettledOfTargets(companyId: string, targetIds: string[]): Promise<StoredInvoice[]> {
+    if (!targetIds.length) return [];
+    const ids = db.select({ id: li.invoiceId }).from(li).where(and(liveLine(companyId), inArray(li.targetId, targetIds)));
+    const invoices = await db
+      .select()
+      .from(i)
+      .where(and(eq(i.companyId, companyId), isNull(i.deletedAt), inArray(i.id, ids), or(inArray(i.status, OPEN), and(eq(i.status, "APPROVED"), isNull(i.paidOn)))));
+    return this.withLines(companyId, invoices);
+  }
+
+  /**
+   * The trips and partner deliveries of these jobs: a job's own truck, the runs its groupage legs ride on, the
+   * partners' legs, and a cancelled truck that is charged to it.
+   */
+  async targetsOfJobs(companyId: string, shipmentIds: string[]): Promise<{ shipmentId: string; targetId: string }[]> {
+    if (!shipmentIds.length) return [];
+    const c = truckingConsignmentTable;
+    const l = truckingLegTable;
+    const t = truckingTripTable;
+    const mine = and(eq(c.companyId, companyId), inArray(c.shipmentId, shipmentIds), isNull(c.deletedAt));
+    const [direct, legs, cancelled] = await Promise.all([
+      db.select({ shipmentId: c.shipmentId, targetId: c.tripId }).from(c).where(and(mine, isNotNull(c.tripId))),
+      db
+        .select({ shipmentId: c.shipmentId, legId: l.id, tripId: l.tripId })
+        .from(l)
+        .innerJoin(c, eq(c.id, l.consignmentId))
+        .where(and(mine, eq(l.companyId, companyId), isNull(l.deletedAt), isNull(c.cancelledAt))),
+      db
+        .select({ shipmentId: c.shipmentId, targetId: t.id })
+        .from(t)
+        .innerJoin(c, sql`${c.id}::text = ${t.charges}->>'consignmentId'`)
+        .where(and(mine, eq(t.companyId, companyId), isNull(t.deletedAt), isNotNull(t.cancelledAt))),
+    ]);
+    return [...direct.flatMap((d) => (d.targetId ? [{ shipmentId: d.shipmentId, targetId: d.targetId }] : [])), ...legs.map((x) => ({ shipmentId: x.shipmentId, targetId: x.tripId ?? x.legId })), ...cancelled];
   }
 
   /** Every invoice (of the haulier) counted by its stored status. */

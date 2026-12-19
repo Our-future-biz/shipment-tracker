@@ -31,6 +31,8 @@ import type {
   HaulierInvoicePermissions,
   HaulierInvoiceStatus,
   HaulierInvoiceTargetKind,
+  HaulierInvoiceView,
+  HaulierInvoiceViewCounts,
   UnpaidHaulierInvoice,
 } from "../interfaces/haulierInvoice.interfaces";
 import type { Actor } from "../../../lib/rbac";
@@ -215,7 +217,11 @@ const dueDates = (clean: CleanInvoice, profile: HaulierProfile | null) => ({
   receivedOn: clean.receivedOn,
 });
 
+const INVOICE_VIEWS: HaulierInvoiceView[] = ["toPay", "overdue", "notInPohoda"];
 const INVOICE_STATUSES: HaulierInvoiceStatus[] = ["DRAFT", "MATCHED", "NEEDS_APPROVAL", "APPROVED", "BLOCKED", "REJECTED"];
+
+/** At most this many invoices are read for the managers' Money tab, what is not settled first. */
+const MAX_MONEY = 3000;
 
 /** At most this many of a haulier's unpaid invoices are handed to What we owe at once. */
 const MAX_UNPAID = 10_000;
@@ -226,6 +232,9 @@ const MAX_UNPAID = 10_000;
  */
 const paymentTracked = (r: Pick<TruckingHaulierInvoiceRecord, "paidOn" | "approvedAt">, since: Date | null) =>
   !!r.paidOn || !r.approvedAt || !since || r.approvedAt >= since;
+
+/** Days a due date is past on `today`; 0 when it is not, or there is none. */
+const daysPast = (due: string | null, today: string): number => (due && due < today ? Math.round((Date.parse(today) - Date.parse(due)) / 86_400_000) : 0);
 
 const targetKey = (kind: HaulierInvoiceTargetKind, id: string) => `${kind}:${id}`;
 
@@ -396,6 +405,7 @@ function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile
     rejection: r.rejectedAt ? { byName: r.rejectedBy ?? "", at: r.rejectedAt.toISOString(), reason: r.rejectReason ?? "" } : null,
     payment: r.paidOn ? { paidOn: r.paidOn, byName: r.paidBy ?? "", at: r.paidAt ? r.paidAt.toISOString() : "" } : null,
     paymentTracked: paymentTracked(r, trackingSince),
+    daysOverdue: r.status === "APPROVED" && !r.paidOn && !credit && paymentTracked(r, trackingSince) ? daysPast(r.dueDate, businessDay(new Date())) : 0,
     fileName: r.fileName,
     createdAt: r.createdAt.toISOString(),
     createdBy: r.createdBy,
@@ -472,6 +482,8 @@ function toFact(inv: HaulierInvoice): HaulierInvoiceFact {
     rejectReason: inv.rejection?.reason ?? "",
     paidOn: inv.payment?.paidOn ?? null,
     paidBy: inv.payment?.byName ?? "",
+    paymentTracked: inv.paymentTracked,
+    daysOverdue: inv.daysOverdue,
     claimed: round2(inv.lines.reduce((sum, l) => sum + l.claimed, 0)),
     refs,
     createdAt: inv.createdAt,
@@ -1728,26 +1740,32 @@ class HaulierInvoiceService {
   }
 
   /**
-   * The newest invoices (at most 1000) of the status and haulier; with how many there are in all and
-   * every status counted over all of them (the open ones read to work their status out), so a cut
-   * list is said and never counted from.
+   * The newest invoices (at most 1000) of the status or view, and haulier; with how many there are in all and
+   * every status and view counted over all of them (the open ones read to work their status out), so
+   * a cut list is said and never counted from.
    */
   async list(
     actor: Actor,
-    filter: { status?: HaulierInvoiceStatus; haulierCustomerId?: string },
-  ): Promise<{ invoices: HaulierInvoice[]; listed: number; total: number; truncated: boolean; counts: HaulierInvoiceCounts }> {
-    const status = filter.status || undefined;
+    filter: { status?: HaulierInvoiceStatus; view?: HaulierInvoiceView; haulierCustomerId?: string },
+  ): Promise<{ invoices: HaulierInvoice[]; listed: number; total: number; truncated: boolean; counts: HaulierInvoiceCounts; views: HaulierInvoiceViewCounts }> {
+    const view = filter.view || undefined;
+    if (view && !INVOICE_VIEWS.includes(view)) throw bad("Unknown view");
+    if (view && filter.status) throw bad("Ask for a status or a view, not both");
+    // Every view is of approved invoices.
+    const status = view ? "APPROVED" : filter.status || undefined;
     if (status && !INVOICE_STATUSES.includes(status)) throw bad("Unknown status");
     const haulierCustomerId = filter.haulierCustomerId || undefined;
     if (haulierCustomerId && !isUuid(haulierCustomerId)) throw bad("Unknown haulier");
     const companyId = actor.companyID;
     // An open invoice's status is worked out on reading: it is filtered by that, not the stored one.
     const statuses = !status ? undefined : OPEN_STATUSES.includes(status) ? OPEN_STATUSES : [status];
-    const [stored, byStored, openRead, since] = await Promise.all([
-      haulierInvoiceRepository.list(companyId, { statuses, haulierCustomerId }),
+    const today = businessDay(new Date());
+    const [stored, byStored, openRead, since, views] = await Promise.all([
+      haulierInvoiceRepository.list(companyId, { statuses, haulierCustomerId, view, today }),
       haulierInvoiceRepository.statusCounts(companyId, haulierCustomerId),
       statuses === OPEN_STATUSES ? Promise.resolve(null) : haulierInvoiceRepository.list(companyId, { statuses: OPEN_STATUSES, haulierCustomerId }),
       haulierInvoiceRepository.paymentTrackingSince(),
+      haulierInvoiceRepository.viewCounts(companyId, today, haulierCustomerId),
     ]);
     const open = openRead ?? stored;
     const [profiles, extras] = await Promise.all([
@@ -1761,13 +1779,14 @@ class HaulierInvoiceService {
     for (const r of byStored) if (!OPEN_STATUSES.includes(r.status)) counts[r.status] += r.n;
     for (const i of open.map(shown)) counts[i.status] += 1;
     // What the list's own read matches in all: more than it read is a cut list.
-    const matching = byStored.reduce((n, r) => n + (!statuses || statuses.includes(r.status) ? r.n : 0), 0);
+    const matching = view ? views[view] : byStored.reduce((n, r) => n + (!statuses || statuses.includes(r.status) ? r.n : 0), 0);
     return {
       invoices: status ? invoices.filter((i) => i.status === status) : invoices,
       listed: stored.length,
-      total: status ? counts[status] : matching,
+      total: status && !view ? counts[status] : matching,
       truncated: matching > stored.length,
       counts,
+      views,
     };
   }
 
@@ -1845,6 +1864,48 @@ class HaulierInvoiceService {
     ]);
     const profileOf = new Map(profiles.map((p) => [p.profile.customerId, toProfile(p)]));
     return stored.map((s) => toInvoice(s, profileOf.get(s.invoice.haulierCustomerId) ?? null, since, extras));
+  }
+
+  /**
+   * The invoices of Trucking → Managers → Money (Council Outlay 16, step 5), as shown now: everything not settled, and
+   * the settled ones approved since `since`. `claimsRead` false: what the hauliers owe back is not known.
+   */
+  async forMoney(companyId: string, since: Date): Promise<{ invoices: HaulierInvoice[]; claimsRead: boolean; cut: boolean }> {
+    const stored = await haulierInvoiceRepository.forMoney(companyId, since, MAX_MONEY + 1);
+    const read = stored.slice(0, MAX_MONEY);
+    const [profiles, trackedSince, extras] = await Promise.all([
+      haulierRepository.findMany(companyId, [...new Set(read.map((s) => s.invoice.haulierCustomerId))]),
+      haulierInvoiceRepository.paymentTrackingSince(),
+      this.readExtras(companyId, read),
+    ]);
+    const profileOf = new Map(profiles.map((p) => [p.profile.customerId, toProfile(p)]));
+    return {
+      invoices: read.map((s) => toInvoice(s, profileOf.get(s.invoice.haulierCustomerId) ?? null, trackedSince, extras)),
+      claimsRead: extras.claims !== null,
+      cut: stored.length > MAX_MONEY,
+    };
+  }
+
+  /**
+   * The haulier invoices not settled of each of these jobs, each job's once: where they stand and when they are due.
+   * What their claims, credit notes and PODs say is not read: none of it moves a status or a due date.
+   */
+  async unsettledOfJobs(companyId: string, shipmentIds: string[]): Promise<Map<string, HaulierInvoice[]>> {
+    const targets = await haulierInvoiceRepository.targetsOfJobs(companyId, shipmentIds);
+    const stored = await haulierInvoiceRepository.unsettledOfTargets(companyId, [...new Set(targets.map((t) => t.targetId))]);
+    const [profiles, trackedSince] = await Promise.all([
+      haulierRepository.findMany(companyId, [...new Set(stored.map((s) => s.invoice.haulierCustomerId))]),
+      haulierInvoiceRepository.paymentTrackingSince(),
+    ]);
+    const profileOf = new Map(profiles.map((p) => [p.profile.customerId, toProfile(p)]));
+    const jobsOf = new Map<string, string[]>();
+    for (const t of targets) jobsOf.set(t.targetId, [...(jobsOf.get(t.targetId) ?? []), t.shipmentId]);
+    const out = new Map<string, HaulierInvoice[]>();
+    for (const s of stored) {
+      const shown = toInvoice(s, profileOf.get(s.invoice.haulierCustomerId) ?? null, trackedSince);
+      for (const job of new Set(s.lines.flatMap((l) => jobsOf.get(l.targetId) ?? []))) out.set(job, [...(out.get(job) ?? []), shown]);
+    }
+    return out;
   }
 
   /**

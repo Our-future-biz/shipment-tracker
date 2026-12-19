@@ -28,6 +28,8 @@ export const truckingKeys = {
   managersCockpit: (scope: string | null, signal: string | null) => [...truckingKeys.consignments(), "managers-cockpit", scope, signal] as const,
   /** Its Approvals tab, and the bell's figure: every write that moves a consignment, a trip or an invoice reads it again. */
   managersApprovals: () => [...truckingKeys.consignments(), "managers-approvals"] as const,
+  /** Its Money tab: the trips' prices, the exceptions and the invoices move it, and all their writes read the consignments again. */
+  managersMoney: (signal?: string | null) => [...truckingKeys.consignments(), "managers-money", ...(signal === undefined ? [] : [signal])] as const,
   approvalNote: (queue: string, id: string) => [...truckingKeys.consignments(), "approval-note", queue, id] as const,
   consignment: (id: string) => [...truckingKeys.consignments(), "one", id] as const,
   consignmentDocuments: (id: string) => [...truckingKeys.consignments(), "documents", id] as const,

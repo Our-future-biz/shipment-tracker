@@ -2,7 +2,7 @@ import type { interfaces } from "@/lib/api/client";
 import type { PillTone } from "@/components/Pill";
 import { chargeLabel } from "@/lib/chargeCodes";
 import { fold } from "@/lib/fold";
-import { round2 } from "@/lib/money";
+import { formatAmount, round2 } from "@/lib/money";
 import type { Amounts } from "@/lib/amounts";
 import type { CheckDef } from "@/lib/tableModel";
 import { formatDate } from "@/lib/date";
@@ -78,8 +78,9 @@ export function inTab(row: PayableRow, tab: PayableTab): boolean {
   if (tab === "all") return true;
   if (row.source === "haulier") {
     const h = row.haulier;
-    // A haulier credit note is not paid out: never To pay or Overdue, as a supplier one.
-    if (tab === "to_pay") return h.status === "APPROVED" && !h.paidOn && h.kind === "INVOICE";
+    // A haulier credit note is not paid out: never To pay or Overdue, as a supplier one. Nor is an invoice from before
+    // payments were noted in Trucking: it may have been paid. The same counts as Trucking's own To pay and Overdue.
+    if (tab === "to_pay") return h.status === "APPROVED" && !h.paidOn && h.kind === "INVOICE" && h.paymentTracked;
     if (tab === "overdue") return h.daysOverdue > 0 && h.kind === "INVOICE";
     if (tab === "paid") return !!h.paidOn;
     return false;
@@ -108,6 +109,23 @@ export function tabCount(tab: PayableTab, counts: interfaces.PayableCounts, haul
   const own = counts[PAYABLE_TABS.find((t) => t.key === tab)!.count];
   if (tab === "expected") return own;
   return own + hauliers.filter((h) => inTab(haulierRow(h), tab)).length;
+}
+
+/**
+ * What stands under the To pay and Overdue tiles. Their figures count as the pills do, Trucking's haulier invoices
+ * among them; the sums are the supplier invoices' alone (D17), so the haulier ones are said apart, never "none overdue"
+ * beside a pill that counts one (Council Outlay 16, F7).
+ */
+export function payableTileHints(counts: interfaces.PayableCounts, overdue: Amounts, haulier: Pick<interfaces.PayablesResponse["haulier"], "status" | "invoices">): { toPay: string; overdue: string } {
+  const unread = haulier.status !== "included";
+  const inTrucking = (tab: PayableTab) => (unread ? 0 : haulier.invoices.filter((h) => inTab(haulierRow(h), tab)).length);
+  const [toPay, late] = [inTrucking("to_pay"), inTrucking("overdue")];
+  const join = (...parts: (string | false)[]) => parts.filter(Boolean).join(" · ");
+  const notRead = unread && "Trucking's not read";
+  return {
+    toPay: join(`${counts.toPay} approved${toPay > 0 ? ` + ${toPay} from Trucking` : ""}`, "without VAT", toPay > 0 && "Trucking's not in this sum", notRead),
+    overdue: join(...overdue.map((a) => formatAmount(a.amount, a.currency)), late > 0 && `${late} from Trucking`, counts.overdue + late === 0 && !unread && "none overdue", notRead),
+  };
 }
 
 // ── Status and marks ──

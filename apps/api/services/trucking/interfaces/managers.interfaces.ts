@@ -198,3 +198,105 @@ export interface TruckingApprovalNote {
   byName: string;
   at: string;
 }
+
+// ---- the Money tab (Council Outlay 16, step 5) -----------------------------------------------------
+
+/** An amount in its own currency: amounts of different currencies are never added. */
+export interface TruckingMoneyAmount {
+  currency: "CZK" | "EUR";
+  amount: number;
+}
+
+/** The signal tiles of the Money tab; each narrows its two cards (?signal=). */
+export type TruckingMoneySignal = "overdue" | "dueSoon" | "blocked" | "toApprove" | "creditOwed" | "exceptionCharged" | "repriced" | "internalMonth" | "monthEnd" | "notInPohoda";
+
+export interface TruckingMoneyTag {
+  text: string;
+  urgent: boolean;
+  kind: TruckingMoneySignal;
+}
+
+/** One thing about money that needs someone: an invoice, an exception, a trip or a month. */
+export interface TruckingMoneyRow {
+  /** Unique on the page */
+  id: string;
+  /** "FV 2026/0070", "TCZ2026000001", "December 2026" */
+  ref: string;
+  /** The haulier or the customer it is about; "" when neither */
+  who: string;
+  /** What more there is to know: when it is due, why it may not be paid yet; "" when nothing */
+  note: string;
+  amount: TruckingMoneyAmount | null;
+  /** The record the row opens */
+  href: string;
+  /** The urgent ones first */
+  tags: TruckingMoneyTag[];
+}
+
+export interface TruckingMoneyList {
+  /** Every row of the card, also those past the limit */
+  total: number;
+  rows: TruckingMoneyRow[];
+}
+
+/** How many, and what they come to per currency. */
+export interface TruckingMoneyFigure {
+  count: number;
+  sums: TruckingMoneyAmount[];
+}
+
+/** The haulier costs to accrue for a month, as Reports → Month-end works them out, by where the haulier's invoice stands. */
+export interface TruckingMoneyMonthEnd {
+  /** "2026-12": the month being closed - the last one in the first 3 working days of a month, else this one */
+  month: string;
+  /** The last 3 or the first 3 working days of a month */
+  closing: boolean;
+  noInvoice: TruckingMoneyFigure;
+  /** An invoice is in and waits for its approval */
+  waiting: TruckingMoneyFigure;
+  /** Approved, not in Pohoda yet */
+  approved: TruckingMoneyFigure;
+}
+
+/** What was given away or passed on this month. */
+export interface TruckingMoneyMonth {
+  /** "2026-12" */
+  month: string;
+  /** Extra pay to hauliers for exceptions we absorbed, by the day it was decided; null when not read */
+  extrasAbsorbed: TruckingMoneyFigure | null;
+  /** What was above the expected cost on approved invoices, by what the manager decided; null when not read */
+  recharged: TruckingMoneyFigure | null;
+  claimed: TruckingMoneyFigure | null;
+  absorbed: TruckingMoneyFigure | null;
+  /** Buy prices a manager changed after the order went out; null when not read */
+  repriced: number | null;
+}
+
+export interface TruckingManagersMoney {
+  /** When it was worked out (ISO) */
+  asOf: string;
+  /** The Prague day it was judged by */
+  today: string;
+  /** The whole sums, whether they need someone now or not. Each null when it could not be read: not known is not zero. */
+  figures: {
+    /** Approved invoices we still owe, with VAT */
+    toPay: TruckingMoneyFigure | null;
+    /** Approved before payments were noted in this system: they may have been paid, so they are in no other figure */
+    paymentNotTracked: number | null;
+    /** Waiting for a manager's approval, with VAT; a credit note takes off */
+    toApprove: TruckingMoneyFigure | null;
+    /** What hauliers still owe back on approved invoices, without VAT */
+    creditOwed: TruckingMoneyFigure | null;
+    /** Exceptions charged to the customer and not closed */
+    exceptionCharged: TruckingMoneyFigure | null;
+    notInPohoda: number | null;
+    monthEnd: TruckingMoneyMonthEnd | null;
+  };
+  /** Per tile: how many things it stands for and what they come to; null when its part could not be read */
+  signals: Record<TruckingMoneySignal, TruckingMoneyFigure | null>;
+  urgent: TruckingMoneyList;
+  attention: TruckingMoneyList;
+  thisMonth: TruckingMoneyMonth;
+  /** What could not be read, in plain words */
+  notKnown: string[];
+}

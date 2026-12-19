@@ -2834,7 +2834,7 @@ const PARTNER_NAMES_UNREAD = "The delivery partner's name could not be read from
 const partnerLegsOf = (legs: TruckingLegRecord[]) => legs.filter((l) => l.buy && !l.tripId && l.haulierCustomerId);
 
 /** Partners' names from the Customer Database, by id. */
-async function haulierNames(ids: string[]): Promise<Map<string, string>> {
+export async function haulierNames(ids: string[]): Promise<Map<string, string>> {
   const { hauliers } = await customers._internalHaulierList({ ids: [...new Set(ids)] });
   return new Map(hauliers.map((h) => [h.id, h.companyName]));
 }

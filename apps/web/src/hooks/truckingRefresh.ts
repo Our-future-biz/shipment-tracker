@@ -82,6 +82,7 @@ export const haulierVatCheckKeys = (customerId: string): readonly QueryKey[] => 
   ["customers"],
   ["supplier-costs", customerId],
   truckingKeys.haulierInvoices(),
+  truckingKeys.managersMoney(),
   supplierInvoiceKeys.all,
 ];
 

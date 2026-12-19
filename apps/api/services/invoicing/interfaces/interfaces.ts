@@ -1318,6 +1318,8 @@ export interface PayableHaulierItem {
   claimed: number;
   refs: string[];
   daysOverdue: number;
+  /** False for an approved invoice from before payments were noted in Trucking: it may have been paid, so it is not To pay */
+  paymentTracked: boolean;
   /** An approved invoice not paid yet: why Trucking says it may not be paid today (VAT register, account); [] otherwise */
   payReasons: string[];
   /** A credit note gives back part of an approved invoice (Owl Council 3, F4 · H4): its amounts are below 0 */

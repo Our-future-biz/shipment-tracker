@@ -10,6 +10,8 @@ import type {
   HaulierInvoiceCounts,
   HaulierInvoiceLineInput,
   HaulierInvoiceStatus,
+  HaulierInvoiceView,
+  HaulierInvoiceViewCounts,
 } from "../interfaces/haulierInvoice.interfaces";
 
 // Haulier invoices (Phase 6 B). Any user enters and corrects them; a manager approves one with a
@@ -109,6 +111,8 @@ export const truckingHaulierInvoiceGet = api(
 
 interface HaulierInvoiceListRequest {
   status?: HaulierInvoiceStatus;
+  /** Instead of a status: invoices to pay, overdue ones, or documents that never went to Pohoda */
+  view?: HaulierInvoiceView;
   haulierCustomerId?: string;
 }
 
@@ -116,12 +120,14 @@ interface HaulierInvoiceListResponse {
   invoices: HaulierInvoice[];
   /** How many of the newest invoices were read (at most 1000) */
   listed: number;
-  /** How many invoices the status and haulier match, listed or not */
+  /** How many invoices the status or view, and haulier match, listed or not */
   total: number;
   /** More invoices match than were read: the oldest are not listed */
   truncated: boolean;
   /** Every status counted over all the haulier's (or all) invoices, not only those listed */
   counts: HaulierInvoiceCounts;
+  /** Every view counted the same way */
+  views: HaulierInvoiceViewCounts;
 }
 
 export const truckingHaulierInvoiceList = api(

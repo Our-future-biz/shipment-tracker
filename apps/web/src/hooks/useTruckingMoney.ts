@@ -10,6 +10,7 @@ import type { TruckingFile } from "./useTruckingConsignments";
 // so the screens follow the API when the client is regenerated.
 
 export type HaulierInvoice = Awaited<ReturnType<typeof api.trucking.truckingHaulierInvoiceGet>>["invoice"];
+export type HaulierInvoiceView = NonNullable<HaulierInvoiceListRequest["view"]>;
 export type HaulierInvoiceStatus = HaulierInvoice["status"];
 export type HaulierInvoiceLine = HaulierInvoice["lines"][number];
 export type HaulierInvoiceCreate = Parameters<typeof api.trucking.truckingHaulierInvoiceCreate>[0];
@@ -40,7 +41,7 @@ function useRefreshInvoices() {
 
 export function useHaulierInvoices(filters: HaulierInvoiceListRequest = {}, { enabled = true }: { enabled?: boolean } = {}) {
   const query = useQuery({
-    queryKey: truckingKeys.haulierInvoiceList({ status: filters.status, haulierCustomerId: filters.haulierCustomerId }),
+    queryKey: truckingKeys.haulierInvoiceList({ status: filters.status, view: filters.view, haulierCustomerId: filters.haulierCustomerId }),
     queryFn: () => api.trucking.truckingHaulierInvoiceList(filters),
     placeholderData: keepPreviousData,
     enabled,
@@ -49,6 +50,8 @@ export function useHaulierInvoices(filters: HaulierInvoiceListRequest = {}, { en
     invoices: query.data?.invoices ?? NO_INVOICES,
     /** Every status counted over all the invoices (not only the newest listed); null while loading. */
     counts: query.data?.counts ?? null,
+    /** Every view counted the same way; null while loading. */
+    views: query.data?.views ?? null,
     /** The newest invoices read and how many match in all, when more match than were read; else null. */
     cap: query.data?.truncated ? { listed: query.data.listed, total: query.data.total } : null,
     isLoading: query.isLoading,

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import { truckingExceptionTable, type ClaimTargetKind, type NewTruckingExceptionRecord, type TruckingExceptionRecord } from "../schemas/avizace.schema";
 import type { ExceptionKind } from "../interfaces/avizace.interfaces";
@@ -109,6 +109,13 @@ class ExceptionRepository {
     if (f.kind) clauses.push(eq(e.kind, f.kind));
     if (f.consignmentId) clauses.push(eq(e.consignmentId, f.consignmentId));
     return db.select().from(e).where(and(...clauses)).orderBy(desc(e.createdAt)).limit(MAX_LIST);
+  }
+
+  /** What the managers' Money tab looks at: those charged to the customer and not closed, and the hauliers' extras absorbed since `since`. */
+  async forMoney(companyId: string, since: Date): Promise<TruckingExceptionRecord[]> {
+    const charged = and(eq(e.decision, "CHARGE_CUSTOMER"), isNull(e.closedAt));
+    const absorbed = and(eq(e.decision, "ABSORB"), isNotNull(e.haulierExtra), gte(e.decidedAt, since));
+    return db.select().from(e).where(and(...live(companyId), or(charged, absorbed)));
   }
 
   /** Writes `values` when the guard still holds (bumps the version); null when it no longer does. */

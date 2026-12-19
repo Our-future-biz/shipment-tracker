@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Alert, Select, Spin } from "antd";
 import { useTruckingMonthEnd } from "@/hooks/useTruckingReports";
 import { apiErrorMessage } from "@/lib/api";
@@ -21,7 +22,9 @@ const czk = (n: number) => formatMoney(n, "CZK");
 export const ReportMonthEndSection = () => {
   const today = businessToday();
   const options = monthOptions(today);
-  const [month, setMonth] = useState(options[0]!.value);
+  // Trucking → Managers → Money opens the month it counted.
+  const asked = useSearchParams().get("month");
+  const [month, setMonth] = useState((options.find((o) => o.value === asked) ?? options[0]!).value);
   const { monthEnd: m, isLoading, error } = useTruckingMonthEnd(month);
 
   return (

@@ -198,6 +198,8 @@ describe("_internalHaulierInvoiceList (Accounts Payable)", () => {
       rejectReason: "",
       paidOn: "2026-11-10",
       paidBy: "Eva Malá",
+      paymentTracked: true,
+      daysOverdue: 0,
       claimed: 150.3,
       refs: ["LCZ0001", "TCZ0009"],
       createdAt: "2026-11-01T08:00:00.000Z",

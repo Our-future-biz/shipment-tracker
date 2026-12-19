@@ -389,7 +389,7 @@ class SupplierInvoiceService {
     const ctx = await this.context(actor.companyID, costLines, masterLines, shown, expectedLines.map((l) => l.shipmentId));
     const invoices = this.build(shown, costLines, masterLines, ctx, today, email);
     const expected = this.expected(expectedLines, ctx.jobs, email);
-    const haulier = await this.haulier(today);
+    const haulier = await this.haulier();
 
     const open = invoices.filter(isOpen);
     const toPay = open.filter((i) => i.status === "approved" && i.kind === "invoice");
@@ -454,7 +454,7 @@ class SupplierInvoiceService {
   }
 
   /** Trucking's haulier invoices (D17): shown with a Trucking mark, acted on in Trucking. */
-  private async haulier(today: string): Promise<PayablesResponse["haulier"]> {
+  private async haulier(): Promise<PayablesResponse["haulier"]> {
     try {
       const { invoices, truncated } = await trucking._internalHaulierInvoiceList({});
       return {
@@ -476,8 +476,9 @@ class SupplierInvoiceService {
             paidOn: i.paidOn,
             claimed: i.claimed,
             refs: i.refs,
-            // A credit note is not paid out, so it is never overdue.
-            daysOverdue: i.paidOn || i.status === "REJECTED" || (i.kind ?? "INVOICE") !== "INVOICE" ? 0 : daysOverdue(i.dueDate, today),
+            // Trucking's own word (Council Outlay 16, F7): never of one not approved, a credit note, or one that may have been paid.
+            daysOverdue: i.daysOverdue,
+            paymentTracked: i.paymentTracked,
             payReasons: i.payReasons ?? [],
             kind: i.kind ?? "INVOICE",
             creditsInvoiceNumber: i.creditsInvoiceNumber ?? "",

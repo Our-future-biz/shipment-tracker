@@ -8,6 +8,7 @@ import type {
   OperationsMoneySupplierInvoices,
   OperationsMoneyTotals,
 } from "../../invoicing/interfaces/interfaces";
+import type { JobHaulierInvoices } from "../../trucking/interfaces/haulierInvoice.interfaces";
 import type {
   MoneyAmount,
   OpsCockpitDirection,
@@ -229,6 +230,8 @@ export interface OpsMoneyInput {
   creditRates: Readonly<Record<string, number>> | null;
   /** The open cost claims, by shipment id (a job with none has no entry); null when they could not be read. */
   claims: ReadonlyMap<string, readonly MoneyClaim[]> | null;
+  /** What Trucking says of the jobs' haulier invoices, by shipment id (a job with nothing has no entry); null when it could not be asked. */
+  haulierInvoices: ReadonlyMap<string, JobHaulierInvoices> | null;
   /** The last change of status of the jobs in Billing, by shipment id (statusChangesOf - no entry: it never changed); null when the history could not be read. */
   statusChangedAt: ReadonlyMap<string, StatusChange> | null;
   /**
@@ -365,7 +368,7 @@ export function czkTotalOf(amounts: readonly MoneyAmount[], czk: CzkRates | null
 // ─── Signals ───────────────────────────────────────────────────
 
 /** The families of the money signals: the stable keys the Money tab's tiles narrow its cards by. */
-export const MONEY_SIGNAL_KINDS = ["margin", "not_invoiced", "unticked", "cost_after_billing", "accrual", "supplier_invoice", "cost_claim", "credit", "not_recharged"] as const;
+export const MONEY_SIGNAL_KINDS = ["margin", "not_invoiced", "unticked", "cost_after_billing", "accrual", "supplier_invoice", "haulier_invoice", "cost_claim", "credit", "not_recharged"] as const;
 export type MoneyKind = (typeof MONEY_SIGNAL_KINDS)[number];
 
 export interface MoneySignal extends CockpitSignal {
@@ -383,10 +386,13 @@ export const MONEY_RANK = {
   loss: 21,
   costAfterBillingAbove: 22,
   supplierInvoiceOverdue: 23,
+  haulierInvoiceOverdue: 23,
+  haulierInvoiceBlocked: 24,
   notInvoicedLate: 24,
   accrualLate: 25,
   costClaimOld: 26,
   chargeAfterInvoicing: 27,
+  haulierInvoiceToApproveDue: 28,
   // ATTENTION
   notInvoiced: 300,
   creditOwed: 301,
@@ -397,6 +403,7 @@ export const MONEY_RANK = {
   costsNoSelling: 314,
   costAfterBilling: 320,
   supplierInvoiceToApprove: 330,
+  haulierInvoiceToApprove: 331,
   supplierInvoiceRefused: 332,
   supplierInvoiceClaimed: 334,
   accrual: 340,
@@ -672,6 +679,23 @@ export function supplierInvoiceSignals(money: Pick<JobMoney, "supplierInvoices">
 }
 
 /**
+ * `haulier_invoice` (Council Outlay 16, D19): what the job's haulier invoices ask of a manager, judged by Trucking itself
+ * (its Managers → Money), so the two pages agree: overdue and blocked are URGENT, waiting for approval is ATTENTION,
+ * or URGENT when due in a few days.
+ */
+export function haulierInvoiceSignals(job: JobHaulierInvoices | undefined): MoneySignal[] {
+  if (!job) return [];
+  const words = (n: number, what: string) => (n === 1 ? `Haulier invoice ${what}` : `${n} haulier invoices ${what}`);
+  const out: MoneySignal[] = [];
+  if (job.overdue > 0) out.push(urgent(MONEY_RANK.haulierInvoiceOverdue, "haulier_invoice", words(job.overdue, "approved, overdue")));
+  if (job.blocked > 0) out.push(urgent(MONEY_RANK.haulierInvoiceBlocked, "haulier_invoice", words(job.blocked, "blocked by the VAT register check")));
+  if (job.toApproveUrgent > 0) out.push(urgent(MONEY_RANK.haulierInvoiceToApproveDue, "haulier_invoice", `${words(job.toApproveUrgent, "to approve")}, due soon`));
+  const waiting = job.toApprove - job.toApproveUrgent;
+  if (waiting > 0) out.push(attention(MONEY_RANK.haulierInvoiceToApprove, "haulier_invoice", words(waiting, "to approve")));
+  return out;
+}
+
+/**
  * `cost_claim`: the job's open cost claims older than MONEY_COST_CLAIM_DAYS days, as one tag with
  * what they claim per currency; URGENT when the oldest is older than MONEY_COST_CLAIM_URGENT_DAYS.
  * (An ACCEPTED claim with no credit note is not said: the claim does not store whether its credit
@@ -804,13 +828,13 @@ function jobCredit(jobId: string, input: Pick<OpsMoneyInput, "customerOf" | "cre
 /**
  * Every money signal of one job. A fact that is not known gives none. Of a job that reads
  * Invoiced (`input.invoicedIds`) only the rules about invoiced jobs speak: a loss, supplier
- * invoices after billing, estimates nobody invoiced, supplier invoices, cost claims, what was
- * not recharged, a charge added after invoicing and a credit owed - never the customer's credit,
+ * invoices after billing, estimates nobody invoiced, supplier and haulier invoices, cost claims,
+ * what was not recharged, a charge added after invoicing and a credit owed - never the customer's credit,
  * the other "not invoiced" rules or a selling line not ticked.
  */
 export function moneySignals(
   job: RuleJob & { id: string },
-  input: Pick<OpsMoneyInput, "invoicing" | "invoicedIds" | "customerOf" | "credit" | "creditRates" | "claims" | "statusChangedAt" | "holidays" | "now">,
+  input: Pick<OpsMoneyInput, "invoicing" | "invoicedIds" | "customerOf" | "credit" | "creditRates" | "claims" | "haulierInvoices" | "statusChangedAt" | "holidays" | "now">,
 ): MoneySignal[] {
   const today = businessDay(input.now);
   const money = input.invoicing?.get(job.id);
@@ -831,6 +855,7 @@ export function moneySignals(
           ...notRechargedSignals(money),
         ]
       : []),
+    ...haulierInvoiceSignals(input.haulierInvoices?.get(job.id)),
     ...costClaimSignals(claims, today),
     ...(closed ? [] : creditSignals(job, jobCredit(job.id, input))),
   ];
@@ -895,7 +920,7 @@ function knownOf(jobs: readonly Judged[], read: boolean): Known {
  * is missing (a supplier invoice count, a job's rate, since when a job is in Billing) is judged by
  * the rest and is not among them: `notKnown` names what it lacks.
  */
-export function signalsNotKnownOf(known: Known, input: Pick<OpsMoneyInput, "customerOf" | "credit" | "claims">): MoneyKind[] {
+export function signalsNotKnownOf(known: Known, input: Pick<OpsMoneyInput, "customerOf" | "credit" | "claims" | "haulierInvoices">): MoneyKind[] {
   const unread: Record<MoneyKind, boolean> = {
     margin: !known.lines,
     not_invoiced: !known.unbilled,
@@ -904,6 +929,7 @@ export function signalsNotKnownOf(known: Known, input: Pick<OpsMoneyInput, "cust
     cost_after_billing: !known.supplierInvoices || !known.invoices,
     accrual: !known.estimates,
     supplier_invoice: !known.supplierInvoices,
+    haulier_invoice: input.haulierInvoices === null,
     cost_claim: input.claims === null,
     credit: input.customerOf === null || input.credit === null,
     not_recharged: !known.lines,

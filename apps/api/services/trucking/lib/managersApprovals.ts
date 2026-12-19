@@ -1,3 +1,5 @@
+import { businessDay } from "../../../lib/businessDate";
+import { addWorkingDays } from "../../../lib/workingDays";
 import type { TruckingApprovalNote, TruckingApprovalQueue, TruckingApprovalRow, TruckingManagersApprovals } from "../interfaces/managers.interfaces";
 import type { TruckingEventAnswer } from "../schemas/truckingEvent.schema";
 
@@ -9,6 +11,26 @@ export const APPROVAL_QUEUES: readonly TruckingApprovalQueue[] = ["margin", "not
 
 /** How long an answer stays on the page and in the bell of the one it is for, as Sales' Company approval. */
 export const ANSWERED_SHOWN_DAYS = 30;
+
+/** An invoice is asked about once this many working days passed since it came in, and is urgent when due within so many. */
+const INVOICE_WAITS_WORKING_DAYS = 2;
+const INVOICE_DUE_WORKING_DAYS = 3;
+
+/** Whether `n` working days have passed since that day: the n-th one counts as passed. */
+export const waitedWorkingDays = (since: string, n: number, today: string, holidays: readonly string[]): boolean => addWorkingDays(since, n, holidays) <= today;
+
+/**
+ * How urgent a haulier invoice (or credit note) waiting for approval is: the one rule of the Approvals tab, the Money
+ * tab and Shipments → Managers → Money. A credit note has nothing to pay, so its due date does not press.
+ */
+export function invoiceApprovalLevel(i: { kind: string; dueDate: string | null; createdAt: string }, today: string, holidays: readonly string[]): "urgent" | "attention" | null {
+  if (i.kind === "INVOICE" && i.dueDate && i.dueDate <= addWorkingDays(today, INVOICE_DUE_WORKING_DAYS, holidays)) return "urgent";
+  return waitedWorkingDays(businessDay(new Date(i.createdAt)), INVOICE_WAITS_WORKING_DAYS, today, holidays) ? "attention" : null;
+}
+
+/** What a manager is asked to decide on an invoice: what holds it, else how far it is from the expected cost. */
+export const invoiceAsks = (i: { holdReasons: readonly string[]; difference: number; currency: string }): string =>
+  i.holdReasons.length ? i.holdReasons.join("; ") : `${Math.abs(i.difference).toLocaleString("en-GB")} ${i.currency} ${i.difference < 0 ? "below" : "above"} the expected cost`;
 
 export interface Answerer {
   userId: string;

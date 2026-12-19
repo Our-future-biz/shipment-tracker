@@ -1,8 +1,9 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
-import { customers, fx, invoicing } from "~encore/clients";
+import { customers, fx, invoicing, trucking } from "~encore/clients";
 import { addDays, businessDay } from "../../../lib/businessDate";
 import type { ShipmentsManagersMoney } from "../interfaces/interfaces";
+import type { JobHaulierInvoices } from "../../trucking/interfaces/haulierInvoice.interfaces";
 import { COCKPIT_JOB_LIMIT, COCKPIT_READS_AT_ONCE, MONEY_ANSWER_KEPT_MINUTES, MONEY_IDS_PER_CALL, MONEY_INVOICED_JOB_LIMIT, MONEY_INVOICED_LOOKBACK_DAYS } from "../lib/cockpitThresholds";
 import { INVOICED_STATUS } from "../lib/jobNumber";
 import {
@@ -55,6 +56,7 @@ import { cockpitUsers } from "./managersCockpitTeam.service";
 //                         answer does not hold most of Invoicing's connections - with the jobs' dates, so a job
 //                         whose rates are not fixed is valued as its Costs Breakdown shows it (Invoicing asks
 //                         fx's read that fixes nothing)
+//   Trucking              one call per MONEY_IDS_PER_CALL jobs: what their haulier invoices ask of a manager
 //   Customers' credit     one call per MONEY_IDS_PER_CALL customers, of the active jobs' customers
 //   today's ČNB rates     one call, after those: only when work not yet invoiced stands in another currency
 //                         than CZK, or a customer owes in another currency than its limit's
@@ -73,6 +75,7 @@ export const MONEY_NOT_KNOWN = {
   invoicing: "Invoicing: selling, costs and supplier invoices",
   credit: "customers' credit",
   claims: "cost claims",
+  haulierInvoices: "Trucking: haulier invoices",
   billingSince: "since when a job is in Billing",
   // Read only when something stands in another currency: without it nothing is converted or compared, and no currency is said to have no rate.
   rates: "today's ČNB rates",
@@ -180,6 +183,12 @@ async function invoicingMoney(jobs: readonly MoneyJob[], run: Limit): Promise<In
   return { byJob, notKnown: [...new Set(notKnown)] };
 }
 
+/** What the jobs' haulier invoices ask of a manager, as Trucking judges it: a job with nothing has no entry. */
+async function haulierInvoicesOf(shipmentIds: readonly string[], run: Limit): Promise<Map<string, JobHaulierInvoices>> {
+  const answers = await Promise.all(chunked(shipmentIds, MONEY_IDS_PER_CALL).map((chunk) => run(() => trucking._internalTruckingJobHaulierInvoices({ shipmentIds: chunk }))));
+  return new Map(answers.flatMap((a) => a.jobs).map((j) => [j.shipmentId, j]));
+}
+
 // ─── Customers' credit, today's rates ─────────────────────────────────────
 
 /** What the customers owe, by customer id: one call per MONEY_IDS_PER_CALL of them, none for none. */
@@ -236,11 +245,12 @@ async function readMoney(companyId: string, filters: MoneyScope, now: Date): Pro
 
   // Every statement and call from here on goes through the one limiter, in the order it is asked for.
   const run = readLimiter(COCKPIT_READS_AT_ONCE);
-  const [money, credit, claims, statusChanges] = await Promise.all([
+  const [money, credit, claims, statusChanges, haulierInvoices] = await Promise.all([
     part(MONEY_NOT_KNOWN.invoicing, () => invoicingMoney(asked, run)),
     part(MONEY_NOT_KNOWN.credit, () => customersCredit(customerIds, run)),
     part(MONEY_NOT_KNOWN.claims, () => run(() => shipmentClaimRepository.openCostClaimsByShipmentIds(companyId, ids))),
     part(MONEY_NOT_KNOWN.billingSince, () => run(() => shipmentAuditRepository.latestByShipmentIds(companyId, [{ fields: ["status"], shipmentIds: inBilling }]))),
+    part(MONEY_NOT_KNOWN.haulierInvoices, () => haulierInvoicesOf(ids, run)),
   ]);
 
   // Today's sheet is asked for once, and only when something stands in another currency: work not
@@ -264,6 +274,7 @@ async function readMoney(companyId: string, filters: MoneyScope, now: Date): Pro
     credit,
     creditRates: sheet?.rates ?? null,
     claims: claims && moneyClaimsOf(claims),
+    haulierInvoices,
     statusChangedAt: statusChanges && statusChangesOf(statusChanges),
     czk,
     userEmails,
@@ -273,6 +284,7 @@ async function readMoney(companyId: string, filters: MoneyScope, now: Date): Pro
       ...(money ? money.notKnown : [MONEY_NOT_KNOWN.invoicing]),
       ...(credit ? [] : [MONEY_NOT_KNOWN.credit]),
       ...(claims ? [] : [MONEY_NOT_KNOWN.claims]),
+      ...(haulierInvoices ? [] : [MONEY_NOT_KNOWN.haulierInvoices]),
       ...(statusChanges ? [] : [MONEY_NOT_KNOWN.billingSince]),
       ...(ratesUnread ? [MONEY_NOT_KNOWN.rates] : []),
       ...(users ? [] : [MONEY_NOT_KNOWN.users]),
@@ -287,7 +299,7 @@ async function readMoney(companyId: string, filters: MoneyScope, now: Date): Pro
   };
   // Whole: every part read, every job answered by Invoicing, the rates read where they were needed, the users and the holidays known.
   const whole =
-    !!money && money.notKnown.length === 0 && ids.every((id) => money.byJob.has(id)) && !!credit && !ratesUnread && !!claims && !!statusChanges && users !== null && uploaded !== null && !!owed;
+    !!money && money.notKnown.length === 0 && ids.every((id) => money.byJob.has(id)) && !!credit && !ratesUnread && !!claims && !!haulierInvoices && !!statusChanges && users !== null && uploaded !== null && !!owed;
   return { facts, whole };
 }
 

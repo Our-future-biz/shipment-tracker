@@ -10,7 +10,7 @@ import { exceptionLineText } from "../lib/avizaceRules";
 import { BEFORE_PICKUP, lastPricedBy, OWN_MARGIN, ownMargin, setsPrice } from "../lib/consignmentRules";
 import { czHolidays } from "../lib/czHolidays";
 import { formatDay } from "../lib/format";
-import { ANSWERED_SHOWN_DAYS, approvalCounts, approvalRow, noteFor, sortedRows, type Answerer, type WaitingItem } from "../lib/managersApprovals";
+import { ANSWERED_SHOWN_DAYS, approvalCounts, approvalRow, invoiceApprovalLevel, invoiceAsks, noteFor, sortedRows, type Answerer, type WaitingItem } from "../lib/managersApprovals";
 import { isManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { approvalNoteRepository, type ApprovalNoteRecord } from "../repositories/approvalNote.repository";
@@ -31,9 +31,6 @@ import { tripService } from "./trip.service";
 // that cannot be read is null and named, never an empty one (D29).
 
 const MAX_NOTE = 500;
-/** An invoice is asked about after this many working days, and is urgent when due within so many. */
-const INVOICE_WAITS_WORKING_DAYS = 2;
-const INVOICE_DUE_WORKING_DAYS = 3;
 /** A buy price that starts within so many working days is asked about; one whose day has passed is urgent. */
 const PRICE_STARTS_WORKING_DAYS = 5;
 
@@ -187,25 +184,20 @@ class TruckingManagersApprovalsService {
   private async invoices(actor: Actor, days: Days, notKnown: string[]): Promise<WaitingItem[]> {
     const { waiting, claimsRead } = await haulierInvoiceService.waitingForApproval(actor);
     if (!claimsRead) notKnown.push(NOT_READ.claims);
-    const dueSoon = addWorkingDays(days.today, INVOICE_DUE_WORKING_DAYS, days.holidays);
-    return waiting.map(({ invoice: i, first, refusalFor }) => {
-      const reasons = i.holdReasons.length ? i.holdReasons.join("; ") : `${Math.abs(i.difference).toLocaleString("en-GB")} ${i.currency} ${i.difference < 0 ? "below" : "above"} the expected cost`;
-      const waits = addWorkingDays(businessDay(new Date(i.createdAt)), INVOICE_WAITS_WORKING_DAYS, days.holidays) <= days.today;
-      return {
-        id: `invoice:${i.id}`,
-        ref: i.invoiceNumber,
-        who: i.haulierName,
-        text: `${i.kind === "CREDIT_NOTE" ? "Credit note" : "Invoice"}: ${reasons}${i.dueDate ? ` · due ${formatDay(i.dueDate)}` : ""}`,
-        by: i.createdBy,
-        since: i.createdAt,
-        level: i.kind === "INVOICE" && i.dueDate && i.dueDate <= dueSoon ? "urgent" : waits ? "attention" : null,
-        note: null,
-        amount: { value: i.totalNet, currency: i.currency },
-        href: `/trucking/haulier-invoices/${i.id}`,
-        first,
-        refusalFor,
-      };
-    });
+    return waiting.map(({ invoice: i, first, refusalFor }) => ({
+      id: `invoice:${i.id}`,
+      ref: i.invoiceNumber,
+      who: i.haulierName,
+      text: `${i.kind === "CREDIT_NOTE" ? "Credit note" : "Invoice"}: ${invoiceAsks(i)}${i.dueDate ? ` · due ${formatDay(i.dueDate)}` : ""}`,
+      by: i.createdBy,
+      since: i.createdAt,
+      level: invoiceApprovalLevel(i, days.today, days.holidays),
+      note: null,
+      amount: { value: i.totalNet, currency: i.currency },
+      href: `/trucking/haulier-invoices/${i.id}`,
+      first,
+      refusalFor,
+    }));
   }
 
   private async hauliers(companyId: string, inWork: JudgedInWork | null, days: Days, nameOf: ReadonlyMap<string, string>): Promise<WaitingItem[]> {

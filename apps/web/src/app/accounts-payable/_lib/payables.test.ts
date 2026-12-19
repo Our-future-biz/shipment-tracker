@@ -30,6 +30,7 @@ import {
   rowMarks,
   statusChip,
   supplierOptions,
+  payableTileHints,
   tabCount,
   type PayableExpected,
   type PayableHaulier,
@@ -96,6 +97,7 @@ const haulier = (over: Partial<PayableHaulier> = {}): PayableHaulier => ({
   claimed: 0,
   refs: ["TCZ2026000022"],
   daysOverdue: 0,
+  paymentTracked: true,
   payReasons: [],
   kind: "INVOICE",
   creditsInvoiceNumber: "",
@@ -165,6 +167,18 @@ describe("tabs", () => {
     expect(tabCount("to_pay", counts, hs)).toBe(3);
     expect(tabCount("to_approve", counts, hs)).toBe(3);
     expect(tabCount("expected", counts, hs)).toBe(9);
+  });
+
+  it("says Trucking's part under the To pay and Overdue tiles, never 'none overdue' beside an overdue haulier invoice (Council Outlay 16, F7)", () => {
+    const counts = { all: 0, toPay: 0, overdue: 0, toApprove: 0, refused: 0, claimed: 0, paid: 0, expected: 0 };
+    const late = haulier({ id: "h-2", daysOverdue: 9 });
+    const hints = (invoices: PayableHaulier[], over: Partial<typeof counts> = {}, overdue: { currency: string; amount: number }[] = [], status: "included" | "unavailable" = "included") => payableTileHints({ ...counts, ...over }, overdue, { status, invoices });
+    expect(hints([haulier(), late])).toEqual({ toPay: "0 approved + 2 from Trucking · without VAT · Trucking's not in this sum", overdue: "1 from Trucking" });
+    // One that may have been paid before payments were noted is not to pay, as in Trucking.
+    expect(hints([haulier({ paymentTracked: false })]).toPay).toBe("0 approved · without VAT");
+    expect(hints([])).toEqual({ toPay: "0 approved · without VAT", overdue: "none overdue" });
+    expect(hints([late], { overdue: 1 }, [{ currency: "EUR", amount: 100 }]).overdue).toMatch(/EUR · 1 from Trucking$/);
+    expect(hints([], {}, [], "unavailable").overdue).toBe("Trucking's not read");
   });
 
   it("places haulier invoices among the others by their issue day, newest first", () => {

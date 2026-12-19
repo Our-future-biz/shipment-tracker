@@ -1,5 +1,5 @@
 import type { HaulierDetail } from "@/hooks/useTrucking";
-import type { HaulierCreditNoteRequest, HaulierInvoice, HaulierInvoiceLine, HaulierInvoiceStatus, InvoiceCandidate } from "@/hooks/useTruckingMoney";
+import type { HaulierCreditNoteRequest, HaulierInvoice, HaulierInvoiceLine, HaulierInvoiceStatus, HaulierInvoiceView, InvoiceCandidate } from "@/hooks/useTruckingMoney";
 import { bankAccountProblem, isCzechAccount, isPublishedAccount, normaliseBankAccount } from "./bankAccounts";
 import type { StatusChip } from "./consignments";
 import { formatMoney } from "./tariffs";
@@ -25,6 +25,16 @@ export const INVOICE_STATUS_CHIP: Record<HaulierInvoiceStatus, StatusChip> = {
  * the form refuses. The database still allows both.
  */
 export const INVOICE_STATUS_ORDER: HaulierInvoiceStatus[] = ["BLOCKED", "NEEDS_APPROVAL", "APPROVED", "REJECTED"];
+
+/** The approved invoices the list is narrowed to besides a status (?view=); counted on the server as the statuses are. */
+export const INVOICE_VIEWS: { key: HaulierInvoiceView; label: string; hint: string }[] = [
+  { key: "toPay", label: "To pay", hint: "Approved invoices not paid yet. Those approved before payments were noted here are left out: they may have been paid" },
+  { key: "overdue", label: "Overdue", hint: "Approved, not paid, and past our due date" },
+  { key: "notInPohoda", label: "Not in Pohoda", hint: "Approved, and gone to Pohoda neither in an export nor by hand" },
+];
+
+/** "9 days overdue"; "" when it is not. */
+export const overdueText = (inv: Pick<HaulierInvoice, "daysOverdue">): string => (inv.daysOverdue > 0 ? `${inv.daysOverdue} day${inv.daysOverdue === 1 ? "" : "s"} overdue` : "");
 
 export const TARGET_KIND_LABELS: Record<InvoiceCandidate["kind"], string> = { TRIP: "Trip", PARTNER_LEG: "Partner delivery" };
 

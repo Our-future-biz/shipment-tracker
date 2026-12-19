@@ -7,10 +7,11 @@ const holidays = vi.hoisted(() => ({ _internalHolidaysCzNational: vi.fn() }));
 const customers = vi.hoisted(() => ({ _internalCustomerCreditFacts: vi.fn() }));
 const fx = vi.hoisted(() => ({ fxRatesOn: vi.fn() }));
 const invoicing = vi.hoisted(() => ({ _internalOperationsMoney: vi.fn(), _internalCreditOwedShipments: vi.fn() }));
+const trucking = vi.hoisted(() => ({ _internalTruckingJobHaulierInvoices: vi.fn() }));
 const team = vi.hoisted(() => ({ cockpitUsers: vi.fn(), teamFacts: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
-vi.mock("~encore/clients", () => ({ holidays, customers, fx, invoicing }));
+vi.mock("~encore/clients", () => ({ holidays, customers, fx, invoicing, trucking }));
 // The cockpit's own readers are not asked by the Money tab: only its jobs, users and holidays are shared (cockpitJobsRead).
 vi.mock("../../services/managersCockpitExtra.service", () => ({ extraSignals: vi.fn() }));
 vi.mock("../../services/managersCockpitTeam.service", () => team);
@@ -125,6 +126,7 @@ beforeEach(() => {
   givenJobs([]);
   claims.openCostClaimsByShipmentIds.mockResolvedValue([]);
   history.latestByShipmentIds.mockResolvedValue([]);
+  trucking._internalTruckingJobHaulierInvoices.mockResolvedValue({ jobs: [] });
   holidays._internalHolidaysCzNational.mockResolvedValue({ dates: [] });
   customers._internalCustomerCreditFacts.mockResolvedValue({ customers: [] });
   invoicing._internalCreditOwedShipments.mockResolvedValue({ shipmentIds: [] });
@@ -650,5 +652,20 @@ describe("how many reads a Money answer holds at once", () => {
     // The four parts start together, each a statement or a call of its own.
     expect(most).toBe(4);
     expect(customers._internalCustomerCreditFacts).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the jobs' haulier invoices", () => {
+  it("are asked of Trucking for every job read, and named - their tile not known - when it does not answer", async () => {
+    givenJobs([row(1), row(2, { invoicingStatus: "Invoiced" })]);
+    trucking._internalTruckingJobHaulierInvoices.mockResolvedValue({ jobs: [{ shipmentId: "id-1", overdue: 1, blocked: 0, toApprove: 0, toApproveUrgent: 0 }] });
+    const a = await managersMoneyService.money(COMPANY, EVERYONE, NOW);
+    expect(trucking._internalTruckingJobHaulierInvoices.mock.calls[0]![0].shipmentIds.sort()).toEqual(["id-1", "id-2"]);
+    expect(a.tiles.signals.haulier_invoice).toBe(1);
+    forgetMoneyAnswers();
+    trucking._internalTruckingJobHaulierInvoices.mockRejectedValue(new Error("down"));
+    const b = await managersMoneyService.money(COMPANY, EVERYONE, NOW);
+    expect(b.notKnown).toEqual([MONEY_NOT_KNOWN.haulierInvoices]);
+    expect(b.tiles.signalsNotKnown).toEqual(["haulier_invoice"]);
   });
 });

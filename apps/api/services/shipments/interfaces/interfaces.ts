@@ -1980,7 +1980,7 @@ export interface MoneyAmount {
 export interface OpsMoneyTag {
   text: string;
   urgent: boolean;
-  /** margin | not_invoiced | unticked | cost_after_billing | accrual | supplier_invoice | cost_claim | credit | not_recharged */
+  /** margin | not_invoiced | unticked | cost_after_billing | accrual | supplier_invoice | haulier_invoice | cost_claim | credit | not_recharged */
   kind: string;
 }
 

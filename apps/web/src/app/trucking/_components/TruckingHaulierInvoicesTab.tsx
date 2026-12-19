@@ -13,9 +13,9 @@ import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
 import { ListCapNotice } from "@/components/ListCapNotice";
 import { formatDate } from "@/lib/date";
 import { useToast } from "@/lib/toast";
-import { useCreateHaulierInvoice, useHaulierInvoices, type HaulierInvoice, type HaulierInvoiceStatus } from "@/hooks/useTruckingMoney";
+import { useCreateHaulierInvoice, useHaulierInvoices, type HaulierInvoice } from "@/hooks/useTruckingMoney";
 import { BTN_PRIMARY, CHIP, CHIP_ON, LINK, REF } from "@/styles/ui";
-import { INVOICE_STATUS_CHIP, INVOICE_STATUS_ORDER, differenceText, haulierInvoiceHref } from "../_lib/haulierInvoices";
+import { INVOICE_STATUS_CHIP, INVOICE_STATUS_ORDER, INVOICE_VIEWS, differenceText, haulierInvoiceHref, overdueText } from "../_lib/haulierInvoices";
 import { formatMoney } from "../_lib/tariffs";
 import { HaulierInvoiceEntryModal } from "../haulier-invoices/_components/HaulierInvoiceEntryModal";
 import { TruckingStatusChip } from "./TruckingStatusChip";
@@ -60,7 +60,21 @@ const COLUMNS: AppGridColumn<HaulierInvoice>[] = [
       ),
   },
   { key: "issue", title: "Issued", text: (i) => formatDate(i.issueDate), sorter: (a, b) => byText(a.issueDate, b.issueDate) },
-  { key: "due", title: "Due", text: (i) => formatDate(i.dueDate), sorter: (a, b) => byText(a.dueDate ?? "9999", b.dueDate ?? "9999"), render: (_, i) => formatDate(i.dueDate) || dash },
+  {
+    key: "due",
+    title: "Due",
+    text: (i) => [formatDate(i.dueDate), overdueText(i)].filter(Boolean).join(" · "),
+    sorter: (a, b) => byText(a.dueDate ?? "9999", b.dueDate ?? "9999"),
+    render: (_, i) =>
+      i.daysOverdue > 0 ? (
+        <span className="inline-flex flex-col">
+          {formatDate(i.dueDate)}
+          <span className="text-[11px] font-semibold text-red-600">{overdueText(i)}</span>
+        </span>
+      ) : (
+        formatDate(i.dueDate) || dash
+      ),
+  },
   { key: "net", title: "Net", text: (i) => formatMoney(i.totalNet, i.currency), sorter: (a, b) => a.totalNet - b.totalNet },
   { key: "gross", title: "Gross", text: (i) => formatMoney(i.totalGross, i.currency), sorter: (a, b) => a.totalGross - b.totalGross, defaultVisible: false },
   {
@@ -95,8 +109,28 @@ const COLUMNS: AppGridColumn<HaulierInvoice>[] = [
   { key: "created", title: "Entered", text: (i) => `${pragueDate(i.createdAt)}${i.createdBy ? ` · ${i.createdBy}` : ""}`, sorter: (a, b) => byText(a.createdAt, b.createdAt) },
 ];
 
-// The invoices hauliers sent us, matched against their trips and partner deliveries. Status chips
-// filter (?status=, on the server) with the server's counts over every invoice; Enter invoice opens
+interface FilterChipProps {
+  label: string;
+  hint: string;
+  /** Null while loading */
+  count: number | null;
+  /** Red while it counts something */
+  danger: boolean;
+  on: boolean;
+  onToggle: () => void;
+}
+
+const FilterChip = ({ label, hint, count, danger, on, onToggle }: FilterChipProps) => (
+  <Tooltip title={hint} mouseEnterDelay={0.4}>
+    <button type="button" aria-pressed={on} onClick={onToggle} className={`${CHIP} ${on ? CHIP_ON : ""}`}>
+      {label}
+      <span className={`font-bold tabular-nums ${danger && count ? "text-red-600" : on ? "text-indigo-700" : "text-slate-900"}`}>{count ?? "—"}</span>
+    </button>
+  </Tooltip>
+);
+
+// The invoices hauliers sent us, matched against their trips and partner deliveries. Status and view chips
+// filter (?status= or ?view=, on the server) with the server's counts over every invoice; Enter invoice opens
 // the entry dialog; a row opens the invoice.
 export const TruckingHaulierInvoicesTab = () => {
   const router = useRouter();
@@ -104,16 +138,19 @@ export const TruckingHaulierInvoicesTab = () => {
   const searchParams = useSearchParams();
   const toast = useToast();
   const status = INVOICE_STATUS_ORDER.find((s) => s === searchParams.get("status")) ?? null;
-  const { invoices, counts, cap, isLoading, isError } = useHaulierInvoices({ status: status ?? undefined });
+  const view = status ? null : (INVOICE_VIEWS.find((v) => v.key === searchParams.get("view"))?.key ?? null);
+  const { invoices, counts, views, cap, isLoading, isError } = useHaulierInvoices({ status: status ?? undefined, view: view ?? undefined });
   const { create } = useCreateHaulierInvoice();
   const [entryOpen, setEntryOpen] = useState(false);
   const [pohodaOpen, setPohodaOpen] = useState(false);
   const { user } = useAuth();
 
-  const handleStatus = (next: HaulierInvoiceStatus | null) => {
+  /** One filter at a time: a status or a view; null shows every invoice. */
+  const narrow = (by: "status" | "view", value: string | null) => {
     const params = new URLSearchParams(searchParams.toString());
-    if (next) params.set("status", next);
-    else params.delete("status");
+    params.delete("status");
+    params.delete("view");
+    if (value) params.set(by, value);
     router.replace(`${pathname}?${params.toString()}`, { scroll: false });
   };
 
@@ -123,25 +160,28 @@ export const TruckingHaulierInvoicesTab = () => {
         subHeader={
           <>
             <div role="group" aria-label="Status filters" className="mt-3 flex flex-wrap gap-2">
-              {INVOICE_STATUS_ORDER.map((s) => {
-                const on = status === s;
-                const chip = INVOICE_STATUS_CHIP[s];
-                const n = counts ? counts[s] : null;
-                const danger = (s === "BLOCKED" || s === "NEEDS_APPROVAL") && !!n;
-                return (
-                  <Tooltip key={s} title={chip.hint} mouseEnterDelay={0.4}>
-                    <button
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => handleStatus(on ? null : s)}
-                      className={`${CHIP} ${on ? CHIP_ON : ""}`}
-                    >
-                      {chip.label}
-                      <span className={`font-bold tabular-nums ${danger ? "text-red-600" : on ? "text-indigo-700" : "text-slate-900"}`}>{n ?? "—"}</span>
-                    </button>
-                  </Tooltip>
-                );
-              })}
+              {INVOICE_STATUS_ORDER.map((s) => (
+                <FilterChip
+                  key={s}
+                  label={INVOICE_STATUS_CHIP[s].label}
+                  hint={INVOICE_STATUS_CHIP[s].hint}
+                  count={counts ? counts[s] : null}
+                  danger={s === "BLOCKED" || s === "NEEDS_APPROVAL"}
+                  on={status === s}
+                  onToggle={() => narrow("status", status === s ? null : s)}
+                />
+              ))}
+              {INVOICE_VIEWS.map((v) => (
+                <FilterChip
+                  key={v.key}
+                  label={v.label}
+                  hint={v.hint}
+                  count={views ? views[v.key] : null}
+                  danger={v.key === "overdue"}
+                  on={view === v.key}
+                  onToggle={() => narrow("view", view === v.key ? null : v.key)}
+                />
+              ))}
             </div>
             {cap && (
               <div className="mt-3">
@@ -158,8 +198,8 @@ export const TruckingHaulierInvoicesTab = () => {
         onRowClick={(i) => router.push(haulierInvoiceHref(i.id))}
         storageKey="trucking:haulier-invoices:v1"
         exportFilePrefix="haulier-invoices"
-        resetKey={status ?? ""}
-        emptyText={isLoading ? LOADING_TEXT : isError ? "The haulier invoices could not be loaded." : status ? "No invoices with this status." : "No haulier invoices yet. Enter one when it arrives."}
+        resetKey={status ?? view ?? ""}
+        emptyText={isLoading ? LOADING_TEXT : isError ? "The haulier invoices could not be loaded." : status || view ? "No invoices with this filter." : "No haulier invoices yet. Enter one when it arrives."}
         actions={
           <span className="flex items-center gap-2">
             {/* The approved ones to the accounts (Owl Council 3, D13): a manager. */}

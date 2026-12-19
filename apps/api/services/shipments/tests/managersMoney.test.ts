@@ -39,6 +39,7 @@ import {
   percentText,
   releaseDue,
   statusChangesOf,
+  haulierInvoiceSignals,
   supplierInvoiceSignals,
   untickedSignals,
   type CustomerCredit,
@@ -184,6 +185,7 @@ const answer = (jobs: OpsCockpitJob[], over: Partial<OpsMoneyInput> = {}) =>
     credit: new Map(),
     creditRates: null,
     claims: new Map(),
+    haulierInvoices: new Map(),
     statusChangedAt: new Map(),
     czk: { rates: { EUR: 25, USD: 22 }, label: LABEL },
     userEmails: new Set(["jan@firma.cz", "eva@firma.cz"]),
@@ -594,6 +596,7 @@ describe("estimates with no supplier invoice", () => {
         credit: new Map(),
         creditRates: null,
         claims: new Map(),
+        haulierInvoices: new Map(),
         statusChangedAt: null,
         holidays: [],
         now: NOW,
@@ -849,7 +852,7 @@ describe("not recharged", () => {
 
 describe("the ranks", () => {
   it("keeps the URGENT money signals within 20-29 and the ATTENTION ones within 300-399", () => {
-    const urgentKeys = ["creditReleaseDue", "loss", "costAfterBillingAbove", "supplierInvoiceOverdue", "notInvoicedLate", "accrualLate", "costClaimOld", "chargeAfterInvoicing"];
+    const urgentKeys = ["creditReleaseDue", "loss", "costAfterBillingAbove", "supplierInvoiceOverdue", "notInvoicedLate", "accrualLate", "costClaimOld", "chargeAfterInvoicing", "haulierInvoiceOverdue", "haulierInvoiceBlocked", "haulierInvoiceToApproveDue"];
     for (const [key, rank] of Object.entries(MONEY_RANK)) {
       if (urgentKeys.includes(key)) expect(rank >= 20 && rank <= 29, key).toBe(true);
       else expect(rank >= 300 && rank <= 399, key).toBe(true);
@@ -865,6 +868,7 @@ describe("one job's money signals", () => {
     credit: new Map(),
     creditRates: null,
     claims: new Map(),
+    haulierInvoices: new Map(),
     statusChangedAt: new Map(),
     holidays: [],
     now: NOW,
@@ -1379,5 +1383,26 @@ describe("the Money tab", () => {
     expect(answer([j], over).attention.total).toBe(1);
     const off = answer([j], { ...over, holidays: ["2026-11-13", "2026-11-16"], capped: true, holidaysKnown: false });
     expect(off).toMatchObject({ capped: true, holidaysKnown: false, attention: { total: 0 } });
+  });
+});
+
+describe("the haulier invoices of a job (Council Outlay 16, D19)", () => {
+  const asked = (over: object) => ({ shipmentId: "a", overdue: 0, blocked: 0, toApprove: 0, toApproveUrgent: 0, ...over });
+
+  it("say what Trucking judged: overdue, blocked and due soon are URGENT, only waiting is ATTENTION", () => {
+    expect(haulierInvoiceSignals(undefined)).toEqual([]);
+    expect(words(haulierInvoiceSignals(asked({ overdue: 1, blocked: 2, toApprove: 3, toApproveUrgent: 1 })))).toEqual([
+      ["URGENT", "Haulier invoice approved, overdue"],
+      ["URGENT", "2 haulier invoices blocked by the VAT register check"],
+      ["URGENT", "Haulier invoice to approve, due soon"],
+      ["ATTENTION", "2 haulier invoices to approve"],
+    ]);
+  });
+
+  it("are counted on a job that reads Invoiced too, and are not known - never 0 - when Trucking could not be asked", () => {
+    const j = job();
+    const a = answer([j], { invoicedIds: new Set([j.id]), haulierInvoices: new Map([[j.id, asked({ shipmentId: j.id, overdue: 1 })]]) });
+    expect(a.tiles.signals.haulier_invoice).toBe(1);
+    expect(answer([j], { haulierInvoices: null }).tiles.signalsNotKnown).toEqual(["haulier_invoice"]);
   });
 });

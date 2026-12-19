@@ -94,6 +94,11 @@ export interface HaulierInvoice {
   /** When it was paid (YYYY-MM-DD), who noted it and when; null while unpaid. Only an approved invoice is paid. */
   payment: { paidOn: string; byName: string; at: string } | null;
   /**
+   * Days past our due date today, of an approved invoice we still owe; 0 = not overdue. A credit note has nothing to
+   * pay, and one whose payment is not tracked here may have been paid: neither is ever overdue.
+   */
+  daysOverdue: number;
+  /**
    * False for an approved invoice not paid here that was approved before payments were noted in this system
    * (Council Review 5, K2): it may have been paid already, so What we owe lists it apart instead of counting it.
    */
@@ -116,6 +121,32 @@ export interface HaulierInvoicePermissions {
    * Null when none of these stops them; a block or hold of the document itself is in blockReasons / holdReasons.
    */
   approveRefusal: string | null;
+}
+
+/**
+ * What the list can be narrowed to besides a status (Council Outlay 16, step 5), always approved ones. toPay: invoices
+ * we still owe; overdue: those past our due date; notInPohoda: documents that never went to Pohoda.
+ */
+export type HaulierInvoiceView = "toPay" | "overdue" | "notInPohoda";
+
+/** How many invoices are in each view, over every invoice. */
+export interface HaulierInvoiceViewCounts {
+  toPay: number;
+  overdue: number;
+  notInPohoda: number;
+}
+
+/** What Trucking's haulier invoices ask of a manager on one job, as Trucking → Managers → Money judges them (Council Outlay 16, D19). */
+export interface JobHaulierInvoices {
+  shipmentId: string;
+  /** Approved, not paid and past our due date */
+  overdue: number;
+  /** Fail the VAT register check: nobody can approve them until that is put right */
+  blocked: number;
+  /** Waiting for approval long enough to be asked about, or due soon */
+  toApprove: number;
+  /** …of those, due so soon that it is urgent */
+  toApproveUrgent: number;
 }
 
 /** How many invoices are in each status, over every invoice (an open one's status as worked out now). */
@@ -250,6 +281,10 @@ export interface HaulierInvoiceFact {
   /** YYYY-MM-DD; null while unpaid */
   paidOn: string | null;
   paidBy: string;
+  /** False for an approved invoice from before payments were noted here: it may have been paid */
+  paymentTracked: boolean;
+  /** Days past our due date, as Trucking shows it: only an approved invoice we still owe */
+  daysOverdue: number;
   /** What its lines claim against the haulier, in all (0 if nothing) */
   claimed: number;
   /** The trips (LCZ…) and partner deliveries (TCZ…) its lines bill */

@@ -29,11 +29,14 @@ export interface CockpitTileLook {
   plain: string;
 }
 
+/** On a phone a long tile wraps instead of running off the screen. */
+const WRAPS = "max-w-full !h-auto min-h-8 !whitespace-normal text-left";
+
 /** The look of Sales → Managers, the app's button: what a new page takes. */
 const COCKPIT_TILE_LOOK: CockpitTileLook = {
-  link: `${BTN} !text-slate-700 hover:!text-slate-900`,
+  link: `${BTN} ${WRAPS} !text-slate-700 hover:!text-slate-900`,
   // The same box without what says "click me".
-  plain: `${BTN} !text-slate-700 !cursor-default hover:!bg-white`,
+  plain: `${BTN} ${WRAPS} !text-slate-700 !cursor-default hover:!bg-white`,
 };
 
 /**

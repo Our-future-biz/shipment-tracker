@@ -22,6 +22,15 @@ import { deliverDue } from "./truckingOutbox.service";
 const MONTHS_BACK = 12;
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
+/** A month not closed yet. The amounts are in CZK: the internal tariff's currency. */
+export interface OpenInternalMonth {
+  month: string;
+  charges: number;
+  amount: number;
+  /** Charges no Internal tariff priced, not reversed since: the month cannot be closed with them */
+  notPriced: number;
+}
+
 class InternalMonthService {
   async list(actor: Actor): Promise<InternalMonth[]> {
     const months = monthsBack(monthOf(new Date()), MONTHS_BACK);
@@ -38,6 +47,21 @@ class InternalMonthService {
         statements.filter((s) => s.month === m),
       ),
     );
+  }
+
+  /** The months of the list that have charges and are not closed, oldest first: what they come to and how many charges still wait for a price. */
+  async open(companyId: string, now: Date): Promise<OpenInternalMonth[]> {
+    const months = monthsBack(monthOf(now), MONTHS_BACK);
+    const [charges, closed] = await Promise.all([internalRepository.chargesForMonths(companyId, months), internalRepository.closedMonths(companyId, months)]);
+    const reversed = await internalRepository.reversedAmong(companyId, charges.filter((c) => c.notPriced).map((c) => c.id));
+    return months
+      .filter((m) => !closed.some((x) => x.month === m))
+      .map((month) => {
+        const own = charges.filter((c) => c.month === month);
+        return { month, charges: own.length, amount: Math.round(own.reduce((n, c) => n + c.amount, 0) * 100) / 100, notPriced: own.filter((c) => c.notPriced && !reversed.has(c.id)).length };
+      })
+      .filter((m) => m.charges > 0)
+      .sort((a, b) => a.month.localeCompare(b.month));
   }
 
   async charges(actor: Actor, month: unknown): Promise<InternalCharge[]> {

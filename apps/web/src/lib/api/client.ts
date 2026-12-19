@@ -6139,6 +6139,7 @@ export namespace trucking {
             this.truckingBell = this.truckingBell.bind(this)
             this.truckingBellRead = this.truckingBellRead.bind(this)
             this.truckingManagersApprovals = this.truckingManagersApprovals.bind(this)
+            this.truckingManagersMoney = this.truckingManagersMoney.bind(this)
             this.truckingApprovalNoteGet = this.truckingApprovalNoteGet.bind(this)
             this.truckingApprovalNoteSave = this.truckingApprovalNoteSave.bind(this)
             this.truckingMyContact = this.truckingMyContact.bind(this)
@@ -6771,6 +6772,7 @@ export namespace trucking {
             const query = makeRecord<string, string | string[]>({
                 haulierCustomerId: params.haulierCustomerId,
                 status:            params.status === undefined ? undefined : String(params.status),
+                view:              params.view === undefined ? undefined : String(params.view),
             })
 
             // Now make the actual call to the API
@@ -7046,6 +7048,15 @@ export namespace trucking {
         public async truckingManagersApprovals(): Promise<{ approvals: interfaces.TruckingManagersApprovals }> {
             const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-approvals`)
             return await resp.json() as { approvals: interfaces.TruckingManagersApprovals }
+        }
+
+        /**
+         * Trucking → Managers, the Money tab: what Trucking's money needs from a manager. Superadmins, admins and managers.
+         */
+        public async truckingManagersMoney(params: { signal?: string }): Promise<{ money: interfaces.TruckingManagersMoney }> {
+            const query = makeRecord<string, string | string[]>({ signal: params.signal })
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-money`, undefined, {query})
+            return await resp.json() as { money: interfaces.TruckingManagersMoney }
         }
 
         /**
@@ -11848,6 +11859,10 @@ export namespace controllers {
 
     export interface HaulierInvoiceListRequest {
         status?: interfaces.HaulierInvoiceStatus
+        /**
+         * Instead of a status: invoices to pay, overdue ones, or documents that never went to Pohoda
+         */
+        view?: interfaces.HaulierInvoiceView
         haulierCustomerId?: string
     }
 
@@ -11859,7 +11874,7 @@ export namespace controllers {
         listed: number
 
         /**
-         * How many invoices the status and haulier match, listed or not
+         * How many invoices the status or view, and haulier match, listed or not
          */
         total: number
 
@@ -11872,6 +11887,11 @@ export namespace controllers {
          * Every status counted over all the haulier's (or all) invoices, not only those listed
          */
         counts: interfaces.HaulierInvoiceCounts
+
+        /**
+         * Every view counted the same way
+         */
+        views: interfaces.HaulierInvoiceViewCounts
     }
 
     export interface HaulierInvoicePaidRequest {
@@ -20171,6 +20191,106 @@ export namespace interfaces {
         at: string;
     }
 
+    /** An amount in its own currency: amounts of different currencies are never added. */
+    export interface TruckingMoneyAmount {
+      currency: "CZK" | "EUR";
+      amount: number;
+    }
+
+    /** The signal tiles of the Money tab; each narrows its two cards (?signal=). */
+    export type TruckingMoneySignal = "overdue" | "dueSoon" | "blocked" | "toApprove" | "creditOwed" | "exceptionCharged" | "repriced" | "internalMonth" | "monthEnd" | "notInPohoda";
+
+    export interface TruckingMoneyTag {
+      text: string;
+      urgent: boolean;
+      kind: TruckingMoneySignal;
+    }
+
+    /** One thing about money that needs someone: an invoice, an exception, a trip or a month. */
+    export interface TruckingMoneyRow {
+      /** Unique on the page */
+      id: string;
+      /** "FV 2026/0070", "TCZ2026000001", "December 2026" */
+      ref: string;
+      /** The haulier or the customer it is about; "" when neither */
+      who: string;
+      /** What more there is to know: when it is due, why it may not be paid yet; "" when nothing */
+      note: string;
+      amount: TruckingMoneyAmount | null;
+      /** The record the row opens */
+      href: string;
+      /** The urgent ones first */
+      tags: TruckingMoneyTag[];
+    }
+
+    export interface TruckingMoneyList {
+      /** Every row of the card, also those past the limit */
+      total: number;
+      rows: TruckingMoneyRow[];
+    }
+
+    /** How many, and what they come to per currency. */
+    export interface TruckingMoneyFigure {
+      count: number;
+      sums: TruckingMoneyAmount[];
+    }
+
+    /** The haulier costs to accrue for a month, as Reports → Month-end works them out, by where the haulier's invoice stands. */
+    export interface TruckingMoneyMonthEnd {
+      /** "2026-12": the month being closed - the last one in the first 3 working days of a month, else this one */
+      month: string;
+      /** The last 3 or the first 3 working days of a month */
+      closing: boolean;
+      noInvoice: TruckingMoneyFigure;
+      /** An invoice is in and waits for its approval */
+      waiting: TruckingMoneyFigure;
+      /** Approved, not in Pohoda yet */
+      approved: TruckingMoneyFigure;
+    }
+
+    /** What was given away or passed on this month. */
+    export interface TruckingMoneyMonth {
+      /** "2026-12" */
+      month: string;
+      /** Extra pay to hauliers for exceptions we absorbed, by the day it was decided; null when not read */
+      extrasAbsorbed: TruckingMoneyFigure | null;
+      /** What was above the expected cost on approved invoices, by what the manager decided; null when not read */
+      recharged: TruckingMoneyFigure | null;
+      claimed: TruckingMoneyFigure | null;
+      absorbed: TruckingMoneyFigure | null;
+      /** Buy prices a manager changed after the order went out; null when not read */
+      repriced: number | null;
+    }
+
+    export interface TruckingManagersMoney {
+      /** When it was worked out (ISO) */
+      asOf: string;
+      /** The Prague day it was judged by */
+      today: string;
+      /** The whole sums, whether they need someone now or not. Each null when it could not be read: not known is not zero. */
+      figures: {
+        /** Approved invoices we still owe, with VAT */
+        toPay: TruckingMoneyFigure | null;
+        /** Approved before payments were noted in this system: they may have been paid, so they are in no other figure */
+        paymentNotTracked: number | null;
+        /** Waiting for a manager's approval, with VAT; a credit note takes off */
+        toApprove: TruckingMoneyFigure | null;
+        /** What hauliers still owe back on approved invoices, without VAT */
+        creditOwed: TruckingMoneyFigure | null;
+        /** Exceptions charged to the customer and not closed */
+        exceptionCharged: TruckingMoneyFigure | null;
+        notInPohoda: number | null;
+        monthEnd: TruckingMoneyMonthEnd | null;
+      };
+      /** Per tile: how many things it stands for and what they come to; null when its part could not be read */
+      signals: Record<TruckingMoneySignal, TruckingMoneyFigure | null>;
+      urgent: TruckingMoneyList;
+      attention: TruckingMoneyList;
+      thisMonth: TruckingMoneyMonth;
+      /** What could not be read, in plain words */
+      notKnown: string[];
+    }
+
     export interface TruckingManagersCockpit {
         /** When it was worked out (ISO) */
         asOf: string
@@ -22737,6 +22857,12 @@ export namespace interfaces {
          */
         paymentTracked: boolean
 
+        /**
+         * Days past our due date today, of an approved invoice we still owe; 0 = not overdue. A credit note has nothing to
+         * pay, and one whose payment is not tracked here may have been paid: neither is ever overdue.
+         */
+        daysOverdue: number
+
         fileName: string | null
         createdAt: string
         createdBy: string
@@ -22792,6 +22918,18 @@ export namespace interfaces {
          * Already on another invoice that is not rejected (and not approved yet)
          */
         alreadyInvoiced: boolean
+    }
+
+    /**
+     * What the list can be narrowed to besides a status, always approved ones. toPay: invoices we still owe; overdue:
+     * those past our due date; notInPohoda: documents that never went to Pohoda.
+     */
+    export type HaulierInvoiceView = "toPay" | "overdue" | "notInPohoda"
+
+    export interface HaulierInvoiceViewCounts {
+        toPay: number
+        overdue: number
+        notInPohoda: number
     }
 
     /**
@@ -25669,7 +25807,7 @@ export namespace interfaces {
         text: string
         urgent: boolean
         /**
-         * margin | not_invoiced | unticked | cost_after_billing | accrual | supplier_invoice | cost_claim | credit | not_recharged
+         * margin | not_invoiced | unticked | cost_after_billing | accrual | supplier_invoice | haulier_invoice | cost_claim | credit | not_recharged
          */
         kind: string
     }
@@ -25878,6 +26016,11 @@ export namespace interfaces {
         claimed: number
         refs: string[]
         daysOverdue: number
+        /**
+         * False for an approved invoice from before payments were noted in Trucking: it may have been paid, so it is not To pay
+         */
+        paymentTracked: boolean
+
         /**
          * An approved invoice not paid yet: why Trucking says it may not be paid today (VAT register, account); [] otherwise
          */

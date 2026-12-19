@@ -929,9 +929,11 @@ describe("payables (the page)", () => {
       invoices: [
         {
           id: "h1", haulierCustomerId: "hc", haulierName: "Haulier XY", invoiceNumber: "2611004", issueDate: "2026-11-05", dueDate: "2026-11-12", currency: "CZK", net: 100, vat: 21, gross: 121,
-          status: "APPROVED", paidOn: null, claimed: 0, refs: ["TCZ1"], payReasons: ["The VAT register was last checked on 01.11.2026, more than 7 days before the payment: check it again"],
+          status: "APPROVED", paidOn: null, paymentTracked: true, daysOverdue: 5, claimed: 0, refs: ["TCZ1"], payReasons: ["The VAT register was last checked on 01.11.2026, more than 7 days before the payment: check it again"],
         },
-        { id: "h2", haulierCustomerId: "hc", haulierName: "Haulier XY", invoiceNumber: "2611005", issueDate: null, dueDate: "2026-11-01", currency: "CZK", net: 1, vat: 0, gross: 1, status: "REJECTED", paidOn: null, claimed: 0, refs: [] },
+        { id: "h2", haulierCustomerId: "hc", haulierName: "Haulier XY", invoiceNumber: "2611005", issueDate: null, dueDate: "2026-11-01", currency: "CZK", net: 1, vat: 0, gross: 1, status: "REJECTED", paidOn: null, paymentTracked: true, daysOverdue: 0, claimed: 0, refs: [] },
+        // Waiting for approval and past its due date: Trucking does not call it overdue, so neither does Accounts Payable (Council Outlay 16, F7).
+        { id: "h3", haulierCustomerId: "hc", haulierName: "Haulier XY", invoiceNumber: "2611006", issueDate: null, dueDate: "2026-11-01", currency: "CZK", net: 1, vat: 0, gross: 1, status: "NEEDS_APPROVAL", paidOn: null, paymentTracked: true, daysOverdue: 0, claimed: 0, refs: [] },
       ],
     });
     expect((await service.payables(manager)).haulier.status).toBe("included");
@@ -942,11 +944,12 @@ describe("payables (the page)", () => {
     expect(asRoot.haulier.invoices.map((i) => [i.id, i.daysOverdue])).toEqual([
       ["h1", 5],
       ["h2", 0],
+      ["h3", 0],
     ]);
     // Why Trucking says an approved one may not be paid today goes with it (Owl Council 3, H1); none from an older Trucking.
-    expect(asRoot.haulier.invoices.map((i) => i.payReasons)).toEqual([["The VAT register was last checked on 01.11.2026, more than 7 days before the payment: check it again"], []]);
+    expect(asRoot.haulier.invoices.map((i) => i.payReasons)).toEqual([["The VAT register was last checked on 01.11.2026, more than 7 days before the payment: check it again"], [], []]);
     // An invoice from a Trucking that does not say its kind is an invoice.
-    expect(asRoot.haulier.invoices.map((i) => [i.kind, i.creditsInvoiceNumber])).toEqual([["INVOICE", ""], ["INVOICE", ""]]);
+    expect(asRoot.haulier.invoices.map((i) => [i.kind, i.creditsInvoiceNumber])).toEqual([["INVOICE", ""], ["INVOICE", ""], ["INVOICE", ""]]);
     // Never added to the totals: they are with VAT, the lines without.
     expect(asRoot.totals.toPay).toEqual([{ currency: "EUR", amount: 1000 }]);
 

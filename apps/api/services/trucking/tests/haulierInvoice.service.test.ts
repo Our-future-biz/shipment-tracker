@@ -164,6 +164,7 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
   return {
     haulierInvoiceRepository: {
       paymentTrackingSince: vi.fn(async () => trackingSince.value),
+      viewCounts: vi.fn(async () => ({ toPay: 0, overdue: 0, notInPohoda: 0 })),
       lockHaulier: vi.fn(async () => undefined),
       findByNumber: vi.fn(async (_tx: unknown, _c: string, h: string, key: string, except?: string) =>
         mem.invoices.find((i) => i.haulierCustomerId === h && i.invoiceNumberKey === key && i.status !== "REJECTED" && i.id !== except) ?? null,
@@ -810,6 +811,10 @@ describe("file and reading", () => {
     await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2", totalNet: 1001, lines: [{ targetKind: "TRIP", targetId: LTL, invoiced: 1001, note: "" }] }));
     expect((await haulierInvoiceService.list(user, { status: "NEEDS_APPROVAL" })).invoices.map((i) => i.invoiceNumber)).toEqual(["FV 2"]);
     expect((await haulierInvoiceService.list(user, { haulierCustomerId: H2 })).invoices).toEqual([]);
+    vi.mocked(haulierInvoiceRepository.viewCounts).mockResolvedValueOnce({ toPay: 1, overdue: 1, notInPohoda: 1 });
+    expect(await haulierInvoiceService.list(user, { view: "overdue" })).toMatchObject({ total: 1, views: { overdue: 1 } });
+    await expect(haulierInvoiceService.list(user, { view: "late" as never })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(haulierInvoiceService.list(user, { view: "overdue", status: "APPROVED" })).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
   it("counts every status over all the invoices - an open one's as worked out now - and says when the list is cut", async () => {

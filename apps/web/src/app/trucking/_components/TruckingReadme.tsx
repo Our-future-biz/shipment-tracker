@@ -44,7 +44,8 @@ export const TruckingReadme = () => (
         <b>Managers</b> (for managers, in the menu under Trucking and beside the gear) shows what needs a manager today: <b>URGENT</b> is today or passed,{" "}
         <b>ATTENTION</b> up to the next working day. It says what the Consignments list says under Needs attention; a tile narrows the cards or opens the list it counted.
         Its <b>Approvals</b> tab holds everything that waits for a manager: nothing has to be asked for, and the answer comes to the bell of whoever booked it.
-        A note for the manager can be added on the consignment or the trip.
+        A note for the manager can be added on the consignment or the trip. Its <b>Money</b> tab shows the haulier invoices overdue, due soon, blocked or waiting,
+        the credit hauliers owe back, exceptions charged and still open, prices changed after the order, and what the month end and the internal months need.
       </p>
     </Part>
 
@@ -362,7 +363,8 @@ export const TruckingReadme = () => (
           difference shows as you type), the header and optionally the PDF. Only an <b>{TERMS.exactMatch.toLowerCase()}</b> is approved by itself; any difference
           waits for a manager&apos;s <b>Approve</b> (with a reason) or <b>Reject</b>. The <b>{TERMS.vatBankAccountCheck}</b> blocks an invoice for everyone while the
           haulier is an unreliable VAT payer, its account is not published in the VAT register, or the invoice&apos;s account is not one of the{" "}
-          <b>Published bank accounts</b> on the haulier page; the invoice says which and how to fix it.
+          <b>Published bank accounts</b> on the haulier page; the invoice says which and how to fix it. An approved invoice past our due date and not paid is
+          marked <b>overdue</b>; the chips <b>To pay</b>, <b>Overdue</b> and <b>Not in Pohoda</b> list the approved ones still open.
         </li>
         <li>
           <b>Internal billing</b> — a consignment on a job owned by another department is <b>Internal</b> (badge on its page): its Money card shows the internal

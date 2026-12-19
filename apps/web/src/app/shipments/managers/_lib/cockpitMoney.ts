@@ -67,6 +67,13 @@ export const MONEY_FAMILIES: readonly SignalFamily[] = [
     hint: "A supplier invoice waiting for approval for more than 2 working days, refused in the last 14 days, claimed, or approved and overdue",
     note: "They are approved on Accounts Payable.",
   },
+  {
+    key: "haulier_invoice",
+    kinds: ["haulier_invoice"],
+    label: "Haulier invoices",
+    hint: "Road jobs: a haulier invoice approved and overdue, or blocked by the VAT register check; waiting for approval for 2 working days, urgent when due within 3",
+    note: "They are approved in Trucking → Haulier invoices.",
+  },
   { key: "cost_claim", kinds: ["cost_claim"], label: "Cost claims", hint: "A cost claim open for more than 30 days; urgent when open for more than 60" },
   {
     key: "credit",

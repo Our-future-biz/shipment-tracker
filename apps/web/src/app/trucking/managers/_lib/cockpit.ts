@@ -2,6 +2,7 @@ import type { CockpitSignalFamily } from "@/components/cockpit/signals";
 import { showingLabel } from "@/components/cockpit/signals";
 import type { CockpitCardDef, CockpitCardKey } from "@/components/cockpit/CockpitCard";
 import type { TruckingCockpitScope, TruckingCockpitSignal, TruckingManagersCockpit } from "@/hooks/useTruckingManagersCockpit";
+import type { TruckingMoneySignal } from "@/hooks/useTruckingManagersMoney";
 import type { ConsignmentView } from "@/hooks/useTruckingConsignments";
 
 // What Trucking → Managers says and where it leads. What is wrong, and how urgent, is worked out on the
@@ -47,11 +48,13 @@ export const scopeOf = (param: string | null): TruckingCockpitScope | null => SC
 /** The tile ?signal= names; null for none, or an unknown one. */
 export const signalOf = (param: string | null): SignalFamily | null => SIGNAL_FAMILIES.find((f) => f.key === param) ?? null;
 
-export type ManagersTab = "cockpit" | "approvals";
+export type ManagersTab = "cockpit" | "approvals" | "money";
+const MANAGERS_TABS: readonly ManagersTab[] = ["cockpit", "approvals", "money"];
 /** The tab ?tab= names; the Cockpit for none, or an unknown one. */
-export const managersTabOf = (param: string | null): ManagersTab => (param === "approvals" ? param : "cockpit");
+export const managersTabOf = (param: string | null): ManagersTab => MANAGERS_TABS.find((t) => t === param) ?? "cockpit";
 
-export function managersHref({ tab = "cockpit", scope, signal }: { tab?: ManagersTab; scope: TruckingCockpitScope | null; signal: TruckingCockpitSignal | null }): string {
+/** The signal is the Cockpit's, or with ?tab=money the Money tab's. */
+export function managersHref({ tab = "cockpit", scope, signal }: { tab?: ManagersTab; scope: TruckingCockpitScope | null; signal: TruckingCockpitSignal | TruckingMoneySignal | null }): string {
   const params = new URLSearchParams();
   if (tab !== "cockpit") params.set("tab", tab);
   if (scope) params.set("scope", scope);
@@ -77,7 +80,7 @@ export const LIST_TILES: readonly { key: ListTile; label: string; hint: string }
 export const listHref = (view: ConsignmentView, scope: TruckingCockpitScope | null): string => `/trucking?view=${view}${scope ? `&scope=${scope}` : ""}`;
 
 /** A card in the words of what it shows: narrowed to a signal, "nothing urgent" would be more than is known. */
-export function cardShown(card: CockpitCardDef, key: CockpitCardKey, signal: SignalFamily | null): CockpitCardDef {
+export function cardShown(card: CockpitCardDef, key: CockpitCardKey, signal: CockpitSignalFamily | null, thing = "consignment"): CockpitCardDef {
   if (!signal) return card;
-  return { ...card, empty: `No ${key.toUpperCase()} consignment with this signal.`, dialog: `${card.dialog} · ${showingLabel(signal)}` };
+  return { ...card, empty: `No ${key.toUpperCase()} ${thing} with this signal.`, dialog: `${card.dialog} · ${showingLabel(signal)}` };
 }
