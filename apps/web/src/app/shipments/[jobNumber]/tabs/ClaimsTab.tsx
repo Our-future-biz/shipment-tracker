@@ -18,7 +18,7 @@ import { noticeWords } from "./tracking/trackingText";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { ClaimFormModal, type ClaimValues } from "./ClaimFormModal";
-import { carrierLabel, claimAmountText, claimCarrierOf, claimDeadlines, claimStatusOf, deadlineFromText, figureText, truckingDecisionLocked, type Claim } from "./claimValues";
+import { carrierLabel, claimAmountText, claimCarrierOf, claimDeadlines, claimStatusOf, deadlineFromText, figureText, lateInTruckingOnly, truckingDecisionLocked, type Claim } from "./claimValues";
 import { apInvoiceHref } from "@/lib/accountsPayable";
 import { supplierInvoiceOptions } from "./supplierInvoiceLink";
 
@@ -91,6 +91,13 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
     mutationFn: (id: string) => api.shipments.claimDelete(shipment.id, id),
     onSuccess: invalidate,
     onError: onError("Could not delete the claim"),
+  });
+
+  // The carrier was told too late: a manager confirms that the insurer knows (Owl Council 4, K26).
+  const confirmLate = useMutation({
+    mutationFn: (c: Claim) => api.shipments.claimLateNoticeConfirm(shipment.id, c.id, { expectedUpdatedAt: c.updatedAt }),
+    onSettled: invalidate,
+    onError: onError("Could not confirm it"),
   });
 
   // The claim dialog: a new claim of a kind, or one claim to change.
@@ -274,6 +281,37 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
                       </>
                     ) : (
                       <span className={EMPTY}>—</span>
+                    )}
+                    {c.lateNoticeOpen && (
+                      <div className="mt-1 flex flex-col items-start gap-1">
+                        <span className="text-[12px] font-medium text-red-600">Notified late{c.noticeDeadline && `: the deadline was ${formatDate(c.noticeDeadline)}`}</span>
+                        {!mayDelete ? (
+                          <span className={HINT}>A manager confirms that the insurer knows</span>
+                        ) : c.insurerNotifiedOn ? (
+                          <Button size="small" loading={confirmLate.isPending} onClick={() => confirmLate.mutate(c)}>
+                            Insurer knows
+                          </Button>
+                        ) : (
+                          <span className={HINT}>Fill in the day the insurer was notified, then confirm it here</span>
+                        )}
+                      </div>
+                    )}
+                    {/* Trucking counts the deadline from each consignment's own delivery, so a notice in time here can be late there. */}
+                    {lateInTruckingOnly(c, who, timeLimitsOn) && mayDelete && (
+                      <button
+                        type="button"
+                        disabled={confirmLate.isPending}
+                        onClick={() => confirmLate.mutate(c)}
+                        title="Trucking → Managers counts the notice deadline from each consignment's own delivery. If it says this claim was notified late there, confirm here that the insurer knows"
+                        className={`mt-1 cursor-pointer border-none bg-transparent p-0 text-left text-[12px] ${LINK}`}
+                      >
+                        Late in Trucking? Insurer knows
+                      </button>
+                    )}
+                    {c.lateNoticeConfirmed && (
+                      <div className={HINT} title={businessDateTime(c.lateNoticeConfirmed.at)}>
+                        Notified late; the insurer knows: {c.lateNoticeConfirmed.by}
+                      </div>
                     )}
                   </td>
                   <td className={CELL}>{read(c.ownerName)}</td>

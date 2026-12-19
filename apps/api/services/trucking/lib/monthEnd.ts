@@ -61,7 +61,7 @@ export interface AccrualSource {
   shipmentId: string;
   internal: boolean;
   /** Its haulier invoice when one is entered but not in the books yet (not approved, or approved and not exported to Pohoda); null = none in (Test Council S11-03) */
-  invoice?: { number: string; approved: boolean } | null;
+  invoice?: { number: string; approved: boolean; amount: number; currency: "CZK" | "EUR" } | null;
 }
 
 /** A consignment an LTL run carried, as the accrual query reads it. */
@@ -114,37 +114,65 @@ export interface AccrualRow {
   amount: number;
   currency: "CZK" | "EUR";
   amountCzk: number;
-  /** null = no haulier invoice is in for it */
+  /** null = no haulier invoice is in for it; with one, `amount` is the invoice's */
   invoice: AccrualInvoice | null;
+  /** Of a closed month: where it stands today */
+  now?: AccrualState | "SETTLED";
 }
 
-/** The rows to accrue: what the haulier will invoice for each (its price, the charges counted); none without a price. */
+/** A source that nothing can be accrued for: no price, and no invoice that names it. */
+export type UnpricedRow = Omit<AccrualRow, "cancelled" | "amount" | "currency" | "amountCzk" | "invoice" | "now">;
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** What the haulier will invoice: its price, the charges counted; null without one. */
+const priceOf = (s: AccrualSource) => (s.kind === "TRIP" ? chargedPrice({ buy: s.buy, cancelledAt: s.cancelledAt, charges: s.charges, extras: s.extras }) : s.buy);
+
+/**
+ * What is accrued (Owl Council 4): what the haulier invoiced when its invoice is in, else what we expect it to. An invoice
+ * in EUR is turned into CZK at the rate of the price it was entered against (an invoice is only entered against a price).
+ */
+function accrued(s: AccrualSource): Pick<AccrualRow, "amount" | "currency" | "amountCzk"> | null {
+  const price = priceOf(s);
+  const expected = price?.total ? { amount: price.total, currency: price.currency, amountCzk: price.totalCzk } : null;
+  if (!s.invoice) return expected;
+  const { amount, currency } = s.invoice;
+  if (currency === "CZK") return { amount, currency, amountCzk: amount };
+  return price?.total && price.currency === currency ? { amount, currency, amountCzk: round2((amount * price.totalCzk) / price.total) } : expected;
+}
+
+const rowOf = (s: AccrualSource): UnpricedRow => ({
+  kind: s.kind,
+  id: s.id,
+  ref: s.ref,
+  haulierId: s.haulierId,
+  haulierName: s.haulierName,
+  doneOn: businessDay(s.doneAt),
+  consignmentRef: s.consignmentRef,
+  jobNumber: s.jobNumber,
+  shipmentId: s.shipmentId,
+  internal: s.internal,
+});
+const byDay = (a: UnpricedRow, b: UnpricedRow) => a.doneOn.localeCompare(b.doneOn) || a.ref.localeCompare(b.ref);
+
+/** What was done and has no price at all: left out of the accrual, so it is said. One agreed at 0 owes nothing. */
+export const unpricedRows = (sources: AccrualSource[]): UnpricedRow[] => sources.filter((s) => !priceOf(s) && !accrued(s)).map(rowOf).sort(byDay);
+
+/** A closed month's rows with where each stands now: what is no longer among the live ones is in the books, or not owed any more. */
+export function accrualsNow<T extends Pick<AccrualRow, "kind" | "id">>(rows: T[], live: AccrualSource[]): (T & { now: AccrualState | "SETTLED" })[] {
+  const standing = new Map(live.map((s) => [`${s.kind}:${s.id}`, s.invoice ? (s.invoice.approved ? "APPROVED" : "WAITING") : "NONE"] as const));
+  return rows.map((r) => ({ ...r, now: standing.get(`${r.kind}:${r.id}`) ?? "SETTLED" }));
+}
+
+/** The rows to accrue; one without a price and without an invoice is unpricedRows'. */
 export function accrualRows(sources: AccrualSource[]): AccrualRow[] {
   return sources
     .flatMap((s): AccrualRow[] => {
-      const price = s.kind === "TRIP" ? chargedPrice({ buy: s.buy, cancelledAt: s.cancelledAt, charges: s.charges, extras: s.extras }) : s.buy;
-      if (!price || !price.total) return [];
-      return [
-        {
-          kind: s.kind,
-          id: s.id,
-          ref: s.ref,
-          haulierId: s.haulierId,
-          haulierName: s.haulierName,
-          doneOn: businessDay(s.doneAt),
-          consignmentRef: s.consignmentRef,
-          jobNumber: s.jobNumber,
-          shipmentId: s.shipmentId,
-          internal: s.internal,
-          cancelled: !!s.cancelledAt,
-          amount: price.total,
-          currency: price.currency,
-          amountCzk: price.totalCzk,
-          invoice: s.invoice ? { number: s.invoice.number, state: s.invoice.approved ? "APPROVED" : "WAITING" } : null,
-        },
-      ];
+      const money = accrued(s);
+      // A cancelled trip keeps its mark: what is accrued is its cancellation charge.
+      return money ? [{ ...rowOf(s), cancelled: !!s.cancelledAt, ...money, invoice: s.invoice ? { number: s.invoice.number, state: s.invoice.approved ? "APPROVED" : "WAITING" } : null }] : [];
     })
-    .sort((a, b) => a.doneOn.localeCompare(b.doneOn) || a.ref.localeCompare(b.ref));
+    .sort(byDay);
 }
 
 /** Where a row to accrue stands: no haulier invoice in, one waiting for its approval, one approved and not in Pohoda yet. */

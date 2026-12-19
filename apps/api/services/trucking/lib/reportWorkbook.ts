@@ -12,7 +12,7 @@ const MONEY = "#,##0.00";
 
 type Column = { header: string; width: number; money?: boolean };
 
-function sheet(wb: ExcelJS.Workbook, name: string, columns: Column[], rows: (string | number | null)[][]): ExcelJS.Worksheet {
+export function sheet(wb: ExcelJS.Workbook, name: string, columns: Column[], rows: (string | number | null)[][]): ExcelJS.Worksheet {
   const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] });
   ws.columns = columns.map((c) => ({ header: c.header, width: c.width, ...(c.money ? { style: { numFmt: MONEY } } : {}) }));
   ws.getRow(1).font = { bold: true };

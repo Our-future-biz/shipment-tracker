@@ -8,14 +8,14 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 |---|---|
 | Services | 14 |
 | Databases | 13 |
-| Tables | 190 |
-| Migrations | 31 |
-| Endpoints the web can call (`expose: true`) | 823 |
+| Tables | 191 |
+| Migrations | 33 |
+| Endpoints the web can call (`expose: true`) | 827 |
 | …of which public (`auth` not `true`) | 31 |
-| Internal endpoints (`expose: false`) | 154 |
+| Internal endpoints (`expose: false`) | 156 |
 | Pub/Sub topics | 6 |
 | Pub/Sub subscriptions | 18 |
-| Cron jobs | 17 |
+| Cron jobs | 18 |
 | Outbox tables | 7 |
 | Buckets | 8 |
 | Secrets | 2 |
@@ -28,7 +28,7 @@ Every service registers a guard that runs before each endpoint the web can call.
 |---|---|---|---|---|---|
 | `auth` | `auth` | `warehouseRoleGuard`, `badIdGuard` | 45 / 6 | 13 | 1 |
 | `automation` | `automation` | `warehouseRoleGuard` | 2 / 0 | 1 | 1 |
-| `customers` | `customers` | `warehouseRoleGuard`, `badIdGuard` | 69 / 17 | 15 | 1 |
+| `customers` | `customers` | `warehouseRoleGuard`, `badIdGuard` | 69 / 18 | 15 | 1 |
 | `extraction` | — | `warehouseRoleGuard` | 12 / 0 | 0 | 0 |
 | `fx` | `fx` | `warehouseRoleGuard` | 11 / 3 | 5 | 1 |
 | `holidays` | `holidays` | `warehouseRoleGuard` | 6 / 1 | 2 | 1 |
@@ -36,9 +36,9 @@ Every service registers a guard that runs before each endpoint the web can call.
 | `loadingPlanner` | `loadingPlanner` | `warehouseRoleGuard` | 8 / 1 | 2 | 1 |
 | `quotes` | `quotes` | `warehouseRoleGuard` | 39 / 11 | 8 | 1 |
 | `sales` | `sales` | `warehouseRoleGuard`, `badIdGuard` | 19 / 0 | 3 | 1 |
-| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 189 / 55 | 42 | 6 |
+| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 190 / 55 | 42 | 7 |
 | `tariffs` | `tariffs` | `warehouseRoleGuard` | 39 / 2 | 10 | 1 |
-| `trucking` | `trucking` | `warehouseRoleGuard` | 143 / 19 | 35 | 12 |
+| `trucking` | `trucking` | `warehouseRoleGuard` | 146 / 20 | 36 | 13 |
 | `warehouse` | `warehouse` | `own middleware (inline)` | 135 / 14 | 23 | 3 |
 
 ## Roles
@@ -115,6 +115,7 @@ Cron jobs do not fire under `encore run`. Locally, some services start a timer i
 | `shipments-push-outbox` | `shipments` | `every 1m` | Pass shipment changes to Trucking and the warehouse | `/internal/shipments/push-outbox/deliver` (`_cronShipmentPushOutbox`) |
 | `shipments-quote-links-reconcile` | `shipments` | `every 1h` | Reconcile quote ↔ shipment links | `/internal/shipments/quote-links/reconcile` (`_cronQuoteLinksReconcile`) |
 | `shipments-user-links` | `shipments` | `30 2 * * *` | Link Handled By and Holiday Cover to their users | `/internal/shipments/user-links/backfill` (`_cronShipmentUserLinks`) |
+| `trucking-accrual-month` | `trucking` | `0 20 * * *` | Close last month's haulier accrual in Trucking | `/trucking/cron/accrual-month` (`_cronTruckingAccrualMonth`) |
 | `trucking-retention` | `trucking` | `every 24h` | Remove old personal data from Trucking | `/trucking/cron/retention` (`_cronTruckingRetention`) |
 | `trucking-shipment-outbox` | `trucking` | `every 1m` | Retry job updates from Trucking | `/trucking/cron/outbox` (`_cronTruckingOutbox`) |
 | `trucking-vat-register` | `trucking` | `every 24h` | Check hauliers in the Czech VAT register | `/trucking/cron/vat-register` (`_cronTruckingVatCheck`) |

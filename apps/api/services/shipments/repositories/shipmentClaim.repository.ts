@@ -10,6 +10,8 @@ export type ClaimFields = Partial<
     NewShipmentClaimRecord,
     | "cargoState"
     | "note"
+    | "lateNoticeConfirmedAt"
+    | "lateNoticeConfirmedBy"
     | "supplier"
     | "invoiceNumber"
     | "reason"
@@ -130,6 +132,7 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
         claimAmount: shipmentClaimTable.claimAmount,
         claimCurrency: shipmentClaimTable.claimCurrency,
         noticeDate: shipmentClaimTable.noticeDate,
+        lateNoticeConfirmedAt: shipmentClaimTable.lateNoticeConfirmedAt,
         insurerNotifiedOn: shipmentClaimTable.insurerNotifiedOn,
       })
       .from(shipmentClaimTable)

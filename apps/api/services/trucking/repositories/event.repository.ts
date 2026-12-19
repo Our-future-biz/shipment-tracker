@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, max, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lt, max, or, sql, type SQL } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import type { TruckingAuditKey } from "../interfaces/managers.interfaces";
 import { truckingConsignmentTable, truckingLegTable, truckingTripTable } from "../schemas/truckingConsignment.schema";
@@ -134,12 +134,22 @@ const fact = (name: string) => sql`${e.payload} -> 'facts' ->> ${sql.raw(`'${nam
 const answered = sql`${e.payload} -> 'answer' IS NOT NULL`;
 const kinds = (...of: TruckingEventKind[]) => inArray(e.kind, of);
 
+/** The figures of the audit line that count Trucking's own events; a cleared sanctions match is the Customer Database's. */
+export type TruckingEventAuditKey = Exclude<TruckingAuditKey, "sanctions_cleared">;
+
+/** The time a stamp says, of the events that set one. */
+const stampedAt = sql`(CASE ${e.kind}
+  WHEN 'stamp_set' THEN ${e.payload} -> 'changes' -> (${e.payload} -> 'facts' ->> 'kind') ->> 'after'
+  WHEN 'trip_stamp_set' THEN coalesce(${e.payload} -> 'changes' -> 'departed' ->> 'after', ${e.payload} -> 'changes' -> 'arrived' ->> 'after')
+END)::timestamptz`;
+const pragueDay = (at: SQL) => sql`(${at} AT TIME ZONE 'Europe/Prague')::date`;
+
 /**
  * Which events each figure of the audit line counts (Council Outlay 16, D34 (a)): one rule for the count and for the
  * list behind it. Most are a manager's alone; a POD is checked by anyone. What the app did by itself (an exact invoice approved, a Billing stamp that fell with a POD) has no
  * user, or no reason or answer of a manager, and is not counted.
  */
-const AUDIT: Record<TruckingAuditKey, SQL> = {
+const AUDIT: Record<TruckingEventAuditKey, SQL> = {
   margin_approved: kinds("margin_approved"),
   margin_refused: kinds("margin_refused"),
   cover_released: and(kinds("trip_updated"), answered)!,
@@ -151,11 +161,21 @@ const AUDIT: Record<TruckingAuditKey, SQL> = {
   papers_override: and(kinds("transport_order_confirmed", "consignment_updated", "trip_stamp_set"), sql`${e.payload} -> 'facts' -> 'papersOverride' IS NOT NULL`)!,
   // Anyone may take back the haulier's confirmation; the other stamps are a manager's to void (voidNeedsManager).
   stamp_voided: and(kinds("stamp_voided"), sql`${e.payload} -> 'facts' ->> 'kind' <> 'confirmed'`)!,
+  // Given the time of an earlier day than the one it was entered on: it can move a deadline (Owl Council 4, m8).
+  stamp_backdated: sql`${pragueDay(stampedAt)} < ${pragueDay(sql`${e.at}`)}`,
   pod_without_file: and(kinds("stamp_set"), fact("withoutFile"))!,
   pod_over_remarks: and(kinds("pod_checked"), fact("overRemarks"))!,
   pod_replaced: and(kinds("document_replaced"), sql`${e.payload} -> 'facts' -> 'replacedDocumentId' IS NOT NULL`)!,
   return_undone: and(kinds("consignment_returned"), fact("undone"))!,
   notice_cleared: kinds("notice_cleared"),
+  // What a cancelled trip or a return costs and is charged, also when nothing is.
+  charges_set: kinds("trip_charges_set"),
+  // Ours to bear: an exception with an amount, or what an invoice was above the expected cost.
+  cost_absorbed: or(
+    and(kinds("exception_decided"), sql`${e.payload} -> 'facts' ->> 'decision' = 'ABSORB' AND (${e.payload} -> 'facts' ->> 'amount')::numeric > 0`),
+    and(kinds("haulier_invoice_approved"), sql`${e.payload} -> 'facts' ->> 'differenceAction' = 'ABSORB'`),
+  )!,
+  haulier_extra: and(kinds("exception_decided"), sql`${e.payload} -> 'facts' -> 'haulierExtra' IS NOT NULL`)!,
   invoice_approved: and(kinds("haulier_invoice_approved"), answered)!,
   // The app's own approvals (Owl Council 4, K22): the same event with no manager's answer.
   invoice_auto_approved: and(kinds("haulier_invoice_approved"), sql`${e.payload} -> 'answer' IS NULL`)!,
@@ -163,21 +183,30 @@ const AUDIT: Record<TruckingAuditKey, SQL> = {
   paid_although: and(kinds("haulier_invoice_paid"), sql`${e.payload} ->> 'reason' <> ''`)!,
   payment_taken_back: kinds("haulier_invoice_unpaid"),
   pohoda_by_hand: and(kinds("haulier_invoice_updated"), sql`${e.payload} -> 'facts' -> 'pohodaByHand' IS NOT NULL`)!,
-  month_closed: kinds("internal_month_closed"),
+  month_closed: kinds("internal_month_closed", "accrual_month_closed"),
+  internal_reversed: kinds("internal_reversed"),
   haulier_approved: kinds("haulier_approved"),
   haulier_blocked: kinds("haulier_blocked"),
   haulier_unblocked: kinds("haulier_unblocked"),
+  // Known only from the second one on: the first profile brings the accounts with it.
+  bank_account_changed: and(kinds("profile_updated"), sql`${e.payload} -> 'changes' -> 'bankAccounts' IS NOT NULL`)!,
   // A DISCOUNT tariff has no versions: its discount is its price.
   tariff_activated: or(kinds("tariff_version_activated"), and(kinds("tariff_updated"), sql`${e.payload} -> 'changes' -> 'discountPercent' IS NOT NULL`))!,
   tariff_discarded: kinds("tariff_version_discarded"),
   settings_changed: kinds("settings_updated", "fuel_index_set"),
 };
-const audited = (companyId: string, since: Date) => and(eq(e.companyId, companyId), gte(e.at, since), isNotNull(e.byUserId));
+/** From `from` until before `to`. */
+export interface AuditPeriod {
+  from: Date;
+  to: Date;
+}
+const audited = (companyId: string, { from, to }: AuditPeriod) => and(eq(e.companyId, companyId), gte(e.at, from), lt(e.at, to), isNotNull(e.byUserId));
+const RULES = Object.entries(AUDIT) as [TruckingEventAuditKey, SQL][];
 
-/** How often each thing the audit line counts happened since `since`. */
-export async function auditCounts(companyId: string, since: Date): Promise<Record<TruckingAuditKey, number>> {
-  const counted = Object.fromEntries(Object.entries(AUDIT).map(([key, rule]) => [key, sql<number>`(count(*) FILTER (WHERE ${rule}))::int`])) as Record<TruckingAuditKey, SQL<number>>;
-  const [row] = await db.select(counted).from(e).where(audited(companyId, since));
+/** How often each thing the audit line counts happened in the period. */
+export async function auditCounts(companyId: string, period: AuditPeriod): Promise<Record<TruckingEventAuditKey, number>> {
+  const counted = Object.fromEntries(RULES.map(([key, rule]) => [key, sql<number>`(count(*) FILTER (WHERE ${rule}))::int`])) as Record<TruckingEventAuditKey, SQL<number>>;
+  const [row] = await db.select(counted).from(e).where(audited(companyId, period));
   return row!;
 }
 
@@ -192,18 +221,25 @@ export interface AuditEvent {
   byName: string;
   at: Date;
   payload: TruckingEventPayload;
+  /** The figures that count it */
+  keys: TruckingEventAuditKey[];
 }
 
-/** The events behind one figure, newest first. */
-export async function auditEvents(companyId: string, key: TruckingAuditKey, since: Date, limit: number): Promise<AuditEvent[]> {
+const countedBy = sql<TruckingEventAuditKey[]>`array_remove(ARRAY[${sql.join(
+  RULES.map(([key, rule]) => sql`CASE WHEN ${rule} THEN ${sql.raw(`'${key}'`)} END`),
+  sql`, `,
+)}]::text[], NULL)`;
+
+/** The events behind one figure, or behind all of them (null), newest first. */
+export async function auditEvents(companyId: string, key: TruckingEventAuditKey | null, period: AuditPeriod, limit: number): Promise<AuditEvent[]> {
   const c = truckingConsignmentTable;
   const t = truckingTripTable;
   return db
-    .select({ id: e.id, kind: e.kind, customerId: e.customerId, consignmentId: e.consignmentId, consignmentRef: c.ref, tripId: e.tripId, tripRef: t.ref, byName: e.byName, at: e.at, payload: e.payload })
+    .select({ id: e.id, kind: e.kind, customerId: e.customerId, consignmentId: e.consignmentId, consignmentRef: c.ref, tripId: e.tripId, tripRef: t.ref, byName: e.byName, at: e.at, payload: e.payload, keys: countedBy })
     .from(e)
     .leftJoin(c, and(eq(c.id, e.consignmentId), eq(c.companyId, e.companyId)))
     .leftJoin(t, and(eq(t.id, e.tripId), eq(t.companyId, e.companyId)))
-    .where(and(audited(companyId, since), AUDIT[key]))
+    .where(and(audited(companyId, period), key ? AUDIT[key] : or(...RULES.map(([, rule]) => rule))))
     .orderBy(desc(e.at), desc(e.id))
     .limit(limit);
 }

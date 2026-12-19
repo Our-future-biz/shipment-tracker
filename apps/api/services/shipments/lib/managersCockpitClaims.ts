@@ -14,6 +14,8 @@ import { workingDayEnd } from "./managersCockpitExtra";
 //              job's delivery - else its ATA - says when that is)
 //   URGENT     from CLAIM_NOTICE_URGENT_DAYS_BEFORE working day before the notice deadline (D6: a
 //              Monday deadline from the Friday before), and once it passed
+//   URGENT     the carrier was notified after the deadline, until a manager confirms that the insurer
+//              knows (Owl Council 4, K26): a late notice can cost the claim and the cover
 //   ATTENTION  the suit time bar CLAIM_SUIT_ATTENTION_DAYS calendar days ahead, URGENT at
 //              CLAIM_SUIT_URGENT_DAYS and once it passed - until the claim is settled, rejected or
 //              withdrawn (a time bar of months is counted in calendar days, as the law counts it)
@@ -28,6 +30,8 @@ export interface CargoClaimFact {
   status: AnyClaimStatus;
   /** The day the carrier was notified; null when not yet. */
   noticeDate: string | null;
+  /** A manager confirmed that the insurer knows of a late notice; null when not */
+  lateNoticeConfirmedAt: Date | null;
 }
 
 /** What the cockpit knows of the jobs' cargo claims. */
@@ -71,11 +75,15 @@ export function claimFactsByJob(
   for (const r of rows) {
     if (!`${r.cargoState}${r.note}${r.claimCurrency}`.trim() && r.claimAmount === null) continue;
     const list = map.get(r.shipmentId) ?? [];
-    list.push({ id: r.id, createdAt: r.createdAt, status: r.status, noticeDate: r.noticeDate });
+    list.push({ id: r.id, createdAt: r.createdAt, status: r.status, noticeDate: r.noticeDate, lateNoticeConfirmedAt: r.lateNoticeConfirmedAt });
     map.set(r.shipmentId, list);
   }
   return map;
 }
+
+/** Whether the carrier was notified after the deadline and no manager has confirmed yet that the insurer knows. */
+export const lateNoticeOpen = (claim: Pick<CargoClaimFact, "noticeDate" | "lateNoticeConfirmedAt">, noticeBy: string | null): boolean =>
+  !!noticeBy && !!claim.noticeDate && claim.noticeDate > noticeBy && !claim.lateNoticeConfirmedAt;
 
 /** One open cargo claim's tags on `today`. */
 function oneClaim(claim: CargoClaimFact, job: ClaimJob, limits: ClaimTimeLimits | null, today: string, holidays: readonly string[], who: string): OpsSignal[] {
@@ -89,6 +97,9 @@ function oneClaim(claim: CargoClaimFact, job: ClaimJob, limits: ClaimTimeLimits 
       else if (noticeBy <= workingDayEnd(today, CLAIM_NOTICE_URGENT_DAYS_BEFORE, holidays)) {
         out.push(tag(true, CLAIM_RANK.noticeUrgent, noticeBy === today ? `Cargo claim: notify the ${who} today` : `Cargo claim: notify the ${who} by ${dm(noticeBy)}`));
       } else out.push(tag(false, CLAIM_RANK.notNotified, `Cargo claim: ${who} not notified · notice by ${dm(noticeBy)}`));
+    }
+    if (lateNoticeOpen(claim, noticeBy)) {
+      out.push(tag(true, CLAIM_RANK.noticeUrgent, `Cargo claim: ${who} notified late, ${dm(claim.noticeDate!)} instead of ${dm(noticeBy!)} · a manager confirms the insurer knows`));
     }
     if (suitBy) {
       const left = daysBetween(today, suitBy);

@@ -1350,7 +1350,7 @@ class HaulierInvoiceService {
       if (extra.length) await truckingOutboxRepository.enqueue(tx, companyId, extra);
       const said = difference ? `; what is above the expected cost is ${DIFFERENCE_ACTION_LABEL[difference.action]}${difference.chargeCode ? ` (${difference.chargeCode})` : ""}` : "";
       const although = openNow.length ? `; open at the approval: ${openNow.join("; ")}` : "";
-      await this.event(tx, companyId, actor, by, "haulier_invoice_approved", row, `Haulier invoice ${row.invoiceNumber} approved with a difference of ${row.difference.toFixed(2)} ${row.currency}${said}${although}`, why, "approved");
+      await this.event(tx, companyId, actor, by, "haulier_invoice_approved", row, `Haulier invoice ${row.invoiceNumber} approved with a difference of ${row.difference.toFixed(2)} ${row.currency}${said}${although}`, why, "approved", difference ? { differenceAction: difference.action } : {});
       return [...new Set([...owed, ...extra.map((o) => o.consignmentId)])];
     });
     await this.deliver(owed);

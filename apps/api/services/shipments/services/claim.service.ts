@@ -1,7 +1,7 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { invoicing } from "~encore/clients";
-import { isRealYmd } from "../../../lib/businessDate";
+import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import { companyUsers, userEmailOf } from "../../../lib/companyUsers";
 import { iso } from "../../../lib/db/serialize";
 import type { Actor } from "../../../lib/rbac";
@@ -28,11 +28,13 @@ import {
   claimWords,
   fillsCargoFields,
   isOpenClaim,
+  NOTICE_IN_FUTURE,
   statusProblem,
   type CargoClaimInput,
 } from "../lib/cargoClaim";
 import { claimCarrierOf, claimDeadlines, NO_DEADLINES, TIME_LIMITS_OFF, type ClaimCarrier, type ClaimTimeLimits } from "../lib/claimTimeLimits";
 import { changesClaimDecision, closingStamps, costClaimColumns, isClosedStatus, TRUCKING_CLAIM_REFUSAL, type CostClaimInput } from "../lib/costClaim";
+import { lateNoticeOpen } from "../lib/managersCockpitClaims";
 import { isDetailsManager } from "../lib/shipmentEditRule";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { shipmentClaimRepository, type ClaimFields } from "../repositories/shipmentClaim.repository";
@@ -97,6 +99,8 @@ export function claimView(r: ShipmentClaimRecord, deadlines = NO_DEADLINES): Shi
     ownerUserId: r.ownerUserId,
     ownerName: r.ownerName,
     insurerNotifiedOn: r.insurerNotifiedOn,
+    lateNoticeOpen: cargo && isOpenClaim(r.kind, r.status) && lateNoticeOpen(r, deadlines.noticeBy),
+    lateNoticeConfirmed: r.lateNoticeConfirmedAt ? { at: iso(r.lateNoticeConfirmedAt), by: r.lateNoticeConfirmedBy } : null,
     settledAmount: r.settledAmount,
     settledCurrency: r.settledCurrency,
     deadlineFrom: cargo ? deadlines.from : null,
@@ -286,6 +290,11 @@ async function assertMayEdit(kind: ClaimKind, shipment: ShipmentRecord, actor: A
  */
 const limitsForAnswer = (companyId: string): Promise<ClaimTimeLimits> => claimTimeLimitsService.of(companyId).catch(() => TIME_LIMITS_OFF);
 
+/** The carrier of a cargo claim cannot have been told on a day to come; a day stored so before stays saveable. */
+function checkNoticeDay(kind: ClaimKind, sent: string | null | undefined, stored: string | null): void {
+  if (kind === "cargo" && sent && sent !== stored && sent > businessDay(new Date())) throw APIError.invalidArgument(NOTICE_IN_FUTURE);
+}
+
 /** A cargo claim's state after a write: what its status asks for is checked on it. */
 function checkCargoState(after: Pick<ShipmentClaimRecord, "status" | "noticeDate" | "insurerNotifiedOn" | "settledAmount" | "settledCurrency">, who: ClaimCarrier): void {
   const problem = cargoStateProblem(after, who);
@@ -337,6 +346,7 @@ class ClaimService {
   async create(actor: Actor, shipmentId: string, kind: ClaimKind, input: ClaimChangeInput): Promise<ShipmentClaimView> {
     const parts = checked(input);
     checkKind(kind, parts);
+    checkNoticeDay(kind, parts.text.noticeDate, null);
     // A claim can only be raised on one of the company's own live shipments; a cargo claim by the job's people or a manager.
     const shipment = await liveShipment(shipmentId, actor.companyID);
     await assertMayEdit(kind, shipment, actor);
@@ -374,10 +384,13 @@ class ClaimService {
     // The stored claim's kind decides the door - and its owner as stored: whoever is named it now may change it.
     await assertMayEdit(existing.kind, shipment, actor, existing);
     checkKind(existing.kind, parts);
+    checkNoticeDay(existing.kind, parts.text.noticeDate, existing.noticeDate);
     await assertSupplierInvoice(actor.companyID, parts.columns.supplierInvoiceId, existing.supplierInvoiceId);
     const owner = existing.kind === "cargo" && parts.ownerUserId !== undefined ? await ownerOf(parts.ownerUserId) : {};
     const status = parts.status as AnyClaimStatus | undefined;
     const data: ClaimFields = { ...parts.text, ...parts.columns, ...owner, ...(status !== undefined ? { status } : {}) };
+    // A manager confirmed the insurer knew of that day; of another one they have not.
+    if (data.noticeDate !== undefined && data.noticeDate !== existing.noticeDate) Object.assign(data, { lateNoticeConfirmedAt: null, lateNoticeConfirmedBy: "" });
     // Test Council S7-02: a claim raised in Trucking holds the haulier's invoice, and closed or lowered here the full
     // price is paid - a manager decided it, and only a manager gives it up. Its reason and notes stay everybody's.
     if (existing.truckingExceptionId && !isDetailsManager(actor.role) && changesClaimDecision(existing, data)) {
@@ -411,6 +424,32 @@ class ClaimService {
       return saved;
     });
     return claimView(row, this.deadlines(shipment, limits));
+  }
+
+  /**
+   * A manager confirms that the insurer knows the carrier was notified after the deadline (Owl Council 4, K26): the claim
+   * leaves the managers' pages. The day the insurer was told must be on the claim. `expectedUpdatedAt`: the claim as shown.
+   */
+  async confirmLateNotice(actor: Actor, shipmentId: string, id: string, expectedUpdatedAt: string): Promise<ShipmentClaimView> {
+    if (!isDetailsManager(actor.role)) throw APIError.permissionDenied("Only a manager confirms that the insurer knows of a late notice");
+    const shipment = await liveShipment(shipmentId, actor.companyID);
+    const deadlines = this.deadlines(shipment, await claimTimeLimitsService.of(actor.companyID));
+    const by = await userEmailOf(actor.userID);
+    const row = await shipmentClaimRepository.inTransaction(async (tx) => {
+      const claim = isUuid(id) ? await shipmentClaimRepository.findClaim(id, shipmentId, actor.companyID, tx, true) : null;
+      if (!claim || claim.kind !== "cargo") throw APIError.notFound("Claim not found");
+      if (iso(claim.updatedAt) !== expectedUpdatedAt) throw APIError.aborted(CLAIM_CHANGED_MEANWHILE);
+      // Not judged by the job's own deadline: Trucking counts it from each consignment's delivery, so it can be late there only.
+      if (!isOpenClaim(claim.kind, claim.status) || !claim.noticeDate || claim.lateNoticeConfirmedAt) throw APIError.failedPrecondition("This claim has no late notice to confirm");
+      if (!claim.insurerNotifiedOn) throw APIError.failedPrecondition("Fill in the day the insurer was notified on the claim first");
+      const saved = await shipmentClaimRepository.updateClaim(id, shipmentId, actor.companyID, { lateNoticeConfirmedAt: new Date(), lateNoticeConfirmedBy: by }, tx);
+      if (!saved) throw APIError.notFound("Claim not found");
+      await recordAndSync(tx, actor, shipmentId, [
+        { field: CLAIM_HISTORY.lateNotice, oldValue: null, newValue: `${claimWords(saved)}: notified ${saved.noticeDate}${deadlines.noticeBy ? `, deadline ${deadlines.noticeBy}` : ""}; the insurer knows since ${saved.insurerNotifiedOn}` },
+      ]);
+      return saved;
+    });
+    return claimView(row, deadlines);
   }
 
   /** A manager only; what was deleted is kept in the job's history. */

@@ -2877,7 +2877,7 @@ describe("\"Cut-offs due or missed\" and the cards it opens (m17)", () => {
 
 describe("a job no longer active with an open claim (X8)", () => {
   const claimed = (over: Partial<OpsCockpitJob> = {}) => job({ claim: "Yes", status: "Billed [IMP]", ...over });
-  const open = (id: string) => ({ id: `claim-${id}`, createdAt: new Date("2026-10-20T09:00:00Z"), status: "open" as const, noticeDate: null });
+  const open = (id: string) => ({ id: `claim-${id}`, createdAt: new Date("2026-10-20T09:00:00Z"), status: "open" as const, noticeDate: null, lateNoticeConfirmedAt: null });
 
   it("is a row for its claim's tags only, counted by Open claims, and nothing else of the page", () => {
     const active = job({ jobNumber: "A-active", claim: "Yes" });

@@ -15,7 +15,7 @@ const figures = (over: Partial<TruckingManagersMoney["figures"]> = {}): Trucking
   creditOwed: none,
   exceptionCharged: none,
   notInPohoda: 3,
-  monthEnd: { month: "2026-12", closing: false, noInvoice: { count: 1, sums: [czk(100)] }, waiting: { count: 2, sums: [czk(50.5), eur(10)] }, approved: none },
+  monthEnd: { month: "2026-12", closing: false, closesOn: null, closed: false, unpriced: 0, noInvoice: { count: 1, sums: [czk(100)] }, waiting: { count: 2, sums: [czk(50.5), eur(10)] }, approved: none },
   ...over,
 });
 const tile = (key: string, over?: Partial<TruckingManagersMoney["figures"]>) => moneyFigures({ figures: figures(over) }).find((t) => t.key === key)!;
@@ -47,6 +47,9 @@ describe("the sums", () => {
     expect(tile("toPay").hint).not.toContain("Not in it");
     expect(tile("toPay", { paymentNotTracked: 4 }).hint).toContain("Not in it: 4");
     expect(tile("monthEnd").value).toBe(figureText({ count: 3, sums: [czk(150.5), eur(10)] }, "without VAT"));
+    const closed = figures().monthEnd!;
+    expect(tile("monthEnd", { monthEnd: { ...closed, unpriced: 2, closesOn: "2027-01-06" } }).hint).toMatch(/Not in it: 2 done without a price. Not closed yet: the app closes it on 06.01.2027$/);
+    expect(tile("monthEnd", { monthEnd: { ...closed, closed: true } }).hint).toMatch(/The month is closed: as stored then$/);
     expect(tile("monthEnd", { monthEnd: null })).toMatchObject({ value: "–", href: undefined });
   });
 

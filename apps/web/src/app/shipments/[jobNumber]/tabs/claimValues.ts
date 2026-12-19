@@ -170,6 +170,16 @@ export function claimDeadlines(
   return lines;
 }
 
+/**
+ * On a road job: whether a manager may also confirm that the insurer knows of a notice that is in time by the job's own
+ * delivery (Owl Council 4, K26). Trucking → Managers counts from each consignment's delivery, which the job does not know.
+ */
+export const lateInTruckingOnly = (
+  c: Pick<Claim, "kind" | "isOpen" | "noticeDate" | "insurerNotifiedOn" | "lateNoticeOpen" | "lateNoticeConfirmed">,
+  who: ClaimCarrier,
+  timeLimitsOn: boolean,
+): boolean => timeLimitsOn && who === "haulier" && c.kind === "cargo" && c.isOpen && !!c.noticeDate && !!c.insurerNotifiedOn && !c.lateNoticeOpen && !c.lateNoticeConfirmed;
+
 /** What the deadlines count from, in words; "" when they are not counted. */
 export const deadlineFromText = (from: Claim["deadlineFrom"]): string =>
   from === "delivery" ? "from delivery" : from === "arrival" ? "from arrival" : "";

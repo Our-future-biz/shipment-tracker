@@ -118,14 +118,19 @@ export type TruckingAuditKey =
   | "cover_released"
   | "price_after_order"
   | "sanctions_override"
+  | "sanctions_cleared"
   | "blocked_override"
   | "papers_override"
   | "stamp_voided"
+  | "stamp_backdated"
   | "pod_without_file"
   | "pod_over_remarks"
   | "pod_replaced"
   | "return_undone"
   | "notice_cleared"
+  | "charges_set"
+  | "cost_absorbed"
+  | "haulier_extra"
   | "invoice_approved"
   | "invoice_auto_approved"
   | "invoice_rejected"
@@ -133,16 +138,27 @@ export type TruckingAuditKey =
   | "payment_taken_back"
   | "pohoda_by_hand"
   | "month_closed"
+  | "internal_reversed"
   | "haulier_approved"
   | "haulier_blocked"
   | "haulier_unblocked"
+  | "bank_account_changed"
   | "tariff_activated"
   | "tariff_discarded"
   | "settings_changed";
 
+export interface TruckingAuditFigure {
+  key: TruckingAuditKey;
+  /** What it is called */
+  label: string;
+  count: number;
+}
+
 export interface TruckingAudit {
   days: number;
-  items: { key: TruckingAuditKey; count: number }[];
+  items: TruckingAuditFigure[];
+  /** What could not be read, in plain words: its figure is not among them */
+  notKnown: string[];
 }
 
 /** One thing that happened, behind a figure of the audit line. */
@@ -156,10 +172,18 @@ export interface TruckingAuditRow {
   what: string;
   /** The reason typed; "" when none was asked for */
   reason: string;
+  /** The figures that count it: mostly one */
+  keys: TruckingAuditKey[];
 }
 
+/** What was decided or overridden in a period (Owl Council 4, K25): the last 7 days, or any days asked for. */
 export interface TruckingAuditList {
+  /** The Prague days asked for, both included; null for the last `days` days */
+  period: { from: string; to: string } | null;
   days: number;
+  /** Every figure of the period with something in it, whichever one `rows` shows */
+  figures: TruckingAuditFigure[];
+  notKnown: string[];
   rows: TruckingAuditRow[];
   /** There were more: the newest are listed */
   capped: boolean;
@@ -361,6 +385,12 @@ export interface TruckingMoneyMonthEnd {
   month: string;
   /** The last 3 or the first 3 working days of a month */
   closing: boolean;
+  /** The month is over: the day the app closes its accrual when no manager has; null while it runs */
+  closesOn: string | null;
+  /** Its accrual is closed: the figures are what was stored */
+  closed: boolean;
+  /** Done without a price: not accrued */
+  unpriced: number;
   noInvoice: TruckingMoneyFigure;
   /** An invoice is in and waits for its approval */
   waiting: TruckingMoneyFigure;

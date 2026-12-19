@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accrualRows, accrualTotals, mondayOf, monthBounds, runConsignments, trendWeeks, type AccrualSource } from "../lib/monthEnd";
+import { accrualRows, accrualsNow, accrualTotals, mondayOf, monthBounds, runConsignments, trendWeeks, unpricedRows, type AccrualSource } from "../lib/monthEnd";
 import type { PriceSnapshot } from "../interfaces/interfaces";
 
 // Trucking's month-end (Owl Council 3, F1 · M6).
@@ -60,8 +60,8 @@ describe("a cost whose haulier invoice is in but not in the books", () => {
   it("is still accrued, with its invoice's number and whether it waits for approval or for the export", () => {
     const rows = accrualRows([
       source({ id: "t1", ref: "LCZ2026000001" }),
-      source({ id: "t2", ref: "LCZ2026000002", invoice: { number: "FV 77", approved: false } }),
-      source({ id: "t3", ref: "LCZ2026000003", invoice: { number: "FV 78", approved: true } }),
+      source({ id: "t2", ref: "LCZ2026000002", invoice: { number: "FV 77", approved: false, amount: 9_000, currency: "CZK" } }),
+      source({ id: "t3", ref: "LCZ2026000003", invoice: { number: "FV 78", approved: true, amount: 9_000, currency: "CZK" } }),
     ]);
     expect(rows.map((r) => [r.ref, r.invoice])).toEqual([
       ["LCZ2026000001", null],
@@ -152,5 +152,30 @@ describe("an LTL run to accrue", () => {
     expect(row).toMatchObject({ kind: "TRIP", ref: "LCZ2026000009", consignmentRef: "TCZ2026000001 + 1 more", jobNumber: "CZROAD1, CZROAD2", amount: 9_500, cancelled: false, invoice: null });
     // No buy price: nothing to accrue.
     expect(accrualRows([source({ id: "r2", buy: null })])).toEqual([]);
+  });
+});
+
+// Owl Council 4: what the accrual left out or estimated without need.
+describe("a cost without a price, and one whose invoice is in", () => {
+  const inv = (amount: number, currency: "CZK" | "EUR" = "CZK") => ({ number: "FV 9", approved: false, amount, currency });
+  it("is said when nothing can be accrued for it; one agreed at 0, or cancelled without a charge to us, is not missing a price", () => {
+    const free = source({ id: "t2", buy: price(0) });
+    const none = source({ id: "t3", ref: "LCZ3", buy: null });
+    expect([accrualRows([free, none]), unpricedRows([source(), free, none]).map((r) => r.id)]).toEqual([[], ["t3"]]);
+    expect(unpricedRows([source({ kind: "PARTNER_LEG", id: "p", buy: null })])[0]).toMatchObject({ kind: "PARTNER_LEG", doneOn: "2026-11-20", consignmentRef: "TCZ2026000001" });
+  });
+
+  it("is accrued at the invoice's net amount, one in EUR at the rate of its price", () => {
+    const [czk] = accrualRows([source({ invoice: inv(9_600) })]);
+    const [eur] = accrualRows([source({ buy: price(400, "EUR", 10_000), invoice: inv(440, "EUR") })]);
+    expect([czk, eur].map((r) => [r!.amount, r!.currency, r!.amountCzk])).toEqual([[9_600, "CZK", 9_600], [440, "EUR", 11_000]]);
+    const noPrice = source({ buy: null, invoice: inv(700) });
+    expect([accrualRows([noPrice])[0]!.amount, unpricedRows([noPrice])]).toEqual([700, []]);
+  });
+
+  it("of a closed month says where it stands now; what is not waited for any more is settled", () => {
+    const stored = accrualRows([source({ id: "a" }), source({ id: "b" }), source({ id: "c" })]);
+    const now = accrualsNow(stored, [source({ id: "a" }), source({ id: "b", invoice: { ...inv(9_500), approved: true } })]);
+    expect(now.map((r) => [r.id, r.amount, r.now])).toEqual([["a", 9_000, "NONE"], ["b", 9_000, "APPROVED"], ["c", 9_000, "SETTLED"]]);
   });
 });

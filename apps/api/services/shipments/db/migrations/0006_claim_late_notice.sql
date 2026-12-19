@@ -1,0 +1,2 @@
+ALTER TABLE "shipment_claim" ADD COLUMN "late_notice_confirmed_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "shipment_claim" ADD COLUMN "late_notice_confirmed_by" text DEFAULT '' NOT NULL;

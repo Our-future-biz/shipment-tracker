@@ -1,3 +1,5 @@
+import { businessDateTime } from "@/lib/date";
+
 // Trucking's month-end on screen (Owl Council 3, F1 · M6): which months to pick and how the trend reads.
 
 /** The last `count` months, newest first ("2026-11"), from today's Prague day. */
@@ -53,3 +55,17 @@ export const weekLabel = (monday: string) => `${Number(monday.slice(8, 10))}.${N
 
 /** "12.5 %" or "—". */
 export const percentText = (p: number | null) => (p === null ? "—" : `${p.toLocaleString("en-GB", { maximumFractionDigits: 1 })} %`);
+
+const NOW_LABEL: Record<"NONE" | "WAITING" | "APPROVED" | "SETTLED", string> = {
+  NONE: "No invoice in",
+  WAITING: "Waits for approval",
+  APPROVED: "Approved, not in Pohoda",
+  SETTLED: "Settled",
+};
+
+/** Of a closed month: where a stored cost stands today. */
+export const accrualNowText = (now: keyof typeof NOW_LABEL | undefined): string => (now ? NOW_LABEL[now] : "—");
+
+/** "Closed on 04.01.2027 09:12 by Jana": the list stays as it was then. */
+export const closedText = (closed: { at: string; by: string; byApp: boolean }): string =>
+  `Closed ${businessDateTime(closed.at)} by ${closed.byApp ? "the app, on the 3rd working day" : closed.by}. The list and the sums are as stored then`;

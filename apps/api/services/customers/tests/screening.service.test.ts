@@ -5,7 +5,7 @@ vi.mock("encore.dev/config", () => ({ secret: () => () => "test-secret" }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 const userLookup = vi.hoisted(() => vi.fn());
 vi.mock("~encore/clients", () => ({ auth: { userLookup } }));
-const repo = vi.hoisted(() => ({ record: vi.fn(), listForCustomer: vi.fn(), lastOf: vi.fn(), matchedOf: vi.fn() }));
+const repo = vi.hoisted(() => ({ record: vi.fn(), listForCustomer: vi.fn(), lastOf: vi.fn(), matchedOf: vi.fn(), cleared: vi.fn() }));
 vi.mock("../repositories/customerScreening.repository", () => ({ customerScreeningRepository: repo }));
 const requireLive = vi.hoisted(() => vi.fn());
 vi.mock("../services/customer.service", () => ({ customerService: { requireLive } }));
@@ -108,5 +108,14 @@ describe("the companies that matched, read by a name typed by hand (Review money
     expect(await screeningService.matchedNamed("co", [""])).toEqual([]);
     expect(repo.matchedOf).not.toHaveBeenCalled();
     await expect(screeningService.matchedNamed("co", Array.from({ length: 2001 }, (_, i) => `name ${i}`))).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+});
+
+describe("the matches set back to clear (Owl Council 4, m8)", () => {
+  it("are asked for a period, until now when no end is given; a period that is no moment is refused", async () => {
+    repo.cleared.mockResolvedValue({ count: 0, clearings: [] });
+    await screeningService.cleared("co", "2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z", 5);
+    expect(repo.cleared).toHaveBeenCalledWith("co", new Date("2026-12-01T00:00:00Z"), new Date("2026-12-08T00:00:00Z"), 5);
+    await expect(screeningService.cleared("co", "soon", undefined, 5)).rejects.toMatchObject({ code: "invalid_argument" });
   });
 });

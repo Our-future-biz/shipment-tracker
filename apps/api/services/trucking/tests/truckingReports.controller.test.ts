@@ -5,8 +5,10 @@ vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/en
 const auth = vi.hoisted(() => ({ role: "user" }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: "co", role: auth.role }) }));
 vi.mock("../services/reports.service", () => ({ reportsService: { reportFor: vi.fn(async () => ({})), exportReport: vi.fn(async () => ({})), monthEnd: vi.fn(async () => ({})) } }));
+vi.mock("../services/accrualMonth.service", () => ({ accrualMonthService: { close: vi.fn(async () => undefined), exportMonth: vi.fn(async () => ({})) } }));
 
-import { truckingMonthEnd, truckingReport, truckingReportExport } from "../controllers/truckingReports.controller";
+import { truckingMonthEnd, truckingMonthEndClose, truckingMonthEndExport, truckingReport, truckingReportExport } from "../controllers/truckingReports.controller";
+import { accrualMonthService } from "../services/accrualMonth.service";
 import { reportsService } from "../services/reports.service";
 
 const call = <T>(endpoint: unknown, req: T) => (endpoint as (r: T) => Promise<unknown>)(req);
@@ -21,6 +23,16 @@ describe("Trucking → Reports by role", () => {
     expect(reportsService.monthEnd).not.toHaveBeenCalled();
     auth.role = "manager";
     await call(truckingMonthEnd, { month: "2026-11" });
+    expect(reportsService.monthEnd).toHaveBeenCalledWith("co", "2026-11");
+  });
+
+  it("closes a month and answers it as closed; its Excel is for managers too", async () => {
+    auth.role = "user";
+    await expect(call(truckingMonthEndExport, { month: "2026-11" })).rejects.toMatchObject({ code: "permission_denied" });
+    expect(accrualMonthService.exportMonth).not.toHaveBeenCalled();
+    auth.role = "manager";
+    await call(truckingMonthEndClose, { month: "2026-11" });
+    expect(accrualMonthService.close).toHaveBeenCalledWith(expect.objectContaining({ companyID: "co", role: "manager" }), "2026-11");
     expect(reportsService.monthEnd).toHaveBeenCalledWith("co", "2026-11");
   });
 

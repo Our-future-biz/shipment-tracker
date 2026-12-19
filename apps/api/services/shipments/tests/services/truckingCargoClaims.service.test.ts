@@ -14,7 +14,7 @@ import { truckingCargoClaimsService } from "../../services/truckingCargoClaims.s
 const ROAD = "11111111-1111-4111-8111-111111111111";
 const SEA = "22222222-2222-4222-8222-222222222222";
 const job = (id: string, freightMode: string) => ({ id, tradeDirection: "Import", freightMode, department: "", actualDeliveryDate: "2026-11-01", actualArrival: "2026-10-20" });
-const claim = (id: string, shipmentId: string, over = {}) => ({ id, shipmentId, createdAt: new Date("2026-11-10T09:00:00Z"), status: "open", cargoState: "Damaged", note: "", claimAmount: null, claimCurrency: "", noticeDate: null, ...over });
+const claim = (id: string, shipmentId: string, over = {}) => ({ id, shipmentId, createdAt: new Date("2026-11-10T09:00:00Z"), status: "open", cargoState: "Damaged", note: "", claimAmount: null, claimCurrency: "", noticeDate: null, lateNoticeConfirmedAt: null, ...over });
 const NOW = new Date("2026-11-18T10:00:00Z");
 const of = (consignments: { id: string; shipmentId: string; deliveredAt: string | null }[]) => truckingCargoClaimsService.of("c1", consignments, [], NOW);
 
@@ -32,6 +32,14 @@ it("count from the consignment's own delivery, not the job's, and leave out a se
     { consignmentId: "C", claimId: "k1", text: "Cargo claim: haulier not notified", urgent: false },
   ]);
   expect(repo.jobs).toHaveBeenCalledWith("c1", [ROAD, SEA]);
+});
+
+it("say a notice was late by the consignment's own delivery, until a manager confirms that the insurer knows", async () => {
+  const asked = [{ id: "A", shipmentId: ROAD, deliveredAt: "2026-11-09T10:00:00Z" }];
+  repo.claims.mockResolvedValue([claim("k1", ROAD, { noticeDate: "2026-11-17" })]);
+  expect(await of(asked)).toEqual([{ consignmentId: "A", claimId: "k1", text: "Cargo claim: haulier notified late, 17.11. instead of 16.11. · a manager confirms the insurer knows", urgent: true }]);
+  repo.claims.mockResolvedValue([claim("k1", ROAD, { noticeDate: "2026-11-17", lateNoticeConfirmedAt: NOW })]);
+  expect(await of(asked)).toEqual([]);
 });
 
 it("say only how long the claim is open while the time limits are off", async () => {

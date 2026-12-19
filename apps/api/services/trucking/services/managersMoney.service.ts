@@ -27,7 +27,8 @@ import {
   type MoneyItem,
   type PriceChange,
 } from "../lib/managersMoney";
-import { accrualRows, monthBounds } from "../lib/monthEnd";
+import { accrualRows, monthBounds, unpricedRows } from "../lib/monthEnd";
+import { accrualMonthRepository } from "../repositories/accrualMonth.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { priceChangesAfterOrder } from "../repositories/event.repository";
 import { exceptionRepository } from "../repositories/exception.repository";
@@ -87,7 +88,10 @@ class TruckingManagersMoneyService {
     const internal = await part(NOT_READ.internal, notKnown, () => internalMonthService.open(companyId, now));
     const monthEnd = await part(NOT_READ.monthEnd, notKnown, async () => {
       const about = monthEndOf(days);
-      return monthEndFigure(accrualRows(await reportsRepository.accrualSources(companyId, monthBounds(about.month)!.to)), about);
+      const closed = await accrualMonthRepository.find(companyId, about.month);
+      if (closed) return monthEndFigure({ rows: closed.rows, unpriced: closed.unpriced.length, closed: true }, about);
+      const sources = await reportsRepository.accrualSources(companyId, monthBounds(about.month)!.to);
+      return monthEndFigure({ rows: accrualRows(sources), unpriced: unpricedRows(sources).length, closed: false }, about);
     });
 
     const items = [

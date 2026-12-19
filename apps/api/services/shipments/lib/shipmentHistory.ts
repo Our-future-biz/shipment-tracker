@@ -25,6 +25,7 @@ const OWN_LABELS: Record<string, string> = {
   [CLAIM_HISTORY.created]: "Claim added",
   [CLAIM_HISTORY.status]: "Claim status",
   [CLAIM_HISTORY.owner]: "Claim owner",
+  [CLAIM_HISTORY.lateNotice]: "Late notice: the insurer knows",
   [CLAIM_HISTORY.deleted]: "Claim deleted",
   [HAND_OVER_FIELD]: "Handed over by a manager",
   [ABSENCE_COVER_FIELD]: "Holiday Cover while away",

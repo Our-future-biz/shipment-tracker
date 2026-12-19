@@ -1,8 +1,9 @@
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import type { ScreeningResult } from "../../../lib/screening";
 import { db } from "../db/db";
 import { customerTable, type CustomerRecord } from "../schemas/customer.schema";
+import type { ScreeningsCleared } from "../interfaces/interfaces";
 import { customerScreeningTable, type CustomerScreeningRecord } from "../schemas/customerScreening.schema";
 
 /** A screening as it is recorded: what it found, against which lists, the note, and who. */
@@ -68,6 +69,23 @@ class CustomerScreeningRepository extends TenantRepository<typeof customerScreen
       .select({ id: customerTable.id, companyName: customerTable.companyName, screeningResult: customerTable.screeningResult, screenedAt: customerTable.screenedAt })
       .from(customerTable)
       .where(and(eq(customerTable.companyId, companyId), inArray(customerTable.id, ids), isNull(customerTable.deletedAt)));
+  }
+
+  /** The clear screenings right after a match or a possible match, made from `from` until before `to`: their number, and the newest `limit`. */
+  async cleared(companyId: string, from: Date, to: Date, limit: number): Promise<ScreeningsCleared> {
+    const { rows } = await this.db.execute<{ id: string; customer_id: string; company_name: string; before: "possible_match" | "match"; lists: string; note: string; by_user_id: string | null; by: string; at: string | Date; total: number }>(sql`
+      SELECT s.id, s.customer_id, c.company_name, s.before, s.lists, s.note, s.screened_by_user_id AS by_user_id, s.screened_by AS by, s.created_at AS at, (count(*) OVER ())::int AS total
+      FROM (
+        SELECT x.*, lag(x.result) OVER (PARTITION BY x.customer_id ORDER BY x.created_at, x.id) AS before
+        FROM customer_screening x WHERE x.company_id = ${companyId} AND x.deleted_at IS NULL
+      ) s JOIN customer c ON c.id = s.customer_id AND c.company_id = s.company_id
+      WHERE s.result = 'clear' AND s.before IN ('possible_match', 'match') AND s.created_at >= ${from.toISOString()}::timestamptz AND s.created_at < ${to.toISOString()}::timestamptz
+      ORDER BY s.created_at DESC, s.id DESC
+      LIMIT ${Math.max(limit, 1)}`);
+    return {
+      count: rows[0]?.total ?? 0,
+      clearings: rows.slice(0, limit).map((r) => ({ id: r.id, customerId: r.customer_id, companyName: r.company_name, before: r.before, lists: r.lists, note: r.note, byUserId: r.by_user_id, by: r.by, at: new Date(r.at).toISOString() })),
+    };
   }
 
   /** The company's live customers whose last screening found a match or a possible match (Review money M2): few, read in one go. */

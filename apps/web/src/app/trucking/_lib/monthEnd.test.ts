@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accrualCarriedText, accrualInvoiceText, accrualScopeText, monthOptions, percentText, stateTotals, weekLabel } from "./monthEnd";
+import { accrualCarriedText, accrualInvoiceText, accrualNowText, accrualScopeText, closedText, monthOptions, percentText, stateTotals, weekLabel } from "./monthEnd";
 
 // Trucking's month-end on screen (Owl Council 3, F1 · M6).
 describe("month-end", () => {
@@ -53,5 +53,14 @@ describe("the month-end accrual rows", () => {
     expect(accrualCarriedText({ consignmentRef: "TCZ2026000001", jobNumber: "EXP-123" })).toBe("TCZ2026000001 · EXP-123");
     expect(accrualCarriedText({ consignmentRef: "TCZ1 + 4 more", jobNumber: "EXP-1, EXP-2, EXP-3 + 1 more" })).toBe("TCZ1 + 4 more · EXP-1, EXP-2, EXP-3 + 1 more");
     expect(accrualCarriedText({ consignmentRef: "TCZ1 + 1 more", jobNumber: "" })).toBe("TCZ1 + 1 more");
+  });
+});
+
+// Owl Council 4, F8.
+describe("a closed month", () => {
+  it("says who closed it and when, and where a cost stands now", () => {
+    expect(closedText({ at: "2027-01-04T09:12:00Z", by: "Eva", byApp: false })).toBe("Closed 04.01.2027 10:12 by Eva. The list and the sums are as stored then");
+    expect(closedText({ at: "2027-01-06T19:00:00Z", by: "the app", byApp: true })).toContain("by the app, on the 3rd working day.");
+    expect([accrualNowText("SETTLED"), accrualNowText("NONE"), accrualNowText(undefined)]).toEqual(["Settled", "No invoice in", "—"]);
   });
 });

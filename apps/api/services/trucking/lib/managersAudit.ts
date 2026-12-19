@@ -1,4 +1,5 @@
-import type { TruckingAuditKey, TruckingAuditRow } from "../interfaces/managers.interfaces";
+import type { ScreeningClearing } from "../../customers/interfaces/interfaces";
+import type { TruckingAuditFigure, TruckingAuditKey, TruckingAuditRow } from "../interfaces/managers.interfaces";
 import type { AuditEvent } from "../repositories/event.repository";
 import { formatDay } from "./format";
 import { monthName } from "./managersMoney";
@@ -9,36 +10,50 @@ import { monthName } from "./managersMoney";
 
 export const AUDIT_DAYS = 7;
 export const AUDIT_LIST_LIMIT = 200;
+/** Rows of the Excel copy. */
+export const AUDIT_EXPORT_LIMIT = 10_000;
 
-/** In the order the line shows them: the jobs, the money, then the hauliers, prices and settings. */
-export const AUDIT_KEYS = [
-  "margin_approved",
-  "margin_refused",
-  "cover_released",
-  "price_after_order",
-  "sanctions_override",
-  "blocked_override",
-  "papers_override",
-  "stamp_voided",
-  "pod_without_file",
-  "pod_over_remarks",
-  "pod_replaced",
-  "return_undone",
-  "notice_cleared",
-  "invoice_approved",
-  "invoice_auto_approved",
-  "invoice_rejected",
-  "paid_although",
-  "payment_taken_back",
-  "pohoda_by_hand",
-  "month_closed",
-  "haulier_approved",
-  "haulier_blocked",
-  "haulier_unblocked",
-  "tariff_activated",
-  "tariff_discarded",
-  "settings_changed",
-] as const satisfies readonly TruckingAuditKey[];
+/** What each figure is called, in the order the line shows them: the jobs, the money, then the hauliers, prices and settings. */
+export const AUDIT_LABELS: Record<TruckingAuditKey, string> = {
+  margin_approved: "Margins approved below the floor",
+  margin_refused: "Margins refused, not at this price",
+  cover_released: "Goods released above a haulier's cover",
+  price_after_order: "Buy prices changed after the order",
+  sanctions_override: "Stamped despite a sanctions match",
+  sanctions_cleared: "Sanctions matches cleared",
+  blocked_override: "Stamped for a blocked haulier that had not confirmed",
+  papers_override: "Confirmed or loaded although the haulier's papers ended",
+  stamp_voided: "Stamps voided",
+  stamp_backdated: "Stamps given an earlier day",
+  pod_without_file: "PODs received without a file",
+  pod_over_remarks: "PODs called clean over the haulier's remarks",
+  pod_replaced: "PODs replaced",
+  return_undone: "Returns to the sender undone",
+  notice_cleared: "Notices cleared",
+  charges_set: "Cancellation and return charges set or waived",
+  cost_absorbed: "Costs absorbed",
+  haulier_extra: "Hauliers paid extra",
+  invoice_approved: "Haulier invoices approved by a manager",
+  invoice_auto_approved: "Haulier invoices the app approved by itself",
+  invoice_rejected: "Haulier invoices rejected",
+  paid_although: "Haulier invoices paid despite a warning",
+  payment_taken_back: "Payments taken back",
+  pohoda_by_hand: "Pohoda marked by hand",
+  month_closed: "Months closed",
+  internal_reversed: "Internal charges reversed",
+  haulier_approved: "Hauliers approved",
+  haulier_blocked: "Hauliers blocked",
+  haulier_unblocked: "Hauliers unblocked",
+  bank_account_changed: "Haulier bank accounts changed",
+  tariff_activated: "Tariff prices activated or changed",
+  tariff_discarded: "Tariff drafts discarded",
+  settings_changed: "Settings or fuel index changed",
+};
+export const AUDIT_KEYS = Object.keys(AUDIT_LABELS) as TruckingAuditKey[];
+
+/** The figures with something in them, in order. */
+export const auditFigures = (counts: Partial<Record<TruckingAuditKey, number>>): TruckingAuditFigure[] =>
+  AUDIT_KEYS.flatMap((key) => (counts[key] ? [{ key, label: AUDIT_LABELS[key], count: counts[key]! }] : []));
 
 export interface AuditNames {
   /** By the haulier's company */
@@ -49,6 +64,32 @@ export interface AuditNames {
 const words = (key: string) => key.replace(/([A-Z])/g, " $1").toLowerCase();
 /** Settings whose key does not say it. */
 const SETTING: Record<string, string> = { hub: "our warehouse", adrSafetyAdviser: "ADR safety adviser", factors: "chargeable weight factors", transportOrder: "transport order texts", waitingFreeTime: "free waiting time" };
+/** Keys inside a setting that do not say it either. */
+const PART: Record<string, string> = { percent: "%", minAmountCzk: "at least CZK", kgPerLdm: "kg per LDM", kgPerCbm: "kg per CBM", ltlMinutes: "LTL minutes", ftlMinutes: "FTL minutes", capacityLdm: "LDM", capacityKg: "kg", emailSubject: "e-mail subject", emailBody: "e-mail text" };
+/** Who saved it and when are the row's own. */
+const UNSAID = new Set(["savedAt", "savedBy"]);
+const LONG_TEXT = 60;
+
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+/** A list of things with a code (service levels, vehicle types), by that code. */
+const byCode = (v: unknown): unknown => (Array.isArray(v) && v.every((x) => isObject(x) && typeof x.code === "string") ? Object.fromEntries(v.map((x: Record<string, unknown>) => [x.code, x])) : v);
+const nameIn = (v: unknown): string | null => (isObject(v) && typeof v.label === "string" ? v.label : null);
+const valueText = (v: unknown) => (v === null || v === undefined || v === "" ? "not set" : v === true ? "yes" : v === false ? "no" : typeof v === "object" ? "a list" : String(v));
+
+/** "margin floor: % 10 → 2": every value that differs, with what it was (Owl Council 4, m8); of a long text only that it changed. */
+function settingText(name: string, before: unknown, after: unknown): string[] {
+  const [a, b] = [byCode(before), byCode(after)];
+  if (isObject(a) && isObject(b)) {
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])]
+      .filter((k) => !UNSAID.has(k) && JSON.stringify(a[k]) !== JSON.stringify(b[k]))
+      .flatMap((k) => settingText(`${name}${name.includes(": ") ? "," : ":"} ${nameIn(b[k]) ?? nameIn(a[k]) ?? PART[k] ?? words(k)}`, a[k], b[k]));
+  }
+  // Added or taken away as a whole: a vehicle type.
+  if (isObject(a) || isObject(b)) return [`${name} ${isObject(b) ? "added" : "removed"}`];
+  const [was, is] = [valueText(a), valueText(b)];
+  return [Math.max(was.length, is.length) > LONG_TEXT || was === is ? `${name} changed` : `${name} ${was} → ${is}`];
+}
+
 const dayOr = (v: unknown, none: string) => (typeof v === "string" && v ? formatDay(v) : none);
 const percent = (v: unknown) => (typeof v === "number" ? `${v} %` : "not set");
 
@@ -73,7 +114,7 @@ function changeText({ kind, payload: { changes } }: AuditEvent): string {
     case "fuel_index_set":
       return Object.entries(changes).map(([month, c]) => `Fuel index ${monthName(month)}: ${percent(c.before)} → ${percent(c.after)}`).join("; ");
     case "settings_updated":
-      return `Changed: ${Object.keys(changes).map((key) => SETTING[key] ?? words(key)).join(", ")}`;
+      return Object.entries(changes).flatMap(([key, c]) => settingText(SETTING[key] ?? words(key), c.before, c.after)).join("; ").replace(/^./, (c) => c.toUpperCase());
     default:
       return "";
   }
@@ -91,6 +132,7 @@ function about(e: AuditEvent, names: AuditNames): { ref: string; href: string } 
   if (trip) return trip;
   if (e.customerId) return { ref: names.hauliers.get(e.customerId) ?? "Haulier", href: `/trucking/hauliers/${e.customerId}` };
   if (e.kind === "internal_month_closed") return { ref: "Internal billing", href: `/trucking?tab=internalBilling&month=${String(facts?.month ?? "")}` };
+  if (e.kind === "accrual_month_closed") return { ref: "Month-end", href: `/trucking?tab=reports&month=${String(facts?.month ?? "")}` };
   return { ref: e.kind === "fuel_index_set" ? "Fuel index" : "Trucking settings", href: "/trucking/settings" };
 }
 
@@ -101,5 +143,19 @@ export function auditRow(e: AuditEvent, names: AuditNames): TruckingAuditRow {
   for (const end of [`: ${reason}`, ` — ${reason}`]) if (reason && what.endsWith(end)) what = what.slice(0, -end.length);
   // The history names only the new price.
   if (e.payload.facts?.afterOrder) what += `; the price before: ${priceText(e.payload.facts.priceBefore)}`;
-  return { id: e.id, ...about(e, names), who: e.byName, at: e.at.toISOString(), what, reason };
+  return { id: e.id, ...about(e, names), who: e.byName, at: e.at.toISOString(), what, reason, keys: e.keys };
+}
+
+/** A sanctions match set back to clear, in the Customer Database; `who`: their name, the e-mail when it is not known. */
+export function clearingRow(c: ScreeningClearing, who: string): TruckingAuditRow {
+  return {
+    id: c.id,
+    ref: c.companyName,
+    href: `/customers/${c.customerId}`,
+    who: who || c.by,
+    at: c.at,
+    what: `Sanctions screening set from ${c.before === "match" ? "a match" : "a possible match"} to clear${c.lists ? ` (${c.lists})` : ""}`,
+    reason: c.note,
+    keys: ["sanctions_cleared"],
+  };
 }

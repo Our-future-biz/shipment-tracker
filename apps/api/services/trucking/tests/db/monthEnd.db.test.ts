@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { db } from "../../db/db";
+import { eq } from "drizzle-orm";
+import { db, inTx } from "../../db/db";
+import { truckingAccrualMonthTable } from "../../schemas/accrualMonth.schema";
+import { accrualMonthRepository } from "../../repositories/accrualMonth.repository";
 import { reportsRepository } from "../../repositories/reports.repository";
 import { truckingConsignmentTable, truckingLegTable, truckingTripTable, type NewTruckingConsignmentRecord, type NewTruckingTripRecord } from "../../schemas/truckingConsignment.schema";
 import { truckingHaulierInvoiceLineTable, truckingHaulierInvoiceTable } from "../../schemas/haulierInvoice.schema";
@@ -123,9 +126,9 @@ describe("month-end", () => {
     expect(sources.find((s) => s.id === done.id)).toMatchObject({ consignmentRef: c1.ref, jobNumber: "CZROAD1", internal: false, invoice: null });
     // A rejected invoice is no invoice; the others say where theirs stands.
     expect(sources.find((s) => s.id === rejected.id)!.invoice).toBeNull();
-    expect(sources.find((s) => s.id === held.id)!.invoice).toEqual({ number: heldNumber, approved: false });
+    expect(sources.find((s) => s.id === held.id)!.invoice).toEqual({ number: heldNumber, approved: false, amount: 9_000, currency: "CZK" });
     expect(sources.find((s) => s.id === blocked.id)!.invoice).toMatchObject({ approved: false });
-    expect(sources.find((s) => s.id === late.id)!.invoice).toEqual({ number: lateNumber, approved: true });
+    expect(sources.find((s) => s.id === late.id)!.invoice).toEqual({ number: lateNumber, approved: true, amount: 9_000, currency: "CZK" });
     expect(sources.find((s) => s.id === cancelled.id)).toMatchObject({ consignmentRef: booking.ref, charges: { haulier: { amount: 1_500 } } });
   });
 
@@ -160,16 +163,16 @@ describe("month-end", () => {
     await leg(p1.id, lineHaul.id, "LINEHAUL", 2);
     await ltl("LINEHAUL", { arrivedAt: new Date("2026-12-01T08:00:00Z") });
     await ltl("LINEHAUL");
-    // Cancelled, without a price, or in the books: not accrued.
+    // Cancelled or in the books: not accrued. Without a price: read, so it can be said (Owl Council 4).
     await ltl("LINEHAUL", { arrivedAt: new Date("2026-11-28T18:00:00Z"), cancelledAt: new Date("2026-11-29T10:00:00Z"), status: "CANCELLED" });
-    await ltl("LINEHAUL", { arrivedAt: new Date("2026-11-28T18:00:00Z"), buy: null });
+    const unpriced = await ltl("LINEHAUL", { arrivedAt: new Date("2026-11-28T18:00:00Z"), buy: null });
     const booked = await ltl("LINEHAUL", { arrivedAt: new Date("2026-11-28T18:00:00Z") });
     await onInvoice(company, booked.haulierCustomerId, booked.id, "APPROVED", true);
     const held = await ltl("LINEHAUL", { arrivedAt: new Date("2026-11-28T18:00:00Z") });
     const heldNumber = await onInvoice(company, held.haulierCustomerId, held.id, "NEEDS_APPROVAL");
 
     const sources = await reportsRepository.accrualSources(company, "2026-11-30");
-    expect(sources.map((s) => s.ref).sort()).toEqual([deliveryRun.ref, pickupRun.ref, lineHaul.ref, held.ref].sort());
+    expect(sources.map((s) => s.ref).sort()).toEqual([deliveryRun.ref, pickupRun.ref, lineHaul.ref, held.ref, unpriced.ref].sort());
     expect(sources.find((s) => s.id === deliveryRun.id)).toMatchObject({
       kind: "TRIP",
       doneAt: new Date("2026-11-26T10:00:00Z"),
@@ -179,7 +182,7 @@ describe("month-end", () => {
     });
     expect(sources.find((s) => s.id === pickupRun.id)!.doneAt).toEqual(new Date("2026-11-10T12:00:00Z"));
     expect(sources.find((s) => s.id === lineHaul.id)).toMatchObject({ doneAt: new Date("2026-11-28T18:00:00Z"), consignmentRef: p1.ref });
-    expect(sources.find((s) => s.id === held.id)!.invoice).toEqual({ number: heldNumber, approved: false });
+    expect(sources.find((s) => s.id === held.id)!.invoice).toEqual({ number: heldNumber, approved: false, amount: 9_000, currency: "CZK" });
   });
 
   // Group run 10 Dec: a run with a failed delivery, or with every consignment cancelled on the way, was never accrued.
@@ -243,6 +246,22 @@ describe("month-end", () => {
     expect(out[0]).toMatchObject({ internal: false });
     const weeks = await reportsRepository.weeklyTrend({ companyId: company, period: { from: "2026-11-02", to: "2026-11-29" }, factors: DEFAULT_SETTINGS.factors, floor: DEFAULT_SETTINGS.marginFloor });
     expect(weeks).toEqual([expect.objectContaining({ week: "2026-11-23", delivered: 3, sellCzk: 22_000, costCzk: 17_000, margined: 2 })]);
+  });
+
+  // Owl Council 4, F8: what was closed can be shown later exactly as it was.
+  it("stores a closed month once; nobody changes or deletes it, and its company is not asked again", async () => {
+    const company = randomUUID();
+    await consignment(company, { createdAt: new Date("2026-11-20T10:00:00Z") });
+    const values = { companyId: company, month: "2026-11", monthEnd: "2026-11-30", rows: [], totals: { byCurrency: [], czk: 0, byState: [] }, unpriced: [], closedBy: "Eva" };
+    expect(await accrualMonthRepository.companiesToClose("2026-11", "2026-11-30")).toContain(company);
+    expect(await accrualMonthRepository.companiesToClose("2026-10", "2026-10-31")).not.toContain(company);
+    const stored = await inTx((tx) => accrualMonthRepository.insert(tx, values));
+    expect(await inTx((tx) => accrualMonthRepository.insert(tx, { ...values, closedBy: "Jan" }))).toBeNull();
+    expect(await accrualMonthRepository.find(company, "2026-11")).toMatchObject({ id: stored!.id, closedBy: "Eva" });
+    expect(await accrualMonthRepository.companiesToClose("2026-11", "2026-11-30")).not.toContain(company);
+    const row = eq(truckingAccrualMonthTable.id, stored!.id);
+    await expect(db.update(truckingAccrualMonthTable).set({ closedBy: "Jan" }).where(row)).rejects.toThrow();
+    await expect(db.delete(truckingAccrualMonthTable).where(row)).rejects.toThrow();
   });
 
   // Test Council S11-13: goods returned to the sender are "delivered" days after the promise; that is no late delivery.

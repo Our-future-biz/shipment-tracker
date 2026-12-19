@@ -1,40 +1,27 @@
-import type { TruckingAuditKey } from "@/hooks/useTruckingManagersAudit";
+import type { TruckingAudit, TruckingAuditKey, TruckingAuditList } from "@/hooks/useTruckingManagersAudit";
+import { formatDate } from "@/lib/date";
 
-// The audit line of Trucking → Managers (Council Outlay 16, step 7). What each figure counts is the server's to say
-// (apps/api trucking/repositories/event.repository AUDIT); this names it.
+// The audit line of Trucking → Managers (Council Outlay 16, step 7) and its dialog, of the last days or of any period
+// (Owl Council 4, K25). What each figure counts, and what it is called, is the server's to say (apps/api
+// trucking/lib/managersAudit AUDIT_LABELS).
 
-export const AUDIT_LABELS: Record<TruckingAuditKey, string> = {
-  margin_approved: "Margins approved below the floor",
-  margin_refused: "Margins refused, not at this price",
-  cover_released: "Goods released above a haulier's cover",
-  price_after_order: "Buy prices changed after the order",
-  sanctions_override: "Stamped despite a sanctions match",
-  blocked_override: "Stamped for a blocked haulier that had not confirmed",
-  papers_override: "Confirmed or loaded although the haulier's papers ended",
-  stamp_voided: "Stamps voided",
-  pod_without_file: "PODs received without a file",
-  pod_over_remarks: "PODs called clean over the haulier's remarks",
-  pod_replaced: "PODs replaced",
-  return_undone: "Returns to the sender undone",
-  notice_cleared: "Notices cleared",
-  invoice_approved: "Haulier invoices approved by a manager",
-  invoice_auto_approved: "Haulier invoices the app approved by itself",
-  invoice_rejected: "Haulier invoices rejected",
-  paid_although: "Haulier invoices paid despite a warning",
-  payment_taken_back: "Payments taken back",
-  pohoda_by_hand: "Pohoda marked by hand",
-  month_closed: "Internal months closed",
-  haulier_approved: "Hauliers approved",
-  haulier_blocked: "Hauliers blocked",
-  haulier_unblocked: "Hauliers unblocked",
-  tariff_activated: "Tariff prices activated or changed",
-  tariff_discarded: "Tariff drafts discarded",
-  settings_changed: "Settings or fuel index changed",
-};
+export type AuditPeriod = { from: string; to: string } | null;
 
-/** A figure's name; one a newer server counts is shown by its key, made readable. */
-export const auditLabel = (key: string): string => (AUDIT_LABELS as Record<string, string>)[key] ?? key.replace(/_+/g, " ").replace(/^./, (c) => c.toUpperCase());
+/** "last 7 days"; "01.12.2026 – 15.12.2026" of a period, one day once. */
+export const periodText = (period: AuditPeriod, days: number): string =>
+  !period ? `last ${days} days` : period.from === period.to ? formatDate(period.from) : `${formatDate(period.from)} – ${formatDate(period.to)}`;
 
 /** Under the dialog's title: how many rows, and that only the newest are listed when there were more. */
 export const auditNote = ({ rows, capped }: { rows: readonly unknown[]; capped: boolean }): string =>
-  capped ? `The newest ${rows.length} are listed: there were more` : `${rows.length} ${rows.length === 1 ? "row" : "rows"}`;
+  capped ? `The newest ${rows.length} are listed: there were more. The Excel has up to 10,000` : `${rows.length} ${rows.length === 1 ? "row" : "rows"}`;
+
+/** The figures to choose from: everything, then each with something in the period; the chosen one stays, also with nothing in it. */
+export function figureOptions(list: Pick<TruckingAuditList, "figures"> | null, line: TruckingAudit, chosen: TruckingAuditKey | null): { value: string; label: string }[] {
+  const figures = list?.figures ?? line.items;
+  const kept = chosen && !figures.some((f) => f.key === chosen) ? line.items.filter((f) => f.key === chosen).map((f) => ({ ...f, count: 0 })) : [];
+  return [{ value: "", label: "Everything the audit counts" }, ...[...figures, ...kept].map((f) => ({ value: f.key, label: `${f.label} (${f.count})` }))];
+}
+
+/** What a row is counted as, when every figure is listed together. */
+export const countedAs = (keys: readonly TruckingAuditKey[], figures: TruckingAuditList["figures"]): string =>
+  keys.flatMap((k) => figures.find((f) => f.key === k)?.label ?? []).join("; ");

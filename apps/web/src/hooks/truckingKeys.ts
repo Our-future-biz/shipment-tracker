@@ -36,8 +36,8 @@ export const truckingKeys = {
    * at once. A write leaves it stale (truckingRefresh's markApprovalsBellStale) and the open Approvals tab fills it.
    */
   managersApprovalsBell: () => ["trucking-approvals-bell"] as const,
-  /** The rows behind a figure of its audit line. */
-  managersAudit: (key: string | null) => [...truckingKeys.consignments(), "managers-audit", key] as const,
+  /** The rows behind its audit line: of a figure or all of them, of the last days or a period. */
+  managersAudit: (key: string | null, from = "", to = "") => [...truckingKeys.consignments(), "managers-audit", key, from, to] as const,
   /** Its Hauliers and prices tab: the hauliers, tariffs and the fuel index read it again as well. The signal left out: every one of them. */
   managersHauliers: (signal?: string | null) => [...truckingKeys.consignments(), "managers-hauliers", ...(signal === undefined ? [] : [signal])] as const,
   /** Its Money tab: the trips' prices, the exceptions and the invoices move it, and all their writes read the consignments again. */

@@ -49,6 +49,10 @@ export const shipmentClaimTable = pgTable(
     ownerUserId: uuid("owner_user_id"),
     ownerName: text("owner_name").notNull().default(""),
     insurerNotifiedOn: date("insurer_notified_on", { mode: "string" }),
+    // The carrier was told after the notice deadline and a manager confirmed that the insurer knows (Owl Council 4, K26):
+    // until then the claim stays on the managers' pages. Taken back when the day the carrier was told changes.
+    lateNoticeConfirmedAt: timestamp("late_notice_confirmed_at", { withTimezone: true }),
+    lateNoticeConfirmedBy: text("late_notice_confirmed_by").notNull().default(""),
     settledAmount: numeric("settled_amount", { precision: 14, scale: 2 }),
     settledCurrency: text("settled_currency").notNull().default(""),
 

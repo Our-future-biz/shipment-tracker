@@ -48,3 +48,11 @@ export const claimDelete = api(
     return { ok: true };
   },
 );
+
+/** A manager confirms that the insurer knows the carrier was notified late (Owl Council 4, K26). */
+export const claimLateNoticeConfirm = api(
+  { expose: true, auth: true, method: "POST", path: "/shipments/:shipmentId/claims/:claimId/late-notice" },
+  async ({ shipmentId, claimId, expectedUpdatedAt }: { shipmentId: string; claimId: string; expectedUpdatedAt: string }): Promise<{ claim: ShipmentClaimView }> => ({
+    claim: await claimService.confirmLateNotice(actor(), shipmentId, claimId, expectedUpdatedAt),
+  }),
+);

@@ -40,6 +40,10 @@ const claimsFile = vi.hoisted(() => ({ claimsFor: vi.fn() }));
 vi.mock("../lib/haulierClaims", () => ({ haulierClaims: claimsFile }));
 vi.mock("../repositories/portal.repository", () => ({ portalRepository: { revokeSessionsOfHaulier: vi.fn(async () => undefined) } }));
 vi.mock("../repositories/reports.repository", () => ({ reportsRepository: repo, PODS_OUT_MAX: 500 }));
+vi.mock("../repositories/accrualMonth.repository", () => ({ accrualMonthRepository: { find: vi.fn(async () => null) } }));
+vi.mock("../repositories/event.repository", () => ({ appendEvent: vi.fn() }));
+vi.mock("../../../lib/outbox/serviceIdentity", () => ({ serviceActor: vi.fn() }));
+vi.mock("../db/db", () => ({ inTx: vi.fn() }));
 const gaps = vi.hoisted(() => ({ lastIn: vi.fn() }));
 vi.mock("../repositories/rateGap.repository", () => ({ rateGapRepository: gaps }));
 const tariffs = vi.hoisted(() => ({ list: vi.fn(), bindingOn: vi.fn() }));
@@ -351,7 +355,9 @@ describe("Trucking month-end", () => {
     repo.weeklyTrend.mockResolvedValue([]);
     rates.eurRate.mockRejectedValue(new Error("fx down"));
     const m = await reportsService.monthEnd(C, "2026-10", NOW);
-    expect(m).toMatchObject({ month: "2026-10", monthEnd: "2026-10-31", accruals: [], podsOut: [] });
+    expect(m).toMatchObject({ month: "2026-10", monthEnd: "2026-10-31", accruals: [], podsOut: [], unpriced: [], closed: null, canClose: false });
+    // The month that runs cannot be closed; one that is over can.
+    expect((await reportsService.monthEnd(C, "2026-08", NOW)).canClose).toBe(true);
     expect(repo.weeklyTrend).toHaveBeenCalledWith(expect.not.objectContaining({ eurRates: expect.anything() }));
     expect(log.warn).toHaveBeenCalled();
   });

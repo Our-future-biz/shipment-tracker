@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { db } from "../../db/db";
-import type { TruckingAuditKey } from "../../interfaces/managers.interfaces";
-import { AUDIT_KEYS } from "../../lib/managersAudit";
-import { appendEvent, auditCounts, auditEvents, type TruckingEventInput } from "../../repositories/event.repository";
+import { appendEvent, auditCounts, auditEvents, type TruckingEventAuditKey, type TruckingEventInput } from "../../repositories/event.repository";
 import { truckingEventTable } from "../../schemas/truckingEvent.schema";
 
 // What each figure of Trucking → Managers' audit line counts (Council Outlay 16, step 7), and that its list holds the
 // same events. Runs only under `encore test` (TRUCKING_DB_TESTS=1 encore test services/trucking/tests/db/managersAudit.db.test.ts).
 
 type Event = [kind: TruckingEventInput["kind"], payload?: object];
-const COUNTED: Record<TruckingAuditKey, Event[]> = {
+const EARLIER = new Date(Date.now() - 3 * 86_400_000).toISOString();
+const set = (after: string) => ({ before: null, after });
+const COUNTED: Record<TruckingEventAuditKey, Event[]> = {
   margin_approved: [["margin_approved"]],
   margin_refused: [["margin_refused"]],
   cover_released: [["trip_updated", { answer: { title: "", href: "", to: [] } }]],
@@ -22,21 +22,31 @@ const COUNTED: Record<TruckingAuditKey, Event[]> = {
   blocked_override: [["consignment_updated", { facts: { blockedOverride: true } }], ["trip_stamp_set", { facts: { source: "USER", blockedOverride: true } }]],
   papers_override: [["transport_order_confirmed", { facts: { papersOverride: ["insurance_expired"] } }], ["trip_stamp_set", { facts: { source: "USER", papersOverride: ["licence_expired"] } }]],
   stamp_voided: [["stamp_voided", { facts: { kind: "podReceived" } }]],
+  stamp_backdated: [
+    ["stamp_set", { facts: { kind: "delivered" }, changes: { delivered: set(EARLIER) } }],
+    ["trip_stamp_set", { facts: { source: "USER" }, changes: { departed: set(EARLIER) } }],
+    ["trip_stamp_set", { facts: { source: "USER" }, changes: { arrived: set(EARLIER) } }],
+  ],
   pod_without_file: [["stamp_set", { facts: { withoutFile: true } }]],
   pod_over_remarks: [["pod_checked", { facts: { overRemarks: true } }]],
   pod_replaced: [["document_replaced", { facts: { replacedDocumentId: "d" } }]],
   return_undone: [["consignment_returned", { facts: { undone: true } }]],
   notice_cleared: [["notice_cleared"]],
+  charges_set: [["trip_charges_set"]],
+  cost_absorbed: [["exception_decided", { facts: { decision: "ABSORB", amount: 500 } }]],
+  haulier_extra: [["exception_decided", { facts: { decision: "RECHARGE", amount: 500, haulierExtra: { amount: 300, currency: "CZK" } } }]],
   invoice_approved: [["haulier_invoice_approved", { answer: { title: "", href: "", to: [] } }]],
   invoice_auto_approved: [["haulier_invoice_approved", { reason: "Approved automatically" }]],
   invoice_rejected: [["haulier_invoice_rejected"]],
   paid_although: [["haulier_invoice_paid", { reason: "Agreed" }]],
   payment_taken_back: [["haulier_invoice_unpaid"]],
   pohoda_by_hand: [["haulier_invoice_updated", { facts: { pohodaByHand: true } }], ["haulier_invoice_updated", { facts: { pohodaByHand: false } }]],
-  month_closed: [["internal_month_closed"]],
+  month_closed: [["internal_month_closed"], ["accrual_month_closed"]],
+  internal_reversed: [["internal_reversed"]],
   haulier_approved: [["haulier_approved"]],
   haulier_blocked: [["haulier_blocked"]],
   haulier_unblocked: [["haulier_unblocked"]],
+  bank_account_changed: [["profile_updated", { changes: { bankAccounts: { before: [], after: ["1/0100"] } } }]],
   tariff_activated: [["tariff_version_activated"], ["tariff_updated", { changes: { discountPercent: { before: 5, after: 6 } } }]],
   tariff_discarded: [["tariff_version_discarded"]],
   settings_changed: [["settings_updated"], ["fuel_index_set"]],
@@ -57,13 +67,26 @@ const ORDINARY: Event[] = [
   ["haulier_invoice_paid"],
   ["haulier_invoice_updated"],
   ["portal_login"],
+  ["exception_decided", { facts: { decision: "ABSORB", amount: 0 } }],
+  ["profile_updated", { changes: { note: { before: "a", after: "b" } } }],
+  ["stamp_set", { facts: { kind: "delivered" }, changes: { delivered: set(new Date().toISOString()) } }],
 ];
+const KEYS = Object.keys(COUNTED) as TruckingEventAuditKey[];
 
 describe("the audit line", () => {
+  it("counts an approval that absorbs the difference twice: as an approval and as a cost absorbed", async () => {
+    const company = randomUUID();
+    for (const differenceAction of ["ABSORB", "RECHARGE"]) {
+      await appendEvent(db, company, { kind: "haulier_invoice_approved", byUserId: randomUUID(), byName: "Eva", payload: { changes: {}, answer: { title: "", href: "", to: [] }, facts: { differenceAction } } });
+    }
+    const all = await auditEvents(company, null, { from: new Date(Date.now() - 60_000), to: new Date(Date.now() + 60_000) }, 10);
+    expect(all.map((e) => [...e.keys].sort()).sort((a, b) => a.length - b.length)).toEqual([["invoice_approved"], ["cost_absorbed", "invoice_approved"]]);
+  });
+
   it("counts each override once, and lists what it counts; nothing ordinary, older, the app's own or another company's", async () => {
     const [company, other] = [randomUUID(), randomUUID()];
     const add = (companyId: string, [kind, payload]: Event, byUserId: string | null = randomUUID()) => appendEvent(db, companyId, { kind, byUserId, byName: "Eva", payload: { changes: {}, ...payload } });
-    for (const key of AUDIT_KEYS) for (const e of COUNTED[key]) await add(company, e);
+    for (const key of KEYS) for (const e of COUNTED[key]) await add(company, e);
     for (const e of ORDINARY) await add(company, e);
     const voided = COUNTED.stamp_voided[0]!;
     await add(company, voided, null);
@@ -71,9 +94,17 @@ describe("the audit line", () => {
     const since = new Date(Date.now() - 7 * 86_400_000);
     await db.insert(truckingEventTable).values({ companyId: company, kind: "stamp_voided", byUserId: randomUUID(), at: new Date(since.getTime() - 60_000), payload: { changes: {}, ...voided[1] } });
 
-    const counts = await auditCounts(company, since);
-    expect(counts).toEqual(Object.fromEntries(AUDIT_KEYS.map((key) => [key, COUNTED[key].length])));
-    for (const key of AUDIT_KEYS) expect((await auditEvents(company, key, since, 10)).map((e) => e.kind).sort(), key).toEqual(COUNTED[key].map(([kind]) => kind).sort());
-    expect(await auditEvents(company, "settings_changed", since, 1)).toHaveLength(1);
+    const period = { from: since, to: new Date(Date.now() + 60_000) };
+    const counts = await auditCounts(company, period);
+    expect(counts).toEqual(Object.fromEntries(KEYS.map((key) => [key, COUNTED[key].length])));
+    for (const key of KEYS) expect((await auditEvents(company, key, period, 10)).map((e) => e.kind).sort(), key).toEqual(COUNTED[key].map(([kind]) => kind).sort());
+    expect(await auditEvents(company, "settings_changed", period, 1)).toHaveLength(1);
+
+    // All of them at once, each with the figures that count it; nothing after the period ends.
+    const all = await auditEvents(company, null, period, 1000);
+    const byKey = Object.fromEntries(KEYS.map((key) => [key, all.filter((e) => e.keys.includes(key)).length]));
+    expect(byKey).toEqual(counts);
+    expect(all.every((e) => e.keys.length > 0)).toBe(true);
+    expect(await auditEvents(company, null, { from: new Date(since.getTime() - 120_000), to: since }, 10)).toHaveLength(1);
   });
 });

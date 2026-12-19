@@ -78,6 +78,8 @@ export type TruckingEventKind =
   | "internal_charged"
   | "internal_reversed"
   | "internal_month_closed"
+  // Owl Council 4, F8: the month's haulier accrual stored, by a manager or by the app (no user)
+  | "accrual_month_closed"
   // Trucking corrections (M): the job's department, a price change after the invoice, notices
   | "department_changed"
   | "department_change_ignored"

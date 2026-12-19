@@ -14,6 +14,7 @@ import {
   claimStatusOf,
   deadlineFromText,
   figureText,
+  lateInTruckingOnly,
   isOpenStatus,
 } from "./claimValues";
 
@@ -194,5 +195,16 @@ describe("a claim raised in Trucking (Test Council S7-02)", () => {
     expect(truckingDecisionLocked({ truckingExceptionId: null }, false)).toBe(false);
     // A new claim.
     expect(truckingDecisionLocked(undefined, false)).toBe(false);
+  });
+});
+
+// Owl Council 4, K26: Trucking counts the deadline from each consignment's own delivery.
+describe("a notice in time here that can be late in Trucking", () => {
+  const road = { kind: "cargo" as const, isOpen: true, noticeDate: "2026-11-17", insurerNotifiedOn: "2026-11-18", lateNoticeOpen: false, lateNoticeConfirmed: null };
+  it("can be confirmed on a road job only, once both days are in, and once", () => {
+    expect(lateInTruckingOnly(road, "haulier", true)).toBe(true);
+    expect(lateInTruckingOnly(road, "carrier", true)).toBe(false);
+    expect(lateInTruckingOnly(road, "haulier", false)).toBe(false);
+    for (const over of [{ insurerNotifiedOn: null }, { noticeDate: null }, { isOpen: false }, { lateNoticeOpen: true }, { lateNoticeConfirmed: { at: "", by: "Eva" } }]) expect(lateInTruckingOnly({ ...road, ...over }, "haulier", true)).toBe(false);
   });
 });

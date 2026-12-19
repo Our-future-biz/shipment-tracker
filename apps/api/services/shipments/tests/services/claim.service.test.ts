@@ -74,6 +74,8 @@ const claim = {
   insurerNotifiedOn: null,
   settledAmount: null,
   settledCurrency: "",
+  lateNoticeConfirmedAt: null as Date | null,
+  lateNoticeConfirmedBy: "",
 };
 const ownedByJan = { ...claim, id: "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c07", ownerUserId: JAN, ownerName: "jan@firma.cz" };
 const costClaim = { ...claim, kind: "cost", cargoState: "", supplier: "Rail Cargo", invoiceNumber: "F-77", reason: "Double charge", amount: "120,50 EUR", ownerUserId: null, ownerName: "" };
@@ -259,7 +261,7 @@ describe("a cargo claim's life", () => {
 
   it("moves through its statuses, each move in the job's history; closing is stamped", async () => {
     await claimService.update(operator, SHIPMENT, CLAIM, { status: "notified", noticeDate: "2026-11-11" });
-    expect(written()).toEqual({ status: "notified", noticeDate: "2026-11-11", closedAt: null, closedBy: "" });
+    expect(written()).toEqual({ status: "notified", noticeDate: "2026-11-11", closedAt: null, closedBy: "", lateNoticeConfirmedAt: null, lateNoticeConfirmedBy: "" });
     expect(lines()).toEqual([expect.objectContaining({ field: "claimStatus", oldValue: "Cargo claim (Damaged): Open", newValue: "Cargo claim (Damaged): Carrier notified" })]);
 
     history.create.mockClear();
@@ -316,6 +318,53 @@ describe("a cargo claim's life", () => {
     expect(answer.claims[0]).toMatchObject({ deadlineFrom: "delivery", noticeDeadline: "2026-11-13", suitDeadline: "2027-11-10" });
     // A claim on costs has none.
     expect(answer.claims[1]).toMatchObject({ isOpen: true, deadlineFrom: null, noticeDeadline: null, suitDeadline: null });
+  });
+});
+
+// Owl Council 4, K26.
+describe("a notice given too late", () => {
+  const late = { ...claim, status: "notified", noticeDate: "2026-11-20", insurerNotifiedOn: "2026-11-21" };
+  const AS_SHOWN = "2026-11-06T09:00:00.000Z";
+  beforeEach(() => {
+    limits.of.mockResolvedValue({ enabled: true, limits: GENERAL_PRACTICE });
+    claims.findClaim.mockResolvedValue(late);
+  });
+
+  it("is open on the claim until a manager confirms that the insurer knows; the history says so", async () => {
+    claims.listByShipmentId.mockResolvedValue([late, { ...late, noticeDate: "2026-11-13" }]);
+    expect((await claimService.list(manager, SHIPMENT)).claims.map((c) => c.lateNoticeOpen)).toEqual([true, false]);
+    const confirmed = await claimService.confirmLateNotice(manager, SHIPMENT, CLAIM, AS_SHOWN);
+    expect(written()).toEqual({ lateNoticeConfirmedAt: expect.any(Date), lateNoticeConfirmedBy: "eva@firma.cz" });
+    expect(confirmed).toMatchObject({ lateNoticeOpen: false, lateNoticeConfirmed: { by: "eva@firma.cz" } });
+    expect(lines()).toContainEqual(expect.objectContaining({ field: "claimLateNotice", newValue: expect.stringContaining("notified 2026-11-20, deadline 2026-11-13; the insurer knows since 2026-11-21") }));
+  });
+
+  it("is not confirmed by a user, without the insurer's day, twice, or on a claim changed meanwhile", async () => {
+    const confirm = (who = manager, shown = AS_SHOWN) => claimService.confirmLateNotice(who, SHIPMENT, CLAIM, shown);
+    await expect(confirm(operator)).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(confirm(manager, "2026-11-05T09:00:00.000Z")).rejects.toMatchObject({ code: "aborted" });
+    for (const over of [{ insurerNotifiedOn: null }, { noticeDate: null }, { lateNoticeConfirmedAt: new Date() }, { status: "settled" }]) {
+      claims.findClaim.mockResolvedValue({ ...late, ...over });
+      await expect(confirm(), JSON.stringify(over)).rejects.toMatchObject({ code: "failed_precondition" });
+    }
+    claims.findClaim.mockResolvedValue({ ...late, kind: "cost" });
+    await expect(confirm()).rejects.toMatchObject({ code: "not_found" });
+    expect(claims.updateClaim).not.toHaveBeenCalled();
+  });
+
+  it("asks for the confirmation again when the day changes, and only then", async () => {
+    claims.findClaim.mockResolvedValue({ ...late, lateNoticeConfirmedAt: new Date(), lateNoticeConfirmedBy: "eva@firma.cz" });
+    await claimService.update(manager, SHIPMENT, CLAIM, { noticeDate: "2026-11-20", note: "Wet" });
+    expect(written()).not.toHaveProperty("lateNoticeConfirmedAt");
+    await claimService.update(manager, SHIPMENT, CLAIM, { noticeDate: "2026-11-22" });
+    expect(written()).toMatchObject({ lateNoticeConfirmedAt: null, lateNoticeConfirmedBy: "" });
+  });
+
+  it("cannot be on a day to come; one stored so before stays saveable", async () => {
+    await expect(claimService.update(manager, SHIPMENT, CLAIM, { noticeDate: "2099-01-01" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(claimService.create(manager, SHIPMENT, "cargo", { cargoState: "Damaged", noticeDate: "2099-01-01" })).rejects.toMatchObject({ code: "invalid_argument" });
+    claims.findClaim.mockResolvedValue({ ...late, noticeDate: "2099-01-01" });
+    await expect(claimService.update(manager, SHIPMENT, CLAIM, { noticeDate: "2099-01-01", note: "Wet" })).resolves.toBeTruthy();
   });
 });
 

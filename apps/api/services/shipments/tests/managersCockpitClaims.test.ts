@@ -8,7 +8,7 @@ import { CLAIM_RANK, claimFactsByJob, claimSignals, type CargoClaimFact, type Cl
 const TODAY = "2026-11-18";
 const ON = { enabled: true, limits: GENERAL_PRACTICE };
 const job = (over = {}) => ({ id: "j1", tradeDirection: "Import", freightMode: "Sea Freight", department: "", actualDeliveryDate: "2026-11-16" as string | null, actualArrival: null as string | null, ...over });
-const claim = (over: Partial<CargoClaimFact> = {}): CargoClaimFact => ({ id: "c1", createdAt: new Date("2026-11-16T09:00:00Z"), status: "open", noticeDate: null, ...over });
+const claim = (over: Partial<CargoClaimFact> = {}): CargoClaimFact => ({ id: "c1", createdAt: new Date("2026-11-16T09:00:00Z"), status: "open", noticeDate: null, lateNoticeConfirmedAt: null, ...over });
 const facts = (claims: CargoClaimFact[], limits: ClaimFacts["limits"] = ON): ClaimFacts => ({ byJob: new Map([["j1", claims]]), limits });
 const tags = (j: ReturnType<typeof job>, f: ClaimFacts, today = TODAY) => claimSignals(j, f, today).map((s) => `${s.urgent ? "URGENT" : "attention"} ${s.rank} ${s.kind} ${s.text}`);
 
@@ -52,7 +52,7 @@ describe("with the claim time limits on", () => {
   });
 
   it("says the suit time bar 60 days ahead, URGENT at 30 and once it passed, until the claim is closed", () => {
-    const notified = claim({ noticeDate: "2025-12-01", status: "with_insurer" });
+    const notified = claim({ noticeDate: "2025-11-17", status: "with_insurer" });
     // Delivered 16.11.2025: time-barred 16.11.2026.
     const old = (deliveredOn: string) => job({ actualDeliveryDate: deliveredOn });
     expect(tags(old("2026-01-10"), facts([notified]))).toEqual([`attention ${CLAIM_RANK.suitAhead} claim Cargo claim: suit time bar 10.01.2027 · 53 days left`]);
@@ -62,6 +62,16 @@ describe("with the claim time limits on", () => {
     expect(tags(old("2026-11-01"), facts([claim({ noticeDate: "2026-11-02", createdAt: new Date("2026-11-02T09:00:00Z") })]))).toEqual([
       `attention ${CLAIM_RANK.openSince} claim Cargo claim open since 02.11.`,
     ]);
+  });
+
+  // Owl Council 4, K26: filling in a late day must not hide that the deadline was missed.
+  it("a carrier notified after the deadline stays URGENT until a manager confirms that the insurer knows", () => {
+    const late = claim({ noticeDate: "2026-11-25" });
+    const onDay = (c: CargoClaimFact, f = facts([c])) => tags(job(), f, "2026-11-26");
+    expect(onDay(late)).toEqual([`URGENT ${CLAIM_RANK.noticeUrgent} claim Cargo claim: carrier notified late, 25.11. instead of 19.11. · a manager confirms the insurer knows`]);
+    expect(onDay({ ...late, lateNoticeConfirmedAt: new Date("2026-11-26T08:00:00Z") })).toEqual([]);
+    expect(onDay({ ...late, noticeDate: "2026-11-19" })).toEqual([]);
+    expect(onDay(late, facts([late], TIME_LIMITS_OFF))).toEqual([]);
   });
 
   it("says the same words once for two claims of one job", () => {

@@ -82,6 +82,8 @@ export const isLive = (i: Pick<ConsignmentListItem, "status">): boolean => i.sta
 export const NOBODY = "nobody";
 export const isHandledBy = (c: JudgedConsignment, person: string): boolean => !!c.people && (personEmail(c.people.handledBy) || NOBODY) === person;
 
+/** Before every other urgent row. */
+const LEGAL_RANK = 5;
 /** Everything else can be nudged to somebody; this one belongs to no one (F5). After what stops a truck today. */
 const NOBODY_RANK = 33;
 const NOBODY_TEXT = "Nobody in Handled By on the job";
@@ -94,7 +96,9 @@ function tagsOf({ item, signals, people }: JudgedConsignment): Tagged[] {
   const tags = signals.flatMap((s) => {
     const place = COCKPIT_PLACE[s.kind];
     if (!place || s.early || (s.kind === "margin_negative" && item.marginApproved)) return [];
-    const tag = (s.urgent ? urgentSignal : attentionSignal)(place.rank, s.text, place.signal) as Tagged;
+    // A legal deadline that passes loses the claim for good: first in URGENT (Owl Council 4).
+    const rank = s.kind === "job_claim" && s.urgent ? LEGAL_RANK : place.rank;
+    const tag = (s.urgent ? urgentSignal : attentionSignal)(rank, s.text, place.signal) as Tagged;
     // A claim is worked on in the job's claims file: its tag opens it.
     return [s.kind === "job_claim" ? { ...tag, claimsOf: item.shipmentId } : tag];
   });

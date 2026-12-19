@@ -146,7 +146,7 @@ class InternalBillingService {
     await appendEvent(tx, companyId, {
       kind: "internal_reversed",
       consignmentId: c.id,
-      byUserId: null,
+      byUserId: actor.userID || null,
       byName: by,
       payload: { changes: {}, summary: `Internal charge reversed (${reversals.map((r) => r.month).join(", ")}): ${why}`, reason: why },
     });

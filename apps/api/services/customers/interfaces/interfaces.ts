@@ -313,6 +313,28 @@ export interface PartyScreening {
   screenedAt: string | null;
 }
 
+/** A screening that set a company back to clear after a match or a possible match: who, when, and why. */
+export interface ScreeningClearing {
+  id: string;
+  customerId: string;
+  companyName: string;
+  /** What the screening before it had found */
+  before: "possible_match" | "match";
+  lists: string;
+  note: string;
+  byUserId: string | null;
+  /** The e-mail of who cleared it */
+  by: string;
+  at: string;
+}
+
+export interface ScreeningsCleared {
+  /** All of them in the period, whatever `limit` */
+  count: number;
+  /** The newest first */
+  clearings: ScreeningClearing[];
+}
+
 /** One change of a supplier's rating, as it was made. */
 export interface SupplierRatingEntry {
   id: string;

@@ -113,21 +113,27 @@ describe("the internal months and the month end", () => {
   });
 
   it("the month end is the last three working days of a month, and the first three of the next for the month before", () => {
-    expect(monthEndOf(on("2026-12-03"))).toEqual({ month: "2026-11", closing: true });
-    expect(monthEndOf(on("2026-12-04"))).toEqual({ month: "2026-12", closing: false });
-    expect(monthEndOf(on("2026-12-28"))).toEqual({ month: "2026-12", closing: false });
-    expect(monthEndOf(on("2026-12-29"))).toEqual({ month: "2026-12", closing: true });
-    expect(monthEndOf(on("2027-01-01"))).toEqual({ month: "2026-12", closing: true });
+    expect(monthEndOf(on("2026-12-03"))).toEqual({ month: "2026-11", closing: true, closesOn: "2026-12-03" });
+    expect(monthEndOf(on("2026-12-04"))).toEqual({ month: "2026-12", closing: false, closesOn: null });
+    expect(monthEndOf(on("2026-12-28"))).toEqual({ month: "2026-12", closing: false, closesOn: null });
+    expect(monthEndOf(on("2026-12-29"))).toEqual({ month: "2026-12", closing: true, closesOn: null });
+    expect(monthEndOf(on("2027-01-01"))).toEqual({ month: "2026-12", closing: true, closesOn: "2027-01-06" });
   });
 
   it("the costs to accrue are a row only while the month is being closed, each currency apart", () => {
     const row = (amount: number, currency: "CZK" | "EUR", state: string | null) => ({ amount, currency, invoice: state && { state } }) as AccrualRow;
     const rows = [row(100, "CZK", null), row(50, "EUR", "WAITING"), row(20, "CZK", "APPROVED")];
-    const closing = monthEndFigure(rows, { month: "2026-12", closing: true });
+    const about = { month: "2026-12", closing: true, closesOn: null };
+    const closing = monthEndFigure({ rows, unpriced: 0, closed: false }, about);
     expect(closing).toMatchObject({ noInvoice: { count: 1 }, waiting: { sums: [{ currency: "EUR", amount: 50 }] }, approved: { count: 1 } });
     expect(monthEndItem(closing)).toMatchObject({ count: 3, amounts: { monthEnd: [{ currency: "CZK", amount: 120 }, { currency: "EUR", amount: 50 }] } });
     expect(monthEndItem({ ...closing, closing: false })).toBeNull();
-    expect(monthEndItem(monthEndFigure([], { month: "2026-12", closing: true }))).toBeNull();
+    expect(monthEndItem({ ...closing, closed: true })).toBeNull();
+    const empty = { rows: [], unpriced: 0, closed: false };
+    expect(monthEndItem(monthEndFigure(empty, about))).toBeNull();
+    // Nothing to accrue, yet something was done without a price: still a row, with the day the app closes the month.
+    const row2 = monthEndItem(monthEndFigure({ ...empty, unpriced: 2 }, { ...about, closesOn: "2027-01-05" }))!;
+    expect(row2.row.note).toBe("2 done without a price, not accrued · the app closes the month on 5 Jan 2027 if nobody does");
   });
 });
 

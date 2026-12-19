@@ -181,6 +181,9 @@ const monthPlus = (month: string, n: number): string => {
 };
 /** The n-th working day of a month. */
 const workingDayOf = (month: string, n: number, holidays: readonly string[]) => addWorkingDays(addDays(firstOf(month), -1), n, holidays);
+export const monthBefore = (month: string) => monthPlus(month, -1);
+/** The day the app closes the month's haulier accrual when no manager has (Owl Council 4, K9). */
+export const accrualClosesOn = (month: string, holidays: readonly string[]) => workingDayOf(monthPlus(month, 1), MONTH_CLOSE_WORKING_DAY, holidays);
 
 /** An internal billing month not closed yet. */
 export function internalMonthItem(m: { month: string; amount: number; notPriced: number }, { today, holidays }: MoneyDays): MoneyItem {
@@ -195,33 +198,38 @@ export function internalMonthItem(m: { month: string; amount: number; notPriced:
 }
 
 /** The month whose haulier costs are accrued now, and whether it is being closed: the last and the first working days of a month. */
-export function monthEndOf({ today, holidays }: MoneyDays): { month: string; closing: boolean } {
+export function monthEndOf({ today, holidays }: MoneyDays): { month: string; closing: boolean; closesOn: string | null } {
   const month = monthOfDay(today);
-  if (today <= workingDayOf(month, MONTH_END_WORKING_DAYS, holidays)) return { month: monthPlus(month, -1), closing: true };
+  if (today <= workingDayOf(month, MONTH_END_WORKING_DAYS, holidays)) {
+    const over = monthPlus(month, -1);
+    return { month: over, closing: true, closesOn: accrualClosesOn(over, holidays) };
+  }
   let last = firstOf(monthPlus(month, 1));
   for (let i = 0; i < MONTH_END_WORKING_DAYS; i++) last = previousWorkingDay(last, holidays);
-  return { month, closing: today >= last };
+  return { month, closing: today >= last, closesOn: null };
 }
 
-export function monthEndFigure(rows: readonly AccrualRow[], about: { month: string; closing: boolean }): TruckingMoneyMonthEnd {
+export function monthEndFigure({ rows, unpriced, closed }: { rows: readonly AccrualRow[]; unpriced: number; closed: boolean }, about: Pick<TruckingMoneyMonthEnd, "month" | "closing" | "closesOn">): TruckingMoneyMonthEnd {
   const of = (state: AccrualState) => figureOf(rows.filter((r) => accrualState(r) === state));
-  return { ...about, noInvoice: of("NONE"), waiting: of("WAITING"), approved: of("APPROVED") };
+  return { ...about, unpriced, closed, noInvoice: of("NONE"), waiting: of("WAITING"), approved: of("APPROVED") };
 }
 
-/** The month's costs to accrue: one row while the month is being closed. */
+/** The month's costs to accrue: one row while the month is being closed, until it is. */
 export function monthEndItem(m: TruckingMoneyMonthEnd): MoneyItem | null {
   const states = [m.noInvoice, m.waiting, m.approved];
   const count = states.reduce((n, s) => n + s.count, 0);
-  if (!m.closing || !count) return null;
+  if (!m.closing || m.closed || !(count || m.unpriced)) return null;
   const note = [
     m.noInvoice.count && `${m.noInvoice.count} without a haulier invoice`,
     m.waiting.count && `${m.waiting.count} with an invoice to approve`,
     m.approved.count && `${m.approved.count} approved, not in Pohoda`,
+    m.unpriced && `${m.unpriced} done without a price, not accrued`,
+    m.closesOn && `the app closes the month on ${formatDay(m.closesOn)} if nobody does`,
   ].filter(Boolean);
   const sums = sumsOf(states.flatMap((s) => s.sums));
   return {
     row: { id: "monthEnd", ref: monthName(m.month), who: "", note: note.join(" · "), amount: null, withVat: false, href: `/trucking?tab=reports&month=${m.month}` },
-    tags: [tag(true, "monthEnd", `Haulier costs to accrue: ${sums.map(money).join(", ")} without VAT`)],
+    tags: [tag(true, "monthEnd", `${m.closesOn ? "Month to close, haulier" : "Haulier"} costs to accrue: ${sums.length ? `${sums.map(money).join(", ")} without VAT` : "none with a price"}`)],
     amounts: { monthEnd: sums },
     count,
     order: "",

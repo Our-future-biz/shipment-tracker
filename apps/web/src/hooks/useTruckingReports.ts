@@ -1,6 +1,6 @@
 "use client";
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { KpiRange } from "@/lib/kpiPeriod";
 import { truckingKeys } from "./truckingKeys";
@@ -35,10 +35,29 @@ export type TruckingMonthEnd = Awaited<ReturnType<typeof api.trucking.truckingMo
 
 /** Trucking's month-end of a month ("2026-11"): the haulier costs to accrue, the PODs out and the 13-week trend (Owl Council 3, F1 · M6). */
 export function useTruckingMonthEnd(month: string) {
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: [...truckingKeys.reports(), "month-end", month] as const,
     queryFn: async () => (await api.trucking.truckingMonthEnd({ month })).monthEnd,
     placeholderData: keepPreviousData,
   });
-  return { monthEnd: query.data, isLoading: query.isLoading, isFetching: query.isFetching, error: query.error };
+  // Stored once for good (Owl Council 4, F8): the Money tab's month-end row goes with it.
+  const close = useMutation({
+    mutationFn: () => api.trucking.truckingMonthEndClose(month),
+    // Also after a refusal: a colleague or the app may have closed it meanwhile.
+    onSettled: () => Promise.all([queryClient.invalidateQueries({ queryKey: truckingKeys.reports() }), queryClient.invalidateQueries({ queryKey: truckingKeys.managersMoney() })]),
+  });
+  return {
+    monthEnd: query.data,
+    isLoading: query.isLoading,
+    isFetching: query.isFetching,
+    /** The month on screen is still the one before */
+    isOther: query.isPlaceholderData,
+    error: query.error,
+    closeMonth: close.mutateAsync,
+    isClosing: close.isPending,
+  };
 }
+
+/** A month's haulier accrual as an Excel workbook, made on click. */
+export const fetchTruckingMonthEndExport = async (month: string): Promise<TruckingFile> => (await api.trucking.truckingMonthEndExport({ month })).file;

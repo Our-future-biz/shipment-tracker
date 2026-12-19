@@ -390,7 +390,7 @@ class ExceptionService {
           changes: { decision: { before: "PENDING", after: d.decision } },
           reason: d.reason,
           summary: `${text}: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]}${d.amount ? ` ${d.amount} ${d.currency}` : ""}${c.internal && d.decision === "CHARGE_CUSTOMER" ? " (internal charge)" : ""}${extraTrip ? `; the haulier is paid ${d.haulierExtra} ${extraTrip.buy!.currency} extra on ${extraTrip.ref}` : ""}${first ? ` (decided by ${first.by}, confirmed by ${confirmedBy})` : ""}: ${d.reason}`,
-          facts: { exceptionId: e.id, decision: d.decision, amount: d.amount, ...(first ? { firstByUserId: first.byUserId } : {}), claimTarget: claim && { kind: claim.kind, id: claim.id, haulierCustomerId: claim.haulierCustomerId } },
+          facts: { exceptionId: e.id, decision: d.decision, amount: d.amount, ...(extraTrip ? { haulierExtra: { amount: d.haulierExtra, currency: extraTrip.buy!.currency } } : {}), ...(first ? { firstByUserId: first.byUserId } : {}), claimTarget: claim && { kind: claim.kind, id: claim.id, haulierCustomerId: claim.haulierCustomerId } },
           // A dispatcher absorbing one that costs nothing is no manager's answer.
           ...(isManager(actor.role) ? { answer: answerOf(`${text} decided: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]} · ${c.ref}`, `/trucking/consignments/${c.id}`, [e.createdByUserId, first?.byUserId, ...handlers], actor.userID) } : {}),
         },

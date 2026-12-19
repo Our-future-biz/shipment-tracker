@@ -2180,6 +2180,10 @@ export interface ShipmentClaimView {
   ownerName: string;
   /** Cargo: the day the insurer was notified, YYYY-MM-DD; null when not yet. */
   insurerNotifiedOn: string | null;
+  /** Cargo, with the time limits on: the carrier was notified after the deadline and no manager has confirmed yet that the insurer knows (Owl Council 4, K26). */
+  lateNoticeOpen: boolean;
+  /** Who confirmed that the insurer knows of the late notice, and when; null when nobody has. */
+  lateNoticeConfirmed: { at: string; by: string } | null;
   /** Cargo: the amount settled as a decimal; null when not given. */
   settledAmount: string | null;
   /** 3-letter currency of settledAmount; "" when not given. */

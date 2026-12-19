@@ -50,7 +50,7 @@ export const TruckingReadme = () => (
         the credit hauliers owe back, exceptions charged and still open, prices changed after the order, and what the month end and the internal months need. Its <b>Hauliers and prices</b> tab shows the hauliers blocked with work
         open, insurance and licences ending, sanctions and VAT findings, poor scorecards of the last 30 days, buy lists ending with no next version, a fuel index
         not set, lanes no haulier prices (by the bookings and quotes on them), hauliers not screened, and bank accounts changed in the last 30 days. Under the cards, the <b>Audit</b> line counts what was decided or overridden in
-        the last 7 days; a figure opens who, when, on what and why.
+        the last 7 days; a figure opens who, when, on what and why, for any period, and goes to Excel.
       </p>
     </Part>
 
@@ -395,7 +395,7 @@ export const TruckingReadme = () => (
         period stays in the address, so a link shows the same figures). Unless a figure says otherwise, a consignment counts in the period of its{" "}
         <b>delivered</b> day. Everything is worked out on the server from the stamps, prices, trips, exceptions and invoices — nothing is typed in. Money is in
         CZK; EUR prices at the rate stored with each price. <b>Export to Excel</b> downloads the same figures, one sheet per section. The <b>margin</b>, the{" "}
-        <b>{TERMS.departmentResult.toLowerCase()}</b> and the <b>month-end</b> are shown to managers only, in the export too; everyone sees the service figures.
+        <b>{TERMS.departmentResult.toLowerCase()}</b> and the <b>month-end</b> are shown to managers only, in the export too; everyone sees the service figures. Once a month is over a manager closes its month-end: the haulier costs to accrue are stored and no longer change. If nobody does, the app closes it on the 3rd working day. What was done without a price is listed apart.
       </p>
       <p>
         <b>KPIs.</b> Each card shows its value, how many records it counts and a <b>How it is measured</b> note (start → stop, which records, the rule). A

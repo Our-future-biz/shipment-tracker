@@ -182,8 +182,10 @@ export interface MonthEndAccrual {
   amount: number;
   currency: "CZK" | "EUR";
   amountCzk: number;
-  /** Its haulier invoice, entered but not in the books yet; null when none is in */
+  /** Its haulier invoice, entered but not in the books yet; null when none is in. `amount` is then the invoice's, without VAT */
   invoice: MonthEndInvoice | null;
+  /** Of a closed month: where it stands today (SETTLED = in Pohoda, or no longer owed); absent while the month is open, and in what was stored */
+  now?: "NONE" | "WAITING" | "APPROVED" | "SETTLED";
 }
 
 /** A consignment delivered and its POD not in, or in and not checked by our team yet: its job cannot be billed. */
@@ -230,13 +232,43 @@ export interface MonthEndTotals {
   byState: MonthEndStateTotal[];
 }
 
+/** A haulier cost done that nobody priced and no invoice names: said, as nothing can be accrued for it (Owl Council 4). */
+export interface MonthEndUnpriced {
+  kind: "TRIP" | "PARTNER_LEG";
+  id: string;
+  ref: string;
+  haulierId: string | null;
+  haulierName: string;
+  doneOn: string;
+  consignmentRef: string;
+  jobNumber: string;
+  shipmentId: string;
+  internal: boolean;
+}
+
+/** Who closed the month's accrual, and when (Owl Council 4, F8). */
+export interface MonthEndClosed {
+  at: string;
+  by: string;
+  /** Nobody had by the 3rd working day of the next month */
+  byApp: boolean;
+}
+
+/** The haulier accrual of a month: as it is now, or as it was closed. */
+export interface MonthEndAccruals {
+  accruals: MonthEndAccrual[];
+  accrualTotals: MonthEndTotals;
+  unpriced: MonthEndUnpriced[];
+  closed: MonthEndClosed | null;
+}
+
 /** Trucking's month-end (Owl Council 3, F1 · M6). */
-export interface TruckingMonthEnd {
+export interface TruckingMonthEnd extends MonthEndAccruals {
   month: string;
   /** The month's last day */
   monthEnd: string;
-  accruals: MonthEndAccrual[];
-  accrualTotals: MonthEndTotals;
+  /** It is over and not closed: a manager may close it */
+  canClose: boolean;
   podsOut: MonthEndPodOut[];
   /** More consignments wait than `podsOut` lists (Test Council S11-11): the list is cut, and says so */
   podsOutCut: boolean;

@@ -11,12 +11,14 @@ vi.mock("../repositories/consignment.repository", () => ({ consignmentRepository
 vi.mock("../repositories/trip.repository", () => ({ tripRepository: { findMany: vi.fn(async () => []) } }));
 vi.mock("../repositories/event.repository", () => ({ priceChangesAfterOrder: vi.fn() }));
 vi.mock("../repositories/exception.repository", () => ({ exceptionRepository: { forMoney: vi.fn() } }));
+vi.mock("../repositories/accrualMonth.repository", () => ({ accrualMonthRepository: { find: vi.fn(async () => null) } }));
 vi.mock("../repositories/reports.repository", () => ({ reportsRepository: { accrualSources: vi.fn() } }));
 vi.mock("../services/consignment.service", () => ({ haulierNames: vi.fn() }));
 vi.mock("../services/haulierInvoice.service", () => ({ haulierInvoiceService: { forMoney: vi.fn(), unsettledOfJobs: vi.fn() } }));
 vi.mock("../services/internalMonth.service", () => ({ internalMonthService: { open: vi.fn() } }));
 
 import { truckingManagersMoney } from "../controllers/truckingManagersMoney.controller";
+import { accrualMonthRepository } from "../repositories/accrualMonth.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { priceChangesAfterOrder } from "../repositories/event.repository";
 import { exceptionRepository } from "../repositories/exception.repository";
@@ -92,6 +94,12 @@ describe("what could not be read", () => {
     expect(a.figures).toMatchObject({ toPay: null, toApprove: null, creditOwed: null, exceptionCharged: null, notInPohoda: null, monthEnd: { month: "2026-12" } });
     expect(a.signals).toMatchObject({ overdue: null, notInPohoda: null, exceptionCharged: null, internalMonth: { count: 0 } });
     expect(a.notKnown).toHaveLength(2);
+  });
+
+  it("the month's accrual is the stored one once it is closed", async () => {
+    vi.mocked(accrualMonthRepository.find).mockResolvedValueOnce({ rows: [{ amount: 100, currency: "CZK", invoice: null }], unpriced: [{}] } as never);
+    expect((await read()).figures.monthEnd).toMatchObject({ month: "2026-12", closed: true, unpriced: 1, noInvoice: { count: 1, sums: [{ currency: "CZK", amount: 100 }] } });
+    expect(reportsRepository.accrualSources).not.toHaveBeenCalled();
   });
 
   it("without the claims only the credit owed is unknown; a list cut short is said", async () => {

@@ -3,7 +3,7 @@ import { userEmailOf } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { canManageSales } from "../../../lib/salesPolicy";
 import { screeningNameKey, screeningRefusal, type ScreeningInput, type ScreeningResult } from "../../../lib/screening";
-import type { CustomerItem, PartyScreening, ScreeningEntry } from "../interfaces/interfaces";
+import type { CustomerItem, PartyScreening, ScreeningEntry, ScreeningsCleared } from "../interfaces/interfaces";
 import { toCustomerItem, toScreeningEntry } from "../lib/mappers";
 import { customerScreeningRepository as repo } from "../repositories/customerScreening.repository";
 import { customerService } from "./customer.service";
@@ -75,6 +75,13 @@ class ScreeningService {
     if (wanted.size > SCREENING_AT_ONCE_MAX) throw APIError.invalidArgument(`At most ${SCREENING_AT_ONCE_MAX} names at once.`);
     if (wanted.size === 0) return [];
     return (await repo.matchedOf(companyId)).filter((r) => wanted.has(screeningNameKey(r.companyName))).map(toPartyScreening);
+  }
+
+  /** The matches a manager set back to clear in the period (Owl Council 4, m8). */
+  async cleared(companyId: string, from: string, to: string | undefined, limit: number): Promise<ScreeningsCleared> {
+    const [start, end] = [new Date(from), to ? new Date(to) : new Date()];
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) throw APIError.invalidArgument("The period must be two moments (ISO)");
+    return repo.cleared(companyId, start, end, limit);
   }
 }
 

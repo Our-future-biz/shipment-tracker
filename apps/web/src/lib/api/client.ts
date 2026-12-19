@@ -3449,6 +3449,7 @@ export namespace shipments {
             this.attachmentReview = this.attachmentReview.bind(this)
             this.claimCreate = this.claimCreate.bind(this)
             this.claimDelete = this.claimDelete.bind(this)
+            this.claimLateNoticeConfirm = this.claimLateNoticeConfirm.bind(this)
             this.claimList = this.claimList.bind(this)
             this.claimTimeLimitsGet = this.claimTimeLimitsGet.bind(this)
             this.claimTimeLimitsSave = this.claimTimeLimitsSave.bind(this)
@@ -3724,6 +3725,14 @@ export namespace shipments {
             return await resp.json() as {
     claim: interfaces.ShipmentClaimView
 }
+        }
+
+        /**
+         * A manager confirms that the insurer knows the carrier was notified late (Owl Council 4, K26). `expectedUpdatedAt`: the claim as shown.
+         */
+        public async claimLateNoticeConfirm(shipmentId: string, claimId: string, params: { expectedUpdatedAt: string }): Promise<{ claim: interfaces.ShipmentClaimView }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/shipments/${encodeURIComponent(shipmentId)}/claims/${encodeURIComponent(claimId)}/late-notice`, JSON.stringify(params))
+            return await resp.json() as { claim: interfaces.ShipmentClaimView }
         }
 
         public async claimDelete(shipmentId: string, claimId: string): Promise<{
@@ -6111,6 +6120,9 @@ export namespace trucking {
             this.truckingReport = this.truckingReport.bind(this)
             this.truckingReportExport = this.truckingReportExport.bind(this)
             this.truckingMonthEnd = this.truckingMonthEnd.bind(this)
+            this.truckingMonthEndClose = this.truckingMonthEndClose.bind(this)
+            this.truckingMonthEndExport = this.truckingMonthEndExport.bind(this)
+            this.truckingManagersAuditExport = this.truckingManagersAuditExport.bind(this)
             this.truckingSettingsGet = this.truckingSettingsGet.bind(this)
             this.truckingSettingsUpdate = this.truckingSettingsUpdate.bind(this)
             this.truckingRetentionRun = this.truckingRetentionRun.bind(this)
@@ -7106,12 +7118,21 @@ export namespace trucking {
         }
 
         /**
-         * Trucking → Managers, behind a figure of the audit line: who, when, on what and why in the last 7 days. Superadmins, admins and managers.
+         * Trucking → Managers, behind the audit line: who, when, on what and why in the last 7 days, or on the Prague days `from` to `to`; every figure without a `key`. Superadmins, admins and managers.
          */
-        public async truckingManagersAudit(params: { key: string }): Promise<{ list: interfaces.TruckingAuditList }> {
-            const query = makeRecord<string, string | string[]>({ key: params.key })
+        public async truckingManagersAudit(params: { key?: string; from?: string; to?: string }): Promise<{ list: interfaces.TruckingAuditList }> {
+            const query = makeRecord<string, string | string[]>({ key: params.key, from: params.from, to: params.to })
             const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-audit`, undefined, {query})
             return await resp.json() as { list: interfaces.TruckingAuditList }
+        }
+
+        /**
+         * The same list as an Excel workbook (sheets Audit, Figures), at most 10,000 rows.
+         */
+        public async truckingManagersAuditExport(params: { key?: string; from?: string; to?: string }): Promise<{ file: interfaces.FileDownload }> {
+            const query = makeRecord<string, string | string[]>({ key: params.key, from: params.from, to: params.to })
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-audit/export`, undefined, {query})
+            return await resp.json() as { file: interfaces.FileDownload }
         }
 
         /**
@@ -7169,6 +7190,23 @@ export namespace trucking {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/trucking/reports/month-end`, undefined, {query})
             return await resp.json() as { monthEnd: TruckingMonthEnd }
+        }
+
+        /**
+         * Closes the month's haulier accrual (Owl Council 4, F8): its list, sums, who and when are stored and never change. Managers only, once the month is over.
+         */
+        public async truckingMonthEndClose(month: string): Promise<{ monthEnd: TruckingMonthEnd }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/reports/month-end/${encodeURIComponent(month)}/close`)
+            return await resp.json() as { monthEnd: TruckingMonthEnd }
+        }
+
+        /**
+         * The month's haulier accrual as an Excel workbook (sheets To accrue, Sums, Without a price): as it was closed, else as it is now. Managers only.
+         */
+        public async truckingMonthEndExport(params: { month?: string }): Promise<{ file: interfaces.FileDownload }> {
+            const query = makeRecord<string, string | string[]>({ month: params.month })
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/reports/month-end/export`, undefined, {query})
+            return await resp.json() as { file: interfaces.FileDownload }
         }
 
         /**
@@ -20442,6 +20480,12 @@ export namespace interfaces {
       month: string;
       /** The last 3 or the first 3 working days of a month */
       closing: boolean;
+      /** The month is over: the day the app closes its accrual when no manager has; null while it runs */
+      closesOn: string | null;
+      /** Its accrual is closed: the figures are what was stored */
+      closed: boolean;
+      /** Done without a price: not accrued */
+      unpriced: number;
       noInvoice: TruckingMoneyFigure;
       /** An invoice is in and waits for its approval */
       waiting: TruckingMoneyFigure;
@@ -20577,14 +20621,19 @@ export namespace interfaces {
       | "cover_released"
       | "price_after_order"
       | "sanctions_override"
+      | "sanctions_cleared"
       | "blocked_override"
       | "papers_override"
       | "stamp_voided"
+      | "stamp_backdated"
       | "pod_without_file"
       | "pod_over_remarks"
       | "pod_replaced"
       | "return_undone"
       | "notice_cleared"
+      | "charges_set"
+      | "cost_absorbed"
+      | "haulier_extra"
       | "invoice_approved"
       | "invoice_auto_approved"
       | "invoice_rejected"
@@ -20592,16 +20641,27 @@ export namespace interfaces {
       | "payment_taken_back"
       | "pohoda_by_hand"
       | "month_closed"
+      | "internal_reversed"
       | "haulier_approved"
       | "haulier_blocked"
       | "haulier_unblocked"
+      | "bank_account_changed"
       | "tariff_activated"
       | "tariff_discarded"
       | "settings_changed";
 
     export interface TruckingAudit {
       days: number;
-      items: { key: TruckingAuditKey; count: number }[];
+      items: TruckingAuditFigure[];
+      /** What could not be read, in plain words: its figure is not among them */
+      notKnown: string[];
+    }
+
+    export interface TruckingAuditFigure {
+      key: TruckingAuditKey;
+      /** What it is called */
+      label: string;
+      count: number;
     }
 
     /** One thing that happened, behind a figure of the audit line. */
@@ -20615,10 +20675,18 @@ export namespace interfaces {
       what: string;
       /** The reason typed; "" when none was asked for */
       reason: string;
+      /** The figures that count it: mostly one */
+      keys: TruckingAuditKey[];
     }
 
+    /** What was decided or overridden in a period (Owl Council 4, K25): the last 7 days, or any days asked for. */
     export interface TruckingAuditList {
+      /** The Prague days asked for, both included; null for the last `days` days */
+      period: { from: string; to: string } | null;
       days: number;
+      /** Every figure of the period with something in it, whichever one `rows` shows */
+      figures: TruckingAuditFigure[];
+      notKnown: string[];
       rows: TruckingAuditRow[];
       /** There were more: the newest are listed */
       capped: boolean;
@@ -30725,6 +30793,16 @@ export namespace interfaces {
         insurerNotifiedOn: string | null
 
         /**
+         * Cargo, with the time limits on: the carrier was notified after the deadline and no manager has confirmed yet that the insurer knows (Owl Council 4, K26).
+         */
+        lateNoticeOpen: boolean
+
+        /**
+         * Who confirmed that the insurer knows of the late notice, and when; null when nobody has.
+         */
+        lateNoticeConfirmed: { at: string; by: string } | null
+
+        /**
          * Cargo: the amount settled as a decimal; null when not given.
          */
         settledAmount: string | null
@@ -36639,7 +36717,15 @@ export interface TruckingMonthEnd {
         amountCzk: number
         /** Its haulier invoice, entered but not in the books yet (WAITING for approval, or APPROVED and not exported to Pohoda); null when none is in (Test Council S11-03) */
         invoice: { number: string; state: "WAITING" | "APPROVED" } | null
+        /** Of a closed month: where it stands today (SETTLED = in Pohoda, or no longer owed) */
+        now?: "NONE" | "WAITING" | "APPROVED" | "SETTLED"
     }[]
+    /** Done, without a price and without an invoice: not accrued (Owl Council 4) */
+    unpriced: { kind: "TRIP" | "PARTNER_LEG"; id: string; ref: string; haulierId: string | null; haulierName: string; doneOn: string; consignmentRef: string; jobNumber: string; shipmentId: string; internal: boolean }[]
+    /** Who closed the month's accrual, and when: the list is then as it was stored; null while it is open */
+    closed: { at: string; by: string; byApp: boolean } | null
+    /** It is over and not closed: a manager may close it */
+    canClose: boolean
     accrualTotals: {
         byCurrency: { currency: "CZK" | "EUR"; amount: number }[]
         czk: number

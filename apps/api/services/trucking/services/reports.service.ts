@@ -9,7 +9,7 @@ import { tariffRepository } from "../repositories/tariff.repository";
 import { haulierRepository } from "../repositories/haulier.repository";
 import type { FileDownload, HaulierStatus, TruckingSettings } from "../interfaces/interfaces";
 import type { CoverageGap, DepartmentResult, MarginRow, TruckingMonthEnd, TruckingReport } from "../interfaces/reports.interfaces";
-import { accrualRows, accrualTotals, monthBounds, monthOf, trendWeeks } from "../lib/monthEnd";
+import { monthOf, trendWeeks } from "../lib/monthEnd";
 import { buildKpis, departmentResult, haulierScores, marginTables, resolvePeriod, withCancelledCharges, type FillTrip, type HaulierAmount, type ReportPeriod } from "../lib/reportCalc";
 import { buildReportWorkbook } from "../lib/reportWorkbook";
 import { coverageGapItem } from "../lib/rateGaps";
@@ -17,6 +17,7 @@ import { isManager } from "../lib/roles";
 import { findZone } from "../lib/rateEngine";
 import { assess, toProfile } from "./haulier.service";
 import { eurRate } from "./rate.service";
+import { accrualMonth, accrualMonthService } from "./accrualMonth.service";
 import { screeningsOf } from "./screeningRead";
 import { settingsService } from "./settings.service";
 import { haulierClaims } from "../lib/haulierClaims";
@@ -102,36 +103,29 @@ class ReportsService {
 
   /**
    * Trucking's month-end (Owl Council 3, F1 · M6): the haulier costs to accrue for `month` (done by its
-   * last day, no haulier invoice in), the PODs still out, and the 13-week trend to today.
+   * last day, not in the books; as stored once the month is closed), the PODs still out, and the 13-week trend to today.
    */
   async monthEnd(companyId: string, month: unknown, now = new Date()): Promise<TruckingMonthEnd> {
     const today = businessDay(now);
-    const m = typeof month === "string" && month.trim() ? month.trim() : monthOf(today);
-    const bounds = monthBounds(m);
-    if (!bounds) throw APIError.invalidArgument("The month must be YYYY-MM");
+    const { month: m, to: monthEnd } = accrualMonth(month, now);
     const settings = await settingsService.get(companyId);
     const weeks = trendWeeks(today);
     const { scope } = await this.withRates(await this.withClaims({ companyId, period: { from: weeks[0]!, to: today }, factors: settings.factors, floor: settings.marginFloor }));
-    const [sources, podsOut, delivered, cancelled] = await Promise.all([
-      reportsRepository.accrualSources(companyId, bounds.to),
-      reportsRepository.podsOut(companyId, bounds.to),
+    const [accrual, podsOut, delivered, cancelled] = await Promise.all([
+      accrualMonthService.of(companyId, m, monthEnd),
+      reportsRepository.podsOut(companyId, monthEnd),
       reportsRepository.weeklyTrend(scope),
       reportsRepository.cancelledCharges(scope),
     ]);
     // The cancellation charges in the week they were cancelled, as the margin tables and the department result count them.
     const weekly = withCancelledCharges(delivered, cancelled);
-    const accruals = accrualRows(sources);
-    // A partner's name is not on its delivery: the Customer Database gives it.
-    const unnamed = [...new Set(accruals.filter((a) => !a.haulierName && a.haulierId).map((a) => a.haulierId!))];
-    const names = unnamed.length ? (await this.hauliers(companyId, unnamed, today)).names : new Map<string, string>();
-    const named = accruals.map((a) => (a.haulierName || !a.haulierId ? a : { ...a, haulierName: names.get(a.haulierId) ?? "" }));
     const byWeek = new Map(weekly.map((w) => [w.week, w]));
     const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : null);
     return {
       month: m,
-      monthEnd: bounds.to,
-      accruals: named,
-      accrualTotals: accrualTotals(named),
+      monthEnd,
+      ...accrual,
+      canClose: !accrual.closed && m < monthOf(today),
       // One more than the list holds is read, so a cut list is said, never taken for the whole (Test Council S11-11).
       podsOut: podsOut.slice(0, PODS_OUT_MAX),
       podsOutCut: podsOut.length > PODS_OUT_MAX,

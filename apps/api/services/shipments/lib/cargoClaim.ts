@@ -97,6 +97,7 @@ export interface CargoClaimState {
 
 export const carrierDayNeeded = (who: ClaimCarrier = "carrier"): string => `Say when the ${who} was notified: fill in the notice date`;
 export const INSURER_DAY_NEEDED = "Say when the insurer was notified: fill in the day";
+export const NOTICE_IN_FUTURE = "The notice date cannot be after today: it is the day the notice was given";
 export const SETTLED_AMOUNT_NEEDED = "Say what was settled: the settled amount and its currency";
 
 /**
@@ -141,5 +142,6 @@ export const CLAIM_HISTORY = {
   status: "claimStatus",
   owner: "claimOwner",
   deleted: "claimDeleted",
+  lateNotice: "claimLateNotice",
   flag: "claim",
 } as const;

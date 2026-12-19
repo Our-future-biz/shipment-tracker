@@ -2,6 +2,7 @@ import type { CockpitTile } from "@/components/cockpit/CockpitTiles";
 import type { CockpitSignalFamily } from "@/components/cockpit/signals";
 import type { TruckingManagersMoney, TruckingMoneyFigure, TruckingMoneySignal } from "@/hooks/useTruckingManagersMoney";
 import { amountsText } from "@/lib/amounts";
+import { formatDate } from "@/lib/date";
 import { managersHref } from "./cockpit";
 
 // What Trucking → Managers → Money says and where it leads (Council Outlay 16, step 5). Which money needs someone, and
@@ -22,7 +23,7 @@ export const MONEY_SIGNALS: readonly MoneyFamily[] = [
   family("exceptionCharged", "Charged, exception still open", "An exception charged to the customer a working day ago or more and not closed: it keeps the consignment from Ready to bill. Without VAT"),
   family("repriced", "Price changed after the order", "A manager changed a haulier's price in the last 7 days, after the transport order went out"),
   family("internalMonth", "Internal months", "An internal billing month over and not closed by the 3rd working day of the next one, or a month with charges no Internal tariff priced. Without VAT"),
-  family("monthEnd", "Month-end to accrue", "In the last 3 and the first 3 working days of a month: what the hauliers will still invoice for it. Without VAT"),
+  family("monthEnd", "Month-end to accrue", "In the last 3 and the first 3 working days of a month: what the hauliers will still invoice for it, until the month is closed. Without VAT"),
   family("notInPohoda", "Not in Pohoda", "Haulier invoices and credit notes approved 2 working days ago or more that went to Pohoda neither in an export nor by hand. With VAT"),
 ];
 
@@ -70,7 +71,7 @@ export function moneyFigures({ figures: f }: Pick<TruckingManagersMoney, "figure
       value: monthEnd ? figureText(monthEndTotal(monthEnd), "without VAT") : "–",
       href: monthEnd ? MONTH_END_HREF(monthEnd.month) : undefined,
       hint: monthEnd
-        ? `What the hauliers will still invoice, without VAT. No invoice in: ${figureText(monthEnd.noInvoice)}. Invoice waiting for approval: ${figureText(monthEnd.waiting)}. Approved, not in Pohoda: ${figureText(monthEnd.approved)}`
+        ? `What the hauliers will still invoice, without VAT. No invoice in: ${figureText(monthEnd.noInvoice)}. Invoice waiting for approval: ${figureText(monthEnd.waiting)}. Approved, not in Pohoda: ${figureText(monthEnd.approved)}${monthEnd.unpriced ? `. Not in it: ${monthEnd.unpriced} done without a price` : ""}${monthEnd.closed ? ". The month is closed: as stored then" : monthEnd.closesOn ? `. Not closed yet: the app closes it on ${formatDate(monthEnd.closesOn)}` : ""}`
         : undefined,
     },
   ];

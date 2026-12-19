@@ -1,6 +1,8 @@
 import { api, type Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
+import { requireRole } from "../../../lib/rbac";
 import { requireManager } from "../lib/roles";
+import { accrualMonthService } from "../services/accrualMonth.service";
 import { reportsService } from "../services/reports.service";
 import type { FileDownload } from "../interfaces/interfaces";
 import type { TruckingMonthEnd, TruckingReport } from "../interfaces/reports.interfaces";
@@ -46,5 +48,25 @@ export const truckingMonthEnd = api(
     const { companyID, role } = getAuthData()!;
     requireManager(role, "see Trucking's month-end");
     return { monthEnd: await reportsService.monthEnd(companyID, month) };
+  },
+);
+
+// Closes the month's haulier accrual (Owl Council 4, F8 · K9): its list, sums, who and when are stored and never change. Managers only, once the month is over.
+export const truckingMonthEndClose = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/reports/month-end/:month/close" },
+  async ({ month }: { month: string }): Promise<{ monthEnd: TruckingMonthEnd }> => {
+    const actor = requireRole();
+    await accrualMonthService.close(actor, month);
+    return { monthEnd: await reportsService.monthEnd(actor.companyID, month) };
+  },
+);
+
+// The month's haulier accrual as an Excel workbook (sheets To accrue, Sums, Without a price): as it was closed, else as it is now. Managers only.
+export const truckingMonthEndExport = api(
+  { expose: true, auth: true, method: "GET", path: "/trucking/reports/month-end/export" },
+  async ({ month }: TruckingMonthEndRequest): Promise<{ file: FileDownload }> => {
+    const { companyID, role } = getAuthData()!;
+    requireManager(role, "see Trucking's month-end");
+    return { file: await accrualMonthService.exportMonth(companyID, month) };
   },
 );
