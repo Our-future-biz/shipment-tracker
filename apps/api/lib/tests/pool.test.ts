@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 
 const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
@@ -16,14 +17,34 @@ describe("a service's database pool", () => {
     await pool.end();
   });
 
-  it("asks Postgres not to compile the queries only of a service that says so", async () => {
-    const [plain, reports] = [servicePool("postgres://nobody@127.0.0.1:1/none"), servicePool("postgres://nobody@127.0.0.1:1/none", { compileQueries: false })];
-    expect(plain.options.onConnect).toBeUndefined();
-    const query = vi.fn().mockResolvedValue({});
-    await reports.options.onConnect!({ query } as never);
-    expect(query).toHaveBeenCalledWith("SET jit = off");
-    // Refused: the connection is used all the same.
-    await expect(reports.options.onConnect!({ query: vi.fn().mockRejectedValue(new Error("no")) } as never)).resolves.toBeUndefined();
+  it("sends every connection its time limits, and the compile setting only of a service that says so", async () => {
+    const url = "postgres://nobody@127.0.0.1:1/none";
+    const [plain, reports] = [servicePool(url), servicePool(url, { compileQueries: false })];
+    const sent = async (pool: typeof plain) => {
+      const query = vi.fn().mockResolvedValue({});
+      await pool.options.onConnect!({ query } as never);
+      return query.mock.calls.map(([sql]) => String(sql)).join();
+    };
+    const limits = "SET statement_timeout = '60s'; SET idle_in_transaction_session_timeout = '60s'";
+    expect(await sent(plain)).toBe(limits);
+    expect(await sent(reports)).toBe(`${limits}; SET jit = off`);
+    // Refused: the connection is used all the same, and it is said.
+    warn.mockClear();
+    await expect(plain.options.onConnect!({ query: vi.fn().mockRejectedValue(new Error("no")) } as never)).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("no time limits"), { error: "no" });
     await Promise.all([plain.end(), reports.end()]);
+  });
+
+  it("survives a connection lost while it is in use, and stops listening once it is given back", async () => {
+    const pool = servicePool("postgres://nobody@127.0.0.1:1/none");
+    const client = new EventEmitter();
+    const lost = new Error("terminating connection due to idle-in-transaction timeout");
+    pool.emit("acquire", client as never);
+    warn.mockClear();
+    expect(() => client.emit("error", lost)).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(lost, expect.stringContaining("while in use"));
+    pool.emit("release", undefined as never, client as never);
+    expect(client.listenerCount("error")).toBe(0);
+    await pool.end();
   });
 });

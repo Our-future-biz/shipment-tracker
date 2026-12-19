@@ -32,6 +32,8 @@ The connection pool (`lib/db/pool.ts`) has these limits:
 
 - At most 10 connections per service, and a request waits at most 10 s for a free one.
 - A statement runs at most 60 s, and a transaction left idle for 60 s is ended by the server.
+- The pool sends these two limits to each new connection itself (`onConnect`): Encore's connection layer silently drops settings given with the connection string or the pool's options, so check a new one with `SHOW` from inside the running app.
+- A connection lost while in use (a transaction left idle) is logged as "a database connection was lost while in use…"; the request that used it fails and its transaction is rolled back.
 - When Postgres drops an idle connection (for example after Docker or the machine slept), the pool logs "an idle database connection was dropped…" and opens a new one. This is harmless.
 
 Migrations:
