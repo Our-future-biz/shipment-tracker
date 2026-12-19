@@ -10,7 +10,7 @@ vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Eva") }));
 vi.mock("../lib/czHolidays", () => ({ czHolidays: vi.fn(async () => []) }));
 vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { blockedOrBankChanged: vi.fn() } }));
 vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: { openWorkOf: vi.fn(), unpaidInvoicesOf: vi.fn() } }));
-vi.mock("../repositories/rateGap.repository", () => ({ rateGapRepository: { askedSince: vi.fn() } }));
+vi.mock("../repositories/laneDemand.repository", () => ({ laneDemandRepository: { demandSince: vi.fn() } }));
 vi.mock("../repositories/reports.repository", () => ({ reportsRepository: { haulierPerf: vi.fn(), orderAnswers: vi.fn(), noShows: vi.fn(), takenOff: vi.fn() } }));
 vi.mock("../repositories/tariff.repository", () => ({ tariffRepository: { list: vi.fn(), versionSummaries: vi.fn(), chargingFuelByIndex: vi.fn() } }));
 vi.mock("../repositories/vatRun.repository", () => ({ vatRunRepository: { last: vi.fn() } }));
@@ -21,7 +21,7 @@ vi.mock("../services/settings.service", () => ({ settingsService: { get: vi.fn(a
 import { truckingManagersHauliers } from "../controllers/truckingManagersHauliers.controller";
 import { haulierRepository } from "../repositories/haulier.repository";
 import { haulierOpenWorkRepository } from "../repositories/haulierOpenWork.repository";
-import { rateGapRepository } from "../repositories/rateGap.repository";
+import { laneDemandRepository } from "../repositories/laneDemand.repository";
 import { reportsRepository } from "../repositories/reports.repository";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { vatRunRepository } from "../repositories/vatRun.repository";
@@ -41,7 +41,7 @@ beforeEach(() => {
   vi.mocked(haulierRepository.blockedOrBankChanged).mockResolvedValue([]);
   vi.mocked(haulierOpenWorkRepository.openWorkOf).mockResolvedValue([]);
   vi.mocked(haulierOpenWorkRepository.unpaidInvoicesOf).mockResolvedValue(new Map());
-  vi.mocked(rateGapRepository.askedSince).mockResolvedValue([]);
+  vi.mocked(laneDemandRepository.demandSince).mockResolvedValue([]);
   for (const f of ["haulierPerf", "orderAnswers", "noShows", "takenOff"] as const) vi.mocked(reportsRepository[f]).mockResolvedValue([]);
   vi.mocked(tariffRepository.list).mockResolvedValue([]);
   vi.mocked(tariffRepository.versionSummaries).mockResolvedValue([]);
@@ -69,13 +69,13 @@ describe("what it shows", () => {
     vi.mocked(tariffRepository.list).mockResolvedValue([{ id: "t1", name: "One", side: "BUY", ownerCustomerId: "h1" }, { id: "t2", name: "Two", side: "BUY", ownerCustomerId: "h2" }] as never);
     const version = (tariffId: string) => ({ id: `v-${tariffId}`, tariffId, validFrom: "2026-01-01", validTo: "2026-12-31", activatedAt: NOW, supersededAt: null });
     vi.mocked(tariffRepository.versionSummaries).mockResolvedValue([version("t1"), version("t2"), { ...version("t1"), id: "draft", validFrom: "2027-01-01", validTo: null, activatedAt: null }] as never);
-    vi.mocked(rateGapRepository.askedSince).mockResolvedValue([{ scope: "FTL", serviceLevel: "D1", postcode: "11000", times: 3, lastDay: "2026-12-16" }]);
+    vi.mocked(laneDemandRepository.demandSince).mockResolvedValue([{ scope: "FTL", postcode: "11000", levels: ["D1"], quotes: [], bookings: [1, 2, 3].map(() => ({ quoteNumber: null, day: "2026-12-16", agreed: false, priced: false })) }]);
     const a = await read();
     expect(tariffRepository.list).toHaveBeenCalledWith("c1", { side: "BUY" });
-    expect(rateGapRepository.askedSince).toHaveBeenCalledWith("c1", "2026-12-10", 3);
+    expect(laneDemandRepository.demandSince).toHaveBeenCalledWith("c1", "2026-12-10");
     expect(a.attention.rows.map((r) => [r.ref, r.note])).toEqual([
       ["One", "H1 · without a valid version the haulier has no price"],
-      ["FTL to 110 00", "+1 working day · last asked 16 Dec 2026"],
+      ["FTL to 110 00", "+1 working day · last on 16 Dec 2026"],
     ]);
   });
 
@@ -103,7 +103,7 @@ describe("what could not be read", () => {
     const down = new Error("down");
     vi.mocked(haulierOpenWorkRepository.openWorkOf).mockRejectedValue(down);
     vi.mocked(haulierRepository.blockedOrBankChanged).mockRejectedValue(down);
-    vi.mocked(rateGapRepository.askedSince).mockRejectedValue(down);
+    vi.mocked(laneDemandRepository.demandSince).mockRejectedValue(down);
     const a = await read();
     expect(a.signals).toEqual({ sanctions: 0, blocked: null, vat: 0, papers: null, fuel: 0, lists: 0, gaps: null, scorecard: 0 });
     expect([a.bankHolds, a.notKnown.length]).toEqual([null, 3]);
@@ -114,6 +114,13 @@ describe("what could not be read", () => {
     expect((await read()).signals).toMatchObject({ sanctions: null, blocked: null, vat: null, papers: null, scorecard: null, lists: 0, fuel: 0, gaps: 0 });
     vi.mocked(haulierService.list).mockResolvedValueOnce([haulier("h1", { issues: [{ code: "screening_unread", severity: "warn", message: "" }] })] as never);
     const a = await read();
-    expect([a.signals.sanctions, a.signals.vat, a.notKnown]).toEqual([null, 0, ["the sanctions screening"]]);
+    expect([a.signals.sanctions, a.signals.vat, a.notKnown, a.notScreened]).toEqual([null, 0, ["the sanctions screening"], null]);
+  });
+
+  it("the hauliers in use never screened, or not for a year, are counted beside the matches (Owl Council 4, F11)", async () => {
+    const said = (id: string, code: string, over: object = {}) => haulier(id, { issues: [{ code, severity: "warn", message: "" }], ...over });
+    vi.mocked(haulierService.list).mockResolvedValueOnce([said("h1", "not_screened"), said("h2", "screening_due"), said("h3", "not_screened", { inUse: false }), haulier("h4")] as never);
+    const a = await read();
+    expect([a.signals.sanctions, a.notScreened, a.attention.total]).toEqual([0, 2, 0]);
   });
 });

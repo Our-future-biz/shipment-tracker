@@ -1,6 +1,6 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
-import { auth, customers } from "~encore/clients";
+import { auth } from "~encore/clients";
 import { addDays, businessDay } from "../../../lib/businessDate";
 import { companyUsersWithRoles } from "../../../lib/companyUsers";
 import type { Actor } from "../../../lib/rbac";
@@ -11,6 +11,7 @@ import { BEFORE_PICKUP, lastPricedBy, OWN_MARGIN, ownMargin, setsPrice } from ".
 import { czHolidays } from "../lib/czHolidays";
 import { formatDay } from "../lib/format";
 import { ANSWERED_SHOWN_DAYS, approvalCounts, approvalRow, invoiceApprovalLevel, invoiceAsks, noteFor, sortedRows, type Answerer, type WaitingItem } from "../lib/managersApprovals";
+import { gross } from "../lib/managersMoney";
 import { isManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { approvalNoteRepository, type ApprovalNoteRecord } from "../repositories/approvalNote.repository";
@@ -22,6 +23,7 @@ import { consignmentService, type JudgedInWork } from "./consignment.service";
 import { exceptionService } from "./exception.service";
 import { haulierService } from "./haulier.service";
 import { haulierInvoiceService } from "./haulierInvoice.service";
+import { newHaulierCompanies } from "./newHaulierCompanies";
 import { tariffService } from "./tariff.service";
 import { tripService } from "./trip.service";
 
@@ -65,6 +67,8 @@ async function part<T>(name: string, notKnown: string[], read: () => Promise<T>)
 }
 
 const consignmentHref = (id: string) => `/trucking/consignments/${id}`;
+/** A percentage past 100 either way says nothing the amount does not: the sell is next to nothing. */
+const percentText = (p: number | null) => (p === null || Math.abs(p) > 100 ? "" : ` (${p} %)`);
 const czk = (n: number) => `${Math.round(n).toLocaleString("en-GB")} CZK`;
 const noteOf = (n: ApprovalNoteRecord | undefined): TruckingApprovalNote | undefined => n && { text: n.text, byName: n.byName, at: n.at.toISOString() };
 const names = (ids: readonly (string | null | undefined)[], nameOf: ReadonlyMap<string, string>) => [...new Set(ids.map((id) => (id && nameOf.get(id)) || "").filter(Boolean))].join(", ");
@@ -119,12 +123,13 @@ class TruckingManagersApprovalsService {
   }
 
   private async margins(companyId: string, { judged }: JudgedInWork, days: Days, nameOf: ReadonlyMap<string, string>): Promise<WaitingItem[]> {
-    const items = judged.filter((j) => j.signals.some((s) => s.kind === "margin_below_floor")).map((j) => j.item);
-    if (!items.length) return [];
+    const waiting = judged.flatMap((j) => j.signals.filter((s) => s.kind === "margin_below_floor").map((s) => ({ item: j.item, urgent: s.urgent })));
+    if (!waiting.length) return [];
+    const items = waiting.map((w) => w.item);
     const ids = items.map((i) => i.id);
     const [stored, events, notes] = await Promise.all([consignmentRepository.findMany(companyId, ids), priceEvents(companyId, ids), approvalNoteRepository.list(companyId, "margin")]);
     const trips = await tripRepository.findMany(companyId, stored.map((c) => c.tripId).filter((id): id is string => !!id));
-    return items.flatMap((i): WaitingItem[] => {
+    return waiting.flatMap(({ item: i, urgent }): WaitingItem[] => {
       const c = stored.find((x) => x.id === i.id);
       if (!c) return [];
       const trip = trips.find((t) => t.id === c.tripId) ?? null;
@@ -138,10 +143,10 @@ class TruckingManagersApprovalsService {
           id: `margin:${c.id}`,
           ref: c.ref,
           who: c.customerName,
-          text: `Margin ${i.marginCzk === null ? "not known" : czk(i.marginCzk)}${i.marginPercent === null ? "" : ` (${i.marginPercent} %)`}, below the floor · pick-up ${formatDay(i.pickupDate)}`,
+          text: `Margin ${i.marginCzk === null ? "not known" : czk(i.marginCzk)}${percentText(i.marginPercent)}, below the floor · pick-up ${formatDay(i.pickupDate)}`,
           by: names([c.createdByUserId, trip?.createdByUserId], nameOf),
           since: since.toISOString(),
-          level: BEFORE_PICKUP.includes(i.status) && i.pickupDate <= days.next ? "urgent" : "attention",
+          level: urgent ? "urgent" : "attention",
           note: noteFor(noteOf(notes.find((n) => n.subjectId === c.id)), c.marginApproval?.at),
           amount: null,
           href: consignmentHref(c.id),
@@ -195,7 +200,8 @@ class TruckingManagersApprovalsService {
       since: i.createdAt,
       level: invoiceApprovalLevel(i, days.today, days.holidays),
       note: null,
-      amount: { value: i.totalNet, currency: i.currency },
+      // What is paid, as the Money tab has it: with VAT, a credit note taking off (Owl Council 4, F9).
+      amount: { value: gross(i).amount, currency: i.currency, withVat: true },
       href: `/trucking/haulier-invoices/${i.id}`,
       first,
       refusalFor,
@@ -222,10 +228,7 @@ class TruckingManagersApprovalsService {
   }
 
   private async companies(): Promise<WaitingItem[]> {
-    const { approvals } = await customers.supplierApprovalList();
-    return approvals
-      .filter((a) => a.status === "pending" && a.roles.includes("haulier"))
-      .map((a) => ({
+    return (await newHaulierCompanies()).map((a) => ({
         id: `company:${a.threadId}`,
         ref: a.companyName,
         who: "",
@@ -237,7 +240,8 @@ class TruckingManagersApprovalsService {
         amount: null,
         href: "/sales/managers?tab=approvals",
         act: { kind: "company", id: a.threadId, key: "" },
-      }));
+      }),
+    );
   }
 
   private async buyPrices(companyId: string, days: Days): Promise<WaitingItem[]> {
@@ -281,14 +285,18 @@ class TruckingManagersApprovalsService {
   /** Every open exception: to decide first, then the decided ones still to be closed. How urgent is the Cockpit's own signal. */
   private async exceptions(actor: Actor, inWork: JudgedInWork | null): Promise<WaitingItem[]> {
     const signalsOf = new Map((inWork?.judged ?? []).map((j) => [j.item.id, j.signals.filter((s) => s.kind === "failed_delivery" || s.kind === "exception_open")]));
-    return (await exceptionService.list(actor, { open: true })).map((e) => {
+    const open = await exceptionService.list(actor, { open: true });
+    // Two alike on one consignment are told apart: the what, the cause and the decision the same (Owl Council 4, m12).
+    const alike = (e: (typeof open)[number]) => open.filter((x) => x.consignmentId === e.consignmentId && x.kind === e.kind && x.cause === e.cause && x.decision === e.decision).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); // as the queue: the oldest first
+    return open.map((e) => {
+      const same = alike(e);
       const signals = signalsOf.get(e.consignmentId) ?? [];
       const decided = e.decision !== "PENDING";
       return {
         id: `exception:${e.id}`,
         ref: e.consignmentRef,
         who: e.customerName,
-        text: `${exceptionLineText(e)} · cause: ${CAUSE_TEXT[e.cause]}${decided ? ` · decided: ${DECISION_TEXT[e.decision]}, to be closed` : ""}`,
+        text: `${exceptionLineText(e)} · cause: ${CAUSE_TEXT[e.cause]}${decided ? ` · decided: ${DECISION_TEXT[e.decision]}, to be closed` : ""}${same.length > 1 ? ` · ${same.indexOf(e) + 1} of ${same.length} alike${e.description ? `: ${e.description.slice(0, 200)}` : ""}` : ""}`,
         by: e.createdBy,
         since: e.createdAt,
         level: signals.some((s) => s.urgent) ? "urgent" : signals.length ? "attention" : null,

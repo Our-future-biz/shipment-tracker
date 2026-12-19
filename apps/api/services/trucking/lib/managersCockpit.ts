@@ -9,7 +9,7 @@ import type { ConsignmentSignal, ConsignmentSignalKind } from "./consignmentSign
 // someone, in two cards. What is wrong and whether it is urgent is the one rule's to say
 // (lib/consignmentSignals): nothing is judged here, only sorted into tiles and put in order - but for a
 // job with nobody in Handled By, which Shipments knows and the Consignments list does not say (step 8). URGENT is
-// today or passed, ATTENTION up to the next working day (D3). Pure; tested in tests/managersCockpit.test.ts.
+// to be done today, ATTENTION up to the next working day (D3). Pure; tested in tests/managersCockpit.test.ts.
 
 /** The most rows a card carries; its count is always the whole. */
 export const COCKPIT_ROW_LIMIT = 200;
@@ -147,19 +147,26 @@ export function cockpitCards(consignments: readonly JudgedConsignment[], only: T
 /** Days ahead in which an ending insurance or licence is counted: the Hauliers tab's "Expiring in 30 days" chip. */
 const EXPIRING_DAYS = 30;
 
-type HaulierFacts = Pick<HaulierListItem, "customerId" | "hasProfile" | "issues" | "insuranceValidTo" | "licenceValidTo">;
+type HaulierFacts = Pick<HaulierListItem, "customerId" | "issues" | "insuranceValidTo" | "licenceValidTo">;
 
 /**
- * The hauliers line, each figure by the rule of the Hauliers tab's chip it opens (apps/web trucking/_lib/hauliers
- * HAULIER_CHIPS), and the blocked ones' ids, for the trips they still have open.
+ * The hauliers line: the blocked and the ending ones by the rule of the Hauliers tab's chip they open (apps/web
+ * trucking/_lib/hauliers HAULIER_CHIPS), with the blocked ones' ids, for the trips they still have open; what waits for
+ * approval as the Approvals tab has it, the new companies among it (Owl Council 4, m4).
  */
-export function haulierFigures(hauliers: readonly HaulierFacts[], today: string): Omit<TruckingCockpitHauliers, "blockedOpenTrips"> & { blockedIds: string[] } {
+export function haulierFigures(
+  hauliers: readonly HaulierFacts[],
+  waiting: readonly { missing: string | null }[],
+  newCompanies: number,
+  today: string,
+): Omit<TruckingCockpitHauliers, "blockedOpenTrips"> & { blockedIds: string[] } {
   const until = addDays(today, EXPIRING_DAYS);
   const ends = (day: string | null) => !!day && day >= today && day <= until;
   const has = (h: HaulierFacts, code: string) => h.issues.some((i) => i.code === code);
   const blockedIds = hauliers.filter((h) => has(h, "blocked")).map((h) => h.customerId);
   return {
-    waitingApproval: hauliers.filter((h) => has(h, "pending_approval") || (h.hasProfile && has(h, "not_approved"))).length,
+    waitingApproval: waiting.filter((w) => !w.missing).length + newCompanies,
+    notReady: waiting.filter((w) => w.missing).length,
     blocked: blockedIds.length,
     expiring: hauliers.filter((h) => ends(h.insuranceValidTo) || ends(h.licenceValidTo)).length,
     blockedIds,

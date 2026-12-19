@@ -679,8 +679,11 @@ const promiseWords = (date: string | null, time: string | null) => (date ? `${we
 
 /** The move the customer is not told of yet, as Needs attention says it; null when none. */
 export function promiseUntoldText(changes: readonly PromiseChange[] | null | undefined): string | null {
-  const last = [...(changes ?? [])].reverse().find((x) => !x.toldAt);
-  return last ? `Promised day moved from ${promiseWords(last.from, last.fromTime)} to ${promiseWords(last.to, last.toTime)} (${last.reason}): tell the customer` : null;
+  const untold = (changes ?? []).filter((x) => !x.toldAt);
+  const last = untold.at(-1);
+  if (!last) return null;
+  const asks = untold.every((x) => x.cause === "CUSTOMER") ? "confirm the new day to the customer" : "tell the customer";
+  return `Promised day moved from ${promiseWords(last.from, last.fromTime)} to ${promiseWords(last.to, last.toTime)} (${last.reason}): ${asks}`;
 }
 
 // ---- what the haulier confirms (Owl Council 3, C5 · H8, D27) -------------------------------------

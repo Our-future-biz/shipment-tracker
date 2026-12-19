@@ -12,6 +12,7 @@ import {
   creditNoteRequest,
   creditSummary,
   docLabel,
+  listTotal,
   paymentState,
   differenceText,
   BLIND_ENTRY,
@@ -506,5 +507,13 @@ describe("the banner of an invoice waiting for a manager", () => {
 
   it("gives the difference when the total is off", () => {
     expect(approvalBannerText({ difference: 250, currency: "CZK", totalNet: 10250, lines: [line("LCZ1", 10250, 250)] })).toMatch(/^Not an exact match: \+250.*CZK — a manager approves it/);
+  });
+});
+
+describe("what the list comes to", () => {
+  it("is with VAT per currency, a credit note taking off; on Credit owed it is what is owed back", () => {
+    const inv = (over: object) => ({ kind: "INVOICE", currency: "CZK", totalGross: 1210, creditOwed: [], ...over }) as never;
+    expect(listTotal([inv({}), inv({ kind: "CREDIT_NOTE", totalGross: 210 }), inv({ currency: "EUR", totalGross: 50 })], "toPay")).toEqual({ sums: [{ currency: "CZK", amount: 1000 }, { currency: "EUR", amount: 50 }], vat: "with VAT" });
+    expect(listTotal([inv({ creditOwed: [{ ref: "L", amount: 900, currency: "CZK" }] })], "creditOwed")).toEqual({ sums: [{ currency: "CZK", amount: 900 }], vat: "owed back, without VAT" });
   });
 });

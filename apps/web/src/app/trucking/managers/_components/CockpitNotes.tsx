@@ -33,7 +33,8 @@ const hauliersHref = (view: string) => `/trucking?tab=hauliers&view=${view}`;
 function HauliersLine({ hauliers: h, both }: { hauliers: NonNullable<TruckingManagersCockpit["hauliers"]>; both: string }) {
   return (
     <CockpitLine label={`Hauliers${both}`}>
-      <Figure label="Waiting for approval" value={h.waitingApproval} href={hauliersHref("waiting")} hot title="A profile, or a change to one, that no manager has approved" />
+      <Figure label="Waiting for approval" value={h.waitingApproval} href={managersHref({ tab: "approvals", scope: null, signal: null })} hot title="What a manager can answer now on the Approvals tab: a profile, a change to one, or a new company" />
+      {h.notReady > 0 && <Figure label="Not ready to approve" value={h.notReady} href={hauliersHref("waiting")} title="A paper or the sanctions screening is missing: nothing for a manager to answer yet" />}
       <Figure label="Blocked by a manager" value={h.blocked} href={hauliersHref("blocked")} title="Takes no new trip or order until a manager unblocks it" />
       {h.blockedOpenTrips > 0 && (
         <Link href={managersHref({ tab: "hauliers", scope: null, signal: "blocked" })} className="text-red-600 hover:underline">

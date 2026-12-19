@@ -14,7 +14,8 @@ vi.mock("../services/consignment.service", () => ({
   inView: (i: { views?: string[] }, view: string) => !!i.views?.includes(view),
 }));
 vi.mock("../services/goChecklist.service", () => ({ goChecklistOf: vi.fn() }));
-vi.mock("../services/haulier.service", () => ({ haulierService: { list: vi.fn() } }));
+vi.mock("../services/haulier.service", () => ({ haulierService: { list: vi.fn(), waitingForApproval: vi.fn(async () => []) } }));
+vi.mock("../services/newHaulierCompanies", () => ({ newHaulierCompanies: vi.fn(async () => []) }));
 vi.mock("../services/managersAudit.service", () => ({ truckingManagersAuditService: { line: vi.fn(async () => ({ days: 7, items: [] })) } }));
 vi.mock("../services/truckingOutbox.service", () => ({ STALE_PENDING_MINUTES: 10 }));
 vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: { openWorkOf: vi.fn() } }));

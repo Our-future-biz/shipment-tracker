@@ -22,6 +22,14 @@ export function approvalsBadge({ approvals, isError }: { approvals: Pick<Truckin
   return approvals.waiting ? String(approvals.waiting) : null;
 }
 
+/** The URGENT rows of the Money or the Hauliers tab: "3"; "3+" when a part was not read, "–" when only that is known; null for no badge. */
+export function urgentBadge(tab: { signals: Record<string, unknown>; urgent: { total: number } } | null, isError: boolean): string | null {
+  if (!tab) return isError ? "–" : null;
+  const { total } = tab.urgent;
+  if (Object.values(tab.signals).some((s) => s === null)) return total ? `${total}+` : "–";
+  return total ? String(total) : null;
+}
+
 /** What stands beside a queue's title: how many wait, "not known" when it was not read. */
 export function queueFigure(rows: readonly TruckingApprovalRow[] | null): string {
   if (!rows) return "not known";

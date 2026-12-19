@@ -1326,8 +1326,8 @@ describe("update", () => {
     expect(row(theirs.c.id).firstPromisedDate).toBe(row(theirs.c.id).promisedDate);
     expect(d.firstPromise!.date).toBe(row(theirs.c.id).promisedDate);
     expect(d.promiseChanges[0]).toMatchObject({ cause: "CUSTOMER", resetsFirst: true, reason: "Customer asked" });
-    // The customer is still to be told the new day was recorded.
-    expect(d.needsAttention.some((r) => r.includes("tell the customer"))).toBe(true);
+    // The new day is still to be confirmed to the customer.
+    expect(d.needsAttention.some((r) => r.includes("confirm the new day to the customer"))).toBe(true);
     await expect(consignmentService.update(user, theirs.c.id, fields({ pickupDate: "2026-11-02", version: 2, promiseReason: "x y z", promiseCause: "WEATHER" }))).rejects.toMatchObject({
       code: "invalid_argument",
     });

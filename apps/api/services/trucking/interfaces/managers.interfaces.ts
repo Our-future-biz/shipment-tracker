@@ -86,8 +86,10 @@ export interface TruckingCockpitScreening {
 }
 
 export interface TruckingCockpitHauliers {
-  /** Profiles, or changes to one, a manager has not approved */
+  /** What a manager can answer on the Approvals tab: profiles, changes to one, and new haulier companies */
   waitingApproval: number;
+  /** Profiles not ready to be approved yet: a paper or the sanctions screening is missing */
+  notReady: number;
   /** Blocked by a manager */
   blocked: number;
   /** …and the trips and partner deliveries those still have open */
@@ -229,7 +231,8 @@ export interface TruckingApprovalRow {
   nobodyHere: boolean;
   /** The optional note of whoever booked it (D15) */
   note: { text: string; byName: string; at: string } | null;
-  amount: { value: number; currency: "CZK" | "EUR" } | null;
+  /** `withVat`: what is paid, with VAT (a haulier invoice); left out where VAT is not the question */
+  amount: { value: number; currency: "CZK" | "EUR"; withVat?: true } | null;
   href: string;
   act: TruckingApprovalAct | null;
 }
@@ -294,6 +297,8 @@ export interface TruckingMoneyRow {
   /** What more there is to know: when it is due, why it may not be paid yet; "" when nothing */
   note: string;
   amount: TruckingMoneyAmount | null;
+  /** What we pay a haulier is with VAT, what something costs or is charged for is without (Owl Council 4, F9) */
+  withVat: boolean;
   /** The record the row opens */
   href: string;
   /** The urgent ones first */
@@ -440,6 +445,8 @@ export interface TruckingManagersHauliers {
   signals: Record<TruckingHaulierSignal, number | null>;
   urgent: TruckingHaulierRows;
   attention: TruckingHaulierRows;
+  /** Hauliers in use never screened against the sanctions lists, or not lately; null when not read */
+  notScreened: number | null;
   /** Null when not read */
   bankHolds: TruckingBankHold[] | null;
   /** What could not be read, in plain words */

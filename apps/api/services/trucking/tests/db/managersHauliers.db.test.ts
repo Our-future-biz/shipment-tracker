@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { db, inTx } from "../../db/db";
 import { haulierInvoiceRepository } from "../../repositories/haulierInvoice.repository";
 import { haulierOpenWorkRepository } from "../../repositories/haulierOpenWork.repository";
+import { laneDemandRepository } from "../../repositories/laneDemand.repository";
 import { rateGapRepository } from "../../repositories/rateGap.repository";
 import { tariffRepository } from "../../repositories/tariff.repository";
 import { vatRunRepository } from "../../repositories/vatRun.repository";
@@ -114,7 +115,7 @@ describe("whether a blocked haulier still has an order to finish (D25)", () => {
 });
 
 describe("the prices", () => {
-  it("count a lane's questions by Prague day, so last month's do not make this week's", async () => {
+  it("count a lane's questions by Prague day; the bookings and quotes on it are the demand, not the questions", async () => {
     const company = randomUUID();
     const gap = (over: Partial<RateGapInput> = {}): RateGapInput => ({ side: "BUY", scope: "LTL", serviceLevel: "D1", postcode: "60200", reason: "none", ...over });
     const ask = (at: string, ...gaps: RateGapInput[]) => rateGapRepository.record(company, gaps, new Date(at));
@@ -123,10 +124,29 @@ describe("the prices", () => {
     await ask("2026-12-09T23:30:00Z", gap(), gap({ side: "SELL" })); // 00:30 the next day
     await ask("2026-12-12T10:00:00Z", gap(), gap({ side: "SELL" }), gap({ postcode: "11000" }));
     await ask("2026-12-12T11:00:00Z", gap(), gap({ side: "SELL" }));
-    expect(await rateGapRepository.askedSince(company, "2026-12-10", 3)).toEqual([{ scope: "LTL", serviceLevel: "D1", postcode: "60200", times: 3, lastDay: "2026-12-12" }]);
-    expect((await rateGapRepository.askedSince(company, "2026-12-09", 4)).map((g) => g.times)).toEqual([4]);
-    expect(await rateGapRepository.askedSince(randomUUID(), "2026-12-01", 1)).toEqual([]);
-    expect((await rateGapRepository.lastIn(company, "2026-12-01", "2026-12-31", 10)).find((g) => g.side === "BUY" && g.postcode === "60200")!.count).toBe(9);
+    const quote = (at: string, number: string) => rateGapRepository.record(company, [gap()], new Date(at), number);
+    await quote("2026-12-01T10:00:00Z", "Q-OLD");
+    await quote("2026-12-11T10:00:00Z", "Q1");
+    await quote("2026-12-13T10:00:00Z", "Q1");
+    const delivery = (postcode: string) => ({ name: "B", street: "", city: "Brno", postcode, country: "CZ" }) as never;
+    const booked = (over: object) => consignment(company, { scope: "LTL", serviceLevel: "D1", delivery: delivery("602 00"), createdAt: new Date("2026-12-12T09:00:00Z"), ...over });
+    const bought = await booked({ quoteNumber: "Q1" });
+    await leg(company, bought.id, { haulierCustomerId: randomUUID(), buy: { source: "MANUAL" } as never });
+    await booked({});
+    await booked({ createdAt: new Date("2026-12-09T22:30:00Z") }); // before the week
+    await booked({ serviceLevel: "D3" }); // somebody prices that level
+    await booked({ status: "CANCELLED", cancelledAt: SENT });
+    await booked({ delivery: delivery("11000"), scope: "FTL" }); // another lane: no gap for FTL
+    const lanes = await laneDemandRepository.demandSince(company, "2026-12-10");
+    expect(lanes.map((l) => l.postcode).sort()).toEqual(["11000", "60200"]);
+    const brno = lanes.find((l) => l.postcode === "60200")!;
+    expect(brno).toMatchObject({ scope: "LTL", levels: ["D1"], quotes: [{ number: "Q1", day: "2026-12-13" }] });
+    expect(brno.bookings.sort((a, b) => Number(b.agreed) - Number(a.agreed))).toEqual([
+      { quoteNumber: "Q1", day: "2026-12-12", agreed: true, priced: false },
+      { quoteNumber: null, day: "2026-12-12", agreed: false, priced: false },
+    ]);
+    expect(await laneDemandRepository.demandSince(randomUUID(), "2026-12-01")).toEqual([]);
+    expect((await rateGapRepository.lastIn(company, "2026-12-01", "2026-12-31", 10)).find((g) => g.side === "BUY" && g.postcode === "60200")!.count).toBe(12);
   });
 
   it("know the tariffs that charge fuel by the index on a day", async () => {

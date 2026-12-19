@@ -151,9 +151,10 @@ describe("the Consignments list and Shipments → Managers say the same of a con
 describe("the margin below the floor", () => {
   const urgent = (c: Partial<TruckingConsignmentRecord>, orderSentAt: Date | null) =>
     consignmentSignals({ ...recordFacts(consignment(c), trip({ orderSentAt })), belowFloor: true, marginApproved: false, marginCzk: 10 }, { today: TODAY, now: NOW, holidays: [] }).find((s) => s.kind === "margin_below_floor")?.urgent;
-  it("is urgent once the pick-up is due and the order could not go out", () => {
+  it("is urgent while the order could not go out and the pick-up is up to the next working day (Owl Council 4, F6)", () => {
     expect(urgent(planned, null)).toBe(true);
-    expect(urgent({ ...planned, pickupDate: "2026-11-19" }, null)).toBe(false);
+    expect(urgent({ ...planned, pickupDate: "2026-11-19" }, null)).toBe(true);
+    expect(urgent({ ...planned, pickupDate: "2026-11-20" }, null)).toBe(false);
     expect(urgent(ordered, on("2026-11-13"))).toBe(false);
   });
 });

@@ -460,6 +460,25 @@ describe("approval with the certificates (Owl Council 3, D17, H5)", () => {
     expect(w!.refusalFor({ userId: "someone-else", role: "manager" })).toBeNull();
   });
 
+  it("a new one is screened first, on the page and by the server; one approved before is not stopped for it (Owl Council 4, F11)", async () => {
+    repo.preparationEventsOf.mockResolvedValue([]);
+    vi.mocked(customers._internalScreeningOf).mockResolvedValue({ parties: [] });
+    try {
+      const ready = record({ vetted: null, approvedAt: null, approvedBy: null, approvedByUserId: null });
+      repo.listWithLaneCounts.mockResolvedValue([{ profile: ready, laneCount: 0 }]);
+      repo.find.mockResolvedValue({ profile: ready, lanes: [] });
+      const [w] = await haulierService.waitingForApproval(C);
+      expect(w!.missing).toMatch(/^Screen it against the sanctions lists first/);
+      await expect(haulierService.approve(C, U, "superadmin", H, 4)).rejects.toMatchObject({ code: "failed_precondition", message: w!.missing });
+      expect(repo.save).not.toHaveBeenCalled();
+      repo.find.mockResolvedValue({ profile: record(), lanes: [] });
+      repo.save.mockResolvedValue(record({ version: 5 }));
+      await expect(haulierService.approve(C, U, "superadmin", H, 4)).resolves.toBeTruthy();
+    } finally {
+      vi.mocked(customers._internalScreeningOf).mockImplementation((async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) as never);
+    }
+  });
+
   // TRC-1369: a supplier still waiting in Company approval was approved as a haulier.
   it("waits for the company's own approval in the Customer Database, and says so", async () => {
     repo.find.mockResolvedValue({ profile: prepared({ certificates: (record() as Record<string, unknown>).certificates }), lanes: [] });

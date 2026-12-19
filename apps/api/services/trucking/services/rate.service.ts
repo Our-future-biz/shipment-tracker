@@ -59,7 +59,7 @@ class RateService {
    * Tariffs, fuel index and ČNB rate are those of the pickup date. What could not be priced on
    * the `gapSides` is recorded as a coverage gap (a caller that asks only for buy prices names BUY).
    */
-  async rate(companyId: string, raw: RateRequest, gapSides: readonly TariffSide[] = ["SELL", "BUY", "INTERNAL"], offeredOnly = false): Promise<RateResponse> {
+  async rate(companyId: string, raw: RateRequest, gapSides: readonly TariffSide[] = ["SELL", "BUY", "INTERNAL"], offeredOnly = false, quoteNumber: string | null = null): Promise<RateResponse> {
     const req = cleanRateRequest(raw);
     const day = req.pickupDate;
     const [settings, tariffs, fuel, extraHolidays] = await Promise.all([
@@ -175,7 +175,7 @@ class RateService {
         ...margin(sell, sortedBuy, settings.marginFloor),
       };
     });
-    await this.recordGaps(companyId, gapsOf(req, results).filter((g) => gapSides.includes(g.side)));
+    await this.recordGaps(companyId, gapsOf(req, results).filter((g) => gapSides.includes(g.side)), quoteNumber);
     return { request: req, ratedAt: new Date().toISOString(), results };
   }
 
@@ -183,14 +183,14 @@ class RateService {
    * The rate calculator's and Sales' rating: only the service levels offered (switched on in Settings),
    * even when one switched off is named (TRC-1900).
    */
-  async rateOffered(companyId: string, raw: RateRequest): Promise<RateResponse> {
-    return this.rate(companyId, raw, undefined, true);
+  async rateOffered(companyId: string, raw: RateRequest, quoteNumber: string | null = null): Promise<RateResponse> {
+    return this.rate(companyId, raw, undefined, true, quoteNumber);
   }
 
   /** Coverage gaps for Reports; a failure to record one never fails the pricing (logged). */
-  private async recordGaps(companyId: string, gaps: RateGapInput[]): Promise<void> {
+  private async recordGaps(companyId: string, gaps: RateGapInput[], quoteNumber: string | null): Promise<void> {
     try {
-      await rateGapRepository.record(companyId, gaps);
+      await rateGapRepository.record(companyId, gaps, new Date(), quoteNumber);
     } catch (err) {
       log.warn("coverage gaps could not be recorded", { companyId, err: String(err) });
     }

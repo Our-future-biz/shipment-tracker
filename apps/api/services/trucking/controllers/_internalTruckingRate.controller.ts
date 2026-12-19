@@ -3,6 +3,11 @@ import { getAuthData } from "~encore/auth";
 import { rateService } from "../services/rate.service";
 import type { TruckingRateRequest, RateResponse } from "../interfaces/interfaces";
 
+interface InternalRateRequest extends TruckingRateRequest {
+  /** The quote the road part is priced for: a lane nobody prices counts it once (Owl Council 4, F10) */
+  quoteNumber?: string;
+}
+
 /**
  * Internal API for Sales: the rating of POST /trucking/rate, for the road part of a quote (the
  * Sales editor's road pricing) and the overnight tariff check, which call it as the quote's user.
@@ -13,8 +18,8 @@ import type { TruckingRateRequest, RateResponse } from "../interfaces/interfaces
  */
 export const _internalTruckingRate = api(
   { expose: false, auth: true, method: "POST", path: "/internal/trucking/rate" },
-  async (req: TruckingRateRequest): Promise<RateResponse> => {
+  async (req: InternalRateRequest): Promise<RateResponse> => {
     const companyId = getAuthData()!.companyID;
-    return req.offeredOnly === true ? rateService.rateOffered(companyId, req) : rateService.rate(companyId, req);
+    return req.offeredOnly === true ? rateService.rateOffered(companyId, req, req.quoteNumber) : rateService.rate(companyId, req);
   },
 );

@@ -106,11 +106,12 @@ export function SignalTile({ family, value, hot, on, onToggle, notKnown, thing =
   );
 }
 
-export function TileGroup({ label, title, children }: { label: string; title: string; children: ReactNode }) {
+/** `wide`: a name of two or three words on one line. */
+export function TileGroup({ label, title, wide, children }: { label: string; title: string; wide?: boolean; children: ReactNode }) {
   return (
     <div role="group" aria-label={`${label}: ${title}`} className="flex flex-col sm:flex-row sm:items-start gap-x-3 gap-y-1">
       {/* As high as a tile, so the name sits on the first row's line. */}
-      <span title={title} className={`${LABEL_TEXT} !text-slate-500 shrink-0 sm:w-14 sm:h-8 flex items-center`}>
+      <span title={title} className={`${LABEL_TEXT} !text-slate-500 shrink-0 ${wide ? "sm:w-36" : "sm:w-14"} sm:h-8 flex items-center`}>
         {label}
       </span>
       <div className="min-w-0">{children}</div>

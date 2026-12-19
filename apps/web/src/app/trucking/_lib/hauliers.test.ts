@@ -161,6 +161,10 @@ describe("a haulier's approval (Owl Council 3, D17, H5)", () => {
     expect(approvalProblem(ready, { manager: true, dirty: false, companyApproval: "pending" })).toMatch(/still waits in Company approval/);
     expect(approvalProblem(ready, { manager: true, dirty: false, companyApproval: "declined" })).toMatch(/was declined/);
     expect(approvalProblem(ready, { manager: true, dirty: false, companyApproval: "" })).toBeNull();
+    // A new one is screened first; one approved before is not stopped for it (Owl Council 4, F11).
+    const issues = [{ code: "not_screened" as const, severity: "warn" as const, message: "Not screened" }];
+    expect(approvalProblem(ready, { manager: true, dirty: false, issues })).toBe("Before it is approved: Not screened");
+    expect(approvalProblem(p({ certificates: [cert("INSURANCE"), cert("LICENCE")], vetted: {}, pendingApproval: ["preferred lanes"] }), { manager: true, dirty: false, issues })).toBeNull();
     expect(companyApprovalText("")).toBe("");
   });
 

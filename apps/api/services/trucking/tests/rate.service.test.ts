@@ -334,13 +334,15 @@ describe("rate calculator", () => {
     expect(gaps.record).toHaveBeenCalledWith(C, [
       { side: "SELL", scope: "LTL", serviceLevel: "D1", postcode: "60200", reason: "Standard LTL has no version valid" },
       { side: "INTERNAL", scope: "LTL", serviceLevel: "D1", postcode: "60200", reason: "No internal LTL tariff" },
-    ]);
+    ], expect.any(Date), null);
+    await rateService.rateOffered(C, request(), "Q1");
+    expect(gaps.record).toHaveBeenLastCalledWith(C, expect.any(Array), expect.any(Date), "Q1");
   });
 
   it("records only the sides a caller names (a buy-only pricing never records the sell)", async () => {
     tariffs.bindingOn.mockResolvedValue([version("h1", 6)]);
     await rateService.rate(C, request(), ["BUY"]);
-    expect(gaps.record).toHaveBeenCalledWith(C, []);
+    expect(gaps.record).toHaveBeenCalledWith(C, [], expect.any(Date), null);
   });
 
   it("still prices when the gaps cannot be recorded", async () => {

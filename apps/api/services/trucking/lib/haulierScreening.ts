@@ -16,6 +16,27 @@ export type ScreeningRead = ScreeningState | "changed" | "unread";
 
 export const SCREENING_UNREAD = "Its sanctions screening could not be read from the Customer Database: try again";
 
+/**
+ * Why a haulier never approved yet cannot be approved for its screening, or null (Owl Council 4, F11, K12): a new one is
+ * screened first, and clear. One approved before is not stopped here: it is counted as not screened.
+ */
+export function newHaulierScreeningRefusal(state: ScreeningRead | undefined): string | null {
+  switch (state) {
+    case "clear":
+      return null;
+    case "match":
+    case "possible_match":
+      return `Its sanctions screening found ${state === "match" ? "a match" : "a possible match"}: a manager clears it in the Customer Database first`;
+    case "due":
+    case "changed":
+      return "Screen it against the sanctions lists again first, in the Customer Database: its last screening no longer counts";
+    case "unread":
+      return SCREENING_UNREAD;
+    default:
+      return "Screen it against the sanctions lists first, in the Customer Database: a new haulier is approved once it is clear";
+  }
+}
+
 export function screeningIssues(state: ScreeningRead | undefined): HaulierIssue[] {
   switch (state) {
     case undefined:

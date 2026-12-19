@@ -11,11 +11,12 @@ import { Tooltip } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
 import { ListCapNotice } from "@/components/ListCapNotice";
+import { amountsText } from "@/lib/amounts";
 import { formatDate } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { useCreateHaulierInvoice, useHaulierInvoices, type HaulierInvoice } from "@/hooks/useTruckingMoney";
 import { BTN_PRIMARY, CHIP, CHIP_ON, LINK, REF } from "@/styles/ui";
-import { INVOICE_STATUS_CHIP, INVOICE_STATUS_ORDER, INVOICE_VIEWS, differenceText, haulierInvoiceHref, overdueText } from "../_lib/haulierInvoices";
+import { INVOICE_STATUS_CHIP, INVOICE_STATUS_ORDER, INVOICE_VIEWS, differenceText, haulierInvoiceHref, listTotal, overdueText } from "../_lib/haulierInvoices";
 import { formatMoney } from "../_lib/tariffs";
 import { HaulierInvoiceEntryModal } from "../haulier-invoices/_components/HaulierInvoiceEntryModal";
 import { TruckingStatusChip } from "./TruckingStatusChip";
@@ -75,8 +76,8 @@ const COLUMNS: AppGridColumn<HaulierInvoice>[] = [
         formatDate(i.dueDate) || dash
       ),
   },
-  { key: "net", title: "Net", text: (i) => formatMoney(i.totalNet, i.currency), sorter: (a, b) => a.totalNet - b.totalNet },
-  { key: "gross", title: "Gross", text: (i) => formatMoney(i.totalGross, i.currency), sorter: (a, b) => a.totalGross - b.totalGross, defaultVisible: false },
+  { key: "net", title: "Without VAT", text: (i) => formatMoney(i.totalNet, i.currency), sorter: (a, b) => a.totalNet - b.totalNet },
+  { key: "withVat", title: "With VAT", text: (i) => formatMoney(i.totalGross, i.currency), sorter: (a, b) => a.totalGross - b.totalGross },
   {
     key: "difference",
     title: "Difference",
@@ -112,8 +113,8 @@ const COLUMNS: AppGridColumn<HaulierInvoice>[] = [
 interface FilterChipProps {
   label: string;
   hint: string;
-  /** Null while loading */
-  count: number | null;
+  /** Null while loading; "" when it is not counted */
+  count: number | "" | null;
   /** Red while it counts something */
   danger: boolean;
   on: boolean;
@@ -140,6 +141,7 @@ export const TruckingHaulierInvoicesTab = () => {
   const status = INVOICE_STATUS_ORDER.find((s) => s === searchParams.get("status")) ?? null;
   const view = status ? null : (INVOICE_VIEWS.find((v) => v.key === searchParams.get("view"))?.key ?? null);
   const { invoices, counts, views, cap, isLoading, isError } = useHaulierInvoices({ status: status ?? undefined, view: view ?? undefined });
+  const total = listTotal(invoices, view ?? "toPay");
   const { create } = useCreateHaulierInvoice();
   const [entryOpen, setEntryOpen] = useState(false);
   const [pohodaOpen, setPohodaOpen] = useState(false);
@@ -176,13 +178,18 @@ export const TruckingHaulierInvoicesTab = () => {
                   key={v.key}
                   label={v.label}
                   hint={v.hint}
-                  count={views ? views[v.key] : null}
+                  count={v.key === "creditOwed" ? (view === v.key && !isLoading ? invoices.length : "") : views ? views[v.key] : null}
                   danger={v.key === "overdue"}
                   on={view === v.key}
                   onToggle={() => narrow("view", view === v.key ? null : v.key)}
                 />
               ))}
             </div>
+            {view && !isLoading && invoices.length > 0 && (
+              <p className="m-0 mt-3 text-[13px] text-slate-700">
+                Total of {cap ? `the newest ${invoices.length}` : invoices.length}: <b className="tabular-nums text-slate-900">{amountsText(total.sums)}</b> {total.vat}
+              </p>
+            )}
             {cap && (
               <div className="mt-3">
                 <ListCapNotice shown={cap.listed} total={cap.total} noun="invoices" hint="older ones are not listed or searched here; the chips count every invoice" />

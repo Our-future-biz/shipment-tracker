@@ -4,7 +4,7 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn() }));
 vi.mock("~encore/clients", () => ({ customers }));
-import { screeningIssues, screeningStop } from "../lib/haulierScreening";
+import { newHaulierScreeningRefusal, screeningIssues, screeningStop } from "../lib/haulierScreening";
 import { screeningReasons } from "../lib/consignmentRules";
 import { screeningsOf } from "../services/screeningRead";
 
@@ -18,6 +18,12 @@ describe("a haulier's sanctions screening", () => {
     expect(screeningIssues("unread")).toEqual([expect.objectContaining({ code: "screening_unread", severity: "warn" })]);
     expect(screeningIssues("clear")).toEqual([]);
     expect(screeningIssues(undefined)).toEqual([]);
+  });
+
+  it("a new haulier is approved only once screened and clear (Owl Council 4, F11)", () => {
+    expect(newHaulierScreeningRefusal("clear")).toBeNull();
+    expect(newHaulierScreeningRefusal("none")).toMatch(/^Screen it against the sanctions lists first/);
+    for (const state of ["due", "changed", "match", "possible_match", "unread", undefined] as const) expect(newHaulierScreeningRefusal(state)).toBeTruthy();
   });
 
   it("stops money or goods for a hit, or when it cannot be read", () => {

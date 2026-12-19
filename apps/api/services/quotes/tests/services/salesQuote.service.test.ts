@@ -1986,6 +1986,8 @@ describe("road transport", () => {
         includeInternal: false,
         // Only a level Trucking offers: the overnight check does not ask for this.
         offeredOnly: true,
+        // A lane nobody prices counts the quote once.
+        quoteNumber: expect.any(String),
       });
       await price({ road: { ...ROAD, pickupDate: "2026-10-20", pickupTime: "14:00" } });
       expect(truckingRate).toHaveBeenLastCalledWith(expect.objectContaining({ pickupDate: "2026-10-20", pickupTime: "14:00" }));

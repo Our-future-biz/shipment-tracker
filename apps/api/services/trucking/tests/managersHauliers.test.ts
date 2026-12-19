@@ -5,7 +5,7 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("../repositories/haulierOpenWork.repository", () => ({}));
 
 import type { HaulierIssueCode } from "../interfaces/interfaces";
-import { fuelItems, gapItems, haulierCards, haulierItem, listItem, nextFuelMonth, openWorkShown, vatRunItem, type HaulierFacts, type HaulierItem, type HaulierMarks } from "../lib/managersHauliers";
+import { fuelItems, gapItems, haulierCards, haulierItem, laneDemand, listItem, nextFuelMonth, openWorkShown, vatRunItem, type HaulierFacts, type HaulierItem, type HaulierMarks, type LaneAsked } from "../lib/managersHauliers";
 import { listsEnding } from "../lib/truckingBell";
 
 // The rules of Trucking → Managers → Hauliers and prices (Council Outlay 16, step 6).
@@ -126,12 +126,16 @@ describe("the prices", () => {
     expect(fuelItems([], { now: 0, next: 0 }, "2026-12-28", [])).toEqual([]);
   });
 
-  it("one row a lane, however many levels were asked for with it", () => {
-    const gap = (serviceLevel: string, times: number, lastDay: string) => ({ scope: "LTL" as const, postcode: "60200", serviceLevel, times, lastDay });
-    const items = gapItems([gap("D1", 4, "2026-12-14"), gap("D2", 3, "2026-12-15")], (l) => `+${l}`);
-    expect(items).toHaveLength(1);
-    expect(items[0]!.row).toMatchObject({ ref: "LTL to 602 00", note: "+D1, +D2 · last asked 15 Dec 2026" });
-    expect(tags(items[0]!)).toEqual(["gaps: No haulier prices it, asked 4 times in 7 days"]);
+  it("a lane counts each booking and each quote once, a booked quote as its booking", () => {
+    const booking = (day: string, over: object = {}) => ({ quoteNumber: null, day, agreed: false, priced: false, ...over });
+    const lane = (over: Partial<LaneAsked>): LaneAsked => ({ scope: "LTL", postcode: "60200", levels: ["D1", "D2"], bookings: [], quotes: [], ...over });
+    const said = (over: Partial<LaneAsked>) => gapItems(laneDemand([lane(over)]), (l) => `+${l}`);
+    const [item] = said({ bookings: [booking("2026-12-14", { quoteNumber: "Q1", agreed: true }), booking("2026-12-13")], quotes: [{ number: "Q1", day: "2026-12-16" }, { number: "Q2", day: "2026-12-15" }, { number: "Q2", day: "2026-12-15" }] });
+    expect(item!.row).toMatchObject({ ref: "LTL to 602 00", note: "+D1, +D2 · last on 15 Dec 2026" });
+    expect(tags(item!)).toEqual(["gaps: No haulier prices it: 2 bookings and 1 quote in 7 days, 1 bought at an agreed price"]);
+    // Two are no lane to ask a price for; one a haulier's list priced after all is none.
+    expect(said({ bookings: [booking("2026-12-14"), booking("2026-12-14")] })).toEqual([]);
+    expect(said({ bookings: [booking("2026-12-14"), booking("2026-12-14"), booking("2026-12-14", { priced: true })] })).toEqual([]);
   });
 
   it("the VAT run shows only when it failed", () => {

@@ -12,6 +12,7 @@ import { goChecklistOf } from "./goChecklist.service";
 import { haulierService } from "./haulier.service";
 import { truckingManagersAuditService } from "./managersAudit.service";
 import { awayLine, withPeople } from "./managersTeam.service";
+import { newHaulierCompanies } from "./newHaulierCompanies";
 import { STALE_PENDING_MINUTES } from "./truckingOutbox.service";
 
 // Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2). READ ONLY: nothing is stamped, sent
@@ -83,7 +84,7 @@ class TruckingManagersCockpitService {
 
     const away = consignments && (await part(NOT_READ.away, notKnown, () => awayLine(consignments, { today: everyone.day, holidays: everyone.holidays })));
     const hauliers = await part(NOT_READ.hauliers, notKnown, async () => {
-      const { blockedIds, ...figures } = haulierFigures(await haulierService.list(companyId, {}), inWork.day);
+      const { blockedIds, ...figures } = haulierFigures(await haulierService.list(companyId, {}), await haulierService.waitingForApproval(companyId), (await newHaulierCompanies()).length, inWork.day);
       return { ...figures, blockedOpenTrips: (await haulierOpenWorkRepository.openWorkOf(companyId, blockedIds)).length };
     });
     const health = await part(NOT_READ.health, notKnown, async () => {

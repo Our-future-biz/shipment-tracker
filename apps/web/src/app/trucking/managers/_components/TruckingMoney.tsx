@@ -14,7 +14,7 @@ import { formatAmount } from "@/lib/money";
 import { LINK, REF } from "@/styles/ui";
 import { dash } from "../../_lib/format";
 import { cardShown, managersHref } from "../_lib/cockpit";
-import { BILLING_HREF, MONEY_SIGNALS, figureText, moneyFigures, moneySignalOf, monthFigures, monthLabel, type MoneyFamily } from "../_lib/money";
+import { BILLING_HREF, MONEY_SIGNALS, figureText, moneyFigures, moneySignalOf, monthFigures, monthLabel, vatOf, vatText, type MoneyFamily } from "../_lib/money";
 
 // Trucking → Managers, the Money tab (Council Outlay 16, step 5): the money only Trucking knows about. Nothing is changed
 // from here: a row opens its invoice, consignment, trip or month. Work not yet invoiced to customers is judged on
@@ -32,7 +32,7 @@ const refLink = (r: TruckingMoneyRow) => (
     {r.ref || "Open"}
   </Link>
 );
-const amount = (r: TruckingMoneyRow) => (r.amount ? <span className="whitespace-nowrap tabular-nums">{formatAmount(r.amount.amount, r.amount.currency)}</span> : null);
+const amount = (r: TruckingMoneyRow) => (r.amount ? <span className="whitespace-nowrap tabular-nums">{formatAmount(r.amount.amount, r.amount.currency)} <span className="text-[11px] text-slate-500">{vatText(r.withVat)}</span></span> : null);
 
 const cardColumns = (signal: MoneyFamily | null): ColumnsType<TruckingMoneyRow> => [
   {
@@ -63,7 +63,7 @@ const cardColumns = (signal: MoneyFamily | null): ColumnsType<TruckingMoneyRow> 
 const dialogColumns = (signal: MoneyFamily | null): ColumnsType<TruckingMoneyRow> => [
   { title: "Record", key: "ref", width: 150, render: (_: unknown, r) => refLink(r) },
   { title: "Haulier or customer", dataIndex: "who", width: 170, render: (v: string) => v || dash },
-  { title: "Amount", key: "amount", width: 130, align: "right", render: (_: unknown, r) => amount(r) ?? dash },
+  { title: "Amount", key: "amount", width: 170, align: "right", render: (_: unknown, r) => amount(r) ?? dash },
   { title: "Signals", key: "tags", width: 340, render: (_: unknown, r) => tagList(r, signal) },
   { title: "More", dataIndex: "note", width: 320, render: (v: string) => v || dash },
 ];
@@ -88,7 +88,7 @@ export function TruckingMoney() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3 flex-wrap text-xs text-slate-500">
-        <span>Amounts per currency, never added together. Work ready to bill to customers is on{" "}
+        <span>Amounts per currency, never added together: what we pay hauliers with VAT, costs and what is owed back without. Work ready to bill to customers is on{" "}
           <Link href={BILLING_HREF} className={LINK}>
             Shipments → Managers → Money, Road
           </Link>
@@ -98,18 +98,18 @@ export function TruckingMoney() {
 
       <div className="flex flex-col gap-2">
         {money && (
-          <TileGroup label="Sums" title="Everything, whether it needs someone now or not">
+          <TileGroup wide label="All of it" title="Everything, whether it needs someone now or not">
             <CockpitTiles tiles={moneyFigures(money)} />
           </TileGroup>
         )}
-        <TileGroup label="Signals" title="Each narrows the two cards to what it counts">
+        <TileGroup wide label="Needs someone now" title="Each narrows the two cards to what it counts">
           <div className="flex items-center gap-2 flex-wrap">
             {MONEY_SIGNALS.map((f) => (
               <SignalTile
                 key={f.key}
                 family={f}
                 thing={THING}
-                value={tileValue(money, state, (m) => figureText(m.signals[f.key]))}
+                value={tileValue(money, state, (m) => figureText(m.signals[f.key], vatOf(f.key)))}
                 notKnown={money && !money.signals[f.key] ? "Could not be read right now" : undefined}
                 hot={!!money?.signals[f.key]?.count}
                 on={signal?.key === f.key}

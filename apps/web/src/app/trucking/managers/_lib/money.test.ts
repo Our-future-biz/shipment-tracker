@@ -3,7 +3,7 @@ import type { TruckingManagersMoney } from "@/hooks/useTruckingManagersMoney";
 import { INVOICE_VIEWS } from "../../_lib/haulierInvoices";
 import { TAB_OWN_PARAMS } from "../../_lib/tabs";
 import { managersHref, managersTabOf } from "./cockpit";
-import { MONEY_SIGNALS, figureText, moneyFigures, moneySignalOf, monthFigures } from "./money";
+import { MONEY_SIGNALS, figureText, moneyFigures, moneySignalOf, monthFigures, vatOf } from "./money";
 
 const czk = (amount: number) => ({ currency: "CZK" as const, amount });
 const eur = (amount: number) => ({ currency: "EUR" as const, amount });
@@ -40,14 +40,21 @@ describe("a figure", () => {
 describe("the sums", () => {
   it("open a view the list knows, that another tab drops", () => {
     for (const key of ["toPay", "notInPohoda", "monthEnd"]) for (const p of new URLSearchParams(tile(key).href!.split("?")[1]).keys()) expect(["tab", ...TAB_OWN_PARAMS]).toContain(p);
-    for (const key of ["toPay", "notInPohoda"]) expect(INVOICE_VIEWS.map((v) => v.key)).toContain(new URLSearchParams(tile(key).href!.split("?")[1]).get("view"));
+    for (const key of ["toPay", "notInPohoda", "creditOwed"]) expect(INVOICE_VIEWS.map((v) => v.key)).toContain(new URLSearchParams(tile(key).href!.split("?")[1]).get("view"));
   });
 
   it("say apart the invoices whose payment is not tracked, and add the month end's parts by currency", () => {
     expect(tile("toPay").hint).not.toContain("Not in it");
     expect(tile("toPay", { paymentNotTracked: 4 }).hint).toContain("Not in it: 4");
-    expect(tile("monthEnd").value).toBe(figureText({ count: 3, sums: [czk(150.5), eur(10)] }));
+    expect(tile("monthEnd").value).toBe(figureText({ count: 3, sums: [czk(150.5), eur(10)] }, "without VAT"));
     expect(tile("monthEnd", { monthEnd: null })).toMatchObject({ value: "–", href: undefined });
+  });
+
+  it("say with or without VAT beside every amount, and nothing beside a bare count (Owl Council 4, F9)", () => {
+    expect(tile("toPay").value).toMatch(/CZK with VAT$/);
+    expect(tile("creditOwed", { creditOwed: { count: 1, sums: [czk(900)] } }).value).toMatch(/CZK without VAT$/);
+    expect(figureText(none, "with VAT")).toBe("0");
+    expect([vatOf("overdue"), vatOf("creditOwed"), vatOf("monthEnd")]).toEqual(["with VAT", "without VAT", "without VAT"]);
   });
 
   it("have a tile for each signal the server sends, once", () => {

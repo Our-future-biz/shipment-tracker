@@ -15,7 +15,7 @@ import { LINK, REF } from "@/styles/ui";
 import { TRIP_STATUS_CHIP } from "../../_lib/consignments";
 import { dash } from "../../_lib/format";
 import { cardShown, managersHref } from "../_lib/cockpit";
-import { HAULIER_SIGNALS, haulierSignalOf, haulierTripsHref, type HaulierFamily } from "../_lib/hauliers";
+import { HAULIER_SIGNALS, NOT_SCREENED_HREF, haulierFigure, haulierSignalOf, haulierTripsHref, type HaulierFamily } from "../_lib/hauliers";
 
 // Trucking → Managers, the Hauliers and prices tab (Council Outlay 16, step 6). Nothing is changed from here: a row opens
 // its haulier, buy list or setting. It is no second haulier list: who needs nothing is not on it.
@@ -137,7 +137,7 @@ export function TruckingHauliers() {
               key={f.key}
               family={f}
               thing={THING}
-              value={tileValue(hauliers, state, (h) => String(h.signals[f.key] ?? "–"))}
+              value={tileValue(hauliers, state, (h) => haulierFigure(f.key, h))}
               notKnown={hauliers && hauliers.signals[f.key] === null ? "Could not be read right now" : undefined}
               hot={!!hauliers?.signals[f.key]}
               on={signal?.key === f.key}
@@ -172,6 +172,14 @@ export function TruckingHauliers() {
 
       {hauliers && (
         <div className="flex flex-col gap-2">
+          {!!hauliers.notScreened && (
+            <CockpitLine label="Compliance">
+              <Link href={NOT_SCREENED_HREF} className={LINK}>
+                {plural(hauliers.notScreened, "haulier")} in use not screened against the sanctions lists, or not for a year
+              </Link>
+              <span className="text-slate-500">Screened in the Customer Database, on the company&apos;s card</span>
+            </CockpitLine>
+          )}
           {!!hauliers.bankHolds?.length && <BankLine holds={hauliers.bankHolds} />}
           {hauliers.notKnown.length > 0 && <CockpitNote tone={NOTE_TONES.amber}>Not known right now: {notKnownText(hauliers.notKnown)}</CockpitNote>}
         </div>

@@ -36,7 +36,7 @@ import { JobMenu, type RowWithPeople } from "./JobMenu";
 // handles it nudged, in Shipments (step 8). The Team tab narrows the page to a person.
 
 const CARDS = cockpitCards("consignments", "Nothing urgent in Trucking.", undefined, {
-  urgent: "today or passed",
+  urgent: "act today",
   attention: "up to the next working day",
   nothingToWatch: "Nothing to watch up to the next working day.",
 });

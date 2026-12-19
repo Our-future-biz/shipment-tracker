@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TruckingApprovalRow, TruckingManagersApprovals } from "@/hooks/useTruckingApprovals";
-import { QUEUES, approvalsBadge, queueFigure, statePill, stateText } from "./approvals";
+import { QUEUES, approvalsBadge, queueFigure, statePill, stateText, urgentBadge } from "./approvals";
 import { managersHref, managersTabOf } from "./cockpit";
 
 const queues = (over: Partial<TruckingManagersApprovals["queues"]> = {}) => ({ ...(Object.fromEntries(QUEUES.map((q) => [q.key, []])) as unknown as TruckingManagersApprovals["queues"]), ...over });
@@ -18,6 +18,12 @@ describe("the Approvals tab", () => {
     expect(approvalsBadge({ approvals: { queues: queues({ margin: null }), waiting: 3 }, isError: false })).toBe("3+");
     expect(approvalsBadge({ approvals: { queues: queues({ margin: null }), waiting: 0 }, isError: false })).toBe("–");
     expect([approvalsBadge({ approvals: null, isError: true }), approvalsBadge({ approvals: null, isError: false })]).toEqual(["–", null]);
+  });
+
+  it("the Money and the Hauliers tab count their URGENT rows, and never hide that a part was not read", () => {
+    const tab = (total: number, overdue: number | null = 1) => ({ signals: { overdue, blocked: 0 }, urgent: { total } });
+    expect([urgentBadge(tab(3), false), urgentBadge(tab(0), false), urgentBadge(tab(3, null), false), urgentBadge(tab(0, null), false)]).toEqual(["3", null, "3+", "–"]);
+    expect([urgentBadge(null, true), urgentBadge(null, false)]).toEqual(["–", null]);
   });
 
   it("counts apart what waits for something else, or is decided", () => {

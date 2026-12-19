@@ -820,6 +820,15 @@ describe("file and reading", () => {
     expect((await haulierInvoiceService.list(user, { haulierCustomerId: H2 })).invoices).toEqual([]);
     vi.mocked(haulierInvoiceRepository.viewCounts).mockResolvedValueOnce({ toPay: 1, overdue: 1, notInPohoda: 1 });
     expect(await haulierInvoiceService.list(user, { view: "overdue" })).toMatchObject({ total: 1, views: { overdue: 1 } });
+    // The invoices the Money tab adds up, so that its figure and the list agree (Owl Council 4, m7).
+    const owing = { id: "o", status: "APPROVED", haulierCustomerId: H, creditOwed: [{ ref: "LCZ2026000001", amount: 900, currency: "CZK" }] };
+    const read = vi.spyOn(haulierInvoiceService, "forMoney").mockResolvedValue({ invoices: [owing, { ...owing, id: "none", creditOwed: [] }], claimsRead: true, cut: false } as never);
+    const owed = await haulierInvoiceService.list(user, { view: "creditOwed" });
+    expect([owed.invoices.map((i) => i.id), owed.total]).toEqual([["o"], 1]);
+    expect((await haulierInvoiceService.list(user, { view: "creditOwed", haulierCustomerId: H2 })).invoices).toEqual([]);
+    read.mockResolvedValue({ invoices: [], claimsRead: false, cut: false });
+    await expect(haulierInvoiceService.list(user, { view: "creditOwed" })).rejects.toMatchObject({ code: "unavailable" });
+    read.mockRestore();
     await expect(haulierInvoiceService.list(user, { view: "late" as never })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(haulierInvoiceService.list(user, { view: "overdue", status: "APPROVED" })).rejects.toMatchObject({ code: "invalid_argument" });
   });

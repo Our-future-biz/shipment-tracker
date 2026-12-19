@@ -35,7 +35,8 @@ export const HaulierApprovalCard = ({ haulier, manager, dirty, addCertificate, a
   const latest = latestCertificates(p.certificates);
   const needed = neededCertificates(p);
   const selfApproval = useHaulierSelfApproval(haulier.customerId, p.version, { enabled: manager });
-  const problem = approvalProblem(p, { manager, dirty, selfApproval, companyApproval: haulier.companyApproval });
+  const problem = approvalProblem(p, { manager, dirty, selfApproval, companyApproval: haulier.companyApproval, issues: haulier.issues });
+  const notScreened = haulier.issues.find((i) => i.code === "not_screened" || i.code === "screening_due");
 
   const handleUpload = async (kind: HaulierCertificateKind, file: File | undefined) => {
     if (!file) return;
@@ -140,6 +141,7 @@ export const HaulierApprovalCard = ({ haulier, manager, dirty, addCertificate, a
           {p.adrCapable ? ", ADR-capable" : ""}, {p.preferredLanes.length} preferred lane{p.preferredLanes.length === 1 ? "" : "s"}. From now on these count for its trips and prices; your name
           and the time are kept.
         </p>
+        {notScreened && <p className="mb-0 text-[13px] text-amber-700">{notScreened.message}. Approving does not stand for a screening.</p>}
       </Modal>
     </SectionCard>
   );

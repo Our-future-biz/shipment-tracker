@@ -101,6 +101,7 @@ import { isManager, requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { screeningsOf } from "./screeningRead";
 import { screeningStop, type ScreeningRead } from "../lib/haulierScreening";
+import { SETTLED_DAYS } from "../lib/managersMoney";
 import { toProfile } from "./haulier.service";
 import { deliverDue } from "./truckingOutbox.service";
 
@@ -217,7 +218,7 @@ const dueDates = (clean: CleanInvoice, profile: HaulierProfile | null) => ({
   receivedOn: clean.receivedOn,
 });
 
-const INVOICE_VIEWS: HaulierInvoiceView[] = ["toPay", "overdue", "notInPohoda"];
+const INVOICE_VIEWS: HaulierInvoiceView[] = ["toPay", "overdue", "notInPohoda", "creditOwed"];
 const INVOICE_STATUSES: HaulierInvoiceStatus[] = ["DRAFT", "MATCHED", "NEEDS_APPROVAL", "APPROVED", "BLOCKED", "REJECTED"];
 
 /** At most this many invoices are read for the managers' Money tab, what is not settled first. */
@@ -1754,6 +1755,14 @@ class HaulierInvoiceService {
     const view = filter.view || undefined;
     if (view && !INVOICE_VIEWS.includes(view)) throw bad("Unknown view");
     if (view && filter.status) throw bad("Ask for a status or a view, not both");
+    if (view === "creditOwed") {
+      // Worked out from the claims, over the invoices the Money tab reads: its figure and this list are the same ones.
+      const whole = await this.list(actor, { haulierCustomerId: filter.haulierCustomerId });
+      const read = await this.forMoney(actor.companyID, new Date(Date.now() - SETTLED_DAYS * 86_400_000));
+      if (!read.claimsRead) throw APIError.unavailable("The claims could not be read just now: try again in a moment");
+      const owing = read.invoices.filter((i) => i.creditOwed.length && (!filter.haulierCustomerId || i.haulierCustomerId === filter.haulierCustomerId));
+      return { ...whole, invoices: owing, listed: owing.length, total: owing.length, truncated: read.cut };
+    }
     // Every view is of approved invoices.
     const status = view ? "APPROVED" : filter.status || undefined;
     if (status && !INVOICE_STATUSES.includes(status)) throw bad("Unknown status");

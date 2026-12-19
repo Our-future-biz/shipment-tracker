@@ -18,6 +18,8 @@ const DUE_SOON_DAYS = 7;
 const CREDIT_OWED_DAYS = 14;
 /** A price changed after the order went out stays on the page for so many days. */
 export const REPRICED_SHOWN_DAYS = 7;
+/** Settled invoices approved longer ago than this are not looked at for a credit still owed. */
+export const SETTLED_DAYS = 365;
 /** An approved document should be in Pohoda within so many working days. */
 const POHODA_WORKING_DAYS = 2;
 /** An internal month is closed by this working day of the next one (D22). */
@@ -94,11 +96,11 @@ export function invoiceItem(i: HaulierInvoice, { today, holidays }: MoneyDays): 
   const owed = sumsOf(i.creditOwed);
   if (owed.length) {
     const since = businessDay(new Date(i.differenceDecision?.at ?? i.approval?.at ?? i.createdAt));
-    const text = `${owed.map((o) => `${o.amount.toLocaleString("en-GB")} ${o.currency}`).join(", ")} owed back${i.payment ? ", the invoice is paid" : ""}`;
+    const text = `${owed.map((o) => `${o.amount.toLocaleString("en-GB")} ${o.currency}`).join(", ")} without VAT owed back${i.payment ? ", the invoice is paid" : ""}`;
     if (i.payment || addDays(since, CREDIT_OWED_DAYS) < today) tags.push(tag(!!i.payment, "creditOwed", text));
   }
   return {
-    row: { id: `invoice:${i.id}`, ref: i.invoiceNumber, who: i.haulierName, note: notes.filter(Boolean).join(" · "), amount: gross(i), href: `/trucking/haulier-invoices/${i.id}` },
+    row: { id: `invoice:${i.id}`, ref: i.invoiceNumber, who: i.haulierName, note: notes.filter(Boolean).join(" · "), amount: gross(i), withVat: true, href: `/trucking/haulier-invoices/${i.id}` },
     tags,
     amounts: { creditOwed: owed },
     order: i.dueDate ?? i.createdAt,
@@ -110,7 +112,7 @@ export function pohodaItem(invoices: readonly HaulierInvoice[], { today, holiday
   const late = invoices.filter((i) => notInPohoda(i) && i.approval && waitedWorkingDays(businessDay(new Date(i.approval.at)), POHODA_WORKING_DAYS, today, holidays));
   if (!late.length) return null;
   return {
-    row: { id: "pohoda", ref: "Pohoda", who: "", note: "", amount: null, href: "/trucking?tab=haulierInvoices&view=notInPohoda" },
+    row: { id: "pohoda", ref: "Pohoda", who: "", note: "", amount: null, withVat: true, href: "/trucking?tab=haulierInvoices&view=notInPohoda" },
     tags: [tag(false, "notInPohoda", `${documents(late.length)} approved ${POHODA_WORKING_DAYS} working days ago or more, not in Pohoda`)],
     amounts: { notInPohoda: late.map(gross) },
     count: late.length,
@@ -134,6 +136,7 @@ export function exceptionItem(
       who: c?.customerName ?? "",
       note: what,
       amount: e.amount === null ? null : { amount: e.amount, currency: e.currency },
+      withVat: false,
       href: `/trucking/consignments/${e.consignmentId}`,
     },
     tags: waits ? [tag(false, "exceptionCharged", `Charged to the customer${since ? ` ${formatDay(since)}` : ""}, not closed${c?.cancelledAt ? ", and its consignment is cancelled" : ": it holds Ready to bill"}`)] : [],
@@ -160,7 +163,7 @@ const money = (a: TruckingMoneyAmount) => `${a.amount.toLocaleString("en-GB")} $
 export function repricedItem(p: PriceChange, { today }: MoneyDays): MoneyItem {
   const day = businessDay(p.at);
   return {
-    row: { id: `price:${p.eventId}`, ref: p.ref, who: p.haulierName, note: [p.byName, p.reason].filter(Boolean).join(": "), amount: p.after, href: p.href },
+    row: { id: `price:${p.eventId}`, ref: p.ref, who: p.haulierName, note: [p.byName, p.reason].filter(Boolean).join(": "), amount: p.after, withVat: false, href: p.href },
     tags: addDays(day, REPRICED_SHOWN_DAYS) > today ? [tag(false, "repriced", `Price changed after the order, ${formatDay(day)}${p.before ? `: ${money(p.before)} → ${money(p.after)}` : ""}`)] : [],
     // Two changes of one price are two changes, not two prices to add up: the tile only counts them.
     amounts: { repriced: [] },
@@ -185,7 +188,7 @@ export function internalMonthItem(m: { month: string; amount: number; notPriced:
   if (today >= workingDayOf(monthPlus(m.month, 1), MONTH_CLOSE_WORKING_DAY, holidays)) tags.push(tag(true, "internalMonth", "Over and not closed"));
   if (m.notPriced) tags.push(tag(false, "internalMonth", `${m.notPriced} charge${m.notPriced === 1 ? "" : "s"} not priced`));
   return {
-    row: { id: `month:${m.month}`, ref: monthName(m.month), who: "", note: "Internal billing", amount: { currency: "CZK", amount: m.amount }, href: `/trucking?tab=internalBilling&month=${m.month}` },
+    row: { id: `month:${m.month}`, ref: monthName(m.month), who: "", note: "Internal billing", amount: { currency: "CZK", amount: m.amount }, withVat: false, href: `/trucking?tab=internalBilling&month=${m.month}` },
     tags,
     order: m.month,
   };
@@ -217,8 +220,8 @@ export function monthEndItem(m: TruckingMoneyMonthEnd): MoneyItem | null {
   ].filter(Boolean);
   const sums = sumsOf(states.flatMap((s) => s.sums));
   return {
-    row: { id: "monthEnd", ref: monthName(m.month), who: "", note: note.join(" · "), amount: null, href: `/trucking?tab=reports&month=${m.month}` },
-    tags: [tag(true, "monthEnd", `Haulier costs to accrue: ${sums.map(money).join(", ")}`)],
+    row: { id: "monthEnd", ref: monthName(m.month), who: "", note: note.join(" · "), amount: null, withVat: false, href: `/trucking?tab=reports&month=${m.month}` },
+    tags: [tag(true, "monthEnd", `Haulier costs to accrue: ${sums.map(money).join(", ")} without VAT`)],
     amounts: { monthEnd: sums },
     count,
     order: "",

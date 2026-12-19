@@ -20152,8 +20152,10 @@ export namespace interfaces {
     }
 
     export interface TruckingCockpitHauliers {
-        /** Profiles, or changes to one, a manager has not approved */
+        /** What a manager can answer on the Approvals tab: profiles, changes to one, and new haulier companies */
         waitingApproval: number
+        /** Profiles not ready to be approved yet: a paper or the sanctions screening is missing */
+        notReady: number
         /** Blocked by a manager */
         blocked: number
         /** …and the trips those still have open */
@@ -20214,7 +20216,8 @@ export namespace interfaces {
         nobodyHere: boolean;
         /** The optional note of whoever booked it (D15) */
         note: { text: string; byName: string; at: string } | null;
-        amount: { value: number; currency: "CZK" | "EUR" } | null;
+        /** `withVat`: what is paid, with VAT (a haulier invoice); left out where VAT is not the question */
+        amount: { value: number; currency: "CZK" | "EUR"; withVat?: true } | null;
         href: string;
         act: TruckingApprovalAct | null;
     }
@@ -20277,6 +20280,8 @@ export namespace interfaces {
       /** What more there is to know: when it is due, why it may not be paid yet; "" when nothing */
       note: string;
       amount: TruckingMoneyAmount | null;
+      /** What we pay a haulier is with VAT, what something costs or is charged for is without */
+      withVat: boolean;
       /** The record the row opens */
       href: string;
       /** The urgent ones first */
@@ -20421,6 +20426,8 @@ export namespace interfaces {
       signals: Record<TruckingHaulierSignal, number | null>;
       urgent: TruckingHaulierRows;
       attention: TruckingHaulierRows;
+      /** Hauliers in use never screened against the sanctions lists, or not lately; null when not read */
+      notScreened: number | null;
       /** Null when not read */
       bankHolds: TruckingBankHold[] | null;
       /** What could not be read, in plain words */
@@ -23176,9 +23183,10 @@ export namespace interfaces {
 
     /**
      * What the list can be narrowed to besides a status, always approved ones. toPay: invoices we still owe; overdue:
-     * those past our due date; notInPohoda: documents that never went to Pohoda.
+     * those past our due date; notInPohoda: documents that never went to Pohoda; creditOwed: a credit note is still owed
+     * on it (worked out from the claims, so not counted with the others).
      */
-    export type HaulierInvoiceView = "toPay" | "overdue" | "notInPohoda"
+    export type HaulierInvoiceView = "toPay" | "overdue" | "notInPohoda" | "creditOwed"
 
     export interface HaulierInvoiceViewCounts {
         toPay: number

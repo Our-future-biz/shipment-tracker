@@ -127,7 +127,9 @@ export interface HaulierInvoicePermissions {
  * What the list can be narrowed to besides a status (Council Outlay 16, step 5), always approved ones. toPay: invoices
  * we still owe; overdue: those past our due date; notInPohoda: documents that never went to Pohoda.
  */
-export type HaulierInvoiceView = "toPay" | "overdue" | "notInPohoda";
+export type HaulierInvoiceStoredView = "toPay" | "overdue" | "notInPohoda";
+/** creditOwed: a credit note is still owed on it, worked out from the claims, so it is not counted with the others. */
+export type HaulierInvoiceView = HaulierInvoiceStoredView | "creditOwed";
 
 /** How many invoices are in each view, over every invoice. */
 export interface HaulierInvoiceViewCounts {

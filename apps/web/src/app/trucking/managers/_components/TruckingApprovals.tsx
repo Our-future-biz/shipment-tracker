@@ -119,7 +119,7 @@ function QueueTable({ rows, onAnswer }: { rows: readonly TruckingApprovalRow[]; 
                     {r.level && <Pill tone={r.level === "urgent" ? "red" : "amber"}>{r.level === "urgent" ? "URGENT" : "ATTENTION"}</Pill>}
                     <div className="min-w-0">
                       {r.text}
-                      {r.amount && <div className="font-semibold tabular-nums">{formatMoney(r.amount.value, r.amount.currency)}</div>}
+                      {r.amount && <div className="font-semibold tabular-nums">{formatMoney(r.amount.value, r.amount.currency)}{r.amount.withVat && <span className={HINT}> with VAT</span>}</div>}
                       {r.note && (
                         <div className="mt-1 whitespace-pre-wrap text-slate-600">
                           “{r.note.text}” <span className={HINT}>— {r.note.byName || "the booker"}, {businessDateTime(r.note.at)}</span>
@@ -242,7 +242,9 @@ function AnsweredList({ approvals }: { approvals: TruckingManagersApprovals }) {
     <section className={`${CARD} overflow-hidden`}>
       <div className={CARD_BAR}>
         <h2 className={`m-0 ${CARD_TITLE}`}>Answered in the last 30 days</h2>
-        {answered && answered.length >= ANSWERED_MAX && <span className={HINT}>The newest {ANSWERED_MAX}; the rest is in each record&apos;s history</span>}
+        <span className={HINT}>
+          {answered && answered.length >= ANSWERED_MAX ? `The newest ${ANSWERED_MAX}; the rest is` : "Answers from before this list was kept are"} in each record&apos;s history, and counted on the Cockpit&apos;s Audit line
+        </span>
       </div>
       {!answered?.length ? (
         <p className={`${EMPTY_STATE} m-0 px-4 ${answered ? "" : "!text-red-600"}`}>{answered ? "No answers in the last 30 days." : "Could not load the answers."}</p>

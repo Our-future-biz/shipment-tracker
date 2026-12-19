@@ -42,7 +42,7 @@ const actor = (over: Partial<typeof me> = {}) => ({ ...me, ...over }) as never;
 const read = (over: Partial<typeof me> = {}) => truckingManagersApprovalsService.approvals(actor(over), NOW);
 const judged = (id: string, kinds: string[], over: object = {}) => ({
   item: { id, ref: id, scope: "FTL", status: "PLANNED", pickupDate: "2026-12-17", tripId: `trip-${id}`, marginCzk: -500, marginPercent: -5, ...over },
-  signals: kinds.map((kind) => ({ kind, text: kind, urgent: kind === "exception_open", since: null })),
+  signals: kinds.map((kind) => ({ kind, text: kind, urgent: kind === "exception_open" || kind === "margin_below_floor", since: null })),
 });
 const stored = (id: string, over: object = {}) => ({ id, ref: id, customerName: "Alfa", tripId: `trip-${id}`, createdByUserId: "u1", createdAt: new Date("2026-12-10T08:00:00Z"), marginApproval: null, notices: [], ...over });
 
@@ -127,12 +127,15 @@ describe("the notices", () => {
 });
 
 describe("the other queues", () => {
-  const invoice = (over: object) => ({ invoice: { id: "i", invoiceNumber: "FV1", haulierName: "Bravo", kind: "INVOICE", holdReasons: [], difference: 100, currency: "CZK", totalNet: 5000, dueDate: null, createdBy: "Jana", createdAt: "2026-12-15T08:00:00.000Z", ...over }, first: null, refusalFor: () => null });
+  const invoice = (over: object) => ({ invoice: { id: "i", invoiceNumber: "FV1", haulierName: "Bravo", kind: "INVOICE", holdReasons: [], difference: 100, currency: "CZK", totalNet: 5000, totalGross: 6050, dueDate: null, createdBy: "Jana", createdAt: "2026-12-15T08:00:00.000Z", ...over }, first: null, refusalFor: () => null });
 
   it("an invoice: attention after two working days, urgent when due within three", async () => {
     vi.mocked(haulierInvoiceService.waitingForApproval).mockResolvedValue({ claimsRead: true, waiting: [invoice({ id: "new" }), invoice({ id: "waits", createdAt: "2026-12-14T08:00:00.000Z" }), invoice({ id: "due", dueDate: "2026-12-21" }), invoice({ id: "later", dueDate: "2026-12-22" })] } as never);
     const levels = Object.fromEntries((await read()).queues.invoice!.map((r) => [r.id, r.level]));
     expect(levels).toEqual({ "invoice:new": null, "invoice:waits": "attention", "invoice:due": "urgent", "invoice:later": null });
+    vi.mocked(haulierInvoiceService.waitingForApproval).mockResolvedValue({ claimsRead: true, waiting: [invoice({}), invoice({ id: "c", kind: "CREDIT_NOTE" })] } as never);
+    // With VAT, as on the Money tab (Owl Council 4, F9).
+    expect((await read()).queues.invoice!.map((r) => r.amount)).toEqual([6050, -6050].map((value) => ({ value, currency: "CZK", withVat: true })));
   });
 
   it("a haulier on a trip picking up by the next working day is urgent; one with papers missing is not counted", async () => {
@@ -156,6 +159,8 @@ describe("the other queues", () => {
     const a = await read();
     expect(a.queues.exception!.map((r) => [r.id, r.state])).toEqual([["exception:e1", "yours"], ["exception:e2", "decided"]]);
     expect(a.waiting).toBe(1);
+    vi.mocked(exceptionService.list).mockResolvedValue([{ ...e, description: "left door" }, { ...e, id: "e2" }] as never);
+    expect((await read()).queues.exception!.map((r) => r.text.split(" · ").at(-1))).toEqual(["1 of 2 alike: left door", "2 of 2 alike"]);
   });
 });
 

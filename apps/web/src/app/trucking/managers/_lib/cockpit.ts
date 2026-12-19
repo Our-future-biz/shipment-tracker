@@ -24,13 +24,13 @@ export const SIGNAL_FAMILIES: readonly SignalFamily[] = [
   family("podMissing", "POD missing", "Delivered, and the proof of delivery is not in yet"),
   family("podToCheck", "POD to check", "The proof of delivery came in a working day ago or more, and nobody of ours has checked it"),
   family("noticeDue", "Delivery notice due", "The consignee is to be told before the delivery, it is due by the next working day, and nobody recorded telling them"),
-  family("toApprove", "To approve", "Waiting for a manager: a margin below the floor, a negative one, a credit owed, or a sanctions match to clear"),
-  family("toTell", "Customer to tell", "The promised delivery day moved, and the customer has not been told"),
+  family("toApprove", "Waits for a manager", "A margin below the floor, a negative one, a notice to clear (charges to record, a credit owed), or a sanctions match. The Approvals tab holds what is answered, the haulier invoices too"),
+  family("toTell", "Customer to tell", "The promised delivery day moved and the customer has not been told; a day they moved themselves is to be confirmed to them"),
   family("toComplete", "To complete", "Something to fill in: the value of the goods, the truck or driver, an agreed window not on the order, a promised day, a waiting time nobody recorded, or a price taken from a fallback"),
 ];
 
 /**
- * A signal tile's figure. "To approve" counts the sanctions matches too, and "Failed or exception" the jobs' cargo
+ * A signal tile's figure. "Waits for a manager" counts the sanctions matches too, and "Failed or exception" the jobs' cargo
  * claims: while those are not read the figure is the least there is ("3+"), and none is not known ("–"), never 0.
  */
 export function signalFigure(key: TruckingCockpitSignal, cockpit: Pick<TruckingManagersCockpit, "signals" | "screening" | "claimsKnown" | "peopleKnown">): { value: string; notKnown?: string } {

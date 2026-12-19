@@ -365,9 +365,12 @@ export function consignmentSignals(c: SignalFacts, clock: SignalClock): Consignm
   if (c.windowNotOnOrder && c.pickedUpAt && !c.deliveredAt) say("window_not_on_order", WINDOW_NOT_ON_ORDER);
   const untold = promiseUntoldText(c.promiseChanges);
   if (untold) {
-    // At once, and URGENT from the next working day, while there is a delivery to expect.
-    const moved = (c.promiseChanges ?? []).filter((x) => !x.toldAt).map((x) => x.at).sort()[0]!;
-    say("promise_untold", untold, !c.deliveredAt && since(moved) >= 1, moved);
+    // At once, and URGENT from the next working day, while there is a delivery to expect. A day the customer moved is
+    // no news to them: it is confirmed, never urgent (Owl Council 4, m11).
+    const open = (c.promiseChanges ?? []).filter((x) => !x.toldAt);
+    const first = (of: typeof open) => of.map((x) => x.at).sort()[0];
+    const moved = first(open.filter((x) => x.cause !== "CUSTOMER"));
+    say("promise_untold", untold, !c.deliveredAt && !!moved && since(moved) >= 1, moved ?? first(open));
   }
   for (const { text, hit } of screeningReasons(c.screening)) say(hit ? "screening_hit" : "screening", text, hit);
   // Ordered and not confirmed: on the day at once, for the next working day from 14:00 (R3, M7). A groupage booking's run is chased, not the booking.
@@ -410,8 +413,9 @@ export function consignmentSignals(c: SignalFacts, clock: SignalClock): Consignm
     if (waited) say("waiting_uncharged", waited);
     for (const claim of c.jobClaims ?? []) say("job_claim", claim.text, claim.urgent);
   }
-  // The order cannot go out without the approval: URGENT once the pick-up is due and it has not gone.
-  if (c.belowFloor && !c.marginApproved) say("margin_below_floor", "Margin below the floor: needs a manager's approval", due && !c.orderSentAt && beforePickup);
+  // The order cannot go out without the approval: URGENT while it has not gone and the pick-up is up to the next working
+  // day, when it has to go. The Approvals tab reads its level here (Owl Council 4, F6).
+  if (c.belowFloor && !c.marginApproved) say("margin_below_floor", "Margin below the floor: needs a manager's approval", !!pickup && !c.orderSentAt && beforePickup);
   if ((c.marginCzk ?? 0) < 0) say("margin_negative", "Negative margin");
   // One booked before the agreed day was asked (User Council Q13) has none; its edits pass without
   // it, so it is found here before its delivery day (mock council R24, X-4). After the pick-up the

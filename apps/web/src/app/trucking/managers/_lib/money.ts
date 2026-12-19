@@ -17,22 +17,28 @@ export const MONEY_SIGNALS: readonly MoneyFamily[] = [
   family("overdue", "Haulier invoices overdue", "Approved, not paid, and past our due date. With VAT"),
   family("dueSoon", "Due within 7 days", "Approved, not paid, and due today or in the next 7 days. With VAT"),
   family("blocked", "Blocked", "The haulier is an unreliable VAT payer, or the account is not one published in the VAT register: nobody can approve the invoice until that is put right. With VAT"),
-  family("toApprove", "Waiting for approval", "Haulier invoices and credit notes a manager has not decided for 2 working days, or due within 3. They are decided on the invoice. With VAT; a credit note takes off"),
+  family("toApprove", "Invoices to approve", "Haulier invoices and credit notes a manager has not decided for 2 working days, or due within 3. They are decided on the invoice. With VAT; a credit note takes off"),
   family("creditOwed", "Credit owed back", "A haulier owes us a credit note on an invoice approved more than 14 days ago; urgent at once when the invoice is already paid. Without VAT"),
-  family("exceptionCharged", "Charged, exception still open", "An exception charged to the customer a working day ago or more and not closed: it keeps the consignment from Ready to bill"),
+  family("exceptionCharged", "Charged, exception still open", "An exception charged to the customer a working day ago or more and not closed: it keeps the consignment from Ready to bill. Without VAT"),
   family("repriced", "Price changed after the order", "A manager changed a haulier's price in the last 7 days, after the transport order went out"),
-  family("internalMonth", "Internal months", "An internal billing month over and not closed by the 3rd working day of the next one, or a month with charges no Internal tariff priced"),
+  family("internalMonth", "Internal months", "An internal billing month over and not closed by the 3rd working day of the next one, or a month with charges no Internal tariff priced. Without VAT"),
   family("monthEnd", "Month-end to accrue", "In the last 3 and the first 3 working days of a month: what the hauliers will still invoice for it. Without VAT"),
-  family("notInPohoda", "Not in Pohoda", "Haulier invoices and credit notes approved 2 working days ago or more that went to Pohoda neither in an export nor by hand"),
+  family("notInPohoda", "Not in Pohoda", "Haulier invoices and credit notes approved 2 working days ago or more that went to Pohoda neither in an export nor by hand. With VAT"),
 ];
 
 /** The tile ?signal= names; null for none, or an unknown one. */
 export const moneySignalOf = (param: string | null): MoneyFamily | null => MONEY_SIGNALS.find((f) => f.key === param) ?? null;
 
-/** "2 · 14,520.00 CZK"; "0" for none, "–" for what was not read. */
-export function figureText(figure: TruckingMoneyFigure | null): string {
+/** What we pay a haulier is with VAT; what something costs, is owed back or is charged for, without (Owl Council 4, F9). */
+export type Vat = "with VAT" | "without VAT";
+const PAID: readonly TruckingMoneySignal[] = ["overdue", "dueSoon", "blocked", "toApprove", "notInPohoda"];
+export const vatOf = (signal: TruckingMoneySignal): Vat => (PAID.includes(signal) ? "with VAT" : "without VAT");
+export const vatText = (withVat: boolean): Vat => (withVat ? "with VAT" : "without VAT");
+
+/** "2 · 14,520.00 CZK with VAT"; "0" for none, "–" for what was not read. */
+export function figureText(figure: TruckingMoneyFigure | null, vat?: Vat): string {
   if (!figure) return "–";
-  return figure.count && figure.sums.length ? `${figure.count} · ${amountsText(figure.sums)}` : String(figure.count);
+  return figure.count && figure.sums.length ? `${figure.count} · ${amountsText(figure.sums)}${vat ? ` ${vat}` : ""}` : String(figure.count);
 }
 
 const INVOICES = "/trucking?tab=haulierInvoices";
@@ -47,21 +53,21 @@ export const monthLabel = (month: string): string => new Date(`${month}-01T12:00
 export function moneyFigures({ figures: f }: Pick<TruckingManagersMoney, "figures">): CockpitTile[] {
   const monthEnd = f.monthEnd;
   return [
-    { key: "toApprove", label: "To approve", value: figureText(f.toApprove), href: managersHref({ tab: "approvals", scope: null, signal: null }), hint: "Every haulier invoice and credit note waiting for a manager. With VAT; a credit note takes off" },
+    { key: "toApprove", label: "Invoices to approve", value: figureText(f.toApprove, "with VAT"), href: managersHref({ tab: "approvals", scope: null, signal: null }), hint: "Every haulier invoice and credit note waiting for a manager. With VAT; a credit note takes off" },
     {
       key: "toPay",
       label: "Approved, to pay",
-      value: figureText(f.toPay),
+      value: figureText(f.toPay, "with VAT"),
       href: `${INVOICES}&view=toPay`,
       hint: `Approved haulier invoices not paid yet. With VAT${f.paymentNotTracked ? `. Not in it: ${f.paymentNotTracked} approved before payments were noted here, which may have been paid` : ""}`,
     },
-    { key: "creditOwed", label: "Credit owed back", value: figureText(f.creditOwed), hint: "What hauliers still owe back on approved invoices. Without VAT" },
-    { key: "exceptionCharged", label: "Charged, exception open", value: figureText(f.exceptionCharged), hint: "Every exception charged to the customer and not closed yet" },
+    { key: "creditOwed", label: "Credit owed back", value: figureText(f.creditOwed, "without VAT"), href: `${INVOICES}&view=creditOwed`, hint: "What hauliers still owe back on approved invoices. Opens those invoices" },
+    { key: "exceptionCharged", label: "Charged, exception open", value: figureText(f.exceptionCharged, "without VAT"), href: "/trucking?view=openExceptions", hint: "Every exception charged to the customer and not closed yet. Opens the consignments with an open exception, the undecided ones too" },
     { key: "notInPohoda", label: "Not in Pohoda", value: f.notInPohoda === null ? "–" : String(f.notInPohoda), href: `${INVOICES}&view=notInPohoda`, hint: "Every approved haulier invoice and credit note that has not gone to Pohoda" },
     {
       key: "monthEnd",
       label: monthEnd ? `To accrue, ${monthLabel(monthEnd.month)}` : "To accrue",
-      value: monthEnd ? figureText(monthEndTotal(monthEnd)) : "–",
+      value: monthEnd ? figureText(monthEndTotal(monthEnd), "without VAT") : "–",
       href: monthEnd ? MONTH_END_HREF(monthEnd.month) : undefined,
       hint: monthEnd
         ? `What the hauliers will still invoice, without VAT. No invoice in: ${figureText(monthEnd.noInvoice)}. Invoice waiting for approval: ${figureText(monthEnd.waiting)}. Approved, not in Pohoda: ${figureText(monthEnd.approved)}`

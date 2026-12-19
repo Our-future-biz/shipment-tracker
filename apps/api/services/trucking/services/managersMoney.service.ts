@@ -7,6 +7,7 @@ import type { TruckingManagersMoney, TruckingMoneyAmount, TruckingMoneySignal } 
 import { exceptionLineText } from "../lib/avizaceRules";
 import { czHolidays } from "../lib/czHolidays";
 import {
+  SETTLED_DAYS,
   exceptionItem,
   figureOf,
   gross,
@@ -40,8 +41,6 @@ import { internalMonthService } from "./internalMonth.service";
 // part is read on its own, one after another (one manager must not hold the pool); one that fails is named in
 // `notKnown` and is null on its tiles and figures, never a 0 (D29).
 
-/** Settled invoices approved longer ago than this are not looked at for a credit still owed. */
-const SETTLED_DAYS = 365;
 
 const NOT_READ = {
   holidays: "the company's holidays (counting only weekends and public holidays)",

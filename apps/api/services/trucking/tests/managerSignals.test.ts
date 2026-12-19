@@ -155,6 +155,11 @@ describe("the rest of step 3", () => {
     expect(said("promise_untold", facts({ promiseChanges: [move("2026-11-16", "2026-11-16T12:00:00Z"), move("2026-11-18")] }))).toMatch(/^attention/);
     expect(said("promise_untold", facts({ promiseChanges: [move("2026-11-16")], deliveredAt: AFTERNOON }))).toMatch(/^attention/);
   });
+  it("a day the customer moved is confirmed to them, never urgent; with a move of ours too they are told (Owl Council 4, m11)", () => {
+    const move = (cause: "CUSTOMER" | "US"): PromiseChange => ({ at: at("2026-11-13").toISOString(), by: "Jana", from: "2026-11-24", fromTime: null, to: "2026-11-25", toTime: null, reason: "asked", toldAt: null, toldBy: null, cause });
+    expect(said("promise_untold", facts({ promiseChanges: [move("CUSTOMER")] }))).toMatch(/^attention.*: confirm the new day to the customer$/);
+    expect(said("promise_untold", facts({ promiseChanges: [move("US"), move("CUSTOMER")] }))).toMatch(/^urgent.*: tell the customer$/);
+  });
   it("an Express pick-up of the next working day not confirmed is urgent from 12:00; another is chased from 14:00", () => {
     const ordered = (serviceLevel: string) => before({ status: "ORDERED", orderSentAt: at("2026-11-16"), serviceLevel });
     expect(said("haulier_not_confirmed", ordered("EXP_1000"), at("2026-11-18", "11:59"))).toBeUndefined();

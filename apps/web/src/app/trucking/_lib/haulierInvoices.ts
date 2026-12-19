@@ -1,3 +1,4 @@
+import { sumAmounts, type Amounts } from "@/lib/amounts";
 import type { HaulierDetail } from "@/hooks/useTrucking";
 import type { HaulierCreditNoteRequest, HaulierInvoice, HaulierInvoiceLine, HaulierInvoiceStatus, HaulierInvoiceView, InvoiceCandidate } from "@/hooks/useTruckingMoney";
 import { bankAccountProblem, isCzechAccount, isPublishedAccount, normaliseBankAccount } from "./bankAccounts";
@@ -27,11 +28,22 @@ export const INVOICE_STATUS_CHIP: Record<HaulierInvoiceStatus, StatusChip> = {
 export const INVOICE_STATUS_ORDER: HaulierInvoiceStatus[] = ["BLOCKED", "NEEDS_APPROVAL", "APPROVED", "REJECTED"];
 
 /** The approved invoices the list is narrowed to besides a status (?view=); counted on the server as the statuses are. */
-export const INVOICE_VIEWS: { key: HaulierInvoiceView; label: string; hint: string }[] = [
+export const INVOICE_VIEWS: { key: HaulierInvoiceView; label: string; hint: string; /** Costly to count: its figure is there once it is open */ uncounted?: true }[] = [
   { key: "toPay", label: "To pay", hint: "Approved invoices not paid yet. Those approved before payments were noted here are left out: they may have been paid" },
   { key: "overdue", label: "Overdue", hint: "Approved, not paid, and past our due date" },
   { key: "notInPohoda", label: "Not in Pohoda", hint: "Approved, and gone to Pohoda neither in an export nor by hand" },
+  { key: "creditOwed", label: "Credit owed", hint: "Approved, and the haulier still owes a credit note on it for a claim accepted later", uncounted: true },
 ];
+
+/**
+ * What the list comes to per currency: with VAT, a credit note taking off; on "Credit owed" what is owed back, without
+ * VAT (Owl Council 4, F9). The invoices given, not only the shown page.
+ */
+export function listTotal(invoices: readonly HaulierInvoice[], view: HaulierInvoiceView): { sums: Amounts; vat: string } {
+  const owed = view === "creditOwed";
+  const sums = sumAmounts(invoices.map((i) => (owed ? i.creditOwed : [{ currency: i.currency, amount: i.kind === "CREDIT_NOTE" ? -i.totalGross : i.totalGross }])));
+  return { sums, vat: owed ? "owed back, without VAT" : "with VAT" };
+}
 
 /** "9 days overdue"; "" when it is not. */
 export const overdueText = (inv: Pick<HaulierInvoice, "daysOverdue">): string => (inv.daysOverdue > 0 ? `${inv.daysOverdue} day${inv.daysOverdue === 1 ? "" : "s"} overdue` : "");

@@ -19,7 +19,7 @@ import {
   type TruckingLegRecord,
   type TruckingTripRecord,
 } from "../schemas/truckingConsignment.schema";
-import type { HaulierInvoiceStatus, HaulierInvoiceTargetKind, HaulierInvoiceView, HaulierInvoiceViewCounts } from "../interfaces/haulierInvoice.interfaces";
+import type { HaulierInvoiceStatus, HaulierInvoiceTargetKind, HaulierInvoiceStoredView, HaulierInvoiceViewCounts } from "../interfaces/haulierInvoice.interfaces";
 import { truckingPaymentTrackingTable } from "../schemas/paymentTracking.schema";
 import { businessDay } from "../../../lib/businessDate";
 import { enteredOrderTimes } from "../lib/haulierInvoiceRules";
@@ -33,7 +33,7 @@ const OPEN: HaulierInvoiceStatus[] = ["DRAFT", "MATCHED", "NEEDS_APPROVAL", "BLO
  * A view of the list as a condition on an approved invoice, on `today`. `trackedSince`: since when payments are noted
  * here - one approved before may have been paid. "Overdue" is the rule of a shown invoice's `daysOverdue`.
  */
-export function invoiceViewClause(view: HaulierInvoiceView, today: string, trackedSince: Date | null): SQL {
+export function invoiceViewClause(view: HaulierInvoiceStoredView, today: string, trackedSince: Date | null): SQL {
   if (view === "notInPohoda") return isNull(i.pohodaExportedAt);
   const owed = [eq(i.kind, "INVOICE"), isNull(i.paidOn), ...(trackedSince ? [gte(i.approvedAt, trackedSince)] : [])];
   return and(...owed, ...(view === "overdue" ? [lt(i.dueDate, today)] : []))!;
@@ -371,7 +371,7 @@ class HaulierInvoiceRepository {
   }
 
   /** Invoices, newest first (at most 1000), each with its lines. */
-  async list(companyId: string, filter: { statuses?: HaulierInvoiceStatus[]; haulierCustomerId?: string; view?: HaulierInvoiceView; today?: string }): Promise<StoredInvoice[]> {
+  async list(companyId: string, filter: { statuses?: HaulierInvoiceStatus[]; haulierCustomerId?: string; view?: HaulierInvoiceStoredView; today?: string }): Promise<StoredInvoice[]> {
     const clauses: SQL[] = [eq(i.companyId, companyId), isNull(i.deletedAt)];
     if (filter.view) clauses.push(invoiceViewClause(filter.view, filter.today ?? businessDay(new Date()), await this.paymentTrackingSince()));
     if (filter.statuses) clauses.push(inArray(i.status, filter.statuses));
@@ -445,7 +445,7 @@ class HaulierInvoiceRepository {
     const since = await this.paymentTrackingSince();
     const clauses: SQL[] = [eq(i.companyId, companyId), isNull(i.deletedAt), eq(i.status, "APPROVED")];
     if (haulierCustomerId) clauses.push(eq(i.haulierCustomerId, haulierCustomerId));
-    const n = (view: HaulierInvoiceView) => sql<number>`(count(*) FILTER (WHERE ${invoiceViewClause(view, today, since)}))::int`;
+    const n = (view: HaulierInvoiceStoredView) => sql<number>`(count(*) FILTER (WHERE ${invoiceViewClause(view, today, since)}))::int`;
     const [row] = await db.select({ toPay: n("toPay"), overdue: n("overdue"), notInPohoda: n("notInPohoda") }).from(i).where(and(...clauses));
     return { toPay: Number(row?.toPay ?? 0), overdue: Number(row?.overdue ?? 0), notInPohoda: Number(row?.notInPohoda ?? 0) };
   }

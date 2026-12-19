@@ -11,7 +11,8 @@ import type { ListEnding } from "./truckingBell";
 
 // Trucking → Managers, the Hauliers and prices tab (Council Outlay 16, step 6): which haulier, buy list, fuel index or
 // lane needs a manager, and how urgently. Pure; every limit of the tab is here. A haulier we neither use nor owe, with
-// nothing open, is never on it, and "not screened" or "no bank account" is no signal: they would fill the cards.
+// nothing open, is never on it, and "no bank account" is no signal; "not screened" is counted on the sanctions tile, with no
+// row of its own (Owl Council 4, F11): they would fill the cards.
 
 /** What ends (insurance, licence, a buy list) is asked about 30 days before (D28), and is urgent from this many. */
 const ENDS_URGENT_DAYS = 7;
@@ -20,8 +21,8 @@ const ENDS_SOON_DAYS = 30;
 const ENDED_SHOWN_DAYS = 30;
 /** The next month's fuel index is asked for this many working days before it starts. */
 const FUEL_WORKING_DAYS = 5;
-/** A lane no haulier prices: asked for this often in so many days. */
-export const GAP_TIMES = 3;
+/** A lane no haulier prices: this many bookings and quotes in so many days. */
+const GAP_TIMES = 3;
 export const GAP_DAYS = 7;
 /** The scorecard is read for this many days, and marks are fixed; a percentage of fewer than three says nothing. */
 export const SCORE_DAYS = 30;
@@ -182,24 +183,52 @@ export function fuelItems(months: readonly FuelIndexMonth[], lists: { now: numbe
 
 const spaced = (postcode: string) => (/^\d{5}$/.test(postcode) ? `${postcode.slice(0, 3)} ${postcode.slice(3)}` : postcode);
 
-/** The lanes no haulier prices: one row for a destination, whatever the service levels asked for with it. */
-export function gapItems(gaps: readonly { scope: TariffScope; serviceLevel: string; postcode: string; times: number; lastDay: string }[], label: (level: string) => string): HaulierItem[] {
-  const lanes = new Map<string, { scope: TariffScope; postcode: string; levels: string[]; times: number; lastDay: string }>();
-  for (const g of gaps) {
-    const key = `${g.scope}:${g.postcode}`;
-    const lane = lanes.get(key) ?? { scope: g.scope, postcode: g.postcode, levels: [], times: 0, lastDay: "" };
-    if (g.serviceLevel) lane.levels.push(label(g.serviceLevel));
-    // One question asks several levels at once: the most asked one tells how often.
-    lane.times = Math.max(lane.times, g.times);
-    if (g.lastDay > lane.lastDay) lane.lastDay = g.lastDay;
-    lanes.set(key, lane);
-  }
-  return [...lanes].map(([key, g]) => ({
-    row: { ...OTHER, id: `gap:${key}`, ref: `${g.scope} to ${spaced(g.postcode)}`, note: [g.levels.join(", "), `last asked ${formatDay(g.lastDay)}`].filter(Boolean).join(" · "), href: "/trucking?tab=tariffs&side=buy" },
-    tags: [tag(false, "gaps", `No haulier prices it, asked ${g.times} times in ${GAP_DAYS} days`)],
-    // The most asked for first.
-    order: String(1e9 - g.times),
-  }));
+/** A lane no haulier priced lately, with the bookings and quotes on it since (rateGap.repository demandSince). */
+export interface LaneAsked {
+  scope: TariffScope;
+  postcode: string;
+  /** The levels nobody priced */
+  levels: string[];
+  /** `agreed`: bought at a price agreed by hand; `priced`: a haulier's list priced it after all */
+  bookings: { quoteNumber: string | null; day: string; agreed: boolean; priced: boolean }[];
+  quotes: { number: string; day: string }[];
+}
+
+export interface LaneDemand {
+  scope: TariffScope;
+  postcode: string;
+  levels: string[];
+  bookings: number;
+  agreed: number;
+  /** Quotes not booked, or not yet */
+  quotes: number;
+  lastDay: string;
+}
+
+/** Each booking and each quote once per lane, a booked quote as its booking; the lanes wanted often enough only. */
+export function laneDemand(lanes: readonly LaneAsked[]): LaneDemand[] {
+  return lanes.flatMap((lane) => {
+    const bookings = lane.bookings.filter((b) => !b.priced);
+    const booked = new Set(lane.bookings.map((b) => b.quoteNumber).filter(Boolean));
+    const open = lane.quotes.filter((x) => !booked.has(x.number));
+    const quotes = new Set(open.map((x) => x.number)).size;
+    if (bookings.length + quotes < GAP_TIMES) return [];
+    const lastDay = [...bookings, ...open].map((x) => x.day).sort().at(-1)!;
+    return [{ scope: lane.scope, postcode: lane.postcode, levels: lane.levels, bookings: bookings.length, agreed: bookings.filter((b) => b.agreed).length, quotes, lastDay }];
+  });
+}
+
+/** The lanes no haulier prices: one row for a destination, whatever the service levels wanted with it. */
+export function gapItems(lanes: readonly LaneDemand[], label: (level: string) => string): HaulierItem[] {
+  return lanes.map((g) => {
+    const wanted = [g.bookings && plural(g.bookings, "booking"), g.quotes && plural(g.quotes, "quote")].filter(Boolean).join(" and ");
+    return {
+      row: { ...OTHER, id: `gap:${g.scope}:${g.postcode}`, ref: `${g.scope} to ${spaced(g.postcode)}`, note: [g.levels.map(label).join(", "), `last on ${formatDay(g.lastDay)}`].filter(Boolean).join(" · "), href: "/trucking?tab=tariffs&side=buy" },
+      tags: [tag(false, "gaps", `No haulier prices it: ${wanted} in ${GAP_DAYS} days${g.agreed ? `, ${g.agreed} bought at an agreed price` : ""}`)],
+      // The most wanted first.
+      order: String(1e9 - g.bookings - g.quotes),
+    };
+  });
 }
 
 /** The daily VAT register check did not get through last time: the hauliers' VAT state may be out of date. */

@@ -52,7 +52,7 @@ import { answerOf } from "../lib/managersApprovals";
 import { userName } from "../lib/users";
 import { settingsService } from "./settings.service";
 import { screeningsOf } from "./screeningRead";
-import { screeningIssues, type ScreeningRead } from "../lib/haulierScreening";
+import { newHaulierScreeningRefusal, screeningIssues, type ScreeningRead } from "../lib/haulierScreening";
 import type { Actor } from "../../../lib/rbac";
 
 type CallAs = Pick<Actor, "userID" | "companyID" | "role">;
@@ -537,6 +537,9 @@ class HaulierService {
     const cur = toProfile(stored);
     const refusal = approvalRefusal(cur);
     if (refusal) throw APIError.failedPrecondition(refusal);
+    // A new haulier is screened against the sanctions lists before its first approval (Owl Council 4, F11).
+    const unscreened = cur.vetted ? null : newHaulierScreeningRefusal((await screeningsOf([customerId])).get(customerId));
+    if (unscreened) throw APIError.failedPrecondition(unscreened);
     // Four eyes: who prepared the profile since its last approval does not approve it (a superadmin may).
     const preparers = await this.preparers(companyId, customerId, stored);
     const own = selfApprovalRefusal(role, userId, preparers);
@@ -586,6 +589,7 @@ class HaulierService {
       return !profile.vetted || profile.pendingApproval.length ? [{ company: h, stored, profile }] : [];
     });
     const events = await haulierRepository.preparationEventsOf(companyId, waiting.map((w) => w.company.id));
+    const screenings = await screeningsOf(waiting.filter((w) => !w.profile.vetted).map((w) => w.company.id));
     return waiting.map(({ company, stored, profile }) => {
       const own = events.filter((e) => e.customerId === company.id);
       const preparers = haulierPreparers(own, stored.approvedAt ?? null);
@@ -596,7 +600,7 @@ class HaulierService {
         name: company.companyName,
         isNew: !profile.vetted,
         changed: profile.pendingApproval,
-        missing: approvalRefusal(profile) ?? renewalRefusal(profile, profile.pendingApproval),
+        missing: approvalRefusal(profile) ?? renewalRefusal(profile, profile.pendingApproval) ?? (profile.vetted ? null : newHaulierScreeningRefusal(screenings.get(company.id))),
         preparers: [...preparers],
         since: first ? first.at.toISOString() : null,
         refusalFor: (p) => selfApprovalRefusal(p.role, p.userId, preparers),

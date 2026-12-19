@@ -76,18 +76,25 @@ export function expiresWithin(date: string | null | undefined, today: string, da
 }
 
 /** Quick filters of the Hauliers tab. */
-export type HaulierChipId = "attention" | "waiting" | "blocked" | "expiring" | "adr" | "noProfile";
+export type HaulierChipId = "attention" | "waiting" | "notScreened" | "blocked" | "expiring" | "adr" | "noProfile";
 
 const hasIssue = (h: interfaces.HaulierListItem, code: interfaces.HaulierIssueCode) => h.issues.some((i) => i.code === code);
 
 export const HAULIER_CHIPS: { id: HaulierChipId; label: string; hint: string; danger?: boolean; match: (h: interfaces.HaulierListItem, today: string) => boolean }[] = [
   { id: "attention", label: "Needs attention", hint: "Blocked or with a warning", danger: true, match: (h) => h.status !== "ok" },
-  // These two and "Expiring" are counted on Trucking → Managers by the same rules (apps/api trucking/lib/managersCockpit haulierFigures).
+  // "Blocked" and "Expiring" are counted on Trucking → Managers by the same rules (apps/api trucking/lib/managersCockpit haulierFigures).
   {
     id: "waiting",
     label: "Waiting for approval",
     hint: "A profile, or a change to one, that a manager has not approved",
     match: (h) => hasIssue(h, "pending_approval") || (h.hasProfile && hasIssue(h, "not_approved")),
+  },
+  {
+    id: "notScreened",
+    label: "Not screened",
+    hint: "In use, and never screened against the sanctions lists or not for a year",
+    // Counted on Trucking → Managers → Hauliers and prices by the same rule (apps/api managersHauliers.service notScreened).
+    match: (h) => h.inUse && (hasIssue(h, "not_screened") || hasIssue(h, "screening_due")),
   },
   { id: "blocked", label: "Blocked by a manager", hint: "A manager blocked it: no new trip or order until unblocked", match: (h) => hasIssue(h, "blocked") },
   {
@@ -194,7 +201,7 @@ export function renewalProblem(p: Pick<interfaces.HaulierProfile, "approval" | "
  * needs missing, or a changed insurance, licence or ADR without its new certificate.
  */
 /** `selfApproval`: the server's word when the manager prepared the profile since its last approval (four eyes). */
-export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: boolean; dirty: boolean; selfApproval?: string | null; companyApproval?: string }): string | null {
+export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: boolean; dirty: boolean; selfApproval?: string | null; companyApproval?: string; issues?: readonly interfaces.HaulierIssue[] }): string | null {
   if (!opts.manager) return "Only a manager approves a haulier";
   if (opts.companyApproval) return companyApprovalText(opts.companyApproval);
   if (p.version === 0) return "Save the profile first";
@@ -204,6 +211,9 @@ export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: b
   if (!p.licenceNo || (!p.licenceUnlimited && !p.licenceValidTo)) missing.push("the licence number and its end date (or unlimited)");
   for (const kind of neededCertificates(p)) if (!p.certificates.some((c) => c.kind === kind)) missing.push(`the ${certificateName(kind)}`);
   if (missing.length) return `Before it is approved: ${missing.join(", ")}`;
+  // A new haulier is screened before its first approval, as the server asks (Owl Council 4, F11).
+  const screening = p.vetted ? null : opts.issues?.find((i) => SCREENING_ISSUES.has(i.code) || i.code === "screening_unread");
+  if (screening) return `Before it is approved: ${screening.message}`;
   if (p.vetted && !p.pendingApproval.length) return "Approved as it is: nothing changed since";
   if (opts.selfApproval) return opts.selfApproval;
   return renewalProblem(p);

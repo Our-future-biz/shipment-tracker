@@ -4,12 +4,12 @@ import type { Actor } from "../../../lib/rbac";
 import type { TruckingBankHold, TruckingHaulierSignal, TruckingManagersHauliers } from "../interfaces/managers.interfaces";
 import { czHolidays } from "../lib/czHolidays";
 import { BANK_HOLD_DAYS, bankHoldUntil } from "../lib/haulierRules";
-import { fuelItems, GAP_DAYS, GAP_TIMES, gapItems, haulierCards, haulierItem, listItem, nextFuelMonth, SCORE_DAYS, vatRunItem, type HaulierItem, type HaulierMarks } from "../lib/managersHauliers";
+import { fuelItems, GAP_DAYS, gapItems, haulierCards, haulierItem, laneDemand, listItem, nextFuelMonth, SCORE_DAYS, vatRunItem, type HaulierItem, type HaulierMarks } from "../lib/managersHauliers";
 import { userName } from "../lib/users";
 import { listsEnding } from "../lib/truckingBell";
 import { haulierRepository } from "../repositories/haulier.repository";
 import { haulierOpenWorkRepository } from "../repositories/haulierOpenWork.repository";
-import { rateGapRepository } from "../repositories/rateGap.repository";
+import { laneDemandRepository } from "../repositories/laneDemand.repository";
 import { reportsRepository } from "../repositories/reports.repository";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { vatRunRepository } from "../repositories/vatRun.repository";
@@ -59,6 +59,7 @@ class TruckingManagersHauliersService {
       notKnown.push(NOT_READ.screening);
       unread.add("sanctions");
     }
+    const notScreened = !hauliers || unread.has("sanctions") ? null : hauliers.filter((h) => h.inUse && h.issues.some((i) => i.code === "not_screened" || i.code === "screening_due")).length;
     const work = await part(NOT_READ.work, ["blocked", "papers"], () => haulierOpenWorkRepository.openWorkOf(companyId, null));
     const profiles = await part(NOT_READ.blocks, [], () => haulierRepository.blockedOrBankChanged(companyId, new Date(now.getTime() - BANK_HOLD_DAYS * 86_400_000)));
     const unpaid = await part(NOT_READ.unpaid, ["vat"], () => haulierOpenWorkRepository.unpaidInvoicesOf(companyId));
@@ -71,10 +72,10 @@ class TruckingManagersHauliersService {
       return fuelItems(months, { now: charging, next: chargingNext }, today, holidays);
     });
     const gaps = await part(NOT_READ.gaps, ["gaps"], async () => {
-      const asked = await rateGapRepository.askedSince(companyId, addDays(today, 1 - GAP_DAYS), GAP_TIMES);
-      if (!asked.length) return [];
+      const lanes = laneDemand(await laneDemandRepository.demandSince(companyId, addDays(today, 1 - GAP_DAYS)));
+      if (!lanes.length) return [];
       const labels = new Map((await settingsService.get(companyId)).serviceLevels.map((l) => [l.code as string, l.label]));
-      return gapItems(asked, (code) => labels.get(code) ?? code);
+      return gapItems(lanes, (code) => labels.get(code) ?? code);
     });
 
     const named = new Map((hauliers ?? []).map((h) => [h.customerId, h]));
@@ -122,7 +123,7 @@ class TruckingManagersHauliersService {
       })
       .sort((a, b) => (b.unpaidInvoices ?? 0) - (a.unpaidInvoices ?? 0) || a.until.localeCompare(b.until));
 
-    return { asOf: now.toISOString(), today, ...haulierCards(items, only, unread), bankHolds: profiles && bankHolds, notKnown };
+    return { asOf: now.toISOString(), today, ...haulierCards(items, only, unread), notScreened, bankHolds: profiles && bankHolds, notKnown };
   }
 
   /** The buy lists whose version ends soon with none after it, by the rule the customers' lists have. */

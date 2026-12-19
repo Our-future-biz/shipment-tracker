@@ -10,7 +10,7 @@ import { truckingRate } from "../controllers/truckingRate.controller";
 import { rateService } from "../services/rate.service";
 import type { TruckingRateRequest } from "../interfaces/interfaces";
 
-const call = _internalTruckingRate as unknown as (req: TruckingRateRequest) => Promise<unknown>;
+const call = _internalTruckingRate as unknown as (req: TruckingRateRequest & { quoteNumber?: string }) => Promise<unknown>;
 const callPublic = truckingRate as unknown as (req: TruckingRateRequest) => Promise<unknown>;
 const REQ = { fromPostcode: "11000", toPostcode: "60200", pickupDate: "2026-12-15", serviceLevels: ["D1"] } as unknown as TruckingRateRequest;
 
@@ -18,8 +18,9 @@ describe("Trucking's internal rating for Sales", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it("rates only the offered levels for Sales' road pricing (offeredOnly)", async () => {
-    await call({ ...REQ, offeredOnly: true });
-    expect(rateService.rateOffered).toHaveBeenCalledWith("co", expect.objectContaining({ serviceLevels: ["D1"] }));
+    await call({ ...REQ, offeredOnly: true, quoteNumber: "Q1" });
+    // With its quote: a lane nobody prices counts it once (Owl Council 4, F10).
+    expect(rateService.rateOffered).toHaveBeenCalledWith("co", expect.objectContaining({ serviceLevels: ["D1"] }), "Q1");
     expect(rateService.rate).not.toHaveBeenCalled();
   });
 

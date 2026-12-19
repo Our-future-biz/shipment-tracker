@@ -104,21 +104,20 @@ describe("the hauliers line", () => {
   const haulier = (id: string, codes: HaulierIssueCode[], over: Partial<HaulierListItem> = {}) =>
     ({ customerId: id, hasProfile: true, insuranceValidTo: "2027-06-01", licenceValidTo: "2027-06-01", issues: codes.map((code) => ({ code, severity: "warn", message: code })), ...over }) as HaulierListItem;
 
-  it("counts who waits for approval, who is blocked and whose papers end within 30 days", () => {
+  it("counts what waits for approval, who is blocked and whose papers end within 30 days", () => {
     const figures = haulierFigures(
       [
-        haulier("new", ["not_approved"]),
-        haulier("changed", ["pending_approval"]),
-        // No Trucking profile yet: nothing to approve.
-        haulier("none", ["not_approved"], { hasProfile: false }),
         haulier("stopped", ["blocked"]),
         haulier("last-day", [], { insuranceValidTo: "2026-12-18" }),
         haulier("day-after", [], { insuranceValidTo: "2026-12-19" }),
         haulier("today", [], { licenceValidTo: "2026-11-18" }),
         haulier("ended", [], { licenceValidTo: "2026-11-17" }),
       ],
+      // As the Approvals tab: what a manager can answer, with the new companies, apart from what is not ready (Owl Council 4, m4).
+      [{ missing: null }, { missing: "the licence" }],
+      1,
       "2026-11-18",
     );
-    expect(figures).toEqual({ waitingApproval: 2, blocked: 1, blockedIds: ["stopped"], expiring: 2 });
+    expect(figures).toEqual({ waitingApproval: 2, notReady: 1, blocked: 1, blockedIds: ["stopped"], expiring: 2 });
   });
 });
