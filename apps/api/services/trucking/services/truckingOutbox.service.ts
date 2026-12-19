@@ -5,7 +5,7 @@ import { truckingOutboxRepository } from "../repositories/truckingOutbox.reposit
 import { exceptionRepository } from "../repositories/exception.repository";
 import { appendEvent } from "../repositories/event.repository";
 import type { TruckingOutboxKind, TruckingOutboxRecord } from "../schemas/truckingOutbox.schema";
-import { parseOutboxRow, podFactId, stampFactId, STALE_PENDING_MINUTES } from "../lib/outboxPayload";
+import { parseOutboxRow, podFactId, stampFactId } from "../lib/outboxPayload";
 import { cancelExpected, expectArrival, expectDeparture } from "../lib/warehouseLink";
 import { outboxErrorCode } from "../../../lib/outbox/outboxRetry";
 import { deliverOutboxRow, runOutboxDelivery, type OutboxHandlers } from "../../../lib/outbox/outboxDelivery";
@@ -13,6 +13,7 @@ import { actingAuthNow, sendShipmentUpdateAs } from "../../../lib/outbox/shipmen
 import { db } from "../db/db";
 import { recordSellingDifferences } from "./sellingDifference.service";
 import { tellReplacedQuoteLines } from "./quoteLinesReplaced.service";
+import { STALE_PENDING_MINUTES } from "../lib/managersLimits";
 
 // Delivery of what consignments and trips owe their job: dates and plate (ShipmentUpdate), the
 // Billing step (shipments), the Trucking lines of Costs Breakdown (invoicing) and an LTL trip's

@@ -3,7 +3,7 @@ import type { TruckingManagersMoney } from "@/hooks/useTruckingManagersMoney";
 import { INVOICE_VIEWS } from "../../_lib/haulierInvoices";
 import { TAB_OWN_PARAMS } from "../../_lib/tabs";
 import { managersHref, managersTabOf } from "./cockpit";
-import { MONEY_SIGNALS, figureText, moneyFigures, moneySignalOf, monthFigures, vatOf } from "./money";
+import { moneySignals, figureText, moneyFigures, moneySignalOf, monthFigures, vatOf } from "./money";
 
 const czk = (amount: number) => ({ currency: "CZK" as const, amount });
 const eur = (amount: number) => ({ currency: "EUR" as const, amount });
@@ -61,6 +61,6 @@ describe("the sums", () => {
   });
 
   it("have a tile for each signal the server sends, once", () => {
-    expect(new Set(MONEY_SIGNALS.map((f) => f.key)).size).toBe(10);
+    expect(new Set(moneySignals().map((f) => f.key)).size).toBe(10);
   });
 });

@@ -133,6 +133,7 @@ export function retentionRunText(run: interfaces.RetentionRun | null, when: (iso
     [run.trips, "trip", "trips"],
     [run.events, "history entry", "history entries"],
     [run.sessions, "portal login", "portal logins"],
+    [run.updates ?? 0, "old update to a job", "old updates to the jobs"],
   ]
     .filter(([n]) => (n as number) > 0)
     .map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);

@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { TAB_OWN_PARAMS } from "../../_lib/tabs";
 import { managersHref, managersTabOf } from "./cockpit";
 import { HAULIER_CHIPS } from "../../_lib/hauliers";
-import { HAULIER_SIGNALS, NOT_SCREENED_HREF, haulierFigure, haulierSignalOf, haulierTripsHref } from "./hauliers";
+import { haulierSignals, NOT_SCREENED_HREF, haulierFigure, haulierSignalOf, haulierTripsHref } from "./hauliers";
 
 describe("the address of the Hauliers and prices tab", () => {
   it("keeps its signal, and reads back what it wrote", () => {
-    for (const { key } of HAULIER_SIGNALS) {
+    for (const { key } of haulierSignals()) {
       const params = new URLSearchParams(managersHref({ tab: "hauliers", scope: null, signal: key }).split("?")[1]);
       expect([managersTabOf(params.get("tab")), haulierSignalOf(params.get("signal"))?.key]).toEqual(["hauliers", key]);
     }

@@ -19,6 +19,7 @@ import { useTruckingManagersTeam } from "@/hooks/useTruckingManagersTeam";
 import { handOverToast, type HandOverTarget } from "@/lib/managerActions";
 import { useToast } from "@/lib/toast";
 import { CARD, CARD_BAR, CARD_TITLE, HINT, LINK } from "@/styles/ui";
+import { workingDays, type Limits } from "../_lib/limits";
 import { handOverJobs, handOverLabel, handOverNote, teamRows, uncoveredText, type TeamRow } from "../_lib/team";
 
 // Trucking → Managers, the Team tab (Council Outlay 16, step 8): who answers for how many consignments in work, by the
@@ -38,7 +39,7 @@ function RowMenu({ row, onHandOver }: { row: TeamRow; onHandOver: (row: TeamRow)
   );
 }
 
-const columns = (onHandOver: (row: TeamRow) => void): ColumnsType<TeamRow> => [
+const columns = (onHandOver: (row: TeamRow) => void, limits: Limits | undefined): ColumnsType<TeamRow> => [
   {
     title: "Handled By",
     key: "person",
@@ -49,7 +50,7 @@ const columns = (onHandOver: (row: TeamRow) => void): ColumnsType<TeamRow> => [
             {r.name}
           </Link>
         ) : (
-          <span className="font-semibold text-slate-900" title={r.name === r.key ? undefined : r.key}>
+          <span className="font-semibold text-slate-900" title={r.nobody || r.name === r.handledBy ? undefined : r.handledBy}>
             {r.name}
           </span>
         )}
@@ -91,7 +92,7 @@ const columns = (onHandOver: (row: TeamRow) => void): ColumnsType<TeamRow> => [
   { title: head("Not confirmed", "The Cockpit's tile \"Haulier not confirmed\""), key: "haulier", width: 95, render: (_: unknown, r) => figure(r.haulier, RED) },
   { title: head("Exceptions", "The Cockpit's tile \"Failed or exception\""), key: "exceptions", width: 95, render: (_: unknown, r) => figure(r.exceptions, RED) },
   { title: head("POD missing", "The Cockpit's tile \"POD missing\""), key: "podMissing", width: 90, render: (_: unknown, r) => figure(r.podMissing, RED) },
-  { title: head("Not touched", "In work, and none of our people changed the consignment or its trip for 5 working days; what a haulier did does not count"), key: "notTouched", width: 90, render: (_: unknown, r) => figure(r.notTouched) },
+  { title: head("Not touched", `In work, and none of our people changed the consignment or its trip for ${limits ? workingDays(limits.notTouchedDays) : "some days"}; what a haulier did does not count`), key: "notTouched", width: 90, render: (_: unknown, r) => figure(r.notTouched) },
   { title: head("Holiday Cover", "Other people's jobs with a consignment in work where this person is the Holiday Cover"), key: "covers", width: 90, render: (_: unknown, r) => (r.nobody ? null : figure(r.covers)) },
   { title: <span className="sr-only">Actions</span>, key: "menu", width: 48, align: "right", fixed: "right", render: (_: unknown, r) => <RowMenu row={r} onHandOver={onHandOver} /> },
 ];
@@ -121,7 +122,7 @@ export function TruckingTeam() {
           rowKey={(r) => r.key}
           loading={isLoading}
           dataSource={rows}
-          columns={columns(setHanding)}
+          columns={columns(setHanding, team?.limits)}
           pagination={false}
           scroll={{ x: "max-content" }}
           locale={{

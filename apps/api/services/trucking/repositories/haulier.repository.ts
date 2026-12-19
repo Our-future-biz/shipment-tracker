@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, isNull, max, notInArray, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import {
   truckingHaulierProfileTable,
@@ -102,6 +102,12 @@ class HaulierRepository extends TenantRepository<typeof truckingHaulierProfileTa
         ),
       )
       .orderBy(asc(e.at), asc(e.id));
+  }
+
+  /** A mark of the company's profiles: another one after any of them was saved, approved, blocked or added. */
+  async lastChange(companyId: string): Promise<string> {
+    const [row] = await db.select({ n: count(), at: max(p.updatedAt) }).from(p).where(eq(p.companyId, companyId));
+    return `${row?.n ?? 0} ${row?.at?.toISOString() ?? ""}`;
   }
 
   /** Every live profile of the company with its number of live lanes. */

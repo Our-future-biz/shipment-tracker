@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { cockpitCards } from "@/components/cockpit/CockpitCard";
 import { consignmentViewOf } from "../../_lib/consignments";
 import { TAB_OWN_PARAMS } from "../../_lib/tabs";
-import { LIST_TILES, SIGNAL_FAMILIES, cardShown, customerOf, listHref, managersHref, personOf, scopeOf, signalFigure, signalOf } from "./cockpit";
+import { namesOf } from "@/lib/personNames";
+import { cardShown, customerOf, listHref, listTiles, managersHref, personOf, scopeOf, signalFamilies, signalFigure, signalOf, stuckJobText, whoText } from "./cockpit";
+import type { Limits } from "./limits";
 
 describe("the address of Trucking → Managers", () => {
   it("keeps FTL / LTL and the signal, and reads back what it wrote", () => {
@@ -14,16 +16,16 @@ describe("the address of Trucking → Managers", () => {
     expect(signalOf(params.get("signal"))?.key).toBe("podMissing");
   });
 
-  it("keeps the person the Cockpit is narrowed to, by e-mail", () => {
-    const href = managersHref({ scope: null, signal: "late", person: "jana+cz@firma.cz" });
+  it("keeps the person the Cockpit is narrowed to, by their key", () => {
+    const href = managersHref({ scope: null, signal: "late", person: "0b1c-u2" });
     const params = new URLSearchParams(href.split("?")[1]);
-    expect([personOf(params.get("person")), signalOf(params.get("signal"))?.key]).toEqual(["jana+cz@firma.cz", "late"]);
-    expect([personOf(null), personOf(" "), personOf("Jana@Firma.cz")]).toEqual([null, null, "jana@firma.cz"]);
+    expect([personOf(params.get("person")), signalOf(params.get("signal"))?.key]).toEqual(["0b1c-u2", "late"]);
+    expect([personOf(null), personOf(" "), personOf("Nobody")]).toEqual([null, null, "nobody"]);
   });
 
   it("keeps the customer, by id (Owl Council 4, K18)", () => {
-    const params = new URLSearchParams(managersHref({ scope: "FTL", signal: null, person: "jana@firma.cz", customer: "c-1" }).split("?")[1]);
-    expect([customerOf(params.get("customer")), personOf(params.get("person"))]).toEqual(["c-1", "jana@firma.cz"]);
+    const params = new URLSearchParams(managersHref({ scope: "FTL", signal: null, person: "u2", customer: "c-1" }).split("?")[1]);
+    expect([customerOf(params.get("customer")), personOf(params.get("person"))]).toEqual(["c-1", "u2"]);
     expect(customerOf(" ")).toBeNull();
   });
 
@@ -34,7 +36,7 @@ describe("the address of Trucking → Managers", () => {
 
 describe("the list tiles", () => {
   it("open a view the Consignments list knows, of the same scope, that another tab drops", () => {
-    for (const tile of LIST_TILES) {
+    for (const tile of listTiles()) {
       expect(consignmentViewOf(tile.key), tile.key).toBe(tile.key);
       const params = new URLSearchParams(listHref(tile.key, "FTL").split("?")[1]);
       expect(params.get("scope")).toBe("FTL");
@@ -64,7 +66,7 @@ describe("a card narrowed to a signal", () => {
   it("claims no more than it knows, and its dialog names the signal", () => {
     const card = cockpitCards("consignments", "Nothing urgent in Trucking.").urgent;
     expect(cardShown(card, "urgent", null)).toBe(card);
-    expect(cardShown(card, "urgent", SIGNAL_FAMILIES.find((f) => f.key === "noTruck")!)).toMatchObject({ empty: "No URGENT consignment with this signal.", dialog: "URGENT consignments · No trip or order to do" });
+    expect(cardShown(card, "urgent", signalFamilies().find((f) => f.key === "noTruck")!)).toMatchObject({ empty: "No URGENT consignment with this signal.", dialog: "URGENT consignments · No trip or order to do" });
   });
 });
 
@@ -81,5 +83,37 @@ describe("the cockpit narrowed to a person", () => {
   it("has no figure for what nobody handles while the jobs' people are not read", () => {
     const signals = { nobody: 0 } as Parameters<typeof signalFigure>[1]["signals"];
     expect([false, true].map((peopleKnown) => signalFigure("nobody", { signals, screening: null, claimsKnown: true, peopleKnown }).value)).toEqual(["–", "0"]);
+  });
+});
+
+describe("the hints", () => {
+  const limits = { dayBeforeFrom: "13:00", deliveryUnstampedFrom: "16:00", slotUrgentMinutes: 45, podCheckDays: 1, podCheckUrgentDays: 4, podMissingDays: 2, podMissingUrgentDays: 5, customerUntoldUrgentDays: 1, soonDays: 3 } as Limits;
+  const hint = (key: string, l: Limits | null) => signalFamilies(l).find((f) => f.key === key)!.hint;
+
+  it("say the numbers the server judges by", () => {
+    expect(hint("noTruck", limits)).toMatch(/URGENT from 13:00 the working day before$/);
+    expect(hint("late", limits)).toMatch(/URGENT after 45 minutes; from 16:00 also one promised today/);
+    expect(hint("podToCheck", limits)).toContain("came in a working day ago or more, and nobody of ours has checked it. URGENT from 4 working days");
+    expect(hint("toTell", limits)).toContain("URGENT from the next working day");
+    expect(listTiles(limits).find((t) => t.key === "adrSoon")!.label).toBe("ADR, next 3 working days");
+  });
+
+  it("say none before the first answer", () => {
+    for (const f of [...signalFamilies(null), ...listTiles(null)]) expect(`${f.label} ${f.hint}`, f.key).not.toMatch(/\d|undefined/);
+  });
+});
+
+describe("who the page is narrowed to", () => {
+  it("is named by the server's answer, the address holding no e-mail", () => {
+    const names = namesOf([{ email: "jana@firma.cz", displayName: "Jana Malá" }]);
+    expect([whoText(null, null, names), whoText("nobody", null, names), whoText("u2", null, names), whoText("u2", { person: "jana@firma.cz" }, names), whoText("u9", { person: null }, names)]).toEqual([null, "Nobody", "one person", "Jana Malá", "somebody no longer here"]);
+  });
+});
+
+describe("a scheduled job that stopped", () => {
+  it("is told with its last good run and what is not done meanwhile", () => {
+    const job = { key: "vat", name: "The daily VAT register check", means: "the hauliers we owe are not checked before they are paid", lastOkAt: null };
+    expect(stuckJobText(job)).toBe("The daily VAT register check has stopped: it has not finished a run yet. Until it runs again, the hauliers we owe are not checked before they are paid.");
+    expect(stuckJobText({ ...job, lastOkAt: "2026-12-17T03:30:00.000Z" })).toContain("the last good run was 17.12.2026 04:30.");
   });
 });

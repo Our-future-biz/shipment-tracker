@@ -102,7 +102,7 @@ class AccrualMonthService {
   }
 
   /** The daily job: last month, for every company that has not closed it by its 3rd working day. One that fails is tried again the next day. */
-  async closeDue(now = new Date()): Promise<number> {
+  async closeDue(now = new Date(), missed: string[] = []): Promise<number> {
     const today = businessDay(now);
     const about = accrualMonth(monthBefore(monthOf(today)), now);
     let closed = 0;
@@ -112,6 +112,7 @@ class AccrualMonthService {
         if (await this.store(companyId, about, await this.live(companyId, about.to, await serviceActor(companyId)), { name: CLOSED_BY_APP, userId: null })) closed++;
       } catch (err) {
         log.error(err, "trucking: the month's haulier accrual was not closed", { companyId, month: about.month });
+        missed.push(companyId);
       }
     }
     return closed;

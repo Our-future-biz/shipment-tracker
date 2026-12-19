@@ -131,7 +131,7 @@ import { approvalNoteRepository } from "../repositories/approvalNote.repository"
 import { eurRate, rateService } from "./rate.service";
 import { settingsService } from "./settings.service";
 import { addUnsentReasons, deliverDue } from "./truckingOutbox.service";
-import { STALE_PENDING_MINUTES } from "../lib/outboxPayload";
+import { SOON_WORKING_DAYS, STALE_PENDING_MINUTES } from "../lib/managersLimits";
 import { ltlTrips } from "./ltlTrips";
 import { customerDelivery } from "../lib/customerDelivery";
 import { lockTripCargo } from "./lockOrder";
@@ -3051,9 +3051,6 @@ export interface ViewFlags {
   /** Groupage the customer brings to our warehouse: no pick-up leg, so no pick-up truck (ltlRules legKindsFor) */
   selfDelivered: ReadonlySet<string>;
 }
-
-/** How far ahead the ADR and Express tiles look (D3): far enough to find another truck. */
-export const SOON_WORKING_DAYS = 2;
 
 /** Every consignment in work as the list shows it, with its signals and what they were read from. */
 export interface JudgedInWork {

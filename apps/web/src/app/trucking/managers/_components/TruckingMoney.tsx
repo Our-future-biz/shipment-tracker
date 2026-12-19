@@ -14,7 +14,7 @@ import { formatAmount } from "@/lib/money";
 import { LINK, REF } from "@/styles/ui";
 import { dash } from "../../_lib/format";
 import { cardShown, managersHref } from "../_lib/cockpit";
-import { BILLING_HREF, MONEY_SIGNALS, figureText, moneyFigures, moneySignalOf, monthFigures, monthLabel, vatOf, vatText, type MoneyFamily } from "../_lib/money";
+import { BILLING_HREF, figureText, moneyFigures, moneySignalOf, moneySignals, monthFigures, monthLabel, vatOf, vatText, type MoneyFamily } from "../_lib/money";
 
 // Trucking → Managers, the Money tab (Council Outlay 16, step 5): the money only Trucking knows about. Nothing is changed
 // from here: a row opens its invoice, consignment, trip or month. Work not yet invoiced to customers is judged on
@@ -70,9 +70,10 @@ const dialogColumns = (signal: MoneyFamily | null): ColumnsType<TruckingMoneyRow
 
 export function TruckingMoney() {
   const router = useRouter();
-  const signal = moneySignalOf(useSearchParams().get("signal"));
+  const asked = moneySignalOf(useSearchParams().get("signal"));
   const go = (next: TruckingMoneySignal | null) => router.replace(managersHref({ tab: "money", scope: null, signal: next }), { scroll: false });
-  const { money, cardsLoading, isLoading, isError } = useTruckingManagersMoney(signal?.key ?? null);
+  const { money, cardsLoading, isLoading, isError } = useTruckingManagersMoney(asked?.key ?? null);
+  const signal = moneySignalOf(asked?.key ?? null, money?.limits);
   const [openCard, setOpenCard] = useState<CockpitCardKey | null>(null);
   const state = { isLoading, isError };
 
@@ -104,7 +105,7 @@ export function TruckingMoney() {
         )}
         <TileGroup wide label="Needs someone now" title="Each narrows the two cards to what it counts">
           <div className="flex items-center gap-2 flex-wrap">
-            {MONEY_SIGNALS.map((f) => (
+            {moneySignals(money?.limits).map((f) => (
               <SignalTile
                 key={f.key}
                 family={f}

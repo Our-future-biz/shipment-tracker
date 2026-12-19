@@ -15,7 +15,7 @@ import { LINK, REF } from "@/styles/ui";
 import { TRIP_STATUS_CHIP } from "../../_lib/consignments";
 import { dash } from "../../_lib/format";
 import { cardShown, managersHref } from "../_lib/cockpit";
-import { HAULIER_SIGNALS, NOT_SCREENED_HREF, haulierFigure, haulierSignalOf, haulierTripsHref, type HaulierFamily } from "../_lib/hauliers";
+import { NOT_SCREENED_HREF, haulierFigure, haulierSignalOf, haulierSignals, haulierTripsHref, type HaulierFamily } from "../_lib/hauliers";
 
 // Trucking → Managers, the Hauliers and prices tab (Council Outlay 16, step 6). Nothing is changed from here: a row opens
 // its haulier, buy list or setting. It is no second haulier list: who needs nothing is not on it.
@@ -132,7 +132,7 @@ export function TruckingHauliers() {
     <div className="flex flex-col gap-4">
       <TileGroup label="Signals" title="Each narrows the two cards to what it counts">
         <div className="flex items-center gap-2 flex-wrap">
-          {HAULIER_SIGNALS.map((f) => (
+          {haulierSignals(hauliers?.limits).map((f) => (
             <SignalTile
               key={f.key}
               family={f}

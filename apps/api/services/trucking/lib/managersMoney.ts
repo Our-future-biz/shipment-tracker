@@ -3,29 +3,14 @@ import { attentionSignal, cockpitCard, rankRow, urgentSignal, type CockpitSignal
 import { addWorkingDays, previousWorkingDay } from "../../../lib/workingDays";
 import type { HaulierInvoice, JobHaulierInvoices } from "../interfaces/haulierInvoice.interfaces";
 import type { TruckingMoneyAmount, TruckingMoneyFigure, TruckingMoneyList, TruckingMoneyMonthEnd, TruckingMoneyRow, TruckingMoneySignal } from "../interfaces/managers.interfaces";
-import { EXCEPTION_ATTENTION_WORKING_DAYS } from "./consignmentSignals";
+import { CREDIT_OWED_DAYS, DUE_SOON_DAYS, EXCEPTION_ATTENTION_WORKING_DAYS, MONTH_CLOSE_WORKING_DAY, MONTH_END_WORKING_DAYS, POHODA_WORKING_DAYS, REPRICED_SHOWN_DAYS } from "./managersLimits";
 import { formatDay } from "./format";
 import { invoiceApprovalLevel, invoiceAsks, waitedWorkingDays } from "./managersApprovals";
 import { accrualState, type AccrualRow, type AccrualState } from "./monthEnd";
 
 // Trucking → Managers, the Money tab (Council Outlay 16, step 5): which money needs a manager, and how urgently.
-// Pure; every limit of the tab is here. An amount is never added to one of another currency. The work not yet
+// Pure; its limits are lib/managersLimits. An amount is never added to one of another currency. The work not yet
 // invoiced to customers is not judged here: Shipments → Managers → Money does that for every job.
-
-/** An approved invoice is asked about this many days before it is due; past its due date it is urgent. */
-const DUE_SOON_DAYS = 7;
-/** What a haulier owes back is asked about after this many days; at once, as urgent, when its invoice is paid already. */
-const CREDIT_OWED_DAYS = 14;
-/** A price changed after the order went out stays on the page for so many days. */
-export const REPRICED_SHOWN_DAYS = 7;
-/** Settled invoices approved longer ago than this are not looked at for a credit still owed. */
-export const SETTLED_DAYS = 365;
-/** An approved document should be in Pohoda within so many working days. */
-const POHODA_WORKING_DAYS = 2;
-/** An internal month is closed by this working day of the next one (D22). */
-const MONTH_CLOSE_WORKING_DAY = 3;
-/** The month end is the last and the first so many working days of a month. */
-const MONTH_END_WORKING_DAYS = 3;
 
 /** Lower comes first in its card. */
 const RANK: Record<TruckingMoneySignal, number> = { overdue: 10, blocked: 11, toApprove: 12, internalMonth: 13, monthEnd: 14, creditOwed: 15, dueSoon: 16, exceptionCharged: 17, repriced: 18, notInPohoda: 19 };

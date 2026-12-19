@@ -8,7 +8,6 @@ import { monthName } from "./managersMoney";
 // last 7 days, and who, when, on what and why behind each figure. It lists, it does not judge. Pure; which events a
 // figure counts is repositories/event.repository AUDIT.
 
-export const AUDIT_DAYS = 7;
 export const AUDIT_LIST_LIMIT = 200;
 /** Rows of the Excel copy. */
 export const AUDIT_EXPORT_LIMIT = 10_000;

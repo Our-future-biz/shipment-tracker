@@ -8,20 +8,22 @@ vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), erro
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: "c1", role: role.is }) }));
 vi.mock("~encore/clients", () => ({ auth: { absencesList: vi.fn(), usersList: vi.fn() }, shipments: { _internalShipmentBasics: vi.fn() } }));
 vi.mock("../services/consignment.service", () => ({ consignmentService: { judgedInWork: vi.fn() }, inView: () => false }));
-vi.mock("../repositories/event.repository", () => ({ lastTouched: vi.fn() }));
+vi.mock("../repositories/event.repository", () => ({ lastTouched: vi.fn(), lastEventId: vi.fn(async () => "e1") }));
 
 import { auth, shipments } from "~encore/clients";
 import { truckingManagersTeam } from "../controllers/truckingManagersTeam.controller";
 import { lastTouched } from "../repositories/event.repository";
 import { consignmentService } from "../services/consignment.service";
+import { forgetInWork } from "../services/sharedInWork";
 
 const read = () => (truckingManagersTeam as unknown as () => ReturnType<typeof truckingManagersTeam>)().then((r) => r.team);
 const item = (id: string, shipmentId: string) => ({ item: { id, ref: id, shipmentId, jobNumber: "CZ1", scope: "FTL", status: "BOOKED", pickupDate: "2026-11-18", createdAt: "2026-11-02T08:00:00Z" }, signals: [] });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  forgetInWork();
   role.is = "manager";
-  vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ day: "2026-11-18", judged: [item("A", "s1"), item("B", "s1"), item("C", "s2")], flags: {}, holidays: [], holidaysKnown: true, claimsKnown: true } as never);
+  vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ day: "2026-11-18", judged: [item("A", "s1"), item("B", "s1"), item("C", "s2")], flags: {}, holidays: [], holidaysKnown: true, claimsKnown: true, screenings: new Map(), ltlWithoutHub: [], coverUnchecked: [] } as never);
   vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: "s1", personInCharge: "jana@firma.cz", holidayCover: "" }, { id: "s2", personInCharge: "", holidayCover: "" }] } as never);
   vi.mocked(auth.usersList).mockResolvedValue({ users: [{ id: "u1", email: "Jana@firma.cz", displayName: "Jana", role: "user" }] } as never);
   vi.mocked(auth.absencesList).mockResolvedValue({ absences: [{ userEmail: "Jana@firma.cz", fromDate: "2026-11-18", toDate: "2026-11-19", coverEmail: null }] } as never);

@@ -177,6 +177,11 @@ export const truckingConsignmentTable = pgTable(
     index("trucking_consignment_shipment_idx").on(table.companyId, table.shipmentId),
     index("trucking_consignment_status_idx").on(table.companyId, table.status, table.pickupDate),
     index("trucking_consignment_trip_idx").on(table.tripId),
+    // What is in work (consignmentRepository.inWork): the few not finished, and the finished ones with a notice.
+    index("trucking_consignment_in_work_idx").on(table.companyId, table.pickupDate).where(sql`status NOT IN ('READY_TO_BILL', 'CANCELLED') AND deleted_at IS NULL`),
+    index("trucking_consignment_notices_idx").on(table.companyId).where(sql`notices <> '[]'::jsonb AND deleted_at IS NULL`),
+    // What a period delivered: Reports, the managers' Result and the hauliers' marks (reports.repository deliveredCtes).
+    index("trucking_consignment_delivered_idx").on(table.companyId, table.deliveredAt).where(sql`deleted_at IS NULL`),
     // A customer renamed in the Customer Database is written on its consignments (customerLinks).
     index("trucking_consignment_customer_idx").on(table.companyId, table.customerId),
     // The trip table is declared below; the callback runs after the module has loaded.
@@ -304,6 +309,10 @@ export const truckingTripTable = pgTable(
     index("trucking_trip_status_idx").on(table.companyId, table.status, table.plannedPickupDate),
     // A haulier's trips: its portal, and its rename in the Customer Database (customerLinks).
     index("trucking_trip_haulier_idx").on(table.companyId, table.haulierCustomerId),
+    // The few not finished: what still runs with a haulier (haulierOpenWork.repository).
+    index("trucking_trip_open_idx").on(table.companyId, table.plannedPickupDate).where(sql`status NOT IN ('DONE', 'CANCELLED') AND deleted_at IS NULL`),
+    // A booking's trips with a charge (a cancellation, a return): read for every delivered consignment of a report.
+    index("trucking_trip_charged_idx").on(table.companyId, sql`(charges->>'consignmentId')`).where(sql`charges IS NOT NULL`),
     check("trucking_trip_kind_check", sql`${table.kind} IN ('FTL', 'PICKUP_RUN', 'LINEHAUL', 'DELIVERY_RUN')`),
     check("trucking_trip_status_check", sql`${table.status} IN ('DRAFT', 'ORDERED', 'CONFIRMED', 'IN_TRANSIT', 'DONE', 'CANCELLED')`),
     check("trucking_trip_cancel_cause_check", sql`${table.cancelCause} IS NULL OR ${table.cancelCause} IN ('HAULIER', 'CUSTOMER', 'OURS', 'OTHER')`),

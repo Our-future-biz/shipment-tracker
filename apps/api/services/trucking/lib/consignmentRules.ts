@@ -27,6 +27,7 @@ import type {
   TripPriceInput,
   TripStatus,
 } from "../interfaces/interfaces";
+import { POD_MISSING_WORKING_DAYS } from "./managersLimits";
 
 // Consignment and trip rules: what a consignment must look like to be saved, the status its
 // stamps and trip give it, which stamp may follow which, the margin against the floor and what
@@ -883,9 +884,6 @@ export const sendAgainText = (changes: readonly string[]) =>
 
 /** The haulier has the transport order and has not confirmed it (Owl Council 3, R3). */
 export const NOT_CONFIRMED = "Ordered, not confirmed by the haulier";
-
-/** Working days after the delivery when a missing POD shows in "POD missing" and in Needs attention (lib/consignmentSignals). */
-export const POD_MISSING_WORKING_DAYS = 2;
 
 /** Delivered more than 2 working days before `today` (Prague) and no POD. */
 export function podMissing(c: Pick<ConsignmentFacts, "deliveredAt" | "podReceivedAt" | "cancelledAt">, today: string, extraHolidays: readonly string[] = []): boolean {

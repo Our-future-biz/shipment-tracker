@@ -609,19 +609,25 @@ class ReportsRepository {
     const noInvoice = (kind: string, id: SQL) => sql`NOT EXISTS (SELECT 1 FROM ${liveLine(kind, id)} AND i.status = 'APPROVED' AND i.pohoda_exported_at IS NOT NULL)`;
     const invoiceOf = (kind: string, id: SQL) =>
       sql`(SELECT jsonb_build_object('number', i.invoice_number, 'approved', i.status = 'APPROVED', 'amount', li.invoiced, 'currency', li.currency) FROM ${liveLine(kind, id)} ORDER BY i.created_at DESC LIMIT 1)`;
-    const trips = await rows(sql`
-      SELECT t.id, t.ref, t.haulier_customer_id, t.haulier_name, t.buy, t.cancelled_at, t.charges, t.extras,
-        -- A cancelled trip is done the day it was cancelled, never by its booking's later delivery on another truck.
-        CASE WHEN t.cancelled_at IS NOT NULL THEN t.cancelled_at ELSE c.delivered_at END AS done_at,
+    // Two reads put together, not one joined by an OR: the trips driven go by the consignment's trip, the cancelled
+    // ones by the booking their charge names. With the OR, every trip was compared the slow way.
+    const tripOf = (join: SQL, doneAt: SQL, where: SQL) => sql`
+      SELECT t.id, t.ref, t.haulier_customer_id, t.haulier_name, t.buy, t.cancelled_at, t.charges, t.extras, ${doneAt} AS done_at,
         c.ref AS consignment_ref, c.job_number, c.shipment_id, c.internal,
         ${invoiceOf("TRIP", sql`t.id`)} AS invoice
       FROM trucking_trip t
-      JOIN trucking_consignment c ON c.deleted_at IS NULL AND (
-        (t.cancelled_at IS NULL AND c.trip_id = t.id) OR (t.cancelled_at IS NOT NULL AND c.id::text = t.charges->>'consignmentId'))
-      WHERE t.company_id = ${companyId} AND t.deleted_at IS NULL AND t.kind = 'FTL'
-        AND ((t.cancelled_at IS NULL AND c.cancelled_at IS NULL AND c.delivered_at < ${dayEnd(monthEnd)})
-          OR (t.cancelled_at IS NOT NULL AND t.cancelled_at < ${dayEnd(monthEnd)} AND t.charges->>'kind' = 'CANCELLED' AND jsonb_typeof(t.charges->'haulier') = 'object'))
-        AND ${noInvoice("TRIP", sql`t.id`)}`);
+      JOIN trucking_consignment c ON c.company_id = t.company_id AND c.deleted_at IS NULL AND ${join}
+      WHERE t.company_id = ${companyId} AND t.deleted_at IS NULL AND t.kind = 'FTL' AND ${where}
+        AND ${noInvoice("TRIP", sql`t.id`)}`;
+    const trips = await rows(sql`
+      ${tripOf(sql`c.trip_id = t.id`, sql`c.delivered_at`, sql`t.cancelled_at IS NULL AND c.cancelled_at IS NULL AND c.delivered_at < ${dayEnd(monthEnd)}`)}
+      UNION ALL
+      -- A cancelled trip is done the day it was cancelled, never by its booking's later delivery on another truck.
+      ${tripOf(
+        sql`c.id = (t.charges->>'consignmentId')::uuid`,
+        sql`t.cancelled_at`,
+        sql`t.cancelled_at < ${dayEnd(monthEnd)} AND t.charges->>'kind' = 'CANCELLED' AND jsonb_typeof(t.charges->'haulier') = 'object'`,
+      )}`);
     const legs = await rows(sql`
       SELECT l.id, c.ref || ' partner delivery' AS ref, l.haulier_customer_id, l.buy, c.delivered_at AS done_at,
         c.ref AS consignment_ref, c.job_number, c.shipment_id, c.internal,

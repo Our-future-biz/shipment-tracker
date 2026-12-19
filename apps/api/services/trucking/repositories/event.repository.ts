@@ -16,6 +16,15 @@ export async function appendEvent(tx: Tx | typeof db, companyId: string, event: 
   await tx.insert(truckingEventTable).values({ ...event, companyId });
 }
 
+/**
+ * The company's last event, as a mark of whether anything changed: every change of Trucking's writes one with it (above).
+ * "" when nothing has happened yet.
+ */
+export async function lastEventId(companyId: string): Promise<string> {
+  const [row] = await db.select({ id: e.id }).from(e).where(eq(e.companyId, companyId)).orderBy(sql`${e.at} DESC NULLS LAST`).limit(1);
+  return row?.id ?? "";
+}
+
 /** Whether the consignment already has an event of this kind (a redelivered message notes it once). */
 export async function hasEvent(reader: Tx | typeof db, companyId: string, consignmentId: string, kind: NewTruckingEventRecord["kind"]): Promise<boolean> {
   const [row] = await reader

@@ -13,7 +13,8 @@ vi.mock("../../../lib/email", () => ({ sendEmail: mocks.sendEmail }));
 vi.mock("../repositories/fxAlert.repository", () => ({ fxAlertRepository: { raise: mocks.raise, markEmailed: mocks.markEmailed } }));
 vi.mock("../repositories/cnbRate.repository", () => ({ cnbRateRepository: { latestValidDate: vi.fn(async () => "2026-10-13") } }));
 
-import { raiseMissingFixing, recipientGroups } from "../services/fxAlert.service";
+import { adminRecipientGroups } from "../../../lib/adminRecipients";
+import { raiseMissingFixing } from "../services/fxAlert.service";
 
 const admins = [
   { email: "eva@alpha.cz", displayName: "Eva", companyId: "alpha", role: "admin" },
@@ -26,7 +27,7 @@ beforeEach(() => vi.clearAllMocks());
 
 describe("the ČNB fixing-missing e-mail", () => {
   it("writes to each company's admins apart, and to the superadmins on their own", () => {
-    expect(recipientGroups(admins)).toEqual([["eva@alpha.cz", "ida@alpha.cz"], ["jan@beta.cz"], ["root@platform.cz"]]);
+    expect(adminRecipientGroups(admins)).toEqual([["eva@alpha.cz", "ida@alpha.cz"], ["jan@beta.cz"], ["root@platform.cz"]]);
   });
 
   it("sends one message per company, never one To list over every tenant", async () => {

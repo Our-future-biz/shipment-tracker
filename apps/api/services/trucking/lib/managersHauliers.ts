@@ -8,25 +8,12 @@ import { formatDay } from "./format";
 import { monthName } from "./managersMoney";
 import { fuelIndexFor } from "./rateEngine";
 import type { ListEnding } from "./truckingBell";
+import { ENDED_SHOWN_DAYS, ENDS_SOON_DAYS, ENDS_URGENT_DAYS, FUEL_WORKING_DAYS, GAP_DAYS, GAP_TIMES, SCORE } from "./managersLimits";
 
 // Trucking → Managers, the Hauliers and prices tab (Council Outlay 16, step 6): which haulier, buy list, fuel index or
-// lane needs a manager, and how urgently. Pure; every limit of the tab is here. A haulier we neither use nor owe, with
+// lane needs a manager, and how urgently. Pure; its limits are lib/managersLimits. A haulier we neither use nor owe, with
 // nothing open, is never on it, and "no bank account" is no signal; "not screened" is counted on the sanctions tile, with no
 // row of its own (Owl Council 4, F11): they would fill the cards.
-
-/** What ends (insurance, licence, a buy list) is asked about 30 days before (D28), and is urgent from this many. */
-const ENDS_URGENT_DAYS = 7;
-const ENDS_SOON_DAYS = 30;
-/** An insurance or licence that ended stays this long for a haulier with nothing open: later it is one we stopped using. */
-const ENDED_SHOWN_DAYS = 30;
-/** The next month's fuel index is asked for this many working days before it starts. */
-const FUEL_WORKING_DAYS = 5;
-/** A lane no haulier prices: this many bookings and quotes in so many days. */
-const GAP_TIMES = 3;
-export const GAP_DAYS = 7;
-/** The scorecard is read for this many days, and marks are fixed; a percentage of fewer than three says nothing. */
-export const SCORE_DAYS = 30;
-const SCORE = { accepted: 80, onTime: 90, letDown: 2, least: 3 };
 
 /** Lower comes first in its card. */
 const RANK: Record<TruckingHaulierSignal, number> = { sanctions: 10, blocked: 11, vat: 12, papers: 13, fuel: 14, lists: 15, gaps: 16, scorecard: 17 };

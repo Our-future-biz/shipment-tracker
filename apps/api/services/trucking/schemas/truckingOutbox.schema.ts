@@ -62,6 +62,9 @@ export const truckingOutboxTable = pgTable(
     index("trucking_outbox_due_idx").on(table.nextAttemptAt).where(sql`status = 'pending'`),
     index("trucking_outbox_shipment_idx").on(table.shipmentId, table.createdAt).where(sql`status = 'pending'`),
     index("trucking_outbox_consignment_idx").on(table.consignmentId),
+    // What is not delivered, asked by every open Trucking → Managers; and what the retention job removes.
+    index("trucking_outbox_unsent_idx").on(table.companyId, table.shipmentId).where(sql`status IN ('pending', 'failed') AND deleted_at IS NULL`),
+    index("trucking_outbox_sent_idx").on(table.companyId, table.sentAt).where(sql`status = 'sent'`),
     check("trucking_outbox_kind_check", sql`${table.kind} IN ('planned', 'plate', 'delivered', 'billing', 'costs', 'expect_arrival', 'expect_departure', 'cancel_expected', 'real_costs', 'pod', 'delivery_advice', 'stamp', 'claim', 'exception_notice', 'handled_by')`),
     outboxStatusCheck("trucking_outbox_status_check", table),
   ],

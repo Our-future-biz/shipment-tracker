@@ -2,19 +2,13 @@ import { businessDay } from "../../../lib/businessDate";
 import { addWorkingDays } from "../../../lib/workingDays";
 import type { TruckingApprovalNote, TruckingApprovalQueue, TruckingApprovalRow, TruckingManagersApprovals } from "../interfaces/managers.interfaces";
 import type { TruckingEventAnswer } from "../schemas/truckingEvent.schema";
+import { INVOICE_DUE_WORKING_DAYS, INVOICE_WAITS_WORKING_DAYS } from "./managersLimits";
 
 // Trucking → Managers, the Approvals tab (Council Outlay 16, step 4): who may answer what waits, and how urgent it
 // is. Pure. Whether somebody may answer is asked of the refusal of the action itself (`refusalFor`), so the page and
 // the server never disagree, and the same question put to every manager at work says when nobody can (D17).
 
 export const APPROVAL_QUEUES: readonly TruckingApprovalQueue[] = ["margin", "notice", "invoice", "haulier", "buyPrice", "cover", "exception", "charges"];
-
-/** How long an answer stays on the page and in the bell of the one it is for, as Sales' Company approval. */
-export const ANSWERED_SHOWN_DAYS = 30;
-
-/** An invoice is asked about once this many working days passed since it came in, and is urgent when due within so many. */
-const INVOICE_WAITS_WORKING_DAYS = 2;
-const INVOICE_DUE_WORKING_DAYS = 3;
 
 /** Whether `n` working days have passed since that day: the n-th one counts as passed. */
 export const waitedWorkingDays = (since: string, n: number, today: string, holidays: readonly string[]): boolean => addWorkingDays(since, n, holidays) <= today;

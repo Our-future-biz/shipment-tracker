@@ -12,7 +12,7 @@ import { proposalRefusal } from "../lib/avizaceRules";
 import { BEFORE_PICKUP, lastPricedBy, marginAskedAt, marginFloorCzk, OWN_MARGIN, ownMargin } from "../lib/consignmentRules";
 import { czHolidays } from "../lib/czHolidays";
 import { formatDay } from "../lib/format";
-import { ANSWERED_SHOWN_DAYS, approvalCounts, approvalRow, invoiceApprovalLevel, invoiceAsks, marginAnsweredAt, noteFor, sortedRows, type Answerer, type WaitingItem } from "../lib/managersApprovals";
+import { approvalCounts, approvalRow, invoiceApprovalLevel, invoiceAsks, marginAnsweredAt, noteFor, sortedRows, type Answerer, type WaitingItem } from "../lib/managersApprovals";
 import { gross } from "../lib/managersMoney";
 import { isManager } from "../lib/roles";
 import { userName } from "../lib/users";
@@ -28,8 +28,10 @@ import { haulierService } from "./haulier.service";
 import { haulierInvoiceService } from "./haulierInvoice.service";
 import { newHaulierCompanies } from "./newHaulierCompanies";
 import { settingsService } from "./settings.service";
+import { sharedInWork } from "./sharedInWork";
 import { tariffService } from "./tariff.service";
 import { tripService } from "./trip.service";
+import { ANSWERED_SHOWN_DAYS, PRICE_STARTS_WORKING_DAYS, managersLimits } from "../lib/managersLimits";
 
 // Trucking → Managers, the Approvals tab (Council Outlay 16, step 4). READ ONLY. There is no table of requests: what
 // waits is worked out from the records each time, with the rules and the refusals of the actions themselves, so a row
@@ -37,8 +39,6 @@ import { tripService } from "./trip.service";
 // that cannot be read is null and named, never an empty one (D29).
 
 const MAX_NOTE = 500;
-/** A buy price that starts within so many working days is asked about; one whose day has passed is urgent. */
-const PRICE_STARTS_WORKING_DAYS = 5;
 
 /** The notices that ask a manager to record charges on a trip (D14: on the trip, which the row opens; cleared here when there are none). */
 const CHARGES_NOTICES: readonly string[] = ["CANCELLED_AFTER_CONFIRM", "RETURNED_TO_SENDER"];
@@ -106,7 +106,7 @@ class TruckingManagersApprovalsService {
     const nameOf = people?.nameOf ?? new Map<string, string>();
 
     // One after another, as the Cockpit's quiet lines: one manager must not hold the pool.
-    const inWork = await part(NOT_READ.consignments, notKnown, () => consignmentService.judgedInWork(actor));
+    const inWork = await part(NOT_READ.consignments, notKnown, () => sharedInWork(actor, undefined, now));
     const queues: Record<TruckingApprovalQueue, WaitingItem[] | null> = {
       margin: inWork && (await part(NOT_READ.margin, notKnown, () => this.margins(companyId, inWork, days, nameOf))),
       ...((inWork && (await part(NOT_READ.notice, notKnown, async () => this.notices(await this.noticesOf(companyId, inWork), inWork)))) ?? { notice: null, charges: null }),
@@ -125,7 +125,7 @@ class TruckingManagersApprovalsService {
     const shown = Object.fromEntries(
       Object.entries(queues).map(([queue, items]) => [queue, items && sortedRows(items.map((i) => approvalRow(i, reader, people?.present ?? null)))]),
     ) as Record<TruckingApprovalQueue, TruckingApprovalRow[] | null>;
-    return { asOf: now.toISOString(), queues: shown, ...approvalCounts(shown), answered, notKnown };
+    return { asOf: (inWork?.at ?? now).toISOString(), limits: managersLimits(), queues: shown, ...approvalCounts(shown), answered, notKnown };
   }
 
   /** The managers at work today (the reader among them) and everybody's name. */

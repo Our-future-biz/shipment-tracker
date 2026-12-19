@@ -2,14 +2,13 @@ import { shortDay } from "@/components/cockpit/people";
 import type { TruckingTeamPerson } from "@/hooks/useTruckingManagersTeam";
 import { HAND_OVER_MAX_JOBS, handOverChanging, handOverPreview, type HandOverJob, type HandOverTarget } from "@/lib/managerActions";
 import { NO_NAMES, personName, type PeopleNames } from "@/lib/personNames";
-import { NOBODY, managersHref } from "./cockpit";
+import { managersHref } from "./cockpit";
 
 // The Team tab of Trucking → Managers (Council Outlay 16, step 8): one row per person in Handled By on the road job of a
 // consignment in work, in the order the server sends them. It says who carries what; it does not rank anybody. Pure.
 
 /** A person's row, with the words it shows beside the server's figures. */
 export interface TeamRow extends TruckingTeamPerson {
-  key: string;
   name: string;
   nobody: boolean;
   /** "FTL 8 · LTL 3" */
@@ -33,13 +32,12 @@ export function teamRows(people: readonly TruckingTeamPerson[], names: PeopleNam
     const from = shortDay(p.awayFrom);
     return {
       ...p,
-      key: p.handledBy || NOBODY,
       name: personName(p.handledBy, names),
       nobody: !p.handledBy,
       scopes: [p.ftl && `FTL ${p.ftl}`, p.ltl && `LTL ${p.ltl}`].filter(Boolean).join(" · "),
       away: until ? `away until ${until}` : from ? `away from ${from}` : "",
       notCovered: p.uncovered > 0 ? `no cover on ${jobs(p.uncovered)}` : "",
-      href: hasOwn(p) ? managersHref({ scope: null, signal: null, person: p.handledBy || NOBODY }) : null,
+      href: hasOwn(p) ? managersHref({ scope: null, signal: null, person: p.key }) : null,
     };
   });
 }

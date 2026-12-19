@@ -5,7 +5,7 @@ import { consignmentRepository } from "../../repositories/consignment.repository
 import { truckingConsignmentTable, truckingLegTable, truckingTripTable, type NewTruckingConsignmentRecord, type NewTruckingTripRecord } from "../../schemas/truckingConsignment.schema";
 import { truckingExceptionTable } from "../../schemas/avizace.schema";
 import { truckingOutboxTable, type NewTruckingOutboxRecord } from "../../schemas/truckingOutbox.schema";
-import { STALE_PENDING_MINUTES } from "../../lib/outboxPayload";
+import { STALE_PENDING_MINUTES } from "../../lib/managersLimits";
 
 // The worklist's search and its "in work" read against the trucking database (Test Council S9-05, S9-06): the unit
 // tests stand in for the repository, so only this proves the SQL - the accent folding, the job's digits, the LIKE

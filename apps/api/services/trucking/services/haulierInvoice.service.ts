@@ -103,7 +103,7 @@ import { isManager, requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { screeningsOf } from "./screeningRead";
 import { screeningStop, type ScreeningRead } from "../lib/haulierScreening";
-import { SETTLED_DAYS } from "../lib/managersMoney";
+import { SETTLED_DAYS } from "../lib/managersLimits";
 import { toProfile } from "./haulier.service";
 import { deliverDue } from "./truckingOutbox.service";
 

@@ -4,6 +4,7 @@ import type { TruckingManagersMoney, TruckingMoneyFigure, TruckingMoneySignal } 
 import { amountsText } from "@/lib/amounts";
 import { formatDate } from "@/lib/date";
 import { managersHref } from "./cockpit";
+import { limitText, nth, workingDays, type Limits, type LimitText } from "./limits";
 
 // What Trucking → Managers → Money says and where it leads (Council Outlay 16, step 5). Which money needs someone, and
 // how urgently, is the server's to say (apps/api trucking/lib/managersMoney); this names it. An amount is never added
@@ -11,24 +12,49 @@ import { managersHref } from "./cockpit";
 
 export type MoneyFamily = CockpitSignalFamily & { key: TruckingMoneySignal };
 
-const family = (key: TruckingMoneySignal, label: string, hint: string): MoneyFamily => ({ key, kinds: [key], label, hint });
+interface Family {
+  key: TruckingMoneySignal;
+  label: LimitText;
+  hint: LimitText;
+}
+const family = (key: TruckingMoneySignal, label: LimitText, hint: LimitText): Family => ({ key, label, hint });
 
 /** The signal tiles: what we pay the hauliers, what is owed back, what we charge on, then the books. */
-export const MONEY_SIGNALS: readonly MoneyFamily[] = [
+const FAMILIES: readonly Family[] = [
   family("overdue", "Haulier invoices overdue", "Approved, not paid, and past our due date. With VAT"),
-  family("dueSoon", "Due within 7 days", "Approved, not paid, and due today or in the next 7 days. With VAT"),
+  family("dueSoon", { soon: "Due soon", text: (l) => `Due within ${l.dueSoonDays} days` }, { soon: "Approved, not paid, and due soon. With VAT", text: (l) => `Approved, not paid, and due today or in the next ${l.dueSoonDays} days. With VAT` }),
   family("blocked", "Blocked", "The haulier is an unreliable VAT payer, or the account is not one published in the VAT register: nobody can approve the invoice until that is put right. With VAT"),
-  family("toApprove", "Invoices to approve", "Haulier invoices and credit notes a manager has not decided for 2 working days, or due within 3. They are decided on the invoice. With VAT; a credit note takes off"),
-  family("creditOwed", "Credit owed back", "A haulier owes us a credit note on an invoice approved more than 14 days ago; urgent at once when the invoice is already paid. Without VAT"),
-  family("exceptionCharged", "Charged, exception still open", "An exception charged to the customer a working day ago or more and not closed: it keeps the consignment from Ready to bill. Without VAT"),
-  family("repriced", "Price changed after the order", "A manager changed a haulier's price in the last 7 days, after the transport order went out"),
-  family("internalMonth", "Internal months", "An internal billing month over and not closed by the 3rd working day of the next one, or a month with charges no Internal tariff priced. Without VAT"),
-  family("monthEnd", "Month-end to accrue", "In the last 3 and the first 3 working days of a month: what the hauliers will still invoice for it, until the month is closed. Without VAT"),
-  family("notInPohoda", "Not in Pohoda", "Haulier invoices and credit notes approved 2 working days ago or more that went to Pohoda neither in an export nor by hand. With VAT"),
+  family("toApprove", "Invoices to approve", {
+    soon: "Haulier invoices and credit notes a manager has not decided. With VAT; a credit note takes off",
+    text: (l) => `Haulier invoices and credit notes a manager has not decided for ${workingDays(l.invoiceWaitsDays)}, or due within ${l.invoiceDueDays}. They are decided on the invoice. With VAT; a credit note takes off`,
+  }),
+  family("creditOwed", "Credit owed back", {
+    soon: "A haulier owes us a credit note on an approved invoice. Without VAT",
+    text: (l) => `A haulier owes us a credit note on an invoice approved more than ${l.creditOwedDays} days ago; urgent at once when the invoice is already paid. Without VAT`,
+  }),
+  family("exceptionCharged", "Charged, exception still open", {
+    soon: "An exception charged to the customer and not closed. Without VAT",
+    text: (l) => `An exception charged to the customer ${workingDays(l.exceptionChargedDays)} ago or more and not closed: it keeps the consignment from Ready to bill. Without VAT`,
+  }),
+  family("repriced", "Price changed after the order", { soon: "A manager changed a haulier's price after the transport order went out", text: (l) => `A manager changed a haulier's price in the last ${l.repricedDays} days, after the transport order went out` }),
+  family("internalMonth", "Internal months", {
+    soon: "An internal billing month over and not closed, or with charges no Internal tariff priced. Without VAT",
+    text: (l) => `An internal billing month over and not closed by the ${nth(l.monthCloseDay)} working day of the next one, or a month with charges no Internal tariff priced. Without VAT`,
+  }),
+  family("monthEnd", "Month-end to accrue", {
+    soon: "Around the end of a month: what the hauliers will still invoice for it. Without VAT",
+    text: (l) => `In the last ${l.monthEndDays} and the first ${l.monthEndDays} working days of a month: what the hauliers will still invoice for it, until the month is closed. Without VAT`,
+  }),
+  family("notInPohoda", "Not in Pohoda", {
+    soon: "Approved haulier invoices and credit notes that went to Pohoda neither in an export nor by hand. With VAT",
+    text: (l) => `Haulier invoices and credit notes approved ${workingDays(l.pohodaDays)} ago or more that went to Pohoda neither in an export nor by hand. With VAT`,
+  }),
 ];
 
+export const moneySignals = (limits?: Limits | null): MoneyFamily[] => FAMILIES.map(({ key, label, hint }) => ({ key, kinds: [key], label: limitText(label, limits), hint: limitText(hint, limits) }));
+
 /** The tile ?signal= names; null for none, or an unknown one. */
-export const moneySignalOf = (param: string | null): MoneyFamily | null => MONEY_SIGNALS.find((f) => f.key === param) ?? null;
+export const moneySignalOf = (param: string | null, limits?: Limits | null): MoneyFamily | null => moneySignals(limits).find((f) => f.key === param) ?? null;
 
 /** What we pay a haulier is with VAT; what something costs, is owed back or is charged for, without (Owl Council 4, F9). */
 export type Vat = "with VAT" | "without VAT";

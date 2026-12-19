@@ -17,6 +17,8 @@ export const CONTACTS_KEPT_MONTHS = 12;
 /** After an exception or a claim of the job is closed its contacts stay this long: the insurer may still ask (Owl Council 4, K24). To be confirmed with the insurer. */
 export const CLAIM_KEPT_MONTHS = 12;
 export const PORTAL_IP_KEPT_MONTHS = 6;
+/** An update sent to the job: a copy of what the job has, kept to look back at (Owl Council 4, K34). */
+export const SENT_UPDATES_KEPT_MONTHS = 12;
 export const DOCUMENTS_KEPT_YEARS = 10;
 export const CONTACTS_SHOWN_DAYS = 14;
 
@@ -133,6 +135,7 @@ export const RETENTION_LINES: readonly string[] = [
   `Stop contacts, the delivery notice's contact and the driver's name and phone: ${CONTACTS_KEPT_MONTHS} months after the delivery, then removed from the booking, the trip and their history.`,
   `Of a job with an open delivery exception or claim they stay until it is closed, and ${CLAIM_KEPT_MONTHS} months after that.`,
   `The IP address and browser of a haulier portal login: ${PORTAL_IP_KEPT_MONTHS} months.`,
+  `Updates sent to the jobs (dates, costs, stamps): ${SENT_UPDATES_KEPT_MONTHS} months after they were sent. One that failed stays until it is sent again.`,
   `Transport orders, CMR, PODs (Trucking's copy and the job's) and haulier invoices: ${DOCUMENTS_KEPT_YEARS} years, as evidence and accounting records.`,
   `A haulier sees a stop's contacts only until ${CONTACTS_SHOWN_DAYS} days after the delivery.`,
 ];

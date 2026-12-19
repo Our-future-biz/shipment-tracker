@@ -19,15 +19,15 @@ import { useTruckingManagersTeam } from "@/hooks/useTruckingManagersTeam";
 import type { HandOverResult } from "@/hooks/useShipmentManagerActions";
 import { formatDate } from "@/lib/date";
 import { handOverToast, nudgeToast, type ActionToast } from "@/lib/managerActions";
-import { personName } from "@/lib/personNames";
+
 import { useToast } from "@/lib/toast";
 import { LINK, REF } from "@/styles/ui";
 import { TruckingStatusChip } from "../../_components/TruckingStatusChip";
 import { CONSIGNMENT_STATUS_CHIP, consignmentHref } from "../../_lib/consignments";
 import { dash } from "../../_lib/format";
-import { LIST_TILES, NOBODY, SIGNAL_FAMILIES, cardShown, listHref, managersHref, personOf, scopeOf, signalFigure, signalOf, customerOf, type SignalFamily } from "../_lib/cockpit";
+import { cardShown, listHref, listTiles, managersHref, personOf, scopeOf, signalFamilies, signalFigure, signalOf, customerOf, whoText, type SignalFamily } from "../_lib/cockpit";
 import { customerFigures, customerName } from "../_lib/customers";
-import { CockpitNotes, HubMissing } from "./CockpitNotes";
+import { CockpitNotes, HubMissing, StuckJobs } from "./CockpitNotes";
 import { CustomerSelect, WorstCustomers } from "./CustomerParts";
 import { JobMenu, type RowWithPeople } from "./JobMenu";
 
@@ -156,9 +156,9 @@ export function TruckingCockpit() {
   const signal = signalOf(searchParams.get("signal"));
   const person = personOf(searchParams.get("person"));
   const customer = customerOf(searchParams.get("customer"));
-  const who = person && (person === NOBODY ? "Nobody" : personName(person, names));
   const go = (next: Partial<Parameters<typeof managersHref>[0]>) => router.replace(managersHref({ scope, signal: signal?.key ?? null, person, customer, ...next }), { scroll: false });
   const { cockpit, cardsLoading, isLoading, isError } = useTruckingManagersCockpit(scope, signal?.key ?? null, person, customer);
+  const who = whoText(person, cockpit, names);
   const customers = cockpit?.customers ?? [];
   const chosen = customers.find((c) => c.id === customer);
   const customerLabel = customer && (cockpit ? customerName(customers, customer) : "one customer");
@@ -190,12 +190,13 @@ export function TruckingCockpit() {
         {cockpit && <span className="text-xs text-slate-500">Updated {PRAGUE_TIME.format(new Date(cockpit.asOf))} · Prague time</span>}
       </div>
 
+      {!!cockpit?.stuckJobs?.length && <StuckJobs jobs={cockpit.stuckJobs} />}
       {!!cockpit?.ltlWithoutHub && <HubMissing waiting={cockpit.ltlWithoutHub} narrowed={!!only} />}
 
       <div className="flex flex-col gap-2">
         <TileGroup label="Lists" title="Each opens the Consignments list at what it counts">
           <CockpitTiles
-            tiles={LIST_TILES.map((t) => ({
+            tiles={listTiles(cockpit?.limits).map((t) => ({
               key: t.key,
               label: t.label,
               value: tileValue(cockpit, state, (c) => String(c.lists[t.key])),
@@ -206,7 +207,7 @@ export function TruckingCockpit() {
         </TileGroup>
         <TileGroup label="Signals" title="Each narrows the two cards to the consignments it counts">
           <div className="flex items-center gap-2 flex-wrap">
-            {SIGNAL_FAMILIES.map((f) => (
+            {signalFamilies(cockpit?.limits).map((f) => (
               <SignalTile
                 key={f.key}
                 family={f}

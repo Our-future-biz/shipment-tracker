@@ -4,6 +4,7 @@ import { namesOf } from "@/lib/personNames";
 import { handOverJobs, handOverLabel, handOverNote, teamRows, uncoveredText } from "./team";
 
 const person = (over: Partial<TruckingTeamPerson> = {}): TruckingTeamPerson => ({
+  key: "u-jana",
   handledBy: "jana@firma.cz",
   isUser: true,
   consignments: 3,
@@ -31,8 +32,8 @@ const row = (over: Partial<TruckingTeamPerson> = {}) => teamRows([person(over)],
 
 describe("a row of the Team tab", () => {
   it("is called by name and opens the Cockpit narrowed to the person, nobody too", () => {
-    expect(row()).toMatchObject({ key: "jana@firma.cz", name: "Jana Malá", scopes: "FTL 2 · LTL 1", href: "/trucking/managers?person=jana%40firma.cz" });
-    expect(row({ handledBy: "", isUser: null, ltl: 0 })).toMatchObject({ key: "nobody", name: "Nobody", nobody: true, scopes: "FTL 2", href: "/trucking/managers?person=nobody" });
+    expect(row()).toMatchObject({ name: "Jana Malá", scopes: "FTL 2 · LTL 1", href: "/trucking/managers?person=u-jana" });
+    expect(row({ key: "nobody", handledBy: "", isUser: null, ltl: 0 })).toMatchObject({ key: "nobody", name: "Nobody", nobody: true, scopes: "FTL 2", href: "/trucking/managers?person=nobody" });
   });
 
   it("leads nowhere for who only stands in as a Holiday Cover", () => {

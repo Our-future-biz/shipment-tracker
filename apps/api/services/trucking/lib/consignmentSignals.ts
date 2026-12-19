@@ -24,6 +24,7 @@ import {
   marginRefusedText,
 } from "./consignmentRules";
 import { QUOTE_PRICE_NOTE } from "./fuelAtBooking";
+import { CUSTOMER_UNTOLD_URGENT_WORKING_DAYS, DAMAGE_URGENT_WORKING_DAYS, DELIVERY_UNSTAMPED_FROM, EXCEPTION_ATTENTION_WORKING_DAYS, EXCEPTION_URGENT_WORKING_DAYS, EXPRESS_NOT_CONFIRMED_FROM, HUB_ONWARD_WORKING_DAYS, MARGIN_URGENT_WORKING_DAYS, NOT_GATED_IN_HOURS, NO_PROMISE_WORKING_DAYS, POD_CHECK_ATTENTION_WORKING_DAYS, POD_CHECK_URGENT_WORKING_DAYS, POD_MISSING_URGENT_WORKING_DAYS, RUN_NO_SHOW_FROM, SLOT_MISSED_URGENT_MINUTES } from "./managersLimits";
 
 // What is wrong with a consignment now: ONE rule, read by everyone who says it (Council Outlay 16,
 // step 1). The Consignments list and the consignment's page show every signal's text as "Needs
@@ -118,40 +119,6 @@ export const shownOnShipments = (s: ConsignmentSignal): s is TruckingIssue => SH
 
 /** How Needs attention starts what the customer is still to be told (apps/web trucking/_lib/customerTold). */
 export const CUSTOMER_NOT_TOLD = "Customer not told: ";
-
-/** A margin nobody answered for so long is URGENT (Owl Council 4, K8). */
-const MARGIN_URGENT_WORKING_DAYS = 1;
-
-// The exceptions' clocks count working days (D8): one recorded on a Friday evening is not URGENT on Sunday.
-/** An exception not decided needs attention from this many working days after it was recorded… */
-export const EXCEPTION_ATTENTION_WORKING_DAYS = 1;
-/** …and is URGENT from this many. A decided one not closed needs attention after 1 working day from the decision, never urgent. */
-export const EXCEPTION_URGENT_WORKING_DAYS = 2;
-/** Damage, a shortage or a refusal needs attention at once, and is URGENT from this many working days: the haulier must be told in time. */
-export const DAMAGE_URGENT_WORKING_DAYS = 1;
-/** POD missing turns URGENT this many working days after the delivery (it holds the job's Billing). */
-export const POD_MISSING_URGENT_WORKING_DAYS = 5;
-
-/** A POD nobody checked is a manager's from this many working days after it came in, and URGENT from the second (D12). */
-export const POD_CHECK_ATTENTION_WORKING_DAYS = 1;
-export const POD_CHECK_URGENT_WORKING_DAYS = 3;
-/** A delivery promised today and not stamped is asked about from this Prague minute, 15:00 (D9). */
-export const DELIVERY_UNSTAMPED_FROM = 15 * 60;
-/** LTL goods at our warehouse with no onward trip are asked about this many working days before the promised day (D11). */
-export const HUB_ONWARD_WORKING_DAYS = 2;
-/** Goods picked up this many working days ago with no promised day can never turn Late. The day can be given only before the pick-up, so it is asked for then too. */
-export const NO_PROMISE_WORKING_DAYS = 2;
-/** An Express pick-up of the next working day, not confirmed by this Prague minute (12:00), is URGENT: there is no day to lose. */
-export const EXPRESS_NOT_CONFIRMED_FROM = 12 * 60;
-
-/** A delivery slot that ended with no delivery needs attention at once, and is URGENT after this many minutes (Owl Council 4, K16). */
-export const SLOT_MISSED_URGENT_MINUTES = 60;
-
-/** Minutes since midnight from which goods with no loading hour, on a pick-up run that has left, are asked about. */
-const RUN_NO_SHOW_FROM = 16 * 60;
-
-/** A pick-up run at our warehouse whose goods have no gate-in is asked about from this many hours after it arrived (Owl Council 4, F3), and is URGENT from the next working day. */
-export const NOT_GATED_IN_HOURS = 2;
 
 /** The day and the moment the rules judge by, and the company's own holidays (beyond the statutory ones). */
 export interface SignalClock {
@@ -598,7 +565,7 @@ export function consignmentSignals(c: SignalFacts, clock: SignalClock): Consignm
   const tell = customerToTell(c, today, day.minutes);
   if (tell.length) {
     const first = tell.map((t) => t.since).sort()[0]!;
-    out.push({ kind: "customer_untold", text: `${CUSTOMER_NOT_TOLD}${toTellText(tell)}`, urgent: workingDaysSince(first, today, clock.holidays) >= 1, since: first, tell: tell.map(({ key, text }) => ({ key, text })) });
+    out.push({ kind: "customer_untold", text: `${CUSTOMER_NOT_TOLD}${toTellText(tell)}`, urgent: workingDaysSince(first, today, clock.holidays) >= CUSTOMER_UNTOLD_URGENT_WORKING_DAYS, since: first, tell: tell.map(({ key, text }) => ({ key, text })) });
   }
   out.push(...runSignals(c, day, clock, late));
   // Given by the service level, and only before the pick-up (the edit refuses it after).

@@ -1,5 +1,6 @@
 import { api } from "encore.dev/api";
 import log from "encore.dev/log";
+import { runWatched } from "../services/jobWatch.service";
 import { clearPersonalData } from "../services/retention.service";
 
 // Called by the trucking-retention cron job (cloud deployments) once a day: takes out personal data
@@ -7,8 +8,12 @@ import { clearPersonalData } from "../services/retention.service";
 export const _cronTruckingRetention = api(
   { expose: false, method: "POST", path: "/trucking/cron/retention" },
   async (): Promise<void> => {
-    const runs = await clearPersonalData();
-    const total = [...runs.values()].reduce((n, r) => n + r.consignments + r.trips + r.events + r.sessions, 0);
-    if (total) log.info("trucking retention: personal data removed", { companies: runs.size, total });
+    await runWatched("retention", async () => {
+      const missed: string[] = [];
+      const runs = await clearPersonalData(undefined, undefined, undefined, missed);
+      const total = [...runs.values()].reduce((n, r) => n + r.consignments + r.trips + r.events + r.sessions, 0);
+      if (total) log.info("trucking retention: personal data removed", { companies: runs.size, total });
+      if (missed.length) throw new Error(`not done for ${new Set(missed).size} of the companies`);
+    });
   },
 );

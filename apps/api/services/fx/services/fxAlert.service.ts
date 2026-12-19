@@ -1,5 +1,6 @@
 import log from "encore.dev/log";
 import { auth } from "~encore/clients";
+import { adminRecipientGroups } from "../../../lib/adminRecipients";
 import { sendEmail } from "../../../lib/email";
 import { fxAlertRepository } from "../repositories/fxAlert.repository";
 import { cnbRateRepository } from "../repositories/cnbRate.repository";
@@ -14,24 +15,8 @@ function czDate(iso: string | null): string {
 }
 
 /**
- * Who is written to, one To list per message: the admins of one company each, and the superadmins
- * (who work for every company) in a message of their own. One list over every company would show
- * each tenant's admins the addresses of every other tenant's.
- */
-export function recipientGroups(admins: { email: string; companyId: string; role: string }[]): string[][] {
-  const groups = new Map<string, string[]>();
-  for (const a of admins) {
-    const key = a.role === "superadmin" ? "superadmin" : `company:${a.companyId}`;
-    const list = groups.get(key) ?? [];
-    list.push(a.email);
-    groups.set(key, list);
-  }
-  return [...groups.values()];
-}
-
-/**
  * Reports a fixing still missing after the last pull: an alert under the bell for admins
- * and one e-mail to each company's admins (see recipientGroups). Raising it twice for the
+ * and one e-mail to each company's admins (see adminRecipientGroups). Raising it twice for the
  * same day does nothing.
  */
 export async function raiseMissingFixing(fixingDate: string, reason: string): Promise<void> {
@@ -42,7 +27,7 @@ export async function raiseMissingFixing(fixingDate: string, reason: string): Pr
   const latest = await cnbRateRepository.latestValidDate();
   let groups: string[][] = [];
   try {
-    groups = recipientGroups((await auth.adminContacts()).admins);
+    groups = adminRecipientGroups((await auth.adminContacts()).admins);
   } catch (err) {
     log.error(err, "fx: could not load admin e-mails for the alert");
   }

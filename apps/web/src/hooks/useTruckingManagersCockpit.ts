@@ -6,6 +6,7 @@ import type { interfaces } from "@/lib/api";
 import { truckingKeys } from "./truckingKeys";
 
 export type TruckingManagersCockpit = interfaces.TruckingManagersCockpit;
+export type TruckingStuckJob = interfaces.TruckingStuckJob;
 export type TruckingCockpitRow = interfaces.TruckingCockpitRow;
 export type TruckingCockpitSignal = interfaces.TruckingCockpitSignal;
 export type TruckingCockpitCustomer = interfaces.TruckingCockpitCustomer;

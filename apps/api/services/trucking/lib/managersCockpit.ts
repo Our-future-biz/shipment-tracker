@@ -4,6 +4,7 @@ import { personEmail } from "../../../lib/cockpitPeopleRules";
 import type { ConsignmentListItem, HaulierListItem } from "../interfaces/interfaces";
 import type { TruckingCockpitCustomer, TruckingCockpitHauliers, TruckingCockpitList, TruckingCockpitRow, TruckingCockpitSignal, TruckingCockpitSignals } from "../interfaces/managers.interfaces";
 import type { ConsignmentSignal, ConsignmentSignalKind } from "./consignmentSignals";
+import { EXPIRING_DAYS } from "./managersLimits";
 
 // Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2): the consignments in work that need
 // someone, in two cards. What is wrong and whether it is urgent is the one rule's to say
@@ -80,9 +81,8 @@ export interface JudgedConsignment {
 /** Booked and not yet ready to bill: somebody has to answer for it. */
 export const isLive = (i: Pick<ConsignmentListItem, "status">): boolean => i.status !== "READY_TO_BILL" && i.status !== "CANCELLED";
 
-/** The value of the person filter that asks for the jobs nobody handles. */
-export const NOBODY = "nobody";
-export const isHandledBy = (c: JudgedConsignment, person: string): boolean => !!c.people && (personEmail(c.people.handledBy) || NOBODY) === person;
+/** `email` in lower case; "" asks for the jobs nobody handles. One whose job is gone is nobody's to say. */
+export const isHandledBy = (c: JudgedConsignment, email: string): boolean => !!c.people && personEmail(c.people.handledBy) === email;
 
 /** Before every other urgent row. */
 const LEGAL_RANK = 5;
@@ -172,9 +172,6 @@ export function cockpitCards(consignments: readonly JudgedConsignment[], only: T
     attention: cockpitCard(rows.filter((r) => !r.urgent), COCKPIT_ROW_LIMIT, byPickup),
   };
 }
-
-/** Days ahead in which an ending insurance or licence is counted: the Hauliers tab's "Expiring in 30 days" chip. */
-const EXPIRING_DAYS = 30;
 
 type HaulierFacts = Pick<HaulierListItem, "customerId" | "issues" | "insuranceValidTo" | "licenceValidTo">;
 

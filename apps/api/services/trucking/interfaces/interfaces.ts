@@ -393,6 +393,8 @@ export interface RetentionRun {
   events: number;
   /** Portal logins whose IP address and browser were removed */
   sessions: number;
+  /** Updates sent to the jobs long ago, removed; left out by a run before they were (Owl Council 4, K34) */
+  updates?: number;
 }
 
 export interface RetentionState {

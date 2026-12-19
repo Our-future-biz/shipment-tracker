@@ -5,7 +5,7 @@ import { addDays } from "../../../lib/businessDate";
 import { isWorkingDay, roadDay } from "../../../lib/roadWork";
 import { isUuid } from "../../../lib/uuid";
 import type { TruckingBellNotice } from "../interfaces/interfaces";
-import { ANSWERED_SHOWN_DAYS } from "../lib/managersApprovals";
+import { ANSWERED_SHOWN_DAYS } from "../lib/managersLimits";
 import { answerEvents } from "../repositories/event.repository";
 import { BELL_REJECTED_DAYS, answerLines, bellLines, sellListLines, listsEnding } from "../lib/truckingBell";
 import { tariffRepository } from "../repositories/tariff.repository";

@@ -3,10 +3,10 @@ import Link from "next/link";
 import { CockpitLine, CockpitNote, NOTE_TONES } from "@/components/cockpit/CockpitLine";
 import { plural } from "@/components/cockpit/CockpitCard";
 import { notKnownText } from "@/components/cockpit/signals";
-import type { TruckingCockpitScope, TruckingManagersCockpit } from "@/hooks/useTruckingManagersCockpit";
+import type { TruckingCockpitScope, TruckingManagersCockpit, TruckingStuckJob } from "@/hooks/useTruckingManagersCockpit";
 import { consignmentHref } from "@/lib/truckingLinks";
 import { LINK, REF } from "@/styles/ui";
-import { managersHref } from "../_lib/cockpit";
+import { managersHref, stuckJobText } from "../_lib/cockpit";
 import { AuditLine } from "./AuditLine";
 import { ResultLine } from "./ResultLine";
 
@@ -31,7 +31,7 @@ const Figure = ({ label, value, href, hot, title }: { label: string; value: numb
 
 const hauliersHref = (view: string) => `/trucking?tab=hauliers&view=${view}`;
 
-function HauliersLine({ hauliers: h, both }: { hauliers: NonNullable<TruckingManagersCockpit["hauliers"]>; both: string }) {
+function HauliersLine({ hauliers: h, expiringDays, both }: { hauliers: NonNullable<TruckingManagersCockpit["hauliers"]>; expiringDays: number; both: string }) {
   return (
     <CockpitLine label={`Hauliers${both}`}>
       <Figure label="Waiting for approval" value={h.waitingApproval} href={managersHref({ tab: "approvals", scope: null, signal: null })} hot title="What a manager can answer now on the Approvals tab: a profile, a change to one, or a new company" />
@@ -42,7 +42,7 @@ function HauliersLine({ hauliers: h, both }: { hauliers: NonNullable<TruckingMan
           {plural(h.blockedOpenTrips, "open job")} still with a blocked haulier
         </Link>
       )}
-      <Figure label="Insurance or licence ending within 30 days" value={h.expiring} href={hauliersHref("expiring")} hot />
+      <Figure label={`Insurance or licence ending within ${expiringDays} days`} value={h.expiring} href={hauliersHref("expiring")} hot />
     </CockpitLine>
   );
 }
@@ -121,6 +121,20 @@ function HealthLine({ health, setupToDo, both }: Pick<TruckingManagersCockpit, "
   return <CockpitNote tone={health?.failed ? NOTE_TONES.red : NOTE_TONES.amber}>{parts}</CockpitNote>;
 }
 
+/** Above the tiles: a scheduled job that stopped does its work for nobody, and nobody would notice (Owl Council 4, K35). */
+export function StuckJobs({ jobs }: { jobs: readonly TruckingStuckJob[] }) {
+  return (
+    <CockpitNote tone={NOTE_TONES.red}>
+      <ul className="m-0 list-none p-0">
+        {jobs.map((j) => (
+          <li key={j.key}>{stuckJobText(j)}</li>
+        ))}
+      </ul>
+      <span>Tell whoever looks after the app.</span>
+    </CockpitNote>
+  );
+}
+
 /** Above the tiles: without our warehouse's address no groupage run can be planned at all. */
 export function HubMissing({ waiting, narrowed }: { waiting: number; narrowed: boolean }) {
   return (
@@ -145,7 +159,7 @@ export function CockpitNotes({ cockpit, scope, narrowed }: { cockpit: TruckingMa
   return (
     <div className="flex flex-col gap-2">
       {cockpit.away && <AwayLine away={cockpit.away} both={ofScope ? ` (${ofScope})` : ""} />}
-      {cockpit.hauliers && <HauliersLine hauliers={cockpit.hauliers} both={both} />}
+      {cockpit.hauliers && <HauliersLine hauliers={cockpit.hauliers} expiringDays={cockpit.limits.expiringDays} both={both} />}
       {(cockpit.screening || cockpit.coverUnchecked > 0) && <ComplianceLine screening={cockpit.screening} coverUnchecked={cockpit.coverUnchecked} />}
       <HealthLine health={cockpit.health} setupToDo={cockpit.setupToDo} both={both} />
       <ResultLine both={both} />

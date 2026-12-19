@@ -1,0 +1,3 @@
+CREATE INDEX "trucking_consignment_delivered_idx" ON "trucking_consignment" USING btree ("company_id","delivered_at") WHERE deleted_at IS NULL;--> statement-breakpoint
+CREATE INDEX "trucking_trip_open_idx" ON "trucking_trip" USING btree ("company_id","planned_pickup_date") WHERE status NOT IN ('DONE', 'CANCELLED') AND deleted_at IS NULL;--> statement-breakpoint
+CREATE INDEX "trucking_trip_charged_idx" ON "trucking_trip" USING btree ("company_id",(charges->>'consignmentId')) WHERE charges IS NOT NULL;

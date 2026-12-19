@@ -4,15 +4,10 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { workingDaysSince } from "../../../lib/workingDays";
 import { consignmentIssues, inPlay, shownTrip, truckingShipmentFacts } from "../lib/operationsFacts";
-import {
-  DAMAGE_URGENT_WORKING_DAYS,
-  EXCEPTION_ATTENTION_WORKING_DAYS,
-  EXCEPTION_URGENT_WORKING_DAYS,
-  POD_MISSING_URGENT_WORKING_DAYS,
-  type SignalClock,
-} from "../lib/consignmentSignals";
+import { type SignalClock } from "../lib/consignmentSignals";
 import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { TruckingExceptionRecord } from "../schemas/avizace.schema";
+import { DAMAGE_URGENT_WORKING_DAYS, EXCEPTION_ATTENTION_WORKING_DAYS, EXCEPTION_URGENT_WORKING_DAYS, POD_MISSING_URGENT_WORKING_DAYS } from "../lib/managersLimits";
 
 // Shipments → Managers, step 5: Trucking's own judgement of a job's consignments - the haulier and
 // pick-up rules of the Consignments list, the open delivery exceptions, POD missing in working days -

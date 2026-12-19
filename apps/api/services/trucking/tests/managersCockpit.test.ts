@@ -65,9 +65,9 @@ describe("a job nobody handles (F5)", () => {
     expect(cockpitCards([judged("F", [signal("late", true)])]).urgent.rows[0]).toMatchObject({ handledBy: null, holidayCover: null });
   });
 
-  it("is found by the word nobody, anybody else by their e-mail", () => {
+  it("is found by no e-mail, anybody else by their e-mail", () => {
     const all = [on("A", ""), on("B", "Jana@firma.cz"), on("C", null)];
-    expect(all.filter((c) => isHandledBy(c, "nobody")).map((c) => c.item.ref)).toEqual(["A"]);
+    expect(all.filter((c) => isHandledBy(c, "")).map((c) => c.item.ref)).toEqual(["A"]);
     expect(all.filter((c) => isHandledBy(c, "jana@firma.cz")).map((c) => c.item.ref)).toEqual(["B"]);
   });
 });

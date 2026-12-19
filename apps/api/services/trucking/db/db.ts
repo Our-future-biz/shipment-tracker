@@ -27,7 +27,7 @@ export const DB = new SQLDatabase("trucking", {
   migrations: { path: "migrations", source: "drizzle" },
 });
 
-const pool = servicePool(DB.connectionString);
+const pool = servicePool(DB.connectionString, { compileQueries: false });
 
 export const db = drizzle(pool, {
   schema: {

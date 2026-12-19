@@ -17,6 +17,7 @@ import { cleanReason } from "./consignmentRules";
 import { formatDate, formatNumber } from "./docFormat";
 import { roundToStep } from "./rateEngine";
 import { isManager } from "./roles";
+import { SECOND_MANAGER_ABOVE_CZK } from "./managersLimits";
 
 // Phase 6 part A rules: when a delivery needs an avizace and the text prepared for it, what a
 // recorded avizace and a delivery exception must look like, what a decision needs, the waiting
@@ -137,7 +138,8 @@ export function avizaceWarnings(consignments: Pick<TruckingConsignmentRecord, "r
 // ---- POD missing ---------------------------------------------------------------------------------
 
 // The rule lives in consignmentRules, where Needs attention uses it too (one rule for the chip, the KPI and Needs attention).
-export { POD_MISSING_WORKING_DAYS, podMissing } from "./consignmentRules";
+export { POD_MISSING_WORKING_DAYS } from "./managersLimits";
+export { podMissing } from "./consignmentRules";
 
 // ---- delivery exceptions -------------------------------------------------------------------------
 
@@ -283,9 +285,6 @@ export interface ExceptionProposal {
   decision?: CleanDecision;
   extra?: number;
 }
-
-/** Absorbing a cost, or paying a haulier extra, above this takes a second manager (Owl Council 4, K21). */
-export const SECOND_MANAGER_ABOVE_CZK = 2_000;
 
 /** Whether an amount is above the limit; an EUR amount with no ČNB rate to tell by is. */
 export const aboveSecondLimit = (amount: number, currency: "CZK" | "EUR", eurRate: number | null): boolean =>

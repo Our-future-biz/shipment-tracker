@@ -12,7 +12,7 @@ interface TruckingManagersCockpitRequest {
   scope?: Query<string>;
   /** A signal tile: the two cards hold only its rows. The tiles are counted as without it. */
   signal?: Query<string>;
-  /** Only the consignments of the jobs this e-mail is the Handled By of; "nobody" for those nobody handles */
+  /** Only the consignments of the jobs this person is the Handled By of: their key on the Team tab (their user id), never an e-mail; "nobody" for those nobody handles */
   person?: Query<string>;
   /** Only this customer's consignments (its Customer Database id) */
   customer?: Query<string>;

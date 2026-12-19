@@ -91,6 +91,22 @@ class TruckingOutboxRepository extends OutboxRepository<typeof truckingOutboxTab
       .orderBy(desc(failed), asc(c.ref));
   }
 
+  /**
+   * Removes at most `limit` of the company's updates sent before `before`; answers how many. One of a job that still has
+   * an update failed or waiting stays: it tells "Send again" that a newer value went out (OutboxRepository cancelSuperseded).
+   */
+  async removeSent(companyId: string, before: Date, limit: number): Promise<number> {
+    const { rowCount } = await db.execute(sql`
+      DELETE FROM trucking_outbox WHERE id IN (
+        SELECT s.id FROM trucking_outbox s
+        WHERE s.company_id = ${companyId} AND s.status = 'sent' AND s.sent_at < ${before.toISOString()}
+          AND NOT EXISTS (
+            SELECT 1 FROM trucking_outbox u
+            WHERE u.company_id = s.company_id AND u.shipment_id = s.shipment_id AND u.status IN ('pending', 'failed') AND u.deleted_at IS NULL)
+        LIMIT ${limit})`);
+    return rowCount ?? 0;
+  }
+
   /** A deleted job: everything still owed to it (pending or failed) is cancelled. */
   async cancelForShipment(tx: Tx, companyId: string, shipmentId: string, why: string): Promise<number> {
     const rows = await tx

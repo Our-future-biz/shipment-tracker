@@ -4,7 +4,7 @@ import type { Actor } from "../../../lib/rbac";
 import type { TruckingBankHold, TruckingHaulierSignal, TruckingManagersHauliers } from "../interfaces/managers.interfaces";
 import { czHolidays } from "../lib/czHolidays";
 import { BANK_HOLD_DAYS, bankHoldUntil } from "../lib/haulierRules";
-import { fuelItems, GAP_DAYS, gapItems, haulierCards, haulierItem, laneDemand, listItem, nextFuelMonth, SCORE_DAYS, vatRunItem, type HaulierItem, type HaulierMarks } from "../lib/managersHauliers";
+import { fuelItems, gapItems, haulierCards, haulierItem, laneDemand, listItem, nextFuelMonth, vatRunItem, type HaulierItem, type HaulierMarks } from "../lib/managersHauliers";
 import { userName } from "../lib/users";
 import { listsEnding } from "../lib/truckingBell";
 import { haulierRepository } from "../repositories/haulier.repository";
@@ -16,6 +16,7 @@ import { vatRunRepository } from "../repositories/vatRun.repository";
 import { fuelIndexService } from "./fuelIndex.service";
 import { haulierService } from "./haulier.service";
 import { settingsService } from "./settings.service";
+import { GAP_DAYS, SCORE_DAYS, managersLimits } from "../lib/managersLimits";
 
 // Trucking → Managers, the Hauliers and prices tab (Council Outlay 16, step 6). READ ONLY. Each part is read on its own,
 // one after another (one manager must not hold the pool); one that fails is named in `notKnown` and is null on its
@@ -123,7 +124,7 @@ class TruckingManagersHauliersService {
       })
       .sort((a, b) => (b.unpaidInvoices ?? 0) - (a.unpaidInvoices ?? 0) || a.until.localeCompare(b.until));
 
-    return { asOf: now.toISOString(), today, ...haulierCards(items, only, unread), notScreened, bankHolds: profiles && bankHolds, notKnown };
+    return { asOf: now.toISOString(), limits: managersLimits(), today, ...haulierCards(items, only, unread), notScreened, bankHolds: profiles && bankHolds, notKnown };
   }
 
   /** The buy lists whose version ends soon with none after it, by the rule the customers' lists have. */

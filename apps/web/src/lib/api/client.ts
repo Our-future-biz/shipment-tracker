@@ -20414,8 +20414,61 @@ export namespace interfaces {
         href: string;
     }
 
+    /** The numbers the pages' hints say (lib/managersLimits): from when something needs attention, is URGENT, or is shown. */
+    export interface TruckingManagersLimits {
+      /** "14:00": the working day before a pick-up, from when it presses */
+      dayBeforeFrom: string;
+      noShowMinutes: number;
+      /** "15:00" */
+      deliveryUnstampedFrom: string;
+      slotUrgentMinutes: number;
+      customerUntoldUrgentDays: number;
+      podMissingDays: number;
+      podMissingUrgentDays: number;
+      podCheckDays: number;
+      podCheckUrgentDays: number;
+      exceptionUrgentDays: number;
+      soonDays: number;
+      expiringDays: number;
+      answeredDays: number;
+      invoiceWaitsDays: number;
+      invoiceDueDays: number;
+      notTouchedDays: number;
+      dueSoonDays: number;
+      creditOwedDays: number;
+      repricedDays: number;
+      exceptionChargedDays: number;
+      pohodaDays: number;
+      monthCloseDay: number;
+      monthEndDays: number;
+      endsUrgentDays: number;
+      endsSoonDays: number;
+      vatCheckDays: number;
+      fuelDays: number;
+      gapTimes: number;
+      gapDays: number;
+      scoreDays: number;
+      scoreAccepted: number;
+      scoreOnTime: number;
+      scoreLetDown: number;
+      scoreLeast: number;
+    }
+
+    /** A scheduled job of Trucking that has not finished when it should have (Owl Council 4, K35). */
+    export interface TruckingStuckJob {
+      key: string;
+      /** "The daily VAT register check" */
+      name: string;
+      /** What is not done meanwhile */
+      means: string;
+      /** Its last good run (ISO); null when it never finished one */
+      lastOkAt: string | null;
+    }
+
     export interface TruckingManagersApprovals {
         asOf: string;
+        /** The numbers the page's hints say */
+        limits: TruckingManagersLimits
         /** Each queue's rows; null when it could not be read (not known is not zero) */
         queues: Record<TruckingApprovalQueue, TruckingApprovalRow[] | null>;
         /** Waiting for a manager now, without what waits for something else first or is decided already */
@@ -20535,6 +20588,8 @@ export namespace interfaces {
     export interface TruckingManagersMoney {
       /** When it was worked out (ISO) */
       asOf: string;
+      /** The numbers the page's hints say */
+      limits: TruckingManagersLimits
       /** The Prague day it was judged by */
       today: string;
       /** The whole sums, whether they need someone now or not. Each null when it could not be read: not known is not zero. */
@@ -20625,6 +20680,8 @@ export namespace interfaces {
     export interface TruckingManagersHauliers {
       /** When it was worked out (ISO) */
       asOf: string;
+      /** The numbers the page's hints say */
+      limits: TruckingManagersLimits
       /** The Prague day it was judged by */
       today: string;
       /** Per tile: how many rows have the signal; null when its part could not be read */
@@ -20731,6 +20788,8 @@ export namespace interfaces {
      * consignments where nothing else is said. "" is nobody: a row of its own, and no person.
      */
     export interface TruckingTeamPerson {
+      /** Names them in the page address instead of the e-mail: their user id; "nobody" for the jobs nobody handles */
+      key: string
       /** The e-mail Handled By names, in lower case */
       handledBy: string
       /** Still a user of the company; null when the users could not be read */
@@ -20769,6 +20828,8 @@ export namespace interfaces {
     export interface TruckingManagersTeam {
       /** When it was worked out (ISO) */
       asOf: string
+      /** The numbers the page's hints say */
+      limits: TruckingManagersLimits
       /** The Prague day it was judged by */
       today: string
       /** The most consignments first, nobody after anyone with as many */
@@ -20809,6 +20870,8 @@ export namespace interfaces {
     export interface TruckingManagersCockpit {
         /** When it was worked out (ISO) */
         asOf: string
+        /** The numbers the page's hints say */
+        limits: TruckingManagersLimits
         /** The Prague day it was judged by */
         today: string
         lists: TruckingCockpitLists
@@ -20825,6 +20888,10 @@ export namespace interfaces {
         coverUnchecked: number
         /** False when the jobs' people could not be read: "nobody" is not counted */
         peopleKnown: boolean
+        /** The e-mail of the person it is narrowed to, named by their key; "" for nobody, null when not narrowed or not known */
+        person: string | null
+        /** The scheduled jobs that stopped, the whole app's; [] while all run */
+        stuckJobs: TruckingStuckJob[] | null
         /** Each null when it could not be read: not known is not zero */
         away: TruckingCockpitAway | null
         screening: TruckingCockpitScreening | null
@@ -34288,6 +34355,8 @@ export namespace interfaces {
         trips: number
         events: number
         sessions: number
+        /** Updates sent to the jobs long ago, removed */
+        updates?: number
     }
 
     export interface RetentionState {

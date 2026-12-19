@@ -4,10 +4,11 @@ import { shipments } from "~encore/clients";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { inTx } from "../db/db";
 import { retentionRepository } from "../repositories/retention.repository";
+import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
 import type { RetentionRun } from "../interfaces/interfaces";
 import { requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
-import { CLAIM_KEPT_MONTHS, CONTACTS_KEPT_MONTHS, PORTAL_IP_KEPT_MONTHS, avizaceWithoutContact, monthsBefore, returnedWithoutContact, scrubbedAdviceText, scrubbedPayload, withoutContact } from "../lib/retention";
+import { CLAIM_KEPT_MONTHS, CONTACTS_KEPT_MONTHS, PORTAL_IP_KEPT_MONTHS, SENT_UPDATES_KEPT_MONTHS, avizaceWithoutContact, monthsBefore, returnedWithoutContact, scrubbedAdviceText, scrubbedPayload, withoutContact } from "../lib/retention";
 import type { ContactRow } from "../repositories/retention.repository";
 
 // The retention job (Owl Council 3, C9 · D29 (a)): once a day (crons/truckingRetention) - and when a
@@ -16,15 +17,17 @@ import type { ContactRow } from "../repositories/retention.repository";
 //    finished 12 months ago, with their copies in the history and in the delivery notice sent to the job's timeline;
 //    kept while a delivery exception or a claim of the job is open, and 12 months after it was closed (Owl Council 4, K24);
 //  - the driver's name and phone of trips done with 12 months ago, and in their history;
-//  - the IP address and browser of portal logins 6 months old.
+//  - the IP address and browser of portal logins 6 months old;
+//  - the updates sent to the jobs 12 months ago (Owl Council 4, K34).
 // Documents (orders, CMR, PODs, invoices) are kept 10 years and are never touched here.
 
 const BATCH = 200;
+const UPDATES_BATCH = 5_000;
 /** The most jobs one call asks about */
 const JOBS_ASKED = 500;
 
 type Counts = Omit<RetentionRun, "at" | "by">;
-const zero = (): Counts => ({ consignments: 0, trips: 0, events: 0, sessions: 0 });
+const zero = (): Required<Counts> => ({ consignments: 0, trips: 0, events: 0, sessions: 0, updates: 0 });
 
 /** Of these jobs, those with a claim in their claims file open, or closed since `since`. */
 async function jobsWithClaims(companyId: string, jobs: string[], since: Date): Promise<string[]> {
@@ -50,9 +53,9 @@ const withoutContacts = (r: ContactRow): ContactRow => ({
  * Clears what is past its period - for one company (a manager's "Clear now"), or company by company for every company
  * with Trucking data (the daily job) - and records each company's run in its own table (trucking_retention_run), so a
  * company that never saved its settings has its run too. Every read and write is the
- * company's own. In the daily job a company that fails is logged and the next one is cleared all the same.
+ * company's own. In the daily job a company that fails is logged, added to `missed`, and the next one is cleared all the same.
  */
-export async function clearPersonalData(now: Date = new Date(), only: string | null = null, by = "the daily job"): Promise<Map<string, RetentionRun>> {
+export async function clearPersonalData(now: Date = new Date(), only: string | null = null, by = "the daily job", missed: string[] = []): Promise<Map<string, RetentionRun>> {
   const cut = monthsBefore(now, CONTACTS_KEPT_MONTHS);
   const keepSince = monthsBefore(now, CLAIM_KEPT_MONTHS);
   const runs = new Map<string, RetentionRun>();
@@ -62,6 +65,7 @@ export async function clearPersonalData(now: Date = new Date(), only: string | n
       const heldJobs = await jobsWithClaims(companyId, await retentionRepository.jobsToClear(companyId, cut, keepSince), keepSince).catch((err: unknown) => {
         if (only) throw APIError.unavailable("The claims of the jobs could not be read, so nothing was cleared: try again later");
         log.warn(err, "trucking retention: the claims were not read, the bookings wait for the next run", { companyId });
+        missed.push(companyId);
         return null;
       });
       // Bookings, a batch at a time (each batch in one transaction with its history). A booking the job has cleared is
@@ -116,11 +120,18 @@ export async function clearPersonalData(now: Date = new Date(), only: string | n
         if (trips.length < BATCH) break;
       }
 
+      for (;;) {
+        const removed = await truckingOutboxRepository.removeSent(companyId, monthsBefore(now, SENT_UPDATES_KEPT_MONTHS), UPDATES_BATCH);
+        n.updates += removed;
+        if (removed < UPDATES_BATCH) break;
+      }
+
       n.sessions += await retentionRepository.clearSessions(companyId, monthsBefore(now, PORTAL_IP_KEPT_MONTHS));
     } catch (err) {
       // A manager's "Clear now" says what went wrong; the daily job goes on with the next company.
       if (only) throw err;
       log.error(err, "trucking retention: a company's personal data could not be cleared", { companyId, ...n });
+      missed.push(companyId);
       continue;
     }
     const run: RetentionRun = { at: now.toISOString(), by, ...n };

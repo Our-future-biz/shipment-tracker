@@ -20,12 +20,14 @@ const of = (ref: string, people: Partial<JobPeople> | undefined, over: Partial<C
   ...(people && { people: { handledBy: "", holidayCover: "", ...people } }),
 });
 const team = (consignments: JudgedConsignment[], over: Partial<TeamReads> = {}) =>
-  teamOf({ consignments, inView: () => false, touched: new Map(), absences: [], userEmails: new Set([JANA, PETR]), ...over }, CLOCK);
+  teamOf({ consignments, inView: () => false, touched: new Map(), absences: [], userIds: new Map([[JANA, "u-jana"], [PETR, "u-petr"]]), ...over }, CLOCK);
 const absence = (over: Partial<AbsenceFact> = {}): AbsenceFact => ({ email: JANA, fromDate: "2026-11-16", toDate: "2026-11-20", hasCover: false, ...over });
 
 describe("whose a consignment is", () => {
   it("is the Handled By's of its job, read by e-mail; nobody's are a row of their own, after anyone with as many", () => {
     const { people } = team([of("A", { handledBy: "Jana@Firma.cz — Jana" }), of("B", { handledBy: JANA }, { scope: "LTL" }), of("C", {}), of("D", { handledBy: "old@firma.cz" })]);
+    // The address names them by their user id; who is no user by a code, never by the e-mail (Owl Council 4, K37).
+    expect(people.map((p) => p.key)).toEqual(["u-jana", expect.stringMatching(/^x-[0-9a-f]{16}$/), "nobody"]);
     expect(people.map((p) => [p.handledBy, p.consignments, p.ftl, p.ltl, p.isUser])).toEqual([
       [JANA, 2, 1, 1, true],
       ["old@firma.cz", 1, 1, 0, false],
@@ -105,7 +107,7 @@ describe("who is away", () => {
   it("is told with the jobs nobody covers: a cover who is no user covers nobody", () => {
     const absences = [absence()];
     expect(team(rows, { absences }).people).toMatchObject([{ handledBy: JANA, awayUntil: "2026-11-20", awayFrom: null, uncovered: 2 }, { handledBy: PETR, awayUntil: null, uncovered: 0 }, { handledBy: "gone@firma.cz" }]);
-    expect(awayUncovered(rows, { absences, userEmails: new Set([JANA, PETR]) }, CLOCK)).toEqual({ people: 1, jobs: 2 });
+    expect(awayUncovered(rows, { absences, userIds: new Map([[JANA, "u-jana"], [PETR, "u-petr"]]) }, CLOCK)).toEqual({ people: 1, jobs: 2 });
   });
 
   it("is told up to two working days ahead while the absence names no cover", () => {
@@ -120,6 +122,6 @@ describe("who is away", () => {
   });
 
   it("is not asked of a job with nothing in work", () => {
-    expect(awayUncovered([of("A", { handledBy: JANA }, { status: "CANCELLED" })], { absences: [absence()], userEmails: null }, CLOCK)).toEqual({ people: 0, jobs: 0 });
+    expect(awayUncovered([of("A", { handledBy: JANA }, { status: "CANCELLED" })], { absences: [absence()], userIds: null }, CLOCK)).toEqual({ people: 0, jobs: 0 });
   });
 });

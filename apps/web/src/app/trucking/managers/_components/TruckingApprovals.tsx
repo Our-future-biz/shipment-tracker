@@ -62,7 +62,7 @@ export function TruckingApprovals({ approvals, isLoading, isError }: TruckingApp
             onChange={(v) => setView(v as typeof view)}
             options={[
               { value: "waiting", label: `Waiting (${approvals.waiting})` },
-              { value: "answered", label: "Answered (30 days)" },
+              { value: "answered", label: `Answered (${approvals.limits.answeredDays} days)` },
             ]}
           />
         </div>
@@ -241,17 +241,17 @@ function AnswerDialog({ row, decline = false, onClose }: Answering & { onClose: 
 }
 
 function AnsweredList({ approvals }: { approvals: TruckingManagersApprovals }) {
-  const { answered } = approvals;
+  const { answered, limits } = approvals;
   return (
     <section className={`${CARD} overflow-hidden`}>
       <div className={CARD_BAR}>
-        <h2 className={`m-0 ${CARD_TITLE}`}>Answered in the last 30 days</h2>
+        <h2 className={`m-0 ${CARD_TITLE}`}>Answered in the last {limits.answeredDays} days</h2>
         <span className={HINT}>
           {answered && answered.length >= ANSWERED_MAX ? `The newest ${ANSWERED_MAX}; the rest is` : "Answers from before this list was kept are"} in each record&apos;s history, and counted on the Cockpit&apos;s Audit line
         </span>
       </div>
       {!answered?.length ? (
-        <p className={`${EMPTY_STATE} m-0 px-4 ${answered ? "" : "!text-red-600"}`}>{answered ? "No answers in the last 30 days." : "Could not load the answers."}</p>
+        <p className={`${EMPTY_STATE} m-0 px-4 ${answered ? "" : "!text-red-600"}`}>{answered ? `No answers in the last ${limits.answeredDays} days.` : "Could not load the answers."}</p>
       ) : (
         <div className="overflow-x-auto">
           <table className={`${TABLE} lg:min-w-[720px]`}>

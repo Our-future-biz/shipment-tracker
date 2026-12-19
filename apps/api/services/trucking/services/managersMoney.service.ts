@@ -6,27 +6,7 @@ import type { HaulierInvoice, JobHaulierInvoices } from "../interfaces/haulierIn
 import type { TruckingManagersMoney, TruckingMoneyAmount, TruckingMoneySignal } from "../interfaces/managers.interfaces";
 import { exceptionLineText } from "../lib/avizaceRules";
 import { czHolidays } from "../lib/czHolidays";
-import {
-  SETTLED_DAYS,
-  exceptionItem,
-  figureOf,
-  gross,
-  internalMonthItem,
-  invoiceItem,
-  isToPay,
-  jobInvoices,
-  moneyCards,
-  monthEndFigure,
-  monthEndItem,
-  monthEndOf,
-  notInPohoda,
-  pohodaItem,
-  repricedItem,
-  REPRICED_SHOWN_DAYS,
-  type MoneyDays,
-  type MoneyItem,
-  type PriceChange,
-} from "../lib/managersMoney";
+import { exceptionItem, figureOf, gross, internalMonthItem, invoiceItem, isToPay, jobInvoices, moneyCards, monthEndFigure, monthEndItem, monthEndOf, notInPohoda, pohodaItem, repricedItem, type MoneyDays, type MoneyItem, type PriceChange } from "../lib/managersMoney";
 import { accrualRows, monthBounds, unpricedRows } from "../lib/monthEnd";
 import { accrualMonthRepository } from "../repositories/accrualMonth.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
@@ -37,6 +17,7 @@ import { tripRepository } from "../repositories/trip.repository";
 import { haulierNames } from "./consignment.service";
 import { haulierInvoiceService } from "./haulierInvoice.service";
 import { internalMonthService } from "./internalMonth.service";
+import { REPRICED_SHOWN_DAYS, SETTLED_DAYS, managersLimits } from "../lib/managersLimits";
 
 // Trucking → Managers, the Money tab (Council Outlay 16, step 5): the money only Trucking knows about. READ ONLY. Each
 // part is read on its own, one after another (one manager must not hold the pool); one that fails is named in
@@ -117,6 +98,7 @@ class TruckingManagersMoneyService {
       figureOf(invoices.flatMap(({ differenceDecision: d, currency }) => (d?.action === action && new Date(d.at) >= monthStart ? [{ amount: d.amount, currency: d.currency ?? currency }] : [])));
     return {
       asOf: now.toISOString(),
+      limits: managersLimits(),
       today,
       figures: {
         toPay: invoices && figureOf(invoices.filter(isToPay).map(gross)),

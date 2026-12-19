@@ -13,12 +13,13 @@ import type {
   PreferredLaneInput,
   VettedFields,
 } from "../interfaces/interfaces";
+import { HAULIER_WARN_DAYS } from "./managersLimits";
 
 // Haulier profile rules: what a new profile starts with, the checks a save must pass, and the
 // issues (computed on read) that decide whether a haulier may be put on a trip.
 
 /** Days ahead in which an expiring insurance or licence is warned about, and after which a VAT check is due again. */
-export const WARN_DAYS = 30;
+export const WARN_DAYS = HAULIER_WARN_DAYS;
 export const CURRENCIES = ["CZK", "EUR"] as const;
 const MAX_LANES = 200;
 // As many as the VAT register publishes for a large firm (65 seen; Customer Database takes the same 200).

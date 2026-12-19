@@ -1,23 +1,29 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
+import { personEmail } from "../../../lib/cockpitPeopleRules";
 import type { Actor } from "../../../lib/rbac";
 import type { ConsignmentScope, ConsignmentView } from "../interfaces/interfaces";
 import type { TruckingCockpitLists, TruckingCockpitScreening, TruckingCockpitSignal, TruckingManagersCockpit } from "../interfaces/managers.interfaces";
 import { BEFORE_PICKUP } from "../lib/consignmentRules";
-import { cockpitCards, cockpitCustomers, haulierFigures, isHandledBy } from "../lib/managersCockpit";
+import { cockpitCards, cockpitCustomers, haulierFigures, isHandledBy, type JudgedConsignment } from "../lib/managersCockpit";
+import { HAULIER_FIGURES_SHARED_SECONDS, managersLimits, STALE_PENDING_MINUTES } from "../lib/managersLimits";
+import { NOBODY, personOfKey } from "../lib/personKey";
+import { SharedReads } from "../lib/sharedReads";
+import { haulierRepository } from "../repositories/haulier.repository";
 import { haulierOpenWorkRepository } from "../repositories/haulierOpenWork.repository";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
-import { consignmentService, inView, type JudgedInWork } from "./consignment.service";
+import { inView, type JudgedInWork } from "./consignment.service";
 import { goChecklistOf } from "./goChecklist.service";
 import { haulierService } from "./haulier.service";
 import { truckingManagersAuditService } from "./managersAudit.service";
-import { awayLine, withPeople } from "./managersTeam.service";
+import { awayLine, userIdsByEmail, withPeople } from "./managersTeam.service";
+import { readStuckJobs } from "./jobWatch.service";
 import { newHaulierCompanies } from "./newHaulierCompanies";
-import { STALE_PENDING_MINUTES } from "./truckingOutbox.service";
+import { sharedInWork } from "./sharedInWork";
 
 // Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2). READ ONLY: nothing is stamped, sent
 // or refreshed. The consignments, their signals and the list tiles come from the Consignments list's own
-// read (consignmentService.judgedInWork, inView), so a tile and the list it opens always agree.
+// read (consignmentService.judgedInWork, inView), so a tile and the list it opens agree; shared for 30 seconds (sharedInWork).
 //
 // The consignments are the page: when they cannot be read the request fails and the page says so. The
 // quiet lines under the cards are read after them, one after another (the page asks every minute, and one
@@ -36,6 +42,7 @@ const NOT_READ = {
   health: "the updates to the jobs",
   setup: "the setup checklist",
   audit: "what managers overrode in the last days",
+  jobs: "whether the scheduled jobs run",
 } as const;
 
 async function part<T>(name: string, notKnown: string[], read: () => Promise<T>): Promise<T | null> {
@@ -64,18 +71,45 @@ function notScreened({ judged, screenings, haulierOf }: JudgedInWork): TruckingC
   };
 }
 
+/** Every haulier with its approval and screening: many reads for three counts, so not every minute (Owl Council 4, step 7). */
+const hauliersRead = new SharedReads<{ list: Awaited<ReturnType<typeof haulierService.list>>; waiting: Awaited<ReturnType<typeof haulierService.waitingForApproval>> }>(HAULIER_FIGURES_SHARED_SECONDS);
+
+/** An approval, a block or another saved profile shows at once; a screening or an insurance ending within the 5 minutes. */
+const haulierReads = async (companyId: string, day: string, now: Date) =>
+  (
+    await hauliersRead.read(
+      companyId,
+      `${day} ${await haulierRepository.lastChange(companyId)}`,
+      async () => ({ list: await haulierService.list(companyId, {}), waiting: await haulierService.waitingForApproval(companyId) }),
+      now,
+    )
+  ).value;
+
+/** For the tests. */
+export const forgetHauliers = (): void => hauliersRead.clear();
+
+/** The e-mail the key in the page address names; "" for nobody, null when the company has no such person (any more). */
+async function personNamed(key: string, consignments: readonly JudgedConsignment[]): Promise<string | null> {
+  const ids = key === NOBODY ? new Map<string, string>() : await userIdsByEmail().catch((): null => null);
+  const email = personOfKey(key, ids ?? new Map(), new Set(consignments.map((c) => personEmail(c.people?.handledBy ?? ""))));
+  // "They have nothing" would be a guess.
+  if (email === null && !ids) throw APIError.unavailable("The company's users could not be read just now: try again in a moment");
+  return email;
+}
+
 class TruckingManagersCockpitService {
   async cockpit(actor: Actor, narrowed: { scope?: ConsignmentScope; signal: TruckingCockpitSignal | null; person?: string | null; customer?: string | null }, now = new Date()): Promise<TruckingManagersCockpit> {
     const companyId = actor.companyID;
-    const everyone = await consignmentService.judgedInWork(actor, narrowed.scope);
+    const everyone = await sharedInWork(actor, narrowed.scope, now);
     const consignments = await withPeople(everyone.judged);
-    const { person, customer } = narrowed;
+    const { customer } = narrowed;
     // Without the jobs' people "this person has nothing" would be a guess.
-    if (person && !consignments) throw APIError.unavailable("Who handles the jobs could not be read just now: try again in a moment");
-    const theirs = (consignments ?? everyone.judged).filter((c) => !person || isHandledBy(c, person));
+    if (narrowed.person && !consignments) throw APIError.unavailable("Who handles the jobs could not be read just now: try again in a moment");
+    const person = narrowed.person ? await personNamed(narrowed.person, consignments ?? []) : null;
+    const theirs = (consignments ?? everyone.judged).filter((c) => !narrowed.person || (person !== null && isHandledBy(c, person)));
     const judged = customer ? theirs.filter((c) => c.item.customerId === customer) : theirs;
     const own = new Set(judged.map((c) => c.item.id));
-    const inWork = person || customer ? { ...everyone, judged: everyone.judged.filter((j) => own.has(j.item.id)) } : everyone;
+    const inWork = narrowed.person || customer ? { ...everyone, judged: everyone.judged.filter((j) => own.has(j.item.id)) } : everyone;
     const notKnown: string[] = [];
     if (!consignments) notKnown.push(NOT_READ.people);
     if (!inWork.holidaysKnown) notKnown.push(NOT_READ.holidays);
@@ -85,7 +119,8 @@ class TruckingManagersCockpitService {
 
     const away = consignments && (await part(NOT_READ.away, notKnown, () => awayLine(consignments, { today: everyone.day, holidays: everyone.holidays })));
     const hauliers = await part(NOT_READ.hauliers, notKnown, async () => {
-      const { blockedIds, ...figures } = haulierFigures(await haulierService.list(companyId, {}), await haulierService.waitingForApproval(companyId), (await newHaulierCompanies()).length, inWork.day);
+      const { list, waiting } = await haulierReads(companyId, inWork.day, now);
+      const { blockedIds, ...figures } = haulierFigures(list, waiting, (await newHaulierCompanies()).length, inWork.day);
       return { ...figures, blockedOpenTrips: (await haulierOpenWorkRepository.openWorkOf(companyId, blockedIds)).length };
     });
     const health = await part(NOT_READ.health, notKnown, async () => {
@@ -101,11 +136,14 @@ class TruckingManagersCockpitService {
       };
     });
     const setupToDo = await part(NOT_READ.setup, notKnown, async () => (await goChecklistOf(companyId, now)).items.filter((i) => i.state === "todo").map((i) => i.title));
-
+    const stuckJobs = await part(NOT_READ.jobs, notKnown, () => readStuckJobs(now));
     const audit = await part(NOT_READ.audit, notKnown, () => truckingManagersAuditService.line(companyId, now));
 
     return {
-      asOf: now.toISOString(),
+      asOf: everyone.at.toISOString(),
+      limits: managersLimits(),
+      person,
+      stuckJobs,
       today: inWork.day,
       lists: listTiles(inWork),
       ...cockpitCards(judged, narrowed.signal),

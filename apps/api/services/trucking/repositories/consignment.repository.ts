@@ -188,29 +188,29 @@ class ConsignmentRepository {
    * exactly where those land.
    */
   async inWork(companyId: string, filter: WorklistFilter, unsentMinutes: number): Promise<TruckingConsignmentRecord[]> {
-    const unsent = sql`EXISTS (
-      SELECT 1 FROM trucking_outbox x
-      WHERE x.company_id = ${c.companyId} AND x.consignment_id = ${c.id} AND x.deleted_at IS NULL
-        AND (x.status = 'failed' OR (x.status = 'pending' AND x.created_at < now() - make_interval(mins => ${unsentMinutes})))
-    )`;
-    const openException = sql`EXISTS (
-      SELECT 1 FROM trucking_exception e
-      WHERE e.company_id = ${c.companyId} AND e.consignment_id = ${c.id} AND e.closed_at IS NULL AND e.deleted_at IS NULL
+    return this.inWorkQuery(companyId, filter, unsentMinutes);
+  }
+
+  /** The query itself: the volume test asks the database how it runs it. */
+  inWorkQuery(companyId: string, filter: WorklistFilter, unsentMinutes: number) {
+    // Each of the four ways found by an index of its own (the few, never the whole history), then read as one: an OR over
+    // them would read every consignment the company ever had (Owl Council 4, step 7; tests/db/volume.db.test.ts).
+    const ids = sql`(
+      SELECT w.id FROM trucking_consignment w
+      WHERE w.company_id = ${companyId} AND w.status NOT IN ('READY_TO_BILL', 'CANCELLED') AND w.deleted_at IS NULL
+      UNION SELECT n.id FROM trucking_consignment n
+      WHERE n.company_id = ${companyId} AND n.notices <> '[]'::jsonb AND n.deleted_at IS NULL
+      UNION SELECT x.consignment_id FROM trucking_outbox x
+      WHERE x.company_id = ${companyId} AND x.status IN ('pending', 'failed') AND x.deleted_at IS NULL
+        AND (x.status = 'failed' OR x.created_at < now() - make_interval(mins => ${unsentMinutes}))
+      UNION SELECT e.consignment_id FROM trucking_exception e
+      JOIN trucking_consignment b ON b.id = e.consignment_id AND b.status = 'READY_TO_BILL'
+      WHERE e.company_id = ${companyId} AND e.closed_at IS NULL AND e.deleted_at IS NULL
     )`;
     return db
       .select()
       .from(c)
-      .where(
-        and(
-          ...worklistClauses(companyId, filter),
-          sql`(
-            ${c.status} NOT IN ('READY_TO_BILL', 'CANCELLED')
-            OR ${c.notices} <> '[]'::jsonb
-            OR (${c.status} IN ('READY_TO_BILL', 'CANCELLED') AND ${unsent})
-            OR (${c.status} = 'READY_TO_BILL' AND ${openException})
-          )`,
-        ),
-      )
+      .where(and(...worklistClauses(companyId, filter), sql`${c.id} IN ${ids}`))
       .orderBy(desc(c.pickupDate), desc(c.createdAt));
   }
 
