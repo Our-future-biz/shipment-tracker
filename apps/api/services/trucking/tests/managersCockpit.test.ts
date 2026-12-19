@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConsignmentListItem, HaulierIssueCode, HaulierListItem } from "../interfaces/interfaces";
 import type { ConsignmentSignal, ConsignmentSignalKind } from "../lib/consignmentSignals";
-import { COCKPIT_PLACE, COCKPIT_ROW_LIMIT, COCKPIT_SIGNALS, cockpitCards, haulierFigures, isHandledBy, type JudgedConsignment } from "../lib/managersCockpit";
+import { COCKPIT_PLACE, COCKPIT_ROW_LIMIT, COCKPIT_SIGNALS, cockpitCards, cockpitCustomers, haulierFigures, isHandledBy, type JudgedConsignment } from "../lib/managersCockpit";
 
 // Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2): which card, tile and order.
 
@@ -69,6 +69,25 @@ describe("a job nobody handles (F5)", () => {
     const all = [on("A", ""), on("B", "Jana@firma.cz"), on("C", null)];
     expect(all.filter((c) => isHandledBy(c, "nobody")).map((c) => c.item.ref)).toEqual(["A"]);
     expect(all.filter((c) => isHandledBy(c, "jana@firma.cz")).map((c) => c.item.ref)).toEqual(["B"]);
+  });
+});
+
+describe("the customers (Owl Council 4, K18)", () => {
+  const of = (customerId: string, ref: string, signals: ConsignmentSignal[], over: Partial<ConsignmentListItem> = {}) => judged(ref, signals, { customerId, customerName: customerId, ...over });
+  it("come with the most URGENT rows first; one with nothing in work nor on the cards is left out", () => {
+    const customers = cockpitCustomers([
+      of("calm", "A", []),
+      of("busy", "B", [signal("late", true), signal("no_haulier")]),
+      of("busy", "C", [signal("late", true)]),
+      of("some", "D", [signal("late", true)]),
+      of("some", "E", [signal("notice")], { status: "CANCELLED" }),
+      of("gone", "F", [], { status: "READY_TO_BILL" }),
+    ]);
+    expect(customers).toEqual([
+      { id: "busy", name: "busy", inWork: 2, urgent: 2, attention: 0 },
+      { id: "some", name: "some", inWork: 1, urgent: 1, attention: 1 },
+      { id: "calm", name: "calm", inWork: 1, urgent: 0, attention: 0 },
+    ]);
   });
 });
 

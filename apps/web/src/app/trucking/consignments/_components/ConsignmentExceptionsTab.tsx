@@ -14,6 +14,7 @@ import { SectionCard } from "@/components/SectionCard";
 import { CARD, EMPTY, HINT, LINK, TD, TH } from "@/styles/ui";
 import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, FAILED_REASON_LABELS, closeState, confirmState, decideState, exceptionChip, openExceptionText } from "../../_lib/exceptions";
 import type { ActionState } from "../../_lib/consignments";
+import { exceptionTold } from "../../_lib/customerTold";
 import { truckingFileSource } from "../../_lib/fileSource";
 import { formatMoney } from "../../_lib/tariffs";
 import { TruckingStatusChip } from "../../_components/TruckingStatusChip";
@@ -45,6 +46,7 @@ const ExceptionCard = ({
   legText,
   canChangeExtra,
   confirm,
+  told,
   onAction,
   onPhoto,
 }: {
@@ -53,6 +55,8 @@ const ExceptionCard = ({
   canChangeExtra: boolean;
   /** Whether this user may confirm what one manager decided; null = nothing waits */
   confirm: ActionState | null;
+  /** Whether the customer was told of it; null = not asked about */
+  told: ReturnType<typeof exceptionTold>;
   onAction: (e: DeliveryException, action: ExceptionAction) => void;
   onPhoto: (p: Photo) => void;
 }) => {
@@ -108,6 +112,7 @@ const ExceptionCard = ({
         {e.decidedAt && <Fact k="Decided" v={`${businessDateTime(e.decidedAt)}${e.decidedBy ? ` · ${e.decidedBy}` : ""}`} />}
         {e.closedAt && <Fact k="Closed" v={businessDateTime(e.closedAt)} />}
         {e.warehouseExceptionId && <Fact k="From" v="a Warehouse exception" />}
+        {told && <span className={told.told ? "text-slate-500" : "font-semibold text-amber-700"}>{told.text}</span>}
         {e.jobClaim && <Fact k="Job claim" v={e.jobClaim.opened ? "Cargo claim opened on the job" : "Added to the job's open cargo claim"} />}
       </div>
       {e.photos.length > 0 && (
@@ -164,7 +169,7 @@ export const ConsignmentExceptionsTab = ({ c, manager = false, user = null, onCr
       {c.exceptions.length === 0 ? (
         <div className={`${CARD} px-6 py-8 text-center text-[13px] text-slate-500`}>No exceptions on this consignment.</div>
       ) : (
-        c.exceptions.map((e) => <ExceptionCard key={e.id} e={e} legText={legText(e.legId)} canChangeExtra={manager && c.status !== "CANCELLED"} confirm={e.proposal && confirmState(e.proposal, user, manager)} onAction={onAction} onPhoto={showPhoto} />)
+        c.exceptions.map((e) => <ExceptionCard key={e.id} e={e} legText={legText(e.legId)} canChangeExtra={manager && c.status !== "CANCELLED"} confirm={e.proposal && confirmState(e.proposal, user, manager)} told={exceptionTold(c, e.id)} onAction={onAction} onPhoto={showPhoto} />)
       )}
 
       <SectionCard

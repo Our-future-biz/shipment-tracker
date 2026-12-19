@@ -297,6 +297,17 @@ export function proposalRefusal(role: string, userId: string, proposal: Pick<Exc
   return role !== "superadmin" && userId === proposal.byUserId ? `You decided it yourself: above ${SECOND_MANAGER_ABOVE_CZK.toLocaleString("en-GB")} CZK another manager confirms it` : null;
 }
 
+/** A failed delivery's reason as the Trucking pages show it (apps/web/src/app/trucking/_lib/exceptions.ts). */
+export const FAILED_REASON_LABEL: Record<FailedReason, string> = {
+  CLOSED: "Closed",
+  ABSENT: "Nobody there",
+  REFUSED: "Refused",
+  WRONG_ADDRESS: "Wrong address",
+  REFUSED_DAMAGED: "Refused — damaged",
+  NO_AVIZACE: "No delivery notice",
+  OTHER: "Other",
+};
+
 /** The waiting text of a charge line: "Waiting time 45 min". */
 export const exceptionLineText = (e: Pick<TruckingExceptionRecord, "kind" | "waitingMinutes" | "description">): string => {
   if (e.kind === "WAITING_TIME" && e.waitingMinutes) return `Waiting time ${e.waitingMinutes} min`;

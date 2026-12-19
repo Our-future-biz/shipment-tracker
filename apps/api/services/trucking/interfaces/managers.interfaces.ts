@@ -189,6 +189,33 @@ export interface TruckingAuditList {
   capped: boolean;
 }
 
+/** A customer on the Cockpit (Owl Council 4, K18). */
+export interface TruckingCockpitCustomer {
+  id: string;
+  name: string;
+  /** Booked and not yet ready to bill */
+  inWork: number;
+  /** Its rows in the two cards */
+  urgent: number;
+  attention: number;
+}
+
+/** How the last 7 days went, the whole company's (Owl Council 4, K28), by the rules of Reports. */
+export interface TruckingManagersResult {
+  /** The Prague days, both included, as Reports shows them by default */
+  from: string;
+  to: string;
+  delivered: number;
+  /** Of the Road consignments delivered; null when there was none with a price */
+  marginCzk: number | null;
+  marginPercent: number | null;
+  /** Against the first promised day, and delivered at the first attempt; null when nothing could be measured */
+  onTimePercent: number | null;
+  firstAttemptPercent: number | null;
+  /** The consignments a manager approved below the margin floor in these days, with their margins as last approved */
+  belowFloor: { consignments: number; marginCzk: number };
+}
+
 export interface TruckingManagersCockpit {
   /** When it was worked out (ISO) */
   asOf: string;
@@ -198,6 +225,8 @@ export interface TruckingManagersCockpit {
   signals: TruckingCockpitSignals;
   urgent: TruckingCockpitList;
   attention: TruckingCockpitList;
+  /** Of the scope and the person asked for, whatever customer it is narrowed to; the most URGENT rows first */
+  customers: TruckingCockpitCustomer[];
   /** False when the cargo claims of the jobs could not be read: none is counted */
   claimsKnown: boolean;
   /** LTL consignments that cannot be planned: our warehouse's address is not set */

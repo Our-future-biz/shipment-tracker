@@ -2,7 +2,7 @@ import { attentionSignal, cockpitCard, rankRow, urgentSignal, type CockpitSignal
 import { addDays } from "../../../lib/businessDate";
 import { personEmail } from "../../../lib/cockpitPeopleRules";
 import type { ConsignmentListItem, HaulierListItem } from "../interfaces/interfaces";
-import type { TruckingCockpitHauliers, TruckingCockpitList, TruckingCockpitRow, TruckingCockpitSignal, TruckingCockpitSignals } from "../interfaces/managers.interfaces";
+import type { TruckingCockpitCustomer, TruckingCockpitHauliers, TruckingCockpitList, TruckingCockpitRow, TruckingCockpitSignal, TruckingCockpitSignals } from "../interfaces/managers.interfaces";
 import type { ConsignmentSignal, ConsignmentSignalKind } from "./consignmentSignals";
 
 // Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2): the consignments in work that need
@@ -39,11 +39,13 @@ export const COCKPIT_PLACE: Readonly<Record<ConsignmentSignalKind, Place | null>
   truck_missing: { signal: "toComplete", rank: 26 },
   late: { signal: "late", rank: 30 },
   planned_late: { signal: "late", rank: 31 },
+  slot_missed: { signal: "late", rank: 31 },
   delivery_unstamped: { signal: "late", rank: 33 },
   notice_due: { signal: "noticeDue", rank: 35 },
   failed_delivery: { signal: "exceptions", rank: 40 },
   exception_open: { signal: "exceptions", rank: 41 },
   job_claim: { signal: "exceptions", rank: 42 },
+  customer_untold: { signal: "toTell", rank: 49 },
   promise_untold: { signal: "toTell", rank: 50 },
   goods_value_missing: { signal: "toComplete", rank: 60 },
   window_not_on_order: { signal: "toComplete", rank: 61 },
@@ -109,6 +111,24 @@ function tagsOf({ item, signals, people }: JudgedConsignment): Tagged[] {
 export function standingOf(c: JudgedConsignment): { signals: ReadonlySet<TruckingCockpitSignal>; urgent: boolean } | null {
   const tags = tagsOf(c);
   return tags.length ? { signals: new Set(tags.map((t) => t.kind)), urgent: tags.some((t) => t.urgent) } : null;
+}
+
+/**
+ * The customers with something in work or on the cards, the most URGENT rows first (Owl Council 4, K18): whose week it is
+ * going wrong in, and what the Cockpit can be narrowed to.
+ */
+export function cockpitCustomers(consignments: readonly JudgedConsignment[]): TruckingCockpitCustomer[] {
+  const of = new Map<string, TruckingCockpitCustomer>();
+  for (const c of consignments) {
+    const standing = standingOf(c);
+    const live = isLive(c.item);
+    if (!standing && !live) continue;
+    const at = of.get(c.item.customerId) ?? { id: c.item.customerId, name: c.item.customerName, inWork: 0, urgent: 0, attention: 0 };
+    if (live) at.inWork += 1;
+    if (standing) at[standing.urgent ? "urgent" : "attention"] += 1;
+    of.set(at.id, at);
+  }
+  return [...of.values()].sort((a, b) => b.urgent - a.urgent || b.attention - a.attention || a.name.localeCompare(b.name, "cs"));
 }
 
 /** The rows of a card: the earliest pick-up first among equals. */

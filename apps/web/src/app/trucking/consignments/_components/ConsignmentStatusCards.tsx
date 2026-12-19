@@ -12,6 +12,7 @@ import { ManagerNote } from "../../_components/ManagerNote";
 import { buyLabel, buyShown, marginBlocks, marginText, type ActionState } from "../../_lib/consignments";
 import { promisedText } from "../../_lib/planning";
 import { promiseCauseText } from "../../_lib/promise";
+import { lateTold } from "../../_lib/customerTold";
 import { TERMS } from "../../_lib/glossary";
 import { internalPriceLine, type InternalPriceShown } from "../../_lib/internalBilling";
 import { formatPsc } from "../../_lib/hauliers";
@@ -119,6 +120,11 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
               ))}
             </>
           )}
+          {lateTold(c).map((t) => (
+            <div key={t.key} className="text-[11px] text-slate-500">
+              {t.text}
+            </div>
+          ))}
           {ltl && c.gateInAt && <Line k="Gate-in" v={businessDateTime(c.gateInAt)} />}
           {windowText(c.delivery) && <Line k="Delivery window" v={windowText(c.delivery)} />}
           {ltl ? (

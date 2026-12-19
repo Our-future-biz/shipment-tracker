@@ -232,7 +232,7 @@ describe("margin, gates and attention", () => {
     it("is late on the day once the Express hour has passed (R5 · S2)", () => {
       const express = { ...base, status: "PICKED_UP" as const, pickupDate: "2026-10-15", pickedUpAt: friday, promisedDate: "2026-10-16", promisedTime: "10:00" };
       // 11:00 Prague
-      expect(attentionReasons(express, "2026-10-16", friday)).toEqual(["Late: promised today by 10:00, not delivered"]);
+      expect(attentionReasons(express, "2026-10-16", friday)).toEqual(["Late: promised today by 10:00, not delivered", "Customer not told: Late, promised Fri 16.10. by 10:00"]);
       expect(attentionReasons(express, "2026-10-16", t("2026-10-16T07:30:00Z"))).toEqual([]);
     });
 
@@ -246,7 +246,7 @@ describe("margin, gates and attention", () => {
 
     it("keeps a late delivery after midnight until it is delivered", () => {
       const onRoad = { ...base, status: "PICKED_UP" as const, pickupDate: "2026-10-14", pickedUpAt: friday, promisedDate: "2026-10-15" };
-      expect(attentionReasons(onRoad, "2026-10-16", friday)).toEqual(["Late: promised Thu 15.10., not delivered"]);
+      expect(attentionReasons(onRoad, "2026-10-16", friday)).toEqual(["Late: promised Thu 15.10., not delivered", "Customer not told: Late, promised Thu 15.10."]);
       expect(attentionReasons({ ...onRoad, promisedDate: "2026-10-16" }, "2026-10-16", friday)).toEqual([]);
       expect(attentionReasons({ ...onRoad, status: "DELIVERED" as const, deliveredAt: friday }, "2026-10-16", friday)).toEqual([]);
     });

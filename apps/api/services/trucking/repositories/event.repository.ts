@@ -210,6 +210,18 @@ export async function auditCounts(companyId: string, period: AuditPeriod): Promi
   return row!;
 }
 
+/** The consignments whose margin a manager approved below the floor in the period, each at its last approval. */
+export async function marginsApproved(companyId: string, period: AuditPeriod): Promise<{ consignments: number; marginCzk: number }> {
+  const last = db
+    .selectDistinctOn([e.consignmentId], { marginCzk: sql<number>`(${e.payload} -> 'facts' ->> 'marginCzk')::numeric`.as("margin_czk") })
+    .from(e)
+    .where(and(audited(companyId, period), AUDIT.margin_approved))
+    .orderBy(e.consignmentId, desc(e.at))
+    .as("last");
+  const [row] = await db.select({ consignments: sql<number>`count(*)::int`, marginCzk: sql<number>`coalesce(sum(${last.marginCzk}), 0)::float8` }).from(last);
+  return row!;
+}
+
 export interface AuditEvent {
   id: string;
   kind: TruckingEventKind;

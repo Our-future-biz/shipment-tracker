@@ -50,7 +50,9 @@ export const TruckingReadme = () => (
         the credit hauliers owe back, exceptions charged and still open, prices changed after the order, and what the month end and the internal months need. Its <b>Hauliers and prices</b> tab shows the hauliers blocked with work
         open, insurance and licences ending, sanctions and VAT findings, poor scorecards of the last 30 days, buy lists ending with no next version, a fuel index
         not set, lanes no haulier prices (by the bookings and quotes on them), hauliers not screened, and bank accounts changed in the last 30 days. Under the cards, the <b>Audit</b> line counts what was decided or overridden in
-        the last 7 days; a figure opens who, when, on what and why, for any period, and goes to Excel.
+        the last 7 days; a figure opens who, when, on what and why, for any period, and goes to Excel. The <b>Result</b> line above it says how the same days went, by the figures of Reports. The Cockpit can be narrowed to one customer, and names the five with the most URGENT rows. A late or failed
+        delivery, damage, a shortage or a refusal asks for <b>Customer told</b> on the consignment until somebody records it, URGENT from the next working day. A delivery slot (agreed with the consignee, or booked)
+        that ends with no delivery is said at once, URGENT after an hour.
       </p>
     </Part>
 

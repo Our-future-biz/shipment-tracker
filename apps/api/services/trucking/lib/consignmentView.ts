@@ -198,6 +198,7 @@ export function judgedItem(
       marginRefusal: money.marginRefused ? c.marginRefusal : null,
       marginCzk: money.marginCzk,
       promiseChanges: c.promiseChanges ?? [],
+      customerTold: c.customerTold ?? [],
       notices: (c.notices ?? []).map((n) => n.text),
       findings: [...(c.internal ? [] : (c.sell?.findings ?? [])), ...(liveTrip?.buy?.findings ?? [])],
       podCheckedAt: c.podCheckedAt ?? null,
@@ -295,7 +296,7 @@ export function detail(
   more: BookingMoney = {},
   facts: ReadFacts = {},
 ): Omit<ConsignmentDetail, "noShowChoice" | "internalPrice"> {
-  const item = listItem(c, trip, floor, today, now, legs, exceptions, real, holidays, screening, more, facts);
+  const { item, signals } = judgedItem(c, trip, floor, today, now, legs, exceptions, real, holidays, screening, more, facts);
   const own = ownMargin(viewer.userId, c, trip) || !!viewer.priced;
   const stamps: Record<StampKind, { at: string; by: string } | null> = {
     confirmed: stamp(c.confirmedAt, c.confirmedBy),
@@ -317,6 +318,8 @@ export function detail(
     promisedFinal: ltl && c.serviceLevel !== "EXP_FIXED" ? c.promisedFinal : c.promisedDate !== null,
     firstPromise: c.firstPromisedDate ? { date: c.firstPromisedDate, time: c.firstPromisedTime ?? null } : null,
     promiseChanges: c.promiseChanges ?? [],
+    customerToTell: signals.find((s) => s.kind === "customer_untold")?.tell ?? [],
+    customerTold: c.customerTold ?? [],
     pickupTime: c.pickupTime ?? null,
     department: c.department,
     pickup: c.pickup,

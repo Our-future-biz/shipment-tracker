@@ -4,6 +4,7 @@ import { pgTable, text, integer, numeric, date, boolean, jsonb, uuid, timestamp,
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import { LETTERED_SALES_REFERENCE, PLAIN_SALES_REFERENCE_REPLACEMENT } from "../../../lib/salesReference";
 import type {
+  CustomerTold,
   ConsignmentScope,
   ConsignmentStatus,
   LastMile,
@@ -105,6 +106,8 @@ export const truckingConsignmentTable = pgTable(
     firstPromisedTime: text("first_promised_time"),
     /** Each move of the promise after the first, with its reason and whether the customer was told */
     promiseChanges: jsonb("promise_changes").$type<PromiseChange[]>().notNull().default([]),
+    /** What the customer was told of beside the promise's moves: a late or failed delivery, damage, a shortage (Owl Council 4, K17) */
+    customerTold: jsonb("customer_told").$type<CustomerTold[]>().notNull().default([]),
     serviceLevel: text("service_level").$type<ServiceLevelCode>(),
     status: text("status").$type<ConsignmentStatus>().notNull().default("BOOKED"),
     pickupDate: date("pickup_date", { mode: "string" }).notNull(),

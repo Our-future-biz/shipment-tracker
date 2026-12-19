@@ -1,7 +1,7 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers } from "~encore/clients";
-import { addDays, businessInstant, isRealYmd } from "../../../lib/businessDate";
+import { addDays, businessDay, businessInstant, isRealYmd } from "../../../lib/businessDate";
 import { userRefs } from "../../../lib/userNames";
 import type { FileDownload } from "../interfaces/interfaces";
 import type { TruckingAudit, TruckingAuditKey, TruckingAuditList, TruckingAuditRow } from "../interfaces/managers.interfaces";
@@ -18,14 +18,15 @@ import { tariffRepository } from "../repositories/tariff.repository";
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const CLEARINGS_UNREAD = "sanctions matches cleared in the Customer Database";
 
-/** What is asked for: a figure (null for all of them), and the Prague days, both included; without days the last 7 × 24 hours. */
+/** What is asked for: a figure (null for all of them), and the Prague days, both included; without days the last 7, today among them. */
 export interface AuditAsk {
   key: TruckingAuditKey | null;
   from?: string;
   to?: string;
 }
 
-const lastDays = (now: Date): AuditPeriod => ({ from: new Date(now.getTime() - AUDIT_DAYS * 86_400_000), to: now });
+/** Today and the six days before it, as Reports and the result line count them (Owl Council 4, K28). */
+export const lastDays = (now: Date): AuditPeriod => ({ from: businessInstant(addDays(businessDay(now), 1 - AUDIT_DAYS), "00:00"), to: now });
 
 function periodOf({ from, to }: AuditAsk, now: Date): { days: { from: string; to: string } | null; period: AuditPeriod } {
   if (!from && !to) return { days: null, period: lastDays(now) };

@@ -132,9 +132,9 @@ describe("GET /trucking/managers-audit", () => {
     expect(x.rows("Figures").slice(0, 2)).toEqual([["Margins approved below the floor", 1], ["Stamps voided", 2]]);
   });
 
-  it("the line leaves out what did not happen, over the last 7 days", async () => {
+  it("the line leaves out what did not happen, over the last 7 Prague days, as Reports has them", async () => {
     expect(await truckingManagersAuditService.line("c1", AT)).toEqual({ days: 7, items: FIGURES, notKnown: [] });
-    expect(auditCounts).toHaveBeenCalledWith("c1", { from: new Date("2026-12-09T09:00:00Z"), to: AT });
+    expect(auditCounts).toHaveBeenCalledWith("c1", { from: new Date("2026-12-09T23:00:00Z"), to: AT });
   });
 
   it("says when the Customer Database could not be asked, never a zero", async () => {

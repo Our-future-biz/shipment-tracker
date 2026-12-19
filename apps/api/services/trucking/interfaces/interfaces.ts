@@ -863,6 +863,19 @@ export interface PromiseChange {
   resetsFirst?: boolean;
 }
 
+/** Something the customer is to be told: a late or failed delivery, damage, a shortage, a refusal (Owl Council 4, K17). */
+export interface CustomerToTell {
+  key: string;
+  /** "Late, promised Mon 16.11." / "Failed delivery: Nobody there" */
+  text: string;
+}
+
+/** That the customer was told of it, recorded by one of us. */
+export interface CustomerTold extends CustomerToTell {
+  at: string;
+  by: string;
+}
+
 export type TripStatus = "DRAFT" | "ORDERED" | "CONFIRMED" | "IN_TRANSIT" | "DONE" | "CANCELLED";
 
 /**
@@ -1103,6 +1116,9 @@ export interface ConsignmentDetail extends ConsignmentListItem {
   firstPromise: { date: string; time: string | null } | null;
   /** Each move of the promise after the first, with its reason and whether the customer was told */
   promiseChanges: PromiseChange[];
+  /** What the customer is still to be told, and what they were told, oldest first */
+  customerToTell: CustomerToTell[];
+  customerTold: CustomerTold[];
   /** The agreed pick-up time "HH:MM"; null = any time that day (the promised delivery day is worked out from it) */
   pickupTime: string | null;
   /** The job's department as last read from Shipments ("" when none); another department's job is billed internally */

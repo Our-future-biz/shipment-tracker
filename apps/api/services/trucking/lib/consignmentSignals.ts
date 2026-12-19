@@ -1,12 +1,13 @@
 import { businessDay, businessMinutes, businessTime } from "../../../lib/businessDate";
 import { clockText, isLate, isWorkingDay, noShowFrom, pickupPresses, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
 import { addWorkingDays, nextWorkingDay, workingDaysSince } from "../../../lib/workingDays";
-import type { ConsignmentScope, ConsignmentStatus, LtlTripKind, PromiseChange, TruckingIssue, TruckingIssueKind } from "../interfaces/interfaces";
-import type { FailedReason } from "../interfaces/avizace.interfaces";
+import type { ConsignmentScope, ConsignmentStatus, CustomerTold, CustomerToTell, LtlTripKind, PromiseChange, TruckingIssue, TruckingIssueKind } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { TruckingExceptionRecord } from "../schemas/avizace.schema";
-import { exceptionLineText, podMissing } from "./avizaceRules";
+import { exceptionLineText, FAILED_REASON_LABEL, podMissing } from "./avizaceRules";
+import { customerToTell, toTellText } from "./customerToTell";
 import { TRANSIT_DAYS, TRIP_KIND_LABEL } from "./ltlRules";
+import { deliveryStopOf } from "./truckingDocs";
 import {
   BEFORE_PICKUP,
   FIXED_DAY_MISSING,
@@ -57,7 +58,10 @@ export type ListOnlySignalKind =
   | "planned_late"
   | "at_loading"
   // Owl Council 4, step 4.
-  | "margin_refused";
+  | "margin_refused"
+  // Owl Council 4, step 6.
+  | "customer_untold"
+  | "slot_missed";
 
 export type ConsignmentSignalKind = TruckingIssueKind | ListOnlySignalKind;
 
@@ -65,6 +69,8 @@ export interface ConsignmentSignal extends Omit<TruckingIssue, "kind"> {
   kind: ConsignmentSignalKind;
   /** Too fresh for a manager (D12): the Consignments list says it, Trucking → Managers does not yet */
   early?: true;
+  /** What the customer is still to be told, each with the key its record keeps (customer_untold) */
+  tell?: CustomerToTell[];
 }
 
 /** Which signals become tags on Shipments → Managers; a new kind has to say. */
@@ -104,9 +110,14 @@ export const SHOWN_ON_SHIPMENTS: Readonly<Record<TruckingIssueKind, true> & Reco
   not_gated_in: false,
   planned_late: false,
   at_loading: false,
+  customer_untold: false,
+  slot_missed: false,
 };
 
 export const shownOnShipments = (s: ConsignmentSignal): s is TruckingIssue => SHOWN_ON_SHIPMENTS[s.kind];
+
+/** How Needs attention starts what the customer is still to be told (apps/web trucking/_lib/customerTold). */
+export const CUSTOMER_NOT_TOLD = "Customer not told: ";
 
 /** A margin nobody answered for so long is URGENT (Owl Council 4, K8). */
 const MARGIN_URGENT_WORKING_DAYS = 1;
@@ -133,22 +144,14 @@ export const NO_PROMISE_WORKING_DAYS = 2;
 /** An Express pick-up of the next working day, not confirmed by this Prague minute (12:00), is URGENT: there is no day to lose. */
 export const EXPRESS_NOT_CONFIRMED_FROM = 12 * 60;
 
+/** A delivery slot that ended with no delivery needs attention at once, and is URGENT after this many minutes (Owl Council 4, K16). */
+export const SLOT_MISSED_URGENT_MINUTES = 60;
+
 /** Minutes since midnight from which goods with no loading hour, on a pick-up run that has left, are asked about. */
 const RUN_NO_SHOW_FROM = 16 * 60;
 
 /** A pick-up run at our warehouse whose goods have no gate-in is asked about from this many hours after it arrived (Owl Council 4, F3), and is URGENT from the next working day. */
 export const NOT_GATED_IN_HOURS = 2;
-
-/** A failed delivery's reason as the Trucking pages show it (apps/web/src/app/trucking/_lib/exceptions.ts). */
-export const FAILED_REASON_LABEL: Record<FailedReason, string> = {
-  CLOSED: "Closed",
-  ABSENT: "Nobody there",
-  REFUSED: "Refused",
-  WRONG_ADDRESS: "Wrong address",
-  REFUSED_DAMAGED: "Refused — damaged",
-  NO_AVIZACE: "No delivery notice",
-  OTHER: "Other",
-};
 
 /** The day and the moment the rules judge by, and the company's own holidays (beyond the statutory ones). */
 export interface SignalClock {
@@ -160,6 +163,7 @@ export interface SignalClock {
 
 /** A delivery exception as stored (dates) or as the API gives it (ISO). */
 export type SignalException = Pick<TruckingExceptionRecord, "kind" | "failedReason" | "decision" | "description" | "waitingMinutes"> & {
+  id?: string;
   createdAt: Date | string;
   decidedAt: Date | string | null;
   closedAt: Date | string | null;
@@ -206,6 +210,14 @@ export interface SignalFacts extends Omit<ConsignmentFacts, "tripId" | "orderCha
   screening?: ScreeningFacts;
   /** Moves of the promise, the customer to be told of the last untold one (D11) */
   promiseChanges?: PromiseChange[] | null;
+  /** What the customer was told of, by key (lib/customerToTell) */
+  customerTold?: CustomerTold[] | null;
+  /** When the consignee takes the goods: the window agreed in the delivery notice, else the booking's; null without an end */
+  deliverySlot?: DeliverySlot | null;
+  /** When the truck arrived at the delivery, as recorded (ISO) */
+  arrivedAtDelivery?: string | null;
+  /** The goods go back to the sender */
+  returning?: boolean;
   /** No goods value on the booking, nor the tick that the customer gave none: its order is refused (Owl Council 4, F4) */
   goodsValueMissing?: boolean;
   /** The trip has no truck plate or driver yet - the haulier confirmed with "not known yet", or by phone (S10-Q3) */
@@ -238,6 +250,13 @@ export interface SignalFacts extends Omit<ConsignmentFacts, "tripId" | "orderCha
   arrangedAt?: readonly string[];
   /** When its last redelivery was recorded, a closed one too */
   redeliveryAt?: Date | null;
+}
+
+/** The delivery slot (ISO), and when it was agreed with the consignee; null for the one given at booking. */
+export interface DeliverySlot {
+  from: string | null;
+  to: string;
+  agreedAt: string | null;
 }
 
 /** A run that carries a leg of the consignment, with what the rule asks of it: as of a full truck (Owl Council 4, F1). */
@@ -277,6 +296,7 @@ export type SignalConsignment = Pick<
   | "pickupDate"
   | "pickupTime"
   | "pickup"
+  | "delivery"
   | "promisedDate"
   | "promisedTime"
   | "confirmedAt"
@@ -293,6 +313,12 @@ export type SignalConsignment = Pick<
   | "avizace"
 >;
 export type SignalTrip = Pick<TruckingTripRecord, "createdAt" | "orderSentAt" | "confirmedAt" | "rejectedAt" | "cancelledAt" | "orderChangedAt" | "orderChanges">;
+
+function slotOf(c: Pick<SignalConsignment, "delivery" | "avizace">): DeliverySlot | null {
+  const agreed = c.avizace && (c.avizace.agreedFrom || c.avizace.agreedTo) ? c.avizace.at : null;
+  const stop = c.delivery && deliveryStopOf(c.delivery, { ...c, promisedDate: null });
+  return stop?.windowTo ? { from: stop.windowFrom, to: stop.windowTo, agreedAt: agreed } : null;
+}
 
 /** The facts a consignment's and its trip's rows give, for the list and for Shipments → Managers alike. A cancelled trip is none. */
 export function recordFacts(c: SignalConsignment, shown: SignalTrip | null): SignalFacts {
@@ -322,6 +348,9 @@ export function recordFacts(c: SignalConsignment, shown: SignalTrip | null): Sig
     orderChanges: trip?.orderChangedAt ? (trip.orderChanges ?? []) : null,
     selfDelivered: c.scope === "LTL" && c.selfDelivered,
     promisedFinal: c.promisedFinal || c.serviceLevel === "EXP_FIXED",
+    deliverySlot: slotOf(c),
+    arrivedAtDelivery: c.delivery?.actualArrival ?? null,
+    returning: !!c.returned,
     atPickup: { arrived: c.pickup?.actualArrival, left: c.pickup?.actualDeparture },
     arrangedAt: [c.returned?.at, c.avizace?.at].filter((at): at is string => !!at),
   };
@@ -381,6 +410,33 @@ function podSignal(c: SignalFacts, clock: SignalClock): ConsignmentSignal | null
     text: `Delivered ${days} working day${days === 1 ? "" : "s"} ago — POD missing`,
     urgent: days >= POD_MISSING_URGENT_WORKING_DAYS,
     since: iso(c.deliveredAt),
+  };
+}
+
+/**
+ * The slot the consignee takes the goods in has ended and no delivery is stamped, nor the truck's arrival (Owl Council 4,
+ * K16): a retail or car plant refuses or fines it, and the day may still be saved. Not said once something newer holds: a
+ * failed delivery, a redelivery or a move of the promise beyond the slot, or the late signal.
+ */
+function slotSignal(c: SignalFacts, clock: SignalClock): ConsignmentSignal | null {
+  const slot = c.deliverySlot;
+  if (!slot || c.deliveredAt || c.returning || c.arrivedAtDelivery) return null;
+  const end = new Date(slot.to);
+  const over = (clock.now.getTime() - end.getTime()) / 60_000;
+  if (!(over >= 0)) return null;
+  const day = businessDay(end);
+  const replaced =
+    (c.exceptions ?? []).some((e) => e.kind === "FAILED_DELIVERY" && !e.closedAt) ||
+    (!!c.redeliveryAt && c.redeliveryAt > end) ||
+    (c.promiseChanges ?? []).some((x) => !!x.to && x.to > day && (!slot.agreedAt || x.at > slot.agreedAt));
+  if (replaced) return null;
+  const from = slot.from ? new Date(slot.from) : null;
+  const hours = from && businessDay(from) === day ? `${businessTime(from)}–${businessTime(end)}` : `by ${businessTime(end)}`;
+  return {
+    kind: "slot_missed",
+    text: `Delivery slot missed: ${slot.agreedAt ? "agreed" : "booked for"} ${day === clock.today ? "today" : weekdayDate(day)} ${hours}, no delivery stamped`,
+    urgent: over >= SLOT_MISSED_URGENT_MINUTES,
+    since: slot.to,
   };
 }
 
@@ -536,6 +592,14 @@ export function consignmentSignals(c: SignalFacts, clock: SignalClock): Consignm
     const promised = c.promisedDate === today ? `today by ${c.promisedTime}` : `${weekdayDate(c.promisedDate!)}${c.promisedTime ? ` by ${c.promisedTime}` : ""}`;
     say("late", `Late: promised ${promised}, not delivered`, true, c.promisedDate);
   }
+  const slot = late ? null : slotSignal(c, clock);
+  if (slot) out.push(slot);
+  // At once, and URGENT from the next working day (Owl Council 4, K17).
+  const tell = customerToTell(c, today, day.minutes);
+  if (tell.length) {
+    const first = tell.map((t) => t.since).sort()[0]!;
+    out.push({ kind: "customer_untold", text: `${CUSTOMER_NOT_TOLD}${toTellText(tell)}`, urgent: workingDaysSince(first, today, clock.holidays) >= 1, since: first, tell: tell.map(({ key, text }) => ({ key, text })) });
+  }
   out.push(...runSignals(c, day, clock, late));
   // Given by the service level, and only before the pick-up (the edit refuses it after).
   if (beforePickup && pickup && !c.promisedDate && c.serviceLevel === null) say("no_promise", "No promised delivery day: choose a service level before the pick-up, or it can never turn late", false, c.pickupDate);
@@ -543,7 +607,7 @@ export function consignmentSignals(c: SignalFacts, clock: SignalClock): Consignm
   if (here && !c.deliveredAt) {
     const failed = (c.exceptions ?? []).some((e) => e.kind === "FAILED_DELIVERY" && !e.closedAt);
     // Not late yet, and not known to have failed: somebody asks the driver while it is still today (D9).
-    if (c.promisedDate === today && !late && !failed && day.minutes >= DELIVERY_UNSTAMPED_FROM) say("delivery_unstamped", `Promised today and no delivery stamped by ${clockText(DELIVERY_UNSTAMPED_FROM)}`, false, c.promisedDate);
+    if (c.promisedDate === today && !late && !failed && !slot && day.minutes >= DELIVERY_UNSTAMPED_FROM) say("delivery_unstamped", `Promised today and no delivery stamped by ${clockText(DELIVERY_UNSTAMPED_FROM)}`, false, c.promisedDate);
     if (!c.promisedDate && since(here) >= NO_PROMISE_WORKING_DAYS) say("no_promise", "On the way with no promised delivery day: it can never turn late, watch the delivery by hand", false, iso(here));
     if (c.onwardMissing && c.promisedDate && c.promisedDate <= addWorkingDays(today, HUB_ONWARD_WORKING_DAYS, [...clock.holidays])) {
       say("hub_no_onward", `At our warehouse with no onward trip — promised ${c.promisedDate === today ? "today" : weekdayDate(c.promisedDate)}`, c.promisedDate <= day.nextWorkingDay, iso(c.gateInAt));

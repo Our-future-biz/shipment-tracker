@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { db } from "../../db/db";
-import { appendEvent, auditCounts, auditEvents, type TruckingEventAuditKey, type TruckingEventInput } from "../../repositories/event.repository";
+import { appendEvent, auditCounts, auditEvents, marginsApproved, type TruckingEventAuditKey, type TruckingEventInput } from "../../repositories/event.repository";
 import { truckingEventTable } from "../../schemas/truckingEvent.schema";
 
 // What each figure of Trucking → Managers' audit line counts (Council Outlay 16, step 7), and that its list holds the
@@ -81,6 +81,22 @@ describe("the audit line", () => {
     }
     const all = await auditEvents(company, null, { from: new Date(Date.now() - 60_000), to: new Date(Date.now() + 60_000) }, 10);
     expect(all.map((e) => [...e.keys].sort()).sort((a, b) => a.length - b.length)).toEqual([["invoice_approved"], ["cost_absorbed", "invoice_approved"]]);
+  });
+
+  it("adds up the margins approved below the floor, each consignment at its last approval (Owl Council 4, K28)", async () => {
+    const company = randomUUID();
+    const [a, b] = [randomUUID(), randomUUID()];
+    const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000);
+    const approve = (consignmentId: string, marginCzk: number, at: Date, companyId = company) =>
+      db.insert(truckingEventTable).values({ companyId, kind: "margin_approved", consignmentId, byUserId: randomUUID(), at, payload: { changes: {}, facts: { marginCzk } } });
+    await approve(a, -5000, minutesAgo(30));
+    await approve(a, -300.5, minutesAgo(20));
+    await approve(b, 100, minutesAgo(10));
+    await approve(b, -9999, minutesAgo(90));
+    await approve(randomUUID(), -1, minutesAgo(10), randomUUID());
+    const period = { from: minutesAgo(60), to: new Date() };
+    expect(await marginsApproved(company, period)).toEqual({ consignments: 2, marginCzk: -200.5 });
+    expect(await marginsApproved(randomUUID(), period)).toEqual({ consignments: 0, marginCzk: 0 });
   });
 
   it("counts each override once, and lists what it counts; nothing ordinary, older, the app's own or another company's", async () => {

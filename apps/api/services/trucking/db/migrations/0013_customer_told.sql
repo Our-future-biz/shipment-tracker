@@ -1,0 +1,1 @@
+ALTER TABLE "trucking_consignment" ADD COLUMN "customer_told" jsonb DEFAULT '[]'::jsonb NOT NULL;

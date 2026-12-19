@@ -200,6 +200,20 @@ export const truckingConsignmentPromiseTold = api(
   },
 );
 
+interface TruckingConsignmentCustomerToldRequest {
+  id: string;
+  /** The keys of the consignment's customerToTell the customer was told of */
+  keys: string[];
+}
+
+// The customer was told of a late or failed delivery, damage or a shortage (Owl Council 4, K17): Needs attention stops asking.
+export const truckingConsignmentCustomerTold = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/customer-told" },
+  async ({ id, keys }: TruckingConsignmentCustomerToldRequest): Promise<TruckingConsignmentResponse> => {
+    return { consignment: await consignmentService.customerTold(requireRole(), id, keys) };
+  },
+);
+
 interface TruckingConsignmentPromiseMoveRequest {
   id: string;
   /** The new promised day, YYYY-MM-DD, today or later */

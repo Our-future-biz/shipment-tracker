@@ -8,6 +8,7 @@ import { consignmentHref } from "@/lib/truckingLinks";
 import { LINK, REF } from "@/styles/ui";
 import { managersHref } from "../_lib/cockpit";
 import { AuditLine } from "./AuditLine";
+import { ResultLine } from "./ResultLine";
 
 // The quiet lines under the cards: the hauliers, who is not screened, what Trucking owes the jobs and what
 // the setup still needs, what managers overrode lately, and what could not be read. A part that was not read has no line: the last one says so.
@@ -121,12 +122,12 @@ function HealthLine({ health, setupToDo, both }: Pick<TruckingManagersCockpit, "
 }
 
 /** Above the tiles: without our warehouse's address no groupage run can be planned at all. */
-export function HubMissing({ waiting, person }: { waiting: number; person: string | null }) {
+export function HubMissing({ waiting, narrowed }: { waiting: number; narrowed: boolean }) {
   return (
     <CockpitNote tone={NOTE_TONES.red}>
       <span>
         {plural(waiting, "LTL consignment")}
-        {person ? " (everyone's)" : ""} cannot be planned: our warehouse&apos;s address is not set.{" "}
+        {narrowed ? " (everyone's)" : ""} cannot be planned: our warehouse&apos;s address is not set.{" "}
         <Link href="/trucking/settings" className={LINK}>
           Set it in Trucking settings
         </Link>
@@ -135,18 +136,19 @@ export function HubMissing({ waiting, person }: { waiting: number; person: strin
   );
 }
 
-export function CockpitNotes({ cockpit, scope, person }: { cockpit: TruckingManagersCockpit; scope: TruckingCockpitScope | null; person: string | null }) {
+export function CockpitNotes({ cockpit, scope, narrowed }: { cockpit: TruckingManagersCockpit; scope: TruckingCockpitScope | null; narrowed: boolean }) {
   // The hauliers and the updates are the whole company's: said where the page is narrowed.
-  const all = [scope && "FTL and LTL", person && "everyone's"].filter(Boolean).join(", ");
+  const all = [scope && "FTL and LTL", narrowed && "everyone's"].filter(Boolean).join(", ");
   // Who is away is counted on the consignments of the one scope.
-  const narrowed = [scope && `${scope} only`, person && "everyone's"].filter(Boolean).join(", ");
+  const ofScope = [scope && `${scope} only`, narrowed && "everyone's"].filter(Boolean).join(", ");
   const both = all ? ` (${all})` : "";
   return (
     <div className="flex flex-col gap-2">
-      {cockpit.away && <AwayLine away={cockpit.away} both={narrowed ? ` (${narrowed})` : ""} />}
+      {cockpit.away && <AwayLine away={cockpit.away} both={ofScope ? ` (${ofScope})` : ""} />}
       {cockpit.hauliers && <HauliersLine hauliers={cockpit.hauliers} both={both} />}
       {(cockpit.screening || cockpit.coverUnchecked > 0) && <ComplianceLine screening={cockpit.screening} coverUnchecked={cockpit.coverUnchecked} />}
       <HealthLine health={cockpit.health} setupToDo={cockpit.setupToDo} both={both} />
+      <ResultLine both={both} />
       {cockpit.audit && <AuditLine audit={cockpit.audit} both={both} />}
       {cockpit.notKnown.length > 0 && <CockpitNote tone={NOTE_TONES.amber}>Not known right now: {notKnownText(cockpit.notKnown)}</CockpitNote>}
     </div>

@@ -8,9 +8,9 @@ import { rateGapRepository } from "../repositories/rateGap.repository";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { haulierRepository } from "../repositories/haulier.repository";
 import type { FileDownload, HaulierStatus, TruckingSettings } from "../interfaces/interfaces";
-import type { CoverageGap, DepartmentResult, MarginRow, TruckingMonthEnd, TruckingReport } from "../interfaces/reports.interfaces";
+import type { CoverageGap, DepartmentResult, MarginRow, TruckingKpi, TruckingMonthEnd, TruckingReport } from "../interfaces/reports.interfaces";
 import { monthOf, trendWeeks } from "../lib/monthEnd";
-import { buildKpis, departmentResult, haulierScores, marginTables, resolvePeriod, withCancelledCharges, type FillTrip, type HaulierAmount, type ReportPeriod } from "../lib/reportCalc";
+import { buildKpis, departmentResult, firstAttemptKpi, haulierScores, marginKpi, marginTables, onTimeKpi, resolvePeriod, withCancelledCharges, type FillTrip, type HaulierAmount, type ReportPeriod } from "../lib/reportCalc";
 import { buildReportWorkbook } from "../lib/reportWorkbook";
 import { coverageGapItem } from "../lib/rateGaps";
 import { isManager } from "../lib/roles";
@@ -98,6 +98,25 @@ class ReportsService {
       hauliers: haulierScores({ perf, costs, podPairs, claims, invoicesBlocked, invoiceDifferences, takenOff, pickups, answers, noShows, holidays, eur, names: hauliers.names, statuses: hauliers.statuses }),
       coverageGaps: gaps,
       department: departmentResult(delivered, internal, charged, eur, claims, cancelled),
+    };
+  }
+
+  /**
+   * The service and margin figures of a period by the rules of `report`, without the rest of it (the managers' result
+   * line). The margins are in it: for managers only.
+   */
+  async headline(companyId: string, q: Query, now = new Date()): Promise<{ period: ReportPeriod; delivered: number; onTime: TruckingKpi; firstAttempt: TruckingKpi; margin: TruckingKpi }> {
+    const period = resolvePeriod(q.from, q.to, now);
+    if ("error" in period) throw APIError.invalidArgument(period.error);
+    const settings = await settingsService.get(companyId);
+    const { scope } = await this.withRates(await this.withClaims({ companyId, period, factors: settings.factors, floor: settings.marginFloor }));
+    const [delivered, cancelled, failedReasons] = await Promise.all([reportsRepository.deliveredGroups(scope), reportsRepository.cancelledCharges(scope), reportsRepository.failedReasons(scope)]);
+    return {
+      period,
+      delivered: delivered.reduce((n, g) => n + g.delivered, 0),
+      onTime: onTimeKpi(delivered, new Map()),
+      firstAttempt: firstAttemptKpi(delivered, failedReasons),
+      margin: marginKpi(delivered, cancelled),
     };
   }
 

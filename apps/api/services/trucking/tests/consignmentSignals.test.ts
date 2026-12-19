@@ -137,7 +137,7 @@ const both = ([, , c, t, e, more]: Case, holidays: string[] = []) => {
 };
 
 /** What the list says that the cockpit leaves out, by its own words. */
-const LIST_ONLY = [/^A credit is owed$/, /^Margin below the floor/, /^Negative margin$/, /^Confirmed without the truck/, /^At loading since/];
+const LIST_ONLY = [/^A credit is owed$/, /^Margin below the floor/, /^Negative margin$/, /^Confirmed without the truck/, /^At loading since/, /^Customer not told: /];
 
 describe("the Consignments list and Shipments → Managers say the same of a consignment", () => {
   it.each(CASES)("%s", (...one) => {

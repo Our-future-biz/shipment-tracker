@@ -6052,6 +6052,7 @@ export namespace trucking {
             this.truckingCmrPdf = this.truckingCmrPdf.bind(this)
             this.truckingConsignmentApproveMargin = this.truckingConsignmentApproveMargin.bind(this)
             this.truckingConsignmentRefuseMargin = this.truckingConsignmentRefuseMargin.bind(this)
+            this.truckingConsignmentCustomerTold = this.truckingConsignmentCustomerTold.bind(this)
             this.truckingConsignmentPromiseTold = this.truckingConsignmentPromiseTold.bind(this)
             this.truckingConsignmentPromiseMove = this.truckingConsignmentPromiseMove.bind(this)
             this.truckingConsignmentCancel = this.truckingConsignmentCancel.bind(this)
@@ -6157,6 +6158,7 @@ export namespace trucking {
             this.truckingGoChecklist = this.truckingGoChecklist.bind(this)
             this.truckingBell = this.truckingBell.bind(this)
             this.truckingBellRead = this.truckingBellRead.bind(this)
+            this.truckingManagersResult = this.truckingManagersResult.bind(this)
             this.truckingManagersCockpit = this.truckingManagersCockpit.bind(this)
             this.truckingManagersApprovals = this.truckingManagersApprovals.bind(this)
             this.truckingManagersMoney = this.truckingManagersMoney.bind(this)
@@ -6439,6 +6441,14 @@ export namespace trucking {
         /**
          * Approves a margin below the floor (manager), so the transport order may go out.
          */
+        /**
+         * The customer was told of a late or failed delivery, damage or a shortage (Owl Council 4, K17): Needs attention stops asking.
+         */
+        public async truckingConsignmentCustomerTold(id: string, params: { keys: string[] }): Promise<controllers.TruckingConsignmentResponse> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/customer-told`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingConsignmentResponse
+        }
+
         /**
          * The customer was told the promised day moved (Owl Council 3, D11): Needs attention stops asking.
          */
@@ -7167,15 +7177,24 @@ export namespace trucking {
         /**
          * Trucking → Managers, the Cockpit tab: what Trucking needs from a manager today. Superadmins, admins and managers.
          */
-        public async truckingManagersCockpit(params: { scope?: interfaces.ConsignmentScope; signal?: interfaces.TruckingCockpitSignal; person?: string }): Promise<{ cockpit: interfaces.TruckingManagersCockpit }> {
+        public async truckingManagersCockpit(params: { scope?: interfaces.ConsignmentScope; signal?: interfaces.TruckingCockpitSignal; person?: string; customer?: string }): Promise<{ cockpit: interfaces.TruckingManagersCockpit }> {
             const query = makeRecord<string, string | string[]>({
                 scope:  params.scope,
                 signal: params.signal,
                 person: params.person,
+                customer: params.customer,
             })
 
             const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-cockpit`, undefined, {query})
             return await resp.json() as { cockpit: interfaces.TruckingManagersCockpit }
+        }
+
+        /**
+         * How the last 7 days went (Owl Council 4, K28): the Cockpit's result line. Superadmins, admins and managers.
+         */
+        public async truckingManagersResult(): Promise<{ result: interfaces.TruckingManagersResult }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-result`)
+            return await resp.json() as { result: interfaces.TruckingManagersResult }
         }
 
         /**
@@ -19743,6 +19762,12 @@ export namespace interfaces {
         promiseChanges: PromiseChange[]
 
         /**
+         * What the customer is still to be told, and what they were told, oldest first
+         */
+        customerToTell: CustomerToTell[]
+        customerTold: CustomerTold[]
+
+        /**
          * The agreed pick-up time "HH:MM"; null = any time that day (the promised delivery day is worked out from it)
          */
         pickupTime: string | null
@@ -20754,6 +20779,33 @@ export namespace interfaces {
       notKnown: string[]
     }
 
+    /** A customer on the Cockpit (Owl Council 4, K18). */
+    export interface TruckingCockpitCustomer {
+        id: string
+        name: string
+        /** Booked and not yet ready to bill */
+        inWork: number
+        /** Its rows in the two cards */
+        urgent: number
+        attention: number
+    }
+
+    /** How the last 7 days went, the whole company's (Owl Council 4, K28), by the rules of Reports. */
+    export interface TruckingManagersResult {
+        /** The Prague days, both included, as Reports shows them by default */
+        from: string
+        to: string
+        delivered: number
+        /** Of the Road consignments delivered; null when there was none with a price */
+        marginCzk: number | null
+        marginPercent: number | null
+        /** Against the first promised day, and delivered at the first attempt; null when nothing could be measured */
+        onTimePercent: number | null
+        firstAttemptPercent: number | null
+        /** The consignments a manager approved below the margin floor in these days, with their margins as last approved */
+        belowFloor: { consignments: number; marginCzk: number }
+    }
+
     export interface TruckingManagersCockpit {
         /** When it was worked out (ISO) */
         asOf: string
@@ -20763,6 +20815,8 @@ export namespace interfaces {
         signals: TruckingCockpitSignals
         urgent: TruckingCockpitList
         attention: TruckingCockpitList
+        /** Of the scope and the person asked for, whatever customer it is narrowed to; the most URGENT rows first */
+        customers: TruckingCockpitCustomer[]
         /** False when the cargo claims of the jobs could not be read: none is counted */
         claimsKnown: boolean
         /** LTL consignments that cannot be planned: our warehouse's address is not set */
@@ -33692,6 +33746,23 @@ export namespace interfaces {
      * Who asked for a move of the promised day (Test Council S9-Q1): the customer, us, the haulier, or a booking mistake put right.
      */
     export type PromiseCause = "CUSTOMER" | "US" | "HAULIER" | "CORRECTION"
+
+    /**
+     * Something the customer is to be told: a late or failed delivery, damage, a shortage, a refusal (Owl Council 4, K17).
+     */
+    export interface CustomerToTell {
+        key: string
+        /** "Late, promised Mon 16.11." / "Failed delivery: Nobody there" */
+        text: string
+    }
+
+    /**
+     * That the customer was told of it, recorded by one of us.
+     */
+    export interface CustomerTold extends CustomerToTell {
+        at: string
+        by: string
+    }
 
     /**
      * A move of a consignment's promise after the first (Owl Council 3, D11): shown with its reason, the customer told.

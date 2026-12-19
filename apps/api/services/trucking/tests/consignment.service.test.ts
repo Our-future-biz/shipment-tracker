@@ -1374,6 +1374,19 @@ describe("update", () => {
     await expect(consignmentService.promiseTold(user, c.id)).rejects.toMatchObject({ code: "failed_precondition" });
   });
 
+  it("keeps who told the customer of a late delivery or damage, and only of what the page showed (Owl Council 4, K17)", async () => {
+    const { c } = await seed({ status: "PICKED_UP", pickedUpAt: new Date("2026-10-12T08:00:00Z"), promisedDate: "2026-10-13" });
+    const damage = await exceptionRepository.insert(TX as never, { companyId: COMPANY, consignmentId: c.id, kind: "DAMAGE" } as never);
+    const shown = (await consignmentService.get(user, c.id)).customerToTell;
+    expect(shown.map((t) => t.key)).toEqual(["late:2026-10-13", `exception:${damage.id}`]);
+    const told = await consignmentService.customerTold(user, c.id, ["late:2026-10-13"]);
+    expect(told.customerTold).toEqual([expect.objectContaining({ key: "late:2026-10-13", text: "Late, promised Tue 13.10.", by: "Jana Nováková" })]);
+    expect(told.needsAttention).toContain("Customer not told: Damage");
+    expect(store.events.at(-1)).toMatchObject({ kind: "consignment_updated", payload: { summary: "The customer was told: Late, promised Tue 13.10." } });
+    // Told already, unknown, or nothing at all.
+    for (const keys of [["late:2026-10-13"], [`exception:${damage.id}`, "exception:other"], []]) await expect(consignmentService.customerTold(user, c.id, keys)).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
   // Test Council S9-Q1 (b): the edit says who asked for the move; the customer's makes a new first promise.
   it("a move the customer asked for makes a new first promise; ours keeps the first (Test Council S9-Q1)", async () => {
     const ours = await seed({ promisedDate: "2026-10-19", firstPromisedDate: "2026-10-19" });

@@ -4,7 +4,7 @@ import type { Actor } from "../../../lib/rbac";
 import type { ConsignmentScope, ConsignmentView } from "../interfaces/interfaces";
 import type { TruckingCockpitLists, TruckingCockpitScreening, TruckingCockpitSignal, TruckingManagersCockpit } from "../interfaces/managers.interfaces";
 import { BEFORE_PICKUP } from "../lib/consignmentRules";
-import { cockpitCards, haulierFigures, isHandledBy } from "../lib/managersCockpit";
+import { cockpitCards, cockpitCustomers, haulierFigures, isHandledBy } from "../lib/managersCockpit";
 import { haulierOpenWorkRepository } from "../repositories/haulierOpenWork.repository";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
 import { consignmentService, inView, type JudgedInWork } from "./consignment.service";
@@ -65,16 +65,17 @@ function notScreened({ judged, screenings, haulierOf }: JudgedInWork): TruckingC
 }
 
 class TruckingManagersCockpitService {
-  async cockpit(actor: Actor, narrowed: { scope?: ConsignmentScope; signal: TruckingCockpitSignal | null; person?: string | null }, now = new Date()): Promise<TruckingManagersCockpit> {
+  async cockpit(actor: Actor, narrowed: { scope?: ConsignmentScope; signal: TruckingCockpitSignal | null; person?: string | null; customer?: string | null }, now = new Date()): Promise<TruckingManagersCockpit> {
     const companyId = actor.companyID;
     const everyone = await consignmentService.judgedInWork(actor, narrowed.scope);
     const consignments = await withPeople(everyone.judged);
-    const { person } = narrowed;
+    const { person, customer } = narrowed;
     // Without the jobs' people "this person has nothing" would be a guess.
     if (person && !consignments) throw APIError.unavailable("Who handles the jobs could not be read just now: try again in a moment");
-    const judged = (consignments ?? everyone.judged).filter((c) => !person || isHandledBy(c, person));
+    const theirs = (consignments ?? everyone.judged).filter((c) => !person || isHandledBy(c, person));
+    const judged = customer ? theirs.filter((c) => c.item.customerId === customer) : theirs;
     const own = new Set(judged.map((c) => c.item.id));
-    const inWork = person ? { ...everyone, judged: everyone.judged.filter((j) => own.has(j.item.id)) } : everyone;
+    const inWork = person || customer ? { ...everyone, judged: everyone.judged.filter((j) => own.has(j.item.id)) } : everyone;
     const notKnown: string[] = [];
     if (!consignments) notKnown.push(NOT_READ.people);
     if (!inWork.holidaysKnown) notKnown.push(NOT_READ.holidays);
@@ -111,7 +112,8 @@ class TruckingManagersCockpitService {
       peopleKnown: !!consignments,
       away,
       claimsKnown: inWork.claimsKnown,
-      // Of the consignments counted here: a person's own, as every other figure of their Cockpit.
+      customers: cockpitCustomers(theirs),
+      // Of the consignments counted here: a person's or a customer's own, as every other figure of their Cockpit.
       coverUnchecked: inWork.coverUnchecked.filter((id) => own.has(id)).length,
       ltlWithoutHub: inWork.ltlWithoutHub.filter((id) => own.has(id)).length,
       screening,

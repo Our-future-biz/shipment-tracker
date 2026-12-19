@@ -18,6 +18,7 @@ import { btnDefault, btnPrimary } from "@/components/buttons";
 import { CARD, LABEL_TEXT, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
 import { LINK_BTN, LINK_BTN_PRIMARY } from "../../_lib/linkButtons";
 import { CONSIGNMENT_STATUS_CHIP, STAMP_LABELS, consignmentActions, haulierHitText, paperStopsText, consignmentLifecycle, jobCostsHref, reasonsBesideNotices, stampOf, statusRank, tripHref, type ActionState } from "../../_lib/consignments";
+import { CUSTOMER_NOT_TOLD_PREFIX, toTellText } from "../../_lib/customerTold";
 import { isExceptionOpen, offersHaulierExtra } from "../../_lib/exceptions";
 import { internalPriceShown } from "../../_lib/internalBilling";
 import { useConsignmentCameFrom } from "../../_lib/consignmentCameFrom";
@@ -115,7 +116,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const { user } = useAuth();
   const cameFrom = useConsignmentCameFrom(consignmentId);
   const { settings } = useTruckingSettings();
-  const { consignment: c, isLoading, error, update, cancel, returnToSender, undoReturn, stopTimes, approveMargin, refuseMargin, promiseTold, movePromise, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
+  const { consignment: c, isLoading, error, update, cancel, returnToSender, undoReturn, stopTimes, approveMargin, refuseMargin, promiseTold, customerTold, tellingCustomer, movePromise, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
   // A cancelled consignment keeps the trip cancelled with it, for its lifecycle and History.
   const { trip } = useTrip(c?.tripId ?? c?.lastTripId ?? null);
   const { documents, isLoading: docsLoading, upload, replacePod } = useConsignmentDocuments(consignmentId);
@@ -220,9 +221,14 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const internalPrice = c.internal ? internalPriceShown(c.internalPrice) : null;
   const internalDepartment = c.department || "another department";
   const handleExceptionAction = (exception: DeliveryException, action: ExceptionAction) => setDialog({ kind: "exception", action, exception });
+  // Only what the page shows: what turns up meanwhile is asked about again.
+  const handleCustomerTold = () =>
+    void customerTold(c.customerToTell.map((t) => t.key))
+      .then(() => toast.success("Recorded: the customer was told"))
+      .catch((e: unknown) => toast.error(`Not recorded — ${apiErrorMessage(e)}`));
   const decisionSaved = (res: { exception: { proposal: unknown } }, done: string) => toast.success(res.exception.proposal ? "Saved: a second manager confirms it before anything is booked" : done);
-  // The POD to check has its own line with the button below.
-  const otherAttention = reasonsBesideNotices(c).filter((r) => !r.startsWith(POD_TO_CHECK_PREFIX) && r !== podWaiting?.text);
+  // The POD to check and what the customer is to be told have their own lines, with a button, below.
+  const otherAttention = reasonsBesideNotices(c).filter((r) => !r.startsWith(POD_TO_CHECK_PREFIX) && !r.startsWith(CUSTOMER_NOT_TOLD_PREFIX) && r !== podWaiting?.text);
   const podDoc = documents.find((d) => d.kind === "POD");
   const hubDamage = c.scope === "LTL" && hubNotedDamage(c.warehouseExceptions ?? []);
   const podToCheck = c.status !== "CANCELLED" && !!c.podReceivedAt && !c.podCheck;
@@ -351,6 +357,20 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
         )}
         {c.status !== "CANCELLED" && otherAttention.length > 0 && (
           <Alert className="mt-3" type="error" showIcon message="Needs attention" description={otherAttention.join(" · ")} />
+        )}
+        {c.customerToTell.length > 0 && (
+          <Alert
+            className="mt-3"
+            type="warning"
+            showIcon
+            message="Customer to tell"
+            description={`${toTellText(c.customerToTell)} — ${c.internal ? "tell the department it is for" : `tell ${c.customerName || "the customer"}`} before they hear it from their consignee, then record it.`}
+            action={
+              <button type="button" className={btnPrimary} disabled={tellingCustomer} onClick={handleCustomerTold}>
+                Customer told
+              </button>
+            }
+          />
         )}
         <ConsignmentNotices notices={c.notices} clearReason={managerOnlyReason(user, "clear a notice")} onClear={(notice) => setDialog({ kind: "clearNotice", notice })} />
 

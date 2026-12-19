@@ -26,7 +26,9 @@ export const truckingKeys = {
   consignments: () => [...truckingKeys.all, "consignments"] as const,
   consignmentList: (filters: Record<string, string | undefined>) => [...truckingKeys.consignments(), "list", filters] as const,
   /** Trucking → Managers: under the consignments, so every write that moves those reads it again. */
-  managersCockpit: (scope: string | null, signal: string | null, person: string | null) => [...truckingKeys.consignments(), "managers-cockpit", scope, signal, person] as const,
+  managersCockpit: (scope: string | null, signal: string | null, person: string | null, customer: string | null) => [...truckingKeys.consignments(), "managers-cockpit", scope, signal, person, customer] as const,
+  /** Its result line. */
+  managersResult: () => [...truckingKeys.consignments(), "managers-result"] as const,
   /** Its Team tab: a hand-over reads it again too (useShipmentManagerActions). */
   managersTeam: () => [...truckingKeys.consignments(), "managers-team"] as const,
   /** Its Approvals tab and the tab's badge: every write that moves a consignment, a trip or an invoice reads it again. */

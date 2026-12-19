@@ -203,6 +203,7 @@ export const consignmentRepository = {
       department: "",
       internal: false,
       notices: [],
+      customerTold: [],
       avizace: null,
       version: 1,
       ...values,

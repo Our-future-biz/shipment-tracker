@@ -17,6 +17,7 @@ vi.mock("../services/goChecklist.service", () => ({ goChecklistOf: vi.fn() }));
 vi.mock("../services/haulier.service", () => ({ haulierService: { list: vi.fn(), waitingForApproval: vi.fn(async () => []) } }));
 vi.mock("../services/newHaulierCompanies", () => ({ newHaulierCompanies: vi.fn(async () => []) }));
 vi.mock("../services/managersAudit.service", () => ({ truckingManagersAuditService: { line: vi.fn(async () => ({ days: 7, items: [] })) } }));
+vi.mock("../services/managersResult.service", () => ({ truckingManagersResultService: {} }));
 vi.mock("../services/truckingOutbox.service", () => ({ STALE_PENDING_MINUTES: 10 }));
 vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: { openWorkOf: vi.fn() } }));
 vi.mock("../repositories/truckingOutbox.repository", () => ({ truckingOutboxRepository: { unsentByConsignment: vi.fn() } }));
@@ -29,7 +30,7 @@ import { consignmentService } from "../services/consignment.service";
 import { goChecklistOf } from "../services/goChecklist.service";
 import { haulierService } from "../services/haulier.service";
 
-const read = (req: { scope?: string; signal?: string; person?: string } = {}) => (truckingManagersCockpit as unknown as (r: typeof req) => ReturnType<typeof truckingManagersCockpit>)(req).then((r) => r.cockpit);
+const read = (req: { scope?: string; signal?: string; person?: string; customer?: string } = {}) => (truckingManagersCockpit as unknown as (r: typeof req) => ReturnType<typeof truckingManagersCockpit>)(req).then((r) => r.cockpit);
 
 const row = (id: string, over: object = {}, kinds: string[] = []) => ({
   item: { id, ref: id, shipmentId: `s${id}`, status: "BOOKED", customerId: "cust-1", customerName: "Alfa", pickupDate: "2026-11-18", ...over },
@@ -125,6 +126,15 @@ describe("narrowed to a person", () => {
     expect((await read({ person: "nobody" })).urgent.rows.map((r) => r.ref)).toEqual(["B"]);
     expect((await read({ person: "nobody" })).ltlWithoutHub).toBe(0);
     expect((await read({ person: "petr@firma.cz" })).urgent.total).toBe(0);
+  });
+
+  it("or to a customer, who can still be changed for another (Owl Council 4, K18)", async () => {
+    const theirs = await read({ customer: "cust-2" });
+    expect(theirs).toMatchObject({ lists: { pickupToday: 1 }, signals: { noTruck: 0, late: 1 }, urgent: { total: 1, rows: [{ ref: "B" }] }, coverUnchecked: 1, ltlWithoutHub: 0 });
+    expect(theirs.customers.map((c) => c.id)).toEqual((await read()).customers.map((c) => c.id));
+    // Of Jana's, not of everyone's.
+    expect((await read({ person: "jana@firma.cz" })).customers.map((c) => c.id)).not.toContain("cust-2");
+    expect((await read({ customer: "gone" })).urgent.total).toBe(0);
   });
 
   it("fails while the jobs' people cannot be read, and the whole page only says so", async () => {

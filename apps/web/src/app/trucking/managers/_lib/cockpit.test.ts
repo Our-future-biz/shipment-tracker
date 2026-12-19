@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cockpitCards } from "@/components/cockpit/CockpitCard";
 import { consignmentViewOf } from "../../_lib/consignments";
 import { TAB_OWN_PARAMS } from "../../_lib/tabs";
-import { LIST_TILES, SIGNAL_FAMILIES, cardShown, listHref, managersHref, personOf, scopeOf, signalFigure, signalOf } from "./cockpit";
+import { LIST_TILES, SIGNAL_FAMILIES, cardShown, customerOf, listHref, managersHref, personOf, scopeOf, signalFigure, signalOf } from "./cockpit";
 
 describe("the address of Trucking → Managers", () => {
   it("keeps FTL / LTL and the signal, and reads back what it wrote", () => {
@@ -19,6 +19,12 @@ describe("the address of Trucking → Managers", () => {
     const params = new URLSearchParams(href.split("?")[1]);
     expect([personOf(params.get("person")), signalOf(params.get("signal"))?.key]).toEqual(["jana+cz@firma.cz", "late"]);
     expect([personOf(null), personOf(" "), personOf("Jana@Firma.cz")]).toEqual([null, null, "jana@firma.cz"]);
+  });
+
+  it("keeps the customer, by id (Owl Council 4, K18)", () => {
+    const params = new URLSearchParams(managersHref({ scope: "FTL", signal: null, person: "jana@firma.cz", customer: "c-1" }).split("?")[1]);
+    expect([customerOf(params.get("customer")), personOf(params.get("person"))]).toEqual(["c-1", "jana@firma.cz"]);
+    expect(customerOf(" ")).toBeNull();
   });
 
   it("takes anything unknown as no filter", () => {
@@ -67,6 +73,10 @@ describe("the cockpit narrowed to a person", () => {
   it("says whose the empty card is", () => {
     expect(cardShown(card, "urgent", null, "consignment", "Jana Malá")).toMatchObject({ empty: "No URGENT consignment of Jana Malá.", dialog: "URGENT consignments · Jana Malá" });
     expect(cardShown(card, "urgent", null, "consignment", "Nobody").empty).toBe("No URGENT consignment of a job nobody handles.");
+  });
+  it("says which customer's it is too", () => {
+    expect(cardShown(card, "urgent", null, "consignment", "Jana", "Alfa")).toMatchObject({ empty: "No URGENT consignment of Jana for Alfa.", dialog: "URGENT consignments · Jana · Alfa" });
+    expect(cardShown(card, "urgent", null, "consignment", null, "Alfa").empty).toBe("No URGENT consignment for Alfa.");
   });
   it("has no figure for what nobody handles while the jobs' people are not read", () => {
     const signals = { nobody: 0 } as Parameters<typeof signalFigure>[1]["signals"];

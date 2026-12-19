@@ -1505,6 +1505,33 @@ class ConsignmentService {
   }
 
   /**
+   * Any user: the customer was told of what went wrong (Owl Council 4, K17). `keys`: what the page showed, so what turned
+   * up meanwhile is not recorded as told; Needs attention stops asking about those.
+   */
+  async customerTold(actor: Actor, id: string, keys: readonly string[]): Promise<ConsignmentDetail> {
+    const asked = new Set(keys);
+    const waiting = (await this.get(actor, id)).customerToTell;
+    const told = waiting.filter((t) => asked.has(t.key));
+    if (!told.length || told.length < asked.size) throw APIError.failedPrecondition("This changed, or was recorded, since you opened the page: reload it and look again");
+    const { c } = await this.load(actor.companyID, id);
+    if (c.cancelledAt || told.some((t) => c.customerTold.some((x) => x.key === t.key))) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+    const by = await userName(actor.userID);
+    const at = new Date().toISOString();
+    await inTx(async (tx) => {
+      const row = await consignmentRepository.update(tx, actor.companyID, id, { customerTold: [...c.customerTold, ...told.map((t) => ({ ...t, at, by }))] }, { version: c.version });
+      if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+      await appendEvent(tx, actor.companyID, {
+        kind: "consignment_updated",
+        consignmentId: id,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: { changes: {}, summary: `The customer was told: ${told.map((t) => t.text).join("; ")}` },
+      });
+    });
+    return this.get(actor, id);
+  }
+
+  /**
    * Any user: the promised day of LTL goods moved once the gate-in made it final (Owl Council 4, F2 · K4). Before that it
    * is an estimate and follows the booking; after it no edit can move it, and goods that will come late had no honest
    * way out. With the reason and who asked, as any move: the first promise is kept (D11), the job learns the new day

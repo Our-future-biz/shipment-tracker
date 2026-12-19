@@ -25,8 +25,10 @@ import { LINK, REF } from "@/styles/ui";
 import { TruckingStatusChip } from "../../_components/TruckingStatusChip";
 import { CONSIGNMENT_STATUS_CHIP, consignmentHref } from "../../_lib/consignments";
 import { dash } from "../../_lib/format";
-import { LIST_TILES, NOBODY, SIGNAL_FAMILIES, cardShown, listHref, managersHref, personOf, scopeOf, signalFigure, signalOf, type SignalFamily } from "../_lib/cockpit";
+import { LIST_TILES, NOBODY, SIGNAL_FAMILIES, cardShown, listHref, managersHref, personOf, scopeOf, signalFigure, signalOf, customerOf, type SignalFamily } from "../_lib/cockpit";
+import { customerFigures, customerName } from "../_lib/customers";
 import { CockpitNotes, HubMissing } from "./CockpitNotes";
+import { CustomerSelect, WorstCustomers } from "./CustomerParts";
 import { JobMenu, type RowWithPeople } from "./JobMenu";
 
 // Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2): what Trucking needs from a manager today. Tiles over the
@@ -153,9 +155,15 @@ export function TruckingCockpit() {
   const scope = scopeOf(searchParams.get("scope"));
   const signal = signalOf(searchParams.get("signal"));
   const person = personOf(searchParams.get("person"));
+  const customer = customerOf(searchParams.get("customer"));
   const who = person && (person === NOBODY ? "Nobody" : personName(person, names));
-  const go = (next: Partial<Parameters<typeof managersHref>[0]>) => router.replace(managersHref({ scope, signal: signal?.key ?? null, person, ...next }), { scroll: false });
-  const { cockpit, cardsLoading, isLoading, isError } = useTruckingManagersCockpit(scope, signal?.key ?? null, person);
+  const go = (next: Partial<Parameters<typeof managersHref>[0]>) => router.replace(managersHref({ scope, signal: signal?.key ?? null, person, customer, ...next }), { scroll: false });
+  const { cockpit, cardsLoading, isLoading, isError } = useTruckingManagersCockpit(scope, signal?.key ?? null, person, customer);
+  const customers = cockpit?.customers ?? [];
+  const chosen = customers.find((c) => c.id === customer);
+  const customerLabel = customer && (cockpit ? customerName(customers, customer) : "one customer");
+  // The Consignments list cannot be narrowed so: it would show more than the figure.
+  const only = [who && (who === "Nobody" ? "of the jobs nobody handles" : `of ${who}`), customerLabel && `for ${customerLabel}`].filter(Boolean).join(", ");
   const [openCard, setOpenCard] = useState<CockpitCardKey | null>(null);
   const [action, setAction] = useState<{ kind: "handOver" | "nudge"; row: RowWithPeople } | null>(null);
   const state = { isLoading, isError };
@@ -173,13 +181,16 @@ export function TruckingCockpit() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div role="group" aria-label="FTL or LTL">
-          <PillTabs tabs={SCOPE_TABS} active={scope ?? "ALL"} onChange={(key) => go({ scope: key === "ALL" ? null : key })} />
+        <div className="flex min-w-0 items-center gap-3 flex-wrap">
+          <div role="group" aria-label="FTL or LTL">
+            <PillTabs tabs={SCOPE_TABS} active={scope ?? "ALL"} onChange={(key) => go({ scope: key === "ALL" ? null : key })} />
+          </div>
+          <CustomerSelect customers={customers} value={customer} onChange={(id) => go({ customer: id })} />
         </div>
         {cockpit && <span className="text-xs text-slate-500">Updated {PRAGUE_TIME.format(new Date(cockpit.asOf))} · Prague time</span>}
       </div>
 
-      {!!cockpit?.ltlWithoutHub && <HubMissing waiting={cockpit.ltlWithoutHub} person={person} />}
+      {!!cockpit?.ltlWithoutHub && <HubMissing waiting={cockpit.ltlWithoutHub} narrowed={!!only} />}
 
       <div className="flex flex-col gap-2">
         <TileGroup label="Lists" title="Each opens the Consignments list at what it counts">
@@ -188,9 +199,8 @@ export function TruckingCockpit() {
               key: t.key,
               label: t.label,
               value: tileValue(cockpit, state, (c) => String(c.lists[t.key])),
-              // The Consignments list cannot be narrowed to a person: it would show more than the figure.
-              href: person ? undefined : listHref(t.key, scope),
-              hint: person ? `${t.hint}. Of ${who === "Nobody" ? "the jobs nobody handles" : who} only` : t.hint,
+              href: only ? undefined : listHref(t.key, scope),
+              hint: only ? `${t.hint}. Only ${only}` : t.hint,
             }))}
           />
         </TileGroup>
@@ -212,9 +222,12 @@ export function TruckingCockpit() {
         </TileGroup>
       </div>
 
-      {(signal || who) && (
+      {!customer && <WorstCustomers customers={customers} onPick={(id) => go({ customer: id })} />}
+
+      {(signal || who || customerLabel) && (
         <ShowingOnly label="What the page is narrowed to">
           {who && <FilterChip label={`Handled By: ${who}`} thing={THING} onClear={() => go({ person: null })} />}
+          {customerLabel && <FilterChip label={`Customer: ${customerLabel}${chosen ? ` (${customerFigures(chosen)})` : ""}`} thing={THING} onClear={() => go({ customer: null })} />}
           {signal && <FilterChip label={showingLabel(signal)} thing={THING} onClear={() => go({ signal: null })} />}
         </ShowingOnly>
       )}
@@ -223,7 +236,7 @@ export function TruckingCockpit() {
         {(["urgent", "attention"] as const).map((key) => (
           <CockpitCard<TruckingCockpitRow>
             key={key}
-            card={cardShown(CARDS[key], key, signal, THING, who)}
+            card={cardShown(CARDS[key], key, signal, THING, who, customerLabel)}
             list={shown(key)}
             isLoading={isLoading || cardsLoading}
             isError={isError}
@@ -237,10 +250,10 @@ export function TruckingCockpit() {
         ))}
       </div>
 
-      {cockpit && <CockpitNotes cockpit={cockpit} scope={scope} person={person} />}
+      {cockpit && <CockpitNotes cockpit={cockpit} scope={scope} narrowed={!!only} />}
 
       <CockpitDialog<TruckingCockpitRow>
-        card={openCard ? cardShown(CARDS[openCard], openCard, signal, THING, who) : null}
+        card={openCard ? cardShown(CARDS[openCard], openCard, signal, THING, who, customerLabel) : null}
         list={openCard ? shown(openCard) : undefined}
         onClose={() => setOpenCard(null)}
         columns={dialogColumns(signal, menu)}
