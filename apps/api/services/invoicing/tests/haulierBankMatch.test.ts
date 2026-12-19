@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { documentsTotal, matchOutgoing, plainName, prepareDocuments, REASON_ACCOUNT, REASON_AMOUNT, REASON_CREDIT, REASON_NUMBER, symbolOf, type OutgoingEntry, type PayableDocument } from "../lib/haulierBankMatch";
+import { matchOutgoing, plainName, prepareDocuments, REASON_ACCOUNT, REASON_AMOUNT, REASON_CREDIT, REASON_NUMBER, symbolOf, type OutgoingEntry, type PayableDocument } from "../lib/haulierBankMatch";
 
 const doc = (over: Partial<PayableDocument> = {}): PayableDocument => ({
   id: "a",
@@ -68,7 +68,6 @@ describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => 
     expect(net.candidates.find((c) => c.doc.id === "c")!.reasons).toEqual([REASON_CREDIT]);
     // The haulier's account alone, and nothing adds up: proposed, none ticked.
     expect(match(out({ amount: 777, counterpartyAccount: account }), doc(), b)).toMatchObject({ state: "waiting", suggested: [] });
-    expect(documentsTotal([doc(), b, credit])).toBe(14_000);
   });
 
   it("two invoices of the same amount: none is ticked, the manager chooses", () => {
@@ -101,6 +100,49 @@ describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => 
 
   it("an entry Trucking has as a payment is noted, whatever else fits", () => {
     expect(match(out({ message: "FV2026/0123" }), doc(), doc({ id: "n", state: "noted", bankEntryId: "e1", paidOn: "2026-12-02" }))).toMatchObject({ state: "noted", candidates: [], noted: [{ id: "n" }] });
+  });
+
+  it("looks only at the documents in reach, and answers as if it had looked at every one (review of step 8)", () => {
+    // A made-up month: 40 hauliers, 600 documents of every kind, 400 payments written every way a payment is written.
+    let seed = 7;
+    const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+    const number = (k: number) => [`FV 2026/${String(k).padStart(4, "0")}`, `${2026000 + k}`, `F${k}`, `DB-${String(k).padStart(6, "0")}`, `26${k}A`][k % 5]!;
+    const docs = Array.from({ length: 600 }, (_, k) =>
+      doc({
+        id: `d${k}`,
+        invoiceNumber: number(k),
+        haulierCustomerId: `h${k % 40}`,
+        haulierName: `Dopravce ${k % 40} s.r.o.`,
+        bankAccount: k % 7 ? `${1000000 + (k % 40)}/0800` : "",
+        creditNote: k % 11 === 0,
+        totalGross: 1000 + rnd(30) * 100,
+        currency: k % 13 ? "CZK" : "EUR",
+        issueDate: `2026-11-${String(1 + rnd(28)).padStart(2, "0")}`,
+        state: (["to_pay", "to_pay", "to_pay", "not_approved", "by_hand"] as const)[rnd(5)]!,
+        paidOn: "2026-11-25",
+      }),
+    );
+    const prepared = prepareDocuments(docs);
+    let waiting = 0;
+    for (let k = 0; k < 400; k++) {
+      const d = docs[rnd(600)]!;
+      const entry = out({
+        id: `e${k}`,
+        amount: rnd(3) ? d.totalGross : 1000 + rnd(30) * 100,
+        currency: rnd(9) ? "CZK" : "EUR",
+        day: `2026-11-${String(10 + rnd(20)).padStart(2, "0")}`,
+        variableSymbol: [symbolOf(d.invoiceNumber), "", `000${symbolOf(d.invoiceNumber)}`, "12"][rnd(4)]!,
+        message: ["", d.invoiceNumber, `uhrada ${d.invoiceNumber.replace(/\s/g, "")}, diky`, "najem 11/2026", d.invoiceNumber.replace(/^[A-Z]+\s?/, "")][rnd(5)]!,
+        endToEndId: rnd(4) ? "NOTPROVIDED" : `/VS${symbolOf(d.invoiceNumber)}`,
+        counterpartyName: ["", d.haulierName, "Pronajímatel a.s."][rnd(3)]!,
+        counterpartyAccount: ["", d.bankAccount, "19-2000145399/0800"][rnd(3)]!,
+      });
+      const quick = matchOutgoing(entry, prepared);
+      expect(quick).toEqual(matchOutgoing(entry, prepared, true));
+      if (quick.state === "waiting") waiting++;
+    }
+    // The month is not an empty one: both ways had something to find.
+    expect(waiting).toBeGreaterThan(100);
   });
 
   it("reads numbers and names as Czech payments write them", () => {

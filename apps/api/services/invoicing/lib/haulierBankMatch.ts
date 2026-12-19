@@ -1,7 +1,6 @@
 import { addDays } from "../../../lib/businessDate";
 import { normaliseBankAccount } from "../../../lib/bankAccount";
 import { invoiceNumberIn, sameSymbol } from "./bankMatch";
-import { round2 } from "./invoiceCalc";
 
 // Which haulier invoices a bank statement's money out paid (Owl Council 4, step 8: payments read back). Pure, and only
 // a proposal: a manager confirms, and Trucking notes the payment on its invoices (it keeps what is paid, not we).
@@ -97,22 +96,77 @@ export function plainName(name: string): string {
   return plain.length < 3 ? "" : plain;
 }
 
-/** Trucking's documents made ready once, so a statement of thousands of entries is matched quickly. */
+const compact = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+/**
+ * invoiceNumberIn finds no number shorter than this; a text that holds a number (with or without its letter prefix)
+ * holds its last so many characters. The last, not the first: a year's numbers all start alike ("FV2026…").
+ */
+const GRAM = 6;
+const stripZeros = (s: string) => s.replace(/^0+/, "");
+
+/**
+ * Trucking's documents made ready once, so a statement of thousands of entries is matched quickly (review of step 8:
+ * every entry against every document took 22 s for 5,000 of each). An entry looks only at the documents its account,
+ * payee, variable symbol or a piece of its text can point at; `rest` holds them by position, the indexes those positions.
+ */
 export interface PreparedDocuments {
   noted: Map<string, PayableDocument[]>;
   rest: { doc: PayableDocument; symbol: string; account: string | null; name: string }[];
+  byAccount: Map<string, number[]>;
+  byName: Map<string, number[]>;
+  bySymbol: Map<string, number[]>;
+  /** By the last GRAM characters of the number */
+  byNumberEnd: Map<string, number[]>;
+  /** The credit notes still to settle, by haulier */
+  creditsOf: Map<string, number[]>;
 }
 
 export function prepareDocuments(docs: readonly PayableDocument[]): PreparedDocuments {
   const noted = new Map<string, PayableDocument[]>();
   const rest: PreparedDocuments["rest"] = [];
+  const [byAccount, byName, bySymbol, byNumberEnd, creditsOf] = [0, 1, 2, 3, 4].map(() => new Map<string, number[]>());
+  const put = (map: Map<string, number[]>, key: string | null, at: number) => {
+    if (!key) return;
+    const list = map.get(key);
+    if (!list) map.set(key, [at]);
+    else if (list.at(-1) !== at) list.push(at);
+  };
   for (const doc of docs) {
     if (doc.state === "noted") {
       if (doc.bankEntryId) noted.set(doc.bankEntryId, [...(noted.get(doc.bankEntryId) ?? []), doc]);
-    } else rest.push({ doc, symbol: symbolOf(doc.invoiceNumber), account: normaliseBankAccount(doc.bankAccount), name: plainName(doc.haulierName) });
+      continue;
+    }
+    const at = rest.length;
+    const item = { doc, symbol: symbolOf(doc.invoiceNumber), account: normaliseBankAccount(doc.bankAccount), name: plainName(doc.haulierName) };
+    rest.push(item);
+    put(byAccount, item.account, at);
+    put(byName, item.name, at);
+    put(bySymbol, stripZeros(item.symbol), at);
+    const full = compact(doc.invoiceNumber);
+    if (full.length >= GRAM) put(byNumberEnd, full.slice(-GRAM), at);
+    if (doc.creditNote && doc.state === "to_pay") put(creditsOf, doc.haulierCustomerId, at);
   }
-  return { noted, rest };
+  return { noted, rest, byAccount, byName, bySymbol, byNumberEnd, creditsOf };
 }
+
+/** The positions in `rest` of the documents this entry can be about at all: the others are neither named nor its payee's. */
+function inReach(docs: PreparedDocuments, account: string | null, payee: string, variableSymbol: string, texts: readonly string[]): number[] {
+  const found = new Set<number>();
+  const add = (list: number[] | undefined) => list?.forEach((at) => found.add(at));
+  if (account) add(docs.byAccount.get(account));
+  if (payee) add(docs.byName.get(payee));
+  const symbol = variableSymbol.trim();
+  if (/^\d+$/.test(symbol)) add(docs.bySymbol.get(stripZeros(symbol)));
+  for (const text of texts) {
+    const whole = compact(text);
+    for (let at = 0; at + GRAM <= whole.length; at++) add(docs.byNumberEnd.get(whole.slice(at, at + GRAM)));
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+// One collator for every sort: localeCompare on each pair made a haulier with a hundred open invoices take milliseconds.
+const BY_NUMBER = new Intl.Collator();
+const byDay = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 const NOTHING: HaulierMatch = { state: "none", candidates: [], suggested: [], notApproved: [], byHand: [], noted: [] };
 
@@ -133,8 +187,11 @@ function suggest(amount: number, candidates: readonly HaulierCandidate[], named:
   return ids(namedDocs);
 }
 
-/** What one entry of money out is, against Trucking's documents as they are now. */
-export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments): HaulierMatch {
+/**
+ * What one entry of money out is, against Trucking's documents as they are now. `everyDocument` looks at each one
+ * instead of only those in reach: the same answer, slowly (the tests compare the two).
+ */
+export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, everyDocument = false): HaulierMatch {
   const noted = docs.noted.get(entry.id);
   if (noted?.length) return { ...NOTHING, state: "noted", noted };
   const texts = [entry.message, entry.endToEndId].filter(Boolean);
@@ -145,7 +202,9 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments): Ha
   // Not approved, or noted by hand: those the payment names, and those only its payee and amount point at.
   const others: { doc: PayableDocument; isNamed: boolean }[] = [];
   const hauliers = new Set<string>();
-  for (const { doc, symbol, account: docAccount, name } of docs.rest) {
+  const reach = everyDocument ? docs.rest.map((_, at) => at) : inReach(docs, account, payee, entry.variableSymbol, texts);
+  for (const at of reach) {
+    const { doc, symbol, account: docAccount, name } = docs.rest[at]!;
     if (doc.currency !== entry.currency) continue;
     if (entry.day && doc.issueDate > entry.day) continue;
     const sameAccount = !!account && account === docAccount;
@@ -180,12 +239,14 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments): Ha
   }
   // A credit note of a haulier paid here may have been taken off the payment, also when nothing in it says so.
   const known = new Set(candidates.map((c) => c.doc.id));
-  for (const { doc } of docs.rest) {
-    if (!doc.creditNote || doc.state !== "to_pay" || known.has(doc.id) || doc.currency !== entry.currency || !hauliers.has(doc.haulierCustomerId)) continue;
+  const credits = [...hauliers].flatMap((h) => docs.creditsOf.get(h) ?? []).sort((a, b) => a - b);
+  for (const at of credits) {
+    const { doc } = docs.rest[at]!;
+    if (known.has(doc.id) || doc.currency !== entry.currency) continue;
     if (entry.day && doc.issueDate > entry.day) continue;
     candidates.push({ doc, reasons: [REASON_CREDIT], score: 0 });
   }
-  candidates.sort((a, b) => b.score - a.score || (a.doc.dueDate ?? "9999").localeCompare(b.doc.dueDate ?? "9999") || a.doc.invoiceNumber.localeCompare(b.doc.invoiceNumber));
+  candidates.sort((a, b) => b.score - a.score || byDay(a.doc.dueDate ?? "9999", b.doc.dueDate ?? "9999") || BY_NUMBER.compare(a.doc.invoiceNumber, b.doc.invoiceNumber));
   // Credit notes alone were never paid by us.
   const payable = candidates.some((c) => !c.doc.creditNote) ? candidates.slice(0, CANDIDATE_LIMIT) : [];
   // What the payment names decides; the payee and the amount only when it names nothing, and then an invoice to pay goes
@@ -201,6 +262,3 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments): Ha
   if (!payable.length && !notApproved.length) return NOTHING;
   return { ...NOTHING, state: "waiting", candidates: payable, suggested: suggest(entry.amount, payable, named), notApproved, byHand };
 }
-
-/** What the documents come to: invoices less credit notes. */
-export const documentsTotal = (docs: readonly PayableDocument[]): number => round2(net(docs) / 100);

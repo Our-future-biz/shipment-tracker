@@ -195,6 +195,19 @@ class BankStatementRepository {
     return row ?? null;
   }
 
+  /**
+   * Money out set aside waits again: Trucking has it as a haulier's payment after all (noted at the same moment it was
+   * set aside). Null when it is not set aside.
+   */
+  async unignoreOutgoing(companyId: string, entryId: string): Promise<BankStatementEntryRecord | null> {
+    const [row] = await db
+      .update(e)
+      .set({ status: "not_incoming", version: sql`${e.version} + 1`, decidedAt: null, decidedByUserId: null, decidedBy: "", decisionReason: "", updatedAt: new Date() })
+      .where(and(eq(e.companyId, companyId), eq(e.id, entryId), isNull(e.deletedAt), eq(e.credit, false), eq(e.status, "ignored")))
+      .returning();
+    return row ?? null;
+  }
+
   /** Sets an open entry aside with a reason, from the version the manager saw; null when it changed meanwhile. */
   async ignore(companyId: string, entryId: string, version: number, decision: Decision, reopened = false): Promise<BankStatementEntryRecord | null> {
     const now = new Date();

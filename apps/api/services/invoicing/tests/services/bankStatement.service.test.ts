@@ -15,6 +15,7 @@ const repo = vi.hoisted(() => ({
   confirm: vi.fn(),
   ignore: vi.fn(),
   ignoreOutgoing: vi.fn(),
+  unignoreOutgoing: vi.fn(),
   outgoingSince: vi.fn(),
   takenBack: vi.fn(),
   takenBackKinds: vi.fn(),
@@ -521,5 +522,31 @@ describe("money out that paid haulier invoices (Owl Council 4, step 8)", () => {
     expect(repo.ignoreOutgoing).toHaveBeenCalledWith(COMPANY, E1, 1, { userId: "u-boss", by: "jana@cto.cz", reason: "A deposit" });
     expect(repo.ignore).not.toHaveBeenCalled();
     expect(d.entries[0]).toMatchObject({ status: "ignored", haulier: null });
+  });
+
+  it("money out noted on a haulier invoice is not set aside - also when it was noted at the same moment (review of step 8)", async () => {
+    const noted = documents({ state: "noted", paidOn: "2026-11-17", bankEntryId: E1 });
+    repo.entryOf.mockResolvedValue(paidOut());
+    trucking._internalHaulierBankDocuments.mockResolvedValue(noted);
+    await expect(service.ignore(manager, ST, E1, { version: 1, reason: "A deposit" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("noted on FV 2026/0123 in Trucking") });
+    expect(repo.ignoreOutgoing).not.toHaveBeenCalled();
+    // Noted between the check and the write: the write is undone.
+    trucking._internalHaulierBankDocuments.mockResolvedValueOnce(documents()).mockResolvedValue(noted);
+    repo.ignoreOutgoing.mockResolvedValue(paidOut({ status: "ignored", version: 2 }));
+    await expect(service.ignore(manager, ST, E1, { version: 1, reason: "A deposit" })).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(repo.unignoreOutgoing).toHaveBeenCalledWith(COMPANY, E1);
+    // Trucking not answering: what it paid is not known, so it is not set aside.
+    repo.ignoreOutgoing.mockClear();
+    trucking._internalHaulierBankDocuments.mockReset();
+    trucking._internalHaulierBankDocuments.mockRejectedValue(new Error("down"));
+    await expect(service.ignore(manager, ST, E1, { version: 1, reason: "A deposit" })).rejects.toMatchObject({ code: "unavailable" });
+    expect(repo.ignoreOutgoing).not.toHaveBeenCalled();
+  });
+
+  it("a payment noted while somebody set its entry aside puts the entry back", async () => {
+    repo.entryOf.mockResolvedValue(paidOut());
+    trucking._internalHaulierPaidFromBank.mockResolvedValue({ noted: true, reasons: [] });
+    await service.payHauliers(manager, ST, E1, { items: [{ id: FV, version: 3 }] });
+    expect(repo.unignoreOutgoing).toHaveBeenCalledWith(COMPANY, E1);
   });
 });

@@ -333,6 +333,12 @@ describe("money out that looks like a haulier's payment (Owl Council 4, step 8)"
     expect(await repo.ignoreOutgoing(company, listed[0]!.id, 1, { ...decision, reason: "A deposit" })).toMatchObject({ status: "ignored", version: 2, decisionReason: "A deposit" });
     expect(await repo.ignoreOutgoing(company, listed[0]!.id, 2, { ...decision, reason: "Again" })).toBeNull();
     expect(await repo.outgoingSince(company, "2026-11-01", 100)).toEqual([]);
+    // Noted on a haulier invoice at the same moment: it waits again, once, and only the company's own.
+    expect(await repo.unignoreOutgoing(randomUUID(), listed[0]!.id)).toBeNull();
+    expect(await repo.unignoreOutgoing(company, listed[0]!.id)).toMatchObject({ status: "not_incoming", version: 3, decisionReason: "", decidedAt: null });
+    expect(await repo.unignoreOutgoing(company, listed[0]!.id)).toBeNull();
+    expect((await repo.outgoingSince(company, "2026-11-01", 100)).map((x) => x.entryKey)).toEqual(["out-1"]);
+    expect(await repo.ignoreOutgoing(company, listed[0]!.id, 3, { ...decision, reason: "A deposit" })).toMatchObject({ status: "ignored" });
     const [incoming] = await db.select().from(e).where(eq(e.companyId, company)).then((rows) => rows.filter((r) => r.credit));
     expect(await repo.ignoreOutgoing(company, incoming!.id, 1, { ...decision, reason: "No" })).toBeNull();
   });

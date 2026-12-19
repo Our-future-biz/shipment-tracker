@@ -548,6 +548,8 @@ class BankStatementService {
       reason: String(input.reason ?? "").trim() || undefined,
     });
     if (!noted) throw APIError.failedPrecondition(`Before noting the payment: ${reasons.join("; ")}. The money went already: note it with the reason`).withDetails({ payReasons: reasons });
+    // Set aside by somebody else at the same moment: Trucking has it as a payment now, so it is not set aside.
+    await repo.unignoreOutgoing(actor.companyID, entry.id);
     return this.detail(actor, statementId);
   }
 
@@ -565,6 +567,7 @@ class BankStatementService {
     const out = !entry.credit && entry.status === "not_incoming";
     if (!out) this.refuseDecided(entry, state);
     if (entry.version !== input.version) throw changedMeanwhile();
+    if (out) await this.refuseNotedOnHauliers(entry);
     const by = await userEmailOf(actor.userID);
     const decision = { userId: actor.userID, by, reason: reason.slice(0, 1000) };
     const row = out ? await repo.ignoreOutgoing(actor.companyID, entry.id, input.version, decision) : await repo.ignore(actor.companyID, entry.id, input.version, decision, state.reopened);
@@ -573,7 +576,26 @@ class BankStatementService {
       this.refuseDecided(now, await this.stateOf(actor, now));
       throw changedMeanwhile();
     }
+    // Noted on a haulier invoice at the same moment: the payment stands, so the entry is not set aside after all.
+    if (out) {
+      await this.refuseNotedOnHauliers(row).catch(async (err: unknown) => {
+        await repo.unignoreOutgoing(actor.companyID, row.id);
+        throw err;
+      });
+    }
     return this.detail(actor, statementId);
+  }
+
+  /**
+   * Money out that Trucking has as the payment of haulier invoices is not set aside (review of step 8): the invoices
+   * would stay paid from an entry that says it paid nothing, and a payment taken back could not make it wait again.
+   * Trucking not answering refuses too - what the entry paid is not known then.
+   */
+  private async refuseNotedOnHauliers(entry: BankStatementEntryRecord): Promise<void> {
+    const { matches, read } = await this.haulierMatches([{ ...entry, status: "not_incoming" }]);
+    if (!read) throw APIError.unavailable("Trucking could not be read just now, so whether this entry paid a haulier is not known: try again in a moment");
+    const noted = matches.get(entry.id)?.noted ?? [];
+    if (noted.length) throw APIError.failedPrecondition(`This payment is noted on ${noted.map((d) => d.invoiceNumber).join(", ")} in Trucking: take the payment back on the invoice first`);
   }
 }
 
