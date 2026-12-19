@@ -113,9 +113,9 @@ class ExceptionRepository {
   }
 
   /** The cross-consignment list, newest first (at most 500). */
-  async list(companyId: string, f: { open?: boolean; kind?: ExceptionKind; consignmentId?: string }): Promise<TruckingExceptionRecord[]> {
+  async list(companyId: string, f: { open?: boolean; orProposed?: boolean; kind?: ExceptionKind; consignmentId?: string }): Promise<TruckingExceptionRecord[]> {
     const clauses: SQL[] = live(companyId);
-    if (f.open === true) clauses.push(isNull(e.closedAt));
+    if (f.open === true) clauses.push(f.orProposed ? or(isNull(e.closedAt), isNotNull(e.proposal))! : isNull(e.closedAt));
     if (f.open === false) clauses.push(isNotNull(e.closedAt));
     if (f.kind) clauses.push(eq(e.kind, f.kind));
     if (f.consignmentId) clauses.push(eq(e.consignmentId, f.consignmentId));

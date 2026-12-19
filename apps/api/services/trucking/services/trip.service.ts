@@ -8,6 +8,7 @@ import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { requireManager } from "../lib/roles";
+import { ownCoverRefusal } from "../lib/cover";
 import { coverSources, tripCoverOf } from "./cover.service";
 import { answerOf, noteAuthorOf } from "../lib/managersApprovals";
 import { approvalNoteRepository } from "../repositories/approvalNote.repository";
@@ -443,7 +444,8 @@ class TripService {
   /**
    * Manager, with the reason: releases a truck whose goods are worth more than its haulier's
    * approved cargo cover (Owl Council 3, D25) - the haulier bought extra cover for it, say. The
-   * release covers these goods or less; more goods later need a new one.
+   * release covers these goods or less; more goods later need a new one. Another manager than who booked the goods or
+   * planned the truck (Owl Council 4, K19).
    */
   async releaseCover(actor: Actor, id: string, reason: unknown): Promise<TripDetail> {
     requireManager(actor.role, "release goods above the haulier's cover");
@@ -452,6 +454,8 @@ class TripService {
     const trip = await this.load(companyId, id);
     if (trip.cancelledAt) throw APIError.failedPrecondition("The trip is cancelled");
     const carried = await this.carriedBy(companyId, trip);
+    const own = ownCoverRefusal(actor.role, actor.userID, trip, carried);
+    if (own) throw APIError.permissionDenied(own);
     const cover = await tripCoverOf(companyId, trip, carried);
     if (!cover.over && !cover.unknown) throw APIError.failedPrecondition("The goods are within the haulier's cover: nothing to release");
     if (cover.goodsCzk === null || cover.limitCzk === null) throw APIError.failedPrecondition("The goods value cannot be compared yet (no ČNB rate): try again later");

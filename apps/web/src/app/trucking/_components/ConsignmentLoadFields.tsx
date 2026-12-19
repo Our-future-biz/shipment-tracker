@@ -11,6 +11,8 @@ interface ConsignmentLoadFieldsProps {
   load: LoadInput;
   onChange: (load: LoadInput) => void;
   disabled?: boolean;
+  /** The goods value may be given although the rest is locked: one still missing after the pick-up (Owl Council 4, K1). */
+  valueOpen?: boolean;
 }
 
 const PACKING_GROUPS: LoadInput["adrPackingGroup"][] = ["", "I", "II", "III"];
@@ -25,8 +27,12 @@ const MEASURES: { key: NumberKey; label: string; step: number }[] = [
 
 // What a consignment carries: quantities, the extras the tariffs price (ADR, tail-lift, B2C,
 // non-stackable) and the goods' description.
-export const ConsignmentLoadFields = ({ load, onChange, disabled = false }: ConsignmentLoadFieldsProps) => {
+export const ConsignmentLoadFields = ({ load, onChange, disabled = false, valueOpen = false }: ConsignmentLoadFieldsProps) => {
+  const valueDisabled = disabled && !valueOpen;
   const set = <K extends keyof LoadInput>(key: K, value: LoadInput[K]) => onChange({ ...load, [key]: value });
+  // One or the other: a value typed takes the tick back, the tick empties the value.
+  const onValue = (goodsValue: number | null) => onChange({ ...load, goodsValue, ...(goodsValue ? { goodsValueNotGiven: undefined } : {}) });
+  const onNotGiven = (ticked: boolean) => onChange({ ...load, goodsValueNotGiven: ticked || undefined, ...(ticked ? { goodsValue: null } : {}) });
   return (
     <fieldset className="m-0 flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 p-3">
       <legend className={`px-1 ${LABEL_TEXT}`}>Load</legend>
@@ -105,13 +111,13 @@ export const ConsignmentLoadFields = ({ load, onChange, disabled = false }: Cons
               className="w-full"
               min={0}
               step={10000}
-              disabled={disabled}
+              disabled={valueDisabled}
               value={load.goodsValue ?? null}
-              onChange={(v) => set("goodsValue", v ?? null)}
+              onChange={(v) => onValue(v ?? null)}
             />
             <Select
               aria-label="Goods value currency"
-              disabled={disabled}
+              disabled={valueDisabled}
               value={load.goodsValueCurrency ?? "CZK"}
               options={[
                 { value: "CZK", label: "CZK" },
@@ -122,6 +128,10 @@ export const ConsignmentLoadFields = ({ load, onChange, disabled = false }: Cons
             />
           </div>
         </TruckingField>
+        {/* Without one or the other no transport order goes out (Owl Council 4, K1); who ticked it is in the history. */}
+        <Checkbox className="col-span-2 self-center sm:col-span-4" disabled={valueDisabled} checked={!!load.goodsValueNotGiven} onChange={(e) => onNotGiven(e.target.checked)}>
+          The customer gave no goods value — the haulier&apos;s cover is then not checked
+        </Checkbox>
       </div>
       <TruckingField label="Goods">
         <Input.TextArea aria-label="Goods description" disabled={disabled} autoSize={{ minRows: 1, maxRows: 3 }} value={load.description} onChange={(e) => set("description", e.target.value)} />

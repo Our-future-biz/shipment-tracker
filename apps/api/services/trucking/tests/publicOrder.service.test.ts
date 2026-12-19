@@ -31,7 +31,7 @@ vi.mock("../services/truckingOutbox.service", () => ({
 }));
 vi.mock("../storage/documentBucket", () => ({ truckingDocumentBucket: { upload: vi.fn(async () => undefined), remove: vi.fn(async () => undefined), download: vi.fn() } }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "") }));
-const hauliers = vi.hoisted(() => ({ find: vi.fn(async (): Promise<{ profile: { blocked: boolean } } | null> => null) }));
+const hauliers = vi.hoisted(() => ({ find: vi.fn(async (): Promise<unknown> => null) }));
 vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: hauliers }));
 
 import { publicOrderService, LINK_INVALID } from "../services/publicOrder.service";
@@ -42,7 +42,7 @@ import { tripRepository } from "../repositories/trip.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
 import { truckingDocumentBucket } from "../storage/documentBucket";
 import { newToken } from "../lib/haulierToken";
-import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, TX, eventsOf, load, outboxOf, resetStore, stop, store, settings } from "./truckingFakes";
+import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, TX, eventsOf, load, outboxOf, resetStore, stop, store, storedHaulier, settings } from "./truckingFakes";
 import { CONDITIONS_CHANGED, CONDITIONS_NOT_ACCEPTED, ORDER_CHANGED_HAULIER, ORDER_ON_HOLD_HAULIER, ORDER_SENT_AGAIN } from "../lib/consignmentRules";
 
 const SENDER = "00000000-0000-0000-0000-000000000003";
@@ -90,6 +90,7 @@ async function ordered(opts: { expiresAt?: Date; confirmed?: boolean } = {}) {
 beforeEach(() => {
   resetStore();
   vi.clearAllMocks();
+  hauliers.find.mockResolvedValue(storedHaulier());
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-15T10:00:00Z"));
 });
@@ -98,16 +99,26 @@ afterEach(() => vi.useRealTimers());
 
 describe("the link", () => {
   // Council Outlay 16, D25 (c): a block stops new work only.
+  it("a haulier whose licence ended or that became an unreliable VAT payer confirms nothing on its link (Owl Council 4, K2)", async () => {
+    for (const papers of [{ licenceUnlimited: false, licenceValidTo: "2026-10-14" }, { vatUnreliable: true }]) {
+      resetStore();
+      const { token } = await ordered();
+      hauliers.find.mockResolvedValue(storedHaulier(papers));
+      await expect(publicOrderService.respond(token, { action: "CONFIRM", name: "Petr", reason: "" })).rejects.toMatchObject({ message: ORDER_ON_HOLD_HAULIER });
+      expect(store.trips[0]!.confirmedAt ?? null).toBeNull();
+    }
+  });
+
   it("stays with a blocked haulier, which confirms no more orders but may still say no", async () => {
     const { token } = await ordered();
-    hauliers.find.mockResolvedValue({ profile: { blocked: true } });
+    hauliers.find.mockResolvedValue(storedHaulier({ blocked: true }));
     try {
       expect(await publicOrderService.get(token)).toMatchObject({ status: "AWAITING_CONFIRMATION" });
       await expect(publicOrderService.respond(token, { action: "CONFIRM", name: "Petr", reason: "" })).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_ON_HOLD_HAULIER });
       expect(hauliers.find).toHaveBeenCalledWith(COMPANY, HAULIER);
       expect(await publicOrderService.respond(token, { action: "REJECT", name: "Petr", reason: "No truck" })).toMatchObject({ status: "REJECTED" });
     } finally {
-      hauliers.find.mockResolvedValue(null);
+      hauliers.find.mockResolvedValue(storedHaulier());
     }
   });
 

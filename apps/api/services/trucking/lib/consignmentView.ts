@@ -18,7 +18,7 @@ import type {
 import type { ConsignmentException, WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
 import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import { consignmentSignals, recordFacts, type ConsignmentSignal, type SignalException } from "./consignmentSignals";
-import { approvalCovers, marginOf, ownMargin, type ConsignmentFacts, type ScreeningFacts } from "./consignmentRules";
+import { approvalCovers, goodsValueMissing, marginOf, ownMargin, type ConsignmentFacts, type ScreeningFacts } from "./consignmentRules";
 import { warehouseTimeOf } from "./ltlRules";
 import { legItem, ltlLegsOf } from "./ltlView";
 import { haulierCostOf, type CostPart, type LegRealCost } from "./haulierCost";
@@ -200,7 +200,7 @@ export function judgedItem(
       notices: (c.notices ?? []).map((n) => n.text),
       findings: [...(c.internal ? [] : (c.sell?.findings ?? [])), ...(liveTrip?.buy?.findings ?? [])],
       podCheckedAt: c.podCheckedAt ?? null,
-      goodsValueMissing: (c.load.goodsValue ?? null) === null,
+      goodsValueMissing: goodsValueMissing(c.load),
       truckMissing: !!liveTrip && liveTrip.kind === "FTL" && (!liveTrip.tractorPlate || !liveTrip.driverName),
       // A window agreed after the order last went out (the order prints the agreed window, lib/truckingDocs).
       windowNotOnOrder:

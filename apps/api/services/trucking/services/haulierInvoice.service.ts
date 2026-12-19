@@ -18,6 +18,7 @@ import { truckingOutboxRepository, type TruckingOutboxInput } from "../repositor
 import { appendEvent } from "../repositories/event.repository";
 import { truckingDocumentBucket } from "../storage/documentBucket";
 import type { TruckingHaulierInvoiceRecord, TruckingHaulierInvoiceLineRecord } from "../schemas/haulierInvoice.schema";
+import type { ClaimTargetKind } from "../schemas/avizace.schema";
 import type { TruckingEventKind } from "../schemas/truckingEvent.schema";
 import type { FileDownload, HaulierProfile, PriceSnapshot } from "../interfaces/interfaces";
 import type {
@@ -42,6 +43,7 @@ import { isUniqueViolation } from "../../../lib/db/errors";
 import { servedFileType } from "../../../lib/fileType";
 import {
   autoApprovalHolds,
+  priceRaisedRefusal,
   bankAccountCheck,
   claimGivenUpHolds,
   claimGivenUpRefusal,
@@ -131,6 +133,7 @@ const owedTo = (actor: Actor, job: { consignmentId: string; shipmentId: string }
   actingRole: actor.role,
 });
 
+const FRAUD_HOLDS = "The haulier is blocked for fraud: its payments are held until another manager than the one who blocked it lifts the block";
 const AUTO_REASON = "Every line and the net total match the expected cost exactly";
 
 const bad = (message: string) => APIError.invalidArgument(message);
@@ -149,6 +152,8 @@ interface ResolvedLine {
   priced: string;
   /** A manager changed the price after the order went out (owner decision 7) */
   repriced: boolean;
+  /** Who raised it then: none of them approves the invoice (Owl Council 4, K20) */
+  raisedBy: string[];
   /** What the line's payment waits for (Owl Council 3, D12): a trip's kind, a partner delivery's consignment */
   proof: { tripKind: string } | { consignmentId: string };
   /** A claim open in the job's claims file (Owl Council 3, D15), in the price's currency: the payment waits */
@@ -270,9 +275,11 @@ interface ReadExtras {
   proofs: Map<string, PodProof[]>;
   /** The sanctions screening of the hauliers with an approved invoice still to pay (Test Council S10-02) */
   screenings: Map<string, ScreeningRead>;
+  /** Who raised the price of an open invoice's trips and deliveries after the order went out, by target id (Owl Council 4, K20) */
+  raisers: Map<string, string[]>;
 }
 
-const NO_EXTRAS: ReadExtras = { claims: new Map(), credited: new Map(), notes: new Map(), proofs: new Map(), screenings: new Map() };
+const NO_EXTRAS: ReadExtras = { claims: new Map(), credited: new Map(), notes: new Map(), proofs: new Map(), screenings: new Map(), raisers: new Map() };
 
 /** The consignments an invoice's lines delivered, each once. */
 function proofsOfLines(proofs: Map<string, PodProof[]>, lines: Pick<TruckingHaulierInvoiceLineRecord, "targetKind" | "targetId">[]): PodProof[] {
@@ -411,7 +418,7 @@ function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile
     createdAt: r.createdAt.toISOString(),
     createdBy: r.createdBy,
     version: r.version,
-    permissions: permissionsOf(viewer, { invoice: r, lines }, status, profile, extras.claims),
+    permissions: permissionsOf(viewer, { invoice: r, lines }, status, profile, extras),
   };
 }
 
@@ -424,20 +431,20 @@ type Viewer = Pick<Actor, "userID" | "role">;
  * invoice's only: a credit note is refused to its savers alone). What holds or blocks the document is said beside it, for
  * everyone, not here. `claims` null: the claims files could not be read - approve() reads them again and decides.
  */
-function approveRefusalOf(viewer: Viewer, { invoice: r, lines }: StoredInvoice, profile: HaulierProfile | null, claims: ReadClaims): string | null {
+function approveRefusalOf(viewer: Viewer, { invoice: r, lines }: StoredInvoice, profile: HaulierProfile | null, { claims, raisers }: Pick<ReadExtras, "claims" | "raisers">): string | null {
   if (!isManager(viewer.role)) return APPROVE_MANAGERS_ONLY;
   if (!viewer.userID) return null;
   if (savers(r).includes(viewer.userID)) return FOUR_EYES;
   if (r.kind === "CREDIT_NOTE") return null;
   if (viewer.userID === profile?.bankAccountsChangedByUserId) return FOUR_EYES;
   const given = lines.map((l) => ({ ref: l.targetRef, givenUp: claims?.get(l.targetId)?.givenUp ?? 0, givenUpBy: claims?.get(l.targetId)?.givenUpBy ?? [] }));
-  return claimGivenUpRefusal(viewer.userID, given);
+  return claimGivenUpRefusal(viewer.userID, given) ?? priceRaisedRefusal(viewer.userID, lines.map((l) => ({ ref: l.targetRef, raisedBy: raisers.get(l.targetId) ?? [] })));
 }
 
 /** What the viewer may do with the document: approve it while it waits for a manager, and none of the rules above stops them. */
-function permissionsOf(viewer: Viewer | null, stored: StoredInvoice, status: HaulierInvoiceStatus, profile: HaulierProfile | null, claims: ReadClaims): HaulierInvoicePermissions {
+function permissionsOf(viewer: Viewer | null, stored: StoredInvoice, status: HaulierInvoiceStatus, profile: HaulierProfile | null, extras: Pick<ReadExtras, "claims" | "raisers">): HaulierInvoicePermissions {
   if (!viewer) return { canApprove: false, approveRefusal: null };
-  const approveRefusal = approveRefusalOf(viewer, stored, profile, claims);
+  const approveRefusal = approveRefusalOf(viewer, stored, profile, extras);
   return { canApprove: !approveRefusal && APPROVABLE.includes(status), approveRefusal };
 }
 
@@ -583,16 +590,21 @@ class HaulierInvoiceService {
     const proven = stored.filter((s) => s.invoice.kind === "INVOICE" && !s.invoice.paidOn && (s.invoice.status === "APPROVED" || OPEN_STATUSES.includes(s.invoice.status)));
     // The open ones' claims too: a manager who gave one of them up may not approve the invoice (Test Council S7-02).
     const claimed = stored.filter((s) => s.invoice.kind === "INVOICE" && (s.invoice.status === "APPROVED" || OPEN_STATUSES.includes(s.invoice.status)));
-    const [claims, credited, notes, proofs, screenings] = await Promise.all([
+    const asked = stored.filter((s) => s.invoice.kind === "INVOICE" && OPEN_STATUSES.includes(s.invoice.status)).flatMap((s) => s.lines);
+    const idsOf = (kind: ClaimTargetKind) => [...new Set(asked.filter((l) => l.targetKind === kind).map((l) => l.targetId))];
+    const [claims, credited, notes, proofs, screenings, trips, legs] = await Promise.all([
       this.readClaims(companyId, claimed),
       haulierInvoiceRepository.creditsFor(companyId, targets),
       haulierInvoiceRepository.creditNotesOf(companyId, invoices),
       this.proofsOf(companyId, proven.flatMap((s) => s.lines.map((l) => ({ kind: l.targetKind, id: l.targetId })))),
       screeningsOf([...new Set(unpaid.map((s) => s.invoice.haulierCustomerId))]),
+      tripRepository.findMany(companyId, idsOf("TRIP")),
+      legRepository.findMany(companyId, idsOf("PARTNER_LEG")),
     ]);
+    const raisers = new Map([...trips, ...legs].map((x) => [x.id, x.buyRaisedByUserIds ?? []] as const));
     const notesOf = new Map<string, CreditNoteRef[]>();
     for (const n of notes) notesOf.set(n.creditsInvoiceId, [...(notesOf.get(n.creditsInvoiceId) ?? []), n]);
-    return { claims, credited, notes: notesOf, proofs, screenings };
+    return { claims, credited, notes: notesOf, proofs, screenings, raisers };
   }
 
   /** One stored invoice as `actor` is shown it now, with its haulier's profile, its claims and its credit notes. */
@@ -647,6 +659,7 @@ class HaulierInvoiceService {
       let ref: string;
       let buy: PriceSnapshot | null;
       let repriced: boolean;
+      let raisedBy: string[];
       let proof: ResolvedLine["proof"];
       if (input.targetKind === "TRIP") {
         const t = tripOf.get(input.targetId);
@@ -657,6 +670,7 @@ class HaulierInvoiceService {
         if (!invoiceableCancelled(t) && (t.cancelledAt || t.status !== "DONE")) throw bad(`Line ${n}: trip ${ref} is not done`);
         buy = chargedPrice(t);
         repriced = !!t.buyRepricedAt;
+        raisedBy = t.buyRaisedByUserIds ?? [];
         proof = { tripKind: t.kind };
       } else {
         const l = legOf.get(input.targetId);
@@ -667,15 +681,16 @@ class HaulierInvoiceService {
         if (c.cancelledAt || l.status !== "DONE") throw bad(`Line ${n}: ${ref} is not delivered`);
         buy = l.buy;
         repriced = !!l.buyRepricedAt;
+        raisedBy = l.buyRaisedByUserIds ?? [];
         proof = { consignmentId: c.id };
       }
       if (!buy) throw bad(`Line ${n}: ${ref} has no price to match against`);
       // An EUR price may be invoiced in CZK (the haulier's own currency); a CZK price never in EUR.
       if (buy.currency !== currency && !(currency === "CZK" && buy.currency === "EUR")) throw bad(`Line ${n}: ${ref} is priced in ${buy.currency}; enter it on a ${buy.currency} invoice`);
-      return { input, ref, buy, repriced, proof };
+      return { input, ref, buy, repriced, raisedBy, proof };
     });
     const rate = read.some((r) => r.buy.currency !== currency) ? (known?.rate ?? (reader ? null : await this.czkRate(rateDay))) : null;
-    return read.map(({ input, ref, buy, repriced, proof }) => {
+    return read.map(({ input, ref, buy, repriced, raisedBy, proof }) => {
       const priced = JSON.stringify([buy.currency, buy.total, buy.lines.map((l) => [l.code, l.amount])]);
       // Only an accepted claim is taken off; an open one holds the payment (D15). Both in the price's currency.
       const accepted = round2(claims.get(input.targetId)?.accepted ?? 0);
@@ -684,7 +699,7 @@ class HaulierInvoiceService {
       const claimsGivenUpBy = claims.get(input.targetId)?.givenUpBy ?? [];
       const expectedInPrice = round2(buy.total - accepted);
       if (buy.currency === currency || !rate) {
-        return { input, ref, cost: buy.total, claimed: accepted, expected: expectedInPrice, currency: buy.currency, buyTotal: buy.total, priced, repriced, proof, openClaims, claimsGivenUp, claimsGivenUpBy, price: null };
+        return { input, ref, cost: buy.total, claimed: accepted, expected: expectedInPrice, currency: buy.currency, buyTotal: buy.total, priced, repriced, raisedBy, proof, openClaims, claimsGivenUp, claimsGivenUpBy, price: null };
       }
       return {
         input,
@@ -696,6 +711,7 @@ class HaulierInvoiceService {
         buyTotal: buy.total,
         priced,
         repriced,
+        raisedBy,
         proof,
         openClaims,
         claimsGivenUp,
@@ -1252,6 +1268,9 @@ class HaulierInvoiceService {
       // Nor who gave up a claim on its trips in the job's claims file: the full price they made due is another manager's to release (S7-02).
       const gaveUp = claimGivenUpRefusal(actor.userID, now.map((r) => ({ ref: r.ref, givenUp: r.claimsGivenUp, givenUpBy: r.claimsGivenUpBy })));
       if (gaveUp) throw APIError.permissionDenied(gaveUp);
+      // Nor who raised a price of it after the order went out (Owl Council 4, K20).
+      const raised = priceRaisedRefusal(actor.userID, now);
+      if (raised) throw APIError.permissionDenied(raised);
       if (figuresChanged(cur.lines, now)) throw APIError.failedPrecondition(FIGURES_CHANGED);
       // Held while a claim on its trips is open in the job's claims file (D15): answered there first.
       const claimsOpen = claimHolds(now.map((r) => ({ ref: r.ref, open: r.openClaims, currency: r.price?.currency ?? r.currency })));
@@ -1352,6 +1371,8 @@ class HaulierInvoiceService {
     const cur = await this.load(companyId, id);
     if (cur.invoice.status !== "APPROVED") throw APIError.failedPrecondition("Only an approved invoice can be paid");
     if (cur.invoice.paidOn) throw APIError.failedPrecondition(`The invoice was already noted as paid on ${cur.invoice.paidOn}`);
+    // A haulier blocked for fraud is paid nothing, also with a reason: another manager lifts the block first (Owl Council 4, K23).
+    if (cur.invoice.kind === "INVOICE" && (await this.profile(companyId, cur.invoice.haulierCustomerId))?.blockKind === "FRAUD") throw APIError.failedPrecondition(FRAUD_HOLDS);
     if (day < cur.invoice.issueDate) throw APIError.invalidArgument(`The day it was paid cannot be before the invoice was issued (${cur.invoice.issueDate})`);
     // Checked again on the day paid (Owl Council 3, D14 (a), H1): the haulier's VAT status and account as
     // they are now, and a VAT register check of the last 7 days. A payment made already despite them is
@@ -1838,7 +1859,7 @@ class HaulierInvoiceService {
       return {
         invoice,
         first: papers ?? stopped ?? null,
-        refusalFor: (p) => approveRefusalOf({ userID: p.userId, role: p.role as Actor["role"] }, s, profile, extras.claims),
+        refusalFor: (p) => approveRefusalOf({ userID: p.userId, role: p.role as Actor["role"] }, s, profile, extras),
       };
     });
     return { waiting, claimsRead: extras.claims !== null, cut: read.length > MAX_WAITING };

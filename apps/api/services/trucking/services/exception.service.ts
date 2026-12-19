@@ -15,7 +15,9 @@ import type { TariffScope } from "../interfaces/interfaces";
 import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
 import {
+  aboveSecondLimit,
   cleanDecision,
+  proposalRefusal,
   EXTRA_KINDS,
   cleanException,
   EXCEPTION_KINDS,
@@ -27,7 +29,9 @@ import {
   NO_SHOW_NOBODY,
   NO_SHOW_RECORDED,
   waitingCharge,
+  type CleanDecision,
   type DecisionInput,
+  type ExceptionProposal,
   type ExceptionInput,
 } from "../lib/avizaceRules";
 import { buyCosts, exceptionCosts } from "../lib/truckingLinks";
@@ -36,6 +40,8 @@ import type { TripExtra } from "../lib/tripCharges";
 import { checkUpload } from "../lib/truckingFiles";
 import { isManager } from "../lib/roles";
 import { userName } from "../lib/users";
+import { businessDay } from "../../../lib/businessDate";
+import { eurRate } from "./rate.service";
 import { answerOf } from "../lib/managersApprovals";
 import { consignmentService, owed } from "./consignment.service";
 import { claimAgainst, noShowChoice } from "./exceptionTargets";
@@ -68,10 +74,10 @@ class ExceptionService {
   }
 
   /** Any user: the exceptions of all consignments, newest first, with the consignment's ref, customer and job. */
-  async list(actor: Actor, q: { open?: boolean; kind?: string; consignmentId?: string }): Promise<DeliveryExceptionListItem[]> {
+  async list(actor: Actor, q: { open?: boolean; orProposed?: boolean; kind?: string; consignmentId?: string }): Promise<DeliveryExceptionListItem[]> {
     if (q.kind && !EXCEPTION_KINDS.includes(q.kind as ExceptionKind)) throw APIError.invalidArgument("Unknown exception kind");
     if (q.consignmentId && !isUuid(q.consignmentId)) return [];
-    const rows = await exceptionRepository.list(actor.companyID, { open: q.open, kind: q.kind as ExceptionKind | undefined, consignmentId: q.consignmentId });
+    const rows = await exceptionRepository.list(actor.companyID, { open: q.open, orProposed: q.orProposed, kind: q.kind as ExceptionKind | undefined, consignmentId: q.consignmentId });
     const consignments = await consignmentRepository.findMany(actor.companyID, [...new Set(rows.map((r) => r.consignmentId))]);
     const byId = new Map(consignments.map((c) => [c.id, c]));
     return rows.map((r) => {
@@ -206,11 +212,6 @@ class ExceptionService {
   }
 
   /**
-   * Decides a pending exception once (a manager for CHARGE_CUSTOMER, CLAIM_HAULIER or absorbing
-   * an amount above 0). Charging an internal job needs CZK; a claim needs a trip or a partner's
-   * delivery to claim against.
-   */
-  /**
    * The trip an extra for the haulier goes on (Owl Council 3, R8): the consignment's live full-truck
    * trip, priced, not on an approved haulier invoice; refused otherwise.
    */
@@ -224,12 +225,60 @@ class ExceptionService {
     return trip;
   }
 
+  /**
+   * Decides a pending exception once (a manager for CHARGE_CUSTOMER, CLAIM_HAULIER or absorbing
+   * an amount above 0). Charging an internal job needs CZK; a claim needs a trip or a partner's
+   * delivery to claim against. A cost absorbed or an extra for the haulier above the limit waits for a
+   * second manager (Owl Council 4, K21): nothing is booked until confirm(). Deciding again replaces it.
+   */
   async decide(actor: Actor, id: string, input: DecisionInput): Promise<DeliveryException> {
+    const e = await this.load(actor.companyID, id);
+    if (e.proposal && !isManager(actor.role)) throw APIError.permissionDenied(`${e.proposal.by} decided it already: a second manager confirms it`);
+    return this.settle(actor, e, cleanDecision(input, e, isManager(actor.role)), null);
+  }
+
+  /** Another manager confirms what the first one decided above the limit, as it was read (`at`); every check of the decision is made again. */
+  async confirm(actor: Actor, id: string, at: unknown): Promise<DeliveryException> {
+    const e = await this.load(actor.companyID, id);
+    const first = e.proposal;
+    if (!first) throw APIError.failedPrecondition("Nothing waits for a second manager on this exception");
+    const refusal = proposalRefusal(actor.role, actor.userID, first);
+    if (refusal) throw APIError.permissionDenied(refusal);
+    if (at !== first.at) throw APIError.aborted(EXCEPTION_CONFLICT);
+    if (first.decision) return this.settle(actor, e, first.decision, first);
+    return this.settleExtra(actor, e, first.extra ?? 0, first.reason, first);
+  }
+
+  /** Whether one of the amounts is above what one manager decides alone. A superadmin does, so a company with a single manager is not stuck. */
+  private async needsSecond(actor: Actor, amounts: { amount: number; currency: "CZK" | "EUR" }[]): Promise<boolean> {
+    if (actor.role === "superadmin") return false;
+    const rate = amounts.some((x) => x.currency === "EUR") ? await eurRate(businessDay(new Date())).then((r) => r?.rate ?? null, () => null) : null;
+    return amounts.some((x) => aboveSecondLimit(x.amount, x.currency, rate));
+  }
+
+  /** Keeps the first manager's decision for a second one; the exception stays as it was. */
+  private async propose(actor: Actor, e: TruckingExceptionRecord, c: TruckingConsignmentRecord, proposal: Omit<ExceptionProposal, "at" | "by" | "byUserId">): Promise<DeliveryException> {
+    const by = await userName(actor.userID);
+    const row = await inTx(async (tx) => {
+      const kept = await exceptionRepository.update(tx, actor.companyID, e.id, { proposal: { ...proposal, at: new Date().toISOString(), by, byUserId: actor.userID } }, { version: e.version });
+      if (!kept) throw APIError.aborted(EXCEPTION_CONFLICT);
+      await appendEvent(tx, actor.companyID, {
+        kind: "exception_proposed",
+        consignmentId: c.id,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: { changes: {}, reason: proposal.reason, summary: `${exceptionLineText(e)}: ${proposal.text}, waits for a second manager: ${proposal.reason}`, facts: { exceptionId: e.id } },
+      });
+      return kept;
+    });
+    return exceptionItem(row);
+  }
+
+  // Makes the decision `d`; `first`: what a first manager decided and this one confirms.
+  private async settle(actor: Actor, e: TruckingExceptionRecord, d: CleanDecision, first: ExceptionProposal | null): Promise<DeliveryException> {
     const companyId = actor.companyID;
-    const e = await this.load(companyId, id);
     if (e.closedAt) throw APIError.failedPrecondition("The exception is closed");
     if (e.decision !== "PENDING") throw APIError.failedPrecondition("The exception is already decided");
-    const d = cleanDecision(input, e, isManager(actor.role));
     const loaded = await consignmentService.load(companyId, e.consignmentId);
     // Who pays follows the job's department as it is now (before the POD; frozen after it).
     const refreshed = await consignmentService.refreshDepartments(actor, [loaded.c], { warn: false });
@@ -245,7 +294,16 @@ class ExceptionService {
     if (claim && claim.currency !== d.currency) throw APIError.invalidArgument(`${claim.ref} is priced in ${claim.currency}: give the claim in ${claim.currency}`);
     // Paying the haulier extra (Owl Council 3, R8): on the full truck's trip, in its currency, while its invoice is not approved.
     const extraTrip = d.haulierExtra ? await this.extraTrip(companyId, c, e.kind) : null;
-    const by = await userName(actor.userID);
+    const costs = [
+      ...(d.decision === "ABSORB" && d.amount ? [{ amount: d.amount, currency: d.currency }] : []),
+      ...(extraTrip ? [{ amount: d.haulierExtra!, currency: extraTrip.buy!.currency }] : []),
+    ];
+    if (!first && costs.length && (await this.needsSecond(actor, costs))) {
+      const what = `${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]}${d.amount ? ` ${d.amount} ${d.currency}` : ""}${extraTrip ? `, the haulier paid ${d.haulierExtra} ${extraTrip.buy!.currency} extra` : ""}`;
+      return this.propose(actor, e, c, { text: what, reason: d.reason, decision: d });
+    }
+    const confirmedBy = await userName(actor.userID);
+    const by = first ? `${first.by}, confirmed by ${confirmedBy}` : confirmedBy;
     const text = exceptionLineText(e);
     const row = await inTx(async (tx) => {
       // The haulier's invoice lock first (step 0 of the one lock order, services/lockOrder.ts), as an invoice's save and
@@ -281,6 +339,7 @@ class ExceptionService {
           claimTargetId: claim?.id ?? null,
           claimHaulierCustomerId: claim?.haulierCustomerId ?? null,
           claimFiled: !!claim,
+          proposal: null,
         },
         { version: e.version, pending: true, open: true },
       );
@@ -328,10 +387,10 @@ class ExceptionService {
         payload: {
           changes: { decision: { before: "PENDING", after: d.decision } },
           reason: d.reason,
-          summary: `${text}: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]}${d.amount ? ` ${d.amount} ${d.currency}` : ""}${c.internal && d.decision === "CHARGE_CUSTOMER" ? " (internal charge)" : ""}${extraTrip ? `; the haulier is paid ${d.haulierExtra} ${extraTrip.buy!.currency} extra on ${extraTrip.ref}` : ""}: ${d.reason}`,
-          facts: { exceptionId: e.id, decision: d.decision, amount: d.amount, claimTarget: claim && { kind: claim.kind, id: claim.id, haulierCustomerId: claim.haulierCustomerId } },
+          summary: `${text}: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]}${d.amount ? ` ${d.amount} ${d.currency}` : ""}${c.internal && d.decision === "CHARGE_CUSTOMER" ? " (internal charge)" : ""}${extraTrip ? `; the haulier is paid ${d.haulierExtra} ${extraTrip.buy!.currency} extra on ${extraTrip.ref}` : ""}${first ? ` (decided by ${first.by}, confirmed by ${confirmedBy})` : ""}: ${d.reason}`,
+          facts: { exceptionId: e.id, decision: d.decision, amount: d.amount, ...(first ? { firstByUserId: first.byUserId } : {}), claimTarget: claim && { kind: claim.kind, id: claim.id, haulierCustomerId: claim.haulierCustomerId } },
           // A dispatcher absorbing one that costs nothing is no manager's answer.
-          ...(isManager(actor.role) ? { answer: answerOf(`${text} decided: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]} · ${c.ref}`, `/trucking/consignments/${c.id}`, [e.createdByUserId], actor.userID) } : {}),
+          ...(isManager(actor.role) ? { answer: answerOf(`${text} decided: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]} · ${c.ref}`, `/trucking/consignments/${c.id}`, [e.createdByUserId, first?.byUserId], actor.userID) } : {}),
         },
       });
       if (claim && approved) {
@@ -375,6 +434,18 @@ class ExceptionService {
     if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw >= 1e9) throw APIError.invalidArgument("The haulier's extra must be an amount of 0 or more");
     const amount = Math.round(raw * 100) / 100;
     const e = await this.load(companyId, id);
+    // The amount as it is takes back a raise that waits for a second manager.
+    if (e.proposal && amount === e.haulierExtra) {
+      const row = await inTx((tx) => exceptionRepository.update(tx, companyId, e.id, { proposal: null }, { version: e.version }));
+      if (!row) throw APIError.aborted(EXCEPTION_CONFLICT);
+      return exceptionItem(row);
+    }
+    return this.settleExtra(actor, e, amount, why, null);
+  }
+
+  // Sets the extra to `amount`; `first`: the raise above the limit a first manager decided and this one confirms (Owl Council 4, K21).
+  private async settleExtra(actor: Actor, e: TruckingExceptionRecord, amount: number, why: string, first: ExceptionProposal | null): Promise<DeliveryException> {
+    const companyId = actor.companyID;
     if (!e.haulierExtraTripId || !e.haulierExtra) throw APIError.failedPrecondition("No haulier extra is paid on this exception");
     if (amount === e.haulierExtra) throw APIError.failedPrecondition("The haulier's extra is this amount already");
     const trip = await tripRepository.find(companyId, e.haulierExtraTripId);
@@ -388,7 +459,11 @@ class ExceptionService {
     await assertNotApproved();
     const { c } = await consignmentService.load(companyId, e.consignmentId);
     const currency = e.haulierExtraCurrency ?? trip.buy?.currency ?? "CZK";
-    const by = await userName(actor.userID);
+    if (!first && amount > e.haulierExtra && (await this.needsSecond(actor, [{ amount, currency }]))) {
+      return this.propose(actor, e, c, { text: `the haulier's extra raised from ${e.haulierExtra} to ${amount} ${currency}`, reason: why, extra: amount });
+    }
+    const confirmedBy = await userName(actor.userID);
+    const by = first ? `${first.by}, confirmed by ${confirmedBy}` : confirmedBy;
     const text = exceptionLineText(e);
     const row = await inTx(async (tx) => {
       // The haulier's invoice lock first (step 0 of the one lock order, services/lockOrder.ts), as an invoice's approval
@@ -402,7 +477,7 @@ class ExceptionService {
         tx,
         companyId,
         e.id,
-        amount > 0 ? { haulierExtra: amount } : { haulierExtra: null, haulierExtraCurrency: null, haulierExtraTripId: null },
+        amount > 0 ? { haulierExtra: amount, proposal: null } : { haulierExtra: null, haulierExtraCurrency: null, haulierExtraTripId: null, proposal: null },
         { version: e.version },
       );
       if (!changed) throw APIError.aborted(EXCEPTION_CONFLICT);
@@ -437,7 +512,7 @@ class ExceptionService {
     const companyId = actor.companyID;
     const e = await this.load(companyId, id);
     if (e.closedAt) throw APIError.failedPrecondition("The exception is already closed");
-    if (e.decision === "PENDING") throw APIError.failedPrecondition("Decide the exception before closing it");
+    if (e.decision === "PENDING") throw APIError.failedPrecondition(e.proposal ? "A second manager confirms the decision before it is closed" : "Decide the exception before closing it");
     const text = typeof note === "string" ? note.trim() : "";
     if (text.length > MAX_NOTE) throw APIError.invalidArgument(`The note can be at most ${MAX_NOTE} characters long`);
     const { c } = await consignmentService.load(companyId, e.consignmentId);

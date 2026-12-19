@@ -272,7 +272,7 @@ export function useTrip(id: string | null) {
   const releaseCover = useMutation({ mutationFn: (reason: string) => api.trucking.truckingTripCoverRelease(id as string, { reason }), onSuccess: onChanged });
   // A manager: what a cancelled trip or a return costs the haulier and the customer (Owl Council 3, R7 · H6).
   const setCharges = useMutation({ mutationFn: (req: TripChargesRequest) => api.trucking.truckingTripCharges(id as string, req), onSuccess: onChanged });
-  const confirm = useMutation({ mutationFn: (note: string) => api.trucking.truckingTransportOrderConfirm(id as string, { note }), onSuccess: onChanged });
+  const confirm = useMutation({ mutationFn: (req: { note: string; overrideReason?: string }) => api.trucking.truckingTransportOrderConfirm(id as string, req), onSuccess: onChanged });
   // Printing changes nothing but the history (an event "transport order printed").
   const print = useMutation({
     mutationFn: (req: TransportOrderPdfRequest) => api.trucking.truckingTransportOrderPdf(id as string, req),

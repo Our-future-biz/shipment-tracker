@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chargeableWaitingBlocks, claimAgainstState, closeState, decideManagerOnly, decideState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, extraChangeProblem, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, openExceptionText, waitingText } from "./exceptions";
+import { chargeableWaitingBlocks, claimAgainstState, closeState, confirmState, decideManagerOnly, decideState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, extraChangeProblem, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, openExceptionText, secondManagerNote, waitingText } from "./exceptions";
 
 describe("exception open / closed", () => {
   it("does not say a Ready to bill consignment waits for it", () => {
@@ -11,14 +11,14 @@ describe("exception open / closed", () => {
     expect(isExceptionOpen({ decision: "PENDING", closedAt: null })).toBe(true);
     expect(isExceptionOpen({ decision: "ABSORB", closedAt: null })).toBe(true);
     expect(isExceptionOpen({ decision: "ABSORB", closedAt: "2026-10-15T10:00:00Z" })).toBe(false);
-    expect(exceptionChip({ decision: "PENDING", closedAt: null }).label).toBe("Open");
-    expect(exceptionChip({ decision: "CLAIM_HAULIER", closedAt: null }).label).toBe("Decided");
+    expect(exceptionChip({ decision: "PENDING", closedAt: null, proposal: null }).label).toBe("Open");
+    expect(exceptionChip({ decision: "CLAIM_HAULIER", closedAt: null, proposal: null }).label).toBe("Decided");
   });
 
   it("closes only when decided", () => {
-    expect(closeState({ decision: "PENDING", closedAt: null })).toEqual({ allowed: false, reason: "Decide it first" });
-    expect(closeState({ decision: "ABSORB", closedAt: null }).allowed).toBe(true);
-    expect(closeState({ decision: "ABSORB", closedAt: "2026-10-15T10:00:00Z" }).allowed).toBe(false);
+    expect(closeState({ decision: "PENDING", closedAt: null, proposal: null })).toEqual({ allowed: false, reason: "Decide it first" });
+    expect(closeState({ decision: "ABSORB", closedAt: null, proposal: null }).allowed).toBe(true);
+    expect(closeState({ decision: "ABSORB", closedAt: "2026-10-15T10:00:00Z", proposal: null }).allowed).toBe(false);
   });
 
   it("is decided only once (the server refuses a second decision)", () => {
@@ -125,5 +125,33 @@ describe("changing the haulier's extra", () => {
     expect(extraChangeProblem(10_000, 1_000, "Typed a zero too many")).toBeNull();
     expect(extraChangeProblem(10_000, null, "The haulier waived it")).toBeNull();
     expect(extraChangeProblem(10_000, -5, "x y z")).toBe("The haulier's extra cannot be negative");
+  });
+});
+
+// Owl Council 4, K21: absorbing a cost or paying a haulier extra above 2,000 CZK takes a second manager.
+describe("a decision that waits for a second manager", () => {
+  const proposal = { at: "2026-12-18T10:00:00Z", by: "Jana", byUserId: "u1", text: "absorbed 5000 CZK", reason: "Agreed" };
+
+  it("is said on the card, and it is not closed before", () => {
+    expect(exceptionChip({ decision: "PENDING", closedAt: null, proposal }).label).toBe("Waits for a second manager");
+    expect(closeState({ decision: "PENDING", closedAt: null, proposal })).toEqual({ allowed: false, reason: "A second manager confirms the decision first" });
+  });
+
+  it("is confirmed by another manager, never by who decided it; a superadmin may", () => {
+    expect(confirmState(proposal, { id: "u2", role: "user" }, false).allowed).toBe(false);
+    expect(confirmState(proposal, { id: "u1", role: "manager" }, true).reason).toMatch(/another manager confirms it/);
+    expect(confirmState(proposal, { id: "u2", role: "manager" }, true).allowed).toBe(true);
+    expect(confirmState(proposal, { id: "u1", role: "superadmin" }, true).allowed).toBe(true);
+  });
+
+  it("is said before the save above 2,000 CZK, and for any EUR amount (the day's rate is the server's)", () => {
+    expect(secondManagerNote([{ amount: 2000, currency: "CZK" }, { amount: null, currency: "EUR" }])).toBeNull();
+    expect(secondManagerNote([{ amount: 2001, currency: "CZK" }])).toMatch(/2,000 CZK waits for a second manager/);
+    expect(secondManagerNote([{ amount: 50, currency: "EUR" }])).not.toBeNull();
+  });
+
+  it("the haulier's extra sent as it is takes a waiting raise back", () => {
+    expect(extraChangeProblem(500, 500, "Typed wrong")).not.toBeNull();
+    expect(extraChangeProblem(500, 500, "Typed wrong", true)).toBeNull();
   });
 });

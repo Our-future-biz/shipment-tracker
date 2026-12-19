@@ -35,6 +35,8 @@ export const ConsignmentEditModal = ({ c, limited, onClose, onSave }: Consignmen
   // The job and quote are fixed; their checks do not apply here.
   // After the pick-up a Road consignment with no customer price is still priced (its job came back from another department).
   const priceOpen = !limited || customerPriceMissing(c);
+  // So is a goods value nobody gave: the haulier's cover was never checked (Owl Council 4, K1).
+  const valueOpen = limited && !c.load.goodsValue && !c.load.goodsValueNotGiven;
   // An internal one's hidden sell price is neither checked nor sent: the Internal tariff prices it (D20).
   const problems = useMemo(
     () => consignmentFormProblems({ ...form, source: "new" }, { limited, fixedDateMissingAllowed: dayMissing, internal: c.internal }),
@@ -80,10 +82,11 @@ export const ConsignmentEditModal = ({ c, limited, onClose, onSave }: Consignmen
         {limited && priceOpen && (
           <Alert type="warning" showIcon message="Picked up and no customer price yet — only the price, the references and the notes for the driver can change now. Price it from the tariff or the quote, or give the agreed price." />
         )}
+        {valueOpen && <Alert type="warning" showIcon message="No goods value yet, so the haulier's cover was never checked — besides the above, it can still be given, or ticked that the customer gave none." />}
         {!limited && dayMissing && !form.fixedDeliveryDate && form.serviceLevel === c.serviceLevel && (
           <Alert type="warning" showIcon message="No fixed delivery date agreed with the customer yet. Give it when it is known; this edit saves without it." />
         )}
-        <ConsignmentFormFields form={form} onChange={setForm} limited={limited} priceOpen={priceOpen} internalDepartment={c.internal ? c.department || "another department" : null} />
+        <ConsignmentFormFields form={form} onChange={setForm} limited={limited} priceOpen={priceOpen} valueOpen={valueOpen} internalDepartment={c.internal ? c.department || "another department" : null} />
         {/* An agreed price is saved as typed; only a tariff or quote price is priced again (mock test run F2). */}
         {priceOpen && !c.internal && form.priceSource === "MANUAL" && (
           <div className="text-[12px] text-slate-600">A changed agreed price is saved as the new price; the job&apos;s selling costs follow.</div>

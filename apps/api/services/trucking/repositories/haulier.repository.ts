@@ -29,6 +29,8 @@ type ProfileValues = Omit<HaulierProfileInput, "preferredLanes"> &
       | "blockReason"
       | "blockedAt"
       | "blockedBy"
+      | "blockKind"
+      | "blockedByUserId"
       | "bankAccountsChangedAt"
       | "bankAccountsChangedByUserId"
       | "bankAccountsChangedBy"

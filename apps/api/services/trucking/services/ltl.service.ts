@@ -7,7 +7,6 @@ import { consignmentRepository, type ConsignmentValues } from "../repositories/c
 import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { tariffRepository } from "../repositories/tariff.repository";
-import { haulierRepository } from "../repositories/haulier.repository";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
 import { appendEvent } from "../repositories/event.repository";
@@ -31,7 +30,7 @@ import type { Actor } from "../../../lib/rbac";
 import { addDays, businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import { cleanPrice, cleanReason, ORDER_ON_HOLD_HAULIER, promiseIsFinal, promiseMove, promiseStateOf, stampTime, truckingRefYear } from "../lib/consignmentRules";
-import { assertBuyChangeAllowed } from "../lib/buyPriceLock";
+import { assertBuyChangeAllowed, raisers } from "../lib/buyPriceLock";
 import { isManager } from "../lib/roles";
 import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
 import {
@@ -58,7 +57,7 @@ import { partnerLegCosts } from "../lib/truckingLinks";
 import type { GateStampedEvent } from "../lib/warehouseLink";
 import { userName } from "../lib/users";
 import { formatDay } from "../lib/format";
-import { haulierService } from "./haulier.service";
+import { confirmStopsOf, haulierService } from "./haulier.service";
 import { consignmentService, manualSnapshot, owed, snapshotOf, stampText } from "./consignment.service";
 import { lockTripCargo } from "./lockOrder";
 import { TRIP_CONFLICT, tripService } from "./trip.service";
@@ -624,7 +623,7 @@ class LtlService {
       if (use) throw APIError.failedPrecondition(`Trip ${trip.ref} is on haulier invoice ${use.invoiceNumber}: its price can no longer change`);
       const now = await legRepository.forTrips(companyId, [trip.id], tx);
       if (now.length !== legs.length || now.some((l) => !legs.some((x) => x.id === l.id))) throw APIError.aborted(TRIP_CONFLICT);
-      const flag = lock.afterOrder ? { buyRepricedAt: new Date(), buyRepricedBy: by || null } : {};
+      const flag = lock.afterOrder ? { buyRepricedAt: new Date(), buyRepricedBy: by || null, buyRaisedByUserIds: raisers(locked.buyRaisedByUserIds, actor.userID, trip.buy, buy) } : {};
       const row = await tripRepository.update(tx, companyId, trip.id, { buy, buyCzk: buy.totalCzk, ...flag, ...(candidates ? { buyCandidates: candidates } : {}) }, { live: true });
       if (!row) throw APIError.aborted(TRIP_CONFLICT);
       await appendEvent(tx, companyId, {
@@ -689,7 +688,14 @@ class LtlService {
     // A run a blocked haulier has not confirmed is new work, as an FTL order is (Council Outlay 16, D25 (c);
     // consignmentService.stampChecked): it does not leave for it. Goods it took all the same are stamped by a manager,
     // and the audit line counts it. Once it left, the run is running work and arrives as any other.
-    const overBlocked = departed && !trip.confirmedAt && !!(await haulierRepository.find(companyId, trip.haulierCustomerId))?.profile.blocked;
+    // So is one whose insurance or licence ended since the send, or that became an unreliable VAT payer (Owl Council 4, F5).
+    const stops = departed && !trip.confirmedAt ? await confirmStopsOf(companyId, trip.haulierCustomerId) : null;
+    const overBlocked = !!stops?.blocked;
+    const overPapers = stops?.papers ?? [];
+    if (overPapers.length && !overBlocked) {
+      if (haulier) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
+      if (!isManager(actor.role)) throw APIError.failedPrecondition(`${trip.haulierName}: ${overPapers.map((i) => i.message).join("; ")} — it had not confirmed the order: only a manager stamps Departed now`);
+    }
     if (overBlocked) {
       if (haulier) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
       if (!isManager(actor.role)) throw APIError.failedPrecondition(`${trip.haulierName} is blocked and had not confirmed the order: only a manager stamps Departed now`);
@@ -739,8 +745,8 @@ class LtlService {
         byName: by,
         payload: {
           changes: { [kind as string]: { before: null, after: time.toISOString() } },
-          summary: `${trip.ref} ${departed ? "departed" : "arrived"}: ${stampText(time)}${haulier ? " (by the haulier)" : ""}${overBlocked ? ` — stamped by a manager although ${trip.haulierName} is blocked and had not confirmed the order` : ""}`,
-          facts: { source, ...(overBlocked ? { blockedOverride: true } : {}) },
+          summary: `${trip.ref} ${departed ? "departed" : "arrived"}: ${stampText(time)}${haulier ? " (by the haulier)" : ""}${overBlocked ? ` — stamped by a manager although ${trip.haulierName} is blocked and had not confirmed the order` : overPapers.length ? ` — stamped by a manager although ${trip.haulierName}: ${overPapers.map((i) => i.message).join("; ")}` : ""}`,
+          facts: { source, ...(overBlocked ? { blockedOverride: true } : {}), ...(overPapers.length ? { papersOverride: overPapers.map((i) => i.code) } : {}) },
         },
       });
     });
@@ -802,7 +808,9 @@ class LtlService {
       if (use) throw APIError.failedPrecondition(`${c.ref} partner delivery is on haulier invoice ${use.invoiceNumber}: its price can no longer change`);
       const [now] = await legRepository.findMany(companyId, [leg.id], tx);
       if (!now || now.status !== leg.status || now.haulierCustomerId !== leg.haulierCustomerId || JSON.stringify(now.buy) !== JSON.stringify(leg.buy)) throw conflict();
-      const flag = lock.afterOrder ? { buyRepricedAt: new Date(), buyRepricedBy: by || null } : {};
+      // Another partner starts its own list: who raised the one before did not raise this one's price.
+      const raisedSoFar = leg.haulierCustomerId === haulier.customerId ? now.buyRaisedByUserIds : [];
+      const flag = lock.afterOrder ? { buyRepricedAt: new Date(), buyRepricedBy: by || null, buyRaisedByUserIds: raisers(raisedSoFar, actor.userID, leg.buy, buy) } : {};
       let row: TruckingLegRecord | null;
       if (delivered) {
         row = await legRepository.update(tx, companyId, leg.id, { buy, ...flag }, { tripId: null });

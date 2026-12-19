@@ -96,6 +96,13 @@ describe("ADR after Test Council fix step 3", () => {
     expect(consignmentFormProblems({ ...valid(), load: adr({ adrTunnelCode: "A/B" }) })).toEqual(["ADR: the tunnel code, like D/E or C5000D (- for none)"]);
   });
 
+  it("one picked up without a service level still saves, and the level is sent as stored (Owl Council 4, K1)", () => {
+    const none = { ...valid(), serviceLevel: null };
+    expect(consignmentFormProblems(none)).toEqual(["Choose the service level"]);
+    expect(consignmentFormProblems(none, { limited: true })).toEqual([]);
+    expect(toUpdateRequest(none, 3, false).serviceLevel).toBeNull();
+  });
+
   it("an older ADR load is saved as it stands after the pick-up; typing one detail asks for all three (S10-11)", () => {
     const older = adr({ adrShippingName: "", adrTunnelCode: "", adrQuantity: "" });
     expect(consignmentFormProblems({ ...valid(), load: older }, { limited: true })).toEqual([]);

@@ -509,6 +509,23 @@ describe("VAT block: nobody can approve", () => {
     });
   }
 
+  it("a haulier blocked for its work or its papers is still paid, by a manager; one blocked for fraud is not, reason or no reason (Owl Council 4, K23)", async () => {
+    for (const blockKind of ["QUALITY", "PAPERS"]) {
+      mem.invoices = [];
+      mem.lines = [];
+      mem.profiles.set(H, profile({ blocked: true, blockKind, blockReason: "Late twice" }));
+      const held = await haulierInvoiceService.create(user, invoice());
+      expect(held).toMatchObject({ status: "NEEDS_APPROVAL", blockReasons: [], holdReasons: [expect.stringContaining("blocked: Late twice")] });
+      expect((await haulierInvoiceService.approve(manager, held.id, "The work was done")).status).toBe("APPROVED");
+    }
+    const id = mem.invoices[0]!.id;
+    mem.profiles.set(H, profile({ blocked: true, blockKind: "FRAUD", blockReason: "False POD" }));
+    await expect(haulierInvoiceService.markPaid(manager, id, undefined, "Pay it all the same")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("blocked for fraud") });
+    mem.invoices = [];
+    mem.lines = [];
+    expect((await haulierInvoiceService.create(user, invoice())).status).toBe("BLOCKED");
+  });
+
   it("a haulier without a profile is blocked", async () => {
     mem.profiles.clear();
     expect((await haulierInvoiceService.create(user, invoice())).status).toBe("BLOCKED");
@@ -1021,6 +1038,14 @@ describe("no automatic approval after a bank-account change or a reprice (decisi
     const inv = await haulierInvoiceService.create(user, invoice());
     expect(inv.status).toBe("NEEDS_APPROVAL");
     expect(inv.holdReasons).toEqual(["LCZ2026000001: the price was changed after the order went out: a manager must approve the payment"]);
+  });
+
+  it("who raised that price does not approve the invoice; another manager does (Owl Council 4, K20)", async () => {
+    Object.assign(mem.trips.find((t) => t.id === FTL)!, { buyRepricedAt: daysAgo(1), buyRepricedBy: "Petr", buyRaisedByUserIds: [M] });
+    const inv = await haulierInvoiceService.create(user, invoice());
+    await expect(haulierInvoiceService.approve(manager, inv.id, "Price agreed")).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("You raised the price of LCZ2026000001") });
+    const other = { ...manager, userID: "00000000-0000-0000-0000-0000000000ff" };
+    expect((await haulierInvoiceService.approve(other, inv.id, "Price agreed")).status).toBe("APPROVED");
   });
 
   it("refuses a save whose trip was repriced after it was read", async () => {

@@ -1,24 +1,41 @@
+import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
+import { shipments } from "~encore/clients";
+import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { inTx } from "../db/db";
 import { retentionRepository } from "../repositories/retention.repository";
 import type { RetentionRun } from "../interfaces/interfaces";
 import { requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
-import { CONTACTS_KEPT_MONTHS, PORTAL_IP_KEPT_MONTHS, avizaceWithoutContact, monthsBefore, returnedWithoutContact, scrubbedAdviceText, scrubbedPayload, withoutContact } from "../lib/retention";
+import { CLAIM_KEPT_MONTHS, CONTACTS_KEPT_MONTHS, PORTAL_IP_KEPT_MONTHS, avizaceWithoutContact, monthsBefore, returnedWithoutContact, scrubbedAdviceText, scrubbedPayload, withoutContact } from "../lib/retention";
 import type { ContactRow } from "../repositories/retention.repository";
 
 // The retention job (Owl Council 3, C9 · D29 (a)): once a day (crons/truckingRetention) - and when a
 // manager presses "Clear now" in Settings - it takes out what is past its period:
 //  - stop contacts, the delivery notice's contact and a returned booking's consignee contact of bookings
 //    finished 12 months ago, with their copies in the history and in the delivery notice sent to the job's timeline;
+//    kept while a delivery exception or a claim of the job is open, and 12 months after it was closed (Owl Council 4, K24);
 //  - the driver's name and phone of trips done with 12 months ago, and in their history;
 //  - the IP address and browser of portal logins 6 months old.
 // Documents (orders, CMR, PODs, invoices) are kept 10 years and are never touched here.
 
 const BATCH = 200;
+/** The most jobs one call asks about */
+const JOBS_ASKED = 500;
 
 type Counts = Omit<RetentionRun, "at" | "by">;
 const zero = (): Counts => ({ consignments: 0, trips: 0, events: 0, sessions: 0 });
+
+/** Of these jobs, those with a claim in their claims file open, or closed since `since`. */
+async function jobsWithClaims(companyId: string, jobs: string[], since: Date): Promise<string[]> {
+  if (!jobs.length) return [];
+  const authData = await serviceActor(companyId);
+  const held: string[] = [];
+  for (let i = 0; i < jobs.length; i += JOBS_ASKED) {
+    held.push(...(await shipments._internalOpenClaims({ shipmentIds: jobs.slice(i, i + JOBS_ASKED), closedSince: since.toISOString() }, { authData })).shipmentIds);
+  }
+  return held;
+}
 
 /** A booking's row without its stop contacts, the delivery notice's contact and the consignee's contact a return keeps. */
 const withoutContacts = (r: ContactRow): ContactRow => ({
@@ -37,14 +54,20 @@ const withoutContacts = (r: ContactRow): ContactRow => ({
  */
 export async function clearPersonalData(now: Date = new Date(), only: string | null = null, by = "the daily job"): Promise<Map<string, RetentionRun>> {
   const cut = monthsBefore(now, CONTACTS_KEPT_MONTHS);
+  const keepSince = monthsBefore(now, CLAIM_KEPT_MONTHS);
   const runs = new Map<string, RetentionRun>();
   for (const companyId of only ? [only] : await retentionRepository.companiesWithData()) {
     const n = zero();
     try {
+      const heldJobs = await jobsWithClaims(companyId, await retentionRepository.jobsToClear(companyId, cut, keepSince), keepSince).catch((err: unknown) => {
+        if (only) throw APIError.unavailable("The claims of the jobs could not be read, so nothing was cleared: try again later");
+        log.warn(err, "trucking retention: the claims were not read, the bookings wait for the next run", { companyId });
+        return null;
+      });
       // Bookings, a batch at a time (each batch in one transaction with its history). A booking the job has cleared is
       // read again only when a contact was typed into it since, so the batches end.
-      for (;;) {
-        const rows = await retentionRepository.consignmentsToClear(companyId, cut, BATCH);
+      while (heldJobs) {
+        const rows = await retentionRepository.consignmentsToClear(companyId, { cut, keepSince, heldJobs }, BATCH);
         if (!rows.length) break;
         const ids = rows.map((r) => r.id);
         await inTx(async (tx) => {
@@ -72,7 +95,7 @@ export async function clearPersonalData(now: Date = new Date(), only: string | n
 
       // Trips, after their bookings (a trip is done with once they are).
       for (;;) {
-        const trips = await retentionRepository.tripsWithDriver(companyId, cut, BATCH);
+        const trips = await retentionRepository.tripsWithDriver(companyId, cut, keepSince, BATCH);
         if (!trips.length) break;
         await inTx(async (tx) => {
           await retentionRepository.allowHistoryScrub(tx);

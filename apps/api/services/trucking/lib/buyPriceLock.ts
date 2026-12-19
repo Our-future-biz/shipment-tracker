@@ -29,3 +29,16 @@ export function assertBuyChangeAllowed(f: BuyLockFacts): { afterOrder: boolean }
   if (f.reason.trim().length < 3) throw APIError.invalidArgument(`Give the reason for changing the price of ${f.what} after the order went out (3 to 500 characters)`);
   return { afterOrder: true };
 }
+
+type Price = { total: number; currency: string; totalCzk?: number | null } | null | undefined;
+
+/** Whether the new price is above the one before. In two currencies by their CZK; one that cannot be told, or where there was no price, counts as raised. */
+export function priceRaised(before: Price, after: NonNullable<Price>): boolean {
+  if (!before) return true;
+  if (before.currency === after.currency) return after.total > before.total;
+  return before.totalCzk && after.totalCzk ? after.totalCzk > before.totalCzk : true;
+}
+
+/** Everyone who raised the price after the order went out, with this change: none of them approves its invoice (Owl Council 4, K20). */
+export const raisers = (soFar: readonly string[] | null | undefined, userId: string, before: Price, after: NonNullable<Price>): string[] =>
+  userId && priceRaised(before, after) ? [...new Set([...(soFar ?? []), userId])] : [...(soFar ?? [])];

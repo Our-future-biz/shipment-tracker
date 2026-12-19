@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
+
+// The jobs' claims files are Shipments' (its own test: shipments/tests/db/openClaims); none is open unless a test says so.
+const openClaims = vi.hoisted(() => vi.fn());
+vi.mock("~encore/clients", () => ({ auth: { _internalServiceUser: async () => ({ userId: "00000000-0000-4000-8000-000000000009" }) }, customers: {}, holidays: {}, quotes: {}, shipments: { _internalOpenClaims: openClaims } }));
+
 import { db } from "../../db/db";
 import { clearPersonalData } from "../../services/retention.service";
 import { truckingConsignmentTable, truckingTripTable, type NewTruckingConsignmentRecord, type NewTruckingTripRecord } from "../../schemas/truckingConsignment.schema";
+import { truckingExceptionTable } from "../../schemas/avizace.schema";
 import { truckingEventTable } from "../../schemas/truckingEvent.schema";
 import { truckingPortalSessionTable, truckingPortalUserTable } from "../../schemas/portal.schema";
 import { REMOVED } from "../../lib/retention";
@@ -18,6 +24,8 @@ const c = truckingConsignmentTable;
 const t = truckingTripTable;
 const e = truckingEventTable;
 let seq = 0;
+
+beforeEach(() => void openClaims.mockReset().mockResolvedValue({ shipmentIds: [] }));
 
 const NOW = new Date();
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
@@ -101,6 +109,37 @@ describe("the retention job", () => {
     // A second run finds nothing left.
     const again = await clearPersonalData(NOW, company, "test");
     expect([...again.values()].every((r) => r.consignments === 0 && r.events === 0)).toBe(true);
+  });
+
+  it("keeps them while a delivery exception is open and 12 months after it was closed (Owl Council 4, K24)", async () => {
+    const company = randomUUID();
+    const [open, recent, longAgo] = [await consignment(company, delivered(400)), await consignment(company, delivered(400)), await consignment(company, delivered(800))];
+    const ex = (consignmentId: string, closedAt: Date | null) =>
+      db.insert(truckingExceptionTable).values({ companyId: company, consignmentId, kind: "DAMAGE", description: "Wet cartons", closedAt, ...(closedAt ? { decision: "ABSORB" as const } : {}) } as never);
+    await ex(open.id, null);
+    await ex(recent.id, daysAgo(30));
+    await ex(longAgo.id, daysAgo(700));
+    await clearPersonalData(NOW, company, "test");
+    expect((await read(open.id)).pickup.contactName).toBe("Jan Novák");
+    expect((await read(recent.id)).pickup.contactName).toBe("Jan Novák");
+    expect((await read(longAgo.id)).pickup.contactName).toBe("");
+  });
+
+  it("keeps them while the job has a claim, and clears no booking when the claims cannot be read (Owl Council 4, K24)", async () => {
+    const company = randomUUID();
+    const [claimed, free] = [await consignment(company, delivered(400)), await consignment(company, delivered(400))];
+    openClaims.mockRejectedValueOnce(new Error("shipments down"));
+    await expect(clearPersonalData(NOW, company, "Jana")).rejects.toMatchObject({ code: "unavailable" });
+    expect((await read(free.id)).pickup.contactName).toBe("Jan Novák");
+
+    openClaims.mockResolvedValue({ shipmentIds: [claimed.shipmentId] });
+    await clearPersonalData(NOW, company, "test");
+    // Asked as the company, for the jobs past the period only.
+    const [asked, as] = openClaims.mock.calls.at(-1)!;
+    expect([...asked.shipmentIds].sort()).toEqual([claimed.shipmentId, free.shipmentId].sort());
+    expect(as.authData).toMatchObject({ companyID: company });
+    expect((await read(claimed.id)).pickup.contactName).toBe("Jan Novák");
+    expect((await read(free.id)).pickup.contactName).toBe("");
   });
 
   it("clears a trip's driver once every booking on it is past the period, and in its history", async () => {

@@ -4,6 +4,7 @@ import { isUuid } from "../../../lib/uuid";
 import { formatDay } from "./format";
 import { normaliseBankAccount } from "./bankAccount";
 import type {
+  BlockKind,
   HaulierCertificateKind,
   HaulierIssue,
   HaulierProfile,
@@ -70,6 +71,8 @@ export const defaultProfile = (customerId: string): HaulierProfile => ({
   blockReason: "",
   blockedAt: null,
   blockedBy: null,
+  blockKind: null,
+  blockedByUserId: null,
   notes: "",
   preferredLanes: [],
   vetted: null,
@@ -251,6 +254,13 @@ export function approvalIssues(p: HaulierProfile): HaulierIssue[] {
   return out;
 }
 
+export const BLOCK_KINDS: readonly BlockKind[] = ["QUALITY", "PAPERS", "FRAUD"];
+export const BLOCK_KIND_LABEL: Readonly<Record<BlockKind, string>> = { QUALITY: "quality", PAPERS: "papers", FRAUD: "fraud" };
+
+/** Why this manager may not lift the block, or null: one for fraud is lifted by another than who set it (Owl Council 4, K23). A superadmin may, so a company with a single manager is not stuck. */
+export const unblockRefusal = (role: string, userId: string, p: Pick<HaulierProfile, "blockKind" | "blockedByUserId">): string | null =>
+  role !== "superadmin" && p.blockKind === "FRAUD" && !!userId && p.blockedByUserId === userId ? "You blocked this haulier for fraud: another manager lifts the block" : null;
+
 const block = (code: HaulierIssue["code"], message: string): HaulierIssue => ({ code, severity: "block", message });
 const warn = (code: HaulierIssue["code"], message: string): HaulierIssue => ({ code, severity: "warn", message });
 
@@ -273,7 +283,7 @@ export const NO_PROFILE_ISSUES: HaulierIssue[] = [
 export function haulierIssues(p: HaulierProfile, today: string, registerApplies = true): HaulierIssue[] {
   const issues: HaulierIssue[] = [];
   const warnUntil = addDays(today, WARN_DAYS);
-  if (p.blocked) issues.push(block("blocked", p.blockReason ? `Blocked: ${p.blockReason}` : "Blocked"));
+  if (p.blocked) issues.push(block("blocked", `Blocked${p.blockKind ? ` (${BLOCK_KIND_LABEL[p.blockKind]})` : ""}${p.blockReason ? `: ${p.blockReason}` : ""}`));
 
   if (!p.insuranceValidTo || p.insuranceLimit === null) {
     issues.push(block("missing_insurance", "No carrier liability insurance on file"));
@@ -388,6 +398,13 @@ export function selfApprovalRefusal(role: string, userId: string, preparers: Rea
   if (role === "superadmin") return null;
   return preparers.has(userId) ? SELF_APPROVAL_REFUSAL : null;
 }
+
+/**
+ * What stops a haulier from taking the order at its Confirm (Owl Council 4, F5, K2): every reason Plan and Send refuse it
+ * for, its papers as they are today. A block and a sanctions hit have their own way out and are refused beside this.
+ */
+export const confirmStops = (issues: readonly HaulierIssue[]): HaulierIssue[] =>
+  issues.filter((i) => i.severity === "block" && i.code !== "blocked" && i.code !== "screening_match" && i.code !== "screening_possible_match");
 
 export function haulierStatus(issues: HaulierIssue[]): HaulierStatus {
   if (issues.some((i) => i.severity === "block")) return "blocked";

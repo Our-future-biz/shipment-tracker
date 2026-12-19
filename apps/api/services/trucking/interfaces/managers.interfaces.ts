@@ -118,6 +118,7 @@ export type TruckingAuditKey =
   | "price_after_order"
   | "sanctions_override"
   | "blocked_override"
+  | "papers_override"
   | "stamp_voided"
   | "pod_without_file"
   | "pod_over_remarks"
@@ -125,6 +126,7 @@ export type TruckingAuditKey =
   | "return_undone"
   | "notice_cleared"
   | "invoice_approved"
+  | "invoice_auto_approved"
   | "invoice_rejected"
   | "paid_although"
   | "payment_taken_back"
@@ -175,6 +177,8 @@ export interface TruckingManagersCockpit {
   claimsKnown: boolean;
   /** LTL consignments that cannot be planned: our warehouse's address is not set */
   ltlWithoutHub: number;
+  /** Ordered or on their way with no goods value, also where the customer gave none: the haulier's cargo cover was not checked */
+  coverUnchecked: number;
   /** False when the jobs' people could not be read: "nobody" is not counted */
   peopleKnown: boolean;
   /** Each null when it could not be read: not known is not zero */

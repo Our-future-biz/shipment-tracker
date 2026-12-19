@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Input, Modal } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import type { DeliveryException } from "@/hooks/useTruckingControl";
-import { extraChangeProblem } from "../../_lib/exceptions";
+import { extraChangeProblem, secondManagerNote } from "../../_lib/exceptions";
 import { formatMoney } from "../../_lib/tariffs";
 import { TruckingField } from "../../_components/TruckingField";
 
@@ -23,7 +23,8 @@ export const HaulierExtraModal = ({ exception, onClose, onSave }: HaulierExtraMo
   const [amount, setAmount] = useState<number | null>(extra.amount);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
-  const problem = extraChangeProblem(extra.amount, amount, reason);
+  const problem = extraChangeProblem(extra.amount, amount, reason, !!exception.proposal);
+  const second = amount !== null && amount > extra.amount ? secondManagerNote([{ amount, currency: extra.currency }]) : null;
   const takesBack = !amount;
 
   const handleOk = async () => {
@@ -49,6 +50,8 @@ export const HaulierExtraModal = ({ exception, onClose, onSave }: HaulierExtraMo
         <TruckingField label={`The extra should be (${extra.currency}; 0 takes it back)`}>
           <DecimalInput aria-label="Haulier extra" min={0} value={amount} onChange={(v) => setAmount(v ?? null)} className="w-full" />
         </TruckingField>
+        {exception.proposal && <p className="m-0 text-[13px] text-amber-700">A change waits for a second manager: {exception.proposal.text}. Saving here replaces it; {formatMoney(extra.amount, extra.currency)} takes it back.</p>}
+        {second && <p className="m-0 text-[13px] text-amber-700">{second}</p>}
         <Input.TextArea aria-label="Reason" placeholder="Reason (required)" rows={2} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
         {problem && (amount !== extra.amount || reason) && <div className="text-[12px] text-red-600">{problem}</div>}
       </div>

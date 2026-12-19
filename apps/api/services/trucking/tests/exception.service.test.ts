@@ -347,7 +347,7 @@ describe("exceptions", () => {
     // The dialog is told the same before the manager saves.
     expect(await claimOnPage(manager, c.id, e.id)).toEqual({ target: null, refusal: expect.stringContaining("Bravo Trans did not come and its trip LCZ2026000001 is cancelled") });
     // The exception can still be decided another way and closed.
-    expect(await exceptionService.decide(manager, e.id, decide("ABSORB", { amount: 2500, currency: "CZK" }))).toMatchObject({ decision: "ABSORB" });
+    expect(await exceptionService.decide(manager, e.id, decide("ABSORB", { amount: 2000, currency: "CZK" }))).toMatchObject({ decision: "ABSORB" });
   });
 
   it("the same between the swap and the new plan: refused with the haulier's name, not 'nothing to claim against' (S9-01)", async () => {
@@ -507,26 +507,70 @@ describe("exceptions", () => {
     expect(eventsOf("exception_decided").at(-1)!.payload).toMatchObject({ summary: expect.stringContaining("the haulier is paid 400 CZK extra on LCZ2026000001") });
   });
 
+  it("absorbing above 2,000 CZK waits for another manager: nothing is booked until then (Owl Council 4, K21)", async () => {
+    const boss = { ...manager, userID: "00000000-0000-0000-0000-0000000000ff" };
+    const { c } = await seed();
+    const e = await exceptionService.create(user, c.id, exception());
+    const first = await exceptionService.decide(manager, e.id, decide("ABSORB", { amount: 2001, currency: "CZK" }));
+    expect(first).toMatchObject({ decision: "PENDING", proposal: { byUserId: manager.userID, text: expect.stringContaining("2001 CZK"), reason: "Agreed by phone" } });
+    expect(eventsOf("exception_decided")).toHaveLength(0);
+    expect(eventsOf("exception_proposed")).toHaveLength(1);
+    const at = first.proposal!.at;
+    await expect(exceptionService.confirm(user, e.id, at)).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(exceptionService.confirm(manager, e.id, at)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("another manager confirms it") });
+    await expect(exceptionService.close(manager, e.id, "")).rejects.toMatchObject({ code: "failed_precondition" });
+    // Only what was read is confirmed.
+    await expect(exceptionService.confirm(boss, e.id, "2020-01-01T00:00:00.000Z")).rejects.toMatchObject({ code: "aborted" });
+    const done = await exceptionService.confirm(boss, e.id, at);
+    expect(done).toMatchObject({ decision: "ABSORB", amount: 2001, proposal: null, decidedBy: expect.stringContaining("confirmed by") });
+    expect(eventsOf("exception_decided")).toHaveLength(1);
+    await expect(exceptionService.confirm(boss, e.id, at)).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  it("2,000 CZK and less is one manager's, and so is any amount of a superadmin's", async () => {
+    const { c } = await seed();
+    const e = await exceptionService.create(user, c.id, exception());
+    expect(await exceptionService.decide(manager, e.id, decide("ABSORB", { amount: 2000, currency: "CZK" }))).toMatchObject({ decision: "ABSORB", proposal: null });
+    const big = await exceptionService.create(user, c.id, exception());
+    expect(await exceptionService.decide({ ...manager, role: "superadmin" }, big.id, decide("ABSORB", { amount: 9000, currency: "CZK" }))).toMatchObject({ decision: "ABSORB", proposal: null });
+  });
+
+  it("raising the haulier's extra above 2,000 CZK waits too; sending the amount as it is takes that back (Owl Council 4, K21)", async () => {
+    const boss = { ...manager, userID: "00000000-0000-0000-0000-0000000000ff" };
+    vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValue([]);
+    const { c } = await seed();
+    const e = await exceptionService.create(user, c.id, exception({ kind: "WAITING_TIME", pieces: null, waitingMinutes: 95, amount: 600 }));
+    await exceptionService.decide(manager, e.id, decide("CHARGE_CUSTOMER", { haulierExtra: 500 }));
+    const raised = await exceptionService.changeHaulierExtra(manager, e.id, { amount: 3000, reason: "Agreed with the haulier" });
+    expect(raised).toMatchObject({ haulierExtra: { amount: 500 }, proposal: { text: expect.stringContaining("500 to 3000 CZK") } });
+    expect(store.trips[0]!.extras).toEqual([expect.objectContaining({ amount: 500 })]);
+    expect((await exceptionService.changeHaulierExtra(manager, e.id, { amount: 500, reason: "Typed wrong" })).proposal).toBeNull();
+    const again = await exceptionService.changeHaulierExtra(manager, e.id, { amount: 3000, reason: "Agreed after all" });
+    const done = await exceptionService.confirm(boss, e.id, again.proposal!.at);
+    expect(done).toMatchObject({ haulierExtra: { amount: 3000 }, proposal: null });
+    expect(store.trips[0]!.extras).toEqual([expect.objectContaining({ amount: 3000 })]);
+  });
+
   // Test Council S11-06: 10,000 typed for 1,000 could not be corrected or removed.
   it("a manager puts the haulier's extra right or takes it back, with a reason, while the trip's invoice is not approved", async () => {
     vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValue([]);
     const { c, trip } = await seed();
     const e = await exceptionService.create(user, c.id, exception({ kind: "WAITING_TIME", pieces: null, waitingMinutes: 95, amount: 600 }));
-    await exceptionService.decide(manager, e.id, decide("CHARGE_CUSTOMER", { haulierExtra: 10_000 }));
-    await expect(exceptionService.changeHaulierExtra(user, e.id, { amount: 1000, reason: "Typed a zero too many" })).rejects.toMatchObject({ code: "permission_denied" });
-    await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 1000, reason: "" })).rejects.toMatchObject({ code: "invalid_argument" });
-    await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 10_000, reason: "The same" })).rejects.toMatchObject({ code: "failed_precondition" });
+    await exceptionService.decide(manager, e.id, decide("CHARGE_CUSTOMER", { haulierExtra: 2_000 }));
+    await expect(exceptionService.changeHaulierExtra(user, e.id, { amount: 200, reason: "Typed a zero too many" })).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 200, reason: "" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 2_000, reason: "The same" })).rejects.toMatchObject({ code: "failed_precondition" });
     store.outbox = [];
-    const changed = await exceptionService.changeHaulierExtra(manager, e.id, { amount: 1000, reason: "Typed a zero too many" });
-    expect(changed.haulierExtra).toEqual({ amount: 1000, currency: "CZK" });
-    expect(store.trips[0]!.extras).toEqual([expect.objectContaining({ exceptionId: e.id, amount: 1000 })]);
+    const changed = await exceptionService.changeHaulierExtra(manager, e.id, { amount: 200, reason: "Typed a zero too many" });
+    expect(changed.haulierExtra).toEqual({ amount: 200, currency: "CZK" });
+    expect(store.trips[0]!.extras).toEqual([expect.objectContaining({ exceptionId: e.id, amount: 200 })]);
     const buying = outboxOf("costs").find((r) => (r.payload as { sourceRef: string }).sourceRef === `trucking:trip:${trip.id}`)!.payload as { buying: { chargeCode: string; amount: number }[] };
-    expect(buying.buying).toEqual([expect.objectContaining({ chargeCode: "waiting_time", amount: 1000 })]);
-    expect(eventsOf("exception_decided").at(-1)!.payload).toMatchObject({ reason: "Typed a zero too many", summary: expect.stringContaining("changed from 10000 to 1000 CZK") });
+    expect(buying.buying).toEqual([expect.objectContaining({ chargeCode: "waiting_time", amount: 200 })]);
+    expect(eventsOf("exception_decided").at(-1)!.payload).toMatchObject({ reason: "Typed a zero too many", summary: expect.stringContaining("changed from 2000 to 200 CZK") });
 
     // Once the trip is on an approved haulier invoice the money is settled by a credit note.
     vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValueOnce([{ targetKind: "TRIP", targetId: trip.id, invoiceId: "i", invoiceNumber: "FV-1", status: "APPROVED" }]);
-    await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 500, reason: "Again" })).rejects.toMatchObject({ message: expect.stringContaining("approved haulier invoice FV-1") });
+    await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 100, reason: "Again" })).rejects.toMatchObject({ message: expect.stringContaining("approved haulier invoice FV-1") });
 
     const none = await exceptionService.changeHaulierExtra(manager, e.id, { amount: null, reason: "The haulier waived it" });
     expect(none.haulierExtra).toBeNull();
@@ -631,14 +675,14 @@ describe("exceptions", () => {
       vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValue([]);
       const { c, trip } = await seed();
       const e = await exceptionService.create(user, c.id, exception(waiting));
-      await exceptionService.decide(manager, e.id, decide("CHARGE_CUSTOMER", { haulierExtra: 10_000 }));
+      await exceptionService.decide(manager, e.id, decide("CHARGE_CUSTOMER", { haulierExtra: 2_000 }));
       vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValueOnce([]).mockResolvedValueOnce(approvedNow(trip.id));
-      await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 1000, reason: "Typed a zero too many" })).rejects.toMatchObject({
+      await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 200, reason: "Typed a zero too many" })).rejects.toMatchObject({
         code: "failed_precondition",
         message: expect.stringContaining("is on approved haulier invoice FV-7: the extra can no longer change"),
       });
-      expect(store.trips[0]!.extras).toEqual([expect.objectContaining({ exceptionId: e.id, amount: 10_000 })]);
-      expect(store.exceptions[0]!.haulierExtra).toBe(10_000);
+      expect(store.trips[0]!.extras).toEqual([expect.objectContaining({ exceptionId: e.id, amount: 2_000 })]);
+      expect(store.exceptions[0]!.haulierExtra).toBe(2_000);
     });
   });
 

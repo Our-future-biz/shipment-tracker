@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Input, Modal, Select } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import type { DeliveryException, ExceptionCause, ExceptionCurrency, ExceptionDecide, ExceptionDecision } from "@/hooks/useTruckingControl";
-import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, claimAgainstState, decideManagerOnly, decisionChoices, decisionState, haulierExtraProblem } from "../../_lib/exceptions";
+import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, claimAgainstState, decideManagerOnly, decisionChoices, decisionState, haulierExtraProblem, secondManagerNote } from "../../_lib/exceptions";
 import { CURRENCIES } from "../../_lib/hauliers";
 import { TruckingField } from "../../_components/TruckingField";
 import { HINT } from "@/styles/ui";
@@ -44,6 +44,8 @@ export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, 
   // A plain user on an exception with an amount: a manager's decision, said up front (the server refuses it otherwise).
   const managerOnly = decideManagerOnly(manager, exception.amount);
   const state = managerOnly ? { allowed: false, reason: managerOnly } : withExtra.allowed && against && !against.allowed ? { allowed: false, reason: against.text } : withExtra;
+
+  const second = secondManagerNote([...(decision === "ABSORB" ? [{ amount, currency: currency ?? "CZK" }] : []), ...(extraTrip ? [{ amount: haulierExtra, currency: extraTrip.currency }] : [])]);
 
   const effect: Record<ExceptionDecision, string> = {
     CHARGE_CUSTOMER: internal ? "The amount is added to this consignment's internal charge." : `A selling line is added to job ${jobNumber}.`,
@@ -100,6 +102,7 @@ export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, 
             <DecimalInput aria-label="Pay the haulier extra" min={0} disabled={!!managerOnly} value={haulierExtra} onChange={(v) => setHaulierExtra(v ?? null)} className="w-full" />
           </TruckingField>
         )}
+        {second && <p className="m-0 text-[13px] text-amber-700">{second}</p>}
         <TruckingField label="Reason">
           <Input.TextArea aria-label="Reason" disabled={!!managerOnly} autoSize={{ minRows: 2, maxRows: 5 }} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
         </TruckingField>

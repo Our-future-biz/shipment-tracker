@@ -17,7 +17,7 @@ import { useUrlParam } from "@/hooks/useUrlParam";
 import { btnDefault, btnPrimary } from "@/components/buttons";
 import { CARD, LABEL_TEXT, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
 import { LINK_BTN, LINK_BTN_PRIMARY } from "../../_lib/linkButtons";
-import { CONSIGNMENT_STATUS_CHIP, STAMP_LABELS, consignmentActions, haulierHitText, consignmentLifecycle, jobCostsHref, reasonsBesideNotices, stampOf, statusRank, tripHref, type ActionState } from "../../_lib/consignments";
+import { CONSIGNMENT_STATUS_CHIP, STAMP_LABELS, consignmentActions, haulierHitText, paperStopsText, consignmentLifecycle, jobCostsHref, reasonsBesideNotices, stampOf, statusRank, tripHref, type ActionState } from "../../_lib/consignments";
 import { isExceptionOpen, offersHaulierExtra } from "../../_lib/exceptions";
 import { internalPriceShown } from "../../_lib/internalBilling";
 import { useConsignmentCameFrom } from "../../_lib/consignmentCameFrom";
@@ -42,6 +42,7 @@ import { AvizaceRecordModal } from "./AvizaceRecordModal";
 import { AvizaceTemplateDrawer } from "./AvizaceTemplateDrawer";
 import { ConsignmentAvizaceCard } from "./ConsignmentAvizaceCard";
 import { ConsignmentDocumentsTab } from "./ConsignmentDocumentsTab";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { ConsignmentExceptionsTab, type ExceptionAction } from "./ConsignmentExceptionsTab";
 import { ConsignmentEditModal } from "./ConsignmentEditModal";
 import { ConsignmentLegsTimeline } from "./ConsignmentLegsTimeline";
@@ -121,7 +122,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [tripDialog, setTripDialog] = useState<TripDialog>(null);
   const [avizaceTextOpen, setAvizaceTextOpen] = useState(false);
-  const { recordAvizace, createException, decideException, changeHaulierExtra, closeException, addPhoto } = useConsignmentControl(consignmentId);
+  const { recordAvizace, createException, decideException, confirmException, changeHaulierExtra, closeException, addPhoto } = useConsignmentControl(consignmentId);
 
   if (isLoading) {
     return (
@@ -218,6 +219,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const internalPrice = c.internal ? internalPriceShown(c.internalPrice) : null;
   const internalDepartment = c.department || "another department";
   const handleExceptionAction = (exception: DeliveryException, action: ExceptionAction) => setDialog({ kind: "exception", action, exception });
+  const decisionSaved = (res: { exception: { proposal: unknown } }, done: string) => toast.success(res.exception.proposal ? "Saved: a second manager confirms it before anything is booked" : done);
   // The POD to check has its own line with the button below.
   const otherAttention = reasonsBesideNotices(c).filter((r) => !r.startsWith(POD_TO_CHECK_PREFIX) && r !== podWaiting?.text);
   const podDoc = documents.find((d) => d.kind === "POD");
@@ -413,7 +415,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
               <HeaderButton state={actions.planTrip} label="Plan trip…" primary onClick={() => setDialog({ kind: "plan" })} />
             </div>
           ))}
-        {tab === "exceptions" && <ConsignmentExceptionsTab c={c} manager={isTruckingManager(user)} onCreate={() => setDialog({ kind: "exceptionCreate" })} onAction={handleExceptionAction} />}
+        {tab === "exceptions" && <ConsignmentExceptionsTab c={c} manager={isTruckingManager(user)} user={user} onCreate={() => setDialog({ kind: "exceptionCreate" })} onAction={handleExceptionAction} />}
         {tab === "documents" && (
           <ConsignmentDocumentsTab
             c={c}
@@ -462,7 +464,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           noPodFile={dialog.stamp === "podReceived" && !hasPod}
           haulierPod={dialog.stamp === "podReceived" ? haulierPodWord(podDoc) : null}
           hubDamage={dialog.stamp === "podReceived" && hubDamage}
-          haulierHit={haulierHitText(c.needsAttention)}
+          haulierHit={haulierHitText(c.needsAttention) ?? (liveTrip && !liveTrip.transportOrder?.confirmedAt ? paperStopsText(liveTrip) : null)}
           manager={c.permissions.canVoidStamp}
           onClose={close}
           onSubmit={(at, podCheck, overrideReason) => doStamp(dialog.stamp, at, podCheck, overrideReason)}
@@ -666,8 +668,25 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           onClose={close}
           onDecide={(req) =>
             decideException({ id: dialog.exception.id, req })
-              .then(() => toast.success("Decision saved"))
+              .then((res) => decisionSaved(res, "Decision saved"))
               .catch(fail("Could not save the decision"))
+          }
+        />
+      )}
+      {dialog?.kind === "exception" && dialog.action === "confirm" && dialog.exception.proposal && (
+        <ConfirmModal
+          open
+          title="Confirm the decision?"
+          description={`${dialog.exception.proposal.by} decided: ${dialog.exception.proposal.text}. You confirm it as the second manager, and it is booked.`}
+          confirmLabel="Confirm"
+          onClose={close}
+          onConfirm={() =>
+            confirmException({ id: dialog.exception.id, at: dialog.exception.proposal!.at })
+              .then(() => {
+                toast.success("Decision confirmed");
+                close();
+              })
+              .catch((e: unknown) => toast.error(`Could not confirm the decision: ${apiErrorMessage(e)}`))
           }
         />
       )}
@@ -677,7 +696,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           onClose={close}
           onSave={(amount, reason) =>
             changeHaulierExtra({ id: dialog.exception.id, amount, reason })
-              .then(() => toast.success(amount ? "The haulier's extra changed" : "The haulier's extra taken back"))
+              .then((res) => decisionSaved(res, amount ? "The haulier's extra changed" : "The haulier's extra taken back"))
               .catch(fail("Could not change the haulier's extra"))
           }
         />

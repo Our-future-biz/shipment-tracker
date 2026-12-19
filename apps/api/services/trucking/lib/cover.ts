@@ -53,6 +53,15 @@ export function tripCover(goods: readonly Money[], limit: Money, eurRate: number
 const czk = (n: number) => `${Math.round(n).toLocaleString("en-GB")} CZK`;
 
 /** Why the order is held for the cover; null when it may go. */
+/** Who booked the goods or planned the truck releases them above the cover to nobody: another manager does (Owl Council 4, K19). */
+export const OWN_COVER = "You booked these goods or planned this trip: another manager releases them above the haulier's cover";
+
+/** Why this manager may not release the truck, or null. A superadmin may, so a company with a single manager is not stuck. */
+export function ownCoverRefusal(role: string, userId: string, trip: { createdByUserId: string | null }, carried: readonly { createdByUserId: string | null }[]): string | null {
+  if (role === "superadmin" || !userId) return null;
+  return trip.createdByUserId === userId || carried.some((c) => c.createdByUserId === userId) ? OWN_COVER : null;
+}
+
 export function coverRefusal(c: TripCover, haulierName: string): string | null {
   if (c.released) return null;
   // Test Council S10-06: it said "or a manager releases the order", and the release was refused for the same missing rate.

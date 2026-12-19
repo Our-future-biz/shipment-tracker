@@ -49,6 +49,7 @@ import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import type { HaulierDetail, PricedSide, RateResponse } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
+import { OWN_COVER } from "../lib/cover";
 import { NOTHING_VETTED } from "../lib/haulierRules";
 import { COMPANY, CUSTOMER, HAULIER, HAULIER2, SHIPMENT, TX, eventsOf, load, manager, outboxOf, resetStore, stop, store, user } from "./truckingFakes";
 
@@ -357,6 +358,9 @@ describe("trip update and cancel", () => {
     const before = await tripService.get(user, trip.id);
     expect(before.cover).toMatchObject({ goodsCzk: 8_000_000, limitCzk: 3_000_000, over: true, released: null });
     await expect(tripService.releaseCover(user, trip.id, "Extra cover bought")).rejects.toMatchObject({ code: "permission_denied" });
+    // Who booked the goods or planned the trip does not release them (Owl Council 4, K19).
+    await expect(tripService.releaseCover(manager, trip.id, "Extra cover bought")).rejects.toMatchObject({ code: "permission_denied", message: OWN_COVER });
+    store.consignments[0]!.createdByUserId = "booker";
     store.trips[0]!.createdByUserId = "planner"; // not the manager who answers: they are never told their own answer
     // On the managers' Approvals until it is released, and whoever planned it is told (Council Outlay 16, step 4).
     vi.mocked(haulierRepository.findMany).mockClear();

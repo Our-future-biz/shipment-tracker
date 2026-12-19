@@ -24,6 +24,7 @@ import {
   ORDER_CHANGED_TEXT,
   OWN_MARGIN_TEXT,
   haulierHitText,
+  paperStopsText,
   reasonsBesideNotices,
   stampKindsFor,
   routeText,
@@ -158,6 +159,14 @@ describe("Test Council fix step 3", () => {
   it("finds the haulier's sanctions hit among the reasons, never the customer's (S10-Q1)", () => {
     expect(haulierHitText(["Pick-up today and no trip", "Bravo Trans: its sanctions screening found a possible match"])).toBe("Bravo Trans: its sanctions screening found a possible match");
     expect(haulierHitText(["Customer: its sanctions screening found a match", "Bravo Trans: not screened against the sanctions lists"])).toBeNull();
+  });
+});
+
+describe("the haulier's papers at its confirmation (Owl Council 4, K2)", () => {
+  const of = (...issues: { code: string; severity: string; message: string }[]) => paperStopsText({ haulierName: "Bravo Trans", haulierIssues: issues });
+  it("says what ended; not a warning, a block or a sanctions hit, which have their own way", () => {
+    expect(of({ code: "insurance_expired", severity: "block", message: "Insurance expired" }, { code: "vat_unreliable", severity: "block", message: "Unreliable" })).toBe("Bravo Trans: Insurance expired; Unreliable");
+    expect(of({ code: "insurance_expiring", severity: "warn", message: "Ends soon" }, { code: "blocked", severity: "block", message: "Blocked" }, { code: "screening_match", severity: "block", message: "Match" })).toBeNull();
   });
 });
 

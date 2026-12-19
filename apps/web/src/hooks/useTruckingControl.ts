@@ -68,6 +68,11 @@ export function useConsignmentControl(consignmentId: string) {
     mutationFn: ({ id, req }: { id: string; req: ExceptionDecide }) => api.trucking.truckingExceptionDecide(id, req),
     onSuccess: refreshConsignment,
   });
+  // Another manager confirms what the first one decided above the limit, as it was read (Owl Council 4, K21).
+  const confirmException = useMutation({
+    mutationFn: ({ id, at }: { id: string; at: string }) => api.trucking.truckingExceptionConfirm(id, { at }),
+    onSuccess: refreshConsignment,
+  });
   // The extra a decided exception pays the haulier, put right or taken back (a manager; Test Council S11-06).
   const changeHaulierExtra = useMutation({
     mutationFn: ({ id, amount, reason }: { id: string; amount: number | null; reason: string }) => api.trucking.truckingExceptionHaulierExtra(id, { amount, reason }),
@@ -86,6 +91,7 @@ export function useConsignmentControl(consignmentId: string) {
     recordAvizace: recordAvizace.mutateAsync,
     createException: createException.mutateAsync,
     decideException: decideException.mutateAsync,
+    confirmException: confirmException.mutateAsync,
     changeHaulierExtra: changeHaulierExtra.mutateAsync,
     closeException: closeException.mutateAsync,
     addPhoto: addPhoto.mutateAsync,

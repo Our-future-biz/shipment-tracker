@@ -16,6 +16,7 @@ import type {
 import type { LegGuard } from "../repositories/leg.repository";
 import type { ConsignmentGuard } from "../repositories/consignment.repository";
 import type { TripGuard } from "../repositories/trip.repository";
+import type { StoredProfile } from "../repositories/haulier.repository";
 import type { ExceptionGuard } from "../repositories/exception.repository";
 import type { TruckingExceptionRecord } from "../schemas/avizace.schema";
 import type { TruckingInternalChargeRecord, TruckingInternalMonthRecord, TruckingInternalStatementRecord } from "../schemas/internal.schema";
@@ -579,8 +580,17 @@ export const load = (over: Partial<LoadInput> = {}): LoadInput => ({
   tailLift: false,
   b2c: false,
   description: "Machine parts",
+  // Without a goods value or this tick no transport order goes out (Owl Council 4, K1).
+  ...(over.goodsValue ? {} : { goodsValueNotGiven: true }),
   ...over,
 });
+
+/** A haulier as stored, its insurance and licence valid: one without them confirms no order (Owl Council 4, K2). */
+export const storedHaulier = (over: object = {}) => {
+  const papers = { insurer: "Kooperativa", insurancePolicyNo: "P-1", insuranceLimit: 10_000_000, insuranceCurrency: "CZK", insuranceValidTo: "2099-12-31", licenceNo: "L-1", licenceValidTo: null, licenceUnlimited: true, adrCapable: false };
+  const profile = { customerId: HAULIER, ...papers, blocked: false, blockReason: "", certificates: [], bankAccounts: [], vetted: { ...papers, preferredLanes: [] }, approvedAt: new Date("2026-10-01T08:00:00Z"), approvedBy: "K. Malá", ...over };
+  return { profile, lanes: [] } as unknown as StoredProfile;
+};
 
 /** Events of a kind, in order. */
 export const eventsOf = (kind: string) => store.events.filter((e) => e.kind === kind);

@@ -40,14 +40,11 @@ export type ListOnlySignalKind =
   | "window_not_on_order"
   | "promise_untold"
   | "screening"
-  // A sanctions match or possible match: no order goes out until a manager clears it.
-  | "screening_hit"
   | "margin_below_floor"
   | "margin_negative"
   | "fixed_day_missing"
   | "pod_to_check"
   // Council Outlay 16, step 3.
-  | "adr_stopped"
   | "hub_no_onward"
   | "notice_due"
   | "delivery_unstamped"
@@ -70,6 +67,9 @@ export interface ConsignmentSignal extends Omit<TruckingIssue, "kind"> {
 /** Which signals become tags on Shipments → Managers; a new kind has to say. */
 export const SHOWN_ON_SHIPMENTS: Readonly<Record<TruckingIssueKind, true> & Record<ListOnlySignalKind, false>> = {
   no_haulier: true,
+  // The two legal stops (Owl Council 4, K27): who lives on Shipments → Managers must not read "no trip" only.
+  adr_stopped: true,
+  screening_hit: true,
   order_not_sent: true,
   haulier_not_confirmed: true,
   order_changed: true,
@@ -86,12 +86,10 @@ export const SHOWN_ON_SHIPMENTS: Readonly<Record<TruckingIssueKind, true> & Reco
   window_not_on_order: false,
   promise_untold: false,
   screening: false,
-  screening_hit: false,
   margin_below_floor: false,
   margin_negative: false,
   fixed_day_missing: false,
   pod_to_check: false,
-  adr_stopped: false,
   hub_no_onward: false,
   notice_due: false,
   delivery_unstamped: false,
@@ -197,7 +195,7 @@ export interface SignalFacts extends Omit<ConsignmentFacts, "tripId" | "orderCha
   screening?: ScreeningFacts;
   /** Moves of the promise, the customer to be told of the last untold one (D11) */
   promiseChanges?: PromiseChange[] | null;
-  /** No goods value on the booking: the haulier's cover is then not checked at the send (Test Council S10-Q2) */
+  /** No goods value on the booking, nor the tick that the customer gave none: its order is refused (Owl Council 4, F4) */
   goodsValueMissing?: boolean;
   /** The trip has no truck plate or driver yet - the haulier confirmed with "not known yet", or by phone (S10-Q3) */
   truckMissing?: boolean;
@@ -487,8 +485,9 @@ export function consignmentSignals(c: SignalFacts, clock: SignalClock): Consignm
   // URGENT whatever the pick-up day (D7), as the bell rings it: there is no truck, and nobody else will look for one.
   if (rejected && !onRun) say("haulier_not_confirmed", "The haulier rejected the transport order", true, iso(c.tripRejectedAt));
   if (c.orderChanges && beforePickup) say("order_changed", sendAgainText(c.orderChanges), due, iso(c.orderChangedAt));
-  // Said once a trip is planned and until its order goes out: the moment the cover is checked (S10-Q2).
-  if (c.goodsValueMissing && c.status === "PLANNED" && c.scope !== "LTL") say("goods_value_missing", NO_GOODS_VALUE);
+  // Said once a trip or a run is planned and until its order goes out: the order is refused without it (Owl Council 4, F4).
+  const orderToGo = onRun ? c.runs!.some((r) => !r.orderSentAt) : c.status === "PLANNED" || !!c.orderChanges;
+  if (c.goodsValueMissing && orderToGo && !c.deliveredAt) say("goods_value_missing", NO_GOODS_VALUE);
   if (c.truckMissing && c.status === "CONFIRMED" && pickup) say("truck_missing", `${TRUCK_NOT_GIVEN} — pick-up ${when}`, due, iso(confirmed));
   if (c.windowNotOnOrder && c.pickedUpAt && !c.deliveredAt) say("window_not_on_order", WINDOW_NOT_ON_ORDER);
   const untold = promiseUntoldText(c.promiseChanges);

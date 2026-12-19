@@ -112,6 +112,7 @@ class TruckingManagersCockpitService {
       away,
       claimsKnown: inWork.claimsKnown,
       // Of the consignments counted here: a person's own, as every other figure of their Cockpit.
+      coverUnchecked: inWork.coverUnchecked.filter((id) => own.has(id)).length,
       ltlWithoutHub: inWork.ltlWithoutHub.filter((id) => own.has(id)).length,
       screening,
       hauliers,

@@ -43,14 +43,16 @@ import type {
   LoadInput,
   StopInput,
   TariffScope,
+  HaulierIssue,
 } from "../interfaces/interfaces";
 import type { WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
 import type { QuoteRoadPricing } from "../../quotes/interfaces/interfaces";
 import { addDays, businessDay, businessInstant, businessMinutes, businessTime, isRealYmd } from "../../../lib/businessDate";
 import { isLate } from "../../../lib/roadWork";
 import { isScreeningHit } from "../../../lib/screening";
-import { haulierRepository } from "../repositories/haulier.repository";
+import { confirmStopsOf } from "./haulier.service";
 import { haulierHit, hitWords, screeningsOf } from "./screeningRead";
+import { screeningFactsOf } from "../lib/signalFacts";
 import { coverRefusal } from "../lib/cover";
 import { tripCoverOf } from "./cover.service";
 import { signalFactsOf } from "./signalFacts.service";
@@ -72,6 +74,7 @@ import {
   marginOf,
   ORDER_CHANGED_HAULIER,
   ORDER_CHANGED_SEND_FIRST,
+  goodsValueMissing,
   ORDER_ON_HOLD_HAULIER,
   orderChangeKeys,
   orderChangesOf,
@@ -713,11 +716,7 @@ class ConsignmentService {
     // The sanctions screening of the customers and their hauliers, asked before the pick-up (Owl Council 3, C7).
     const early = rows.filter((r) => BEFORE_PICKUP.includes(r.status) && !r.cancelledAt);
     const screenings = await screeningsOf(early.flatMap((r) => [r.customerId, ...(tripFor(r) ? [tripFor(r)!.haulierCustomerId] : [])]));
-    const screeningFor = (c: TruckingConsignmentRecord) => {
-      if (!BEFORE_PICKUP.includes(c.status) || c.cancelledAt) return undefined;
-      const trip = tripFor(c);
-      return { customer: screenings.get(c.customerId), haulier: trip && !trip.cancelledAt ? screenings.get(trip.haulierCustomerId) : undefined, haulierName: trip?.haulierName ?? "" };
-    };
+    const screeningFor = (c: TruckingConsignmentRecord) => screeningFactsOf(c, tripFor(c), screenings);
     const now = new Date();
     const flags: ViewFlags = {
       nextWorkingDay: nextWorkingDay(day, extraHolidays),
@@ -734,8 +733,10 @@ class ConsignmentService {
       return trip && !trip.cancelledAt ? [[c.id, trip.haulierCustomerId] as const] : [];
     }));
     // Groupage can be planned only with our warehouse's address (ltl.service): how many wait for it.
+    // On their way, or ordered, with no value the haulier's cover could be compared with (Owl Council 4, F4).
+    const coverUnchecked = rows.filter((c) => !c.cancelledAt && !c.deliveredAt && !["BOOKED", "PLANNED"].includes(c.status) && !c.load.goodsValue).map((c) => c.id);
     const ltlWithoutHub = hubIsSet(settings.hub) ? [] : rows.filter((c) => c.scope === "LTL" && !c.cancelledAt && !c.deliveredAt).map((c) => c.id);
-    return { judged, flags, screenings, haulierOf, holidays: extraHolidays, holidaysKnown: holidays !== null, claimsKnown: facts.claimsKnown, ltlWithoutHub };
+    return { judged, flags, screenings, haulierOf, holidays: extraHolidays, holidaysKnown: holidays !== null, claimsKnown: facts.claimsKnown, ltlWithoutHub, coverUnchecked };
   }
 
   // ---- pricing -----------------------------------------------------------------------------------
@@ -1202,7 +1203,7 @@ class ConsignmentService {
   }
 
   /**
-   * Any user, with the version read. After the pick-up only notes and references may change.
+   * Any user, with the version read. After the pick-up only notes and references may change, and a goods value nobody gave yet.
    * `reprice` prices again from the source; a changed agreed price is taken as it is given;
    * otherwise the stored price stays as it is.
    */
@@ -1236,7 +1237,8 @@ class ConsignmentService {
       // A Road consignment with no customer price (its job came back from another department, D20) is priced after the
       // pick-up too - "Price again" or an agreed price - or it could never be billed; every other price stays.
       if (repriced && !customerPriceMissing({ ...c, internal })) throw APIError.failedPrecondition("After the pick-up the price cannot change");
-      if (lockedPart(f, f.price) !== lockedPart(storedFields(c), f.price)) throw APIError.failedPrecondition("After the pick-up only notes and references can change");
+      const valueOpen = goodsValueMissing(c.load);
+      if (lockedPart(f, f.price, valueOpen) !== lockedPart(storedFields(c), f.price, valueOpen)) throw APIError.failedPrecondition("After the pick-up only notes and references can change");
     } else if (!repriced) {
       // A quote's price kept on an edit still covers only what the quote was priced for (Test Council S12-03).
       await this.assertQuotePriceStillCovers(companyId, c, f);
@@ -2296,12 +2298,21 @@ class ConsignmentService {
     // An order a blocked haulier has not confirmed is new work (Council Outlay 16, D25 (c)): it is not confirmed for it, and
     // goods it took all the same are stamped by a manager.
     let overBlocked = false;
+    let overPapers: HaulierIssue[] = [];
     if ((kind === "confirmed" || kind === "pickedUp") && c.scope !== "LTL" && trip && !trip.cancelledAt && !trip.confirmedAt) {
-      const blocked = !!(await haulierRepository.find(c.companyId, trip.haulierCustomerId))?.profile.blocked;
+      const { blocked, papers } = await confirmStopsOf(c.companyId, trip.haulierCustomerId);
       overBlocked = blocked && kind === "pickedUp" && who.manager;
       if (blocked && !overBlocked) {
         if (who.source === "HAULIER") throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
         throw APIError.failedPrecondition(`${trip.haulierName} is blocked and had not confirmed the order: ${kind === "confirmed" ? "a manager unblocks it first, or give the trip to another haulier" : "only a manager stamps Picked up now"}`);
+      }
+      // Its insurance or licence ended since the send, or it became an unreliable VAT payer (Owl Council 4, F5): a manager's, with the reason.
+      if (papers.length && !overBlocked) {
+        if (who.source === "HAULIER") throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
+        if (!who.manager || !who.overrideReason) {
+          throw APIError.failedPrecondition(`${trip.haulierName}: ${papers.map((i) => i.message).join("; ")} — only a manager stamps ${STAMP_LABEL[kind]} now, with the reason`);
+        }
+        overPapers = papers;
       }
     }
     // A manager's POD stamp with no POD file says why, and the history says "without a POD file" (Test Council S6-Q2 (b)).
@@ -2330,6 +2341,21 @@ class ConsignmentService {
             reason: who.overrideReason,
             summary: `${STAMP_LABEL[kind]} stamped although ${trip.haulierName}'s sanctions screening found ${hitWords(hit)}: ${who.overrideReason}`,
             facts: { screeningOverride: hit },
+          },
+        });
+      }
+      if (overPapers.length && trip) {
+        await appendEvent(tx, actor.companyID, {
+          kind: "consignment_updated",
+          consignmentId: c.id,
+          tripId: trip.id,
+          byUserId: actor.userID || null,
+          byName: who.by,
+          payload: {
+            changes: {},
+            reason: who.overrideReason,
+            summary: `${STAMP_LABEL[kind]} stamped by a manager although ${trip.haulierName}: ${overPapers.map((i) => i.message).join("; ")} (${who.overrideReason})`,
+            facts: { papersOverride: overPapers.map((i) => i.code) },
           },
         });
       }
@@ -2803,15 +2829,19 @@ function storedFields(c: TruckingConsignmentRecord): ConsignmentFields {
 function comparableLoad(l: LoadInput | null | undefined): Record<string, unknown> | null {
   if (!l) return null;
   return Object.fromEntries(
-    Object.entries({ adrShippingName: "", adrTunnelCode: "", adrQuantity: "", goodsValue: null, goodsValueCurrency: "CZK", ...l }).sort(([a], [b]) => a.localeCompare(b)),
+    Object.entries({ adrShippingName: "", adrTunnelCode: "", adrQuantity: "", goodsValue: null, goodsValueCurrency: "CZK", goodsValueNotGiven: false, ...l }).sort(([a], [b]) => a.localeCompare(b)),
   );
 }
 
-function lockedPart(f: ConsignmentFields, price: ConsignmentFields["price"]): string {
+/**
+ * What an edit after the pick-up must leave as it is. `valueOpen`: the booking says nothing of what the goods are worth,
+ * so that may still be given - the onward order of groupage needs it (Owl Council 4, K1). Once given it is locked as the rest.
+ */
+function lockedPart(f: ConsignmentFields, price: ConsignmentFields["price"], valueOpen: boolean): string {
   const stop = (s: StopInput) => ({ ...s, notes: "", reference: "" });
   // By value, the order of the keys aside: a stored stop comes back from Postgres in another key
   // order than a typed one, and as plain text the two never matched (Test Council S8-01).
-  return stableJson({ ...f, price, pickup: stop(f.pickup), delivery: stop(f.delivery), load: comparableLoad(f.load) });
+  return stableJson({ ...f, price, pickup: stop(f.pickup), delivery: stop(f.delivery), load: comparableLoad(valueOpen ? { ...f.load, goodsValue: null, goodsValueCurrency: "CZK", goodsValueNotGiven: false } : f.load) });
 }
 
 const COMPARED: (keyof ConsignmentValues)[] = [
@@ -2966,6 +2996,8 @@ export interface JudgedInWork {
   claimsKnown: boolean;
   /** The ids of the LTL consignments not delivered that nobody can plan: our warehouse's address is not set */
   ltlWithoutHub: string[];
+  /** The ids of those ordered or on their way whose goods value is not known, ticked "the customer gave none" or not: the haulier's cover was not checked */
+  coverUnchecked: string[];
   /** The company's own days off around the day; [] when they could not be read */
   holidays: readonly string[];
   /** False when the company's own days off could not be read: weekends and public holidays only */

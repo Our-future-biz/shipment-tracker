@@ -27,7 +27,10 @@ vi.mock("../repositories/truckingDocument.repository", async () => ({ truckingDo
 vi.mock("../repositories/truckingOutbox.repository", async () => ({ truckingOutboxRepository: (await import("./truckingFakes")).truckingOutboxRepository }));
 vi.mock("../repositories/event.repository", async () => (await import("./truckingFakes")).eventModule);
 // No haulier has a profile: none is approved for ADR.
-vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []), find: vi.fn(async () => null) } }));
+vi.mock("../repositories/haulier.repository", async () => {
+  const { storedHaulier } = await import("./truckingFakes");
+  return { haulierRepository: { findMany: vi.fn(async () => []), find: vi.fn(async () => storedHaulier()) } };
+});
 vi.mock("../repositories/exception.repository", async () => ({ exceptionRepository: (await import("./truckingFakes")).exceptionRepository }));
 vi.mock("../repositories/internal.repository", async () => ({ internalRepository: (await import("./truckingFakes")).internalRepository }));
 vi.mock("../services/rate.service", () => ({ rateService: { rate: vi.fn() }, eurRate: vi.fn() }));
@@ -55,7 +58,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { recordSellingDifferences } from "../services/sellingDifference.service";
 import type { ConsignmentListItem, PricedSide, RateLevelResult, RateResponse } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord } from "../schemas/truckingConsignment.schema";
-import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, USER, eventsOf, load, manager, outboxOf, resetStore, stop, store, tripRepository, user, TX } from "./truckingFakes";
+import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, USER, eventsOf, load, manager, outboxOf, resetStore, stop, store, storedHaulier, tripRepository, user, TX } from "./truckingFakes";
 import { NO_GOODS_VALUE, ORDER_CHANGED_SEND_FIRST, OWN_MARGIN, PROMISE_REASON_NEEDED } from "../lib/consignmentRules";
 import { tripCoverOf } from "../services/cover.service";
 
@@ -643,7 +646,7 @@ describe("stamps", () => {
   it("an unconfirmed order of a blocked haulier: never confirmed for it, and only a manager stamps what it took (Council Outlay 16, D25)", async () => {
     const { haulierRepository } = await import("../repositories/haulier.repository");
     const { c } = await seed({}, { trip: true, sent: true });
-    vi.mocked(haulierRepository.find).mockResolvedValue({ profile: { blocked: true }, lanes: [] } as never);
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ blocked: true }));
     try {
       for (const who of [user, manager]) await expect(consignmentService.stamp(who, c.id, "confirmed", null)).rejects.toThrow(/is blocked and had not confirmed/);
       await expect(consignmentService.stamp(user, c.id, "pickedUp", null)).rejects.toThrow(/only a manager stamps Picked up now/);
@@ -653,7 +656,7 @@ describe("stamps", () => {
         facts: { blockedOverride: true },
       });
     } finally {
-      vi.mocked(haulierRepository.find).mockResolvedValue(null);
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
     }
   });
 
@@ -1263,8 +1266,11 @@ describe("update", () => {
   });
 
   it("Needs attention says before the send that no goods value means no cover check (Test Council S10-Q2)", async () => {
-    const { c } = await seed({}, { trip: true });
+    const { c } = await seed({ load: load({ goodsValueNotGiven: undefined }) }, { trip: true });
     expect((await consignmentService.get(user, c.id)).needsAttention).toContain(NO_GOODS_VALUE);
+    // Ticked that the customer gave none: the order goes out, the cover is not checked (Owl Council 4, K1).
+    const none = await seed({}, { trip: true });
+    expect((await consignmentService.get(user, none.c.id)).needsAttention).not.toContain(NO_GOODS_VALUE);
     const valued = await seed({ load: load({ goodsValue: 250_000 }) }, { trip: true });
     expect((await consignmentService.get(user, valued.c.id)).needsAttention).not.toContain(NO_GOODS_VALUE);
     // Not while it is only booked (every new booking would be on the list), nor once the order is out.

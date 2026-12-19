@@ -1,7 +1,8 @@
 import type { LtlTripKind, WaitingFreeTime } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import { freeMinutesFor } from "./avizaceRules";
-import { BEFORE_PICKUP } from "./consignmentRules";
+import { BEFORE_PICKUP, type ScreeningFacts } from "./consignmentRules";
+import type { ScreeningRead } from "./haulierScreening";
 import type { JobClaimFact, RunFacts, WaitingFacts } from "./consignmentSignals";
 import { waitingOver } from "./stopTimes";
 import { ltlLegsOf } from "./ltlView";
@@ -52,6 +53,16 @@ export function adrStops(
     ...(toSend && !known.adviserNamed ? ["no ADR safety adviser is named in Trucking settings"] : []),
     ...(toSend && trip && !known.documentOnFile ? ["the ADR transport document is not uploaded"] : []),
   ];
+}
+
+/** The sanctions screening of a consignment's customer and haulier, judged before the pick-up (Owl Council 3, C7); undefined after it. `trip`: its live trip, or null. */
+export function screeningFactsOf(
+  c: Pick<TruckingConsignmentRecord, "status" | "cancelledAt" | "customerId">,
+  trip: Pick<TruckingTripRecord, "haulierCustomerId" | "haulierName" | "cancelledAt"> | null,
+  screenings: ReadonlyMap<string, ScreeningRead>,
+): ScreeningFacts | undefined {
+  if (!BEFORE_PICKUP.includes(c.status) || c.cancelledAt) return undefined;
+  return { customer: screenings.get(c.customerId), haulier: trip && !trip.cancelledAt ? screenings.get(trip.haulierCustomerId) : undefined, haulierName: trip?.haulierName ?? "" };
 }
 
 /** The stops where the truck stood beyond the company's free time. */

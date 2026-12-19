@@ -34,7 +34,7 @@ export const enteredOrderTimes = (count: number, at: Date = new Date()): Date[] 
 export const invoiceNumberKey = (n: string): string => n.replace(/\s+/g, "").toUpperCase();
 
 /** The profile parts the VAT check reads (null = the haulier has no trucking profile). */
-export type VatProfile = Pick<HaulierProfile, "vatUnreliable" | "bankAccountPublished" | "bankAccounts" | "blocked" | "blockReason" | "vatCheckedAt">;
+export type VatProfile = Pick<HaulierProfile, "vatUnreliable" | "bankAccountPublished" | "bankAccounts" | "blocked" | "blockReason" | "vatCheckedAt"> & Partial<Pick<HaulierProfile, "blockKind">>;
 
 /** The haulier's VAT id and country as an invoice keeps them (both "" when not known). */
 export interface VatIdentity {
@@ -133,9 +133,13 @@ export function invoiceBlockReasons(p: VatProfile | null, bankAccount: string, p
   } else if (!onFile) {
     out.push(accountNotOnFile(bankAccount));
   }
-  if (p.blocked) out.push(p.blockReason ? `The haulier is blocked: ${p.blockReason}` : "The haulier is blocked");
+  // A block for its quality or its papers keeps it off new work only: what it has done is paid (Owl Council 4, K23).
+  if (holdsPayments(p)) out.push(p.blockReason ? `The haulier is blocked: ${p.blockReason}` : "The haulier is blocked");
   return out;
 }
+
+/** Whether a block holds the haulier's payments too: one for fraud, and one from before the kinds, which held them (Owl Council 4, K23). */
+export const holdsPayments = (p: Partial<Pick<HaulierProfile, "blocked" | "blockKind">>): boolean => !!p.blocked && (p.blockKind === "FRAUD" || !p.blockKind);
 
 /** How long a VAT register check covers an approval or a payment (Owl Council 3, D14 (a), until the look-up is built). */
 export const VAT_CHECK_FRESH_DAYS = 7;
@@ -184,7 +188,7 @@ export type BankChange = Pick<
  * entering the invoice, or a line's trip / partner delivery was repriced after its order went out.
  * `enteredBy`: the users entering or saving the invoice. Empty = it may approve itself.
  */
-export function autoApprovalHolds(p: BankChange | null, enteredBy: (string | null)[], now: Date, repriced: string[]): string[] {
+export function autoApprovalHolds(p: (BankChange & Partial<Pick<HaulierProfile, "blocked" | "blockKind" | "blockReason">>) | null, enteredBy: (string | null)[], now: Date, repriced: string[]): string[] {
   const out: string[] = [];
   if (p?.bankAccountsChangedAt) {
     const changed = new Date(p.bankAccountsChangedAt);
@@ -200,8 +204,18 @@ export function autoApprovalHolds(p: BankChange | null, enteredBy: (string | nul
       out.push("The user who last changed the haulier's bank accounts also entered this invoice: a manager must approve the payment");
     }
   }
+  if (p?.blocked && !holdsPayments(p)) out.push(`The haulier is blocked${p.blockReason ? `: ${p.blockReason}` : ""}: a manager must approve the payment`);
   for (const r of repriced) out.push(`${r}: the price was changed after the order went out: a manager must approve the payment`);
   return out;
+}
+
+/**
+ * Why this manager may not approve the invoice's payment, or null: they raised the price of one of its lines after the
+ * order went out (Owl Council 4, K20) - the app says yes to a price, another person to paying it.
+ */
+export function priceRaisedRefusal(userId: string, lines: readonly { ref: string; raisedBy: readonly string[] }[]): string | null {
+  const own = userId ? lines.filter((l) => l.raisedBy.includes(userId)).map((l) => l.ref) : [];
+  return own.length ? `You raised the price of ${own.join(", ")} after the order went out: another manager approves this invoice` : null;
 }
 
 /** A line's claims as the hold and the payment read them (Owl Council 3, D15), in the claim's currency. */
@@ -441,7 +455,7 @@ export const FOUR_EYES = "Who entered or changed this invoice, or last changed t
 
 /** The Czech VAT rate of road freight. */
 export const VAT_RATE_CZ = 0.21;
-/** Above this gross total in CZK a second person approves the payment, an exact match too (D16). */
+/** Above this gross total in CZK a second person approves the payment, an exact match too (D16): the ceiling of what approves itself (Owl Council 4, K22). */
 export const SECOND_PERSON_ABOVE_CZK = 50_000;
 export const COPY_NEEDED = "No copy of the invoice is attached: attach it - no payment is approved without it";
 export const DUZP_NEEDED = "No DUZP (date of taxable supply) is entered: enter it - no payment is approved without it";

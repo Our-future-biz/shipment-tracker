@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import { truckingConsignmentTable, truckingTripTable } from "../schemas/truckingConsignment.schema";
 import { truckingEventTable, type TruckingEventPayload } from "../schemas/truckingEvent.schema";
@@ -25,6 +25,16 @@ export interface ContactRow {
   returned: ReturnRecord | null;
 }
 
+/** What is past its period, and what is kept all the same. */
+export interface RetentionRule {
+  /** Finished before this */
+  cut: Date;
+  /** An exception closed since then still keeps its booking */
+  keepSince: Date;
+  /** Jobs with a claim open, or closed since then */
+  heldJobs: readonly string[];
+}
+
 const contactColumns = { id: c.id, pickup: c.pickup, delivery: c.delivery, avizace: c.avizace, returned: c.returned };
 
 // The retention job's reads and writes (Owl Council 3, D29): what is past its period and still holds
@@ -49,20 +59,34 @@ class RetentionRepository {
   /**
    * The company's bookings finished (delivered, cancelled or deleted) before `cut` that the job has not cleared yet, or
    * that hold a stop, delivery notice or returned consignee contact again since: a booking whose stops hold none may still
-   * have them in its history, and a returned one in the consignee's stop it keeps.
+   * have them in its history, and a returned one in the consignee's stop it keeps. Not those with a delivery exception
+   * open or closed since `keepSince`, nor of the jobs in `heldJobs` (a claim in their claims file; Owl Council 4, K24).
    */
-  async consignmentsToClear(companyId: string, cut: Date, limit: number): Promise<{ id: string }[]> {
+  async consignmentsToClear(companyId: string, { cut, keepSince, heldJobs }: RetentionRule, limit: number): Promise<{ id: string }[]> {
+    return db
+      .select({ id: c.id })
+      .from(c)
+      .where(and(this.pastPeriod(companyId, cut, keepSince), heldJobs.length ? notInArray(c.shipmentId, [...heldJobs]) : undefined))
+      .orderBy(c.id)
+      .limit(limit);
+  }
+
+  /** The jobs of those bookings: their claims files are asked before anything is cleared. */
+  async jobsToClear(companyId: string, cut: Date, keepSince: Date): Promise<string[]> {
+    const rows = await db.selectDistinct({ shipmentId: c.shipmentId }).from(c).where(this.pastPeriod(companyId, cut, keepSince));
+    return rows.map((r) => r.shipmentId);
+  }
+
+  private pastPeriod(companyId: string, cut: Date, keepSince: Date) {
     const finished = sql`coalesce(${c.deliveredAt}, ${c.cancelledAt}, ${c.deletedAt})`;
     const holds = sql`(coalesce(${c.pickup}->>'contactName', '') <> '' OR coalesce(${c.pickup}->>'contactPhone', '') <> ''
       OR coalesce(${c.delivery}->>'contactName', '') <> '' OR coalesce(${c.delivery}->>'contactPhone', '') <> ''
       OR coalesce(${c.avizace}->>'contact', '') <> ''
       OR coalesce(${c.returned}->'delivery'->>'contactName', '') <> '' OR coalesce(${c.returned}->'delivery'->>'contactPhone', '') <> '')`;
-    return db
-      .select({ id: c.id })
-      .from(c)
-      .where(and(eq(c.companyId, companyId), sql`${finished} < ${cut.toISOString()}`, or(isNull(c.personalDataClearedAt), holds)))
-      .orderBy(c.id)
-      .limit(limit);
+    // An exception not closed, or closed since `keepSince`, keeps them: whoever asks about the damage asks who was there (Owl Council 4, K24).
+    const held = sql`(${c.deletedAt} IS NULL AND EXISTS (SELECT 1 FROM trucking_exception ex WHERE ex.company_id = ${c.companyId} AND ex.consignment_id = ${c.id}
+      AND ex.deleted_at IS NULL AND (ex.closed_at IS NULL OR ex.closed_at >= ${keepSince.toISOString()})))`;
+    return and(eq(c.companyId, companyId), sql`${finished} < ${cut.toISOString()}`, or(isNull(c.personalDataClearedAt), holds), sql`NOT ${held}`);
   }
 
   /**
@@ -89,16 +113,19 @@ class RetentionRepository {
 
   /**
    * Trips made before `cut` that still hold a driver's name or phone, and are done with: cancelled
-   * or deleted before `cut`, or every booking on them (FTL or by its legs) finished before `cut`.
+   * or deleted before `cut`, or every booking on them (FTL or by its legs) finished before `cut` and cleared itself: one
+   * held by a claim or an exception holds its driver too. So does an exception of the trip itself (a no-show of one cancelled).
    */
-  async tripsWithDriver(companyId: string, cut: Date, limit: number): Promise<{ id: string }[]> {
+  async tripsWithDriver(companyId: string, cut: Date, keepSince: Date, limit: number): Promise<{ id: string }[]> {
     const at = cut.toISOString();
     // A booking on the trip not finished, or finished on or after `cut`, keeps the trip's driver.
     const stillLive = sql`EXISTS (SELECT 1 FROM trucking_consignment x WHERE x.company_id = ${t.companyId} AND x.trip_id = ${t.id}
-        AND (coalesce(x.delivered_at, x.cancelled_at, x.deleted_at) IS NULL OR coalesce(x.delivered_at, x.cancelled_at, x.deleted_at) >= ${at}))
+        AND (x.personal_data_cleared_at IS NULL OR coalesce(x.delivered_at, x.cancelled_at, x.deleted_at) IS NULL OR coalesce(x.delivered_at, x.cancelled_at, x.deleted_at) >= ${at}))
       OR EXISTS (SELECT 1 FROM trucking_leg lg JOIN trucking_consignment x ON x.id = lg.consignment_id AND x.company_id = lg.company_id
         WHERE lg.company_id = ${t.companyId} AND lg.trip_id = ${t.id} AND lg.deleted_at IS NULL
-        AND (coalesce(x.delivered_at, x.cancelled_at, x.deleted_at) IS NULL OR coalesce(x.delivered_at, x.cancelled_at, x.deleted_at) >= ${at}))`;
+        AND (x.personal_data_cleared_at IS NULL OR coalesce(x.delivered_at, x.cancelled_at, x.deleted_at) IS NULL OR coalesce(x.delivered_at, x.cancelled_at, x.deleted_at) >= ${at}))`;
+    const inDispute = sql`EXISTS (SELECT 1 FROM trucking_exception ex WHERE ex.company_id = ${t.companyId} AND (ex.trip_id = ${t.id} OR ex.claim_target_id = ${t.id})
+      AND ex.deleted_at IS NULL AND (ex.closed_at IS NULL OR ex.closed_at >= ${keepSince.toISOString()}))`;
     return db
       .select({ id: t.id })
       .from(t)
@@ -107,6 +134,7 @@ class RetentionRepository {
           eq(t.companyId, companyId),
           or(sql`${t.driverName} <> ''`, sql`${t.driverPhone} <> ''`),
           lt(t.createdAt, cut),
+          sql`NOT ${inDispute}`,
           or(lt(t.cancelledAt, cut), lt(t.deletedAt, cut), and(isNull(t.cancelledAt), isNull(t.deletedAt), sql`NOT (${stillLive})`)),
         ),
       )

@@ -7,6 +7,8 @@ import type { Actor } from "../../../lib/rbac";
 import { addWorkingDays } from "../../../lib/workingDays";
 import type { TruckingApprovalAnswer, TruckingApprovalNote, TruckingApprovalNoteQueue, TruckingApprovalQueue, TruckingApprovalRow, TruckingManagersApprovals } from "../interfaces/managers.interfaces";
 import { exceptionLineText } from "../lib/avizaceRules";
+import { ownCoverRefusal } from "../lib/cover";
+import { proposalRefusal } from "../lib/avizaceRules";
 import { BEFORE_PICKUP, lastPricedBy, OWN_MARGIN, ownMargin, setsPrice } from "../lib/consignmentRules";
 import { czHolidays } from "../lib/czHolidays";
 import { formatDay } from "../lib/format";
@@ -268,42 +270,47 @@ class TruckingManagersApprovalsService {
     const tripIds = [...ftl, ...legs.flatMap((l) => (l.status === "PLANNED" && l.tripId ? [l.tripId] : []))];
     const waiting = await tripService.coverWaiting(companyId, tripIds);
     const notes = waiting.length ? await approvalNoteRepository.list(companyId, "cover") : [];
-    return waiting.map(({ trip, cover }) => ({
+    return waiting.map(({ trip, carried, cover }) => ({
       id: `cover:${trip.id}`,
       ref: trip.ref,
       who: trip.haulierName,
       text: `Goods of ${czk(cover.goodsCzk ?? 0)} against a cover of ${czk(cover.limitCzk ?? 0)}${cover.insuranceEnds ? ` (its insurance ends ${formatDay(cover.insuranceEnds)})` : ""}: the order is held · pick-up ${formatDay(trip.plannedPickupDate)}`,
-      by: names([trip.createdByUserId], nameOf),
+      by: names([trip.createdByUserId, ...carried.map((c) => c.createdByUserId)], nameOf),
       since: trip.createdAt.toISOString(),
       level: trip.plannedPickupDate <= days.next ? "urgent" : "attention",
       note: noteFor(noteOf(notes.find((n) => n.subjectId === trip.id)), trip.coverRelease?.at),
       amount: null,
       href: `/trucking/trips/${trip.id}`,
+      // releaseCover's own check.
+      refusalFor: (p) => ownCoverRefusal(p.role, p.userId, trip, carried),
     }));
   }
 
   /** Every open exception: to decide first, then the decided ones still to be closed. How urgent is the Cockpit's own signal. */
   private async exceptions(actor: Actor, inWork: JudgedInWork | null): Promise<WaitingItem[]> {
     const signalsOf = new Map((inWork?.judged ?? []).map((j) => [j.item.id, j.signals.filter((s) => s.kind === "failed_delivery" || s.kind === "exception_open")]));
-    const open = await exceptionService.list(actor, { open: true });
+    // With a change that waits for a second manager: also of an exception closed since (Owl Council 4, K21).
+    const open = await exceptionService.list(actor, { open: true, orProposed: true });
     // Two alike on one consignment are told apart: the what, the cause and the decision the same (Owl Council 4, m12).
     const alike = (e: (typeof open)[number]) => open.filter((x) => x.consignmentId === e.consignmentId && x.kind === e.kind && x.cause === e.cause && x.decision === e.decision).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); // as the queue: the oldest first
     return open.map((e) => {
       const same = alike(e);
       const signals = signalsOf.get(e.consignmentId) ?? [];
-      const decided = e.decision !== "PENDING";
+      const { proposal } = e;
+      const decided = e.decision !== "PENDING" && !proposal;
       return {
         id: `exception:${e.id}`,
         ref: e.consignmentRef,
         who: e.customerName,
-        text: `${exceptionLineText(e)} · cause: ${CAUSE_TEXT[e.cause]}${decided ? ` · decided: ${DECISION_TEXT[e.decision]}, to be closed` : ""}${same.length > 1 ? ` · ${same.indexOf(e) + 1} of ${same.length} alike${e.description ? `: ${e.description.slice(0, 200)}` : ""}` : ""}`,
-        by: e.createdBy,
-        since: e.createdAt,
-        level: signals.some((s) => s.urgent) ? "urgent" : signals.length ? "attention" : null,
+        text: `${exceptionLineText(e)} · cause: ${CAUSE_TEXT[e.cause]}${proposal ? ` · ${proposal.by} decided: ${proposal.text} — a second manager confirms it` : decided ? ` · decided: ${DECISION_TEXT[e.decision]}, to be closed` : ""}${same.length > 1 ? ` · ${same.indexOf(e) + 1} of ${same.length} alike${e.description ? `: ${e.description.slice(0, 200)}` : ""}` : ""}`,
+        by: proposal ? proposal.by : e.createdBy,
+        since: proposal ? proposal.at : e.createdAt,
+        level: signals.some((s) => s.urgent) ? "urgent" : signals.length || proposal ? "attention" : null,
         note: null,
         amount: e.amount ? { value: e.amount, currency: e.currency } : null,
         href: consignmentHref(e.consignmentId),
         decided,
+        refusalFor: (p) => proposal && proposalRefusal(p.role, p.userId, proposal),
       };
     });
   }

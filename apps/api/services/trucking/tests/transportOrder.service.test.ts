@@ -34,7 +34,10 @@ vi.mock("../repositories/truckingOutbox.repository", async () => ({ truckingOutb
 vi.mock("../repositories/event.repository", async () => (await import("./truckingFakes")).eventModule);
 vi.mock("../repositories/exception.repository", async () => ({ exceptionRepository: (await import("./truckingFakes")).exceptionRepository }));
 vi.mock("../repositories/internal.repository", async () => ({ internalRepository: (await import("./truckingFakes")).internalRepository }));
-vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []), find: vi.fn(async () => null) } }));
+vi.mock("../repositories/haulier.repository", async () => {
+  const { storedHaulier } = await import("./truckingFakes");
+  return { haulierRepository: { findMany: vi.fn(async () => []), find: vi.fn(async () => storedHaulier()) } };
+});
 vi.mock("../services/haulier.service", async (orig) => ({ ...(await orig<object>()), haulierService: { get: vi.fn() } }));
 vi.mock("../services/rate.service", () => ({ rateService: { rate: vi.fn() }, eurRate: vi.fn() }));
 // A named ADR safety adviser: the orders here carry dangerous goods (Owl Council 3, C3).
@@ -517,6 +520,34 @@ describe("transport order: send and confirm", () => {
     // The job's timeline hears of it, as it does of a stamp or the haulier's own answer.
     expect(outboxOf("stamp")).toEqual([expect.objectContaining({ consignmentId: c.id, payload: { stamp: "confirmed", at: expect.any(String) } })]);
     await expect(transportOrderService.confirm(user, trip.id, "")).rejects.toMatchObject({ code: "already_exists" });
+  });
+
+  it("no order goes out without the goods value, or the tick that the customer gave none (Owl Council 4, K1)", async () => {
+    const { trip, c } = await planned();
+    const row = store.consignments.find((x) => x.id === c.id)!;
+    row.load = { ...row.load, goodsValue: null, goodsValueNotGiven: undefined };
+    const send = () => transportOrderService.send(user, trip.id, { pickupPin: null, language: "cs", to: [], note: "" });
+    await expect(send()).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("No goods value") });
+    expect(eventsOf("transport_order_sent")).toHaveLength(0);
+    row.load = { ...row.load, goodsValueNotGiven: true };
+    await expect(send()).resolves.toBeTruthy();
+  });
+
+  it("papers that ended since the send: a plain user records no confirmation, a manager with the reason, kept for the audit line (Owl Council 4, K2)", async () => {
+    const { haulierRepository } = await import("../repositories/haulier.repository");
+    const { storedHaulier } = await import("./truckingFakes");
+    const { trip } = await planned();
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "cs", to: [], note: "" });
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ insuranceValidTo: "2026-10-14" }));
+    try {
+      await expect(transportOrderService.confirm(user, trip.id, "Called dispatcher")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/insurance expired .*only a manager can record its confirmation/) });
+      await expect(transportOrderService.confirm(manager, trip.id, "Called dispatcher")).rejects.toMatchObject({ code: "invalid_argument" });
+      expect(store.trips[0]!.confirmedAt ?? null).toBeNull();
+      await expect(transportOrderService.confirm(manager, trip.id, "Called dispatcher", "New policy seen, the copy comes today")).resolves.toMatchObject({ status: "CONFIRMED" });
+      expect(eventsOf("transport_order_confirmed").at(-1)!.payload).toMatchObject({ facts: { papersOverride: ["insurance_expired"] } });
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
+    }
   });
 
   it("no confirmation is recorded for an order changed after it was sent: it goes out again first (Test Council S10-01)", async () => {

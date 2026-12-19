@@ -264,6 +264,8 @@ export function cleanLoad(l: LoadInput, olderAdrAsStored = false, storedAdrClass
   const goodsValue = l.goodsValue === null || l.goodsValue === undefined || (l.goodsValue as unknown) === "" ? null : number(l.goodsValue, "The goods value");
   const goodsValueCurrency = l.goodsValueCurrency === "EUR" ? "EUR" : "CZK";
   if (goodsValue !== null && goodsValue >= 1e11) throw bad("The goods value is too large");
+  // A value typed takes the tick "the customer gave none" back.
+  const goodsValueNotGiven = !goodsValue && l.goodsValueNotGiven === true;
   const load: LoadInput = {
     pieces: number(l.pieces ?? 0, "Colli"),
     palletPlaces: number(l.palletPlaces ?? 0, "Pallet places"),
@@ -279,6 +281,7 @@ export function cleanLoad(l: LoadInput, olderAdrAsStored = false, storedAdrClass
     adrQuantity,
     goodsValue,
     goodsValueCurrency,
+    ...(goodsValueNotGiven ? { goodsValueNotGiven } : {}),
     nonStackable: l.nonStackable === true,
     tailLift: l.tailLift === true,
     b2c: l.b2c === true,
@@ -565,8 +568,13 @@ export function approvalCovers(approval: { marginCzk: number | null } | null, ma
 
 // ---- attention (the rule itself: lib/consignmentSignals.ts) -----------------------------------------
 
-/** Test Council S10-Q2: the goods value stays optional, but the desk is told before the send that nothing is checked. */
-export const NO_GOODS_VALUE = "No goods value: the haulier's cargo cover is not checked — give it in Edit";
+/**
+ * Whether nobody said what the goods are worth (Owl Council 4, F4, K1): no value - a 0 is none - and not ticked that the
+ * customer gave none. The haulier's cover cannot be checked then, and no transport order goes out.
+ */
+export const goodsValueMissing = (l: Pick<LoadInput, "goodsValue" | "goodsValueNotGiven">): boolean => !l.goodsValue && !l.goodsValueNotGiven;
+/** What the desk reads beside the booking, and as the refusal of its order. */
+export const NO_GOODS_VALUE = "No goods value, the transport order cannot go out — give it in Edit, or tick there that the customer gave none";
 /** Test Council S10-Q3: a Confirm with "not known yet" keeps the chase. */
 export const TRUCK_NOT_GIVEN = "Confirmed without the truck or the driver: ask the haulier and fill them in on the trip";
 /** Test Council S8-04: after the pick-up the order cannot go out again, so the driver is told. */
@@ -806,7 +814,7 @@ const withoutKeys = (o: object | null | undefined, keys: readonly string[]) =>
 /** Whether only a stop's contact, reference or notes differ: its place and window are the same. */
 export const sameStopPlace = (a: object | null | undefined, b: object | null | undefined): boolean => withoutKeys(a, STOP_DETAILS) === withoutKeys(b, STOP_DETAILS);
 
-const GOODS_VALUE: readonly string[] = ["goodsValue", "goodsValueCurrency"];
+const GOODS_VALUE: readonly string[] = ["goodsValue", "goodsValueCurrency", "goodsValueNotGiven"];
 /** A load as the order prints it: without the goods value; an older load's missing value reads as none. */
 const printedLoad = (l: object | null | undefined) =>
   withoutKeys({ adrShippingName: "", adrTunnelCode: "", adrQuantity: "", ...Object.fromEntries(Object.entries(l ?? {}).filter(([, v]) => v !== undefined)) }, GOODS_VALUE);

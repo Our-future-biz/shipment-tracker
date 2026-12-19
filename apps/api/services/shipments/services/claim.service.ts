@@ -520,11 +520,11 @@ class ClaimService {
 
   /**
    * Of these shipments, those with a claim still open, of either kind (Warehouse's retention, Review 5 M3: a
-   * driver's evidence is erased for every shipment not returned here). Ids that are no ids are left out.
+   * driver's evidence is erased for every shipment not returned here). Ids that are no ids are left out. `closedSince`: one closed since then counts too.
    */
-  async shipmentsWithOpenClaims(companyId: string, shipmentIds: readonly string[]): Promise<string[]> {
+  async shipmentsWithOpenClaims(companyId: string, shipmentIds: readonly string[], closedSince?: Date): Promise<string[]> {
     const ids = [...new Set(shipmentIds.filter(isUuid))];
-    return ids.length ? shipmentClaimRepository.shipmentIdsWithOpenClaims(companyId, ids) : [];
+    return ids.length ? shipmentClaimRepository.shipmentIdsWithOpenClaims(companyId, ids, closedSince) : [];
   }
 
   /** Where the claims Trucking filed from these exceptions stand (a deleted one says so); one not filed (yet) is left out. */

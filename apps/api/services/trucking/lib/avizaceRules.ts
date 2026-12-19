@@ -16,6 +16,7 @@ import type { TruckingExceptionRecord } from "../schemas/avizace.schema";
 import { cleanReason } from "./consignmentRules";
 import { formatDate, formatNumber } from "./docFormat";
 import { roundToStep } from "./rateEngine";
+import { isManager } from "./roles";
 
 // Phase 6 part A rules: when a delivery needs an avizace and the text prepared for it, what a
 // recorded avizace and a delivery exception must look like, what a decision needs, the waiting
@@ -269,6 +270,33 @@ export function cleanDecision(input: DecisionInput, current: { amount: number | 
   return { decision, cause, amount, currency, reason: cleanReason(input.reason, "a reason for the decision"), haulierExtra: haulierExtra && haulierExtra > 0 ? haulierExtra : null };
 }
 
+export type CleanDecision = ReturnType<typeof cleanDecision>;
+
+/** What one manager decided and a second one still has to confirm. */
+export interface ExceptionProposal {
+  at: string;
+  by: string;
+  byUserId: string;
+  text: string;
+  reason: string;
+  /** The decision as it is to be made, or the haulier's extra as it is to be */
+  decision?: CleanDecision;
+  extra?: number;
+}
+
+/** Absorbing a cost, or paying a haulier extra, above this takes a second manager (Owl Council 4, K21). */
+export const SECOND_MANAGER_ABOVE_CZK = 2_000;
+
+/** Whether an amount is above the limit; an EUR amount with no ČNB rate to tell by is. */
+export const aboveSecondLimit = (amount: number, currency: "CZK" | "EUR", eurRate: number | null): boolean =>
+  amount > 0 && (currency === "CZK" ? amount > SECOND_MANAGER_ABOVE_CZK : eurRate === null || amount * eurRate > SECOND_MANAGER_ABOVE_CZK);
+
+/** Why this person may not confirm what was decided, or null: a manager, and another than who decided it. A superadmin may, so a company with a single manager is not stuck. */
+export function proposalRefusal(role: string, userId: string, proposal: Pick<ExceptionProposal, "byUserId">): string | null {
+  if (!isManager(role)) return "Only a manager confirms it";
+  return role !== "superadmin" && userId === proposal.byUserId ? `You decided it yourself: above ${SECOND_MANAGER_ABOVE_CZK.toLocaleString("en-GB")} CZK another manager confirms it` : null;
+}
+
 /** The waiting text of a charge line: "Waiting time 45 min". */
 export const exceptionLineText = (e: Pick<TruckingExceptionRecord, "kind" | "waitingMinutes" | "description">): string => {
   if (e.kind === "WAITING_TIME" && e.waitingMinutes) return `Waiting time ${e.waitingMinutes} min`;
@@ -337,4 +365,5 @@ export const exceptionItem = (e: TruckingExceptionRecord): DeliveryException => 
   photos: e.photos,
   haulierExtra: e.haulierExtra !== null && e.haulierExtra !== undefined ? { amount: e.haulierExtra, currency: e.haulierExtraCurrency ?? "CZK" } : null,
   jobClaim: e.jobClaimId ? { id: e.jobClaimId, opened: e.jobClaimOpened ?? false } : null,
+  proposal: e.proposal ? { at: e.proposal.at, by: e.proposal.by, byUserId: e.proposal.byUserId, text: e.proposal.text, reason: e.proposal.reason } : null,
 });

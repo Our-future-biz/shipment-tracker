@@ -1,4 +1,4 @@
-import { eq, and, or, isNull, asc, inArray, sql, type SQL } from "drizzle-orm";
+import { eq, and, or, isNull, asc, gte, inArray, sql, type SQL } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db, type Tx } from "../db/db";
 import { shipmentClaimTable, type NewShipmentClaimRecord, type ShipmentClaimRecord } from "../schemas/shipmentClaim.schema";
@@ -99,13 +99,14 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
    * insurer; a claim on costs open (those are its only open status): Warehouse's retention keeps a driver's
    * evidence of the job while one is (Review 5, M3). Each once; nothing is read for no ids.
    */
-  async shipmentIdsWithOpenClaims(companyId: string, shipmentIds: readonly string[]): Promise<string[]> {
+  async shipmentIdsWithOpenClaims(companyId: string, shipmentIds: readonly string[], closedSince?: Date): Promise<string[]> {
     if (!shipmentIds.length) return [];
     const c = shipmentClaimTable;
+    const open = inArray(c.status, ["open", "notified", "with_insurer"]);
     const rows = await this.db
       .selectDistinct({ shipmentId: c.shipmentId })
       .from(c)
-      .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), inArray(c.status, ["open", "notified", "with_insurer"]), inArray(c.shipmentId, [...shipmentIds])));
+      .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), closedSince ? or(open, gte(c.closedAt, closedSince)) : open, inArray(c.shipmentId, [...shipmentIds])));
     return rows.map((r) => r.shipmentId);
   }
 

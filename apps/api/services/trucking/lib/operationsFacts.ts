@@ -3,7 +3,8 @@ import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord }
 import type { TruckingExceptionRecord } from "../schemas/avizace.schema";
 import { consignmentSignals, recordFacts, shownOnShipments, type SignalClock, type SignalConsignment, type SignalException, type SignalFacts, type SignalTrip } from "./consignmentSignals";
 import { ltlLegsOf } from "./ltlView";
-import { runsOf, type RunTrip } from "./signalFacts";
+import type { ScreeningRead } from "./haulierScreening";
+import { runsOf, screeningFactsOf, type RunTrip } from "./signalFacts";
 
 // Shipments → Managers (Council Outlay 11, step 5, D29 / D30): Trucking's own judgement of what is
 // wrong with a job's consignments, so the operations cockpit and Trucking never disagree. Pure: the
@@ -26,8 +27,8 @@ export const STATUS_LABEL: Record<ConsignmentStatus, string> = {
   CANCELLED: "Cancelled",
 };
 
-type Consignment = SignalConsignment & Pick<TruckingConsignmentRecord, "id" | "ref" | "shipmentId" | "tripId">;
-type Trip = SignalTrip & RunTrip & Pick<TruckingTripRecord, "id">;
+type Consignment = SignalConsignment & Pick<TruckingConsignmentRecord, "id" | "ref" | "shipmentId" | "tripId" | "customerId">;
+type Trip = SignalTrip & RunTrip & Pick<TruckingTripRecord, "id" | "haulierCustomerId" | "haulierName">;
 type OpenException = SignalException & Pick<TruckingExceptionRecord, "consignmentId">;
 
 /**
@@ -58,13 +59,13 @@ export function shownTrip<T extends Trip>(c: Pick<Consignment, "id" | "scope" | 
 }
 
 /** The signals the trips are needed for: none is said when they were not read. */
-const NEEDS_TRIP: ReadonlySet<TruckingIssueKind> = new Set(["no_haulier", "order_not_sent", "haulier_not_confirmed", "order_changed", "no_show", "not_picked_up", "late"]);
+const NEEDS_TRIP: ReadonlySet<TruckingIssueKind> = new Set(["no_haulier", "order_not_sent", "haulier_not_confirmed", "order_changed", "no_show", "not_picked_up", "late", "adr_stopped"]);
 
 /**
  * What Trucking says of a consignment on Shipments → Managers: its signals of the kinds shown there.
  * `trip` / `exceptions` undefined = not read: their signals are not said.
  */
-export function consignmentIssues(c: Consignment, trip: Trip | null | undefined, exceptions: readonly OpenException[] | undefined, clock: SignalClock, more: Pick<SignalFacts, "runs" | "redeliveryAt"> = {}): TruckingIssue[] {
+export function consignmentIssues(c: Consignment, trip: Trip | null | undefined, exceptions: readonly OpenException[] | undefined, clock: SignalClock, more: Pick<SignalFacts, "runs" | "redeliveryAt" | "adrStops" | "screening"> = {}): TruckingIssue[] {
   return consignmentSignals({ ...recordFacts(c, trip ?? null), exceptions, ...more }, clock)
     .filter(shownOnShipments)
     .filter((s) => trip !== undefined || !NEEDS_TRIP.has(s.kind));
@@ -82,6 +83,10 @@ export interface OperationsFactsInput {
   exceptions: OpenException[] | undefined;
   /** When the last redelivery of a consignment was recorded, the closed ones too */
   redeliveries?: ReadonlyMap<string, Date>;
+  /** What stops the order of each dangerous load, by consignment; undefined = not read */
+  adrStops?: ReadonlyMap<string, readonly string[]>;
+  /** The sanctions screenings of the customers and hauliers asked before the pick-up, by company; undefined = not read */
+  screenings?: ReadonlyMap<string, ScreeningRead>;
   /** Updates to the job waiting longer than the stale limit / failed, by job; undefined = not read */
   updates: ReadonlyMap<string, { waiting: number; failed: number }> | undefined;
   clock: SignalClock;
@@ -119,20 +124,22 @@ export function truckingShipmentFacts(input: OperationsFactsInput): TruckingShip
     if (!mine.length && !cancelledRefs.length && !(updates && (updates.waiting || updates.failed))) continue;
     out.push({
       shipmentId,
-      consignments: mine.map((c): TruckingConsignmentFacts => ({
-        id: c.id,
-        ref: c.ref,
-        status: STATUS_LABEL[c.status] ?? c.status,
-        pickupDate: c.pickupDate,
-        deliveryDate: c.promisedDate,
-        issues: consignmentIssues(
-          c,
-          input.trips ? shownTrip(c, input.trips.legs, input.trips.tripOf) : undefined,
-          input.exceptions ? (exceptionsOf.get(c.id) ?? []) : undefined,
-          input.clock,
-          { runs: input.trips ? runsOf(c, input.trips.legs, input.trips.tripOf) : [], redeliveryAt: input.redeliveries?.get(c.id) },
-        ),
-      })),
+      consignments: mine.map((c): TruckingConsignmentFacts => {
+        const trip = input.trips ? shownTrip(c, input.trips.legs, input.trips.tripOf) : undefined;
+        return {
+          id: c.id,
+          ref: c.ref,
+          status: STATUS_LABEL[c.status] ?? c.status,
+          pickupDate: c.pickupDate,
+          deliveryDate: c.promisedDate,
+          issues: consignmentIssues(c, trip, input.exceptions ? (exceptionsOf.get(c.id) ?? []) : undefined, input.clock, {
+            runs: input.trips ? runsOf(c, input.trips.legs, input.trips.tripOf) : [],
+            redeliveryAt: input.redeliveries?.get(c.id),
+            adrStops: input.adrStops?.get(c.id),
+            screening: input.screenings && screeningFactsOf(c, trip ?? null, input.screenings),
+          }),
+        };
+      }),
       cancelledRefs,
       updatesWaiting: updates ? updates.waiting : null,
       updatesFailed: updates ? updates.failed : null,

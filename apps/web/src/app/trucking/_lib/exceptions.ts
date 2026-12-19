@@ -52,7 +52,8 @@ export const openExceptionText = (status: ConsignmentListItem["status"]): string
     ? "The consignment is Ready to bill already and stays so: decide and close the exception before the job is invoiced."
     : "Until it is decided and closed, an exception keeps the consignment from Ready to bill.";
 
-export function exceptionChip(e: Pick<DeliveryException, "decision" | "closedAt">): StatusChip {
+export function exceptionChip(e: Pick<DeliveryException, "decision" | "closedAt" | "proposal">): StatusChip {
+  if (e.proposal) return { label: "Waits for a second manager", tone: "a", hint: "Decided by one manager; nothing is booked until another one confirms it" };
   if (e.closedAt) return { label: "Closed", tone: "g", hint: "Decided and closed" };
   if (e.decision === "PENDING") return { label: "Open", tone: "r", hint: "Waiting for a decision — a consignment not Ready to bill yet waits for it" };
   return { label: "Decided", tone: "a", hint: "Decided; close it when it is settled — a consignment not Ready to bill yet waits for that" };
@@ -128,9 +129,26 @@ export function decideState(e: Pick<DeliveryException, "decision" | "closedAt">)
   return yes;
 }
 
+/** Absorbing a cost or paying a haulier extra above this takes a second manager; the server decides (an EUR amount by the day's rate). */
+export const SECOND_MANAGER_ABOVE_CZK = 2000;
+
+/** What the dialogs say before one manager saves such an amount, or null. */
+export function secondManagerNote(amounts: readonly { amount: number | null; currency: string }[]): string | null {
+  return amounts.some((x) => (x.amount ?? 0) > 0 && (x.currency !== "CZK" || x.amount! > SECOND_MANAGER_ABOVE_CZK))
+    ? `A cost we absorb or an extra for the haulier above ${SECOND_MANAGER_ABOVE_CZK.toLocaleString("en-GB")} CZK waits for a second manager: nothing is booked until then.`
+    : null;
+}
+
+/** Whether this user may confirm what one manager decided (the server holds the same rule). */
+export function confirmState(proposal: { byUserId: string }, user: { id: string; role: string } | null, manager: boolean): ActionState {
+  if (!manager) return no("Only a manager confirms it");
+  return user && user.role !== "superadmin" && user.id === proposal.byUserId ? no("You decided it yourself: another manager confirms it") : yes;
+}
+
 /** Whether an exception can be closed now: decided and not closed yet. */
-export function closeState(e: Pick<DeliveryException, "decision" | "closedAt">): ActionState {
+export function closeState(e: Pick<DeliveryException, "decision" | "closedAt" | "proposal">): ActionState {
   if (e.closedAt) return no("Already closed");
+  if (e.proposal) return no("A second manager confirms the decision first");
   if (e.decision === "PENDING") return no("Decide it first");
   return yes;
 }
@@ -177,11 +195,11 @@ export function offersHaulierExtra(kind: string, manager: boolean, trip: { kind:
   return manager && EXTRA_KINDS.includes(kind) && !!trip && trip.kind === "FTL" && trip.status !== "CANCELLED" && !!trip.buy;
 }
 
-/** Why a correction of the haulier's extra cannot be saved yet, or null (Test Council S11-06); 0 or empty takes the extra back. */
-export function extraChangeProblem(now: number, next: number | null, reason: string): string | null {
+/** Why a correction of the haulier's extra cannot be saved yet, or null (Test Council S11-06); 0 or empty takes the extra back. `waits`: a raise waits for a second manager - the amount as it is takes that back. */
+export function extraChangeProblem(now: number, next: number | null, reason: string, waits = false): string | null {
   const amount = next ?? 0;
   if (amount < 0) return "The haulier's extra cannot be negative";
-  if (Math.round(amount * 100) === Math.round(now * 100)) return "Type the amount the extra should be (0 takes it back)";
+  if (!waits && Math.round(amount * 100) === Math.round(now * 100)) return "Type the amount the extra should be (0 takes it back)";
   if (reason.trim().length < 3) return "Give a reason for the change";
   return null;
 }

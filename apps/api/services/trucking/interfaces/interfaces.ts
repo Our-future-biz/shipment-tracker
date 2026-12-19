@@ -242,6 +242,9 @@ export interface HaulierProfile {
   blockedAt: string | null;
   /** Display name */
   blockedBy: string | null;
+  /** Only FRAUD holds its payments, and only another manager lifts it (Owl Council 4, K23); null = not blocked, or blocked before kinds (its payments are held) */
+  blockKind: BlockKind | null;
+  blockedByUserId: string | null;
   notes: string;
   preferredLanes: PreferredLane[];
   /** What a manager approved with the certificates (Owl Council 3, D17): these values count, not the ones above; null = never */
@@ -253,6 +256,9 @@ export interface HaulierProfile {
   certificates: HaulierCertificateItem[];
   version: number;
 }
+
+/** Why a haulier is blocked: its work, its papers, or a fraud */
+export type BlockKind = "QUALITY" | "PAPERS" | "FRAUD";
 
 export interface HaulierListItem {
   customerId: string;
@@ -917,10 +923,12 @@ export interface LoadInput {
   adrQuantity?: string;
   /**
    * What the goods are worth (Owl Council 3, C4 · M5 · H9, D25): compared with the haulier's cargo
-   * cover; null when not given (the cover is then not checked, and Needs attention says so).
+   * cover; null when not given (the cover cannot be checked: goodsValueNotGiven says the customer gave none).
    */
   goodsValue?: number | null;
   goodsValueCurrency?: "CZK" | "EUR";
+  /** Ticked "the customer gave none" (Owl Council 4, K1): without it or a value no transport order goes out */
+  goodsValueNotGiven?: boolean;
   nonStackable: boolean;
   tailLift: boolean;
   b2c: boolean;
@@ -1602,7 +1610,10 @@ export type TruckingIssueKind =
   | "order_changed"
   | "failed_delivery"
   | "exception_open"
-  | "pod_missing";
+  | "pod_missing"
+  // Owl Council 4, K27: the two legal stops are said there as Trucking says them, URGENT.
+  | "adr_stopped"
+  | "screening_hit";
 
 export interface TruckingIssue {
   kind: TruckingIssueKind;

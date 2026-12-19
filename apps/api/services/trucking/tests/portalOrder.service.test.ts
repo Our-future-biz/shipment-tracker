@@ -37,7 +37,10 @@ vi.mock("../repositories/event.repository", async () => (await import("./truckin
 vi.mock("../repositories/exception.repository", async () => ({ exceptionRepository: (await import("./truckingFakes")).exceptionRepository }));
 vi.mock("../repositories/internal.repository", async () => ({ internalRepository: (await import("./truckingFakes")).internalRepository }));
 vi.mock("../repositories/portal.repository", async () => ({ portalRepository: (await import("./portalFakes")).portalRepository }));
-vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { find: vi.fn(async () => null), findMany: vi.fn(async () => []) } }));
+vi.mock("../repositories/haulier.repository", async () => {
+  const { storedHaulier } = await import("./truckingFakes");
+  return { haulierRepository: { find: vi.fn(async () => storedHaulier()), findMany: vi.fn(async () => []) } };
+});
 vi.mock("../repositories/tariff.repository", () => ({ tariffRepository: { list: vi.fn(async () => []), bindingOn: vi.fn(async () => []) } }));
 vi.mock("../services/haulier.service", async (orig) => ({ ...(await orig<object>()), haulierService: { get: vi.fn() } }));
 vi.mock("../services/rate.service", () => ({ rateService: { rate: vi.fn() }, eurRate: vi.fn() }));

@@ -29,11 +29,13 @@ interface ConsignmentFormFieldsProps {
   internalDepartment?: string | null;
   /** The sell price may be given although the rest is `limited`: a Road consignment with no customer price after the pick-up (D20). */
   priceOpen?: boolean;
+  /** The goods value may be given although the rest is `limited`: one still missing after the pick-up */
+  valueOpen?: boolean;
 }
 
 // The fields of a consignment, shared by Create and Edit: service level and pick-up date, both
 // stops (the customer's sites offered), the load and where the sell price comes from.
-export const ConsignmentFormFields = ({ form, onChange, limited = false, internalDepartment = null, priceOpen = false }: ConsignmentFormFieldsProps) => {
+export const ConsignmentFormFields = ({ form, onChange, limited = false, internalDepartment = null, priceOpen = false, valueOpen = false }: ConsignmentFormFieldsProps) => {
   const priceLocked = limited && !priceOpen;
   const { settings } = useTruckingSettings();
   const { sites } = useCustomerSites(form.customerId ?? "");
@@ -165,7 +167,7 @@ export const ConsignmentFormFields = ({ form, onChange, limited = false, interna
         <ConsignmentStopFields title="Delivery" stop={form.delivery} sites={sites} limited={limited} day={fixed ? form.fixedDeliveryDate : null} onChange={(s) => onChange(withStop(form, "delivery", s, sites))} />
       </div>
 
-      <ConsignmentLoadFields load={form.load} disabled={limited} onChange={(l) => onChange(withLoad(form, l))} />
+      <ConsignmentLoadFields load={form.load} disabled={limited} valueOpen={valueOpen} onChange={(l) => onChange(withLoad(form, l))} />
 
       {internalDepartment !== null ? (
         <fieldset className="m-0 flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 p-3">

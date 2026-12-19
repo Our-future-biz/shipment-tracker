@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { SHOWN_ON_SHIPMENTS, consignmentSignals, recordFacts, type ConsignmentSignalKind } from "../lib/consignmentSignals";
+import { screeningFactsOf } from "../lib/signalFacts";
 import { listItem } from "../lib/consignmentView";
 import { truckingShipmentFacts } from "../lib/operationsFacts";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
@@ -58,6 +59,8 @@ const trip = (over: Partial<TruckingTripRecord> = {}) =>
   ({
     id: "t1",
     kind: "FTL",
+    haulierCustomerId: "h1",
+    haulierName: "Bravo Trans",
     tractorPlate: "1AB 2345",
     driverName: "Jan",
     createdAt: on("2026-11-12"),
@@ -81,7 +84,7 @@ const ordered = { tripId: "t1", status: "ORDERED" as const };
 const confirmed = { tripId: "t1", status: "CONFIRMED" as const, confirmedAt: on("2026-11-13") };
 const delivered = { tripId: "t1", status: "DELIVERED" as const, pickupDate: "2026-11-09", pickedUpAt: on("2026-11-09"), deliveredAt: on("2026-11-10") };
 
-type Case = [name: string, kinds: ConsignmentSignalKind[], c: Partial<TruckingConsignmentRecord>, t?: Partial<TruckingTripRecord> | null, e?: Partial<TruckingExceptionRecord>[]];
+type Case = [name: string, kinds: ConsignmentSignalKind[], c: Partial<TruckingConsignmentRecord>, t?: Partial<TruckingTripRecord> | null, e?: Partial<TruckingExceptionRecord>[], more?: { adr?: string[]; screening?: "match" }];
 /** At least one for each kind Shipments → Managers shows; `kinds`: those of them it must give. */
 const CASES: Case[] = [
   ["nothing wrong", [], { pickupDate: "2026-11-27" }],
@@ -94,6 +97,8 @@ const CASES: Case[] = [
   ["rejected, pick-up today", ["haulier_not_confirmed", "no_show"], ordered, { rejectedAt: on("2026-11-16") }],
   ["a cancelled trip is none", ["no_haulier"], { tripId: "t1" }, { cancelledAt: on("2026-11-16"), rejectedAt: on("2026-11-16") }],
   ["changed after sending", ["order_changed"], { ...ordered, pickupDate: "2026-11-25" }, { orderChangedAt: on("2026-11-16"), orderChanges: ["load"] }],
+  ["dangerous goods that may not go", ["adr_stopped"], { ...confirmed, pickupDate: "2026-11-19" }, {}, [], { adr: ["no safety adviser is named"] }],
+  ["a sanctions hit on the haulier", ["screening_hit"], { ...confirmed, pickupDate: "2026-11-25" }, {}, [], { screening: "match" }],
   ["no-show", ["no_show"], { ...confirmed, pickupTime: "10:00" }, {}],
   ["pick-up passed", ["not_picked_up"], { ...confirmed, pickupDate: "2026-11-16" }, {}],
   ["late", ["late"], { ...delivered, status: "PICKED_UP", deliveredAt: null, promisedDate: "2026-11-16" }, {}],
@@ -110,20 +115,24 @@ const CASES: Case[] = [
   ["both kinds at once", ["not_picked_up", "late", "exception_open"], { ...confirmed, pickupDate: "2026-11-12", promisedDate: "2026-11-13", sellCzk: 100 }, {}, [{ kind: "SHORTAGE", createdAt: on("2026-11-12") }]],
 ];
 
-const both = ([, , c, t, e]: Case, holidays: string[] = []) => {
+const both = ([, , c, t, e, more]: Case, holidays: string[] = []) => {
   const row = consignment(c);
   const run = t ? trip(t) : null;
   const exceptions = (e ?? []).map(exception);
-  const list = listItem(row, run, FLOOR, TODAY, NOW, [], exceptions, [], holidays).needsAttention;
+  const screenings = more?.screening && new Map([["h1", more.screening]]);
+  const screening = screenings && screeningFactsOf(row, run, screenings);
+  const list = listItem(row, run, FLOOR, TODAY, NOW, [], exceptions, [], holidays, screening, {}, { adrStops: more?.adr }).needsAttention;
   const facts = truckingShipmentFacts({
     shipmentIds: ["s1"],
     consignments: [row],
     trips: { legs: [], tripOf: new Map(run ? [["t1", run]] : []) },
     exceptions,
     updates: new Map(),
+    adrStops: more?.adr && new Map([[row.id, more.adr]]),
+    screenings,
     clock: { today: TODAY, now: NOW, holidays },
   });
-  const signals = consignmentSignals({ ...recordFacts(row, run), exceptions }, { today: TODAY, now: NOW, holidays });
+  const signals = consignmentSignals({ ...recordFacts(row, run), exceptions, adrStops: more?.adr, screening }, { today: TODAY, now: NOW, holidays });
   return { list, issues: facts[0]?.consignments[0]?.issues ?? [], signals };
 };
 

@@ -3,7 +3,6 @@ import { contactsShown, withoutContact } from "../lib/retention";
 import { inTx, type Tx } from "../db/db";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
-import { haulierRepository } from "../repositories/haulier.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
 import { appendEvent } from "../repositories/event.repository";
 import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
@@ -21,6 +20,7 @@ import {
   tripStatus,
   type ConfirmDetails,
 } from "../lib/consignmentRules";
+import { confirmStopsOf } from "./haulier.service";
 import { settingsService } from "./settings.service";
 import { ltlTripStatus } from "../lib/ltlRules";
 import { factsOf } from "../lib/consignmentView";
@@ -77,7 +77,7 @@ export function publicOrder(o: Opened, podUploaded: boolean, conditions: { versi
     },
     // Without what the goods are worth: the link is often passed on to the driver by SMS, and the
     // page never showed it, but the browser received it (Test Council S10-07). The portal sends none either.
-    load: { ...c.load, goodsValue: null, goodsValueCurrency: "CZK" },
+    load: { ...c.load, goodsValue: null, goodsValueCurrency: "CZK", goodsValueNotGiven: undefined },
     agreedPrice: trip.buy ? { total: trip.buy.total, currency: trip.buy.currency } : null,
     status,
     podUploaded,
@@ -192,13 +192,14 @@ export interface ConfirmInput {
  * Why the haulier's Confirm is not taken now, before anything is written (link and portal alike):
  * the order changed and is not sent again yet (Test Council S10-01); the page it comes from was
  * opened before the order was sent again (S8-11); the haulier has a sanctions hit (S10-Q1) or a manager blocked it:
- * an order not confirmed yet is new work (Council Outlay 16, D25 (c)).
+ * an order not confirmed yet is new work (Council Outlay 16, D25 (c)); its insurance or licence ended since the send, or it
+ * became an unreliable VAT payer (Owl Council 4, F5): a manager may then record the confirmation, with the reason.
  */
 export async function assertConfirmable(trip: TruckingTripRecord, input: ConfirmInput, as: { userID: string; companyID: string; role: string }): Promise<void> {
   if (trip.orderChangedAt) throw APIError.failedPrecondition(ORDER_CHANGED_HAULIER);
   if (typeof input.orderSentAt === "string" && trip.orderSentAt && Date.parse(input.orderSentAt) !== trip.orderSentAt.getTime()) throw APIError.failedPrecondition(ORDER_SENT_AGAIN);
-  const blocked = (await haulierRepository.find(trip.companyId, trip.haulierCustomerId))?.profile.blocked;
-  if (blocked || (await haulierHit(trip.haulierCustomerId, as))) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
+  const { blocked, papers } = await confirmStopsOf(trip.companyId, trip.haulierCustomerId);
+  if (blocked || papers.length || (await haulierHit(trip.haulierCustomerId, as))) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
 }
 
 /** Our carrier conditions to accept at Confirm (D27); null while none are set. */

@@ -71,6 +71,13 @@
       "when": 1797672798888,
       "tag": "0009_rate_gap_quote",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797678366428,
+      "tag": "0010_stops_and_cover",
+      "breakpoints": true
     }
   ]
 }

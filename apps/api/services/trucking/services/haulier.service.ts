@@ -18,6 +18,7 @@ import type {
   HaulierProfileInput,
   HaulierStatus,
   HaulierTerms,
+  BlockKind,
 } from "../interfaces/interfaces";
 import type { TruckingEventKind } from "../schemas/truckingEvent.schema";
 import type { TruckingHaulierProfileRecord } from "../schemas/truckingHaulier.schema";
@@ -39,6 +40,9 @@ import {
   vettedProfile,
   bankHoldUntil,
   cleanProfileInput,
+  BLOCK_KINDS,
+  confirmStops,
+  unblockRefusal,
   defaultProfile,
   haulierIssues,
   haulierStatus,
@@ -174,6 +178,8 @@ export const toProfile = ({ profile: r, lanes }: StoredProfile, lanesRead = true
   blockReason: r.blockReason,
   blockedAt: r.blockedAt ? r.blockedAt.toISOString() : null,
   blockedBy: r.blockedBy,
+  blockKind: r.blockKind ?? null,
+  blockedByUserId: r.blockedByUserId ?? null,
   notes: r.notes,
   preferredLanes: lanes.map((l) => ({
     id: l.id,
@@ -223,6 +229,12 @@ export function assess(profile: HaulierProfile | null, today: string, screening?
 }
 
 const today = () => businessDay(new Date());
+
+/** Why the haulier may not confirm an order now: a manager's block, and its papers (lib/haulierRules confirmStops). Its sanctions screening is asked beside this. */
+export async function confirmStopsOf(companyId: string, customerId: string): Promise<{ blocked: boolean; papers: HaulierIssue[] }> {
+  const stored = await haulierRepository.find(companyId, customerId);
+  return { blocked: !!stored?.profile.blocked, papers: confirmStops(assess(stored ? toProfile(stored) : null, today()).issues) };
+}
 
 const editable = (p: HaulierProfile): Omit<HaulierProfileInput, "preferredLanes"> => ({
   insurer: p.insurer,
@@ -625,12 +637,17 @@ class HaulierService {
     return haulierPreparers(await haulierRepository.preparationEvents(companyId, customerId), stored.profile.approvedAt ?? null);
   }
 
-  /** Manager only: keeps the haulier off trips until unblocked, with the reason. */
-  async block(companyId: string, userId: string, role: string, customerId: string, reason: string): Promise<HaulierDetail> {
+  /**
+   * Manager only: keeps the haulier off trips until unblocked, with the reason and its kind (Owl Council 4, K23). A block
+   * for its quality or papers leaves the payment of what it has done alone; one for fraud holds it, and is lifted by
+   * another manager. A haulier blocked already may be put under a fraud block: it is never free in between.
+   */
+  async block(companyId: string, userId: string, role: string, customerId: string, reason: string, kind: BlockKind): Promise<HaulierDetail> {
     requireManager(role, "block a haulier");
     const why = typeof reason === "string" ? reason.trim() : "";
     if (why.length < 3 || why.length > MAX_REASON) throw APIError.invalidArgument(`Give a reason for the block (3 to ${MAX_REASON} characters)`);
-    return this.setBlocked(companyId, userId, customerId, true, why);
+    if (!BLOCK_KINDS.includes(kind)) throw APIError.invalidArgument("Say why it is blocked: quality, papers or fraud");
+    return this.setBlocked(companyId, userId, role, customerId, kind, why);
   }
 
   /** Manager only: lets a blocked haulier be used again, with the reason. */
@@ -639,20 +656,25 @@ class HaulierService {
     const why = typeof reason === "string" ? reason.trim() : "";
     // The same rule as a block and as the Unblock… dialog: 3 characters at least.
     if (why.length < 3 || why.length > MAX_REASON) throw APIError.invalidArgument(`Give a reason for lifting the block (3 to ${MAX_REASON} characters)`);
-    return this.setBlocked(companyId, userId, customerId, false, why);
+    return this.setBlocked(companyId, userId, role, customerId, null, why);
   }
 
-  private async setBlocked(companyId: string, userId: string, customerId: string, blocked: boolean, reason: string): Promise<HaulierDetail> {
+  /** `blockAs`: the kind of block; null lifts it. */
+  private async setBlocked(companyId: string, userId: string, role: string, customerId: string, blockAs: BlockKind | null, reason: string): Promise<HaulierDetail> {
+    const blocked = blockAs !== null;
     await this.company(customerId);
     const stored = await haulierRepository.find(companyId, customerId);
     const cur = stored ? toProfile(stored) : defaultProfile(customerId);
-    if (cur.blocked === blocked) {
+    const toFraud = blockAs === "FRAUD" && cur.blocked && cur.blockKind !== "FRAUD";
+    if (cur.blocked === blocked && !toFraud) {
       throw APIError.failedPrecondition(blocked ? "This haulier is already blocked" : "This haulier is not blocked");
     }
+    const refusal = blocked ? null : unblockRefusal(role, userId, cur);
+    if (refusal) throw APIError.permissionDenied(refusal);
     const by = await userName(userId);
     const block = blocked
-      ? { blocked: true, blockReason: reason, blockedAt: new Date(), blockedBy: by || null }
-      : { blocked: false, blockReason: "", blockedAt: null, blockedBy: null };
+      ? { blocked: true, blockReason: reason, blockedAt: new Date(), blockedBy: by || null, blockKind: blockAs, blockedByUserId: userId || null }
+      : { blocked: false, blockReason: "", blockedAt: null, blockedBy: null, blockKind: null, blockedByUserId: null };
     const kind: TruckingEventKind = blocked ? "haulier_blocked" : "haulier_unblocked";
     const saved = await haulierRepository.save(companyId, customerId, cur.version, { ...editable(cur), ...block }, null, {
       kind,
@@ -662,6 +684,7 @@ class HaulierService {
         changes: {
           blocked: { before: cur.blocked, after: blocked },
           blockReason: { before: cur.blockReason, after: block.blockReason },
+          blockKind: { before: cur.blockKind, after: block.blockKind },
         },
         reason,
       },

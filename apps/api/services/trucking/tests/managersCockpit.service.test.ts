@@ -51,6 +51,7 @@ const inWork = (over: object = {}) => ({
   holidaysKnown: true,
   claimsKnown: true,
   ltlWithoutHub: ["A", "C"],
+  coverUnchecked: ["B"],
   ...over,
 });
 const held = (over: object = {}) => vi.mocked(consignmentService.judgedInWork).mockResolvedValue(inWork(over) as never);

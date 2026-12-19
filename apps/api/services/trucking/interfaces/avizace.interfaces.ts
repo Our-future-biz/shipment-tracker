@@ -66,6 +66,18 @@ export interface DeliveryException {
    * job's open one it was added to (opened false); null until the job has answered, and for other exceptions.
    */
   jobClaim: { id: string; opened: boolean } | null;
+  /** Decided by one manager, above the limit a second one confirms (Owl Council 4, K21): nothing is booked until then; null = nothing waits */
+  proposal: ExceptionProposalItem | null;
+}
+
+export interface ExceptionProposalItem {
+  /** ISO: sent back with the confirmation, so what is confirmed is what was read */
+  at: string;
+  by: string;
+  byUserId: string;
+  /** What was decided: "absorbed 5000 CZK" */
+  text: string;
+  reason: string;
 }
 
 /** The haulier a "claim from the haulier" on an exception would go against (Test Council S9-01). */

@@ -69,6 +69,8 @@ export const truckingTransportOrderSend = api(
 interface TruckingTransportOrderConfirmRequest {
   id: string;
   note: string;
+  /** A manager's reason to record it although the haulier's insurance or licence ended, or it is an unreliable VAT payer (Owl Council 4, K2) */
+  overrideReason?: string;
 }
 
 interface TruckingTripResponse {
@@ -78,8 +80,8 @@ interface TruckingTripResponse {
 // Records the haulier's confirmation given by phone or e-mail.
 export const truckingTransportOrderConfirm = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/trips/:id/transport-order/confirm" },
-  async ({ id, note }: TruckingTransportOrderConfirmRequest): Promise<TruckingTripResponse> => {
-    return { trip: await transportOrderService.confirm(requireRole(), id, note) };
+  async ({ id, note, overrideReason }: TruckingTransportOrderConfirmRequest): Promise<TruckingTripResponse> => {
+    return { trip: await transportOrderService.confirm(requireRole(), id, note, overrideReason) };
   },
 );
 

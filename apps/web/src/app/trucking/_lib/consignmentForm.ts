@@ -364,7 +364,8 @@ export function consignmentFormProblems(f: ConsignmentForm, opts: { limited?: bo
   if (f.source === "job" && !f.shipmentId) out.push("Pick the job");
   if (f.source === "quote" && !f.quoteNumber) out.push("Pick the quote");
   if (!f.customerId) out.push(f.source === "job" ? "The job has no customer from the Customer Database — set it in Shipments first" : "Pick the customer");
-  if (!f.serviceLevel) out.push("Choose the service level");
+  // After the pick-up it stays as stored: one booked without it could save nothing at all.
+  if (!f.serviceLevel && !opts.limited) out.push("Choose the service level");
   if (f.scope === "LTL" && f.lastMile === "PARTNER" && !f.partnerHaulierCustomerId) out.push("Pick the partner haulier of the last mile");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.pickupDate)) out.push("Pick-up date is required");
   if (f.pickupTime != null && !isTime(f.pickupTime)) out.push("Pick-up time must be HH:MM");
@@ -441,7 +442,8 @@ export function toCreateRequest(f: ConsignmentForm, internal = false): Consignme
     shipmentId: f.source === "new" ? null : f.shipmentId,
     customerId: f.customerId ?? "",
     quoteNumber: f.quoteNumber,
-    serviceLevel: f.serviceLevel ?? "D1",
+    // None only on one picked up without it: a level put in its place would be refused there.
+    serviceLevel: f.serviceLevel,
     pickupDate: f.pickupDate,
     pickupTime: f.pickupTime,
     pickup: trimStop(f.pickup),

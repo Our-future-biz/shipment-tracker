@@ -146,6 +146,8 @@ const AUDIT: Record<TruckingAuditKey, SQL> = {
   sanctions_override: and(kinds("consignment_updated"), sql`${e.payload} -> 'facts' -> 'screeningOverride' IS NOT NULL`)!,
   // Picked up of an FTL order, or Departed of an LTL run, that the blocked haulier had not confirmed.
   blocked_override: and(kinds("consignment_updated", "trip_stamp_set"), fact("blockedOverride"))!,
+  // Confirmed, loaded or departed although the haulier's insurance or licence ended or it is an unreliable VAT payer (Owl Council 4, F5).
+  papers_override: and(kinds("transport_order_confirmed", "consignment_updated", "trip_stamp_set"), sql`${e.payload} -> 'facts' -> 'papersOverride' IS NOT NULL`)!,
   // Anyone may take back the haulier's confirmation; the other stamps are a manager's to void (voidNeedsManager).
   stamp_voided: and(kinds("stamp_voided"), sql`${e.payload} -> 'facts' ->> 'kind' <> 'confirmed'`)!,
   pod_without_file: and(kinds("stamp_set"), fact("withoutFile"))!,
@@ -154,6 +156,8 @@ const AUDIT: Record<TruckingAuditKey, SQL> = {
   return_undone: and(kinds("consignment_returned"), fact("undone"))!,
   notice_cleared: kinds("notice_cleared"),
   invoice_approved: and(kinds("haulier_invoice_approved"), answered)!,
+  // The app's own approvals (Owl Council 4, K22): the same event with no manager's answer.
+  invoice_auto_approved: and(kinds("haulier_invoice_approved"), sql`${e.payload} -> 'answer' IS NULL`)!,
   invoice_rejected: kinds("haulier_invoice_rejected"),
   paid_although: and(kinds("haulier_invoice_paid"), sql`${e.payload} ->> 'reason' <> ''`)!,
   payment_taken_back: kinds("haulier_invoice_unpaid"),

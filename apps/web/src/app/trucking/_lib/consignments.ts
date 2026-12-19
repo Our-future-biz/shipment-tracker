@@ -94,6 +94,17 @@ export const ORDER_CHANGED_TEXT = "Changed after it was sent — record it as se
 export const haulierHitText = (needsAttention: readonly string[]): string | null =>
   needsAttention.find((r) => !r.startsWith("Customer:") && /: its sanctions screening found a (possible )?match$/.test(r)) ?? null;
 
+const NOT_PAPERS: readonly string[] = ["blocked", "screening_match", "screening_possible_match"];
+
+/**
+ * The haulier's papers that stop its confirmation ("Bravo Trans: Insurance expired…"), or null: a manager records it or
+ * stamps Picked up all the same, with the reason (Owl Council 4, K2). A block and a sanctions hit have their own way.
+ */
+export function paperStopsText(trip: { haulierName: string; haulierIssues: readonly { code: string; severity: string; message: string }[] }): string | null {
+  const stops = trip.haulierIssues.filter((i) => i.severity === "block" && !NOT_PAPERS.includes(i.code));
+  return stops.length ? `${trip.haulierName}: ${stops.map((i) => i.message).join("; ")}` : null;
+}
+
 /** The main road of a consignment, in order; Cancelled is a side state shown apart. */
 export const CONSIGNMENT_FLOW: Exclude<ConsignmentStatus, "CANCELLED">[] = [
   "BOOKED",

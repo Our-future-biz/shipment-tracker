@@ -6061,6 +6061,7 @@ export namespace trucking {
             this.truckingDocumentUpload = this.truckingDocumentUpload.bind(this)
             this.truckingExceptionClose = this.truckingExceptionClose.bind(this)
             this.truckingExceptionCreate = this.truckingExceptionCreate.bind(this)
+            this.truckingExceptionConfirm = this.truckingExceptionConfirm.bind(this)
             this.truckingExceptionDecide = this.truckingExceptionDecide.bind(this)
             this.truckingExceptionHaulierExtra = this.truckingExceptionHaulierExtra.bind(this)
             this.truckingExceptionList = this.truckingExceptionList.bind(this)
@@ -6632,7 +6633,17 @@ export namespace trucking {
         }
 
         /**
-         * Decides an exception once: a manager for CHARGE_CUSTOMER, CLAIM_HAULIER or ABSORB above 0.
+         * Another manager confirms an absorbed cost or a haulier's extra above the limit (Owl Council 4, K21); only then is it booked.
+         */
+        public async truckingExceptionConfirm(id: string, params: controllers.TruckingExceptionConfirmRequest): Promise<controllers.TruckingExceptionResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/exceptions/${encodeURIComponent(id)}/confirm`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingExceptionResponse
+        }
+
+        /**
+         * Decides an exception once: a manager for CHARGE_CUSTOMER, CLAIM_HAULIER or ABSORB above 0. An absorbed cost or a
+         * haulier's extra above the limit is kept as a proposal a second manager confirms.
          */
         public async truckingExceptionDecide(id: string, params: controllers.TruckingExceptionDecideRequest): Promise<controllers.TruckingExceptionResponse> {
             // Now make the actual call to the API
@@ -6866,7 +6877,7 @@ export namespace trucking {
         /**
          * Lifts the block (manager), with the reason.
          */
-        public async truckingHaulierUnblock(customerId: string, params: controllers.TruckingHaulierBlockRequest): Promise<interfaces.TruckingHaulierResponse> {
+        public async truckingHaulierUnblock(customerId: string, params: controllers.TruckingHaulierUnblockRequest): Promise<interfaces.TruckingHaulierResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/hauliers/${encodeURIComponent(customerId)}/unblock`, JSON.stringify(params))
             return await resp.json() as interfaces.TruckingHaulierResponse
@@ -15620,6 +15631,13 @@ export namespace controllers {
         tripId?: string | null
     }
 
+    export interface TruckingExceptionConfirmRequest {
+        /**
+         * The `at` of the proposal read: one decided anew since is refused (409)
+         */
+        at: string
+    }
+
     export interface TruckingExceptionDecideRequest {
         decision: interfaces.ExceptionDecision
         cause: interfaces.ExceptionCause | null
@@ -15715,9 +15733,13 @@ export namespace controllers {
          * Why (3 to 500 characters)
          */
         reason: string
+        /**
+         * Only a FRAUD block holds the haulier's payments, and only another manager lifts it (Owl Council 4, K23)
+         */
+        kind: interfaces.BlockKind
     }
 
-    export interface TruckingHaulierBlockRequest {
+    export interface TruckingHaulierUnblockRequest {
         /**
          * Why (3 to 500 characters)
          */
@@ -16111,6 +16133,10 @@ export namespace controllers {
 
     export interface TruckingTransportOrderConfirmRequest {
         note: string
+        /**
+         * A manager's reason to record it although the haulier's insurance or licence ended, or it is an unreliable VAT payer (Owl Council 4, K2)
+         */
+        overrideReason?: string
     }
 
     export interface TruckingTransportOrderPdfRequest {
@@ -19968,6 +19994,10 @@ export namespace interfaces {
             id: string
             opened: boolean
         } | null
+        /**
+         * Decided by one manager, above the limit a second one confirms (Owl Council 4, K21); null = nothing waits
+         */
+        proposal: interfaces.ExceptionProposalItem | null
     }
 
     export interface ConsignmentListItem {
@@ -20484,6 +20514,7 @@ export namespace interfaces {
       | "price_after_order"
       | "sanctions_override"
       | "blocked_override"
+      | "papers_override"
       | "stamp_voided"
       | "pod_without_file"
       | "pod_over_remarks"
@@ -20491,6 +20522,7 @@ export namespace interfaces {
       | "return_undone"
       | "notice_cleared"
       | "invoice_approved"
+      | "invoice_auto_approved"
       | "invoice_rejected"
       | "paid_although"
       | "payment_taken_back"
@@ -20603,6 +20635,8 @@ export namespace interfaces {
         claimsKnown: boolean
         /** LTL consignments that cannot be planned: our warehouse's address is not set */
         ltlWithoutHub: number
+        /** Ordered or on their way with no goods value, also where the customer gave none: the haulier's cargo cover was not checked */
+        coverUnchecked: number
         /** False when the jobs' people could not be read: "nobody" is not counted */
         peopleKnown: boolean
         /** Each null when it could not be read: not known is not zero */
@@ -21495,6 +21529,24 @@ export namespace interfaces {
             id: string
             opened: boolean
         } | null
+        /**
+         * Decided by one manager, above the limit a second one confirms (Owl Council 4, K21): nothing is booked until then; null = nothing waits
+         */
+        proposal: ExceptionProposalItem | null
+    }
+
+    export interface ExceptionProposalItem {
+        /**
+         * ISO: sent back with the confirmation, so what is confirmed is what was read
+         */
+        at: string
+        by: string
+        byUserId: string
+        /**
+         * What was decided: "absorbed 5000 CZK"
+         */
+        text: string
+        reason: string
     }
 
     /**
@@ -21560,6 +21612,10 @@ export namespace interfaces {
             id: string
             opened: boolean
         } | null
+        /**
+         * Decided by one manager, above the limit a second one confirms (Owl Council 4, K21): nothing is booked until then; null = nothing waits
+         */
+        proposal: ExceptionProposalItem | null
     }
 
     /**
@@ -23401,6 +23457,9 @@ export namespace interfaces {
         inUse: boolean
     }
 
+    /** Why a haulier is blocked: its work, its papers, or a fraud */
+    export type BlockKind = "QUALITY" | "PAPERS" | "FRAUD"
+
     export interface HaulierProfile {
         customerId: string
         insurer: string
@@ -23493,6 +23552,11 @@ export namespace interfaces {
          * Display name
          */
         blockedBy: string | null
+        /**
+         * Only FRAUD holds its payments, and only another manager lifts it (Owl Council 4, K23); null = not blocked, or blocked before kinds (its payments are held)
+         */
+        blockKind: BlockKind | null
+        blockedByUserId: string | null
 
         notes: string
         preferredLanes: PreferredLane[]
@@ -24915,6 +24979,10 @@ export namespace interfaces {
         goodsValue?: number | null
 
         goodsValueCurrency?: "CZK" | "EUR"
+        /**
+         * Ticked "the customer gave none" (Owl Council 4, K1): without it or a value no transport order goes out
+         */
+        goodsValueNotGiven?: boolean
         nonStackable: boolean
         tailLift: boolean
         b2c: boolean

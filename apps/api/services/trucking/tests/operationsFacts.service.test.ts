@@ -17,6 +17,11 @@ vi.mock("../repositories/exception.repository", () => ({ exceptionRepository: { 
 vi.mock("../repositories/leg.repository", () => ({ legRepository: { forConsignments: vi.fn() } }));
 vi.mock("../repositories/trip.repository", () => ({ tripRepository: { findMany: vi.fn() } }));
 
+// The dangerous goods stops and the sanctions screenings before a pick-up (Owl Council 4, K27).
+vi.mock("../services/settings.service", () => ({ settingsService: { get: vi.fn(async () => ({})) } }));
+vi.mock("../services/signalFacts.service", () => ({ adrStopsOf: vi.fn(async () => new Map()) }));
+vi.mock("../services/screeningRead", () => ({ screeningsOf: vi.fn(async () => new Map()) }));
+
 import { _internalTruckingOperationsFacts } from "../controllers/_internalOperationsFacts.controller";
 import { operationsFactsService, TRUCKING_FACT_PARTS } from "../services/operationsFacts.service";
 import { operationsFactsRepository } from "../repositories/operationsFacts.repository";
@@ -24,6 +29,8 @@ import { exceptionRepository } from "../repositories/exception.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { czHolidays } from "../lib/czHolidays";
+import { screeningsOf } from "../services/screeningRead";
+import { adrStopsOf } from "../services/signalFacts.service";
 import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { TruckingExceptionRecord } from "../schemas/avizace.schema";
 
@@ -36,6 +43,8 @@ const NOW = new Date("2026-11-18T08:00:00Z");
 const consignment = (over: Partial<TruckingConsignmentRecord>) =>
   ({
     scope: "FTL",
+    customerId: "cust-1",
+    load: { adr: false },
     status: "BOOKED",
     pickupDate: "2026-11-25",
     promisedDate: null,
@@ -55,7 +64,7 @@ const ordered = consignment({ id: "k1", ref: "TCZ2026000001", shipmentId: S1, st
 const ltl = consignment({ id: "k2", ref: "TCZ2026000002", shipmentId: S1, scope: "LTL", pickupDate: "2026-11-19" });
 const delivered = consignment({ id: "k3", ref: "TCZ2026000003", shipmentId: S2, status: "DELIVERED", pickupDate: "2026-11-09", deliveredAt: new Date("2026-11-10T10:00:00Z") });
 const podIn = consignment({ id: "k4", ref: "TCZ2026000004", shipmentId: S2, status: "POD_RECEIVED", pickupDate: "2026-11-02", deliveredAt: new Date("2026-11-03T10:00:00Z"), podReceivedAt: new Date("2026-11-04T10:00:00Z") });
-const trip = { id: "t1", createdAt: new Date("2026-11-12T09:00:00Z"), orderSentAt: new Date("2026-11-16T10:00:00Z"), confirmedAt: null, rejectedAt: null, cancelledAt: null } as TruckingTripRecord;
+const trip = { id: "t1", haulierCustomerId: "h1", haulierName: "Bravo Trans", createdAt: new Date("2026-11-12T09:00:00Z"), orderSentAt: new Date("2026-11-16T10:00:00Z"), confirmedAt: null, rejectedAt: null, cancelledAt: null } as TruckingTripRecord;
 const damage = { consignmentId: "k4", kind: "DAMAGE", failedReason: null, decision: "PENDING", description: "", waitingMinutes: null, createdAt: new Date(NOW.getTime() - 60 * 3_600_000), decidedAt: null, closedAt: null } as TruckingExceptionRecord;
 const ltlLeg = { id: "l1", consignmentId: "k2", kind: "PICKUP", seq: 1, status: "OPEN", tripId: null } as TruckingLegRecord;
 
@@ -103,6 +112,23 @@ describe("Trucking's facts for the operations cockpit", () => {
       deliveryDate: null,
       issues: [{ kind: "haulier_not_confirmed", text: "Ordered, not confirmed by the haulier — pick-up today", urgent: true, since: "2026-11-16T10:00:00.000Z" }],
     });
+  });
+
+  it("says the two legal stops before the pick-up, both urgent, and names the one that could not be read (Owl Council 4, K27)", async () => {
+    vi.mocked(operationsFactsRepository.consignmentsOf).mockResolvedValue([{ ...ordered, load: { adr: true } } as never, delivered]);
+    vi.mocked(adrStopsOf).mockResolvedValueOnce(new Map([["k1", ["no safety adviser is named"]]]));
+    vi.mocked(screeningsOf).mockResolvedValueOnce(new Map([["cust-1", "clear"], ["h1", "match"]]) as never);
+    const facts = await operationsFactsService.forJobs("c1", "u1", [S1, S2], NOW);
+    expect(kinds(facts).TCZ2026000001).toEqual(expect.arrayContaining(["adr_stopped!", "screening_hit!"]));
+    // What is already delivered is asked about no more.
+    expect(vi.mocked(screeningsOf).mock.calls.at(-1)![0]).toEqual(["cust-1", "h1"]);
+    expect(facts.notKnown).toEqual([]);
+
+    vi.mocked(adrStopsOf).mockRejectedValueOnce(new Error("timeout"));
+    vi.mocked(screeningsOf).mockResolvedValueOnce(new Map([["cust-1", "unread"], ["h1", "unread"]]) as never);
+    const unread = await operationsFactsService.forJobs("c1", "u1", [S1], NOW);
+    expect([...unread.notKnown].sort()).toEqual([TRUCKING_FACT_PARTS.adr, TRUCKING_FACT_PARTS.screening].sort());
+    expect(kinds(unread).TCZ2026000001).not.toContain("adr_stopped!");
   });
 
   it("a family that fails is named and gives none of its issues; the others still answer", async () => {

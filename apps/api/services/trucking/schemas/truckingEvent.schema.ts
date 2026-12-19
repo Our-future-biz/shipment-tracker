@@ -69,6 +69,8 @@ export type TruckingEventKind =
   | "avizace_recorded"
   | "exception_created"
   | "exception_decided"
+  // Owl Council 4, K21: decided by one manager, a second one still has to confirm it
+  | "exception_proposed"
   | "exception_closed"
   | "exception_photo_added"
   | "internal_charged"

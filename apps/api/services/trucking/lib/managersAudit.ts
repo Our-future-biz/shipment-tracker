@@ -17,6 +17,7 @@ export const AUDIT_KEYS = [
   "price_after_order",
   "sanctions_override",
   "blocked_override",
+  "papers_override",
   "stamp_voided",
   "pod_without_file",
   "pod_over_remarks",
@@ -24,6 +25,7 @@ export const AUDIT_KEYS = [
   "return_undone",
   "notice_cleared",
   "invoice_approved",
+  "invoice_auto_approved",
   "invoice_rejected",
   "paid_although",
   "payment_taken_back",
@@ -58,7 +60,7 @@ const priceText = (price: unknown): string => {
 function changeText({ kind, payload: { changes } }: AuditEvent): string {
   switch (kind) {
     case "haulier_blocked":
-      return "Blocked";
+      return `Blocked${changes.blockKind?.after ? ` (${String(changes.blockKind.after).toLowerCase()})` : ""}`;
     case "haulier_unblocked":
       return "Unblocked";
     case "tariff_version_activated":

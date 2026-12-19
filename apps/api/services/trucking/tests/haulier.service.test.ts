@@ -184,35 +184,35 @@ describe("haulier profile save", () => {
 
 describe("block and unblock", () => {
   it("is refused to a plain user", async () => {
-    await expect(haulierService.block(C, U, "user", H, "Late twice")).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(haulierService.block(C, U, "user", H, "Late twice", "QUALITY")).rejects.toMatchObject({ code: "permission_denied" });
     await expect(haulierService.unblock(C, U, "user", H, "Sorted out")).rejects.toMatchObject({ code: "permission_denied" });
     expect(repo.save).not.toHaveBeenCalled();
   });
 
   it("needs a reason of 3 to 500 characters to block", async () => {
-    await expect(haulierService.block(C, U, "manager", H, " x ")).rejects.toMatchObject({ code: "invalid_argument" });
-    await expect(haulierService.block(C, U, "manager", H, "x".repeat(501))).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(haulierService.block(C, U, "manager", H, " x ", "QUALITY")).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(haulierService.block(C, U, "manager", H, "x".repeat(501), "QUALITY")).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(haulierService.unblock(C, U, "manager", H, "  ")).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
   it("blocks with the reason, by whom, and an event; refuses to block twice", async () => {
     repo.find.mockResolvedValue({ profile: record(), lanes: [] });
     repo.save.mockResolvedValue(record({ version: 5 }));
-    await haulierService.block(C, U, "admin", H, " Cargo damaged ");
+    await haulierService.block(C, U, "admin", H, " Cargo damaged ", "QUALITY");
     const [, , version, values, lanes, event] = repo.save.mock.calls[0];
     expect(version).toBe(4);
     expect(lanes).toBeNull();
     expect(values).toMatchObject({ blocked: true, blockReason: "Cargo damaged", blockedBy: "Jana Nováková", insurer: "Kooperativa" });
     expect(event).toMatchObject({ kind: "haulier_blocked", payload: { reason: "Cargo damaged", changes: { blocked: { before: false, after: true } } } });
     repo.find.mockResolvedValue({ profile: record({ blocked: true, blockReason: "x" }), lanes: [] });
-    await expect(haulierService.block(C, U, "manager", H, "Again")).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(haulierService.block(C, U, "manager", H, "Again", "QUALITY")).rejects.toMatchObject({ code: "failed_precondition" });
   });
 
   it("a block leaves the portal users of a haulier with an order to finish logged in", async () => {
     repo.find.mockResolvedValue({ profile: record(), lanes: [] });
     repo.save.mockResolvedValue(record({ version: 5 }));
     openWork.hasRunningOrder.mockResolvedValueOnce(true);
-    await haulierService.block(C, U, "manager", H, "Cargo damaged");
+    await haulierService.block(C, U, "manager", H, "Cargo damaged", "QUALITY");
     expect(portal.revokeSessionsOfHaulier).not.toHaveBeenCalled();
   });
 
@@ -232,7 +232,7 @@ describe("block and unblock", () => {
   it("a block logs the haulier's portal users out; an unblock does not touch sessions", async () => {
     repo.find.mockResolvedValue({ profile: record(), lanes: [] });
     repo.save.mockResolvedValue(record({ version: 5 }));
-    await haulierService.block(C, U, "manager", H, "Cargo damaged");
+    await haulierService.block(C, U, "manager", H, "Cargo damaged", "QUALITY");
     expect(portal.revokeSessionsOfHaulier).toHaveBeenCalledWith(C, H);
     portal.revokeSessionsOfHaulier.mockClear();
     repo.find.mockResolvedValue({ profile: record({ blocked: true, blockReason: "Cargo damaged" }), lanes: [] });
@@ -249,9 +249,23 @@ describe("block and unblock", () => {
     expect(event).toMatchObject({ kind: "haulier_unblocked", payload: { reason: "Claim settled" } });
   });
 
+  it("a block for fraud is lifted by another manager than who set it; a lesser block becomes one for fraud (Owl Council 4, K23)", async () => {
+    repo.find.mockResolvedValue({ profile: record({ blocked: true, blockKind: "FRAUD", blockedByUserId: U, blockReason: "False POD", blockedAt: new Date() }), lanes: [] });
+    repo.save.mockResolvedValue(record({ version: 5 }));
+    await expect(haulierService.unblock(C, U, "manager", H, "Cleared")).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("another manager") });
+    await haulierService.unblock(C, "00000000-0000-0000-0000-0000000000ff", "manager", H, "Cleared");
+    expect(repo.save).toHaveBeenCalledTimes(1);
+
+    repo.find.mockResolvedValue({ profile: record({ blocked: true, blockKind: "QUALITY", blockedByUserId: U, blockReason: "Late", blockedAt: new Date() }), lanes: [] });
+    await expect(haulierService.block(C, U, "manager", H, "Late again", "PAPERS")).rejects.toMatchObject({ code: "failed_precondition" });
+    await haulierService.block(C, U, "manager", H, "False POD", "FRAUD");
+    expect(repo.save.mock.calls.at(-1)![3]).toMatchObject({ blocked: true, blockKind: "FRAUD", blockedByUserId: U });
+    await expect(haulierService.block(C, U, "manager", H, "No kind", undefined as never)).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
   it("can block a haulier that has no profile yet (creates it blocked)", async () => {
     repo.save.mockResolvedValue(record({ version: 1, blocked: true }));
-    await haulierService.block(C, U, "manager", H2, "Unknown carrier");
+    await haulierService.block(C, U, "manager", H2, "Unknown carrier", "QUALITY");
     expect(repo.save.mock.calls[0][2]).toBe(0);
   });
 });

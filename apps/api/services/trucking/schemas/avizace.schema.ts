@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { pgTable, text, integer, numeric, jsonb, uuid, timestamp, index, check, foreignKey, boolean } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import type { ExceptionCause, ExceptionDecision, ExceptionKind, FailedReason } from "../interfaces/avizace.interfaces";
+import type { ExceptionProposal } from "../lib/avizaceRules";
 import { truckingConsignmentTable, truckingLegTable } from "./truckingConsignment.schema";
 
 /** What a CLAIM_HAULIER decision claims against: an FTL / LTL trip, or a partner's delivery leg. */
@@ -62,6 +63,8 @@ export const truckingExceptionTable = pgTable(
     closedBy: text("closed_by"),
     closeNote: text("close_note"),
     photos: jsonb("photos").$type<{ id: string; fileName: string }[]>().notNull().default([]),
+    /** What one manager decided and a second one still has to confirm: an absorbed cost or a haulier's extra above the limit (Owl Council 4, K21) */
+    proposal: jsonb("proposal").$type<ExceptionProposal>(),
     version: integer("version").notNull().default(1),
   },
   (table) => [

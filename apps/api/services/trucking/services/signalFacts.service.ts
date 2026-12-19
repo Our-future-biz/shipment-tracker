@@ -22,7 +22,8 @@ const CLAIMS_PER_CALL = 500;
 
 type TripOf = (c: TruckingConsignmentRecord) => TruckingTripRecord | null;
 
-async function adrStopsOf(companyId: string, rows: TruckingConsignmentRecord[], liveTrip: TripOf, settings: TruckingSettings): Promise<Map<string, string[]>> {
+/** Why the order of each dangerous load may not go out, by consignment; nothing is read when none carries any. */
+export async function adrStopsOf(companyId: string, rows: TruckingConsignmentRecord[], liveTrip: TripOf, settings: TruckingSettings): Promise<Map<string, string[]>> {
   const adr = rows.filter((c) => c.load.adr && !c.cancelledAt && BEFORE_PICKUP.includes(c.status));
   if (!adr.length) return new Map();
   const [profiles, documents] = await Promise.all([

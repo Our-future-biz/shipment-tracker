@@ -103,7 +103,8 @@ export const TruckingReadme = () => (
       <p>
         Any user can <b>cancel</b> a consignment (with a reason) until it is picked up — its Trucking cost lines leave the job — or cancel a trip or{" "}
         <b>swap its haulier</b>, which sends its consignment back to Booked, saying why: &ldquo;The haulier let us down&rdquo; counts on the haulier&apos;s
-        scorecard. Managers keep the money decisions, and nobody approves the margin of a consignment they booked or a trip they planned. The Consignments tab tiles count open FTL consignments without a haulier and today&apos;s pick-ups and
+        scorecard. Managers keep the money decisions, and nobody approves the margin of a consignment they booked or a trip they planned, releases its goods above the haulier&apos;s cover, or approves
+        the invoice of a trip whose price they raised after the order. No transport order goes out without the goods value, or the tick that the customer gave none. The Consignments tab tiles count open FTL consignments without a haulier and today&apos;s pick-ups and
         deliveries, and each opens exactly the consignments it counts; its chips show what needs attention, POD missing and ready to bill. The Trips tab
         lists every trip with its haulier, vehicle and order, with tiles for <b>Planned</b> (the transport order not recorded as sent yet), <b>Trips not confirmed</b> (ordered, the LTL runs too) and <b>In transit today</b>. The
         tab bar counts the work waiting, in red: consignments that need attention, trips not confirmed yet and haulier invoices that need approval or are
@@ -183,7 +184,9 @@ export const TruckingReadme = () => (
           <b>Blocked</b> — cannot be put on a trip: blocked by a manager (with a reason), no valid insurance or licence, or an{" "}
           {TERMS.unreliableVatPayer.toLowerCase()}. A haulier without a Trucking profile yet is blocked until one is filled in. A manager&apos;s block stops new
           work only: the dialog lists what is open. Orders the haulier confirmed run on, with the portal until they are done; an order not confirmed yet, or
-          changed after the block, needs another haulier.
+          changed after the block, needs another haulier. The manager says why it is blocked: for its <b>quality</b> or its <b>papers</b> the work it has done is
+          still paid; for <b>fraud</b> its payments are held too, and another manager lifts the block. Insurance or a licence that ended after the order went out,
+          or an {TERMS.unreliableVatPayer.toLowerCase()}, stops the confirmation as well: only a manager records it, with the reason.
         </li>
         <li>
           <b>Warning</b> — can be used, but insurance or licence ends within 30 days, or the VAT register was last checked more than 30 days ago.
@@ -363,12 +366,14 @@ export const TruckingReadme = () => (
           <b>Exceptions</b> — the consignment&apos;s <b>Exceptions</b> tab records a failed delivery (the status does not change: the consignment stays not delivered
           until a redelivery or a return is recorded), damage, shortage, overage, {TERMS.waitingTime.toLowerCase()} (charged per started 15 minutes beyond the free time), a redelivery or anything
           else, with photos. The <b>{TERMS.exceptionDecision.toLowerCase()}</b>: charge the customer (a selling line on the job, or the internal charge), claim from
-          the haulier (taken off its expected cost) or absorb it — a manager&apos;s call except absorbing at no cost. An exception that is not decided and closed
+          the haulier (taken off its expected cost) or absorb it — a manager&apos;s call except absorbing at no cost. Absorbing more than
+          2,000 CZK, or paying the haulier more than that extra, waits until a second manager confirms it. An exception that is not decided and closed
           keeps the consignment from Ready to bill (<b>Open exceptions</b> chip). Damage, short and over recorded by our warehouse are shown there read-only.
         </li>
         <li>
           <b>Haulier invoices</b> — <b>Enter invoice</b>: choose the haulier, tick its delivered trips and partner deliveries, type what it invoices for each (the
-          difference shows as you type), the header and optionally the PDF. Only an <b>{TERMS.exactMatch.toLowerCase()}</b> is approved by itself; any difference
+          difference shows as you type), the header and optionally the PDF. Only an <b>{TERMS.exactMatch.toLowerCase()}</b> is approved by itself, and none above 50,000 CZK
+          with VAT; any difference
           waits for a manager&apos;s <b>Approve</b> (with a reason) or <b>Reject</b>. The <b>{TERMS.vatBankAccountCheck}</b> blocks an invoice for everyone while the
           haulier is an unreliable VAT payer, its account is not published in the VAT register, or the invoice&apos;s account is not one of the{" "}
           <b>Published bank accounts</b> on the haulier page; the invoice says which and how to fix it. An approved invoice past our due date and not paid is

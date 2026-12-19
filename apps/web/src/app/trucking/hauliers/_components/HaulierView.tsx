@@ -13,7 +13,7 @@ import { apiErrorMessage, isNotFound } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDate, businessDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
-import { useHaulier, useTruckingSettings, type HaulierDetail, type HaulierUpdate } from "@/hooks/useTrucking";
+import { useHaulier, useTruckingSettings, type BlockKind, type HaulierDetail, type HaulierUpdate } from "@/hooks/useTrucking";
 import { useUnsavedGuard } from "@/app/warehouse/_lib/useUnsavedGuard";
 import { TERMS } from "../../_lib/glossary";
 import { COST_SPLIT_LABELS, CURRENCIES, companyApprovalText, profileProblems, type LaneDraft } from "../../_lib/hauliers";
@@ -97,7 +97,7 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
   const [held, setHeld] = useState<HeldDraft<ProfileDraft> | null>(null);
   const draft = held?.draft ?? null;
   const [conflict, setConflict] = useState(false);
-  const [blockMode, setBlockMode] = useState<"block" | "unblock" | null>(null);
+  const [blockMode, setBlockMode] = useState<"block" | "fraud" | "unblock" | null>(null);
 
   // The haulier as read (set while rendering): a newer one replaces the draft only while nothing is edited here (followRecord).
   const [seen, setSeen] = useState<HaulierDetail | null>(null);
@@ -148,6 +148,8 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
   const p = haulier.profile;
   const canBlock = isTruckingManager(user);
   const blockReason = managerOnlyReason(user, "block or unblock a haulier");
+  // As the server has it: a block for fraud is lifted by another manager than who set it.
+  const ownFraudBlock = p.blockKind === "FRAUD" && user?.role !== "superadmin" && p.blockedByUserId === user?.id ? "You blocked it for fraud: another manager lifts the block" : "";
   // The 30-day hold after a bank-account change (owner decision 6), while it runs.
   const bankHold = p.bankChangeHoldUntil && Date.parse(p.bankChangeHoldUntil) > Date.now() ? p.bankChangeHoldUntil : null;
   const set = <K extends keyof ProfileDraft>(key: K, value: ProfileDraft[K]) => setHeld((h) => (h ? { ...h, draft: { ...h.draft, [key]: value } } : h));
@@ -177,14 +179,15 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
     });
     setConflict(false);
   };
-  const handleBlockConfirm = async (reason: string) => {
+  const handleBlockConfirm = async (reason: string, kind: BlockKind) => {
+    const lifts = blockMode === "unblock";
     try {
-      if (blockMode === "block") await block(reason);
-      else await unblock(reason);
-      toast.success(blockMode === "block" ? "Haulier blocked" : "Haulier unblocked");
+      if (lifts) await unblock(reason);
+      else await block({ reason, kind });
+      toast.success(lifts ? "Haulier unblocked" : "Haulier blocked");
       setBlockMode(null);
     } catch (e) {
-      toast.error(`Could not ${blockMode} the haulier: ${apiErrorMessage(e)}`);
+      toast.error(`Could not ${lifts ? "unblock" : "block"} the haulier: ${apiErrorMessage(e)}`);
     }
   };
 
@@ -208,9 +211,14 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
             <Link href={`/customers/${customerId}`} className={`${LINK} text-[13px] font-semibold`}>
               Open in Customer Database
             </Link>
-            <Tooltip title={blockReason || undefined}>
+            {p.blocked && p.blockKind !== "FRAUD" && canBlock && (
+              <Button danger icon={<LockOutlined />} onClick={() => setBlockMode("fraud")}>
+                Block for fraud…
+              </Button>
+            )}
+            <Tooltip title={blockReason || ownFraudBlock || undefined}>
               {p.blocked ? (
-                <Button icon={<UnlockOutlined />} disabled={!canBlock} onClick={() => setBlockMode("unblock")}>
+                <Button icon={<UnlockOutlined />} disabled={!canBlock || !!ownFraudBlock} onClick={() => setBlockMode("unblock")}>
                   Unblock…
                 </Button>
               ) : (
@@ -225,7 +233,8 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
           <HaulierIssueList issues={haulier.issues} />
           {p.blocked && (
             <p className={`mt-1 mb-0 ${HINT}`}>
-              Blocked{p.blockedBy ? ` by ${p.blockedBy}` : ""}
+              Blocked{p.blockKind ? ` (${p.blockKind.toLowerCase()}${p.blockKind === "FRAUD" ? ", its payments are held" : ""})` : ""}
+              {p.blockedBy ? ` by ${p.blockedBy}` : ""}
               {p.blockedAt ? ` on ${businessDateTime(p.blockedAt)}` : ""}
               {p.blockReason ? `: “${p.blockReason}”` : ""}
             </p>
@@ -372,7 +381,7 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
                   when it is out of reach); a check older than 30 days shows a warning, and a payment is approved and paid only with a check made on or after the
                   invoice&apos;s DUZP and within the last 7 days. A haulier invoice is blocked while the haulier is an unreliable VAT payer, its account is not
                   published, or the invoice&apos;s account is not one listed here (any haulier&apos;s, also one abroad or without a VAT id); a Czech VAT payer is paid only into a Czech account. For 30 days after an account is
-                  added - and always when the user who added it enters the invoice - an exact match waits for a manager&apos;s approval.
+                  added - and always when the user who added it enters the invoice, or the invoice is above 50,000 CZK with VAT - an exact match waits for a manager&apos;s approval.
                 </p>
               </div>
             </SectionCard>

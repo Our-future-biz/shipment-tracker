@@ -55,11 +55,26 @@ interface TruckingExceptionDecideRequest {
   haulierExtra?: number | null;
 }
 
-// Decides an exception once: a manager for CHARGE_CUSTOMER, CLAIM_HAULIER or ABSORB above 0.
+// Decides an exception once: a manager for CHARGE_CUSTOMER, CLAIM_HAULIER or ABSORB above 0. An absorbed cost or a
+// haulier's extra above the limit is kept as a proposal a second manager confirms.
 export const truckingExceptionDecide = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/exceptions/:id/decide" },
   async ({ id, ...input }: TruckingExceptionDecideRequest): Promise<TruckingExceptionResponse> => {
     return { exception: await exceptionService.decide(requireRole(), id, input) };
+  },
+);
+
+interface TruckingExceptionConfirmRequest {
+  id: string;
+  /** The `at` of the proposal read: one decided anew since is refused (409) */
+  at: string;
+}
+
+// Another manager confirms an absorbed cost or a haulier's extra above the limit (Owl Council 4, K21); only then is it booked.
+export const truckingExceptionConfirm = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/exceptions/:id/confirm" },
+  async ({ id, at }: TruckingExceptionConfirmRequest): Promise<TruckingExceptionResponse> => {
+    return { exception: await exceptionService.confirm(requireRole(), id, at) };
   },
 );
 

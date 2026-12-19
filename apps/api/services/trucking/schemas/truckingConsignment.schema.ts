@@ -241,6 +241,8 @@ export const truckingTripTable = pgTable(
     /** A manager changed the buy price after the transport order was sent (owner decision 7): kept out of invoice auto-approval */
     buyRepricedAt: timestamp("buy_repriced_at", { withTimezone: true }),
     buyRepricedBy: text("buy_repriced_by"),
+    /** The user ids of who raised the price after the order went out: none of them approves its invoice (Owl Council 4, K20) */
+    buyRaisedByUserIds: jsonb("buy_raised_by_user_ids").$type<string[]>().notNull().default([]),
     orderSentAt: timestamp("order_sent_at", { withTimezone: true }),
     orderSentBy: text("order_sent_by"),
     /** Who sent the transport order: updates the haulier's link causes are sent to Shipments as this user */
@@ -358,6 +360,8 @@ export const truckingLegTable = pgTable(
     /** A partner delivery's price changed by a manager after the partner was given it: kept out of invoice auto-approval */
     buyRepricedAt: timestamp("buy_repriced_at", { withTimezone: true }),
     buyRepricedBy: text("buy_repriced_by"),
+    /** The user ids of who raised the price after the order went out: none of them approves its invoice (Owl Council 4, K20) */
+    buyRaisedByUserIds: jsonb("buy_raised_by_user_ids").$type<string[]>().notNull().default([]),
     costShareCzk: numeric("cost_share_czk", { precision: 14, scale: 2, mode: "number" }),
   },
   (table) => [

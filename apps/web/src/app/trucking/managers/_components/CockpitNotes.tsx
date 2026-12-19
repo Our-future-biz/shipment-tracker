@@ -62,13 +62,18 @@ function AwayLine({ away, both }: { away: NonNullable<TruckingManagersCockpit["a
   );
 }
 
-function ScreeningLine({ screening: s }: { screening: NonNullable<TruckingManagersCockpit["screening"]> }) {
+function ComplianceLine({ screening: s, coverUnchecked }: { screening: TruckingManagersCockpit["screening"]; coverUnchecked: number }) {
   return (
     <CockpitLine label="Compliance">
-      <span>Not screened against the sanctions lists, or not lately, before a pick-up:</span>
-      <Figure label="Customers" value={s.customers} />
-      <Figure label="Hauliers" value={s.hauliers} />
-      <span className="text-slate-500">Screened in the Customer Database, on the company&apos;s card</span>
+      {s && (
+        <>
+          <span>Not screened against the sanctions lists, or not lately, before a pick-up:</span>
+          <Figure label="Customers" value={s.customers} />
+          <Figure label="Hauliers" value={s.hauliers} />
+          <span className="text-slate-500">Screened in the Customer Database, on the company&apos;s card</span>
+        </>
+      )}
+      <Figure label="Haulier's cover not checked" value={coverUnchecked} title="Ordered or on their way with no goods value, also where the customer gave none" />
     </CockpitLine>
   );
 }
@@ -140,7 +145,7 @@ export function CockpitNotes({ cockpit, scope, person }: { cockpit: TruckingMana
     <div className="flex flex-col gap-2">
       {cockpit.away && <AwayLine away={cockpit.away} both={narrowed ? ` (${narrowed})` : ""} />}
       {cockpit.hauliers && <HauliersLine hauliers={cockpit.hauliers} both={both} />}
-      {cockpit.screening && <ScreeningLine screening={cockpit.screening} />}
+      {(cockpit.screening || cockpit.coverUnchecked > 0) && <ComplianceLine screening={cockpit.screening} coverUnchecked={cockpit.coverUnchecked} />}
       <HealthLine health={cockpit.health} setupToDo={cockpit.setupToDo} both={both} />
       {cockpit.audit && <AuditLine audit={cockpit.audit} both={both} />}
       {cockpit.notKnown.length > 0 && <CockpitNote tone={NOTE_TONES.amber}>Not known right now: {notKnownText(cockpit.notKnown)}</CockpitNote>}

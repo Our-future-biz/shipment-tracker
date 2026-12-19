@@ -43,7 +43,10 @@ vi.mock("../repositories/truckingOutbox.repository", async () => ({ truckingOutb
 vi.mock("../repositories/event.repository", async () => (await import("./truckingFakes")).eventModule);
 vi.mock("../repositories/exception.repository", async () => ({ exceptionRepository: (await import("./truckingFakes")).exceptionRepository }));
 vi.mock("../repositories/internal.repository", async () => ({ internalRepository: (await import("./truckingFakes")).internalRepository }));
-vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []), find: vi.fn(async () => null) } }));
+vi.mock("../repositories/haulier.repository", async () => {
+  const { storedHaulier } = await import("./truckingFakes");
+  return { haulierRepository: { findMany: vi.fn(async () => []), find: vi.fn(async () => storedHaulier()) } };
+});
 const invoices = vi.hoisted(() => ({ lockHaulier: vi.fn(async () => undefined), targetUses: vi.fn(async (): Promise<{ invoiceNumber: string }[]> => []) }));
 vi.mock("../repositories/haulierInvoice.repository", () => ({ haulierInvoiceRepository: invoices }));
 vi.mock("../repositories/tariff.repository", () => ({ tariffRepository: { list: vi.fn(async () => []), bindingOn: vi.fn(async () => []) } }));
@@ -80,7 +83,7 @@ import { buildLabelsPdf } from "../lib/labelsPdf";
 import type { HaulierDetail, HubAddress, LastMile, LoadInput, PricedSide, RateRequest, RateResponse, TruckingSettings } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord, TruckingLegRecord } from "../schemas/truckingConsignment.schema";
 import type { GateStampedEvent } from "../lib/warehouseLink";
-import { COMPANY, CUSTOMER, HAULIER, HAULIER2, SERVICE_USER, SHIPMENT, TX, eventsOf, load, manager, outboxOf, resetStore, settings, stop, store, user } from "./truckingFakes";
+import { COMPANY, CUSTOMER, HAULIER, HAULIER2, SERVICE_USER, SHIPMENT, TX, eventsOf, load, manager, outboxOf, resetStore, settings, stop, store, storedHaulier, user } from "./truckingFakes";
 
 const SHIPMENT2 = "00000000-0000-0000-0000-0000000000d2";
 const DEPOT = "00000000-0000-0000-0000-0000000000e1";
@@ -654,7 +657,7 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     const a = await ltl();
     const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
     await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
-    vi.mocked(haulierRepository.find).mockResolvedValue({ profile: { blocked: true } } as never);
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ blocked: true }));
     try {
       await expect(ltlService.tripStamp(user, trip.id, "departed", null)).rejects.toMatchObject({
         code: "failed_precondition",
@@ -669,7 +672,7 @@ describe("transport order, our warehouse and the trip's stamps", () => {
       expect(eventsOf("trip_stamp_set").at(-1)).toMatchObject({ payload: { facts: { source: "USER" } } });
       expect((eventsOf("trip_stamp_set").at(-1)!.payload as { facts: object }).facts).not.toHaveProperty("blockedOverride");
     } finally {
-      vi.mocked(haulierRepository.find).mockResolvedValue(null as never);
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
     }
   });
 
@@ -678,12 +681,12 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
     await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
     store.trips.find((t) => t.id === trip.id)!.confirmedAt = new Date();
-    vi.mocked(haulierRepository.find).mockResolvedValue({ profile: { blocked: true } } as never);
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ blocked: true }));
     try {
       expect((await ltlService.tripStamp(user, trip.id, "departed", null)).status).toBe("IN_TRANSIT");
       expect((eventsOf("trip_stamp_set").at(-1)!.payload as { facts: object }).facts).not.toHaveProperty("blockedOverride");
     } finally {
-      vi.mocked(haulierRepository.find).mockResolvedValue(null as never);
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
     }
   });
 

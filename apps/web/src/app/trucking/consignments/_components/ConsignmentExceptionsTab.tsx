@@ -12,13 +12,13 @@ import { remeasurementHref } from "@/lib/warehouseLinks";
 import { btnDefault, btnPrimary } from "@/components/buttons";
 import { SectionCard } from "@/components/SectionCard";
 import { CARD, EMPTY, HINT, LINK, TD, TH } from "@/styles/ui";
-import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, FAILED_REASON_LABELS, closeState, decideState, exceptionChip, openExceptionText } from "../../_lib/exceptions";
+import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, FAILED_REASON_LABELS, closeState, confirmState, decideState, exceptionChip, openExceptionText } from "../../_lib/exceptions";
 import type { ActionState } from "../../_lib/consignments";
 import { truckingFileSource } from "../../_lib/fileSource";
 import { formatMoney } from "../../_lib/tariffs";
 import { TruckingStatusChip } from "../../_components/TruckingStatusChip";
 
-export type ExceptionAction = "decide" | "close" | "photo" | "extra";
+export type ExceptionAction = "decide" | "confirm" | "close" | "photo" | "extra";
 type Photo = DeliveryException["photos"][number];
 
 // A cell of the Warehouse exceptions table: a note may run onto several lines, so the row keeps to the top.
@@ -44,12 +44,15 @@ const ExceptionCard = ({
   e,
   legText,
   canChangeExtra,
+  confirm,
   onAction,
   onPhoto,
 }: {
   e: DeliveryException;
   legText: string | null;
   canChangeExtra: boolean;
+  /** Whether this user may confirm what one manager decided; null = nothing waits */
+  confirm: ActionState | null;
   onAction: (e: DeliveryException, action: ExceptionAction) => void;
   onPhoto: (p: Photo) => void;
 }) => {
@@ -69,13 +72,21 @@ const ExceptionCard = ({
         {open && (
           <span className="ml-auto flex flex-wrap gap-2">
             {/* Decided once: the button goes (the server refuses a second decision). */}
-            {decideState(e).allowed && <ActionButton state={decideState(e)} label="Decide…" onClick={() => onAction(e, "decide")} />}
+            {decideState(e).allowed && <ActionButton state={decideState(e)} label={e.proposal ? "Decide otherwise…" : "Decide…"} onClick={() => onAction(e, "decide")} />}
             <ActionButton state={closeState(e)} label="Close…" onClick={() => onAction(e, "close")} />
             <ActionButton state={{ allowed: true, reason: "" }} label="Add photo…" icon={<CameraOutlined />} onClick={() => onAction(e, "photo")} />
           </span>
         )}
       </header>
       <p className="mt-2 mb-2 whitespace-pre-wrap text-[13px] text-slate-700">{e.description}</p>
+      {e.proposal && confirm && (
+        <div className="mb-2 flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-slate-700">
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            <b>{e.proposal.by}</b> decided {businessDateTime(e.proposal.at)}: {e.proposal.text}. “{e.proposal.reason}” Nothing is booked until a second manager confirms it.
+          </span>
+          <ActionButton state={confirm} label="Confirm" onClick={() => onAction(e, "confirm")} />
+        </div>
+      )}
       <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
         <Fact k="Cause" v={CAUSE_LABELS[e.cause]} />
         <Fact k="Decision" v={DECISION_LABELS[e.decision]} />
@@ -119,13 +130,15 @@ interface ConsignmentExceptionsTabProps {
   c: ConsignmentDetail;
   /** A manager may put right or take back a haulier's extra (Test Council S11-06). */
   manager?: boolean;
+  /** Who reads it: nobody confirms their own decision (Owl Council 4, K21) */
+  user?: { id: string; role: string } | null;
   onCreate: () => void;
   onAction: (e: DeliveryException, action: ExceptionAction) => void;
 }
 
 // What went wrong at delivery and who bears it; the Warehouse's damage / short / over records of
 // the job are shown below, read-only (they are handled in Warehouse).
-export const ConsignmentExceptionsTab = ({ c, manager = false, onCreate, onAction }: ConsignmentExceptionsTabProps) => {
+export const ConsignmentExceptionsTab = ({ c, manager = false, user = null, onCreate, onAction }: ConsignmentExceptionsTabProps) => {
   // A photo (or PDF) of an exception is kept with the consignment's documents, under the same id.
   const preview = useFilePreview();
   const showPhoto = (p: Photo) => void preview.open(truckingFileSource(p.fileName, () => fetchTruckingDocument(p.id)));
@@ -151,7 +164,7 @@ export const ConsignmentExceptionsTab = ({ c, manager = false, onCreate, onActio
       {c.exceptions.length === 0 ? (
         <div className={`${CARD} px-6 py-8 text-center text-[13px] text-slate-500`}>No exceptions on this consignment.</div>
       ) : (
-        c.exceptions.map((e) => <ExceptionCard key={e.id} e={e} legText={legText(e.legId)} canChangeExtra={manager && c.status !== "CANCELLED"} onAction={onAction} onPhoto={showPhoto} />)
+        c.exceptions.map((e) => <ExceptionCard key={e.id} e={e} legText={legText(e.legId)} canChangeExtra={manager && c.status !== "CANCELLED"} confirm={e.proposal && confirmState(e.proposal, user, manager)} onAction={onAction} onPhoto={showPhoto} />)
       )}
 
       <SectionCard

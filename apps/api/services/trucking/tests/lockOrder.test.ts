@@ -211,7 +211,7 @@ describe("the one lock order of Trucking (Test Council S13-01, S8-13)", () => {
     expect(services.length).toBeGreaterThan(60);
     // The last five came with fix step 3's other parts (A: undoReturn, changeHaulierExtra, podReplaced; C: orderChangedInTx,
     // the retention run clearPersonalData): read like every other.
-    for (const name of ["confirm", "cancel", "update", "send", "setCharges", "decide", "recordAnswer", "stampInTx", "cancelInTx", "undoReturn", "changeHaulierExtra", "podReplaced", "orderChangedInTx", "clearPersonalData"]) {
+    for (const name of ["confirm", "cancel", "update", "send", "setCharges", "settle", "propose", "recordAnswer", "stampInTx", "cancelInTx", "undoReturn", "settleExtra", "podReplaced", "orderChangedInTx", "clearPersonalData"]) {
       expect(services.some((s) => s.name === name), name).toBe(true);
     }
     // A repository's own transaction is read too (Review 4, B lock minor 2).
@@ -274,8 +274,8 @@ describe("the one lock order of Trucking (Test Council S13-01, S8-13)", () => {
       ["trip.service.ts", "update"],
       ["trip.service.ts", "setCharges"],
       ["trip.service.ts", "createFtl"],
-      ["exception.service.ts", "decide"],
-      ["exception.service.ts", "changeHaulierExtra"],
+      ["exception.service.ts", "settle"],
+      ["exception.service.ts", "settleExtra"],
       ["truckingDocument.service.ts", "replacePod"],
       ["publicOrder.service.ts", "recordAnswer"],
     ];
@@ -323,8 +323,8 @@ describe("the one lock order of Trucking (Test Council S13-01, S8-13)", () => {
     // invoice entered or approved after the check before the transaction is seen (Test Council review 26, B2).
     const changes: [string, string][] = [
       ["trip.service.ts", "setCharges"],
-      ["exception.service.ts", "decide"],
-      ["exception.service.ts", "changeHaulierExtra"],
+      ["exception.service.ts", "settle"],
+      ["exception.service.ts", "settleExtra"],
       ["ltl.service.ts", "reprice"],
       ["ltl.service.ts", "legPartner"],
     ];

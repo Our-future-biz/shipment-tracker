@@ -14,6 +14,8 @@ export type TruckingSettingsUpdate = Parameters<typeof api.trucking.truckingSett
 export type HaulierListItem = interfaces.HaulierListItem;
 export type HaulierDetail = interfaces.HaulierDetail;
 export type HaulierUpdate = Parameters<typeof api.trucking.truckingHaulierUpdate>[1];
+export type HaulierBlock = Parameters<typeof api.trucking.truckingHaulierBlock>[1];
+export type BlockKind = HaulierBlock["kind"];
 export type GoChecklist = interfaces.GoChecklist;
 
 export function useTruckingSettings() {
@@ -99,7 +101,7 @@ export function useHaulier(customerId: string, { enabled = true } = {}) {
     onSuccess: onChanged,
   });
   const block = useMutation({
-    mutationFn: (reason: string) => api.trucking.truckingHaulierBlock(customerId, { reason }),
+    mutationFn: (req: HaulierBlock) => api.trucking.truckingHaulierBlock(customerId, req),
     onSuccess: onChanged,
   });
   const unblock = useMutation({

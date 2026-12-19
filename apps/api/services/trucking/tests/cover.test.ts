@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coverRefusal, tripCover } from "../lib/cover";
+import { OWN_COVER, coverRefusal, ownCoverRefusal, tripCover } from "../lib/cover";
 
 // A truck's goods against its haulier's approved cargo cover (Owl Council 3, C4 · M5 · H9, D25).
 describe("the haulier's cargo cover", () => {
@@ -78,5 +78,17 @@ describe("the cover on the pick-up day, and without a rate", () => {
   it("without a ČNB rate it promises no release a manager cannot give", () => {
     const text = coverRefusal(tripCover([{ amount: 50_000, currency: "EUR" }], limit, null, null), "Bravo");
     expect(text).toBe("No ČNB rate to compare the goods value with Bravo's cargo cover: try again later");
+  });
+});
+
+// Owl Council 4, K19: the release is another manager's than who booked the goods or planned the trip.
+describe("who may release the cover", () => {
+  const trip = { createdByUserId: "planner" };
+  const carried = [{ createdByUserId: "booker" }, { createdByUserId: null }];
+  it("not who planned the trip or booked any of its goods; anyone else, and a superadmin always", () => {
+    expect(ownCoverRefusal("manager", "planner", trip, carried)).toBe(OWN_COVER);
+    expect(ownCoverRefusal("admin", "booker", trip, carried)).toBe(OWN_COVER);
+    expect(ownCoverRefusal("manager", "other", trip, carried)).toBeNull();
+    expect(ownCoverRefusal("superadmin", "planner", trip, carried)).toBeNull();
   });
 });

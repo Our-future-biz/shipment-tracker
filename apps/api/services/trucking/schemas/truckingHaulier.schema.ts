@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { pgTable, text, integer, numeric, date, boolean, jsonb, uuid, timestamp, index, uniqueIndex, check, foreignKey } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
-import type { CostSplitBasis, HaulierCertificate, LaneServiceKind, VettedFields } from "../interfaces/interfaces";
+import type { BlockKind, CostSplitBasis, HaulierCertificate, LaneServiceKind, VettedFields } from "../interfaces/interfaces";
 
 // The trucking profile of a haulier: a Customer Database company with the role "haulier"
 // (customer_id is a bare uuid into the customers database; no cross-database FK). One live
@@ -45,6 +45,10 @@ export const truckingHaulierProfileTable = pgTable(
     blockedAt: timestamp("blocked_at", { withTimezone: true }),
     /** Display name of who blocked */
     blockedBy: text("blocked_by"),
+    /** Why, as a kind (Owl Council 4, K23): only FRAUD holds the payments; null = not blocked, or blocked before kinds */
+    blockKind: text("block_kind").$type<BlockKind>(),
+    /** Who blocked: a FRAUD block is lifted by another manager */
+    blockedByUserId: uuid("blocked_by_user_id"),
     notes: text("notes").notNull().default(""),
     /**
      * What a manager approved with the certificates (Owl Council 3, D17, H5): insurance, licence, ADR and preferred
@@ -66,6 +70,7 @@ export const truckingHaulierProfileTable = pgTable(
     uniqueIndex("trucking_haulier_profile_customer_unique").on(table.companyId, table.customerId).where(sql`deleted_at IS NULL`),
     check("trucking_haulier_profile_currency_check", sql`${table.currency} IN ('CZK', 'EUR') AND ${table.insuranceCurrency} IN ('CZK', 'EUR')`),
     check("trucking_haulier_profile_split_check", sql`${table.costSplitBasis} IN ('chargeable_weight', 'ldm', 'pallet_places')`),
+    check("trucking_haulier_profile_block_kind_check", sql`${table.blockKind} IS NULL OR ${table.blockKind} IN ('QUALITY', 'PAPERS', 'FRAUD')`),
     check("trucking_haulier_profile_payment_days_check", sql`${table.paymentDays} >= 0`),
   ],
 );

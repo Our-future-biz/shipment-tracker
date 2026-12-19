@@ -24,6 +24,8 @@ import {
   ORDER_CHANGED_SEND_FIRST,
   measuredLoadDay,
   resendRefusal,
+  goodsValueMissing,
+  NO_GOODS_VALUE,
   transportOrderRefusal,
   tripStatus,
 } from "../lib/consignmentRules";
@@ -49,8 +51,8 @@ import { SCREENING_UNREAD, screeningStop } from "../lib/haulierScreening";
 import { haulierHit, hitWords, screeningsOf } from "./screeningRead";
 import { tripCoverOf } from "./cover.service";
 import { hasPortalUsers } from "./portalUsers";
-import { haulierRepository } from "../repositories/haulier.repository";
-import { haulierService } from "./haulier.service";
+import { isManager } from "../lib/roles";
+import { confirmStopsOf, haulierService } from "./haulier.service";
 import { CONSIGNMENT_CONFLICT, consignmentService, owed } from "./consignment.service";
 import { changedSinceRead, lockJob, lockTripCargo } from "./lockOrder";
 import { tripService } from "./trip.service";
@@ -289,6 +291,8 @@ class TransportOrderService {
       adr,
     });
     if (refusal) throw APIError.failedPrecondition(refusal);
+    // Without the goods value, or the tick that the customer gave none, the cover is not checked: no order (Owl Council 4, K1).
+    if (goodsValueMissing(c.load)) throw APIError.failedPrecondition(NO_GOODS_VALUE);
     // Goods worth more than the haulier's approved cargo cover are held until a manager releases them (D25).
     const cover = coverRefusal(await tripCoverOf(companyId, trip, [c]), trip.haulierName);
     if (cover) throw APIError.failedPrecondition(cover);
@@ -503,8 +507,12 @@ class TransportOrderService {
     return pdfFile(copy.fileName, bytes);
   }
 
-  /** Any user: records the haulier's confirmation given by phone or e-mail (confirmedVia USER). */
-  async confirm(actor: Actor, tripId: string, note: unknown): Promise<TripDetail> {
+  /**
+   * Any user: records the haulier's confirmation given by phone or e-mail (confirmedVia USER). One whose insurance or
+   * licence ended since the send, or that became an unreliable VAT payer, is a manager's to record, with the reason
+   * (`overrideReason`; Owl Council 4, F5, K2).
+   */
+  async confirm(actor: Actor, tripId: string, note: unknown, overrideReason?: unknown): Promise<TripDetail> {
     const companyId = actor.companyID;
     const trip = await tripService.load(companyId, tripId);
     if (trip.cancelledAt) throw APIError.failedPrecondition("The trip is cancelled");
@@ -522,9 +530,15 @@ class TransportOrderService {
       );
     }
     // An order not confirmed yet is new work, and a blocked haulier takes none (Council Outlay 16, D25 (c)): as its own Confirm.
-    if ((await haulierRepository.find(companyId, trip.haulierCustomerId))?.profile.blocked) {
+    const stops = await confirmStopsOf(companyId, trip.haulierCustomerId);
+    if (stops.blocked) {
       throw APIError.failedPrecondition(`${trip.haulierName} is blocked: no confirmation is recorded until a manager unblocks it, or give the trip to another haulier`);
     }
+    const papers = stops.papers.map((i) => i.message).join("; ");
+    if (papers && !isManager(actor.role)) {
+      throw APIError.failedPrecondition(`${trip.haulierName}: ${papers} — only a manager can record its confirmation, with the reason, or give the trip to another haulier`);
+    }
+    const although = papers ? cleanReason(overrideReason, `why ${trip.haulierName} may drive although: ${papers}`) : "";
     const onTrip = await consignmentRepository.findByTrip(companyId, trip.id);
     // Who confirmed and how, as the dialog asks for it (3 to 500 characters).
     const text = cleanReason(note, "who confirmed, and how");
@@ -574,7 +588,7 @@ class TransportOrderService {
         customerId: trip.haulierCustomerId,
         byUserId: actor.userID || null,
         byName: by,
-        payload: { changes: {}, summary: `Haulier's confirmation recorded${text ? `: ${text}` : ""}`, facts: { via: "USER", note: text } },
+        payload: { changes: {}, ...(although ? { reason: although } : {}), summary: `Haulier's confirmation recorded${text ? `: ${text}` : ""}${although ? `; a manager let it drive although: ${papers} (${although})` : ""}`, facts: { via: "USER", note: text, ...(although ? { papersOverride: stops.papers.map((i) => i.code) } : {}) } },
       });
     });
     return tripService.get(actor, trip.id);
@@ -614,6 +628,9 @@ class TransportOrderService {
     const named = trip.cancelledAt ? null : (low ?? (dangerous && refusal?.startsWith("Dangerous goods") ? dangerous : null));
     if (refusal) throw APIError.failedPrecondition(named ? `${named.ref}: ${refusal}` : refusal);
     if (!docLegs.length) throw APIError.failedPrecondition("The trip has no legs yet");
+    // Each load's goods value, or the tick that the customer gave none (Owl Council 4, K1).
+    const unvalued = consignments.filter((c) => !c.cancelledAt && goodsValueMissing(c.load)).map((c) => c.ref);
+    if (unvalued.length) throw APIError.failedPrecondition(`${unvalued.join(", ")}: ${NO_GOODS_VALUE}`);
     // The truck's goods against the haulier's approved cargo cover (D25).
     const cover = coverRefusal(await tripCoverOf(companyId, trip, consignments), trip.haulierName);
     if (cover) throw APIError.failedPrecondition(cover);

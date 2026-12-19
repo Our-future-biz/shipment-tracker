@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("~encore/clients", () => ({ auth: {}, customers: {}, invoicing: {}, quotes: {}, warehouse: { _internalPickupPlates: async () => ({ jobs: [] }) } }));
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
 
+import { eq } from "drizzle-orm";
 import { db } from "../../db/db";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentClaimTable } from "../../schemas/shipmentClaim.schema";
@@ -54,5 +55,9 @@ describe("the shipments with a claim still open", () => {
     // The other company's open claim is its own: asked as that company, it is there.
     expect(await claimService.shipmentsWithOpenClaims(other, [ids.otherCompany])).toEqual([ids.otherCompany]);
     expect(await claimService.shipmentsWithOpenClaims(company, [])).toEqual([]);
+    // With `closedSince` one closed since then counts too, an older one does not (Trucking's retention, Owl Council 4, K24).
+    await db.update(shipmentClaimTable).set({ closedAt: new Date("2026-06-01T10:00:00Z") }).where(eq(shipmentClaimTable.shipmentId, ids.settled));
+    expect(await claimService.shipmentsWithOpenClaims(company, [ids.settled, ids.none], new Date("2026-05-01T00:00:00Z"))).toEqual([ids.settled]);
+    expect(await claimService.shipmentsWithOpenClaims(company, [ids.settled, ids.none], new Date("2026-07-01T00:00:00Z"))).toEqual([]);
   });
 });
