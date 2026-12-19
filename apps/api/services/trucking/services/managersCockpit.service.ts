@@ -1,15 +1,17 @@
+import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import type { Actor } from "../../../lib/rbac";
 import type { ConsignmentScope, ConsignmentView } from "../interfaces/interfaces";
 import type { TruckingCockpitLists, TruckingCockpitScreening, TruckingCockpitSignal, TruckingManagersCockpit } from "../interfaces/managers.interfaces";
 import { BEFORE_PICKUP } from "../lib/consignmentRules";
-import { cockpitCards, haulierFigures } from "../lib/managersCockpit";
+import { cockpitCards, haulierFigures, isHandledBy } from "../lib/managersCockpit";
 import { haulierOpenWorkRepository } from "../repositories/haulierOpenWork.repository";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
 import { consignmentService, inView, type JudgedInWork } from "./consignment.service";
 import { goChecklistOf } from "./goChecklist.service";
 import { haulierService } from "./haulier.service";
 import { truckingManagersAuditService } from "./managersAudit.service";
+import { awayLine, withPeople } from "./managersTeam.service";
 import { STALE_PENDING_MINUTES } from "./truckingOutbox.service";
 
 // Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2). READ ONLY: nothing is stamped, sent
@@ -27,6 +29,8 @@ const NOT_READ = {
   holidays: "the company's holidays (counting only weekends and public holidays)",
   screening: "the sanctions screening",
   claims: "the cargo claims of the jobs",
+  people: "who handles the jobs",
+  away: "who is away",
   hauliers: "the hauliers",
   health: "the updates to the jobs",
   setup: "the setup checklist",
@@ -60,15 +64,24 @@ function notScreened({ judged, screenings, haulierOf }: JudgedInWork): TruckingC
 }
 
 class TruckingManagersCockpitService {
-  async cockpit(actor: Actor, narrowed: { scope?: ConsignmentScope; signal: TruckingCockpitSignal | null }, now = new Date()): Promise<TruckingManagersCockpit> {
+  async cockpit(actor: Actor, narrowed: { scope?: ConsignmentScope; signal: TruckingCockpitSignal | null; person?: string | null }, now = new Date()): Promise<TruckingManagersCockpit> {
     const companyId = actor.companyID;
-    const inWork = await consignmentService.judgedInWork(actor, narrowed.scope);
+    const everyone = await consignmentService.judgedInWork(actor, narrowed.scope);
+    const consignments = await withPeople(everyone.judged);
+    const { person } = narrowed;
+    // Without the jobs' people "this person has nothing" would be a guess.
+    if (person && !consignments) throw APIError.unavailable("Who handles the jobs could not be read just now: try again in a moment");
+    const judged = (consignments ?? everyone.judged).filter((c) => !person || isHandledBy(c, person));
+    const own = new Set(judged.map((c) => c.item.id));
+    const inWork = person ? { ...everyone, judged: everyone.judged.filter((j) => own.has(j.item.id)) } : everyone;
     const notKnown: string[] = [];
+    if (!consignments) notKnown.push(NOT_READ.people);
     if (!inWork.holidaysKnown) notKnown.push(NOT_READ.holidays);
     if (!inWork.claimsKnown) notKnown.push(NOT_READ.claims);
     const screening = notScreened(inWork);
     if (!screening) notKnown.push(NOT_READ.screening);
 
+    const away = consignments && (await part(NOT_READ.away, notKnown, () => awayLine(consignments, { today: everyone.day, holidays: everyone.holidays })));
     const hauliers = await part(NOT_READ.hauliers, notKnown, async () => {
       const { blockedIds, ...figures } = haulierFigures(await haulierService.list(companyId, {}), inWork.day);
       return { ...figures, blockedOpenTrips: (await haulierOpenWorkRepository.openWorkOf(companyId, blockedIds)).length };
@@ -93,7 +106,9 @@ class TruckingManagersCockpitService {
       asOf: now.toISOString(),
       today: inWork.day,
       lists: listTiles(inWork),
-      ...cockpitCards(inWork.judged, narrowed.signal),
+      ...cockpitCards(judged, narrowed.signal),
+      peopleKnown: !!consignments,
+      away,
       claimsKnown: inWork.claimsKnown,
       ltlWithoutHub: inWork.ltlWithoutHub,
       screening,

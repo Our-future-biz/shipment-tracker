@@ -21,7 +21,7 @@ import {
   type HandOverTarget,
 } from "@/lib/managerActions";
 import { BTN, BTN_PRIMARY, HINT, LABEL_TEXT, REF, TD, TH } from "@/styles/ui";
-import { PersonText } from "./CockpitParts";
+import { PersonText } from "./PeopleParts";
 
 // Handing jobs over (Council Outlay 11, D11): a manager gives the jobs of somebody who is ill, on holiday or gone
 // a new Handled By, a Holiday Cover, or both - one job from its row, or the ticked ones together. The dialog shows

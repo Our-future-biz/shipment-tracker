@@ -4,10 +4,10 @@ import { useState } from "react";
 import { Modal } from "antd";
 import { useHandOverJobs, type HandOverResult } from "@/hooks/useShipmentManagerActions";
 import { handOverAllNote, type HandOverTarget } from "@/lib/managerActions";
-import { usePeopleNames } from "@/app/shipments/_lib/usePeopleNames";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
+import { personName } from "@/lib/personNames";
 import { BTN, HINT } from "@/styles/ui";
-import { personName } from "../_lib/cockpitPeople";
-import { HandOverDialog } from "./HandOverDialog";
+import { HandOverDialog } from "@/components/cockpit/HandOverDialog";
 
 // "Hand over all N active jobs…" on a Team row (Council Outlay 11, D11; X9): somebody is ill, on holiday or gone,
 // and every active job they handle goes to somebody else - the quiet ones too, which the cockpit's cards never show.

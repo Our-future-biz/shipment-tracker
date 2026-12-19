@@ -23,7 +23,8 @@ function holding(keys: readonly (readonly unknown[])[]) {
 
 // Every screen a Trucking write can move, under the keys its hooks read.
 const SCREENS = [
-  truckingKeys.managersCockpit("FTL", "late"),
+  truckingKeys.managersTeam(),
+  truckingKeys.managersCockpit("FTL", "late", null),
   truckingKeys.consignment("c1"),
   truckingKeys.trip("t1"),
   truckingKeys.planningBoard("2026-11-29", "LTL_PICKUP"),
@@ -54,7 +55,8 @@ describe("a consignment or trip write", () => {
     for (const key of [
       truckingKeys.consignment("c1"),
       // Trucking → Managers follows every consignment and trip.
-      truckingKeys.managersCockpit("FTL", "late"),
+      truckingKeys.managersCockpit("FTL", "late", null),
+      truckingKeys.managersTeam(),
       truckingKeys.trip("t1"),
       truckingKeys.planningBoard("2026-11-29", "LTL_PICKUP"),
       truckingKeys.haulierInvoiceList({}),

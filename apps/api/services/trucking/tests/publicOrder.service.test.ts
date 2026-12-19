@@ -391,6 +391,8 @@ describe("POD through the link", () => {
     expect(eventsOf("document_replaced").map((e) => (e.payload as { summary: string }).summary)).toEqual([
       "POD check taken back: it was made without a POD file, and a file is in now (cmr.jpg) — look at it and check the POD",
     ]);
+    // The haulier's doing, not one of ours: no user is named.
+    expect(eventsOf("document_replaced")[0]).toMatchObject({ byUserId: null });
     // The file goes to the job, as a POD's file does.
     expect(outboxOf("pod").at(-1)!.payload).toMatchObject({ fileName: "cmr.jpg", stampedAt: row().podReceivedAt!.toISOString() });
     // The haulier said "with remarks": checking it Clean asks why.

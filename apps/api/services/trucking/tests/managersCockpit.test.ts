@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConsignmentListItem, HaulierIssueCode, HaulierListItem } from "../interfaces/interfaces";
 import type { ConsignmentSignal, ConsignmentSignalKind } from "../lib/consignmentSignals";
-import { COCKPIT_PLACE, COCKPIT_ROW_LIMIT, COCKPIT_SIGNALS, cockpitCards, haulierFigures, type JudgedConsignment } from "../lib/managersCockpit";
+import { COCKPIT_PLACE, COCKPIT_ROW_LIMIT, COCKPIT_SIGNALS, cockpitCards, haulierFigures, isHandledBy, type JudgedConsignment } from "../lib/managersCockpit";
 
 // Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2): which card, tile and order.
 
@@ -54,6 +54,24 @@ describe("the two cards", () => {
   });
 });
 
+describe("a job nobody handles (F5)", () => {
+  const on = (ref: string, handledBy: string | null, over: Partial<ConsignmentListItem> = {}): JudgedConsignment => ({ ...judged(ref, [], over), ...(handledBy === null ? {} : { people: { handledBy, holidayCover: "" } }) });
+
+  it("puts a live consignment in URGENT, with who handles it on every row; not one whose people were not read", () => {
+    const { urgent, signals } = cockpitCards([on("A", ""), on("B", "jana@firma.cz"), on("C", null), on("D", "", { status: "READY_TO_BILL" }), on("E", " ", { status: "DELIVERED" })]);
+    expect(refs(urgent)).toEqual(["A", "E"]);
+    expect(signals.nobody).toBe(2);
+    expect(urgent.rows[0]).toMatchObject({ handledBy: "", holidayCover: "", tags: [{ text: "Nobody in Handled By on the job", urgent: true, kind: "nobody" }] });
+    expect(cockpitCards([judged("F", [signal("late", true)])]).urgent.rows[0]).toMatchObject({ handledBy: null, holidayCover: null });
+  });
+
+  it("is found by the word nobody, anybody else by their e-mail", () => {
+    const all = [on("A", ""), on("B", "Jana@firma.cz"), on("C", null)];
+    expect(all.filter((c) => isHandledBy(c, "nobody")).map((c) => c.item.ref)).toEqual(["A"]);
+    expect(all.filter((c) => isHandledBy(c, "jana@firma.cz")).map((c) => c.item.ref)).toEqual(["B"]);
+  });
+});
+
 describe("the signal tiles", () => {
   const all = [judged("A", [signal("no_haulier"), signal("order_changed"), signal("late", true)]), judged("B", [signal("order_not_sent")]), judged("C", [signal("late", true)])];
 
@@ -77,7 +95,8 @@ describe("the signal tiles", () => {
 
   it("each have a signal that fills them", () => {
     const used = new Set(Object.values(COCKPIT_PLACE).flatMap((p) => (p ? [p.signal] : [])));
-    expect([...used].sort()).toEqual([...COCKPIT_SIGNALS].sort());
+    // Shipments knows it, not a consignment's own signals.
+    expect([...used, "nobody"].sort()).toEqual([...COCKPIT_SIGNALS].sort());
   });
 });
 

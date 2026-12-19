@@ -14,10 +14,10 @@ export type TruckingCockpitScope = interfaces.ConsignmentScope;
  * Trucking → Managers, the Cockpit tab: worked out on the server (Prague day) and read again every minute, as the other
  * managers' cockpits are. The server narrows the cards to `signal` before it cuts them, so a tile opens every row it counts.
  */
-export function useTruckingManagersCockpit(scope: TruckingCockpitScope | null, signal: TruckingCockpitSignal | null) {
+export function useTruckingManagersCockpit(scope: TruckingCockpitScope | null, signal: TruckingCockpitSignal | null, person: string | null) {
   const query = useQuery({
-    queryKey: truckingKeys.managersCockpit(scope, signal),
-    queryFn: async () => ({ scope, cockpit: (await api.trucking.truckingManagersCockpit({ scope: scope ?? undefined, signal: signal ?? undefined })).cockpit }),
+    queryKey: truckingKeys.managersCockpit(scope, signal, person),
+    queryFn: async () => ({ scope, person, cockpit: (await api.trucking.truckingManagersCockpit({ scope: scope ?? undefined, signal: signal ?? undefined, person: person ?? undefined })).cockpit }),
     // Clocks move with time as well as with edits.
     refetchInterval: 60_000,
     // Coming back from a consignment just put right, the figures are read again at once.
@@ -25,8 +25,8 @@ export function useTruckingManagersCockpit(scope: TruckingCockpitScope | null, s
     // The tiles stay while another signal's cards load.
     placeholderData: keepPreviousData,
   });
-  // The other scope's figures are not this one's: they stay off the screen.
-  const waiting = query.isPlaceholderData && query.data?.scope !== scope;
+  // Another scope's or person's figures are not this one's: they stay off the screen.
+  const waiting = query.isPlaceholderData && (query.data?.scope !== scope || query.data?.person !== person);
   return {
     cockpit: waiting ? null : (query.data?.cockpit ?? null),
     /** The cards shown are another signal's: this one's are still to come. */

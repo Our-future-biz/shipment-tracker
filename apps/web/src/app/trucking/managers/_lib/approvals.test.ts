@@ -9,7 +9,7 @@ const row = (over: Partial<TruckingApprovalRow>) => ({ state: "yours", nobodyHer
 describe("the Approvals tab", () => {
   it("is in the address, and an unknown tab is the Cockpit", () => {
     expect(managersHref({ tab: "approvals", scope: null, signal: null })).toBe("/trucking/managers?tab=approvals");
-    expect([managersTabOf("approvals"), managersTabOf("money"), managersTabOf("team"), managersTabOf(null)]).toEqual(["approvals", "money", "cockpit", "cockpit"]);
+    expect([managersTabOf("approvals"), managersTabOf("money"), managersTabOf("people"), managersTabOf(null)]).toEqual(["approvals", "money", "cockpit", "cockpit"]);
   });
 
   it("counts what waits on its badge, and never says 0 for a queue that was not read", () => {

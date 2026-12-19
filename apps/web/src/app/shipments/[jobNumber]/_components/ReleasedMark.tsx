@@ -3,7 +3,7 @@
 import { CalendarOutlined, CheckCircleFilled, ClockCircleOutlined, MailOutlined } from "@ant-design/icons";
 import type { ReactNode } from "react";
 import { HoverCard } from "@/components/HoverCard";
-import { splitPersonStamp } from "@/app/shipments/_lib/personFields";
+import { splitPersonStamp } from "@/lib/personFields";
 
 /** The mark's own look: a value-sized green box, framed as the row's other boxes (LOCKED_BOX). */
 const MARK =

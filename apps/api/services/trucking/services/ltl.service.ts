@@ -64,6 +64,7 @@ import { TRIP_CONFLICT, tripService } from "./trip.service";
 import { rateService } from "./rate.service";
 import { settingsService } from "./settings.service";
 import { deliverDue } from "./truckingOutbox.service";
+import { legEvent } from "../lib/legEvent";
 import { ltlTrips } from "./ltlTrips";
 
 // LTL groupage: the planning board (legs waiting for a trip, the day's trips), pick-up runs, line
@@ -426,20 +427,7 @@ class LtlService {
     actor: Actor,
     way: "on" | "off",
   ): Promise<void> {
-    for (const l of legs) {
-      await appendEvent(tx, companyId, {
-        kind: "legs_planned",
-        consignmentId: l.consignmentId,
-        tripId: trip.id,
-        byUserId: actor.userID || null,
-        byName: by,
-        payload: {
-          changes: { tripId: { before: way === "on" ? null : trip.id, after: way === "on" ? trip.id : null } },
-          summary: `${l.kind === "PICKUP" ? "Pick-up" : l.kind === "LINEHAUL" ? "Line haul" : "Delivery"} ${way === "on" ? "planned on" : "taken off"} ${trip.ref} (${trip.haulierName})`,
-          facts: { legId: l.id, consignmentRef: byId.get(l.consignmentId)?.ref ?? "" },
-        },
-      });
-    }
+    for (const l of legs) await appendEvent(tx, companyId, legEvent(trip, l, { by, userId: actor.userID }, way, byId.get(l.consignmentId)?.ref));
   }
 
   /**

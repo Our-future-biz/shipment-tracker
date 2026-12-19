@@ -120,22 +120,35 @@ export function TileGroup({ label, title, children }: { label: string; title: st
 
 // What the cards are narrowed to, and the way out: the chip of the Shipments list's own filters.
 export function SignalChip({ signal, onClear, thing = "job" }: { signal: CockpitSignalFamily; onClear: () => void; thing?: string }) {
-  const label = showingLabel(signal);
   return (
-    <div role="group" aria-label="Signal the cards are narrowed to" className="flex flex-wrap items-center gap-2">
+    <ShowingOnly label="Signal the cards are narrowed to">
+      <FilterChip label={showingLabel(signal)} onClear={onClear} thing={thing} />
+    </ShowingOnly>
+  );
+}
+
+export function ShowingOnly({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-2">
       <span className={HINT}>Showing only:</span>
-      <span className="inline-flex max-w-full items-center gap-1 h-7 pl-2.5 pr-1 rounded-lg border border-indigo-200 bg-indigo-50 text-[12px] font-medium text-indigo-700">
-        <span className="truncate">{label}</span>
-        <button
-          type="button"
-          onClick={onClear}
-          aria-label={`Clear filter ${label}`}
-          title={`Show every ${thing}`}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded cursor-pointer text-indigo-500 hover:bg-indigo-100 hover:text-indigo-800 outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-        >
-          <XIcon size={12} weight="bold" aria-hidden />
-        </button>
-      </span>
+      {children}
     </div>
+  );
+}
+
+export function FilterChip({ label, onClear, thing = "job" }: { label: string; onClear: () => void; thing?: string }) {
+  return (
+    <span className="inline-flex max-w-full items-center gap-1 h-7 pl-2.5 pr-1 rounded-lg border border-indigo-200 bg-indigo-50 text-[12px] font-medium text-indigo-700">
+      <span className="truncate">{label}</span>
+      <button
+        type="button"
+        onClick={onClear}
+        aria-label={`Clear filter ${label}`}
+        title={`Show every ${thing}`}
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded cursor-pointer text-indigo-500 hover:bg-indigo-100 hover:text-indigo-800 outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+      >
+        <XIcon size={12} weight="bold" aria-hidden />
+      </button>
+    </span>
   );
 }

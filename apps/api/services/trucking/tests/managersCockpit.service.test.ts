@@ -6,6 +6,8 @@ const auth = vi.hoisted(() => ({ role: "manager" }));
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: "c1", role: auth.role }) }));
+vi.mock("~encore/clients", () => ({ auth: { absencesList: vi.fn(), usersList: vi.fn() }, shipments: { _internalShipmentBasics: vi.fn() } }));
+vi.mock("../repositories/event.repository", () => ({ lastTouched: vi.fn() }));
 // The list's own view rule, reduced to a mark on the item: what each view holds is the list's to test.
 vi.mock("../services/consignment.service", () => ({
   consignmentService: { judgedInWork: vi.fn() },
@@ -18,6 +20,7 @@ vi.mock("../services/truckingOutbox.service", () => ({ STALE_PENDING_MINUTES: 10
 vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: { openWorkOf: vi.fn() } }));
 vi.mock("../repositories/truckingOutbox.repository", () => ({ truckingOutboxRepository: { unsentByConsignment: vi.fn() } }));
 
+import { auth as authClient, shipments } from "~encore/clients";
 import { truckingManagersCockpit } from "../controllers/truckingManagersCockpit.controller";
 import { haulierOpenWorkRepository } from "../repositories/haulierOpenWork.repository";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
@@ -25,10 +28,10 @@ import { consignmentService } from "../services/consignment.service";
 import { goChecklistOf } from "../services/goChecklist.service";
 import { haulierService } from "../services/haulier.service";
 
-const read = (req: { scope?: string; signal?: string } = {}) => (truckingManagersCockpit as unknown as (r: typeof req) => ReturnType<typeof truckingManagersCockpit>)(req).then((r) => r.cockpit);
+const read = (req: { scope?: string; signal?: string; person?: string } = {}) => (truckingManagersCockpit as unknown as (r: typeof req) => ReturnType<typeof truckingManagersCockpit>)(req).then((r) => r.cockpit);
 
 const row = (id: string, over: object = {}, kinds: string[] = []) => ({
-  item: { id, ref: id, status: "BOOKED", customerId: "cust-1", customerName: "Alfa", pickupDate: "2026-11-18", ...over },
+  item: { id, ref: id, shipmentId: `s${id}`, status: "BOOKED", customerId: "cust-1", customerName: "Alfa", pickupDate: "2026-11-18", ...over },
   signals: kinds.map((kind) => ({ kind, text: kind, urgent: true, since: null })),
 });
 const inWork = (over: object = {}) => ({
@@ -43,6 +46,7 @@ const inWork = (over: object = {}) => ({
   flags: {},
   screenings: new Map([["cust-1", "none"], ["cust-2", "clear"], ["cust-3", "none"], ["h1", "due"]]),
   haulierOf: new Map([["A", "h1"], ["B", "h1"]]),
+  holidays: [],
   holidaysKnown: true,
   claimsKnown: true,
   ltlWithoutHub: 2,
@@ -54,6 +58,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   auth.role = "manager";
   held();
+  // Jana handles A and D, nobody B; Shipments no longer has C's job.
+  vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: "sA", personInCharge: "Jana@firma.cz", holidayCover: "" }, { id: "sB", personInCharge: "", holidayCover: "" }, { id: "sD", personInCharge: "jana@firma.cz", holidayCover: "" }] } as never);
+  vi.mocked(authClient.usersList).mockResolvedValue({ users: [{ id: "u2", email: "jana@firma.cz", displayName: "Jana", role: "user" }] } as never);
+  vi.mocked(authClient.absencesList).mockResolvedValue({ absences: [{ userEmail: "jana@firma.cz", fromDate: "2026-11-18", toDate: "2026-11-20", coverEmail: null }] } as never);
   vi.mocked(haulierService.list).mockResolvedValue([{ customerId: "h1", hasProfile: true, issues: [{ code: "blocked" }], insuranceValidTo: null, licenceValidTo: null }] as never);
   vi.mocked(haulierOpenWorkRepository.openWorkOf).mockResolvedValue([{}, {}, {}] as never);
   vi.mocked(truckingOutboxRepository.unsentByConsignment).mockResolvedValue([
@@ -79,7 +87,10 @@ describe("the answer", () => {
   it("counts the list tiles by the list's views, and fills the cards and lines", async () => {
     expect(await read()).toMatchObject({
       lists: { pickupToday: 2, pickupNext: 0, onRoad: 0, deliveryToday: 0, atWarehouse: 0, adrSoon: 1, expressSoon: 0 },
-      signals: { noTruck: 1, late: 1 },
+      signals: { noTruck: 1, late: 1, nobody: 1 },
+      peopleKnown: true,
+      // A and D.
+      away: { people: 1, jobs: 2 },
       urgent: { total: 2 },
       // One customer of two consignments, one haulier of two: each company once.
       screening: { customers: 1, hauliers: 1 },
@@ -103,15 +114,36 @@ describe("the answer", () => {
   });
 });
 
+describe("narrowed to a person", () => {
+  it("holds only the consignments of the jobs they handle, on every tile; the company's lines stay whole", async () => {
+    const jana = await read({ person: " Jana@firma.cz " });
+    expect(jana).toMatchObject({ lists: { pickupToday: 1 }, signals: { noTruck: 1, late: 0, nobody: 0 }, urgent: { total: 1, rows: [{ ref: "A", handledBy: "Jana@firma.cz" }] }, hauliers: { blocked: 1 }, away: { people: 1 } });
+    expect((await read({ person: "nobody" })).urgent.rows.map((r) => r.ref)).toEqual(["B"]);
+    expect((await read({ person: "petr@firma.cz" })).urgent.total).toBe(0);
+  });
+
+  it("fails while the jobs' people cannot be read, and the whole page only says so", async () => {
+    vi.mocked(shipments._internalShipmentBasics).mockRejectedValue(new Error("down"));
+    await expect(read({ person: "jana@firma.cz" })).rejects.toMatchObject({ code: "unavailable" });
+    expect(await read()).toMatchObject({ peopleKnown: false, away: null, signals: { nobody: 0 }, urgent: { total: 2, rows: [{ handledBy: null }, { handledBy: null }] }, notKnown: ["who handles the jobs"] });
+  });
+});
+
 describe("a part that cannot be read", () => {
+  it("does not count who is away without the users: a cover who left would pass for one", async () => {
+    vi.mocked(authClient.usersList).mockRejectedValue(new Error("down"));
+    expect(await read()).toMatchObject({ away: null, notKnown: ["who is away"] });
+  });
+
   it("is named and null, and the cards are there", async () => {
     vi.mocked(haulierService.list).mockRejectedValue(new Error("Customer Database down"));
     vi.mocked(truckingOutboxRepository.unsentByConsignment).mockRejectedValue(new Error("down"));
     vi.mocked(goChecklistOf).mockRejectedValue(new Error("down"));
+    vi.mocked(authClient.absencesList).mockRejectedValue(new Error("down"));
     held({ holidaysKnown: false, claimsKnown: false, screenings: new Map([["cust-1", "unread"]]) });
     const cockpit = await read();
-    expect(cockpit).toMatchObject({ hauliers: null, health: null, setupToDo: null, screening: null, claimsKnown: false, urgent: { total: 2 } });
-    expect(cockpit.notKnown).toHaveLength(6);
+    expect(cockpit).toMatchObject({ away: null, hauliers: null, health: null, setupToDo: null, screening: null, claimsKnown: false, urgent: { total: 2 } });
+    expect(cockpit.notKnown).toHaveLength(7);
   });
 
   it("is the whole answer when the consignments themselves cannot be read", async () => {

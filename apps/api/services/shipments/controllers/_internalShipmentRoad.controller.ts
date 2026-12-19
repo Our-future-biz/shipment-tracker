@@ -33,6 +33,22 @@ export const _internalShipmentRoadRetire = api(
   },
 );
 
+interface RoadJobHandledByRequest {
+  shipmentId: string;
+}
+
+/**
+ * Internal API of the trucking service: the user who booked a consignment on a job with nobody in
+ * Handled By becomes its Handled By (roadJob.service nameHandledBy).
+ */
+export const _internalShipmentRoadHandledBy = api(
+  { expose: false, auth: true, method: "POST", path: "/internal/shipments/road/:shipmentId/handled-by" },
+  async ({ shipmentId }: RoadJobHandledByRequest): Promise<void> => {
+    const auth = getAuthData()!;
+    await roadJobService.nameHandledBy(auth.companyID, shipmentId, auth.userID);
+  },
+);
+
 interface RoadJobBasicsRequest {
   ids: string[];
 }

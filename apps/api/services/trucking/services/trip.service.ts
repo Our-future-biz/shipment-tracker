@@ -52,6 +52,7 @@ import { rateService } from "./rate.service";
 import { settingsService } from "./settings.service";
 import { assertVehicleInUse } from "../lib/settingsRules";
 import { deliverDue } from "./truckingOutbox.service";
+import { legEvent } from "../lib/legEvent";
 import { ltlTrips } from "./ltlTrips";
 import { lockJob, lockTripCargo } from "./lockOrder";
 import { keepingConfirmation } from "../lib/orderCopies";
@@ -658,6 +659,8 @@ class TripService {
       await tripRepository.revokeLinks(tx, companyId, trip.id);
       await ltlTrips.settle(tx, actor, row);
       await ltlTrips.refreshStatuses(tx, companyId, [...new Set(legs.map((l) => l.consignmentId))]);
+      // The legs no longer name the trip: its consignments' history says who took them off it, and when.
+      for (const l of legs) await appendEvent(tx, companyId, legEvent(row, l, { by, userId: actor.userID }, "off"));
       await appendEvent(tx, companyId, {
         kind: "trip_cancelled",
         tripId: trip.id,

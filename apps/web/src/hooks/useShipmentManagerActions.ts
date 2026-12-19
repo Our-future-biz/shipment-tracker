@@ -3,6 +3,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
+import { truckingKeys } from "./truckingKeys";
 import { invalidateShipmentDerivedViews } from "@/hooks/useShipments";
 
 export type HandOverResult = interfaces.HandOverResult;
@@ -19,9 +20,10 @@ export type HandOverJobsAnswer = interfaces.HandOverJobsAnswer;
 /** Every answer of Shipments → Managers, whatever its filter (useShipmentsManagersCockpit keys them under this). */
 export const MANAGERS_COCKPIT_KEY = ["shipments-managers-cockpit"] as const;
 
-/** What a manager's action leaves stale: the cockpit, the shipments (lists and a job read on its own), Needs Attention and the tiles. */
+/** What a manager's action leaves stale: the cockpit, Trucking → Managers (it reads the jobs' people), the shipments (lists and a job read on its own), Needs Attention and the tiles. */
 export function invalidateAfterManagerAction(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: MANAGERS_COCKPIT_KEY });
+  queryClient.invalidateQueries({ queryKey: truckingKeys.consignments() });
   queryClient.invalidateQueries({ queryKey: ["shipments"] });
   invalidateShipmentDerivedViews(queryClient);
 }

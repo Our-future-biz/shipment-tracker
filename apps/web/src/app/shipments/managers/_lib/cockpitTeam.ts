@@ -1,22 +1,14 @@
 import type { OpsCockpitFilter, OpsCockpitPerson } from "@/hooks/useShipmentsManagersCockpit";
 import { OPS_MODES, shipmentsManagersHref } from "./cockpitAddress";
-import { NO_NAMES, type PeopleNames } from "@/app/shipments/_lib/personNames";
-import { filterValueOf, isNotUser, personName } from "./cockpitPeople";
+import { shortDay } from "@/components/cockpit/people";
+import { NO_NAMES, personName, type PeopleNames } from "@/lib/personNames";
+import { filterValueOf, isNotUser } from "./cockpitPeople";
 
 // The Team tab of Shipments → Managers: one row per person of the server's `people` - who is named
 // in Handled By on an active job of the mode and direction on screen, the jobs nobody handles, and
 // who only stands in as a Holiday Cover. The rows are in the order the server sends them and the
 // table has no sorting: it says who carries what, it does not rank anybody (Council Outlay 11).
 // A figure the server could not read is null and is shown as "–", never as 0 (D29).
-
-/** A figure of the table: "–" for one that was not read (also for one an older answer does not have). */
-export const teamFigure = (value: number | null | undefined): string => (value === null || value === undefined ? "–" : String(value));
-
-/** "03.11." of a YYYY-MM-DD day; "" for anything else. */
-export function shortDay(day: string | null | undefined): string {
-  const found = /^(\d{4})-(\d{2})-(\d{2})/.exec(day ?? "");
-  return found ? `${found[3]}.${found[2]}.` : "";
-}
 
 /** A person's active jobs by how they travel, the modes with none left out: "Sea 8 · Air 3". */
 export function modeSplit(byMode: Partial<OpsCockpitPerson["byMode"]> | null | undefined): string {

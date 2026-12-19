@@ -1,4 +1,4 @@
-import { NO_NAMES, nameOf, type PeopleNames } from "./personNames";
+import { NO_NAMES, nameOf, type PeopleNames } from "@/lib/personNames";
 
 // Filters the Shipments list takes from its address alone. The page has no control for them: a
 // link sets them (the tiles of Shipments → Managers), so each one shows as a chip over the table,

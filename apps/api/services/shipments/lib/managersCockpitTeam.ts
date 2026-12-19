@@ -1,9 +1,8 @@
 import { addDays, businessDay, businessTime } from "../../../lib/businessDate";
+import { awayCaseOf, awayToday, type AbsenceFact } from "../../../lib/cockpitPeopleRules";
 import { officeMinutesBetween } from "../../../lib/officeHours";
+import { workingDaysSince } from "../../../lib/workingDays";
 import {
-  AWAY_SOON_WORKING_DAYS,
-  HIGH_LOAD_FACTOR,
-  HIGH_LOAD_MIN_PEOPLE,
   MENTION_UNREAD_OFFICE_HOURS,
   MENTION_UNREAD_URGENT_OFFICE_HOURS,
   NOT_TOUCHED_WORKING_DAYS,
@@ -14,7 +13,6 @@ import {
 import type { OpsCockpitJob, OpsSignal } from "./managersCockpit";
 import { waitedWorkingDays } from "./managersCockpitExtra";
 import { personEmail } from "./shipmentEditRule";
-import { workingDaysSince } from "./trackingAttention";
 import { freightKindOf } from "./trackingEvents";
 
 // The operations managers' cockpit (Shipments → Managers, Council Outlay 11, step 3): what a job
@@ -242,41 +240,6 @@ export function notTouchedSignal(job: TeamJob, lastTouch: Date | null, today: st
 
 // ─── D12: Handled By away ──────────────────────────────────────────
 
-/** A user's absence as the cockpit reads it (auth's absences ending today or later). */
-export interface AbsenceFact {
-  /** Who is away, by e-mail (trimmed, lower case). */
-  email: string;
-  /** Prague days, YYYY-MM-DD, both included. */
-  fromDate: string;
-  toDate: string;
-  /** Whether the absence names who covers meanwhile. */
-  hasCover: boolean;
-}
-
-/**
- * The last day of the absence `email` is in today, carried on through any absence of theirs that
- * starts the day after (a holiday followed by sick leave is one time away); null when they are not
- * away today.
- */
-export function awayUntilOf(absences: readonly AbsenceFact[], email: string, today: string): string | null {
-  const own = absences.filter((a) => a.email === email).sort((a, b) => (a.fromDate < b.fromDate ? -1 : 1));
-  const first = own.find((a) => a.fromDate <= today && a.toDate >= today);
-  if (!first) return null;
-  let until = first.toDate;
-  for (const a of own) if (a.fromDate > first.fromDate && a.fromDate <= addDays(until, 1) && a.toDate > until) until = a.toDate;
-  return until;
-}
-
-/** Everybody away today, by e-mail, with the last day they are away. */
-export function awayToday(absences: readonly AbsenceFact[], today: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const email of new Set(absences.map((a) => a.email))) {
-    const until = awayUntilOf(absences, email, today);
-    if (until) out.set(email, until);
-  }
-  return out;
-}
-
 /**
  * A job whose Handled By is away and that has no Holiday Cover: URGENT "Handled By away until dd.mm.,
  * no Holiday Cover" while they are away today (the cover job sets an absence's cover within a quarter
@@ -297,22 +260,19 @@ export function awaySignals(
   holidays: readonly string[],
   userEmails: ReadonlySet<string> | null = null,
 ): TeamSignal[] {
-  const email = personEmail(job.personInCharge);
-  const named = personEmail(job.holidayCover);
-  const cover = named && (!userEmails || userEmails.has(named)) ? named : "";
-  const until = email ? away.get(email) : undefined;
-  if (cover) {
-    const coverUntil = away.get(cover);
-    if (!coverUntil) return [];
-    if (until) return [signal(true, TEAM_RANK.awayNoCover, "away", "details", `Handled By and Holiday Cover away until ${dm(until < coverUntil ? until : coverUntil)}`)];
-    return [signal(false, TEAM_RANK.coverAway, "away", "details", `Holiday Cover away until ${dm(coverUntil)}`)];
+  const found = awayCaseOf(job, absences, away, today, holidays, userEmails);
+  switch (found?.kind) {
+    case "both":
+      return [signal(true, TEAM_RANK.awayNoCover, "away", "details", `Handled By and Holiday Cover away until ${dm(found.until)}`)];
+    case "cover":
+      return [signal(false, TEAM_RANK.coverAway, "away", "details", `Holiday Cover away until ${dm(found.until)}`)];
+    case "uncovered":
+      return [signal(true, TEAM_RANK.awayNoCover, "away", "details", `Handled By away until ${dm(found.until)}, no Holiday Cover`)];
+    case "soon":
+      return [signal(false, TEAM_RANK.awaySoon, "away", "details", `Handled By away from ${dm(found.from)}`)];
+    default:
+      return [];
   }
-  if (!email) return [];
-  if (until) return [signal(true, TEAM_RANK.awayNoCover, "away", "details", `Handled By away until ${dm(until)}, no Holiday Cover`)];
-  const soon = absences
-    .filter((a) => a.email === email && !a.hasCover && a.fromDate > today && workingDaysSince(today, a.fromDate, holidays) <= AWAY_SOON_WORKING_DAYS)
-    .sort((a, b) => (a.fromDate < b.fromDate ? -1 : 1))[0];
-  return soon ? [signal(false, TEAM_RANK.awaySoon, "away", "details", `Handled By away from ${dm(soon.fromDate)}`)] : [];
 }
 
 // ─── Team: since when a Holiday Cover stands ─────────────────────────────
@@ -325,21 +285,6 @@ export function awaySignals(
 export function coverSinceOf(job: Pick<TeamJob, "holidayCover" | "createdAt">, changedAt: Date | null): string | null {
   if (!personEmail(job.holidayCover)) return null;
   return businessDay(changedAt ?? job.createdAt);
-}
-
-// ─── Team: a load that stands out ───────────────────────────────────
-
-/**
- * The number of active jobs above which a person carries a high load: HIGH_LOAD_FACTOR times the
- * median of the people with at least one active job. Null with fewer than HIGH_LOAD_MIN_PEOPLE
- * such people: among two, one is always "above the other". `active`: each person's active jobs.
- */
-export function highLoadAbove(active: readonly number[]): number | null {
-  const loads = active.filter((n) => n > 0).sort((a, b) => a - b);
-  if (loads.length < HIGH_LOAD_MIN_PEOPLE) return null;
-  const mid = Math.floor(loads.length / 2);
-  const median = loads.length % 2 ? loads[mid]! : (loads[mid - 1]! + loads[mid]!) / 2;
-  return median * HIGH_LOAD_FACTOR;
 }
 
 // ─── What the cockpit is handed ───────────────────────────────────

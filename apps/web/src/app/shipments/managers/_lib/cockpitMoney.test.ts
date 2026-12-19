@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OpsMoneyPerson, OpsMoneyRow, OpsMoneyTiles, ShipmentsManagersMoney } from "@/hooks/useShipmentsManagersMoney";
-import { namesOf } from "@/app/shipments/_lib/personNames";
+import { namesOf } from "@/lib/personNames";
 import { handledByOf, tabOf } from "./cockpitAddress";
 import {
   MONEY_CAPPED,

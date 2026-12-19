@@ -1,5 +1,6 @@
 import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import { cockpitCard, rankRow, type CockpitSignal, type RankedRow } from "../../../lib/cockpit";
+import { workingDaysSince } from "../../../lib/workingDays";
 import type {
   OperationsMoney,
   OperationsMoneyJob,
@@ -39,7 +40,6 @@ import {
 import { byActiveThenEmail, handledByFilter, inDirection, inMode, isHandledBy, isOfReports, isUnbilledArrival, modeOf, unbilledTaxDate, type OpsCockpitJob } from "./managersCockpit";
 import { waitedWorkingDays } from "./managersCockpitExtra";
 import { personEmail } from "./shipmentEditRule";
-import { workingDaysSince } from "./trackingAttention";
 import { TAX_DATE_LATE_DAYS } from "./trackingThresholds";
 
 // The Money tab of Shipments → Managers (Council Outlay 11, step 4: D15, D24-D27): what the money

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { OpsCockpitPerson } from "@/hooks/useShipmentsManagersCockpit";
-import { namesOf } from "@/app/shipments/_lib/personNames";
+import { namesOf, personName } from "@/lib/personNames";
 import { EVERYONE } from "./cockpitAddress";
-import { filterValueOf, handledByOptions, isNotUser, personFigures, personName, teamOf } from "./cockpitPeople";
+import { filterValueOf, handledByOptions, isNotUser, personFigures, teamOf } from "./cockpitPeople";
 
 const person = (handledBy: string, over: Partial<OpsCockpitPerson> = {}): OpsCockpitPerson => ({
   handledBy,

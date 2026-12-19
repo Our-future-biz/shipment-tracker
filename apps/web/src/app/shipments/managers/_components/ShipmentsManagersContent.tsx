@@ -29,12 +29,14 @@ import { useSellingAmountRequests } from "@/hooks/useSellingAmountRequests";
 import { useShipmentsManagersMoney } from "@/hooks/useShipmentsManagersMoney";
 import { SellingAmountRequests } from "@/app/sales/managers/_components/SellingAmountRequests";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { HAND_OVER_MAX_JOBS, type CutoffKey } from "@/lib/managerActions";
+import { HAND_OVER_MAX_JOBS, handOverToast, nudgeToast, type ActionToast, type CutoffKey } from "@/lib/managerActions";
 import { useToast } from "@/lib/toast";
-import { usePeopleNames } from "@/app/shipments/_lib/usePeopleNames";
+import { PersonText } from "@/components/cockpit/PeopleParts";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
+import { personName } from "@/lib/personNames";
 import { BTN_PRIMARY, BTN_SM, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
 import { approvalsBadge } from "../_lib/approvalsBadge";
-import { cutoffsToast, handOverJob, handOverToast, hasActions, nudgeToast, type ActionToast, type CutoffsChange } from "../_lib/cockpitActions";
+import { cutoffsToast, handOverJob, hasActions, type CutoffsChange } from "../_lib/cockpitActions";
 import {
   EVERYONE,
   LIST_TILES,
@@ -56,18 +58,18 @@ import {
 } from "../_lib/cockpitAddress";
 import { HANDOVER_HINT, HANDOVER_LABEL, HANDOVER_NOT_KNOWN, handoverParts, type HandoverFigure } from "../_lib/cockpitHandover";
 import { MONEY_LOAD_FAILED, moneyHandledByOptions, moneySignalOf } from "../_lib/cockpitMoney";
-import { filterValueOf, handledByOptions, isNotUser, personFigures, personName, teamOf } from "../_lib/cockpitPeople";
+import { filterValueOf, handledByOptions, isNotUser, personFigures, teamOf } from "../_lib/cockpitPeople";
 import { SIGNAL_FAMILIES, cardWithSignal, figureText, loadFailedText, serverCard, signalFigure, signalOf, type ShownList, type SignalFamily } from "../_lib/cockpitSignals";
 import { ApprovalLinks } from "./ApprovalLinks";
 import { AuditLine } from "./AuditLine";
 import { ClaimTimeLimitsPanel } from "./ClaimTimeLimitsPanel";
-import { PersonText, dash, modeChip } from "./CockpitParts";
+import { dash, modeChip } from "./CockpitParts";
 import { CustomsOfficeApprovals } from "./CustomsOfficeApprovals";
 import { DismissCutoffDialog } from "./DismissCutoffDialog";
-import { HandOverDialog } from "./HandOverDialog";
+import { HandOverDialog } from "@/components/cockpit/HandOverDialog";
 import { JobsDialog } from "./JobsDialog";
 import { MoneyTab } from "./MoneyTab";
-import { NudgeDialog } from "./NudgeDialog";
+import { NudgeDialog } from "@/components/cockpit/NudgeDialog";
 import { PersonHandOverDialog } from "./PersonHandOverDialog";
 import { ReleaseRequestApprovals, useReleaseRequestApprovals } from "./ReleaseRequestApprovals";
 import { RowMenu } from "./RowMenu";

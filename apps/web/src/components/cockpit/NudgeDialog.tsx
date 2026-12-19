@@ -7,8 +7,8 @@ import { useNudge, type NudgeResult } from "@/hooks/useShipmentManagerActions";
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { nextWorkingDay, NUDGE_MAX_TEXT, nudgeProblem, nudgeToldText } from "@/lib/managerActions";
-import { nameOf } from "@/app/shipments/_lib/personNames";
-import { usePeopleNames } from "@/app/shipments/_lib/usePeopleNames";
+import { nameOf } from "@/lib/personNames";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { BTN, BTN_PRIMARY, HINT, LABEL_TEXT, REF } from "@/styles/ui";
 
 // A manager's nudge (Council Outlay 11, D17): a to-do on the job with a due date, and a line in the job's chat

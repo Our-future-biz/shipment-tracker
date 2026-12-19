@@ -55,3 +55,9 @@ export function personShown(value: string | null | undefined, names: PeopleNames
   const name = nameOf(person, names);
   return { text: when ? `${name} — ${when}` : name, email };
 }
+
+/**
+ * How a person is called: their name when they are a user who has one (user council x4), else the
+ * e-mail as Handled By stores it.
+ */
+export const personName = (handledBy: string, names: PeopleNames = NO_NAMES): string => nameOf(handledBy, names) || "Nobody";

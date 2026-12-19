@@ -3,8 +3,8 @@ import type { MoneyAmount, OpsMoneyPerson, OpsMoneyTiles, ShipmentsManagersMoney
 import { salesManagersHref } from "@/app/sales/_lib/tabs";
 import { formatAmount } from "@/lib/money";
 import { EVERYONE, NOBODY, shipmentsManagersHref } from "./cockpitAddress";
-import { NO_NAMES, type PeopleNames } from "@/app/shipments/_lib/personNames";
-import { filterValueOf, isNotUser, personName } from "./cockpitPeople";
+import { NO_NAMES, personName, type PeopleNames } from "@/lib/personNames";
+import { filterValueOf, isNotUser } from "./cockpitPeople";
 import { notKnownText } from "@/components/cockpit/signals";
 import { cardWithSignal, familyOf, type ShownList, type SignalFamily, type SignalFigure } from "./cockpitSignals";
 

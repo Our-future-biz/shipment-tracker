@@ -1,7 +1,7 @@
-import { and, desc, eq, gte, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, max, or, sql, type SQL } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import type { TruckingAuditKey } from "../interfaces/managers.interfaces";
-import { truckingConsignmentTable, truckingTripTable } from "../schemas/truckingConsignment.schema";
+import { truckingConsignmentTable, truckingLegTable, truckingTripTable } from "../schemas/truckingConsignment.schema";
 import { truckingEventTable, type NewTruckingEventRecord, type TruckingEventKind, type TruckingEventPayload } from "../schemas/truckingEvent.schema";
 
 /** An event to append, without the company (the repository that writes it adds it). */
@@ -79,6 +79,36 @@ export async function priceChangesAfterOrder(companyId: string, since: Date) {
     .from(e)
     .where(and(eq(e.companyId, companyId), gte(e.at, since), priceChanged))
     .orderBy(desc(e.at), desc(e.id));
+}
+
+/**
+ * When one of the company's users last changed each consignment, or a trip it is or was on (Trucking → Managers, "Not
+ * touched"). What a haulier or the app did by itself names no user and is no touch. One nobody changed is left out.
+ */
+export async function lastTouched(companyId: string, consignmentIds: readonly string[]): Promise<Map<string, Date>> {
+  if (!consignmentIds.length) return new Map();
+  const ids = [...consignmentIds];
+  const l = truckingLegTable;
+  const at = max(e.at);
+  const [own, onTrip] = await Promise.all([
+    db
+      .select({ id: e.consignmentId, at })
+      .from(e)
+      .where(and(eq(e.companyId, companyId), inArray(e.consignmentId, ids), isNotNull(e.byUserId)))
+      .groupBy(e.consignmentId),
+    // Every truck has a leg, an FTL's too; one taken off a trip keeps its deleted leg.
+    db
+      .select({ id: l.consignmentId, at })
+      .from(l)
+      .innerJoin(e, and(eq(e.companyId, l.companyId), eq(e.tripId, l.tripId)))
+      .where(and(eq(l.companyId, companyId), inArray(l.consignmentId, ids), isNotNull(e.byUserId)))
+      .groupBy(l.consignmentId),
+  ]);
+  const last = new Map<string, Date>();
+  for (const r of [...own, ...onTrip]) {
+    if (r.id && r.at && r.at > (last.get(r.id) ?? new Date(0))) last.set(r.id, r.at);
+  }
+  return last;
 }
 
 /** The managers' answers since `since`, newest first (at most 200); with `userId`, those this user is told of. */

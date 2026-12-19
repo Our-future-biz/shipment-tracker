@@ -6,7 +6,7 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ auth: { usersList: vi.fn() } }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: { getByIdForCompany: vi.fn(), basicsByIds: vi.fn() } }));
 vi.mock("../../services/shipment.service", () => ({
-  shipmentService: { create: vi.fn(async () => ({ shipment: { id: "s1", jobNumber: "CZ00000099" } })), softDelete: vi.fn() },
+  shipmentService: { create: vi.fn(async () => ({ shipment: { id: "s1", jobNumber: "CZ00000099" } })), softDelete: vi.fn(), update: vi.fn() },
 }));
 
 import { auth } from "~encore/clients";
@@ -152,5 +152,37 @@ describe("the basics of jobs", () => {
     vi.mocked(shipmentRepository.basicsByIds).mockResolvedValue([row]);
     await expect(roadJobService.basics(COMPANY, [JOB, JOB, "no id"])).resolves.toEqual([row]);
     expect(shipmentRepository.basicsByIds).toHaveBeenCalledWith(COMPANY, [JOB]);
+  });
+});
+
+describe("the booker on a job nobody handles (Council Outlay 16, D18)", () => {
+  const JANA = "00000000-0000-0000-0000-0000000000a1";
+  const JOB = "00000000-0000-0000-0000-0000000000b1";
+  const job = (personInCharge: string) => vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValue({ id: JOB, personInCharge } as never);
+
+  beforeEach(() => {
+    vi.mocked(auth.usersList).mockResolvedValue({ users: [{ id: JANA, email: "Jana@Firma.cz", displayName: "Jana Nováková" }] } as never);
+  });
+
+  it("becomes its Handled By, only while it is still nobody when it is written", async () => {
+    job("");
+    await roadJobService.nameHandledBy("company", JOB, JANA);
+    const [id, company, data, by, role, , stillHolds] = vi.mocked(shipmentService.update).mock.calls[0]!;
+    expect([id, company, data, by, role]).toEqual([JOB, "company", { personInCharge: "jana@firma.cz" }, JANA, undefined]);
+    expect(() => stillHolds!({ personInCharge: "" } as never)).not.toThrow();
+    expect(() => stillHolds!({ personInCharge: "petr@firma.cz" } as never)).toThrow(expect.objectContaining({ code: "aborted" }));
+  });
+
+  it("replaces nobody, and somebody who is no user of the company is not named", async () => {
+    job("petr@firma.cz");
+    await roadJobService.nameHandledBy("company", JOB, JANA);
+    job("");
+    await roadJobService.nameHandledBy("company", JOB, "00000000-0000-0000-0000-0000000000a9");
+    expect(shipmentService.update).not.toHaveBeenCalled();
+  });
+
+  it("is refused for a job that is not the company's", async () => {
+    vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValue(undefined as never);
+    await expect(roadJobService.nameHandledBy("company", JOB, JANA)).rejects.toMatchObject({ code: "not_found" });
   });
 });

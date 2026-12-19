@@ -11,6 +11,8 @@ interface TruckingManagersCockpitRequest {
   scope?: Query<string>;
   /** A signal tile: the two cards hold only its rows. The tiles are counted as without it. */
   signal?: Query<string>;
+  /** Only the consignments of the jobs this e-mail is the Handled By of; "nobody" for those nobody handles */
+  person?: Query<string>;
 }
 
 const SCOPES: readonly ConsignmentScope[] = ["FTL", "LTL"];
@@ -27,10 +29,10 @@ function oneOf<T extends string>(name: string, values: readonly T[], asked: stri
 // today. Read only; for superadmins, admins and managers. The page asks every minute.
 export const truckingManagersCockpit = api(
   { expose: true, auth: true, method: "GET", path: "/trucking/managers-cockpit" },
-  async ({ scope, signal }: TruckingManagersCockpitRequest): Promise<{ cockpit: TruckingManagersCockpit }> => {
+  async ({ scope, signal, person }: TruckingManagersCockpitRequest): Promise<{ cockpit: TruckingManagersCockpit }> => {
     const actor = requireRole();
     requireManager(actor.role, "open Trucking → Managers");
-    const narrowed = { scope: oneOf("scope", SCOPES, scope), signal: oneOf<TruckingCockpitSignal>("signal", COCKPIT_SIGNALS, signal) ?? null };
+    const narrowed = { scope: oneOf("scope", SCOPES, scope), signal: oneOf<TruckingCockpitSignal>("signal", COCKPIT_SIGNALS, signal) ?? null, person: person?.trim().toLowerCase() || null };
     return { cockpit: await truckingManagersCockpitService.cockpit(actor, narrowed) };
   },
 );

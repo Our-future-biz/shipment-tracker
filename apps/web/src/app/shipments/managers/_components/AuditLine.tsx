@@ -15,8 +15,8 @@ import { EMPTY, HINT, LINK, MODAL_TITLE, REF } from "@/styles/ui";
 import { cutoffsToast } from "../_lib/cockpitActions";
 import { auditFigures, auditLabel, auditLineLabel, auditListNote, auditListRows, offersTakeBack, type AuditListRow } from "../_lib/cockpitAudit";
 import { DismissCutoffDialog } from "./DismissCutoffDialog";
-import { emailBehind, nameOf, type PeopleNames } from "@/app/shipments/_lib/personNames";
-import { usePeopleNames } from "@/app/shipments/_lib/usePeopleNames";
+import { emailBehind, nameOf, type PeopleNames } from "@/lib/personNames";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 
 const dash = <span className={EMPTY}>—</span>;
 

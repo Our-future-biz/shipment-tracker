@@ -15,6 +15,7 @@ const family = (key: TruckingCockpitSignal, label: string, hint: string): Signal
 
 /** The signal tiles, in the order the work goes: a truck, the pick-up, the delivery, the papers, the money. */
 export const SIGNAL_FAMILIES: readonly SignalFamily[] = [
+  family("nobody", "Nobody handles it", "The consignment is in work and its road job has nobody in Handled By: nobody is nudged, and it is on nobody's row of the Team tab. Hand the job over from the row"),
   family("noTruck", "No trip or order to do", "The pick-up is due and there is no trip, its transport order has not gone out or cannot (dangerous goods), or the order changed after it was sent; LTL goods at our warehouse with no onward trip"),
   family("haulier", "Haulier not confirmed", "The transport order is sent and the haulier has not confirmed it, or rejected it"),
   family("notPickedUp", "Not picked up", "The pick-up time or day has passed and the goods are not loaded, or the haulier did not come"),
@@ -32,14 +33,16 @@ export const SIGNAL_FAMILIES: readonly SignalFamily[] = [
  * A signal tile's figure. "To approve" counts the sanctions matches too, and "Failed or exception" the jobs' cargo
  * claims: while those are not read the figure is the least there is ("3+"), and none is not known ("–"), never 0.
  */
-export function signalFigure(key: TruckingCockpitSignal, cockpit: Pick<TruckingManagersCockpit, "signals" | "screening" | "claimsKnown">): { value: string; notKnown?: string } {
+export function signalFigure(key: TruckingCockpitSignal, cockpit: Pick<TruckingManagersCockpit, "signals" | "screening" | "claimsKnown" | "peopleKnown">): { value: string; notKnown?: string } {
   const count = cockpit.signals[key];
   const notKnown =
     key === "toApprove" && !cockpit.screening
       ? "The sanctions screening could not be read: a match is not counted"
       : key === "exceptions" && !cockpit.claimsKnown
         ? "The cargo claims of the jobs could not be read: they are not counted"
-        : undefined;
+        : key === "nobody" && !cockpit.peopleKnown
+          ? "Who handles the jobs could not be read"
+          : undefined;
   return notKnown ? { value: count ? `${count}+` : "–", notKnown } : { value: String(count) };
 }
 
@@ -49,16 +52,21 @@ export const scopeOf = (param: string | null): TruckingCockpitScope | null => SC
 /** The tile ?signal= names; null for none, or an unknown one. */
 export const signalOf = (param: string | null): SignalFamily | null => SIGNAL_FAMILIES.find((f) => f.key === param) ?? null;
 
-export type ManagersTab = "cockpit" | "approvals" | "money" | "hauliers";
-const MANAGERS_TABS: readonly ManagersTab[] = ["cockpit", "approvals", "money", "hauliers"];
+export type ManagersTab = "cockpit" | "approvals" | "team" | "money" | "hauliers";
+const MANAGERS_TABS: readonly ManagersTab[] = ["cockpit", "approvals", "team", "money", "hauliers"];
 /** The tab ?tab= names; the Cockpit for none, or an unknown one. */
 export const managersTabOf = (param: string | null): ManagersTab => MANAGERS_TABS.find((t) => t === param) ?? "cockpit";
 
-/** The signal is one of the tab's own. */
-export function managersHref({ tab = "cockpit", scope, signal }: { tab?: ManagersTab; scope: TruckingCockpitScope | null; signal: TruckingCockpitSignal | TruckingMoneySignal | TruckingHaulierSignal | null }): string {
+/** The person ?person= narrows the Cockpit to: an e-mail, or NOBODY for the jobs nobody handles. */
+export const NOBODY = "nobody";
+export const personOf = (param: string | null): string | null => param?.trim().toLowerCase() || null;
+
+/** The signal is one of the tab's own; the person is the Cockpit's. */
+export function managersHref({ tab = "cockpit", scope, signal, person = null }: { tab?: ManagersTab; scope: TruckingCockpitScope | null; person?: string | null; signal: TruckingCockpitSignal | TruckingMoneySignal | TruckingHaulierSignal | null }): string {
   const params = new URLSearchParams();
   if (tab !== "cockpit") params.set("tab", tab);
   if (scope) params.set("scope", scope);
+  if (person) params.set("person", person);
   if (signal) params.set("signal", signal);
   const search = params.toString();
   return `/trucking/managers${search ? `?${search}` : ""}`;
@@ -80,8 +88,9 @@ export const LIST_TILES: readonly { key: ListTile; label: string; hint: string }
 /** The Consignments list at a view, of the scope the page shows. */
 export const listHref = (view: ConsignmentView, scope: TruckingCockpitScope | null): string => `/trucking?view=${view}${scope ? `&scope=${scope}` : ""}`;
 
-/** A card in the words of what it shows: narrowed to a signal, "nothing urgent" would be more than is known. */
-export function cardShown(card: CockpitCardDef, key: CockpitCardKey, signal: CockpitSignalFamily | null, thing = "consignment"): CockpitCardDef {
-  if (!signal) return card;
-  return { ...card, empty: `No ${key.toUpperCase()} ${thing} with this signal.`, dialog: `${card.dialog} · ${showingLabel(signal)}` };
+/** A card in the words of what it shows: narrowed to a signal or a person, "nothing urgent" would be more than is known. `who`: the person's name. */
+export function cardShown(card: CockpitCardDef, key: CockpitCardKey, signal: CockpitSignalFamily | null, thing = "consignment", who: string | null = null): CockpitCardDef {
+  if (!signal && !who) return card;
+  const empty = `No ${key.toUpperCase()} ${thing}${who ? ` of ${who === "Nobody" ? "a job nobody handles" : who}` : ""}${signal ? " with this signal" : ""}.`;
+  return { ...card, empty, dialog: [card.dialog, who, signal && showingLabel(signal)].filter(Boolean).join(" · ") };
 }

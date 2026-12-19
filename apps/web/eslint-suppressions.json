@@ -276,7 +276,7 @@
   },
   "src/app/master-jobs/_components/MblDetailsTab.tsx": {
     "import/no-restricted-paths": {
-      "count": 8
+      "count": 6
     }
   },
   "src/app/platform/companies/[companyId]/page.tsx": {

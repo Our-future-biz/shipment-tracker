@@ -70,6 +70,13 @@ export function workingDaysAfter(from: string, to: string): number {
   return n;
 }
 
+/** workingDaysAfter, less the `extraHolidays` that fell on a working day in between. */
+export function workingDaysSince(from: string, to: string, extraHolidays: readonly string[] = []): number {
+  const worked = workingDaysAfter(from, to);
+  if (extraHolidays.length === 0) return worked;
+  return worked - new Set(extraHolidays.filter((h) => h > from && h <= to && isWorkingDay(h))).size;
+}
+
 /** A weekday that is neither a Czech public holiday nor one of `extraHolidays`. */
 export function isWorkingDay(date: string, extraHolidays: readonly string[] = []): boolean {
   return !isWeekend(date) && !isCzechHoliday(date) && !extraHolidays.includes(date);

@@ -6,7 +6,7 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
   customers: { customerGet: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) },
-  shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn(), _internalShipmentRoadRetire: vi.fn(), _internalTruckingCargoClaims: vi.fn(async () => ({ claims: [] })) },
+  shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn(), _internalShipmentRoadRetire: vi.fn(), _internalShipmentRoadHandledBy: vi.fn(), _internalTruckingCargoClaims: vi.fn(async () => ({ claims: [] })) },
   quotes: { salesQuoteGet: vi.fn() },
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
   // The warehouse's exceptions of a job (none, unless a test says so).
@@ -232,6 +232,18 @@ describe("create and price sources", () => {
 
   it("books a consignment on a job opened long before: no cut-over day refuses an old job", async () => {
     vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: SHIPMENT, jobNumber: "CZ00000042", customerId: CUSTOMER, createdAt: "2020-01-01T10:00:00.000Z" }] } as never);
+    await expect(consignmentService.create(user, input())).resolves.toMatchObject({ jobNumber: "CZ00000042" });
+  });
+
+  it("names the booker on a job nobody handles, and books all the same when that fails (Council Outlay 16, D18)", async () => {
+    const job = (personInCharge: string) => vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: SHIPMENT, jobNumber: "CZ00000042", customerId: CUSTOMER, personInCharge }] } as never);
+    job("jana@firma.cz");
+    await consignmentService.create(user, input());
+    expect(shipments._internalShipmentRoadHandledBy).not.toHaveBeenCalled();
+    job("");
+    await consignmentService.create(user, input());
+    expect(shipments._internalShipmentRoadHandledBy).toHaveBeenCalledExactlyOnceWith({ shipmentId: SHIPMENT });
+    vi.mocked(shipments._internalShipmentRoadHandledBy).mockRejectedValueOnce(new Error("down"));
     await expect(consignmentService.create(user, input())).resolves.toMatchObject({ jobNumber: "CZ00000042" });
   });
 

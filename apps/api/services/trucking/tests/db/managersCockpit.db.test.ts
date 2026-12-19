@@ -6,7 +6,9 @@ import { truckingExceptionTable, type NewTruckingExceptionRecord } from "../../s
 import { consignmentRepository } from "../../repositories/consignment.repository";
 import { haulierOpenWorkRepository } from "../../repositories/haulierOpenWork.repository";
 import { truckingOutboxRepository } from "../../repositories/truckingOutbox.repository";
-import { truckingConsignmentTable, truckingTripTable, type NewTruckingConsignmentRecord, type NewTruckingTripRecord } from "../../schemas/truckingConsignment.schema";
+import { lastTouched } from "../../repositories/event.repository";
+import { truckingEventTable } from "../../schemas/truckingEvent.schema";
+import { truckingConsignmentTable, truckingLegTable, truckingTripTable, type NewTruckingConsignmentRecord, type NewTruckingTripRecord } from "../../schemas/truckingConsignment.schema";
 import { truckingOutboxTable, type NewTruckingOutboxRecord } from "../../schemas/truckingOutbox.schema";
 
 // What only the database proves of Trucking → Managers (Council Outlay 16, step 2): the FTL / LTL filter, the updates
@@ -120,5 +122,34 @@ describe("the waiting times recorded and the consignments of a job's claim", () 
     await raise(company, b.id, { kind: "DAMAGE", jobClaimId: byHand });
     expect(await exceptionRepository.waitingCounts(company, [a.id, b.id, foreign.id])).toEqual(new Map([[a.id, 2]]));
     expect(await exceptionRepository.consignmentsOfClaims(company, [claimId, byHand])).toEqual(new Map([[claimId, new Set([b.id])]]));
+  });
+});
+
+describe("when one of ours last changed a consignment", () => {
+  it("is the newest of its own events and those of every trip it was on: not a haulier's, the app's or another company's", async () => {
+    const [company, other] = [randomUUID(), randomUUID()];
+    const [own, onTrip, quiet, foreign] = [await consignment(company), await consignment(company), await consignment(company), await consignment(other)];
+    const [trip] = await db
+      .insert(truckingTripTable)
+      .values({ companyId: company, ref: `LCZ2095${String(++seq).padStart(6, "0")}`, haulierCustomerId: randomUUID(), haulierName: "Bravo", plannedPickupDate: "2026-12-14" })
+      .returning();
+    // Taken off the trip since: its leg is deleted, and who planned it did touch it.
+    await db.insert(truckingLegTable).values({ companyId: company, consignmentId: onTrip.id, tripId: trip!.id, status: "PLANNED", deletedAt: new Date() });
+    const event = (day: string, about: { consignmentId?: string; tripId?: string }, over: object = {}) =>
+      db.insert(truckingEventTable).values({ companyId: company, kind: "consignment_updated", byUserId: randomUUID(), at: new Date(`${day}T08:00:00Z`), payload: { changes: {} }, ...about, ...over });
+    await event("2026-12-01", { consignmentId: own.id });
+    await event("2026-12-03", { consignmentId: own.id });
+    await event("2026-12-09", { consignmentId: own.id }, { byUserId: null });
+    await event("2026-12-02", { consignmentId: onTrip.id });
+    await event("2026-12-04", { tripId: trip!.id }, { kind: "trip_updated" });
+    await event("2026-12-09", { consignmentId: quiet.id }, { byUserId: null });
+    await event("2026-12-05", { consignmentId: foreign.id }, { companyId: other });
+    expect(await lastTouched(company, [own.id, onTrip.id, quiet.id, foreign.id])).toEqual(
+      new Map([
+        [own.id, new Date("2026-12-03T08:00:00Z")],
+        [onTrip.id, new Date("2026-12-04T08:00:00Z")],
+      ]),
+    );
+    expect(await lastTouched(company, [])).toEqual(new Map());
   });
 });

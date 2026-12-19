@@ -4,6 +4,7 @@
 // work on shipments that aren't theirs, so their own fields stay open to every user. The same list
 // is in the web's lib/shipmentEditRule, which makes the screens read-only to match.
 
+import { personEmail } from "../../../lib/cockpitPeopleRules";
 import { isCreditApproved } from "./fieldDefaults";
 import { dayOf } from "./warehouseFence";
 
@@ -110,8 +111,7 @@ export function blDateRefusal(label: string, day: string, stored: string | null 
   return `${label} can't be a day still to come: it says when it happened (today is ${shownDay(today)})`;
 }
 
-// A person is kept by e-mail; an old value may carry a name after it ("a@b.cz — Name").
-export const personEmail = (value: string | null | undefined) => (value ?? "").split(" — ")[0]!.trim().toLowerCase();
+export { personEmail };
 
 type People = { personInCharge?: string | null; holidayCover?: string | null };
 

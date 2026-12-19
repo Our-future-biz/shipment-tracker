@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { useUsers } from "@/hooks/useUsers";
-import { NO_NAMES, namesOf, type PeopleNames } from "./personNames";
+import { NO_NAMES, namesOf, type PeopleNames } from "@/lib/personNames";
 
 /** The company's users' names by e-mail, from the list the user pickers already read (one request, cached). */
 export function usePeopleNames(): PeopleNames {

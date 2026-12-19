@@ -4,7 +4,7 @@
 
 import { isDeliveryDated } from "../../../lib/deliveryDated";
 import { addDays } from "../../../lib/businessDate";
-import { isWorkingDay, workingDaysAfter } from "../../../lib/workingDays";
+import { workingDaysSince } from "../../../lib/workingDays";
 import type { TrackingAttentionFlag } from "../interfaces/interfaces";
 import { toldDifferences } from "./customerNotice";
 import type { DetentionClock } from "./detentionClock";
@@ -72,16 +72,6 @@ export const DEFAULT_ATTENTION_RULES: AttentionRules = {
   noEventAfterDays: NO_EVENT_AFTER_DAYS,
   extraHolidays: [],
 };
-
-/**
- * Working days after `from` up to and including `to`, as lib/workingDays counts them, less the
- * `extraHolidays` that fell on a working day in between. With none it is workingDaysAfter itself.
- */
-export function workingDaysSince(from: string, to: string, extraHolidays: readonly string[] = []): number {
-  const worked = workingDaysAfter(from, to);
-  if (extraHolidays.length === 0) return worked;
-  return worked - new Set(extraHolidays.filter((h) => h > from && h <= to && isWorkingDay(h))).size;
-}
 
 const czDay = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);

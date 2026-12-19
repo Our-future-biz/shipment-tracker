@@ -7,22 +7,31 @@ import type { ColumnsType } from "antd/es/table";
 import { Pill } from "@/components/Pill";
 import { PillTabs } from "@/components/SectionCard";
 import { CockpitCard, CockpitDialog, cockpitCards, type CockpitCardKey } from "@/components/cockpit/CockpitCard";
-import { PRAGUE_TIME, SignalChip, SignalTile, TileGroup, tagList } from "@/components/cockpit/CockpitSignals";
+import { FilterChip, PRAGUE_TIME, ShowingOnly, SignalTile, TileGroup, tagList } from "@/components/cockpit/CockpitSignals";
 import { CockpitTiles, tileValue } from "@/components/cockpit/CockpitTiles";
-import { CARD_TAG_LIMIT } from "@/components/cockpit/signals";
+import { HandOverDialog } from "@/components/cockpit/HandOverDialog";
+import { NudgeDialog } from "@/components/cockpit/NudgeDialog";
+import { PersonText } from "@/components/cockpit/PeopleParts";
+import { CARD_TAG_LIMIT, showingLabel } from "@/components/cockpit/signals";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { useTruckingManagersCockpit, type TruckingCockpitRow } from "@/hooks/useTruckingManagersCockpit";
 import { formatDate } from "@/lib/date";
+import { handOverToast, nudgeToast, type ActionToast } from "@/lib/managerActions";
+import { personName } from "@/lib/personNames";
+import { useToast } from "@/lib/toast";
 import { LINK, REF } from "@/styles/ui";
 import { TruckingStatusChip } from "../../_components/TruckingStatusChip";
 import { CONSIGNMENT_STATUS_CHIP, consignmentHref } from "../../_lib/consignments";
 import { dash } from "../../_lib/format";
-import { LIST_TILES, SIGNAL_FAMILIES, cardShown, listHref, managersHref, scopeOf, signalFigure, signalOf, type SignalFamily } from "../_lib/cockpit";
+import { LIST_TILES, NOBODY, SIGNAL_FAMILIES, cardShown, listHref, managersHref, personOf, scopeOf, signalFigure, signalOf, type SignalFamily } from "../_lib/cockpit";
 import { CockpitNotes, HubMissing } from "./CockpitNotes";
+import { JobMenu, type RowWithPeople } from "./JobMenu";
 
 // Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2): what Trucking needs from a manager today. Tiles over the
 // consignments in work, then those that need someone in two cards, the same anatomy as the Sales, Warehouse
 // and Shipments cockpits. The server works it out with the rules of the Consignments list's "Needs
-// attention", so the two never disagree. Nothing is changed from here: a row opens its consignment.
+// attention", so the two never disagree. A row opens its consignment; from its menu the job is handed over, or whoever
+// handles it nudged, in Shipments (step 8). The Team tab narrows the page to a person.
 
 const CARDS = cockpitCards("consignments", "Nothing urgent in Trucking.", undefined, {
   urgent: "today or passed",
@@ -57,7 +66,14 @@ const statusChips = (r: TruckingCockpitRow) => (
   </span>
 );
 
-const cardColumns = (signal: SignalFamily | null): ColumnsType<TruckingCockpitRow> => [
+/** A row's "⋯". */
+type MenuOf = (r: TruckingCockpitRow) => React.ReactNode;
+const MENU_TITLE = <span className="sr-only">Actions</span>;
+
+/** Who handles the job; nothing when the job could not be read. */
+const handledBy = (r: TruckingCockpitRow) => (r.handledBy === null ? null : <PersonText value={r.handledBy.trim()} />);
+
+const cardColumns = (signal: SignalFamily | null, menu: MenuOf): ColumnsType<TruckingCockpitRow> => [
   {
     title: "Consignment",
     key: "ref",
@@ -77,14 +93,17 @@ const cardColumns = (signal: SignalFamily | null): ColumnsType<TruckingCockpitRo
       <div className="flex flex-col gap-1 min-w-0">
         {tagList(r, signal, CARD_TAG_LIMIT)}
         <div className="text-[12px] text-slate-500 truncate">
+          {/* First: the line is cut at the card's edge. Nobody has a tag of its own. */}
+          {!!r.handledBy?.trim() && <>{handledBy(r)} · </>}
           {[r.customer, r.haulier, `pick-up ${formatDate(r.pickupDate)}`].filter(Boolean).join(" · ")}
         </div>
       </div>
     ),
   },
+  { title: MENU_TITLE, key: "menu", width: 48, align: "right", render: (_: unknown, r) => menu(r) },
 ];
 
-const dialogColumns = (signal: SignalFamily | null): ColumnsType<TruckingCockpitRow> => [
+const dialogColumns = (signal: SignalFamily | null, menu: MenuOf): ColumnsType<TruckingCockpitRow> => [
   {
     title: "Consignment",
     key: "ref",
@@ -98,27 +117,36 @@ const dialogColumns = (signal: SignalFamily | null): ColumnsType<TruckingCockpit
   },
   { title: "Status", key: "status", width: 160, render: (_: unknown, r) => statusChips(r) },
   { title: "Customer", dataIndex: "customer", width: 150, render: (v: string) => v || dash },
+  { title: "Handled By", key: "handledBy", width: 140, render: (_: unknown, r) => handledBy(r) ?? dash },
   { title: "Haulier", dataIndex: "haulier", width: 150, render: (v: string) => v || dash },
   { title: "Pick-up", dataIndex: "pickupDate", width: 95, render: (v: string) => formatDate(v) },
   { title: "Promised", dataIndex: "promisedDate", width: 95, render: (v: string | null) => (v ? formatDate(v) : dash) },
   { title: "Signals", key: "tags", width: 340, render: (_: unknown, r) => tagList(r, signal) },
+  { title: MENU_TITLE, key: "menu", width: 48, align: "right", render: (_: unknown, r) => menu(r) },
 ];
 
 export function TruckingCockpit() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  // FTL / LTL and the signal live in the address: they survive a reload, and the way back from a consignment.
+  const toast = useToast();
+  const names = usePeopleNames();
+  // FTL / LTL, the signal and the person live in the address: they survive a reload, and the way back from a consignment.
   const scope = scopeOf(searchParams.get("scope"));
   const signal = signalOf(searchParams.get("signal"));
-  const go = (next: Partial<Parameters<typeof managersHref>[0]>) => router.replace(managersHref({ scope, signal: signal?.key ?? null, ...next }), { scroll: false });
-  const { cockpit, cardsLoading, isLoading, isError } = useTruckingManagersCockpit(scope, signal?.key ?? null);
+  const person = personOf(searchParams.get("person"));
+  const who = person && (person === NOBODY ? "Nobody" : personName(person, names));
+  const go = (next: Partial<Parameters<typeof managersHref>[0]>) => router.replace(managersHref({ scope, signal: signal?.key ?? null, person, ...next }), { scroll: false });
+  const { cockpit, cardsLoading, isLoading, isError } = useTruckingManagersCockpit(scope, signal?.key ?? null, person);
   const [openCard, setOpenCard] = useState<CockpitCardKey | null>(null);
+  const [action, setAction] = useState<{ kind: "handOver" | "nudge"; row: RowWithPeople } | null>(null);
   const state = { isLoading, isError };
+  const menu: MenuOf = (r) => <JobMenu row={r} onHandOver={(row) => setAction({ kind: "handOver", row })} onNudge={(row) => setAction({ kind: "nudge", row })} />;
+  const say = (said: ActionToast) => toast[said.tone](said.text);
 
   // The number is a link too, so the keyboard reaches the row; a link in the row keeps its own click.
   const onRow = (r: TruckingCockpitRow) => ({
     onClick: (e: React.MouseEvent) => {
-      if (!(e.target as HTMLElement).closest("a, button")) router.push(consignmentHref(r.id));
+      if (!(e.target as HTMLElement).closest("a, button, .ant-dropdown")) router.push(consignmentHref(r.id));
     },
   });
   const shown = (key: CockpitCardKey) => (cockpit && !cardsLoading ? cockpit[key] : undefined);
@@ -132,7 +160,7 @@ export function TruckingCockpit() {
         {cockpit && <span className="text-xs text-slate-500">Updated {PRAGUE_TIME.format(new Date(cockpit.asOf))} · Prague time</span>}
       </div>
 
-      {!!cockpit?.ltlWithoutHub && <HubMissing waiting={cockpit.ltlWithoutHub} />}
+      {!!cockpit?.ltlWithoutHub && <HubMissing waiting={cockpit.ltlWithoutHub} person={person} />}
 
       <div className="flex flex-col gap-2">
         <TileGroup label="Lists" title="Each opens the Consignments list at what it counts">
@@ -141,8 +169,9 @@ export function TruckingCockpit() {
               key: t.key,
               label: t.label,
               value: tileValue(cockpit, state, (c) => String(c.lists[t.key])),
-              href: listHref(t.key, scope),
-              hint: t.hint,
+              // The Consignments list cannot be narrowed to a person: it would show more than the figure.
+              href: person ? undefined : listHref(t.key, scope),
+              hint: person ? `${t.hint}. Of ${who === "Nobody" ? "the jobs nobody handles" : who} only` : t.hint,
             }))}
           />
         </TileGroup>
@@ -164,19 +193,24 @@ export function TruckingCockpit() {
         </TileGroup>
       </div>
 
-      {signal && <SignalChip signal={signal} thing={THING} onClear={() => go({ signal: null })} />}
+      {(signal || who) && (
+        <ShowingOnly label="What the page is narrowed to">
+          {who && <FilterChip label={`Handled By: ${who}`} thing={THING} onClear={() => go({ person: null })} />}
+          {signal && <FilterChip label={showingLabel(signal)} thing={THING} onClear={() => go({ signal: null })} />}
+        </ShowingOnly>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {(["urgent", "attention"] as const).map((key) => (
           <CockpitCard<TruckingCockpitRow>
             key={key}
-            card={cardShown(CARDS[key], key, signal)}
+            card={cardShown(CARDS[key], key, signal, THING, who)}
             list={shown(key)}
             isLoading={isLoading || cardsLoading}
             isError={isError}
             loadFailed="Could not load Trucking."
             onShowAll={() => setOpenCard(key)}
-            columns={cardColumns(signal)}
+            columns={cardColumns(signal, menu)}
             rowKey={(r) => r.id}
             rowClassName="cursor-pointer"
             onRow={onRow}
@@ -184,17 +218,35 @@ export function TruckingCockpit() {
         ))}
       </div>
 
-      {cockpit && <CockpitNotes cockpit={cockpit} scope={scope} />}
+      {cockpit && <CockpitNotes cockpit={cockpit} scope={scope} person={person} />}
 
       <CockpitDialog<TruckingCockpitRow>
-        card={openCard ? cardShown(CARDS[openCard], openCard, signal) : null}
+        card={openCard ? cardShown(CARDS[openCard], openCard, signal, THING, who) : null}
         list={openCard ? shown(openCard) : undefined}
         onClose={() => setOpenCard(null)}
-        columns={dialogColumns(signal)}
+        columns={dialogColumns(signal, menu)}
         rowKey={(r) => r.id}
         rowClassName="cursor-pointer"
         onRow={onRow}
       />
+
+      {action?.kind === "handOver" && (
+        <HandOverDialog
+          open
+          jobs={[{ id: action.row.shipmentId, jobNumber: action.row.jobNumber, handledBy: action.row.handledBy, holidayCover: action.row.holidayCover }]}
+          people={[]}
+          onClose={() => setAction(null)}
+          onDone={(result) => say(handOverToast(result))}
+        />
+      )}
+      {action?.kind === "nudge" && (
+        <NudgeDialog
+          open
+          job={{ id: action.row.shipmentId, jobNumber: action.row.jobNumber, handledBy: action.row.handledBy }}
+          onClose={() => setAction(null)}
+          onDone={(result) => say(nudgeToast(action.row.jobNumber, result))}
+        />
+      )}
     </div>
   );
 }

@@ -7,12 +7,12 @@ import { EllipsisOutlined } from "@ant-design/icons";
 import { canHandOverAll, canReplaceCover, handOverAllLabel, replaceCoverLabel } from "@/lib/managerActions";
 import { Table } from "@/components/Table";
 import type { ColumnsType } from "antd/es/table";
+import { columnHead as head, figure } from "@/components/cockpit/PeopleParts";
 import { Pill } from "@/components/Pill";
 import type { OpsCockpitFilter, OpsCockpitPerson } from "@/hooks/useShipmentsManagersCockpit";
 import { CARD, CARD_BAR, CARD_TITLE, HINT, LINK } from "@/styles/ui";
-import { usePeopleNames } from "@/app/shipments/_lib/usePeopleNames";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { teamRows, type TeamRow } from "../_lib/cockpitTeam";
-import { columnHead as head, figure } from "./CockpitParts";
 
 interface TeamTableProps {
   /** The server's `people`; undefined until the answer is there. */

@@ -6141,6 +6141,7 @@ export namespace trucking {
             this.truckingManagersApprovals = this.truckingManagersApprovals.bind(this)
             this.truckingManagersMoney = this.truckingManagersMoney.bind(this)
             this.truckingManagersAudit = this.truckingManagersAudit.bind(this)
+            this.truckingManagersTeam = this.truckingManagersTeam.bind(this)
             this.truckingManagersHauliers = this.truckingManagersHauliers.bind(this)
             this.truckingHaulierOpenWork = this.truckingHaulierOpenWork.bind(this)
             this.truckingApprovalNoteGet = this.truckingApprovalNoteGet.bind(this)
@@ -7081,6 +7082,14 @@ export namespace trucking {
         }
 
         /**
+         * Trucking → Managers, the Team tab: who answers for how many consignments in work, by the Handled By of their road jobs. Superadmins, admins and managers.
+         */
+        public async truckingManagersTeam(): Promise<{ team: interfaces.TruckingManagersTeam }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-team`)
+            return await resp.json() as { team: interfaces.TruckingManagersTeam }
+        }
+
+        /**
          * A haulier's trips not done and partner deliveries not done, by day: what a block leaves running.
          */
         public async truckingHaulierOpenWork(customerId: string): Promise<{ work: interfaces.TruckingOpenWork[] }> {
@@ -7104,10 +7113,11 @@ export namespace trucking {
         /**
          * Trucking → Managers, the Cockpit tab: what Trucking needs from a manager today. Superadmins, admins and managers.
          */
-        public async truckingManagersCockpit(params: { scope?: interfaces.ConsignmentScope; signal?: interfaces.TruckingCockpitSignal }): Promise<{ cockpit: interfaces.TruckingManagersCockpit }> {
+        public async truckingManagersCockpit(params: { scope?: interfaces.ConsignmentScope; signal?: interfaces.TruckingCockpitSignal; person?: string }): Promise<{ cockpit: interfaces.TruckingManagersCockpit }> {
             const query = makeRecord<string, string | string[]>({
                 scope:  params.scope,
                 signal: params.signal,
+                person: params.person,
             })
 
             const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-cockpit`, undefined, {query})
@@ -20050,7 +20060,7 @@ export namespace interfaces {
     }
 
     /** The signal tiles; each narrows the two cards to its rows (?signal=). */
-    export type TruckingCockpitSignal = "noTruck" | "haulier" | "notPickedUp" | "late" | "exceptions" | "podMissing" | "podToCheck" | "noticeDue" | "toApprove" | "toTell" | "toComplete"
+    export type TruckingCockpitSignal = "noTruck" | "haulier" | "notPickedUp" | "late" | "exceptions" | "podMissing" | "podToCheck" | "noticeDue" | "toApprove" | "toTell" | "toComplete" | "nobody"
 
     export interface TruckingCockpitTag {
         /** In the words of the Consignments list's "Needs attention" */
@@ -20077,6 +20087,9 @@ export namespace interfaces {
         /** YYYY-MM-DD */
         pickupDate: string
         promisedDate: string | null
+        /** The job's Handled By and Holiday Cover, by e-mail, "" for nobody; null when the job could not be read */
+        handledBy: string | null
+        holidayCover: string | null
         /** The urgent ones first */
         tags: TruckingCockpitTag[]
     }
@@ -20112,6 +20125,14 @@ export namespace interfaces {
         toApprove: number
         toTell: number
         toComplete: number
+        /** Live, and nobody in Handled By on its road job (Council Outlay 16, F5) */
+        nobody: number
+    }
+
+    /** The jobs whose Handled By is away, or is from within two working days, with nobody covering them. */
+    export interface TruckingCockpitAway {
+      people: number
+      jobs: number
     }
 
     /** Companies of the consignments not picked up yet that nobody screened against the sanctions lists, or not lately. */
@@ -20447,6 +20468,68 @@ export namespace interfaces {
       capped: boolean;
     }
 
+    /** A road job as the hand-over takes it. */
+    export interface TruckingTeamJob {
+      id: string
+      jobNumber: string
+      /** As stored: e-mails, "" for nobody */
+      handledBy: string
+      holidayCover: string
+    }
+
+    /**
+     * Who answers for how much: the person in Handled By on the road jobs of the consignments in work. The counts are of
+     * consignments where nothing else is said. "" is nobody: a row of its own, and no person.
+     */
+    export interface TruckingTeamPerson {
+      /** The e-mail Handled By names, in lower case */
+      handledBy: string
+      /** Still a user of the company; null when the users could not be read */
+      isUser: boolean | null
+      /** In work: booked and not yet ready to bill */
+      consignments: number
+      ftl: number
+      ltl: number
+      /** On the Cockpit's two cards */
+      urgent: number
+      attention: number
+      /** By the Cockpit's signal tile of the same name */
+      noTruck: number
+      haulier: number
+      exceptions: number
+      podMissing: number
+      /** By the Consignments list's view of the same name */
+      pickupToday: number
+      pickupNext: number
+      /** Nobody of ours changed the consignment or its trip for five working days; null when not read */
+      notTouched: number | null
+      /** Other people's jobs they are the Holiday Cover of */
+      covers: number
+      /** Their own jobs with a consignment in work, the earliest pick-up first: all of them, though one hand-over takes at most 200 */
+      jobs: TruckingTeamJob[]
+      /** More than 1.5 times the median of the people with any */
+      highLoad: boolean
+      /** Last day of the absence they are on today, YYYY-MM-DD; null when not away, or not read */
+      awayUntil: string | null
+      /** First day of an absence that starts within two working days and names no cover */
+      awayFrom: string | null
+      /** Of their jobs, those nobody covers while they are away */
+      uncovered: number
+    }
+
+    export interface TruckingManagersTeam {
+      /** When it was worked out (ISO) */
+      asOf: string
+      /** The Prague day it was judged by */
+      today: string
+      /** The most consignments first, nobody after anyone with as many */
+      people: TruckingTeamPerson[]
+      /** Consignments in work whose job Shipments no longer has: on nobody's row */
+      withoutJob: number
+      /** What could not be read, in plain words */
+      notKnown: string[]
+    }
+
     export interface TruckingManagersCockpit {
         /** When it was worked out (ISO) */
         asOf: string
@@ -20460,7 +20543,10 @@ export namespace interfaces {
         claimsKnown: boolean
         /** LTL consignments that cannot be planned: our warehouse's address is not set */
         ltlWithoutHub: number
+        /** False when the jobs' people could not be read: "nobody" is not counted */
+        peopleKnown: boolean
         /** Each null when it could not be read: not known is not zero */
+        away: TruckingCockpitAway | null
         screening: TruckingCockpitScreening | null
         hauliers: TruckingCockpitHauliers | null
         health: TruckingCockpitHealth | null

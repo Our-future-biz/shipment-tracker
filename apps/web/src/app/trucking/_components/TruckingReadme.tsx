@@ -44,7 +44,9 @@ export const TruckingReadme = () => (
         <b>Managers</b> (for managers, in the menu under Trucking and beside the gear) shows what needs a manager today: <b>URGENT</b> is today or passed,{" "}
         <b>ATTENTION</b> up to the next working day. It says what the Consignments list says under Needs attention; a tile narrows the cards or opens the list it counted.
         Its <b>Approvals</b> tab holds everything that waits for a manager: nothing has to be asked for, and the answer comes to the bell of whoever booked it.
-        A note for the manager can be added on the consignment or the trip. Its <b>Money</b> tab shows the haulier invoices overdue, due soon, blocked or waiting,
+        A note for the manager can be added on the consignment or the trip. Its <b>Team</b> tab shows who handles how many consignments, by the <b>Handled By</b> of
+        their road jobs, who is away with nobody covering, and what nobody handles; from its menu the jobs are handed over. Who books on a job with nobody in Handled By
+        becomes it. From a row&apos;s menu on the Cockpit the job is handed over or its Handled By nudged. Its <b>Money</b> tab shows the haulier invoices overdue, due soon, blocked or waiting,
         the credit hauliers owe back, exceptions charged and still open, prices changed after the order, and what the month end and the internal months need. Its <b>Hauliers and prices</b> tab shows the hauliers blocked with work
         open, insurance and licences ending, sanctions and VAT findings, poor scorecards of the last 30 days, buy lists ending with no next version, a fuel index
         not set, lanes no haulier prices, and bank accounts changed in the last 30 days. Under the cards, the <b>Audit</b> line counts what was decided or overridden in

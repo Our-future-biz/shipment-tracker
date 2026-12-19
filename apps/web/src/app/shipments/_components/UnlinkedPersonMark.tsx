@@ -3,7 +3,7 @@
 import { WarningOutlined } from "@ant-design/icons";
 import { useUsers } from "@/hooks/useUsers";
 import { isUnlinkedPerson } from "@/lib/people";
-import { splitPersonStamp } from "@/app/shipments/_lib/personFields";
+import { splitPersonStamp } from "@/lib/personFields";
 
 /**
  * Marks a person field holding an old name or free text instead of a user, so it gets picked

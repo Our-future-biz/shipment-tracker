@@ -45,6 +45,22 @@ function HauliersLine({ hauliers: h, both }: { hauliers: NonNullable<TruckingMan
   );
 }
 
+/** Who is away with nobody covering: the Team tab names them. */
+function AwayLine({ away, both }: { away: NonNullable<TruckingManagersCockpit["away"]>; both: string }) {
+  if (!away.jobs) return null;
+  return (
+    <CockpitNote tone={NOTE_TONES.amber}>
+      <span>
+        {away.people === 1 ? "1 person is" : `${away.people} people are`} away, or will be within two working days, with nobody covering {plural(away.jobs, "job")}
+        {both}.{" "}
+        <Link href={managersHref({ tab: "team", scope: null, signal: null })} className={LINK}>
+          Open the Team tab
+        </Link>
+      </span>
+    </CockpitNote>
+  );
+}
+
 function ScreeningLine({ screening: s }: { screening: NonNullable<TruckingManagersCockpit["screening"]> }) {
   return (
     <CockpitLine label="Compliance">
@@ -99,11 +115,12 @@ function HealthLine({ health, setupToDo, both }: Pick<TruckingManagersCockpit, "
 }
 
 /** Above the tiles: without our warehouse's address no groupage run can be planned at all. */
-export function HubMissing({ waiting }: { waiting: number }) {
+export function HubMissing({ waiting, person }: { waiting: number; person: string | null }) {
   return (
     <CockpitNote tone={NOTE_TONES.red}>
       <span>
-        {plural(waiting, "LTL consignment")} cannot be planned: our warehouse&apos;s address is not set.{" "}
+        {plural(waiting, "LTL consignment")}
+        {person ? " (everyone's)" : ""} cannot be planned: our warehouse&apos;s address is not set.{" "}
         <Link href="/trucking/settings" className={LINK}>
           Set it in Trucking settings
         </Link>
@@ -112,11 +129,15 @@ export function HubMissing({ waiting }: { waiting: number }) {
   );
 }
 
-export function CockpitNotes({ cockpit, scope }: { cockpit: TruckingManagersCockpit; scope: TruckingCockpitScope | null }) {
-  // The hauliers and the updates are the whole company's: said where the page is narrowed to one of the two.
-  const both = scope ? " (FTL and LTL)" : "";
+export function CockpitNotes({ cockpit, scope, person }: { cockpit: TruckingManagersCockpit; scope: TruckingCockpitScope | null; person: string | null }) {
+  // The hauliers and the updates are the whole company's: said where the page is narrowed.
+  const all = [scope && "FTL and LTL", person && "everyone's"].filter(Boolean).join(", ");
+  // Who is away is counted on the consignments of the one scope.
+  const narrowed = [scope && `${scope} only`, person && "everyone's"].filter(Boolean).join(", ");
+  const both = all ? ` (${all})` : "";
   return (
     <div className="flex flex-col gap-2">
+      {cockpit.away && <AwayLine away={cockpit.away} both={narrowed ? ` (${narrowed})` : ""} />}
       {cockpit.hauliers && <HauliersLine hauliers={cockpit.hauliers} both={both} />}
       {cockpit.screening && <ScreeningLine screening={cockpit.screening} />}
       <HealthLine health={cockpit.health} setupToDo={cockpit.setupToDo} both={both} />

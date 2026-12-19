@@ -3,8 +3,8 @@
 import { Button, Dropdown } from "antd";
 import { EllipsisOutlined } from "@ant-design/icons";
 import type { OpsCockpitRow } from "@/hooks/useShipmentsManagersCockpit";
-import type { CutoffKey } from "@/lib/managerActions";
-import { NUDGE_NEEDS_HANDLED_BY, canNudge, dismissableCutoffs, hasActions } from "../_lib/cockpitActions";
+import { NUDGE_NEEDS_HANDLED_BY, canNudge, type CutoffKey } from "@/lib/managerActions";
+import { dismissableCutoffs, hasActions } from "../_lib/cockpitActions";
 
 interface RowMenuProps {
   row: OpsCockpitRow;

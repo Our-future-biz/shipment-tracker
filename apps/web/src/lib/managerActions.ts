@@ -1,6 +1,7 @@
+import type { interfaces } from "@/lib/api";
 import { addDays, formatDate } from "@/lib/date";
 
-// What a manager does from Shipments → Managers (Council Outlay 11, step 3): hands jobs over, nudges the people of
+// What a manager does from Shipments → Managers (Council Outlay 11, step 3) and Trucking → Managers (Council Outlay 16, step 8): hands jobs over, nudges the people of
 // a job, dismisses a missed cut-off - and, on Settings → Users, is told how many jobs still name a person before
 // that person is deactivated. The server decides each of them (apps/api shipments lib/handOver, lib/nudge,
 // lib/cutoffDismissals); here are only the dialogs' own rules and words, so they say what the server will do.
@@ -242,3 +243,36 @@ export const canReplaceCover = (row: { nobody: boolean; covers: number }): boole
  */
 export const handledByJobsHref = (_email: string, count: { handledBy: number; covers?: number }): string | null =>
   count.handledBy > 0 || (count.covers ?? 0) > 0 ? "/shipments/managers?tab=team" : null;
+
+// ── What a row offers, and what is said afterwards ──
+
+/** A nudge is a to-do for whoever handles the job: with nobody in Handled By there is nobody to nudge (the server refuses it). */
+export const canNudge = (row: { handledBy: string }): boolean => row.handledBy.trim() !== "";
+
+/** What the menu says under a "Nudge…" it cannot offer. */
+export const NUDGE_NEEDS_HANDLED_BY = "Nobody in Handled By: hand the job over first";
+
+const jobs = (n: number) => `${n} ${n === 1 ? "job" : "jobs"}`;
+
+/** What is said after an action. "info" for one that changed nothing: not a failure, but not done either. */
+export interface ActionToast {
+  tone: "success" | "info";
+  text: string;
+}
+
+/** After a hand-over: how many jobs changed, and how many were left as they were (the dialog said why). */
+export function handOverToast(result: Pick<interfaces.HandOverResult, "changed" | "skipped"> | null | undefined): ActionToast {
+  if (!result) return { tone: "success", text: "Handed over" };
+  const left = result.skipped.length;
+  const leftText = left === 0 ? "" : left === 1 ? "1 job left as it was" : `${left} jobs left as they were`;
+  if (result.changed === 0) return { tone: "info", text: leftText ? `No job was changed: ${leftText}` : "No job was changed" };
+  return { tone: "success", text: [`${jobs(result.changed)} handed over`, leftText].filter(Boolean).join(", ") };
+}
+
+/** After a nudge: the to-do is on the job, and who has it under their bell. */
+export function nudgeToast(jobNumber: string, result: Pick<interfaces.NudgeResult, "told"> | null | undefined): ActionToast {
+  const on = jobNumber ? ` on ${jobNumber}` : "";
+  if (!result) return { tone: "success", text: `Nudge left${on}` };
+  if (result.told.length === 0) return { tone: "info", text: `To-do left${on}, but nobody has it under their bell: Handled By and Holiday Cover are not users` };
+  return { tone: "success", text: `To-do left${on}; under the bell of ${result.told.join(" and ")}` };
+}

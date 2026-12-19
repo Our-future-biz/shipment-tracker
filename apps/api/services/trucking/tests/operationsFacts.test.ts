@@ -2,13 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
+import { workingDaysSince } from "../../../lib/workingDays";
 import { consignmentIssues, inPlay, shownTrip, truckingShipmentFacts } from "../lib/operationsFacts";
 import {
   DAMAGE_URGENT_WORKING_DAYS,
   EXCEPTION_ATTENTION_WORKING_DAYS,
   EXCEPTION_URGENT_WORKING_DAYS,
   POD_MISSING_URGENT_WORKING_DAYS,
-  workingDaysSince,
   type SignalClock,
 } from "../lib/consignmentSignals";
 import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";

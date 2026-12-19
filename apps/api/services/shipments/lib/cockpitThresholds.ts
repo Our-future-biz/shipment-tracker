@@ -162,10 +162,7 @@ export const TODO_TAG_CHARS = 40;
 export const MENTION_UNREAD_OFFICE_HOURS = 4;
 /** …and from this many it is URGENT: a whole office day went by. */
 export const MENTION_UNREAD_URGENT_OFFICE_HOURS = 9;
-/** Team: a person is marked "high load" with more active jobs than this many times the median… */
-export const HIGH_LOAD_FACTOR = 1.5;
-/** …of the people with at least one active job - and only when there are at least this many of them: a median of two says nothing. */
-export const HIGH_LOAD_MIN_PEOPLE = 3;
+// Team: "high load" and "Handled By away from dd.mm." are shared with Trucking → Managers: lib/cockpitPeopleRules.
 /** The audit line: how many days back it counts. */
 export const AUDIT_DAYS = 7;
 /** The audit line's drill-down: the newest rows it lists at most. */
@@ -275,8 +272,6 @@ export const DELIVERY_ORDER_RULE_FROM = "2026-11-19";
 // ─── end of builder B's step 6 block ───
 
 // ─── Step 6: who is away (builder A's block; lib/managersCockpitTeam) ──────────
-/** "Handled By away from dd.mm.": an absence with no cover that starts within this many working days of today. */
-export const AWAY_SOON_WORKING_DAYS = 2;
 // ─── end of builder A's block ───
 
 // ─── Step 6: cargo claims (builder C's block; lib/managersCockpitClaims) ──────────

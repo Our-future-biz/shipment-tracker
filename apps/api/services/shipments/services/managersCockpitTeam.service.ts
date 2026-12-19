@@ -1,10 +1,10 @@
 import log from "encore.dev/log";
-import { auth } from "~encore/clients";
 import { businessInstant } from "../../../lib/businessDate";
+import { companyAbsences } from "../../../lib/cockpitPeople";
 import { companyUsersWithReportsTo } from "../../../lib/companyUsers";
 import { ABSENCE_COVER_FIELD } from "../lib/absenceCover";
 import { CUTOFF_DISMISSED_FIELD } from "../lib/cutoffDismissals";
-import { teamFactsOf, touchCandidates, touchReadFrom, type AbsenceFact, type MentionFact, type ReleaseRequestFact, type TeamFacts, type TeamJob, type TodoFact } from "../lib/managersCockpitTeam";
+import { teamFactsOf, touchCandidates, touchReadFrom, type MentionFact, type ReleaseRequestFact, type TeamFacts, type TeamJob, type TodoFact } from "../lib/managersCockpitTeam";
 import { NUDGE_FIELD } from "../lib/nudge";
 import { unlimited, type Limit } from "../lib/readLimiter";
 import { ANSWERED_LINE_STARTS, APPROVAL_WITHDRAWN_LINE_STARTS, RELEASE_REQUEST_FIELD } from "../lib/releaseRequest";
@@ -107,12 +107,6 @@ function byShipment<R extends { shipmentId: string }, V>(rows: readonly R[], val
     else map.set(row.shipmentId, [value(row)]);
   }
   return map;
-}
-
-/** The company's absences ending `today` or later, as the Team rules read them (auth: every user of the company may read them). */
-export async function companyAbsences(today: string): Promise<AbsenceFact[]> {
-  const { absences } = await auth.absencesList({ since: today });
-  return absences.map((a) => ({ email: a.userEmail.trim().toLowerCase(), fromDate: a.fromDate, toDate: a.toDate, hasCover: !!a.coverEmail }));
 }
 
 export async function teamFacts(jobs: readonly TeamJob[], ctx: TeamContext): Promise<TeamFacts> {

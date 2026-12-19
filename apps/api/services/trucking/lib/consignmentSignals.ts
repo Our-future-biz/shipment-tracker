@@ -1,6 +1,6 @@
 import { businessDay, businessMinutes } from "../../../lib/businessDate";
 import { chaseNotConfirmed, clockText, isLate, isWorkingDay, noShowFrom, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
-import { addWorkingDays, isCzechHoliday, isWeekend, nextWorkingDay, workingDaysAfter } from "../../../lib/workingDays";
+import { addWorkingDays, nextWorkingDay, workingDaysSince } from "../../../lib/workingDays";
 import type { ConsignmentScope, ConsignmentStatus, PromiseChange, TruckingIssue, TruckingIssueKind } from "../interfaces/interfaces";
 import type { FailedReason } from "../interfaces/avizace.interfaces";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
@@ -267,12 +267,6 @@ export function recordFacts(c: SignalConsignment, shown: SignalTrip | null): Sig
 }
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
-
-/** Working days after `from` up to and including `to`, the company's own holidays left out too. */
-export function workingDaysSince(from: string, to: string, holidays: readonly string[]): number {
-  const extra = new Set(holidays.filter((h) => h > from && h <= to && !isWeekend(h) && !isCzechHoliday(h)));
-  return Math.max(0, workingDaysAfter(from, to) - extra.size);
-}
 
 /**
  * The delivery exceptions not closed (D8), by working days since the day each was recorded:

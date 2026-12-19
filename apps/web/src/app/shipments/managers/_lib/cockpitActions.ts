@@ -1,12 +1,12 @@
 import type { interfaces } from "@/lib/api";
-import { dismissalTitle, type CutoffKey } from "@/lib/managerActions";
+import { dismissalTitle, type ActionToast, type CutoffKey } from "@/lib/managerActions";
 import { businessDateTime } from "@/lib/date";
 import type { OpsCockpitRow } from "@/hooks/useShipmentsManagersCockpit";
 
 // What a manager does from a row of Shipments → Managers (Council Outlay 11, step 3): hand the job
-// over, nudge whoever handles it, dismiss a missed cut-off. The dialogs and their requests are
-// builder Q's (HandOverDialog, NudgeDialog, DismissCutoffDialog); this file decides what a row
-// offers and words what is said afterwards. The server checks every one of them again.
+// over, nudge whoever handles it, dismiss a missed cut-off. The first two are shared with Trucking →
+// Managers (components/cockpit HandOverDialog and NudgeDialog, lib/managerActions); this file decides what a
+// row offers and words what is said after a dismissal. The server checks every one of them again.
 
 type Tag = OpsCockpitRow["tags"][number];
 
@@ -75,12 +75,6 @@ export function dismissedNote(answer: DismissalAnswer, sentReason: string, known
 /** A row the actions are for: a job. A Master Job with no shipment has no Handled By of a job, no to-dos and no cut-offs to dismiss. */
 export const hasActions = (row: Pick<OpsCockpitRow, "kind">): boolean => row.kind !== "masterJob";
 
-/** A nudge is a to-do for whoever handles the job: with nobody in Handled By there is nobody to nudge (the server refuses it). */
-export const canNudge = (row: Pick<OpsCockpitRow, "handledBy">): boolean => row.handledBy.trim() !== "";
-
-/** What the menu says under a "Nudge…" it cannot offer. */
-export const NUDGE_NEEDS_HANDLED_BY = "Nobody in Handled By: hand the job over first";
-
 /**
  * The ticks of the "show all" dialog that still stand: those of the rows listed now. The card is
  * read again every minute and after every action; a job that left it is no longer ticked - also
@@ -100,31 +94,6 @@ export const handOverJob = (row: Pick<OpsCockpitRow, "id" | "jobNumber" | "handl
   handledBy: row.handledBy,
   holidayCover: row.holidayCover,
 });
-
-const jobs = (n: number) => `${n} ${n === 1 ? "job" : "jobs"}`;
-
-/** What is said after an action. "info" for one that changed nothing: not a failure, but not done either. */
-export interface ActionToast {
-  tone: "success" | "info";
-  text: string;
-}
-
-/** After a hand-over: how many jobs changed, and how many were left as they were (the dialog said why). */
-export function handOverToast(result: Pick<interfaces.HandOverResult, "changed" | "skipped"> | null | undefined): ActionToast {
-  if (!result) return { tone: "success", text: "Handed over" };
-  const left = result.skipped.length;
-  const leftText = left === 0 ? "" : left === 1 ? "1 job left as it was" : `${left} jobs left as they were`;
-  if (result.changed === 0) return { tone: "info", text: leftText ? `No job was changed: ${leftText}` : "No job was changed" };
-  return { tone: "success", text: [`${jobs(result.changed)} handed over`, leftText].filter(Boolean).join(", ") };
-}
-
-/** After a nudge: the to-do is on the job, and who has it under their bell. */
-export function nudgeToast(jobNumber: string, result: Pick<interfaces.NudgeResult, "told"> | null | undefined): ActionToast {
-  const on = jobNumber ? ` on ${jobNumber}` : "";
-  if (!result) return { tone: "success", text: `Nudge left${on}` };
-  if (result.told.length === 0) return { tone: "info", text: `To-do left${on}, but nobody has it under their bell: Handled By and Holiday Cover are not users` };
-  return { tone: "success", text: `To-do left${on}; under the bell of ${result.told.join(" and ")}` };
-}
 
 /** What the missed cut-offs' dialog did, as it tells the page when it closes. */
 export type CutoffsChange = "dismissed" | "taken_back";

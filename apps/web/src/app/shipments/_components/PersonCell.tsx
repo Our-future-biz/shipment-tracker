@@ -3,9 +3,9 @@
 import { useState, type CSSProperties } from "react";
 import { FadeText } from "@/components/FadeText";
 import { UserPicker } from "@/components/UserPicker";
-import { personChange } from "@/app/shipments/_lib/personFields";
-import { emailBehind, nameOf } from "@/app/shipments/_lib/personNames";
-import { usePeopleNames } from "@/app/shipments/_lib/usePeopleNames";
+import { personChange } from "@/lib/personFields";
+import { emailBehind, nameOf } from "@/lib/personNames";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { EMPTY } from "@/styles/ui";
 import { UnlinkedPersonMark } from "./UnlinkedPersonMark";
 

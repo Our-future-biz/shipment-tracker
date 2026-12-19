@@ -735,7 +735,7 @@ class ConsignmentService {
     }));
     // Groupage can be planned only with our warehouse's address (ltl.service): how many wait for it.
     const ltlWithoutHub = hubIsSet(settings.hub) ? 0 : rows.filter((c) => c.scope === "LTL" && !c.cancelledAt && !c.deliveredAt).length;
-    return { judged, flags, screenings, haulierOf, holidaysKnown: holidays !== null, claimsKnown: facts.claimsKnown, ltlWithoutHub };
+    return { judged, flags, screenings, haulierOf, holidays: extraHolidays, holidaysKnown: holidays !== null, claimsKnown: facts.claimsKnown, ltlWithoutHub };
   }
 
   // ---- pricing -----------------------------------------------------------------------------------
@@ -1031,7 +1031,7 @@ class ConsignmentService {
   }
 
   // The job a consignment is put under: live, and for the same customer when it names one.
-  private async job(shipmentId: string, customerId: string): Promise<{ shipmentId: string; jobNumber: string; department: string }> {
+  private async job(shipmentId: string, customerId: string): Promise<{ shipmentId: string; jobNumber: string; department: string; handledBy: string }> {
     if (!isUuid(shipmentId)) throw bad("Unknown job");
     const { shipments: found } = await shipments._internalShipmentBasics({ ids: [shipmentId] });
     const job = found[0];
@@ -1040,7 +1040,7 @@ class ConsignmentService {
     // asked: a cancelled job takes no new consignment either way (TRC-2676).
     if ((job.status ?? "").trim() === "Cancelled Shipment") throw APIError.failedPrecondition(`Job ${job.jobNumber} is cancelled in Shipments`);
     if (job.customerId && job.customerId !== customerId) throw APIError.failedPrecondition(`Job ${job.jobNumber} is for another customer`);
-    return { shipmentId: job.id, jobNumber: job.jobNumber, department: job.department ?? "" };
+    return { shipmentId: job.id, jobNumber: job.jobNumber, department: job.department ?? "", handledBy: job.personInCharge ?? "" };
   }
 
   // Takes back a job made for a consignment that could then not be saved. Its failure is logged, not
@@ -1193,8 +1193,22 @@ class ConsignmentService {
       if (isQuoteTaken(err)) throw quoteTakenMeanwhile(priced.quoteNumber ?? f.quoteNumber);
       throw err;
     });
+    if (existingJob && !existingJob.handledBy.trim()) await this.nameBooker(existingJob.shipmentId, existingJob.jobNumber);
     await deliverDue(created.id);
     return this.get(actor, created.id);
+  }
+
+  /**
+   * Who books on a job nobody handles is its Handled By from then on, as on a job Trucking makes (Council Outlay 16,
+   * D18). Shipments names them only while it is still nobody. A failure is logged, not thrown: the consignment is
+   * booked, and Trucking → Managers shows the job as nobody's.
+   */
+  private async nameBooker(shipmentId: string, jobNumber: string): Promise<void> {
+    try {
+      await shipments._internalShipmentRoadHandledBy({ shipmentId });
+    } catch (err) {
+      log.warn("trucking: the booker was not named in Handled By", { jobNumber, error: err instanceof Error ? err.message : String(err) });
+    }
   }
 
   /**
@@ -2582,7 +2596,8 @@ class ConsignmentService {
       kind: "document_replaced",
       consignmentId: c.id,
       tripId: c.tripId,
-      byUserId: actor.userID || null,
+      // Arrived from the haulier: the actor is the app's own identity, no user of ours.
+      byUserId: how === "arrived" ? null : actor.userID || null,
       byName: by,
       payload: {
         changes: {},
@@ -2924,6 +2939,8 @@ export interface JudgedInWork {
   claimsKnown: boolean;
   /** LTL consignments not delivered that nobody can plan: our warehouse's address is not set */
   ltlWithoutHub: number;
+  /** The company's own days off around the day; [] when they could not be read */
+  holidays: readonly string[];
   /** False when the company's own days off could not be read: weekends and public holidays only */
   holidaysKnown: boolean;
 }

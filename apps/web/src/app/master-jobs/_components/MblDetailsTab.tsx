@@ -39,8 +39,8 @@ import { getStageFromFacts } from "@/app/shipments/[jobNumber]/_components/taskD
 import { formatDate, formatDateTime } from "@/lib/date";
 import { kgFromTons, tonsFromKg } from "../_lib/mblWeight";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { personShown } from "@/app/shipments/_lib/personNames";
-import { usePeopleNames } from "@/app/shipments/_lib/usePeopleNames";
+import { personShown } from "@/lib/personNames";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
 
 // Load Type is chosen once; the server refuses switching it, so the row stops being editable.

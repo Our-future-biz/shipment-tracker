@@ -594,6 +594,8 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     expect(cOf(a.id).status).toBe("BOOKED");
     expect(lastCostsOf(`trucking:trip:${trip.id}:job:${SHIPMENT}`)!.buying).toEqual([]);
     expect(outboxOf("cancel_expected").map((r) => r.payload)).toEqual([{ shipmentId: SHIPMENT, tripRef: trip.ref }]);
+    // The leg no longer names the trip: the consignment's own history says who took it off.
+    expect(eventsOf("legs_planned").at(-1)).toMatchObject({ consignmentId: a.id, tripId: trip.id, byUserId: user.userID, payload: { summary: `Pick-up taken off ${trip.ref} (Bravo)` } });
   });
 
   it("stamps departure then arrival; a pick-up run's arrival stamps the pick-ups and the legs can no longer change", async () => {

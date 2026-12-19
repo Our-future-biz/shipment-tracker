@@ -14,7 +14,7 @@ import { MasterJobDialog, linkEach, linkedCount } from "./MasterJobDialog";
 import { apiErrorMessage } from "@/lib/api";
 import { searchColumnsFor, searchesAllFields, shownColumnsParams } from "../_lib/allFieldsSearch";
 import { addressFiltersOf, withoutAddressFilter, type AddressFilterParam } from "../_lib/addressFilters";
-import { usePeopleNames } from "../_lib/usePeopleNames";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { myJobsOf, myJobsWaiting } from "../_lib/myJobs";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { HINT } from "@/styles/ui";

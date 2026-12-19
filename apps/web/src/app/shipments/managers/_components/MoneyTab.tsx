@@ -15,7 +15,8 @@ import { Amounts } from "@/components/finance/Amounts";
 import type { OpsMoneyRow, ShipmentsManagersMoney as Money } from "@/hooks/useShipmentsManagersMoney";
 import type { interfaces } from "@/lib/api";
 import { CARD, CARD_BAR, CARD_TITLE, HINT, LABEL_TEXT, LINK, MODAL_TITLE, REF } from "@/styles/ui";
-import { usePeopleNames } from "@/app/shipments/_lib/usePeopleNames";
+import { PersonText, columnHead as head, figure } from "@/components/cockpit/PeopleParts";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { moneyRowHref } from "../_lib/cockpitAddress";
 import {
   MONEY_FAMILIES,
@@ -37,7 +38,7 @@ import {
 import { figureText, listWithSignal, type ShownList, type SignalFamily } from "../_lib/cockpitSignals";
 import { SignalChip, SignalTile, TileGroup, tagList } from "@/components/cockpit/CockpitSignals";
 import { CARD_TAG_LIMIT } from "@/components/cockpit/signals";
-import { PersonText, columnHead as head, dash, figure, modeChip } from "./CockpitParts";
+import { dash, modeChip } from "./CockpitParts";
 
 // The Money tab of Shipments → Managers (Council Outlay 11, step 4): what the money of the active
 // jobs - and of the jobs invoiced in the last 90 days whose money still asks for a look - asks of a manager. Top to bottom: the work not yet invoiced (per currency, never added

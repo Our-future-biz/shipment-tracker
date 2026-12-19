@@ -1,5 +1,5 @@
 import type { OpsCockpitPerson } from "@/hooks/useShipmentsManagersCockpit";
-import { NO_NAMES, nameOf, type PeopleNames } from "@/app/shipments/_lib/personNames";
+import { NO_NAMES, personName, type PeopleNames } from "@/lib/personNames";
 import { EVERYONE, NOBODY } from "./cockpitAddress";
 
 // The people of Shipments → Managers: who the Handled By filter is picked from, and the Team line.
@@ -11,12 +11,6 @@ import { EVERYONE, NOBODY } from "./cockpitAddress";
 
 /** Whether a person handles a job here: the Handled By filter and the Team line are for those. */
 const handlesJobs = (person: Pick<OpsCockpitPerson, "active">): boolean => person.active > 0;
-
-/**
- * How a person is called: their name when they are a user who has one (user council x4), else the
- * e-mail as Handled By stores it.
- */
-export const personName = (handledBy: string, names: PeopleNames = NO_NAMES): string => nameOf(handledBy, names) || "Nobody";
 
 /**
  * Whether Handled By names somebody who is no longer a user. Never for "" (nobody is not a

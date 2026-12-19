@@ -1,8 +1,9 @@
+import { shortDay, teamFigure } from "@/components/cockpit/people";
 import { describe, expect, it } from "vitest";
 import type { OpsCockpitPerson } from "@/hooks/useShipmentsManagersCockpit";
-import { namesOf } from "@/app/shipments/_lib/personNames";
+import { namesOf } from "@/lib/personNames";
 import { handledByOf, modeOf, reportsOf, tabOf } from "./cockpitAddress";
-import { awayText, coversText, modeSplit, shortDay, teamFigure, teamRowHref, teamRows } from "./cockpitTeam";
+import { awayText, coversText, modeSplit, teamRowHref, teamRows } from "./cockpitTeam";
 
 const person = (handledBy: string, over: Partial<OpsCockpitPerson> = {}): OpsCockpitPerson => ({
   handledBy,

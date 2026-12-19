@@ -1,12 +1,14 @@
 import { attentionSignal, cockpitCard, rankRow, urgentSignal, type CockpitSignal, type RankedRow } from "../../../lib/cockpit";
 import { addDays } from "../../../lib/businessDate";
+import { personEmail } from "../../../lib/cockpitPeopleRules";
 import type { ConsignmentListItem, HaulierListItem } from "../interfaces/interfaces";
 import type { TruckingCockpitHauliers, TruckingCockpitList, TruckingCockpitRow, TruckingCockpitSignal, TruckingCockpitSignals } from "../interfaces/managers.interfaces";
 import type { ConsignmentSignal, ConsignmentSignalKind } from "./consignmentSignals";
 
 // Trucking → Managers, the Cockpit tab (Council Outlay 16, step 2): the consignments in work that need
 // someone, in two cards. What is wrong and whether it is urgent is the one rule's to say
-// (lib/consignmentSignals): nothing is judged here, only sorted into tiles and put in order. URGENT is
+// (lib/consignmentSignals): nothing is judged here, only sorted into tiles and put in order - but for a
+// job with nobody in Handled By, which Shipments knows and the Consignments list does not say (step 8). URGENT is
 // today or passed, ATTENTION up to the next working day (D3). Pure; tested in tests/managersCockpit.test.ts.
 
 /** The most rows a card carries; its count is always the whole. */
@@ -52,25 +54,52 @@ export const COCKPIT_PLACE: Readonly<Record<ConsignmentSignalKind, Place | null>
   screening: null,
 };
 
-const NO_SIGNALS: TruckingCockpitSignals = { noTruck: 0, haulier: 0, notPickedUp: 0, late: 0, exceptions: 0, podMissing: 0, podToCheck: 0, noticeDue: 0, toApprove: 0, toTell: 0, toComplete: 0 };
+const NO_SIGNALS: TruckingCockpitSignals = { noTruck: 0, haulier: 0, notPickedUp: 0, late: 0, exceptions: 0, podMissing: 0, podToCheck: 0, noticeDue: 0, toApprove: 0, toTell: 0, toComplete: 0, nobody: 0 };
 export const COCKPIT_SIGNALS = Object.keys(NO_SIGNALS) as TruckingCockpitSignal[];
+
+/** The people of a road job as Shipments keeps them (cockpitPeopleRules personEmail reads the e-mail); "" for nobody. */
+export interface JobPeople {
+  handledBy: string;
+  holidayCover: string;
+}
 
 export interface JudgedConsignment {
   item: ConsignmentListItem;
   signals: readonly ConsignmentSignal[];
+  /** Its job's people; left out when they were not read, or Shipments no longer has the job */
+  people?: JobPeople;
 }
+
+/** Booked and not yet ready to bill: somebody has to answer for it. */
+export const isLive = (i: Pick<ConsignmentListItem, "status">): boolean => i.status !== "READY_TO_BILL" && i.status !== "CANCELLED";
+
+/** The value of the person filter that asks for the jobs nobody handles. */
+export const NOBODY = "nobody";
+export const isHandledBy = (c: JudgedConsignment, person: string): boolean => !!c.people && (personEmail(c.people.handledBy) || NOBODY) === person;
+
+/** Everything else can be nudged to somebody; this one belongs to no one (F5). After what stops a truck today. */
+const NOBODY_RANK = 33;
+const NOBODY_TEXT = "Nobody in Handled By on the job";
 
 type Tagged = CockpitSignal & { kind: TruckingCockpitSignal };
 
 /** The consignment's tags on the cockpit. A negative margin a manager approved is answered: the list keeps saying it, the cockpit does not ask again. */
-function tagsOf({ item, signals }: JudgedConsignment): Tagged[] {
-  return signals.flatMap((s) => {
+function tagsOf({ item, signals, people }: JudgedConsignment): Tagged[] {
+  const nobody = people && !personEmail(people.handledBy) && isLive(item) ? [urgentSignal(NOBODY_RANK, NOBODY_TEXT, "nobody") as Tagged] : [];
+  const tags = signals.flatMap((s) => {
     const place = COCKPIT_PLACE[s.kind];
     if (!place || s.early || (s.kind === "margin_negative" && item.marginApproved)) return [];
     const tag = (s.urgent ? urgentSignal : attentionSignal)(place.rank, s.text, place.signal) as Tagged;
     // A claim is worked on in the job's claims file: its tag opens it.
     return [s.kind === "job_claim" ? { ...tag, claimsOf: item.shipmentId } : tag];
   });
+  return [...tags, ...nobody];
+}
+
+/** What the cockpit says of a consignment: the tiles that count it, and the card it is in; null when it is on neither. */
+export function standingOf(c: JudgedConsignment): { signals: ReadonlySet<TruckingCockpitSignal>; urgent: boolean } | null {
+  const tags = tagsOf(c);
+  return tags.length ? { signals: new Set(tags.map((t) => t.kind)), urgent: tags.some((t) => t.urgent) } : null;
 }
 
 /** The rows of a card: the earliest pick-up first among equals. */
@@ -101,6 +130,8 @@ export function cockpitCards(consignments: readonly JudgedConsignment[], only: T
         haulier: i.haulierName ?? "",
         pickupDate: i.pickupDate,
         promisedDate: i.promisedDate,
+        handledBy: c.people?.handledBy ?? null,
+        holidayCover: c.people?.holidayCover ?? null,
       },
       tags,
     );

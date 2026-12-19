@@ -1,5 +1,6 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
+import { personEmail } from "../../../lib/cockpitPeopleRules";
 import { companyUsers } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { shipmentRepository } from "../repositories/shipment.repository";
@@ -94,6 +95,22 @@ class RoadJobService {
     if (!existing) return;
     if (!existing.createdBy.startsWith("Trucking")) throw APIError.failedPrecondition("Only a job Trucking created can be taken back by Trucking");
     await shipmentService.softDelete(shipmentId, companyId, userId, role);
+  }
+
+  /**
+   * Names the user who booked a consignment on this job in its Handled By, when nobody is named
+   * (Council Outlay 16, D18): an app's write like the Billing step, with its history line. Nobody is
+   * ever replaced: one named meanwhile stays. Nothing for Trucking's service identity, no person.
+   */
+  async nameHandledBy(companyId: string, shipmentId: string, userId: string): Promise<void> {
+    const existing = isUuid(shipmentId) ? await shipmentRepository.getByIdForCompany(shipmentId, companyId) : null;
+    if (!existing) throw APIError.notFound("Shipment not found");
+    if (personEmail(existing.personInCharge)) return;
+    const email = await this.creatorEmail(userId);
+    if (!email) return;
+    await shipmentService.update(shipmentId, companyId, { personInCharge: email }, userId, undefined, undefined, (current) => {
+      if (personEmail(current.personInCharge)) throw APIError.aborted("The job was given a Handled By meanwhile");
+    });
   }
 
   /** The company's live jobs among `ids`; deleted or unknown ones are left out. */

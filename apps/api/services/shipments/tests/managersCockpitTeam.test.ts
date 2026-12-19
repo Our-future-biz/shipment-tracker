@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { HIGH_LOAD_FACTOR, HIGH_LOAD_MIN_PEOPLE, awayToday, awayUntilOf, highLoadAbove, type AbsenceFact } from "../../../lib/cockpitPeopleRules";
 import {
-  HIGH_LOAD_FACTOR,
-  HIGH_LOAD_MIN_PEOPLE,
   MENTION_UNREAD_OFFICE_HOURS,
   MENTION_UNREAD_URGENT_OFFICE_HOURS,
   NOT_TOUCHED_WORKING_DAYS,
@@ -15,10 +14,7 @@ import {
   TEAM_PARTS,
   TEAM_RANK,
   awaySignals,
-  awayToday,
-  awayUntilOf,
   coverSinceOf,
-  highLoadAbove,
   lateTodos,
   mentionSignals,
   notTouchedSignal,
@@ -29,7 +25,6 @@ import {
   touchReadFrom,
   touchedFrom,
   unreadMentionsOf,
-  type AbsenceFact,
   type MentionFact,
   type TeamJob,
   type TeamReads,
