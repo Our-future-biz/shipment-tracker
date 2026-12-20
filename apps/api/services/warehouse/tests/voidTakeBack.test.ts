@@ -204,6 +204,36 @@ describe("a voided stamp takes its day back on the shipment", () => {
     }
   });
 
+  // Review of system-29: the other record stood received by its own receipt (not a typed day alone), so the voided
+  // receipt's day stayed on the shipment while the History said the standing record's day did.
+  it("gives the shipment the day of its other gate record's own receipt, not the voided receipt's", async () => {
+    const c = randomUUID();
+    const shipmentId = randomUUID();
+    const [a, b] = await warehouseImportService.importShipments(c, hand, [shipmentId, randomUUID()]);
+    const { warehouseTaskId } = (await gateMovementRepository.findById(a!.movementId!, c))!;
+    await gateMovementRepository.update(a!.movementId!, c, { colli: 10 });
+    await gateMovementRepository.update(b!.movementId!, c, { colli: 10, warehouseTaskId });
+    // A is received by its receipt on an earlier day (the receipt keeps a typed day before it), B by its receipt today.
+    await gateMovementService.update(a!.movementId!, c, hand, { loadInDate: pragueDate(new Date(Date.now() - 3 * 86_400_000)) }, "manager");
+    const first = await positionReceiptService.record(a!.movementId!, c, hand, "user", { pieces: 10 });
+    const later = await positionReceiptService.record(b!.movementId!, c, hand, "user", { pieces: 10 });
+    const aDay = pragueDate(new Date(first.movement.receivedAt!));
+    const bDay = pragueDate(new Date(later.movement.receivedAt!));
+    expect(aDay).not.toBe(bDay);
+    shipmentUpdate.mockClear();
+    const res = await positionReceiptService.voidReceipt(b!.movementId!, c, manager, "manager", "wrong position");
+    // The shipment held B's day (the fake holds the day asked for): emptied, then given A's own.
+    expect(takeBack).toHaveBeenCalledTimes(1);
+    expect(takeBack).toHaveBeenCalledWith(expect.objectContaining({ shipmentId, which: "received", day: bDay }), expect.anything());
+    expect(shipmentUpdate).toHaveBeenCalledTimes(1);
+    expect(shipmentUpdate).toHaveBeenCalledWith({ shipmentId, warehouseReceivedDate: aDay }, expect.anything());
+    const dmy = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+    expect(res.movement.events.at(-1)).toMatchObject({
+      kind: "shipmentDayKept",
+      detail: expect.stringContaining(`of this shipment stands received now — the shipment now holds its day, ${dmy(aDay)}, not the voided stamp's ${dmy(bDay)}`),
+    });
+  });
+
   // The manager's move of the receipt's day was tried and its answer lost: it may be on the shipment, so the typed day is sent again.
   it("sends the typed day again when a moved receipt day only may have reached the shipment", async () => {
     const c = randomUUID();

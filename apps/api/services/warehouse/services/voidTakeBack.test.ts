@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayToTakeBack, dayWritten, isTakeBackRow, quietTakeBack, stampStands, standingReleasedDay, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands, typedDayStays, typedReceivedDay } from "./voidTakeBack";
+import { dayToTakeBack, dayWritten, isTakeBackRow, quietTakeBack, stampStands, standingReceivedDay, standingReleasedDay, standingTakeBackResult, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands, typedDayStays, typedReceivedDay } from "./voidTakeBack";
 
 // Test Council S3-04: a void left the stamp's day on the shipment and said "correct it in Shipments" - which
 // Shipments refuses every person on a job whose warehouse work is in Warehouse. The gate now takes the
@@ -135,6 +135,32 @@ describe("a record whose stamp stands again keeps the day on the shipment", () =
     expect(stampStands("received", { ...none, receivedAt: at("2026-11-27T08:00:00Z") })).toBe(true);
     expect(stampStands("received", { ...none, visit: "příjem", gateIn: at("2026-11-27T08:00:00Z") })).toBe(true);
     expect(stampStands("received", { ...none, gateIn: at("2026-11-27T08:00:00Z") })).toBe(false);
+  });
+
+  // Review of system-29: a record standing received by its own receipt, tally or gate-in left the voided day on the shipment.
+  it("received: the standing record's own day is its receipt's or tally's, its inbound gate-in's, or its typed day", () => {
+    const prague = (d: Date) => d.toISOString().slice(0, 10);
+    expect(standingReceivedDay({ ...none, receivedAt: at("2026-11-25T08:00:00Z"), loadInDate: "2026-11-25" }, prague)).toBe("2026-11-25");
+    expect(standingReceivedDay({ ...none, visit: "příjem", gateIn: at("2026-11-26T08:00:00Z") }, prague)).toBe("2026-11-26");
+    expect(standingReceivedDay({ ...none, loadInDate: "2026-11-24" }, prague)).toBe("2026-11-24");
+    // The pick-up truck's gate-in receives nothing; nothing stands.
+    expect(standingReceivedDay({ ...none, gateIn: at("2026-11-26T08:00:00Z") }, prague)).toBe("");
+    expect(standingReceivedDay(none, prague)).toBe("");
+  });
+
+  it("received: the shipment gets the standing record's own day once it holds the voided one no more, and the line says what it holds", () => {
+    const stands = "WCZ1 of this shipment stands received now";
+    // Emptied now, or by a try before this one that got no further: the standing day is set.
+    expect(standingTakeBackResult(stands, "2026-11-25", { takenBack: true, holds: "" })).toEqual({ takenBack: false, stands, setTo: "2026-11-25" });
+    expect(standingTakeBackResult(stands, "2026-11-25", { takenBack: false, holds: "" })).toEqual({ takenBack: false, stands, setTo: "2026-11-25" });
+    // It holds the standing record's day already: that day stays.
+    expect(standingTakeBackResult(stands, "2026-11-25", { takenBack: false, holds: "2026-11-25" })).toEqual({ takenBack: false, stands });
+    // It holds another day, or the voided day a person typed: said as it is, not as the standing record's day.
+    expect(standingTakeBackResult(stands, "2026-11-25", { takenBack: false, holds: "2026-11-28" })).toEqual({ takenBack: false, holds: "2026-11-28" });
+    expect(standingTakeBackResult(stands, "2026-11-25", { takenBack: false, holds: "2026-11-27", typed: true })).toEqual({ takenBack: false, holds: "2026-11-27", typed: true });
+    expect(takeBackSettledEvent({ which: "received", day: "2026-11-27" }, standingTakeBackResult(stands, "2026-11-25", { takenBack: true, holds: "" }), "2026-11-28T09:00:05.000Z").detail).toBe(
+      "WCZ1 of this shipment stands received now — the shipment now holds its day, 25.11.2026, not the voided stamp's 27.11.2026",
+    );
   });
 });
 

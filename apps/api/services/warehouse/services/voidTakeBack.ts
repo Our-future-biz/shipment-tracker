@@ -12,8 +12,9 @@ import type { NewShipmentOutboxRecord, ShipmentOutboxRecord } from "../schemas/s
 //     while the shipment still holds exactly that day AND its history shows the gate's delivery wrote
 //     it since the stamp (`since`) - a day another stamp set meanwhile, or one a person typed, stays;
 //   - while a record of the shipment stands received / released again (stamped anew, or another
-//     position of the same shipment) nothing is emptied: the day on the shipment is a standing
-//     stamp's. A released day that is still the voided one is then set to the standing release's.
+//     position of the same shipment) nothing is left empty: a day that is still the voided one is
+//     set to the standing record's own (its release, its receipt, tally, inbound gate-in or typed
+//     day); a day the shipment holds otherwise stays.
 // The row reuses the kinds "received" / "released" (no new kind, no migration) and is told apart by its
 // payload (`takeBack`: the day) and its stamp ("void", which no later void cancels). Pure.
 
@@ -119,8 +120,29 @@ export function stampStands(
   return which === "released" ? !!(m.impRelease || m.leftAt) : !!(m.receivedAt || (m.visit !== "výdej" && m.gateIn) || typedReceivedDay(m));
 }
 
-/** The typed received day of a record that stands received by it alone, with no receipt, tally or gate-in; "" otherwise. */
-export const standsByTypedDay = (m: Parameters<typeof stampStands>[1]): string => (stampStands("received", { ...m, loadInDate: "" }) ? "" : typedReceivedDay(m));
+/**
+ * The day a standing record's own stamp gave the shipment's Warehouse Received: the day (Prague) of its receipt or tally
+ * tick (a day a manager moved earlier is its receivedAt too), of its inbound gate-in, or its typed received day; "" when
+ * it stands received on none.
+ */
+export function standingReceivedDay(m: Parameters<typeof stampStands>[1], dayOf: (d: Date) => string): string {
+  if (m.receivedAt) return dayOf(m.receivedAt);
+  if (m.visit !== "výdej" && m.gateIn) return dayOf(m.gateIn);
+  return typedReceivedDay(m);
+}
+
+/**
+ * How a take-back of a received day ends while a record of the shipment (stamped again, or another one) stands
+ * received on its own day `own`, not the voided one, once Shipments was asked to empty the voided day (`answer`).
+ * Emptied - or found empty, by a try before this one that got no further - the shipment is given `own` (`setTo`).
+ * Else the day the shipment holds stays and the line says which: the standing record's own, another day, or the
+ * voided day a person typed in Shipments.
+ */
+export function standingTakeBackResult(stands: string, own: string, answer: { takenBack: boolean; holds: string; typed?: boolean }): TakeBackResult {
+  if (answer.takenBack || !answer.holds) return { takenBack: false, stands, setTo: own };
+  if (answer.holds === own) return { takenBack: false, stands };
+  return { takenBack: false, holds: answer.holds, ...(answer.typed ? { typed: true } : {}) };
+}
 
 /** Whether a voided stamp wrote - or, tried with its answer lost, may have written - a day other than `day`. */
 export const mayHoldOtherDay = (owed: (Row & Pick<ShipmentOutboxRecord, "status"> & Partial<Pick<ShipmentOutboxRecord, "attempts">>)[], day: string): boolean =>
