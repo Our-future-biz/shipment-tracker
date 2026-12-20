@@ -11,6 +11,7 @@ import { containerService } from "../services/container.service";
 import { warehouseRecordsService as records } from "../services/warehouseRecords.service";
 import { warehouseImportService } from "../services/warehouseImport.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
+import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
 import { warehouseTaskRepository } from "../repositories/warehouseTask.repository";
 import { pragueDate } from "../services/storage";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
@@ -225,6 +226,35 @@ describe("receipt of loose import cargo (Q19)", () => {
     // A void of the receipt now takes the day back from the shipment it joined.
     await positionReceiptService.voidReceipt(id, c, user, "manager", "counted on the wrong position");
     expect(takeBackCalls.filter((x) => x.shipmentId === next)).toEqual([{ shipmentId: next, which: "received", day }]);
+  });
+
+  // Re-review 2 of system-29: once released, a re-link took no manager and no reason, yet moved both jobs' D6 dates.
+  it("asks a manager and a reason to re-link a released record whose days move with it, and keeps the reason", async () => {
+    const { c, id } = await loosePosition();
+    await positionReceiptService.record(id, c, user, "user", { pieces: 10, condition: "Good", location: "A-1" });
+    await gateMovementRepository.update(id, c, { impRelease: new Date() });
+    const { task } = await warehouseTaskRepository.createForShipment(c, randomUUID());
+    await expect(gateMovementService.update(id, c, user, { warehouseTaskId: task.id }, "user")).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(gateMovementService.update(id, c, user, { warehouseTaskId: task.id }, "manager")).rejects.toMatchObject({ code: "invalid_argument" });
+    const moved = await gateMovementService.update(id, c, user, { warehouseTaskId: task.id }, "manager", "released under the wrong job");
+    expect(moved.events.find((e) => e.kind === "shipmentLinkChanged")).toMatchObject({ label: "Warehouse position link changed by a manager", detail: "released under the wrong job" });
+  });
+
+  // Re-review 2 of system-29: a re-link cancelled every row of the release's stamp, also the override's line.
+  it("leaves what the release still owes the old job besides its day - an override's line - to be sent", async () => {
+    const { c, id, shipmentId } = await loosePosition();
+    await gateMovementRepository.update(id, c, { impRelease: new Date() });
+    await db.transaction((tx) =>
+      shipmentOutboxRepository.enqueue(tx, [
+        { companyId: c, movementId: id, shipmentId, kind: "override", stamp: "impRelease", payload: { note: "released on prepayment" }, actingUserId: user, actingRole: "manager" },
+        { companyId: c, movementId: id, shipmentId, kind: "released", stamp: "impRelease", payload: { warehouseReleasedDate: pragueDate(new Date()) }, actingUserId: user, actingRole: "manager" },
+      ]),
+    );
+    shipmentUpdate.mockRejectedValue(new Error("Shipments is down"));
+    const { task } = await warehouseTaskRepository.createForShipment(c, randomUUID());
+    await gateMovementService.update(id, c, user, { warehouseTaskId: task.id }, "manager", "released under the wrong job");
+    const rows = await outboxOf(id);
+    expect(rows.filter((r) => r.shipmentId === shipmentId).map((r) => [r.kind, r.status === "cancelled"])).toEqual([["override", false], ["released", true]]);
   });
 
   // Review of system-27: deleting the record (it has no gate stamp - a typed day is none) left the day it gave the

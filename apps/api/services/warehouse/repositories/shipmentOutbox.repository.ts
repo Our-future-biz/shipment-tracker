@@ -8,6 +8,9 @@ const o = shipmentOutboxTable;
 
 // Claiming and settling (claimDueRows, markSent, markRetry, markFailed, stalePending) come from
 // the shared OutboxRepository; what is particular to gate stamps is here.
+/** The note on a row cancelled by a re-link of its record (cancelForStamps). */
+export const RELINKED_NOTE = "the position was linked to another job";
+
 class ShipmentOutboxRepository extends OutboxRepository<typeof shipmentOutboxTable> {
   constructor() {
     // Updates of one shipment go out in order; a row cancelled by a voided stamp while it was on
@@ -46,17 +49,29 @@ class ShipmentOutboxRepository extends OutboxRepository<typeof shipmentOutboxTab
 
   // A voided stamp: what it still owes the shipment is cancelled. Returns the rows of those
   // stamps as they were (to tell whether an update already reached the shipment).
-  async cancelForStamps(tx: Tx, movementId: string, companyId: string, stamps: string[]) {
-    const before = await tx
-      .select()
-      .from(o)
-      .where(and(eq(o.companyId, companyId), eq(o.movementId, movementId), inArray(o.stamp, stamps)))
-      .for("update");
+  // `relinked`: not a void - the record was linked to another job, and only the rows of the days it moves (`kinds`) are
+  // cancelled; the others (an override's line, a plate) still go to the job they were for. Such a row is marked
+  // (`relinked`), so one that lands all the same is told as such (shipmentOutbox.service).
+  async cancelForStamps(tx: Tx, movementId: string, companyId: string, stamps: string[], relinked?: { kinds: readonly ShipmentOutboxRecord["kind"][] }) {
+    const mine = and(eq(o.companyId, companyId), eq(o.movementId, movementId), inArray(o.stamp, stamps), relinked ? inArray(o.kind, [...relinked.kinds]) : undefined);
+    const before = await tx.select().from(o).where(mine).for("update");
     await tx
       .update(o)
-      .set({ status: "cancelled", lockedUntil: null, lastError: "stamp voided", updatedAt: new Date() })
-      .where(and(eq(o.companyId, companyId), eq(o.movementId, movementId), inArray(o.stamp, stamps), inArray(o.status, ["pending", "failed"])));
+      .set({
+        status: "cancelled",
+        lockedUntil: null,
+        lastError: relinked ? RELINKED_NOTE : "stamp voided",
+        updatedAt: new Date(),
+        ...(relinked ? { payload: sql`${o.payload} || '{"relinked":"true"}'::jsonb` } : {}),
+      })
+      .where(and(mine, inArray(o.status, ["pending", "failed"])));
     return before;
+  }
+
+  /** Whether a row was cancelled because its record was linked to another job, not because its stamp was voided. */
+  async wasRelinked(id: string, companyId: string): Promise<boolean> {
+    const [row] = await db.select({ payload: o.payload }).from(o).where(and(eq(o.id, id), eq(o.companyId, companyId)));
+    return row?.payload.relinked === "true";
   }
 
   // A shipment deleted in Shipments: everything still owed to it (pending or failed) is cancelled.

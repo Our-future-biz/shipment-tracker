@@ -25,7 +25,7 @@ import { warehouseSectionTable } from "../schemas/warehouseSection.schema";
 import { CUSTOMS_CLEARED, CUSTOMS_FROM_SHIPMENT, CUSTOMS_STATUSES, customsLine, setCustomsLineSql } from "./customs";
 import { deliverDue, shipmentUpdateState } from "./shipmentOutbox.service";
 import { voidedDayOnShipment } from "./voidTakeBack.service";
-import { DAY_STAMPS, relinkedFrom, stampDayRow, stampDaysOnRelink, typedDayOnSave, typedDayRow } from "./voidTakeBack";
+import { DAY_STAMPS, relinkedDay, relinkedFrom, stampDayRow, stampDaysOnRelink, stampOf, typedDayOnSave, typedDayRow, typedReceivedDay } from "./voidTakeBack";
 import { dueForListFollow, FOLLOW_ALL_HELD_LIST, FOLLOW_LIST_LIMIT, FOLLOW_ON_GET_MS, FOLLOW_ON_LIST_MS, followAll, followCustoms, type FollowAllResult } from "./shipmentFollow.service";
 import { userName } from "./users";
 import {
@@ -1182,7 +1182,13 @@ class GateMovementService {
     // release that is a manager's call, with a reason, logged.
     const taskChanged = patch.warehouseTaskId !== undefined && (patch.warehouseTaskId ?? null) !== (m.warehouseTaskId ?? null);
     const linkEvents: GateEvent[] = [];
-    if ((m.shipmentId || m.pickupShipmentId) && !m.impRelease && (taskChanged || handlingChanged || visitChanged)) {
+    // After the release too, when the save takes the days the record gave its shipment to another job or off it - a
+    // stamp's received or released day, or a typed received day (re-review 2 of system-29): under D6 nobody can put
+    // either job's dates right in Shipments, as only a manager's void takes a stamp's day back.
+    const movesDays =
+      !!m.shipmentId && taskChanged && shipmentAfter !== m.shipmentId && (!!stampDaysOnRelink(m, shipmentAfter ?? null, pragueDate)?.takeBackFrom || !!typedReceivedDay(m));
+    const linkChange = (m.shipmentId || m.pickupShipmentId) && (taskChanged || handlingChanged || visitChanged);
+    if (linkChange && (!m.impRelease || movesDays)) {
       const reason = linkChangeReason.trim();
       if (!isManagerRole(role)) {
         throw APIError.permissionDenied("This position is linked to a shipment — only a manager can change its link or direction (with a reason)");
@@ -1195,6 +1201,8 @@ class GateMovementService {
         by: patch.updatedBy,
         detail: reason,
       });
+    }
+    if (linkChange && !m.impRelease) {
       patch.pickupShipmentId = linkedAfter ? shipmentAfter : null;
     } else if (linkedAfter && !m.pickupShipmentId) {
       patch.pickupShipmentId = shipmentAfter;
@@ -1380,11 +1388,12 @@ class GateMovementService {
             typedDayChanged,
           );
       if (typed?.cancel) {
-        const owed = await shipmentOutboxRepository.cancelForStamps(tx, m.id, companyId, [TYPED_DAY_STAMP]);
         const from = typed.takeBackFrom;
+        // A day the record takes to another job, or off its job, is marked so: one still on its way is told as such.
+        const moved = !!from && from !== shipmentLocked;
+        const owed = await shipmentOutboxRepository.cancelForStamps(tx, m.id, companyId, [TYPED_DAY_STAMP], moved ? { kinds: ["received"] } : undefined);
         if (from) {
           // As a voided receipt's is - only the rows that went to that shipment.
-          const moved = from !== shipmentLocked;
           const what = moved ? "the typed Received in warehouse date, sent to the job the position was linked to before" : "the typed Received in warehouse date";
           const day = await voidedDayOnShipment(tx, { companyId: m.companyId, id: m.id, shipmentId: from }, owed.filter((r) => r.shipmentId === from), { userId, role }, "received", what, clockAt, editBy);
           clockEvents.push(...day.events);
@@ -1399,8 +1408,10 @@ class GateMovementService {
       // The days the record's own stamps gave the shipment - its receipt's, tally's or inbound gate-in's received day,
       // its WH release's or container's released day - move with its link as the typed day does (review of system-29;
       // D6: only the warehouse writes them): taken back from the shipment it leaves, given to the one it joins under
-      // the same stamp, so a later void of the stamp takes them back there.
-      // (A receipt's day moved in the same save goes to the shipment it joins as moved.)
+      // the stamp that wrote it, so a later void of the stamp takes it back there. The new job gets the day the old one
+      // held from those stamps (a gate-out stamped again wrote another than the release's), else the record's own; a
+      // receipt's day moved in the same save, as moved. Only the rows of those days are cancelled: an override's line,
+      // a notice or a plate still goes to the job it was for (re-review 2 of system-29).
       const relink = directionChanged ? null : stampDaysOnRelink({ ...before, receivedAt: patch.receivedAt ?? before.receivedAt }, shipmentLocked ?? null, pragueDate);
       if (relink) {
         const positionRef = patch.warehouseTaskId === undefined ? before.positionRef : (taskAfter?.taskId ?? null);
@@ -1410,8 +1421,11 @@ class GateMovementService {
           const from = relink.takeBackFrom;
           // What it still owed the shipment it leaves is cancelled; what reached it is taken back.
           const owed = from
-            ? (await shipmentOutboxRepository.cancelForStamps(tx, m.id, m.companyId, [...DAY_STAMPS[which]])).filter((r) => r.shipmentId === from).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+            ? (await shipmentOutboxRepository.cancelForStamps(tx, m.id, m.companyId, [...DAY_STAMPS[which]], { kinds: [which] }))
+                .filter((r) => r.shipmentId === from)
+                .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
             : [];
+          const day = which === "received" && receiptDayMoved ? { day: d.day, stamp: stampOf(d) } : relinkedDay(owed, d);
           if (from) {
             const taken = await voidedDayOnShipment(tx, { companyId: m.companyId, id: m.id, shipmentId: from }, owed, { userId, role }, which, relinkedFrom(d), clockAt, editBy);
             clockEvents.push(...taken.events);
@@ -1419,7 +1433,7 @@ class GateMovementService {
           if (relink.sendTo) {
             // The plate the old shipment was sent with its released day, else the record's own.
             const plate = which === "released" ? ([...owed].reverse().find((r) => r.payload.plateNumber)?.payload.plateNumber ?? (d.source === "impRelease" ? releasePlate(before) : "")) : "";
-            await shipmentOutboxRepository.enqueue(tx, [stampDayRow({ companyId: m.companyId, id: m.id, positionRef }, relink.sendTo, which, d, plate.trim(), { userId, role })]);
+            await shipmentOutboxRepository.enqueue(tx, [stampDayRow({ companyId: m.companyId, id: m.id, positionRef }, relink.sendTo, which, day, plate.trim(), { userId, role })]);
           }
           dayOwed = true;
         }

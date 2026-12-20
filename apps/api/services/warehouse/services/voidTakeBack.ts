@@ -55,7 +55,7 @@ export function dayWritten(row: Row): { which: TakeBackKind; day: string } | nul
  * when none did (nothing reached the shipment, or only a plate).
  */
 export function dayToTakeBack(
-  owed: (Row & Pick<ShipmentOutboxRecord, "id" | "status" | "createdAt"> & Partial<Pick<ShipmentOutboxRecord, "attempts" | "lockedUntil">>)[],
+  owed: (Row & Pick<ShipmentOutboxRecord, "id" | "status" | "createdAt"> & Partial<Pick<ShipmentOutboxRecord, "attempts" | "lockedUntil" | "stamp">>)[],
   now = new Date(),
 ): TakeBack | null {
   // Being sent at this very moment: taken back when it lands (shipmentOutbox.service), not here.
@@ -70,13 +70,15 @@ export function dayToTakeBack(
   const last = sent.at(-1) ?? wrote.at(-1);
   const written = last ? dayWritten(last) : null;
   if (!written) return null;
-  return { ...written, rowIds: wrote.map((r) => r.id), since: wrote[0]!.createdAt.toISOString(), ...(sent.length ? {} : { maybe: true }) };
+  return { ...written, ...(last!.stamp ? { stamp: last!.stamp } : {}), rowIds: wrote.map((r) => r.id), since: wrote[0]!.createdAt.toISOString(), ...(sent.length ? {} : { maybe: true }) };
 }
 
 /** What a void takes back: the day, the rows that wrote it, since when, and whether it is only maybe on the shipment. */
 export interface TakeBack {
   which: TakeBackKind;
   day: string;
+  /** The stamp of the row that wrote the day */
+  stamp?: string;
   rowIds: string[];
   /** When the first of those rows was queued: Shipments empties only a day written since then. */
   since: string;
@@ -199,11 +201,28 @@ export function stampDaysOnRelink(
   return { takeBackFrom: before.shipmentId ?? null, sendTo: afterShipmentId ?? null, received, released };
 }
 
+/** The outbox stamp a day of this source goes under. */
+export const stampOf = (d: StampDay): string => STAMP_OF[d.source];
+
 /** What a take-back of a re-linked record's day says it was set from ("the position's receipt, sent to the job …"). */
 export const relinkedFrom = (d: StampDay): string => `${SOURCE_TEXT[d.source]}, sent to the job the position was linked to before`;
 
+/** What a take-back says a day caught on its way by a re-link was set from (shipmentOutbox.service, once it lands). */
+export const RELINKED_IN_FLIGHT = "an update on its way when the position was linked to another job";
+
 /**
- * The outbox row that gives the shipment a record joins the day its own stamp gave the one it left, under that stamp
+ * The day the job a record joins gets of a kind, and under which stamp: the day the job it leaves really held from the
+ * record's stamps (`owed`, its rows there: the day the last of them wrote, as a void would take it back), else - when
+ * none reached it - the record's own standing day (`standing`). A gate-out voided and stamped again wrote another day
+ * than the WH release's (re-review 2 of system-29).
+ */
+export function relinkedDay(owed: Parameters<typeof dayToTakeBack>[0], standing: StampDay, now = new Date()): { day: string; stamp: string } {
+  const written = dayToTakeBack(owed, now);
+  return written?.stamp ? { day: written.day, stamp: written.stamp } : { day: standing.day, stamp: STAMP_OF[standing.source] };
+}
+
+/**
+ * The outbox row that gives the shipment a record joins a day its own stamp gave the one it left, under that stamp
  * (a later void of the stamp then takes it back there): the received day with the position's reference, the released
  * day with the plate the shipment was sent.
  */
@@ -211,12 +230,12 @@ export function stampDayRow(
   m: { companyId: string; id: string; positionRef?: string | null },
   shipmentId: string,
   which: TakeBackKind,
-  d: StampDay,
+  d: { day: string; stamp: string },
   plate: string,
   actor: { userId: string; role: string },
 ): NewShipmentOutboxRecord {
   const payload = which === "received" ? { warehouseReceivedDate: d.day, ...(m.positionRef ? { warehouseReference: m.positionRef } : {}) } : { warehouseReleasedDate: d.day, ...(plate ? { plateNumber: plate } : {}) };
-  return { companyId: m.companyId, movementId: m.id, shipmentId, kind: which, stamp: STAMP_OF[d.source], payload, actingUserId: actor.userId, actingRole: actor.role };
+  return { companyId: m.companyId, movementId: m.id, shipmentId, kind: which, stamp: d.stamp, payload, actingUserId: actor.userId, actingRole: actor.role };
 }
 
 /**

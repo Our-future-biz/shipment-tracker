@@ -11,7 +11,7 @@ import { actingAuthNow, sendShipmentUpdateAs } from "../../../lib/outbox/shipmen
 import { shipments } from "~encore/clients";
 import { deliverGateEvents } from "./gateEvents.service";
 import { isReleasedMeanwhilePayload, isUncheckedPayload, overrideOfPayload, passBackOfPayload, releasedInShipmentsEvent, releasedPayloadToSend, uncheckedCauseOfPayload } from "./releasePayment";
-import { dayWritten, isTakeBackRow, quietTakeBack, stampStands, standingReceivedDay, standingReleasedDay, standingTakeBackResult, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, type TakeBackResult } from "./voidTakeBack";
+import { dayWritten, isTakeBackRow, quietTakeBack, RELINKED_IN_FLIGHT, stampStands, standingReceivedDay, standingReleasedDay, standingTakeBackResult, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, type TakeBackResult } from "./voidTakeBack";
 import { pragueDate } from "./storage";
 import { db } from "../db/db";
 
@@ -246,18 +246,20 @@ const handlers: OutboxHandlers<ShipmentOutboxRecord> = {
         { kind: "shipmentUpdated", label: `Shipment updated: ${what(row)}`, at: new Date().toISOString(), by: "Shipments" },
       ]);
     } else if (was === "cancelled") {
-      // The stamp was voided while this update was on its way: the shipment got it anyway. A day it set is
-      // taken back by the gate (Test Council S3-04: nobody can correct it in Shipments on a job with a position), as
-      // the user the row was sent as; a plate alone stays, named as before.
+      // The stamp was voided while this update was on its way - or the record was linked to another job meanwhile: the
+      // shipment got it anyway. A day it set is taken back by the gate (Test Council S3-04: nobody can correct it in
+      // Shipments on a job with a position), as the user the row was sent as; a plate alone stays, named as before.
       const written = dayWritten(row);
       const at = new Date().toISOString();
+      // Which of the two, as the cancel marked it: the line names what happened (re-review 2 of system-29).
+      const relinked = await shipmentOutboxRepository.wasRelinked(row.id, row.companyId);
       if (written) {
         await db.transaction(async (tx) => {
           await shipmentOutboxRepository.enqueue(tx, [
             takeBackRow({ companyId: row.companyId, id: row.movementId, shipmentId: row.shipmentId }, { ...written, since: row.createdAt.toISOString() }, { userId: row.actingUserId, role: row.actingRole }),
           ]);
           await shipmentOutboxRepository.markTakenBack(tx, [row.id], row.companyId);
-          await gateMovementRepository.appendEvents(row.movementId, row.companyId, [takeBackQueued(written, "a stamp voided while its update was on its way", at, "Shipments").event], tx);
+          await gateMovementRepository.appendEvents(row.movementId, row.companyId, [takeBackQueued(written, relinked ? RELINKED_IN_FLIGHT : "a stamp voided while its update was on its way", at, "Shipments").event], tx);
         });
       } else {
         await gateMovementRepository.appendEvents(row.movementId, row.companyId, [
@@ -266,7 +268,7 @@ const handlers: OutboxHandlers<ShipmentOutboxRecord> = {
             label: "Shipment may need correcting",
             at,
             by: "Shipments",
-            detail: `its ${what(row)} was set just before the stamp was voided and is not changed back — correct it in Shipments if needed`,
+            detail: `its ${what(row)} was set just before ${relinked ? "the position was linked to another job" : "the stamp was voided"} and is not changed back — correct it in Shipments if needed`,
           },
         ]);
       }

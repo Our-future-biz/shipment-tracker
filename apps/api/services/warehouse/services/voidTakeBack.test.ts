@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DAY_STAMPS, dayToTakeBack, dayWritten, isTakeBackRow, relinkedFrom, stampDayRow, stampDaysOnRelink, quietTakeBack, stampStands, standingReceivedDay, standingReleasedDay, standingTakeBackResult, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands, typedDayOnSave, typedDayStays, typedReceivedDay } from "./voidTakeBack";
+import { DAY_STAMPS, dayToTakeBack, dayWritten, isTakeBackRow, RELINKED_IN_FLIGHT, relinkedDay, relinkedFrom, stampDayRow, stampOf, stampDaysOnRelink, quietTakeBack, stampStands, standingReceivedDay, standingReleasedDay, standingTakeBackResult, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands, typedDayOnSave, typedDayStays, typedReceivedDay } from "./voidTakeBack";
 
 // Test Council S3-04: a void left the stamp's day on the shipment and said "correct it in Shipments" - which
 // Shipments refuses every person on a job whose warehouse work is in Warehouse. The gate now takes the
@@ -289,16 +289,39 @@ describe("the days a record's own stamps gave the shipment, on a save that moves
 
   it("go to the new shipment under the stamp that gave them, so a later void of the stamp takes them back there", () => {
     const actor = { userId: "u1", role: "manager" };
-    expect(stampDayRow({ companyId: "c1", id: "m1", positionRef: "WCZ-7" }, "s2", "received", { day: "2026-12-10", source: "receipt" }, "", actor)).toEqual({
+    expect(stampDayRow({ companyId: "c1", id: "m1", positionRef: "WCZ-7" }, "s2", "received", { day: "2026-12-10", stamp: "receipt" }, "", actor)).toEqual({
       companyId: "c1", movementId: "m1", shipmentId: "s2", kind: "received", stamp: "receipt", payload: { warehouseReceivedDate: "2026-12-10", warehouseReference: "WCZ-7" }, actingUserId: "u1", actingRole: "manager",
     });
-    expect(stampDayRow({ companyId: "c1", id: "m1" }, "s2", "received", { day: "2026-12-10", source: "tally" }, "", actor)).toMatchObject({ stamp: "tally", payload: { warehouseReceivedDate: "2026-12-10" } });
-    expect(stampDayRow({ companyId: "c1", id: "m1", positionRef: "WCZ-7" }, "s2", "released", { day: "2026-12-12", source: "impRelease" }, "1AB 2345", actor)).toMatchObject({
+    expect(stampDayRow({ companyId: "c1", id: "m1" }, "s2", "received", { day: "2026-12-10", stamp: stampOf({ day: "2026-12-10", source: "tally" }) }, "", actor)).toMatchObject({ stamp: "tally", payload: { warehouseReceivedDate: "2026-12-10" } });
+    expect(stampDayRow({ companyId: "c1", id: "m1", positionRef: "WCZ-7" }, "s2", "released", { day: "2026-12-12", stamp: "impRelease" }, "1AB 2345", actor)).toMatchObject({
       kind: "released", stamp: "impRelease", payload: { warehouseReleasedDate: "2026-12-12", plateNumber: "1AB 2345" },
     });
-    expect(stampDayRow({ companyId: "c1", id: "m1" }, "s2", "released", { day: "2026-12-13", source: "containerGateOut" }, "", actor)).toMatchObject({ stamp: "containerGateOut", payload: { warehouseReleasedDate: "2026-12-13" } });
+    expect(stampDayRow({ companyId: "c1", id: "m1" }, "s2", "released", { day: "2026-12-13", stamp: stampOf({ day: "2026-12-13", source: "containerGateOut" }) }, "", actor)).toMatchObject({ stamp: "containerGateOut", payload: { warehouseReleasedDate: "2026-12-13" } });
     // The stamps of the rows taken back from the shipment it leaves: every one that gives a day of its kind.
     expect(DAY_STAMPS).toEqual({ received: ["receipt", "tally", "gateIn", "typedDay"], released: ["impRelease", "gateOut", "containerGateOut"] });
     expect(relinkedFrom({ day: "2026-12-10", source: "tally" })).toBe("the position's tally, sent to the job the position was linked to before");
+  });
+});
+
+// Re-review 2 of system-29: the new job got the WH release's day although the old one held the day of a gate-out voided
+// and stamped again; and a day caught on its way by a re-link was told as a voided stamp's.
+describe("the day a re-linked record gives the job it joins", () => {
+  const sent = (stamp: string, day: string, createdAt: string, id: string) => ({ ...row("released", { warehouseReleasedDate: day }, "sent", createdAt, id), stamp });
+
+  it("is the day the job it leaves held from its stamps, under the stamp that wrote it", () => {
+    const standing = { day: "2026-12-01", source: "impRelease" as const };
+    // Released with its gate-out on 1.12; the gate-out voided (nothing taken back) and stamped again on 3.12.
+    const owed = [sent("impRelease", "2026-12-01", "2026-12-01T08:00:00Z", "r1"), sent("gateOut", "2026-12-03", "2026-12-03T08:00:00Z", "r2")];
+    expect(relinkedDay(owed, standing)).toEqual({ day: "2026-12-03", stamp: "gateOut" });
+    expect(dayToTakeBack(owed)).toMatchObject({ day: "2026-12-03", stamp: "gateOut" });
+    // Nothing reached it (released before the link, or only on its way): the record's own day.
+    expect(relinkedDay([], standing)).toEqual({ day: "2026-12-01", stamp: "impRelease" });
+    expect(relinkedDay([{ ...sent("impRelease", "2026-12-01", "2026-12-01T08:00:00Z", "r1"), status: "pending" as never, attempts: 0 }], standing)).toEqual({ day: "2026-12-01", stamp: "impRelease" });
+  });
+
+  it("names a day caught on its way by the re-link as such, not as a voided stamp's", () => {
+    expect(takeBackQueued({ which: "received", day: "2026-12-10" }, RELINKED_IN_FLIGHT, "2026-12-11T08:00:00Z", "Shipments").event.detail).toBe(
+      "10.12.2026 was set from an update on its way when the position was linked to another job — the gate empties it on the shipment, unless the shipment holds another day by now",
+    );
   });
 });
