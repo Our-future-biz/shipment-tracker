@@ -90,7 +90,7 @@ See [DTO](dto.md).
 ## 5. Validation
 
 - The request's shape is checked by Encore. Use the validators from `encore.dev/validate` on request fields (`MinLen`, `MaxLen`, `Min`, `Max`, `MatchesRegexp`), and literal unions for closed sets (for example `ContactRole` in `customers/interfaces/interfaces.ts`, which matches the table's CHECK constraint).
-- Rules that need data, or that span several fields, are checked in the service, which throws `APIError.invalidArgument` with a sentence the user can act on. Example: `holidaysService.czNationalDates` refuses dates that are not real days.
+- Rules that need data, or that span several fields, are checked in the service, which throws `APIError.invalidArgument` with a sentence the user can act on. Example: `holidaysService.nationalDates` refuses a country that is not a two-letter code and dates that are not real days.
 - zod is used only to check what the AI proposes for a tariff layout: `tariffs/lib/layoutSchema.ts` and the `*Layout.ts` files next to it.
 
 ---

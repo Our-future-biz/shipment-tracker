@@ -13,7 +13,7 @@ Related: [Service Architecture](service_architecture_patterns.md), [Code Standar
 | Service | `new Service("…")` from `encore.dev/service` | 15 services, one `encore.service.ts` each in `apps/api/services/<name>/` |
 | API endpoint | `api(...)`, `api.raw(...)` from `encore.dev/api` | about 970 endpoints in about 430 controller files |
 | Auth handler + gateway | `authHandler`, `Gateway` | `apps/api/lib/auth.handler.ts` |
-| SQL database | `new SQLDatabase("…")` from `encore.dev/storage/sqldb` | one per service (14; extraction has none), used through Drizzle |
+| SQL database | `new SQLDatabase("…")` from `encore.dev/storage/sqldb` | 13 (extraction and bell have none), used through Drizzle |
 | Pub/Sub | `Topic`, `Subscription` from `encore.dev/pubsub` | 6 topics, 18 subscriptions |
 | Cron | `CronJob` from `encore.dev/cron` | 17 jobs |
 | Object storage | `Bucket` from `encore.dev/storage/objects` | 8 buckets in `storage/` folders |
@@ -57,7 +57,7 @@ Endpoints with `auth: false` skip step 2 and check their own token (see [Code St
 ```typescript
 import { holidays } from "~encore/clients";
 
-const { dates } = await holidays._internalHolidaysCzNational({ from, to }, { authData });
+const { dates } = await holidays._internalHolidaysNational({ country, from, to }, { authData });
 ```
 
 The call is typed from the target endpoint's request and response, and goes over Encore's internal network, not the public gateway. An `expose: false` endpoint can only be reached this way. Inside a request, the caller's `AuthData` travels with the call. Without one (a cron, a subscriber), pass `{ authData }` or `asCompany(companyId)` (`apps/api/lib/internalCall.ts`).

@@ -12,7 +12,7 @@ All file names are camelCase, with a suffix that says what the file is.
 |---|---|---|
 | Endpoint | `{entity}{Action}.controller.ts` | `customerGet.controller.ts`, `contactUpdate.controller.ts`, `holidayDelete.controller.ts`, `shipmentDelete.controller.ts` |
 | Group of endpoints on one area | `{area}.controller.ts` | `orgUnit.controller.ts`, `tracking.controller.ts`, `gateMovement.controller.ts` |
-| Internal endpoint | `_internal{What}.controller.ts` | `_internalCustomerRefs.controller.ts`, `_internalHolidaysCzNational.controller.ts` |
+| Internal endpoint | `_internal{What}.controller.ts` | `_internalCustomerRefs.controller.ts`, `_internalHolidaysNational.controller.ts` |
 | Cron endpoint | `_cron{What}.controller.ts` | `_cronFxImport.controller.ts`, `_cronShipmentEventOutbox.controller.ts` |
 | Service | `{entity}.service.ts` | `customer.service.ts`, `customerAddress.service.ts`, `shipmentFinancials.service.ts` |
 | Service helper module | `{name}.ts` in `services/` | `fxScheduler.ts`, `houses.ts`, `ltlTrips.ts` |

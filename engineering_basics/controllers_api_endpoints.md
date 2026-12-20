@@ -134,16 +134,16 @@ export const shipmentDelete = api(
 ### Internal endpoint for other services
 
 ```typescript
-// services/holidays/controllers/_internalHolidaysCzNational.controller.ts
-export const _internalHolidaysCzNational = api(
-  { expose: false, auth: true, method: "GET", path: "/internal/holidays/cz-national" },
-  async (req: HolidaysCzNationalRequest): Promise<HolidaysCzNationalResponse> => {
-    return { dates: await holidaysService.czNationalDates(getAuthData()!.companyID, req.from, req.to) };
+// services/holidays/controllers/_internalHolidaysNational.controller.ts
+export const _internalHolidaysNational = api(
+  { expose: false, auth: true, method: "GET", path: "/internal/holidays/national" },
+  async (req: HolidaysNationalRequest): Promise<HolidaysNationalResponse> => {
+    return { dates: await holidaysService.nationalDates(getAuthData()!.companyID, req.country, req.from, req.to) };
   },
 );
 
-// called from services/trucking/lib/czHolidays.ts
-const { dates } = await holidays._internalHolidaysCzNational({ from, to }, { authData });
+// called from services/trucking/lib/stopHolidays.ts
+const { dates } = await holidays._internalHolidaysNational({ country, from, to }, { authData });
 ```
 
 ### Cron endpoint
