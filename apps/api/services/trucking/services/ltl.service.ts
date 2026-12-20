@@ -734,7 +734,8 @@ class LtlService {
             tripId: trip.id,
             byUserId,
             byName: by,
-            payload: { changes: { pickedUp: { before: null, after: time.toISOString() } }, summary: `Picked up: ${stampText(time)} (pick-up run ${trip.ref} arrived)`, facts: { kind: "pickedUp", source } },
+            // byRun: the run's own arrival stamp, written for each of its consignments: the audit line counts the run's once.
+            payload: { changes: { pickedUp: { before: null, after: time.toISOString() } }, summary: `Picked up: ${stampText(time)} (pick-up run ${trip.ref} arrived)`, facts: { kind: "pickedUp", source, byRun: true } },
           });
           await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "stamp", { stamp: "pickedUp", at: time.toISOString() })]);
         }

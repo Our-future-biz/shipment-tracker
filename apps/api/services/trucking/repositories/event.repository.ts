@@ -170,8 +170,9 @@ const AUDIT: Record<TruckingEventAuditKey, SQL> = {
   papers_override: and(kinds("transport_order_confirmed", "consignment_updated", "trip_stamp_set"), sql`${e.payload} -> 'facts' -> 'papersOverride' IS NOT NULL`)!,
   // Anyone may take back the haulier's confirmation; the other stamps are a manager's to void (voidNeedsManager).
   stamp_voided: and(kinds("stamp_voided"), sql`${e.payload} -> 'facts' ->> 'kind' <> 'confirmed'`)!,
-  // Given the time of an earlier day than the one it was entered on: it can move a deadline (Owl Council 4, m8).
-  stamp_backdated: sql`${pragueDay(stampedAt)} < ${pragueDay(sql`${e.at}`)}`,
+  // Given the time of an earlier day than the one it was entered on: it can move a deadline (Owl Council 4, m8). A pick-up run's
+  // arrival is one stamp: the pick-ups it writes for each of its consignments (facts.byRun) are not counted besides it.
+  stamp_backdated: sql`${pragueDay(stampedAt)} < ${pragueDay(sql`${e.at}`)} AND ${e.payload} -> 'facts' -> 'byRun' IS NULL`,
   pod_without_file: and(kinds("stamp_set"), fact("withoutFile"))!,
   pod_over_remarks: and(kinds("pod_checked"), fact("overRemarks"))!,
   pod_replaced: and(kinds("document_replaced"), sql`${e.payload} -> 'facts' -> 'replacedDocumentId' IS NOT NULL`)!,

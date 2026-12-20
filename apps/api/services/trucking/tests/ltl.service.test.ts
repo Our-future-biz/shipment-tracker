@@ -619,6 +619,8 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     const back = await ltlService.tripStamp(user, trip.id, "arrived", null);
     expect(back.status).toBe("DONE");
     expect(cOf(a.id)).toMatchObject({ status: "PICKED_UP", pickedUpBy: "Jana Nováková" });
+    // The pick-up the arrival stamped is the run's stamp, not one of its own: the audit line counts the run's once.
+    expect(eventsOf("stamp_set").find((e) => e.consignmentId === a.id)).toMatchObject({ tripId: trip.id, payload: { facts: { kind: "pickedUp", source: "USER", byRun: true } } });
   });
 
   it("goods a pick-up run left at the shipper come off it and wait for another (Owl Council 4, K5)", async () => {

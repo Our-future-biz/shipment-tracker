@@ -126,4 +126,19 @@ describe("the audit line", () => {
     expect(all.every((e) => e.keys.length > 0)).toBe(true);
     expect(await auditEvents(company, null, { from: new Date(since.getTime() - 120_000), to: since }, 10)).toHaveLength(1);
   });
+
+  it("counts a pick-up run's arrival given an earlier day once, not once more for each consignment it picked up", async () => {
+    const company = randomUUID();
+    const byUserId = randomUUID();
+    const tripId = randomUUID();
+    const add = (kind: TruckingEventInput["kind"], payload: object, consignmentId: string | null = null) =>
+      appendEvent(db, company, { kind, tripId, consignmentId, byUserId, byName: "Eva", payload: { changes: {}, ...payload } });
+    await add("trip_stamp_set", { facts: { source: "USER" }, changes: { arrived: set(EARLIER) } });
+    for (let i = 0; i < 2; i++) await add("stamp_set", { facts: { kind: "pickedUp", source: "USER", byRun: true }, changes: { pickedUp: set(EARLIER) } }, randomUUID());
+    // A pick-up stamped on its own, an earlier day, still counts.
+    await add("stamp_set", { facts: { kind: "pickedUp", source: "USER" }, changes: { pickedUp: set(EARLIER) } }, randomUUID());
+    const period = { from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 60_000) };
+    expect((await auditCounts(company, period)).stamp_backdated).toBe(2);
+    expect((await auditEvents(company, "stamp_backdated", period, 10)).map((e) => e.kind).sort()).toEqual(["stamp_set", "trip_stamp_set"]);
+  });
 });
