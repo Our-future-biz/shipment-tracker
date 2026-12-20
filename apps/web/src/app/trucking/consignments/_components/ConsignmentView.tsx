@@ -125,7 +125,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [tripDialog, setTripDialog] = useState<TripDialog>(null);
   const [avizaceTextOpen, setAvizaceTextOpen] = useState(false);
-  const { recordAvizace, createException, decideException, confirmException, changeHaulierExtra, setNextStep, closeException, addPhoto } = useConsignmentControl(consignmentId);
+  const { recordAvizace, createException, decideException, confirmException, isConfirmingException, changeHaulierExtra, setNextStep, closeException, addPhoto } = useConsignmentControl(consignmentId);
 
   if (isLoading) {
     return (
@@ -713,6 +713,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           title="Confirm the decision?"
           description={`${dialog.exception.proposal.by} decided: ${dialog.exception.proposal.text}. You confirm it as the second manager, and it is booked.`}
           confirmLabel="Confirm"
+          loading={isConfirmingException}
           onClose={close}
           onConfirm={() =>
             confirmException({ id: dialog.exception.id, at: dialog.exception.proposal!.at })

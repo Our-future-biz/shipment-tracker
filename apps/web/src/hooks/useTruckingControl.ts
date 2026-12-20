@@ -98,6 +98,8 @@ export function useConsignmentControl(consignmentId: string) {
     createException: createException.mutateAsync,
     decideException: decideException.mutateAsync,
     confirmException: confirmException.mutateAsync,
+    /** A confirmation on its way: a second click would send it again and be refused. */
+    isConfirmingException: confirmException.isPending,
     changeHaulierExtra: changeHaulierExtra.mutateAsync,
     setNextStep: setNextStep.mutateAsync,
     closeException: closeException.mutateAsync,
