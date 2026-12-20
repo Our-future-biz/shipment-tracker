@@ -216,12 +216,17 @@ async function takeOff(sailing: CoLoadingSailingRecord, houses: readonly { id: s
   return left;
 }
 
-/** The sailing as it is now; as it was read before when it cannot be read: what was saved stands, never a raw error after it. */
-async function readAgain(sailing: CoLoadingSailingRecord, companyId: string): Promise<CoLoadingSailingRecord> {
+/**
+ * The sailing as it is now; as it was read before when it cannot be read: what was saved stands, never a raw error after
+ * it. Then whether it left meanwhile is not known - an ATD Departed wrote to `houses` may stay - and that is said
+ * (review of system-29: it was taken as "not departed" without a word).
+ */
+async function readAgain(sailing: CoLoadingSailingRecord, companyId: string, houses: readonly { jobNumber: string }[], notes: string[]): Promise<CoLoadingSailingRecord> {
   try {
     return (await repo.get(sailing.id, companyId)) ?? sailing;
   } catch (err) {
-    log.warn(err, "Co-Loading: the sailing could not be read again after a mark", { sailingId: sailing.id });
+    log.warn(err, "Co-Loading: the sailing could not be read again after a mark, a removal or a move", { sailingId: sailing.id });
+    if (houses.length > 0) notes.push(`The sailing ${nameOf(sailing)} could not be read again, so it is not known whether it left meanwhile: check the actual departure of ${jobsOf(houses)} yourself.`);
     return sailing;
   }
 }
@@ -347,7 +352,7 @@ class CoLoadingRollService {
     // Off the Master Job of the old sailing, read as it stood first: what it gave the house is compared with it -
     // and, rolled off a sailing that has left, the day it left (Review R1-M1).
     // The stage as it is now, after the move: one set to Departed meanwhile may have written its ATD already (COL-2803).
-    const old = stageHasLeft(from.stage) ? from : await readAgain(from, actor.companyID);
+    const old = stageHasLeft(from.stage) ? from : await readAgain(from, actor.companyID, before, outcome.notes);
     const hasLeft = stageHasLeft(old.stage);
     const oldMj = from.masterJobId && (leaving.length > 0 || hasLeft) ? await masterJobToCompare(from, leaving.length > 0 ? leaving : before, actor, outcome.notes) : null;
     const left = leaving.length > 0 ? await takeOff(from, leaving, actor, outcome.notes) : new Set<string>();
@@ -439,7 +444,7 @@ class CoLoadingRollService {
     const planned = plannedNote(inBox, hub);
     if (planned) answer.notes.push(planned);
     // The stage as it is now, after the removal: one set to Departed meanwhile may have written its ATD already (COL-2803).
-    const now = from && !stageHasLeft(from.stage) ? await readAgain(from, actor.companyID) : from;
+    const now = from && !stageHasLeft(from.stage) ? await readAgain(from, actor.companyID, facts, answer.notes) : from;
     const afterLeaving = !!now && stageHasLeft(now.stage);
     if (now && (onMj.length > 0 || afterLeaving)) await takeBack(now, facts, onMj, afterLeaving, actor, answer);
     return answer;
@@ -474,7 +479,7 @@ class CoLoadingRollService {
     // The stage as it is now, after the mark: one set to Departed while this mark was on its way has
     // written its ATD on the shipment already, and Short-shipped takes it back as after any departure (COL-2803).
     // Departed looks again too, once its dates are written (takeBackLate): whichever of the two ends last finds it.
-    const now = from && state === "short_shipped" && !stageHasLeft(from.stage) ? await readAgain(from, actor.companyID) : from;
+    const now = from && state === "short_shipped" && !stageHasLeft(from.stage) ? await readAgain(from, actor.companyID, asked, answer.notes) : from;
     const afterLeaving = !!now && state === "short_shipped" && stageHasLeft(now.stage);
     if (now && (onMj.length > 0 || afterLeaving)) await takeBack(now, asked, onMj, afterLeaving, actor, answer);
     if (from && state === "loaded") await lateDeparture(from, asked, actor, answer.notes);
@@ -805,8 +810,13 @@ class CoLoadingDepartureService {
         }
       }
     } catch (err) {
-      // The dates are written: only whether something changed in between is not known.
+      // The dates are written: only whether something changed in between is not known - and that is said (review of system-29).
       log.warn(err, "Co-Loading departure: the box could not be read again after the ATD was written", { sailingId: row.id });
+      if (sailed.length > 0) {
+        atd.notes.push(
+          `The sailing could not be read again after the actual departure ${dayWords(day)} was written: a shipment marked Short-shipped, removed or moved meanwhile may still carry it - check the actual departure of ${jobsOf(sailed)} yourself.`,
+        );
+      }
     }
   }
 

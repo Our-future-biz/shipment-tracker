@@ -1037,11 +1037,48 @@ describe("Short-shipped while the sailing is set to Departed (COL-2803)", () => 
     expect(atdOf()).toEqual({ actualDeparture: null });
   });
 
-  it("stands by the saved mark when the sailing cannot be read again", async () => {
+  // Review of system-29: a read again that failed was taken as "not departed" without a word - an ATD Departed wrote
+  // meanwhile then stayed on the shipment, unsaid.
+  const unread = "The sailing WEEK 51 could not be read again, so it is not known whether it left meanwhile: check the actual departure of CZLCL00000002 yourself.";
+
+  it("stands by the saved mark when the sailing cannot be read again, and says what is not known", async () => {
     repo.get.mockResolvedValueOnce(sailing(FROM, "WEEK 51", { departureDate: "2026-11-20" })).mockRejectedValue(new Error("connection reset"));
     repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002")]);
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
-    expect(await service.mark(FROM, [B], "short_shipped", false, USER)).toEqual({ marked: 1, leftMasterJob: 0, notes: [] });
+    expect(await service.mark(FROM, [B], "short_shipped", false, USER)).toEqual({ marked: 1, leftMasterJob: 0, notes: [unread] });
+  });
+
+  it("stands by a removal or a move when the sailing cannot be read again, and says what is not known", async () => {
+    repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002")]);
+    sailings.unlinkShipment.mockResolvedValue(undefined);
+    repo.get.mockResolvedValueOnce(sailing(FROM, "WEEK 51", { departureDate: "2026-11-20" })).mockRejectedValue(new Error("connection reset"));
+    expect(await service.remove(FROM, [B], "Left behind", false, USER, true)).toEqual({ removed: 1, leftMasterJob: 0, notes: [unread] });
+    expect(shipments.update).not.toHaveBeenCalled();
+    // A move: the new sailing is read, the old one again is not.
+    let reads = 0;
+    repo.get.mockReset();
+    repo.get.mockImplementation(async (id: string) => {
+      if (id === TO) return sailing(TO, "WEEK 52", { departureDate: "2026-12-08" });
+      if (reads++ === 0) return sailing(FROM, "WEEK 51", { departureDate: "2026-11-20" });
+      throw new Error("connection reset");
+    });
+    sailings.moveShipment.mockResolvedValue(undefined);
+    expect((await service.move(FROM, [B], TO, "Left behind", { copyFacts: false, leaveMasterJob: false }, USER, true)).notes).toContain(unread);
+  });
+
+  it("says so when the box cannot be read again after Departed wrote the ATD", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-26T10:00:00Z") });
+    const link = { id: B, jobNumber: "CZLCL00000002", status: "Booked [IMP]", loadState: "loaded", masterJobId: null, actualDeparture: null, personInCharge: "", holidayCover: "" };
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-25" }));
+    // Read before and after the stage; the read once the ATD is written fails.
+    repo.linksForDeparture.mockResolvedValueOnce([link]).mockResolvedValueOnce([link]).mockRejectedValue(new Error("connection reset"));
+    sailings.setStage.mockResolvedValue({ id: FROM });
+    stored.shipment.mockResolvedValue(record(B, { actualDeparture: null }));
+    const answer = await departure.setStage(FROM, "departed", { markLoaded: false, actualDeparture: "2026-11-25" }, MANAGER);
+    expect(answer.atd?.notes).toContain(
+      "The sailing could not be read again after the actual departure 25.11.2026 was written: a shipment marked Short-shipped, removed or moved meanwhile may still carry it - check the actual departure of CZLCL00000002 yourself.",
+    );
+    vi.useRealTimers();
   });
 
   it("reads nothing again for another mark", async () => {
