@@ -97,10 +97,6 @@ export const haulierHitText = (needsAttention: readonly string[]): string | null
 const NOT_PAPERS: readonly string[] = ["blocked", "screening_match", "screening_possible_match"];
 
 /**
- * The haulier's papers that stop its confirmation ("Bravo Trans: Insurance expired…"), or null: a manager records it or
- * stamps Picked up all the same, with the reason (Owl Council 4, K2). A block and a sanctions hit have their own way.
- */
-/**
  * What keeps the haulier's transport order from going out or being printed, as the server says it (transportOrder.service
  * blockIssuesFor), or null: its block issues, but a manager's block not on an order that runs - confirmed, or goods taken
  * all the same - as a block stops new work only (Council Outlay 16, D25 (c)). An order turned round to the sender after
@@ -113,6 +109,10 @@ export function orderStopsText(trip: { haulierStatus: string; haulierIssues?: re
   return running ? null : "see its page";
 }
 
+/**
+ * The haulier's papers that stop its confirmation ("Bravo Trans: Insurance expired…"), or null: a manager records it or
+ * stamps Picked up all the same, with the reason (Owl Council 4, K2). A block and a sanctions hit have their own way.
+ */
 export function paperStopsText(trip: { haulierName: string; haulierIssues: readonly { code: string; severity: string; message: string }[] }): string | null {
   const stops = trip.haulierIssues.filter((i) => i.severity === "block" && !NOT_PAPERS.includes(i.code));
   return stops.length ? `${trip.haulierName}: ${stops.map((i) => i.message).join("; ")}` : null;
