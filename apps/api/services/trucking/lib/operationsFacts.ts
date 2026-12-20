@@ -66,9 +66,13 @@ const NEEDS_TRIP: ReadonlySet<TruckingIssueKind> = new Set(["no_haulier", "order
  * `trip` / `exceptions` undefined = not read: their signals are not said.
  */
 export function consignmentIssues(c: Consignment, trip: Trip | null | undefined, exceptions: readonly OpenException[] | undefined, clock: SignalClock, more: Pick<SignalFacts, "runs" | "redeliveryAt" | "adrStops" | "screening"> = {}): TruckingIssue[] {
-  return consignmentSignals({ ...recordFacts(c, trip ?? null), exceptions, ...more }, clock)
-    .filter(shownOnShipments)
-    .filter((s) => trip !== undefined || !NEEDS_TRIP.has(s.kind));
+  return (
+    consignmentSignals({ ...recordFacts(c, trip ?? null), exceptions, ...more }, clock)
+      // Which exception it is about is Trucking's own: Shipments is told the issue only.
+      .map(({ exceptionId, ...signal }) => signal)
+      .filter(shownOnShipments)
+      .filter((s) => trip !== undefined || !NEEDS_TRIP.has(s.kind))
+  );
 }
 
 /** What was read; a part left undefined was not (its issues are not said). */

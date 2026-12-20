@@ -299,16 +299,21 @@ class TruckingManagersApprovalsService {
     }));
   }
 
-  /** Every open exception: to decide first, then the decided ones still to be closed. How urgent is the Cockpit's own signal. */
+  /**
+   * Every open exception: to decide first, then the decided ones still to be closed. How urgent is the Cockpit's own
+   * signal of that exception - not of another one on the same consignment.
+   */
   private async exceptions(actor: Actor, inWork: JudgedInWork | null): Promise<WaitingItem[]> {
-    const signalsOf = new Map((inWork?.judged ?? []).map((j) => [j.item.id, j.signals.filter((s) => s.kind === "failed_delivery" || s.kind === "exception_open")]));
+    const signalOf = new Map(
+      (inWork?.judged ?? []).flatMap((j) => j.signals.flatMap((s) => ((s.kind === "failed_delivery" || s.kind === "exception_open") && s.exceptionId ? [[s.exceptionId, s] as const] : []))),
+    );
     // With a change that waits for a second manager: also of an exception closed since (Owl Council 4, K21).
     const open = await exceptionService.list(actor, { open: true, orProposed: true });
     // Two alike on one consignment are told apart: the what, the cause and the decision the same (Owl Council 4, m12).
     const alike = (e: (typeof open)[number]) => open.filter((x) => x.consignmentId === e.consignmentId && x.kind === e.kind && x.cause === e.cause && x.decision === e.decision).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); // as the queue: the oldest first
     return open.map((e) => {
       const same = alike(e);
-      const signals = signalsOf.get(e.consignmentId) ?? [];
+      const signal = signalOf.get(e.id);
       const { proposal } = e;
       const decided = e.decision !== "PENDING" && !proposal;
       return {
@@ -318,7 +323,7 @@ class TruckingManagersApprovalsService {
         text: `${exceptionLineText(e)} · cause: ${CAUSE_TEXT[e.cause]}${proposal ? ` · ${proposal.by} decided: ${proposal.text} — a second manager confirms it` : decided ? ` · decided: ${DECISION_TEXT[e.decision]}, to be closed` : ""}${same.length > 1 ? ` · ${same.indexOf(e) + 1} of ${same.length} alike${e.description ? `: ${e.description.slice(0, 200)}` : ""}` : ""}`,
         by: proposal ? proposal.by : e.createdBy,
         since: proposal ? proposal.at : e.createdAt,
-        level: signals.some((s) => s.urgent) ? "urgent" : signals.length || proposal ? "attention" : null,
+        level: signal?.urgent ? "urgent" : signal || proposal ? "attention" : null,
         note: null,
         amount: e.amount ? { value: e.amount, currency: e.currency } : null,
         href: consignmentHref(e.consignmentId),

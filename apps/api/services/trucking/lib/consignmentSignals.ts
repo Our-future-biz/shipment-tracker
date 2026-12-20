@@ -76,6 +76,8 @@ export interface ConsignmentSignal extends Omit<TruckingIssue, "kind"> {
   early?: true;
   /** What the customer is still to be told, each with the key its record keeps (customer_untold) */
   tell?: CustomerToTell[];
+  /** The exception it is about (failed_delivery, exception_open), when the exception came with its id: Trucking → Managers' rows are per exception */
+  exceptionId?: string;
 }
 
 /** Which signals become tags on Shipments → Managers; a new kind has to say. */
@@ -366,7 +368,7 @@ function exceptionSignals(c: SignalFacts, clock: SignalClock): ConsignmentSignal
             : "decided, but no redelivery or return arranged"
         : step && `${step}, who bears the cost is not decided`;
       const text = `${reason ? `Failed delivery: ${reason}` : "Failed delivery"}${rest ? ` — ${rest}` : ""}`;
-      out.push({ kind: "failed_delivery", text, urgent: !decided || !next, since: iso(recorded) });
+      out.push({ kind: "failed_delivery", text, urgent: !decided || !next, since: iso(recorded), ...(e.id ? { exceptionId: e.id } : {}) });
       continue;
     }
     const from = decided && e.decidedAt ? new Date(e.decidedAt) : recorded;
@@ -378,6 +380,7 @@ function exceptionSignals(c: SignalFacts, clock: SignalClock): ConsignmentSignal
       text: `${exceptionLineText(e)}: ${decided ? "decided, not closed" : "not decided"}`,
       urgent: !decided && days >= (fresh ? DAMAGE_URGENT_WORKING_DAYS : EXCEPTION_URGENT_WORKING_DAYS),
       since: iso(from),
+      ...(e.id ? { exceptionId: e.id } : {}),
     });
   }
   return out;

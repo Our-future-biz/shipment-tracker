@@ -184,6 +184,22 @@ describe("the other queues", () => {
   });
 });
 
+describe("an exception's level", () => {
+  const e = { id: "e1", consignmentId: "A", consignmentRef: "A", customerName: "Alfa", kind: "DAMAGE", cause: "HAULIER", decision: "PENDING", amount: null, currency: "CZK", createdBy: "Jana", createdAt: "2026-12-14T08:00:00.000Z" };
+  const signal = (exceptionId: string, urgent: boolean) => ({ kind: "exception_open", text: "x", urgent, since: null, exceptionId });
+
+  it("is its own signal's, not the most urgent one of its consignment", async () => {
+    // e2 was recorded today: no signal yet; e3 waits for attention, not urgently.
+    vi.mocked(exceptionService.list).mockResolvedValue([e, { ...e, id: "e2", kind: "WAITING", createdAt: "2026-12-16T08:00:00.000Z" }, { ...e, id: "e3", kind: "SHORTAGE" }] as never);
+    vi.mocked(consignmentService.judgedInWork).mockResolvedValue({
+      holidaysKnown: true, claimsKnown: true, screenings: new Map(), haulierOf: new Map(),
+      judged: [{ item: judged("A", []).item, signals: [signal("e1", true), signal("e3", false)] }],
+    } as never);
+    const levels = Object.fromEntries((await read()).queues.exception!.map((r) => [r.id, r.level]));
+    expect(levels).toEqual({ "exception:e1": "urgent", "exception:e2": null, "exception:e3": "attention" });
+  });
+});
+
 describe("goods above the cover", () => {
   it("are looked for on every truck an LTL consignment still has ahead, and on an FTL one before its pick-up", async () => {
     vi.mocked(consignmentService.judgedInWork).mockResolvedValue({
