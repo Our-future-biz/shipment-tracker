@@ -3,6 +3,7 @@ import type { DifferenceDecision } from "../lib/differenceDecision";
 import { pgTable, text, integer, numeric, date, boolean, jsonb, uuid, timestamp, index, uniqueIndex, check, foreignKey } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import type { HaulierInvoiceKind, HaulierInvoiceStatus, HaulierInvoiceTargetKind } from "../interfaces/haulierInvoice.interfaces";
+import { invoiceSymbolSql } from "../lib/invoiceSymbolSql";
 
 // A haulier's invoice for trips and partner deliveries (Phase 6 B). The status is worked out on
 // every save (lib/haulierInvoiceRules.ts): BLOCKED while the haulier fails the VAT bank-account
@@ -111,6 +112,11 @@ export const truckingHaulierInvoiceTable = pgTable(
     index("trucking_haulier_invoice_haulier_idx").on(table.companyId, table.haulierCustomerId, table.issueDate),
     index("trucking_haulier_invoice_status_idx").on(table.companyId, table.status),
     index("trucking_haulier_invoice_bank_entry_idx").on(table.companyId, table.paidBankEntryId).where(sql`paid_bank_entry_id IS NOT NULL`),
+    // The documents paid from a bank entry by the symbol a payment carries: a second payment of one is seen however long
+    // ago the first was (haulierInvoice.repository paidFromBankNamed, lib/invoiceSymbolSql).
+    index("trucking_haulier_invoice_paid_symbol_idx")
+      .on(table.companyId, invoiceSymbolSql(table.invoiceNumber))
+      .where(sql`paid_bank_entry_id IS NOT NULL AND deleted_at IS NULL`),
     index("trucking_haulier_invoice_credits_idx").on(table.companyId, table.creditsInvoiceId).where(sql`credits_invoice_id IS NOT NULL`),
     foreignKey({ name: "trucking_haulier_invoice_credits_fk", columns: [table.creditsInvoiceId], foreignColumns: [table.id] }).onDelete("restrict"),
     // A credit note, and only a credit note, names the invoice it gives part of back.

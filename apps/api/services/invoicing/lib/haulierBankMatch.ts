@@ -153,37 +153,64 @@ export function prepareDocuments(docs: readonly PayableDocument[]): PreparedDocu
   return { noted, rest, byAccount, byName, bySymbol, byNumberEnd, creditsOf };
 }
 
-/** What a statement's payments can name a document by, for Trucking to look its documents up by (namesIn). */
+/**
+ * What Trucking looks up the documents paid from a bank entry by, that a statement's payments may name again
+ * (namesIn; its BankDocumentNames). Bounded by the entries, never by the length of their texts.
+ */
 export interface DocumentNames {
-  /** Pieces of the payments' texts as a number's last GRAM characters are compared (no spaces or punctuation, capitals) */
-  numberEnds: string[];
-  /** Variable symbols, without their leading zeros */
+  /** The accounts the money went to, normalised */
+  accounts: string[];
+  /** The symbols of the payments to those accounts: a document paid to one of them counts */
   symbols: string[];
+  /** The symbols of the payments that name no account: the haulier's name is compared instead */
+  anyPayee: string[];
+}
+
+/** At most so many numbers of a payment's texts are asked about beside its variable symbol. */
+export const TEXT_NUMBERS = 5;
+
+/** A number as a symbol is compared: its digits, the last ten, without leading zeros; "" when none is left. */
+const asSymbol = (s: string): string => stripZeros(s.replace(/\D/g, "").slice(-10));
+
+/**
+ * The numbers a payment's texts may name a document by, as symbols (symbolOf, as sameSymbol compares them): the digits of
+ * each word that holds some ("uhrada FV2026/0400" → 20260400), then of each text without its spaces and punctuation (a
+ * number written "FV 2026 0400"). At most TEXT_NUMBERS, in the order written: an invoice number comes early in a
+ * payment's message, and the request to Trucking stays bounded whatever the message.
+ */
+export function textNumbers(texts: readonly string[]): string[] {
+  const out: string[] = [];
+  const add = (s: string) => {
+    const symbol = asSymbol(s);
+    if (symbol && !out.includes(symbol) && out.length < TEXT_NUMBERS) out.push(symbol);
+  };
+  for (const text of texts) for (const word of text.split(/[\s,;:]+/)) if (/\d/.test(word)) add(word);
+  for (const text of texts) add(text);
+  return out;
 }
 
 /**
- * What these payments can name a haulier's document by, so Trucking hands over every document noted as paid from another
- * bank entry that one of them names, whenever it was paid - a second payment of it is then seen, also long after the
- * first. A payment names a document by its symbol, or by its number in a text (matchOutgoing): the number's last GRAM
- * characters are then a piece of the text (inReach). Only pieces that hold a digit are asked for - an invoice number
- * ends in digits, and the pieces of plain words would be most of a long message.
+ * What these payments can name a document paid from another bank entry by (re-review of system-29), for Trucking to
+ * hand every such document over whenever it was paid - a second payment of one is then seen, also long after the first.
+ * Each entry gives its account and its symbols: its variable symbol and the numbers of its texts (textNumbers). A
+ * document counts only when paid to that account, or - for an entry that names no account - when the haulier's name
+ * agrees (matchOutgoing), so another haulier's invoice with the same digits is never one paid twice.
  */
-export function namesIn(entries: readonly Pick<OutgoingEntry, "variableSymbol" | "message" | "endToEndId">[]): DocumentNames {
-  const ends = new Set<string>();
+export function namesIn(entries: readonly Pick<OutgoingEntry, "variableSymbol" | "message" | "endToEndId" | "counterpartyAccount">[]): DocumentNames {
+  const accounts = new Set<string>();
   const symbols = new Set<string>();
+  const anyPayee = new Set<string>();
   for (const e of entries) {
-    // A document's symbol has at most ten digits (symbolOf).
-    const symbol = stripZeros(e.variableSymbol.trim());
-    if (/^\d{1,10}$/.test(symbol)) symbols.add(symbol);
-    for (const text of [e.message, e.endToEndId]) {
-      const whole = compact(text);
-      for (let at = 0; at + GRAM <= whole.length; at++) {
-        const piece = whole.slice(at, at + GRAM);
-        if (/\d/.test(piece)) ends.add(piece);
-      }
-    }
+    // Its variable symbol as sameSymbol reads it: digits only; a document's has at most ten.
+    const raw = e.variableSymbol.trim();
+    const vs = /^\d+$/.test(raw) ? stripZeros(raw) : "";
+    const own = [...new Set([...(vs && vs.length <= 10 ? [vs] : []), ...textNumbers([e.message, e.endToEndId])])];
+    if (!own.length) continue;
+    const account = normaliseBankAccount(e.counterpartyAccount);
+    if (account) accounts.add(account);
+    for (const s of own) (account ? symbols : anyPayee).add(s);
   }
-  return { numberEnds: [...ends].sort(), symbols: [...symbols].sort() };
+  return { accounts: [...accounts].sort(), symbols: [...symbols].sort(), anyPayee: [...anyPayee].sort() };
 }
 
 /** The positions in `rest` of the documents this entry can be about at all: the others are neither named nor its payee's. */
@@ -265,11 +292,12 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, eve
       if (near && (isNamed || exact)) others.push({ doc, isNamed });
       continue;
     }
-    // Paid from another entry of the bank (this one's own returned above): one that names it again may pay it twice,
-    // whenever it was booked - Trucking hands every such document the statement's payments name, whenever it was paid
-    // (namesIn; its haulierInvoice.repository forBank). The payee and the amount alone say nothing - that was another payment.
+    // Paid from another entry of the bank (this one's own returned above): one that names it again and goes to the same
+    // haulier - its account, or its name when the payment says no account - may pay it twice, whenever it was booked
+    // (Trucking hands such documents by namesIn). The same digits paid to another haulier are its own invoice, and the
+    // payee and the amount alone say nothing - that was another payment.
     if (doc.state === "from_bank" || doc.state === "noted") {
-      if (isNamed) others.push({ doc, isNamed });
+      if (isNamed && (account ? sameAccount : sameName)) others.push({ doc, isNamed });
       continue;
     }
     if (doc.state === "not_approved") {

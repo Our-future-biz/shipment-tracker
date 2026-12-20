@@ -134,6 +134,13 @@
       "when": 1797756505264,
       "tag": "0018_job_miss_and_event_index",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797766320019,
+      "tag": "0019_paid_symbol_index",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,1 @@
+CREATE INDEX "trucking_haulier_invoice_paid_symbol_idx" ON "trucking_haulier_invoice" USING btree ("company_id",ltrim(right(regexp_replace("invoice_number", '[^0-9]', '', 'g'), 10), '0')) WHERE paid_bank_entry_id IS NOT NULL AND deleted_at IS NULL;

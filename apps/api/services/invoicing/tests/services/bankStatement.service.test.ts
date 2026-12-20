@@ -27,7 +27,7 @@ const followups = vi.hoisted(() => ({ deliverInvoiceFollowups: vi.fn() }));
 vi.mock("../../services/invoiceFollowups.service", () => followups);
 const users = vi.hoisted(() => ({ userEmailOf: vi.fn() }));
 vi.mock("../../../../lib/companyUsers", () => users);
-const trucking = vi.hoisted(() => ({ _internalHaulierBankDocuments: vi.fn(), _internalHaulierPaidFromBank: vi.fn() }));
+const trucking = vi.hoisted(() => ({ _internalHaulierBankDocuments: vi.fn(), _internalHaulierBankNamed: vi.fn(), _internalHaulierPaidFromBank: vi.fn() }));
 vi.mock("~encore/clients", () => ({ trucking }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
@@ -144,6 +144,7 @@ beforeEach(() => {
   repo.statusCounts.mockResolvedValue([]);
   repo.outgoingSince.mockResolvedValue([]);
   trucking._internalHaulierBankDocuments.mockResolvedValue({ documents: [], cut: false });
+  trucking._internalHaulierBankNamed.mockResolvedValue({ documents: [], cut: false });
   repo.takenBack.mockResolvedValue(new Set());
   // The kinds as the take-backs say (a test that names reversed ones sets them itself).
   repo.takenBackKinds.mockImplementation(async (c: string, ids: string[]) => ({ takenBack: await repo.takenBack(c, ids), reversed: new Set<string>() }));
@@ -464,33 +465,63 @@ describe("money out that paid haulier invoices (Owl Council 4, step 8)", () => {
     repo.entriesOf.mockResolvedValue([paidOut()]);
     trucking._internalHaulierBankDocuments.mockResolvedValue(documents());
     const d = await service.detail(manager, ST);
-    // Payments noted by hand are asked for from ten days before the first entry; those noted from the bank by what the
-    // entries name (the symbol, and the pieces of the texts with a digit).
-    expect(trucking._internalHaulierBankDocuments).toHaveBeenCalledWith({ entryIds: [E1], handSince: "2026-11-07", names: { numberEnds: [], symbols: ["20260123"] } });
+    // Payments noted by hand are asked for from ten days before the first entry; those paid from the bank that the entry
+    // may pay again by its account and symbols.
+    expect(trucking._internalHaulierBankDocuments).toHaveBeenCalledWith({ entryIds: [E1], handSince: "2026-11-07" });
+    expect(trucking._internalHaulierBankNamed).toHaveBeenCalledWith({ names: { accounts: ["19-2000145399/0800"], symbols: ["20260123"], anyPayee: [] } });
     expect(d.entries[0]!.haulier).toMatchObject({ state: "waiting", suggested: [FV], candidates: [{ id: FV, number: "FV 2026/0123", total: 8400, version: 3 }] });
     expect(d).toMatchObject({ hauliersRead: true, statement: { counts: { toDecide: 0, hauliersToDecide: 1 } } });
     trucking._internalHaulierBankDocuments.mockRejectedValue(new Error("down"));
     expect(await service.detail(manager, ST)).toMatchObject({ hauliersRead: false, entries: [{ haulier: null }], statement: { counts: { hauliersToDecide: 0 } } });
   });
 
-  it("a second payment of an invoice noted from the bank a month before is said, not taken for the haulier's other invoice of the amount (re-review of system-29)", async () => {
+  // Re-review of system-29 (scratch-rr/fromBankWindow.ts): FV 2026/0400 was noted paid from the bank on 18.10, long before
+  // this statement's handSince; E1 pays it again to the same account. The haulier's other invoice of the amount was ticked.
+  describe("a second payment of an invoice paid from the bank long before", () => {
     const account = "19-2000145399/0800";
     const [A, B] = ["6e1d8b2f-0000-4000-8000-00000000000a", "6e1d8b2f-0000-4000-8000-00000000000b"];
-    const base = documents({ totalGross: 12_100, bankAccount: account }).documents[0]!;
-    // Paid on 18.10 from an entry of an earlier statement: 30 days before this one's first entry, long before handSince.
-    const paidLongAgo = { ...base, id: A, invoiceNumber: "FV 2026/0400", state: "from_bank", paidOn: "2026-10-18", bankEntryId: "6e1d8b2f-0000-4000-8000-0000000000e0", paidFrom: "Bank statement october.xml" };
-    const otherToPay = { ...base, id: B, invoiceNumber: "FV 2026/0455" };
-    // Trucking as its forBank reads: what waits, and a document paid from the bank only when the entries name it.
-    trucking._internalHaulierBankDocuments.mockImplementation(async ({ names }: { names: { numberEnds: string[]; symbols: string[] } }) => {
-      const named = names.numberEnds.includes("260400") || names.symbols.includes("20260400");
-      return { documents: [otherToPay, ...(named ? [paidLongAgo] : [])], cut: false };
+    const base = () => documents({ totalGross: 12_100, bankAccount: account }).documents[0]!;
+    const paidLongAgo = () => ({ ...base(), id: A, invoiceNumber: "FV 2026/0400", state: "from_bank", paidOn: "2026-10-18", bankEntryId: "6e1d8b2f-0000-4000-8000-0000000000e0", paidFrom: "Bank statement october.xml" });
+    const otherToPay = () => ({ ...base(), id: B, invoiceNumber: "FV 2026/0455" });
+    const again = (over: Record<string, unknown> = {}) => paidOut({ amount: "12100.00", variableSymbol: "20260400", message: "uhrada FV2026/0400", counterpartyName: "Alfa Trans", counterpartyAccount: account, ...over });
+    beforeEach(() => {
+      trucking._internalHaulierBankDocuments.mockResolvedValue({ documents: [otherToPay()], cut: false });
+      // Trucking as its paidFromBankNamed reads: by the symbol, paid to one of the accounts.
+      trucking._internalHaulierBankNamed.mockImplementation(async ({ names }: { names: { accounts: string[]; symbols: string[] } }) => ({
+        documents: names.symbols.includes("20260400") && names.accounts.includes(account) ? [paidLongAgo()] : [],
+        cut: false,
+      }));
     });
-    repo.entriesOf.mockResolvedValue([paidOut({ amount: "12100.00", variableSymbol: "20260400", message: "uhrada FV2026/0400", counterpartyName: "Alfa Trans", counterpartyAccount: account })]);
-    const d = await service.detail(manager, ST);
-    expect(d.entries[0]!.haulier).toMatchObject({ state: "from_bank", suggested: [], fromBank: [{ id: A, number: "FV 2026/0400" }] });
-    // Naming nothing, the same amount to the same account is the haulier's invoice to pay.
-    repo.entriesOf.mockResolvedValue([paidOut({ amount: "12100.00", variableSymbol: "", message: "", counterpartyName: "Alfa Trans", counterpartyAccount: account })]);
-    expect((await service.detail(manager, ST)).entries[0]!.haulier).toMatchObject({ state: "waiting", suggested: [B], fromBank: [] });
+
+    it("is said, and the haulier's other invoice of the amount is not ticked", async () => {
+      repo.entriesOf.mockResolvedValue([again()]);
+      const d = await service.detail(manager, ST);
+      expect(d.entries[0]!.haulier).toMatchObject({ state: "from_bank", suggested: [], fromBank: [{ id: A, number: "FV 2026/0400" }] });
+      // Naming nothing, the same amount to the same account is the haulier's invoice to pay.
+      repo.entriesOf.mockResolvedValue([again({ variableSymbol: "", message: "" })]);
+      expect((await service.detail(manager, ST)).entries[0]!.haulier).toMatchObject({ state: "waiting", suggested: [B], fromBank: [] });
+    });
+
+    it("the list asks only about the payments still waiting, and counts one paid twice as nothing to decide", async () => {
+      repo.list.mockResolvedValue([statement()]);
+      const nothing = paidOut({ id: "2b3c4d5e-0000-4000-8000-0000000000f9", amount: "77.00", variableSymbol: "", message: "rent", counterpartyName: "Landlord", counterpartyAccount: "" });
+      repo.outgoingSince.mockResolvedValue([again(), nothing]);
+      const listed = await service.list(manager);
+      expect(trucking._internalHaulierBankNamed).toHaveBeenCalledTimes(1);
+      expect(trucking._internalHaulierBankNamed).toHaveBeenCalledWith({ names: { accounts: [account], symbols: ["20260400"], anyPayee: [] } });
+      expect(listed.statements[0]!.counts.hauliersToDecide).toBe(0);
+      // Nothing waits: nothing more is asked.
+      trucking._internalHaulierBankNamed.mockClear();
+      repo.outgoingSince.mockResolvedValue([nothing]);
+      await service.list(manager);
+      expect(trucking._internalHaulierBankNamed).not.toHaveBeenCalled();
+    });
+
+    it("says Trucking was not read when the second read fails, never that nothing was paid twice", async () => {
+      repo.entriesOf.mockResolvedValue([again()]);
+      trucking._internalHaulierBankNamed.mockRejectedValue(new Error("down"));
+      expect(await service.detail(manager, ST)).toMatchObject({ hauliersRead: false, entries: [{ haulier: null }] });
+    });
   });
 
   it("a statement without money out never asks Trucking", async () => {

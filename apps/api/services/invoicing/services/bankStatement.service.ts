@@ -193,21 +193,41 @@ class BankStatementService {
   /**
    * What the money out among these entries is to Trucking's haulier invoices, by entry. An entry set aside is not
    * matched. `read` is false when Trucking does not answer: the statement still opens, and the screen says so.
+   *
+   * Two reads. Trucking hands what waits, what was paid lately and what the entries paid (from `handSince`, the by-hand
+   * window). Then, for the entries `named` picks - those whose answer a second payment can change - the documents paid
+   * from another bank entry that they name again, whenever paid (re-review of system-29): asked by their accounts and
+   * symbols (namesIn), so the request grows with those entries, never with their texts.
    */
-  private async haulierMatches(entries: BankStatementEntryRecord[]): Promise<{ matches: Map<string, HaulierMatch>; read: boolean; capped: boolean }> {
+  private async haulierMatches(
+    entries: BankStatementEntryRecord[],
+    named: (m: HaulierMatch) => boolean,
+  ): Promise<{ matches: Map<string, HaulierMatch>; read: boolean; capped: boolean }> {
     const out = entries.filter((e) => !e.credit && e.status === "not_incoming");
     const matches = new Map<string, HaulierMatch>();
     if (!out.length) return { matches, read: true, capped: false };
-    const since = addDays(minDay(out.map(paidDayOf)) ?? businessDay(new Date()), -BY_HAND_DAYS);
-    // A document paid by hand counts near the entry's day only; one paid from another bank entry whenever, when named.
-    const answer = await trucking._internalHaulierBankDocuments({ entryIds: out.map((e) => e.id), handSince: since, names: namesIn(out) }).catch((err: unknown) => {
+    const unread = (err: unknown) => {
       log.warn(err, "bank statement: the haulier invoices could not be read", { entries: out.length });
       return null;
-    });
+    };
+    const since = addDays(minDay(out.map(paidDayOf)) ?? businessDay(new Date()), -BY_HAND_DAYS);
+    const answer = await trucking._internalHaulierBankDocuments({ entryIds: out.map((e) => e.id), handSince: since }).catch(unread);
     if (!answer) return { matches, read: false, capped: false };
-    const docs = prepareDocuments(answer.documents);
-    for (const e of out) matches.set(e.id, matchOutgoing({ ...e, amount: Number(e.amount), day: paidDayOf(e) }, docs));
-    return { matches, read: true, capped: answer.cut };
+    const matchAll = (documents: PayableDocument[]) => {
+      const docs = prepareDocuments(documents);
+      for (const e of out) matches.set(e.id, matchOutgoing({ ...e, amount: Number(e.amount), day: paidDayOf(e) }, docs));
+    };
+    matchAll(answer.documents);
+    const ask = out.filter((e) => named(matches.get(e.id)!));
+    if (!ask.length) return { matches, read: true, capped: answer.cut };
+    const again = await trucking._internalHaulierBankNamed({ names: namesIn(ask) }).catch(unread);
+    // Not read: whether one of them pays a document a second time is not known - said as Trucking not read, never as no.
+    if (!again) return { matches: new Map(), read: false, capped: false };
+    const known = new Set(answer.documents.map((d) => d.id));
+    const more = again.documents.filter((d) => !known.has(d.id));
+    // A document paid long ago only adds a "paid twice?" to an entry; one already handed is kept as the first read had it.
+    if (more.length) matchAll([...answer.documents, ...more]);
+    return { matches, read: true, capped: answer.cut || again.cut };
   }
 
   // ── Reading a file ──
@@ -321,7 +341,8 @@ class BankStatementService {
     // HAULIER_LIST_ENTRIES of it: an older statement counts 0 here, its page what waits. Cut short, the list says so.
     const read = await repo.outgoingSince(actor.companyID, addDays(businessDay(new Date()), -HAULIER_LIST_DAYS), HAULIER_LIST_ENTRIES + 1);
     const recentOut = read.slice(0, HAULIER_LIST_ENTRIES);
-    const hauliers = await this.haulierMatches(recentOut);
+    // Only what still waits can turn into a payment made twice: the count is of those.
+    const hauliers = await this.haulierMatches(recentOut, (m) => m.state === "waiting");
     const waiting = new Map<string, number>();
     for (const e of recentOut) if (hauliers.matches.get(e.id)?.state === "waiting") waiting.set(e.statementId, (waiting.get(e.statementId) ?? 0) + 1);
     const byStatement = new Map<string, StatusCount[]>();
@@ -353,7 +374,7 @@ class BankStatementService {
     const [{ invoices, capped }, files, hauliers] = await Promise.all([
       open ? this.openInvoices(actor) : Promise.resolve({ invoices: [] as OpenInvoice[], capped: false }),
       repo.fileNames(actor.companyID, entries.filter((e) => e.statementId !== statement.id).map((e) => e.statementId)),
-      this.haulierMatches(entries),
+      this.haulierMatches(entries, (m) => m.state !== "noted"),
     ]);
     const items = entries.map((e) => this.entryItem(e, statement, invoices, files, takenBack, states.get(e.id)!, hauliers.matches.get(e.id) ?? null));
     const ownCounts = countsOf(
@@ -602,7 +623,7 @@ class BankStatementService {
    * Trucking not answering refuses too - what the entry paid is not known then.
    */
   private async refuseNotedOnHauliers(entry: BankStatementEntryRecord): Promise<void> {
-    const { matches, read } = await this.haulierMatches([{ ...entry, status: "not_incoming" }]);
+    const { matches, read } = await this.haulierMatches([{ ...entry, status: "not_incoming" }], () => false);
     if (!read) throw APIError.unavailable("Trucking could not be read just now, so whether this entry paid a haulier is not known: try again in a moment");
     const noted = matches.get(entry.id)?.noted ?? [];
     if (noted.length) throw APIError.failedPrecondition(`This payment is noted on ${noted.map((d) => d.invoiceNumber).join(", ")} in Trucking: take the payment back on the invoice first`);

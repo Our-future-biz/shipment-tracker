@@ -166,6 +166,7 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
       paymentTrackingSince: vi.fn(async () => trackingSince.value),
       lockBankEntry: vi.fn(async (_tx: unknown, _c: string, entryId: string) => mem.invoices.filter((i) => i.paidBankEntryId === entryId)),
       forBank: vi.fn(async () => mem.invoices),
+      paidFromBankNamed: vi.fn(async () => mem.invoices),
       viewCounts: vi.fn(async () => ({ toPay: 0, overdue: 0, notInPohoda: 0 })),
       lockHaulier: vi.fn(async () => undefined),
       findByNumber: vi.fn(async (_tx: unknown, _c: string, h: string, key: string, except?: string) =>
@@ -768,10 +769,8 @@ describe("approve and reject", () => {
     // Paid from an entry the statement does not hold (review of system-29): a second payment of it is to be seen.
     const fromBank = doc({ paidOn: "2026-11-19", paidBy: "Petr", paidBankEntryId: "7f3b1c2d-0000-4000-8000-0000000000e2", paidBankText: "Bank statement october.xml" });
     mem.invoices = [noted, toPay, open, fromBank, byHand];
-    // What the payments name: each once, and nothing that is not a number's end or a symbol.
-    const names = { numberEnds: ["260123", "260123", "260 12", "abc123", 7], symbols: ["20260123", "0020260123", "12345678901", "", "x1"] };
-    const answer = await haulierInvoiceService.bankDocuments(manager, [E, E, "not-an-id"], "2026-11-10", names as never);
-    expect(haulierInvoiceRepository.forBank).toHaveBeenCalledWith(COMPANY, [E], "2026-11-10", 5001, { numberEnds: ["260123"], symbols: ["20260123"] });
+    const answer = await haulierInvoiceService.bankDocuments(manager, [E, E, "not-an-id"], "2026-11-10");
+    expect(haulierInvoiceRepository.forBank).toHaveBeenCalledWith(COMPANY, [E], "2026-11-10", 5001);
     expect(answer.documents.map((d) => [d.id, d.state])).toEqual([
       [noted.id, "noted"],
       [toPay.id, "to_pay"],
@@ -801,25 +800,41 @@ describe("approve and reject", () => {
       version: 2,
     });
     expect(answer.cut).toBe(false);
-    const none = { numberEnds: [], symbols: [] };
-    await expect(haulierInvoiceService.bankDocuments(user, [E], "2026-11-10", none)).rejects.toMatchObject({ code: "permission_denied" });
-    await expect(haulierInvoiceService.bankDocuments(manager, [E], "10.11.2026", none)).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(haulierInvoiceService.bankDocuments(user, [E], "2026-11-10")).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(haulierInvoiceService.bankDocuments(manager, [E], "10.11.2026")).rejects.toMatchObject({ code: "invalid_argument" });
 
     // More than 5,000 waiting to be paid, or noted as paid lately, than are handed at once: the statement says so.
     const many = (k: number, over: Record<string, unknown> = {}) => Array.from({ length: k }, () => doc(over));
     const cutOf = async (rows: InvRow[]) => {
       vi.mocked(haulierInvoiceRepository.forBank).mockResolvedValueOnce(rows as never);
-      return (await haulierInvoiceService.bankDocuments(manager, [], "2026-11-10", none)).cut;
+      return (await haulierInvoiceService.bankDocuments(manager, [], "2026-11-10")).cut;
     };
     expect(await cutOf(many(5000))).toBe(false);
     expect(await cutOf(many(5001))).toBe(true);
     expect(await cutOf(many(5001, { status: "NEEDS_APPROVAL" }))).toBe(true);
     expect(await cutOf(many(5001, { paidOn: "2026-11-20" }))).toBe(true);
     expect(await cutOf([...many(5000), ...many(5000, { paidOn: "2026-11-20" })])).toBe(false);
-    // Those paid by hand and those named that were paid from the bank are read up to the limit each.
-    const paidFromBank = { paidOn: "2026-11-20", paidBankEntryId: "7f3b1c2d-0000-4000-8000-0000000000e3" };
-    expect(await cutOf([...many(5000, { paidOn: "2026-11-20" }), ...many(5000, paidFromBank)])).toBe(false);
-    expect(await cutOf([...many(4000, { paidOn: "2026-11-20" }), ...many(5001, paidFromBank)])).toBe(true);
+    expect(await cutOf([...many(4000, { paidOn: "2026-11-20" }), ...many(1001, { paidOn: "2026-11-20", paidBankEntryId: "7f3b1c2d-0000-4000-8000-0000000000e3" })])).toBe(true);
+  });
+
+  // Re-review of system-29: a second payment of a document paid from the bank long ago is seen, by what the payment names.
+  it("hands the documents paid from a bank entry that the payments name again, by names bounded by the payments", async () => {
+    const stored = {
+      id: randomUUID(), companyId: COMPANY, status: "APPROVED", kind: "INVOICE", haulierCustomerId: H, haulierName: "Bravo Trans", invoiceNumber: "FV 2026/0400", invoiceNumberKey: "FV2026/0400",
+      issueDate: "2026-02-20", dueDate: "2026-03-20", totalGross: 12_100, currency: "CZK", bankAccount: ACCOUNT, paidOn: "2026-03-10", paidBy: "Petr",
+      paidBankEntryId: "7f3b1c2d-0000-4000-8000-0000000000e2", paidBankText: "Bank statement march.xml", version: 3, fileStorageKey: null,
+    };
+    vi.mocked(haulierInvoiceRepository.paidFromBankNamed).mockResolvedValueOnce([stored] as never);
+    // What the payments name: each once, and nothing that is not an account or a symbol as forBank compares them.
+    const names = { accounts: [ACCOUNT, ACCOUNT, "not an account", "19-2000145399 / 0800", 7], symbols: ["20260400", "0020260400", "12345678901", "", "x1"], anyPayee: ["77", "077"] };
+    const answer = await haulierInvoiceService.bankNamedDocuments(manager, names as never);
+    expect(haulierInvoiceRepository.paidFromBankNamed).toHaveBeenCalledWith(COMPANY, { accounts: [ACCOUNT], symbols: ["20260400"], anyPayee: ["77"] }, 5001);
+    expect(answer).toEqual({ cut: false, documents: [expect.objectContaining({ id: stored.id, state: "from_bank", paidOn: "2026-03-10", bankEntryId: stored.paidBankEntryId, paidFrom: "Bank statement march.xml" })] });
+    await expect(haulierInvoiceService.bankNamedDocuments(user, names as never)).rejects.toMatchObject({ code: "permission_denied" });
+    // More than are handed at once: cut, and the statement says so.
+    vi.mocked(haulierInvoiceRepository.paidFromBankNamed).mockResolvedValueOnce(Array.from({ length: 5001 }, () => stored) as never);
+    const many = await haulierInvoiceService.bankNamedDocuments(manager, names as never);
+    expect([many.cut, many.documents.length]).toEqual([true, 5000]);
   });
 
   it("hands What we owe a haulier's approved invoices not yet paid, soonest due first, each saying whether its payment is noted here (C-1)", async () => {

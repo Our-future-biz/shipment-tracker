@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { matchOutgoing, namesIn, plainName, prepareDocuments, REASON_ACCOUNT, REASON_AMOUNT, REASON_CREDIT, REASON_NUMBER, symbolOf, type DocumentNames, type OutgoingEntry, type PayableDocument } from "../lib/haulierBankMatch";
+import { matchOutgoing, namesIn, plainName, prepareDocuments, REASON_ACCOUNT, REASON_AMOUNT, REASON_CREDIT, REASON_NUMBER, symbolOf, TEXT_NUMBERS, textNumbers, type DocumentNames, type OutgoingEntry, type PayableDocument } from "../lib/haulierBankMatch";
+import { normaliseBankAccount } from "../../../lib/bankAccount";
 
 const doc = (over: Partial<PayableDocument> = {}): PayableDocument => ({
   id: "a",
@@ -35,10 +36,13 @@ const out = (over: Partial<OutgoingEntry> = {}): OutgoingEntry => ({
 const match = (entry: OutgoingEntry, ...docs: PayableDocument[]) => matchOutgoing(entry, prepareDocuments(docs));
 /**
  * Whether Trucking hands a document paid from another bank entry over for these names: the rule of its
- * haulierInvoice.repository forBank (its number's last six characters as compared, or its symbol without leading zeros).
+ * haulierInvoice.repository paidFromBankNamed (its symbol without leading zeros, paid to one of the accounts, or any
+ * account for the symbols of payments that name none).
  */
-const lookedUp = (names: DocumentNames, number: string) =>
-  names.numberEnds.includes(number.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(-6)) || names.symbols.includes(symbolOf(number).replace(/^0+/, ""));
+const lookedUp = (names: DocumentNames, d: Pick<PayableDocument, "invoiceNumber" | "bankAccount">) => {
+  const symbol = symbolOf(d.invoiceNumber).replace(/^0+/, "");
+  return (names.symbols.includes(symbol) && names.accounts.includes(normaliseBankAccount(d.bankAccount) ?? "")) || names.anyPayee.includes(symbol);
+};
 
 describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => {
   it("finds the invoice by its number, by its digits as the variable symbol, and by the haulier's account", () => {
@@ -159,20 +163,57 @@ describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => 
     // E2 pays FV 2026/0400 again; FV 2026/0400 was noted paid from E1 on 5.11, long before this statement's handSince.
     const e2 = out({ id: "E2", day: "2026-12-03", variableSymbol: "20260400", message: "uhrada FV2026/0400", counterpartyName: "Alfa Trans", counterpartyAccount: account });
     const names = namesIn([e2]);
-    expect(names).toEqual({ numberEnds: expect.arrayContaining(["260400"]), symbols: ["20260400"] });
-    // Pieces of plain words are not asked for.
-    expect(names.numberEnds.every((piece) => /^[A-Z0-9]{6}$/.test(piece) && /\d/.test(piece))).toBe(true);
-    expect(lookedUp(names, "FV 2026/0400")).toBe(true);
-    expect(lookedUp(names, "FV 2026/0455")).toBe(false);
-    // By its number alone, or its symbol alone, the same.
-    expect(lookedUp(namesIn([{ ...e2, variableSymbol: "" }]), "FV 2026/0400")).toBe(true);
-    expect(lookedUp(namesIn([{ ...e2, message: "" }]), "FV 2026/0400")).toBe(true);
+    expect(names).toEqual({ accounts: [account], symbols: ["20260400"], anyPayee: [] });
+    const paidTo = (invoiceNumber: string, bankAccount = account) => ({ invoiceNumber, bankAccount });
+    expect(lookedUp(names, paidTo("FV 2026/0400"))).toBe(true);
+    expect(lookedUp(names, paidTo("FV 2026/0455"))).toBe(false);
+    // By its number alone, or its symbol alone, the same; paid to another account, not.
+    expect(lookedUp(namesIn([{ ...e2, variableSymbol: "" }]), paidTo("FV 2026/0400"))).toBe(true);
+    expect(lookedUp(namesIn([{ ...e2, message: "" }]), paidTo("FV 2026/0400"))).toBe(true);
+    expect(lookedUp(names, paidTo("FV 2026/0400", "2222222222/0800"))).toBe(false);
+    // A payment that names no account: by the symbol, whatever account; the haulier's name is compared by the matcher.
+    expect(namesIn([{ ...e2, counterpartyAccount: "" }])).toEqual({ accounts: [], symbols: [], anyPayee: ["20260400"] });
     // Handed over, it is said; the haulier's other invoice of the same amount on the same account is not ticked.
     const a = doc({ id: "A", invoiceNumber: "FV 2026/0400", haulierName: "Alfa Trans", bankAccount: account, state: "from_bank", paidOn: "2026-11-05", bankEntryId: "E1", paidFrom: "Bank statement november.xml" });
     const b = doc({ id: "B", invoiceNumber: "FV 2026/0455", haulierName: "Alfa Trans", bankAccount: account, dueDate: "2026-12-10" });
     expect(match(e2, a, b)).toMatchObject({ state: "from_bank", suggested: [], fromBank: [{ id: "A" }] });
     // What it was before: without A, B was ticked.
     expect(match(e2, b)).toMatchObject({ state: "waiting", suggested: ["B"], fromBank: [] });
+  });
+
+  it("never says another haulier's invoice with the same digits was paid twice: only a payment to the same haulier pays it again (re-review 2 of system-29)", () => {
+    // Haulier X's 2026/0400 was paid from the bank in March; in December we pay haulier Y's own FV 2026/0400 to Y's account.
+    const x = doc({ id: "X", invoiceNumber: "2026/0400", haulierCustomerId: "hx", haulierName: "Xaver Trans", bankAccount: "19-2000145399/0800", state: "from_bank", paidOn: "2026-03-10", bankEntryId: "E-march", paidFrom: "Bank statement march.xml" });
+    const y = doc({ id: "Y", invoiceNumber: "FV 2026/0400", haulierCustomerId: "hy", haulierName: "Ypsilon Cargo", bankAccount: "2000145399/0800", issueDate: "2026-11-25", dueDate: "2026-12-09", totalGross: 15_400 });
+    const pay = out({ id: "E-dec", amount: 15_400, day: "2026-12-07", counterpartyAccount: "2000145399/0800", counterpartyName: "Ypsilon Cargo s.r.o.", variableSymbol: "20260400", message: "FV2026/0400" });
+    expect(match(pay, x, y)).toMatchObject({ state: "waiting", suggested: ["Y"], fromBank: [] });
+    expect(match(pay, x)).toMatchObject({ state: "none", fromBank: [] });
+    // No account on the payment: the haulier's name decides.
+    expect(match({ ...pay, counterpartyAccount: "" }, x).fromBank).toEqual([]);
+    expect(match({ ...pay, counterpartyAccount: "", counterpartyName: "Xaver Trans" }, x)).toMatchObject({ state: "from_bank", fromBank: [{ id: "X" }] });
+    // To X's own account it is X's second payment.
+    expect(match({ ...pay, counterpartyAccount: "19-2000145399/0800", counterpartyName: "Xaver Trans" }, x)).toMatchObject({ state: "from_bank", fromBank: [{ id: "X" }] });
+  });
+
+  it("asks Trucking by what the payments name, bounded by the payments, not by the length of their texts (re-review 2 of system-29)", () => {
+    expect(textNumbers(["uhrada FV2026/0400, diky"])).toEqual(["20260400"]);
+    // A number written apart is read from the text without its spaces.
+    expect(textNumbers(["uhrada FV 2026 0400"])).toContain("20260400");
+    // At most TEXT_NUMBERS, in the order written, as symbols (the last ten digits, no leading zeros).
+    const long = `Uhrada faktury FV2026/0400 ${Array.from({ length: 200 }, (_, k) => `obj ${100000 + k}`).join(" ")}`;
+    expect(textNumbers([long])).toHaveLength(TEXT_NUMBERS);
+    expect(textNumbers([long])[0]).toBe("20260400");
+    expect(textNumbers(["DB-000077 2026-11-0000123456"])).toEqual(["77", "123456"]);
+    // 10,000 payments of long messages: the request stays far under the 2 MiB an internal call takes.
+    const entries = Array.from({ length: 10_000 }, (_, k) => ({
+      variableSymbol: String(20260000 + k),
+      message: `Uhrada faktury FV${2026}/${String(k).padStart(4, "0")} dopravne 12.11.2026 SPZ 1AB2345 obj ${12345678 + k} ${"x".repeat(900)}`,
+      endToEndId: `/VS${20260000 + k}/SS/KS0308`,
+      counterpartyAccount: k % 2 ? "19-2000145399/0800" : "",
+    }));
+    const names = namesIn(entries);
+    expect(names.symbols.length + names.anyPayee.length).toBeLessThanOrEqual(10_000 * (1 + TEXT_NUMBERS));
+    expect(Buffer.byteLength(JSON.stringify({ names }))).toBeLessThan(1.5 * 1024 * 1024);
   });
 
   it("looks only at the documents in reach, and answers as if it had looked at every one (review of step 8)", () => {
@@ -219,7 +260,7 @@ describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => 
       expect(quick).toEqual(matchOutgoing(entry, prepared, true));
       // Every document it says was paid from the bank already is one Trucking hands over by the entry's names.
       const names = namesIn([entry]);
-      for (const paid of quick.fromBank) expect(lookedUp(names, paid.invoiceNumber)).toBe(true);
+      for (const paid of quick.fromBank) expect(lookedUp(names, paid)).toBe(true);
       if (quick.state === "waiting") waiting++;
       if (quick.state === "from_bank") paidAlready++;
     }

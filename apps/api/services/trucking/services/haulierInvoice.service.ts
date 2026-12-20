@@ -41,6 +41,7 @@ import type {
 } from "../interfaces/haulierInvoice.interfaces";
 import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
+import { normaliseBankAccount } from "../lib/bankAccount";
 import { businessDay, daysOverdue, isRealYmd } from "../../../lib/businessDate";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { servedFileType } from "../../../lib/fileType";
@@ -239,11 +240,35 @@ const MAX_UNPAID = 10_000;
 
 /** At most this many documents not paid (and as many noted by hand) are matched to a bank statement. */
 const MAX_BANK_DOCUMENTS = 5000;
+const NO_ENTRIES: ReadonlySet<string> = new Set();
 
-/** The names a statement's payments carry, as forBank looks documents up by them, each once; anything else is left out. */
+/** A document as Invoicing matches a statement's money out to it; `asked`: the entries of the statement asked about. */
+function bankPayable(r: TruckingHaulierInvoiceRecord, asked: ReadonlySet<string>): BankPayableDocument {
+  return {
+    id: r.id,
+    invoiceNumber: r.invoiceNumber,
+    haulierCustomerId: r.haulierCustomerId,
+    haulierName: r.haulierName,
+    creditNote: r.kind === "CREDIT_NOTE",
+    issueDate: r.issueDate,
+    dueDate: r.dueDate,
+    totalGross: r.totalGross,
+    currency: r.currency,
+    bankAccount: r.bankAccount,
+    state: !r.paidOn ? (r.status === "APPROVED" ? "to_pay" : "not_approved") : !r.paidBankEntryId ? "by_hand" : asked.has(r.paidBankEntryId) ? "noted" : "from_bank",
+    paidOn: r.paidOn,
+    paidBy: r.paidBy ?? "",
+    bankEntryId: r.paidBankEntryId,
+    paidFrom: r.paidBankEntryId ? (r.paidBankText ?? "") : "",
+    version: r.version,
+  };
+}
+
+/** What a statement's payments name, as paidFromBankNamed looks documents up by it, each once: anything not shaped as a name is left out. */
 function bankNames(names: BankDocumentNames | undefined): BankDocumentNames {
-  const only = (list: unknown, shape: RegExp) => [...new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === "string" && shape.test(x)) : [])];
-  return { numberEnds: only(names?.numberEnds, /^[A-Z0-9]{6}$/), symbols: only(names?.symbols, /^[1-9]\d{0,9}$/) };
+  const only = (list: unknown, keep: (x: string) => boolean) => [...new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === "string" && keep(x)) : [])];
+  const symbol = (x: string) => /^[1-9]\d{0,9}$/.test(x);
+  return { accounts: only(names?.accounts, (x) => normaliseBankAccount(x) === x), symbols: only(names?.symbols, symbol), anyPayee: only(names?.anyPayee, symbol) };
 }
 /** At most this many documents in one bank payment. */
 const MAX_BANK_ITEMS = 100;
@@ -1468,38 +1493,29 @@ class HaulierInvoiceService {
 
   /**
    * Manager only. The documents a bank statement's money out may have paid, for Invoicing to match (its
-   * lib/haulierBankMatch): approved and not paid, still open, noted as paid by hand on or after `handSince`, noted as
-   * paid from a bank entry not asked about when `names` name them - whenever they were paid, so a second payment of one
-   * is seen also long after the first - and those the entries paid. Nothing is decided here.
+   * lib/haulierBankMatch): approved and not paid, still open, noted as paid on or after `handSince` (by hand, or from a
+   * bank entry not asked about), and those the entries paid. Nothing is decided here.
    */
-  async bankDocuments(actor: Actor, entryIds: string[], handSince: string, names: BankDocumentNames): Promise<{ documents: BankPayableDocument[]; cut: boolean }> {
+  async bankDocuments(actor: Actor, entryIds: string[], handSince: string): Promise<{ documents: BankPayableDocument[]; cut: boolean }> {
     requireManager(actor.role, "read the payments of a bank statement");
     const ids = [...new Set(entryIds)].filter((x) => isUuid(x));
     const asked = new Set(ids);
-    const rows = await haulierInvoiceRepository.forBank(actor.companyID, ids, paidOnDay(handSince), MAX_BANK_DOCUMENTS + 1, bankNames(names));
-    const documents = rows.map(
-      (r): BankPayableDocument => ({
-        id: r.id,
-        invoiceNumber: r.invoiceNumber,
-        haulierCustomerId: r.haulierCustomerId,
-        haulierName: r.haulierName,
-        creditNote: r.kind === "CREDIT_NOTE",
-        issueDate: r.issueDate,
-        dueDate: r.dueDate,
-        totalGross: r.totalGross,
-        currency: r.currency,
-        bankAccount: r.bankAccount,
-        state: !r.paidOn ? (r.status === "APPROVED" ? "to_pay" : "not_approved") : !r.paidBankEntryId ? "by_hand" : asked.has(r.paidBankEntryId) ? "noted" : "from_bank",
-        paidOn: r.paidOn,
-        paidBy: r.paidBy ?? "",
-        bankEntryId: r.paidBankEntryId,
-        paidFrom: r.paidBankEntryId ? (r.paidBankText ?? "") : "",
-        version: r.version,
-      }),
-    );
-    // The paid ones the entries did not pay are read up to the same limit as those to pay: by hand, and from the bank.
-    const over = (state: BankPayableDocument["state"]) => documents.filter((d) => d.state === state).length > MAX_BANK_DOCUMENTS;
-    return { documents, cut: documents.filter((d) => !d.paidOn).length > MAX_BANK_DOCUMENTS || over("by_hand") || over("from_bank") };
+    const rows = await haulierInvoiceRepository.forBank(actor.companyID, ids, paidOnDay(handSince), MAX_BANK_DOCUMENTS + 1);
+    const documents = rows.map((r) => bankPayable(r, asked));
+    // The paid ones the entries did not pay are read up to the same limit as those to pay.
+    const paidLately = documents.filter((d) => d.state === "by_hand" || d.state === "from_bank").length;
+    return { documents, cut: documents.filter((d) => !d.paidOn).length > MAX_BANK_DOCUMENTS || paidLately > MAX_BANK_DOCUMENTS };
+  }
+
+  /**
+   * Manager only. The documents noted as paid from a bank entry that a statement's payments name again by their symbol,
+   * whenever they were paid (re-review of system-29), for Invoicing to match after `bankDocuments`: each `from_bank`.
+   * The names are bounded by the entries (Invoicing's namesIn); anything not shaped as one is left out.
+   */
+  async bankNamedDocuments(actor: Actor, names: BankDocumentNames): Promise<{ documents: BankPayableDocument[]; cut: boolean }> {
+    requireManager(actor.role, "read the payments of a bank statement");
+    const rows = await haulierInvoiceRepository.paidFromBankNamed(actor.companyID, bankNames(names), MAX_BANK_DOCUMENTS + 1);
+    return { documents: rows.slice(0, MAX_BANK_DOCUMENTS).map((r) => bankPayable(r, NO_ENTRIES)), cut: rows.length > MAX_BANK_DOCUMENTS };
   }
 
   /**
