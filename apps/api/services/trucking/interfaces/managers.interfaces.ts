@@ -640,6 +640,22 @@ export interface TruckingManagersHauliers {
   notKnown: string[];
 }
 
+// ---- the tabs' badges ----------------------------------------------------------------------------------
+
+/** The badge beside a tab's name: how many rows its URGENT card holds. */
+export interface TruckingTabUrgent {
+  /** The URGENT rows of the tab, not narrowed to a signal */
+  urgent: number;
+  /** A part of the tab could not be read: there may be more ("3+") */
+  partial: boolean;
+}
+
+/** The badges of the Money and the Hauliers and prices tabs; each null when that tab could not be read at all. */
+export interface TruckingManagersBadges {
+  money: TruckingTabUrgent | null;
+  hauliers: TruckingTabUrgent | null;
+}
+
 // ---- the Team tab (Council Outlay 16, step 8) ------------------------------------------------------
 
 /** A road job as the hand-over takes it. */

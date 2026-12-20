@@ -44,6 +44,8 @@ export const truckingKeys = {
   managersHauliers: (signal?: string | null) => [...truckingKeys.consignments(), "managers-hauliers", ...(signal === undefined ? [] : [signal])] as const,
   /** Its Money tab: the trips' prices, the exceptions and the invoices move it, and all their writes read the consignments again. */
   managersMoney: (signal?: string | null) => [...truckingKeys.consignments(), "managers-money", ...(signal === undefined ? [] : [signal])] as const,
+  /** The URGENT figures beside its Money and Hauliers and prices tabs: moved by what moves those tabs. */
+  managersBadges: () => [...truckingKeys.consignments(), "managers-badges"] as const,
   approvalNote: (queue: string, id: string) => [...truckingKeys.consignments(), "approval-note", queue, id] as const,
   consignment: (id: string) => [...truckingKeys.consignments(), "one", id] as const,
   consignmentDocuments: (id: string) => [...truckingKeys.consignments(), "documents", id] as const,

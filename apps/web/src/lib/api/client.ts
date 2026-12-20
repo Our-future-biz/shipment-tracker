@@ -6207,6 +6207,7 @@ export namespace trucking {
             this.truckingManagersAudit = this.truckingManagersAudit.bind(this)
             this.truckingManagersTeam = this.truckingManagersTeam.bind(this)
             this.truckingManagersHauliers = this.truckingManagersHauliers.bind(this)
+            this.truckingManagersBadges = this.truckingManagersBadges.bind(this)
             this.truckingHaulierOpenWork = this.truckingHaulierOpenWork.bind(this)
             this.truckingApprovalNoteGet = this.truckingApprovalNoteGet.bind(this)
             this.truckingApprovalNoteSave = this.truckingApprovalNoteSave.bind(this)
@@ -7176,6 +7177,14 @@ export namespace trucking {
             const query = makeRecord<string, string | string[]>({ signal: params.signal })
             const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-hauliers`, undefined, {query})
             return await resp.json() as { hauliers: interfaces.TruckingManagersHauliers }
+        }
+
+        /**
+         * Trucking → Managers: the URGENT figures beside the Money and the Hauliers and prices tabs' names, which every tab shows, without the two whole tabs. Superadmins, admins and managers.
+         */
+        public async truckingManagersBadges(): Promise<{ badges: interfaces.TruckingManagersBadges }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/managers-badges`)
+            return await resp.json() as { badges: interfaces.TruckingManagersBadges }
         }
 
         /**
@@ -20944,6 +20953,20 @@ export namespace interfaces {
       dependence: TruckingHaulierDependence | null;
       /** What could not be read, in plain words */
       notKnown: string[];
+    }
+
+    /** The badge beside a tab's name: how many rows its URGENT card holds. */
+    export interface TruckingTabUrgent {
+      /** The URGENT rows of the tab, not narrowed to a signal */
+      urgent: number;
+      /** A part of the tab could not be read: there may be more ("3+") */
+      partial: boolean;
+    }
+
+    /** The badges of the Money and the Hauliers and prices tabs; each null when that tab could not be read at all. */
+    export interface TruckingManagersBadges {
+      money: TruckingTabUrgent | null;
+      hauliers: TruckingTabUrgent | null;
     }
 
     /** What the audit line counts, in the order it shows them (Council Outlay 16, step 7). */

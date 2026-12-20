@@ -38,10 +38,11 @@ describe("the Approvals tab", () => {
     expect([approvalsBadge({ approvals: null, isError: true }), approvalsBadge({ approvals: null, isError: false })]).toEqual(["–", null]);
   });
 
-  it("the Money and the Hauliers tab count their URGENT rows, and never hide that a part was not read", () => {
-    const tab = (total: number, overdue: number | null = 1) => ({ signals: { overdue, blocked: 0 }, urgent: { total } });
-    expect([urgentBadge(tab(3), false), urgentBadge(tab(0), false), urgentBadge(tab(3, null), false), urgentBadge(tab(0, null), false)]).toEqual(["3", null, "3+", "–"]);
-    expect([urgentBadge(null, true), urgentBadge(null, false)]).toEqual(["–", null]);
+  it("the Money and the Hauliers tab count their URGENT rows from the server's badges, and never hide that a part was not read", () => {
+    const tab = (urgent: number, partial = false) => ({ urgent, partial });
+    expect([urgentBadge(tab(3), false), urgentBadge(tab(0), false), urgentBadge(tab(3, true), false), urgentBadge(tab(0, true), false)]).toEqual(["3", null, "3+", "–"]);
+    // The badges not read yet, or not at all; the tab itself not read.
+    expect([urgentBadge(undefined, false), urgentBadge(undefined, true), urgentBadge(null, false)]).toEqual([null, "–", "–"]);
   });
 
   it("counts apart what waits for something else, or is decided", () => {

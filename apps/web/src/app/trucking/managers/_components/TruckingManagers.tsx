@@ -6,8 +6,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { Pill } from "@/components/Pill";
 import { SectionBackLink } from "@/components/SectionBackLink";
 import { useTruckingApprovals } from "@/hooks/useTruckingApprovals";
-import { useTruckingManagersHauliers } from "@/hooks/useTruckingManagersHauliers";
-import { useTruckingManagersMoney } from "@/hooks/useTruckingManagersMoney";
+import { useTruckingManagersBadges } from "@/hooks/useTruckingManagersBadges";
 import { approvalsBadge, urgentBadge } from "../_lib/approvals";
 import { managersHref, managersTabOf, type ManagersTab } from "../_lib/cockpit";
 import { TruckingApprovals } from "./TruckingApprovals";
@@ -33,9 +32,8 @@ export function TruckingManagers() {
   const router = useRouter();
   const tab = managersTabOf(useSearchParams().get("tab"));
   const state = useTruckingApprovals();
-  // Counted whatever the tab is narrowed to; asked every 5 minutes, as the tabs themselves do.
-  const money = useTruckingManagersMoney(null);
-  const hauliers = useTruckingManagersHauliers(null);
+  // Counted whatever the tab is narrowed to: two figures from the server, not the Money and Hauliers tabs read on every tab.
+  const { badges, isError: badgesFailed } = useTruckingManagersBadges();
 
   return (
     <div className="flex flex-col gap-4">
@@ -53,8 +51,8 @@ export function TruckingManagers() {
               label: <TabName name="Approvals" badge={approvalsBadge(state)} tone="amber" title="Waiting for a manager" />,
             },
             { key: "team", label: "Team" },
-            { key: "money", label: <TabName name="Money" badge={urgentBadge(money.money, money.isError)} tone="red" title="URGENT" /> },
-            { key: "hauliers", label: <TabName name="Hauliers and prices" badge={urgentBadge(hauliers.hauliers, hauliers.isError)} tone="red" title="URGENT" /> },
+            { key: "money", label: <TabName name="Money" badge={urgentBadge(badges?.money, badgesFailed)} tone="red" title="URGENT" /> },
+            { key: "hauliers", label: <TabName name="Hauliers and prices" badge={urgentBadge(badges?.hauliers, badgesFailed)} tone="red" title="URGENT" /> },
           ]}
         />
       </div>

@@ -1,4 +1,5 @@
 import type { TruckingApprovalQueue, TruckingApprovalRow, TruckingManagersApprovals } from "@/hooks/useTruckingApprovals";
+import type { TruckingTabUrgent } from "@/hooks/useTruckingManagersBadges";
 
 // What Trucking → Managers → Approvals says (Council Outlay 16, step 4). What waits, who may answer it and how urgent it
 // is come from the server (apps/api trucking/lib/managersApprovals); this names it.
@@ -22,12 +23,16 @@ export function approvalsBadge({ approvals, isError }: { approvals: Pick<Truckin
   return approvals.waiting ? String(approvals.waiting) : null;
 }
 
-/** The URGENT rows of the Money or the Hauliers tab: "3"; "3+" when a part was not read, "–" when only that is known; null for no badge. */
-export function urgentBadge(tab: { signals: Record<string, unknown>; urgent: { total: number } } | null, isError: boolean): string | null {
-  if (!tab) return isError ? "–" : null;
-  const { total } = tab.urgent;
-  if (Object.values(tab.signals).some((s) => s === null)) return total ? `${total}+` : "–";
-  return total ? String(total) : null;
+/**
+ * The URGENT rows of the Money or the Hauliers tab, as the server's badges read gives them (`tab` undefined until it is
+ * in, null when that tab could not be read): "3"; "3+" when a part was not read, "–" when only that is known; null for
+ * no badge.
+ */
+export function urgentBadge(tab: TruckingTabUrgent | null | undefined, isError: boolean): string | null {
+  if (tab === undefined) return isError ? "–" : null;
+  if (!tab) return "–";
+  if (tab.partial) return tab.urgent ? `${tab.urgent}+` : "–";
+  return tab.urgent ? String(tab.urgent) : null;
 }
 
 /** What stands beside a queue's title: how many wait, "not known" when it was not read. */
