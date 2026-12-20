@@ -36,6 +36,12 @@ const person = (over: Partial<TruckingTeamPerson> = {}): TruckingTeamPerson => (
   ...over,
 });
 const names = namesOf([{ email: "jana@firma.cz", displayName: "Jana Malá" }]);
+
+it("a row keeps the e-mail behind the name for the hover, never the user id (S29-1135)", () => {
+  const shown = teamRows([person({ key: "8c1f0000-0000-4000-8000-000000000001", handledBy: "jana@firma.cz" }), person({ handledBy: "petr@firma.cz" }), person({ key: "nobody", handledBy: "" })], names);
+  expect(shown.map((r) => [r.name, r.email])).toEqual([["Jana Malá", "jana@firma.cz"], ["petr@firma.cz", ""], ["Nobody", ""]]);
+});
+
 const row = (over: Partial<TruckingTeamPerson> = {}) => teamRows([person(over)], names)[0]!;
 
 describe("a row of the Team tab", () => {

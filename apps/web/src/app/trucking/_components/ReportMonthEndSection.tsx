@@ -139,7 +139,7 @@ const MonthEnd = ({ asked }: { asked: string | null }) => {
                           {a.internal && <span className={`ml-1 ${HINT}`}>(internal)</span>}
                         </td>
                         <td className={`${TD} whitespace-nowrap ${a.invoice ? "text-amber-700" : "text-slate-500"}`}>{accrualInvoiceText(a.invoice)}</td>
-                        {m.closed && <td className={`${TD} whitespace-nowrap ${a.now === "SETTLED" ? "text-emerald-700" : ""}`}>{accrualNowText(a.now)}</td>}
+                        {m.closed && <td className={`${TD} whitespace-nowrap ${a.now === "SETTLED" ? "!text-emerald-700" : ""}`}>{accrualNowText(a.now)}</td>}
                         <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatMoney(a.amount, a.currency)}</td>
                         <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{czk(a.amountCzk)}</td>
                       </tr>

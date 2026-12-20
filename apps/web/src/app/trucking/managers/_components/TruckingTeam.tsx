@@ -46,11 +46,11 @@ const columns = (onHandOver: (row: TeamRow) => void, limits: Limits | undefined)
     render: (_: unknown, r) => (
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
         {r.href ? (
-          <Link href={r.href} title={r.nobody ? "Show the consignments nobody handles on the Cockpit" : `Show the consignments of ${r.name}${r.name === r.key ? "" : ` (${r.key})`} on the Cockpit`} className={`font-semibold ${r.nobody ? "!text-red-600 hover:!underline" : LINK}`}>
+          <Link href={r.href} title={r.nobody ? "Show the consignments nobody handles on the Cockpit" : `Show the consignments of ${r.name}${r.email && ` (${r.email})`} on the Cockpit`} className={`font-semibold ${r.nobody ? "!text-red-600 hover:!underline" : LINK}`}>
             {r.name}
           </Link>
         ) : (
-          <span className="font-semibold text-slate-900" title={r.nobody || r.name === r.handledBy ? undefined : r.handledBy}>
+          <span className="font-semibold text-slate-900" title={r.email || undefined}>
             {r.name}
           </span>
         )}

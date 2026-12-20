@@ -1,7 +1,7 @@
 import { shortDay } from "@/components/cockpit/people";
 import type { TruckingTeamPerson } from "@/hooks/useTruckingManagersTeam";
 import { HAND_OVER_MAX_JOBS, handOverChanging, handOverPreview, type HandOverJob, type HandOverTarget } from "@/lib/managerActions";
-import { NO_NAMES, personName, type PeopleNames } from "@/lib/personNames";
+import { NO_NAMES, emailBehind, personName, type PeopleNames } from "@/lib/personNames";
 import { managersHref } from "./cockpit";
 import { limitText, type Limits } from "./limits";
 
@@ -11,6 +11,8 @@ import { limitText, type Limits } from "./limits";
 /** A person's row, with the words it shows beside the server's figures. */
 export interface TeamRow extends TruckingTeamPerson {
   name: string;
+  /** The e-mail behind the name, for the hover; "" when the name shown is the e-mail */
+  email: string;
   nobody: boolean;
   /** "FTL 8 · LTL 3" */
   scopes: string;
@@ -38,6 +40,7 @@ export function teamRows(people: readonly TruckingTeamPerson[], names: PeopleNam
     return {
       ...p,
       name: personName(p.handledBy, names),
+      email: emailBehind(p.handledBy, names),
       nobody: !p.handledBy,
       scopes: [p.ftl && `FTL ${p.ftl}`, p.ltl && `LTL ${p.ltl}`].filter(Boolean).join(" · "),
       away: until ? `away until ${until}` : from ? `away from ${from}` : "",
