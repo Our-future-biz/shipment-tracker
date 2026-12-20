@@ -68,6 +68,14 @@ class ShipmentOutboxRepository extends OutboxRepository<typeof shipmentOutboxTab
     return before;
   }
 
+  /** The record's rows of these stamps and kinds, as they are (the re-link reads its plates, which it does not cancel). */
+  async rowsOf(tx: Tx, movementId: string, companyId: string, stamps: string[], kinds: readonly ShipmentOutboxRecord["kind"][]) {
+    return tx
+      .select()
+      .from(o)
+      .where(and(eq(o.companyId, companyId), eq(o.movementId, movementId), inArray(o.stamp, stamps), inArray(o.kind, [...kinds])));
+  }
+
   /** Whether a row was cancelled because its record was linked to another job, not because its stamp was voided. */
   async wasRelinked(id: string, companyId: string): Promise<boolean> {
     const [row] = await db.select({ payload: o.payload }).from(o).where(and(eq(o.id, id), eq(o.companyId, companyId)));

@@ -257,6 +257,21 @@ describe("receipt of loose import cargo (Q19)", () => {
     expect(rows.filter((r) => r.shipmentId === shipmentId).map((r) => [r.kind, r.status === "cancelled"])).toEqual([["override", false], ["released", true]]);
   });
 
+  // Round 3: the job a released record joins got the plate of the release, not the one corrected since.
+  it("gives the job a released record joins the plate corrected after the release", async () => {
+    const { c, id, shipmentId } = await loosePosition();
+    await gateMovementRepository.update(id, c, { impRelease: new Date() });
+    const day = pragueDate(new Date());
+    const row = (kind: "released" | "plate", payload: Record<string, string>) => ({ companyId: c, movementId: id, shipmentId, kind, stamp: "impRelease", payload, actingUserId: user, actingRole: "manager" });
+    await db.transaction((tx) => shipmentOutboxRepository.enqueue(tx, [row("released", { warehouseReleasedDate: day, plateNumber: "1AB 2345" }), row("plate", { plateNumber: "9ZZ 9999" })]));
+    shipmentUpdate.mockRejectedValue(new Error("Shipments is down"));
+    const next = randomUUID();
+    const { task } = await warehouseTaskRepository.createForShipment(c, next);
+    await gateMovementService.update(id, c, user, { warehouseTaskId: task.id }, "manager", "released under the wrong job");
+    const toNext = (await outboxOf(id)).filter((r) => r.shipmentId === next && r.kind === "released");
+    expect(toNext.map((r) => [r.stamp, r.payload])).toEqual([["impRelease", { warehouseReleasedDate: day, plateNumber: "9ZZ 9999" }]]);
+  });
+
   // Review of system-27: deleting the record (it has no gate stamp - a typed day is none) left the day it gave the
   // shipment there, and its update still on its way went out after the delete.
   it("takes back the typed Received in warehouse day the shipment got when the record is deleted", async () => {

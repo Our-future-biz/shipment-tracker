@@ -25,7 +25,7 @@ import { warehouseSectionTable } from "../schemas/warehouseSection.schema";
 import { CUSTOMS_CLEARED, CUSTOMS_FROM_SHIPMENT, CUSTOMS_STATUSES, customsLine, setCustomsLineSql } from "./customs";
 import { deliverDue, shipmentUpdateState } from "./shipmentOutbox.service";
 import { voidedDayOnShipment } from "./voidTakeBack.service";
-import { DAY_STAMPS, relinkedDay, relinkedFrom, stampDayRow, stampDaysOnRelink, stampOf, typedDayOnSave, typedDayRow, typedReceivedDay } from "./voidTakeBack";
+import { DAY_STAMPS, relinkedDay, relinkedFrom, relinkedPlate, stampDayRow, stampDaysOnRelink, stampOf, typedDayOnSave, typedDayRow, typedReceivedDay } from "./voidTakeBack";
 import { dueForListFollow, FOLLOW_ALL_HELD_LIST, FOLLOW_LIST_LIMIT, FOLLOW_ON_GET_MS, FOLLOW_ON_LIST_MS, followAll, followCustoms, type FollowAllResult } from "./shipmentFollow.service";
 import { userName } from "./users";
 import {
@@ -1431,9 +1431,11 @@ class GateMovementService {
             clockEvents.push(...taken.events);
           }
           if (relink.sendTo) {
-            // The plate the old shipment was sent with its released day, else the record's own.
-            const plate = which === "released" ? ([...owed].reverse().find((r) => r.payload.plateNumber)?.payload.plateNumber ?? (d.source === "impRelease" ? releasePlate(before) : "")) : "";
-            await shipmentOutboxRepository.enqueue(tx, [stampDayRow({ companyId: m.companyId, id: m.id, positionRef }, relink.sendTo, which, day, plate.trim(), { userId, role })]);
+            // The plate the old shipment was last sent - a plate corrected after the release is its own row, which the
+            // re-link leaves to go there - else the record's own release plate.
+            const plates = from && which === "released" ? (await shipmentOutboxRepository.rowsOf(tx, m.id, m.companyId, [...DAY_STAMPS.released], ["plate"])).filter((r) => r.shipmentId === from) : [];
+            const plate = which === "released" ? relinkedPlate([...owed, ...plates], d.source === "impRelease" ? releasePlate(before) : "") : "";
+            await shipmentOutboxRepository.enqueue(tx, [stampDayRow({ companyId: m.companyId, id: m.id, positionRef }, relink.sendTo, which, day, plate, { userId, role })]);
           }
           dayOwed = true;
         }

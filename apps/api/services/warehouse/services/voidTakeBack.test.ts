@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DAY_STAMPS, dayToTakeBack, dayWritten, isTakeBackRow, RELINKED_IN_FLIGHT, relinkedDay, relinkedFrom, stampDayRow, stampOf, stampDaysOnRelink, quietTakeBack, stampStands, standingReceivedDay, standingReleasedDay, standingTakeBackResult, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands, typedDayOnSave, typedDayStays, typedReceivedDay } from "./voidTakeBack";
+import { DAY_STAMPS, dayToTakeBack, dayWritten, isTakeBackRow, RELINKED_IN_FLIGHT, relinkedDay, relinkedFrom, relinkedPlate, stampDayRow, stampOf, stampDaysOnRelink, quietTakeBack, stampStands, standingReceivedDay, standingReleasedDay, standingTakeBackResult, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands, typedDayOnSave, typedDayStays, typedReceivedDay } from "./voidTakeBack";
 
 // Test Council S3-04: a void left the stamp's day on the shipment and said "correct it in Shipments" - which
 // Shipments refuses every person on a job whose warehouse work is in Warehouse. The gate now takes the
@@ -308,15 +308,40 @@ describe("the days a record's own stamps gave the shipment, on a save that moves
 describe("the day a re-linked record gives the job it joins", () => {
   const sent = (stamp: string, day: string, createdAt: string, id: string) => ({ ...row("released", { warehouseReleasedDate: day }, "sent", createdAt, id), stamp });
 
-  it("is the day the job it leaves held from its stamps, under the stamp that wrote it", () => {
+  it("is the record's current day - its newest day row to the job it leaves, under that row's stamp - else its own", () => {
     const standing = { day: "2026-12-01", source: "impRelease" as const };
     // Released with its gate-out on 1.12; the gate-out voided (nothing taken back) and stamped again on 3.12.
     const owed = [sent("impRelease", "2026-12-01", "2026-12-01T08:00:00Z", "r1"), sent("gateOut", "2026-12-03", "2026-12-03T08:00:00Z", "r2")];
     expect(relinkedDay(owed, standing)).toEqual({ day: "2026-12-03", stamp: "gateOut" });
     expect(dayToTakeBack(owed)).toMatchObject({ day: "2026-12-03", stamp: "gateOut" });
-    // Nothing reached it (released before the link, or only on its way): the record's own day.
+    // Nothing reached the job, or what did was cancelled or taken back: the record's own day.
     expect(relinkedDay([], standing)).toEqual({ day: "2026-12-01", stamp: "impRelease" });
-    expect(relinkedDay([{ ...sent("impRelease", "2026-12-01", "2026-12-01T08:00:00Z", "r1"), status: "pending" as never, attempts: 0 }], standing)).toEqual({ day: "2026-12-01", stamp: "impRelease" });
+    expect(relinkedDay([{ ...sent("gateOut", "2026-11-30", "2026-11-30T08:00:00Z", "r0"), status: "cancelled" as never }], standing)).toEqual({ day: "2026-12-01", stamp: "impRelease" });
+    expect(relinkedDay([{ ...sent("gateOut", "2026-11-30", "2026-11-30T08:00:00Z", "r0"), payload: { warehouseReleasedDate: "2026-11-30", takenBack: "true" } }], standing)).toEqual(
+      { day: "2026-12-01", stamp: "impRelease" },
+    );
+  });
+
+  // Round 3 (scratch-rr2/relinkedDayStale.ts): the typed day 01.12 was sent to job A; the receipt on 03.12 was tried once
+  // while Shipments was down. Re-linked in that window, job B got 01.12 - the day last sent, not the record's.
+  it("is the newest day row whatever its status, not the day last sent", () => {
+    const owed = [
+      { ...row("received", { warehouseReceivedDate: "2026-12-01" }, "sent", "2026-12-01T08:00:00Z", "typed"), stamp: "typedDay", attempts: 1 },
+      { ...row("received", { warehouseReceivedDate: "2026-12-03" }, "pending", "2026-12-03T09:00:00Z", "receipt"), stamp: "receipt", attempts: 1 },
+    ];
+    expect(relinkedDay(owed, { day: "2026-12-03", source: "receipt" })).toEqual({ day: "2026-12-03", stamp: "receipt" });
+    expect(relinkedDay([{ ...owed[1]!, status: "failed" as never }, owed[0]!], { day: "2026-12-03", source: "receipt" })).toEqual({ day: "2026-12-03", stamp: "receipt" });
+  });
+
+  // Round 3: the new job got the plate of the release, not one corrected since.
+  it("goes with the plate the job it leaves was sent last - one corrected after the release - else the record's own", () => {
+    const released = { ...sent("impRelease", "2026-12-01", "2026-12-01T08:00:00Z", "r1"), payload: { warehouseReleasedDate: "2026-12-01", plateNumber: "1AB 2345" } };
+    const corrected = { ...row("plate", { plateNumber: "9ZZ 9999" }, "pending", "2026-12-02T08:00:00Z", "r2"), stamp: "impRelease" };
+    expect(relinkedPlate([released, corrected], "9ZZ 9999")).toBe("9ZZ 9999");
+    expect(relinkedPlate([corrected, released], "")).toBe("9ZZ 9999");
+    expect(relinkedPlate([released], "")).toBe("1AB 2345");
+    expect(relinkedPlate([], " 5CD 6789 ")).toBe("5CD 6789");
+    expect(relinkedPlate([{ ...corrected, status: "cancelled" as never }, released], "")).toBe("1AB 2345");
   });
 
   it("names a day caught on its way by the re-link as such, not as a voided stamp's", () => {

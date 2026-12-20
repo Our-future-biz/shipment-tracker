@@ -210,15 +210,29 @@ export const relinkedFrom = (d: StampDay): string => `${SOURCE_TEXT[d.source]}, 
 /** What a take-back says a day caught on its way by a re-link was set from (shipmentOutbox.service, once it lands). */
 export const RELINKED_IN_FLIGHT = "an update on its way when the position was linked to another job";
 
+type OwedRow = Row & Pick<ShipmentOutboxRecord, "status" | "createdAt"> & Partial<Pick<ShipmentOutboxRecord, "stamp">>;
+
+/** The newest of these rows that is still the record's to send (not one a void or a re-link cancelled). */
+const newestLive = <R extends OwedRow>(rows: readonly R[], keep: (r: R) => boolean): R | undefined =>
+  rows.filter((r) => r.status !== "cancelled" && keep(r)).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).at(-1);
+
 /**
- * The day the job a record joins gets of a kind, and under which stamp: the day the job it leaves really held from the
- * record's stamps (`owed`, its rows there: the day the last of them wrote, as a void would take it back), else - when
- * none reached it - the record's own standing day (`standing`). A gate-out voided and stamped again wrote another day
- * than the WH release's (re-review 2 of system-29).
+ * The day the job a record joins gets of a kind, and under which stamp: the record's current day - that of its newest
+ * day row to the job it leaves (`owed`), sent or still being sent, under that row's stamp - else its own standing day
+ * (`standing`). Not the day last sent: a receipt still retried is newer than the typed day sent before it, and a
+ * gate-out stamped again newer than the WH release (re-review 2 of system-29). Nobody puts the new job right later (D6).
  */
-export function relinkedDay(owed: Parameters<typeof dayToTakeBack>[0], standing: StampDay, now = new Date()): { day: string; stamp: string } {
-  const written = dayToTakeBack(owed, now);
-  return written?.stamp ? { day: written.day, stamp: written.stamp } : { day: standing.day, stamp: STAMP_OF[standing.source] };
+export function relinkedDay(owed: readonly OwedRow[], standing: StampDay): { day: string; stamp: string } {
+  const newest = newestLive(owed, (r) => !!dayWritten(r));
+  return newest ? { day: dayWritten(newest)!.day, stamp: newest.stamp || STAMP_OF[standing.source] } : { day: standing.day, stamp: STAMP_OF[standing.source] };
+}
+
+/**
+ * The plate the job a record joins gets with its released day: the newest the job it leaves was sent or is being sent -
+ * a plate corrected after the release is the newer row - else the record's own (`own`).
+ */
+export function relinkedPlate(rows: readonly OwedRow[], own: string): string {
+  return (newestLive(rows, (r) => !!(r.payload.plateNumber ?? "").trim())?.payload.plateNumber ?? own).trim();
 }
 
 /**
