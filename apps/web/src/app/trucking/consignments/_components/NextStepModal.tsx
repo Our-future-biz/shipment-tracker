@@ -6,7 +6,8 @@ import { DatePicker, Input, Modal, Radio, Select } from "antd";
 import type { ConsignmentDetail } from "@/hooks/useTruckingConsignments";
 import type { DeliveryException, ExceptionNextStep } from "@/hooks/useTruckingControl";
 import { NEXT_STEP_OPTIONS, nextStepHint, nextStepProblem, redeliveryMovesPromise, type NextStepKind } from "../../_lib/nextStep";
-import { PROMISE_CAUSE_HINT, PROMISE_CAUSE_OPTIONS, type PromiseCause } from "../../_lib/promise";
+import { businessToday } from "@/lib/date";
+import { PROMISE_CAUSE_HINT, PROMISE_CAUSE_OPTIONS, dayNotPast, type PromiseCause } from "../../_lib/promise";
 import { TruckingField } from "../../_components/TruckingField";
 
 interface NextStepModalProps {
@@ -21,7 +22,9 @@ interface NextStepModalProps {
 export const NextStepModal = ({ c, exception, onClose, onSave }: NextStepModalProps) => {
   const was = exception.nextStep;
   const [step, setStep] = useState<NextStepKind | null>(c.returned ? "RETURN" : (was?.step ?? null));
-  const [date, setDate] = useState<Dayjs | null>(was?.day && !dayjs(was.day).isBefore(dayjs(), "day") ? dayjs(was.day) : null);
+  // The company's calendar (Prague), not the browser's: a stored redelivery day already past there is not offered again.
+  const today = businessToday();
+  const [date, setDate] = useState<Dayjs | null>(was?.day && dayNotPast(was.day, today) ? dayjs(was.day) : null);
   const [note, setNote] = useState("");
   const [cause, setCause] = useState<PromiseCause | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -56,7 +59,7 @@ export const NextStepModal = ({ c, exception, onClose, onSave }: NextStepModalPr
         {step && <div className="text-[12px] text-slate-600">{nextStepHint(step, c)}</div>}
         {step === "REDELIVER" && (
           <TruckingField label="Day of the redelivery">
-            <DatePicker aria-label="Day of the redelivery" format="DD.MM.YYYY" value={date} disabledDate={(d) => d.isBefore(dayjs(), "day")} onChange={setDate} className="w-full" />
+            <DatePicker aria-label="Day of the redelivery" format="DD.MM.YYYY" value={date} disabledDate={(d) => !dayNotPast(d.format("YYYY-MM-DD"), today)} onChange={setDate} className="w-full" />
           </TruckingField>
         )}
         {moves && (

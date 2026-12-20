@@ -14,6 +14,12 @@ export const PROMISE_CAUSE_LABEL: Record<PromiseCause, string> = {
 
 export const PROMISE_CAUSE_OPTIONS = (Object.keys(PROMISE_CAUSE_LABEL) as PromiseCause[]).map((value) => ({ value, label: PROMISE_CAUSE_LABEL[value] }));
 
+/**
+ * Whether a promised or redelivery day (YYYY-MM-DD) may be picked: today or later on the company's calendar, which is
+ * Prague's wherever the browser sits (`today`: businessToday()). The server refuses an earlier one by the same day.
+ */
+export const dayNotPast = (day: string, today: string): boolean => day >= today;
+
 /** What the choice does to the on-time figures, said under the choice. */
 export const PROMISE_CAUSE_HINT: Record<PromiseCause, string> = {
   CUSTOMER: "The new day becomes the promise on-time is measured against: the customer's own move is not our lateness.",

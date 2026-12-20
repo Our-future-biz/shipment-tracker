@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import dayjs, { type Dayjs } from "dayjs";
+import type { Dayjs } from "dayjs";
 import { DatePicker, Input, Modal, Select } from "antd";
 import type { PromiseMoveRequest } from "@/hooks/useTruckingConsignments";
-import { PROMISE_CAUSE_HINT, PROMISE_CAUSE_OPTIONS, type PromiseCause } from "../../_lib/promise";
+import { businessToday } from "@/lib/date";
+import { PROMISE_CAUSE_HINT, PROMISE_CAUSE_OPTIONS, dayNotPast, type PromiseCause } from "../../_lib/promise";
 import { TruckingField } from "../../_components/TruckingField";
 
 interface PromiseMoveModalProps {
@@ -40,7 +41,7 @@ export const PromiseMoveModal = ({ consignmentRef, onClose, onSave }: PromiseMov
       <div className="flex flex-col gap-3">
         <div className="text-[13px] text-slate-600">The first promise is kept and on-time is measured against it. Needs attention then asks to tell the customer.</div>
         <TruckingField label="New promised day">
-          <DatePicker aria-label="New promised day" format="DD.MM.YYYY" value={date} disabledDate={(d) => d.isBefore(dayjs(), "day")} onChange={setDate} className="w-full" />
+          <DatePicker aria-label="New promised day" format="DD.MM.YYYY" value={date} disabledDate={(d) => !dayNotPast(d.format("YYYY-MM-DD"), businessToday())} onChange={setDate} className="w-full" />
         </TruckingField>
         <TruckingField label="Why it moves">
           <Input aria-label="Why the promised day moves" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
