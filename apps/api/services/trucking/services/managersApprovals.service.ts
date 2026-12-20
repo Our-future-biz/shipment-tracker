@@ -63,6 +63,15 @@ const NOT_READ = {
   answered: "the answers given",
 } as const;
 
+/** What the counts are made over besides the queues: one of them not read makes a count "at least" (countsAtLeast). */
+const COUNTED_OVER: readonly string[] = [NOT_READ.consignments, NOT_READ.company, NOT_READ.claims, NOT_READ.invoicesCut];
+
+/** Whether the counts are at least what they say: `nobody` is besides counted over who is at work today. */
+export function countsAtLeast(queues: Record<string, unknown[] | null>, notKnown: readonly string[]): { yours: boolean; nobody: boolean } {
+  const yours = Object.values(queues).includes(null) || notKnown.some((n) => COUNTED_OVER.includes(n));
+  return { yours, nobody: yours || notKnown.includes(NOT_READ.managers) };
+}
+
 async function part<T>(name: string, notKnown: string[], read: () => Promise<T>): Promise<T | null> {
   try {
     return await read();
@@ -143,7 +152,7 @@ class TruckingManagersApprovalsService {
     const shown = Object.fromEntries(
       Object.entries(queues).map(([queue, items]) => [queue, items && sortedRows(items.map((i) => approvalRow(i, reader, people?.present ?? null)))]),
     ) as Record<TruckingApprovalQueue, TruckingApprovalRow[] | null>;
-    return { asOf: (inWork?.at ?? now).toISOString(), limits: managersLimits(), queues: shown, ...approvalCounts(shown), answered, notKnown };
+    return { asOf: (inWork?.at ?? now).toISOString(), limits: managersLimits(), queues: shown, ...approvalCounts(shown), countsAtLeast: countsAtLeast(shown, notKnown), answered, notKnown };
   }
 
   /** The managers at work today (the reader among them) and everybody's name. */

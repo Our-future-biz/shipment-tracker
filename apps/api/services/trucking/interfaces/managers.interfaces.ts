@@ -404,6 +404,12 @@ export interface TruckingManagersApprovals {
   yours: number;
   /** Of those, the ones no manager at work today may answer: the admins' bell (Owl Council 4, K31) */
   nobody: number;
+  /**
+   * Whether a count is at least that: a part it is counted over was not read - a queue, the consignments, the new
+   * companies, the claims, the newest invoices; for `nobody` also who is at work today. What is not counted over (the
+   * holidays, the answers given) leaves the counts exact.
+   */
+  countsAtLeast: { yours: boolean; nobody: boolean };
   answered: TruckingApprovalAnswer[] | null;
   /** What could not be read, in plain words */
   notKnown: string[];

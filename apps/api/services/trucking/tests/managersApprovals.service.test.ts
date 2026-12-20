@@ -26,6 +26,7 @@ vi.mock("../services/trip.service", () => ({ tripService: { coverWaiting: vi.fn(
 
 import { auth, customers } from "~encore/clients";
 import { companyUsersWithRoles } from "../../../lib/companyUsers";
+import { czHolidays } from "../lib/czHolidays";
 import { truckingApprovalNoteGet, truckingApprovalNoteSave, truckingManagersApprovals } from "../controllers/truckingManagersApprovals.controller";
 import { approvalNoteRepository } from "../repositories/approvalNote.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
@@ -268,6 +269,26 @@ describe("what cannot be read", () => {
     const a = await read();
     expect(a.queues).toMatchObject({ margin: null, notice: null, charges: null, cover: null, invoice: null, haulier: [], buyPrice: [], exception: [] });
     expect(a.notKnown).toHaveLength(2);
+  });
+
+  it("says a count is at least that only while a part it is counted over was not read (re-review of system-29)", async () => {
+    expect((await read()).countsAtLeast).toEqual({ yours: false, nobody: false });
+    // The answers given, and the holidays, are counted over by neither.
+    vi.mocked(answerEvents).mockRejectedValueOnce(new Error("down"));
+    vi.mocked(czHolidays).mockRejectedValueOnce(new Error("down"));
+    const exact = await read();
+    expect(exact.notKnown).toHaveLength(2);
+    expect(exact.countsAtLeast).toEqual({ yours: false, nobody: false });
+    // Who is at work today: what nobody at work may answer, not what the reader may.
+    vi.mocked(companyUsersWithRoles).mockRejectedValueOnce(new Error("down"));
+    expect((await read()).countsAtLeast).toEqual({ yours: false, nobody: true });
+    // The newest invoices, the claims, a queue: both.
+    vi.mocked(haulierInvoiceService.waitingForApproval).mockResolvedValueOnce({ waiting: [], claimsRead: true, cut: true });
+    expect((await read()).countsAtLeast).toEqual({ yours: true, nobody: true });
+    vi.mocked(haulierInvoiceService.waitingForApproval).mockResolvedValueOnce({ waiting: [], claimsRead: false, cut: false });
+    expect((await read()).countsAtLeast).toEqual({ yours: true, nobody: true });
+    vi.mocked(haulierInvoiceService.waitingForApproval).mockRejectedValueOnce(new Error("down"));
+    expect((await read()).countsAtLeast).toEqual({ yours: true, nobody: true });
   });
 
   it("says nobody is missing while the managers are not known", async () => {

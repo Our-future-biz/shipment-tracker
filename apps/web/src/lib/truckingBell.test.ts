@@ -11,8 +11,8 @@ describe("the title of a Trucking bell line", () => {
   });
 
   const QUEUES = ["margin", "cover", "invoice", "haulier", "buyPrice", "exception", "charges", "notice"] as const;
-  const read = (yours: number, nobody = 0, unread: readonly string[] = [], notKnown: string[] = []) => ({
-    approvals: { yours, nobody, notKnown, queues: Object.fromEntries(QUEUES.map((q) => [q, unread.includes(q) ? null : []])) as never },
+  const read = (yours: number, nobody = 0, unread: readonly string[] = [], countsAtLeast = { yours: false, nobody: false }) => ({
+    approvals: { yours, nobody, countsAtLeast, queues: Object.fromEntries(QUEUES.map((q) => [q, unread.includes(q) ? null : []])) as never },
     isError: false,
   });
 
@@ -25,10 +25,18 @@ describe("the title of a Trucking bell line", () => {
   });
 
   // The server counts over the queues it read: a queue it could not read counts 0 there.
-  it("says a figure is at least that when a queue, or something it depends on, was not read", () => {
+  it("says a figure is at least that when a queue, or something it is counted over, was not read", () => {
     expect(truckingApprovalsTitle(read(2, 0, ["invoice"]))).toBe("Trucking: 2+ waiting for a manager");
-    expect(truckingApprovalsTitle(read(2, 0, [], ["which managers are at work today"]))).toBe("Trucking: 2+ waiting for a manager");
+    expect(truckingApprovalsTitle(read(2, 0, [], { yours: true, nobody: true }))).toBe("Trucking: 2+ waiting for a manager");
     expect(truckingNobodyTitle(read(2, 1, ["invoice"]))).toBe("Trucking: nobody at work can approve 1+");
+  });
+
+  it("says it exact when only a part it is not counted over was not read: the answers given, or who is at work for the manager's own figure (re-review of system-29)", () => {
+    // Who is at work today feeds what nobody at work can approve, not what the reader may answer.
+    const peopleUnread = { yours: false, nobody: true };
+    expect(truckingApprovalsTitle(read(2, 1, [], peopleUnread))).toBe("Trucking: 2 waiting for a manager");
+    expect(truckingNobodyTitle(read(2, 1, [], peopleUnread))).toBe("Trucking: nobody at work can approve 1+");
+    expect(truckingNobodyTitle(read(2, 1))).toBe("Trucking: nobody at work can approve 1");
   });
 
   it("says the approvals could not be read when no queue was, or the read failed, never nothing", () => {
