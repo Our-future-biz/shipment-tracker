@@ -75,6 +75,9 @@ const consignmentHref = (id: string) => `/trucking/consignments/${id}`;
 const percentText = (p: number | null) => (p === null || Math.abs(p) > 100 ? "" : ` (${p} %)`);
 const czk = (n: number) => `${Math.round(n).toLocaleString("en-GB")} CZK`;
 const noteOf = (n: ApprovalNoteRecord | undefined): TruckingApprovalNote | undefined => n && { text: n.text, byName: n.byName, at: n.at.toISOString() };
+/** The notes of the rows shown, by subject: notes are kept for good, so not every one the company wrote. */
+const notesOf = async (companyId: string, queue: TruckingApprovalNoteQueue, subjectIds: readonly string[]): Promise<Map<string, ApprovalNoteRecord>> =>
+  new Map((await approvalNoteRepository.listFor(companyId, queue, subjectIds)).map((n) => [n.subjectId, n]));
 const names = (ids: readonly (string | null | undefined)[], nameOf: ReadonlyMap<string, string>) => [...new Set(ids.map((id) => (id && nameOf.get(id)) || "").filter(Boolean))].join(", ");
 
 interface Days {
@@ -143,7 +146,12 @@ class TruckingManagersApprovalsService {
     if (!waiting.length) return [];
     const items = waiting.map((w) => w.item);
     const ids = items.map((i) => i.id);
-    const [stored, events, notes, { marginFloor }] = await Promise.all([consignmentRepository.findMany(companyId, ids), priceEvents(companyId, ids), approvalNoteRepository.list(companyId, "margin"), settingsService.get(companyId)]);
+    const [stored, events, notes, { marginFloor }] = await Promise.all([
+      consignmentRepository.findMany(companyId, ids),
+      priceEvents(companyId, ids),
+      notesOf(companyId, "margin", ids),
+      settingsService.get(companyId),
+    ]);
     const trips = await tripRepository.findMany(companyId, stored.map((c) => c.tripId).filter((id): id is string => !!id));
     return waiting.flatMap(({ item: i, urgent }): WaitingItem[] => {
       const c = stored.find((x) => x.id === i.id);
@@ -162,7 +170,7 @@ class TruckingManagersApprovalsService {
           by: names([c.createdByUserId, trip?.createdByUserId], nameOf),
           since: marginAskedAt(c, liveTrip, own).toISOString(),
           level: urgent ? "urgent" : "attention",
-          note: noteFor(noteOf(notes.find((n) => n.subjectId === c.id)), marginAnsweredAt(c)),
+          note: noteFor(noteOf(notes.get(c.id)), marginAnsweredAt(c)),
           amount: null,
           href: consignmentHref(c.id),
           act: { kind: "margin", id: c.id, key: "" },
@@ -282,7 +290,7 @@ class TruckingManagersApprovalsService {
     const legs = await legRepository.forConsignments(companyId, judged.filter((j) => j.item.scope === "LTL").map((j) => j.item.id));
     const tripIds = [...ftl, ...legs.flatMap((l) => (l.status === "PLANNED" && l.tripId ? [l.tripId] : []))];
     const waiting = await tripService.coverWaiting(companyId, tripIds);
-    const notes = waiting.length ? await approvalNoteRepository.list(companyId, "cover") : [];
+    const notes = await notesOf(companyId, "cover", waiting.map((w) => w.trip.id));
     return waiting.map(({ trip, carried, cover }) => ({
       id: `cover:${trip.id}`,
       ref: trip.ref,
@@ -291,7 +299,7 @@ class TruckingManagersApprovalsService {
       by: names([trip.createdByUserId, ...carried.map((c) => c.createdByUserId)], nameOf),
       since: trip.createdAt.toISOString(),
       level: trip.plannedPickupDate <= days.next ? "urgent" : "attention",
-      note: noteFor(noteOf(notes.find((n) => n.subjectId === trip.id)), trip.coverRelease?.at),
+      note: noteFor(noteOf(notes.get(trip.id)), trip.coverRelease?.at),
       amount: null,
       href: `/trucking/trips/${trip.id}`,
       // releaseCover's own check.

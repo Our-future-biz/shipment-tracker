@@ -10,7 +10,7 @@ vi.mock("~encore/clients", () => ({ auth: { absencesList: vi.fn() }, customers: 
 vi.mock("../../../lib/companyUsers", () => ({ companyUsersWithRoles: vi.fn() }));
 vi.mock("../lib/czHolidays", () => ({ czHolidays: vi.fn(async () => []) }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana") }));
-vi.mock("../repositories/approvalNote.repository", () => ({ approvalNoteRepository: { list: vi.fn(async () => []), find: vi.fn(async () => null), save: vi.fn() } }));
+vi.mock("../repositories/approvalNote.repository", () => ({ approvalNoteRepository: { listFor: vi.fn(async () => []), find: vi.fn(async () => null), save: vi.fn() } }));
 vi.mock("../repositories/consignment.repository", () => ({ consignmentRepository: { findMany: vi.fn() } }));
 vi.mock("../repositories/trip.repository", () => ({ tripRepository: { findMany: vi.fn() } }));
 vi.mock("../repositories/leg.repository", () => ({ legRepository: { forConsignments: vi.fn() } }));
@@ -210,6 +210,23 @@ describe("goods above the cover", () => {
     await read();
     expect(legRepository.forConsignments).toHaveBeenCalledWith("c1", ["L"]);
     expect(tripService.coverWaiting).toHaveBeenCalledWith("c1", ["trip-F", "run", "linehaul"]);
+  });
+});
+
+describe("the notes shown", () => {
+  const trip = { id: "T", ref: "LCZ1", haulierName: "Bravo", createdByUserId: "u1", plannedPickupDate: "2026-12-18", createdAt: new Date("2026-12-11T08:00:00Z"), coverRelease: null };
+
+  it("only the notes of the rows shown, each found by its subject", async () => {
+    vi.mocked(tripService.coverWaiting).mockResolvedValueOnce([{ trip, carried: [], cover: { goodsCzk: 9_000_000, limitCzk: 3_000_000 } }] as never);
+    vi.mocked(approvalNoteRepository.listFor).mockImplementation(async (_c, queue) =>
+      (queue === "margin" ? [{ subjectId: "A", text: "Key customer", byName: "Jana", at: new Date("2026-12-15T08:00:00Z") }] : [{ subjectId: "T", text: "Extra cover bought", byName: "Jana", at: new Date("2026-12-15T09:00:00Z") }]) as never,
+    );
+    const a = await read();
+    expect(approvalNoteRepository.listFor).toHaveBeenCalledWith("c1", "margin", ["A"]);
+    expect(approvalNoteRepository.listFor).toHaveBeenCalledWith("c1", "cover", ["T"]);
+    expect(a.queues.margin![0]!.note).toMatchObject({ text: "Key customer" });
+    expect(a.queues.cover![0]!.note).toMatchObject({ text: "Extra cover bought" });
+    vi.mocked(approvalNoteRepository.listFor).mockResolvedValue([]);
   });
 });
 

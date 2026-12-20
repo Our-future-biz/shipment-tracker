@@ -41,7 +41,11 @@ describe("the note for the manager", () => {
     await approvalNoteRepository.save(company, "margin", subject, note("first"));
     await approvalNoteRepository.save(company, "margin", subject, note("second"));
     await approvalNoteRepository.save(company, "cover", subject, note("the trip's"));
-    expect((await approvalNoteRepository.list(company, "margin")).map((n) => n.text)).toEqual(["second"]);
+    const other = randomUUID();
+    await approvalNoteRepository.save(company, "margin", other, note("another's"));
+    expect((await approvalNoteRepository.listFor(company, "margin", [subject])).map((n) => n.text)).toEqual(["second"]);
+    expect((await approvalNoteRepository.listFor(company, "margin", [subject, other])).map((n) => n.text).sort()).toEqual(["another's", "second"]);
+    expect(await approvalNoteRepository.listFor(company, "margin", [])).toEqual([]);
     expect((await approvalNoteRepository.find(company, "cover", subject))?.text).toBe("the trip's");
     expect(await approvalNoteRepository.find(randomUUID(), "margin", subject)).toBeNull();
   });

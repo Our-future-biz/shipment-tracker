@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../db/db";
 import type { TruckingApprovalNoteQueue } from "../interfaces/managers.interfaces";
 import { truckingApprovalNoteTable } from "../schemas/truckingApprovalNote.schema";
@@ -8,8 +8,13 @@ export type ApprovalNoteRecord = typeof n.$inferSelect;
 
 // The dispatcher's optional note for the manager (Council Outlay 16, D15).
 class ApprovalNoteRepository {
-  async list(companyId: string, queue: TruckingApprovalNoteQueue): Promise<ApprovalNoteRecord[]> {
-    return db.select().from(n).where(and(eq(n.companyId, companyId), eq(n.queue, queue)));
+  /** The notes of these subjects (consignments or trips) only: the unique index (company_id, queue, subject_id) serves it. */
+  async listFor(companyId: string, queue: TruckingApprovalNoteQueue, subjectIds: readonly string[]): Promise<ApprovalNoteRecord[]> {
+    if (!subjectIds.length) return [];
+    return db
+      .select()
+      .from(n)
+      .where(and(eq(n.companyId, companyId), eq(n.queue, queue), inArray(n.subjectId, [...new Set(subjectIds)])));
   }
 
   async find(companyId: string, queue: TruckingApprovalNoteQueue, subjectId: string): Promise<ApprovalNoteRecord | null> {
