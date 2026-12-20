@@ -320,11 +320,16 @@ describe("the job's department: followed before the POD, frozen after it (C7, de
     expect(store.consignments[0]).toMatchObject({ internal: true, department: "Ocean Department" });
     expect(costs()).toEqual([]);
     // Answered the next time: flipped, its partner's line named.
-    await consignmentService.get(user, c.id);
+    const before = vi.mocked(customers._internalHaulierList).mock.calls.length;
+    const page = await consignmentService.get(user, c.id);
     expect(store.consignments[0]).toMatchObject({ internal: false, department: "Road Department" });
     expect(JSON.stringify(costs().find((x) => x.sourceRef.includes(store.ltlLegs[0]!.id)))).toContain("Gama Partner");
-    const asked = vi.mocked(customers._internalHaulierList).mock.invocationCallOrder.at(-1)!;
-    expect(asked).toBeLessThan(vi.mocked(consignmentRepository.lockInOrder).mock.invocationCallOrder.at(-1)!);
+    // Two reads of the partner's name: the flip's, before the job's lock; the page's own (its leg names the partner), once
+    // the refresh is done.
+    const [flip, shown, ...more] = vi.mocked(customers._internalHaulierList).mock.invocationCallOrder.slice(before);
+    const lock = vi.mocked(consignmentRepository.lockInOrder).mock.invocationCallOrder.at(-1)!;
+    expect([flip! < lock, shown! > lock, more]).toEqual([true, true, []]);
+    expect(page.legs.find((l) => l.kind === "DELIVERY")?.haulierName).toBe("Gama Partner");
   });
 
   it("a manager backfills the departments: a consignment made before they were recorded gets its job's; idempotent", async () => {
