@@ -50,8 +50,10 @@ import type { ReceivableItem } from "../interfaces/interfaces";
 //
 // Money out is matched to the haulier invoices it may have paid (Owl Council 4, step 8: payments read back, lib/
 // haulierBankMatch), read from Trucking whenever a statement is opened. A manager confirms, and Trucking notes the
-// payment on its invoices with the entry's id: what a haulier was paid is kept there and nowhere here, so a payment
-// taken back on the invoice makes its entry wait again by itself. All other money out stays for the record only.
+// payment on its invoices with the entry's id: what a haulier was paid is kept there and nowhere here. The entry stays
+// noted while any document still holds its id: taking back one payment of several leaves it noted on the rest (and
+// Trucking refuses another set for it until those are taken back too); once none is left, the entry is matched afresh
+// by itself, and waits again if it fits. All other money out stays for the record only.
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_ENTRIES = 10_000;

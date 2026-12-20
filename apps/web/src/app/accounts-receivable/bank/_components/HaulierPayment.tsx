@@ -44,7 +44,11 @@ export function HaulierFacts({ haulier, currency }: { haulier: BankHaulierItem; 
               </span>
             </div>
           ))}
-          <div className={HINT}>Noted by mistake? Take the payment back on the invoice: this entry then waits again.</div>
+          <div className={HINT}>
+            {haulier.noted.length > 1
+              ? "Noted by mistake? Take the payment back on each of these documents: once none is left noted, this entry waits again."
+              : "Noted by mistake? Take the payment back on the invoice: this entry then waits again."}
+          </div>
         </div>
       )}
       {haulier.byHand.map((d) => (
