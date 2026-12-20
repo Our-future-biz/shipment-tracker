@@ -11,6 +11,7 @@ import { BELL_REJECTED_DAYS, answerLines, bellLines, sellListLines, listsEnding 
 import { tariffRepository } from "../repositories/tariff.repository";
 import { customers } from "~encore/clients";
 import { czHolidays } from "../lib/czHolidays";
+import { isExpress } from "../lib/notConfirmed";
 import { isManager } from "../lib/roles";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
@@ -18,7 +19,7 @@ import { truckingBellRepository } from "../repositories/truckingBell.repository"
 import type { TruckingBellKind } from "../schemas/truckingBell.schema";
 
 // The Trucking bell (Owl Council 3, M7): a rejection on the haulier's link, or a transport order
-// not confirmed by 14:00 the working day before the pick-up, for the user who sent it and the managers.
+// not confirmed by 14:00 the working day before the pick-up (12:00 for Express), for the user who sent it and the managers.
 
 const MAX_MOBILE = 40;
 
@@ -41,8 +42,11 @@ class TruckingBellService {
       ftl.length ? consignmentRepository.findByTrips(companyId, ftl) : Promise.resolve([]),
     ]);
     const consignmentOf = new Map(consignments.filter((c) => c.tripId).map((c) => [c.tripId!, c.id]));
+    // An Express booking's trip is chased from 12:00, as its signal on the Cockpit (one rule: lib/notConfirmed).
+    const express = new Set(consignments.filter((c) => c.tripId && isExpress(c.serviceLevel)).map((c) => c.tripId!));
     const viewer = { userId: actor.userID, manager: isManager(actor.role) };
-    return [...(await this.answerLines(companyId, actor.userID, now)), ...bellLines(trips, day, viewer, seen, consignmentOf), ...(await this.sellListLines(companyId, viewer, day.today))];
+    const lines = bellLines(trips.map((t) => ({ ...t, express: express.has(t.id) })), day, viewer, seen, consignmentOf);
+    return [...(await this.answerLines(companyId, actor.userID, now)), ...lines, ...(await this.sellListLines(companyId, viewer, day.today))];
   }
 
   /** A manager's answers to what the user booked, entered or prepared, of the last 30 days (Council Outlay 16, D15). */

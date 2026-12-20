@@ -42,6 +42,14 @@ describe("the Trucking bell (Owl Council 3, M7)", () => {
     expect(bellLines([trip({ plannedPickupDate: "2026-10-15" })], at("2026-10-16T05:00:00Z"), sender, new Set())[0]!.text).toMatch(/pick-up Thu 15.10. passed/);
   });
 
+  it("rings for an Express order not confirmed from 12:00 the working day before, by the rule the Cockpit marks it URGENT by", () => {
+    const express = trip({ express: true });
+    expect(bellLines([express], at("2026-10-16T09:30:00Z"), sender, new Set())).toEqual([]);
+    expect(bellLines([express], at("2026-10-16T10:00:00Z"), sender, new Set())[0]).toMatchObject({ kind: "NOT_CONFIRMED", urgent: true, text: "LCZ2026000001 not confirmed by Bravo Trans — pick-up Mon 19.10." });
+    // Any other order waits for 14:00.
+    expect(bellLines([trip()], at("2026-10-16T10:00:00Z"), sender, new Set())).toEqual([]);
+  });
+
   it("says nothing once confirmed or cancelled, and keeps a line read while nothing new happened", () => {
     const day = at("2026-10-16T12:00:00Z");
     expect(bellLines([trip({ confirmedAt: sent })], day, sender, new Set())).toEqual([]);

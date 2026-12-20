@@ -25,7 +25,8 @@ import {
   marginRefusedText,
 } from "./consignmentRules";
 import { QUOTE_PRICE_NOTE } from "./fuelAtBooking";
-import { CUSTOMER_UNTOLD_URGENT_WORKING_DAYS, DAMAGE_URGENT_WORKING_DAYS, DELIVERY_UNSTAMPED_FROM, EXCEPTION_ATTENTION_WORKING_DAYS, EXCEPTION_URGENT_WORKING_DAYS, EXPRESS_NOT_CONFIRMED_FROM, HUB_ONWARD_WORKING_DAYS, MARGIN_URGENT_WORKING_DAYS, NOT_GATED_IN_HOURS, NO_PROMISE_WORKING_DAYS, POD_CHECK_ATTENTION_WORKING_DAYS, POD_CHECK_URGENT_WORKING_DAYS, POD_MISSING_URGENT_WORKING_DAYS, RUN_NO_SHOW_FROM, SLOT_MISSED_URGENT_MINUTES } from "./managersLimits";
+import { isExpress, notConfirmedPresses } from "./notConfirmed";
+import { CUSTOMER_UNTOLD_URGENT_WORKING_DAYS, DAMAGE_URGENT_WORKING_DAYS, DELIVERY_UNSTAMPED_FROM, EXCEPTION_ATTENTION_WORKING_DAYS, EXCEPTION_URGENT_WORKING_DAYS, HUB_ONWARD_WORKING_DAYS, MARGIN_URGENT_WORKING_DAYS, NOT_GATED_IN_HOURS, NO_PROMISE_WORKING_DAYS, POD_CHECK_ATTENTION_WORKING_DAYS, POD_CHECK_URGENT_WORKING_DAYS, POD_MISSING_URGENT_WORKING_DAYS, RUN_NO_SHOW_FROM, SLOT_MISSED_URGENT_MINUTES } from "./managersLimits";
 
 // What is wrong with a consignment now: ONE rule, read by everyone who says it (Council Outlay 16,
 // step 1). The Consignments list and the consignment's page show every signal's text as "Needs
@@ -553,10 +554,10 @@ export function consignmentSignals(c: SignalFacts, clock: SignalClock): Consignm
     say("promise_untold", untold, !c.deliveredAt && !!moved && since(moved) >= 1, moved ?? first(open));
   }
   for (const { text, hit } of screeningReasons(c.screening)) say(hit ? "screening_hit" : "screening", text, hit);
-  // Ordered and not confirmed: from 14:00 the working day before (R3, M7). A groupage booking's run is judged, not the booking.
+  // Ordered and not confirmed: from 14:00 the working day before, Express from 12:00 - as the bell rings (R3, M7). A
+  // groupage booking's run is judged, not the booking.
   if (c.status === "ORDERED" && !rejected && !confirmed && c.scope !== "LTL") {
-    const express = !!c.serviceLevel?.startsWith("EXP_") && pickup === "next" && (!day.workingDay || day.minutes >= EXPRESS_NOT_CONFIRMED_FROM);
-    if (express || (presses && pickup !== "passed")) say("haulier_not_confirmed", `${NOT_CONFIRMED} — pick-up ${when}`, true, iso(c.orderSentAt));
+    if (pickup !== "passed" && notConfirmedPresses(c.pickupDate, isExpress(c.serviceLevel), day)) say("haulier_not_confirmed", `${NOT_CONFIRMED} — pick-up ${when}`, true, iso(c.orderSentAt));
   }
   if (c.selfDelivered) {
     // No truck of ours comes for them: only the customer can be late.

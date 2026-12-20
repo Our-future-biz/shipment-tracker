@@ -1,5 +1,6 @@
 import { businessInstant } from "../../../lib/businessDate";
-import { pickupPresses, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
+import { pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
+import { notConfirmedPresses } from "./notConfirmed";
 
 const laterOf = (a: Date, b: Date) => (a.getTime() >= b.getTime() ? a : b);
 import type { TruckingBellNotice } from "../interfaces/interfaces";
@@ -20,6 +21,8 @@ export interface BellTrip {
   rejectReason: string | null;
   confirmedAt: Date | null;
   cancelledAt: Date | null;
+  /** An FTL trip whose booking is Express: chased from 12:00 the working day before, as the consignment's signal says */
+  express?: boolean;
 }
 
 /**
@@ -71,7 +74,7 @@ export function bellLines(
     }
     if (t.status !== "ORDERED") continue;
     const when = pickupWhen(t.plannedPickupDate, day);
-    if (!pickupPresses(t.plannedPickupDate, day)) continue;
+    if (!notConfirmedPresses(t.plannedPickupDate, !!t.express, day)) continue;
     const id = `${t.id}:NOT_CONFIRMED`;
     const pickup = when === "passed" ? `pick-up ${weekdayDate(t.plannedPickupDate)} passed` : when === "today" ? "pick-up today" : `pick-up ${weekdayDate(t.plannedPickupDate)}`;
     out.push({
