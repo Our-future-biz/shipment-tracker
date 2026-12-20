@@ -32,7 +32,9 @@ import { settingsService } from "./settings.service";
 import { sharedInWork } from "./sharedInWork";
 import { tariffService } from "./tariff.service";
 import { tripService } from "./trip.service";
-import { ANSWERED_SHOWN_DAYS, PRICE_STARTS_WORKING_DAYS, managersLimits } from "../lib/managersLimits";
+import { ANSWERED_SHOWN_DAYS, HAULIER_FIGURES_SHARED_SECONDS, PRICE_STARTS_WORKING_DAYS, managersLimits } from "../lib/managersLimits";
+import { SharedReads } from "../lib/sharedReads";
+import { haulierRepository } from "../repositories/haulier.repository";
 
 // Trucking → Managers, the Approvals tab (Council Outlay 16, step 4). READ ONLY. There is no table of requests: what
 // waits is worked out from the records each time, with the rules and the refusals of the actions themselves, so a row
@@ -99,6 +101,18 @@ function marginRefusalFor(c: TruckingConsignmentRecord, trip: TruckingTripRecord
   return (p) => (ownMargin(p.userId, c, trip) || priced.includes(p.userId) ? OWN_MARGIN : null);
 }
 
+/**
+ * Every haulier waiting for its approval reads the whole Customer Database and every profile: shared for 5 minutes, as
+ * the Cockpit's hauliers line is (managersCockpit.service haulierReads), not read on each minute's poll of the tab and
+ * of every manager's bell. An approval, a block or another saved profile shows at once (the profiles' last change).
+ */
+const haulierQueueRead = new SharedReads<Awaited<ReturnType<typeof haulierService.waitingForApproval>>>(HAULIER_FIGURES_SHARED_SECONDS);
+const haulierQueue = async (companyId: string, day: string, now: Date) =>
+  (await haulierQueueRead.read(companyId, `${day} ${await haulierRepository.lastChange(companyId)}`, () => haulierService.waitingForApproval(companyId), now)).value;
+
+/** For the tests. */
+export const forgetHaulierQueue = (): void => haulierQueueRead.clear();
+
 class TruckingManagersApprovalsService {
   async approvals(actor: Actor, now = new Date()): Promise<TruckingManagersApprovals> {
     const companyId = actor.companyID;
@@ -115,7 +129,7 @@ class TruckingManagersApprovalsService {
       margin: inWork && (await part(NOT_READ.margin, notKnown, () => this.margins(companyId, inWork, days, nameOf))),
       ...((inWork && (await part(NOT_READ.notice, notKnown, async () => this.notices(await this.noticesOf(companyId, inWork), inWork)))) ?? { notice: null, charges: null }),
       invoice: await part(NOT_READ.invoice, notKnown, () => this.invoices(actor, days, notKnown)),
-      haulier: await part(NOT_READ.haulier, notKnown, () => this.hauliers(companyId, inWork, days, nameOf)),
+      haulier: await part(NOT_READ.haulier, notKnown, () => this.hauliers(companyId, inWork, days, nameOf, now)),
       buyPrice: await part(NOT_READ.buyPrice, notKnown, () => this.buyPrices(companyId, days)),
       cover: inWork && (await part(NOT_READ.cover, notKnown, () => this.covers(companyId, inWork, days, nameOf))),
       exception: await part(NOT_READ.exception, notKnown, () => this.exceptions(actor, inWork)),
@@ -232,10 +246,10 @@ class TruckingManagersApprovalsService {
     }));
   }
 
-  private async hauliers(companyId: string, inWork: JudgedInWork | null, days: Days, nameOf: ReadonlyMap<string, string>): Promise<WaitingItem[]> {
+  private async hauliers(companyId: string, inWork: JudgedInWork | null, days: Days, nameOf: ReadonlyMap<string, string>, now: Date): Promise<WaitingItem[]> {
     // On a truck that picks up by the next working day.
     const soon = new Set((inWork?.judged ?? []).filter((j) => BEFORE_PICKUP.includes(j.item.status) && j.item.pickupDate <= days.next).map((j) => inWork!.haulierOf.get(j.item.id)));
-    return (await haulierService.waitingForApproval(companyId)).map((h) => ({
+    return (await haulierQueue(companyId, days.today, now)).map((h) => ({
       id: `haulier:${h.customerId}`,
       ref: h.name,
       who: "",

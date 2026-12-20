@@ -18,6 +18,7 @@ vi.mock("../repositories/event.repository", () => ({ answerEvents: vi.fn(async (
 vi.mock("../services/consignment.service", () => ({ consignmentService: { judgedInWork: vi.fn(), load: vi.fn(), askMarginAgain: vi.fn() } }));
 vi.mock("../services/exception.service", () => ({ exceptionService: { list: vi.fn(async () => []) } }));
 vi.mock("../services/haulier.service", () => ({ haulierService: { waitingForApproval: vi.fn(async () => []) } }));
+vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { lastChange: vi.fn(async () => "p1") } }));
 vi.mock("../services/haulierInvoice.service", () => ({ haulierInvoiceService: { waitingForApproval: vi.fn(async () => ({ waiting: [], claimsRead: true, cut: false })) } }));
 vi.mock("../services/settings.service", () => ({ settingsService: { get: vi.fn(async () => ({ marginFloor: { percent: 8, minAmountCzk: 300 } })) } }));
 vi.mock("../services/tariff.service", () => ({ tariffService: { buyRisesWaiting: vi.fn(async () => []) } }));
@@ -36,7 +37,8 @@ import { exceptionService } from "../services/exception.service";
 import { haulierService } from "../services/haulier.service";
 import { haulierInvoiceService } from "../services/haulierInvoice.service";
 import { tripService } from "../services/trip.service";
-import { truckingManagersApprovalsService } from "../services/managersApprovals.service";
+import { forgetHaulierQueue, truckingManagersApprovalsService } from "../services/managersApprovals.service";
+import { haulierRepository } from "../repositories/haulier.repository";
 import { forgetInWork } from "../services/sharedInWork";
 
 const NOW = new Date("2026-12-16T09:00:00Z"); // a Wednesday
@@ -51,6 +53,8 @@ const stored = (id: string, over: object = {}) => ({ id, ref: id, customerName: 
 beforeEach(() => {
   vi.clearAllMocks();
   forgetInWork();
+  forgetHaulierQueue();
+  vi.mocked(haulierRepository.lastChange).mockResolvedValue("p1" as never);
   me.role = "manager";
   vi.mocked(companyUsersWithRoles).mockResolvedValue([
     { id: "m1", email: "m1@x", displayName: "Eva", role: "manager" },
@@ -164,6 +168,17 @@ describe("the other queues", () => {
     const a = await read();
     expect(a.queues.haulier!.map((r) => [r.id, r.state, r.level])).toEqual([["haulier:h1", "yours", "urgent"], ["haulier:h2", "waitsFirst", null]]);
     expect(a.waiting).toBe(2);
+  });
+
+  it("the hauliers waiting for approval: read once for 5 minutes, again at once after a haulier's profile was saved", async () => {
+    await read();
+    await truckingManagersApprovalsService.approvals(actor(), new Date(NOW.getTime() + 4 * 60_000));
+    expect(haulierService.waitingForApproval).toHaveBeenCalledTimes(1);
+    vi.mocked(haulierRepository.lastChange).mockResolvedValue("p2" as never);
+    await truckingManagersApprovalsService.approvals(actor(), new Date(NOW.getTime() + 4 * 60_000));
+    expect(haulierService.waitingForApproval).toHaveBeenCalledTimes(2);
+    await truckingManagersApprovalsService.approvals(actor(), new Date(NOW.getTime() + 10 * 60_000));
+    expect(haulierService.waitingForApproval).toHaveBeenCalledTimes(3);
   });
 
   it("a new haulier company waits for Company approval first, answered here too (D27); another supplier does not show", async () => {
