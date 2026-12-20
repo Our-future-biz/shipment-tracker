@@ -16,6 +16,7 @@ const doc = (over: Partial<PayableDocument> = {}): PayableDocument => ({
   paidOn: null,
   paidBy: "",
   bankEntryId: null,
+  paidFrom: "",
   version: 2,
   ...over,
 });
@@ -127,13 +128,35 @@ describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => 
     expect(match(out({ message: "FV2026/0123" }), doc(), doc({ id: "n", state: "noted", bankEntryId: "e1", paidOn: "2026-12-02" }))).toMatchObject({ state: "noted", candidates: [], noted: [{ id: "n" }] });
   });
 
+  it("a second payment of an invoice noted from another entry says it was paid from the bank already, as one noted by hand does (review of system-29)", () => {
+    const account = "19-2000145399/0800";
+    const pays = (id: string, over: Partial<OutgoingEntry> = {}) =>
+      out({ id, day: "2026-12-03", variableSymbol: "20260123", message: "FV2026/0123", counterpartyName: "Dopravce Novák s.r.o.", counterpartyAccount: account, ...over });
+    // Noted from E1 of the same statement: E1 is its payment, E2 pays it again.
+    const fromE1 = doc({ state: "noted", paidOn: "2026-12-02", paidBy: "Jana", bankEntryId: "E1", paidFrom: "Bank statement december.xml" });
+    const docs = prepareDocuments([fromE1, doc({ id: "b", invoiceNumber: "FV 2026/0124" })]);
+    expect(matchOutgoing(pays("E1"), docs)).toMatchObject({ state: "noted", noted: [{ id: "a" }] });
+    expect(matchOutgoing(pays("E2"), docs)).toMatchObject({ state: "from_bank", candidates: [], suggested: [], fromBank: [{ id: "a", paidFrom: "Bank statement december.xml" }] });
+    // Noted from an entry of another statement, a month before: the same.
+    const earlier = doc({ state: "from_bank", paidOn: "2026-11-02", bankEntryId: "E0", paidFrom: "Bank statement november.xml" });
+    expect(match(pays("E2", { variableSymbol: "", counterpartyAccount: "" }), earlier)).toMatchObject({ state: "from_bank", fromBank: [{ id: "a" }] });
+    // Not named: the same amount to the same haulier is another payment, not this invoice's second one.
+    expect(match(pays("E2", { variableSymbol: "", message: "" }), earlier).state).toBe("none");
+    expect(match(pays("E2", { variableSymbol: "", message: "" }), earlier, doc({ id: "b", invoiceNumber: "FV 2026/0124" }))).toMatchObject({ state: "waiting", suggested: ["b"], fromBank: [] });
+    // Named beside an invoice not approved: both are said, and nothing is ticked.
+    const open = doc({ id: "n", invoiceNumber: "FV 2026/0500", state: "not_approved" });
+    expect(match(pays("E2", { variableSymbol: "", message: "FV2026/0123 FV2026/0500" }), earlier, open)).toMatchObject({ state: "waiting", suggested: [], notApproved: [{ id: "n" }], fromBank: [{ id: "a" }] });
+  });
+
   it("looks only at the documents in reach, and answers as if it had looked at every one (review of step 8)", () => {
     // A made-up month: 40 hauliers, 600 documents of every kind, 400 payments written every way a payment is written.
     let seed = 7;
     const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
     const number = (k: number) => [`FV 2026/${String(k).padStart(4, "0")}`, `${2026000 + k}`, `F${k}`, `DB-${String(k).padStart(6, "0")}`, `26${k}A`][k % 5]!;
-    const docs = Array.from({ length: 600 }, (_, k) =>
-      doc({
+    const docs = Array.from({ length: 600 }, (_, k) => {
+      // An odd count: the generator's lowest bits repeat themselves.
+      const state = (["to_pay", "to_pay", "to_pay", "not_approved", "by_hand", "from_bank", "noted"] as const)[rnd(7)]!;
+      return doc({
         id: `d${k}`,
         invoiceNumber: number(k),
         haulierCustomerId: `h${k % 40}`,
@@ -143,12 +166,15 @@ describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => 
         totalGross: 1000 + rnd(30) * 100,
         currency: k % 13 ? "CZK" : "EUR",
         issueDate: `2026-11-${String(1 + rnd(28)).padStart(2, "0")}`,
-        state: (["to_pay", "to_pay", "to_pay", "not_approved", "by_hand"] as const)[rnd(5)]!,
+        state,
         paidOn: "2026-11-25",
-      }),
-    );
+        // Paid from one of this month's entries, or from one of an earlier statement.
+        bankEntryId: state === "noted" ? `e${rnd(400)}` : state === "from_bank" ? `old${k}` : null,
+      });
+    });
     const prepared = prepareDocuments(docs);
     let waiting = 0;
+    let paidAlready = 0;
     for (let k = 0; k < 400; k++) {
       const d = docs[rnd(600)]!;
       const entry = out({
@@ -165,9 +191,11 @@ describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => 
       const quick = matchOutgoing(entry, prepared);
       expect(quick).toEqual(matchOutgoing(entry, prepared, true));
       if (quick.state === "waiting") waiting++;
+      if (quick.state === "from_bank") paidAlready++;
     }
     // The month is not an empty one: both ways had something to find.
     expect(waiting).toBeGreaterThan(100);
+    expect(paidAlready).toBeGreaterThan(0);
   });
 
   it("reads numbers and names as Czech payments write them", () => {

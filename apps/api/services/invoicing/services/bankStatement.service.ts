@@ -148,6 +148,7 @@ const haulierDocument = (d: PayableDocument, reasons: string[] = []): BankEntryH
   reasons,
   paidOn: d.paidOn,
   paidBy: d.paidBy,
+  paidFrom: d.paidFrom,
   version: d.version,
 });
 
@@ -157,6 +158,7 @@ const haulierItem = (m: HaulierMatch): BankEntryHaulierItem => ({
   suggested: m.suggested,
   notApproved: m.notApproved.map((d) => haulierDocument(d)),
   byHand: m.byHand.map((d) => haulierDocument(d)),
+  fromBank: m.fromBank.map((d) => haulierDocument(d)),
   noted: m.noted.map((d) => haulierDocument(d)),
 });
 

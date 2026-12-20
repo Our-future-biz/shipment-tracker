@@ -9,7 +9,7 @@ import type { BankPayableDocument, BankPaymentEntry } from "../interfaces/haulie
 interface HaulierBankDocumentsRequest {
   /** The entries of the statement that are money out */
   entryIds: string[];
-  /** Documents noted as paid by hand on or after this day are handed too (YYYY-MM-DD) */
+  /** Documents noted as paid on or after this day (by hand, or from another bank entry) are handed too (YYYY-MM-DD) */
   handSince: string;
 }
 

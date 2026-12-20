@@ -1452,12 +1452,13 @@ class HaulierInvoiceService {
 
   /**
    * Manager only. The documents a bank statement's money out may have paid, for Invoicing to match (its
-   * lib/haulierBankMatch): approved and not paid, still open, noted by hand on or after `handSince`, and those the
-   * entries paid. Nothing is decided here.
+   * lib/haulierBankMatch): approved and not paid, still open, noted as paid on or after `handSince` (by hand, or from a
+   * bank entry not asked about), and those the entries paid. Nothing is decided here.
    */
   async bankDocuments(actor: Actor, entryIds: string[], handSince: string): Promise<{ documents: BankPayableDocument[]; cut: boolean }> {
     requireManager(actor.role, "read the payments of a bank statement");
     const ids = [...new Set(entryIds)].filter((x) => isUuid(x));
+    const asked = new Set(ids);
     const rows = await haulierInvoiceRepository.forBank(actor.companyID, ids, paidOnDay(handSince), MAX_BANK_DOCUMENTS + 1);
     const documents = rows.map(
       (r): BankPayableDocument => ({
@@ -1471,14 +1472,17 @@ class HaulierInvoiceService {
         totalGross: r.totalGross,
         currency: r.currency,
         bankAccount: r.bankAccount,
-        state: r.paidOn ? (r.paidBankEntryId ? "noted" : "by_hand") : r.status === "APPROVED" ? "to_pay" : "not_approved",
+        state: !r.paidOn ? (r.status === "APPROVED" ? "to_pay" : "not_approved") : !r.paidBankEntryId ? "by_hand" : asked.has(r.paidBankEntryId) ? "noted" : "from_bank",
         paidOn: r.paidOn,
         paidBy: r.paidBy ?? "",
         bankEntryId: r.paidBankEntryId,
+        paidFrom: r.paidBankEntryId ? (r.paidBankText ?? "") : "",
         version: r.version,
       }),
     );
-    return { documents, cut: documents.filter((d) => !d.paidOn).length > MAX_BANK_DOCUMENTS || documents.filter((d) => d.state === "by_hand").length > MAX_BANK_DOCUMENTS };
+    // The paid ones the entries did not pay are read up to the same limit as those to pay.
+    const paidLately = documents.filter((d) => d.state === "by_hand" || d.state === "from_bank").length;
+    return { documents, cut: documents.filter((d) => !d.paidOn).length > MAX_BANK_DOCUMENTS || paidLately > MAX_BANK_DOCUMENTS };
   }
 
   /**

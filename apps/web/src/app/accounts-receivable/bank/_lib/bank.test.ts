@@ -4,6 +4,7 @@ import {
   checkAllocations,
   countsText,
   entryStatusLabel,
+  entryStatusTone,
   fileProblem,
   firstEntryTab,
   freeAmount,
@@ -157,14 +158,25 @@ describe("files and reasons", () => {
 });
 
 describe("money out that paid hauliers (Owl Council 4, step 8)", () => {
-  const out = (state: "noted" | "waiting" | "by_hand" | "none") => ({ status: "not_incoming" as const, credit: false, haulier: { state } });
+  const out = (state: "noted" | "waiting" | "by_hand" | "from_bank" | "none") => ({ status: "not_incoming" as const, credit: false, haulier: { state } });
   it("waits under To decide, and says what it is", () => {
     expect(inEntryTab(out("waiting"), "decide")).toBe(true);
     expect(inEntryTab(out("waiting"), "out")).toBe(true);
     expect(inEntryTab(out("noted"), "decide")).toBe(false);
     expect(firstEntryTab([out("none"), out("waiting")])).toBe("decide");
-    expect(["waiting", "noted", "by_hand", "none"].map((s) => entryStatusLabel(out(s as "noted")))).toEqual(["Haulier payment to confirm", "Haulier paid", "Haulier paid, noted by hand", "Money out (not a customer payment)"]);
+    expect(["waiting", "noted", "by_hand", "from_bank", "none"].map((s) => entryStatusLabel(out(s as "noted")))).toEqual([
+      "Haulier payment to confirm",
+      "Haulier paid",
+      "Haulier paid, noted by hand",
+      "Haulier paid already: twice?",
+      "Money out (not a customer payment)",
+    ]);
     expect(entryStatusLabel({ ...out("waiting"), status: "ignored" })).toBe("Set aside");
+  });
+  it("says a second payment of what was paid from another entry, in amber (review of system-29)", () => {
+    expect(entryStatusTone(out("from_bank"))).toBe("amber");
+    expect(entryStatusTone(out("by_hand"))).toBe("slate");
+    expect(inEntryTab(out("from_bank"), "out")).toBe(true);
   });
   it("shows what fits first, all of them when nothing fits", () => {
     const candidates = [{ id: "a" }, { id: "b" }];

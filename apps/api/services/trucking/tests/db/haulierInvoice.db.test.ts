@@ -77,7 +77,7 @@ describe("Entered in Pohoda by hand", () => {
 });
 
 describe("payments read back from the bank (Owl Council 4, step 8)", () => {
-  it("hands over what waits, what was noted by hand lately and what the entries paid - the company's own only", async () => {
+  it("hands over what waits, what was noted as paid lately and what the entries paid - each once, the company's own only", async () => {
     const company = randomUUID();
     const approved = { status: "APPROVED" as const, approvedAt: new Date(), approvedBy: "Jana" };
     const [entryId, otherEntry] = [randomUUID(), randomUUID()];
@@ -86,14 +86,23 @@ describe("payments read back from the bank (Owl Council 4, step 8)", () => {
     const open = await make({});
     const byHand = await make({ ...approved, paidOn: "2026-11-20" });
     const noted = await make({ ...approved, paidOn: "2026-11-21", paidBankEntryId: entryId });
+    // Noted from the bank long ago by an entry asked about: still that entry's.
+    const notedLongAgo = await make({ ...approved, paidOn: "2026-10-01", paidBankEntryId: entryId });
     await make({ ...approved, paidOn: "2026-11-01" });
-    await make({ ...approved, paidOn: "2026-11-21", paidBankEntryId: otherEntry });
+    const otherLongAgo = await make({ ...approved, paidOn: "2026-11-01", paidBankEntryId: otherEntry });
+    // Paid lately from another entry (review of system-29): an entry paying it again is to be seen.
+    const fromBank = await make({ ...approved, paidOn: "2026-11-19", paidBankEntryId: otherEntry, paidBankText: "Bank statement october.xml" });
     await make({ status: "REJECTED", rejectedAt: new Date() });
     await make(approved, randomUUID());
     const ids = async (entries: string[]) => (await haulierInvoiceRepository.forBank(company, entries, "2026-11-10", 100)).map((r) => r.id);
-    expect(await ids([entryId])).toEqual([noted, toPay, open, byHand]);
-    expect(await ids([])).toEqual([toPay, open, byHand]);
-    expect((await inTx((tx) => haulierInvoiceRepository.lockBankEntry(tx, company, entryId))).map((r) => r.id)).toEqual([noted]);
+    expect((await ids([entryId])).slice(0, 2).sort()).toEqual([noted, notedLongAgo].sort());
+    expect((await ids([entryId])).slice(2)).toEqual([toPay, open, byHand, fromBank]);
+    // Asked about no entry: what the entry paid lately is one paid from the bank like any other, once.
+    expect(await ids([])).toEqual([toPay, open, noted, byHand, fromBank]);
+    const ofOther = await ids([otherEntry]);
+    expect(ofOther.slice(0, 2).sort()).toEqual([otherLongAgo, fromBank].sort());
+    expect(ofOther.slice(2)).toEqual([toPay, open, noted, byHand]);
+    expect((await inTx((tx) => haulierInvoiceRepository.lockBankEntry(tx, company, entryId))).map((r) => r.id).sort()).toEqual([noted, notedLongAgo].sort());
     expect(await inTx((tx) => haulierInvoiceRepository.lockBankEntry(tx, randomUUID(), entryId))).toEqual([]);
   });
 

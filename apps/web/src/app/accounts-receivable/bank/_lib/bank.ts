@@ -24,7 +24,7 @@ export interface EntryFacts {
   status: EntryStatus;
   credit: boolean;
   /** Money out: what it is to Trucking's haulier invoices (Owl Council 4, step 8) */
-  haulier?: { state: "noted" | "waiting" | "by_hand" | "none" } | null;
+  haulier?: { state: "noted" | "waiting" | "by_hand" | "from_bank" | "none" } | null;
 }
 
 /** Money out that seems to pay haulier invoices: a manager confirms it or sets it aside. */
@@ -35,6 +35,8 @@ export function entryStatusLabel(e: EntryFacts): string {
   if (isHaulierOpen(e)) return "Haulier payment to confirm";
   if (!e.credit && e.status === "not_incoming" && e.haulier?.state === "noted") return "Haulier paid";
   if (!e.credit && e.status === "not_incoming" && e.haulier?.state === "by_hand") return "Haulier paid, noted by hand";
+  // What it names was paid from another entry of the bank already: a second payment, or the earlier note is wrong.
+  if (!e.credit && e.status === "not_incoming" && e.haulier?.state === "from_bank") return "Haulier paid already: twice?";
   if (e.status === "not_incoming") return e.credit ? "Not a customer payment (a reversal)" : "Money out (not a customer payment)";
   if (e.status === "proposed") return "To confirm";
   if (e.status === "no_match") return "No invoice found";
@@ -45,6 +47,7 @@ export function entryStatusLabel(e: EntryFacts): string {
 export function entryStatusTone(e: EntryFacts): PillTone {
   if (isHaulierOpen(e)) return "indigo";
   if (!e.credit && e.status === "not_incoming" && e.haulier?.state === "noted") return "green";
+  if (!e.credit && e.status === "not_incoming" && e.haulier?.state === "from_bank") return "amber";
   if (e.status === "proposed") return "indigo";
   if (e.status === "no_match") return "amber";
   if (e.status === "confirmed") return "green";

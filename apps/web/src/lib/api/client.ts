@@ -17551,6 +17551,11 @@ export namespace interfaces {
 
         paidBy: string
         /**
+         * Noted as paid from a bank statement: which one, in words ("Bank statement november.xml"); "" when by hand or not paid
+         */
+        paidFrom: string
+
+        /**
          * The invoice's version: sent back on confirm
          */
         version: number
@@ -17561,9 +17566,11 @@ export namespace interfaces {
      */
     export interface BankEntryHaulierItem {
         /**
-         * noted: the payment of `noted`; waiting: a manager confirms; by_hand: `byHand` were noted as paid by hand already; none: nothing of a haulier's
+         * noted: the payment of `noted`; waiting: a manager confirms; by_hand: `byHand` were noted as paid by hand already;
+         * from_bank: what it names (`fromBank`) was noted as paid from another bank entry already - it may be paid twice;
+         * none: nothing of a haulier's
          */
-        state: "noted" | "waiting" | "by_hand" | "none"
+        state: "noted" | "waiting" | "by_hand" | "from_bank" | "none"
 
         candidates: BankEntryHaulierDocument[]
         /**
@@ -17577,6 +17584,11 @@ export namespace interfaces {
         notApproved: BankEntryHaulierDocument[]
 
         byHand: BankEntryHaulierDocument[]
+        /**
+         * Named in the payment, and noted as paid from another bank entry already (`paidFrom` says which statement)
+         */
+        fromBank: BankEntryHaulierDocument[]
+
         noted: BankEntryHaulierDocument[]
     }
 

@@ -27,7 +27,7 @@ const documentLink = (d: BankHaulierDocument) => (
 
 const documentAmount = (d: BankHaulierDocument) => `${d.creditNote ? "−" : ""}${amountText(d.total, d.currency)}`;
 
-/** What is known already: noted from this entry, or by hand, or paid without an approval. */
+/** What is known already: noted from this entry, by hand or from another entry, or paid without an approval. */
 export function HaulierFacts({ haulier, currency }: { haulier: BankHaulierItem; currency: string }) {
   return (
     <>
@@ -53,6 +53,17 @@ export function HaulierFacts({ haulier, currency }: { haulier: BankHaulierItem; 
             {d.paidBy && ` by ${d.paidBy}`}{haulier.state === "by_hand" ? ": nothing to confirm." : "."}
           </div>
         ))}
+      {haulier.fromBank.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-[13px] text-slate-700 flex flex-col gap-1">
+          {haulier.fromBank.map((d) => (
+            <div key={d.id}>
+              {documentLink(d)} of {d.haulier}, {documentAmount(d)}, was noted as paid on {formatDate(d.paidOn)}
+              {d.paidBy && ` by ${d.paidBy}`} from {d.paidFrom || "another bank statement"}, and this payment names it again.
+            </div>
+          ))}
+          <div className={HINT}>Paid twice? Ask the haulier for the money back. If the earlier note was a mistake, take it back on the invoice: this entry is then proposed for it.</div>
+        </div>
+      )}
       {haulier.notApproved.length > 0 && (
         <Alert
           type="error"

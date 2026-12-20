@@ -764,16 +764,21 @@ describe("approve and reject", () => {
     const open = doc({ status: "NEEDS_APPROVAL" });
     const byHand = doc({ paidOn: "2026-11-20", paidBy: "Jana" });
     const noted = doc({ kind: "CREDIT_NOTE", totalGross: 1_000, paidOn: "2026-11-21", paidBy: "Petr", paidBankEntryId: E, paidBankText: "Bank statement november.xml" });
-    mem.invoices = [noted, toPay, open, byHand];
+    // Paid from an entry the statement does not hold (review of system-29): a second payment of it is to be seen.
+    const fromBank = doc({ paidOn: "2026-11-19", paidBy: "Petr", paidBankEntryId: "7f3b1c2d-0000-4000-8000-0000000000e2", paidBankText: "Bank statement october.xml" });
+    mem.invoices = [noted, toPay, open, fromBank, byHand];
     const answer = await haulierInvoiceService.bankDocuments(manager, [E, E, "not-an-id"], "2026-11-10");
     expect(haulierInvoiceRepository.forBank).toHaveBeenCalledWith(COMPANY, [E], "2026-11-10", 5001);
     expect(answer.documents.map((d) => [d.id, d.state])).toEqual([
       [noted.id, "noted"],
       [toPay.id, "to_pay"],
       [open.id, "not_approved"],
+      [fromBank.id, "from_bank"],
       [byHand.id, "by_hand"],
     ]);
-    expect(answer.documents[0]).toMatchObject({ creditNote: true, totalGross: 1_000, paidOn: "2026-11-21", paidBy: "Petr", bankEntryId: E });
+    expect(answer.documents[0]).toMatchObject({ creditNote: true, totalGross: 1_000, paidOn: "2026-11-21", paidBy: "Petr", bankEntryId: E, paidFrom: "Bank statement november.xml" });
+    expect(answer.documents[3]).toMatchObject({ paidOn: "2026-11-19", bankEntryId: fromBank.paidBankEntryId, paidFrom: "Bank statement october.xml" });
+    expect(answer.documents[4]).toMatchObject({ paidOn: "2026-11-20", paidBy: "Jana", bankEntryId: null, paidFrom: "" });
     expect(answer.documents[1]).toEqual({
       id: toPay.id,
       invoiceNumber: toPay.invoiceNumber,
@@ -789,13 +794,14 @@ describe("approve and reject", () => {
       paidOn: null,
       paidBy: "",
       bankEntryId: null,
+      paidFrom: "",
       version: 2,
     });
     expect(answer.cut).toBe(false);
     await expect(haulierInvoiceService.bankDocuments(user, [E], "2026-11-10")).rejects.toMatchObject({ code: "permission_denied" });
     await expect(haulierInvoiceService.bankDocuments(manager, [E], "10.11.2026")).rejects.toMatchObject({ code: "invalid_argument" });
 
-    // More than 5,000 waiting to be paid, or noted by hand, than are handed at once: the statement says so.
+    // More than 5,000 waiting to be paid, or noted as paid lately, than are handed at once: the statement says so.
     const many = (k: number, over: Record<string, unknown> = {}) => Array.from({ length: k }, () => doc(over));
     const cutOf = async (rows: InvRow[]) => {
       vi.mocked(haulierInvoiceRepository.forBank).mockResolvedValueOnce(rows as never);
@@ -806,6 +812,7 @@ describe("approve and reject", () => {
     expect(await cutOf(many(5001, { status: "NEEDS_APPROVAL" }))).toBe(true);
     expect(await cutOf(many(5001, { paidOn: "2026-11-20" }))).toBe(true);
     expect(await cutOf([...many(5000), ...many(5000, { paidOn: "2026-11-20" })])).toBe(false);
+    expect(await cutOf([...many(4000, { paidOn: "2026-11-20" }), ...many(1001, { paidOn: "2026-11-20", paidBankEntryId: "7f3b1c2d-0000-4000-8000-0000000000e3" })])).toBe(true);
   });
 
   it("hands What we owe a haulier's approved invoices not yet paid, soonest due first, each saying whether its payment is noted here (C-1)", async () => {

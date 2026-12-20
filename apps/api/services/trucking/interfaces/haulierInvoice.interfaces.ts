@@ -189,7 +189,8 @@ export interface UnpaidHaulierInvoice {
 /**
  * A haulier invoice or credit note as Invoicing matches a bank statement's money out to it (Owl Council 4, step 8:
  * payments read back). `state`: to_pay = approved and not paid; not_approved = still open, so nothing should have been
- * paid on it; by_hand = noted as paid by hand; noted = paid by one of the entries asked about.
+ * paid on it; by_hand = noted as paid by hand; from_bank = noted as paid from a bank entry other than those asked
+ * about (another entry naming it may pay it a second time); noted = paid by one of the entries asked about.
  */
 export interface BankPayableDocument {
   id: string;
@@ -203,10 +204,12 @@ export interface BankPayableDocument {
   totalGross: number;
   currency: "CZK" | "EUR";
   bankAccount: string;
-  state: "to_pay" | "not_approved" | "by_hand" | "noted";
+  state: "to_pay" | "not_approved" | "by_hand" | "from_bank" | "noted";
   paidOn: string | null;
   paidBy: string;
   bankEntryId: string | null;
+  /** Noted as paid from a bank statement: which one, in words ("Bank statement november.xml"); "" otherwise */
+  paidFrom: string;
   version: number;
 }
 

@@ -20,10 +20,13 @@ export interface PayableDocument {
   totalGross: number;
   currency: string;
   bankAccount: string;
-  state: "to_pay" | "not_approved" | "by_hand" | "noted";
+  /** by_hand: noted as paid by hand; from_bank: noted as paid from a bank entry not asked about; noted: by one asked about */
+  state: "to_pay" | "not_approved" | "by_hand" | "from_bank" | "noted";
   paidOn: string | null;
   paidBy: string;
   bankEntryId: string | null;
+  /** Noted as paid from a bank statement: which one, in words; "" otherwise */
+  paidFrom: string;
   version: number;
 }
 
@@ -48,9 +51,10 @@ export interface HaulierCandidate {
 
 /**
  * noted: Trucking has it as the payment of `noted`; waiting: it seems to pay haulier invoices, a manager confirms;
- * by_hand: what it seems to pay was noted as paid by hand already; none: nothing of a haulier's.
+ * by_hand: what it seems to pay was noted as paid by hand already; from_bank: what it names was noted as paid from
+ * another bank entry already (it may pay it a second time); none: nothing of a haulier's.
  */
-export type HaulierPaymentState = "noted" | "waiting" | "by_hand" | "none";
+export type HaulierPaymentState = "noted" | "waiting" | "by_hand" | "from_bank" | "none";
 
 export interface HaulierMatch {
   state: HaulierPaymentState;
@@ -60,6 +64,8 @@ export interface HaulierMatch {
   /** Named in the payment, but Trucking never approved them: nothing should have been paid on them yet */
   notApproved: PayableDocument[];
   byHand: PayableDocument[];
+  /** Named in the payment, and noted as paid from another bank entry already */
+  fromBank: PayableDocument[];
   noted: PayableDocument[];
 }
 
@@ -132,10 +138,8 @@ export function prepareDocuments(docs: readonly PayableDocument[]): PreparedDocu
     else if (list.at(-1) !== at) list.push(at);
   };
   for (const doc of docs) {
-    if (doc.state === "noted") {
-      if (doc.bankEntryId) noted.set(doc.bankEntryId, [...(noted.get(doc.bankEntryId) ?? []), doc]);
-      continue;
-    }
+    // Paid by an entry asked about: that entry's payment - and, for every other entry, one paid from the bank already.
+    if (doc.state === "noted" && doc.bankEntryId) noted.set(doc.bankEntryId, [...(noted.get(doc.bankEntryId) ?? []), doc]);
     const at = rest.length;
     const item = { doc, symbol: symbolOf(doc.invoiceNumber), account: normaliseBankAccount(doc.bankAccount), name: plainName(doc.haulierName) };
     rest.push(item);
@@ -168,7 +172,7 @@ function inReach(docs: PreparedDocuments, account: string | null, payee: string,
 const BY_NUMBER = new Intl.Collator();
 const byDay = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-const NOTHING: HaulierMatch = { state: "none", candidates: [], suggested: [], notApproved: [], byHand: [], noted: [] };
+const NOTHING: HaulierMatch = { state: "none", candidates: [], suggested: [], notApproved: [], byHand: [], fromBank: [], noted: [] };
 
 /**
  * The payment's documents: those that add up to it, named ones first; those named when nothing adds up. One payment
@@ -207,7 +211,7 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, eve
   const payee = plainName(entry.counterpartyName);
   const candidates: HaulierCandidate[] = [];
   const named = new Set<string>();
-  // Not approved, or noted by hand: those the payment names, and those only its payee and amount point at.
+  // Not approved, or noted as paid already: those the payment names, and those only its payee and amount point at.
   const others: { doc: PayableDocument; isNamed: boolean }[] = [];
   const hauliers = new Set<string>();
   const reach = everyDocument ? docs.rest.map((_, at) => at) : inReach(docs, account, payee, entry.variableSymbol, texts);
@@ -226,6 +230,12 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, eve
     if (doc.state === "by_hand") {
       const near = !entry.day || (!!doc.paidOn && doc.paidOn >= addDays(entry.day, -BY_HAND_DAYS) && doc.paidOn <= addDays(entry.day, BY_HAND_DAYS));
       if (near && (isNamed || exact)) others.push({ doc, isNamed });
+      continue;
+    }
+    // Paid from another entry of the bank (this one's own returned above): one that names it again may pay it twice,
+    // whenever it was booked. The payee and the amount alone say nothing - that was another payment.
+    if (doc.state === "from_bank" || doc.state === "noted") {
+      if (isNamed) others.push({ doc, isNamed });
       continue;
     }
     if (doc.state === "not_approved") {
@@ -263,13 +273,14 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, eve
   const exactToPay = payable.some((c) => c.reasons.includes(REASON_AMOUNT));
   const said = others.filter((o) => (anyNamed ? o.isNamed : !exactToPay)).map((o) => o.doc);
   const byHand = said.filter((d) => d.state === "by_hand");
+  const fromBank = said.filter((d) => d.state === "from_bank" || d.state === "noted");
   const notApproved = said.filter((d) => d.state === "not_approved" && (anyNamed || !byHand.length));
   const sure = anyNamed ? named.size > 0 : exactToPay;
-  // Noted by hand already: the haulier's other invoices on the same account are not this payment's.
-  if (byHand.length && !sure && !notApproved.length) return { ...NOTHING, state: "by_hand", byHand };
+  // Noted as paid already: the haulier's other invoices on the same account are not this payment's.
+  if ((byHand.length || fromBank.length) && !sure && !notApproved.length) return { ...NOTHING, state: fromBank.length ? "from_bank" : "by_hand", byHand, fromBank };
   if (!payable.length && !notApproved.length) return NOTHING;
   // It names only documents not to pay (not approved, noted already): the haulier's others are listed, none ticked -
   // confirming one the payee and the amount point at would note the wrong invoice paid, with no reason asked.
   const suggested = anyNamed && !named.size ? [] : suggest(entry.amount, payable, named);
-  return { ...NOTHING, state: "waiting", candidates: payable, suggested, notApproved, byHand };
+  return { ...NOTHING, state: "waiting", candidates: payable, suggested, notApproved, byHand, fromBank };
 }

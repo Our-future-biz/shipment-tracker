@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import {
   truckingHaulierInvoiceLineTable,
@@ -533,12 +533,16 @@ class HaulierInvoiceRepository {
   // ---- payments read back from the bank (Owl Council 4, step 8) -------------------------------------
 
   /**
-   * What a bank statement's money out may have paid: every document approved and not paid or still open, those noted as
-   * paid by hand on or after `handSince`, and those the entries paid. The soonest due first, at most `limit`.
+   * What a bank statement's money out may have paid: every document approved and not paid or still open, those the
+   * entries paid, and those noted as paid on or after `handSince` otherwise - by hand, or from another bank entry (a
+   * second payment of one is then seen). Each once: the soonest due first, at most `limit` of the unpaid and of the paid.
    */
   async forBank(companyId: string, entryIds: string[], handSince: string, limit: number): Promise<TruckingHaulierInvoiceRecord[]> {
     const mine = and(eq(i.companyId, companyId), isNull(i.deletedAt));
-    const [unpaid, byHand, ...noted] = await Promise.all([
+    const chunks = Array.from({ length: Math.ceil(entryIds.length / 5000) }, (_, k) => entryIds.slice(k * 5000, (k + 1) * 5000));
+    // Paid by none of the entries asked about (those are read below, whenever they were paid).
+    const notTheirs = chunks.length ? or(isNull(i.paidBankEntryId), and(...chunks.map((ids) => notInArray(i.paidBankEntryId, ids)))) : undefined;
+    const [unpaid, paidLately, ...noted] = await Promise.all([
       db
         .select()
         .from(i)
@@ -548,18 +552,18 @@ class HaulierInvoiceRepository {
       db
         .select()
         .from(i)
-        .where(and(mine, gte(i.paidOn, handSince), isNull(i.paidBankEntryId)))
+        .where(and(mine, gte(i.paidOn, handSince), notTheirs))
         .orderBy(desc(i.paidOn), asc(i.id))
         .limit(limit),
-      ...Array.from({ length: Math.ceil(entryIds.length / 5000) }, (_, k) =>
+      ...chunks.map((ids) =>
         db
           .select()
           .from(i)
-          .where(and(mine, inArray(i.paidBankEntryId, entryIds.slice(k * 5000, (k + 1) * 5000))))
+          .where(and(mine, inArray(i.paidBankEntryId, ids)))
           .orderBy(asc(i.invoiceNumber), asc(i.id)),
       ),
     ]);
-    return [...noted.flat(), ...unpaid, ...byHand];
+    return [...noted.flat(), ...unpaid, ...paidLately];
   }
 
   /** Holds the bank entry until the transaction ends, and answers the documents it paid already: an entry is noted once. */

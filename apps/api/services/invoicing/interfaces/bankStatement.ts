@@ -74,20 +74,28 @@ export interface BankEntryHaulierDocument {
   /** Noted as paid: the day and who noted it */
   paidOn: string | null;
   paidBy: string;
+  /** Noted as paid from a bank statement: which one, in words ("Bank statement november.xml"); "" when by hand or not paid */
+  paidFrom: string;
   /** The invoice's version: sent back on confirm */
   version: number;
 }
 
 /** Money out as a payment of haulier invoices. What is paid is kept in Trucking, on the invoice; this is how it stands now. */
 export interface BankEntryHaulierItem {
-  /** noted: the payment of `noted`; waiting: a manager confirms; by_hand: `byHand` were noted as paid by hand already; none: nothing of a haulier's */
-  state: "noted" | "waiting" | "by_hand" | "none";
+  /**
+   * noted: the payment of `noted`; waiting: a manager confirms; by_hand: `byHand` were noted as paid by hand already;
+   * from_bank: what it names (`fromBank`) was noted as paid from another bank entry already - it may be paid twice;
+   * none: nothing of a haulier's
+   */
+  state: "noted" | "waiting" | "by_hand" | "from_bank" | "none";
   candidates: BankEntryHaulierDocument[];
   /** The candidates that fit the payment best (ids): ticked for the manager to check */
   suggested: string[];
   /** Named in the payment but not approved in Trucking: they should not have been paid yet */
   notApproved: BankEntryHaulierDocument[];
   byHand: BankEntryHaulierDocument[];
+  /** Named in the payment, and noted as paid from another bank entry already (`paidFrom` says which statement) */
+  fromBank: BankEntryHaulierDocument[];
   noted: BankEntryHaulierDocument[];
 }
 
