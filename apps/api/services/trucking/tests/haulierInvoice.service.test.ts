@@ -825,10 +825,10 @@ describe("approve and reject", () => {
       paidBankEntryId: "7f3b1c2d-0000-4000-8000-0000000000e2", paidBankText: "Bank statement march.xml", version: 3, fileStorageKey: null,
     };
     vi.mocked(haulierInvoiceRepository.paidFromBankNamed).mockResolvedValueOnce([stored] as never);
-    // What the payments name: each once, and nothing that is not an account or a symbol as forBank compares them.
-    const names = { accounts: [ACCOUNT, ACCOUNT, "not an account", "19-2000145399 / 0800", 7], symbols: ["20260400", "0020260400", "12345678901", "", "x1"], anyPayee: ["77", "077"] };
+    // What the payments name: each once, and nothing that is not a symbol as paidFromBankNamed compares them.
+    const names = { symbols: ["20260400", "20260400", "0020260400", "12345678901", "", "x1", "77", 7] };
     const answer = await haulierInvoiceService.bankNamedDocuments(manager, names as never);
-    expect(haulierInvoiceRepository.paidFromBankNamed).toHaveBeenCalledWith(COMPANY, { accounts: [ACCOUNT], symbols: ["20260400"], anyPayee: ["77"] }, 5001);
+    expect(haulierInvoiceRepository.paidFromBankNamed).toHaveBeenCalledWith(COMPANY, { symbols: ["20260400", "77"] }, 5001);
     expect(answer).toEqual({ cut: false, documents: [expect.objectContaining({ id: stored.id, state: "from_bank", paidOn: "2026-03-10", bankEntryId: stored.paidBankEntryId, paidFrom: "Bank statement march.xml" })] });
     await expect(haulierInvoiceService.bankNamedDocuments(user, names as never)).rejects.toMatchObject({ code: "permission_denied" });
     // More than are handed at once: cut, and the statement says so.

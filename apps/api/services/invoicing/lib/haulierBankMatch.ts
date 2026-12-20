@@ -158,12 +158,8 @@ export function prepareDocuments(docs: readonly PayableDocument[]): PreparedDocu
  * (namesIn; its BankDocumentNames). Bounded by the entries, never by the length of their texts.
  */
 export interface DocumentNames {
-  /** The accounts the money went to, normalised */
-  accounts: string[];
-  /** The symbols of the payments to those accounts: a document paid to one of them counts */
+  /** The symbols the payments carry, looked up on any account: the matcher asks the payee to agree */
   symbols: string[];
-  /** The symbols of the payments that name no account: the haulier's name is compared instead */
-  anyPayee: string[];
 }
 
 /** At most so many numbers of a payment's texts are asked about beside its variable symbol. */
@@ -192,25 +188,20 @@ export function textNumbers(texts: readonly string[]): string[] {
 /**
  * What these payments can name a document paid from another bank entry by (re-review of system-29), for Trucking to
  * hand every such document over whenever it was paid - a second payment of one is then seen, also long after the first.
- * Each entry gives its account and its symbols: its variable symbol and the numbers of its texts (textNumbers). A
- * document counts only when paid to that account, or - for an entry that names no account - when the haulier's name
- * agrees (matchOutgoing), so another haulier's invoice with the same digits is never one paid twice.
+ * Each entry gives its symbols: its variable symbol and the numbers of its texts (textNumbers), looked up on any account
+ * - the haulier may have been paid to another of its accounts. A document counts only when the payment goes to the same
+ * haulier - its account, another account of that haulier, or its name (matchOutgoing) - so another haulier's invoice
+ * with the same digits is never one paid twice.
  */
-export function namesIn(entries: readonly Pick<OutgoingEntry, "variableSymbol" | "message" | "endToEndId" | "counterpartyAccount">[]): DocumentNames {
-  const accounts = new Set<string>();
+export function namesIn(entries: readonly Pick<OutgoingEntry, "variableSymbol" | "message" | "endToEndId">[]): DocumentNames {
   const symbols = new Set<string>();
-  const anyPayee = new Set<string>();
   for (const e of entries) {
     // Its variable symbol as sameSymbol reads it: digits only; a document's has at most ten.
     const raw = e.variableSymbol.trim();
     const vs = /^\d+$/.test(raw) ? stripZeros(raw) : "";
-    const own = [...new Set([...(vs && vs.length <= 10 ? [vs] : []), ...textNumbers([e.message, e.endToEndId])])];
-    if (!own.length) continue;
-    const account = normaliseBankAccount(e.counterpartyAccount);
-    if (account) accounts.add(account);
-    for (const s of own) (account ? symbols : anyPayee).add(s);
+    for (const s of [...(vs && vs.length <= 10 ? [vs] : []), ...textNumbers([e.message, e.endToEndId])]) symbols.add(s);
   }
-  return { accounts: [...accounts].sort(), symbols: [...symbols].sort(), anyPayee: [...anyPayee].sort() };
+  return { symbols: [...symbols].sort() };
 }
 
 /** The positions in `rest` of the documents this entry can be about at all: the others are neither named nor its payee's. */
@@ -269,6 +260,8 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, eve
   const texts = [entry.message, entry.endToEndId].filter(Boolean);
   const account = normaliseBankAccount(entry.counterpartyAccount);
   const payee = plainName(entry.counterpartyName);
+  // The hauliers the account paid is theirs, as their documents give it: a haulier with two accounts is one payee.
+  const accountOf = new Set(account ? (docs.byAccount.get(account) ?? []).map((at) => docs.rest[at]!.doc.haulierCustomerId) : []);
   const candidates: HaulierCandidate[] = [];
   const named = new Set<string>();
   // Not approved, or noted as paid already: those the payment names, and those only its payee and amount point at.
@@ -293,11 +286,11 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, eve
       continue;
     }
     // Paid from another entry of the bank (this one's own returned above): one that names it again and goes to the same
-    // haulier - its account, or its name when the payment says no account - may pay it twice, whenever it was booked
+    // haulier - its account, another account of that haulier, or its name - may pay it twice, whenever it was booked
     // (Trucking hands such documents by namesIn). The same digits paid to another haulier are its own invoice, and the
     // payee and the amount alone say nothing - that was another payment.
     if (doc.state === "from_bank" || doc.state === "noted") {
-      if (isNamed && (account ? sameAccount : sameName)) others.push({ doc, isNamed });
+      if (isNamed && (sameAccount || sameName || accountOf.has(doc.haulierCustomerId))) others.push({ doc, isNamed });
       continue;
     }
     if (doc.state === "not_approved") {

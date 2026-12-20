@@ -579,25 +579,18 @@ class HaulierInvoiceRepository {
   /**
    * The documents noted as paid from a bank entry that a statement's payments name by their symbol, whenever they were
    * paid (re-review of system-29: a second payment of one is seen also long after the first; forBank reads the others
-   * from `handSince` only). `symbols` count with the account the document was paid to among `accounts` - a payment to the
-   * haulier's account; `anyPayee` with any account, for payments that name no account (Invoicing then compares the
-   * haulier's name). Read by the symbol's expression index (lib/invoiceSymbolSql), so the cost follows the names asked,
-   * not the history. The newest paid first, at most `limit`.
+   * from `handSince` only). On any account: the haulier may have been paid to another of its accounts - Invoicing asks
+   * the payee to agree (an account of that haulier, or its name). Read by the symbol's expression index
+   * (lib/invoiceSymbolSql), so the cost follows the symbols asked, not the history. The newest paid first, at most `limit`.
    */
-  async paidFromBankNamed(companyId: string, names: { accounts: string[]; symbols: string[]; anyPayee: string[] }, limit: number): Promise<TruckingHaulierInvoiceRecord[]> {
-    const symbol = invoiceSymbolSql(i.invoiceNumber);
-    // The names are digits, and accounts as normaliseBankAccount writes them: no comma in either, so one text split at
-    // commas is each list, one parameter whatever its length.
-    const list = (values: string[]) => sql`string_to_array(${values.join(",")}, ',')`;
-    const named = or(
-      names.symbols.length && names.accounts.length ? and(sql`${symbol} = ANY(${list(names.symbols)})`, sql`${i.bankAccount} = ANY(${list(names.accounts)})`) : undefined,
-      names.anyPayee.length ? sql`${symbol} = ANY(${list(names.anyPayee)})` : undefined,
-    );
-    if (!named) return [];
+  async paidFromBankNamed(companyId: string, names: { symbols: string[] }, limit: number): Promise<TruckingHaulierInvoiceRecord[]> {
+    if (!names.symbols.length) return [];
+    // The symbols are digits: one text split at commas is the list, one parameter whatever its length.
+    const symbols = sql`string_to_array(${names.symbols.join(",")}, ',')`;
     return db
       .select()
       .from(i)
-      .where(and(eq(i.companyId, companyId), isNull(i.deletedAt), isNotNull(i.paidBankEntryId), named))
+      .where(and(eq(i.companyId, companyId), isNull(i.deletedAt), isNotNull(i.paidBankEntryId), sql`${invoiceSymbolSql(i.invoiceNumber)} = ANY(${symbols})`))
       .orderBy(desc(i.paidOn), asc(i.id))
       .limit(limit);
   }

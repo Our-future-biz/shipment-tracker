@@ -106,31 +106,28 @@ describe("payments read back from the bank (Owl Council 4, step 8)", () => {
     expect(await inTx((tx) => haulierInvoiceRepository.lockBankEntry(tx, randomUUID(), entryId))).toEqual([]);
   });
 
-  // Re-review of system-29: a second payment of a document paid from the bank long ago is seen, by its symbol and payee.
-  it("hands the documents paid from a bank entry by the symbol the payments name, paid to their accounts or any for those with none, whenever paid", async () => {
+  // Re-review of system-29: a second payment of a document paid from the bank long ago is seen, by its symbol, on any
+  // account (the haulier may have been paid to another of its accounts; Invoicing asks the payee to agree).
+  it("hands the documents paid from a bank entry by the symbol the payments name, whatever the account and however long ago", async () => {
     const company = randomUUID();
     const approved = { status: "APPROVED" as const, approvedAt: new Date(), approvedBy: "Jana" };
     const numbered = (invoiceNumber: string) => ({ invoiceNumber, invoiceNumberKey: invoiceNumber.replace(/\s+/g, "").toUpperCase() });
     const make = async (over: Partial<NewTruckingHaulierInvoiceRecord>, c = company) => (await insert(values(c, { ...approved, ...over }))).invoice.id;
-    const [alfa, beta] = ["19-2000145399/0800", "2000145399/0800"];
-    const longAgo = await make({ ...numbered("FV 2026/0400"), bankAccount: alfa, paidOn: "2025-03-10", paidBankEntryId: randomUUID() });
-    const zeros = await make({ ...numbered("DB-000077"), bankAccount: beta, paidOn: "2026-11-19", paidBankEntryId: randomUUID() });
+    const longAgo = await make({ ...numbered("FV 2026/0400"), bankAccount: "19-2000145399/0800", paidOn: "2025-03-10", paidBankEntryId: randomUUID() });
+    const otherAccount = await make({ ...numbered("2026-0400"), bankAccount: "2000145399/0800", paidOn: "2026-11-02", paidBankEntryId: randomUUID() });
+    const zeros = await make({ ...numbered("DB-000077"), paidOn: "2026-11-19", paidBankEntryId: randomUUID() });
     // By hand, not paid, deleted, or another company's: never.
-    await make({ ...numbered("FV 2026/0400"), bankAccount: alfa, paidOn: "2026-11-01" });
-    await make({ ...numbered("FV 2026/0400"), bankAccount: alfa });
-    const gone = await make({ ...numbered("FV 2026/0400"), bankAccount: alfa, paidOn: "2026-11-02", paidBankEntryId: randomUUID() });
+    await make({ ...numbered("FV 2026/0400"), paidOn: "2026-11-01" });
+    await make({ ...numbered("FV 2026/0400") });
+    const gone = await make({ ...numbered("FV 2026/0400"), paidOn: "2026-11-03", paidBankEntryId: randomUUID() });
     await db.update(truckingHaulierInvoiceTable).set({ deletedAt: new Date() }).where(eq(truckingHaulierInvoiceTable.id, gone));
-    await make({ ...numbered("FV 2026/0400"), bankAccount: alfa, paidOn: "2026-11-03", paidBankEntryId: randomUUID() }, randomUUID());
-    const ids = async (names: { accounts: string[]; symbols: string[]; anyPayee: string[] }) => (await haulierInvoiceRepository.paidFromBankNamed(company, names, 100)).map((r) => r.id);
-    expect(await ids({ accounts: [alfa], symbols: ["20260400"], anyPayee: [] })).toEqual([longAgo]);
-    // Paid to another account: not this payment's.
-    expect(await ids({ accounts: [beta], symbols: ["20260400"], anyPayee: [] })).toEqual([]);
-    // No account on the payment: by the symbol alone (the matcher compares the haulier's name).
-    expect(await ids({ accounts: [], symbols: [], anyPayee: ["20260400"] })).toEqual([longAgo]);
-    // The symbol without its leading zeros; the newest paid first.
-    expect(await ids({ accounts: [alfa, beta], symbols: ["20260400", "77"], anyPayee: [] })).toEqual([zeros, longAgo]);
-    expect(await ids({ accounts: [alfa], symbols: ["2026040"], anyPayee: ["7"] })).toEqual([]);
-    expect(await ids({ accounts: [], symbols: [], anyPayee: [] })).toEqual([]);
+    await make({ ...numbered("FV 2026/0400"), paidOn: "2026-11-04", paidBankEntryId: randomUUID() }, randomUUID());
+    const ids = async (symbols: string[]) => (await haulierInvoiceRepository.paidFromBankNamed(company, { symbols }, 100)).map((r) => r.id);
+    // The newest paid first; the symbol without its leading zeros.
+    expect(await ids(["20260400"])).toEqual([otherAccount, longAgo]);
+    expect(await ids(["77", "20260400"])).toEqual([zeros, otherAccount, longAgo]);
+    expect(await ids(["2026040", "7"])).toEqual([]);
+    expect(await ids([])).toEqual([]);
   });
 
   it("never keeps a bank entry on an invoice that is not paid", async () => {

@@ -219,15 +219,11 @@ export interface BankPayableDocument {
 /**
  * What a bank statement's money out names a document by, for Trucking to hand over the documents paid from a bank entry
  * that a payment names again, whenever they were paid (Invoicing's lib/haulierBankMatch namesIn). Bounded by the
- * entries: each gives its account, its variable symbol and at most a few numbers of its texts.
+ * entries: each gives its variable symbol and at most a few numbers of its texts.
  */
 export interface BankDocumentNames {
-  /** The accounts the money went to, normalised (lib/bankAccount) */
-  accounts: string[];
-  /** The symbols of the payments to those accounts: digits, without leading zeros, at most ten */
+  /** Symbols, looked up on any account (Invoicing asks the payee to agree): digits, without leading zeros, at most ten */
   symbols: string[];
-  /** The symbols of the payments that name no account: their payee is compared by the haulier's name */
-  anyPayee: string[];
 }
 
 /** An entry of a bank statement (money out) as Invoicing hands it over to be noted as a payment of haulier invoices. */

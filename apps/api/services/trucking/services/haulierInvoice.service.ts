@@ -41,7 +41,6 @@ import type {
 } from "../interfaces/haulierInvoice.interfaces";
 import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
-import { normaliseBankAccount } from "../lib/bankAccount";
 import { businessDay, daysOverdue, isRealYmd } from "../../../lib/businessDate";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { servedFileType } from "../../../lib/fileType";
@@ -268,7 +267,7 @@ function bankPayable(r: TruckingHaulierInvoiceRecord, asked: ReadonlySet<string>
 function bankNames(names: BankDocumentNames | undefined): BankDocumentNames {
   const only = (list: unknown, keep: (x: string) => boolean) => [...new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === "string" && keep(x)) : [])];
   const symbol = (x: string) => /^[1-9]\d{0,9}$/.test(x);
-  return { accounts: only(names?.accounts, (x) => normaliseBankAccount(x) === x), symbols: only(names?.symbols, symbol), anyPayee: only(names?.anyPayee, symbol) };
+  return { symbols: only(names?.symbols, symbol) };
 }
 /** At most this many documents in one bank payment. */
 const MAX_BANK_ITEMS = 100;

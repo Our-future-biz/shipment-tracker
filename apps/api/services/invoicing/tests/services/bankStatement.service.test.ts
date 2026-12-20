@@ -468,7 +468,7 @@ describe("money out that paid haulier invoices (Owl Council 4, step 8)", () => {
     // Payments noted by hand are asked for from ten days before the first entry; those paid from the bank that the entry
     // may pay again by its account and symbols.
     expect(trucking._internalHaulierBankDocuments).toHaveBeenCalledWith({ entryIds: [E1], handSince: "2026-11-07" });
-    expect(trucking._internalHaulierBankNamed).toHaveBeenCalledWith({ names: { accounts: ["19-2000145399/0800"], symbols: ["20260123"], anyPayee: [] } });
+    expect(trucking._internalHaulierBankNamed).toHaveBeenCalledWith({ names: { symbols: ["20260123"] } });
     expect(d.entries[0]!.haulier).toMatchObject({ state: "waiting", suggested: [FV], candidates: [{ id: FV, number: "FV 2026/0123", total: 8400, version: 3 }] });
     expect(d).toMatchObject({ hauliersRead: true, statement: { counts: { toDecide: 0, hauliersToDecide: 1 } } });
     trucking._internalHaulierBankDocuments.mockRejectedValue(new Error("down"));
@@ -486,9 +486,9 @@ describe("money out that paid haulier invoices (Owl Council 4, step 8)", () => {
     const again = (over: Record<string, unknown> = {}) => paidOut({ amount: "12100.00", variableSymbol: "20260400", message: "uhrada FV2026/0400", counterpartyName: "Alfa Trans", counterpartyAccount: account, ...over });
     beforeEach(() => {
       trucking._internalHaulierBankDocuments.mockResolvedValue({ documents: [otherToPay()], cut: false });
-      // Trucking as its paidFromBankNamed reads: by the symbol, paid to one of the accounts.
-      trucking._internalHaulierBankNamed.mockImplementation(async ({ names }: { names: { accounts: string[]; symbols: string[] } }) => ({
-        documents: names.symbols.includes("20260400") && names.accounts.includes(account) ? [paidLongAgo()] : [],
+      // Trucking as its paidFromBankNamed reads: by the symbol, on any account.
+      trucking._internalHaulierBankNamed.mockImplementation(async ({ names }: { names: { symbols: string[] } }) => ({
+        documents: names.symbols.includes("20260400") ? [paidLongAgo()] : [],
         cut: false,
       }));
     });
@@ -508,7 +508,7 @@ describe("money out that paid haulier invoices (Owl Council 4, step 8)", () => {
       repo.outgoingSince.mockResolvedValue([again(), nothing]);
       const listed = await service.list(manager);
       expect(trucking._internalHaulierBankNamed).toHaveBeenCalledTimes(1);
-      expect(trucking._internalHaulierBankNamed).toHaveBeenCalledWith({ names: { accounts: [account], symbols: ["20260400"], anyPayee: [] } });
+      expect(trucking._internalHaulierBankNamed).toHaveBeenCalledWith({ names: { symbols: ["20260400"] } });
       expect(listed.statements[0]!.counts.hauliersToDecide).toBe(0);
       // Nothing waits: nothing more is asked.
       trucking._internalHaulierBankNamed.mockClear();
