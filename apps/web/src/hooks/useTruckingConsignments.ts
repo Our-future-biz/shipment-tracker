@@ -262,8 +262,10 @@ export function useTrip(id: string | null) {
   const update = useMutation({ mutationFn: (req: TripUpdate) => api.trucking.truckingTripUpdate(id as string, req), onSuccess: onChanged });
   const reprice = useMutation({ mutationFn: (price: TripPrice) => api.trucking.truckingTripReprice(id as string, { price }), onSuccess: onChanged });
   const assignLegs = useMutation({ mutationFn: (req: TripAssignLegs) => api.trucking.truckingTripAssignLegs(id as string, req), onSuccess: onChanged });
+  // A manager's reason goes with a Departed over the haulier's papers on a run it had not confirmed (Owl Council 4, F5).
   const tripStamp = useMutation({
-    mutationFn: ({ kind, at }: { kind: TripStampKind; at: string | null }) => api.trucking.truckingTripStamp(id as string, kind, { at }),
+    mutationFn: ({ kind, at, overrideReason }: { kind: TripStampKind; at: string | null; overrideReason?: string }) =>
+      api.trucking.truckingTripStamp(id as string, kind, { at, ...(overrideReason ? { overrideReason } : {}) }),
     onSuccess: onChanged,
   });
   // Goods a pick-up run that has left did not load: off the run, waiting for another (Owl Council 4, K5).

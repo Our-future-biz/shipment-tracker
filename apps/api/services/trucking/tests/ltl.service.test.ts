@@ -690,6 +690,25 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     }
   });
 
+  it("a run whose haulier's papers ended since the send leaves on a manager's stamp with the reason, kept for the audit line (Owl Council 4, F5)", async () => {
+    const a = await ltl();
+    const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ insuranceValidTo: "2026-10-14" }));
+    try {
+      await expect(ltlService.tripStamp(user, trip.id, "departed", null, "New policy seen")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/insurance expired .*only a manager stamps Departed now, with the reason/) });
+      await expect(ltlService.tripStamp(manager, trip.id, "departed", null)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("with the reason") });
+      expect(eventsOf("trip_stamp_set")).toHaveLength(0);
+      expect((await ltlService.tripStamp(manager, trip.id, "departed", null, " New policy seen, the copy comes today ")).status).toBe("IN_TRANSIT");
+      expect(eventsOf("trip_stamp_set").at(-1)).toMatchObject({
+        tripId: trip.id,
+        payload: { reason: "New policy seen, the copy comes today", summary: expect.stringContaining("(New policy seen, the copy comes today)"), facts: { papersOverride: ["insurance_expired"] } },
+      });
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
+    }
+  });
+
   it("a confirmed run of a blocked haulier leaves on anyone's stamp: the block stops new work only", async () => {
     const a = await ltl();
     const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));

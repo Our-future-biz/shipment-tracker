@@ -122,13 +122,15 @@ interface TruckingTripStampRequest {
   kind: string;
   /** null = now; a past time within 7 days is allowed, never before the booking */
   at: string | null;
+  /** A manager's reason for Departed of a run its haulier had not confirmed and whose papers ended since the send (Owl Council 4, F5) */
+  overrideReason?: string;
 }
 
 // The departure / arrival of an LTL trip (a pick-up run's arrival is not the gate-in: the warehouse stamps that).
 export const truckingTripStamp = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/trips/:id/stamps/:kind" },
-  async ({ id, kind, at }: TruckingTripStampRequest): Promise<TruckingTripResponse> => {
-    return { trip: await ltlService.tripStamp(requireRole(), id, kind, at ?? null) };
+  async ({ id, kind, at, overrideReason }: TruckingTripStampRequest): Promise<TruckingTripResponse> => {
+    return { trip: await ltlService.tripStamp(requireRole(), id, kind, at ?? null, overrideReason) };
   },
 );
 

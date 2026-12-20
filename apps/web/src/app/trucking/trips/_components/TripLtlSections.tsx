@@ -11,8 +11,11 @@ import { businessDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { useTruckingSettings } from "@/hooks/useTrucking";
 import { useTrip, type TripDetail, type TripStampKind } from "@/hooks/useTruckingConsignments";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { btnDefault } from "@/components/buttons";
+import { paperStopsText } from "../../_lib/consignments";
 import { TERMS } from "../../_lib/glossary";
+import { isTruckingManager } from "../../_lib/roles";
 import { vehicleCapacity } from "../../_lib/planning";
 import { formatQty } from "../../_lib/tariffs";
 import { LabelsModal } from "../../_components/LabelsModal";
@@ -33,6 +36,7 @@ interface TripLtlSectionsProps {
 // manifest and the labels of its consignments.
 export const TripLtlSections = ({ trip }: TripLtlSectionsProps) => {
   const toast = useToast();
+  const { user } = useAuth();
   const { settings } = useTruckingSettings();
   const { stamp, isStamping, notLoaded } = useTrip(trip.id);
   const [left, setLeft] = useState<TripDetail["legs"][number] | null>(null);
@@ -40,6 +44,10 @@ export const TripLtlSections = ({ trip }: TripLtlSectionsProps) => {
   const capacity = vehicleCapacity(settings?.vehicleTypes ?? [], trip.vehicleTypeCode);
   const closed = trip.status === "CANCELLED" || trip.status === "DONE";
   const consignmentIds = [...new Set(trip.legs.map((l) => l.consignmentId))];
+
+  // The haulier's papers ended since the send and it had not confirmed the run: it leaves on a manager's stamp, with the reason.
+  const papers = trip.transportOrder?.confirmedAt ? null : paperStopsText(trip);
+  const manager = isTruckingManager(user);
 
   const doStamp = (kind: TripStampKind) =>
     stamp({ kind, at: null })
@@ -131,7 +139,24 @@ export const TripLtlSections = ({ trip }: TripLtlSectionsProps) => {
       )}
       {dialog === "manifest" && <ManifestModal tripId={trip.id} tripRef={trip.ref} onClose={() => setDialog(null)} />}
       {dialog === "labels" && <LabelsModal consignmentIds={consignmentIds} what={trip.ref} onClose={() => setDialog(null)} />}
-      {(dialog === "departed" || dialog === "arrived") && (
+      {dialog === "departed" && papers && manager && (
+        <TruckingTextModal
+          title="Stamp departed now?"
+          hint={`${papers}, and it had not confirmed ${trip.ref}. It leaves now on your stamp: say why it may drive all the same. The reason is kept in the history and counted on the audit line.`}
+          placeholder="Why it may drive all the same (required)"
+          okText="Stamp departed"
+          onClose={() => setDialog(null)}
+          onSubmit={(overrideReason) =>
+            stamp({ kind: "departed", at: null, overrideReason })
+              .then(() => toast.success("Departed stamped — the reason is kept"))
+              .catch((e: unknown) => {
+                toast.error(`Could not stamp Departed: ${apiErrorMessage(e)}`);
+                throw e;
+              })
+          }
+        />
+      )}
+      {(dialog === "arrived" || (dialog === "departed" && !(papers && manager))) && (
         <ConfirmModal
           open
           onClose={() => setDialog(null)}
@@ -140,7 +165,11 @@ export const TripLtlSections = ({ trip }: TripLtlSectionsProps) => {
             setDialog(null);
           }}
           title={`Stamp ${STAMP_LABEL[dialog].toLowerCase()} now?`}
-          description={`${trip.ref} ${dialog === "departed" ? "left" : "arrived"} now. The stamp is kept with the time and your name.`}
+          description={
+            dialog === "departed" && papers
+              ? `${papers}, and it had not confirmed ${trip.ref}: only a manager stamps Departed now, with the reason.`
+              : `${trip.ref} ${dialog === "departed" ? "left" : "arrived"} now. The stamp is kept with the time and your name.`
+          }
           confirmLabel={`Stamp ${STAMP_LABEL[dialog].toLowerCase()}`}
         />
       )}

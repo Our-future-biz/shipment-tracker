@@ -16557,6 +16557,11 @@ export namespace controllers {
          * null = now; a past time within 7 days is allowed, never before the booking
          */
         at: string | null
+
+        /**
+         * A manager's reason for Departed of a run its haulier had not confirmed and whose papers ended since the send (Owl Council 4, F5)
+         */
+        overrideReason?: string
     }
 
     export interface TruckingTripUpdateRequest {
