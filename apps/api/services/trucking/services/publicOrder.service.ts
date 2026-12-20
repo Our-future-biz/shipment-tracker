@@ -35,6 +35,7 @@ import { assertNoPod, insertDocument, POD_ON_FILE_HAULIER, withStoredFile } from
 import { deliverDue } from "./truckingOutbox.service";
 import { transportOrderService } from "./transportOrder.service";
 import { haulierHit } from "./screeningRead";
+import { orderRunning } from "../lib/haulierOpenWork";
 
 // The haulier's page (no login): the transport order without the customer's prices, Confirm /
 // Reject once, and the POD upload. The link's token is 32 random bytes; only its SHA-256 is
@@ -223,13 +224,15 @@ class PublicOrderService {
     if (!link || !tokenMatches(link.tokenHash, token) || link.revokedAt || link.expiresAt.getTime() < Date.now()) throw invalid();
     const trip = await tripRepository.find(link.companyId, link.tripId);
     if (!trip || trip.cancelledAt) throw invalid();
-    // PUBLIC SURFACE (non-negotiable 4): a block on the haulier does NOT close this link (Council Outlay 16, D25 (c): a
-    // block stops new work only). With a live token a blocked haulier still opens the order and its PDF, and uploads
-    // the POD of an order it confirmed. What the block does stop here: Confirm (assertConfirmable answers "on hold"),
-    // and so the POD of an order it never confirmed (CONFIRM_BEFORE_POD); no new order or link goes out to it either.
     // The link is closed as for anyone: revoked, expired, or the trip or consignment cancelled.
     const c = await consignmentRepository.findByTrip(link.companyId, trip.id);
     if (!c || c.cancelledAt) throw invalid();
+    // PUBLIC SURFACE (non-negotiable 4): a block stops new work only (Council Outlay 16, D25 (c)). With a live token a
+    // blocked haulier still opens an order that runs - one it confirmed, or whose goods it took all the same - and its
+    // PDF, and uploads its POD; Confirm stays refused (assertConfirmable answers "on hold"). An order it never confirmed
+    // is new work: the link answers the same 404 for it, so its places, contacts and times are not shown, and it
+    // opens again once the block is lifted. No new order or link goes out to a blocked haulier either.
+    if (!orderRunning(trip, !!c.pickedUpAt) && (await confirmStopsOf(trip.companyId, trip.haulierCustomerId)).blocked) throw invalid();
     return { link, trip, c };
   }
 

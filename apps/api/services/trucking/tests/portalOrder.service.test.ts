@@ -248,6 +248,31 @@ describe("scope: a portal user sees and acts on its own haulier's orders only", 
     await expect(portalOrderService.get(eva, p.leg.id)).rejects.toMatchObject({ code: "not_found" });
   });
 
+  it("a blocked haulier keeps its running orders and partner deliveries, not the orders it never confirmed: new work (D25 (c))", async () => {
+    const { haulierRepository } = await import("../repositories/haulier.repository");
+    const { storedHaulier } = await import("./truckingFakes");
+    const running = await ftl({ confirmedAt: new Date("2026-10-14T09:00:00Z"), status: "CONFIRMED" });
+    const unconfirmed = await ftl();
+    const left = await run("PICKUP_RUN", [await ltl()], { departedAt: new Date("2026-10-15T08:00:00Z"), status: "IN_TRANSIT" });
+    const waiting = await run("PICKUP_RUN", [await ltl()]);
+    const p = await partner();
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ blocked: true, blockKind: "FRAUD" }));
+    try {
+      expect((await portalOrderService.list(eva, "open")).map((o) => o.id).sort()).toEqual([running.trip.id, left.trip.id, p.leg.id].sort());
+      const notFound = { code: "not_found", message: ORDER_NOT_FOUND };
+      for (const id of [unconfirmed.trip.id, waiting.trip.id]) {
+        await expect(portalOrderService.get(eva, id)).rejects.toMatchObject(notFound);
+        await expect(portalOrderService.transportOrder(eva, id)).rejects.toMatchObject(notFound);
+        await expect(portalOrderService.respond(eva, id, { action: "REJECT", reason: "No truck" })).rejects.toMatchObject(notFound);
+      }
+      expect(await portalOrderService.get(eva, running.trip.id)).toMatchObject({ id: running.trip.id });
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
+    }
+    // Unblocked, all of them are back.
+    expect(await portalOrderService.list(eva, "open")).toHaveLength(5);
+  });
+
   it("never shows the customer's price, a margin, the estimate or a PIN", async () => {
     const own = await ftl();
     const p = await partner();

@@ -25,6 +25,8 @@ import { ltlService } from "./ltl.service";
 import { assertConfirmable, CONFIRM_BEFORE_POD, conditionsOf, recordAnswer, type ConfirmInput } from "./publicOrder.service";
 import { cleanConfirmDetails, ORDER_CHANGED_HAULIER, ORDER_ON_HOLD_HAULIER } from "../lib/consignmentRules";
 import { haulierHit } from "./screeningRead";
+import { confirmStopsOf } from "./haulier.service";
+import { orderRunning } from "../lib/haulierOpenWork";
 import { depotSitesOf } from "./depotSites";
 import { settingsService } from "./settings.service";
 import { transportOrderService } from "./transportOrder.service";
@@ -115,6 +117,13 @@ function loadOf(l: LoadInput): PortalStop["load"] {
   const adr = l.adr ? [`UN ${l.adrUn}`, l.adrClass, l.adrPackingGroup].filter((x) => x && x.trim()).join(" ") : null;
   return { pieces: l.pieces, palletPlaces: l.palletPlaces, ldm: l.ldm, weightKg: l.weightKg, adr, tailLift: l.tailLift };
 }
+
+/**
+ * Whether a blocked haulier still sees the order: a partner delivery given to it, or a trip that runs - confirmed, or
+ * goods taken all the same (an FTL pick-up, a run that left). One it never confirmed is new work (Council Outlay 16,
+ * D25 (c)): left out of its list and the same 404, as on the link (publicOrder.service open).
+ */
+const runsDespiteBlock = (o: Loaded): boolean => !o.trip || orderRunning(o.trip, o.kind === "FTL" && !!o.stops[0]?.c.pickedUpAt);
 
 /** Whether the haulier's part is finished: answered no, arrived, or every POD it owes is in. */
 function isDone(o: Loaded): boolean {
@@ -227,6 +236,7 @@ class PortalOrderService {
       if (trip.haulierCustomerId !== haulierId || !trip.orderSentAt || trip.cancelledAt) throw notFound();
       const o = await this.ofTrips(companyId, [trip]);
       if (!o[0]?.stops.length) throw notFound();
+      if (!runsDespiteBlock(o[0]) && (await confirmStopsOf(companyId, haulierId)).blocked) throw notFound();
       return o[0];
     }
     const leg = await legRepository.find(companyId, id);
@@ -265,8 +275,14 @@ class PortalOrderService {
     const done = view === "done";
     if (view !== undefined && view !== null && view !== "" && view !== "open" && !done) throw APIError.invalidArgument("The view must be open or done");
     const { companyId, haulierId } = caller;
-    const [trips, partnerLegs] = await Promise.all([tripRepository.forHaulier(companyId, haulierId, done ? "done" : "open"), legRepository.partnerFor(companyId, haulierId)]);
-    const orders = [...(await this.ofTrips(companyId, trips)), ...(await this.ofPartnerLegs(companyId, haulierId, partnerLegs))].filter((o) => o.stops.length && isDone(o) === done);
+    const [trips, partnerLegs, { blocked }] = await Promise.all([
+      tripRepository.forHaulier(companyId, haulierId, done ? "done" : "open"),
+      legRepository.partnerFor(companyId, haulierId),
+      confirmStopsOf(companyId, haulierId),
+    ]);
+    const orders = [...(await this.ofTrips(companyId, trips)), ...(await this.ofPartnerLegs(companyId, haulierId, partnerLegs))].filter(
+      (o) => o.stops.length && isDone(o) === done && (!blocked || runsDespiteBlock(o)),
+    );
     const pods = await truckingDocumentRepository.withPod(companyId, [...new Set(orders.flatMap((o) => o.stops.map((s) => s.c.id)))]);
     const items = orders.map((o) => item(o, pods)).sort((a, b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref));
     return done ? items.reverse().slice(0, MAX_DONE) : items;

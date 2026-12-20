@@ -109,14 +109,35 @@ describe("the link", () => {
     }
   });
 
-  it("stays with a blocked haulier, which confirms no more orders but may still say no", async () => {
+  it("of an order a blocked haulier never confirmed answers the same 404 for everything: it is new work, its places and contacts are not shown (D25 (c))", async () => {
     const { token } = await ordered();
+    hauliers.find.mockResolvedValue(storedHaulier({ blocked: true, blockKind: "FRAUD" }));
+    try {
+      const gone = { code: "not_found", message: LINK_INVALID };
+      await expect(publicOrderService.get(token)).rejects.toMatchObject(gone);
+      await expect(publicOrderService.pdf(token)).rejects.toMatchObject(gone);
+      await expect(publicOrderService.respond(token, { action: "CONFIRM", name: "Petr", reason: "" })).rejects.toMatchObject(gone);
+      await expect(publicOrderService.respond(token, { action: "REJECT", name: "Petr", reason: "No truck" })).rejects.toMatchObject(gone);
+      expect(hauliers.find).toHaveBeenCalledWith(COMPANY, HAULIER);
+      expect(store.trips[0]).toMatchObject({ confirmedAt: null, rejectedAt: null });
+      // Unblocked, the same link opens again.
+      hauliers.find.mockResolvedValue(storedHaulier());
+      expect(await publicOrderService.get(token)).toMatchObject({ status: "AWAITING_CONFIRMATION" });
+    } finally {
+      hauliers.find.mockResolvedValue(storedHaulier());
+    }
+  });
+
+  it("stays with a blocked haulier for an order it confirmed or whose goods it took: running work goes on (D25 (c))", async () => {
+    const { token } = await ordered({ confirmed: true });
+    const taken = await ordered();
+    store.consignments.find((c) => c.id === taken.c.id)!.pickedUpAt = new Date("2026-10-15T08:00:00Z");
     hauliers.find.mockResolvedValue(storedHaulier({ blocked: true }));
     try {
-      expect(await publicOrderService.get(token)).toMatchObject({ status: "AWAITING_CONFIRMATION" });
-      await expect(publicOrderService.respond(token, { action: "CONFIRM", name: "Petr", reason: "" })).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_ON_HOLD_HAULIER });
-      expect(hauliers.find).toHaveBeenCalledWith(COMPANY, HAULIER);
-      expect(await publicOrderService.respond(token, { action: "REJECT", name: "Petr", reason: "No truck" })).toMatchObject({ status: "REJECTED" });
+      expect(await publicOrderService.get(token)).toMatchObject({ status: "CONFIRMED", contactsHidden: false });
+      expect(await publicOrderService.get(taken.token)).toMatchObject({ status: "AWAITING_CONFIRMATION" });
+      // The block still stops its Confirm.
+      await expect(publicOrderService.respond(taken.token, { action: "CONFIRM", name: "Petr", reason: "" })).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_ON_HOLD_HAULIER });
     } finally {
       hauliers.find.mockResolvedValue(storedHaulier());
     }
