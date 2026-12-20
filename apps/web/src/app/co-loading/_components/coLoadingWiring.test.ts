@@ -1,12 +1,20 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // What the Co-Loading screens wire up, read from their source: what the pure helpers' tests can't show (review of system-25).
 const source = (file: string) => readFileSync(join(__dirname, file), "utf8");
 
-// What a decimal comma typed in the money and whole-number fields reads as is tested in _lib/figures.test.ts.
 describe("the Co-Loading screens' wiring", () => {
+  // What a decimal comma typed in a figure reads as is tested in _lib/figures.test.ts. That the money and whole-number
+  // fields are DecimalInput - never antd's InputNumber, whose own parser reads "2100,50" as 210050, "85,5" as 855 and
+  // "1,5" as 15 (COL-0265) - only the source shows: the web has no component harness to render the dialogs.
+  it("reads a decimal comma in every money and whole-number field as a decimal (DecimalInput), never as thousands (COL-0265)", () => {
+    for (const file of readdirSync(__dirname).filter((f) => f.endsWith(".tsx"))) expect(source(file), file).not.toMatch(/<InputNumber\b/);
+    const fields = [["ServiceMoneyModal.tsx", 2], ["WhatIfCard.tsx", 3], ["TransitDaysModal.tsx", 2], ["CreateSailingModal.tsx", 1], ["EditSailingModal.tsx", 1]] as const;
+    for (const [file, n] of fields) expect(source(file).match(/<DecimalInput\b/g), file).toHaveLength(n);
+  });
+
   it("asks What if I add this for its rate in the currency its sum is made in", () => {
     expect(source("WhatIfCard.tsx")).toMatch(/const currency = boxCurrency\(earnings\.totals\)/);
     expect(source("EarningsTab.tsx")).not.toMatch(/currency=\{mainCurrency\}/);
