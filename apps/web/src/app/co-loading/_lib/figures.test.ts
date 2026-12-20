@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { decimalInputText } from "@/lib/money";
 import { afterSeaDays, containersProblem, inlandWeightProblem, planningPctProblem, transitProblem } from "./figures";
 
 describe("Co-Loading figures", () => {
@@ -32,5 +33,29 @@ describe("Co-Loading figures", () => {
   it("clears the days to the hub with the days at sea, and keeps them while there are days at sea", () => {
     expect(afterSeaDays(null, 5)).toEqual({ sea: null, hub: null });
     expect(afterSeaDays(28, 5)).toEqual({ sea: 28, hub: 5 });
+  });
+});
+
+// What a Co-Loading number field (components/DecimalInput, each with its own range) reads in what is typed, as antd
+// takes its parser's text: a decimal comma is a decimal, never antd's own reading of it as thousands (review of
+// system-25, which counted the fields in the screens' source instead of reading a figure).
+const typed = (text: string, min?: number, max?: number) => Number(decimalInputText(text, min, max));
+
+describe("a decimal comma typed in a Co-Loading figure", () => {
+  it("is a decimal in the money fields: \"2100,50\" is 2100.5 and \"85,5\" is 85.5, not 210050 and 855", () => {
+    // A box cost, the minimum earning per W/M, What if's rate.
+    expect(typed("2100,50", 0, 99999999.99)).toBe(2100.5);
+    expect(typed("85,5", 0, 99999.99)).toBe(85.5);
+    expect(typed("12,5", 0, 1000000)).toBe(12.5);
+  });
+
+  it("makes no whole number in the whole-number fields, so \"1,5\" is refused, never saved as 15 (COL-0265)", () => {
+    // The number of containers and the transit days have no range on the field: the dialog's rule judges what it read.
+    expect(typed("1,5")).toBe(1.5);
+    expect(containersProblem(typed("1,5"))).toBe("Give the number of containers, from 1 to 20.");
+    expect(transitProblem(typed("1,5"), null)).toBe("Days at sea must be a whole number from 0 to 120.");
+    expect(transitProblem(18, typed("2,5"))).toBe("Days to the hub must be a whole number from 0 to 60.");
+    expect(containersProblem(typed("3"))).toBeNull();
+    expect(transitProblem(typed("18"), typed("3"))).toBeNull();
   });
 });
