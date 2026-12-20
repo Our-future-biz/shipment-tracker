@@ -2395,21 +2395,23 @@ class ConsignmentService {
       }
     }
     // An order a blocked haulier has not confirmed is new work (Council Outlay 16, D25 (c)): it is not confirmed for it, and
-    // goods it took all the same are stamped by a manager.
+    // goods it took all the same are stamped by a manager. An LTL consignment's goods go with its pick-up run: the same
+    // while the run is neither confirmed nor gone, as its Departed (ltl.service tripStampChecked).
+    const order = await this.unconfirmedOrderOf(c, trip, kind);
     let overBlocked = false;
     let overPapers: HaulierIssue[] = [];
-    if ((kind === "confirmed" || kind === "pickedUp") && c.scope !== "LTL" && trip && !trip.cancelledAt && !trip.confirmedAt) {
-      const { blocked, papers } = await confirmStopsOf(c.companyId, trip.haulierCustomerId);
+    if (order) {
+      const { blocked, papers } = await confirmStopsOf(c.companyId, order.haulierCustomerId);
       overBlocked = blocked && kind === "pickedUp" && who.manager;
       if (blocked && !overBlocked) {
         if (who.source === "HAULIER") throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
-        throw APIError.failedPrecondition(`${trip.haulierName} is blocked and had not confirmed the order: ${kind === "confirmed" ? "a manager unblocks it first, or give the trip to another haulier" : "only a manager stamps Picked up now"}`);
+        throw APIError.failedPrecondition(`${order.haulierName} is blocked and had not confirmed the order: ${kind === "confirmed" ? "a manager unblocks it first, or give the trip to another haulier" : "only a manager stamps Picked up now"}`);
       }
       // Its insurance or licence ended since the send, or it became an unreliable VAT payer (Owl Council 4, F5): a manager's, with the reason.
       if (papers.length && !overBlocked) {
         if (who.source === "HAULIER") throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
         if (!who.manager || !who.overrideReason) {
-          throw APIError.failedPrecondition(`${trip.haulierName}: ${papers.map((i) => i.message).join("; ")} — only a manager stamps ${STAMP_LABEL[kind]} now, with the reason`);
+          throw APIError.failedPrecondition(`${order.haulierName}: ${papers.map((i) => i.message).join("; ")} — only a manager stamps ${STAMP_LABEL[kind]} now, with the reason`);
         }
         overPapers = papers;
       }
@@ -2443,31 +2445,31 @@ class ConsignmentService {
           },
         });
       }
-      if (overPapers.length && trip) {
+      if (overPapers.length && order) {
         await appendEvent(tx, actor.companyID, {
           kind: "consignment_updated",
           consignmentId: c.id,
-          tripId: trip.id,
+          tripId: order.id,
           byUserId: actor.userID || null,
           byName: who.by,
           payload: {
             changes: {},
             reason: who.overrideReason,
-            summary: `${STAMP_LABEL[kind]} stamped by a manager although ${trip.haulierName}: ${overPapers.map((i) => i.message).join("; ")} (${who.overrideReason})`,
+            summary: `${STAMP_LABEL[kind]} stamped by a manager although ${order.haulierName}: ${overPapers.map((i) => i.message).join("; ")} (${who.overrideReason})`,
             facts: { papersOverride: overPapers.map((i) => i.code) },
           },
         });
       }
-      if (overBlocked && trip) {
+      if (overBlocked && order) {
         await appendEvent(tx, actor.companyID, {
           kind: "consignment_updated",
           consignmentId: c.id,
-          tripId: trip.id,
+          tripId: order.id,
           byUserId: actor.userID || null,
           byName: who.by,
           payload: {
             changes: {},
-            summary: `${STAMP_LABEL[kind]} stamped by a manager although ${trip.haulierName} is blocked and had not confirmed the order`,
+            summary: `${STAMP_LABEL[kind]} stamped by a manager although ${order.haulierName} is blocked and had not confirmed the order`,
             facts: { blockedOverride: true },
           },
         });
@@ -2483,6 +2485,21 @@ class ConsignmentService {
     return c.scope === "LTL"
       ? ltlStampRefusal(kind, c, await this.ltlContext(c.companyId, [c.id]).then((x) => ltlFactsOf(c, x.legs, x.tripOf).legs), opts)
       : stampRefusal(kind, factsOf(c, trip), opts);
+  }
+
+  /**
+   * The order a Confirmed or Picked up stamp goes on that its haulier has not confirmed, or null: a full truck's trip; an
+   * LTL consignment's pick-up run for Picked up, while that run has not left either (once it left it runs, and its goods
+   * were taken on its own Departed).
+   */
+  private async unconfirmedOrderOf(c: TruckingConsignmentRecord, trip: TruckingTripRecord | null, kind: StampKind): Promise<TruckingTripRecord | null> {
+    if (kind !== "confirmed" && kind !== "pickedUp") return null;
+    if (c.scope !== "LTL") return trip && !trip.cancelledAt && !trip.confirmedAt ? trip : null;
+    if (kind !== "pickedUp") return null;
+    const { legs, tripOf } = await this.ltlContext(c.companyId, [c.id]);
+    const pickup = ltlLegsOf(c.id, legs).find((l) => l.kind === "PICKUP" && l.tripId);
+    const run = pickup?.tripId ? tripOf.get(pickup.tripId) : undefined;
+    return run && !run.cancelledAt && !run.confirmedAt && !run.departedAt ? run : null;
   }
 
   /**

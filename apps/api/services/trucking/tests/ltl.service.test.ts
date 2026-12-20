@@ -723,6 +723,41 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     expect((await ltlService.tripStamp(user, trip.id, "arrived", ago(1).toISOString())).status).toBe("DONE");
   });
 
+  it("goods of a run a blocked haulier had not confirmed are stamped Picked up by a manager only, counted on the audit line, as on an FTL order (D25 (c))", async () => {
+    const a = await ltl();
+    const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ blocked: true }));
+    try {
+      await expect(consignmentService.stamp(user, a.id, "pickedUp", null)).rejects.toMatchObject({ code: "failed_precondition", message: "Bravo is blocked and had not confirmed the order: only a manager stamps Picked up now" });
+      expect(cOf(a.id).pickedUpAt).toBeNull();
+      await consignmentService.stamp(manager, a.id, "pickedUp", null);
+      expect(cOf(a.id).pickedUpAt).not.toBeNull();
+      expect(eventsOf("consignment_updated").at(-1)).toMatchObject({ consignmentId: a.id, tripId: trip.id, payload: { facts: { blockedOverride: true } } });
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
+    }
+  });
+
+  it("goods of a run whose haulier's papers ended are stamped Picked up by a manager with the reason; a confirmed run's by anyone", async () => {
+    const [a, b] = [await ltl(), await ltl({ shipment: SHIPMENT2 })];
+    const run = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
+    const confirmed = await pickupRun([legOf(b.id, "PICKUP")], manual(600));
+    for (const t of [run, confirmed]) await transportOrderService.send(user, t.id, { pickupPin: null, language: "en", to: [], note: "" });
+    store.trips.find((t) => t.id === confirmed.id)!.confirmedAt = new Date();
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ insuranceValidTo: "2026-10-14" }));
+    try {
+      await expect(consignmentService.stamp(user, a.id, "pickedUp", null, undefined, "Seen the new policy")).rejects.toMatchObject({ message: expect.stringMatching(/insurance expired .*only a manager stamps Picked up now, with the reason/) });
+      await expect(consignmentService.stamp(manager, a.id, "pickedUp", null)).rejects.toMatchObject({ message: expect.stringContaining("with the reason") });
+      await consignmentService.stamp(manager, a.id, "pickedUp", null, undefined, "Seen the new policy");
+      expect(eventsOf("consignment_updated").at(-1)).toMatchObject({ consignmentId: a.id, tripId: run.id, payload: { reason: "Seen the new policy", facts: { papersOverride: ["insurance_expired"] } } });
+      await consignmentService.stamp(user, b.id, "pickedUp", null);
+      expect(cOf(b.id).pickedUpAt).not.toBeNull();
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
+    }
+  });
+
   it("a delivery run (or line haul) leaves only once every consignment on it passed our gate-in", async () => {
     const a = await ltl({ selfDelivered: true });
     const run = await ltlService.createTrip(user, { kind: "DELIVERY_RUN", date: "2026-10-16", haulierCustomerId: HAULIER, vehicleTypeCode: "van", legIds: [legOf(a.id, "DELIVERY").id], price: manual(600) });

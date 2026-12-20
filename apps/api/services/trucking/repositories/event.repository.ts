@@ -164,7 +164,7 @@ const AUDIT: Record<TruckingEventAuditKey, SQL> = {
   cover_released: and(kinds("trip_updated"), answered)!,
   price_after_order: priceChanged,
   sanctions_override: and(kinds("consignment_updated"), sql`${e.payload} -> 'facts' -> 'screeningOverride' IS NOT NULL`)!,
-  // Picked up of an FTL order, or Departed of an LTL run, that the blocked haulier had not confirmed.
+  // Picked up of an FTL order or of an LTL pick-up run's goods, or Departed of an LTL run, that the blocked haulier had not confirmed.
   blocked_override: and(kinds("consignment_updated", "trip_stamp_set"), fact("blockedOverride"))!,
   // Confirmed, loaded or departed although the haulier's insurance or licence ended or it is an unreliable VAT payer (Owl Council 4, F5).
   papers_override: and(kinds("transport_order_confirmed", "consignment_updated", "trip_stamp_set"), sql`${e.payload} -> 'facts' -> 'papersOverride' IS NOT NULL`)!,
