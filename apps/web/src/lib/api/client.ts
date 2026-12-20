@@ -16351,14 +16351,14 @@ export namespace controllers {
         date: string
 
         /**
-         * Why it moves (at least 3 characters); the customer is told
+         * Why it moves (3 to 500 characters); the customer is told
          */
         reason: string
 
         /**
-         * Who asked: CUSTOMER | US | HAULIER | CORRECTION
+         * Who asked; left out = it counts as ours
          */
-        cause?: string
+        cause?: interfaces.PromiseCause
     }
 
     export interface TruckingTripNotLoadedRequest {

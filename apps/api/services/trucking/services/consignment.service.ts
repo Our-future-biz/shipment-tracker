@@ -86,6 +86,7 @@ import {
   promiseMove,
   promiseStateOf,
   cleanPromiseCause,
+  MAX_REASON,
   OWN_MARGIN,
   ownMargin,
   POD_ALREADY_CHECKED,
@@ -1540,7 +1541,7 @@ class ConsignmentService {
    * way out. With the reason and who asked, as any move: the first promise is kept (D11), the job learns the new day
    * and Needs attention asks to tell the customer.
    */
-  async movePromise(actor: Actor, id: string, input: { date: string; reason: string; cause?: string }): Promise<ConsignmentDetail> {
+  async movePromise(actor: Actor, id: string, input: { date: string; reason: string; cause?: PromiseCause }): Promise<ConsignmentDetail> {
     const companyId = actor.companyID;
     const { c } = await this.load(companyId, id);
     if (c.cancelledAt) throw APIError.failedPrecondition("The consignment is cancelled");
@@ -1561,6 +1562,8 @@ class ConsignmentService {
     const moved = promiseMove(promiseStateOf(c), { date, time: c.promisedTime ?? null, final: true }, reason, by, new Date(), cause);
     const row = await consignmentRepository.update(tx, actor.companyID, c.id, { promisedDate: date, ...moved }, { version: c.version, live: true });
     if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+    // As long as the change it stores (promiseMove), whoever calls.
+    const why = reason.trim().slice(0, MAX_REASON);
     await appendEvent(tx, actor.companyID, {
       kind: "consignment_updated",
       consignmentId: c.id,
@@ -1568,8 +1571,8 @@ class ConsignmentService {
       byName: by,
       payload: {
         changes: { promisedDate: { before: c.promisedDate, after: date } },
-        reason: reason.trim(),
-        summary: `Promised day moved${c.promisedDate ? ` from ${formatDay(c.promisedDate)}` : ""} to ${formatDay(date)}: ${reason.trim()}`,
+        reason: why,
+        summary: `Promised day moved${c.promisedDate ? ` from ${formatDay(c.promisedDate)}` : ""} to ${formatDay(date)}: ${why}`,
       },
     });
     await truckingOutboxRepository.enqueue(tx, actor.companyID, [owed(actor, c, "planned", { plannedDeliveryDate: date })]);

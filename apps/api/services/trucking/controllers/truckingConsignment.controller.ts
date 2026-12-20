@@ -1,4 +1,5 @@
 import { api } from "encore.dev/api";
+import type { MaxLen } from "encore.dev/validate";
 import { requireRole } from "../../../lib/rbac";
 import { consignmentService } from "../services/consignment.service";
 import type {
@@ -12,6 +13,7 @@ import type {
   LastMile,
   LoadInput,
   PodCheckInput,
+  PromiseCause,
   ServiceLevelCode,
   StampKind,
   StopInput,
@@ -218,10 +220,10 @@ interface TruckingConsignmentPromiseMoveRequest {
   id: string;
   /** The new promised day, YYYY-MM-DD, today or later */
   date: string;
-  /** Why it moves (at least 3 characters); the customer is told */
-  reason: string;
-  /** Who asked: CUSTOMER | US | HAULIER | CORRECTION */
-  cause?: string;
+  /** Why it moves (3 to 500 characters); the customer is told */
+  reason: string & MaxLen<500>;
+  /** Who asked; left out = it counts as ours */
+  cause?: PromiseCause;
 }
 
 // The promised day of LTL goods moved after their gate-in (Owl Council 4, K4); Needs attention then asks to tell the customer.

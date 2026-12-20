@@ -836,6 +836,13 @@ describe("the warehouse's gate", () => {
     expect(moved.promiseChanges.at(-1)).toMatchObject({ from: first, to: far, cause: "US", toldAt: null });
     expect(moved.needsAttention.join()).toContain("tell the customer");
     expect(outboxOf("planned").at(-1)!.payload).toEqual({ plannedDeliveryDate: far });
+    // A long reason is kept at 500 characters in the history, as in the change it stores.
+    const later = new Date(Date.now() + 6 * 86_400_000).toISOString().slice(0, 10);
+    await move(later, `Line haul full ${"x".repeat(600)}`);
+    const { reason, summary } = eventsOf("consignment_updated").at(-1)!.payload as { reason: string; summary: string };
+    expect(reason).toHaveLength(500);
+    expect(summary).toContain(`: ${reason}`);
+    expect(summary.length).toBeLessThan(600);
   });
 
   it("a gate-in that arrives after its void stays taken back; a new stamp after the void counts", async () => {
