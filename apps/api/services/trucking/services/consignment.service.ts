@@ -280,6 +280,19 @@ export interface ConsignmentListQuery {
   pageSize?: number;
 }
 
+/** A page of the worklist, and what its hints say beside it (the controller's TruckingConsignmentListResponse). */
+export interface ConsignmentListAnswer {
+  consignments: ConsignmentListItem[];
+  counts: ConsignmentCounts;
+  total: number;
+  page: number;
+  pageSize: number;
+  /** Whether the public holidays at the stops abroad were read: false, a stop on one is not flagged, and the list says so */
+  stopDaysKnown: boolean;
+  /** How many working days ahead the ADR and Express views look (lib/managersLimits SOON_WORKING_DAYS) */
+  soonDays: number;
+}
+
 /** A worklist page: the default, and the most one call lists. */
 export const WORKLIST_PAGE = 500;
 export const WORKLIST_PAGE_MAX = 1000;
@@ -630,7 +643,7 @@ class ConsignmentService {
       facts.of(c.id),
     );
     // "Not sent to the job" in its Needs attention, as the list has it.
-    const [shown] = await addUnsentReasons(actor.companyID, [{ ...page, noShowChoice: noShow, internalPrice }]);
+    const [shown] = await addUnsentReasons(actor.companyID, [{ ...page, noShowChoice: noShow, internalPrice, stopDaysKnown: facts.stopDaysKnown }]);
     return shown!;
   }
 
@@ -670,10 +683,12 @@ class ConsignmentService {
    * every consignment still in work (ready to bill in the database), and listed a page at a time -
    * a view's consignments, or every consignment the status, job and search match, newest pick-up first.
    */
-  async list(actor: Actor, q: ConsignmentListQuery): Promise<{ consignments: ConsignmentListItem[]; counts: ConsignmentCounts; total: number; page: number; pageSize: number }> {
+  async list(actor: Actor, q: ConsignmentListQuery): Promise<ConsignmentListAnswer> {
     const pageSize = Math.min(Math.max(Math.trunc(Number(q.pageSize)) || WORKLIST_PAGE, 1), WORKLIST_PAGE_MAX);
     const page = Math.max(Math.trunc(Number(q.page)) || 1, 1);
-    if (q.shipmentId && !isUuid(q.shipmentId)) return { consignments: [], counts: emptyCounts(), total: 0, page, pageSize };
+    // How far ahead the ADR and Express views look, as the list's hint says it (lib/managersLimits).
+    const soonDays = SOON_WORKING_DAYS;
+    if (q.shipmentId && !isUuid(q.shipmentId)) return { consignments: [], counts: emptyCounts(), total: 0, page, pageSize, stopDaysKnown: true, soonDays };
     const companyId = actor.companyID;
     const filter: WorklistFilter = { status: q.status, shipmentId: q.shipmentId, scope: q.scope, search: (q.search ?? "").trim().slice(0, 100) };
     const found = await consignmentRepository.inWork(companyId, filter, STALE_PENDING_MINUTES);
@@ -688,22 +703,23 @@ class ConsignmentService {
     const offset = (page - 1) * pageSize;
     if (q.view && q.view !== "readyToBill") {
       const matched = built.items.filter((i) => inView(i, q.view!, day, built.flags));
-      return { consignments: matched.slice(offset, offset + pageSize), counts, total: matched.length, page, pageSize };
+      return { consignments: matched.slice(offset, offset + pageSize), counts, total: matched.length, page, pageSize, stopDaysKnown: built.stopDaysKnown, soonDays };
     }
     const pageFilter = q.view === "readyToBill" ? { ...filter, status: "READY_TO_BILL" as const } : filter;
     const [rows, total] = await Promise.all([consignmentRepository.page(companyId, pageFilter, offset, pageSize), consignmentRepository.count(companyId, pageFilter)]);
     const known = new Map(built.items.map((i) => [i.id, i]));
     const missing = rows.filter((r) => !known.has(r.id));
-    const extra = missing.length ? (await this.listItems(actor, missing, day)).items : [];
-    for (const i of extra) known.set(i.id, i);
-    return { consignments: rows.map((r) => known.get(r.id)!).filter(Boolean), counts, total, page, pageSize };
+    const extra = missing.length ? await this.listItems(actor, missing, day) : null;
+    for (const i of extra?.items ?? []) known.set(i.id, i);
+    const stopDaysKnown = built.stopDaysKnown && (extra?.stopDaysKnown ?? true);
+    return { consignments: rows.map((r) => known.get(r.id)!).filter(Boolean), counts, total, page, pageSize, stopDaysKnown, soonDays };
   }
 
-  /** The list rows of these consignments, with what the views need beside them (ViewFlags). */
-  private async listItems(actor: Actor, rows: TruckingConsignmentRecord[], day: string): Promise<{ items: ConsignmentListItem[]; flags: ViewFlags }> {
-    const { judged, flags } = await this.judgedItems(actor, rows, day);
+  /** The list rows of these consignments, with what the views need beside them (ViewFlags), and whether the stops' holidays abroad were read. */
+  private async listItems(actor: Actor, rows: TruckingConsignmentRecord[], day: string): Promise<{ items: ConsignmentListItem[]; flags: ViewFlags; stopDaysKnown: boolean }> {
+    const { judged, flags, stopDaysKnown } = await this.judgedItems(actor, rows, day);
     // Job updates that failed or wait too long need attention too.
-    return { items: await addUnsentReasons(actor.companyID, judged.map((j) => j.item)), flags };
+    return { items: await addUnsentReasons(actor.companyID, judged.map((j) => j.item)), flags, stopDaysKnown };
   }
 
   /** The same rows with their signals (lib/consignmentSignals), and what was read of the sanctions screening and the holidays. */

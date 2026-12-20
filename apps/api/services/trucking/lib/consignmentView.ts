@@ -296,7 +296,7 @@ export function detail(
   screening?: ScreeningFacts,
   more: BookingMoney = {},
   facts: ReadFacts = {},
-): Omit<ConsignmentDetail, "noShowChoice" | "internalPrice"> {
+): Omit<ConsignmentDetail, "noShowChoice" | "internalPrice" | "stopDaysKnown"> {
   const { item, signals } = judgedItem(c, trip, floor, today, now, legs, exceptions, real, holidays, screening, more, facts);
   const own = ownMargin(viewer.userId, c, trip) || !!viewer.priced;
   const stamps: Record<StampKind, { at: string; by: string } | null> = {

@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Button, Tooltip } from "antd";
+import { Alert, Button, Tooltip } from "antd";
 import { PlusOutlined, TagsOutlined } from "@ant-design/icons";
 import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
 import { Badge } from "@/components/Badge";
@@ -27,6 +27,7 @@ import {
   marginBlocks,
   marginState,
   marginText,
+  stopDaysUnreadText,
   tripHref,
 } from "../_lib/consignments";
 import { BTN_PRIMARY, LINK, REF } from "@/styles/ui";
@@ -207,7 +208,6 @@ export const TruckingConsignmentsTab = () => {
   const job = searchParams.get("job");
   // ?scope=: FTL or LTL only, as the tiles of Trucking → Managers link here.
   const scope = (["FTL", "LTL"] as const).find((s) => s === searchParams.get("scope")) ?? null;
-  const narrowed = narrowedText({ view, status, scope });
   // Searched and paged on the server (Owl Council 3, T4): the search reaches every consignment, the tiles count them all.
   const [search, setSearch] = useState("");
   const serverSearch = useDebounced(search.trim(), 350);
@@ -218,11 +218,13 @@ export const TruckingConsignmentsTab = () => {
     setPageFor(pageKey);
     setPage(1);
   }
-  const { consignments, counts, paging, isLoading, isError } = useConsignments(
+  const { consignments, counts, paging, stopDaysKnown, soonDays, isLoading, isError } = useConsignments(
     { view: view ?? undefined, status: status ?? undefined, scope: scope ?? undefined, shipmentId: job ?? undefined, search: serverSearch || undefined, page, pageSize: WORKLIST_PAGE },
     { keepPrevious: true },
   );
   const pages = paging ? Math.max(1, Math.ceil(paging.total / paging.pageSize)) : 1;
+  const narrowed = narrowedText({ view, status, scope }, soonDays);
+  const stopDaysUnread = stopDaysUnreadText(stopDaysKnown);
   const activeTile: ConsignmentTileId | null = CONSIGNMENT_TILES.find((t) => t.view === view)?.id ?? null;
   const chipView = CONSIGNMENT_CHIPS.find((c) => c.id === view)?.id ?? null;
   const jobNumber = job ? (consignments[0]?.jobNumber ?? null) : null;
@@ -256,6 +258,7 @@ export const TruckingConsignmentsTab = () => {
           <>
             <ConsignmentTiles active={activeTile} counts={counts} onSelect={handleTile} />
             <ConsignmentQuickChips active={chipView} counts={counts} onSelect={(id) => setFilter({ view: id, status: null })} />
+            {stopDaysUnread && <Alert className="mt-3" type="warning" showIcon message={stopDaysUnread} />}
             {paging && pages > 1 && (
               <div className="mt-3 flex flex-wrap items-center gap-3 text-[13px] text-slate-600">
                 <span>

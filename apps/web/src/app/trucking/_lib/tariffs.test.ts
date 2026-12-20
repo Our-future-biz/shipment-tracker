@@ -116,20 +116,23 @@ describe("tariff labels", () => {
   });
 
   it("gives the list status from what prices today", () => {
-    expect(tariffListStatus(item({ activeVersion: version({}) })).label).toBe("Active");
-    expect(tariffListStatus(item({ nextVersion: version({ status: "SCHEDULED" }) })).label).toBe("Scheduled");
-    expect(tariffListStatus(item({ draftCount: 1 })).label).toBe("Draft only");
-    expect(tariffListStatus(item({}))).toMatchObject({ label: "No valid version", tone: "red" });
-    expect(tariffListStatus(item({ mode: "DISCOUNT", discountPercent: 5 })).label).toBe("Follows Standard");
+    expect(tariffListStatus(item({ activeVersion: version({}) }), 30).label).toBe("Active");
+    expect(tariffListStatus(item({ nextVersion: version({ status: "SCHEDULED" }) }), 30).label).toBe("Scheduled");
+    expect(tariffListStatus(item({ draftCount: 1 }), 30).label).toBe("Draft only");
+    expect(tariffListStatus(item({}), 30)).toMatchObject({ label: "No valid version", tone: "red" });
+    expect(tariffListStatus(item({ mode: "DISCOUNT", discountPercent: 5 }), 30).label).toBe("Follows Standard");
   });
 
   // Council Outlay 16, F4: a list ending with nothing after it read "Active" to its last day.
-  it("says a version that ends within 30 days with none right after it", () => {
-    const ends = (validTo: string, next?: string) => tariffListStatus(item({ activeVersion: version({ validTo }), nextVersion: next ? version({ versionNo: 3, validFrom: next }) : null }), "2026-12-01");
+  it("says a version that ends within the server's days with none right after it", () => {
+    const ends = (validTo: string, next?: string) => tariffListStatus(item({ activeVersion: version({ validTo }), nextVersion: next ? version({ versionNo: 3, validFrom: next }) : null }), 30, "2026-12-01");
     expect(ends("2026-12-31")).toMatchObject({ label: "Ends soon", tone: "amber", hint: "v2 ends on 31.12.2026, with no next version" });
     expect(ends("2027-01-01").label).toBe("Active");
     expect(ends("2026-12-31", "2027-01-01").label).toBe("Active");
     expect(ends("2026-12-31", "2027-01-15").hint).toBe("v2 ends on 31.12.2026, and v3 starts only on 15.01.2027");
+    // The days come from the server (its lib/truckingBell LIST_WARN_DAYS): with 10, an end in 30 days is not soon yet.
+    const by = (days: number) => tariffListStatus(item({ activeVersion: version({ validTo: "2026-12-31" }) }), days, "2026-12-01").label;
+    expect([by(10), by(29), by(30)]).toEqual(["Active", "Active", "Ends soon"]);
   });
 
   it("reads validity and postcode ranges", () => {

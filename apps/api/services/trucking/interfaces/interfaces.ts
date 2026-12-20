@@ -1159,6 +1159,11 @@ export interface ConsignmentDetail extends ConsignmentListItem {
    * amount by the day's ČNB rate); null when the reader's decision is booked at once (a superadmin)
    */
   secondManagerAboveCzk: number | null;
+  /**
+   * Whether the public holidays at its stops abroad were read: false, a pick-up or delivery on one is not flagged in its
+   * Needs attention, and the page says the check was not made (true with no stop abroad: nothing to read)
+   */
+  stopDaysKnown: boolean;
   version: number;
   /** Newest first */
   events: TruckingEventItem[];

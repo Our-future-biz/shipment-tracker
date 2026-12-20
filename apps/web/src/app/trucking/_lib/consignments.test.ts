@@ -13,6 +13,7 @@ import {
   consignmentLifecycle,
   consignmentViewOf,
   narrowedText,
+  stopDaysUnreadText,
   jobConsignmentsHref,
   loadText,
   marginState,
@@ -347,11 +348,25 @@ describe("worklist tiles and chips", () => {
 
   it("say what a tile of Trucking → Managers narrowed the list to, where no chip or tile shows it", () => {
     const none = { view: null, status: null, scope: null };
-    expect(narrowedText(none)).toBeNull();
-    expect(narrowedText({ ...none, view: "pickupToday" })).toBeNull();
-    expect(narrowedText({ ...none, view: "pickupToday", scope: "FTL" })).toBe("FTL consignments");
-    expect(narrowedText({ ...none, view: consignmentViewOf("onRoad"), scope: "LTL" })).toBe("LTL consignments, on the road");
-    expect(narrowedText({ ...none, status: "BOOKED" })).toMatch(/^consignments, with status /);
+    expect(narrowedText(none, 2)).toBeNull();
+    expect(narrowedText({ ...none, view: "pickupToday" }, 2)).toBeNull();
+    expect(narrowedText({ ...none, view: "pickupToday", scope: "FTL" }, 2)).toBe("FTL consignments");
+    expect(narrowedText({ ...none, view: consignmentViewOf("onRoad"), scope: "LTL" }, 2)).toBe("LTL consignments, on the road");
+    expect(narrowedText({ ...none, status: "BOOKED" }, 2)).toMatch(/^consignments, with status /);
+  });
+
+  it("say how far ahead the ADR and Express views look by the server's number, never one of their own", () => {
+    const none = { view: null, status: null, scope: null };
+    expect(narrowedText({ ...none, view: consignmentViewOf("adrSoon") }, 2)).toBe("consignments, with dangerous goods (ADR), picking up by 2 working days ahead");
+    expect(narrowedText({ ...none, view: consignmentViewOf("expressSoon"), scope: "FTL" }, 3)).toBe("FTL consignments, Express, picking up by 3 working days ahead");
+    expect(narrowedText({ ...none, view: consignmentViewOf("expressSoon") }, 1)).toBe("consignments, Express, picking up by 1 working day ahead");
+    // Before the list's answer is in.
+    expect(narrowedText({ ...none, view: consignmentViewOf("adrSoon") }, null)).toBe("consignments, with dangerous goods (ADR), picking up soon");
+  });
+
+  it("say when the public holidays at the stops abroad were not read, and nothing while they were or before the answer", () => {
+    expect(stopDaysUnreadText(false)).toMatch(/^The public holidays at the stops abroad could not be read just now: a pick-up or delivery on one is not flagged here/);
+    expect([stopDaysUnreadText(true), stopDaysUnreadText(null), stopDaysUnreadText(undefined)]).toEqual([null, null, null]);
   });
 
   it("link to one job's consignments", () => {

@@ -110,6 +110,15 @@ export function orderStopsText(trip: { haulierStatus: string; haulierIssues?: re
 }
 
 /**
+ * What the list and the consignment page say when the public holidays at the stops abroad could not be read: a pick-up
+ * or delivery on one is then not flagged in Needs attention, so the check not made is named, never taken as no holiday.
+ * Null when they were read, or before the answer is in.
+ */
+export function stopDaysUnreadText(stopDaysKnown: boolean | null | undefined): string | null {
+  return stopDaysKnown === false ? "The public holidays at the stops abroad could not be read just now: a pick-up or delivery on one is not flagged here." : null;
+}
+
+/**
  * The haulier's papers that stop its confirmation ("Bravo Trans: Insurance expired…"), or null: a manager records it or
  * stamps Picked up all the same, with the reason (Owl Council 4, K2). A block and a sanctions hit have their own way.
  */
@@ -255,17 +264,23 @@ export const CONSIGNMENT_TILES: {
   { id: "late", label: "Late", hint: "The promised delivery day has passed and it is not delivered", view: "late" },
 ];
 
+/** "by 2 working days ahead", the days the server's list judges by; "soon" before its answer is in. */
+const soonText = (soonDays: number | null) => (soonDays === null ? "soon" : `by ${soonDays} working day${soonDays === 1 ? "" : "s"} ahead`);
+
 /** The views with no chip or tile on the list: the list tiles of Trucking → Managers open them, and the list says so. */
 const MANAGERS_VIEWS = {
-  onRoad: "on the road",
-  atWarehouse: "at our warehouse",
-  adrSoon: "with dangerous goods (ADR), picking up by two working days ahead",
-  expressSoon: "Express, picking up by two working days ahead",
-} satisfies Partial<Record<ConsignmentView, string>>;
+  onRoad: () => "on the road",
+  atWarehouse: () => "at our warehouse",
+  adrSoon: (soonDays: number | null) => `with dangerous goods (ADR), picking up ${soonText(soonDays)}`,
+  expressSoon: (soonDays: number | null) => `Express, picking up ${soonText(soonDays)}`,
+} satisfies Partial<Record<ConsignmentView, (soonDays: number | null) => string>>;
 
-/** What the list is narrowed to by an address and shows no chip or tile for ("FTL consignments, on the road"); null when nothing is. */
-export function narrowedText({ view, status, scope }: { view: ConsignmentView | null; status: ConsignmentStatus | null; scope: ConsignmentScope | null }): string | null {
-  const where = [status && `with status ${CONSIGNMENT_STATUS_CHIP[status].label}`, view && view in MANAGERS_VIEWS && MANAGERS_VIEWS[view as keyof typeof MANAGERS_VIEWS]].filter(Boolean);
+/**
+ * What the list is narrowed to by an address and shows no chip or tile for ("FTL consignments, on the road"); null when
+ * nothing is. `soonDays`: how far ahead the ADR and Express views look, from the list's answer (null before it is in).
+ */
+export function narrowedText({ view, status, scope }: { view: ConsignmentView | null; status: ConsignmentStatus | null; scope: ConsignmentScope | null }, soonDays: number | null): string | null {
+  const where = [status && `with status ${CONSIGNMENT_STATUS_CHIP[status].label}`, view && view in MANAGERS_VIEWS && MANAGERS_VIEWS[view as keyof typeof MANAGERS_VIEWS](soonDays)].filter(Boolean);
   if (!scope && !where.length) return null;
   return [`${scope ? `${scope} ` : ""}consignments`, ...where].join(", ");
 }

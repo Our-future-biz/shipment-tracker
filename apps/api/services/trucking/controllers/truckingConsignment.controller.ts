@@ -42,6 +42,13 @@ interface TruckingConsignmentListResponse {
   total: number;
   page: number;
   pageSize: number;
+  /**
+   * Whether the public holidays at the stops abroad were read: false, a pick-up or delivery on one is not flagged in
+   * Needs attention, and the list says the check was not made
+   */
+  stopDaysKnown: boolean;
+  /** How many working days ahead the ADR and Express views look, as the list says it (lib/managersLimits SOON_WORKING_DAYS) */
+  soonDays: number;
 }
 
 // The consignments worklist with its tiles and chips.

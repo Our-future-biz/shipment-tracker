@@ -204,6 +204,8 @@ export function useTariffs() {
   });
   return {
     tariffs: query.data?.tariffs ?? NO_TARIFFS,
+    /** How many days ahead a version's end is said ("Ends soon"), the server's rule; it comes with the tariffs (0 while none are in) */
+    endsSoonDays: query.data?.endsSoonDays ?? 0,
     isLoading: query.isLoading,
     isError: query.isError,
     create: create.mutateAsync,

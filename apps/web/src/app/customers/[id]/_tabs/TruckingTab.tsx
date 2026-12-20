@@ -21,8 +21,8 @@ import { LABEL_TEXT, LINK } from "@/styles/ui";
 const TARIFF_LINK = `font-semibold ${LINK}`;
 
 // One tariff in a line: its name (to the tariff page), how it prices and the version that prices today.
-const TariffLine = ({ tariff, note }: { tariff: TariffListItem; note?: string }) => {
-  const status = tariffListStatus(tariff);
+const TariffLine = ({ tariff, endsSoonDays, note }: { tariff: TariffListItem; endsSoonDays: number; note?: string }) => {
+  const status = tariffListStatus(tariff, endsSoonDays);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 border-b border-slate-100 last:border-b-0 text-[13px]">
       <span className={`w-20 shrink-0 ${LABEL_TEXT}`}>{SCOPE_LABELS[tariff.scope]}</span>
@@ -49,7 +49,7 @@ export function TruckingTab({ customerId }: { customerId: string }) {
   const router = useRouter();
   const { user } = useAuth();
   const { customer } = useCustomer(customerId);
-  const { tariffs, isLoading, isError, create, isCreating } = useTariffs();
+  const { tariffs, endsSoonDays, isLoading, isError, create, isCreating } = useTariffs();
   const [preset, setPreset] = useState<TariffCreatePreset | null>(null);
 
   const canManage = isTruckingManager(user);
@@ -71,7 +71,7 @@ export function TruckingTab({ customerId }: { customerId: string }) {
   let priceLists = <div className="text-[13px] text-slate-500">No sell tariff exists yet. A manager creates the Standard list under Trucking → Tariffs.</div>;
   if (isLoading) priceLists = <div className="text-[13px] text-slate-400">Loading…</div>;
   else if (isError) priceLists = <div className="text-[13px] text-red-600">The tariffs could not be read.</div>;
-  else if (used.length) priceLists = <div>{used.map((u) => <TariffLine key={u.scope} tariff={u.tariff} note={usedNote(u)} />)}</div>;
+  else if (used.length) priceLists = <div>{used.map((u) => <TariffLine key={u.scope} tariff={u.tariff} endsSoonDays={endsSoonDays} note={usedNote(u)} />)}</div>;
 
   return (
     <div className="flex flex-col gap-4">
@@ -109,7 +109,7 @@ export function TruckingTab({ customerId }: { customerId: string }) {
           }
         >
           {buy.length ? (
-            <div>{buy.map((t) => <TariffLine key={t.id} tariff={t} />)}</div>
+            <div>{buy.map((t) => <TariffLine key={t.id} tariff={t} endsSoonDays={endsSoonDays} />)}</div>
           ) : (
             <div className="text-[13px] text-slate-500">
               No buy tariff yet{canManage ? " — create one under Trucking → Tariffs → Buy" : ""}. Without one the haulier is not offered when pricing.

@@ -15562,6 +15562,16 @@ export namespace controllers {
 
         page: number
         pageSize: number
+        /**
+         * Whether the public holidays at the stops abroad were read: false, a pick-up or delivery on one is not flagged in
+         * Needs attention, and the list says the check was not made
+         */
+        stopDaysKnown: boolean
+
+        /**
+         * How many working days ahead the ADR and Express views look, as the list says it (lib/managersLimits SOON_WORKING_DAYS)
+         */
+        soonDays: number
     }
 
     export interface TruckingOrderCopyRequest {
@@ -16219,6 +16229,11 @@ export namespace controllers {
 
     export interface TruckingTariffListResponse {
         tariffs: interfaces.TariffListItem[]
+        /**
+         * A version that ends within so many days with no version right after it is said ("Ends soon"), as the managers and
+         * the bell are told of a list ending (lib/truckingBell LIST_WARN_DAYS)
+         */
+        endsSoonDays: number
     }
 
     export interface TruckingTariffResponse {
@@ -20078,6 +20093,11 @@ export namespace interfaces {
          * amount by the day's ČNB rate); null when the reader's decision is booked at once (a superadmin)
          */
         secondManagerAboveCzk: number | null
+        /**
+         * Whether the public holidays at its stops abroad were read: false, a pick-up or delivery on one is not flagged in its
+         * Needs attention, and the page says the check was not made (true with no stop abroad: nothing to read)
+         */
+        stopDaysKnown: boolean
         version: number
         /**
          * Newest first

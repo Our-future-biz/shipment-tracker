@@ -89,6 +89,10 @@ export function useConsignments(filters: ConsignmentListRequest = {}, { enabled 
     counts: query.data?.counts ?? null,
     /** The page listed and how many match over every page (Owl Council 3, T4: paged on the server, never capped). */
     paging: query.data ? { page: query.data.page, pageSize: query.data.pageSize, total: query.data.total } : null,
+    /** Whether the public holidays at the stops abroad were read; null before the answer is in */
+    stopDaysKnown: query.data ? query.data.stopDaysKnown : null,
+    /** How many working days ahead the ADR and Express views look, as the server judges them; null before the answer is in */
+    soonDays: query.data ? query.data.soonDays : null,
     isLoading: query.isLoading,
     isError: query.isError,
     error: query.error,

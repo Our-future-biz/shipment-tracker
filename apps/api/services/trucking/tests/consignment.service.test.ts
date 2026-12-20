@@ -1768,6 +1768,29 @@ describe("the job was deleted in Shipments", () => {
 });
 
 describe("list", () => {
+  it("says beside the list and on the page when the public holidays at the stops abroad could not be read, and how far ahead the ADR and Express views look (re-review of system-29)", async () => {
+    const { SOON_WORKING_DAYS } = await import("../lib/managersLimits");
+    const home = (await seed()).c;
+    const abroad = (await seed({ promisedDate: "2026-10-19", delivery: { ...stop({ city: "Bratislava", country: "SK" }), postcode: "81101", id: "s2", kind: "DELIVERY", actualArrival: null, actualDeparture: null } })).c;
+    expect(await consignmentService.list(user, {})).toMatchObject({ stopDaysKnown: true, soonDays: SOON_WORKING_DAYS });
+    expect(SOON_WORKING_DAYS).toBe(2);
+    vi.mocked(holidays._internalHolidaysNational).mockImplementation(async ({ country }) => {
+      if (country === "SK") throw new Error("down");
+      return { dates: [] };
+    });
+    try {
+      expect(await consignmentService.list(user, {})).toMatchObject({ stopDaysKnown: false, soonDays: 2 });
+      // Paged without a view, and narrowed to one job: the same.
+      expect(await consignmentService.list(user, { pageSize: 1, page: 2 })).toMatchObject({ stopDaysKnown: false });
+      expect((await consignmentService.get(user, abroad.id)).stopDaysKnown).toBe(false);
+      // A consignment with no stop abroad had nothing to read.
+      expect((await consignmentService.get(user, home.id)).stopDaysKnown).toBe(true);
+    } finally {
+      vi.mocked(holidays._internalHolidaysNational).mockResolvedValue({ dates: [] });
+    }
+    expect((await consignmentService.get(user, abroad.id)).stopDaysKnown).toBe(true);
+  });
+
   it("counts and filters the worklist views", async () => {
     await seed({ pickupDate: "2026-10-15" });
     // POD missing = delivered more than 2 working days ago: Monday's delivery is missing on Thursday, Wednesday's is not yet.

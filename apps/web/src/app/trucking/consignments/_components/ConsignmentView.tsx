@@ -17,7 +17,21 @@ import { useUrlParam } from "@/hooks/useUrlParam";
 import { btnDefault, btnPrimary } from "@/components/buttons";
 import { CARD, LABEL_TEXT, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
 import { LINK_BTN, LINK_BTN_PRIMARY } from "../../_lib/linkButtons";
-import { CONSIGNMENT_STATUS_CHIP, STAMP_LABELS, consignmentActions, haulierHitText, paperStopsText, consignmentLifecycle, jobCostsHref, reasonsBesideNotices, stampOf, statusRank, tripHref, type ActionState } from "../../_lib/consignments";
+import {
+  CONSIGNMENT_STATUS_CHIP,
+  STAMP_LABELS,
+  consignmentActions,
+  haulierHitText,
+  paperStopsText,
+  consignmentLifecycle,
+  jobCostsHref,
+  reasonsBesideNotices,
+  stampOf,
+  statusRank,
+  stopDaysUnreadText,
+  tripHref,
+  type ActionState,
+} from "../../_lib/consignments";
 import { CUSTOMER_NOT_TOLD_PREFIX, toTellText } from "../../_lib/customerTold";
 import { isExceptionOpen, offersHaulierExtra } from "../../_lib/exceptions";
 import { internalPriceShown } from "../../_lib/internalBilling";
@@ -359,6 +373,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
         {c.status !== "CANCELLED" && otherAttention.length > 0 && (
           <Alert className="mt-3" type="error" showIcon message="Needs attention" description={otherAttention.join(" · ")} />
         )}
+        {c.status !== "CANCELLED" && stopDaysUnreadText(c.stopDaysKnown) && <Alert className="mt-3" type="warning" showIcon message={stopDaysUnreadText(c.stopDaysKnown)} />}
         {c.customerToTell.length > 0 && (
           <Alert
             className="mt-3"

@@ -33,7 +33,8 @@ const VersionCell = ({ version }: { version: TariffVersionSummary | null }) => {
   );
 };
 
-const COLUMNS: AppGridColumn<TariffListItem>[] = [
+// The Status chip says "Ends soon" by the server's number of days, which comes with the list.
+const columnsFor = (endsSoonDays: number): AppGridColumn<TariffListItem>[] => [
   {
     key: "name",
     title: "Tariff",
@@ -80,10 +81,10 @@ const COLUMNS: AppGridColumn<TariffListItem>[] = [
   {
     key: "status",
     title: "Status",
-    text: (t) => tariffListStatus(t).label,
+    text: (t) => tariffListStatus(t, endsSoonDays).label,
     filterOptions: ["Active", "Ends soon", "Follows Standard", "Scheduled", "Draft only", "No valid version"],
     render: (_, t) => {
-      const s = tariffListStatus(t);
+      const s = tariffListStatus(t, endsSoonDays);
       return (
         <Tooltip title={s.hint} mouseEnterDelay={0.4}>
           <Pill tone={s.tone}>{s.label}</Pill>
@@ -101,7 +102,8 @@ export const TruckingTariffsTab = () => {
   const searchParams = useSearchParams();
   const { user } = useAuth();
   const createReason = managerOnlyReason(user, "create a tariff");
-  const { tariffs, isLoading, create, isCreating } = useTariffs();
+  const { tariffs, endsSoonDays, isLoading, create, isCreating } = useTariffs();
+  const columns = useMemo(() => columnsFor(endsSoonDays), [endsSoonDays]);
   const [createOpen, setCreateOpen] = useState(false);
 
   const setSide = (next: TariffSide) => {
@@ -129,7 +131,7 @@ export const TruckingTariffsTab = () => {
           </div>
         }
         searchPlaceholder="Search tariff, owner…"
-        columns={COLUMNS}
+        columns={columns}
         rows={rows}
         rowKey={(t) => t.id}
         loading={isLoading}
