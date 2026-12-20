@@ -101,12 +101,16 @@ class AccrualMonthService {
     }
   }
 
-  /** The daily job: last month, for every company that has not closed it by its 3rd working day. One that fails is tried again the next day. */
-  async closeDue(now = new Date(), missed: string[] = []): Promise<number> {
+  /**
+   * The daily job: last month, for every company that has not closed it by its 3rd working day. One that fails is added
+   * to `missed` and tried again the next day. Answers how many it closed, of how many companies it went through.
+   */
+  async closeDue(now = new Date(), missed: string[] = []): Promise<{ closed: number; companies: number }> {
     const today = businessDay(now);
     const about = accrualMonth(monthBefore(monthOf(today)), now);
     let closed = 0;
-    for (const companyId of await accrualMonthRepository.companiesToClose(about.month, about.to)) {
+    const companies = await accrualMonthRepository.companiesToClose(about.month, about.to);
+    for (const companyId of companies) {
       try {
         if (today < accrualClosesOn(about.month, await czHolidays(companyId, about.to, addDays(about.to, 20)))) continue;
         if (await this.store(companyId, about, await this.live(companyId, about.to, await serviceActor(companyId)), { name: CLOSED_BY_APP, userId: null })) closed++;
@@ -115,7 +119,7 @@ class AccrualMonthService {
         missed.push(companyId);
       }
     }
-    return closed;
+    return { closed, companies: companies.length };
   }
 
   /** The month's list as an Excel workbook: what was stored once it is closed, else what it is now. */

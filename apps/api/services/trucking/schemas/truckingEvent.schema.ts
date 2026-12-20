@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { pgTable, text, uuid, jsonb, timestamp, index } from "drizzle-orm/pg-core";
-import { tenantColumns, tenantIndex } from "../../../lib/db/defaults";
+import { tenantColumns } from "../../../lib/db/defaults";
 
 export type TruckingEventKind =
   | "settings_updated"
@@ -155,7 +155,8 @@ export const truckingEventTable = pgTable(
     payload: jsonb("payload").$type<TruckingEventPayload>().notNull(),
   },
   (table) => [
-    tenantIndex("trucking_event", table),
+    // No tenantIndex (company_id alone): trucking_event_company_at_idx below leads with company_id and serves every
+    // query it would, and on this append-only table each index is one more write per event.
     index("trucking_event_customer_idx").on(table.companyId, table.customerId, table.at.desc()),
     index("trucking_event_consignment_idx").on(table.consignmentId, table.at.desc()),
     index("trucking_event_trip_idx").on(table.tripId, table.at.desc()),

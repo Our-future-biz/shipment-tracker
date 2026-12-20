@@ -7,8 +7,10 @@ import { runWatched } from "../services/jobWatch.service";
 export const _cronTruckingAccrualMonth = api({ expose: false, method: "POST", path: "/trucking/cron/accrual-month" }, async (): Promise<void> => {
   await runWatched("accrual", async () => {
     const missed: string[] = [];
-    const closed = await accrualMonthService.closeDue(new Date(), missed);
+    const { closed, companies } = await accrualMonthService.closeDue(new Date(), missed);
     if (closed) log.info("trucking: haulier accruals closed", { companies: closed });
-    if (missed.length) throw new Error(`not closed for ${missed.length} of the companies`);
+    // A company missed is told to that company alone (jobWatch); none of them done is no run at all.
+    if (missed.length && missed.length >= companies) throw new Error(`not closed for any of the companies (${companies})`);
+    return missed;
   });
 });

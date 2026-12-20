@@ -54,6 +54,8 @@ const withoutContacts = (r: ContactRow): ContactRow => ({
  * with Trucking data (the daily job) - and records each company's run in its own table (trucking_retention_run), so a
  * company that never saved its settings has its run too. Every read and write is the
  * company's own. In the daily job a company that fails is logged, added to `missed`, and the next one is cleared all the same.
+ * One whose claims were not read has the rest cleared, but its bookings wait: that is no run of it, so none is recorded
+ * (its Settings keep the last full run) and it is missed.
  */
 export async function clearPersonalData(now: Date = new Date(), only: string | null = null, by = "the daily job", missed: string[] = []): Promise<Map<string, RetentionRun>> {
   const cut = monthsBefore(now, CONTACTS_KEPT_MONTHS);
@@ -61,8 +63,9 @@ export async function clearPersonalData(now: Date = new Date(), only: string | n
   const runs = new Map<string, RetentionRun>();
   for (const companyId of only ? [only] : await retentionRepository.companiesWithData()) {
     const n = zero();
+    let heldJobs: string[] | null = null;
     try {
-      const heldJobs = await jobsWithClaims(companyId, await retentionRepository.jobsToClear(companyId, cut, keepSince), keepSince).catch((err: unknown) => {
+      heldJobs = await jobsWithClaims(companyId, await retentionRepository.jobsToClear(companyId, cut, keepSince), keepSince).catch((err: unknown) => {
         if (only) throw APIError.unavailable("The claims of the jobs could not be read, so nothing was cleared: try again later");
         log.warn(err, "trucking retention: the claims were not read, the bookings wait for the next run", { companyId });
         missed.push(companyId);
@@ -132,6 +135,10 @@ export async function clearPersonalData(now: Date = new Date(), only: string | n
       if (only) throw err;
       log.error(err, "trucking retention: a company's personal data could not be cleared", { companyId, ...n });
       missed.push(companyId);
+      continue;
+    }
+    if (!heldJobs) {
+      log.warn("trucking retention: the run is not recorded, the bookings were not cleared", { companyId, ...n });
       continue;
     }
     const run: RetentionRun = { at: now.toISOString(), by, ...n };

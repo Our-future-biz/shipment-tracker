@@ -58,13 +58,15 @@ describe("Close month", () => {
 describe("the app", () => {
   it("closes last month on its 3rd working day, not before; one company that fails does not stop the next", async () => {
     // 1 January is a holiday and 2-3 a weekend: working days are the 4th, 5th and 6th.
-    expect(await accrualMonthService.closeDue(new Date("2027-01-05T19:00:00Z"))).toBe(0);
+    expect(await accrualMonthService.closeDue(new Date("2027-01-05T19:00:00Z"))).toMatchObject({ closed: 0 });
     months.companiesToClose.mockResolvedValue(["bad", "c1"]);
     reports.accrualSources.mockImplementation(async (company: string) => {
       if (company === "bad") throw new Error("down");
       return [source()];
     });
-    expect(await accrualMonthService.closeDue(new Date("2027-01-06T19:00:00Z"))).toBe(1);
+    const missed: string[] = [];
+    expect(await accrualMonthService.closeDue(new Date("2027-01-06T19:00:00Z"), missed)).toEqual({ closed: 1, companies: 2 });
+    expect(missed).toEqual(["bad"]);
     expect(stored()).toMatchObject({ companyId: "c1", month: "2026-12", closedBy: "the app", closedByUserId: null });
   });
 });

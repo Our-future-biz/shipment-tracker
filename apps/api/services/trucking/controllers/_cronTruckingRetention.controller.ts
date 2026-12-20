@@ -13,7 +13,9 @@ export const _cronTruckingRetention = api(
       const runs = await clearPersonalData(undefined, undefined, undefined, missed);
       const total = [...runs.values()].reduce((n, r) => n + r.consignments + r.trips + r.events + r.sessions, 0);
       if (total) log.info("trucking retention: personal data removed", { companies: runs.size, total });
-      if (missed.length) throw new Error(`not done for ${new Set(missed).size} of the companies`);
+      // A company missed is told to that company alone (jobWatch); none of them done is no run at all.
+      if (missed.length && !runs.size) throw new Error(`not done for any of the companies (${new Set(missed).size})`);
+      return missed;
     });
   },
 );

@@ -116,4 +116,12 @@ describe("a scheduled job that stopped", () => {
     expect(stuckJobText(job)).toBe("The daily VAT register check has stopped: it has not finished a run yet. Until it runs again, the hauliers we owe are not checked before they are paid.");
     expect(stuckJobText({ ...job, lastOkAt: "2026-12-17T03:30:00.000Z" })).toContain("the last good run was 17.12.2026 04:30.");
   });
+
+  it("that runs for the other companies but not this one is told as this company's, not as stopped", () => {
+    const job = { key: "retention", name: "The daily removal of old personal data", means: "contacts and drivers stay longer than the promised 12 months", lastOkAt: "2026-12-17T03:30:00.000Z", thisCompanyOnly: true };
+    expect(stuckJobText(job)).toBe(
+      "The daily removal of old personal data has not been done for this company: the last run that did it was 17.12.2026 04:30. Until it is, contacts and drivers stay longer than the promised 12 months.",
+    );
+    expect(stuckJobText({ ...job, lastOkAt: null })).toContain("has not been done for this company: no run has done it yet.");
+  });
 });

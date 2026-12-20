@@ -226,6 +226,8 @@ describe("the scheduled jobs (Owl Council 4, K35)", () => {
     const stuck = [{ key: "vat", name: "The daily VAT register check", means: "x", lastOkAt: null }];
     vi.mocked(readStuckJobs).mockResolvedValueOnce(stuck).mockRejectedValueOnce(new Error("down"));
     expect((await read()).stuckJobs).toEqual(stuck);
+    // With the jobs that went without this company: its own, never another's.
+    expect(readStuckJobs).toHaveBeenCalledWith("c1", expect.any(Date));
     expect(await read()).toMatchObject({ stuckJobs: null, notKnown: ["whether the scheduled jobs run"] });
   });
 });

@@ -29,4 +29,9 @@ export const jobRunRepository = {
     const rows = await db.update(r).set({ toldAt: at }).where(and(eq(r.job, job), isNull(r.toldAt))).returning({ job: r.job });
     return rows.length > 0;
   },
+
+  /** Gives the claim back when nobody could be told, so the next run tells again. */
+  async untell(job: WatchedJob): Promise<void> {
+    await db.update(r).set({ toldAt: null }).where(eq(r.job, job));
+  },
 };

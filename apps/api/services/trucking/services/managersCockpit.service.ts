@@ -136,7 +136,7 @@ class TruckingManagersCockpitService {
       };
     });
     const setupToDo = await part(NOT_READ.setup, notKnown, async () => (await goChecklistOf(companyId, now)).items.filter((i) => i.state === "todo").map((i) => i.title));
-    const stuckJobs = await part(NOT_READ.jobs, notKnown, () => readStuckJobs(now));
+    const stuckJobs = await part(NOT_READ.jobs, notKnown, () => readStuckJobs(companyId, now));
     const audit = await part(NOT_READ.audit, notKnown, () => truckingManagersAuditService.line(companyId, now));
 
     return {

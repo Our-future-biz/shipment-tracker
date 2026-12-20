@@ -268,6 +268,11 @@ export interface TruckingStuckJob {
   means: string;
   /** Its last good run (ISO); null when it never finished one */
   lastOkAt: string | null;
+  /**
+   * True when the job runs for the other companies and only this company's part is not done (a failure of its own):
+   * `lastOkAt` is then the last run that did it, as far as is known
+   */
+  thisCompanyOnly?: boolean;
 }
 
 export interface TruckingManagersCockpit {

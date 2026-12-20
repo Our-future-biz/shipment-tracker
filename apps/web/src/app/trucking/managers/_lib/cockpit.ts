@@ -112,9 +112,14 @@ const LISTS: readonly { key: ListTile; label: LimitText; hint: LimitText }[] = [
 
 export const listTiles = (limits?: Limits | null): { key: ListTile; label: string; hint: string }[] => LISTS.map(({ key, label, hint }) => ({ key, label: limitText(label, limits), hint: limitText(hint, limits) }));
 
-/** "The daily VAT register check has stopped: the last good run was 17.12.2026 04:30. Until it runs again, …" */
+/**
+ * "The daily VAT register check has stopped: the last good run was 17.12.2026 04:30. Until it runs again, …" - or, for a
+ * job that runs for the other companies but went without this one, "… has not been done for this company: …".
+ */
 export const stuckJobText = (j: TruckingStuckJob): string =>
-  `${j.name} has stopped: ${j.lastOkAt ? `the last good run was ${businessDateTime(j.lastOkAt)}` : "it has not finished a run yet"}. Until it runs again, ${j.means}.`;
+  j.thisCompanyOnly
+    ? `${j.name} has not been done for this company: ${j.lastOkAt ? `the last run that did it was ${businessDateTime(j.lastOkAt)}` : "no run has done it yet"}. Until it is, ${j.means}.`
+    : `${j.name} has stopped: ${j.lastOkAt ? `the last good run was ${businessDateTime(j.lastOkAt)}` : "it has not finished a run yet"}. Until it runs again, ${j.means}.`;
 
 /** The Consignments list at a view, of the scope the page shows. */
 export const listHref = (view: ConsignmentView, scope: TruckingCockpitScope | null): string => `/trucking?view=${view}${scope ? `&scope=${scope}` : ""}`;

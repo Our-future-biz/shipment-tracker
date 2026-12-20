@@ -29,3 +29,17 @@ export const stuckJobs = (runs: readonly JobRun[], now: Date): TruckingStuckJob[
     if (!run || now.getTime() - (run.lastOkAt ?? run.watchedSince).getTime() < WATCHED_JOBS[key].lateAfterMs) return [];
     return [{ key, name: WATCHED_JOBS[key].name, means: WATCHED_JOBS[key].means, lastOkAt: run.lastOkAt?.toISOString() ?? null }];
   });
+
+/** A company a daily job went without, since `missedSince`; `lastOkAt`: the job's last good run before that. */
+export interface JobMiss {
+  job: WatchedJob;
+  missedSince: Date;
+  lastOkAt: Date | null;
+}
+
+/**
+ * The jobs that run but went without one company for as long as a stopped job is late (the same rule: two runs missed):
+ * told to that company alone. Only one company's misses at a time.
+ */
+export const missedJobs = (misses: readonly JobMiss[], now: Date): TruckingStuckJob[] =>
+  stuckJobs(misses.map((m) => ({ job: m.job, watchedSince: m.missedSince, lastOkAt: m.lastOkAt })), now).map((j) => ({ ...j, thisCompanyOnly: true }));
