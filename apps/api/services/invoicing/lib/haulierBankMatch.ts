@@ -260,8 +260,10 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, eve
   const texts = [entry.message, entry.endToEndId].filter(Boolean);
   const account = normaliseBankAccount(entry.counterpartyAccount);
   const payee = plainName(entry.counterpartyName);
-  // The hauliers the account paid is theirs, as their documents give it: a haulier with two accounts is one payee.
-  const accountOf = new Set(account ? (docs.byAccount.get(account) ?? []).map((at) => docs.rest[at]!.doc.haulierCustomerId) : []);
+  // The haulier the account paid is theirs, as their documents give it: a haulier with two accounts is one payee. An
+  // account the documents give to two hauliers or more (a factoring company's, two companies of one owner) is no one's own.
+  const accountHauliers = new Set(account ? (docs.byAccount.get(account) ?? []).map((at) => docs.rest[at]!.doc.haulierCustomerId) : []);
+  const accountOf = accountHauliers.size === 1 ? accountHauliers : new Set<string>();
   const candidates: HaulierCandidate[] = [];
   const named = new Set<string>();
   // Not approved, or noted as paid already: those the payment names, and those only its payee and amount point at.

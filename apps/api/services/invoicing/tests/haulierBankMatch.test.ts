@@ -204,6 +204,21 @@ describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => 
     expect(match({ ...pay, counterpartyName: "Beta Cargo" }, a, c)).toMatchObject({ state: "waiting", fromBank: [] });
   });
 
+  // Round 3 re-check (scratch-rr2/sharedAccount.ts): an account two hauliers are paid to (a factoring company's, or two
+  // companies of one owner) is neither haulier's own, so it does not make the payment the other haulier's.
+  it("does not take an account two hauliers are paid to for either haulier's own", () => {
+    const [accX, accShared] = ["19-2000145399/0800", "2000145399/0800"];
+    // X's 2026/0400 was paid in March to X's own account; X's 2026/0612 is paid to the shared account, as Y's invoices are.
+    const xOld = doc({ id: "X-A", invoiceNumber: "2026/0400", haulierCustomerId: "hx", haulierName: "Xaver Trans", bankAccount: accX, state: "from_bank", paidOn: "2026-03-10", bankEntryId: "E-march", paidFrom: "Bank statement march.xml" });
+    const xOther = doc({ id: "X-C", invoiceNumber: "2026/0612", haulierCustomerId: "hx", haulierName: "Xaver Trans", bankAccount: accShared, issueDate: "2026-11-20", dueDate: "2026-12-20", totalGross: 7000 });
+    const y = doc({ id: "Y", invoiceNumber: "FV 2026/0400", haulierCustomerId: "hy", haulierName: "Ypsilon Cargo", bankAccount: accShared, issueDate: "2026-11-25", dueDate: "2026-12-09", totalGross: 15_400 });
+    // December: Y's own FV 2026/0400 paid to the shared account, under the factoring company's name.
+    const pay = out({ id: "E-dec", amount: 15_400, day: "2026-12-07", counterpartyAccount: accShared, counterpartyName: "Factoring a.s.", variableSymbol: "20260400", message: "FV2026/0400" });
+    expect(match(pay, xOld, y, xOther)).toMatchObject({ state: "waiting", suggested: ["Y"], fromBank: [] });
+    // An account only X is paid to stays X's own: the same payment there is X's invoice paid again.
+    expect(match(pay, xOld, xOther)).toMatchObject({ state: "from_bank", fromBank: [{ id: "X-A" }] });
+  });
+
   it("asks Trucking by what the payments name, bounded by the payments, not by the length of their texts (re-review 2 of system-29)", () => {
     expect(textNumbers(["uhrada FV2026/0400, diky"])).toEqual(["20260400"]);
     // A number written apart is read from the text without its spaces.
