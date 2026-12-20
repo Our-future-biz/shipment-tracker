@@ -518,7 +518,8 @@ class ExceptionService {
    * places. Redeliver on a day: the promised day moves with it when it is later, so the first promise is kept, the job
    * learns the day and the customer is to be told. Back to the sender: a full truck is turned round at once
    * (returnToSender); LTL goods are only noted, as Trucking plans no run back. Store at our warehouse: noted. Said again,
-   * it replaces the last one, which stays in the history; a truck turned round first has its return undone.
+   * it replaces the last one, which stays in the history. While a full truck is turned round only RETURN may be said
+   * again: any other step is refused until a manager undoes the return (consignmentService.undoReturn), which clears the step.
    */
   async setNextStep(actor: Actor, id: string, input: { step?: unknown; day?: unknown; note?: unknown; cause?: unknown }): Promise<DeliveryException> {
     const companyId = actor.companyID;

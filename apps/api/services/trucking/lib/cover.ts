@@ -52,7 +52,6 @@ export function tripCover(goods: readonly Money[], limit: Money, eurRate: number
 
 const czk = (n: number) => `${Math.round(n).toLocaleString("en-GB")} CZK`;
 
-/** Why the order is held for the cover; null when it may go. */
 /** Who booked the goods or planned the truck releases them above the cover to nobody: another manager does (Owl Council 4, K19). */
 export const OWN_COVER = "You booked these goods or planned this trip: another manager releases them above the haulier's cover";
 
@@ -62,6 +61,7 @@ export function ownCoverRefusal(role: string, userId: string, trip: { createdByU
   return trip.createdByUserId === userId || carried.some((c) => c.createdByUserId === userId) ? OWN_COVER : null;
 }
 
+/** Why the order is held for the cover; null when it may go. */
 export function coverRefusal(c: TripCover, haulierName: string): string | null {
   if (c.released) return null;
   // Test Council S10-06: it said "or a manager releases the order", and the release was refused for the same missing rate.
