@@ -13,6 +13,7 @@ import { formatDate, businessDateTime } from "@/lib/date";
 import { btnDefault, btnPrimary } from "@/components/buttons";
 import { TRIP_CANCEL_CAUSE_LABEL, TRIP_STATUS_CHIP, tripCancelState, tripHref, type ActionState, type ConsignmentActions } from "../../_lib/consignments";
 import { TERMS } from "../../_lib/glossary";
+import { tripPriceState } from "../../_lib/planning";
 import { orderStateText } from "../../_lib/trips";
 import { formatMoney, versionLabel } from "../../_lib/tariffs";
 import { HaulierIssueList } from "../../_components/HaulierIssueList";
@@ -81,6 +82,8 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
   const sent = !!order?.sentAt;
   // Any dispatcher swaps the haulier or cancels before the pick-up, with the reason and why (Owl Council 3, D7).
   const cancelState = tripCancelState(trip);
+
+  const priceState = tripPriceState(trip, manager);
 
   const orderState = orderStateText(order, businessDateTime);
 
@@ -198,7 +201,7 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
         </div>
       </SectionCard>
 
-      <SectionCard title="Buy price">
+      <SectionCard title="Buy price" extra={priceState && <ActionButton state={priceState} label="Change price…" onClick={() => onDialog("price")} />}>
         {trip.buy ? <PriceSnapshotTable price={trip.buy} /> : <p className="m-0 text-[13px] text-slate-500">No buy price.</p>}
         {/* Paid on top of the price (waiting time, a second delivery): the haulier's invoice is matched against price + these.
             The total is the server's (chargedPrice): it also holds a return's charge, and a cancelled trip pays its cancellation charge only. */}

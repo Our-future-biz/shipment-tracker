@@ -10,8 +10,9 @@ import { TruckingTextModal } from "../../_components/TruckingTextModal";
 import { TransportOrderModal } from "./TransportOrderModal";
 import { TripCancelModal } from "./TripCancelModal";
 import { TripChargesModal } from "./TripChargesModal";
+import { TripPriceModal } from "./TripPriceModal";
 
-export type TripDialog = "print" | "send" | "confirm" | "cancel" | "swap" | "coverRelease" | "charges" | null;
+export type TripDialog = "print" | "send" | "confirm" | "cancel" | "swap" | "coverRelease" | "charges" | "price" | null;
 
 interface TripDialogsProps {
   trip: TripDetail;
@@ -26,7 +27,7 @@ interface TripDialogsProps {
 export const TripDialogs = ({ trip, dialog, onClose, onSwapped }: TripDialogsProps) => {
   const toast = useToast();
   const { user } = useAuth();
-  const { print, send, confirm, cancel, releaseCover, setCharges } = useTrip(trip.id);
+  const { print, send, confirm, cancel, releaseCover, setCharges, reprice } = useTrip(trip.id);
   const reportAndRethrow = (what: string) => (e: unknown) => {
     toast.error(`${what}: ${apiErrorMessage(e)}`);
     throw e;
@@ -87,6 +88,10 @@ export const TripDialogs = ({ trip, dialog, onClose, onSwapped }: TripDialogsPro
         }
       />
     );
+  }
+  if (dialog === "price") {
+    // The dialog shows a refusal itself, beside what was typed.
+    return <TripPriceModal trip={trip} onClose={onClose} onSave={(req) => reprice(req).then(() => toast.success(`Price of ${trip.ref} changed`))} />;
   }
   if (dialog === "cancel" || dialog === "swap") {
     const swap = dialog === "swap";

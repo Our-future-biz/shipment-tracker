@@ -168,7 +168,8 @@ export const TruckingReadme = () => (
         </li>
         <li>
           <b>Cost</b>: a trip&apos;s buy price is shared over its legs by the haulier&apos;s {TERMS.costSplit.toLowerCase()} (chargeable weight unless set
-          otherwise), exact to the cent, and shared again when legs or the price change; each job gets one buying line per trip (&quot;pick-up run share, 3 of
+          otherwise), exact to the cent, and shared again when legs or the price change (<b>Change price…</b> on the trip&apos;s page; once the order went out
+          only a manager, with a reason, and never once the trip is on a haulier invoice); each job gets one buying line per trip (&quot;pick-up run share, 3 of
           18 consignments&quot;).
         </li>
       </ul>

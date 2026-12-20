@@ -9,7 +9,7 @@ import { HINT } from "@/styles/ui";
 import type { ConsignmentDetail, Leg, LegPartnerRequest } from "@/hooks/useTruckingConsignments";
 import { formatPsc } from "../../_lib/hauliers";
 import { TERMS } from "../../_lib/glossary";
-import { depotSites, emptyPriceForm, partnerChangeReasonAsked, partnerChangeReasonProblem, priceInput, priceProblems, type PriceForm } from "../../_lib/planning";
+import { depotSites, partnerChangeReasonAsked, partnerChangeReasonProblem, priceFormOf, priceInput, priceProblems, type PriceForm } from "../../_lib/planning";
 import { formatMoney } from "../../_lib/tariffs";
 import { sentence } from "../../_lib/format";
 import { TruckingField } from "../../_components/TruckingField";
@@ -39,9 +39,7 @@ export const PartnerLegModal = ({ c, leg, priceOnly = false, onClose, onSave }: 
   const [haulierId, setHaulierId] = useState<string | null>(leg.haulierCustomerId ?? c.partnerHaulierCustomerId);
   // A partner already set with no depot collects at our warehouse.
   const [depot, setDepot] = useState<string | null>(leg.depotSiteId ?? (leg.haulierCustomerId ? AT_HUB : null));
-  const [price, setPrice] = useState<PriceForm>(() =>
-    leg.buy?.source === "MANUAL" ? { source: "MANUAL", total: leg.buy.total, currency: leg.buy.currency, reason: leg.buy.overrideReason ?? "" } : emptyPriceForm(),
-  );
+  const [price, setPrice] = useState<PriceForm>(() => priceFormOf(leg.buy));
   const [busy, setBusy] = useState(false);
   // The 0-star partner the user said to use anyway is for one pick: picking another partner and coming back asks again (TC-0527).
   const [confirmation, setConfirmation] = useState<PickConfirmation>({ pick: haulierId, confirmedFor: null });

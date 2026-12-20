@@ -3,7 +3,7 @@ import type { ConsignmentDetail, LtlTripKind, PlanningLeg, PlanningTrip, TripDet
 import type { Tone } from "@/components/Badge";
 import { dropHouse, fillTone, moveHouse } from "@/app/warehouse/_lib/containerPlan";
 import { formatDate } from "@/lib/date";
-import { orderConfirmed, orderStopsText } from "./consignments";
+import { orderConfirmed, orderStopsText, type ActionState } from "./consignments";
 import { TERMS } from "./glossary";
 import { formatQty } from "./tariffs";
 import { round2 } from "@/lib/money";
@@ -317,6 +317,32 @@ export function priceProblems(p: PriceForm): string[] {
 export const priceInput = (p: PriceForm): { source: "TARIFF" } | { source: "MANUAL"; total: number; currency: "CZK" | "EUR"; reason: string } =>
   p.source === "TARIFF" ? { source: "TARIFF" } : { source: "MANUAL", total: p.total ?? 0, currency: p.currency, reason: p.reason.trim() };
 
+/** The form a stored buy price opens with: an agreed one as it stands, else the tariff. */
+export const priceFormOf = (buy: { source: string; total: number; currency: "CZK" | "EUR"; overrideReason?: string | null } | null): PriceForm =>
+  buy?.source === "MANUAL" ? { source: "MANUAL", total: buy.total, currency: buy.currency, reason: buy.overrideReason ?? "" } : emptyPriceForm();
+
+/** What a change after the haulier was given the price needs: `given` is who has it ("the order went out"). */
+const lateChangeProblem = (reason: string, given: string): string | null => {
+  const n = reason.trim().length;
+  if (n < 3) return `Say why it changes after ${given} (at least 3 characters)`;
+  if (n > 500) return "Keep the reason to 500 characters";
+  return null;
+};
+
+type PricedTrip = { kind: string; status: string; transportOrder: { sentAt: string | null } | null };
+
+/** Whether a trip's price change needs a manager and a reason: its transport order went out (the server's buy-price lock). */
+export const tripPriceReasonAsked = (trip: Pick<PricedTrip, "transportOrder">): boolean => !!trip.transportOrder?.sentAt;
+
+export const tripPriceReasonProblem = (reason: string): string | null => lateChangeProblem(reason, "the order went out");
+
+/** Whether this user may change a trip's buy price now; null where it never can (an FTL trip's is set when planned, a cancelled one's is past). */
+export function tripPriceState(trip: PricedTrip, manager: boolean): ActionState | null {
+  if (trip.kind === "FTL" || trip.status === "CANCELLED") return null;
+  if (tripPriceReasonAsked(trip) && !manager) return { allowed: false, reason: "The order went out to the haulier: only a manager can change its price, with a reason" };
+  return { allowed: true, reason: "" };
+}
+
 /**
  * A partner delivery's price changes after the partner was given it (it is in the partner's portal) only by a
  * manager, with a reason of its own - sent as `reason`, not the agreed price's "why not the tariff" (the server's
@@ -325,12 +351,7 @@ export const priceInput = (p: PriceForm): { source: "TARIFF" } | { source: "MANU
 export const partnerChangeReasonAsked = (leg: { buy: unknown; status: string }): boolean => !!leg.buy && leg.status !== "OPEN";
 
 /** What the reason for a change after the partner was given it still needs; null when it is fine. */
-export function partnerChangeReasonProblem(reason: string): string | null {
-  const n = reason.trim().length;
-  if (n < 3) return "Say why it changes after the partner was given it (at least 3 characters)";
-  if (n > 500) return "Keep the reason to 500 characters";
-  return null;
-}
+export const partnerChangeReasonProblem = (reason: string): string | null => lateChangeProblem(reason, "the partner was given it");
 
 /** A partner's sites that can be its depot: delivery sites (or both). */
 export const depotSites = <T extends { kind: string }>(sites: readonly T[]) => sites.filter((s) => s.kind === "delivery" || s.kind === "both");

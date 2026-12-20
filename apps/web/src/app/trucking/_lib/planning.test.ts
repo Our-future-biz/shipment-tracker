@@ -15,8 +15,12 @@ import {
   orderChanged,
   partnerChangeReasonAsked,
   partnerChangeReasonProblem,
+  priceFormOf,
   priceInput,
   priceProblems,
+  tripPriceReasonAsked,
+  tripPriceReasonProblem,
+  tripPriceState,
   projectedFill,
   stopDeadline,
   promisedText,
@@ -348,5 +352,39 @@ describe("a partner delivery changed after the partner was given it (T8a)", () =
     expect(partnerChangeReasonProblem(" ab ")).toMatch(/at least 3/);
     expect(partnerChangeReasonProblem("x".repeat(501))).toMatch(/500/);
     expect(partnerChangeReasonProblem("waiting time agreed")).toBeNull();
+  });
+});
+
+describe("an LTL trip's buy price changed (S29-0653)", () => {
+  const trip = (extra: { kind?: string; status?: string; sentAt?: string | null } = {}) => ({
+    kind: extra.kind ?? "PICKUP_RUN",
+    status: extra.status ?? "ORDERED",
+    transportOrder: { sentAt: extra.sentAt === undefined ? "2026-12-18T08:00:00Z" : extra.sentAt },
+  });
+
+  it("is anyone's until the order went out, then only a manager's", () => {
+    expect(tripPriceState({ ...trip(), transportOrder: null }, false)).toMatchObject({ allowed: true });
+    expect(tripPriceState(trip({ sentAt: null }), false)).toMatchObject({ allowed: true });
+    expect(tripPriceState(trip(), true)).toMatchObject({ allowed: true });
+    expect(tripPriceState(trip(), false)).toMatchObject({ allowed: false, reason: expect.stringMatching(/only a manager/) });
+  });
+
+  it("is not offered on an FTL or a cancelled trip", () => {
+    expect(tripPriceState(trip({ kind: "FTL" }), true)).toBeNull();
+    expect(tripPriceState(trip({ status: "CANCELLED" }), true)).toBeNull();
+  });
+
+  it("asks why once the order went out, in 3 to 500 characters", () => {
+    expect(tripPriceReasonAsked(trip({ sentAt: null }))).toBe(false);
+    expect(tripPriceReasonAsked(trip())).toBe(true);
+    expect(tripPriceReasonProblem(" ab ")).toMatch(/after the order went out/);
+    expect(tripPriceReasonProblem("x".repeat(501))).toMatch(/500/);
+    expect(tripPriceReasonProblem("waiting agreed")).toBeNull();
+  });
+
+  it("opens with the agreed price as it stands, else the tariff", () => {
+    expect(priceFormOf({ source: "MANUAL", total: 900, currency: "EUR", overrideReason: "agreed by phone" })).toEqual({ source: "MANUAL", total: 900, currency: "EUR", reason: "agreed by phone" });
+    expect(priceFormOf({ source: "TARIFF", total: 900, currency: "EUR", overrideReason: null })).toEqual(emptyPriceForm());
+    expect(priceFormOf(null)).toEqual(emptyPriceForm());
   });
 });
