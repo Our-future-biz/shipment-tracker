@@ -352,6 +352,27 @@ describe("a notice given too late", () => {
     expect(claims.updateClaim).not.toHaveBeenCalled();
   });
 
+  // Review of system-29: "Late in Trucking? Insurer knows" recorded a late notice on a claim that was never late.
+  it("on a claim in time by the job's deadline, only for Trucking's count on a road job - and the history says so", async () => {
+    const inTime = { ...late, noticeDate: "2026-11-10" };
+    claims.findClaim.mockResolvedValue(inTime);
+    const confirm = () => claimService.confirmLateNotice(manager, SHIPMENT, CLAIM, AS_SHOWN);
+    // A sea job: nobody counts it late anywhere.
+    await expect(confirm()).rejects.toMatchObject({ code: "failed_precondition", message: "This claim was notified in time: there is no late notice to confirm" });
+    // A road job with the time limits off: neither does Trucking.
+    jobs.getByIdForCompany.mockResolvedValue({ ...job, freightMode: "Road Freight" });
+    limits.of.mockResolvedValue(TIME_LIMITS_OFF);
+    await expect(confirm()).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(claims.updateClaim).not.toHaveBeenCalled();
+    // A road job with them on: Trucking counts from each consignment's own delivery, which the job does not know.
+    limits.of.mockResolvedValue({ enabled: true, limits: GENERAL_PRACTICE });
+    await confirm();
+    expect(written()).toEqual({ lateNoticeConfirmedAt: expect.any(Date), lateNoticeConfirmedBy: "eva@firma.cz" });
+    const line = lines().find((l) => l.field === "claimLateNotice")!.newValue as string;
+    expect(line).toMatch(/: notified 2026-11-10, in time by the job's deadline \d{4}-\d{2}-\d{2}; confirmed for Trucking's notice deadline, counted from each consignment's own delivery; the insurer knows since 2026-11-21$/);
+    expect(line).not.toMatch(/notified late/);
+  });
+
   it("asks for the confirmation again when the day changes, and only then", async () => {
     claims.findClaim.mockResolvedValue({ ...late, lateNoticeConfirmedAt: new Date(), lateNoticeConfirmedBy: "eva@firma.cz" });
     await claimService.update(manager, SHIPMENT, CLAIM, { noticeDate: "2026-11-20", note: "Wet" });

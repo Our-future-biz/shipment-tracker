@@ -317,6 +317,16 @@ const statusLine = (claim: Parameters<typeof claimWords>[0], before: AnyClaimSta
   newValue: `${claimWords(claim)}: ${claimStatusWords(after, who)}`,
 });
 
+/**
+ * The history line of a late notice a manager confirmed (Owl Council 4, K26). `lateHere`: late by the job's own deadline;
+ * otherwise it is confirmed for Trucking's, which the job does not know - said so, not as a notice that was late here.
+ */
+function lateNoticeConfirmedWords(claim: string, c: Pick<ShipmentClaimRecord, "noticeDate" | "insurerNotifiedOn">, noticeBy: string | null, lateHere: boolean): string {
+  const insurer = `the insurer knows since ${c.insurerNotifiedOn}`;
+  if (lateHere) return `${claim}: notified ${c.noticeDate}${noticeBy ? `, deadline ${noticeBy}` : ""}; ${insurer}`;
+  return `${claim}: notified ${c.noticeDate}${noticeBy ? `, in time by the job's deadline ${noticeBy}` : ""}; confirmed for Trucking's notice deadline, counted from each consignment's own delivery; ${insurer}`;
+}
+
 class ClaimService {
   /** The job's deadlines for its cargo claims, while the time limits are on. */
   private deadlines(shipment: ShipmentRecord, limits: ClaimTimeLimits) {
@@ -428,25 +438,29 @@ class ClaimService {
 
   /**
    * A manager confirms that the insurer knows the carrier was notified after the deadline (Owl Council 4, K26): the claim
-   * leaves the managers' pages. The day the insurer was told must be on the claim. `expectedUpdatedAt`: the claim as shown.
+   * leaves the managers' pages. The day the insurer was told must be on the claim, and the notice late by the job's own
+   * deadline - or, on a road job, possibly by Trucking's only. `expectedUpdatedAt`: the claim as shown.
    */
   async confirmLateNotice(actor: Actor, shipmentId: string, id: string, expectedUpdatedAt: string): Promise<ShipmentClaimView> {
     if (!isDetailsManager(actor.role)) throw APIError.permissionDenied("Only a manager confirms that the insurer knows of a late notice");
     const shipment = await liveShipment(shipmentId, actor.companyID);
-    const deadlines = this.deadlines(shipment, await claimTimeLimitsService.of(actor.companyID));
+    const limits = await claimTimeLimitsService.of(actor.companyID);
+    const deadlines = this.deadlines(shipment, limits);
     const by = await userEmailOf(actor.userID);
     const row = await shipmentClaimRepository.inTransaction(async (tx) => {
       const claim = isUuid(id) ? await shipmentClaimRepository.findClaim(id, shipmentId, actor.companyID, tx, true) : null;
       if (!claim || claim.kind !== "cargo") throw APIError.notFound("Claim not found");
       if (iso(claim.updatedAt) !== expectedUpdatedAt) throw APIError.aborted(CLAIM_CHANGED_MEANWHILE);
-      // Not judged by the job's own deadline: Trucking counts it from each consignment's delivery, so it can be late there only.
       if (!isOpenClaim(claim.kind, claim.status) || !claim.noticeDate || claim.lateNoticeConfirmedAt) throw APIError.failedPrecondition("This claim has no late notice to confirm");
+      // Late by the job's own deadline - or, in time by it, late only by Trucking's: Trucking → Managers counts the notice
+      // deadline from each consignment's own delivery, which the job does not know. That is a road job's, with the time
+      // limits on (as the Claims tab offers it). A claim in time anywhere else was never late (review of system-29).
+      const lateHere = lateNoticeOpen(claim, deadlines.noticeBy);
+      if (!lateHere && !(limits.enabled && claimCarrierOf(shipment) === "haulier")) throw APIError.failedPrecondition("This claim was notified in time: there is no late notice to confirm");
       if (!claim.insurerNotifiedOn) throw APIError.failedPrecondition("Fill in the day the insurer was notified on the claim first");
       const saved = await shipmentClaimRepository.updateClaim(id, shipmentId, actor.companyID, { lateNoticeConfirmedAt: new Date(), lateNoticeConfirmedBy: by }, tx);
       if (!saved) throw APIError.notFound("Claim not found");
-      await recordAndSync(tx, actor, shipmentId, [
-        { field: CLAIM_HISTORY.lateNotice, oldValue: null, newValue: `${claimWords(saved)}: notified ${saved.noticeDate}${deadlines.noticeBy ? `, deadline ${deadlines.noticeBy}` : ""}; the insurer knows since ${saved.insurerNotifiedOn}` },
-      ]);
+      await recordAndSync(tx, actor, shipmentId, [{ field: CLAIM_HISTORY.lateNotice, oldValue: null, newValue: lateNoticeConfirmedWords(claimWords(saved), saved, deadlines.noticeBy, lateHere) }]);
       return saved;
     });
     return claimView(row, deadlines);

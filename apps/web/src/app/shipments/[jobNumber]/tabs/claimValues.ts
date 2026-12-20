@@ -180,6 +180,18 @@ export const lateInTruckingOnly = (
   timeLimitsOn: boolean,
 ): boolean => timeLimitsOn && who === "haulier" && c.kind === "cargo" && c.isOpen && !!c.noticeDate && !!c.insurerNotifiedOn && !c.lateNoticeOpen && !c.lateNoticeConfirmed;
 
+/**
+ * The line of a late notice a manager confirmed (K26), as the job's history says it: late by the job's own deadline, or
+ * confirmed for Trucking's only (in time by the job's delivery, "Late in Trucking? Insurer knows"). Without a deadline
+ * on the job now (the time limits off), only that it was confirmed. "" when nothing was confirmed.
+ */
+export function lateNoticeConfirmedText(c: Pick<Claim, "noticeDate" | "noticeDeadline" | "lateNoticeConfirmed">): string {
+  if (!c.lateNoticeConfirmed) return "";
+  const by = `the insurer knows: ${c.lateNoticeConfirmed.by}`;
+  if (!c.noticeDeadline || !c.noticeDate) return `Late notice confirmed; ${by}`;
+  return c.noticeDate > c.noticeDeadline ? `Notified late; ${by}` : `Confirmed for Trucking's notice deadline; ${by}`;
+}
+
 /** What the deadlines count from, in words; "" when they are not counted. */
 export const deadlineFromText = (from: Claim["deadlineFrom"]): string =>
   from === "delivery" ? "from delivery" : from === "arrival" ? "from arrival" : "";

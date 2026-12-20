@@ -14,7 +14,7 @@ import { noticeWords } from "./tracking/trackingText";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { ClaimFormModal, type ClaimValues } from "./ClaimFormModal";
-import { carrierLabel, claimAmountText, claimCarrierOf, claimDeadlines, claimStatusOf, deadlineFromText, figureText, lateInTruckingOnly, truckingDecisionLocked, type Claim } from "./claimValues";
+import { carrierLabel, claimAmountText, claimCarrierOf, claimDeadlines, claimStatusOf, deadlineFromText, figureText, lateInTruckingOnly, lateNoticeConfirmedText, truckingDecisionLocked, type Claim } from "./claimValues";
 import { apInvoiceHref } from "@/lib/accountsPayable";
 import { supplierInvoiceOptions } from "./supplierInvoiceLink";
 
@@ -262,9 +262,10 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
                         Late in Trucking? Insurer knows
                       </button>
                     )}
+                    {/* Late by the job's own deadline, or confirmed for Trucking's only - as the job's history says it. */}
                     {c.lateNoticeConfirmed && (
                       <div className={HINT} title={businessDateTime(c.lateNoticeConfirmed.at)}>
-                        Notified late; the insurer knows: {c.lateNoticeConfirmed.by}
+                        {lateNoticeConfirmedText(c)}
                       </div>
                     )}
                   </td>

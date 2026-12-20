@@ -15,6 +15,7 @@ import {
   deadlineFromText,
   figureText,
   lateInTruckingOnly,
+  lateNoticeConfirmedText,
   isOpenStatus,
 } from "./claimValues";
 
@@ -206,5 +207,14 @@ describe("a notice in time here that can be late in Trucking", () => {
     expect(lateInTruckingOnly(road, "carrier", true)).toBe(false);
     expect(lateInTruckingOnly(road, "haulier", false)).toBe(false);
     for (const over of [{ insurerNotifiedOn: null }, { noticeDate: null }, { isOpen: false }, { lateNoticeOpen: true }, { lateNoticeConfirmed: { at: "", by: "Eva" } }]) expect(lateInTruckingOnly({ ...road, ...over }, "haulier", true)).toBe(false);
+  });
+
+  // Review of system-29: a confirmation on a claim in time here read "Notified late".
+  it("once confirmed, says late only when it was late by the job's own deadline", () => {
+    const confirmed = { at: "2026-11-19T09:00:00.000Z", by: "Eva" };
+    expect(lateNoticeConfirmedText({ noticeDate: "2026-11-20", noticeDeadline: "2026-11-18", lateNoticeConfirmed: confirmed })).toBe("Notified late; the insurer knows: Eva");
+    expect(lateNoticeConfirmedText({ noticeDate: "2026-11-17", noticeDeadline: "2026-11-18", lateNoticeConfirmed: confirmed })).toBe("Confirmed for Trucking's notice deadline; the insurer knows: Eva");
+    expect(lateNoticeConfirmedText({ noticeDate: "2026-11-17", noticeDeadline: null, lateNoticeConfirmed: confirmed })).toBe("Late notice confirmed; the insurer knows: Eva");
+    expect(lateNoticeConfirmedText({ noticeDate: "2026-11-20", noticeDeadline: "2026-11-18", lateNoticeConfirmed: null })).toBe("");
   });
 });
