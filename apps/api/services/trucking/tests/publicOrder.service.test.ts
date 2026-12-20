@@ -42,6 +42,7 @@ import { tripRepository } from "../repositories/trip.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
 import { truckingDocumentBucket } from "../storage/documentBucket";
 import { newToken } from "../lib/haulierToken";
+import { keepingConfirmation } from "../lib/orderCopies";
 import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, TX, eventsOf, load, outboxOf, resetStore, stop, store, storedHaulier, settings } from "./truckingFakes";
 import { CONDITIONS_CHANGED, CONDITIONS_NOT_ACCEPTED, ORDER_CHANGED_HAULIER, ORDER_ON_HOLD_HAULIER, ORDER_SENT_AGAIN } from "../lib/consignmentRules";
 
@@ -138,6 +139,23 @@ describe("the link", () => {
       expect(await publicOrderService.get(taken.token)).toMatchObject({ status: "AWAITING_CONFIRMATION" });
       // The block still stops its Confirm.
       await expect(publicOrderService.respond(taken.token, { action: "CONFIRM", name: "Petr", reason: "" })).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_ON_HOLD_HAULIER });
+    } finally {
+      hauliers.find.mockResolvedValue(storedHaulier());
+    }
+  });
+
+  it("stays with a blocked haulier for an order it confirmed that the desk then changed before the pick-up: the confirmation is kept on the order's copy (D25 (c))", async () => {
+    const { token } = await ordered({ confirmed: true });
+    const row = store.trips[0]!;
+    // What consignment.service update writes when a confirmed order's detail changes before the pick-up.
+    const copy = { id: "copy-1", at: "2026-10-14T08:00:00.000Z", by: "Jana", fileName: "o.pdf", storageKey: "k", sha256: "0", sizeBytes: 1 };
+    Object.assign(row, { ...keepingConfirmation({ orderCopies: [copy], confirmedAt: row.confirmedAt }), confirmedAt: null, status: "ORDERED", orderChangedAt: new Date("2026-10-15T09:00:00Z"), orderChanges: ["unloading details"] });
+    hauliers.find.mockResolvedValue(storedHaulier({ blocked: true }));
+    try {
+      // get, pdf, respond and pod open the link alike (open).
+      expect(await publicOrderService.get(token)).toMatchObject({ orderNumber: "LCZ2026000002", contactsHidden: false });
+      // The block still stops a Confirm, as the change does until the order is sent again.
+      await expect(publicOrderService.respond(token, { action: "CONFIRM", name: "Petr", reason: "" })).rejects.toMatchObject({ code: "failed_precondition" });
     } finally {
       hauliers.find.mockResolvedValue(storedHaulier());
     }

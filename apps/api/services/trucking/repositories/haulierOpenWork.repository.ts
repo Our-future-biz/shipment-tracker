@@ -69,11 +69,13 @@ export const haulierOpenWorkRepository = {
   },
 
   /**
-   * Whether the haulier still has an order of ours running: one it confirmed, or whose goods it took all the same (picked
-   * up, or the run left), not cancelled, whose run has not arrived or whose delivery has no POD yet - or a partner
-   * delivery without its POD. A blocked haulier keeps the portal until then (D25 (c)). An order sent and never confirmed
-   * is new work: the haulier can no longer confirm it (publicOrder.service assertConfirmable), so it holds no session.
-   * "Done" is the portal's own (portalOrder.service isDone).
+   * Whether the haulier still has an order of ours running: one it confirmed (also one whose confirmation our own change
+   * cleared, kept on the order's copy while its last answer there is the Confirm: lib/orderCopies confirmationKept), or
+   * whose goods it took all the same (picked up, or the run left), not cancelled, whose run has not arrived or whose
+   * delivery has no POD yet - or a partner delivery without its POD. A blocked haulier keeps the portal until then (D25
+   * (c)). An order sent and never confirmed is new work: the haulier can no longer confirm it (publicOrder.service
+   * assertConfirmable), so it holds no session. "Done" is the portal's own (portalOrder.service isDone). The SQL twin of
+   * lib/haulierOpenWork orderRunning.
    */
   async hasRunningOrder(companyId: string, haulierCustomerId: string): Promise<boolean> {
     const out = await db.execute(sql`
@@ -81,7 +83,11 @@ export const haulierOpenWorkRepository = {
         SELECT 1 FROM trucking_trip t
         WHERE t.company_id = ${companyId} AND t.haulier_customer_id = ${haulierCustomerId} AND t.deleted_at IS NULL AND t.cancelled_at IS NULL
           AND t.order_sent_at IS NOT NULL
-          AND (t.confirmed_at IS NOT NULL OR (t.rejected_at IS NULL AND (t.departed_at IS NOT NULL OR EXISTS (
+          AND (t.confirmed_at IS NOT NULL OR (t.rejected_at IS NULL AND (t.departed_at IS NOT NULL
+            OR coalesce((
+              SELECT x.e->>'confirmedAt' IS NOT NULL FROM jsonb_array_elements(t.order_copies) WITH ORDINALITY AS x(e, n)
+              WHERE x.e->>'confirmedAt' IS NOT NULL OR x.e->>'rejectedAt' IS NOT NULL ORDER BY x.n DESC LIMIT 1), false)
+            OR EXISTS (
             SELECT 1 FROM trucking_consignment p
             WHERE p.company_id = t.company_id AND p.trip_id = t.id AND p.deleted_at IS NULL AND p.cancelled_at IS NULL AND p.picked_up_at IS NOT NULL))))
           AND CASE WHEN t.kind IN ('PICKUP_RUN', 'LINEHAUL') THEN t.arrived_at IS NULL

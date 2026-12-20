@@ -396,7 +396,7 @@ export function ltlTripOrderActions(trip: Pick<TripDetail, "status" | "haulierSt
   let order = allowed;
   if (!trip.legs.length) order = refused(`No ${TERMS.leg.toLowerCase()}s on the trip`);
   // A run the blocked haulier confirmed, or that left, still prints and goes out again (orderStopsText).
-  else if (orderStopsText(trip, !!trip.transportOrder?.confirmedAt || trip.status === "IN_TRANSIT")) order = refused("The haulier is blocked — see its page");
+  else if (orderStopsText(trip, !!trip.transportOrder?.confirmedAt || !!trip.transportOrder?.confirmationKept || trip.status === "IN_TRANSIT")) order = refused("The haulier is blocked — see its page");
   let send = order;
   if (order.allowed && trip.status === "IN_TRANSIT") send = refused("Already on its way");
   let confirm = refused("Record the transport order as sent first");

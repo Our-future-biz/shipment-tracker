@@ -69,6 +69,7 @@ import type { TruckingConsignmentRecord } from "../schemas/truckingConsignment.s
 import type { TransportOrderDoc } from "../lib/documentTypes";
 import { randomUUID } from "node:crypto";
 import { NOTHING_VETTED } from "../lib/haulierRules";
+import { keepingConfirmation } from "../lib/orderCopies";
 import { COMPANY, CUSTOMER, HAULIER, SHIPMENT, TX, eventsOf, load, manager, outboxOf, resetStore, settings, stop, store, user } from "./truckingFakes";
 
 const PIN = "482913";
@@ -445,6 +446,27 @@ describe("transport order: the gates", () => {
     Object.assign(row, { pickedUpAt: null, status: "CONFIRMED" });
     Object.assign(store.trips[0]!, { confirmedAt: new Date("2026-10-15T08:30:00Z"), orderChangedAt: new Date("2026-10-15T09:40:00Z"), orderChanges: ["load"] });
     await expect(send()).resolves.toMatchObject({ recordedOnly: true });
+  });
+
+  it("goes out and prints again to a blocked haulier for an order it confirmed whose confirmation our own change before the pick-up cleared: it is kept on the copy (D25 (c))", async () => {
+    const { trip } = await planned();
+    vi.mocked(haulierService.get).mockResolvedValue(haulier({ status: "blocked", issues: [{ code: "blocked", severity: "block", message: "Blocked (quality): late twice" }] }));
+    const copy = { id: "copy-1", at: "2026-10-15T08:00:00.000Z", by: "Jana", fileName: "o.pdf", storageKey: "k", sha256: "0", sizeBytes: 1 };
+    // What consignment.service update writes when a confirmed order's detail changes before the pick-up.
+    Object.assign(store.trips[0]!, {
+      orderSentAt: new Date("2026-10-15T08:00:00Z"),
+      status: "ORDERED",
+      ...keepingConfirmation({ orderCopies: [copy], confirmedAt: new Date("2026-10-15T08:30:00Z") }),
+      confirmedAt: null,
+      orderChangedAt: new Date("2026-10-15T09:40:00Z"),
+      orderChanges: ["unloading details"],
+    });
+    await expect(transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" })).resolves.toMatchObject({ contentType: "application/pdf" });
+    await expect(transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" })).resolves.toMatchObject({ recordedOnly: true });
+    // The confirmation stays on the copy it was given on; the order sent again waits for its own answer.
+    expect(store.trips[0]!.orderCopies).toEqual([expect.objectContaining({ id: "copy-1", confirmedAt: "2026-10-15T08:30:00.000Z" }), expect.not.objectContaining({ confirmedAt: expect.anything() })]);
+    // And once more after that, still running work.
+    await expect(transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" })).resolves.toMatchObject({ contentType: "application/pdf" });
   });
 });
 

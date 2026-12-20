@@ -25,6 +25,7 @@ import { haulierCostOf, type CostPart, type LegRealCost } from "./haulierCost";
 import { avizaceNeeded, avizacePending, secondManagerAboveCzk } from "./avizaceRules";
 import { onwardMissing, type ReadFacts } from "./signalFacts";
 import { chargedPrice } from "./tripCharges";
+import { confirmationKept } from "./orderCopies";
 import { roundToStep } from "./rateEngine";
 
 // Rows → API objects for consignments and trips. Pure: the service passes the rows, the margin
@@ -367,6 +368,7 @@ export function transportOrderState(t: TruckingTripRecord, link: TruckingHaulier
     recordedOnly: t.orderRecordedOnly,
     confirmedAt: iso(t.confirmedAt),
     confirmedVia: t.confirmedVia,
+    confirmationKept: !t.confirmedAt && confirmationKept(t),
     rejectedAt: iso(t.rejectedAt),
     rejectReason: t.rejectReason,
     pinPrinted: t.pinPrinted,

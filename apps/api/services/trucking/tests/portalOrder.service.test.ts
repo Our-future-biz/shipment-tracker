@@ -71,6 +71,7 @@ import type { PortalUserRecord } from "../schemas/portal.schema";
 import { COMPANY, CUSTOMER, HAULIER, HAULIER2, SERVICE_USER, SHIPMENT, TX, USER, eventsOf, load, outboxOf, resetStore, stop, store } from "./truckingFakes";
 import { consignmentService } from "../services/consignment.service";
 import { ORDER_CHANGED_HAULIER, ORDER_ON_HOLD_HAULIER } from "../lib/consignmentRules";
+import { keepingConfirmation } from "../lib/orderCopies";
 
 // Our team's check of a haulier's POD (Owl Council 3, R9 · C2): Billing waits for it.
 const CHECKER = "00000000-0000-0000-0000-0000000000f1";
@@ -271,6 +272,22 @@ describe("scope: a portal user sees and acts on its own haulier's orders only", 
     }
     // Unblocked, all of them are back.
     expect(await portalOrderService.list(eva, "open")).toHaveLength(5);
+  });
+
+  it("a blocked haulier keeps an order it confirmed that the desk then changed before the pick-up: the confirmation stays on the order's copy (D25 (c))", async () => {
+    const { haulierRepository } = await import("../repositories/haulier.repository");
+    const { storedHaulier } = await import("./truckingFakes");
+    const confirmedAt = new Date("2026-10-14T09:00:00Z");
+    const copy = { id: "copy-1", at: "2026-10-14T08:00:00.000Z", by: "Jana", fileName: "o.pdf", storageKey: "k", sha256: "0", sizeBytes: 1 };
+    // What consignment.service update writes when a confirmed order's detail changes before the pick-up.
+    const changed = await ftl({ ...keepingConfirmation({ orderCopies: [copy], confirmedAt }), confirmedAt: null, status: "ORDERED", orderChangedAt: new Date("2026-10-15T09:00:00Z"), orderChanges: ["unloading details"] });
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ blocked: true }));
+    try {
+      expect((await portalOrderService.list(eva, "open")).map((o) => o.id)).toEqual([changed.trip.id]);
+      expect(await portalOrderService.get(eva, changed.trip.id)).toMatchObject({ id: changed.trip.id });
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
+    }
   });
 
   it("never shows the customer's price, a margin, the estimate or a PIN", async () => {

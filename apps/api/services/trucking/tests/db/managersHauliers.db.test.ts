@@ -91,6 +91,14 @@ describe("whether a blocked haulier still has an order to finish (D25)", () => {
     expect(await ftl({ orderSentAt: null, status: "DRAFT" })).toBe(false);
     expect(await ftl({ rejectedAt: SENT })).toBe(false);
     expect(await ftl({ status: "CANCELLED", cancelledAt: SENT })).toBe(false);
+    // Confirmed, then our own change of a detail before the pick-up cleared it: the confirmation stays on the order's
+    // copy (lib/orderCopies confirmationKept), also once the order went out again - unless the haulier said no since.
+    const copy = (over: object = {}) => ({ id: randomUUID(), at: SENT.toISOString(), by: "Jana", fileName: "o.pdf", storageKey: "k", sha256: "0", sizeBytes: 1, ...over });
+    const kept = copy({ confirmedAt: SENT.toISOString() });
+    expect(await ftl({ orderCopies: [kept], orderChangedAt: SENT, orderChanges: ["unloading details"] })).toBe(true);
+    expect(await ftl({ orderCopies: [kept, copy()] })).toBe(true);
+    expect(await ftl({ orderCopies: [kept, copy()], rejectedAt: SENT })).toBe(false);
+    expect(await ftl({ orderCopies: [kept, copy({ rejectedAt: SENT.toISOString() }), copy()] })).toBe(false);
     expect(await haulierOpenWorkRepository.hasRunningOrder(randomUUID(), randomUUID())).toBe(false);
   });
 

@@ -110,6 +110,10 @@ describe("consignmentActions", () => {
     expect(consignmentActions(consignment("PICKED_UP"), trip({ ...blocked, status: "IN_TRANSIT" }), false).sendOrder.allowed).toBe(true);
     expect(consignmentActions(consignment("CONFIRMED"), trip({ ...blocked, status: "CONFIRMED", transportOrder: { confirmedAt: "2026-10-15T08:00:00Z" } as never }), false).printOrder.allowed).toBe(true);
     expect(consignmentActions(consignment("ORDERED"), trip(blocked), false).sendOrder.reason).toBe("The haulier is blocked: Blocked (quality): late twice");
+    // Confirmed, then our own change of a detail before the pick-up cleared it: the confirmation kept on the copy still counts.
+    const kept = trip({ ...blocked, status: "ORDERED", transportOrder: { confirmedAt: null, confirmationKept: true } as never });
+    expect(consignmentActions(consignment("ORDERED"), kept, false).sendOrder.allowed).toBe(true);
+    expect(consignmentActions(consignment("ORDERED"), kept, false).printOrder.allowed).toBe(true);
     // Papers that ended still stop it.
     const papers = { ...blocked, haulierIssues: [...blocked.haulierIssues, { code: "insurance_expired" as const, severity: "block" as const, message: "Insurance expired" }] };
     expect(consignmentActions(consignment("PICKED_UP"), trip({ ...papers, status: "IN_TRANSIT" }), false).sendOrder.reason).toBe("The haulier is blocked: Insurance expired");

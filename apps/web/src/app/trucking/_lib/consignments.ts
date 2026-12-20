@@ -381,7 +381,8 @@ export function consignmentActions(
   const rank = statusRank(c.status);
   const cancelled = c.status === "CANCELLED";
   const pickedUp = rank >= statusRank("PICKED_UP");
-  const haulierStops = trip ? orderStopsText(trip, !!trip.transportOrder?.confirmedAt || pickedUp) : null;
+  // Running: confirmed now, confirmed before our own change of a detail cleared it (kept on the order's copy), or picked up.
+  const haulierStops = trip ? orderStopsText(trip, !!trip.transportOrder?.confirmedAt || !!trip.transportOrder?.confirmationKept || pickedUp) : null;
   const liveTrip = !!trip && trip.status !== "CANCELLED";
 
   const orderState = (): ActionState => {

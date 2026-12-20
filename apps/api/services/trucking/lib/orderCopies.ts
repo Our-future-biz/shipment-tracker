@@ -16,3 +16,15 @@ export function keepingConfirmation(trip: { orderCopies?: StoredOrderCopy[] | nu
   if (!last || !trip.confirmedAt || last.confirmedAt) return {};
   return { orderCopies: [...copies.slice(0, -1), { ...last, confirmedAt: trip.confirmedAt.toISOString() }] };
 }
+
+/**
+ * Whether the haulier's confirmation of the order still stands on its copies: it confirmed the order, our own change of
+ * the order then cleared that (keepingConfirmation), and it has said no to no order since - its last answer on the
+ * copies is the Confirm, and the trip holds no rejection now. Running work it accepted, as an order confirmed now is
+ * (lib/haulierOpenWork orderRunning): a change of a detail does not make it new work.
+ */
+export function confirmationKept(trip: { orderCopies?: readonly StoredOrderCopy[] | null; rejectedAt: Date | null }): boolean {
+  if (trip.rejectedAt) return false;
+  const answered = [...(trip.orderCopies ?? [])].reverse().find((c) => c.confirmedAt || c.rejectedAt);
+  return !!answered?.confirmedAt;
+}

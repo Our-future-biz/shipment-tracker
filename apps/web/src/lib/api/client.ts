@@ -33756,6 +33756,12 @@ export namespace interfaces {
         recordedOnly: boolean
         confirmedAt: string | null
         confirmedVia: "LINK" | "USER" | null
+        /**
+         * The haulier confirmed the order and our own change of a detail then cleared that: the confirmation stays on the
+         * order's copy while the haulier has said no since to none (lib/orderCopies confirmationKept). The order runs, as one
+         * confirmed now does: a block lets it go out and print again (lib/haulierOpenWork orderRunning).
+         */
+        confirmationKept: boolean
         rejectedAt: string | null
         rejectReason: string | null
         pinPrinted: boolean
