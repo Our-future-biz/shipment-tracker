@@ -735,6 +735,79 @@ describe("approve and reject", () => {
     }
   });
 
+  it("hands Invoicing each document a statement's money out may have paid, saying whether it is to pay, not approved, noted by hand or paid by one of the entries (Owl Council 4, step 8)", async () => {
+    const E = "7f3b1c2d-0000-4000-8000-0000000000e1";
+    let n = 0;
+    const doc = (over: Record<string, unknown> = {}) =>
+      ({
+        id: randomUUID(),
+        status: "APPROVED",
+        kind: "INVOICE",
+        haulierCustomerId: H,
+        haulierName: "Bravo Trans",
+        invoiceNumber: `FV 2026/${++n}`,
+        invoiceNumberKey: `FV2026${n}`,
+        issueDate: "2026-11-01",
+        dueDate: "2026-12-01",
+        totalGross: 12_100,
+        currency: "CZK",
+        bankAccount: ACCOUNT,
+        paidOn: null,
+        paidBy: null,
+        paidBankEntryId: null,
+        paidBankText: null,
+        version: 2,
+        fileStorageKey: null,
+        ...over,
+      }) as InvRow;
+    const toPay = doc();
+    const open = doc({ status: "NEEDS_APPROVAL" });
+    const byHand = doc({ paidOn: "2026-11-20", paidBy: "Jana" });
+    const noted = doc({ kind: "CREDIT_NOTE", totalGross: 1_000, paidOn: "2026-11-21", paidBy: "Petr", paidBankEntryId: E, paidBankText: "Bank statement november.xml" });
+    mem.invoices = [noted, toPay, open, byHand];
+    const answer = await haulierInvoiceService.bankDocuments(manager, [E, E, "not-an-id"], "2026-11-10");
+    expect(haulierInvoiceRepository.forBank).toHaveBeenCalledWith(COMPANY, [E], "2026-11-10", 5001);
+    expect(answer.documents.map((d) => [d.id, d.state])).toEqual([
+      [noted.id, "noted"],
+      [toPay.id, "to_pay"],
+      [open.id, "not_approved"],
+      [byHand.id, "by_hand"],
+    ]);
+    expect(answer.documents[0]).toMatchObject({ creditNote: true, totalGross: 1_000, paidOn: "2026-11-21", paidBy: "Petr", bankEntryId: E });
+    expect(answer.documents[1]).toEqual({
+      id: toPay.id,
+      invoiceNumber: toPay.invoiceNumber,
+      haulierCustomerId: H,
+      haulierName: "Bravo Trans",
+      creditNote: false,
+      issueDate: "2026-11-01",
+      dueDate: "2026-12-01",
+      totalGross: 12_100,
+      currency: "CZK",
+      bankAccount: ACCOUNT,
+      state: "to_pay",
+      paidOn: null,
+      paidBy: "",
+      bankEntryId: null,
+      version: 2,
+    });
+    expect(answer.cut).toBe(false);
+    await expect(haulierInvoiceService.bankDocuments(user, [E], "2026-11-10")).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(haulierInvoiceService.bankDocuments(manager, [E], "10.11.2026")).rejects.toMatchObject({ code: "invalid_argument" });
+
+    // More than 5,000 waiting to be paid, or noted by hand, than are handed at once: the statement says so.
+    const many = (k: number, over: Record<string, unknown> = {}) => Array.from({ length: k }, () => doc(over));
+    const cutOf = async (rows: InvRow[]) => {
+      vi.mocked(haulierInvoiceRepository.forBank).mockResolvedValueOnce(rows as never);
+      return (await haulierInvoiceService.bankDocuments(manager, [], "2026-11-10")).cut;
+    };
+    expect(await cutOf(many(5000))).toBe(false);
+    expect(await cutOf(many(5001))).toBe(true);
+    expect(await cutOf(many(5001, { status: "NEEDS_APPROVAL" }))).toBe(true);
+    expect(await cutOf(many(5001, { paidOn: "2026-11-20" }))).toBe(true);
+    expect(await cutOf([...many(5000), ...many(5000, { paidOn: "2026-11-20" })])).toBe(false);
+  });
+
   it("hands What we owe a haulier's approved invoices not yet paid, soonest due first, each saying whether its payment is noted here (C-1)", async () => {
     const paid = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/301" }));
     await haulierInvoiceService.markPaid(manager, paid.id, "2026-10-20");
