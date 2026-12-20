@@ -1,3 +1,5 @@
+import type { interfaces } from "@/lib/api";
+
 // The Trucking lines of the bell: the bold title of a line by its kind.
 
 /**
@@ -15,8 +17,32 @@ export function truckingBellTitle(kind: string, name: string): string {
 
 export const TRUCKING_APPROVALS_HREF = "/trucking/managers?tab=approvals";
 
-/** For an admin: what no manager at work today may answer (Owl Council 4, K31); null when there is none. */
-export const truckingNobodyTitle = (nobody: number): string | null => (nobody > 0 ? `Trucking: nobody at work can approve ${nobody}` : null);
+/** What the bell has of Trucking → Managers → Approvals: the answer (null before it is in) and whether reading it failed. */
+export interface TruckingApprovalsRead {
+  approvals: Pick<interfaces.TruckingManagersApprovals, "queues" | "yours" | "nobody" | "notKnown"> | null;
+  isError: boolean;
+}
 
-/** For a manager: what they may answer in Trucking, as one line (Council Outlay 16, D16); null when nothing is. */
-export const truckingApprovalsTitle = (yours: number): string | null => (yours > 0 ? `Trucking: ${yours} waiting for a manager` : null);
+/** The line when nothing of it could be read: "nothing waits" would be a guess. */
+export const TRUCKING_APPROVALS_UNREAD = "Trucking: the approvals could not be read";
+
+// The server counts over the queues it read: with one not read, or a part they depend on, a figure is "at least".
+const atLeast = (a: NonNullable<TruckingApprovalsRead["approvals"]>): boolean => Object.values(a.queues).includes(null) || a.notKnown.length > 0;
+const nothingRead = ({ approvals, isError }: TruckingApprovalsRead): boolean => (approvals ? Object.values(approvals.queues).every((q) => q === null) : isError);
+
+/**
+ * For a manager: what they may answer in Trucking, as one line (Council Outlay 16, D16): "2+" when a part was not read,
+ * TRUCKING_APPROVALS_UNREAD when nothing was, as the operations approvals' line; null when nothing is known to wait.
+ */
+export function truckingApprovalsTitle(read: TruckingApprovalsRead): string | null {
+  if (nothingRead(read)) return TRUCKING_APPROVALS_UNREAD;
+  const a = read.approvals;
+  return a && a.yours > 0 ? `Trucking: ${a.yours}${atLeast(a) ? "+" : ""} waiting for a manager` : null;
+}
+
+/** For an admin: what no manager at work today may answer (Owl Council 4, K31); null when none is known (nothing read: the line above says so). */
+export function truckingNobodyTitle(read: TruckingApprovalsRead): string | null {
+  const a = read.approvals;
+  if (!a || nothingRead(read) || a.nobody <= 0) return null;
+  return `Trucking: nobody at work can approve ${a.nobody}${atLeast(a) ? "+" : ""}`;
+}

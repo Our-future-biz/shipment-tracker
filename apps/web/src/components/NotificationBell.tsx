@@ -37,7 +37,7 @@ import { useTrackingBell, useTrackingMarkRead, type TrackingBellNotice } from "@
 import { useTruckingApprovals } from "@/hooks/useTruckingApprovals";
 import { useTruckingBell } from "@/hooks/useTruckingBell";
 import { consignmentHref, tripHref as truckingTripHref } from "@/lib/truckingLinks";
-import { TRUCKING_APPROVALS_HREF, truckingApprovalsTitle, truckingBellTitle, truckingNobodyTitle } from "@/lib/truckingBell";
+import { TRUCKING_APPROVALS_HREF, TRUCKING_APPROVALS_UNREAD, truckingApprovalsTitle, truckingBellTitle, truckingNobodyTitle } from "@/lib/truckingBell";
 import { useCoverNotesBell, useCoverNotesMarkRead, type CoverNotesNotice } from "@/hooks/useShipmentNotes";
 import { useDocumentChangeAnswers, type DocumentChangeRequestItem } from "@/hooks/useDocumentChangeRequests";
 import { HINT, ICON_BTN_GHOST, LABEL_TEXT } from "@/styles/ui";
@@ -273,11 +273,13 @@ export function NotificationBell() {
   const approvalsLine = operationsApprovalsLine(approvalQueues);
   const approvalsWaiting = approvalsLine?.count ?? 0;
   // And what this manager may answer on Trucking → Managers → Approvals (Council Outlay 16, D16).
-  const { approvals: truckingApprovals } = useTruckingApprovals({ enabled: isOperationsManager, bell: true });
+  // A part not read makes it "2+"; nothing read is said, never "nothing waits".
+  const { approvals: truckingApprovals, isError: truckingApprovalsFailed } = useTruckingApprovals({ enabled: isOperationsManager, bell: true });
+  const truckingRead = { approvals: truckingApprovals, isError: truckingApprovalsFailed };
   const truckingToAnswer = truckingApprovals?.yours ?? 0;
-  const truckingLine = truckingApprovalsTitle(truckingToAnswer);
+  const truckingLine = truckingApprovalsTitle(truckingRead);
   // For an admin: what every manager at work is barred from. One more manager, or one coming back, answers it.
-  const truckingNobodyLine = isAdmin ? truckingNobodyTitle(truckingApprovals?.nobody ?? 0) : null;
+  const truckingNobodyLine = isAdmin ? truckingNobodyTitle(truckingRead) : null;
   // Customs approved or declined a document of a shipment this user is the Person in Charge or Holiday Cover of.
   const { verdicts, hasLoaded: verdictsLoaded, seen: verdictSeen } = useCustomsVerdictNotices();
   // A date of a shipment this user is on moved, waits to be confirmed, or no longer holds what the customer was told.
@@ -1053,7 +1055,7 @@ export function NotificationBell() {
             <span role="img" aria-label="Waiting" className="shrink-0 w-2 h-2 rounded-full bg-amber-500" />
             <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{truckingLine}</span>
           </span>
-          <span className="text-[12px] text-slate-700">Answer them on Trucking → Managers → Approvals</span>
+          <span className="text-[12px] text-slate-700">{truckingLine === TRUCKING_APPROVALS_UNREAD ? "Trucking → Managers → Approvals says what waits" : "Answer them on Trucking → Managers → Approvals"}</span>
         </button>
       )}
       {truckingNobodyShown > 0 && (
