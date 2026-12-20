@@ -95,29 +95,36 @@ async function marginsAsked(companyId: string, waiting: TruckingConsignmentRecor
 /** How far ahead a day off at a stop abroad is looked for. */
 const CLOSED_STOP_DAYS = 120;
 
-/** The stops planned on a day off of their country, by consignment; nothing is read when none is abroad. */
-async function closedStopsOf(companyId: string, rows: TruckingConsignmentRecord[]): Promise<Map<string, string[]>> {
+/**
+ * The stops planned on a day off of their country, by consignment; nothing is read when none is abroad. `known` is false
+ * when a country's uploaded days off could not be read: only its days by law are judged then (Slovakia's; none for any
+ * other country), so a stop on its holiday may go unsaid - named where the parts not read are, never taken as no day off.
+ */
+async function closedStopsOf(companyId: string, rows: TruckingConsignmentRecord[]): Promise<{ closed: Map<string, string[]>; known: boolean }> {
   const today = businessDay(new Date());
   const to = addDays(today, CLOSED_STOP_DAYS);
+  let known = true;
   const daysOff = new Map(
     await Promise.all(
       countriesAhead(rows, today).map(async (country) => {
         const days = await countryHolidays(companyId, country, today, to).catch((err) => {
           log.warn(err, "trucking: the uploaded holidays of a stop's country were not read", { country });
+          known = false;
           return statutoryHolidays(country, today, to);
         });
         return [country, days] as const;
       }),
     ),
   );
-  if (!daysOff.size) return new Map();
-  return new Map(rows.flatMap((c) => {
+  if (!daysOff.size) return { closed: new Map(), known };
+  const closed = new Map(rows.flatMap((c) => {
     const texts = closedStopTexts(c, today, daysOff);
     return texts.length ? [[c.id, texts] as const] : [];
   }));
+  return { closed, known };
 }
 
-/** The facts of each consignment, and whether its job's claims are among them. */
+/** The facts of each consignment, whether its job's claims are among them, and whether the days off at its stops abroad were read. */
 export async function signalFactsOf(
   companyId: string,
   rows: TruckingConsignmentRecord[],
@@ -127,7 +134,7 @@ export async function signalFactsOf(
   holidays: readonly string[],
   /** Whether its margin is below the floor with no answer that stands */
   marginWaits: (c: TruckingConsignmentRecord) => boolean,
-): Promise<{ of: (id: string) => ReadFacts; claimsKnown: boolean }> {
+): Promise<{ of: (id: string) => ReadFacts; claimsKnown: boolean; stopDaysKnown: boolean }> {
   const liveTrip: TripOf = (c) => {
     const trip = tripFor(c);
     return trip && !trip.cancelledAt ? trip : null;
@@ -136,5 +143,9 @@ export async function signalFactsOf(
   const unanswered = rows.filter((c) => BEFORE_PICKUP.includes(c.status) && !c.cancelledAt && marginWaits(c));
   const [adr, waiting, claims, redelivered, asked, closed] = await Promise.all([adrStopsOf(companyId, rows, liveTrip, settings), waitingOf(companyId, rows, settings), jobClaimsOf(companyId, rows, holidays), exceptionRepository.redeliveredAt(companyId, onTheWay), marginsAsked(companyId, unanswered, liveTrip), closedStopsOf(companyId, rows)]);
   const byId = new Map(rows.map((c) => [c.id, { runs: runsOf(c, ltl.legs, ltl.tripOf), freeMinutes: freeMinutesFor(c.scope, settings.waitingFreeTime) }]));
-  return { of: (id) => ({ ...byId.get(id), redeliveryAt: redelivered.get(id), closedStops: closed.get(id), marginAskedAt: asked.get(id), adrStops: adr.get(id), waiting: waiting.get(id), jobClaims: claims?.get(id) }), claimsKnown: claims !== null };
+  return {
+    of: (id) => ({ ...byId.get(id), redeliveryAt: redelivered.get(id), closedStops: closed.closed.get(id), marginAskedAt: asked.get(id), adrStops: adr.get(id), waiting: waiting.get(id), jobClaims: claims?.get(id) }),
+    claimsKnown: claims !== null,
+    stopDaysKnown: closed.known,
+  };
 }

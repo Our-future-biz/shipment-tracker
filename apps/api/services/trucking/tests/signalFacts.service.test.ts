@@ -11,8 +11,10 @@ vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { find
 vi.mock("../repositories/truckingDocument.repository", () => ({ truckingDocumentRepository: { withAdrDocument: vi.fn() } }));
 vi.mock("../services/haulier.service", () => ({ toProfile: (p: unknown) => p }));
 vi.mock("../lib/haulierRules", () => ({ vettedProfile: (p: { adrCapable: boolean }) => p }));
+vi.mock("../lib/stopHolidays", () => ({ countryHolidays: vi.fn(async () => []) }));
 
 import { shipments } from "~encore/clients";
+import { countryHolidays } from "../lib/stopHolidays";
 import { exceptionRepository } from "../repositories/exception.repository";
 import { haulierRepository } from "../repositories/haulier.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
@@ -79,5 +81,26 @@ describe("the cargo claims of the jobs", () => {
     vi.mocked(shipments._internalTruckingCargoClaims).mockRejectedValue(new Error("down"));
     const { of, claimsKnown } = await read([row("A")]);
     expect([of("A").jobClaims, claimsKnown]).toEqual([undefined, false]);
+  });
+});
+
+describe("a stop abroad on a day off of its country", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-20T10:00:00Z"));
+    return () => vi.useRealTimers();
+  });
+  const toGermany = () => row("A", { promisedDate: "2026-12-25", delivery: { country: "DE" } });
+
+  it("is said from the days off uploaded for the country", async () => {
+    vi.mocked(countryHolidays).mockResolvedValue(["2026-12-25"]);
+    const { of, stopDaysKnown } = await read([toGermany()]);
+    expect([of("A").closedStops, stopDaysKnown]).toEqual([["Delivery on Fri 25.12. is a public holiday in Germany: check that somebody is there"], true]);
+  });
+
+  it("is not known when the country's days off cannot be read: named, never taken as no day off", async () => {
+    vi.mocked(countryHolidays).mockRejectedValue(new Error("holidays down"));
+    const { of, stopDaysKnown } = await read([toGermany()]);
+    expect([of("A").closedStops, stopDaysKnown]).toEqual([undefined, false]);
   });
 });

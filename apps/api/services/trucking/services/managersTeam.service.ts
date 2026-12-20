@@ -25,6 +25,7 @@ const JOBS_AT_ONCE = 500;
 const NOT_READ = {
   holidays: "the company's holidays (counting only weekends and public holidays)",
   claims: "the cargo claims of the jobs",
+  stopDays: "the public holidays at the stops abroad",
   users: "the company's users",
   away: "who is away",
   touched: "when a consignment was last changed",
@@ -85,6 +86,7 @@ class TruckingManagersTeamService {
     const notKnown: string[] = [];
     if (!inWork.holidaysKnown) notKnown.push(NOT_READ.holidays);
     if (!inWork.claimsKnown) notKnown.push(NOT_READ.claims);
+    if (!inWork.stopDaysKnown) notKnown.push(NOT_READ.stopDays);
     const users = await part(NOT_READ.users, notKnown, userIdsByEmail);
     const absences = await part(NOT_READ.away, notKnown, () => companyAbsences(inWork.day));
     const touched = await part(NOT_READ.touched, notKnown, () => lastTouched(actor.companyID, inWork.judged.map((j) => j.item.id)));

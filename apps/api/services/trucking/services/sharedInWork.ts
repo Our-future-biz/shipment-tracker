@@ -10,7 +10,7 @@ import { consignmentService, type JudgedInWork } from "./consignment.service";
 // is not in it: that is read from Shipments each time (managersTeam.service withPeople).
 
 /** One read with a part missing is not given to the next request: that one may get it all. */
-const whole = (j: JudgedInWork): boolean => j.holidaysKnown && j.claimsKnown && ![...j.screenings.values()].includes("unread");
+const whole = (j: JudgedInWork): boolean => j.holidaysKnown && j.claimsKnown && j.stopDaysKnown && ![...j.screenings.values()].includes("unread");
 const shared = new SharedReads<JudgedInWork>(FIGURES_SHARED_SECONDS, whole);
 
 function ofScope(all: JudgedInWork, scope: ConsignmentScope | undefined): JudgedInWork {

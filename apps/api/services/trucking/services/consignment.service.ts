@@ -745,7 +745,7 @@ class ConsignmentService {
     // On their way, or ordered, with no value the haulier's cover could be compared with (Owl Council 4, F4).
     const coverUnchecked = rows.filter((c) => !c.cancelledAt && !c.deliveredAt && !["BOOKED", "PLANNED"].includes(c.status) && !c.load.goodsValue).map((c) => c.id);
     const ltlWithoutHub = hubIsSet(settings.hub) ? [] : rows.filter((c) => c.scope === "LTL" && !c.cancelledAt && !c.deliveredAt).map((c) => c.id);
-    return { judged, flags, screenings, haulierOf, holidays: extraHolidays, holidaysKnown: holidays !== null, claimsKnown: facts.claimsKnown, ltlWithoutHub, coverUnchecked };
+    return { judged, flags, screenings, haulierOf, holidays: extraHolidays, holidaysKnown: holidays !== null, claimsKnown: facts.claimsKnown, stopDaysKnown: facts.stopDaysKnown, ltlWithoutHub, coverUnchecked };
   }
 
   // ---- pricing -----------------------------------------------------------------------------------
@@ -3073,6 +3073,8 @@ export interface JudgedInWork {
   haulierOf: ReadonlyMap<string, string>;
   /** False when the cargo claims of the jobs could not be read: none is said */
   claimsKnown: boolean;
+  /** False when the days off of a stop's country abroad could not be read: a stop on its holiday may go unsaid */
+  stopDaysKnown: boolean;
   /** The ids of the LTL consignments not delivered that nobody can plan: our warehouse's address is not set */
   ltlWithoutHub: string[];
   /** The ids of those ordered or on their way whose goods value is not known, ticked "the customer gave none" or not: the haulier's cover was not checked */

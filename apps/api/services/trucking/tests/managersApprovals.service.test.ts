@@ -64,7 +64,7 @@ beforeEach(() => {
   vi.mocked(legRepository.forConsignments).mockResolvedValue([]);
   vi.mocked(haulierService.waitingForApproval).mockResolvedValue([]);
   vi.mocked(exceptionService.list).mockResolvedValue([]);
-  vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ holidaysKnown: true, claimsKnown: true, screenings: new Map(), judged: [judged("A", ["margin_below_floor"])], haulierOf: new Map([["A", "h1"]]) } as never);
+  vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ holidaysKnown: true, claimsKnown: true, stopDaysKnown: true, screenings: new Map(), judged: [judged("A", ["margin_below_floor"])], haulierOf: new Map([["A", "h1"]]) } as never);
   vi.mocked(consignmentRepository.findMany).mockImplementation(async (_c, ids) => [stored("A")].filter((c) => ids.includes(c.id)) as never);
   vi.mocked(tripRepository.findMany).mockResolvedValue([{ id: "trip-A", createdByUserId: "u1", cancelledAt: null }] as never);
 });
@@ -113,7 +113,7 @@ describe("a margin below the floor", () => {
 
 describe("a margin's figures and its first refusal (Owl Council 4, F7)", () => {
   it("come with the row: sell, buy, margin, floor, haulier; and who refused it before", async () => {
-    vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ holidaysKnown: true, claimsKnown: true, screenings: new Map(), judged: [judged("A", ["margin_below_floor"], { sellCzk: 10000, buyCzk: 9900, buyReal: false, marginCzk: 100, marginPercent: 1, haulierName: "Bravo" })], haulierOf: new Map() } as never);
+    vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ holidaysKnown: true, claimsKnown: true, stopDaysKnown: true, screenings: new Map(), judged: [judged("A", ["margin_below_floor"], { sellCzk: 10000, buyCzk: 9900, buyReal: false, marginCzk: 100, marginPercent: 1, haulierName: "Bravo" })], haulierOf: new Map() } as never);
     vi.mocked(consignmentRepository.findMany).mockResolvedValue([stored("A", { marginRefusal: { byUserId: "m2", byName: "Petr", at: "2026-12-14T08:00:00.000Z", reason: "Too low", marginCzk: 50, askedAgainAt: "2026-12-15T08:00:00.000Z" } })] as never);
     const [r] = (await read()).queues.margin!;
     expect(r).toMatchObject({ since: "2026-12-15T08:00:00.000Z", margin: { sellCzk: 10000, buyCzk: 9900, buyReal: false, marginCzk: 100, marginPercent: 1, floorCzk: 800, haulier: "Bravo" } });
@@ -130,7 +130,7 @@ describe("a margin's figures and its first refusal (Owl Council 4, F7)", () => {
 
 describe("the notices", () => {
   it("are cleared here; those asking for the charges of a cancelled trip or a return open the trip too", async () => {
-    vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ holidaysKnown: true, claimsKnown: true, screenings: new Map(), judged: [judged("A", ["notice"])], haulierOf: new Map() } as never);
+    vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ holidaysKnown: true, claimsKnown: true, stopDaysKnown: true, screenings: new Map(), judged: [judged("A", ["notice"])], haulierOf: new Map() } as never);
     vi.mocked(consignmentRepository.findMany).mockResolvedValue([
       stored("A", {
         notices: [
@@ -174,7 +174,7 @@ describe("the other queues", () => {
 
   it("every open exception, the decided ones apart", async () => {
     const e = { id: "e1", consignmentId: "A", consignmentRef: "A", customerName: "Alfa", kind: "DAMAGE", cause: "HAULIER", decision: "PENDING", amount: null, currency: "CZK", createdBy: "Jana", createdAt: "2026-12-15T08:00:00.000Z" };
-    vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ holidaysKnown: true, claimsKnown: true, screenings: new Map(), judged: [judged("A", ["exception_open"])], haulierOf: new Map() } as never);
+    vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ holidaysKnown: true, claimsKnown: true, stopDaysKnown: true, screenings: new Map(), judged: [judged("A", ["exception_open"])], haulierOf: new Map() } as never);
     vi.mocked(exceptionService.list).mockResolvedValue([e, { ...e, id: "e2", decision: "ABSORB" }] as never);
     const a = await read();
     expect(a.queues.exception!.map((r) => [r.id, r.state])).toEqual([["exception:e1", "yours"], ["exception:e2", "decided"]]);
@@ -187,7 +187,7 @@ describe("the other queues", () => {
 describe("goods above the cover", () => {
   it("are looked for on every truck an LTL consignment still has ahead, and on an FTL one before its pick-up", async () => {
     vi.mocked(consignmentService.judgedInWork).mockResolvedValue({
-      holidaysKnown: true, claimsKnown: true, screenings: new Map(), judged: [judged("F", []), judged("gone", [], { status: "PICKED_UP" }), judged("L", [], { scope: "LTL", status: "PICKED_UP", tripId: "run" })],
+      holidaysKnown: true, claimsKnown: true, stopDaysKnown: true, screenings: new Map(), judged: [judged("F", []), judged("gone", [], { status: "PICKED_UP" }), judged("L", [], { scope: "LTL", status: "PICKED_UP", tripId: "run" })],
       haulierOf: new Map(),
     } as never);
     vi.mocked(legRepository.forConsignments).mockResolvedValue([{ tripId: "run", status: "PLANNED" }, { tripId: "linehaul", status: "PLANNED" }, { tripId: "done", status: "DONE" }, { tripId: null, status: "PLANNED" }] as never);
@@ -206,7 +206,7 @@ describe("what cannot be read", () => {
   });
 
   it("the notices alone leave the margins, and unread claims are named", async () => {
-    vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ holidaysKnown: true, claimsKnown: true, screenings: new Map(), judged: [judged("A", ["notice"])], haulierOf: new Map() } as never);
+    vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ holidaysKnown: true, claimsKnown: true, stopDaysKnown: true, screenings: new Map(), judged: [judged("A", ["notice"])], haulierOf: new Map() } as never);
     vi.mocked(consignmentRepository.findMany).mockRejectedValueOnce(new Error("down"));
     vi.mocked(haulierInvoiceService.waitingForApproval).mockResolvedValue({ waiting: [], claimsRead: false, cut: false });
     const a = await read();

@@ -19,11 +19,13 @@ import { forgetInWork } from "../services/sharedInWork";
 const read = () => (truckingManagersTeam as unknown as () => ReturnType<typeof truckingManagersTeam>)().then((r) => r.team);
 const item = (id: string, shipmentId: string) => ({ item: { id, ref: id, shipmentId, jobNumber: "CZ1", scope: "FTL", status: "BOOKED", pickupDate: "2026-11-18", createdAt: "2026-11-02T08:00:00Z" }, signals: [] });
 
+const inWork = (over: object = {}) => ({ day: "2026-11-18", judged: [item("A", "s1"), item("B", "s1"), item("C", "s2")], flags: {}, holidays: [], holidaysKnown: true, claimsKnown: true, stopDaysKnown: true, screenings: new Map(), ltlWithoutHub: [], coverUnchecked: [], ...over });
+
 beforeEach(() => {
   vi.clearAllMocks();
   forgetInWork();
   role.is = "manager";
-  vi.mocked(consignmentService.judgedInWork).mockResolvedValue({ day: "2026-11-18", judged: [item("A", "s1"), item("B", "s1"), item("C", "s2")], flags: {}, holidays: [], holidaysKnown: true, claimsKnown: true, screenings: new Map(), ltlWithoutHub: [], coverUnchecked: [] } as never);
+  vi.mocked(consignmentService.judgedInWork).mockResolvedValue(inWork() as never);
   vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: "s1", personInCharge: "jana@firma.cz", holidayCover: "" }, { id: "s2", personInCharge: "", holidayCover: "" }] } as never);
   vi.mocked(auth.usersList).mockResolvedValue({ users: [{ id: "u1", email: "Jana@firma.cz", displayName: "Jana", role: "user" }] } as never);
   vi.mocked(auth.absencesList).mockResolvedValue({ absences: [{ userEmail: "Jana@firma.cz", fromDate: "2026-11-18", toDate: "2026-11-19", coverEmail: null }] } as never);
@@ -58,6 +60,11 @@ describe("the answer", () => {
     const team = await read();
     expect(team.people[0]).toMatchObject({ consignments: 2, isUser: null, awayUntil: null, notTouched: null });
     expect(team.notKnown).toHaveLength(3);
+  });
+
+  it("names the public holidays at the stops abroad when they could not be read", async () => {
+    vi.mocked(consignmentService.judgedInWork).mockResolvedValue(inWork({ stopDaysKnown: false }) as never);
+    expect((await read()).notKnown).toEqual(["the public holidays at the stops abroad"]);
   });
 
   it("fails when the jobs' people cannot be read: a team of nobody would be a guess", async () => {

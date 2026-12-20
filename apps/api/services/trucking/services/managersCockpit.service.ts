@@ -36,6 +36,7 @@ const NOT_READ = {
   holidays: "the company's holidays (counting only weekends and public holidays)",
   screening: "the sanctions screening",
   claims: "the cargo claims of the jobs",
+  stopDays: "the public holidays at the stops abroad",
   people: "who handles the jobs",
   away: "who is away",
   hauliers: "the hauliers",
@@ -114,6 +115,7 @@ class TruckingManagersCockpitService {
     if (!consignments) notKnown.push(NOT_READ.people);
     if (!inWork.holidaysKnown) notKnown.push(NOT_READ.holidays);
     if (!inWork.claimsKnown) notKnown.push(NOT_READ.claims);
+    if (!inWork.stopDaysKnown) notKnown.push(NOT_READ.stopDays);
     const screening = notScreened(inWork);
     if (!screening) notKnown.push(NOT_READ.screening);
 

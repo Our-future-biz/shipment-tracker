@@ -58,6 +58,7 @@ const inWork = (over: object = {}) => ({
   holidays: [],
   holidaysKnown: true,
   claimsKnown: true,
+  stopDaysKnown: true,
   ltlWithoutHub: ["A", "C"],
   coverUnchecked: ["B"],
   ...over,
@@ -165,10 +166,12 @@ describe("a part that cannot be read", () => {
     vi.mocked(truckingOutboxRepository.unsentByConsignment).mockRejectedValue(new Error("down"));
     vi.mocked(goChecklistOf).mockRejectedValue(new Error("down"));
     vi.mocked(authClient.absencesList).mockRejectedValue(new Error("down"));
-    held({ holidaysKnown: false, claimsKnown: false, screenings: new Map([["cust-1", "unread"]]) });
+    held({ holidaysKnown: false, claimsKnown: false, stopDaysKnown: false, screenings: new Map([["cust-1", "unread"]]) });
     const cockpit = await read();
     expect(cockpit).toMatchObject({ away: null, hauliers: null, health: null, setupToDo: null, screening: null, claimsKnown: false, urgent: { total: 2 } });
-    expect(cockpit.notKnown).toHaveLength(7);
+    expect(cockpit.notKnown).toHaveLength(8);
+    // A stop abroad on its country's holiday may be unsaid: never "nothing to complete".
+    expect(cockpit.notKnown).toContain("the public holidays at the stops abroad");
   });
 
   it("is the whole answer when the consignments themselves cannot be read", async () => {
@@ -193,6 +196,10 @@ describe("the figures shared for 30 seconds (Owl Council 4, K33)", () => {
     await read();
     await read();
     expect(consignmentService.judgedInWork).toHaveBeenCalledTimes(2);
+    held({ stopDaysKnown: false });
+    await read();
+    await read();
+    expect(consignmentService.judgedInWork).toHaveBeenCalledTimes(4);
   });
 
   it("read every haulier once in 5 minutes, and at once after a profile changed", async () => {
