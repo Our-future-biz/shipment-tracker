@@ -6,7 +6,7 @@ const notices = vi.hoisted(() => ({ latestPerShipment: vi.fn() }));
 const containers = vi.hoisted(() => ({ withFreeTime: vi.fn(), listByShipmentIds: vi.fn() }));
 const claims = vi.hoisted(() => ({ openCargoClaimsByShipmentIds: vi.fn() }));
 const claimLimits = vi.hoisted(() => ({ of: vi.fn() }));
-const holidays = vi.hoisted(() => ({ _internalHolidaysCzNational: vi.fn() }));
+const holidays = vi.hoisted(() => ({ _internalHolidaysNational: vi.fn() }));
 const extra = vi.hoisted(() => ({ extraSignals: vi.fn() }));
 const team = vi.hoisted(() => ({ cockpitUsers: vi.fn(), teamFacts: vi.fn() }));
 const dismissals = vi.hoisted(() => ({ cutoffDismissalsOf: vi.fn(), DISMISSALS_NOT_KNOWN: "dismissed cut-offs" }));
@@ -151,7 +151,7 @@ beforeEach(() => {
   notices.latestPerShipment.mockResolvedValue(new Map());
   containers.withFreeTime.mockResolvedValue([]);
   containers.listByShipmentIds.mockResolvedValue([]);
-  holidays._internalHolidaysCzNational.mockResolvedValue({ dates: [] });
+  holidays._internalHolidaysNational.mockResolvedValue({ dates: [] });
   extra.extraSignals.mockResolvedValue(NO_EXTRA);
   team.cockpitUsers.mockResolvedValue(USERS);
   team.teamFacts.mockResolvedValue(QUIET_TEAM);
@@ -200,10 +200,10 @@ describe("Shipments → Managers' reads", () => {
     shipments.managersCockpitRows.mockResolvedValue([row(1, { closingDate: "2026-11-20" })]);
     const plain = await managersCockpitService.cockpit(COMPANY, EVERYONE, NOW);
     expect(plain.attention.rows.map((r) => r.tags.map((t) => t.text))).toEqual([["Closing on Fri 20.11."]]);
-    expect(holidays._internalHolidaysCzNational).toHaveBeenCalledTimes(1);
-    expect(holidays._internalHolidaysCzNational).toHaveBeenCalledWith({ from: "2026-10-04", to: "2027-01-02" }, { authData: { userID: "", companyID: COMPANY, role: "user" } });
+    expect(holidays._internalHolidaysNational).toHaveBeenCalledTimes(1);
+    expect(holidays._internalHolidaysNational).toHaveBeenCalledWith({ country: "CZ", from: "2026-10-04", to: "2027-01-02" }, { authData: { userID: "", companyID: COMPANY, role: "user" } });
 
-    holidays._internalHolidaysCzNational.mockResolvedValue({ dates: ["2026-11-19"] });
+    holidays._internalHolidaysNational.mockResolvedValue({ dates: ["2026-11-19"] });
     const dayOff = await managersCockpitService.cockpit(COMPANY, EVERYONE, NOW);
     expect(dayOff.urgent.rows.map((r) => r.tags.map((t) => t.text))).toEqual([["Closing on Fri 20.11."]]);
     expect(dayOff.holidaysKnown).toBe(true);
@@ -212,7 +212,7 @@ describe("Shipments → Managers' reads", () => {
   });
 
   it("says so when the holidays could not be read, and still answers: weekends and the public holidays only", async () => {
-    holidays._internalHolidaysCzNational.mockRejectedValue(new Error("the holidays service is down"));
+    holidays._internalHolidaysNational.mockRejectedValue(new Error("the holidays service is down"));
     shipments.managersCockpitRows.mockResolvedValue([row(1, { closingDate: "2026-11-19" })]);
     const c = await managersCockpitService.cockpit(COMPANY, EVERYONE, NOW);
     expect(c.holidaysKnown).toBe(false);
@@ -373,7 +373,7 @@ describe("Shipments → Managers' reads", () => {
 
     it("is asked about the jobs kept, on the one `now`, with the company's days off and its users - and its signals and figures land on the rows and the people line", async () => {
       shipments.managersCockpitRows.mockResolvedValue([row(1), row(2, { closingDate: "2026-11-19" }), row(3, { personInCharge: "eva@firma.cz", holidayCover: "jan@firma.cz" })]);
-      holidays._internalHolidaysCzNational.mockResolvedValue({ dates: ["2026-11-23"] });
+      holidays._internalHolidaysNational.mockResolvedValue({ dates: ["2026-11-23"] });
       team.teamFacts.mockResolvedValue({
         ...QUIET_TEAM,
         byJob: new Map([

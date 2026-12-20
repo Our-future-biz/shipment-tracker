@@ -1,4 +1,5 @@
 import { holidays } from "~encore/clients";
+import { asCompany } from "../../../lib/internalCall";
 import { statutoryHolidays } from "../../../lib/workingDays";
 import type { Lane, StopDaysOff } from "./stopDays";
 
@@ -8,8 +9,7 @@ import type { Lane, StopDaysOff } from "./stopDays";
 /** The days off of a country other than ours from `from` to `to`: by law and uploaded. */
 export async function countryHolidays(companyId: string, country: string, from: string, to: string): Promise<string[]> {
   if (country === "CZ") return [];
-  const authData = { userID: "", companyID: companyId, role: "user" };
-  const { dates } = await holidays._internalHolidaysNational({ country, from, to }, { authData });
+  const { dates } = await holidays._internalHolidaysNational({ country, from, to }, asCompany(companyId));
   return [...new Set([...statutoryHolidays(country, from, to), ...dates])].sort();
 }
 

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const shipments = vi.hoisted(() => ({ managersMoneyRows: vi.fn() }));
 const claims = vi.hoisted(() => ({ openCostClaimsByShipmentIds: vi.fn() }));
 const history = vi.hoisted(() => ({ latestByShipmentIds: vi.fn() }));
-const holidays = vi.hoisted(() => ({ _internalHolidaysCzNational: vi.fn() }));
+const holidays = vi.hoisted(() => ({ _internalHolidaysNational: vi.fn() }));
 const customers = vi.hoisted(() => ({ _internalCustomerCreditFacts: vi.fn() }));
 const fx = vi.hoisted(() => ({ fxRatesOn: vi.fn() }));
 const invoicing = vi.hoisted(() => ({ _internalOperationsMoney: vi.fn(), _internalCreditOwedShipments: vi.fn() }));
@@ -127,7 +127,7 @@ beforeEach(() => {
   claims.openCostClaimsByShipmentIds.mockResolvedValue([]);
   history.latestByShipmentIds.mockResolvedValue([]);
   trucking._internalTruckingJobHaulierInvoices.mockResolvedValue({ jobs: [], holidaysRead: true });
-  holidays._internalHolidaysCzNational.mockResolvedValue({ dates: [] });
+  holidays._internalHolidaysNational.mockResolvedValue({ dates: [] });
   customers._internalCustomerCreditFacts.mockResolvedValue({ customers: [] });
   invoicing._internalCreditOwedShipments.mockResolvedValue({ shipmentIds: [] });
   fx.fxRatesOn.mockResolvedValue({ date: "2026-11-18", fixingDate: "2026-11-18", rates: [{ currency: "EUR", rate: 25 }] });
@@ -503,7 +503,7 @@ describe("what the Money tab says when a part could not be read", () => {
   });
 
   it("says so when the holidays could not be read, and still answers", async () => {
-    holidays._internalHolidaysCzNational.mockRejectedValue(new Error("the holidays service is down"));
+    holidays._internalHolidaysNational.mockRejectedValue(new Error("the holidays service is down"));
     givenJobs([row(1)]);
     const m = await managersMoneyService.money(COMPANY, EVERYONE, NOW);
     expect(m).toMatchObject({ holidaysKnown: false, notKnown: [] });
@@ -614,7 +614,7 @@ describe("how long a Money answer is kept", () => {
 
   it("does not keep an answer read without the holidays, or one in which Invoicing left a job out", async () => {
     givenJobs([row(1), row(2)]);
-    holidays._internalHolidaysCzNational.mockRejectedValueOnce(new Error("the holidays service is down"));
+    holidays._internalHolidaysNational.mockRejectedValueOnce(new Error("the holidays service is down"));
     await managersMoneyService.money(COMPANY, EVERYONE, NOW);
     invoicing._internalOperationsMoney.mockResolvedValueOnce({ jobs: [money("id-1")], unreadable: [], notKnown: [], invoicesRead: true });
     await managersMoneyService.money(COMPANY, EVERYONE, later(1));

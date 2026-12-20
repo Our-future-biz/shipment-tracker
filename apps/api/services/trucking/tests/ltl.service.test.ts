@@ -22,7 +22,7 @@ vi.mock("~encore/clients", () => ({
   sales: { prefGet: vi.fn(async () => ({ value: null })) },
   shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn() },
   quotes: {},
-  holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })), _internalHolidaysNational: vi.fn(async () => ({ dates: [] as string[] })) },
+  holidays: { _internalHolidaysNational: vi.fn(async () => ({ dates: [] as string[] })) },
   // No switch method: no company has a warehouse switch, and LTL is booked and planned for every company.
   warehouse: {
     // What our warehouse noted on the job (none unless a test says).
@@ -866,21 +866,22 @@ describe("the warehouse's gate", () => {
   });
 
   it("gate-in of goods for Slovakia: the final day is one the consignee's country works (K38)", async () => {
-    vi.mocked(holidays._internalHolidaysNational).mockResolvedValueOnce({ dates: ["2026-10-19"] });
+    vi.mocked(holidays._internalHolidaysNational).mockImplementation(async ({ country }) => ({ dates: country === "SK" ? ["2026-10-19"] : [] }));
     const a = await ltl({ promisedDate: "2026-10-16" });
     Object.assign(cOf(a.id), { delivery: { ...cOf(a.id).delivery, country: "SK" } });
     await pickupRun([legOf(a.id, "PICKUP")]);
     await ltlService.handleGateStamped(gate("gateIn", "2026-10-15T11:00:00.000Z"));
     expect(cOf(a.id)).toMatchObject({ promisedDate: "2026-10-20", promisedFinal: true });
+    vi.mocked(holidays._internalHolidaysNational).mockResolvedValue({ dates: [] });
   });
 
   it("gate event: the holidays read names the company itself (a pub/sub message carries no login)", async () => {
     const a = await ltl({ promisedDate: "2026-10-16" });
     await pickupRun([legOf(a.id, "PICKUP")]);
-    vi.mocked(holidays._internalHolidaysCzNational).mockClear();
+    vi.mocked(holidays._internalHolidaysNational).mockClear();
     await ltlService.handleGateStamped(gate("gateIn", "2026-10-15T11:00:00.000Z"));
-    expect(holidays._internalHolidaysCzNational).toHaveBeenCalled();
-    for (const call of vi.mocked(holidays._internalHolidaysCzNational).mock.calls) {
+    expect(holidays._internalHolidaysNational).toHaveBeenCalled();
+    for (const call of vi.mocked(holidays._internalHolidaysNational).mock.calls) {
       expect(call[1]).toMatchObject({ authData: { companyID: COMPANY } });
     }
   });

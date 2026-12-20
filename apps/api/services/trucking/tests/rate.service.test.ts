@@ -7,7 +7,7 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
   customers: { _internalHaulierList: vi.fn(), _internalCustomerPipelineList: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) },
   fx: { fxResolve: vi.fn() },
-  holidays: { _internalHolidaysCzNational: vi.fn() },
+  holidays: { _internalHolidaysNational: vi.fn() },
 }));
 const tariffs = vi.hoisted(() => ({ list: vi.fn(), bindingOn: vi.fn() }));
 vi.mock("../repositories/tariff.repository", () => ({ tariffRepository: tariffs }));
@@ -161,7 +161,7 @@ beforeEach(() => {
   });
   vi.mocked(customers._internalCustomerPipelineList).mockResolvedValue({ data: [{ id: CUST, companyName: "Acme s.r.o." }] } as never);
   vi.mocked(fx.fxResolve).mockResolvedValue({ currency: "EUR", date: "2026-10-15", rate: 25, fixingDate: "2026-10-15", carried: false, provisional: false, missing: false, roePct: 0, reason: "" });
-  vi.mocked(holidays._internalHolidaysCzNational).mockResolvedValue({ dates: [] });
+  vi.mocked(holidays._internalHolidaysNational).mockResolvedValue({ dates: [] });
 });
 
 afterEach(() => vi.useRealTimers());
@@ -319,11 +319,11 @@ describe("rate calculator", () => {
   });
 
   it("counts the company's extra holidays in the promised date", async () => {
-    vi.mocked(holidays._internalHolidaysCzNational).mockResolvedValue({ dates: ["2026-10-16"] });
+    vi.mocked(holidays._internalHolidaysNational).mockResolvedValue({ dates: ["2026-10-16"] });
     const [d1] = (await rateService.rate(C, request())).results;
     expect(d1.promisedDate).toBe("2026-10-19");
-    expect(holidays._internalHolidaysCzNational).toHaveBeenCalledWith(
-      { from: "2026-10-15", to: "2026-11-29" },
+    expect(holidays._internalHolidaysNational).toHaveBeenCalledWith(
+      { country: "CZ", from: "2026-10-15", to: "2026-11-29" },
       { authData: expect.objectContaining({ companyID: C }) },
     );
   });

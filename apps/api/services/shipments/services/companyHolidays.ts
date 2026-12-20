@@ -13,7 +13,7 @@ import { HOLIDAY_WINDOW_DAYS } from "../lib/cockpitThresholds";
 export async function companyHolidays(companyId: string, today: string): Promise<string[] | null> {
   try {
     const authData = { userID: "", companyID: companyId, role: "user" };
-    const { dates } = await holidays._internalHolidaysCzNational({ from: addDays(today, -HOLIDAY_WINDOW_DAYS), to: addDays(today, HOLIDAY_WINDOW_DAYS) }, { authData });
+    const { dates } = await holidays._internalHolidaysNational({ country: "CZ", from: addDays(today, -HOLIDAY_WINDOW_DAYS), to: addDays(today, HOLIDAY_WINDOW_DAYS) }, { authData });
     return dates;
   } catch (err) {
     log.warn(err, "the company's holidays could not be read: working days skip weekends and the statutory holidays only");

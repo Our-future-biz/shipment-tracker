@@ -8,7 +8,7 @@ vi.mock("~encore/clients", () => ({
   quotes: { _internalQuotesByTariffVersions: vi.fn() },
   customers: { _internalHaulierList: vi.fn(), _internalCustomerPipelineList: vi.fn() },
   fx: { fxResolve: vi.fn() },
-  holidays: { _internalHolidaysCzNational: vi.fn() },
+  holidays: { _internalHolidaysNational: vi.fn() },
 }));
 const repo = vi.hoisted(() => ({ find: vi.fn(), findVersion: vi.fn(), bindingOn: vi.fn(), versionSummaries: vi.fn() }));
 vi.mock("../repositories/portal.repository", () => ({ portalRepository: { revokeSessionsOfHaulier: vi.fn(async () => undefined) } }));

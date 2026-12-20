@@ -9,7 +9,7 @@ const log = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: log }));
 vi.mock("~encore/clients", () => ({
   customers: { _internalHaulierList: vi.fn() },
-  holidays: { _internalHolidaysCzNational: vi.fn() },
+  holidays: { _internalHolidaysNational: vi.fn() },
 }));
 const repo = vi.hoisted(() => ({
   deliveredGroups: vi.fn(),
@@ -176,7 +176,7 @@ beforeEach(() => {
   tariffs.bindingOn.mockResolvedValue([{ tariffId: "std", input: { zones } }]);
   hauliers.findMany.mockResolvedValue([profile(H1)]);
   vi.mocked(customers._internalHaulierList).mockResolvedValue({ hauliers: [{ id: H1, companyName: "Alfa s.r.o.", ico: "", dic: "", city: "", country: "CZ", rating: null, ratingReason: "", inUse: true, approvalStatus: "" }] });
-  vi.mocked(holidays._internalHolidaysCzNational).mockResolvedValue({ dates: [] });
+  vi.mocked(holidays._internalHolidaysNational).mockResolvedValue({ dates: [] });
   rates.eurRate.mockResolvedValue({ rate: 25, date: "2026-10-20" });
   repo.claimTargets.mockResolvedValue([]);
   repo.cancelledCharges.mockResolvedValue([]);
@@ -193,7 +193,7 @@ describe("Trucking report", () => {
     expect(repo.fillTrips).toHaveBeenCalledWith(C, scope.period);
     expect(gaps.lastIn).toHaveBeenCalledWith(C, "2026-10-01", "2026-10-30", 50);
     // Holidays from the oldest day a figure needs (an open POD of September) to today.
-    expect(holidays._internalHolidaysCzNational).toHaveBeenCalledWith({ from: "2026-09-30", to: "2026-10-30" }, { authData: expect.objectContaining({ companyID: C }) });
+    expect(holidays._internalHolidaysNational).toHaveBeenCalledWith({ country: "CZ", from: "2026-09-30", to: "2026-10-30" }, { authData: expect.objectContaining({ companyID: C }) });
 
     expect(r.from).toBe("2026-10-01");
     const k = (key: string) => r.kpis.find((x) => x.key === key)!;
@@ -294,7 +294,7 @@ describe("Trucking report", () => {
     const r = await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
     expect(r.hauliers).toEqual([]);
     expect(customers._internalHaulierList).not.toHaveBeenCalled();
-    expect(holidays._internalHolidaysCzNational).toHaveBeenCalledWith({ from: "2026-10-01", to: "2026-10-30" }, expect.anything());
+    expect(holidays._internalHolidaysNational).toHaveBeenCalledWith({ country: "CZ", from: "2026-10-01", to: "2026-10-30" }, expect.anything());
   });
 });
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const shipments = vi.hoisted(() => ({ needsAttentionCandidates: vi.fn() }));
 const events = vi.hoisted(() => ({ factsOfKinds: vi.fn() }));
-const holidays = vi.hoisted(() => ({ _internalHolidaysCzNational: vi.fn() }));
+const holidays = vi.hoisted(() => ({ _internalHolidaysNational: vi.fn() }));
 const dismissed = vi.hoisted(() => ({ liveByShipmentIds: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ holidays }));
@@ -65,15 +65,15 @@ beforeEach(() => {
   shipments.needsAttentionCandidates.mockResolvedValue([]);
   events.factsOfKinds.mockResolvedValue([]);
   dismissed.liveByShipmentIds.mockResolvedValue([]);
-  holidays._internalHolidaysCzNational.mockResolvedValue({ dates: [] });
+  holidays._internalHolidaysNational.mockResolvedValue({ dates: [] });
 });
 
 describe("Needs Attention's reads", () => {
   it("reads the holidays once, then the jobs within the two windows of that one day - and no events when no Closing hangs on them", async () => {
     shipments.needsAttentionCandidates.mockResolvedValue([row(1, { estimatedDeparture: "2026-11-23" }), row(2, { pickupDate: "2026-11-25" })]);
     const lists = await needsAttentionService.lists(COMPANY, NOW);
-    expect(holidays._internalHolidaysCzNational).toHaveBeenCalledTimes(1);
-    expect(holidays._internalHolidaysCzNational).toHaveBeenCalledWith({ from: "2026-10-06", to: "2027-01-04" }, { authData: { userID: "", companyID: COMPANY, role: "user" } });
+    expect(holidays._internalHolidaysNational).toHaveBeenCalledTimes(1);
+    expect(holidays._internalHolidaysNational).toHaveBeenCalledWith({ country: "CZ", from: "2026-10-06", to: "2027-01-04" }, { authData: { userID: "", companyID: COMPANY, role: "user" } });
     expect(shipments.needsAttentionCandidates).toHaveBeenCalledTimes(1);
     expect(shipments.needsAttentionCandidates).toHaveBeenCalledWith(COMPANY, { from: "2026-11-20", until: "2026-11-25", passedSince: "2026-11-13", etdSince: "2026-11-19" }, NEEDS_ATTENTION_JOB_LIMIT + 1);
     expect(events.factsOfKinds).not.toHaveBeenCalled();
@@ -83,7 +83,7 @@ describe("Needs Attention's reads", () => {
   });
 
   it("counts the working days with the company's own days off: the windows and the read reach further", async () => {
-    holidays._internalHolidaysCzNational.mockResolvedValue({ dates: ["2026-11-23"] });
+    holidays._internalHolidaysNational.mockResolvedValue({ dates: ["2026-11-23"] });
     shipments.needsAttentionCandidates.mockResolvedValue([row(1, { estimatedDeparture: "2026-11-24" }), row(2, { estimatedDeparture: "2026-11-26" })]);
     const lists = await needsAttentionService.lists(COMPANY, NOW);
     expect(shipments.needsAttentionCandidates.mock.lastCall![1]).toEqual({ from: "2026-11-20", until: "2026-11-26", passedSince: "2026-11-13", etdSince: "2026-11-19" });
@@ -92,7 +92,7 @@ describe("Needs Attention's reads", () => {
   });
 
   it("says so when the holidays could not be read, and still answers: weekends and the public holidays only", async () => {
-    holidays._internalHolidaysCzNational.mockRejectedValue(new Error("the holidays service is down"));
+    holidays._internalHolidaysNational.mockRejectedValue(new Error("the holidays service is down"));
     shipments.needsAttentionCandidates.mockResolvedValue([row(1, { estimatedDeparture: "2026-11-23" })]);
     const lists = await needsAttentionService.lists(COMPANY, NOW);
     expect(lists.holidaysKnown).toBe(false);
@@ -233,7 +233,7 @@ describe("callers at the same moment", () => {
     expect(ids((await cards).within24h)).toEqual(["id-1", "id-2"]);
     expect(await tile).toEqual(["id-1", "id-2"]);
     expect(await list).toEqual(["id-1", "id-2"]);
-    expect(holidays._internalHolidaysCzNational).toHaveBeenCalledTimes(1);
+    expect(holidays._internalHolidaysNational).toHaveBeenCalledTimes(1);
     expect(shipments.needsAttentionCandidates).toHaveBeenCalledTimes(1);
     expect(events.factsOfKinds).toHaveBeenCalledTimes(1);
   });

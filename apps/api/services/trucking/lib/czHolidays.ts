@@ -5,6 +5,6 @@ import { holidays } from "~encore/clients";
 // user's request, a pub/sub handler (the warehouse gate) or the outbox, which carry no login.
 export async function czHolidays(companyId: string, from: string, to: string, userId = ""): Promise<string[]> {
   const authData = { userID: userId, companyID: companyId, role: "user" };
-  const { dates } = await holidays._internalHolidaysCzNational({ from, to }, { authData });
+  const { dates } = await holidays._internalHolidaysNational({ country: "CZ", from, to }, { authData });
   return dates;
 }

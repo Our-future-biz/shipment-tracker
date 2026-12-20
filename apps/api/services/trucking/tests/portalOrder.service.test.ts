@@ -19,7 +19,7 @@ vi.mock("~encore/clients", () => ({
   sales: { prefGet: vi.fn(async () => ({ value: null })) },
   shipments: {},
   quotes: {},
-  holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })), _internalHolidaysNational: vi.fn(async () => ({ dates: [] })) },
+  holidays: { _internalHolidaysNational: vi.fn(async () => ({ dates: [] })) },
   // A clean LTL check asks our warehouse and fails closed when it cannot be read (Test Council S6-11): nothing noted here.
   warehouse: { _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] })) },
 }));

@@ -12,7 +12,7 @@ vi.mock("~encore/clients", () => ({
   quotes: { salesQuoteGet: vi.fn(), _internalSalesQuoteData: vi.fn() },
   // Warehouse's pick-up plates and job section (none, unless a test says so).
   warehouse: { _internalPickupPlates: vi.fn(), _internalJobSection: vi.fn() },
-  holidays: { _internalHolidaysCzNational: vi.fn() },
+  holidays: { _internalHolidaysNational: vi.fn() },
   // Trucking's consignments of the job still in work, asked before a cancel or a customer change (none, unless a test says so).
   trucking: { _internalTruckingJobConsignments: vi.fn() },
 }));
@@ -2844,7 +2844,7 @@ describe("Needs Attention: the two cards, the Overview tile and the list it open
 
   beforeEach(() => {
     expect(day).toMatchObject({ today: "2026-11-18", urgentUntil: "2026-11-19", attentionUntil: "2026-11-23" });
-    vi.mocked(holidays._internalHolidaysCzNational).mockResolvedValue({ dates: [] });
+    vi.mocked(holidays._internalHolidaysNational).mockResolvedValue({ dates: [] });
     vi.mocked(shipmentTrackingEventRepository.factsOfKinds).mockResolvedValue([{ shipmentId: "s-made", kind: "gate_in", occurredOn: "2026-11-15", effect: "", resolvedAt: null, createdAt: new Date("2026-11-15T08:00:00Z") }]);
     vi.mocked(shipmentCutoffDismissalRepository.liveByShipmentIds).mockResolvedValue([]);
     repository.needsAttentionCandidates.mockResolvedValue([
@@ -2931,7 +2931,7 @@ describe("Needs Attention: the two cards, the Overview tile and the list it open
   it("works the rule out once for a page of the list, and not at all for another tile or none", async () => {
     await shipmentService.list(COMPANY, { tile: "attention", ...LIST }, NOW);
     expect(repository.needsAttentionCandidates).toHaveBeenCalledTimes(1);
-    expect(holidays._internalHolidaysCzNational).toHaveBeenCalledTimes(1);
+    expect(holidays._internalHolidaysNational).toHaveBeenCalledTimes(1);
     expect(shipmentTrackingEventRepository.factsOfKinds).toHaveBeenCalledTimes(1);
     repository.needsAttentionCandidates.mockClear();
     for (const tile of ["active", "claims", "all", undefined]) {
@@ -2945,7 +2945,7 @@ describe("Needs Attention: the two cards, the Overview tile and the list it open
     await shipmentService.tileCounts(COMPANY, NOW);
     expect(repository.tileCounts).toHaveBeenCalledTimes(1);
     expect(repository.needsAttentionCandidates).toHaveBeenCalledTimes(1);
-    expect(holidays._internalHolidaysCzNational).toHaveBeenCalledTimes(1);
+    expect(holidays._internalHolidaysNational).toHaveBeenCalledTimes(1);
   });
 
   it("one page load - the cards, the tile's count and the tile's list asked at once - works the rule out once, and the three agree", async () => {
@@ -2955,7 +2955,7 @@ describe("Needs Attention: the two cards, the Overview tile and the list it open
     try {
       const [cards, counts] = await Promise.all([shipmentService.needsAttention(COMPANY), shipmentService.tileCounts(COMPANY), shipmentService.list(COMPANY, { tile: "attention", ...LIST })]);
       expect(repository.needsAttentionCandidates).toHaveBeenCalledTimes(1);
-      expect(holidays._internalHolidaysCzNational).toHaveBeenCalledTimes(1);
+      expect(holidays._internalHolidaysNational).toHaveBeenCalledTimes(1);
       expect(shipmentTrackingEventRepository.factsOfKinds).toHaveBeenCalledTimes(1);
       expect(cards.within24h.map((i) => i.id)).toEqual(URGENT);
       expect(counts.attention).toBe(URGENT.length);

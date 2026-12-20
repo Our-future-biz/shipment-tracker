@@ -86,7 +86,7 @@ vi.mock("../../services/receivable.service", async () => {
 const clients = vi.hoisted(() => ({ receivableFacts: vi.fn(), czHolidays: vi.fn() }));
 vi.mock("~encore/clients", () => ({
   customers: { _internalCustomerReceivableFacts: clients.receivableFacts },
-  holidays: { _internalHolidaysCzNational: clients.czHolidays },
+  holidays: { _internalHolidaysNational: clients.czHolidays },
 }));
 // The open bank entries: a payment that may be for an overdue invoice holds its reminder (X5).
 const bank = vi.hoisted(() => ({
@@ -396,7 +396,7 @@ describe("automatic reminders", () => {
     expect(mails.companiesWithAutoReminders).not.toHaveBeenCalled();
     clients.czHolidays.mockResolvedValue({ dates: [TODAY] });
     expect(await service.runReminders(NOW)).toEqual({ companies: 0, sent: 0, failed: 0, skipped: 0, skippedCompanies: 0 });
-    expect(clients.czHolidays).toHaveBeenCalledWith({ from: "2026-09-19", to: "2027-01-17" }, { authData: expect.objectContaining({ companyID: COMPANY }) });
+    expect(clients.czHolidays).toHaveBeenCalledWith({ country: "CZ", from: "2026-09-19", to: "2027-01-17" }, { authData: expect.objectContaining({ companyID: COMPANY }) });
     expect(mail.calls).toHaveLength(0);
     // The company's holidays can't be read: the statutory ones and weekends only, so it goes.
     clients.czHolidays.mockRejectedValue(new Error("down"));

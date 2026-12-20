@@ -8,7 +8,7 @@ vi.mock("~encore/clients", () => ({
   customers: { customerGet: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) },
   shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn(), _internalShipmentRoadRetire: vi.fn(), _internalShipmentRoadHandledBy: vi.fn(), _internalTruckingCargoClaims: vi.fn(async () => ({ claims: [] })) },
   quotes: { salesQuoteGet: vi.fn() },
-  holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })), _internalHolidaysNational: vi.fn(async () => ({ dates: [] as string[] })) },
+  holidays: { _internalHolidaysNational: vi.fn(async () => ({ dates: [] as string[] })) },
   // The warehouse's exceptions of a job (none, unless a test says so).
   warehouse: {
     _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] as unknown[] })),
@@ -1366,7 +1366,7 @@ describe("update", () => {
   it("the promised day waits for a day the consignee's country works, and is counted again when the country changes (K38)", async () => {
     const lane = (country: string) => ({ pickup: { country: "CZ" }, delivery: { country } });
     // Tue 15.9.2026 is an ordinary day in both; the company uploaded Thu 17.9. for Slovakia.
-    vi.mocked(holidays._internalHolidaysNational).mockResolvedValue({ dates: ["2026-09-17"] });
+    vi.mocked(holidays._internalHolidaysNational).mockImplementation(async ({ country }) => ({ dates: country === "SK" ? ["2026-09-17"] : [] }));
     expect(await consignmentService.promiseFor(COMPANY, lane("CZ"), "D1", "2026-09-16", null)).toBe("2026-09-17");
     expect(await consignmentService.promiseFor(COMPANY, lane("SK"), "D1", "2026-09-16", null)).toBe("2026-09-18");
     expect(await consignmentService.promiseFromGateIn(COMPANY, lane("SK"), "D1", new Date("2026-09-16T08:00:00Z"), null)).toBe("2026-09-18");

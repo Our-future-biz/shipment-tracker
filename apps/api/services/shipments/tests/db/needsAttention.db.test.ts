@@ -8,7 +8,7 @@ vi.mock("~encore/clients", () => ({
   invoicing: {},
   quotes: {},
   warehouse: { _internalPickupPlates: async () => ({ jobs: [] }) },
-  holidays: { _internalHolidaysCzNational: async () => ({ dates: [] }) },
+  holidays: { _internalHolidaysNational: async () => ({ dates: [] }) },
 }));
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
 

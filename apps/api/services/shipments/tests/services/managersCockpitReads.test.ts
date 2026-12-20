@@ -44,7 +44,7 @@ const db = vi.hoisted(() => {
 });
 const clients = vi.hoisted(() => ({
   auth: { usersList: vi.fn(), absencesList: vi.fn(async () => ({ absences: [] })) },
-  holidays: { _internalHolidaysCzNational: vi.fn() },
+  holidays: { _internalHolidaysNational: vi.fn() },
   warehouse: { _internalWarehouseOperationsFacts: vi.fn(db.call("call.warehouse")) },
   trucking: { _internalTruckingOperationsFacts: vi.fn(db.call("call.trucking")) },
 }));
@@ -201,7 +201,7 @@ beforeEach(() => {
       { id: "u-boss", email: "boss@firma.cz", displayName: "Boss", role: "manager", reportsToUserId: null },
     ],
   });
-  clients.holidays._internalHolidaysCzNational.mockResolvedValue({ dates: [] });
+  clients.holidays._internalHolidaysNational.mockResolvedValue({ dates: [] });
 });
 
 describe("one answer of Shipments → Managers, every statement of it", () => {

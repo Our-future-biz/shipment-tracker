@@ -89,7 +89,7 @@ const others = vi.hoisted(() => {
           return { quote };
         }),
       },
-      holidays: { _internalHolidaysCzNational: ok({ dates: [] }), _internalHolidaysNational: ok({ dates: [] }) },
+      holidays: { _internalHolidaysNational: ok({ dates: [] }) },
       fx: { fxResolve: ok({ rate: 25, date: "2026-11-27" }) },
       warehouse: {
         _internalWarehouseExceptionsForShipments: ok({ exceptions: [] }),
