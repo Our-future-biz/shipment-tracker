@@ -161,6 +161,37 @@ describe("the link", () => {
     }
   });
 
+  // Re-review 2 of system-29: the changed order it had confirmed is running work - its Confirm of the change, then its
+  // POD, are taken whatever the block; only a sanctions hit stops them.
+  it("takes a blocked haulier's Confirm of a changed order it had confirmed, and then its POD (D25 (c))", async () => {
+    const { token } = await ordered({ confirmed: true });
+    const row = store.trips[0]!;
+    const copy = { id: "copy-1", at: "2026-10-14T08:00:00.000Z", by: "Jana", fileName: "o.pdf", storageKey: "k", sha256: "0", sizeBytes: 1 };
+    // Changed before the pick-up, then sent again: no change waits, the confirmation stays on the first copy.
+    Object.assign(row, { ...keepingConfirmation({ orderCopies: [copy], confirmedAt: row.confirmedAt }), confirmedAt: null, status: "ORDERED", orderChangedAt: null, orderChanges: [] });
+    Object.assign(store.consignments[0]!, { confirmedAt: null, status: "ORDERED" });
+    hauliers.find.mockResolvedValue(storedHaulier({ blocked: true, insuranceValidTo: "2026-10-14" }));
+    try {
+      const truck = { tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" };
+      expect(await publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "", ...truck })).toMatchObject({ status: "CONFIRMED" });
+      expect(store.trips[0]!.confirmedAt).not.toBeNull();
+      await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" });
+      expect(store.consignments[0]!.podReceivedAt).not.toBeNull();
+    } finally {
+      hauliers.find.mockResolvedValue(storedHaulier());
+    }
+  });
+
+  it("still refuses that Confirm for a haulier with a sanctions hit (S10-Q1)", async () => {
+    const { token } = await ordered({ confirmed: true });
+    const row = store.trips[0]!;
+    const copy = { id: "copy-1", at: "2026-10-14T08:00:00.000Z", by: "Jana", fileName: "o.pdf", storageKey: "k", sha256: "0", sizeBytes: 1 };
+    Object.assign(row, { ...keepingConfirmation({ orderCopies: [copy], confirmedAt: row.confirmedAt }), confirmedAt: null, status: "ORDERED", orderChangedAt: null, orderChanges: [] });
+    vi.mocked(customers._internalScreeningOf).mockResolvedValueOnce({ parties: [{ id: HAULIER, companyName: "", result: "match", screenedAt: new Date().toISOString() }] } as never);
+    const truck = { tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" };
+    await expect(publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "", ...truck })).rejects.toMatchObject({ message: ORDER_ON_HOLD_HAULIER });
+  });
+
   it("shows the order without the customer's price: the buy price only, no site ids", async () => {
     const { token } = await ordered();
     const order = await publicOrderService.get(token);

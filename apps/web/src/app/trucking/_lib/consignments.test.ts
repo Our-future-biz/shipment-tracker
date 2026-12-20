@@ -13,6 +13,7 @@ import {
   consignmentLifecycle,
   consignmentViewOf,
   narrowedText,
+  orderConfirmed,
   stopDaysUnreadText,
   jobConsignmentsHref,
   loadText,
@@ -362,6 +363,11 @@ describe("worklist tiles and chips", () => {
     expect(narrowedText({ ...none, view: consignmentViewOf("expressSoon") }, 1)).toBe("consignments, Express, picking up by 1 working day ahead");
     // Before the list's answer is in.
     expect(narrowedText({ ...none, view: consignmentViewOf("adrSoon") }, null)).toBe("consignments, with dangerous goods (ADR), picking up soon");
+  });
+
+  it("count a confirmation kept on the order's copy as the haulier's confirmation, as the server does (re-review 2 of system-29)", () => {
+    expect([orderConfirmed({ confirmedAt: "2026-10-15T08:00:00Z" }), orderConfirmed({ confirmedAt: null, confirmationKept: true })]).toEqual([true, true]);
+    expect([orderConfirmed({ confirmedAt: null, confirmationKept: false }), orderConfirmed(null), orderConfirmed(undefined)]).toEqual([false, false, false]);
   });
 
   it("say when the public holidays at the stops abroad were not read, and nothing while they were or before the answer", () => {

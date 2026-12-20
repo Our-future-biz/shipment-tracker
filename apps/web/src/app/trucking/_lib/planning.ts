@@ -3,7 +3,7 @@ import type { ConsignmentDetail, LtlTripKind, PlanningLeg, PlanningTrip, TripDet
 import type { Tone } from "@/components/Badge";
 import { dropHouse, fillTone, moveHouse } from "@/app/warehouse/_lib/containerPlan";
 import { formatDate } from "@/lib/date";
-import { orderStopsText } from "./consignments";
+import { orderConfirmed, orderStopsText } from "./consignments";
 import { TERMS } from "./glossary";
 import { formatQty } from "./tariffs";
 import { round2 } from "@/lib/money";
@@ -396,7 +396,7 @@ export function ltlTripOrderActions(trip: Pick<TripDetail, "status" | "haulierSt
   let order = allowed;
   if (!trip.legs.length) order = refused(`No ${TERMS.leg.toLowerCase()}s on the trip`);
   // A run the blocked haulier confirmed, or that left, still prints and goes out again (orderStopsText).
-  else if (orderStopsText(trip, !!trip.transportOrder?.confirmedAt || !!trip.transportOrder?.confirmationKept || trip.status === "IN_TRANSIT")) order = refused("The haulier is blocked — see its page");
+  else if (orderStopsText(trip, orderConfirmed(trip.transportOrder) || trip.status === "IN_TRANSIT")) order = refused("The haulier is blocked — see its page");
   let send = order;
   if (order.allowed && trip.status === "IN_TRANSIT") send = refused("Already on its way");
   let confirm = refused("Record the transport order as sent first");

@@ -274,6 +274,25 @@ describe("scope: a portal user sees and acts on its own haulier's orders only", 
     expect(await portalOrderService.list(eva, "open")).toHaveLength(5);
   });
 
+  // Re-review 2 of system-29: its Confirm of the change, and then Loaded and its POD, are taken whatever the block.
+  it("a blocked haulier confirms the change of an order it had confirmed, then loads and delivers it (D25 (c))", async () => {
+    const { haulierRepository } = await import("../repositories/haulier.repository");
+    const { storedHaulier } = await import("./truckingFakes");
+    const confirmedAt = new Date("2026-10-14T09:00:00Z");
+    const copy = { id: "copy-1", at: "2026-10-14T08:00:00.000Z", by: "Jana", fileName: "o.pdf", storageKey: "k", sha256: "0", sizeBytes: 1 };
+    // Changed before the pick-up and sent again: the confirmation stays on the first copy.
+    const { trip: t, c } = await ftl({ ...keepingConfirmation({ orderCopies: [copy], confirmedAt }), confirmedAt: null, status: "ORDERED" });
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ blocked: true }));
+    try {
+      await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
+      await portalOrderService.stamp(eva, t.id, { kind: "LOADED", at: null });
+      await portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.jpg", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T10:00:00Z", condition: "CLEAN" });
+      expect(cOf(c.id)).toMatchObject({ pickedUpAt: expect.any(Date), podReceivedAt: expect.any(Date) });
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
+    }
+  });
+
   it("a blocked haulier keeps an order it confirmed that the desk then changed before the pick-up: the confirmation stays on the order's copy (D25 (c))", async () => {
     const { haulierRepository } = await import("../repositories/haulier.repository");
     const { storedHaulier } = await import("./truckingFakes");

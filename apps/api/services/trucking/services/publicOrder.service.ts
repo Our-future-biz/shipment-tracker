@@ -36,6 +36,7 @@ import { deliverDue } from "./truckingOutbox.service";
 import { transportOrderService } from "./transportOrder.service";
 import { haulierHit } from "./screeningRead";
 import { orderRunning } from "../lib/haulierOpenWork";
+import { confirmationKept } from "../lib/orderCopies";
 
 // The haulier's page (no login): the transport order without the customer's prices, Confirm /
 // Reject once, and the POD upload. The link's token is 32 random bytes; only its SHA-256 is
@@ -195,12 +196,14 @@ export interface ConfirmInput {
  * opened before the order was sent again (S8-11); the haulier has a sanctions hit (S10-Q1) or a manager blocked it:
  * an order not confirmed yet is new work (Council Outlay 16, D25 (c)); its insurance or licence ended since the send, or it
  * became an unreliable VAT payer (Owl Council 4, F5): a manager may then record the confirmation, with the reason.
+ * A changed order the haulier had confirmed (the confirmation kept on its copy: lib/orderCopies confirmationKept) is work
+ * it accepted: its Confirm of the change is taken whatever the block or the papers - only a sanctions hit refuses it.
  */
 export async function assertConfirmable(trip: TruckingTripRecord, input: ConfirmInput, as: { userID: string; companyID: string; role: string }): Promise<void> {
   if (trip.orderChangedAt) throw APIError.failedPrecondition(ORDER_CHANGED_HAULIER);
   if (typeof input.orderSentAt === "string" && trip.orderSentAt && Date.parse(input.orderSentAt) !== trip.orderSentAt.getTime()) throw APIError.failedPrecondition(ORDER_SENT_AGAIN);
   const { blocked, papers } = await confirmStopsOf(trip.companyId, trip.haulierCustomerId);
-  if (blocked || papers.length || (await haulierHit(trip.haulierCustomerId, as))) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
+  if (((blocked || papers.length) && !confirmationKept(trip)) || (await haulierHit(trip.haulierCustomerId, as))) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
 }
 
 /** Our carrier conditions to accept at Confirm (D27); null while none are set. */
@@ -228,8 +231,9 @@ class PublicOrderService {
     const c = await consignmentRepository.findByTrip(link.companyId, trip.id);
     if (!c || c.cancelledAt) throw invalid();
     // PUBLIC SURFACE (non-negotiable 4): a block stops new work only (Council Outlay 16, D25 (c)). With a live token a
-    // blocked haulier still opens an order that runs - one it confirmed, or whose goods it took all the same - and its
-    // PDF, and uploads its POD; Confirm stays refused (assertConfirmable answers "on hold"). An order it never confirmed
+    // blocked haulier still opens an order that runs - one it confirmed (also before our own change of it), or whose
+    // goods it took all the same - and its PDF, confirms a change of one it had confirmed, and uploads its POD; any other
+    // Confirm stays refused (assertConfirmable answers "on hold"). An order it never confirmed
     // is new work: the link answers the same 404 for it, so its places, contacts and times are not shown, and it
     // opens again once the block is lifted. No new order or link goes out to a blocked haulier either.
     if (!orderRunning(trip, !!c.pickedUpAt) && (await confirmStopsOf(trip.companyId, trip.haulierCustomerId)).blocked) throw invalid();

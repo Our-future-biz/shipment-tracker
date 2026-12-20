@@ -67,6 +67,7 @@ import { rateService } from "./rate.service";
 import { settingsService } from "./settings.service";
 import { deliverDue } from "./truckingOutbox.service";
 import { legEvent } from "../lib/legEvent";
+import { confirmationKept } from "../lib/orderCopies";
 import { ltlTrips } from "./ltlTrips";
 
 // LTL groupage: the planning board (legs waiting for a trip, the day's trips), pick-up runs, line
@@ -702,7 +703,8 @@ class LtlService {
     // and the audit line counts it. Once it left, the run is running work and arrives as any other.
     // So is one whose insurance or licence ended since the send, or that became an unreliable VAT payer (Owl Council 4, F5):
     // a manager's, with the reason, as the FTL stamp and the Confirm ask. A blocked one's papers are not asked besides, as on FTL.
-    const stops = departed && !trip.confirmedAt ? await confirmStopsOf(companyId, trip.haulierCustomerId) : null;
+    // (A confirmation kept on the order's copy is the haulier's too: lib/orderCopies confirmationKept.)
+    const stops = departed && !trip.confirmedAt && !confirmationKept(trip) ? await confirmStopsOf(companyId, trip.haulierCustomerId) : null;
     const overBlocked = !!stops?.blocked;
     const overPapers = overBlocked ? [] : (stops?.papers ?? []);
     if (overPapers.length) {

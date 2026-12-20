@@ -662,6 +662,23 @@ describe("stamps", () => {
     }
   });
 
+  // Re-review 2 of system-29: the confirmation our own change cleared stays on the order's copy - running work.
+  it("an order of a blocked haulier that it confirmed before our own change: any user stamps Picked up, and no line says it never confirmed", async () => {
+    const { haulierRepository } = await import("../repositories/haulier.repository");
+    const { keepingConfirmation } = await import("../lib/orderCopies");
+    const { c, trip } = await seed({}, { trip: true, sent: true });
+    const copy = { id: "copy-1", at: "2026-10-15T08:00:00.000Z", by: "Jana", fileName: "o.pdf", storageKey: "k", sha256: "0", sizeBytes: 1 };
+    Object.assign(store.trips.find((t) => t.id === trip!.id)!, keepingConfirmation({ orderCopies: [copy], confirmedAt: new Date("2026-10-15T08:30:00Z") }));
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ blocked: true, insuranceValidTo: "2026-10-14" }));
+    try {
+      expect((await consignmentService.stamp(user, c.id, "pickedUp", null)).status).toBe("PICKED_UP");
+      expect(eventsOf("consignment_updated").map((e) => (e.payload as { facts?: object }).facts ?? {})).not.toContainEqual(expect.objectContaining({ blockedOverride: true }));
+      expect(JSON.stringify(eventsOf("consignment_updated"))).not.toMatch(/had not confirmed/);
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
+    }
+  });
+
   it("a vehicle change that asked for the order again while the stamp waited for the job: Confirmed and Picked up are refused, the trip's cleared confirmation stays cleared (Test Council review 26)", async () => {
     for (const kind of ["confirmed", "pickedUp"] as const) {
       resetStore();

@@ -97,6 +97,13 @@ export const haulierHitText = (needsAttention: readonly string[]): string | null
 const NOT_PAPERS: readonly string[] = ["blocked", "screening_match", "screening_possible_match"];
 
 /**
+ * Whether the haulier confirmed its transport order: now, or before our own change of the order cleared it (kept on
+ * the order's copy, `confirmationKept`; the server's lib/orderCopies). Either is work it accepted, which a block does not
+ * stop: the papers and the block are not asked of it, as the server does not ask them.
+ */
+export const orderConfirmed = (order: { confirmedAt?: string | null; confirmationKept?: boolean } | null | undefined): boolean => !!order?.confirmedAt || !!order?.confirmationKept;
+
+/**
  * What keeps the haulier's transport order from going out or being printed, as the server says it (transportOrder.service
  * blockIssuesFor), or null: its block issues, but a manager's block not on an order that runs - confirmed, or goods taken
  * all the same - as a block stops new work only (Council Outlay 16, D25 (c)). An order turned round to the sender after
@@ -397,7 +404,7 @@ export function consignmentActions(
   const cancelled = c.status === "CANCELLED";
   const pickedUp = rank >= statusRank("PICKED_UP");
   // Running: confirmed now, confirmed before our own change of a detail cleared it (kept on the order's copy), or picked up.
-  const haulierStops = trip ? orderStopsText(trip, !!trip.transportOrder?.confirmedAt || !!trip.transportOrder?.confirmationKept || pickedUp) : null;
+  const haulierStops = trip ? orderStopsText(trip, orderConfirmed(trip.transportOrder) || pickedUp) : null;
   const liveTrip = !!trip && trip.status !== "CANCELLED";
 
   const orderState = (): ActionState => {

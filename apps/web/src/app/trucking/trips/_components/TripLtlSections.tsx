@@ -13,7 +13,7 @@ import { useTruckingSettings } from "@/hooks/useTrucking";
 import { useTrip, type TripDetail, type TripStampKind } from "@/hooks/useTruckingConsignments";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { btnDefault } from "@/components/buttons";
-import { paperStopsText } from "../../_lib/consignments";
+import { orderConfirmed, paperStopsText } from "../../_lib/consignments";
 import { TERMS } from "../../_lib/glossary";
 import { isTruckingManager } from "../../_lib/roles";
 import { vehicleCapacity } from "../../_lib/planning";
@@ -45,8 +45,8 @@ export const TripLtlSections = ({ trip }: TripLtlSectionsProps) => {
   const closed = trip.status === "CANCELLED" || trip.status === "DONE";
   const consignmentIds = [...new Set(trip.legs.map((l) => l.consignmentId))];
 
-  // The haulier's papers ended since the send and it had not confirmed the run: it leaves on a manager's stamp, with the reason.
-  const papers = trip.transportOrder?.confirmedAt ? null : paperStopsText(trip);
+  // The haulier's papers ended since the send and it had not confirmed the run (nor before a change of ours): it leaves on a manager's stamp, with the reason.
+  const papers = orderConfirmed(trip.transportOrder) ? null : paperStopsText(trip);
   const manager = isTruckingManager(user);
 
   const doStamp = (kind: TripStampKind) =>

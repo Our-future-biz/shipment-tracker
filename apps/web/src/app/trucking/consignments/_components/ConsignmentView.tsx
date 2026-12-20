@@ -22,6 +22,7 @@ import {
   STAMP_LABELS,
   consignmentActions,
   haulierHitText,
+  orderConfirmed,
   paperStopsText,
   consignmentLifecycle,
   jobCostsHref,
@@ -501,7 +502,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           noPodFile={dialog.stamp === "podReceived" && !hasPod}
           haulierPod={dialog.stamp === "podReceived" ? haulierPodWord(podDoc) : null}
           hubDamage={dialog.stamp === "podReceived" && hubDamage}
-          haulierHit={haulierHitText(c.needsAttention) ?? (liveTrip && !liveTrip.transportOrder?.confirmedAt ? paperStopsText(liveTrip) : null)}
+          haulierHit={haulierHitText(c.needsAttention) ?? (liveTrip && !orderConfirmed(liveTrip.transportOrder) ? paperStopsText(liveTrip) : null)}
           manager={c.permissions.canVoidStamp}
           onClose={close}
           onSubmit={(at, podCheck, overrideReason) => doStamp(dialog.stamp, at, podCheck, overrideReason)}

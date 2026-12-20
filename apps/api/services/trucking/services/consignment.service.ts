@@ -140,7 +140,7 @@ import { ltlTrips } from "./ltlTrips";
 import { customerDelivery } from "../lib/customerDelivery";
 import { lockTripCargo } from "./lockOrder";
 import { internalBillingService, type InternalPrice } from "./internalBilling.service";
-import { keepingConfirmation } from "../lib/orderCopies";
+import { confirmationKept, keepingConfirmation } from "../lib/orderCopies";
 
 /** A POD check with the internal job's charge worked out before the transaction (Review 4, B lock minor 1). */
 type PricedPodCheck = PodCheckValues & { internalPrice?: InternalPrice };
@@ -2521,12 +2521,13 @@ class ConsignmentService {
    */
   private async unconfirmedOrderOf(c: TruckingConsignmentRecord, trip: TruckingTripRecord | null, kind: StampKind): Promise<TruckingTripRecord | null> {
     if (kind !== "confirmed" && kind !== "pickedUp") return null;
-    if (c.scope !== "LTL") return trip && !trip.cancelledAt && !trip.confirmedAt ? trip : null;
+    // A confirmation kept on the order's copy (our own change cleared it, lib/orderCopies) is the haulier's: running work.
+    if (c.scope !== "LTL") return trip && !trip.cancelledAt && !trip.confirmedAt && !confirmationKept(trip) ? trip : null;
     if (kind !== "pickedUp") return null;
     const { legs, tripOf } = await this.ltlContext(c.companyId, [c.id]);
     const pickup = ltlLegsOf(c.id, legs).find((l) => l.kind === "PICKUP" && l.tripId);
     const run = pickup?.tripId ? tripOf.get(pickup.tripId) : undefined;
-    return run && !run.cancelledAt && !run.confirmedAt && !run.departedAt ? run : null;
+    return run && !run.cancelledAt && !run.confirmedAt && !confirmationKept(run) && !run.departedAt ? run : null;
   }
 
   /**

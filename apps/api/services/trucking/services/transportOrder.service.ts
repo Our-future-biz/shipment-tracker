@@ -34,6 +34,7 @@ import { cmrDoc, EMPTY_PARTY, platesText, printedUnloadBy, transportOrderDoc, ty
 import { asQuoteCompanyDetails, haulierParty, ourCompanyParty, type IssuerProfile, type QuoteCompanyDetails } from "../lib/truckingParties";
 import { haulierLinkUrl, linkExpiry, newToken } from "../lib/haulierToken";
 import { orderRunning } from "../lib/haulierOpenWork";
+import { confirmationKept } from "../lib/orderCopies";
 import { formatDay } from "../lib/format";
 import { buildTransportOrderPdf } from "../lib/transportOrderPdf";
 import { buildCmrPdf } from "../lib/cmrPdf";
@@ -541,11 +542,14 @@ class TransportOrderService {
       );
     }
     // An order not confirmed yet is new work, and a blocked haulier takes none (Council Outlay 16, D25 (c)): as its own Confirm.
+    // A changed order it had confirmed (kept on its copy, lib/orderCopies) is work it accepted: its confirmation of the
+    // change is recorded whatever the block or the papers, as its own Confirm is (assertConfirmable).
+    const kept = confirmationKept(trip);
     const stops = await confirmStopsOf(companyId, trip.haulierCustomerId);
-    if (stops.blocked) {
+    if (stops.blocked && !kept) {
       throw APIError.failedPrecondition(`${trip.haulierName} is blocked: no confirmation is recorded until a manager unblocks it, or give the trip to another haulier`);
     }
-    const papers = stops.papers.map((i) => i.message).join("; ");
+    const papers = kept ? "" : stops.papers.map((i) => i.message).join("; ");
     if (papers && !isManager(actor.role)) {
       throw APIError.failedPrecondition(`${trip.haulierName}: ${papers} — only a manager can record its confirmation, with the reason, or give the trip to another haulier`);
     }

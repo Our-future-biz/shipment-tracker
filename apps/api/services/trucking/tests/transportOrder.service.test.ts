@@ -632,6 +632,17 @@ describe("transport order: send and confirm", () => {
     await expect(transportOrderService.confirm(user, trip.id, "Called")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("is blocked: no confirmation is recorded") });
   });
 
+  // Re-review 2 of system-29: a changed order it had confirmed is work it accepted, as its own Confirm on the link is.
+  it("records a blocked haulier's confirmation of the change of an order it had confirmed before our change", async () => {
+    const { trip } = await planned();
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "cs", to: [], note: "" });
+    const row = store.trips.find((t) => t.id === trip.id)!;
+    Object.assign(row, { orderCopies: (row.orderCopies ?? []).map((c) => ({ ...c, confirmedAt: "2026-10-15T08:30:00.000Z" })) });
+    const { haulierRepository } = await import("../repositories/haulier.repository");
+    vi.mocked(haulierRepository.find).mockResolvedValueOnce({ profile: { blocked: true }, lanes: [] } as never);
+    expect((await transportOrderService.confirm(user, trip.id, "Called the dispatcher")).transportOrder).toMatchObject({ confirmedVia: "USER" });
+  });
+
   it("a recorded confirmation is refused for a haulier with a sanctions hit found since the send (Test Council S10-Q1)", async () => {
     const { trip } = await planned();
     await transportOrderService.send(user, trip.id, { pickupPin: null, language: "cs", to: [], note: "" });
