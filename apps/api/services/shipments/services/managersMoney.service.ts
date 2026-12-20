@@ -76,6 +76,8 @@ export const MONEY_NOT_KNOWN = {
   credit: "customers' credit",
   claims: "cost claims",
   haulierInvoices: "Trucking: haulier invoices",
+  // Trucking answered, but without the company's holidays: overdue and blocked stand, what waits for approval and how urgent are approximate.
+  haulierHolidays: "Trucking: the company's holidays (haulier invoices to approve counted on weekends and public holidays only)",
   billingSince: "since when a job is in Billing",
   // Read only when something stands in another currency: without it nothing is converted or compared, and no currency is said to have no rate.
   rates: "today's ČNB rates",
@@ -183,10 +185,14 @@ async function invoicingMoney(jobs: readonly MoneyJob[], run: Limit): Promise<In
   return { byJob, notKnown: [...new Set(notKnown)] };
 }
 
-/** What the jobs' haulier invoices ask of a manager, as Trucking judges it: a job with nothing has no entry. */
-async function haulierInvoicesOf(shipmentIds: readonly string[], run: Limit): Promise<Map<string, JobHaulierInvoices>> {
+/**
+ * What the jobs' haulier invoices ask of a manager, as Trucking judges it: a job with nothing has no entry.
+ * `holidaysRead`: only a plain yes from every answer - else what waits for approval was judged without the company's
+ * own holidays, and the answer names that.
+ */
+async function haulierInvoicesOf(shipmentIds: readonly string[], run: Limit): Promise<{ byJob: Map<string, JobHaulierInvoices>; holidaysRead: boolean }> {
   const answers = await Promise.all(chunked(shipmentIds, MONEY_IDS_PER_CALL).map((chunk) => run(() => trucking._internalTruckingJobHaulierInvoices({ shipmentIds: chunk }))));
-  return new Map(answers.flatMap((a) => a.jobs).map((j) => [j.shipmentId, j]));
+  return { byJob: new Map(answers.flatMap((a) => a.jobs).map((j) => [j.shipmentId, j])), holidaysRead: answers.every((a) => a.holidaysRead === true) };
 }
 
 // ─── Customers' credit, today's rates ─────────────────────────────────────
@@ -274,7 +280,7 @@ async function readMoney(companyId: string, filters: MoneyScope, now: Date): Pro
     credit,
     creditRates: sheet?.rates ?? null,
     claims: claims && moneyClaimsOf(claims),
-    haulierInvoices,
+    haulierInvoices: haulierInvoices?.byJob ?? null,
     statusChangedAt: statusChanges && statusChangesOf(statusChanges),
     czk,
     userEmails,
@@ -285,6 +291,7 @@ async function readMoney(companyId: string, filters: MoneyScope, now: Date): Pro
       ...(credit ? [] : [MONEY_NOT_KNOWN.credit]),
       ...(claims ? [] : [MONEY_NOT_KNOWN.claims]),
       ...(haulierInvoices ? [] : [MONEY_NOT_KNOWN.haulierInvoices]),
+      ...(haulierInvoices && !haulierInvoices.holidaysRead ? [MONEY_NOT_KNOWN.haulierHolidays] : []),
       ...(statusChanges ? [] : [MONEY_NOT_KNOWN.billingSince]),
       ...(ratesUnread ? [MONEY_NOT_KNOWN.rates] : []),
       ...(users ? [] : [MONEY_NOT_KNOWN.users]),
@@ -297,9 +304,9 @@ async function readMoney(companyId: string, filters: MoneyScope, now: Date): Pro
     reportEmails,
     now,
   };
-  // Whole: every part read, every job answered by Invoicing, the rates read where they were needed, the users and the holidays known.
+  // Whole: every part read, every job answered by Invoicing, the rates read where they were needed, the users and the holidays known (Trucking's too).
   const whole =
-    !!money && money.notKnown.length === 0 && ids.every((id) => money.byJob.has(id)) && !!credit && !ratesUnread && !!claims && !!haulierInvoices && !!statusChanges && users !== null && uploaded !== null && !!owed;
+    !!money && money.notKnown.length === 0 && ids.every((id) => money.byJob.has(id)) && !!credit && !ratesUnread && !!claims && !!haulierInvoices?.holidaysRead && !!statusChanges && users !== null && uploaded !== null && !!owed;
   return { facts, whole };
 }
 

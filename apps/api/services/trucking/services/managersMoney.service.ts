@@ -172,14 +172,19 @@ class TruckingManagersMoneyService {
     });
   }
 
-  /** Shipments → Managers → Money (D19): what the haulier invoices of these jobs ask of a manager; a job with nothing is left out. */
-  async forJobs(companyId: string, userId: string, shipmentIds: readonly string[], now = new Date()): Promise<JobHaulierInvoices[]> {
+  /**
+   * Shipments → Managers → Money (D19): what the haulier invoices of these jobs ask of a manager; a job with nothing is
+   * left out. `holidaysRead` false: the company's holidays could not be read, so what waits for approval and how urgent
+   * it is were worked out on weekends and public holidays only - Shipments names that, as the Money tab here does.
+   */
+  async forJobs(companyId: string, userId: string, shipmentIds: readonly string[], now = new Date()): Promise<{ jobs: JobHaulierInvoices[]; holidaysRead: boolean }> {
     const ids = [...new Set(shipmentIds.map((id) => id.trim().toLowerCase()))].filter(isUuid);
     const today = businessDay(now);
     const byJob = await haulierInvoiceService.unsettledOfJobs(companyId, ids);
-    if (!byJob.size) return [];
-    const days: MoneyDays = { today, holidays: (await part(NOT_READ.holidays, [], () => holidaysAround(companyId, today, userId))) ?? [] };
-    return [...byJob].flatMap(([shipmentId, invoices]) => jobInvoices(shipmentId, invoices, days) ?? []);
+    if (!byJob.size) return { jobs: [], holidaysRead: true };
+    const notKnown: string[] = [];
+    const days: MoneyDays = { today, holidays: (await part(NOT_READ.holidays, notKnown, () => holidaysAround(companyId, today, userId))) ?? [] };
+    return { jobs: [...byJob].flatMap(([shipmentId, invoices]) => jobInvoices(shipmentId, invoices, days) ?? []), holidaysRead: !notKnown.length };
   }
 }
 

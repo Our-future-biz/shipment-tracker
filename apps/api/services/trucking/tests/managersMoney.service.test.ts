@@ -18,6 +18,7 @@ vi.mock("../services/haulierInvoice.service", () => ({ haulierInvoiceService: { 
 vi.mock("../services/internalMonth.service", () => ({ internalMonthService: { open: vi.fn() } }));
 
 import { truckingManagersMoney } from "../controllers/truckingManagersMoney.controller";
+import { czHolidays } from "../lib/czHolidays";
 import { accrualMonthRepository } from "../repositories/accrualMonth.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { priceChangesAfterOrder } from "../repositories/event.repository";
@@ -116,8 +117,18 @@ describe("the jobs' invoices, for Shipments → Managers → Money", () => {
   it("asks for each real id once, and tells an invoice on two jobs on both", async () => {
     const late = approved({ daysOverdue: 3 });
     vi.mocked(haulierInvoiceService.unsettledOfJobs).mockResolvedValue(new Map([[a, [late]], [b, [late, approved({ status: "BLOCKED" })]]]) as never);
-    const jobs = await truckingManagersMoneyService.forJobs("c1", "m1", [a, ` ${a.toUpperCase()} `, b, "not-a-job"], NOW);
+    const { jobs, holidaysRead } = await truckingManagersMoneyService.forJobs("c1", "m1", [a, ` ${a.toUpperCase()} `, b, "not-a-job"], NOW);
     expect(haulierInvoiceService.unsettledOfJobs).toHaveBeenCalledWith("c1", [a, b]);
     expect(jobs).toEqual([expect.objectContaining({ shipmentId: a, overdue: 1, blocked: 0 }), expect.objectContaining({ shipmentId: b, overdue: 1, blocked: 1 })]);
+    expect(holidaysRead).toBe(true);
+  });
+
+  it("says when the company's holidays could not be read: what waits for approval was counted on weekends and public holidays only (review of system-29)", async () => {
+    vi.mocked(haulierInvoiceService.unsettledOfJobs).mockResolvedValue(new Map([[a, [approved({ daysOverdue: 3 })]]]) as never);
+    vi.mocked(czHolidays).mockRejectedValueOnce(new Error("down"));
+    expect(await truckingManagersMoneyService.forJobs("c1", "m1", [a], NOW)).toEqual({ jobs: [expect.objectContaining({ shipmentId: a, overdue: 1 })], holidaysRead: false });
+    // Nothing to judge: nothing was read, nothing is missing.
+    vi.mocked(haulierInvoiceService.unsettledOfJobs).mockResolvedValue(new Map());
+    expect(await truckingManagersMoneyService.forJobs("c1", "m1", [a], NOW)).toEqual({ jobs: [], holidaysRead: true });
   });
 });

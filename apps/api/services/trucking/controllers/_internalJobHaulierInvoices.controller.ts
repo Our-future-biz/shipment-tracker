@@ -9,6 +9,15 @@ interface JobHaulierInvoicesRequest {
   shipmentIds: string[] & MaxLen<2000>;
 }
 
+interface JobHaulierInvoicesResponse {
+  jobs: JobHaulierInvoices[];
+  /**
+   * False: the company's holidays could not be read, so toApprove and toApproveUrgent were worked out on weekends and
+   * public holidays only - the caller names that as not known
+   */
+  holidaysRead: boolean;
+}
+
 /**
  * Internal API of the shipments service (Shipments → Managers → Money; Council Outlay 16, D19): per job, its haulier
  * invoices overdue, blocked and waiting for approval, as Trucking → Managers → Money judges them. A job with none is
@@ -16,8 +25,8 @@ interface JobHaulierInvoicesRequest {
  */
 export const _internalTruckingJobHaulierInvoices = api(
   { expose: false, auth: true, method: "POST", path: "/internal/trucking/job-haulier-invoices" },
-  async ({ shipmentIds }: JobHaulierInvoicesRequest): Promise<{ jobs: JobHaulierInvoices[] }> => {
+  async ({ shipmentIds }: JobHaulierInvoicesRequest): Promise<JobHaulierInvoicesResponse> => {
     const auth = getAuthData()!;
-    return { jobs: await truckingManagersMoneyService.forJobs(auth.companyID, auth.userID, shipmentIds) };
+    return truckingManagersMoneyService.forJobs(auth.companyID, auth.userID, shipmentIds);
   },
 );

@@ -126,7 +126,7 @@ beforeEach(() => {
   givenJobs([]);
   claims.openCostClaimsByShipmentIds.mockResolvedValue([]);
   history.latestByShipmentIds.mockResolvedValue([]);
-  trucking._internalTruckingJobHaulierInvoices.mockResolvedValue({ jobs: [] });
+  trucking._internalTruckingJobHaulierInvoices.mockResolvedValue({ jobs: [], holidaysRead: true });
   holidays._internalHolidaysCzNational.mockResolvedValue({ dates: [] });
   customers._internalCustomerCreditFacts.mockResolvedValue({ customers: [] });
   invoicing._internalCreditOwedShipments.mockResolvedValue({ shipmentIds: [] });
@@ -658,7 +658,7 @@ describe("how many reads a Money answer holds at once", () => {
 describe("the jobs' haulier invoices", () => {
   it("are asked of Trucking for every job read, and named - their tile not known - when it does not answer", async () => {
     givenJobs([row(1), row(2, { invoicingStatus: "Invoiced" })]);
-    trucking._internalTruckingJobHaulierInvoices.mockResolvedValue({ jobs: [{ shipmentId: "id-1", overdue: 1, blocked: 0, toApprove: 0, toApproveUrgent: 0 }] });
+    trucking._internalTruckingJobHaulierInvoices.mockResolvedValue({ jobs: [{ shipmentId: "id-1", overdue: 1, blocked: 0, toApprove: 0, toApproveUrgent: 0 }], holidaysRead: true });
     const a = await managersMoneyService.money(COMPANY, EVERYONE, NOW);
     expect(trucking._internalTruckingJobHaulierInvoices.mock.calls[0]![0].shipmentIds.sort()).toEqual(["id-1", "id-2"]);
     expect(a.tiles.signals.haulier_invoice).toBe(1);
@@ -667,5 +667,19 @@ describe("the jobs' haulier invoices", () => {
     const b = await managersMoneyService.money(COMPANY, EVERYONE, NOW);
     expect(b.notKnown).toEqual([MONEY_NOT_KNOWN.haulierInvoices]);
     expect(b.tiles.signalsNotKnown).toEqual(["haulier_invoice"]);
+  });
+
+  it("name Trucking's holidays when it judged them without the company's own, the signals still told; such an answer is not kept (review of system-29)", async () => {
+    givenJobs([row(1)]);
+    trucking._internalTruckingJobHaulierInvoices.mockResolvedValue({ jobs: [{ shipmentId: "id-1", overdue: 0, blocked: 0, toApprove: 1, toApproveUrgent: 0 }], holidaysRead: false });
+    const a = await managersMoneyService.money(COMPANY, EVERYONE, NOW);
+    expect(a.notKnown).toEqual([MONEY_NOT_KNOWN.haulierHolidays]);
+    expect(a.tiles.signals.haulier_invoice).toBe(1);
+    expect(a.tiles.signalsNotKnown).toEqual([]);
+    // Not whole: a minute on Trucking is asked again - and with its holidays read, nothing is missing.
+    trucking._internalTruckingJobHaulierInvoices.mockResolvedValue({ jobs: [{ shipmentId: "id-1", overdue: 0, blocked: 0, toApprove: 1, toApproveUrgent: 0 }], holidaysRead: true });
+    const b = await managersMoneyService.money(COMPANY, EVERYONE, later(1));
+    expect(trucking._internalTruckingJobHaulierInvoices).toHaveBeenCalledTimes(2);
+    expect(b.notKnown).toEqual([]);
   });
 });
