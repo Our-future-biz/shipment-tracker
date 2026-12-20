@@ -20,6 +20,7 @@ import {
   cleanNextStep,
   nextStepText,
   proposalRefusal,
+  secondManagerAboveCzk,
   EXTRA_KINDS,
   cleanException,
   EXCEPTION_KINDS,
@@ -253,9 +254,9 @@ class ExceptionService {
     return this.settleExtra(actor, e, first.extra ?? 0, first.reason, first);
   }
 
-  /** Whether one of the amounts is above what one manager decides alone. A superadmin does, so a company with a single manager is not stuck. */
+  /** Whether one of the amounts is above what one manager decides alone (secondManagerAboveCzk: a superadmin decides any alone). */
   private async needsSecond(actor: Actor, amounts: { amount: number; currency: "CZK" | "EUR" }[]): Promise<boolean> {
-    if (actor.role === "superadmin") return false;
+    if (secondManagerAboveCzk(actor.role) === null) return false;
     const rate = amounts.some((x) => x.currency === "EUR") ? await eurRate(businessDay(new Date())).then((r) => r?.rate ?? null, () => null) : null;
     return amounts.some((x) => aboveSecondLimit(x.amount, x.currency, rate));
   }

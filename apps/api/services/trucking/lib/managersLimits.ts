@@ -3,6 +3,7 @@
 // hints take the numbers from the server (managersLimits below), so a hint never says another number than the rule.
 // Two are the whole app's road rules and stay in lib/roadWork: 14:00 the working day before, and the no-show's 2 hours.
 
+import { AWAY_SOON_WORKING_DAYS, HIGH_LOAD_FACTOR } from "../../../lib/cockpitPeopleRules";
 import { NO_SHOW_AFTER_PICKUP_TIME_MINUTES, URGENT_DAY_BEFORE_FROM } from "../../../lib/roadWork";
 import type { TruckingManagersLimits } from "../interfaces/managers.interfaces";
 
@@ -140,6 +141,8 @@ export const managersLimits = (): TruckingManagersLimits => ({
   invoiceWaitsDays: INVOICE_WAITS_WORKING_DAYS,
   invoiceDueDays: INVOICE_DUE_WORKING_DAYS,
   notTouchedDays: NOT_TOUCHED_WORKING_DAYS,
+  highLoadFactor: HIGH_LOAD_FACTOR,
+  awaySoonDays: AWAY_SOON_WORKING_DAYS,
   dueSoonDays: DUE_SOON_DAYS,
   creditOwedDays: CREDIT_OWED_DAYS,
   repricedDays: REPRICED_SHOWN_DAYS,

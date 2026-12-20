@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
-import type { AbsenceFact } from "../../../lib/cockpitPeopleRules";
+import { AWAY_SOON_WORKING_DAYS, HIGH_LOAD_FACTOR, type AbsenceFact } from "../../../lib/cockpitPeopleRules";
 import type { ConsignmentListItem } from "../interfaces/interfaces";
 import type { ConsignmentSignal, ConsignmentSignalKind } from "../lib/consignmentSignals";
 import type { JobPeople, JudgedConsignment } from "../lib/managersCockpit";
+import { managersLimits } from "../lib/managersLimits";
 import { awayUncovered, teamOf, type TeamReads } from "../lib/managersTeam";
+
+describe("the limits the Team tab and the Cockpit say", () => {
+  it("are the people rules' own: the high load factor and how far ahead an absence counts", () => {
+    expect(managersLimits()).toMatchObject({ highLoadFactor: HIGH_LOAD_FACTOR, awaySoonDays: AWAY_SOON_WORKING_DAYS });
+  });
+});
 
 // Trucking → Managers, the Team tab (Council Outlay 16, step 8): whose a consignment is and what each figure counts.
 // Wed 18 Nov 2026; Tue 17 Nov is a Czech public holiday.

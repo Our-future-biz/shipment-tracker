@@ -19,6 +19,8 @@ interface ExceptionDecideModalProps {
   jobNumber: string;
   /** The full truck's trip the haulier may be paid extra on (Owl Council 3, R8); null = not offered */
   extraTrip: { ref: string; haulierName: string; currency: string } | null;
+  /** Above how many CZK a cost absorbed or an extra waits for a second manager; null when the reader's is booked at once */
+  secondManagerAboveCzk: number | null;
   onClose: () => void;
   /** Rejects to keep the dialog open (the caller reports the error). */
   onDecide: (req: ExceptionDecide) => Promise<unknown>;
@@ -26,7 +28,7 @@ interface ExceptionDecideModalProps {
 
 // Decides who bears an exception. A manager may charge the customer, claim from the haulier or
 // absorb a cost; anyone else may only absorb it at no cost. The reason is kept.
-export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, extraTrip, onClose, onDecide }: ExceptionDecideModalProps) => {
+export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, extraTrip, secondManagerAboveCzk, onClose, onDecide }: ExceptionDecideModalProps) => {
   const choices = decisionChoices(manager);
   const [decision, setDecision] = useState<ExceptionDecision>(choices.includes(exception.decision as (typeof choices)[number]) ? exception.decision : choices[0]!);
   const [cause, setCause] = useState<ExceptionCause>(exception.cause);
@@ -45,7 +47,7 @@ export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, 
   const managerOnly = decideManagerOnly(manager, exception.amount);
   const state = managerOnly ? { allowed: false, reason: managerOnly } : withExtra.allowed && against && !against.allowed ? { allowed: false, reason: against.text } : withExtra;
 
-  const second = secondManagerNote([...(decision === "ABSORB" ? [{ amount, currency: currency ?? "CZK" }] : []), ...(extraTrip ? [{ amount: haulierExtra, currency: extraTrip.currency }] : [])]);
+  const second = secondManagerNote([...(decision === "ABSORB" ? [{ amount, currency: currency ?? "CZK" }] : []), ...(extraTrip ? [{ amount: haulierExtra, currency: extraTrip.currency }] : [])], secondManagerAboveCzk);
 
   const effect: Record<ExceptionDecision, string> = {
     CHARGE_CUSTOMER: internal ? "The amount is added to this consignment's internal charge." : `A selling line is added to job ${jobNumber}.`,

@@ -112,6 +112,10 @@ const LISTS: readonly { key: ListTile; label: LimitText; hint: LimitText }[] = [
 
 export const listTiles = (limits?: Limits | null): { key: ListTile; label: string; hint: string }[] => LISTS.map(({ key, label, hint }) => ({ key, label: limitText(label, limits), hint: limitText(hint, limits) }));
 
+/** "1 person is away, or will be within 2 working days, with nobody covering 3 jobs": the days are the server's (lib/cockpitPeopleRules). */
+export const awayText = (away: { people: number; jobs: number }, limits: Pick<Limits, "awaySoonDays">): string =>
+  `${away.people === 1 ? "1 person is" : `${away.people} people are`} away, or will be within ${workingDays(limits.awaySoonDays)}, with nobody covering ${away.jobs} job${away.jobs === 1 ? "" : "s"}`;
+
 /**
  * "The daily VAT register check has stopped: the last good run was 17.12.2026 04:30. Until it runs again, …" - or, for a
  * job that runs for the other companies but went without this one, "… has not been done for this company: …".

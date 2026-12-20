@@ -129,13 +129,15 @@ export function decideState(e: Pick<DeliveryException, "decision" | "closedAt">)
   return yes;
 }
 
-/** Absorbing a cost or paying a haulier extra above this takes a second manager; the server decides (an EUR amount by the day's rate). */
-export const SECOND_MANAGER_ABOVE_CZK = 2000;
-
-/** What the dialogs say before one manager saves such an amount, or null. */
-export function secondManagerNote(amounts: readonly { amount: number | null; currency: string }[]): string | null {
-  return amounts.some((x) => (x.amount ?? 0) > 0 && (x.currency !== "CZK" || x.amount! > SECOND_MANAGER_ABOVE_CZK))
-    ? `A cost we absorb or an extra for the haulier above ${SECOND_MANAGER_ABOVE_CZK.toLocaleString("en-GB")} CZK waits for a second manager: nothing is booked until then.`
+/**
+ * What the dialogs say before one manager saves a cost to absorb or a haulier's extra above the limit, or null. The limit
+ * is the server's for this reader (ConsignmentDetail.secondManagerAboveCzk): null when their decision is booked at once
+ * (a superadmin). Any EUR amount is said: the server turns it into CZK at the day's rate.
+ */
+export function secondManagerNote(amounts: readonly { amount: number | null; currency: string }[], aboveCzk: number | null): string | null {
+  if (aboveCzk === null) return null;
+  return amounts.some((x) => (x.amount ?? 0) > 0 && (x.currency !== "CZK" || x.amount! > aboveCzk))
+    ? `A cost we absorb or an extra for the haulier above ${aboveCzk.toLocaleString("en-GB")} CZK waits for a second manager: nothing is booked until then.`
     : null;
 }
 

@@ -12,9 +12,18 @@ import {
   cleanException,
   exceptionLineText,
   podMissing,
+  secondManagerAboveCzk,
   waitingCharge,
   type ExceptionInput,
 } from "../lib/avizaceRules";
+import { SECOND_MANAGER_ABOVE_CZK } from "../lib/managersLimits";
+
+describe("the second manager's limit a consignment's page says", () => {
+  it("is the limit for a manager or an admin, and none for a superadmin, whose decision is booked at once", () => {
+    expect([secondManagerAboveCzk("manager"), secondManagerAboveCzk("admin")]).toEqual([SECOND_MANAGER_ABOVE_CZK, SECOND_MANAGER_ABOVE_CZK]);
+    expect(secondManagerAboveCzk("superadmin")).toBeNull();
+  });
+});
 import { isInternalDepartment } from "../lib/internalRules";
 import type { TruckingConsignmentRecord } from "../schemas/truckingConsignment.schema";
 import type { TariffSurcharge } from "../interfaces/interfaces";

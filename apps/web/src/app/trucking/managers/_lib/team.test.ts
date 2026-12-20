@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { TruckingTeamPerson } from "@/hooks/useTruckingManagersTeam";
 import { namesOf } from "@/lib/personNames";
-import { handOverJobs, handOverLabel, handOverNote, teamRows, uncoveredText } from "./team";
+import { handOverJobs, handOverLabel, handOverNote, highLoadHint, teamRows, uncoveredText } from "./team";
+import type { Limits } from "./limits";
+
+describe("the high load pill", () => {
+  it("says the server's factor, and no number before the first answer", () => {
+    expect(highLoadHint({ highLoadFactor: 2 } as Limits)).toBe("More consignments in work than 2 times the team's median");
+    expect(highLoadHint(null)).not.toMatch(/\d/);
+  });
+});
 
 const person = (over: Partial<TruckingTeamPerson> = {}): TruckingTeamPerson => ({
   key: "u-jana",

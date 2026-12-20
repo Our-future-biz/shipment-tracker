@@ -22,7 +22,7 @@ import { approvalCovers, goodsValueMissing, marginFloorCzk, marginOf, ownMargin,
 import { warehouseTimeOf } from "./ltlRules";
 import { NO_LEG_PARTIES, legItem, ltlLegsOf, type LegParties } from "./ltlView";
 import { haulierCostOf, type CostPart, type LegRealCost } from "./haulierCost";
-import { avizaceNeeded, avizacePending } from "./avizaceRules";
+import { avizaceNeeded, avizacePending, secondManagerAboveCzk } from "./avizaceRules";
 import { onwardMissing, type ReadFacts } from "./signalFacts";
 import { chargedPrice } from "./tripCharges";
 import { roundToStep } from "./rateEngine";
@@ -283,7 +283,7 @@ export function detail(
   trip: TruckingTripRecord | null,
   floor: MarginFloor,
   events: TruckingEventItem[],
-  viewer: { manager: boolean; userId: string | null; priced?: boolean; takenOff?: TakenOffHaulier[] },
+  viewer: { manager: boolean; role: string; userId: string | null; priced?: boolean; takenOff?: TakenOffHaulier[] },
   today: string,
   now: Date,
   legs: TruckingLegRecord[] = [],
@@ -337,6 +337,7 @@ export function detail(
       : null,
     marginRefusal: c.marginRefusal ? { byName: c.marginRefusal.byName, at: c.marginRefusal.at, reason: c.marginRefusal.reason, marginCzk: c.marginRefusal.marginCzk } : null,
     marginFloorCzk: marginFloorCzk(item.sellCzk, floor),
+    secondManagerAboveCzk: secondManagerAboveCzk(viewer.role),
     version: c.version,
     events,
     takenOff: viewer.takenOff ?? [],

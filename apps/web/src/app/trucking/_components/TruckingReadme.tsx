@@ -369,7 +369,7 @@ export const TruckingReadme = () => (
           until a redelivery or a return is recorded), damage, shortage, overage, {TERMS.waitingTime.toLowerCase()} (charged per started 15 minutes beyond the free time), a redelivery or anything
           else, with photos. The <b>{TERMS.exceptionDecision.toLowerCase()}</b>: charge the customer (a selling line on the job, or the internal charge), claim from
           the haulier (taken off its expected cost) or absorb it — a manager&apos;s call except absorbing at no cost. Absorbing more than
-          2,000 CZK, or paying the haulier more than that extra, waits until a second manager confirms it. An exception that is not decided and closed
+          2,000 CZK, or paying the haulier more than that extra, waits until a second manager confirms it; a superadmin&apos;s decision is booked at once. An exception that is not decided and closed
           keeps the consignment from Ready to bill (<b>Open exceptions</b> chip). Damage, short and over recorded by our warehouse are shown there read-only.
         </li>
         <li>

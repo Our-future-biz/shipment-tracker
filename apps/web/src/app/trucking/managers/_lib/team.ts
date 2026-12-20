@@ -3,6 +3,7 @@ import type { TruckingTeamPerson } from "@/hooks/useTruckingManagersTeam";
 import { HAND_OVER_MAX_JOBS, handOverChanging, handOverPreview, type HandOverJob, type HandOverTarget } from "@/lib/managerActions";
 import { NO_NAMES, personName, type PeopleNames } from "@/lib/personNames";
 import { managersHref } from "./cockpit";
+import { limitText, type Limits } from "./limits";
 
 // The Team tab of Trucking → Managers (Council Outlay 16, step 8): one row per person in Handled By on the road job of a
 // consignment in work, in the order the server sends them. It says who carries what; it does not rank anybody. Pure.
@@ -22,6 +23,10 @@ export interface TeamRow extends TruckingTeamPerson {
 }
 
 const jobs = (n: number) => `${n} job${n === 1 ? "" : "s"}`;
+
+/** The "high load" pill's hint, with the server's factor (lib/cockpitPeopleRules HIGH_LOAD_FACTOR). */
+export const highLoadHint = (limits: Limits | null | undefined): string =>
+  limitText({ soon: "More consignments in work than the team's median, by far", text: (l) => `More consignments in work than ${l.highLoadFactor} times the team's median` }, limits);
 
 /** Something of their own in work, or still on a card of the Cockpit. */
 export const hasOwn = (p: TruckingTeamPerson): boolean => p.consignments > 0 || p.urgent > 0 || p.attention > 0;

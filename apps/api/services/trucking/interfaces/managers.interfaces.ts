@@ -236,6 +236,10 @@ export interface TruckingManagersLimits {
   invoiceWaitsDays: number;
   invoiceDueDays: number;
   notTouchedDays: number;
+  /** "High load": more consignments in work than this many times the team's median */
+  highLoadFactor: number;
+  /** An absence with nobody covering that starts within this many working days is said already */
+  awaySoonDays: number;
   dueSoonDays: number;
   creditOwedDays: number;
   repricedDays: number;

@@ -3,8 +3,15 @@ import { cockpitCards } from "@/components/cockpit/CockpitCard";
 import { consignmentViewOf } from "../../_lib/consignments";
 import { TAB_OWN_PARAMS } from "../../_lib/tabs";
 import { namesOf } from "@/lib/personNames";
-import { cardShown, customerOf, listHref, listTiles, managersHref, personOf, scopeOf, signalFamilies, signalFigure, signalOf, stuckJobText, whoText } from "./cockpit";
+import { awayText, cardShown, customerOf, listHref, listTiles, managersHref, personOf, scopeOf, signalFamilies, signalFigure, signalOf, stuckJobText, whoText } from "./cockpit";
 import type { Limits } from "./limits";
+
+describe("the line of who is away with nobody covering", () => {
+  it("says the server's days ahead", () => {
+    expect(awayText({ people: 1, jobs: 3 }, { awaySoonDays: 2 })).toBe("1 person is away, or will be within 2 working days, with nobody covering 3 jobs");
+    expect(awayText({ people: 2, jobs: 1 }, { awaySoonDays: 3 })).toBe("2 people are away, or will be within 3 working days, with nobody covering 1 job");
+  });
+});
 
 describe("the address of Trucking → Managers", () => {
   it("keeps FTL / LTL and the signal, and reads back what it wrote", () => {

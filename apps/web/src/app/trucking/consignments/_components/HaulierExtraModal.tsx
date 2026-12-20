@@ -10,6 +10,8 @@ import { TruckingField } from "../../_components/TruckingField";
 
 interface HaulierExtraModalProps {
   exception: DeliveryException;
+  /** Above how many CZK a raise waits for a second manager; null when the reader's is booked at once */
+  secondManagerAboveCzk: number | null;
   onClose: () => void;
   /** Rejects to keep the dialog open (the caller reports the error). */
   onSave: (amount: number | null, reason: string) => Promise<unknown>;
@@ -18,13 +20,13 @@ interface HaulierExtraModalProps {
 // The extra a decided exception pays the haulier, put right or taken back (Test Council S11-06): an
 // amount typed wrong used to stay on the trip's price and the job's expected cost until the haulier's
 // invoice came. A manager's, with a reason, while that invoice is not approved.
-export const HaulierExtraModal = ({ exception, onClose, onSave }: HaulierExtraModalProps) => {
+export const HaulierExtraModal = ({ exception, secondManagerAboveCzk, onClose, onSave }: HaulierExtraModalProps) => {
   const extra = exception.haulierExtra!;
   const [amount, setAmount] = useState<number | null>(extra.amount);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const problem = extraChangeProblem(extra.amount, amount, reason, !!exception.proposal);
-  const second = amount !== null && amount > extra.amount ? secondManagerNote([{ amount, currency: extra.currency }]) : null;
+  const second = amount !== null && amount > extra.amount ? secondManagerNote([{ amount, currency: extra.currency }], secondManagerAboveCzk) : null;
   const takesBack = !amount;
 
   const handleOk = async () => {

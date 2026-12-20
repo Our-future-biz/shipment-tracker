@@ -1149,6 +1149,11 @@ export interface ConsignmentDetail extends ConsignmentListItem {
   marginRefusal: { byName: string; at: string; reason: string; marginCzk: number | null } | null;
   /** The lowest margin that needs no approval at this sell price (CZK); null without a price */
   marginFloorCzk: number | null;
+  /**
+   * Above how many CZK a cost the reader absorbs, or an extra they pay the haulier, waits for a second manager (an EUR
+   * amount by the day's ČNB rate); null when the reader's decision is booked at once (a superadmin)
+   */
+  secondManagerAboveCzk: number | null;
   version: number;
   /** Newest first */
   events: TruckingEventItem[];

@@ -608,6 +608,7 @@ class ConsignmentService {
       // Whoever last changed its price does not approve its margin either (Test Council S8-Q1).
       {
         manager: isManager(actor.role),
+        role: actor.role,
         userId: actor.userID || null,
         priced: !!actor.userID && lastPricedBy(events, liveShown && c.scope !== "LTL" ? liveShown.id : null).includes(actor.userID),
         // The hauliers whose trip for this booking was cancelled, newest first (Test Council S8-12).

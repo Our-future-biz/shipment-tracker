@@ -686,6 +686,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
               ? { ref: liveTrip.ref, haulierName: liveTrip.haulierName, currency: liveTrip.buy!.currency }
               : null
           }
+          secondManagerAboveCzk={c.secondManagerAboveCzk}
           onClose={close}
           onDecide={(req) =>
             decideException({ id: dialog.exception.id, req })
@@ -726,6 +727,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
       {dialog?.kind === "exception" && dialog.action === "extra" && dialog.exception.haulierExtra && (
         <HaulierExtraModal
           exception={dialog.exception}
+          secondManagerAboveCzk={c.secondManagerAboveCzk}
           onClose={close}
           onSave={(amount, reason) =>
             changeHaulierExtra({ id: dialog.exception.id, amount, reason })

@@ -20059,6 +20059,11 @@ export namespace interfaces {
          * The lowest margin that needs no approval at this sell price (CZK); null without a price
          */
         marginFloorCzk: number | null
+        /**
+         * Above how many CZK a cost the reader absorbs, or an extra they pay the haulier, waits for a second manager (an EUR
+         * amount by the day's ČNB rate); null when the reader's decision is booked at once (a superadmin)
+         */
+        secondManagerAboveCzk: number | null
         version: number
         /**
          * Newest first
@@ -20652,6 +20657,10 @@ export namespace interfaces {
       invoiceWaitsDays: number;
       invoiceDueDays: number;
       notTouchedDays: number;
+      /** "High load": more consignments in work than this many times the team's median */
+      highLoadFactor: number;
+      /** An absence with nobody covering that starts within this many working days is said already */
+      awaySoonDays: number;
       dueSoonDays: number;
       creditOwedDays: number;
       repricedDays: number;

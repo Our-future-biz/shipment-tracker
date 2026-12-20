@@ -20,7 +20,7 @@ import { handOverToast, type HandOverTarget } from "@/lib/managerActions";
 import { useToast } from "@/lib/toast";
 import { CARD, CARD_BAR, CARD_TITLE, HINT, LINK } from "@/styles/ui";
 import { workingDays, type Limits } from "../_lib/limits";
-import { handOverJobs, handOverLabel, handOverNote, teamRows, uncoveredText, type TeamRow } from "../_lib/team";
+import { handOverJobs, handOverLabel, handOverNote, highLoadHint, teamRows, uncoveredText, type TeamRow } from "../_lib/team";
 
 // Trucking → Managers, the Team tab (Council Outlay 16, step 8): who answers for how many consignments in work, by the
 // Handled By of their road jobs. No sorting and no ranking: it is for seeing a load that needs sharing out. A row opens
@@ -61,7 +61,7 @@ const columns = (onHandOver: (row: TeamRow) => void, limits: Limits | undefined)
           </Pill>
         )}
         {r.highLoad && (
-          <Pill tone="amber" title="More consignments in work than 1.5 times the team's median">
+          <Pill tone="amber" title={highLoadHint(limits)}>
             high load
           </Pill>
         )}

@@ -6,7 +6,7 @@ import { notKnownText } from "@/components/cockpit/signals";
 import type { TruckingCockpitScope, TruckingManagersCockpit, TruckingStuckJob } from "@/hooks/useTruckingManagersCockpit";
 import { consignmentHref } from "@/lib/truckingLinks";
 import { LINK, REF } from "@/styles/ui";
-import { managersHref, stuckJobText } from "../_lib/cockpit";
+import { awayText, managersHref, stuckJobText } from "../_lib/cockpit";
 import { AuditLine } from "./AuditLine";
 import { ResultLine } from "./ResultLine";
 
@@ -48,12 +48,12 @@ function HauliersLine({ hauliers: h, expiringDays, both }: { hauliers: NonNullab
 }
 
 /** Who is away with nobody covering: the Team tab names them. */
-function AwayLine({ away, both }: { away: NonNullable<TruckingManagersCockpit["away"]>; both: string }) {
+function AwayLine({ away, limits, both }: { away: NonNullable<TruckingManagersCockpit["away"]>; limits: TruckingManagersCockpit["limits"]; both: string }) {
   if (!away.jobs) return null;
   return (
     <CockpitNote tone={NOTE_TONES.amber}>
       <span>
-        {away.people === 1 ? "1 person is" : `${away.people} people are`} away, or will be within two working days, with nobody covering {plural(away.jobs, "job")}
+        {awayText(away, limits)}
         {both}.{" "}
         <Link href={managersHref({ tab: "team", scope: null, signal: null })} className={LINK}>
           Open the Team tab
@@ -160,7 +160,7 @@ export function CockpitNotes({ cockpit, scope, narrowed }: { cockpit: TruckingMa
   const both = all ? ` (${all})` : "";
   return (
     <div className="flex flex-col gap-2">
-      {cockpit.away && <AwayLine away={cockpit.away} both={ofScope ? ` (${ofScope})` : ""} />}
+      {cockpit.away && <AwayLine away={cockpit.away} limits={cockpit.limits} both={ofScope ? ` (${ofScope})` : ""} />}
       {cockpit.hauliers && <HauliersLine hauliers={cockpit.hauliers} expiringDays={cockpit.limits.expiringDays} both={both} />}
       {(cockpit.screening || cockpit.coverUnchecked > 0) && <ComplianceLine screening={cockpit.screening} coverUnchecked={cockpit.coverUnchecked} />}
       <HealthLine health={cockpit.health} setupToDo={cockpit.setupToDo} both={both} />

@@ -144,10 +144,17 @@ describe("a decision that waits for a second manager", () => {
     expect(confirmState(proposal, { id: "u1", role: "superadmin" }, true).allowed).toBe(true);
   });
 
-  it("is said before the save above 2,000 CZK, and for any EUR amount (the day's rate is the server's)", () => {
-    expect(secondManagerNote([{ amount: 2000, currency: "CZK" }, { amount: null, currency: "EUR" }])).toBeNull();
-    expect(secondManagerNote([{ amount: 2001, currency: "CZK" }])).toMatch(/2,000 CZK waits for a second manager/);
-    expect(secondManagerNote([{ amount: 50, currency: "EUR" }])).not.toBeNull();
+  it("is said before the save above the server's limit, and for any EUR amount (the day's rate is the server's)", () => {
+    expect(secondManagerNote([{ amount: 2000, currency: "CZK" }, { amount: null, currency: "EUR" }], 2000)).toBeNull();
+    expect(secondManagerNote([{ amount: 2001, currency: "CZK" }], 2000)).toMatch(/2,000 CZK waits for a second manager/);
+    expect(secondManagerNote([{ amount: 50, currency: "EUR" }], 2000)).not.toBeNull();
+    // The number is the server's, not one written here.
+    expect(secondManagerNote([{ amount: 2001, currency: "CZK" }], 5000)).toBeNull();
+    expect(secondManagerNote([{ amount: 5001, currency: "CZK" }], 5000)).toMatch(/5,000 CZK/);
+  });
+
+  it("is not said to a superadmin, whose decision is booked at once", () => {
+    expect(secondManagerNote([{ amount: 9000, currency: "CZK" }, { amount: 50, currency: "EUR" }], null)).toBeNull();
   });
 
   it("the haulier's extra sent as it is takes a waiting raise back", () => {

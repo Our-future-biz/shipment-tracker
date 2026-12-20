@@ -290,6 +290,12 @@ export interface ExceptionProposal {
   extra?: number;
 }
 
+/**
+ * Above how many CZK a cost this person absorbs, or an extra they pay a haulier, waits for a second manager; null when
+ * their decision is booked at once: a superadmin's, so a company with a single manager is not stuck.
+ */
+export const secondManagerAboveCzk = (role: string): number | null => (role === "superadmin" ? null : SECOND_MANAGER_ABOVE_CZK);
+
 /** Whether an amount is above the limit; an EUR amount with no ČNB rate to tell by is. */
 export const aboveSecondLimit = (amount: number, currency: "CZK" | "EUR", eurRate: number | null): boolean =>
   amount > 0 && (currency === "CZK" ? amount > SECOND_MANAGER_ABOVE_CZK : eurRate === null || amount * eurRate > SECOND_MANAGER_ABOVE_CZK);
