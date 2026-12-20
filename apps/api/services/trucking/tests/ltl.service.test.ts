@@ -681,6 +681,8 @@ describe("transport order, our warehouse and the trip's stamps", () => {
       expect(eventsOf("trip_stamp_set")).toHaveLength(0);
       expect((await ltlService.tripStamp(manager, trip.id, "departed", null)).status).toBe("IN_TRANSIT");
       expect(eventsOf("trip_stamp_set").at(-1)).toMatchObject({ tripId: trip.id, payload: { facts: { source: "USER", blockedOverride: true } } });
+      // The block alone needs no reason: none given, none kept.
+      expect(eventsOf("trip_stamp_set").at(-1)!.payload).not.toHaveProperty("reason");
       // Once it left, the run is running work: anyone stamps its arrival, and it is no override.
       expect((await ltlService.tripStamp(user, trip.id, "arrived", null)).status).toBe("DONE");
       expect(eventsOf("trip_stamp_set").at(-1)).toMatchObject({ payload: { facts: { source: "USER" } } });
@@ -704,6 +706,29 @@ describe("transport order, our warehouse and the trip's stamps", () => {
         tripId: trip.id,
         payload: { reason: "New policy seen, the copy comes today", summary: expect.stringContaining("(New policy seen, the copy comes today)"), facts: { papersOverride: ["insurance_expired"] } },
       });
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
+    }
+  });
+
+  it("a blocked haulier whose papers ended besides: the reason the page asks of the manager is kept with the block's override, run and FTL alike (re-review of system-29)", async () => {
+    const a = await ltl();
+    const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ blocked: true, insuranceValidTo: "2026-10-14" }));
+    try {
+      await consignmentService.stamp(manager, a.id, "pickedUp", null, undefined, " Goods already loaded ");
+      expect(eventsOf("consignment_updated").at(-1)).toMatchObject({
+        consignmentId: a.id,
+        payload: { reason: "Goods already loaded", summary: expect.stringContaining("is blocked and had not confirmed the order (Goods already loaded)"), facts: { blockedOverride: true } },
+      });
+      expect((await ltlService.tripStamp(manager, trip.id, "departed", null, " New policy seen, the copy comes today ")).status).toBe("IN_TRANSIT");
+      expect(eventsOf("trip_stamp_set").at(-1)).toMatchObject({
+        tripId: trip.id,
+        payload: { reason: "New policy seen, the copy comes today", summary: expect.stringContaining("is blocked and had not confirmed the order (New policy seen, the copy comes today)"), facts: { blockedOverride: true } },
+      });
+      // The block's override, not the papers': these are not asked besides.
+      expect((eventsOf("trip_stamp_set").at(-1)!.payload as { facts: object }).facts).not.toHaveProperty("papersOverride");
     } finally {
       vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
     }

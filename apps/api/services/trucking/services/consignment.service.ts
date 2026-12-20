@@ -2478,7 +2478,9 @@ class ConsignmentService {
           byName: who.by,
           payload: {
             changes: {},
-            summary: `${STAMP_LABEL[kind]} stamped by a manager although ${order.haulierName} is blocked and had not confirmed the order`,
+            // A reason given is kept, as over the papers: the page asks for one when the haulier's papers ended besides.
+            ...(who.overrideReason ? { reason: who.overrideReason } : {}),
+            summary: `${STAMP_LABEL[kind]} stamped by a manager although ${order.haulierName} is blocked and had not confirmed the order${who.overrideReason ? ` (${who.overrideReason})` : ""}`,
             facts: { blockedOverride: true },
           },
         });

@@ -671,7 +671,8 @@ class LtlService {
   /**
    * The departure / arrival with every check of tripStamp, as the user (`haulier` null) or as the
    * haulier through the portal (its name; no user id; pick-ups stamped with source HAULIER).
-   * `overrideReason`: a manager's reason for a Departed over the haulier's papers (Owl Council 4, F5).
+   * `overrideReason`: a manager's reason for a Departed over the haulier's papers (Owl Council 4, F5); one given over its
+   * block is kept too.
    */
   async tripStampChecked(
     actor: Pick<Actor, "userID" | "role" | "companyID">,
@@ -714,6 +715,9 @@ class LtlService {
       if (haulier) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
       if (!isManager(actor.role)) throw APIError.failedPrecondition(`${trip.haulierName} is blocked and had not confirmed the order: only a manager stamps Departed now`);
     }
+    // The reason a manager gives is kept with either override: over a block too, which needs none, but where the page
+    // asks for one when the haulier's papers ended besides (TripLtlSections, the FTL StampModal).
+    const keptReason = overBlocked || overPapers.length ? overrideReason : undefined;
     const by = haulier ? haulier.by : await userName(actor.userID);
     const byUserId = haulier ? null : actor.userID || null;
     const source = haulier ? "HAULIER" : "USER";
@@ -760,8 +764,8 @@ class LtlService {
         byName: by,
         payload: {
           changes: { [kind as string]: { before: null, after: time.toISOString() } },
-          ...(overPapers.length ? { reason: overrideReason } : {}),
-          summary: `${trip.ref} ${departed ? "departed" : "arrived"}: ${stampText(time)}${haulier ? " (by the haulier)" : ""}${overBlocked ? ` — stamped by a manager although ${trip.haulierName} is blocked and had not confirmed the order` : overPapers.length ? ` — stamped by a manager although ${trip.haulierName}: ${overPapers.map((i) => i.message).join("; ")} (${overrideReason})` : ""}`,
+          ...(keptReason ? { reason: keptReason } : {}),
+          summary: `${trip.ref} ${departed ? "departed" : "arrived"}: ${stampText(time)}${haulier ? " (by the haulier)" : ""}${overBlocked ? ` — stamped by a manager although ${trip.haulierName} is blocked and had not confirmed the order${keptReason ? ` (${keptReason})` : ""}` : overPapers.length ? ` — stamped by a manager although ${trip.haulierName}: ${overPapers.map((i) => i.message).join("; ")} (${overrideReason})` : ""}`,
           facts: { source, ...(overBlocked ? { blockedOverride: true } : {}), ...(overPapers.length ? { papersOverride: overPapers.map((i) => i.code) } : {}) },
         },
       });
