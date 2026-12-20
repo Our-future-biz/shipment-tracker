@@ -342,4 +342,17 @@ describe("money out that looks like a haulier's payment (Owl Council 4, step 8)"
     const [incoming] = await db.select().from(e).where(eq(e.companyId, company)).then((rows) => rows.filter((r) => r.credit));
     expect(await repo.ignoreOutgoing(company, incoming!.id, 1, { ...decision, reason: "No" })).toBeNull();
   });
+
+  it("is listed by the day its statement matches it on: its booking day, else its value day, the newest first (review of system-29)", async () => {
+    const company = randomUUID();
+    const out = { credit: false, status: "not_incoming" as const };
+    await repo.importStatement(statement(company), [
+      entry(company, "booked", { ...out, bookingDate: "2026-11-16", valueDate: "2026-10-01" }),
+      entry(company, "valued", { ...out, bookingDate: null, valueDate: "2026-11-20" }),
+      entry(company, "valued-old", { ...out, bookingDate: null, valueDate: "2026-10-20" }),
+      entry(company, "no-day", { ...out, bookingDate: null, valueDate: null }),
+    ]);
+    expect((await repo.outgoingSince(company, "2026-11-01", 100)).map((x) => x.entryKey)).toEqual(["valued", "booked"]);
+    expect((await repo.outgoingSince(company, "2026-11-01", 1)).map((x) => x.entryKey)).toEqual(["valued"]);
+  });
 });

@@ -249,6 +249,16 @@ export function fileProblem(file: { name: string; size: number }): string {
   return "";
 }
 
+/**
+ * What the list says of its haulier payments to confirm ("" when its counts are whole): Trucking not read, or more than
+ * it counted - only the money out of the last 60 days, the newest 5,000 entries, is counted there.
+ */
+export function haulierListNote(l: { hauliersRead: boolean; hauliersCapped: boolean }): string {
+  if (!l.hauliersRead) return "Trucking could not be read just now: haulier payments to confirm are not counted here.";
+  if (l.hauliersCapped) return "There is more money out than this list counts: a statement may hold more haulier payments to confirm than it says here. Open it to see them all.";
+  return "";
+}
+
 /** The counts of a statement in words: "3 to decide · 5 confirmed · 1 set aside · 4 money out (not customer payments)". */
 export function countsText(c: { toDecide: number; confirmed: number; ignored: number; notIncoming: number; seenBefore: number; hauliersToDecide?: number }): string {
   const parts = [

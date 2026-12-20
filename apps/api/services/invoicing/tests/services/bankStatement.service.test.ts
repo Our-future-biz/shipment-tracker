@@ -483,9 +483,25 @@ describe("money out that paid haulier invoices (Owl Council 4, step 8)", () => {
     repo.list.mockResolvedValue([statement(), statement({ id: ST_OLD })]);
     repo.outgoingSince.mockResolvedValue([paidOut({ statementId: ST_OLD })]);
     trucking._internalHaulierBankDocuments.mockResolvedValue(documents());
-    const { statements, hauliersRead } = await service.list(manager);
+    const { statements, hauliersRead, hauliersCapped } = await service.list(manager);
     expect(hauliersRead).toBe(true);
+    expect(hauliersCapped).toBe(false);
     expect(statements.map((s) => s.counts.hauliersToDecide)).toEqual([0, 1]);
+  });
+
+  it("the list says when it counted less than there is: more money out than it reads, or more haulier invoices than Trucking hands (review of system-29)", async () => {
+    repo.list.mockResolvedValue([statement()]);
+    // One more than it counts is read, to know there is more; the newest 5,000 are counted.
+    repo.outgoingSince.mockResolvedValue(Array.from({ length: 5001 }, (_, k) => paidOut({ id: `2b3c4d5e-0000-4000-8000-${String(k).padStart(12, "0")}` })));
+    trucking._internalHaulierBankDocuments.mockResolvedValue(documents());
+    const capped = await service.list(manager);
+    expect(repo.outgoingSince).toHaveBeenCalledWith(COMPANY, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), 5001);
+    expect(capped).toMatchObject({ hauliersRead: true, hauliersCapped: true, statements: [{ counts: { hauliersToDecide: 5000 } }] });
+    expect(trucking._internalHaulierBankDocuments.mock.calls[0]![0].entryIds).toHaveLength(5000);
+
+    repo.outgoingSince.mockResolvedValue([paidOut()]);
+    trucking._internalHaulierBankDocuments.mockResolvedValue({ ...documents(), cut: true });
+    expect(await service.list(manager)).toMatchObject({ hauliersCapped: true, statements: [{ counts: { hauliersToDecide: 1 } }] });
   });
 
   it("a manager confirms: Trucking notes it on the booking day, and nothing is written here", async () => {

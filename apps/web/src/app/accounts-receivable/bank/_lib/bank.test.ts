@@ -9,6 +9,7 @@ import {
   firstEntryTab,
   freeAmount,
   haulierCheck,
+  haulierListNote,
   haulierShownFirst,
   ignoreProblem,
   inEntryTab,
@@ -172,6 +173,13 @@ describe("money out that paid hauliers (Owl Council 4, step 8)", () => {
       "Money out (not a customer payment)",
     ]);
     expect(entryStatusLabel({ ...out("waiting"), status: "ignored" })).toBe("Set aside");
+  });
+  it("the list says when its haulier counts are not whole: Trucking not read, or more money out than it counts (review of system-29)", () => {
+    expect(haulierListNote({ hauliersRead: true, hauliersCapped: false })).toBe("");
+    expect(haulierListNote({ hauliersRead: false, hauliersCapped: false })).toMatch(/^Trucking could not be read/);
+    expect(haulierListNote({ hauliersRead: true, hauliersCapped: true })).toMatch(/more haulier payments to confirm than it says here/);
+    // Not read says it all: nothing was counted.
+    expect(haulierListNote({ hauliersRead: false, hauliersCapped: true })).toMatch(/^Trucking could not be read/);
   });
   it("says a second payment of what was paid from another entry, in amber (review of system-29)", () => {
     expect(entryStatusTone(out("from_bank"))).toBe("amber");

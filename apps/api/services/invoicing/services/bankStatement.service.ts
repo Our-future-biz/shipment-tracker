@@ -57,8 +57,9 @@ import type { ReceivableItem } from "../interfaces/interfaces";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_ENTRIES = 10_000;
-/** The list says which statements hold haulier payments to decide for money out booked in the last so many days. */
+/** The list says which statements hold haulier payments to decide for money out of the last so many days (booked, else valued). */
 const HAULIER_LIST_DAYS = 60;
+/** …and of at most so many entries of it, the newest first. */
 const HAULIER_LIST_ENTRIES = 5000;
 
 const notThere = () => APIError.notFound("This bank statement is not there");
@@ -315,15 +316,19 @@ class BankStatementService {
       actor.companyID,
       statements.map((s) => s.id),
     );
-    const recentOut = await repo.outgoingSince(actor.companyID, addDays(businessDay(new Date()), -HAULIER_LIST_DAYS), HAULIER_LIST_ENTRIES);
-    const { matches, read } = await this.haulierMatches(recentOut);
+    // Only the money out of the last HAULIER_LIST_DAYS (by the day the statement matches it on, as its page does), at most
+    // HAULIER_LIST_ENTRIES of it: an older statement counts 0 here, its page what waits. Cut short, the list says so.
+    const read = await repo.outgoingSince(actor.companyID, addDays(businessDay(new Date()), -HAULIER_LIST_DAYS), HAULIER_LIST_ENTRIES + 1);
+    const recentOut = read.slice(0, HAULIER_LIST_ENTRIES);
+    const hauliers = await this.haulierMatches(recentOut);
     const waiting = new Map<string, number>();
-    for (const e of recentOut) if (matches.get(e.id)?.state === "waiting") waiting.set(e.statementId, (waiting.get(e.statementId) ?? 0) + 1);
+    for (const e of recentOut) if (hauliers.matches.get(e.id)?.state === "waiting") waiting.set(e.statementId, (waiting.get(e.statementId) ?? 0) + 1);
     const byStatement = new Map<string, StatusCount[]>();
     for (const c of counts) byStatement.set(c.statementId, [...(byStatement.get(c.statementId) ?? []), c]);
     return {
       statements: statements.map((s) => summaryOf(s, countsOf(byStatement.get(s.id) ?? [], s.entries, waiting.get(s.id) ?? 0))),
-      hauliersRead: read,
+      hauliersRead: hauliers.read,
+      hauliersCapped: read.length > HAULIER_LIST_ENTRIES || hauliers.capped,
       canAct: this.canAct(actor),
     };
   }

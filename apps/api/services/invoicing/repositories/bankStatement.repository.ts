@@ -172,15 +172,16 @@ class BankStatementRepository {
   }
 
   /**
-   * The company's money out booked on or after `since` and not set aside (the list's "haulier payments to decide"): the
-   * newest first, at most `limit`.
+   * The company's money out of a day on or after `since` and not set aside (the list's "haulier payments to decide"):
+   * its booking day, else its value day - the day its statement matches it on. The newest first, at most `limit`.
    */
   async outgoingSince(companyId: string, since: string, limit: number): Promise<BankStatementEntryRecord[]> {
+    const day = sql`coalesce(${e.bookingDate}, ${e.valueDate})`;
     return db
       .select()
       .from(e)
-      .where(and(eq(e.companyId, companyId), isNull(e.deletedAt), eq(e.credit, false), eq(e.status, "not_incoming"), gte(e.bookingDate, since)))
-      .orderBy(desc(e.bookingDate), desc(e.id))
+      .where(and(eq(e.companyId, companyId), isNull(e.deletedAt), eq(e.credit, false), eq(e.status, "not_incoming"), gte(day, since)))
+      .orderBy(sql`${day} DESC`, desc(e.id))
       .limit(limit);
   }
 

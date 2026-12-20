@@ -11,7 +11,11 @@ export interface BankStatementCounts {
   confirmed: number;
   ignored: number;
   notIncoming: number;
-  /** Money out that seems to pay haulier invoices and waits for a manager (Owl Council 4, step 8); 0 when Trucking could not be read */
+  /**
+   * Money out that seems to pay haulier invoices and waits for a manager (Owl Council 4, step 8); 0 when Trucking could
+   * not be read. On a statement's page: all of its own. In the list: only its money out of the last 60 days (booked, else
+   * valued), of the company's newest 5,000 entries of money out - an older statement counts 0 there (hauliersCapped)
+   */
   hauliersToDecide: number;
   /** Entries of this file that were read before from another file (shown under this one, decided there) */
   seenBefore: number;
@@ -159,5 +163,10 @@ export interface BankStatementListResponse {
   statements: BankStatementSummary[];
   /** False: Trucking could not be read just now, so hauliersToDecide is not known */
   hauliersRead: boolean;
+  /**
+   * More money out of the last 60 days than the list counted (5,000 entries), or more haulier invoices wait than the
+   * matching looked at: a statement's hauliersToDecide may be too low - its own page counts all of them
+   */
+  hauliersCapped: boolean;
   canAct: boolean;
 }

@@ -16,7 +16,7 @@ import { useToast } from "@/lib/toast";
 import { replaceSearchParams } from "@/lib/urlParams";
 import { BTN_PRIMARY, CARD, EMPTY, HINT, PAGE_TITLE, REF } from "@/styles/ui";
 import { isForbidden } from "../../_lib/receivables";
-import { countsText, fileProblem, MANAGERS_ONLY_TEXT, periodText } from "../_lib/bank";
+import { countsText, fileProblem, haulierListNote, MANAGERS_ONLY_TEXT, periodText } from "../_lib/bank";
 import { StatementView } from "./StatementView";
 
 // Finance → Accounts Receivable → Bank statements (step 7; the bank gives CAMT.053 XML). A manager reads a statement
@@ -162,12 +162,12 @@ export function BankStatementsView() {
       <div className={HINT}>
         A manager reads the bank&apos;s statement (CAMT.053 XML). Each incoming payment is matched to the invoices it may pay, by the invoice number in its message, the
         variable symbol and the amount; nothing is noted as paid until a manager confirms it. The file itself is not kept: only what was read from it. The same file twice is
-        refused; a payment that is in two files is kept once. Payments to hauliers are matched to their invoices in Trucking the same way (money out of the last 60 days is
-        counted in this list).
+        refused; a payment that is in two files is kept once. Payments to hauliers are matched to their invoices in Trucking the same way (only money out of the last 60
+        days is counted in this list: open an older statement to see what waits on it).
         {!canAct && list.data && " Only a manager reads a statement and confirms its payments."}
       </div>
 
-      {list.data && !list.data.hauliersRead && <Alert type="warning" showIcon message="Trucking could not be read just now: haulier payments to confirm are not counted here." />}
+      {list.data && haulierListNote(list.data) && <Alert type="warning" showIcon message={haulierListNote(list.data)} />}
       {refusal && <Alert type="error" showIcon closable onClose={() => setRefusal("")} message={refusal} />}
       {list.isError && !list.data && (isForbidden(list.error) ? <Alert type="info" showIcon message={MANAGERS_ONLY_TEXT} /> : <Alert type="error" showIcon message={`Could not load the bank statements: ${apiErrorMessage(list.error)}`} />)}
 
