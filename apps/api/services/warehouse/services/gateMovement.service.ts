@@ -25,6 +25,7 @@ import { warehouseSectionTable } from "../schemas/warehouseSection.schema";
 import { CUSTOMS_CLEARED, CUSTOMS_FROM_SHIPMENT, CUSTOMS_STATUSES, customsLine, setCustomsLineSql } from "./customs";
 import { deliverDue, shipmentUpdateState } from "./shipmentOutbox.service";
 import { voidedDayOnShipment } from "./voidTakeBack.service";
+import { typedDayOnSave, typedDayRow } from "./voidTakeBack";
 import { dueForListFollow, FOLLOW_ALL_HELD_LIST, FOLLOW_LIST_LIMIT, FOLLOW_ON_GET_MS, FOLLOW_ON_LIST_MS, followAll, followCustoms, type FollowAllResult } from "./shipmentFollow.service";
 import { userName } from "./users";
 import {
@@ -1082,8 +1083,16 @@ class GateMovementService {
     const record = await this.buildRecord(companyId, userId, input, role, walkIn);
     // A record made for a job and marked dangerous goods in the same form (Review 5, M5: the clerk sees the labels
     // while making it): the job's people are told, as when the mark is set later. Read before the transaction.
-    const madeFor = record.dangerousGoods === true && record.warehouseTaskId ? await gateMovementRepository.findTask(record.warehouseTaskId, companyId) : null;
+    const task = record.warehouseTaskId ? await gateMovementRepository.findTask(record.warehouseTaskId, companyId) : null;
+    const madeFor = record.dangerousGoods === true ? task : null;
     const tellShipment = dangerousToTell(null, { dangerousGoods: record.dangerousGoods ?? null, shipmentId: madeFor?.shipmentId ?? null });
+    // A record made for a job with a typed "Received in warehouse" day: the day goes to the shipment as on a save
+    // (review of system-29: a record created already linked never sent it, and under D6 nobody types it in Shipments).
+    const typed = typedDayOnSave(
+      { shipmentId: null, visit: record.visit ?? "příjem", loadInDate: "", receivedAt: record.receivedAt ?? null },
+      { shipmentId: task?.shipmentId ?? null, loadInDate: record.loadInDate ?? "" },
+      false,
+    );
     const id = await db.transaction(async (tx) => {
       // The ref's day is the day of the gate-in stamped on the record, not the clock read again here.
       if (walkIn) record.gateRef = await allocateWalkInRef(tx, companyId, record.gateIn as Date);
@@ -1093,12 +1102,13 @@ class GateMovementService {
           { companyId, movementId: row.id, shipmentId: tellShipment, kind: "exception", stamp: DG_NOTICE_STAMP, payload: dangerousNoticePayload(madeFor?.taskId || row.gateRef, row.unNumber), actingUserId: userId, actingRole: role },
         ]);
       }
+      if (typed.sendTo) await shipmentOutboxRepository.enqueue(tx, [typedDayRow({ companyId, id: row.id, positionRef: task?.taskId ?? null }, typed.sendTo, typed.day, userId, role)]);
       // A record saved as already received (an outbound record with a typed received date and no
       // container tally) gets its stock line and bonded entry now; otherwise this does nothing.
       await syncStockForMovement(tx, companyId, row.id, { by: record.updatedBy ?? "", why: "gate record created" });
       return row.id;
     });
-    if (tellShipment) await deliverDue(id);
+    if (tellShipment || typed.sendTo) await deliverDue(id);
     return this.get(id, companyId);
   }
 
@@ -1148,12 +1158,8 @@ class GateMovementService {
     }
     // A linked outbound row uses the pick-up PIN from Shipments, judged on the row as it will be
     // after this update (direction and task link may change in the same save).
-    const shipmentAfter =
-      patch.warehouseTaskId === undefined
-        ? m.shipmentId
-        : patch.warehouseTaskId
-          ? ((await gateMovementRepository.findTask(patch.warehouseTaskId, companyId))?.shipmentId ?? null)
-          : null;
+    const taskAfter = patch.warehouseTaskId ? await gateMovementRepository.findTask(patch.warehouseTaskId, companyId) : null;
+    const shipmentAfter = patch.warehouseTaskId === undefined ? m.shipmentId : (taskAfter?.shipmentId ?? null);
     const linkedAfter = isLinkedOutbound({ shipmentId: shipmentAfter, visit: patch.visit ?? m.visit });
     if (input.pin && linkedAfter) throw APIError.invalidArgument(PICKUP_PIN_FROM_SHIPMENTS);
     // Customs clears the Customs line, no one else (Q18 (b)): a supervisor's override never does,
@@ -1254,12 +1260,10 @@ class GateMovementService {
         detail: `was ${m.freeDays ?? "default"}`,
       });
     }
-    // A typed day of linked outbound cargo is its receipt for the shipment too: it goes there as Warehouse Received,
-    // through the outbox as a receipt's day does, so a release request is not refused as not received (owner's
-    // decision, run 5). A changed day replaces what the old one still owed; a cleared one is taken back.
-    const typedDayToShipment = typedDayChanged && !!m.shipmentId && m.visit === "výdej" && !directionChanged;
     const editBy = patch.updatedBy ?? "";
     let dangerousTold = false;
+    // Whether the typed received day gave this save rows for the shipment (sent or taken back) - delivered after it.
+    let typedDayOwed = false;
     await db.transaction(async (tx) => {
       // The row as stored now, under the row lock: a save landing since the load above is what this one changes.
       const [locked] = await gateMovementRepository.lockLive(tx, [id], companyId);
@@ -1362,26 +1366,35 @@ class GateMovementService {
       // A typed received day puts the position in the warehouse as a receipt does; cleared, the position
       // nothing else received (no stamp, no receipt) is Expected again, as a voided receipt leaves it.
       if (typedDayChanged) await gateMovementRepository.conditionalUpdate(id, companyId, { status: typedDayStatusSql(!!patch.loadInDate) }, undefined, undefined, tx);
-      if (typedDayToShipment) {
+      // A typed day of linked outbound cargo is its receipt for the shipment too: it goes there as Warehouse Received,
+      // through the outbox as a receipt's day does, so a release request is not refused as not received (owner's
+      // decision, run 5). Judged on the row as stored and as it is after this save: a day typed or changed, and one the
+      // record carries into a link made or moved here (review of system-29: under D6 nobody can type it in Shipments).
+      // A changed day replaces what the old one still owed; a cleared one, or one on a shipment the record leaves, is
+      // taken back from that shipment.
+      const typed = directionChanged
+        ? null
+        : typedDayOnSave(
+            { shipmentId: before.shipmentId, visit: before.visit, loadInDate: before.loadInDate, receivedAt: before.receivedAt },
+            { shipmentId: shipmentLocked ?? null, loadInDate: patch.loadInDate ?? before.loadInDate },
+            typedDayChanged,
+          );
+      if (typed?.cancel) {
         const owed = await shipmentOutboxRepository.cancelForStamps(tx, m.id, companyId, [TYPED_DAY_STAMP]);
-        if (patch.loadInDate) {
-          await shipmentOutboxRepository.enqueue(tx, [
-            {
-              companyId: m.companyId,
-              movementId: m.id,
-              shipmentId: m.shipmentId!,
-              kind: "received",
-              stamp: TYPED_DAY_STAMP,
-              payload: { warehouseReceivedDate: patch.loadInDate, ...(m.positionRef ? { warehouseReference: m.positionRef } : {}) },
-              actingUserId: userId,
-              actingRole: role,
-            },
-          ]);
-        } else {
-          // Cleared: the day it gave the shipment is taken back, as a voided receipt's is.
-          const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "the typed Received in warehouse date", clockAt, editBy);
+        const from = typed.takeBackFrom;
+        if (from) {
+          // As a voided receipt's is - only the rows that went to that shipment.
+          const moved = from !== shipmentLocked;
+          const what = moved ? "the typed Received in warehouse date, sent to the job the position was linked to before" : "the typed Received in warehouse date";
+          const day = await voidedDayOnShipment(tx, { companyId: m.companyId, id: m.id, shipmentId: from }, owed.filter((r) => r.shipmentId === from), { userId, role }, "received", what, clockAt, editBy);
           clockEvents.push(...day.events);
         }
+        typedDayOwed = true;
+      }
+      if (typed?.sendTo) {
+        const positionRef = patch.warehouseTaskId === undefined ? before.positionRef : (taskAfter?.taskId ?? null);
+        await shipmentOutboxRepository.enqueue(tx, [typedDayRow({ companyId: m.companyId, id: m.id, positionRef }, typed.sendTo, typed.day, userId, role)]);
+        typedDayOwed = true;
       }
       if (receiptDayMoved && m.shipmentId) {
         // The shipment got the receipt's day: it gets the new one, as the receipt's own update
@@ -1411,7 +1424,7 @@ class GateMovementService {
         ]);
       }
     });
-    if (plateLater || dangerousTold || (receiptDayMoved && m.shipmentId) || typedDayToShipment) await deliverDue(id);
+    if (plateLater || dangerousTold || (receiptDayMoved && m.shipmentId) || typedDayOwed) await deliverDue(id);
     // Direction or task link changed: the Pick-up PIN line follows (until the release).
     if (patch.visit !== undefined || patch.warehouseTaskId !== undefined) {
       const at = new Date().toISOString();

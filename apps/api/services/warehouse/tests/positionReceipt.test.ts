@@ -11,6 +11,7 @@ import { containerService } from "../services/container.service";
 import { warehouseRecordsService as records } from "../services/warehouseRecords.service";
 import { warehouseImportService } from "../services/warehouseImport.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
+import { warehouseTaskRepository } from "../repositories/warehouseTask.repository";
 import { pragueDate } from "../services/storage";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { warehouseStockLineTable } from "../schemas/warehouseStock.schema";
@@ -159,6 +160,51 @@ describe("receipt of loose import cargo (Q19)", () => {
     expect(cleared.events.some((e) => e.kind === "shipmentDayTakeBack")).toBe(true);
     const { takeBackCalls } = await import("./shipmentFakes");
     expect(takeBackCalls.filter((x) => x.shipmentId === shipmentId)).toEqual([{ shipmentId, which: "received", day }]);
+  });
+
+  // Review of system-29: only a day changed on a record linked before the save went. Under D6 nobody types Warehouse
+  // Received in Shipments, so a record made for the job, or linked to it later, left the shipment without it.
+  describe("a typed Received in warehouse day reaches the shipment the record is linked to", () => {
+    // A past day, read from the clock once: typed and asserted with the same value.
+    const day = pragueDate(new Date(Date.now() - 2 * 86_400_000));
+
+    it("when the record is created already linked", async () => {
+      const c = randomUUID();
+      const shipmentId = randomUUID();
+      const { task } = await warehouseTaskRepository.createForShipment(c, shipmentId);
+      const made = await gateMovementService.create(c, user, { warehouseTaskId: task.id, handling: "Import", visit: "výdej", loadInDate: day });
+      expect(shipmentUpdate).toHaveBeenCalledWith(expect.objectContaining({ shipmentId, warehouseReceivedDate: day, warehouseReference: task.taskId }), expect.anything());
+      expect((await outboxOf(made.id)).map((r) => [r.kind, r.stamp, r.status])).toEqual([["received", "typedDay", "sent"]]);
+    });
+
+    it("when a record of its own is linked later, or in the same save as the day", async () => {
+      const c = randomUUID();
+      const shipmentId = randomUUID();
+      const own = await gateMovementService.create(c, user, { gateRef: "OWN-TYPED", handling: "Import", visit: "výdej", loadInDate: day });
+      expect(shipmentUpdate).not.toHaveBeenCalled();
+      const { task } = await warehouseTaskRepository.createForShipment(c, shipmentId);
+      await gateMovementService.update(own.id, c, user, { warehouseTaskId: task.id }, "manager");
+      expect(shipmentUpdate).toHaveBeenCalledWith(expect.objectContaining({ shipmentId, warehouseReceivedDate: day, warehouseReference: task.taskId }), expect.anything());
+      // The day typed in the very save that links the record.
+      const other = randomUUID();
+      const both = await gateMovementService.create(c, user, { gateRef: "OWN-BOTH", handling: "Import", visit: "výdej" });
+      const otherTask = (await warehouseTaskRepository.createForShipment(c, other)).task;
+      await gateMovementService.update(both.id, c, user, { warehouseTaskId: otherTask.id, loadInDate: day }, "manager");
+      expect(shipmentUpdate).toHaveBeenCalledWith(expect.objectContaining({ shipmentId: other, warehouseReceivedDate: day }), expect.anything());
+    });
+
+    it("and is taken back from the shipment the record leaves when it is linked to another", async () => {
+      const { c, id, shipmentId } = await loosePosition();
+      await gateMovementService.update(id, c, user, { loadInDate: day }, "manager");
+      const next = randomUUID();
+      const { task } = await warehouseTaskRepository.createForShipment(c, next);
+      shipmentUpdate.mockClear();
+      const moved = await gateMovementService.update(id, c, user, { warehouseTaskId: task.id }, "manager", "linked to the wrong job");
+      expect(takeBackCalls.filter((x) => x.shipmentId === shipmentId)).toEqual([{ shipmentId, which: "received", day }]);
+      expect(shipmentUpdate).toHaveBeenCalledTimes(1);
+      expect(shipmentUpdate).toHaveBeenCalledWith(expect.objectContaining({ shipmentId: next, warehouseReceivedDate: day }), expect.anything());
+      expect(moved.events.some((e) => e.kind === "shipmentDayTakeBack" && /linked to before/.test(e.detail ?? ""))).toBe(true);
+    });
   });
 
   // Review of system-27: deleting the record (it has no gate stamp - a typed day is none) left the day it gave the

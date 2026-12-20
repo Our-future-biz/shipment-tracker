@@ -1,5 +1,6 @@
 import type { GateEvent } from "../schemas/gateMovement.schema";
 import type { NewShipmentOutboxRecord, ShipmentOutboxRecord } from "../schemas/shipmentOutbox.schema";
+import { TYPED_DAY_STAMP } from "./positionReceipt";
 
 // A voided stamp takes back the day it wrote to the shipment (Test Council S3-04). A void used to leave the
 // day there and say "correct it in Shipments" - but Shipments refuses every person's change of Warehouse
@@ -106,6 +107,39 @@ export function standingReleasedDay(m: { impRelease?: Date | null; leftAt?: Date
 export function typedReceivedDay(m: { visit?: string | null; loadInDate?: string | null }): string {
   const day = (m.loadInDate ?? "").trim();
   return m.visit === "výdej" && DAY.test(day) ? day : "";
+}
+
+/** The outbox row that gives a shipment a record's typed received day (and the position's reference), sent as `userId`. */
+export function typedDayRow(m: { companyId: string; id: string; positionRef?: string | null }, shipmentId: string, day: string, userId: string, role: string): NewShipmentOutboxRecord {
+  const payload = { warehouseReceivedDate: day, ...(m.positionRef ? { warehouseReference: m.positionRef } : {}) };
+  return { companyId: m.companyId, movementId: m.id, shipmentId, kind: "received", stamp: TYPED_DAY_STAMP, payload, actingUserId: userId, actingRole: role };
+}
+
+/**
+ * What a save of a gate record does about its typed "Received in warehouse" day on the shipment (owner's decision, run 5;
+ * under D6 only the warehouse writes the shipment's Warehouse Received). `sendTo`: the shipment the record is linked to
+ * after the save gets the day - one typed or changed, or one the record carries into a link made or moved in this save
+ * (created already linked, a record of its own linked later). `takeBackFrom`: the shipment it was linked to before loses
+ * the day it got - cleared, or the link moved. `cancel`: what the old day still owed that shipment is cancelled. Only
+ * for import cargo (výdej) no receipt or tally received: theirs is the receipt's or the tally's day.
+ */
+export function typedDayOnSave(
+  before: { shipmentId: string | null; visit: string | null; loadInDate: string | null; receivedAt: Date | null },
+  after: { shipmentId: string | null; loadInDate: string | null },
+  dayChanged: boolean,
+): { day: string; sendTo: string | null; takeBackFrom: string | null; cancel: boolean } {
+  const none = { day: "", sendTo: null, takeBackFrom: null, cancel: false };
+  if (before.receivedAt) return none;
+  const was = typedReceivedDay(before);
+  const day = typedReceivedDay({ visit: before.visit, loadInDate: after.loadInDate });
+  const moved = (before.shipmentId ?? null) !== (after.shipmentId ?? null);
+  if ((!moved && !dayChanged) || (!was && !day)) return none;
+  return {
+    day,
+    sendTo: after.shipmentId && day ? after.shipmentId : null,
+    takeBackFrom: before.shipmentId && was && (moved || !day) ? before.shipmentId : null,
+    cancel: !!before.shipmentId,
+  };
 }
 
 /**

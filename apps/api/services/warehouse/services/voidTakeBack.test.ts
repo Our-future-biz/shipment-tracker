@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayToTakeBack, dayWritten, isTakeBackRow, quietTakeBack, stampStands, standingReceivedDay, standingReleasedDay, standingTakeBackResult, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands, typedDayStays, typedReceivedDay } from "./voidTakeBack";
+import { dayToTakeBack, dayWritten, isTakeBackRow, quietTakeBack, stampStands, standingReceivedDay, standingReleasedDay, standingTakeBackResult, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands, typedDayOnSave, typedDayStays, typedReceivedDay } from "./voidTakeBack";
 
 // Test Council S3-04: a void left the stamp's day on the shipment and said "correct it in Shipments" - which
 // Shipments refuses every person on a job whose warehouse work is in Warehouse. The gate now takes the
@@ -215,5 +215,40 @@ describe("a typed received day that stands", () => {
     expect(kept.event.detail).toBe("15.12.2026 is the typed Received in warehouse date, which the position has again — not taken back with this receipt");
     expect(kept.notice).toBe("The shipment keeps its warehouse received date 15.12.2026: it is the typed Received in warehouse date, which the position has again.");
     expect(typedDayStays("2026-12-15", "this tally", "2026-12-17T09:00:00Z", "Eva", true).event.detail).toMatch(/; sent to the shipment again$/);
+  });
+});
+
+// Review of system-29: the typed day went to the shipment only when it changed on a record linked before the save. A
+// record created already linked, or linked later (also in the same save), never sent it - and under D6 nobody can
+// type Warehouse Received in Shipments.
+describe("the typed received day on a save of the gate record", () => {
+  const own = { shipmentId: null, visit: "výdej", loadInDate: "2026-12-15", receivedAt: null };
+  const linked = { ...own, shipmentId: "s1" };
+
+  it("goes to the shipment of a record created already linked, or linked later - also in the same save", () => {
+    // Created for a job: nothing was linked before.
+    expect(typedDayOnSave({ ...own, loadInDate: "" }, { shipmentId: "s1", loadInDate: "2026-12-15" }, false)).toEqual({ day: "2026-12-15", sendTo: "s1", takeBackFrom: null, cancel: false });
+    expect(typedDayOnSave(own, { shipmentId: "s1", loadInDate: "2026-12-15" }, false)).toEqual({ day: "2026-12-15", sendTo: "s1", takeBackFrom: null, cancel: false });
+    expect(typedDayOnSave({ ...own, loadInDate: "" }, { shipmentId: "s1", loadInDate: "2026-12-15" }, true)).toEqual({ day: "2026-12-15", sendTo: "s1", takeBackFrom: null, cancel: false });
+  });
+
+  it("is taken back from the shipment the record leaves, and goes to the one it is linked to now", () => {
+    expect(typedDayOnSave(linked, { shipmentId: "s2", loadInDate: "2026-12-15" }, false)).toEqual({ day: "2026-12-15", sendTo: "s2", takeBackFrom: "s1", cancel: true });
+    expect(typedDayOnSave(linked, { shipmentId: null, loadInDate: "2026-12-15" }, false)).toEqual({ day: "2026-12-15", sendTo: null, takeBackFrom: "s1", cancel: true });
+    expect(typedDayOnSave(linked, { shipmentId: "s2", loadInDate: "2026-12-14" }, true)).toEqual({ day: "2026-12-14", sendTo: "s2", takeBackFrom: "s1", cancel: true });
+  });
+
+  it("on a record that stays linked: a changed day replaces the old one, a cleared one is taken back", () => {
+    expect(typedDayOnSave(linked, { shipmentId: "s1", loadInDate: "2026-12-14" }, true)).toEqual({ day: "2026-12-14", sendTo: "s1", takeBackFrom: null, cancel: true });
+    expect(typedDayOnSave({ ...linked, loadInDate: "" }, { shipmentId: "s1", loadInDate: "2026-12-14" }, true)).toEqual({ day: "2026-12-14", sendTo: "s1", takeBackFrom: null, cancel: true });
+    expect(typedDayOnSave(linked, { shipmentId: "s1", loadInDate: "" }, true)).toEqual({ day: "", sendTo: null, takeBackFrom: "s1", cancel: true });
+  });
+
+  it("does nothing when neither the day nor the link changes, with no typed day, or once a receipt or a tally received the record", () => {
+    const none = { day: "", sendTo: null, takeBackFrom: null, cancel: false };
+    expect(typedDayOnSave(linked, { shipmentId: "s1", loadInDate: "2026-12-15" }, false)).toEqual(none);
+    expect(typedDayOnSave({ ...linked, loadInDate: "" }, { shipmentId: "s2", loadInDate: "" }, false)).toEqual(none);
+    expect(typedDayOnSave({ ...own, visit: "příjem" }, { shipmentId: "s1", loadInDate: "2026-12-15" }, false)).toEqual(none);
+    expect(typedDayOnSave({ ...linked, receivedAt: new Date("2026-12-15T08:00:00Z") }, { shipmentId: "s2", loadInDate: "2026-12-15" }, false)).toEqual(none);
   });
 });
