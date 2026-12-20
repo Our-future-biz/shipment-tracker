@@ -25,7 +25,7 @@ import { warehouseSectionTable } from "../schemas/warehouseSection.schema";
 import { CUSTOMS_CLEARED, CUSTOMS_FROM_SHIPMENT, CUSTOMS_STATUSES, customsLine, setCustomsLineSql } from "./customs";
 import { deliverDue, shipmentUpdateState } from "./shipmentOutbox.service";
 import { voidedDayOnShipment } from "./voidTakeBack.service";
-import { typedDayOnSave, typedDayRow } from "./voidTakeBack";
+import { DAY_STAMPS, relinkedFrom, stampDayRow, stampDaysOnRelink, typedDayOnSave, typedDayRow } from "./voidTakeBack";
 import { dueForListFollow, FOLLOW_ALL_HELD_LIST, FOLLOW_LIST_LIMIT, FOLLOW_ON_GET_MS, FOLLOW_ON_LIST_MS, followAll, followCustoms, type FollowAllResult } from "./shipmentFollow.service";
 import { userName } from "./users";
 import {
@@ -1263,7 +1263,7 @@ class GateMovementService {
     const editBy = patch.updatedBy ?? "";
     let dangerousTold = false;
     // Whether the typed received day gave this save rows for the shipment (sent or taken back) - delivered after it.
-    let typedDayOwed = false;
+    let dayOwed = false;
     await db.transaction(async (tx) => {
       // The row as stored now, under the row lock: a save landing since the load above is what this one changes.
       const [locked] = await gateMovementRepository.lockLive(tx, [id], companyId);
@@ -1389,16 +1389,44 @@ class GateMovementService {
           const day = await voidedDayOnShipment(tx, { companyId: m.companyId, id: m.id, shipmentId: from }, owed.filter((r) => r.shipmentId === from), { userId, role }, "received", what, clockAt, editBy);
           clockEvents.push(...day.events);
         }
-        typedDayOwed = true;
+        dayOwed = true;
       }
       if (typed?.sendTo) {
         const positionRef = patch.warehouseTaskId === undefined ? before.positionRef : (taskAfter?.taskId ?? null);
         await shipmentOutboxRepository.enqueue(tx, [typedDayRow({ companyId: m.companyId, id: m.id, positionRef }, typed.sendTo, typed.day, userId, role)]);
-        typedDayOwed = true;
+        dayOwed = true;
       }
-      if (receiptDayMoved && m.shipmentId) {
+      // The days the record's own stamps gave the shipment - its receipt's, tally's or inbound gate-in's received day,
+      // its WH release's or container's released day - move with its link as the typed day does (review of system-29;
+      // D6: only the warehouse writes them): taken back from the shipment it leaves, given to the one it joins under
+      // the same stamp, so a later void of the stamp takes them back there.
+      // (A receipt's day moved in the same save goes to the shipment it joins as moved.)
+      const relink = directionChanged ? null : stampDaysOnRelink({ ...before, receivedAt: patch.receivedAt ?? before.receivedAt }, shipmentLocked ?? null, pragueDate);
+      if (relink) {
+        const positionRef = patch.warehouseTaskId === undefined ? before.positionRef : (taskAfter?.taskId ?? null);
+        for (const which of ["received", "released"] as const) {
+          const d = relink[which];
+          if (!d) continue;
+          const from = relink.takeBackFrom;
+          // What it still owed the shipment it leaves is cancelled; what reached it is taken back.
+          const owed = from
+            ? (await shipmentOutboxRepository.cancelForStamps(tx, m.id, m.companyId, [...DAY_STAMPS[which]])).filter((r) => r.shipmentId === from).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+            : [];
+          if (from) {
+            const taken = await voidedDayOnShipment(tx, { companyId: m.companyId, id: m.id, shipmentId: from }, owed, { userId, role }, which, relinkedFrom(d), clockAt, editBy);
+            clockEvents.push(...taken.events);
+          }
+          if (relink.sendTo) {
+            // The plate the old shipment was sent with its released day, else the record's own.
+            const plate = which === "released" ? ([...owed].reverse().find((r) => r.payload.plateNumber)?.payload.plateNumber ?? (d.source === "impRelease" ? releasePlate(before) : "")) : "";
+            await shipmentOutboxRepository.enqueue(tx, [stampDayRow({ companyId: m.companyId, id: m.id, positionRef }, relink.sendTo, which, d, plate.trim(), { userId, role })]);
+          }
+          dayOwed = true;
+        }
+      }
+      if (receiptDayMoved && m.shipmentId && !relink?.received) {
         // The shipment got the receipt's day: it gets the new one, as the receipt's own update
-        // (a void of the receipt cancels it with the rest).
+        // (a void of the receipt cancels it with the rest). Re-linked in the same save, the new day went with the link.
         await shipmentOutboxRepository.enqueue(tx, [
           {
             companyId: m.companyId,
@@ -1424,7 +1452,7 @@ class GateMovementService {
         ]);
       }
     });
-    if (plateLater || dangerousTold || (receiptDayMoved && m.shipmentId) || typedDayOwed) await deliverDue(id);
+    if (plateLater || dangerousTold || (receiptDayMoved && m.shipmentId) || dayOwed) await deliverDue(id);
     // Direction or task link changed: the Pick-up PIN line follows (until the release).
     if (patch.visit !== undefined || patch.warehouseTaskId !== undefined) {
       const at = new Date().toISOString();

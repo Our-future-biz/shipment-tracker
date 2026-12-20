@@ -1,6 +1,6 @@
 import type { GateEvent } from "../schemas/gateMovement.schema";
 import type { NewShipmentOutboxRecord, ShipmentOutboxRecord } from "../schemas/shipmentOutbox.schema";
-import { TYPED_DAY_STAMP } from "./positionReceipt";
+import { CONTAINER_GATE_OUT_STAMP, lastReceiptEvent, RECEIPT_STAMP, TALLY_STAMP, TYPED_DAY_STAMP } from "./positionReceipt";
 
 // A voided stamp takes back the day it wrote to the shipment (Test Council S3-04). A void used to leave the
 // day there and say "correct it in Shipments" - but Shipments refuses every person's change of Warehouse
@@ -121,7 +121,8 @@ export function typedDayRow(m: { companyId: string; id: string; positionRef?: st
  * after the save gets the day - one typed or changed, or one the record carries into a link made or moved in this save
  * (created already linked, a record of its own linked later). `takeBackFrom`: the shipment it was linked to before loses
  * the day it got - cleared, or the link moved. `cancel`: what the old day still owed that shipment is cancelled. Only
- * for import cargo (výdej) no receipt or tally received: theirs is the receipt's or the tally's day.
+ * for import cargo (výdej) no receipt or tally received: theirs is the receipt's or the tally's day, which moves with
+ * the link by stampDaysOnRelink.
  */
 export function typedDayOnSave(
   before: { shipmentId: string | null; visit: string | null; loadInDate: string | null; receivedAt: Date | null },
@@ -140,6 +141,82 @@ export function typedDayOnSave(
     takeBackFrom: before.shipmentId && was && (moved || !day) ? before.shipmentId : null,
     cancel: !!before.shipmentId,
   };
+}
+
+/** Where a day a record's own stamp gave its shipment came from, and the outbox stamp its row carries. */
+export type StampDaySource = "receipt" | "tally" | "gateIn" | "impRelease" | "containerGateOut";
+const STAMP_OF: Record<StampDaySource, string> = { receipt: RECEIPT_STAMP, tally: TALLY_STAMP, gateIn: "gateIn", impRelease: "impRelease", containerGateOut: CONTAINER_GATE_OUT_STAMP };
+const SOURCE_TEXT: Record<StampDaySource, string> = {
+  receipt: "the position's receipt",
+  tally: "the position's tally",
+  gateIn: "the position's gate-in",
+  impRelease: "the position's WH release",
+  containerGateOut: "the container's gate-out",
+};
+
+/**
+ * The outbox stamps whose rows gave a shipment a record's day: the received day by a receipt, a tally, an inbound
+ * gate-in - or the typed day such a stamp replaced - and the released day by the WH release, a gate-out or the
+ * container's gate-out.
+ */
+export const DAY_STAMPS: Record<TakeBackKind, readonly string[]> = {
+  received: [RECEIPT_STAMP, TALLY_STAMP, "gateIn", TYPED_DAY_STAMP],
+  released: ["impRelease", "gateOut", CONTAINER_GATE_OUT_STAMP],
+};
+
+/** A day a record's own stamp gave its shipment, and what gave it. */
+export interface StampDay {
+  day: string;
+  source: StampDaySource;
+}
+
+/**
+ * What a save that moves a gate record's link does about the days its own stamps gave the shipment (review of
+ * system-29; under D6 only the warehouse writes the shipment's Warehouse Received and Released, so nobody can put them
+ * right in Shipments): the shipment it leaves has them taken back (`takeBackFrom`), the one it joins gets them
+ * (`sendTo`) - as typedDayOnSave does with a typed day. Received: the day of its receipt or tally (receivedAt, a day a
+ * manager moved too), else of its inbound gate-in; a record received only by its typed day is typedDayOnSave's.
+ * Released: the day of its WH release, else of the container it left in. Null when the link did not move, or the
+ * record's stamps gave no day.
+ */
+export function stampDaysOnRelink(
+  before: { shipmentId: string | null; visit?: string | null; gateIn?: Date | null; receivedAt?: Date | null; impRelease?: Date | null; leftAt?: Date | null; events?: readonly GateEvent[] },
+  afterShipmentId: string | null,
+  dayOf: (d: Date) => string,
+): { takeBackFrom: string | null; sendTo: string | null; received: StampDay | null; released: StampDay | null } | null {
+  if ((before.shipmentId ?? null) === (afterShipmentId ?? null)) return null;
+  const received: StampDay | null = before.receivedAt
+    ? { day: dayOf(before.receivedAt), source: lastReceiptEvent(before.events ?? []) ? "receipt" : "tally" }
+    : before.visit !== "výdej" && before.gateIn
+      ? { day: dayOf(before.gateIn), source: "gateIn" }
+      : null;
+  const released: StampDay | null = before.impRelease
+    ? { day: dayOf(before.impRelease), source: "impRelease" }
+    : before.leftAt
+      ? { day: dayOf(before.leftAt), source: "containerGateOut" }
+      : null;
+  if (!received && !released) return null;
+  return { takeBackFrom: before.shipmentId ?? null, sendTo: afterShipmentId ?? null, received, released };
+}
+
+/** What a take-back of a re-linked record's day says it was set from ("the position's receipt, sent to the job …"). */
+export const relinkedFrom = (d: StampDay): string => `${SOURCE_TEXT[d.source]}, sent to the job the position was linked to before`;
+
+/**
+ * The outbox row that gives the shipment a record joins the day its own stamp gave the one it left, under that stamp
+ * (a later void of the stamp then takes it back there): the received day with the position's reference, the released
+ * day with the plate the shipment was sent.
+ */
+export function stampDayRow(
+  m: { companyId: string; id: string; positionRef?: string | null },
+  shipmentId: string,
+  which: TakeBackKind,
+  d: StampDay,
+  plate: string,
+  actor: { userId: string; role: string },
+): NewShipmentOutboxRecord {
+  const payload = which === "received" ? { warehouseReceivedDate: d.day, ...(m.positionRef ? { warehouseReference: m.positionRef } : {}) } : { warehouseReleasedDate: d.day, ...(plate ? { plateNumber: plate } : {}) };
+  return { companyId: m.companyId, movementId: m.id, shipmentId, kind: which, stamp: STAMP_OF[d.source], payload, actingUserId: actor.userId, actingRole: actor.role };
 }
 
 /**

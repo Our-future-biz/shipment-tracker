@@ -87,7 +87,7 @@ import { isManager, userName } from "./users";
 import { syncStockForMovement } from "./warehouseStockSync";
 import { COUNT_VOIDED } from "./warehouseStockPlan";
 import { isUniqueViolation } from "../../../lib/db/errors";
-import { conditionNotGood, countedText, damageNotice } from "./positionReceipt";
+import { CONTAINER_GATE_OUT_STAMP, TALLY_STAMP, conditionNotGood, countedText, damageNotice } from "./positionReceipt";
 
 // One container, many positions (houses): the stuffing plan of an export container and the
 // stripping tally of an import container, with the container's own stamps. Every action runs in
@@ -127,9 +127,6 @@ const STAMP_LABEL: Record<ContainerStampKind, string> = {
 };
 const STAMP_COLUMN = { gateIn: "gateInAt", strippingStart: "strippingStartedAt", close: "closedAt", gateOut: "gateOutAt" } as const;
 export const CONTAINER_STAMP_KINDS = Object.keys(STAMP_LABEL) as ContainerStampKind[];
-/** Outbox stamp names of what a container writes to the shipments of its houses. */
-export const TALLY_STAMP = "tally";
-export const CONTAINER_GATE_OUT_STAMP = "containerGateOut";
 
 const MAX_HOUSES = 300;
 const MAX_REASON = 500;

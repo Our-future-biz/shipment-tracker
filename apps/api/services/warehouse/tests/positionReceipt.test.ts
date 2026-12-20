@@ -207,6 +207,26 @@ describe("receipt of loose import cargo (Q19)", () => {
     });
   });
 
+  // Review of system-29: only a typed day moved with a re-link; the day a receipt gave the old shipment stayed there,
+  // and the new one never got it (D6: nobody can put either right in Shipments).
+  it("takes a receipt's day back from the shipment the record leaves on a re-link, and gives it to the one it joins under the receipt's stamp", async () => {
+    const { c, id, shipmentId } = await loosePosition();
+    const received = await positionReceiptService.record(id, c, user, "user", { pieces: 10, condition: "Good", location: "A-1" });
+    const day = pragueDate(new Date(received.movement.receivedAt!));
+    const next = randomUUID();
+    const { task } = await warehouseTaskRepository.createForShipment(c, next);
+    shipmentUpdate.mockClear();
+    const moved = await gateMovementService.update(id, c, user, { warehouseTaskId: task.id }, "manager", "linked to the wrong job");
+    expect(takeBackCalls.filter((x) => x.shipmentId === shipmentId)).toEqual([{ shipmentId, which: "received", day }]);
+    expect(shipmentUpdate).toHaveBeenCalledTimes(1);
+    expect(shipmentUpdate).toHaveBeenCalledWith(expect.objectContaining({ shipmentId: next, warehouseReceivedDate: day }), expect.anything());
+    expect(moved.events.some((e) => e.kind === "shipmentDayTakeBack" && /the position's receipt, sent to the job the position was linked to before/.test(e.detail ?? ""))).toBe(true);
+    expect((await outboxOf(id)).filter((r) => r.shipmentId === next).map((r) => [r.kind, r.stamp, r.status])).toEqual([["received", "receipt", "sent"]]);
+    // A void of the receipt now takes the day back from the shipment it joined.
+    await positionReceiptService.voidReceipt(id, c, user, "manager", "counted on the wrong position");
+    expect(takeBackCalls.filter((x) => x.shipmentId === next)).toEqual([{ shipmentId: next, which: "received", day }]);
+  });
+
   // Review of system-27: deleting the record (it has no gate stamp - a typed day is none) left the day it gave the
   // shipment there, and its update still on its way went out after the delete.
   it("takes back the typed Received in warehouse day the shipment got when the record is deleted", async () => {

@@ -20,6 +20,9 @@ export const RECEIPT_STAMP = "receipt";
  * outbound cargo): a new typed day cancels what the old one still owed, and clearing it takes its day back.
  */
 export const TYPED_DAY_STAMP = "typedDay";
+/** Outbox stamp names of what a container writes to the shipments of its houses: a tally's received day, its gate-out's released day. */
+export const TALLY_STAMP = "tally";
+export const CONTAINER_GATE_OUT_STAMP = "containerGateOut";
 /** The condition that needs nothing more (TALLY_CONDITIONS on the web). */
 export const GOOD_CONDITION = "Good";
 export const MAX_RECEIPT_PIECES = 100_000;
