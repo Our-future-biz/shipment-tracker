@@ -191,7 +191,7 @@ export function TruckingCockpit() {
       </div>
 
       {!!cockpit?.stuckJobs?.length && <StuckJobs jobs={cockpit.stuckJobs} />}
-      {!!cockpit?.ltlWithoutHub && <HubMissing waiting={cockpit.ltlWithoutHub} narrowed={!!only} />}
+      {!!cockpit?.ltlWithoutHub && <HubMissing waiting={cockpit.ltlWithoutHub} />}
 
       <div className="flex flex-col gap-2">
         <TileGroup label="Lists" title="Each opens the Consignments list at what it counts">

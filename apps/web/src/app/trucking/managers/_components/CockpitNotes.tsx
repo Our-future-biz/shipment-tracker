@@ -135,13 +135,15 @@ export function StuckJobs({ jobs }: { jobs: readonly TruckingStuckJob[] }) {
   );
 }
 
-/** Above the tiles: without our warehouse's address no groupage run can be planned at all. */
-export function HubMissing({ waiting, narrowed }: { waiting: number; narrowed: boolean }) {
+/**
+ * Above the tiles: without our warehouse's address no groupage run can be planned at all. `waiting`: of the consignments
+ * the Cockpit shows - a person's or a customer's own when it is narrowed, as every other figure of theirs.
+ */
+export function HubMissing({ waiting }: { waiting: number }) {
   return (
     <CockpitNote tone={NOTE_TONES.red}>
       <span>
-        {plural(waiting, "LTL consignment")}
-        {narrowed ? " (everyone's)" : ""} cannot be planned: our warehouse&apos;s address is not set.{" "}
+        {plural(waiting, "LTL consignment")} cannot be planned: our warehouse&apos;s address is not set.{" "}
         <Link href="/trucking/settings" className={LINK}>
           Set it in Trucking settings
         </Link>
