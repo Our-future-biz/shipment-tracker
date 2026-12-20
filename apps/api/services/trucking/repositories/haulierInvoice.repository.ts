@@ -543,15 +543,24 @@ class HaulierInvoiceRepository {
 
   /**
    * What a bank statement's money out may have paid: every document approved and not paid or still open, those the
-   * entries paid, and those noted as paid on or after `handSince` otherwise - by hand, or from another bank entry (a
-   * second payment of one is then seen). Each once: the soonest due first, at most `limit` of the unpaid and of the paid.
+   * entries paid, those noted as paid by hand on or after `handSince`, and those noted as paid from another bank entry
+   * that `names` name, whenever they were paid (a second payment of one is then seen; Invoicing's lib/haulierBankMatch
+   * namesIn and inReach say what a payment names a document by). Each once: the soonest due first, at most `limit` of
+   * the unpaid, of those paid by hand and of those named.
    */
-  async forBank(companyId: string, entryIds: string[], handSince: string, limit: number): Promise<TruckingHaulierInvoiceRecord[]> {
+  async forBank(companyId: string, entryIds: string[], handSince: string, limit: number, names: { numberEnds: string[]; symbols: string[] }): Promise<TruckingHaulierInvoiceRecord[]> {
     const mine = and(eq(i.companyId, companyId), isNull(i.deletedAt));
     const chunks = Array.from({ length: Math.ceil(entryIds.length / 5000) }, (_, k) => entryIds.slice(k * 5000, (k + 1) * 5000));
     // Paid by none of the entries asked about (those are read below, whenever they were paid).
     const notTheirs = chunks.length ? or(isNull(i.paidBankEntryId), and(...chunks.map((ids) => notInArray(i.paidBankEntryId, ids)))) : undefined;
-    const [unpaid, paidLately, ...noted] = await Promise.all([
+    // A number's last six characters as compared (capitals and digits), and its symbol: its digits, the last ten, without
+    // leading zeros. The names are capitals and digits only, so one text of them split at commas is the list.
+    const list = (values: string[]) => sql`string_to_array(${values.join(",")}, ',')`;
+    const byName = or(
+      names.numberEnds.length ? sql`right(regexp_replace(upper(${i.invoiceNumber}), '[^A-Z0-9]', '', 'g'), 6) = ANY(${list(names.numberEnds)})` : undefined,
+      names.symbols.length ? sql`ltrim(right(regexp_replace(${i.invoiceNumber}, '[^0-9]', '', 'g'), 10), '0') = ANY(${list(names.symbols)})` : undefined,
+    );
+    const [unpaid, paidByHand, named, ...noted] = await Promise.all([
       db
         .select()
         .from(i)
@@ -561,9 +570,17 @@ class HaulierInvoiceRepository {
       db
         .select()
         .from(i)
-        .where(and(mine, gte(i.paidOn, handSince), notTheirs))
+        .where(and(mine, gte(i.paidOn, handSince), isNull(i.paidBankEntryId)))
         .orderBy(desc(i.paidOn), asc(i.id))
         .limit(limit),
+      byName
+        ? db
+            .select()
+            .from(i)
+            .where(and(mine, isNotNull(i.paidBankEntryId), notTheirs, byName))
+            .orderBy(desc(i.paidOn), asc(i.id))
+            .limit(limit)
+        : [],
       ...chunks.map((ids) =>
         db
           .select()
@@ -572,7 +589,7 @@ class HaulierInvoiceRepository {
           .orderBy(asc(i.invoiceNumber), asc(i.id)),
       ),
     ]);
-    return [...noted.flat(), ...unpaid, ...paidLately];
+    return [...noted.flat(), ...unpaid, ...paidByHand, ...named];
   }
 
   /** Holds the bank entry until the transaction ends, and answers the documents it paid already: an entry is noted once. */

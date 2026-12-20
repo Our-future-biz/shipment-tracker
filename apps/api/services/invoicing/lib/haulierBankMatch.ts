@@ -153,6 +153,39 @@ export function prepareDocuments(docs: readonly PayableDocument[]): PreparedDocu
   return { noted, rest, byAccount, byName, bySymbol, byNumberEnd, creditsOf };
 }
 
+/** What a statement's payments can name a document by, for Trucking to look its documents up by (namesIn). */
+export interface DocumentNames {
+  /** Pieces of the payments' texts as a number's last GRAM characters are compared (no spaces or punctuation, capitals) */
+  numberEnds: string[];
+  /** Variable symbols, without their leading zeros */
+  symbols: string[];
+}
+
+/**
+ * What these payments can name a haulier's document by, so Trucking hands over every document noted as paid from another
+ * bank entry that one of them names, whenever it was paid - a second payment of it is then seen, also long after the
+ * first. A payment names a document by its symbol, or by its number in a text (matchOutgoing): the number's last GRAM
+ * characters are then a piece of the text (inReach). Only pieces that hold a digit are asked for - an invoice number
+ * ends in digits, and the pieces of plain words would be most of a long message.
+ */
+export function namesIn(entries: readonly Pick<OutgoingEntry, "variableSymbol" | "message" | "endToEndId">[]): DocumentNames {
+  const ends = new Set<string>();
+  const symbols = new Set<string>();
+  for (const e of entries) {
+    // A document's symbol has at most ten digits (symbolOf).
+    const symbol = stripZeros(e.variableSymbol.trim());
+    if (/^\d{1,10}$/.test(symbol)) symbols.add(symbol);
+    for (const text of [e.message, e.endToEndId]) {
+      const whole = compact(text);
+      for (let at = 0; at + GRAM <= whole.length; at++) {
+        const piece = whole.slice(at, at + GRAM);
+        if (/\d/.test(piece)) ends.add(piece);
+      }
+    }
+  }
+  return { numberEnds: [...ends].sort(), symbols: [...symbols].sort() };
+}
+
 /** The positions in `rest` of the documents this entry can be about at all: the others are neither named nor its payee's. */
 function inReach(docs: PreparedDocuments, account: string | null, payee: string, variableSymbol: string, texts: readonly string[]): number[] {
   const found = new Set<number>();
@@ -233,7 +266,8 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, eve
       continue;
     }
     // Paid from another entry of the bank (this one's own returned above): one that names it again may pay it twice,
-    // whenever it was booked. The payee and the amount alone say nothing - that was another payment.
+    // whenever it was booked - Trucking hands every such document the statement's payments name, whenever it was paid
+    // (namesIn; its haulierInvoice.repository forBank). The payee and the amount alone say nothing - that was another payment.
     if (doc.state === "from_bank" || doc.state === "noted") {
       if (isNamed) others.push({ doc, isNamed });
       continue;

@@ -216,6 +216,17 @@ export interface BankPayableDocument {
   version: number;
 }
 
+/**
+ * What a bank statement's money out can name a document by (Invoicing's lib/haulierBankMatch namesIn): a document noted
+ * as paid from another bank entry is handed over when one of these names it, whenever it was paid.
+ */
+export interface BankDocumentNames {
+  /** A number's last six characters, as compared: capitals and digits only ("260400") */
+  numberEnds: string[];
+  /** Variable symbols without their leading zeros: a number's digits, its last ten */
+  symbols: string[];
+}
+
 /** An entry of a bank statement (money out) as Invoicing hands it over to be noted as a payment of haulier invoices. */
 export interface BankPaymentEntry {
   id: string;

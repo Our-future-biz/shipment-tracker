@@ -22,7 +22,7 @@ import {
   type OpenInvoice,
 } from "../lib/bankMatch";
 import { bookedEntriesOnce, Camt053Error, parseCamt053, type CamtEntry } from "../lib/camt053";
-import { BY_HAND_DAYS, matchOutgoing, prepareDocuments, type HaulierCandidate, type HaulierMatch, type PayableDocument } from "../lib/haulierBankMatch";
+import { BY_HAND_DAYS, matchOutgoing, namesIn, prepareDocuments, type HaulierCandidate, type HaulierMatch, type PayableDocument } from "../lib/haulierBankMatch";
 import { round2 } from "../lib/invoiceCalc";
 import { isOwed, isPrepayment } from "../lib/receivables";
 import { bankStatementRepository as repo, type StatusCount } from "../repositories/bankStatement.repository";
@@ -199,7 +199,8 @@ class BankStatementService {
     const matches = new Map<string, HaulierMatch>();
     if (!out.length) return { matches, read: true, capped: false };
     const since = addDays(minDay(out.map(paidDayOf)) ?? businessDay(new Date()), -BY_HAND_DAYS);
-    const answer = await trucking._internalHaulierBankDocuments({ entryIds: out.map((e) => e.id), handSince: since }).catch((err: unknown) => {
+    // A document paid by hand counts near the entry's day only; one paid from another bank entry whenever, when named.
+    const answer = await trucking._internalHaulierBankDocuments({ entryIds: out.map((e) => e.id), handSince: since, names: namesIn(out) }).catch((err: unknown) => {
       log.warn(err, "bank statement: the haulier invoices could not be read", { entries: out.length });
       return null;
     });

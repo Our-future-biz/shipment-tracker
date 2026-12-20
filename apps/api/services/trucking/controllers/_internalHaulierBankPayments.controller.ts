@@ -1,7 +1,7 @@
 import { api } from "encore.dev/api";
 import { requireRole } from "../../../lib/rbac";
 import { haulierInvoiceService } from "../services/haulierInvoice.service";
-import type { BankPayableDocument, BankPaymentEntry } from "../interfaces/haulierInvoice.interfaces";
+import type { BankDocumentNames, BankPayableDocument, BankPaymentEntry } from "../interfaces/haulierInvoice.interfaces";
 
 // Internal API of Invoicing's bank statements (Owl Council 4, step 8: payments read back). Invoicing keeps the bank's
 // entries, Trucking its haulier invoices: what an entry paid is kept here, on the invoice, and nowhere else.
@@ -9,8 +9,10 @@ import type { BankPayableDocument, BankPaymentEntry } from "../interfaces/haulie
 interface HaulierBankDocumentsRequest {
   /** The entries of the statement that are money out */
   entryIds: string[];
-  /** Documents noted as paid on or after this day (by hand, or from another bank entry) are handed too (YYYY-MM-DD) */
+  /** Documents noted as paid by hand on or after this day are handed too (YYYY-MM-DD) */
   handSince: string;
+  /** Documents noted as paid from another bank entry are handed too when these name them, whenever they were paid */
+  names: BankDocumentNames;
 }
 
 interface HaulierBankDocumentsResponse {
@@ -21,7 +23,7 @@ interface HaulierBankDocumentsResponse {
 
 export const _internalHaulierBankDocuments = api(
   { expose: false, auth: true, method: "POST", path: "/internal/trucking/haulier-invoices/bank-documents" },
-  async ({ entryIds, handSince }: HaulierBankDocumentsRequest): Promise<HaulierBankDocumentsResponse> => haulierInvoiceService.bankDocuments(requireRole(), entryIds, handSince),
+  async ({ entryIds, handSince, names }: HaulierBankDocumentsRequest): Promise<HaulierBankDocumentsResponse> => haulierInvoiceService.bankDocuments(requireRole(), entryIds, handSince, names),
 );
 
 interface HaulierPaidFromBankRequest {
