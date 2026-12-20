@@ -1,7 +1,7 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { personEmail } from "../../../lib/cockpitPeopleRules";
-import { companyUsers } from "../../../lib/companyUsers";
+import { companyUsers, type CompanyUser } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { billingStatusFor, TRUCKING_JOB_CREATED_STATUS } from "../lib/roadBilling";
@@ -20,16 +20,24 @@ class RoadJobService {
   /**
    * The e-mail of the user of the company Trucking acts for - people are recorded by e-mail. ""
    * when there is no such user: Trucking's service identity ("Trucking (system)", which the
-   * company's users list leaves out), or the users could not be read.
+   * company's users list leaves out). Throws unavailable when the users could not be read: a write
+   * that names a person does not name nobody because auth did not answer (lib/companyUsers userEmailOf).
    */
-  private async creatorEmail(userId?: string): Promise<string> {
+  private async userEmail(userId?: string): Promise<string> {
     if (!userId) return "";
+    let users: CompanyUser[];
     try {
-      return (await companyUsers()).find((u) => u.id === userId)?.email ?? "";
+      users = await companyUsers();
     } catch (err) {
-      log.warn(err, "road job creator not looked up");
-      return "";
+      log.warn(err, "road job user not looked up");
+      throw APIError.unavailable("The company's users could not be read just now - try again in a moment");
     }
+    return users.find((u) => u.id === userId)?.email ?? "";
+  }
+
+  /** The same for a new job, which is made all the same when the users can't be read: by nobody, just "Trucking". */
+  private creatorEmail(userId?: string): Promise<string> {
+    return this.userEmail(userId).catch(() => "");
   }
 
   /**
@@ -104,13 +112,14 @@ class RoadJobService {
    * Trucking job (Domestic, Road Department) - D18 names the owner of the ROAD job: whoever books a
    * delivery truck on a sea or an air job does not become that job's Handled By. Nobody is ever
    * replaced: one named meanwhile stays, so a call that comes twice or late changes nothing. Nothing
-   * for Trucking's service identity, no person.
+   * for Trucking's service identity, no person. Refused as unavailable when the users can't be read,
+   * so Trucking's outbox sends it again rather than settle it with nobody named.
    */
   async nameHandledBy(companyId: string, shipmentId: string, userId: string): Promise<void> {
     const existing = isUuid(shipmentId) ? await shipmentRepository.getByIdForCompany(shipmentId, companyId) : null;
     if (!existing) throw APIError.notFound("Shipment not found");
     if (!isTruckingJob(existing) || personEmail(existing.personInCharge)) return;
-    const email = await this.creatorEmail(userId);
+    const email = await this.userEmail(userId);
     if (!email) return;
     await shipmentService.update(shipmentId, companyId, { personInCharge: email }, userId, undefined, undefined, (current) => {
       if (personEmail(current.personInCharge)) throw APIError.aborted("The job was given a Handled By meanwhile");

@@ -211,4 +211,11 @@ describe("the booker on a job nobody handles (Council Outlay 16, D18)", () => {
     vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValue(undefined as never);
     await expect(roadJobService.nameHandledBy("company", JOB, JANA)).rejects.toMatchObject({ code: "not_found" });
   });
+
+  it("is refused as unavailable when the users can't be read, so Trucking's outbox sends it again: nobody is not named for an outage", async () => {
+    job("");
+    vi.mocked(auth.usersList).mockRejectedValue(new Error("auth is unreachable"));
+    await expect(roadJobService.nameHandledBy("company", JOB, JANA)).rejects.toMatchObject({ code: "unavailable" });
+    expect(shipmentService.update).not.toHaveBeenCalled();
+  });
 });
