@@ -115,6 +115,8 @@ export interface TruckingEventAnswer {
   href: string;
   /** The users told; never the one who answered */
   to: string[];
+  /** The job's Handled By could not be read when it was given (Shipments or the users did not answer): they were not told */
+  handlersUnread?: true;
 }
 
 export interface TruckingEventPayload {

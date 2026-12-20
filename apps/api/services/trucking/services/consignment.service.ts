@@ -1846,7 +1846,7 @@ class ConsignmentService {
     const { c } = await this.load(actor.companyID, id);
     if (typeof key !== "string" || !(c.notices ?? []).some((n) => n.key === key)) throw APIError.notFound("Notice not found");
     const by = await userName(actor.userID);
-    const told = await handlersOfJobs([c.shipmentId]);
+    const handlers = await handlersOfJobs([c.shipmentId]);
     await inTx(async (tx) => {
       const removed = await consignmentRepository.removeNotices(tx, actor.companyID, id, [key]);
       if (!removed.length) return;
@@ -1855,7 +1855,7 @@ class ConsignmentService {
         consignmentId: id,
         byUserId: actor.userID || null,
         byName: by,
-        payload: { changes: {}, reason: why, summary: `Cleared: ${removed[0]!.text} — ${why}`, facts: { noticeKey: key, code: removed[0]!.code }, answer: answerOf(`Notice cleared · ${c.ref}`, `/trucking/consignments/${id}`, told, actor.userID) },
+        payload: { changes: {}, reason: why, summary: `Cleared: ${removed[0]!.text} — ${why}`, facts: { noticeKey: key, code: removed[0]!.code }, answer: answerOf(`Notice cleared · ${c.ref}`, `/trucking/consignments/${id}`, [], actor.userID, handlers) },
       });
     });
     return this.get(actor, id);
@@ -2147,7 +2147,8 @@ class ConsignmentService {
     const answer = { byUserId: actor.userID, byName: by, at: new Date().toISOString(), reason: why, marginCzk: m.marginCzk };
     // Told in their bell: who booked it, planned its trip, is in Handled By on the job or left the manager a note that still stands (Council Outlay 16, D15).
     const note = await approvalNoteRepository.find(actor.companyID, "margin", id);
-    const told = [c.createdByUserId, liveTripId ? trip!.createdByUserId : null, noteAuthorOf(note, marginAnsweredAt(c)), ...(await handlersOfJobs([c.shipmentId]))];
+    const told = [c.createdByUserId, liveTripId ? trip!.createdByUserId : null, noteAuthorOf(note, marginAnsweredAt(c))];
+    const handlers = await handlersOfJobs([c.shipmentId]);
     await inTx(async (tx) => {
       const row = await consignmentRepository.update(tx, actor.companyID, id, approved ? { marginApproval: answer, marginRefusal: null } : { marginRefusal: answer }, { version: c.version, live: true });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
@@ -2161,7 +2162,7 @@ class ConsignmentService {
           reason: why,
           summary: `Margin ${m.marginCzk === null ? "" : money(m.marginCzk, "CZK")} ${approved ? "approved below the floor" : "refused, not at this price,"} by ${by}${people ? ` (${people})` : ""}: ${why}`,
           facts: { marginCzk: m.marginCzk, marginPercent: m.marginPercent },
-          answer: answerOf(`Margin ${approved ? "approved" : "refused"} · ${c.ref}`, `/trucking/consignments/${id}`, told, actor.userID),
+          answer: answerOf(`Margin ${approved ? "approved" : "refused"} · ${c.ref}`, `/trucking/consignments/${id}`, told, actor.userID, handlers),
         },
       });
     });

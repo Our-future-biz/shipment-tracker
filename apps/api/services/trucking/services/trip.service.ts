@@ -463,7 +463,8 @@ class TripService {
     const by = await userName(actor.userID);
     const release = { at: new Date().toISOString(), by, byUserId: actor.userID || null, reason: why, goodsCzk: cover.goodsCzk, limitCzk: cover.limitCzk };
     const note = await approvalNoteRepository.find(companyId, "cover", id);
-    const told = [trip.createdByUserId, noteAuthorOf(note, trip.coverRelease?.at), ...(await handlersOfJobs(carried.map((x) => x.shipmentId)))];
+    const told = [trip.createdByUserId, noteAuthorOf(note, trip.coverRelease?.at)];
+    const handlers = await handlersOfJobs(carried.map((x) => x.shipmentId));
     await inTx(async (tx) => {
       const row = await tripRepository.update(tx, companyId, id, { coverRelease: release }, { live: true, version: trip.version });
       if (!row) throw APIError.aborted(TRIP_CONFLICT);
@@ -477,7 +478,7 @@ class TripService {
           changes: {},
           reason: why,
           summary: `Goods of ${Math.round(release.goodsCzk).toLocaleString("en-GB")} CZK released above ${trip.haulierName}'s cover of ${Math.round(release.limitCzk).toLocaleString("en-GB")} CZK: ${why}`,
-          answer: answerOf(`Released above cover · ${trip.ref}`, `/trucking/trips/${id}`, told, actor.userID),
+          answer: answerOf(`Released above cover · ${trip.ref}`, `/trucking/trips/${id}`, told, actor.userID, handlers),
         },
       });
     });

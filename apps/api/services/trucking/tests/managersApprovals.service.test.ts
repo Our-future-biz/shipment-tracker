@@ -29,7 +29,7 @@ import { companyUsersWithRoles } from "../../../lib/companyUsers";
 import { truckingApprovalNoteGet, truckingApprovalNoteSave, truckingManagersApprovals } from "../controllers/truckingManagersApprovals.controller";
 import { approvalNoteRepository } from "../repositories/approvalNote.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
-import { priceEvents } from "../repositories/event.repository";
+import { answerEvents, priceEvents } from "../repositories/event.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { consignmentService } from "../services/consignment.service";
@@ -347,5 +347,13 @@ describe("the note for the manager (D15)", () => {
     await expect(save({ queue: "invoice", id: "A", text: "x" })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(save({ queue: "cover", id: "A", text: "x".repeat(501) })).rejects.toMatchObject({ code: "invalid_argument" });
     expect(approvalNoteRepository.save).not.toHaveBeenCalled();
+  });
+});
+
+describe("the answers given", () => {
+  it("say when the job's Handled By could not be read then: they were not told", async () => {
+    const answer = (id: string, more: object) => ({ id, at: new Date("2026-12-15T08:00:00Z"), byName: "Eva", payload: { changes: {}, reason: "ok", answer: { title: "Margin approved · A", href: "/x", to: ["u1"], ...more } } });
+    vi.mocked(answerEvents).mockResolvedValueOnce([answer("a1", {}), answer("a2", { handlersUnread: true })] as never);
+    expect((await read()).answered!.map((a) => [a.id, a.handlersNotTold])).toEqual([["a1", false], ["a2", true]]);
   });
 });

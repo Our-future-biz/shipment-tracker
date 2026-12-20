@@ -60,6 +60,9 @@ describe("the note and the answer (D15)", () => {
 
   it("is for whoever booked it, once, never for who answered", () => {
     expect(answerOf("T", "/h", ["u1", "u1", null, "m1", "u2"], "m1")).toEqual({ title: "T", href: "/h", to: ["u1", "u2"] });
+    // With the job's Handled By, who are told too; when they could not be read the answer says so.
+    expect(answerOf("T", "/h", ["u1"], "m1", ["u3", "m1"])).toEqual({ title: "T", href: "/h", to: ["u1", "u3"] });
+    expect(answerOf("T", "/h", ["u1"], "m1", null)).toEqual({ title: "T", href: "/h", to: ["u1"], handlersUnread: true });
   });
 
   it("is a bell line until read", () => {

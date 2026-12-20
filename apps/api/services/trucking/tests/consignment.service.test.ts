@@ -990,6 +990,7 @@ describe("cancel and margin approval", () => {
       const d = await consignmentService.refuseMargin(manager, c.id, "Too low");
       expect(d).toMatchObject({ belowFloor: true, marginApproved: false, marginRefused: true, marginRefusal: { reason: "Too low", marginCzk: 100 }, marginFloorCzk: 800 });
       expect(eventsOf("margin_refused").at(-1)!.payload).toMatchObject({ reason: "Too low", answer: { title: `Margin refused · ${c.ref}`, to: expect.arrayContaining(["00000000-0000-0000-0000-0000000000a7", HANDLER]) } });
+      expect((eventsOf("margin_refused").at(-1)!.payload as { answer?: object }).answer).not.toHaveProperty("handlersUnread");
       await expect(consignmentService.refuseMargin(manager, c.id, "Again")).rejects.toMatchObject({ message: "This margin is already refused" });
     });
 
@@ -998,6 +999,8 @@ describe("cancel and margin approval", () => {
       vi.mocked(companyUsers).mockRejectedValueOnce(new Error("auth is down"));
       vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: SHIPMENT, jobNumber: "CZ00000042", customerId: CUSTOMER, personInCharge: "petr@x.cz" }] } as never);
       expect((await consignmentService.refuseMargin(manager, c.id, "Too low")).marginRefused).toBe(true);
+      // Not silently: the answer says its Handled By was not told, and the Answered list shows it.
+      expect((eventsOf("margin_refused").at(-1)!.payload as { answer?: object }).answer).toMatchObject({ to: ["00000000-0000-0000-0000-0000000000a7"], handlersUnread: true });
     });
 
     it("waits for the desk, not for a manager, until the margin is better or a note asks again", async () => {

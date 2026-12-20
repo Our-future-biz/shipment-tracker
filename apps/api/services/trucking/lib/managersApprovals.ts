@@ -88,5 +88,14 @@ export const marginAnsweredAt = (c: { marginApproval: { at: string } | null; mar
 /** Whom an answer is for: each once, never the one who gave it. */
 export const tellOf = (ids: readonly (string | null | undefined)[], answeredBy: string): string[] => [...new Set(ids.filter((id): id is string => !!id && id !== answeredBy))];
 
-/** The answer kept with the event of a decision: the bell of those it is for, and the page's Answered list, read it. */
-export const answerOf = (title: string, href: string, ids: readonly (string | null | undefined)[], answeredBy: string): TruckingEventAnswer => ({ title, href, to: tellOf(ids, answeredBy) });
+/**
+ * The answer kept with the event of a decision: the bell of those it is for, and the page's Answered list, read it.
+ * `handlers`: the job's Handled By, told too (services/jobHandler); null when they could not be read - the answer then
+ * says they were not told (handlersUnread), never as if there were none.
+ */
+export const answerOf = (title: string, href: string, ids: readonly (string | null | undefined)[], answeredBy: string, handlers: readonly string[] | null = []): TruckingEventAnswer => ({
+  title,
+  href,
+  to: tellOf([...ids, ...(handlers ?? [])], answeredBy),
+  ...(handlers === null ? { handlersUnread: true as const } : {}),
+});

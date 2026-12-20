@@ -388,6 +388,8 @@ export interface TruckingApprovalAnswer {
   byName: string;
   at: string;
   href: string;
+  /** The job's Handled By could not be read when it was given, so they were not told: someone tells them */
+  handlersNotTold: boolean;
 }
 
 export interface TruckingManagersApprovals {

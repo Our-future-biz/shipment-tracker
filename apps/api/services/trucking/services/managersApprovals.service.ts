@@ -358,7 +358,15 @@ class TruckingManagersApprovalsService {
 
   private async answered(companyId: string, now: Date): Promise<TruckingApprovalAnswer[]> {
     const events = await answerEvents(companyId, new Date(now.getTime() - ANSWERED_SHOWN_DAYS * 86_400_000));
-    return events.map((e) => ({ id: e.id, title: e.payload.answer!.title, reason: e.payload.reason ?? "", byName: e.byName, at: e.at.toISOString(), href: e.payload.answer!.href }));
+    return events.map((e) => ({
+      id: e.id,
+      title: e.payload.answer!.title,
+      reason: e.payload.reason ?? "",
+      byName: e.byName,
+      at: e.at.toISOString(),
+      href: e.payload.answer!.href,
+      handlersNotTold: !!e.payload.answer!.handlersUnread,
+    }));
   }
 
   // ---- the optional note (D15) -------------------------------------------------------------------

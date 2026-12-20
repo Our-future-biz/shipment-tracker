@@ -272,6 +272,7 @@ function AnsweredList({ approvals }: { approvals: TruckingManagersApprovals }) {
                     <Link href={a.href} className={LINK}>
                       {a.title}
                     </Link>
+                    {a.handlersNotTold && <div className="mt-0.5 text-[12px] text-amber-700">Handled By on the job was not told: who handles it could not be read then — tell them yourself.</div>}
                   </td>
                   <td className={`${CELL} whitespace-pre-wrap`}>{a.reason || "—"}</td>
                   <td className={CELL}>

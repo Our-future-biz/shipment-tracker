@@ -20649,6 +20649,8 @@ export namespace interfaces {
         byName: string;
         at: string;
         href: string;
+        /** The job's Handled By could not be read when it was given, so they were not told: someone tells them */
+        handlersNotTold: boolean;
     }
 
     /** The numbers the pages' hints say (lib/managersLimits): from when something needs attention, is URGENT, or is shown. */
