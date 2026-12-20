@@ -293,6 +293,64 @@ describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => 
     expect(paidAlready).toBeGreaterThan(0);
   });
 
+  it("answers the same for a haulier with far more invoices than are listed, and quickly (S29-1534)", () => {
+    let seed = 11;
+    const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+    const states = ["to_pay", "to_pay", "to_pay", "to_pay", "not_approved", "by_hand", "from_bank"] as const;
+    // Two hauliers on one account (a factoring company's) and one name; few amounts, so each is repeated many times.
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, k) =>
+        doc({
+          id: `d${k}`,
+          invoiceNumber: `FV2026${String(k).padStart(5, "0")}`,
+          haulierCustomerId: `h${k % 9 ? 1 : 2}`,
+          haulierName: k % 5 ? "Velký Dopravce s.r.o." : "Jiný Dopravce a.s.",
+          bankAccount: k % 4 ? "1000001/0800" : "",
+          creditNote: k % 10 === 3,
+          totalGross: 1000 + rnd(12) * 100,
+          currency: k % 13 ? "CZK" : "EUR",
+          issueDate: `2026-11-${String(1 + rnd(28)).padStart(2, "0")}`,
+          dueDate: k % 17 ? `2026-12-${String(1 + rnd(28)).padStart(2, "0")}` : null,
+          state: states[rnd(7)]!,
+          paidOn: "2026-11-25",
+          bankEntryId: null,
+        }),
+      );
+    const pay = (k: number, docs: readonly PayableDocument[]) => {
+      const d = docs[rnd(docs.length)]!;
+      return out({
+        id: `e${k}`,
+        amount: rnd(4) ? d.totalGross : 777,
+        currency: rnd(9) ? "CZK" : "EUR",
+        day: rnd(12) ? `2026-11-${String(1 + rnd(28)).padStart(2, "0")}` : null,
+        variableSymbol: rnd(3) ? "" : symbolOf(d.invoiceNumber),
+        message: rnd(3) ? "doprava" : `uhrada ${d.invoiceNumber}`,
+        endToEndId: "NOTPROVIDED",
+        counterpartyName: ["", "Velký Dopravce, s.r.o.", "Jiný Dopravce a.s."][rnd(3)]!,
+        counterpartyAccount: rnd(3) ? "1000001/0800" : "",
+      });
+    };
+    const docs = many(1500);
+    const prepared = prepareDocuments(docs);
+    let full = 0;
+    for (let k = 0; k < 300; k++) {
+      const entry = pay(k, docs);
+      const quick = matchOutgoing(entry, prepared);
+      expect(quick).toEqual(matchOutgoing(entry, prepared, true));
+      if (quick.candidates.length === 100) full++;
+    }
+    expect(full).toBeGreaterThan(50);
+
+    // 5,000 payments against 5,100 invoices took over two minutes; the bound is wide for a slow machine.
+    const lots = many(5100);
+    const entries = Array.from({ length: 5000 }, (_, k) => pay(k, lots));
+    const started = performance.now();
+    const ready = prepareDocuments(lots);
+    for (const e of entries) matchOutgoing(e, ready);
+    const took = performance.now() - started;
+    expect(took).toBeLessThan(10_000);
+  }, 60_000);
+
   it("reads numbers and names as Czech payments write them", () => {
     expect(symbolOf("FV 2026/0123")).toBe("20260123");
     expect(symbolOf("2026-11-0000123456")).toBe("0000123456");

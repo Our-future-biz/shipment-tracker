@@ -110,46 +110,98 @@ const compact = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 const GRAM = 6;
 const stripZeros = (s: string) => s.replace(/^0+/, "");
 
+// One collator for every sort: localeCompare on each pair made a haulier with a hundred open invoices take milliseconds.
+const BY_NUMBER = new Intl.Collator();
+const byDay = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** The documents of one account or one name, by position. A credit note is never the exact amount of a payment. */
+interface PayeeDocuments {
+  hauliers: Set<string>;
+  /** To pay, by currency, in the order they are listed (rank) */
+  toPay: Map<string, number[]>;
+  /** To pay, by currency and amount (amountKey), in that order too */
+  toPayExact: Map<string, number[]>;
+  /** Not approved, or noted by hand, by currency and amount */
+  othersExact: Map<string, number[]>;
+  /** By currency, each haulier's invoice to pay issued first: whether the payment can be that haulier's at all */
+  firstIssued: Map<string, Map<string, number>>;
+}
+
 /**
  * Trucking's documents made ready once, so a statement of thousands of entries is matched quickly (review of step 8:
  * every entry against every document took 22 s for 5,000 of each). An entry looks only at the documents its account,
- * payee, variable symbol or a piece of its text can point at; `rest` holds them by position, the indexes those positions.
+ * payee, variable symbol or a piece of its text can point at - and of one payee's, only at those that can be listed:
+ * a haulier with thousands of invoices held the whole API for minutes (mock test S29-1534). `rest` holds the documents
+ * by position, the indexes those positions.
  */
 export interface PreparedDocuments {
   noted: Map<string, PayableDocument[]>;
-  rest: { doc: PayableDocument; symbol: string; account: string | null; name: string }[];
-  byAccount: Map<string, number[]>;
-  byName: Map<string, number[]>;
+  /** `rank`: its place among candidates of one score - due first, then by number, then as handed over */
+  rest: { doc: PayableDocument; symbol: string; account: string | null; name: string; rank: number }[];
+  byAccount: Map<string, PayeeDocuments>;
+  byName: Map<string, PayeeDocuments>;
   bySymbol: Map<string, number[]>;
   /** By the last GRAM characters of the number */
   byNumberEnd: Map<string, number[]>;
-  /** The credit notes still to settle, by haulier */
+  /** The credit notes still to settle, by haulier, in the order they are listed */
   creditsOf: Map<string, number[]>;
+}
+
+const amountKey = (currency: string, amount: number) => `${currency} ${cents(amount)}`;
+
+function put(map: Map<string, number[]>, key: string, at: number): void {
+  const list = map.get(key);
+  if (list) list.push(at);
+  else map.set(key, [at]);
+}
+
+function putPayee(map: Map<string, PayeeDocuments>, key: string | null, at: number, doc: PayableDocument, rest: PreparedDocuments["rest"]): void {
+  if (!key) return;
+  let payee = map.get(key);
+  if (!payee) map.set(key, (payee = { hauliers: new Set(), toPay: new Map(), toPayExact: new Map(), othersExact: new Map(), firstIssued: new Map() }));
+  payee.hauliers.add(doc.haulierCustomerId);
+  const amount = amountKey(doc.currency, doc.totalGross);
+  if (doc.state === "to_pay") {
+    put(payee.toPay, doc.currency, at);
+    if (doc.creditNote) return;
+    put(payee.toPayExact, amount, at);
+    let first = payee.firstIssued.get(doc.currency);
+    if (!first) payee.firstIssued.set(doc.currency, (first = new Map()));
+    const earlier = first.get(doc.haulierCustomerId);
+    if (earlier === undefined || doc.issueDate < rest[earlier]!.doc.issueDate) first.set(doc.haulierCustomerId, at);
+  } else if (!doc.creditNote && (doc.state === "not_approved" || doc.state === "by_hand")) put(payee.othersExact, amount, at);
 }
 
 export function prepareDocuments(docs: readonly PayableDocument[]): PreparedDocuments {
   const noted = new Map<string, PayableDocument[]>();
   const rest: PreparedDocuments["rest"] = [];
-  const [byAccount, byName, bySymbol, byNumberEnd, creditsOf] = [0, 1, 2, 3, 4].map(() => new Map<string, number[]>());
-  const put = (map: Map<string, number[]>, key: string | null, at: number) => {
-    if (!key) return;
-    const list = map.get(key);
-    if (!list) map.set(key, [at]);
-    else if (list.at(-1) !== at) list.push(at);
-  };
+  const [bySymbol, byNumberEnd, creditsOf] = [0, 1, 2].map(() => new Map<string, number[]>());
+  const [byAccount, byName] = [0, 1].map(() => new Map<string, PayeeDocuments>());
   for (const doc of docs) {
     // Paid by an entry asked about: that entry's payment - and, for every other entry, one paid from the bank already.
     if (doc.state === "noted" && doc.bankEntryId) noted.set(doc.bankEntryId, [...(noted.get(doc.bankEntryId) ?? []), doc]);
     const at = rest.length;
-    const item = { doc, symbol: symbolOf(doc.invoiceNumber), account: normaliseBankAccount(doc.bankAccount), name: plainName(doc.haulierName) };
+    const item = { doc, symbol: symbolOf(doc.invoiceNumber), account: normaliseBankAccount(doc.bankAccount), name: plainName(doc.haulierName), rank: 0 };
     rest.push(item);
-    put(byAccount, item.account, at);
-    put(byName, item.name, at);
-    put(bySymbol, stripZeros(item.symbol), at);
+    const symbol = stripZeros(item.symbol);
+    if (symbol) put(bySymbol, symbol, at);
     const full = compact(doc.invoiceNumber);
     if (full.length >= GRAM) put(byNumberEnd, full.slice(-GRAM), at);
-    if (doc.creditNote && doc.state === "to_pay") put(creditsOf, doc.haulierCustomerId, at);
   }
+  const ranked = rest
+    .map((_, at) => at)
+    .sort((a, b) => {
+      const [x, y] = [rest[a]!.doc, rest[b]!.doc];
+      return byDay(x.dueDate ?? "9999", y.dueDate ?? "9999") || BY_NUMBER.compare(x.invoiceNumber, y.invoiceNumber) || a - b;
+    });
+  // Filled in the order of the ranks, so each payee's lists are in it.
+  ranked.forEach((at, rank) => {
+    const item = rest[at]!;
+    item.rank = rank;
+    putPayee(byAccount, item.account, at, item.doc, rest);
+    putPayee(byName, item.name, at, item.doc, rest);
+    if (item.doc.creditNote && item.doc.state === "to_pay") put(creditsOf, item.doc.haulierCustomerId, at);
+  });
   return { noted, rest, byAccount, byName, bySymbol, byNumberEnd, creditsOf };
 }
 
@@ -204,24 +256,41 @@ export function namesIn(entries: readonly Pick<OutgoingEntry, "variableSymbol" |
   return { symbols: [...symbols].sort() };
 }
 
-/** The positions in `rest` of the documents this entry can be about at all: the others are neither named nor its payee's. */
-function inReach(docs: PreparedDocuments, account: string | null, payee: string, variableSymbol: string, texts: readonly string[]): number[] {
-  const found = new Set<number>();
-  const add = (list: number[] | undefined) => list?.forEach((at) => found.add(at));
-  if (account) add(docs.byAccount.get(account));
-  if (payee) add(docs.byName.get(payee));
-  const symbol = variableSymbol.trim();
-  if (/^\d+$/.test(symbol)) add(docs.bySymbol.get(stripZeros(symbol)));
+/** A document can be what the entry paid only in its currency, and not when issued after it. */
+const fits = (doc: PayableDocument, entry: Pick<OutgoingEntry, "currency" | "day">): boolean => doc.currency === entry.currency && !(entry.day && doc.issueDate > entry.day);
+
+/**
+ * The positions in `rest` this entry's answer depends on, in their order. Those it may name (`byNumber`: by a number in
+ * its texts), and of its payee's: the first CANDIDATE_LIMIT to pay, the first as many of its exact amount - no more are
+ * listed - each of that amount not approved or noted by hand, and one invoice of each haulier, whose credit notes count.
+ */
+function inReach(docs: PreparedDocuments, entry: OutgoingEntry, account: string | null, payee: string, texts: readonly string[]): { reach: number[]; byNumber: Set<number> } {
+  const byNumber = new Set<number>();
   for (const text of texts) {
     const whole = compact(text);
-    for (let at = 0; at + GRAM <= whole.length; at++) add(docs.byNumberEnd.get(whole.slice(at, at + GRAM)));
+    for (let at = 0; at + GRAM <= whole.length; at++) docs.byNumberEnd.get(whole.slice(at, at + GRAM))?.forEach((d) => byNumber.add(d));
   }
-  return [...found].sort((a, b) => a - b);
+  const found = new Set(byNumber);
+  const symbol = entry.variableSymbol.trim();
+  if (/^\d+$/.test(symbol)) docs.bySymbol.get(stripZeros(symbol))?.forEach((at) => found.add(at));
+  const addFirst = (list: readonly number[] | undefined) => {
+    let left = CANDIDATE_LIMIT;
+    for (const at of list ?? []) {
+      if (!fits(docs.rest[at]!.doc, entry)) continue;
+      found.add(at);
+      if (--left === 0) return;
+    }
+  };
+  const amount = amountKey(entry.currency, entry.amount);
+  for (const of of [account ? docs.byAccount.get(account) : undefined, payee ? docs.byName.get(payee) : undefined]) {
+    if (!of) continue;
+    addFirst(of.toPay.get(entry.currency));
+    addFirst(of.toPayExact.get(amount));
+    of.othersExact.get(amount)?.forEach((at) => found.add(at));
+    of.firstIssued.get(entry.currency)?.forEach((at) => found.add(at));
+  }
+  return { reach: [...found].sort((a, b) => a - b), byNumber };
 }
-
-// One collator for every sort: localeCompare on each pair made a haulier with a hundred open invoices take milliseconds.
-const BY_NUMBER = new Intl.Collator();
-const byDay = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 const NOTHING: HaulierMatch = { state: "none", candidates: [], suggested: [], notApproved: [], byHand: [], fromBank: [], noted: [] };
 
@@ -262,29 +331,28 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, eve
   const payee = plainName(entry.counterpartyName);
   // The haulier the account paid is theirs, as their documents give it: a haulier with two accounts is one payee. An
   // account the documents give to two hauliers or more (a factoring company's, two companies of one owner) is no one's own.
-  const accountHauliers = new Set(account ? (docs.byAccount.get(account) ?? []).map((at) => docs.rest[at]!.doc.haulierCustomerId) : []);
-  const accountOf = accountHauliers.size === 1 ? accountHauliers : new Set<string>();
-  const candidates: HaulierCandidate[] = [];
+  const accountHauliers = account ? docs.byAccount.get(account)?.hauliers : undefined;
+  const accountOf = accountHauliers?.size === 1 ? accountHauliers : new Set<string>();
+  const found: { rank: number; candidate: HaulierCandidate }[] = [];
   const named = new Set<string>();
   // Not approved, or noted as paid already: those the payment names, and those only its payee and amount point at.
   const others: { doc: PayableDocument; isNamed: boolean }[] = [];
   const hauliers = new Set<string>();
-  const reach = everyDocument ? docs.rest.map((_, at) => at) : inReach(docs, account, payee, entry.variableSymbol, texts);
-  for (const at of reach) {
-    const { doc, symbol, account: docAccount, name } = docs.rest[at]!;
-    if (doc.currency !== entry.currency) continue;
-    if (entry.day && doc.issueDate > entry.day) continue;
+  const near = everyDocument ? null : inReach(docs, entry, account, payee, texts);
+  for (const at of near?.reach ?? docs.rest.keys()) {
+    const { doc, symbol, account: docAccount, name, rank } = docs.rest[at]!;
+    if (!fits(doc, entry)) continue;
     const sameAccount = !!account && account === docAccount;
     const sameName = !!payee && payee === name;
     const exact = cents(doc.totalGross) === cents(entry.amount) && !doc.creditNote;
     const bySymbol = !!entry.variableSymbol && sameSymbol(entry.variableSymbol, symbol) && (symbol.replace(/^0+/, "").length >= SURE_SYMBOL_DIGITS || sameAccount || sameName || exact);
-    const byNumber = invoiceNumberIn(doc.invoiceNumber, texts);
+    const byNumber = (!near || near.byNumber.has(at)) && invoiceNumberIn(doc.invoiceNumber, texts);
     const isNamed = byNumber || bySymbol;
     const samePayee = sameAccount || sameName;
     if (!isNamed && !samePayee) continue;
     if (doc.state === "by_hand") {
-      const near = !entry.day || (!!doc.paidOn && doc.paidOn >= addDays(entry.day, -BY_HAND_DAYS) && doc.paidOn <= addDays(entry.day, BY_HAND_DAYS));
-      if (near && (isNamed || exact)) others.push({ doc, isNamed });
+      const sameDays = !entry.day || (!!doc.paidOn && doc.paidOn >= addDays(entry.day, -BY_HAND_DAYS) && doc.paidOn <= addDays(entry.day, BY_HAND_DAYS));
+      if (sameDays && (isNamed || exact)) others.push({ doc, isNamed });
       continue;
     }
     // Paid from another entry of the bank (this one's own returned above): one that names it again and goes to the same
@@ -301,29 +369,35 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, eve
     }
     if (isNamed) named.add(doc.id);
     if (!doc.creditNote) hauliers.add(doc.haulierCustomerId);
-    candidates.push({
-      doc,
-      reasons: [
-        ...(byNumber ? [REASON_NUMBER] : []),
-        ...(bySymbol ? [`${REASON_SYMBOL} ${entry.variableSymbol.replace(/^0+/, "")}`] : []),
-        ...(exact ? [REASON_AMOUNT] : []),
-        ...(sameAccount ? [REASON_ACCOUNT] : sameName ? [REASON_NAME] : []),
-      ],
-      score: (byNumber ? 8 : 0) + (bySymbol ? 4 : 0) + (exact ? 2 : 0) + (samePayee ? 1 : 0),
+    found.push({
+      rank,
+      candidate: {
+        doc,
+        reasons: [
+          ...(byNumber ? [REASON_NUMBER] : []),
+          ...(bySymbol ? [`${REASON_SYMBOL} ${entry.variableSymbol.replace(/^0+/, "")}`] : []),
+          ...(exact ? [REASON_AMOUNT] : []),
+          ...(sameAccount ? [REASON_ACCOUNT] : sameName ? [REASON_NAME] : []),
+        ],
+        score: (byNumber ? 8 : 0) + (bySymbol ? 4 : 0) + (exact ? 2 : 0) + (samePayee ? 1 : 0),
+      },
     });
   }
-  // A credit note of a haulier paid here may have been taken off the payment, also when nothing in it says so.
-  const known = new Set(candidates.map((c) => c.doc.id));
-  const credits = [...hauliers].flatMap((h) => docs.creditsOf.get(h) ?? []).sort((a, b) => a - b);
-  for (const at of credits) {
-    const { doc } = docs.rest[at]!;
-    if (known.has(doc.id) || doc.currency !== entry.currency) continue;
-    if (entry.day && doc.issueDate > entry.day) continue;
-    candidates.push({ doc, reasons: [REASON_CREDIT], score: 0 });
+  // A credit note of a haulier paid here may have been taken off the payment, also when nothing in it says so. They
+  // come after every other: of one haulier's, no more than are listed.
+  const known = new Set(found.map((f) => f.candidate.doc.id));
+  for (const haulier of hauliers) {
+    let left = everyDocument ? Infinity : CANDIDATE_LIMIT;
+    for (const at of docs.creditsOf.get(haulier) ?? []) {
+      const { doc, rank } = docs.rest[at]!;
+      if (known.has(doc.id) || !fits(doc, entry)) continue;
+      found.push({ rank, candidate: { doc, reasons: [REASON_CREDIT], score: 0 } });
+      if (--left === 0) break;
+    }
   }
-  candidates.sort((a, b) => b.score - a.score || byDay(a.doc.dueDate ?? "9999", b.doc.dueDate ?? "9999") || BY_NUMBER.compare(a.doc.invoiceNumber, b.doc.invoiceNumber));
+  found.sort((a, b) => b.candidate.score - a.candidate.score || a.rank - b.rank);
   // Credit notes alone were never paid by us.
-  const payable = candidates.some((c) => !c.doc.creditNote) ? candidates.slice(0, CANDIDATE_LIMIT) : [];
+  const payable = hauliers.size ? found.slice(0, CANDIDATE_LIMIT).map((f) => f.candidate) : [];
   // What the payment names decides; the payee and the amount only when it names nothing, and then an invoice to pay goes
   // first: a haulier has many invoices of one amount, and those are not all "paid before approval" or "noted by hand".
   const anyNamed = named.size > 0 || others.some((o) => o.isNamed);
