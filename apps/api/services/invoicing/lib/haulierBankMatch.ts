@@ -260,5 +260,8 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, eve
   // Noted by hand already: the haulier's other invoices on the same account are not this payment's.
   if (byHand.length && !sure && !notApproved.length) return { ...NOTHING, state: "by_hand", byHand };
   if (!payable.length && !notApproved.length) return NOTHING;
-  return { ...NOTHING, state: "waiting", candidates: payable, suggested: suggest(entry.amount, payable, named), notApproved, byHand };
+  // It names only documents not to pay (not approved, noted already): the haulier's others are listed, none ticked -
+  // confirming one the payee and the amount point at would note the wrong invoice paid, with no reason asked.
+  const suggested = anyNamed && !named.size ? [] : suggest(entry.amount, payable, named);
+  return { ...NOTHING, state: "waiting", candidates: payable, suggested, notApproved, byHand };
 }

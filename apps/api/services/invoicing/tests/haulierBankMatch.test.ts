@@ -98,6 +98,19 @@ describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => 
     expect(match(out({ counterpartyAccount: account }), same[0]!)).toMatchObject({ state: "waiting", notApproved: [{ id: "n" }] });
   });
 
+  it("a payment that names an invoice not approved ticks none of the haulier's others: the payee and the amount decide only when nothing is named", () => {
+    const account = "19-2000145399/0800";
+    const named = doc({ id: "n", invoiceNumber: "FV 2026/0500", state: "not_approved" });
+    expect(match(out({ message: "uhrada FV2026/0500", counterpartyAccount: account }), doc(), named)).toMatchObject({
+      state: "waiting",
+      suggested: [],
+      candidates: [{ doc: { id: "a" }, reasons: [REASON_AMOUNT, REASON_ACCOUNT] }],
+      notApproved: [{ id: "n" }],
+    });
+    // Named by its variable symbol: the same.
+    expect(match(out({ variableSymbol: "20260500", counterpartyAccount: account }), doc(), named)).toMatchObject({ suggested: [], notApproved: [{ id: "n" }] });
+  });
+
   it("an entry Trucking has as a payment is noted, whatever else fits", () => {
     expect(match(out({ message: "FV2026/0123" }), doc(), doc({ id: "n", state: "noted", bankEntryId: "e1", paidOn: "2026-12-02" }))).toMatchObject({ state: "noted", candidates: [], noted: [{ id: "n" }] });
   });
