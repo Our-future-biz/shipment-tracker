@@ -53,6 +53,19 @@ export function statePill(row: Pick<TruckingApprovalRow, "state" | "nobodyHere" 
   return { tone: "slate", label: row.state === "waitsFirst" ? "Not ready yet" : "Decided, not closed" };
 }
 
+/** The answers given on this page itself (D14). */
+export type AnswerKind = "margin" | "notice" | "company";
+
+/**
+ * The answer a row is given here, or null: then it opens its record. A margin is answered here only with its figures, and
+ * an act this page does not know is never taken for another (a margin sent to Company approval).
+ */
+export function answerKindOf(row: Pick<TruckingApprovalRow, "act" | "margin">): AnswerKind | null {
+  const kind: string | undefined = row.act?.kind;
+  if (kind === "margin") return row.margin ? "margin" : null;
+  return kind === "notice" || kind === "company" ? kind : null;
+}
+
 /** Under the pill: why not the reader; for what nobody at work may answer, what to do about it (D17). */
 export const stateText = (row: Pick<TruckingApprovalRow, "why" | "nobodyHere">): string =>
   row.nobodyHere ? `${row.why}. Every manager at work today is barred: an admin makes one more user a manager, or it waits for one to come back` : row.why;

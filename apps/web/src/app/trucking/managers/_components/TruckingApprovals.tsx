@@ -13,7 +13,7 @@ import { businessDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { BTN, CARD, CARD_BAR, CARD_TITLE, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { formatMoney } from "../../_lib/tariffs";
-import { QUEUES, queueFigure, statePill, stateText } from "../_lib/approvals";
+import { QUEUES, answerKindOf, queueFigure, statePill, stateText } from "../_lib/approvals";
 
 const HEAD = `${TH} !px-4`;
 // A word without a break (typed by hand) must not push the Answer column away.
@@ -155,7 +155,8 @@ function QueueTable({ rows, onAnswer }: { rows: readonly TruckingApprovalRow[]; 
 }
 
 function AnswerButtons({ row, onAnswer }: { row: TruckingApprovalRow; onAnswer: (a: Answering) => void }) {
-  if (row.act?.kind === "company") {
+  const kind = answerKindOf(row);
+  if (kind === "company") {
     return (
       <div className="flex gap-2">
         <button type="button" className={BTN} aria-label={`Approve ${row.ref}`} onClick={() => onAnswer({ row })}>
@@ -167,12 +168,12 @@ function AnswerButtons({ row, onAnswer }: { row: TruckingApprovalRow; onAnswer: 
       </div>
     );
   }
-  if (row.act) {
-    const label = row.act.kind === "margin" ? "Answer the margin…" : "Clear notice…";
+  if (kind) {
+    const label = kind === "margin" ? "Answer the margin…" : "Clear notice…";
     return (
       <div className="flex items-center gap-3">
         {/* Charges are recorded on the trip; the notice is cleared here when there are none. */}
-        {row.act.kind === "notice" && row.href.startsWith("/trucking/trips/") && (
+        {kind === "notice" && row.href.startsWith("/trucking/trips/") && (
           <Link href={row.href} className={LINK} aria-label={`Open the trip of ${row.ref}`}>
             Open the trip
           </Link>
@@ -195,7 +196,8 @@ function AnswerDialog({ row, decline = false, onClose }: Answering & { onClose: 
   const { approveMargin, refuseMargin, clearNotice } = useTruckingApprovalAnswers();
   const { decide } = useSupplierApprovals();
   const act = row.act;
-  if (!act) return null;
+  const kind = answerKindOf(row);
+  if (!act || !kind) return null;
   // The dialog stays open with the text typed when the answer is refused.
   const say = (done: string, answer: Promise<unknown>) =>
     answer
@@ -204,7 +206,7 @@ function AnswerDialog({ row, decline = false, onClose }: Answering & { onClose: 
         toast.error(apiErrorMessage(e));
         throw e;
       });
-  if (act.kind === "margin" && row.margin) {
+  if (kind === "margin" && row.margin) {
     return (
       <MarginAnswerModal
         name={row.ref}
@@ -214,7 +216,7 @@ function AnswerDialog({ row, decline = false, onClose }: Answering & { onClose: 
       />
     );
   }
-  if (act.kind === "notice") {
+  if (kind === "notice") {
     return (
       <TruckingTextModal
         title={`Clear the notice on ${row.ref}`}
@@ -226,6 +228,7 @@ function AnswerDialog({ row, decline = false, onClose }: Answering & { onClose: 
       />
     );
   }
+  if (kind !== "company") return null;
   return (
     <TruckingTextModal
       title={`${decline ? "Decline" : "Approve"} ${row.ref}`}

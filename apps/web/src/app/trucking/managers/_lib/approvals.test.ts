@@ -1,7 +1,25 @@
 import { describe, expect, it } from "vitest";
 import type { TruckingApprovalRow, TruckingManagersApprovals } from "@/hooks/useTruckingApprovals";
-import { QUEUES, approvalsBadge, queueFigure, statePill, stateText, urgentBadge } from "./approvals";
+import { QUEUES, answerKindOf, approvalsBadge, queueFigure, statePill, stateText, urgentBadge } from "./approvals";
 import { managersHref, managersTabOf } from "./cockpit";
+
+describe("the answer a row of Approvals is given on the page", () => {
+  const act = (kind: string) => ({ kind, id: "x1", key: "" }) as TruckingApprovalRow["act"];
+  const figures = { sellCzk: 1000, buyCzk: 950 } as TruckingApprovalRow["margin"];
+
+  it("is the one its act names", () => {
+    expect(answerKindOf({ act: act("margin"), margin: figures })).toBe("margin");
+    expect(answerKindOf({ act: act("notice"), margin: null })).toBe("notice");
+    expect(answerKindOf({ act: act("company"), margin: null })).toBe("company");
+    expect(answerKindOf({ act: null, margin: null })).toBeNull();
+  });
+
+  // A margin row's consignment id once fell through to Company approval's endpoint.
+  it("is none, never Company approval, for a margin without its figures or an act the page does not know", () => {
+    expect(answerKindOf({ act: act("margin"), margin: null })).toBeNull();
+    expect(answerKindOf({ act: act("somethingNew"), margin: null })).toBeNull();
+  });
+});
 
 const queues = (over: Partial<TruckingManagersApprovals["queues"]> = {}) => ({ ...(Object.fromEntries(QUEUES.map((q) => [q.key, []])) as unknown as TruckingManagersApprovals["queues"]), ...over });
 const row = (over: Partial<TruckingApprovalRow>) => ({ state: "yours", nobodyHere: false, why: "", act: null, ...over }) as TruckingApprovalRow;
