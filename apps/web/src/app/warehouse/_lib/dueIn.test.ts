@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DUE_IN_HEIGHT, dueInJobHref, dueInView } from "./dueIn";
+import { DUE_IN_HEIGHT, dueInJobHref, dueInView, stillDue } from "./dueIn";
 
 describe("the Due in list's state", () => {
   it("says nothing is due only when nothing more is due", () => {
@@ -22,5 +22,18 @@ describe("a Due in row", () => {
   it("scrolls inside a capped height, since one list holds up to 500 jobs", () => {
     expect(DUE_IN_HEIGHT).toBeGreaterThan(0);
     expect(DUE_IN_HEIGHT).toBeLessThanOrEqual(400);
+  });
+});
+
+// Review of system-29: a failed row that left Due in stayed ticked - "Bring in (1)" with no tick to be seen.
+describe("the ticks of Due in", () => {
+  const jobs = [{ shipmentId: "a" }, { shipmentId: "b" }];
+
+  it("keep only the jobs still listed", () => {
+    expect(stillDue(["a", "b"], jobs)).toEqual(["a", "b"]);
+    expect(stillDue(["gone"], jobs)).toEqual([]);
+    expect(stillDue(["b", "gone"], jobs)).toEqual(["b"]);
+    expect(stillDue([], jobs)).toEqual([]);
+    expect(stillDue(["a"], [])).toEqual([]);
   });
 });

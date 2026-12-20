@@ -12,7 +12,7 @@ import { formatDate } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import type { interfaces } from "@/lib/api/client";
 import { BTN_PRIMARY, BTN_SM, EMPTY, HINT, LINK, REF } from "@/styles/ui";
-import { DUE_IN_HEIGHT, dueInJobHref, dueInView } from "../_lib/dueIn";
+import { DUE_IN_HEIGHT, dueInJobHref, dueInView, stillDue } from "../_lib/dueIn";
 import { ImportOutcomeTag } from "./ShipmentImportPicker";
 
 type Job = interfaces.WarehouseDueInShipment;
@@ -40,10 +40,12 @@ export function DueInList() {
   if (due.isLoading) return null;
   const view = dueInView(jobs.length, !!due.data?.truncated);
   if (view.empty) return <div className={`${HINT} mt-3`}>Due in: Nothing is due in the next 7 days.</div>;
+  // A failed row stays ticked only while the list still has it (it refreshes after a Bring in).
+  const ticked = stillDue(picked, jobs);
 
   const bringIn = async () => {
     setBusy(true);
-    const ids = [...picked];
+    const ids = [...ticked];
     const all: ImportResult[] = [];
     for (let i = 0; i < ids.length; i += IMPORT_MAX) {
       const chunk = ids.slice(i, i + IMPORT_MAX);
@@ -66,8 +68,8 @@ export function DueInList() {
     <AppCard
       title={view.title}
       extra={
-        <Button className={`${BTN_PRIMARY} ${BTN_SM}`} disabled={!picked.length} loading={busy} onClick={() => void bringIn()}>
-          Bring in{picked.length ? ` (${picked.length})` : ""}
+        <Button className={`${BTN_PRIMARY} ${BTN_SM}`} disabled={!ticked.length} loading={busy} onClick={() => void bringIn()}>
+          Bring in{ticked.length ? ` (${ticked.length})` : ""}
         </Button>
       }
       className="mt-4"
@@ -79,7 +81,7 @@ export function DueInList() {
         sticky={false}
         scroll={{ y: DUE_IN_HEIGHT }}
         dataSource={jobs}
-        rowSelection={{ selectedRowKeys: picked, onChange: (keys) => setPicked(keys.map(String)), getCheckboxProps: () => ({ disabled: busy }) }}
+        rowSelection={{ selectedRowKeys: ticked, onChange: (keys) => setPicked(keys.map(String)), getCheckboxProps: () => ({ disabled: busy }) }}
         columns={[
           {
             title: "Job",

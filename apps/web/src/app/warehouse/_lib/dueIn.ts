@@ -13,3 +13,12 @@ export const dueInJobHref = (shipmentId: string) => `/shipments/${encodeURICompo
 
 /** The list scrolls inside this height (px): one list holds up to 500 jobs, unpaged. */
 export const DUE_IN_HEIGHT = 320;
+
+/**
+ * The ticked jobs Due in still lists: a failed row stays ticked to try again only while it is listed. One that left the
+ * list (brought in by someone else, its ETA moved) is not ticked any more - "Bring in" would count and send it unseen.
+ */
+export const stillDue = (picked: readonly string[], jobs: readonly { shipmentId: string }[]): string[] => {
+  const listed = new Set(jobs.map((j) => j.shipmentId));
+  return picked.filter((id) => listed.has(id));
+};
