@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { supplierInvoiceKeys } from "./supplierInvoiceKeys";
 import { truckingKeys } from "./truckingKeys";
+import { receivableKeys } from "./useReceivables";
+import { receivableToolKeys } from "./useReceivableTools";
 import {
   invalidateAfterHaulierChange,
   invalidateAfterHaulierInvoiceWrite,
@@ -112,6 +114,29 @@ describe("a haulier invoice or credit note write", () => {
     expect(stale(truckingKeys.bell())).toBe(true);
     expect(stale(supplierInvoiceKeys.list)).toBe(true);
     expect(stale(["supplier-costs", "h1"])).toBe(true);
+  });
+
+  // Review of system-29: a payment taken back (or an approval) on the invoice, then Back to the statement.
+  it("leaves the bank statements stale: their money out says what Trucking has as paid", async () => {
+    const { qc, stale } = holding([...SCREENS, receivableToolKeys.bankStatements, receivableToolKeys.bankStatement("s1"), receivableKeys.list("90d")]);
+    await invalidateAfterHaulierInvoiceWrite(qc);
+    expect(stale(receivableToolKeys.bankStatement("s1"))).toBe(true);
+    expect(stale(receivableToolKeys.bankStatements)).toBe(true);
+    // Nothing of the customers' receivables moved.
+    expect(stale(receivableKeys.list("90d"))).toBe(false);
+  });
+
+  it("does not read an open statement again at once: it asks Trucking for every entry", async () => {
+    const qc = new QueryClient();
+    let reads = 0;
+    const statement = new QueryObserver(qc, { queryKey: receivableToolKeys.bankStatement("s1"), queryFn: () => ++reads });
+    const off = statement.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    await invalidateAfterHaulierInvoiceWrite(qc);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(1);
+    expect(qc.getQueryState(receivableToolKeys.bankStatement("s1"))?.isInvalidated).toBe(true);
+    off();
   });
 
   it("an export to Pohoda marks every Trucking list and Accounts Payable", async () => {

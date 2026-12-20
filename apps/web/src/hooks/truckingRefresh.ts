@@ -3,6 +3,7 @@ import { supplierInvoiceKeys } from "./supplierInvoiceKeys";
 import { truckingKeys } from "./truckingKeys";
 import { invalidateShipmentCustomerViews, invalidateShipmentDerivedViews } from "./useShipments";
 import { invalidateInvoicingDerived } from "./useInvoiceQueue";
+import { receivableKeys } from "./useReceivables";
 import { gateKeys, sectionKeys } from "./warehouseKeys";
 
 // Trucking writes reach other modules on the server: the job's dates, plate and status, its costs,
@@ -15,7 +16,8 @@ export const OUTBOX_SETTLE_MS = 2500;
 
 /**
  * The bell's figure of Trucking → Managers → Approvals is on every page for every manager: a write leaves it stale - it is
- * read again on the bell's own clock, or when the window is come back to - and never asks the eight queues at once.
+ * read again on the bell's own five-minute beat, or when the bell is shown anew (the window coming back reads nothing:
+ * Providers turns refetchOnWindowFocus off) - and never asks the eight queues at once.
  */
 export const markApprovalsBellStale = (queryClient: QueryClient) => queryClient.invalidateQueries({ queryKey: truckingKeys.managersApprovalsBell(), refetchType: "none" });
 
@@ -59,11 +61,23 @@ export function invalidateAfterTruckingWrite(queryClient: QueryClient): Promise<
 }
 
 /**
+ * The bank statements, the list and each one (useReceivableTools' receivableToolKeys.bankStatements, spelled here as
+ * that file imports this one): their money out says what Trucking has as paid or approved, worked out at each read.
+ */
+const BANK_STATEMENTS: QueryKey = [...receivableKeys.all, "bank-statements"];
+
+/**
  * A haulier invoice or credit note entered, approved, rejected, paid or marked for Pohoda: the real cost lands on the
- * jobs (all of the above), and the haulier's What we owe in the Customer Database moves.
+ * jobs (all of the above), the haulier's What we owe in the Customer Database moves, and so does what the bank
+ * statements say of their money out. Those are only marked stale - read again when next shown - as a statement asks
+ * Trucking about every entry, and the statement's own writes read it again themselves (useBankEntryActions).
  */
 export function invalidateAfterHaulierInvoiceWrite(queryClient: QueryClient): Promise<unknown> {
-  return Promise.all([invalidateAfterTruckingWrite(queryClient), queryClient.invalidateQueries({ queryKey: ["supplier-costs"] })]);
+  return Promise.all([
+    invalidateAfterTruckingWrite(queryClient),
+    queryClient.invalidateQueries({ queryKey: ["supplier-costs"] }),
+    queryClient.invalidateQueries({ queryKey: BANK_STATEMENTS, refetchType: "none" }),
+  ]);
 }
 
 /** An export to Pohoda marks its documents exported: they leave the month-end accrual, and every Trucking list says so. */
