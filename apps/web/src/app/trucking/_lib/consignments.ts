@@ -100,6 +100,19 @@ const NOT_PAPERS: readonly string[] = ["blocked", "screening_match", "screening_
  * The haulier's papers that stop its confirmation ("Bravo Trans: Insurance expired…"), or null: a manager records it or
  * stamps Picked up all the same, with the reason (Owl Council 4, K2). A block and a sanctions hit have their own way.
  */
+/**
+ * What keeps the haulier's transport order from going out or being printed, as the server says it (transportOrder.service
+ * blockIssuesFor), or null: its block issues, but a manager's block not on an order that runs - confirmed, or goods taken
+ * all the same - as a block stops new work only (Council Outlay 16, D25 (c)). An order turned round to the sender after
+ * the pick-up still reaches the driver.
+ */
+export function orderStopsText(trip: { haulierStatus: string; haulierIssues?: readonly { code: string; severity: string; message: string }[] }, running: boolean): string | null {
+  if (trip.haulierStatus !== "blocked") return null;
+  const stops = (trip.haulierIssues ?? []).filter((i) => i.severity === "block" && !(running && i.code === "blocked"));
+  if (stops.length) return stops.map((i) => i.message).join("; ");
+  return running ? null : "see its page";
+}
+
 export function paperStopsText(trip: { haulierName: string; haulierIssues: readonly { code: string; severity: string; message: string }[] }): string | null {
   const stops = trip.haulierIssues.filter((i) => i.severity === "block" && !NOT_PAPERS.includes(i.code));
   return stops.length ? `${trip.haulierName}: ${stops.map((i) => i.message).join("; ")}` : null;
@@ -368,7 +381,7 @@ export function consignmentActions(
   const rank = statusRank(c.status);
   const cancelled = c.status === "CANCELLED";
   const pickedUp = rank >= statusRank("PICKED_UP");
-  const blockedHaulier = trip?.haulierStatus === "blocked";
+  const haulierStops = trip ? orderStopsText(trip, !!trip.transportOrder?.confirmedAt || pickedUp) : null;
   const liveTrip = !!trip && trip.status !== "CANCELLED";
 
   const orderState = (): ActionState => {
@@ -376,7 +389,7 @@ export function consignmentActions(
     if (!c.tripId || !liveTrip) return no("Plan the trip first");
     if (rank >= statusRank("DELIVERED")) return no("Already delivered");
     if (marginBlocks(c)) return no(c.marginRefused ? MARGIN_REFUSED_TEXT : MARGIN_BLOCK_TEXT);
-    if (blockedHaulier) return no(`The haulier is blocked: ${trip.haulierIssues.filter((i) => i.severity === "block").map((i) => i.message).join("; ") || "see its page"}`);
+    if (haulierStops) return no(`The haulier is blocked: ${haulierStops}`);
     return yes;
   };
   const order = orderState();

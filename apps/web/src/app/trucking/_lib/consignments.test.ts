@@ -104,6 +104,17 @@ describe("consignmentActions", () => {
     expect(a.sendOrder.reason).toBe("The haulier is blocked: Insurance expired");
   });
 
+  it("sends a blocked haulier's running order again after a change, as the server does; not one it never confirmed (D25 (c))", () => {
+    const blocked = { haulierStatus: "blocked" as const, haulierIssues: [{ code: "blocked" as const, severity: "block" as const, message: "Blocked (quality): late twice" }], orderChanged: { at: "2026-10-15T09:30:00Z", changes: ["unloading place"] } };
+    // Picked up, then turned round to the sender.
+    expect(consignmentActions(consignment("PICKED_UP"), trip({ ...blocked, status: "IN_TRANSIT" }), false).sendOrder.allowed).toBe(true);
+    expect(consignmentActions(consignment("CONFIRMED"), trip({ ...blocked, status: "CONFIRMED", transportOrder: { confirmedAt: "2026-10-15T08:00:00Z" } as never }), false).printOrder.allowed).toBe(true);
+    expect(consignmentActions(consignment("ORDERED"), trip(blocked), false).sendOrder.reason).toBe("The haulier is blocked: Blocked (quality): late twice");
+    // Papers that ended still stop it.
+    const papers = { ...blocked, haulierIssues: [...blocked.haulierIssues, { code: "insurance_expired" as const, severity: "block" as const, message: "Insurance expired" }] };
+    expect(consignmentActions(consignment("PICKED_UP"), trip({ ...papers, status: "IN_TRANSIT" }), false).sendOrder.reason).toBe("The haulier is blocked: Insurance expired");
+  });
+
   it("allows the stamps in order", () => {
     expect(consignmentActions(consignment("PLANNED"), trip(), false).pickedUp.reason).toBe("Record the transport order as sent first");
     expect(consignmentActions(consignment("ORDERED"), trip(), false).pickedUp.allowed).toBe(true);

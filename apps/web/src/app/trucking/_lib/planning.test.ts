@@ -301,6 +301,11 @@ describe("ltlTripOrderActions", () => {
   it("refuses an empty trip, a blocked haulier and a closed trip", () => {
     expect(ltlTripOrderActions(t({ legs: [] })).printOrder.reason).toBe("No legs on the trip");
     expect(ltlTripOrderActions(t({ haulierStatus: "blocked" })).sendOrder.allowed).toBe(false);
+    // A run the blocked haulier confirmed goes out again and prints (D25 (c)); papers that ended still stop it.
+    const blocked = { haulierStatus: "blocked" as const, haulierIssues: [{ code: "blocked" as const, severity: "block" as const, message: "Blocked" }], transportOrder: { confirmedAt: "2026-10-15T08:00:00Z" } as never };
+    expect(ltlTripOrderActions(t({ ...blocked, status: "CONFIRMED" })).sendOrder.allowed).toBe(true);
+    expect(ltlTripOrderActions(t({ ...blocked, status: "IN_TRANSIT" })).printOrder.allowed).toBe(true);
+    expect(ltlTripOrderActions(t({ ...blocked, status: "CONFIRMED", haulierIssues: [...blocked.haulierIssues, { code: "licence_expired" as const, severity: "block" as const, message: "Licence expired" }] })).sendOrder.allowed).toBe(false);
     expect(ltlTripOrderActions(t({ status: "DONE" })).printOrder.reason).toBe("The trip is closed");
   });
 });
