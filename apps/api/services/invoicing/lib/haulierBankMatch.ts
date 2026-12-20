@@ -170,21 +170,29 @@ const byDay = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 const NOTHING: HaulierMatch = { state: "none", candidates: [], suggested: [], notApproved: [], byHand: [], noted: [] };
 
-/** The payment's documents: those that add up to it, named ones first; those named when nothing adds up. */
+/**
+ * The payment's documents: those that add up to it, named ones first; those named when nothing adds up. One payment
+ * pays one haulier (Trucking refuses more): only the credit notes of the hauliers whose invoices it names are taken
+ * off, and documents of several hauliers are never ticked together.
+ */
 function suggest(amount: number, candidates: readonly HaulierCandidate[], named: ReadonlySet<string>): string[] {
   const want = cents(amount);
-  const ids = (docs: readonly PayableDocument[]) => docs.map((d) => d.id);
   const all = candidates.map((c) => c.doc);
   const namedDocs = all.filter((d) => named.has(d.id));
-  const credits = all.filter((d) => d.creditNote && !named.has(d.id));
-  if (namedDocs.length && net(namedDocs) === want) return ids(namedDocs);
-  if (namedDocs.length && credits.length && net([...namedDocs, ...credits]) === want) return ids([...namedDocs, ...credits]);
-  if (!namedDocs.length) {
-    const exact = all.filter((d) => !d.creditNote && cents(d.totalGross) === want);
-    if (exact.length) return exact.length === 1 ? ids(exact) : [];
-    if (net(all) === want) return ids(all);
-  }
-  return ids(namedDocs);
+  const paid = new Set(namedDocs.filter((d) => !d.creditNote).map((d) => d.haulierCustomerId));
+  const credits = all.filter((d) => d.creditNote && !named.has(d.id) && paid.has(d.haulierCustomerId));
+  const pick = (): PayableDocument[] => {
+    if (namedDocs.length && net(namedDocs) === want) return namedDocs;
+    if (namedDocs.length && credits.length && net([...namedDocs, ...credits]) === want) return [...namedDocs, ...credits];
+    if (!namedDocs.length) {
+      const exact = all.filter((d) => !d.creditNote && cents(d.totalGross) === want);
+      if (exact.length) return exact.length === 1 ? exact : [];
+      if (net(all) === want) return all;
+    }
+    return namedDocs;
+  };
+  const docs = pick();
+  return new Set(docs.map((d) => d.haulierCustomerId)).size > 1 ? [] : docs.map((d) => d.id);
 }
 
 /**

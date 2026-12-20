@@ -1502,6 +1502,13 @@ class HaulierInvoiceService {
     for (const id of ids) docs.push(await this.load(companyId, id));
     const alreadyAll = (paid: { id: string }[]) => paid.length === ids.length && paid.every((p) => ids.includes(p.id));
     if (docs.every((d) => d.invoice.paidBankEntryId === entry.id)) return { noted: true, reasons: [] };
+    // One entry pays one payee: another haulier's credit note would be settled by a payment it never saw, and two
+    // hauliers' invoices from an entry that names no account would pass every check. Refused, also with a reason.
+    const hauliers = new Set(docs.map((d) => d.invoice.haulierCustomerId));
+    if (hauliers.size > 1) {
+      const names = [...new Set(docs.map((d) => d.invoice.haulierName || d.invoice.invoiceNumber))].join(", ");
+      throw APIError.failedPrecondition(`One payment pays one haulier: the documents chosen are of ${hauliers.size} (${names})`);
+    }
 
     for (const d of docs) {
       if (d.invoice.currency !== entry.currency) throw APIError.failedPrecondition(`${d.invoice.invoiceNumber} is in ${d.invoice.currency}, the payment in ${entry.currency}: note it on the invoice by hand`);

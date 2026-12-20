@@ -70,6 +70,18 @@ describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => 
     expect(match(out({ amount: 777, counterpartyAccount: account }), doc(), b)).toMatchObject({ state: "waiting", suggested: [] });
   });
 
+  it("one payment pays one haulier: only its own credit notes are taken off, and two hauliers' documents are never ticked together", () => {
+    const account = "19-2000145399/0800";
+    // Two hauliers paid into one account (a factoring company's): the other one's invoice and credit note are in reach.
+    const theirs = doc({ id: "b", invoiceNumber: "FV 2026/0777", haulierCustomerId: "h2", haulierName: "Gama s.r.o.", totalGross: 2_900 });
+    const theirCredit = doc({ id: "c2", invoiceNumber: "DB 2026/0009", haulierCustomerId: "h2", haulierName: "Gama s.r.o.", creditNote: true, totalGross: 1_000 });
+    const paid = match(out({ amount: 11_100, message: "FV2026/0123", counterpartyAccount: account }), doc(), theirs, theirCredit);
+    expect(paid.candidates.map((c) => c.doc.id)).toContain("c2");
+    expect(paid.suggested).toEqual(["a"]);
+    // Nothing named, and only both hauliers' invoices together come to the payment: none is ticked.
+    expect(match(out({ amount: 15_000, counterpartyAccount: account }), doc(), theirs).suggested).toEqual([]);
+  });
+
   it("two invoices of the same amount: none is ticked, the manager chooses", () => {
     expect(match(out({ counterpartyAccount: "19-2000145399/0800" }), doc(), doc({ id: "b", invoiceNumber: "FV 2026/0124" })).suggested).toEqual([]);
   });

@@ -662,6 +662,25 @@ describe("approve and reject", () => {
     expect(mem.events.at(-1)).toMatchObject({ payload: { reason: "The bank kept its fee", summary: expect.stringContaining("although: The bank paid") } });
   });
 
+  it("one bank payment pays one haulier: another haulier's invoice or credit note in it is refused, and nothing is noted (review of step 8)", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/213" }));
+    const row = mem.invoices.find((i) => i.id === inv.id)!;
+    const theirs = { ...row, id: "7f3b1c2d-0000-4000-8000-000000000097", invoiceNumber: "G 2026/1", invoiceNumberKey: "G20261", haulierCustomerId: H2, haulierName: "Gama", totalGross: 1_000 };
+    const theirCredit = { ...theirs, id: "7f3b1c2d-0000-4000-8000-000000000098", invoiceNumber: "G-DB 1", invoiceNumberKey: "GDB1", kind: "CREDIT_NOTE" };
+    mem.invoices.push(theirs, theirCredit);
+    const entry = { id: "7f3b1c2d-0000-4000-8000-000000000003", amount: inv.totalGross - 1_000, currency: "CZK", day: "2026-10-20", account: inv.bankAccount, text: "Bank statement x.xml" };
+    // Gama's credit note taken off a payment to Bravo Trans: the sum and Bravo's account agree, and still it is refused.
+    await expect(haulierInvoiceService.paidFromBank(manager, entry, [{ id: inv.id, version: inv.version }, { id: theirCredit.id, version: theirCredit.version }])).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: expect.stringContaining("One payment pays one haulier"),
+    });
+    // Two hauliers' invoices from an entry that names no account: refused too, with a reason or without.
+    const both = [{ id: inv.id, version: inv.version }, { id: theirs.id, version: theirs.version }];
+    await expect(haulierInvoiceService.paidFromBank(manager, { ...entry, amount: inv.totalGross + 1_000, account: "" }, both, "Paid together")).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(mem.invoices.filter((i) => i.paidOn)).toEqual([]);
+    expect(mem.events.filter((e) => e.kind === "haulier_invoice_paid")).toEqual([]);
+  });
+
   it("an entry that paid one invoice already is refused for another", async () => {
     const inv = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/212" }));
     const id = "7f3b1c2d-0000-4000-8000-000000000002";
