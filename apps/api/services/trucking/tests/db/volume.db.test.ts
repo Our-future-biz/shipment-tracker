@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { db } from "../../db/db";
 import { STALE_PENDING_MINUTES } from "../../lib/managersLimits";
 import { consignmentRepository } from "../../repositories/consignment.repository";
+import { jobMissRepository } from "../../repositories/jobMiss.repository";
 import { jobRunRepository } from "../../repositories/jobRun.repository";
 import { truckingOutboxRepository } from "../../repositories/truckingOutbox.repository";
 
@@ -80,5 +81,31 @@ describe.skipIf(!process.env.TRUCKING_DB_TESTS)("how a scheduled job last ran", 
     expect([await jobRunRepository.claimTelling("vat", at), await jobRunRepository.claimTelling("vat", at)]).toEqual([true, false]);
     await jobRunRepository.ok("vat", at);
     expect(await jobRunRepository.claimTelling("vat", at)).toBe(true);
+    // A telling that reached nobody gives its claim back.
+    await jobRunRepository.untell("vat");
+    expect(await jobRunRepository.claimTelling("vat", at)).toBe(true);
+  });
+});
+
+describe.skipIf(!process.env.TRUCKING_DB_TESTS)("the companies a daily job went without", () => {
+  it("are kept from the first run that missed them until a run does them, and each is told of once", async () => {
+    const a: string = randomUUID();
+    const b: string = randomUUID();
+    const first = new Date("2026-12-17T02:00:00Z");
+    const lastOk = new Date("2026-12-16T02:00:00Z");
+    const ofJob = async () => (await jobMissRepository.untold()).filter((m) => m.job === "accrual" && [a, b].includes(m.companyId));
+    await jobMissRepository.settle("accrual", [a, b, a], lastOk, first);
+    // Missed again: when it began stays.
+    await jobMissRepository.settle("accrual", [a, b], new Date("2026-12-17T02:00:00Z"), new Date("2026-12-18T02:00:00Z"));
+    expect((await jobMissRepository.of(a)).filter((m) => m.job === "accrual")).toMatchObject([{ missedSince: first, lastOkAt: lastOk, toldAt: null }]);
+    expect([await jobMissRepository.claimTelling("accrual", a, first), await jobMissRepository.claimTelling("accrual", a, first)]).toEqual([true, false]);
+    expect((await ofJob()).map((m) => m.companyId)).toEqual([b]);
+    await jobMissRepository.untell("accrual", a);
+    expect(await ofJob()).toHaveLength(2);
+    // A run that did b: its row goes, a's stays.
+    await jobMissRepository.settle("accrual", [a], null, new Date());
+    expect((await ofJob()).map((m) => m.companyId)).toEqual([a]);
+    await jobMissRepository.settle("accrual", [], null, new Date());
+    expect(await ofJob()).toEqual([]);
   });
 });
