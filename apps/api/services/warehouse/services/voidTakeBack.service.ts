@@ -49,9 +49,16 @@ export async function voidedDayOnShipment(
 ): Promise<{ events: GateEvent[]; notice: string; takesBack: boolean }> {
   const nothing = { events: [], notice: "", takesBack: false };
   if (!m.shipmentId) return nothing;
+  // A row being sent at this very moment is put right when it lands (shipmentOutbox.service); the void says so.
+  const inFlight = owed.some((r) => r.status === "pending" && !!r.lockedUntil && r.lockedUntil.getTime() > Date.now());
+  const landing = () => {
+    const lands = takenBackWhenItLands(which, from, at, by);
+    return { events: [lands.event], notice: lands.notice };
+  };
   if (which === "received" && typedDay) {
     const written = dayToTakeBack(owed);
-    if (!written) return nothing;
+    // Nothing reached the shipment yet; one on its way is told, as on a record with no typed day (review of system-29).
+    if (!written) return inFlight ? { ...landing(), takesBack: false } : nothing;
     const resent = mayHoldOtherDay(owed, typedDay);
     // Settled by this void: a later one of the same step does not count these rows again.
     await shipmentOutboxRepository.markTakenBack(tx, written.rowIds, m.companyId);
@@ -73,16 +80,12 @@ export async function voidedDayOnShipment(
     // takesBack: there is a row to deliver now (the typed day sent again).
     return { events: [stays.event], notice: stays.notice, takesBack: resent };
   }
-  const inFlight = owed.some((r) => r.status === "pending" && !!r.lockedUntil && r.lockedUntil.getTime() > Date.now());
   const take = await queueTakeBack(tx, m, owed, actor);
   if (take && !take.maybe) {
     const queued = takeBackQueued(take, from, at, by);
     return { events: [queued.event], notice: queued.notice, takesBack: true };
   }
-  if (inFlight) {
-    const lands = takenBackWhenItLands(which, from, at, by);
-    return { events: [lands.event], notice: lands.notice, takesBack: !!take };
-  }
+  if (inFlight) return { ...landing(), takesBack: !!take };
   // Only maybe on the shipment (tried, never settled as sent): asked quietly, said only if a day really goes.
   return { ...nothing, takesBack: !!take };
 }
