@@ -701,6 +701,40 @@ describe("approve and reject", () => {
     }
   });
 
+  // The one overdue rule Trucking, Accounts Payable and Shipments → Managers read (review of system-29).
+  it("counts the days overdue only of an approved invoice not paid and tracked here: never of one waiting for approval, a credit note, a paid one or one from before payments were noted", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/204" }));
+    expect(inv.status).toBe("APPROVED");
+    const row = mem.invoices.find((i) => i.id === inv.id)!;
+    row.dueDate = "2026-11-09";
+    const as = async (over: Record<string, unknown>) => {
+      const before = Object.fromEntries(Object.keys(over).map((k) => [k, row[k]]));
+      Object.assign(row, over);
+      try {
+        return (await haulierInvoiceService.get(manager, inv.id)).daysOverdue;
+      } finally {
+        Object.assign(row, before);
+      }
+    };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // 11:00 in Prague on 19 November: ten days after the due day.
+      vi.setSystemTime(new Date("2026-11-19T10:00:00Z"));
+      expect(await as({})).toBe(10);
+      expect(await as({ dueDate: "2026-11-19" })).toBe(0);
+      expect(await as({ dueDate: null })).toBe(0);
+      expect(await as({ status: "NEEDS_APPROVAL" })).toBe(0);
+      expect(await as({ kind: "CREDIT_NOTE" })).toBe(0);
+      expect(await as({ paidOn: "2026-11-18", paidBy: "Jana" })).toBe(0);
+      // Approved before payments were noted here: it may have been paid already, so it is not said to be late.
+      trackingSince.value = new Date((row.approvedAt as Date).getTime() + 60_000);
+      expect(await as({})).toBe(0);
+    } finally {
+      trackingSince.value = null;
+      vi.useRealTimers();
+    }
+  });
+
   it("hands What we owe a haulier's approved invoices not yet paid, soonest due first, each saying whether its payment is noted here (C-1)", async () => {
     const paid = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/301" }));
     await haulierInvoiceService.markPaid(manager, paid.id, "2026-10-20");
