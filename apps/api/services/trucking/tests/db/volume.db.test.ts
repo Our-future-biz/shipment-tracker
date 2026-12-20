@@ -46,17 +46,14 @@ describe.skipIf(!process.env.TRUCKING_DB_TESTS)("the managers' reads over a long
     const plan = rows.map((r) => r["QUERY PLAN"]).join("\n");
     expect(plan).not.toMatch(/Seq Scan on trucking_(consignment|outbox)/);
     expect(plan).toContain("trucking_consignment_in_work_idx");
-    const from = performance.now();
+    // The plan is the proof of speed: a time measured here would hang on how busy the machine is.
     const found = await query;
-    expect(performance.now() - from).toBeLessThan(2_000);
     // The live ones, and the billed one whose update failed.
     expect(found).toHaveLength(LIVE + 1);
   });
 
   it("find the updates not sent", async () => {
-    const from = performance.now();
     expect(await truckingOutboxRepository.unsentByConsignment(company, STALE_PENDING_MINUTES)).toMatchObject([{ ref: "TCZ2098000001", failed: 1 }]);
-    expect(performance.now() - from).toBeLessThan(2_000);
   });
 
   it("remove the updates sent over a year ago in batches, and keep those of a job with one still owed (K34)", async () => {
