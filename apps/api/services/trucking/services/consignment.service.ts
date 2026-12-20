@@ -2168,11 +2168,14 @@ class ConsignmentService {
     return this.get(actor, id);
   }
 
-  /** The desk asks for a refused margin again, with a note: it waits for a manager once more. Nothing to do when no refusal stands. */
-  async askMarginAgain(actor: Actor, id: string, text: string): Promise<void> {
+  /**
+   * The desk asks for a refused margin again, with a note: it waits for a manager once more. Nothing to do when no refusal
+   * stands (false). `alsoInTx` runs in the same transaction (the note that asks: managersApprovals.service saveNote).
+   */
+  async askMarginAgain(actor: Actor, id: string, text: string, alsoInTx?: (tx: Tx) => Promise<void>): Promise<boolean> {
     const { c, trip } = await this.load(actor.companyID, id);
     const refusal = c.marginRefusal;
-    if (c.cancelledAt || !refusal || !(await this.moneyNow(actor.companyID, c, trip)).marginRefused) return;
+    if (c.cancelledAt || !refusal || !(await this.moneyNow(actor.companyID, c, trip)).marginRefused) return false;
     const by = await userName(actor.userID);
     await inTx(async (tx) => {
       const row = await consignmentRepository.update(tx, actor.companyID, id, { marginRefusal: { ...refusal, askedAgainAt: new Date().toISOString() } }, { version: c.version, live: true });
@@ -2184,7 +2187,9 @@ class ConsignmentService {
         byName: by,
         payload: { changes: {}, summary: `Asked a manager again about the refused margin: ${text}`, facts: { marginAskedAgain: true } },
       });
+      await alsoInTx?.(tx);
     });
+    return true;
   }
 
   // ---- stamps ------------------------------------------------------------------------------------

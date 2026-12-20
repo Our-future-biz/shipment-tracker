@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { db } from "../db/db";
+import { db, type Tx } from "../db/db";
 import type { TruckingApprovalNoteQueue } from "../interfaces/managers.interfaces";
 import { truckingApprovalNoteTable } from "../schemas/truckingApprovalNote.schema";
 
@@ -22,9 +22,9 @@ class ApprovalNoteRepository {
     return row ?? null;
   }
 
-  /** The last note written stands; an empty one takes it back. */
-  async save(companyId: string, queue: TruckingApprovalNoteQueue, subjectId: string, note: { text: string; byUserId: string | null; byName: string }, at = new Date()): Promise<void> {
-    await db
+  /** The last note written stands; an empty one takes it back. `tx`: written in the caller's transaction. */
+  async save(companyId: string, queue: TruckingApprovalNoteQueue, subjectId: string, note: { text: string; byUserId: string | null; byName: string }, tx?: Tx, at = new Date()): Promise<void> {
+    await (tx ?? db)
       .insert(n)
       .values({ companyId, queue, subjectId, ...note, at })
       .onConflictDoUpdate({ target: [n.companyId, n.queue, n.subjectId], set: { ...note, at } });

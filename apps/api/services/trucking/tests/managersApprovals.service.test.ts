@@ -313,8 +313,19 @@ describe("the note for the manager (D15)", () => {
     await save({ queue: "margin", id: "A", text: " Key customer " });
     expect(consignmentService.load).toHaveBeenCalledWith("c1", "A");
     // Under a refused margin the note asks again.
-    expect(consignmentService.askMarginAgain).toHaveBeenCalledWith(expect.anything(), "A", "Key customer");
+    expect(consignmentService.askMarginAgain).toHaveBeenCalledWith(expect.anything(), "A", "Key customer", expect.any(Function));
     expect(approvalNoteRepository.save).toHaveBeenCalledWith("c1", "margin", "A", { text: "Key customer", byUserId: "m1", byName: "Jana" });
+  });
+
+  it("asking a refused margin again, is written in the asking's own transaction: never one without the other", async () => {
+    const tx = { tx: true };
+    vi.mocked(consignmentService.askMarginAgain).mockImplementationOnce(async (_a, _id, _text, alsoInTx) => {
+      await alsoInTx!(tx as never);
+      return true;
+    });
+    await save({ queue: "margin", id: "A", text: "Key customer" });
+    expect(approvalNoteRepository.save).toHaveBeenCalledTimes(1);
+    expect(approvalNoteRepository.save).toHaveBeenCalledWith("c1", "margin", "A", { text: "Key customer", byUserId: "m1", byName: "Jana" }, tx);
   });
 
   it("is refused for another queue, and when longer than 500 characters", async () => {

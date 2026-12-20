@@ -17,6 +17,7 @@ import { gross } from "../lib/managersMoney";
 import { isManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { approvalNoteRepository, type ApprovalNoteRecord } from "../repositories/approvalNote.repository";
+import type { Tx } from "../db/db";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { answerEvents, priceEvents } from "../repositories/event.repository";
 import { legRepository } from "../repositories/leg.repository";
@@ -403,9 +404,12 @@ class TruckingManagersApprovalsService {
     const about = await this.subject(actor.companyID, queue, id);
     const value = typeof text === "string" ? text.trim() : "";
     if (value.length > MAX_NOTE) throw APIError.invalidArgument(`The note can be at most ${MAX_NOTE} characters long`);
-    // Written after a refusal, the note is the question asked again (Owl Council 4, F7).
-    if (about.queue === "margin" && value) await consignmentService.askMarginAgain(actor, id, value);
-    await approvalNoteRepository.save(actor.companyID, about.queue, id, { text: value, byUserId: actor.userID || null, byName: await userName(actor.userID) });
+    const note = { text: value, byUserId: actor.userID || null, byName: await userName(actor.userID) };
+    // Written after a refusal, the note is the question asked again (Owl Council 4, F7): written in the same transaction
+    // as the ask, so the margin is never back in the queue without the note that asked.
+    const save = (tx: Tx) => approvalNoteRepository.save(actor.companyID, about.queue, id, note, tx);
+    const asked = about.queue === "margin" && !!value && (await consignmentService.askMarginAgain(actor, id, value, save));
+    if (!asked) await approvalNoteRepository.save(actor.companyID, about.queue, id, note);
     return this.note(actor, about.queue, id);
   }
 }
