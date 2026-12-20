@@ -163,7 +163,9 @@ class PositionReceiptService {
 
   // Voids the receipt (manager, with reason). The position is not received any more: the typed
   // "Received in warehouse" date it replaced comes back, the stock line is voided, and what the
-  // receipt still owed the shipment is cancelled; a shipment already updated is NOT changed back (logged).
+  // receipt still owed the shipment is cancelled. A day it already gave the shipment is taken back by
+  // the gate (voidTakeBack.service) - unless that day is the typed one the position has again, which
+  // stays (sent again when the receipt wrote another).
   async voidReceipt(id: string, companyId: string, userId: string, role: string, reason: string): Promise<{ movement: GateMovementItem; notice: string }> {
     if (!isManager(role)) throw APIError.permissionDenied("Only a manager can do this");
     const why = (reason ?? "").trim();

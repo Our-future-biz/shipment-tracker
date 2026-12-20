@@ -1420,7 +1420,9 @@ class ContainerService {
 
   // Voids the tally of a house (manager, with reason). A tick-off is undone: the house is not
   // received any more (its received date set by the tally is cleared) and what the tick still owed
-  // the shipment is cancelled; a shipment already updated is NOT changed back (logged).
+  // the shipment is cancelled. A day it already gave the shipment is taken back by the gate
+  // (voidTakeBack.service) - unless that day is the typed one the house has again, which stays (sent
+  // again when the tick wrote another).
   async voidTally(id: string, companyId: string, userId: string, role: string, movementId: string, reason: string) {
     if (!isManager(role)) throw APIError.permissionDenied(MANAGERS_ONLY);
     const why = needReason(reason, "void a tally");
