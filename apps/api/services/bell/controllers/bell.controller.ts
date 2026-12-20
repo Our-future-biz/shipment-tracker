@@ -1,4 +1,5 @@
 import { api, type Query } from "encore.dev/api";
+import { requireRole } from "../../../lib/rbac";
 import type { BellPart } from "../interfaces/interfaces";
 import { bellService } from "../services/bell.service";
 
@@ -17,5 +18,5 @@ interface BellReadResponse {
  */
 export const bellRead = api(
   { expose: true, auth: true, method: "GET", path: "/bell" },
-  async ({ parts }: BellReadRequest): Promise<BellReadResponse> => ({ parts: await bellService.read(parts) }),
+  async ({ parts }: BellReadRequest): Promise<BellReadResponse> => ({ parts: await bellService.read(parts, requireRole()) }),
 );
