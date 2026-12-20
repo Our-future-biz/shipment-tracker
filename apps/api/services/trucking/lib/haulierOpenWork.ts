@@ -1,6 +1,7 @@
 import type { HaulierInvoiceKind, HaulierInvoiceStatus } from "../interfaces/haulierInvoice.interfaces";
 
-// What a haulier still owes us or is owed in Trucking, for the Customer Database's delete (mock test TRC-1496). Pure.
+// What a haulier still owes us or is owed in Trucking, for the Customer Database's delete (mock test TRC-1496), and
+// which of its orders run, for what a block lets go on. Pure.
 
 /** A haulier invoice or credit note as the open-work count reads it. */
 export interface OpenWorkInvoice {
@@ -8,6 +9,16 @@ export interface OpenWorkInvoice {
   status: HaulierInvoiceStatus;
   paidOn: string | null;
   approvedAt: Date | null;
+}
+
+/**
+ * Whether an order sent to the haulier is running work: it confirmed it, or took the goods all the same and did not say
+ * no (an FTL pick-up stamped, `pickedUp`; a run that left). A block lets running work go on and stops new work (Council
+ * Outlay 16, D25 (c)): an order sent and never confirmed is new work. The rule of haulierOpenWork.repository
+ * hasRunningOrder, which asks besides that the order is not finished.
+ */
+export function orderRunning(trip: { orderSentAt: Date | null; confirmedAt: Date | null; rejectedAt: Date | null; departedAt: Date | null }, pickedUp: boolean): boolean {
+  return !!trip.orderSentAt && (!!trip.confirmedAt || (!trip.rejectedAt && (!!trip.departedAt || pickedUp)));
 }
 
 /**

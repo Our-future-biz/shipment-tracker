@@ -655,6 +655,18 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     await expect(ltlService.notLoaded(user, trip.id, legOf(a.id, "PICKUP").id, "Left behind")).rejects.toThrow("a manager voids that stamp first");
   });
 
+  it("a blocked haulier's run that it confirmed goes out again and prints; one it never confirmed does not (Council Outlay 16, D25 (c))", async () => {
+    const a = await ltl();
+    const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    vi.mocked(haulierService.get).mockImplementation(async () => haulier(HAULIER, "Bravo", { status: "blocked", issues: [{ code: "blocked", severity: "block", message: "Blocked: claims" }] }));
+    const again = () => transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    await expect(again()).rejects.toThrow("Bravo cannot be used: Blocked: claims");
+    store.trips.find((t) => t.id === trip.id)!.confirmedAt = new Date();
+    await expect(again()).resolves.toMatchObject({ recordedOnly: true });
+    await expect(transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" })).resolves.toMatchObject({ contentType: "application/pdf" });
+  });
+
   it("a run a blocked haulier had not confirmed leaves only on a manager's stamp, which the audit line counts (Council Outlay 16, D25 (c))", async () => {
     const a = await ltl();
     const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));

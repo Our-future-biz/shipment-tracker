@@ -424,6 +424,28 @@ describe("transport order: the gates", () => {
     vi.mocked(haulierService.get).mockResolvedValue(haulier({ status: "blocked", issues: [{ code: "blocked", severity: "block", message: "Blocked: unpaid claims" }] }));
     await expect(transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "cs" })).rejects.toMatchObject({ message: "Bravo Trans s.r.o. cannot be used: Blocked: unpaid claims" });
   });
+
+  it("goes out again to a blocked haulier whose order runs - confirmed, or picked up all the same - once it changed; one it never confirmed does not (Council Outlay 16, D25 (c))", async () => {
+    const { trip, c } = await planned();
+    vi.mocked(haulierService.get).mockResolvedValue(haulier({ status: "blocked", issues: [{ code: "blocked", severity: "block", message: "Blocked (quality): late twice" }] }));
+    const send = () => transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    const refused = { code: "failed_precondition", message: "Bravo Trans s.r.o. cannot be used: Blocked (quality): late twice" };
+    await expect(send()).rejects.toMatchObject(refused);
+    // Sent before the block and never confirmed: new work.
+    Object.assign(store.trips[0]!, { orderSentAt: new Date("2026-10-15T08:00:00Z"), status: "ORDERED", orderChangedAt: new Date("2026-10-15T08:10:00Z"), orderChanges: ["load"] });
+    await expect(send()).rejects.toMatchObject(refused);
+    // Picked up by a manager's stamp without the Confirm, then turned round (return to sender): the changed order reaches the driver.
+    const row = store.consignments.find((x) => x.id === c.id)!;
+    Object.assign(row, { pickedUpAt: new Date("2026-10-15T09:00:00Z"), status: "PICKED_UP" });
+    Object.assign(store.trips[0]!, { orderChangedAt: new Date("2026-10-15T09:30:00Z"), orderChanges: ["unloading place"] });
+    await expect(transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" })).resolves.toMatchObject({ contentType: "application/pdf" });
+    await expect(send()).resolves.toMatchObject({ recordedOnly: true });
+    expect(store.trips[0]).toMatchObject({ orderChangedAt: null, orderChanges: [] });
+    // Confirmed and changed before the pick-up: the same.
+    Object.assign(row, { pickedUpAt: null, status: "CONFIRMED" });
+    Object.assign(store.trips[0]!, { confirmedAt: new Date("2026-10-15T08:30:00Z"), orderChangedAt: new Date("2026-10-15T09:40:00Z"), orderChanges: ["load"] });
+    await expect(send()).resolves.toMatchObject({ recordedOnly: true });
+  });
 });
 
 describe("transport order: send and confirm", () => {

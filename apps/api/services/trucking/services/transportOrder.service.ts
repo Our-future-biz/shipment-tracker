@@ -10,7 +10,7 @@ import { legRepository } from "../repositories/leg.repository";
 import { appendEvent, listEvents } from "../repositories/event.repository";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
 import type { StoredOrderCopy, TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
-import type { DocLanguageCode, FileDownload, LegKind, TripDetail, TruckingSettings } from "../interfaces/interfaces";
+import type { DocLanguageCode, FileDownload, HaulierIssue, LegKind, TripDetail, TruckingSettings } from "../interfaces/interfaces";
 import type { DocParty } from "../lib/documentTypes";
 import type { Actor } from "../../../lib/rbac";
 import { emailConfigured, sendMail, type MailResult } from "../../../lib/email";
@@ -33,6 +33,7 @@ import { factsOf, moneyOf } from "../lib/consignmentView";
 import { cmrDoc, EMPTY_PARTY, platesText, printedUnloadBy, transportOrderDoc, type OrderTerms } from "../lib/truckingDocs";
 import { asQuoteCompanyDetails, haulierParty, ourCompanyParty, type IssuerProfile, type QuoteCompanyDetails } from "../lib/truckingParties";
 import { haulierLinkUrl, linkExpiry, newToken } from "../lib/haulierToken";
+import { orderRunning } from "../lib/haulierOpenWork";
 import { formatDay } from "../lib/format";
 import { buildTransportOrderPdf } from "../lib/transportOrderPdf";
 import { buildCmrPdf } from "../lib/cmrPdf";
@@ -254,6 +255,15 @@ export async function haulierOf(companyId: string, haulierId: string, as?: CallA
   };
 }
 
+/**
+ * What stops the haulier's transport order from going out or being printed: every block issue, but a manager's block
+ * not on an order that runs (confirmed, or goods taken all the same; lib/haulierOpenWork orderRunning). A block stops
+ * new work only (Council Outlay 16, D25 (c)): an order changed after the pick-up (a return to the sender) still reaches
+ * the truck that holds the goods. A first send, or one never confirmed, is refused for it.
+ */
+const blockIssuesFor = (issues: readonly HaulierIssue[], running: boolean): string[] =>
+  issues.filter((i) => i.severity === "block" && !(running && i.code === "blocked")).map((i) => i.message);
+
 /** How often a haulier's download of the same order on the same place is written to the history. */
 const DOWNLOAD_LOGGED_EVERY_MS = 60 * 60_000;
 
@@ -288,7 +298,7 @@ class TransportOrderService {
       marginApproved: money.marginApproved,
       marginRefusal: money.marginRefused ? c.marginRefusal : null,
       haulierName: trip.haulierName,
-      haulierBlockIssues: haulier.detail.issues.filter((i) => i.severity === "block").map((i) => i.message),
+      haulierBlockIssues: blockIssuesFor(haulier.detail.issues, orderRunning(trip, !!c.pickedUpAt)),
       adr,
     });
     if (refusal) throw APIError.failedPrecondition(refusal);
@@ -599,7 +609,7 @@ class TransportOrderService {
 
   // An LTL trip, its legs in stop order with their consignments, and whether its transport order
   // may go out: not cancelled, with legs, no consignment below the floor without approval, the
-  // haulier not blocked.
+  // haulier not blocked (a run it confirmed or that left goes on: blockIssuesFor).
   private async readyLtl(actor: Actor, tripId: string) {
     const companyId = actor.companyID;
     const trip = await tripService.load(companyId, tripId);
@@ -625,7 +635,8 @@ class TransportOrderService {
       marginApproved: false,
       marginRefusal: low && moneyFor(low).marginRefused ? low.marginRefusal : null,
       haulierName: trip.haulierName,
-      haulierBlockIssues: haulier.detail.issues.filter((i) => i.severity === "block").map((i) => i.message),
+      // A run's goods count as taken once it left (haulierOpenWork.repository hasRunningOrder).
+      haulierBlockIssues: blockIssuesFor(haulier.detail.issues, orderRunning(trip, false)),
       adr: dangerous ? { ltl: true, haulierAdrCapable: false, documentOnFile: false, safetyAdviserNamed: false } : null,
     });
     const named = trip.cancelledAt ? null : (low ?? (dangerous && refusal?.startsWith("Dangerous goods") ? dangerous : null));
