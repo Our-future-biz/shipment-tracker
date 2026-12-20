@@ -375,16 +375,18 @@ class ReportsRepository {
 
   /**
    * What each haulier cost on the period's delivered consignments, and the destinations with `least` deliveries or more
-   * that one haulier drove alone (full truck and LTL apart), in one read of the cost parts (Owl Council 4, K32).
+   * that one haulier delivered alone (full truck and LTL apart), in one read of the cost parts (Owl Council 4, K32). A
+   * destination's haulier is the one of each consignment's delivering leg (last_leg): an LTL consignment's pick-up run
+   * and line haul are other hauliers' work, not a second haulier serving that destination.
    */
   async haulierSpend(q: ReportScope, least: number): Promise<{ spend: { haulierId: string; haulierName: string; costCzk: number }[]; lanes: { scope: TariffScope; postcode: string; haulierId: string; haulierName: string; deliveries: number }[] }> {
     const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor, q.acceptedClaims, q.eurRates)}
       SELECT 'spend' AS what, haulier_id::text AS haulier_id, max(haulier_name) AS haulier_name, sum(coalesce(real_czk, est_czk)) AS n, '' AS scope, '' AS postcode
       FROM p WHERE haulier_id IS NOT NULL GROUP BY haulier_id HAVING sum(coalesce(real_czk, est_czk)) > 0
       UNION ALL
-      SELECT 'lane', min(p.haulier_id::text), max(p.haulier_name), count(DISTINCT dc.id), dc.scope, replace(dc.to_pc, ' ', '')
-      FROM p JOIN dc ON dc.id = p.consignment_id WHERE p.haulier_id IS NOT NULL AND dc.to_pc <> ''
-      GROUP BY dc.scope, replace(dc.to_pc, ' ', '') HAVING count(DISTINCT p.haulier_id) = 1 AND count(DISTINCT dc.id) >= ${least}`);
+      SELECT 'lane', min(l.haulier_id::text), max(l.haulier_name), count(DISTINCT dc.id), dc.scope, replace(dc.to_pc, ' ', '')
+      FROM last_leg l JOIN dc ON dc.id = l.consignment_id WHERE l.haulier_id IS NOT NULL AND dc.to_pc <> ''
+      GROUP BY dc.scope, replace(dc.to_pc, ' ', '') HAVING count(DISTINCT l.haulier_id) = 1 AND count(DISTINCT dc.id) >= ${least}`);
     const of = (what: string) => out.filter((r) => r.what === what);
     const haulier = (r: Record<string, unknown>) => ({ haulierId: String(r.haulier_id), haulierName: s(r.haulier_name) ?? "" });
     return {

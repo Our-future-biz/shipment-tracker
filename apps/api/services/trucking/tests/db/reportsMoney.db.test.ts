@@ -145,4 +145,22 @@ describe("dependence on one haulier (Owl Council 4, K32)", () => {
     ]);
     expect(lanes).toEqual([{ scope: "FTL", postcode: "60200", haulierId: bravo, haulierName: "Bravo", deliveries: 3 }]);
   });
+
+  it("counts an LTL destination by the haulier that delivered it, not by its pick-up run or line haul (review of system-29)", async () => {
+    const [company, pickup, linehaul, delivery, other] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    const run = (kind: "PICKUP_RUN" | "LINEHAUL" | "DELIVERY_RUN", haulierCustomerId: string, haulierName: string) => trip(company, { kind, status: "DONE", haulierCustomerId, haulierName });
+    const [p, l, d, o] = [await run("PICKUP_RUN", pickup, "Pick"), await run("LINEHAUL", linehaul, "Line"), await run("DELIVERY_RUN", delivery, "Delta"), await run("DELIVERY_RUN", other, "Omega")];
+    const ltl = async (postcode: string, legs: { kind: "PICKUP" | "LINEHAUL" | "DELIVERY"; tripId: string }[]) => {
+      const c = await consignment(company, { scope: "LTL", delivery: { ...stopOf("DELIVERY"), postcode } });
+      await db.insert(truckingLegTable).values(legs.map((leg, i) => ({ companyId: company, consignmentId: c.id, tripId: leg.tripId, kind: leg.kind, seq: i + 1, status: "DONE" as const })));
+    };
+    // 602 00: picked up by Pick, one through Line, all three delivered by Delta.
+    await ltl("602 00", [{ kind: "PICKUP", tripId: p.id }, { kind: "DELIVERY", tripId: d.id }]);
+    await ltl("60200", [{ kind: "PICKUP", tripId: p.id }, { kind: "DELIVERY", tripId: d.id }]);
+    await ltl("60200", [{ kind: "PICKUP", tripId: p.id }, { kind: "LINEHAUL", tripId: l.id }, { kind: "DELIVERY", tripId: d.id }]);
+    // 700 30: delivered by two hauliers - not one haulier's destination.
+    for (const by of [d, d, o]) await ltl("70030", [{ kind: "PICKUP", tripId: p.id }, { kind: "DELIVERY", tripId: by.id }]);
+    const { lanes } = await reportsRepository.haulierSpend(scope(company), 3);
+    expect(lanes).toEqual([{ scope: "LTL", postcode: "60200", haulierId: delivery, haulierName: "Delta", deliveries: 3 }]);
+  });
 });
