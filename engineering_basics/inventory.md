@@ -10,7 +10,7 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 | Databases | 13 |
 | Tables | 193 |
 | Migrations | 39 |
-| Endpoints the web can call (`expose: true`) | 832 |
+| Endpoints the web can call (`expose: true`) | 833 |
 | …of which public (`auth` not `true`) | 31 |
 | Internal endpoints (`expose: false`) | 158 |
 | Pub/Sub topics | 6 |
@@ -39,7 +39,7 @@ Every service registers a guard that runs before each endpoint the web can call.
 | `sales` | `sales` | `warehouseRoleGuard`, `badIdGuard` | 19 / 0 | 3 | 1 |
 | `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 190 / 55 | 42 | 7 |
 | `tariffs` | `tariffs` | `warehouseRoleGuard` | 39 / 2 | 10 | 1 |
-| `trucking` | `trucking` | `warehouseRoleGuard` | 149 / 22 | 38 | 19 |
+| `trucking` | `trucking` | `warehouseRoleGuard` | 150 / 22 | 38 | 19 |
 | `warehouse` | `warehouse` | `own middleware (inline)` | 135 / 14 | 23 | 3 |
 
 ## Roles
