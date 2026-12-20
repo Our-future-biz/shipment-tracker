@@ -9,6 +9,9 @@ import { truckingEventTable } from "../../schemas/truckingEvent.schema";
 
 type Event = [kind: TruckingEventInput["kind"], payload?: object];
 const EARLIER = new Date(Date.now() - 3 * 86_400_000).toISOString();
+// An ordinary stamp's time: an hour after the file loads, so never on a day before its event's own time (the database's
+// now, taken later) - also when Prague's midnight falls between the two.
+const LATER = new Date(Date.now() + 3_600_000).toISOString();
 const set = (after: string) => ({ before: null, after });
 const COUNTED: Record<TruckingEventAuditKey, Event[]> = {
   margin_approved: [["margin_approved"]],
@@ -69,7 +72,7 @@ const ORDINARY: Event[] = [
   ["portal_login"],
   ["exception_decided", { facts: { decision: "ABSORB", amount: 0 } }],
   ["profile_updated", { changes: { note: { before: "a", after: "b" } } }],
-  ["stamp_set", { facts: { kind: "delivered" }, changes: { delivered: set(new Date().toISOString()) } }],
+  ["stamp_set", { facts: { kind: "delivered" }, changes: { delivered: set(LATER) } }],
 ];
 const KEYS = Object.keys(COUNTED) as TruckingEventAuditKey[];
 
