@@ -158,13 +158,13 @@ export function haulierChip(h: Pick<PayableHaulier, "status" | "paidOn"> & Parti
   return { label: chip.label, tone: TRUCKING_TONE[chip.tone] ?? "slate", tip: `${chip.hint} (Trucking)` };
 }
 
-/** The warning marks from the Customer Database and the other invoices, in plain words (D14). */
 /**
  * The accepted claims taken off a haulier invoice's expected cost, shown as "Claimed …" once it is approved: before that
  * nothing was settled with them yet, and the invoice may still be changed or rejected.
  */
 export const claimedOff = (h: Pick<PayableHaulier, "status" | "claimed">): number => (h.status === "APPROVED" && h.claimed > 0 ? h.claimed : 0);
 
+/** The warning marks from the Customer Database and the other invoices, in plain words (D14). */
 export const MARK_CHIPS: Record<PayableMark, Chip> = {
   not_linked: { label: "Not linked", tone: "amber", tip: "The supplier is only typed: link it to a company of the Customer Database before it is approved" },
   vat_unreliable: { label: "Unreliable VAT payer", tone: "red", tip: "The VAT register lists the supplier as an unreliable payer: a Czech VAT payer's invoice can't be approved" },
