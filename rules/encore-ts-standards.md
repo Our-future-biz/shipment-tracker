@@ -281,7 +281,9 @@ export const noteService = new NoteService();
 
 - Every tenant table spreads `tenantColumns`, which gives `company_id uuid NOT NULL`. There is no
   cross-database foreign key; the application enforces it. The table gets a `tenantIndex`, an
-  index on `(company_id, created_at)`.
+  index on `(company_id, created_at)`. A table that has another index leading with `company_id`
+  which serves every query the `tenantIndex` would leaves it out, and its schema says so
+  (Trucking's append-only `trucking_event`, read by `(company_id, at DESC)`).
 - **Every query on a tenant table filters by `companyId`**, including custom repository methods,
   counts, updates and deletes.
 - `companyId` always comes from `getAuthData().companyID`, never from the client. For a
@@ -371,6 +373,15 @@ export const customerNoteRepository = new CustomerNoteRepository();
 - Table and column names are snake_case. Table names are singular (`customer`, `customer_note`).
 - Spread `defaultTableColumns` (`id` uuid, `created_at`, `updated_at`, `deleted_at`, all
   timestamptz) and, for tenant tables, `tenantColumns`. Rows are soft-deleted (`deleted_at`).
+- The one exception: a table the app keeps for itself, whose rows are written by the app (a job's
+  run, a counter) and never edited or deleted by a person, is keyed by what it is about - its
+  natural key as the primary key - and leaves out the default columns, which would mean nothing
+  there. Its schema says it is a deliberate exception and why. For example Trucking's
+  `trucking_job_run` (the job), `trucking_job_miss` (the job and the company),
+  `trucking_vat_run` and `trucking_retention_run` (the company) and `trucking_rate_gap_day` (the
+  gap and the day). One that holds a company's rows still has `company_id`, and a request's
+  queries still filter by it; only a scheduled job and its watch read or write
+  `trucking_job_miss` across companies, and each company is told of its own rows only.
 - Indexes and constraints go in the array form `(table) => [...]`: `defaultTableIndexes(...)`,
   which adds nothing on tenant tables, `tenantIndex(...)`, and named `index`, `uniqueIndex` and
   `check`. A closed set of values is a `CHECK` constraint plus `$type<Union>()` on the column.
