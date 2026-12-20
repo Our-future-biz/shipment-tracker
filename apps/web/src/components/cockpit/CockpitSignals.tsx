@@ -6,7 +6,7 @@ import { Tooltip } from "antd";
 import { XIcon } from "@phosphor-icons/react";
 import { Pill } from "@/components/Pill";
 import { consignmentHref } from "@/lib/truckingLinks";
-import { BTN, HINT, LABEL_TEXT } from "@/styles/ui";
+import { BTN, BTN_WRAPS, HINT, LABEL_TEXT } from "@/styles/ui";
 import { showingLabel, tagsShown, type CockpitSignalFamily } from "./signals";
 
 // What the managers' cockpits with signal tiles draw alike (Shipments → Managers and its Money tab,
@@ -64,7 +64,7 @@ export const tagList = (r: { tags: readonly RowTag[] }, signal: CockpitSignalFam
 
 // The tiles' box is the app's button, as CockpitTiles draws its own; a signal tile that is on
 // wears the colours of a chip that is on (CHIP_ON). On a phone a long one wraps instead of running off the screen.
-const SIGNAL_TILE = `${BTN} max-w-full !h-auto min-h-8 !whitespace-normal text-left !text-slate-700 hover:!text-slate-900`;
+const SIGNAL_TILE = `${BTN} ${BTN_WRAPS} !text-slate-700 hover:!text-slate-900`;
 const SIGNAL_TILE_ON = "!border-indigo-500 !bg-indigo-50 hover:!bg-indigo-50";
 
 interface SignalTileProps {

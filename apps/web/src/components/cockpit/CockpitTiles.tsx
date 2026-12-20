@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Tooltip } from "antd";
-import { BTN } from "@/styles/ui";
+import { BTN, BTN_WRAPS } from "@/styles/ui";
 
 // The tile row on top of a managers' cockpit: one figure per tile ("Open quotes: 12"), red when
 // the tile is a danger and counts something. A tile leads to the list behind its figure, or is
@@ -29,14 +29,11 @@ export interface CockpitTileLook {
   plain: string;
 }
 
-/** On a phone a long tile wraps instead of running off the screen. */
-const WRAPS = "max-w-full !h-auto min-h-8 !whitespace-normal text-left";
-
 /** The look of Sales → Managers, the app's button: what a new page takes. */
 const COCKPIT_TILE_LOOK: CockpitTileLook = {
-  link: `${BTN} ${WRAPS} !text-slate-700 hover:!text-slate-900`,
+  link: `${BTN} ${BTN_WRAPS} !text-slate-700 hover:!text-slate-900`,
   // The same box without what says "click me".
-  plain: `${BTN} ${WRAPS} !text-slate-700 !cursor-default hover:!bg-white`,
+  plain: `${BTN} ${BTN_WRAPS} !text-slate-700 !cursor-default hover:!bg-white`,
 };
 
 /**

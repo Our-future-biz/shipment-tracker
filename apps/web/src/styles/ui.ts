@@ -91,6 +91,8 @@ export const BTN_DANGER = `${BTN_BASE} border border-transparent bg-red-600 text
 export const BTN_GHOST = `${BTN_BASE} border border-transparent bg-transparent text-slate-700 hover:bg-slate-100 hover:text-slate-900`;
 /** The smaller size of any button above: add after it. */
 export const BTN_SM = "!h-7 !px-2.5 !text-[12px]";
+/** Add after a button whose words may be long (a cockpit tile): on a phone it wraps instead of running off the screen. */
+export const BTN_WRAPS = "max-w-full !h-auto min-h-8 !whitespace-normal text-left";
 /** A button in a card's title bar (Add row, Tell the customer, Close…): BTN, small, lifted. */
 export const BTN_BAR = `${BTN} ${BTN_SM} shadow-sm`;
 /** The card's main action in its title bar (Save, Record an event, Confirm): BTN_PRIMARY, small. */
