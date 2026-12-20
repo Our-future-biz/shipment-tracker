@@ -474,6 +474,21 @@ describe("approval with the certificates (Owl Council 3, D17, H5)", () => {
     expect(w!.refusalFor({ userId: "someone-else", role: "manager" })).toBeNull();
   });
 
+  it("lists what an approval waits for first by the rule the Approvals tab and the Cockpit's Not ready to approve go by", async () => {
+    repo.preparationEventsOf.mockResolvedValue([]);
+    const ready = record({ customerId: H2, vetted: null, approvedAt: null, approvedBy: null, approvedByUserId: null });
+    repo.listWithLaneCounts.mockResolvedValue([{ profile: prepared(), laneCount: 0 }, { profile: ready, laneCount: 0 }]);
+    const waiting = await haulierService.waitingForApproval(C);
+    const list = await haulierService.list(C, {});
+    expect(waiting).toHaveLength(2);
+    for (const w of waiting) expect(list.find((h) => h.customerId === w.customerId)!.approvalWaitsFor).toBe(w.missing);
+    expect(list.find((h) => h.customerId === H)!.approvalWaitsFor).toMatch(/the insurance certificate/);
+    expect(list.find((h) => h.customerId === H2)!.approvalWaitsFor).toBeNull();
+    // An approved haulier waits for nothing.
+    repo.listWithLaneCounts.mockResolvedValue([{ profile: record(), laneCount: 0 }]);
+    expect((await haulierService.list(C, {})).map((h) => h.approvalWaitsFor)).toEqual([null, null]);
+  });
+
   it("a new one is screened first, on the page and by the server; one approved before is not stopped for it (Owl Council 4, F11)", async () => {
     repo.preparationEventsOf.mockResolvedValue([]);
     vi.mocked(customers._internalScreeningOf).mockResolvedValue({ parties: [] });

@@ -282,6 +282,11 @@ export interface HaulierListItem {
   ratingReason: string;
   /** False when the Customer Database has it "Not in use": left out where a haulier is picked, still listed (D16). */
   inUse: boolean;
+  /**
+   * Waiting for a manager's approval, what it needs first (a paper, the sanctions screening), as the Approvals tab says
+   * it; null when nothing waits, or a manager can answer it now. The Cockpit counts these as "Not ready to approve".
+   */
+  approvalWaitsFor: string | null;
 }
 
 export interface HaulierDetail {

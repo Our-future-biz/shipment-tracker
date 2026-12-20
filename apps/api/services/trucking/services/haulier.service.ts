@@ -272,6 +272,17 @@ function withIdentityChange(profile: HaulierProfile, company: { dic?: string | n
   return { ...profile, pendingApproval: [...profile.pendingApproval, says] };
 }
 
+/** Whether a profile waits for a manager's approval: never approved, or changed since. */
+const waitsForApproval = (profile: HaulierProfile): boolean => !profile.vetted || profile.pendingApproval.length > 0;
+
+/**
+ * What a profile waiting for a manager's approval needs first (a paper, the sanctions screening of a new one), or null
+ * when a manager can answer it now. One rule for the Approvals tab, the Cockpit's "Not ready to approve" and the
+ * Hauliers list's chip of the same name.
+ */
+const approvalWaitsFor = (profile: HaulierProfile, screening: ScreeningRead | undefined): string | null =>
+  approvalRefusal(profile) ?? renewalRefusal(profile, profile.pendingApproval) ?? (profile.vetted ? null : newHaulierScreeningRefusal(screening));
+
 /** A haulier that waits for a manager, as waitingForApproval says it. */
 export interface HaulierWaiting {
   customerId: string;
@@ -347,6 +358,8 @@ class HaulierService {
         rating: h.rating,
         ratingReason: h.ratingReason,
         inUse: h.inUse,
+        // As waitingForApproval: only a haulier in use waits for a manager.
+        approvalWaitsFor: profile && h.inUse && waitsForApproval(profile) ? approvalWaitsFor(profile, screenings.get(h.id)) : null,
       };
     });
     return items
@@ -598,7 +611,7 @@ class HaulierService {
       const stored = byCustomer.get(h.id);
       if (!stored || !h.inUse) return [];
       const profile = withIdentityChange(toProfile({ profile: stored, lanes: [] }, false), h);
-      return !profile.vetted || profile.pendingApproval.length ? [{ company: h, stored, profile }] : [];
+      return waitsForApproval(profile) ? [{ company: h, stored, profile }] : [];
     });
     const events = await haulierRepository.preparationEventsOf(companyId, waiting.map((w) => w.company.id));
     const screenings = await screeningsOf(waiting.filter((w) => !w.profile.vetted).map((w) => w.company.id));
@@ -612,7 +625,7 @@ class HaulierService {
         name: company.companyName,
         isNew: !profile.vetted,
         changed: profile.pendingApproval,
-        missing: approvalRefusal(profile) ?? renewalRefusal(profile, profile.pendingApproval) ?? (profile.vetted ? null : newHaulierScreeningRefusal(screenings.get(company.id))),
+        missing: approvalWaitsFor(profile, screenings.get(company.id)),
         preparers: [...preparers],
         since: first ? first.at.toISOString() : null,
         refusalFor: (p) => selfApprovalRefusal(p.role, p.userId, preparers),

@@ -72,8 +72,18 @@ describe("quick filters", () => {
     rating: null,
     ratingReason: "",
     inUse: true,
+    approvalWaitsFor: null,
   };
   const chip = (id: string) => HAULIER_CHIPS.find((c) => c.id === id)!;
+
+  // The Cockpit's "Not ready to approve N" opens this chip: it lists exactly those N, not every one waiting.
+  it("list who waits for a manager's approval but needs a paper or the screening first, as the server says", () => {
+    const today = "2026-10-15";
+    const waits = [issue("not_approved", "block")];
+    expect(chip("notReady").match({ ...base, issues: waits, approvalWaitsFor: "Before a manager approves the haulier: the insurance certificate" }, today)).toBe(true);
+    expect(chip("notReady").match({ ...base, issues: waits }, today)).toBe(false);
+    expect(chip("waiting").match({ ...base, issues: waits }, today)).toBe(true);
+  });
 
   it("match what their label says", () => {
     expect(chip("attention").match({ ...base, status: "warning" }, "2026-10-15")).toBe(true);

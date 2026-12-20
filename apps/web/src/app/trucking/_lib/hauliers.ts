@@ -76,7 +76,7 @@ export function expiresWithin(date: string | null | undefined, today: string, da
 }
 
 /** Quick filters of the Hauliers tab. */
-export type HaulierChipId = "attention" | "waiting" | "notScreened" | "blocked" | "expiring" | "adr" | "noProfile";
+export type HaulierChipId = "attention" | "waiting" | "notReady" | "notScreened" | "blocked" | "expiring" | "adr" | "noProfile";
 
 const hasIssue = (h: interfaces.HaulierListItem, code: interfaces.HaulierIssueCode) => h.issues.some((i) => i.code === code);
 
@@ -88,6 +88,13 @@ export const HAULIER_CHIPS: { id: HaulierChipId; label: string; hint: string; da
     label: "Waiting for approval",
     hint: "A profile, or a change to one, that a manager has not approved",
     match: (h) => hasIssue(h, "pending_approval") || (h.hasProfile && hasIssue(h, "not_approved")),
+  },
+  // The Cockpit's "Not ready to approve" counts by the same rule, worked out on the server (apps/api haulier.service approvalWaitsFor).
+  {
+    id: "notReady",
+    label: "Not ready to approve",
+    hint: "Waits for a manager's approval, but a paper or the sanctions screening is missing first",
+    match: (h) => !!h.approvalWaitsFor,
   },
   {
     id: "notScreened",
