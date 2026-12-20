@@ -634,7 +634,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
               ? `${formatMoney(inv.totalGross, inv.currency)} given back by ${inv.haulierName}: the day it was paid back, or taken off a payment to the haulier. Your name and the time are kept.`
               : `${formatMoney(inv.totalGross, inv.currency)} to ${inv.haulierName} — the day the payment went. Your name and the time are kept. A payment is also read back from the bank: Finance → Accounts Receivable → Bank statements.`}
           </p>
-          {credit && inv.creditsInvoice && <CreditSettleHint invoiceId={inv.creditsInvoice.id} />}
+          {credit && inv.creditsInvoice && <CreditSettleHint invoice={inv.creditsInvoice} />}
           <DatePicker
             aria-label="Paid on"
             format="DD.MM.YYYY"

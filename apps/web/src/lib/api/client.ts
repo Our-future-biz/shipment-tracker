@@ -23590,11 +23590,14 @@ export namespace interfaces {
         kind: HaulierInvoiceKind
 
         /**
-         * A credit note's invoice; null for an invoice
+         * A credit note's invoice; null for an invoice. With where it stands: its stored status and the day it was paid (null:
+         * not paid). Status null where it was not read (a job's list of haulier invoices, which does not show it).
          */
         creditsInvoice: {
             id: string
             invoiceNumber: string
+            status: HaulierInvoiceStatus | null
+            paidOn: string | null
         } | null
 
         /**
@@ -25428,6 +25431,12 @@ export namespace interfaces {
          * The trip's haulier, or the partner of a partner delivery
          */
         haulierCustomerId: string | null
+
+        /**
+         * That haulier's name: the trip's, or the partner's from the Customer Database. Null with no haulier, or when the
+         * partner's name could not be read (the page says so).
+         */
+        haulierName: string | null
 
         /**
          * The partner's depot (a Customer Database site) of a partner delivery; null = our warehouse

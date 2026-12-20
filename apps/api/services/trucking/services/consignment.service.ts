@@ -117,7 +117,7 @@ import { departmentPlan, isInternalDepartment, ROAD_DEPARTMENT, type DepartmentP
 import { avizacePending, exceptionItem, exceptionLineText, podMissing } from "../lib/avizaceRules";
 import { exceptionNoticeOf } from "../lib/exceptionNotice";
 import { cleanLtlChoice, hubPlace, LEG_SEQ, legEnds, legKindsFor, ltlPromise, ltlStampRefusal, ltlStatus, type LtlChoice, hubIsSet } from "../lib/ltlRules";
-import { ltlFactsOf, ltlLegsOf } from "../lib/ltlView";
+import { ltlFactsOf, ltlLegsOf, partnerIdsOf } from "../lib/ltlView";
 import { isPriced, promise, roundToStep, showPostcode } from "../lib/rateEngine";
 import { fuelLabel } from "../../../lib/roadLines";
 import { fuelRepriced } from "../lib/fuelAtBooking";
@@ -580,7 +580,7 @@ class ConsignmentService {
       this.holidaysAround(actor.companyID, today()),
     ]);
     const legs = ltl?.legs ?? [];
-    const tripRefs = new Map([...(ltl?.tripOf.values() ?? [])].map((t) => [t.id, t.ref]));
+    const legTrips = new Map([...(ltl?.tripOf.values() ?? [])].map((t) => [t.id, { ref: t.ref, haulierName: t.haulierName }]));
     const shownTrip = ltl ? currentTrip(c.id, legs, ltl.tripOf) : trip;
     // The customer's and the haulier's sanctions screening, before the pick-up (Owl Council 3, C7).
     const liveShown = shownTrip && !shownTrip.cancelledAt ? shownTrip : null;
@@ -589,13 +589,14 @@ class ConsignmentService {
     const screening = screened ? { customer: screened.get(c.customerId), haulier: liveShown ? screened.get(liveShown.haulierCustomerId) : undefined, haulierName: liveShown?.haulierName ?? "" } : undefined;
     // What the New exception and Decide dialogs ask, by the rules the exceptions are recorded and decided by: worked out
     // here, with the page they open from.
-    const [noShow, shownExceptions, more, internalPrice] = await Promise.all([
+    const [noShow, shownExceptions, more, internalPrice, partners] = await Promise.all([
       noShowChoice(actor.companyID, c),
       Promise.all(
         exceptions.map(async (e) => ({ ...exceptionItem(e), claimAgainst: e.decision === "PENDING" && !e.closedAt ? await claimAgainstShown(actor.companyID, c, e) : null })),
       ),
       this.bookingMoney(actor.companyID, [c], legs, ltl?.tripOf ?? new Map()),
       this.internalPrice(c),
+      this.partnerNamesOn(c, legs),
     ]);
     const money = moneyOf(c, shownTrip, settings.marginFloor, legs, real, more);
     const facts = await signalFactsOf(actor.companyID, [c], () => shownTrip, { legs, tripOf: ltl?.tripOf ?? new Map() }, settings, holidays, () => marginWaits(money));
@@ -617,7 +618,7 @@ class ConsignmentService {
       today(),
       new Date(),
       legs,
-      tripRefs,
+      { trips: legTrips, partners },
       shownExceptions,
       warehouseExceptions,
       real,
@@ -1584,6 +1585,21 @@ class ConsignmentService {
     const before = await tripIds();
     await lockTripCargo(tx, companyId, before, wholeJob ? { shipmentId: c.shipmentId } : { consignmentIds: [c.id] });
     return (await tripIds()).every((id) => before.includes(id));
+  }
+
+  /**
+   * The names of the delivery partners an LTL consignment's page shows on its legs, read with the page, so the browser
+   * asks nothing more for them. Null when the Customer Database does not answer (logged): the page says the name is not read.
+   */
+  private async partnerNamesOn(c: TruckingConsignmentRecord, legs: TruckingLegRecord[]): Promise<ReadonlyMap<string, string> | null> {
+    const ids = c.scope === "LTL" ? partnerIdsOf(ltlLegsOf(c.id, legs)) : [];
+    if (!ids.length) return NO_PARTNERS;
+    try {
+      return await haulierNames(ids);
+    } catch (err) {
+      log.warn(err, "trucking: the names of a consignment's delivery partners were not read for its page", { consignmentId: c.id });
+      return null;
+    }
   }
 
   /**

@@ -183,6 +183,15 @@ class HaulierInvoiceRepository {
     return rows.map((r) => ({ ...r, creditsInvoiceId: r.creditsInvoiceId! }));
   }
 
+  /** Where these invoices stand (the ones credit notes give back on): their stored status and the day they were paid. */
+  async standingOf(companyId: string, invoiceIds: string[]): Promise<{ id: string; status: HaulierInvoiceStatus; paidOn: string | null }[]> {
+    if (!invoiceIds.length) return [];
+    return db
+      .select({ id: i.id, status: i.status, paidOn: i.paidOn })
+      .from(i)
+      .where(and(eq(i.companyId, companyId), inArray(i.id, invoiceIds)));
+  }
+
   async insert(tx: Tx, values: NewTruckingHaulierInvoiceRecord, lines: LineValues[]): Promise<StoredInvoice> {
     const [invoice] = await tx.insert(i).values(values).returning();
     const rows = lines.length

@@ -39,8 +39,11 @@ export interface HaulierInvoice {
    * A credit note is never blocked by the VAT register (nothing is paid on it); approved, it lowers the real cost.
    */
   kind: HaulierInvoiceKind;
-  /** A credit note's invoice; null for an invoice */
-  creditsInvoice: { id: string; invoiceNumber: string } | null;
+  /**
+   * A credit note's invoice; null for an invoice. With where it stands: its stored status and the day it was paid (null:
+   * not paid). Status null where it was not read (a job's list of haulier invoices, which does not show it).
+   */
+  creditsInvoice: { id: string; invoiceNumber: string; status: HaulierInvoiceStatus | null; paidOn: string | null } | null;
   /** An invoice's credit notes that are not rejected, oldest first ([] for a credit note) */
   creditNotes: { id: string; invoiceNumber: string; status: HaulierInvoiceStatus; totalNet: number; currency: "CZK" | "EUR" }[];
   /** YYYY-MM-DD */

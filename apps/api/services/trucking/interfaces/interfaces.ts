@@ -1473,6 +1473,11 @@ export interface Leg {
   tripRef: string | null;
   /** The trip's haulier, or the partner of a partner delivery */
   haulierCustomerId: string | null;
+  /**
+   * That haulier's name: the trip's, or the partner's from the Customer Database. Null with no haulier, or when the
+   * partner's name could not be read (the page says so).
+   */
+  haulierName: string | null;
   /** The partner's depot (a Customer Database site) of a partner delivery; null = our warehouse */
   depotSiteId: string | null;
   /** A partner delivery's price (partner's BUY tariff, scope LTL, or an agreed price) */

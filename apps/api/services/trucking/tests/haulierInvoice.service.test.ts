@@ -196,6 +196,7 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
           .filter((i) => i.kind === "CREDIT_NOTE" && ids.includes(i.creditsInvoiceId as string) && i.status !== "REJECTED")
           .map((i) => ({ id: i.id, creditsInvoiceId: i.creditsInvoiceId, invoiceNumber: i.invoiceNumber, status: i.status, totalNet: i.totalNet, currency: i.currency })),
       ),
+      standingOf: vi.fn(async (_c: string, ids: string[]) => mem.invoices.filter((i) => ids.includes(i.id)).map((i) => ({ id: i.id, status: i.status, paidOn: i.paidOn ?? null }))),
       insert: vi.fn(async (_tx: unknown, values: Record<string, unknown>, lines: Record<string, unknown>[]) => {
         const invoice = { approvedAt: null, approvedBy: null, approvalReason: null, rejectedAt: null, fileName: null, fileStorageKey: null, ...values, id: randomUUID(), createdAt: new Date() } as unknown as InvRow;
         mem.invoices.push(invoice);
@@ -1664,6 +1665,16 @@ describe("credit notes (Owl Council 3, F4 · H4 · F7)", () => {
     // The note is entered: nothing more is to be entered.
     expect(shown.creditOwed).toEqual([]);
     await expect(haulierInvoiceService.markPaid(manager, inv.id, null)).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  it("says beside a credit note whether its invoice is approved and paid, so its page asks nothing more for it", async () => {
+    const inv = await approvedThenClaimed();
+    const cn = await haulierInvoiceService.createCreditNote(user, inv.id, credit());
+    expect(cn.creditsInvoice).toEqual({ id: inv.id, invoiceNumber: "FV 2026/101", status: "APPROVED", paidOn: null });
+    mem.invoices.find((i) => i.id === inv.id)!.paidOn = "2026-10-20";
+    expect((await haulierInvoiceService.get(user, cn.id)).creditsInvoice).toEqual({ id: inv.id, invoiceNumber: "FV 2026/101", status: "APPROVED", paidOn: "2026-10-20" });
+    // An invoice shows no invoice of its own.
+    expect((await haulierInvoiceService.get(user, inv.id)).creditsInvoice).toBeNull();
   });
 
   it("gives back the credit owed for a claim accepted after the approval: matched exactly, approved at once, the trip's real cost lowered once", async () => {

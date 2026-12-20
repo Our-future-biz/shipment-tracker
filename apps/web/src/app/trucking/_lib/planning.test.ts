@@ -183,6 +183,7 @@ describe("legTimeline", () => {
     tripId: null,
     tripRef: null,
     haulierCustomerId: null,
+    haulierName: null,
     depotSiteId: null,
     buy: null,
     costShareCzk: null,

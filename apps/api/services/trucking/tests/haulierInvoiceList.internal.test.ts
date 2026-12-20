@@ -47,6 +47,7 @@ vi.mock("../repositories/haulierInvoice.repository", () => ({
     paymentTrackingSince: vi.fn(async () => null),
     creditsFor: vi.fn(async () => new Map()),
     creditNotesOf: vi.fn(async () => []),
+    standingOf: vi.fn(async () => []),
     page: vi.fn(async (companyId: string, f: { statuses?: string[]; ids?: string[] }, limit: number, offset: number) => {
       const any = !f.statuses && !f.ids;
       const all = mem.invoices

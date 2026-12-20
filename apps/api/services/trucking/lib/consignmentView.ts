@@ -20,7 +20,7 @@ import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingLegR
 import { consignmentSignals, recordFacts, type ConsignmentSignal, type SignalException } from "./consignmentSignals";
 import { approvalCovers, goodsValueMissing, marginFloorCzk, marginOf, ownMargin, refusalStands, type ConsignmentFacts, type ScreeningFacts } from "./consignmentRules";
 import { warehouseTimeOf } from "./ltlRules";
-import { legItem, ltlLegsOf } from "./ltlView";
+import { NO_LEG_PARTIES, legItem, ltlLegsOf, type LegParties } from "./ltlView";
 import { haulierCostOf, type CostPart, type LegRealCost } from "./haulierCost";
 import { avizaceNeeded, avizacePending } from "./avizaceRules";
 import { onwardMissing, type ReadFacts } from "./signalFacts";
@@ -287,7 +287,7 @@ export function detail(
   today: string,
   now: Date,
   legs: TruckingLegRecord[] = [],
-  tripRefs: Map<string, string> = new Map(),
+  legParties: LegParties = NO_LEG_PARTIES,
   exceptions: ConsignmentException[] = [],
   warehouseExceptions: WarehouseExceptionItem[] = [],
   real: LegRealCost[] = [],
@@ -311,7 +311,7 @@ export function detail(
     selfDelivered: c.selfDelivered,
     lastMile: ltl ? c.lastMile : null,
     partnerHaulierCustomerId: c.partnerHaulierCustomerId,
-    legs: ltl ? ltlLegsOf(c.id, legs).map((l) => legItem(l, l.tripId ? (tripRefs.get(l.tripId) ?? null) : null)) : [],
+    legs: ltl ? ltlLegsOf(c.id, legs).map((l) => legItem(l, legParties)) : [],
     gateInAt: iso(c.gateInAt),
     daysOff: [...holidays],
     // The day agreed for Express fixed date is no estimate, also for LTL before the gate-in (Q13).

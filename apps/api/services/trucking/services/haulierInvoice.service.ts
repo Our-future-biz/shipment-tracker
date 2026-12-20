@@ -286,9 +286,11 @@ interface ReadExtras {
   screenings: Map<string, ScreeningRead>;
   /** Who raised the price of an open invoice's trips and deliveries after the order went out, by target id (Owl Council 4, K20) */
   raisers: Map<string, string[]>;
+  /** Where the invoices the credit notes give back on stand, by id: a credit note says so beside its invoice */
+  creditedStanding: Map<string, { status: HaulierInvoiceStatus; paidOn: string | null }>;
 }
 
-const NO_EXTRAS: ReadExtras = { claims: new Map(), credited: new Map(), notes: new Map(), proofs: new Map(), screenings: new Map(), raisers: new Map() };
+const NO_EXTRAS: ReadExtras = { claims: new Map(), credited: new Map(), notes: new Map(), proofs: new Map(), screenings: new Map(), raisers: new Map(), creditedStanding: new Map() };
 
 /** The consignments an invoice's lines delivered, each once. */
 function proofsOfLines(proofs: Map<string, PodProof[]>, lines: Pick<TruckingHaulierInvoiceLineRecord, "targetKind" | "targetId">[]): PodProof[] {
@@ -339,6 +341,10 @@ function lineClaimStates(
   });
 }
 
+/** Where a credit note's invoice stands; status null where it was not read (a job's list of invoices, which does not show it). */
+const creditedStandingOf = (extras: ReadExtras, id: string): { status: HaulierInvoiceStatus | null; paidOn: string | null } =>
+  extras.creditedStanding.get(id) ?? { status: null, paidOn: null };
+
 /**
  * The invoice as shown: an open one with its status and block reasons worked out against the haulier's profile now.
  * A credit note is never blocked by the VAT register and has nothing to pay: nothing is paid on it.
@@ -367,7 +373,7 @@ function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile
     haulierName: r.haulierName,
     invoiceNumber: r.invoiceNumber,
     kind: r.kind,
-    creditsInvoice: credit && r.creditsInvoiceId ? { id: r.creditsInvoiceId, invoiceNumber: r.creditsInvoiceNumber } : null,
+    creditsInvoice: credit && r.creditsInvoiceId ? { id: r.creditsInvoiceId, invoiceNumber: r.creditsInvoiceNumber, ...creditedStandingOf(extras, r.creditsInvoiceId) } : null,
     creditNotes: credit ? [] : (extras.notes.get(r.id) ?? []).map(({ creditsInvoiceId: _of, ...note }) => note),
     issueDate: r.issueDate,
     dueDate: r.dueDate,
@@ -601,7 +607,8 @@ class HaulierInvoiceService {
     const claimed = stored.filter((s) => s.invoice.kind === "INVOICE" && (s.invoice.status === "APPROVED" || OPEN_STATUSES.includes(s.invoice.status)));
     const asked = stored.filter((s) => s.invoice.kind === "INVOICE" && OPEN_STATUSES.includes(s.invoice.status)).flatMap((s) => s.lines);
     const idsOf = (kind: ClaimTargetKind) => [...new Set(asked.filter((l) => l.targetKind === kind).map((l) => l.targetId))];
-    const [claims, credited, notes, proofs, screenings, trips, legs] = await Promise.all([
+    const creditedIds = [...new Set(stored.flatMap((s) => (s.invoice.kind === "CREDIT_NOTE" && s.invoice.creditsInvoiceId ? [s.invoice.creditsInvoiceId] : [])))];
+    const [claims, credited, notes, proofs, screenings, trips, legs, standing] = await Promise.all([
       this.readClaims(companyId, claimed),
       haulierInvoiceRepository.creditsFor(companyId, targets),
       haulierInvoiceRepository.creditNotesOf(companyId, invoices),
@@ -609,11 +616,13 @@ class HaulierInvoiceService {
       screeningsOf([...new Set(unpaid.map((s) => s.invoice.haulierCustomerId))]),
       tripRepository.findMany(companyId, idsOf("TRIP")),
       legRepository.findMany(companyId, idsOf("PARTNER_LEG")),
+      haulierInvoiceRepository.standingOf(companyId, creditedIds),
     ]);
     const raisers = new Map([...trips, ...legs].map((x) => [x.id, x.buyRaisedByUserIds ?? []] as const));
     const notesOf = new Map<string, CreditNoteRef[]>();
     for (const n of notes) notesOf.set(n.creditsInvoiceId, [...(notesOf.get(n.creditsInvoiceId) ?? []), n]);
-    return { claims, credited, notes: notesOf, proofs, screenings, raisers };
+    const creditedStanding = new Map(standing.map((x) => [x.id, { status: x.status, paidOn: x.paidOn }] as const));
+    return { claims, credited, notes: notesOf, proofs, screenings, raisers, creditedStanding };
   }
 
   /** One stored invoice as `actor` is shown it now, with its haulier's profile, its claims and its credit notes. */

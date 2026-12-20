@@ -4,22 +4,40 @@ import { deadlineOf, neededBy, type LtlFacts } from "./ltlRules";
 
 // Rows → API objects for LTL legs and their trips. Pure.
 
-/** A leg as the API shows it (an FTL DIRECT leg is never shown). */
-export const legItem = (l: TruckingLegRecord, tripRef: string | null): Leg => ({
-  id: l.id,
-  consignmentId: l.consignmentId,
-  seq: l.seq,
-  kind: l.kind as LegKind,
-  fromText: l.fromText,
-  toText: l.toText,
-  tripId: l.tripId,
-  tripRef: l.tripId ? tripRef : null,
-  haulierCustomerId: l.haulierCustomerId,
-  depotSiteId: l.depotSiteId,
-  buy: l.buy,
-  costShareCzk: l.costShareCzk,
-  status: l.status as LegStatus,
-});
+/** Whom an LTL consignment's legs name: their trips' refs and hauliers, and the partners of the partner deliveries. */
+export interface LegParties {
+  /** By trip id */
+  trips: ReadonlyMap<string, { ref: string; haulierName: string }>;
+  /** The partners' names from the Customer Database, by customer id; null when it did not answer */
+  partners: ReadonlyMap<string, string> | null;
+}
+
+export const NO_LEG_PARTIES: LegParties = { trips: new Map(), partners: new Map() };
+
+/** A leg as the API shows it (an FTL DIRECT leg is never shown), with its trip's ref and its haulier's name. */
+export function legItem(l: TruckingLegRecord, parties: LegParties): Leg {
+  const trip = l.tripId ? parties.trips.get(l.tripId) : undefined;
+  const partner = !l.tripId && l.haulierCustomerId ? (parties.partners?.get(l.haulierCustomerId) ?? null) : null;
+  return {
+    id: l.id,
+    consignmentId: l.consignmentId,
+    seq: l.seq,
+    kind: l.kind as LegKind,
+    fromText: l.fromText,
+    toText: l.toText,
+    tripId: l.tripId,
+    tripRef: trip?.ref ?? null,
+    haulierCustomerId: l.haulierCustomerId,
+    haulierName: l.tripId ? (trip?.haulierName ?? null) : partner,
+    depotSiteId: l.depotSiteId,
+    buy: l.buy,
+    costShareCzk: l.costShareCzk,
+    status: l.status as LegStatus,
+  };
+}
+
+/** The ids of the partners an LTL consignment's legs name (delivered by a partner, not on a trip of ours). */
+export const partnerIdsOf = (legs: readonly TruckingLegRecord[]): string[] => [...new Set(legs.flatMap((l) => (!l.tripId && l.haulierCustomerId ? [l.haulierCustomerId] : [])))];
 
 const isLtlLeg = (l: TruckingLegRecord) => l.kind !== "DIRECT";
 
