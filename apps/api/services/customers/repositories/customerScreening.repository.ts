@@ -71,15 +71,24 @@ class CustomerScreeningRepository extends TenantRepository<typeof customerScreen
       .where(and(eq(customerTable.companyId, companyId), inArray(customerTable.id, ids), isNull(customerTable.deletedAt)));
   }
 
-  /** The clear screenings right after a match or a possible match, made from `from` until before `to`: their number, and the newest `limit`. */
+  /**
+   * The clear screenings right after a match or a possible match, made from `from` until before `to`: their number, and
+   * the newest `limit`. The period's clear screenings are taken first (customer_screening_company_id_idx), and only each
+   * one's screening before it is looked up (customer_screening_customer_id_idx): the Cockpit asks this every minute,
+   * and the company's whole screening history is not read for it.
+   */
   async cleared(companyId: string, from: Date, to: Date, limit: number): Promise<ScreeningsCleared> {
     const { rows } = await this.db.execute<{ id: string; customer_id: string; company_name: string; before: "possible_match" | "match"; lists: string; note: string; by_user_id: string | null; by: string; at: string | Date; total: number }>(sql`
-      SELECT s.id, s.customer_id, c.company_name, s.before, s.lists, s.note, s.screened_by_user_id AS by_user_id, s.screened_by AS by, s.created_at AS at, (count(*) OVER ())::int AS total
-      FROM (
-        SELECT x.*, lag(x.result) OVER (PARTITION BY x.customer_id ORDER BY x.created_at, x.id) AS before
-        FROM customer_screening x WHERE x.company_id = ${companyId} AND x.deleted_at IS NULL
-      ) s JOIN customer c ON c.id = s.customer_id AND c.company_id = s.company_id
-      WHERE s.result = 'clear' AND s.before IN ('possible_match', 'match') AND s.created_at >= ${from.toISOString()}::timestamptz AND s.created_at < ${to.toISOString()}::timestamptz
+      SELECT s.id, s.customer_id, c.company_name, p.result AS before, s.lists, s.note, s.screened_by_user_id AS by_user_id, s.screened_by AS by, s.created_at AS at, (count(*) OVER ())::int AS total
+      FROM customer_screening s
+      JOIN LATERAL (
+        SELECT x.result FROM customer_screening x
+        WHERE x.company_id = s.company_id AND x.customer_id = s.customer_id AND x.deleted_at IS NULL AND (x.created_at, x.id) < (s.created_at, s.id)
+        ORDER BY x.created_at DESC, x.id DESC LIMIT 1
+      ) p ON true
+      JOIN customer c ON c.id = s.customer_id AND c.company_id = s.company_id
+      WHERE s.company_id = ${companyId} AND s.deleted_at IS NULL AND s.result = 'clear' AND s.created_at >= ${from.toISOString()}::timestamptz AND s.created_at < ${to.toISOString()}::timestamptz
+        AND p.result IN ('possible_match', 'match')
       ORDER BY s.created_at DESC, s.id DESC
       LIMIT ${Math.max(limit, 1)}`);
     return {

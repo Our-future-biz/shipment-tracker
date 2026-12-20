@@ -11,6 +11,7 @@ import { buildAuditWorkbook } from "../lib/managersAuditWorkbook";
 import { auditCounts, auditEvents, type AuditEvent, type AuditPeriod } from "../repositories/event.repository";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { AUDIT_DAYS } from "../lib/managersLimits";
+import { periodDays, REPORT_MAX_DAYS } from "../lib/reportCalc";
 
 // The audit line of Trucking → Managers and the list behind each of its figures (Council Outlay 16, step 7), of the last
 // 7 days or of any period, also in Excel (Owl Council 4, K25). READ ONLY, and the whole company's: the FTL / LTL switch
@@ -33,6 +34,8 @@ function periodOf({ from, to }: AuditAsk, now: Date): { days: { from: string; to
   if (!from && !to) return { days: null, period: lastDays(now) };
   if (!from || !to || !isRealYmd(from) || !isRealYmd(to)) throw APIError.invalidArgument("The period must be two days as YYYY-MM-DD");
   if (from > to) throw APIError.invalidArgument("The period must start before it ends");
+  // As Reports: each figure filters every event of the period.
+  if (periodDays({ from, to }) > REPORT_MAX_DAYS) throw APIError.invalidArgument(`The period can be at most ${REPORT_MAX_DAYS} days`);
   return { days: { from, to }, period: { from: businessInstant(from, "00:00"), to: businessInstant(addDays(to, 1), "00:00") } };
 }
 

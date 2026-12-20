@@ -100,6 +100,13 @@ describe("GET /trucking/managers-audit", () => {
     expect((await ask({ key: "stamp_voided" })).list).toEqual({ period: null, days: 7, figures: FIGURES, notKnown: [], rows: [], capped: false });
   });
 
+  it("takes a period of at most 366 days, as Reports does", async () => {
+    await expect(ask({ from: "2000-01-01", to: "2099-12-31" })).rejects.toMatchObject({ code: "invalid_argument", message: "The period can be at most 366 days" });
+    await expect(ask({ from: "2025-12-15", to: "2026-12-16" })).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(auditCounts).not.toHaveBeenCalled();
+    expect((await ask({ from: "2025-12-16", to: "2026-12-16" })).list.period).toEqual({ from: "2025-12-16", to: "2026-12-16" });
+  });
+
   it("lists at most 200 and says when there were more; the rows stay without the hauliers' names", async () => {
     vi.mocked(auditEvents).mockResolvedValue(Array.from({ length: AUDIT_LIST_LIMIT + 1 }, () => event({ kind: "haulier_blocked", customerId: "h1" })));
     vi.mocked(customers._internalHaulierList).mockRejectedValue(new Error("down"));
