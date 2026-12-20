@@ -4,14 +4,10 @@ import { useState } from "react";
 import Link from "next/link";
 import { Button, Tooltip } from "antd";
 import { FileTextOutlined, PlusOutlined, WarningOutlined } from "@ant-design/icons";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, apiErrorMessage } from "@/lib/api";
-import { useToast } from "@/lib/toast";
 import type { ShipmentItem } from "@/hooks/useShipments";
-import type { controllers } from "@/lib/api/client";
 import { businessDateTime, businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { useInvoicing } from "@/hooks/useInvoicing";
-import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
+import { useShipmentClaims } from "@/hooks/useShipmentClaims";
 import { Pill } from "@/components/Pill";
 import { ADD_BTN, CARD, CARD_BAR, CARD_ICON, CARD_TITLE, EMPTY, HINT, LINK, TD, TH } from "@/styles/ui";
 import { noticeWords } from "./tracking/trackingText";
@@ -40,13 +36,7 @@ const CARGO_STATE_TONE: Record<string, string> = {
 const CELL = TD;
 
 export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
-  const queryClient = useQueryClient();
-  const toast = useToast();
-
-  const { data, isLoading } = useQuery({
-    queryKey: ["shipment-claims", shipment.id],
-    queryFn: () => api.shipments.claimList(shipment.id),
-  });
+  const { data, isLoading, create, update, remove, confirmLate } = useShipmentClaims(shipment.id);
   const claims = data?.claims ?? [];
   // On a road job it is the haulier who is notified.
   const who = claimCarrierOf(shipment);
@@ -59,46 +49,10 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
   const mayEditClaim = (c: Claim) => mayEditOf(c.kind) || (c.kind === "cargo" && (data?.ownedClaimIds ?? []).includes(c.id));
   const timeLimitsOn = data?.timeLimitsOn ?? false;
   const today = businessToday();
-  const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: ["shipment-claims", shipment.id] });
-    // The shipment's Claim field (Yes/No) follows the claims.
-    queryClient.invalidateQueries({ queryKey: ["shipments"] });
-    // An open claim on costs holds its supplier invoice's payment on Accounts Payable, where it shows (D15).
-    queryClient.invalidateQueries({ queryKey: supplierInvoiceKeys.all });
-  };
   // The supplier invoices this shipment's buying lines are on (the Costs tab's own query): what a claim on
   // costs can name (Council Outlay 9, D15).
   const { data: invoicing } = useInvoicing(shipment.id);
   const invoiceOptions = supplierInvoiceOptions(invoicing?.costs ?? []);
-  // the server's reason with it (not found: the claim was deleted meanwhile, …)
-  const onError = (what: string) => (e: unknown) => toast.error(`${what}: ${apiErrorMessage(e)}`);
-
-  const create = useMutation({
-    mutationFn: (req: controllers.ClaimCreateRequest) => api.shipments.claimCreate(shipment.id, req),
-    onSuccess: invalidate,
-    onError: onError("Could not add the claim"),
-  });
-  const update = useMutation({
-    mutationFn: ({ id, ...input }: { id: string } & controllers.ClaimUpdateRequest) => api.shipments.claimUpdate(shipment.id, id, input),
-    onSuccess: invalidate,
-    // A claim changed meanwhile is read again, so the window opened next shows the colleague's change (SHP-1141).
-    onError: (e: unknown) => {
-      invalidate();
-      onError("Could not save the change")(e);
-    },
-  });
-  const remove = useMutation({
-    mutationFn: (id: string) => api.shipments.claimDelete(shipment.id, id),
-    onSuccess: invalidate,
-    onError: onError("Could not delete the claim"),
-  });
-
-  // The carrier was told too late: a manager confirms that the insurer knows (Owl Council 4, K26).
-  const confirmLate = useMutation({
-    mutationFn: (c: Claim) => api.shipments.claimLateNoticeConfirm(shipment.id, c.id, { expectedUpdatedAt: c.updatedAt }),
-    onSettled: invalidate,
-    onError: onError("Could not confirm it"),
-  });
 
   // The claim dialog: a new claim of a kind, or one claim to change.
   const [form, setForm] = useState<{ kind: "cargo" | "cost"; claim?: Claim } | null>(null);
