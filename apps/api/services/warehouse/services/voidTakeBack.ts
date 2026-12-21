@@ -357,11 +357,21 @@ export function typedDayStays(day: string, from: string, at: string, by: string,
   };
 }
 
-/** A day on its way at the moment of a void: taken back when it lands. */
-export function takenBackWhenItLands(which: TakeBackKind, from: string, at: string, by: string): { event: GateEvent; notice: string } {
+/** What caught a day on its way to a shipment: a void, or a change of the record that takes the day back as a void does. */
+export const CAUGHT_BY = {
+  void: "at the moment of the void",
+  relink: "when the position's link was changed",
+  cleared: "when that date was cleared",
+  deleted: "when the record was deleted",
+  removed: "when the position was removed",
+} as const;
+export type CaughtBy = keyof typeof CAUGHT_BY;
+
+/** A day on its way at the moment of a void (or of another change that takes it back): taken back when it lands. */
+export function takenBackWhenItLands(which: TakeBackKind, from: string, at: string, by: string, caughtBy: CaughtBy = "void"): { event: GateEvent; notice: string } {
   const what = WHAT[which];
   return {
-    event: { kind: "shipmentDayTakeBack", label: `Shipment's ${what} is taken back`, at, by, detail: `it was being sent from ${from} at the moment of the void — if it reaches the shipment, the gate takes it back` },
-    notice: `The shipment's ${what} was being sent from ${from} at the moment of the void — if it reaches the shipment, the gate takes it back.`,
+    event: { kind: "shipmentDayTakeBack", label: `Shipment's ${what} is taken back`, at, by, detail: `it was being sent from ${from} ${CAUGHT_BY[caughtBy]} — if it reaches the shipment, the gate takes it back` },
+    notice: `The shipment's ${what} was being sent from ${from} ${CAUGHT_BY[caughtBy]} — if it reaches the shipment, the gate takes it back.`,
   };
 }

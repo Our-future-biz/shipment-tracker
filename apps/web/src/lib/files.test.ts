@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { base64ToBlob, dataUrlToBlob } from "./files";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { base64ToBlob, dataUrlToBlob, downloadDataUrl } from "./files";
 
 describe("a base64 data URL as a Blob", () => {
   it("has the file's bytes and the type asked for, whatever the URL claims", async () => {
@@ -17,5 +17,38 @@ describe("a base64 data URL as a Blob", () => {
   it("refuses anything else", () => {
     expect(() => dataUrlToBlob("https://example.com/a.pdf", "application/pdf")).toThrow();
     expect(() => dataUrlToBlob("data:text/plain,hello", "application/pdf")).toThrow();
+  });
+});
+
+describe("saving a data URL", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const saved = (dataUrl: string) => {
+    const link = { href: "", download: "", click: vi.fn(), remove: vi.fn() };
+    vi.stubGlobal("document", { createElement: () => link, body: { appendChild: vi.fn() } });
+    vi.stubGlobal("window", { setTimeout: vi.fn() });
+    const make = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+    downloadDataUrl(dataUrl, "report.xlsx");
+    expect(link).toMatchObject({ href: "blob:x", download: "report.xlsx" });
+    expect(link.click).toHaveBeenCalledTimes(1);
+    return make.mock.calls[0]![0] as Blob;
+  };
+
+  it("hands the browser the file's bytes, not a link to a data: address", async () => {
+    const xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const blob = saved(`data:${xlsx};base64,UEsDBA==`);
+    expect(blob.type).toBe(xlsx);
+    expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([0x50, 0x4b, 0x03, 0x04]);
+  });
+
+  it("gives nothing a browser could run its own type", () => {
+    for (const type of ["text/html", "image/svg+xml", "application/xml", "application/xhtml+xml", "application/vnd.mozilla.xul+xml"]) expect(saved(`data:${type};base64,PGI+`).type).toBe("application/octet-stream");
+  });
+
+  it("refuses any other kind of address", () => {
+    expect(() => downloadDataUrl("https://example.com/a.pdf", "a.pdf")).toThrow("Not a data URL");
   });
 });

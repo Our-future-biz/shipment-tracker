@@ -182,6 +182,21 @@ describe("the link", () => {
     }
   });
 
+  it("answers a blocked haulier's Reject of a changed order it had confirmed with the order rejected; the link then closes", async () => {
+    const { token } = await ordered({ confirmed: true });
+    const row = store.trips[0]!;
+    const copy = { id: "copy-1", at: "2026-10-14T08:00:00.000Z", by: "Jana", fileName: "o.pdf", storageKey: "k", sha256: "0", sizeBytes: 1 };
+    Object.assign(row, { ...keepingConfirmation({ orderCopies: [copy], confirmedAt: row.confirmedAt }), confirmedAt: null, status: "ORDERED", orderChangedAt: null, orderChanges: [] });
+    hauliers.find.mockResolvedValue(storedHaulier({ blocked: true }));
+    try {
+      expect(await publicOrderService.respond(token, { action: "REJECT", name: "Petr", reason: "No truck that day" })).toMatchObject({ status: "REJECTED" });
+      expect(store.trips[0]!.rejectedAt).not.toBeNull();
+      await expect(publicOrderService.get(token)).rejects.toMatchObject({ code: "not_found", message: LINK_INVALID });
+    } finally {
+      hauliers.find.mockResolvedValue(storedHaulier());
+    }
+  });
+
   it("still refuses that Confirm for a haulier with a sanctions hit (S10-Q1)", async () => {
     const { token } = await ordered({ confirmed: true });
     const row = store.trips[0]!;

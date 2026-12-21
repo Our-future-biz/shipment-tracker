@@ -3,7 +3,7 @@ import type { Tx } from "../repositories/warehouseSection.repository";
 import type { GateEvent } from "../schemas/gateMovement.schema";
 import type { ShipmentOutboxRecord } from "../schemas/shipmentOutbox.schema";
 import { TYPED_DAY_STAMP } from "./positionReceipt";
-import { dayToTakeBack, mayHoldOtherDay, takeBackQueued, takeBackRow, takenBackWhenItLands, typedDayStays, type TakeBack, type TakeBackKind } from "./voidTakeBack";
+import { dayToTakeBack, mayHoldOtherDay, takeBackQueued, takeBackRow, takenBackWhenItLands, typedDayStays, type CaughtBy, type TakeBack, type TakeBackKind } from "./voidTakeBack";
 
 /**
  * A void queues the take-back of the day its stamp wrote to the shipment (Test Council S3-04; the rule is in
@@ -35,6 +35,9 @@ export async function queueTakeBack(
  * empty the shipment's day while the position stood received on the typed day). Only a different day the stamp
  * wrote or may have written (a manager moved the receipt's day earlier) is put right, by sending the typed day
  * again; one still on its way is put right when it lands (shipmentOutbox.service, sendTakeBack).
+ *
+ * `caughtBy`: a re-link, a cleared date, a delete or a removal takes the day back in the same way; a day still on
+ * its way is then told as caught by that, not by a void.
  */
 export async function voidedDayOnShipment(
   tx: Tx,
@@ -46,13 +49,14 @@ export async function voidedDayOnShipment(
   at: string,
   by: string,
   typedDay = "",
+  caughtBy: CaughtBy = "void",
 ): Promise<{ events: GateEvent[]; notice: string; takesBack: boolean }> {
   const nothing = { events: [], notice: "", takesBack: false };
   if (!m.shipmentId) return nothing;
-  // A row being sent at this very moment is put right when it lands (shipmentOutbox.service); the void says so.
+  // A row being sent at this very moment is put right when it lands (shipmentOutbox.service); the void (or the change, `caughtBy`) says so.
   const inFlight = owed.some((r) => r.status === "pending" && !!r.lockedUntil && r.lockedUntil.getTime() > Date.now());
   const landing = () => {
-    const lands = takenBackWhenItLands(which, from, at, by);
+    const lands = takenBackWhenItLands(which, from, at, by, caughtBy);
     return { events: [lands.event], notice: lands.notice };
   };
   if (which === "received" && typedDay) {

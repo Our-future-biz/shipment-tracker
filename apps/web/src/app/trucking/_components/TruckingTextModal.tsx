@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { Alert, Input, Modal, type GetRef } from "antd";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
+import { actionReasonOk, MAX_ACTION_REASON } from "@/lib/managerActions";
 import { HINT } from "@/styles/ui";
 
 interface TruckingTextModalProps {
@@ -30,8 +31,8 @@ export const TruckingTextModal = ({ title, hint, placeholder, okText, danger, mi
   const [busy, setBusy] = useState(false);
   const focus = useFocusOnOpen<GetRef<typeof Input.TextArea>>();
   const [why, setWhy] = useState("");
-  const ready = text.trim().length >= minLength;
-  const secondReady = !second || (!second.disabled && why.trim().length >= 3);
+  const ready = text.trim().length >= minLength && text.trim().length <= MAX_ACTION_REASON;
+  const secondReady = !second || (!second.disabled && actionReasonOk(why));
 
   const handleOk = async () => {
     setBusy(true);
@@ -49,7 +50,7 @@ export const TruckingTextModal = ({ title, hint, placeholder, okText, danger, mi
     <Modal open title={title} okText={okText} okButtonProps={{ danger, disabled: !ready || !secondReady }} confirmLoading={busy} onOk={handleOk} onCancel={onClose} destroyOnHidden afterOpenChange={focus.afterOpenChange}>
       <div className="mb-2 text-[13px] text-slate-600">{hint}</div>
       <Input.TextArea ref={focus.ref} aria-label={placeholder} autoSize={{ minRows: 3, maxRows: 6 }} maxLength={500} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
-      {!ready && text.trim() !== "" && <p className={`mb-0 mt-1 ${HINT}`}>At least {minLength} characters</p>}
+      {!ready && text.trim() !== "" && <p className={`mb-0 mt-1 ${HINT}`}>{text.trim().length < minLength ? `At least ${minLength}` : `At most ${MAX_ACTION_REASON}`} characters</p>}
       {second && (
         <div className="mt-3">
           <Alert type="error" showIcon message={second.warning} />

@@ -227,7 +227,7 @@ describe("LTL consignment and its legs", () => {
   });
 
   it("an order with no job gets a Road / Domestic job of load type Consolidation (our warehouse consolidates it)", async () => {
-    vi.mocked(shipments._internalShipmentCreateRoad).mockResolvedValue({ shipmentId: SHIPMENT, jobNumber: "CZ00000099" });
+    vi.mocked(shipments._internalShipmentCreateRoad).mockResolvedValue({ shipmentId: SHIPMENT, jobNumber: "CZ00000099", handledByUnread: false });
     await consignmentService.create(user, {
       shipmentId: null,
       customerId: CUSTOMER,

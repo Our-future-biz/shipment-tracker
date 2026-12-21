@@ -241,7 +241,10 @@ class PublicOrderService {
   }
 
   async get(token: string): Promise<PublicTransportOrder> {
-    const o = await this.open(token);
+    return this.shown(await this.open(token));
+  }
+
+  private async shown(o: Opened): Promise<PublicTransportOrder> {
     const [pod, conditions] = await Promise.all([truckingDocumentRepository.hasPod(o.c.companyId, o.c.id), conditionsOf(o.trip.companyId)]);
     return publicOrder(o, pod, conditions);
   }
@@ -264,7 +267,12 @@ class PublicOrderService {
     await inTx((tx) => recordAnswer(tx, trip, c, action, who, reason, "LINK", details));
     // A Confirm owes the job its "Haulier confirmed" and the truck's plate: sent now, as a stamp in the app is.
     await deliverDue(c.id);
-    return this.get(token);
+    // The answer just given is shown as stored, not opened again: a blocked haulier's Reject of an order it had confirmed
+    // makes the order one that no longer runs, so the link closes with it - it read "no longer valid" for a Reject that was kept.
+    const [answered, stored] = await Promise.all([tripRepository.find(trip.companyId, trip.id), consignmentRepository.find(c.companyId, c.id)]);
+    // Only the block is not asked again: a trip or consignment cancelled meanwhile closes the link as ever.
+    if (!answered || answered.cancelledAt || !stored || stored.cancelledAt) throw APIError.notFound(LINK_INVALID);
+    return this.shown({ link: o.link, trip: answered, c: stored });
   }
 
   /** The order's PDF as the haulier may keep it: without the pick-up PIN and the link (Owl Council 3, D27). */

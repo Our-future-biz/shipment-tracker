@@ -32,6 +32,10 @@ describe("actionReasonOk", () => {
     expect(actionReasonOk("  ok  ")).toBe(false);
     expect(actionReasonOk("")).toBe(false);
   });
+
+  it("takes at most five hundred, as the server does", () => {
+    expect([actionReasonOk("a".repeat(500)), actionReasonOk("a".repeat(501))]).toEqual([true, false]);
+  });
 });
 
 describe("handOverTarget", () => {

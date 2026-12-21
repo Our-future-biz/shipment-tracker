@@ -134,6 +134,20 @@ export function paperStopsText(trip: { haulierName: string; haulierIssues: reado
   return stops.length ? `${trip.haulierName}: ${stops.map((i) => i.message).join("; ")}` : null;
 }
 
+type PickupOrder = Pick<TripDetail, "status" | "haulierName" | "haulierIssues" | "transportOrder" | "stamps">;
+
+/** The pick-up run whose order the server looks at when an LTL consignment waiting for its pick-up is stamped Picked up; null when there is none. */
+export const pickupRunId = (c: Pick<ConsignmentDetail, "scope" | "status" | "legs">): string | null =>
+  c.scope === "LTL" && c.status === "ORDERED" ? (c.legs.find((l) => l.kind === "PICKUP" && l.tripId)?.tripId ?? null) : null;
+
+/**
+ * The haulier's ended papers a manager's Picked up needs a reason for, or null: of the order the goods go on - a full
+ * truck's trip, an LTL consignment's pick-up run - while its haulier has not confirmed it and it has not left (the
+ * server's unconfirmedOrderOf).
+ */
+export const pickupPapersText = (order: PickupOrder | null): string | null =>
+  order && order.status !== "CANCELLED" && !order.stamps.departed && !orderConfirmed(order.transportOrder) ? paperStopsText(order) : null;
+
 /** The main road of a consignment, in order; Cancelled is a side state shown apart. */
 export const CONSIGNMENT_FLOW: Exclude<ConsignmentStatus, "CANCELLED">[] = [
   "BOOKED",
@@ -349,6 +363,9 @@ export function buyShown(c: BuyFacts, toPay: TripDetail["toPay"] | null | undefi
 export const marginBlocks = (c: Pick<ConsignmentListItem, "belowFloor" | "marginApproved">) => c.belowFloor && !c.marginApproved;
 
 export const MARGIN_REFUSED_TEXT = "A manager refused this margin — change the price, or ask again with a note, before the transport order goes out.";
+/** Who refused the margin and why, as the server says it (its marginRefusedText); in general words when the refusal is not at hand. */
+export const marginRefusedReason = (r: { byName: string; reason: string } | null | undefined): string =>
+  r ? `Margin refused by ${r.byName || "a manager"}: “${r.reason}” — change the price, or ask again with a note for the manager` : MARGIN_REFUSED_TEXT;
 export const MARGIN_BLOCK_TEXT = "The margin is below the floor — a manager must approve it before the transport order goes out.";
 
 /** The margin's state in words, so it is not told by colour alone: "Needs approval", "Approved" or "Refused" below the floor, else null. */
@@ -395,7 +412,7 @@ type ActionTrip = (Pick<TripDetail, "status" | "haulierStatus" | "haulierIssues"
 
 /** What a consignment allows now, by its status, trip, margin and the user's permissions (from the server). */
 export function consignmentActions(
-  c: Pick<ConsignmentDetail, "status" | "tripId" | "belowFloor" | "marginApproved" | "marginRefused" | "permissions"> & Partial<Pick<ConsignmentDetail, "scope" | "selfDelivered">>,
+  c: Pick<ConsignmentDetail, "status" | "tripId" | "belowFloor" | "marginApproved" | "marginRefused" | "permissions"> & Partial<Pick<ConsignmentDetail, "scope" | "selfDelivered" | "marginRefusal">>,
   trip: ActionTrip,
   hasPod: boolean,
 ): ConsignmentActions {
@@ -411,7 +428,7 @@ export function consignmentActions(
     if (cancelled) return no("The consignment is cancelled");
     if (!c.tripId || !liveTrip) return no("Plan the trip first");
     if (rank >= statusRank("DELIVERED")) return no("Already delivered");
-    if (marginBlocks(c)) return no(c.marginRefused ? MARGIN_REFUSED_TEXT : MARGIN_BLOCK_TEXT);
+    if (marginBlocks(c)) return no(c.marginRefused ? marginRefusedReason(c.marginRefusal) : MARGIN_BLOCK_TEXT);
     if (haulierStops) return no(`The haulier is blocked: ${haulierStops}`);
     return yes;
   };

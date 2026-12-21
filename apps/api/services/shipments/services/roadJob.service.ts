@@ -35,9 +35,9 @@ class RoadJobService {
     return users.find((u) => u.id === userId)?.email ?? "";
   }
 
-  /** The same for a new job, which is made all the same when the users can't be read: by nobody, just "Trucking". */
-  private creatorEmail(userId?: string): Promise<string> {
-    return this.userEmail(userId).catch(() => "");
+  /** The same for a new job, which is made all the same when the users can't be read (null): by nobody, just "Trucking". */
+  private creatorEmail(userId?: string): Promise<string | null> {
+    return this.userEmail(userId).catch(() => null);
   }
 
   /**
@@ -55,11 +55,13 @@ class RoadJobService {
    * number is the next CZ one. `userId`: the user Trucking acts for - when that is a signed-in user
    * of the company, the job is theirs from the start: they are its Handled By (Council Outlay 11,
    * D10), so it is not born as a job nobody handles. One the system made (Trucking's service
-   * identity) names nobody: no person stands behind it.
+   * identity) names nobody: no person stands behind it. `handledByUnread`: the users could not be read, so
+   * who made it is not in its Handled By yet - Trucking then owes it (nameHandledBy), as on a job nobody handles.
    */
-  async create(companyId: string, input: RoadJobInput, userId?: string): Promise<{ shipmentId: string; jobNumber: string }> {
+  async create(companyId: string, input: RoadJobInput, userId?: string): Promise<{ shipmentId: string; jobNumber: string; handledByUnread: boolean }> {
     if (!isUuid(input.customerId)) throw APIError.invalidArgument("Unknown customer");
-    const creator = await this.creatorEmail(userId);
+    const read = await this.creatorEmail(userId);
+    const creator = read ?? "";
     const createdBy = this.createdBy(input.createdBy, creator);
     const { shipment } = await shipmentService.create(companyId, {
       customerId: input.customerId,
@@ -90,7 +92,7 @@ class RoadJobService {
       createdBy,
       ...(creator ? { personInCharge: creator } : {}),
     }, undefined, { allowUnfinishedQuote: true });
-    return { shipmentId: shipment.id, jobNumber: shipment.jobNumber };
+    return { shipmentId: shipment.id, jobNumber: shipment.jobNumber, handledByUnread: read === null };
   }
 
   /**

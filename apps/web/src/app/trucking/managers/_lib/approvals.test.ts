@@ -31,10 +31,15 @@ describe("the Approvals tab", () => {
   });
 
   it("counts what waits on its badge, and never says 0 for a queue that was not read", () => {
-    expect(approvalsBadge({ approvals: { queues: queues(), waiting: 7 }, isError: false })).toBe("7");
-    expect(approvalsBadge({ approvals: { queues: queues(), waiting: 0 }, isError: false })).toBeNull();
-    expect(approvalsBadge({ approvals: { queues: queues({ margin: null }), waiting: 3 }, isError: false })).toBe("3+");
-    expect(approvalsBadge({ approvals: { queues: queues({ margin: null }), waiting: 0 }, isError: false })).toBe("–");
+    const exact = { yours: false, nobody: false };
+    expect(approvalsBadge({ approvals: { queues: queues(), waiting: 7, countsAtLeast: exact }, isError: false })).toBe("7");
+    expect(approvalsBadge({ approvals: { queues: queues(), waiting: 0, countsAtLeast: exact }, isError: false })).toBeNull();
+    expect(approvalsBadge({ approvals: { queues: queues({ margin: null }), waiting: 3, countsAtLeast: exact }, isError: false })).toBe("3+");
+    expect(approvalsBadge({ approvals: { queues: queues({ margin: null }), waiting: 0, countsAtLeast: exact }, isError: false })).toBe("–");
+    // Every queue read, but not the hauliers' companies or the claims the counts are made over.
+    const less = { yours: true, nobody: true };
+    expect(approvalsBadge({ approvals: { queues: queues(), waiting: 2, countsAtLeast: less }, isError: false })).toBe("2+");
+    expect(approvalsBadge({ approvals: { queues: queues(), waiting: 0, countsAtLeast: less }, isError: false })).toBe("–");
     expect([approvalsBadge({ approvals: null, isError: true }), approvalsBadge({ approvals: null, isError: false })]).toEqual(["–", null]);
   });
 

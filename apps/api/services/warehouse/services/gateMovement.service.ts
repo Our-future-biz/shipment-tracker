@@ -1395,7 +1395,7 @@ class GateMovementService {
         if (from) {
           // As a voided receipt's is - only the rows that went to that shipment.
           const what = moved ? "the typed Received in warehouse date, sent to the job the position was linked to before" : "the typed Received in warehouse date";
-          const day = await voidedDayOnShipment(tx, { companyId: m.companyId, id: m.id, shipmentId: from }, owed.filter((r) => r.shipmentId === from), { userId, role }, "received", what, clockAt, editBy);
+          const day = await voidedDayOnShipment(tx, { companyId: m.companyId, id: m.id, shipmentId: from }, owed.filter((r) => r.shipmentId === from), { userId, role }, "received", what, clockAt, editBy, "", moved ? "relink" : "cleared");
           clockEvents.push(...day.events);
         }
         dayOwed = true;
@@ -1427,7 +1427,7 @@ class GateMovementService {
             : [];
           const day = which === "received" && receiptDayMoved ? { day: d.day, stamp: stampOf(d) } : relinkedDay(owed, d);
           if (from) {
-            const taken = await voidedDayOnShipment(tx, { companyId: m.companyId, id: m.id, shipmentId: from }, owed, { userId, role }, which, relinkedFrom(d), clockAt, editBy);
+            const taken = await voidedDayOnShipment(tx, { companyId: m.companyId, id: m.id, shipmentId: from }, owed, { userId, role }, which, relinkedFrom(d), clockAt, editBy, "", "relink");
             clockEvents.push(...taken.events);
           }
           if (relink.sendTo) {
@@ -1738,7 +1738,7 @@ class GateMovementService {
         // goes with the record, as when the day is cleared (update) - still owed, cancelled; sent, taken back.
         if (m?.shipmentId) {
           const owed = await shipmentOutboxRepository.cancelForStamps(tx, m.id, companyId, [TYPED_DAY_STAMP]);
-          const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "the typed Received in warehouse date", at, by);
+          const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "the typed Received in warehouse date", at, by, "", "deleted");
           if (day.events.length) await gateMovementRepository.appendEvents(id, companyId, day.events, tx);
           takesBack = day.takesBack;
         }

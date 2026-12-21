@@ -5,10 +5,9 @@ import { Input, Modal, type GetRef } from "antd";
 import { btnDefault, btnPrimary } from "@/components/buttons";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import type { TruckingApprovalMargin } from "@/hooks/useTruckingApprovals";
+import { actionReasonOk, MAX_ACTION_REASON, MIN_ACTION_REASON } from "@/lib/managerActions";
 import { HINT } from "@/styles/ui";
 import { marginFigures } from "../_lib/marginAnswer";
-
-const MIN_REASON = 3;
 
 interface MarginAnswerModalProps {
   /** The consignment's number */
@@ -27,7 +26,7 @@ export const MarginAnswerModal = ({ name, figures, refused, onClose, onAnswer }:
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const focus = useFocusOnOpen<GetRef<typeof Input.TextArea>>();
-  const ready = reason.trim().length >= MIN_REASON;
+  const ready = actionReasonOk(reason);
 
   const handleAnswer = async (answer: "approve" | "refuse") => {
     setBusy(true);
@@ -72,7 +71,7 @@ export const MarginAnswerModal = ({ name, figures, refused, onClose, onAnswer }:
         Approving lets the transport order go out at this margin. “Not at this price” keeps it stopped until the price is better or the desk asks again. Whoever booked it is told either way, with your reason.
       </p>
       <Input.TextArea ref={focus.ref} aria-label="Reason (required)" autoSize={{ minRows: 3, maxRows: 6 }} maxLength={500} placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} />
-      {!ready && reason.trim() !== "" && <p className={`mb-0 mt-1 ${HINT}`}>At least {MIN_REASON} characters</p>}
+      {!ready && reason.trim() !== "" && <p className={`mb-0 mt-1 ${HINT}`}>{reason.trim().length < MIN_ACTION_REASON ? `At least ${MIN_ACTION_REASON}` : `At most ${MAX_ACTION_REASON}`} characters</p>}
     </Modal>
   );
 };

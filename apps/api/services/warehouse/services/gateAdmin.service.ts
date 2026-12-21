@@ -425,7 +425,7 @@ class GateAdminService {
         for (const r of rows.filter((x) => !hasStamp(x))) {
           const m = { companyId, id: r.id, shipmentId: task.shipmentId };
           const owed = await shipmentOutboxRepository.cancelForStamps(tx, r.id, companyId, [TYPED_DAY_STAMP]);
-          const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "the typed Received in warehouse date", at, by);
+          const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "the typed Received in warehouse date", at, by, "", "removed");
           if (day.events.length) await gateMovementRepository.appendEvents(r.id, companyId, day.events, tx);
           if (day.takesBack) takingBack.push(r.id);
         }

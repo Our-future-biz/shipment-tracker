@@ -170,7 +170,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-10-15T10:00:00Z"));
   vi.mocked(customers.customerGet).mockResolvedValue({ customer: { companyName: "Alfa s.r.o." } } as never);
   vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: SHIPMENT, jobNumber: "CZ00000042", customerId: CUSTOMER }] } as never);
-  vi.mocked(shipments._internalShipmentCreateRoad).mockResolvedValue({ shipmentId: SHIPMENT, jobNumber: "CZ00000099" });
+  vi.mocked(shipments._internalShipmentCreateRoad).mockResolvedValue({ shipmentId: SHIPMENT, jobNumber: "CZ00000099", handledByUnread: false });
   vi.mocked(rateService.rate).mockResolvedValue(rated(12000, [9000, 9500]));
   vi.mocked(eurRate).mockResolvedValue({ rate: 25, date: "2026-10-15" });
 });
@@ -250,6 +250,14 @@ describe("create and price sources", () => {
     expect(outboxOf("handled_by")).toMatchObject([{ consignmentId: booked.id, shipmentId: SHIPMENT, payload: {}, actingUserId: user.userID, actingRole: user.role }]);
     // Through the outbox only: never a call of its own that a Shipments that is down would lose.
     expect(shipments._internalShipmentRoadHandledBy).not.toHaveBeenCalled();
+  });
+
+  it("owes the booker's name on a job it made while the users could not be read, and only then (S29-0571)", async () => {
+    await consignmentService.create(user, input({ shipmentId: null }));
+    expect(outboxOf("handled_by")).toEqual([]);
+    vi.mocked(shipments._internalShipmentCreateRoad).mockResolvedValue({ shipmentId: SHIPMENT, jobNumber: "CZ00000099", handledByUnread: true });
+    const booked = await consignmentService.create(user, input({ shipmentId: null }));
+    expect(outboxOf("handled_by")).toMatchObject([{ consignmentId: booked.id, shipmentId: SHIPMENT, actingUserId: user.userID }]);
   });
 
   it("refuses a job cancelled in Shipments: its cancel may have gone through while Trucking could not be asked", async () => {

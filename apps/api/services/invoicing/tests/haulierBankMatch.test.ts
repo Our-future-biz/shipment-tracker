@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchOutgoing, namesIn, plainName, prepareDocuments, REASON_ACCOUNT, REASON_AMOUNT, REASON_CREDIT, REASON_NUMBER, symbolOf, TEXT_NUMBERS, textNumbers, type DocumentNames, type OutgoingEntry, type PayableDocument } from "../lib/haulierBankMatch";
+import { matchOutgoing, namesIn, plainName, prepareDocuments, REASON_ACCOUNT, REASON_AMOUNT, REASON_CREDIT, REASON_NAME, REASON_NUMBER, symbolOf, TEXT_NUMBERS, textNumbers, type DocumentNames, type OutgoingEntry, type PayableDocument } from "../lib/haulierBankMatch";
 
 const doc = (over: Partial<PayableDocument> = {}): PayableDocument => ({
   id: "a",
@@ -74,6 +74,18 @@ describe("money out matched to haulier invoices (Owl Council 4, step 8)", () => 
     expect(net.candidates.find((c) => c.doc.id === "c")!.reasons).toEqual([REASON_CREDIT]);
     // The haulier's account alone, and nothing adds up: proposed, none ticked.
     expect(match(out({ amount: 777, counterpartyAccount: account }), doc(), b)).toMatchObject({ state: "waiting", suggested: [] });
+  });
+
+  it("says a credit note is not settled yet also when the haulier's account or name points at it (S29-1563)", () => {
+    const account = "19-2000145399/0800";
+    const credit = doc({ id: "c", invoiceNumber: "DB 2026/0007", creditNote: true, totalGross: 1_000 });
+    const reasons = (entry: OutgoingEntry) => match(entry, doc(), credit).candidates.find((c) => c.doc.id === "c")!.reasons;
+    const byAccount = out({ amount: 11_100, message: "FV2026/0123", counterpartyAccount: account });
+    expect([...match(byAccount, doc(), credit).suggested].sort()).toEqual(["a", "c"]);
+    expect(reasons(byAccount)).toEqual([REASON_CREDIT, REASON_ACCOUNT]);
+    expect(reasons(out({ amount: 11_100, message: "FV2026/0123", counterpartyName: doc().haulierName }))).toEqual([REASON_CREDIT, REASON_NAME]);
+    // Named by the payment itself: its number says it.
+    expect(reasons(out({ amount: 11_100, message: "FV2026/0123 DB2026/0007", counterpartyAccount: account }))).toEqual([REASON_NUMBER, REASON_ACCOUNT]);
   });
 
   it("one payment pays one haulier: only its own credit notes are taken off, and two hauliers' documents are never ticked together", () => {

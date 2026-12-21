@@ -377,6 +377,8 @@ export function matchOutgoing(entry: OutgoingEntry, docs: PreparedDocuments, eve
           ...(byNumber ? [REASON_NUMBER] : []),
           ...(bySymbol ? [`${REASON_SYMBOL} ${entry.variableSymbol.replace(/^0+/, "")}`] : []),
           ...(exact ? [REASON_AMOUNT] : []),
+          // Taken off the payment, not paid by it: said also when the payee points at it.
+          ...(doc.creditNote && !isNamed ? [REASON_CREDIT] : []),
           ...(sameAccount ? [REASON_ACCOUNT] : sameName ? [REASON_NAME] : []),
         ],
         score: (byNumber ? 8 : 0) + (bySymbol ? 4 : 0) + (exact ? 2 : 0) + (samePayee ? 1 : 0),

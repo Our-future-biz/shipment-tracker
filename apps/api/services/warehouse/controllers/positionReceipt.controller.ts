@@ -36,7 +36,7 @@ export const gateMovementReceipt = api(
 );
 
 // Manager: voids the receipt with a reason. The typed received date it replaced comes back; the
-// shipment is not changed back (logged).
+// gate takes the received day back on the shipment, or leaves it with the reason in the History.
 export const gateMovementVoidReceipt = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/gate/:id/void-receipt" },
   async ({ id, reason }: { id: string; reason: string }): Promise<{ movement: GateMovementItem; notice: string }> => {

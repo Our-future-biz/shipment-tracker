@@ -22,11 +22,13 @@ export function fileToDataUrl(file: File): Promise<string> {
 export function downloadDataUrl(dataUrl: string, fileName: string) {
   // Stored content is untrusted: any other kind of URL would be opened (or run) instead of saved.
   if (!dataUrl.startsWith("data:")) throw new Error("Not a data URL");
-  const a = document.createElement("a");
-  a.href = dataUrl;
-  a.download = fileName;
-  a.click();
+  // Handed over as bytes: some browsers do not save what a link to a data: address holds (mock tests of system-29).
+  const type = /^data:([^;,]*)/.exec(dataUrl)![1]!;
+  saveBlob(dataUrlToBlob(dataUrl, SAVED_AS_IS.test(type) ? type : "application/octet-stream"), fileName);
 }
+
+/** The kinds of file kept under their own type. A blob: address is of our own origin, so nothing a browser could run (HTML, SVG, XML) is. */
+const SAVED_AS_IS = /^(application\/(pdf|zip|vnd\.(?![\w.+-]*\+xml$)[\w.+-]+)|image\/(png|jpeg|webp|gif)|text\/csv)$/;
 
 /** Hands bytes to the browser as a download under the given name; the page stays where it is. */
 export function saveBlob(blob: Blob, fileName: string) {

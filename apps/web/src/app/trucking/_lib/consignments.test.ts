@@ -12,6 +12,9 @@ import {
   consignmentActions,
   consignmentLifecycle,
   consignmentViewOf,
+  MARGIN_REFUSED_TEXT,
+  pickupPapersText,
+  pickupRunId,
   narrowedText,
   orderConfirmed,
   stopDaysUnreadText,
@@ -88,7 +91,38 @@ describe("consignmentLifecycle", () => {
   });
 });
 
+describe("the reason a manager's Picked up needs over ended papers", () => {
+  const legs = [{ kind: "PICKUP", tripId: "run-1" }, { kind: "DELIVERY", tripId: "run-2" }] as ConsignmentDetail["legs"];
+  const run = (extra: Partial<TripDetail> = {}) =>
+    ({ status: "ORDERED", haulierName: "Bravo Trans", haulierIssues: [{ code: "insurance_expired", severity: "block", message: "Insurance expired" }], transportOrder: null, stamps: { departed: null, arrived: null }, ...extra }) as Parameters<typeof pickupPapersText>[0];
+
+  it("is asked by the pick-up run of a groupage consignment that waits for its pick-up", () => {
+    expect(pickupRunId({ scope: "LTL", status: "ORDERED", legs })).toBe("run-1");
+    expect(pickupRunId({ scope: "LTL", status: "PICKED_UP", legs })).toBeNull();
+    expect(pickupRunId({ scope: "LTL", status: "ORDERED", legs: [] })).toBeNull();
+    expect(pickupRunId({ scope: "FTL", status: "ORDERED", legs })).toBeNull();
+  });
+
+  it("names the papers while the haulier has not confirmed and the run has not left", () => {
+    expect(pickupPapersText(run())).toBe("Bravo Trans: Insurance expired");
+    expect(pickupPapersText(run({ transportOrder: { confirmedAt: "2026-10-15T08:00:00Z" } as never }))).toBeNull();
+    expect(pickupPapersText(run({ stamps: { departed: { at: "2026-10-15T08:00:00Z", by: "Jana" }, arrived: null } as never }))).toBeNull();
+    expect(pickupPapersText(run({ status: "CANCELLED" }))).toBeNull();
+    expect(pickupPapersText(run({ haulierIssues: [] }))).toBeNull();
+    expect(pickupPapersText(null)).toBeNull();
+  });
+});
+
 describe("consignmentActions", () => {
+  it("says who refused the margin and why on the order's buttons, as the server does", () => {
+    const refused = { belowFloor: true, marginRefused: true };
+    const marginRefusal = { byName: "TEST Manager 1", reason: "Too low", at: "2026-12-21T08:00:00Z", marginCzk: 100 } as ActionInput["marginRefusal"];
+    const text = "Margin refused by TEST Manager 1: “Too low” — change the price, or ask again with a note for the manager";
+    const a = consignmentActions(consignment("PLANNED", { ...refused, marginRefusal }), trip({ status: "DRAFT" }), false);
+    expect([a.printOrder.reason, a.sendOrder.reason]).toEqual([text, text]);
+    expect(consignmentActions(consignment("PLANNED", refused), trip({ status: "DRAFT" }), false).sendOrder.reason).toBe(MARGIN_REFUSED_TEXT);
+  });
+
   it("plans a trip only for a booked consignment", () => {
     expect(consignmentActions(consignment("BOOKED"), null, false).planTrip.allowed).toBe(true);
     expect(consignmentActions(consignment("PLANNED"), trip({ status: "DRAFT" }), false).planTrip).toEqual({ allowed: false, reason: "Already on a trip" });

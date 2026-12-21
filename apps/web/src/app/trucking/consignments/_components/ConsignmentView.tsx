@@ -22,8 +22,8 @@ import {
   STAMP_LABELS,
   consignmentActions,
   haulierHitText,
-  orderConfirmed,
-  paperStopsText,
+  pickupPapersText,
+  pickupRunId,
   consignmentLifecycle,
   jobCostsHref,
   reasonsBesideNotices,
@@ -135,6 +135,8 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const { consignment: c, isLoading, error, update, cancel, returnToSender, undoReturn, stopTimes, approveMargin, refuseMargin, promiseTold, customerTold, tellingCustomer, movePromise, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
   // A cancelled consignment keeps the trip cancelled with it, for its lifecycle and History.
   const { trip } = useTrip(c?.tripId ?? c?.lastTripId ?? null);
+  // A groupage consignment's own page has no trip: its Picked up is judged by its pick-up run (pickupPapersText).
+  const { trip: pickupRun } = useTrip(c ? pickupRunId(c) : null);
   const { documents, isLoading: docsLoading, upload, replacePod } = useConsignmentDocuments(consignmentId);
   const [tab, setTab] = useUrlParam<Tab>("tab", TABS, "overview");
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -502,7 +504,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           noPodFile={dialog.stamp === "podReceived" && !hasPod}
           haulierPod={dialog.stamp === "podReceived" ? haulierPodWord(podDoc) : null}
           hubDamage={dialog.stamp === "podReceived" && hubDamage}
-          haulierHit={haulierHitText(c.needsAttention) ?? (liveTrip && !orderConfirmed(liveTrip.transportOrder) ? paperStopsText(liveTrip) : null)}
+          haulierHit={haulierHitText(c.needsAttention) ?? pickupPapersText(c.scope === "LTL" ? pickupRun : liveTrip)}
           manager={c.permissions.canVoidStamp}
           onClose={close}
           onSubmit={(at, podCheck, overrideReason) => doStamp(dialog.stamp, at, podCheck, overrideReason)}

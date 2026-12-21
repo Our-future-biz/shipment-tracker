@@ -293,6 +293,20 @@ describe("scope: a portal user sees and acts on its own haulier's orders only", 
     }
   });
 
+  it("answers a blocked haulier's Reject of a changed order it had confirmed with the order rejected; it is gone afterwards", async () => {
+    const { haulierRepository } = await import("../repositories/haulier.repository");
+    const { storedHaulier } = await import("./truckingFakes");
+    const copy = { id: "copy-1", at: "2026-10-14T08:00:00.000Z", by: "Jana", fileName: "o.pdf", storageKey: "k", sha256: "0", sizeBytes: 1 };
+    const { trip: t } = await ftl({ ...keepingConfirmation({ orderCopies: [copy], confirmedAt: new Date("2026-10-14T09:00:00Z") }), confirmedAt: null, status: "ORDERED" });
+    vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier({ blocked: true }));
+    try {
+      expect(await portalOrderService.respond(eva, t.id, { action: "REJECT", reason: "No truck that day" })).toMatchObject({ confirmation: { status: "REJECTED" } });
+      await expect(portalOrderService.get(eva, t.id)).rejects.toMatchObject({ code: "not_found", message: ORDER_NOT_FOUND });
+    } finally {
+      vi.mocked(haulierRepository.find).mockResolvedValue(storedHaulier());
+    }
+  });
+
   it("a blocked haulier keeps an order it confirmed that the desk then changed before the pick-up: the confirmation stays on the order's copy (D25 (c))", async () => {
     const { haulierRepository } = await import("../repositories/haulier.repository");
     const { storedHaulier } = await import("./truckingFakes");

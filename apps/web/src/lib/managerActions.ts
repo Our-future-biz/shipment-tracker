@@ -6,10 +6,10 @@ import { addDays, formatDate } from "@/lib/date";
 // that person is deactivated. The server decides each of them (apps/api shipments lib/handOver, lib/nudge,
 // lib/cutoffDismissals); here are only the dialogs' own rules and words, so they say what the server will do.
 
-/** A reason is asked for with every action: at least this many characters (the server's rule). */
+/** A reason is asked for with every action: at least this many characters, at most the next (the server's rule). */
 export const MIN_ACTION_REASON = 3;
 export const MAX_ACTION_REASON = 500;
-export const actionReasonOk = (reason: string): boolean => reason.trim().length >= MIN_ACTION_REASON;
+export const actionReasonOk = (reason: string): boolean => reason.trim().length >= MIN_ACTION_REASON && reason.trim().length <= MAX_ACTION_REASON;
 
 // A person is kept by e-mail; an old value may carry a name after it ("a@b.cz — Name").
 const personEmail = (value: string | null | undefined) => (value ?? "").split(" — ")[0]!.trim().toLowerCase();

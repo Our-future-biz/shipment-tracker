@@ -229,6 +229,13 @@ export const CONFIRM_BEFORE_DEPARTED = "Confirm the transport order first: Depar
 class PortalOrderService {
   /** The order `id` (a trip or a partner delivery leg) if it is the caller's; the same 404 for anything else. */
   async load(caller: PortalCaller, id: string): Promise<Loaded> {
+    const o = await this.own(caller, id);
+    if (!runsDespiteBlock(o) && (await confirmStopsOf(caller.companyId, caller.haulierId)).blocked) throw notFound();
+    return o;
+  }
+
+  /** The caller's order whatever a block says of it: for `load`, and for the answer to what the caller just did. */
+  private async own(caller: PortalCaller, id: string): Promise<Loaded> {
     if (!isUuid(id)) throw notFound();
     const { companyId, haulierId } = caller;
     const trip = await tripRepository.find(companyId, id);
@@ -236,7 +243,6 @@ class PortalOrderService {
       if (trip.haulierCustomerId !== haulierId || !trip.orderSentAt || trip.cancelledAt) throw notFound();
       const o = await this.ofTrips(companyId, [trip]);
       if (!o[0]?.stops.length) throw notFound();
-      if (!runsDespiteBlock(o[0]) && (await confirmStopsOf(companyId, haulierId)).blocked) throw notFound();
       return o[0];
     }
     const leg = await legRepository.find(companyId, id);
@@ -378,7 +384,8 @@ class PortalOrderService {
     await inTx((tx) => recordAnswer(tx, trip, c, action, caller.who, reason, "PORTAL", details));
     // A full truck's Confirm owes the job its "Haulier confirmed" and the truck's plate: sent now, as a stamp in the app is.
     if (c) await deliverDue(c.id);
-    return this.get(caller, id);
+    // Not opened again: a blocked haulier's Reject of an order it had confirmed was kept, and answered "not found".
+    return this.view(await this.own(caller, id), await actingFor(caller.user));
   }
 
   /**

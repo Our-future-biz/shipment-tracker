@@ -5,6 +5,7 @@ import dayjs from "dayjs";
 import { Alert, DatePicker, Input, Modal, Radio } from "antd";
 import type { PodCheckInput, StampKind } from "@/hooks/useTruckingConsignments";
 import { addDays, businessDayOf, businessToday } from "@/lib/date";
+import { actionReasonOk } from "@/lib/managerActions";
 import { STAMP_LABELS, stampTimeProblem } from "../../_lib/consignments";
 import { podCheckDraft, podCheckProblem, podCheckToSend, podReasonAsked } from "../../_lib/podCheck";
 import { PodCheckFields } from "./PodCheckFields";
@@ -54,9 +55,10 @@ export const StampModal = ({ bookedAt, kind, note, noPodFile = false, haulierPod
   const weekBack = addDays(businessToday(), -7);
   const bookedDay = businessDayOf(bookedAt);
   const firstDay = bookedDay > weekBack ? bookedDay : weekBack;
+  const outOfReach = (d: dayjs.Dayjs) => d.format("YYYY-MM-DD") > businessToday() || d.format("YYYY-MM-DD") < firstDay;
   const [override, setOverride] = useState("");
   const hit = kind === "pickedUp" ? haulierHit : null;
-  const hitProblem = hit && (!manager || override.trim().length < 3);
+  const hitProblem = hit && (!manager || !actionReasonOk(override));
 
   const handleOk = async () => {
     setBusy(true);
@@ -120,8 +122,15 @@ export const StampModal = ({ bookedAt, kind, note, noPodFile = false, haulierPod
             className="w-full"
             value={at ? dayjs(at) : null}
             // The warehouse's calendar (Prague), not the browser's: today and up to 7 days back, from the day it was booked.
-            disabledDate={(d) => d.format("YYYY-MM-DD") > businessToday() || d.format("YYYY-MM-DD") < firstDay}
+            disabledDate={outOfReach}
             onChange={(d) => setAt(d ? d.toISOString() : null)}
+            // A day typed that is out of reach never comes through onChange: the time chosen before stayed, and would
+            // have been stamped. Such a day is taken as typed, and refused with the reason (stampTimeProblem). A day in
+            // reach still counts only once confirmed (OK, Enter or leaving the box), through onChange.
+            onCalendarChange={(d) => {
+              const typed = Array.isArray(d) ? d[0] : d;
+              if (typed && outOfReach(typed)) setAt(typed.toISOString());
+            }}
           />
           {timeProblem && at && <div className="mt-1 text-[12px] text-red-600">{timeProblem}</div>}
         </div>

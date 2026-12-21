@@ -54,6 +54,11 @@ describe("a receipt voided while its update is on its way", () => {
     expect(repo.markTakenBack).not.toHaveBeenCalled();
   });
 
+  it("says what caught it when nothing was voided", async () => {
+    const res = await voidedDayOnShipment(tx, record, [inFlight], actor, "received", "the typed Received in warehouse date", AT, "Eva", "", "deleted");
+    expect(res.events[0]!.detail).toBe("it was being sent from the typed Received in warehouse date when the record was deleted — if it reaches the shipment, the gate takes it back");
+  });
+
   it("says the same on a record with no typed day", async () => {
     const res = await voidedDayOnShipment(tx, record, [inFlight], actor, "received", "this receipt", AT, "Eva");
     const lands = takenBackWhenItLands("received", "this receipt", AT, "Eva");

@@ -105,6 +105,14 @@ describe("Handled By of a road job (D10)", () => {
     await roadJobService.create("company", input(), JANA);
     expect(created()).not.toHaveProperty("personInCharge");
   });
+
+  it("tells Trucking when the users could not be read, so it names the booker later; not when no person made the job", async () => {
+    expect(await roadJobService.create("company", input(), JANA)).toMatchObject({ handledByUnread: false });
+    expect(await roadJobService.create("company", input(), SYSTEM)).toMatchObject({ handledByUnread: false });
+    expect(await roadJobService.create("company", input())).toMatchObject({ handledByUnread: false });
+    vi.mocked(auth.usersList).mockRejectedValue(new Error("auth is unreachable"));
+    expect(await roadJobService.create("company", input(), JANA)).toMatchObject({ handledByUnread: true });
+  });
 });
 
 describe("taking back a job Trucking made for a consignment it could not save", () => {

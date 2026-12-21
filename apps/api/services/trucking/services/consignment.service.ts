@@ -1117,7 +1117,7 @@ class ConsignmentService {
     const carried = await namedApproval(belowFloor && priced.quote ? carriedApproval(priced.quote, margin.marginCzk, [actor.userID]) : null);
     const by = await userName(actor.userID);
     // A domestic-only order gets its Road / Domestic job first (another database: no shared transaction).
-    const job = existingJob ?? { department: ROAD_DEPARTMENT, ...(await shipments._internalShipmentCreateRoad({
+    const madeJob = existingJob ? null : await shipments._internalShipmentCreateRoad({
       customerId: input.customerId,
       customerName,
       shipper: f.pickup.name,
@@ -1139,7 +1139,8 @@ class ConsignmentService {
       createdBy: by ? `Trucking · ${by}` : "Trucking",
       // LTL goes through our warehouse's consolidation: the job (and the warehouse position made from it) says so.
       loadType: f.scope === "LTL" ? "Consolidation" : "Full Load",
-    })) };
+    });
+    const job = existingJob ?? { department: ROAD_DEPARTMENT, ...madeJob! };
     // A job of another department is billed internally (no customer selling lines).
     const internal = isInternalDepartment(job.department);
     const now = new Date();
@@ -1211,8 +1212,8 @@ class ConsignmentService {
       if (brought) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "expect_arrival", brought)]);
       // Who books on a job nobody handles is its Handled By from then on, as on a job Trucking makes (Council Outlay
       // 16, D18). Owed with the booking, so it reaches Shipments even when it does not answer now; Shipments names
-      // them only while it is still nobody.
-      if (existingJob && !existingJob.handledBy.trim()) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "handled_by", {})]);
+      // them only while it is still nobody. A job made above while the users could not be read names nobody yet either.
+      if (existingJob ? !existingJob.handledBy.trim() : madeJob?.handledByUnread) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "handled_by", {})]);
       return row;
     }).catch(async (err: unknown) => {
       // The job made for this consignment above (another database) is taken back: no empty job is

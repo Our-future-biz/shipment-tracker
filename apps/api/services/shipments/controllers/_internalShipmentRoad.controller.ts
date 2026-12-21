@@ -6,6 +6,8 @@ import type { RoadJobBasics, RoadJobInput } from "../interfaces/interfaces";
 interface RoadJobCreateResponse {
   shipmentId: string;
   jobNumber: string;
+  /** The users could not be read: the job names nobody in Handled By yet */
+  handledByUnread: boolean;
 }
 
 /** Internal API of the trucking service: a Road / Domestic job for a consignment that has none. */

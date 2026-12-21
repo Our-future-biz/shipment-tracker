@@ -16,10 +16,10 @@ export const QUEUES: readonly { key: TruckingApprovalQueue; title: string; hint:
   { key: "notice", title: "Notices to clear", hint: "Something a manager has to deal with. Clear it once it is dealt with, and say how." },
 ];
 
-/** "7"; "3+" when a queue was not read, "–" when none was; null for no badge. */
-export function approvalsBadge({ approvals, isError }: { approvals: Pick<TruckingManagersApprovals, "queues" | "waiting"> | null; isError: boolean }): string | null {
+/** "7"; "3+" when a queue, or a part its count is made over (as the bell says it), was not read, "–" when only that is known; null for no badge. */
+export function approvalsBadge({ approvals, isError }: { approvals: Pick<TruckingManagersApprovals, "queues" | "waiting" | "countsAtLeast"> | null; isError: boolean }): string | null {
   if (!approvals) return isError ? "–" : null;
-  if (QUEUES.some((q) => approvals.queues[q.key] === null)) return approvals.waiting ? `${approvals.waiting}+` : "–";
+  if (approvals.countsAtLeast.yours || QUEUES.some((q) => approvals.queues[q.key] === null)) return approvals.waiting ? `${approvals.waiting}+` : "–";
   return approvals.waiting ? String(approvals.waiting) : null;
 }
 

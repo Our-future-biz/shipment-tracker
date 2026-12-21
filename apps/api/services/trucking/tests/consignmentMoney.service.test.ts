@@ -163,7 +163,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-12-15T10:00:00Z"));
   vi.mocked(customers.customerGet).mockResolvedValue({ customer: { companyName: "Alfa s.r.o." } } as never);
   jobs("Ocean Department");
-  vi.mocked(shipments._internalShipmentCreateRoad).mockResolvedValue({ shipmentId: SHIPMENT, jobNumber: "CZROAD00000004" });
+  vi.mocked(shipments._internalShipmentCreateRoad).mockResolvedValue({ shipmentId: SHIPMENT, jobNumber: "CZROAD00000004", handledByUnread: false });
   vi.mocked(rateService.rate).mockResolvedValue(rated(internalSide));
   vi.mocked(eurRate).mockResolvedValue({ rate: 25, date: "2026-12-15" });
 });

@@ -81,6 +81,17 @@ describe("what a void may and may not do to the shipment", () => {
     });
   });
 
+  it("names what caught the day on its way when nothing was voided", () => {
+    const lands = takenBackWhenItLands("received", "the position's receipt, sent to the job the position was linked to before", "2026-12-21T08:00:00.000Z", "Jana", "relink");
+    expect(lands.event.detail).toBe(
+      "it was being sent from the position's receipt, sent to the job the position was linked to before when the position's link was changed — if it reaches the shipment, the gate takes it back",
+    );
+    for (const by of ["relink", "cleared", "deleted", "removed"] as const) {
+      const { event, notice } = takenBackWhenItLands("received", "the typed Received in warehouse date", "2026-12-21T08:00:00.000Z", "Jana", by);
+      expect(`${event.detail} ${notice}`).not.toContain("void");
+    }
+  });
+
   it("never empties a day a person typed, and says whose it is", () => {
     expect(takeBackSettledEvent({ which: "released", day: "2026-11-27" }, { takenBack: false, holds: "2026-11-27", typed: true }, "2026-11-28T08:00:05.000Z")).toMatchObject({
       kind: "shipmentDayKept",

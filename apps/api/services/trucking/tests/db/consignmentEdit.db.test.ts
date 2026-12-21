@@ -57,7 +57,7 @@ const others = vi.hoisted(() => {
           const id = crypto.randomUUID();
           const jobNumber = `CZROAD${String(++jobNo).padStart(8, "0")}`;
           jobs.set(id, { id, jobNumber, customerId, department: "Road Department", createdAt: new Date().toISOString() });
-          return { shipmentId: id, jobNumber };
+          return { shipmentId: id, jobNumber, handledByUnread: false };
         }),
         _internalShipmentRoadRetire: ok({}),
         _internalShipmentBasics: vi.fn(async ({ ids }: { ids: string[] }) => ({ shipments: ids.flatMap((id) => (jobs.has(id) ? [jobs.get(id)!] : [])) })),
