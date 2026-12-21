@@ -46,11 +46,11 @@ export function ServiceMonthsCard({ serviceId }: { serviceId: string }) {
             <tbody>
               {rows.map((m) => (
                 <tr key={m.month}>
-                  <td className={`${TD} font-medium text-slate-900`}>{monthWords(m.month)}</td>
+                  <td className={`${TD} font-medium !text-slate-900`}>{monthWords(m.month)}</td>
                   <td className={`${TD} text-right tabular-nums`}>{m.sailings}</td>
                   <td className={`${TD} text-right tabular-nums`}>{m.boxes}</td>
                   <td className={`${TD} text-right tabular-nums`}>{m.averageFillPct === null ? "—" : `${m.averageFillPct}%`}</td>
-                  <td className={`${TD} text-right tabular-nums ${m.profitPerBoxEur !== null && m.profitPerBoxEur < 0 ? "text-red-600" : ""}`}>
+                  <td className={`${TD} text-right tabular-nums ${m.profitPerBoxEur !== null && m.profitPerBoxEur < 0 ? "!text-red-600" : ""}`}>
                     {m.profitPerBoxEur === null ? (
                       <span className="text-slate-500" title={`${m.profitKnown} of ${m.sailings} sailings have a complete profit`}>
                         not known{m.sailings > 1 ? ` (${m.profitKnown} of ${m.sailings})` : ""}

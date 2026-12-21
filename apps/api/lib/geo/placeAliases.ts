@@ -39,7 +39,7 @@ export function placesNamedInEnglish(query: string): string[] {
     .map(([code]) => code);
 }
 
-/** The codes of the places whose English name is the whole typed text (any case): ranked as a name typed in full. */
+/** The codes of the places whose English name is the whole typed text (any case): listed before the places of that very name. */
 export function placesWithEnglishName(query: string): string[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];

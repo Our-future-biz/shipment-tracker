@@ -63,6 +63,8 @@ export interface LoadList {
    * on it, but they are named under it, never left off unsaid. [] on a load list.
    */
   notLinked: string[];
+  /** Under a manifest: each shipment on it that still lacks something, with what it lacks (COL-2508). [] on a load list. */
+  lacking: string[];
   madeOn: string;
 }
 
@@ -183,6 +185,7 @@ export function loadListOf(
     cancelled: boxRows.length - counted.length,
     shortShipped: leftBehind.map((r) => r.jobNumber),
     notLinked: [],
+    lacking: [],
     madeOn: formatDate(madeOn),
   };
 }
@@ -203,12 +206,16 @@ export function loadListCells(list: LoadList): string[][] {
     ...(list.cancelled > 0 ? [["", `${list.cancelled} cancelled, not on the list`]] : []),
     ...(list.shortShipped.length > 0 ? [["", `Short-shipped, not on the list: ${list.shortShipped.join(", ")}`]] : []),
     ...(list.notLinked.length > 0 ? [["", notLinkedWords(list.notLinked)]] : []),
+    ...(list.lacking.length > 0 ? [["", lackingWords(list.lacking)]] : []),
   ];
 }
 
 /** What a manifest says under it of the Master Job's shipments not linked to the sailing (Test Council S2-06). */
 export const notLinkedWords = (jobNumbers: readonly string[]): string =>
   `On the Master Job but not linked to this sailing, so not on the list: ${jobNumbers.join(", ")}. Link ${jobNumbers.length === 1 ? "it" : "them"} to the sailing, or take ${jobNumbers.length === 1 ? "it" : "them"} off the Master Job.`;
+
+/** What a manifest says under it of what its shipments still lack: an empty cell alone would pass unseen (COL-2508). */
+export const lackingWords = (lacking: readonly string[]): string => `Still missing on this manifest: ${lacking.join("; ")}.`;
 
 /** The file name of a sailing's load list, without its ending: letters, digits, spaces, dashes and underscores only. */
 export const loadListFileName = (title: string): string =>
@@ -277,7 +284,7 @@ export function manifestsOf(
       .sort((a, b) => a.localeCompare(b));
   const of = (rows: readonly BoxRow[], title: string, facts: [string, string][], unlinked: string[]): LoadList => {
     const list = loadListOf(sailing, serviceName, shipments, rows, madeOn, formatDate);
-    return { ...list, title, facts: [...list.facts.filter(([label]) => label !== "Containers"), ...facts], notLinked: unlinked };
+    return { ...list, title, facts: [...list.facts.filter(([label]) => label !== "Containers"), ...facts], notLinked: unlinked, lacking: list.rows.filter((r) => r.missing.length > 0).map((r) => `${r.jobNumber} (${r.missing.join(", ")})`) };
   };
   if (!masterJob || masterJob.containers.length === 0) {
     return [of(boxRows, `Manifest ${name}`, [["Master job", masterJob?.mczNumber || "none linked"], ["Master B/L", masterJob?.masterBolNumber || "—"], ["Booking", masterJob?.bookingNumber || "—"], ["Container", "—"]], jobsOf(() => true))];

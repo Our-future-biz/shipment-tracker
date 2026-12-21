@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button, Checkbox, Input, Select } from "antd";
 import { CountChip, SectionCard } from "@/components/SectionCard";
@@ -10,7 +10,7 @@ import type { interfaces } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { notToldOf, toTell } from "../_lib/sailingLog";
+import { notLoggedWords, notToldOf, toTell } from "../_lib/sailingLog";
 
 type Row = interfaces.SailingNoticeRow;
 const CHANNELS = [
@@ -31,14 +31,23 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
   const open = toTell(rows);
   const allOpenTicked = open.length > 0 && open.every((r) => ticked.includes(r.shipmentId));
 
+  // One recording at a time: a double click is one, said once (COL-1952). A ref, as `isPending` only follows a render later.
+  const sending = useRef(false);
   const save = async () => {
+    if (sending.current) return;
+    sending.current = true;
     try {
-      await record.mutateAsync({ kind, shipmentIds: ticked, channel, note: note.trim() || undefined });
+      const answer = await record.mutateAsync({ kind, shipmentIds: ticked, channel, note: note.trim() || undefined });
       message.success(ticked.length === 1 ? "Recorded: 1 customer told" : `Recorded: ${ticked.length} customers told`);
+      // Recorded, but not in the customer's Communication log: said, never passed off as done (COL-2785).
+      const notLogged = notLoggedWords(answer.notLogged);
+      if (notLogged) message.warning(notLogged);
       setTicked([]);
       setNote("");
     } catch (err) {
       message.error(apiErrorMessage(err));
+    } finally {
+      sending.current = false;
     }
   };
 

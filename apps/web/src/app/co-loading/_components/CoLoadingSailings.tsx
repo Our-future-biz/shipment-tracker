@@ -10,11 +10,13 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN_PRIMARY, CARD, EMPTY_STATE, HEADING, LINK, REF, TD, TH } from "@/styles/ui";
+import { onTheWater, waterAttention } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
 import { profitGlance } from "../_lib/earnings";
 import { SailingStagePill } from "./SailingStageControl";
 import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, nextSailingStart, sailingHref, sailingsInOrder } from "../_lib/sailings";
 import { canManageServices } from "../_lib/services";
+import { AttentionChips } from "./AttentionChips";
 import { BoxFillChip } from "./BoxFillChip";
 import { CreateSailingModal } from "./CreateSailingModal";
 
@@ -131,6 +133,8 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                       {s.vessel}
                     </Link>{" "}
                     <SailingStagePill sailing={s} />
+                    {/* Left behind and still on it, as the board says it (COL-1022). */}
+                    {onTheWater(s) && <AttentionChips flags={waterAttention(s)} />}
                   </td>
                   <td className={TD}>{s.voyage || "—"}</td>
                   <td className={TD}>{s.pol}</td>
@@ -150,7 +154,7 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                     {arrivalWords(s, formatDate) && <span className="block text-[11px] text-slate-500">{arrivalWords(s, formatDate)}</span>}
                   </td>
                   {isManager && <td className={`${TD} whitespace-nowrap text-right tabular-nums`}>{profitsLoading ? "…" : <ProfitCell profit={profits.get(s.id)} />}</td>}
-                  <td className={`${TD} whitespace-nowrap text-slate-500`}>
+                  <td className={`${TD} whitespace-nowrap !text-slate-500`}>
                     {formatDate(s.createdAt)}
                     {s.createdByName ? ` · ${s.createdByName}` : ""}
                   </td>

@@ -51,6 +51,8 @@ const nextConfig: NextConfig = {
     return [
       { source: "/warehouse-concept", destination: "/warehouse", permanent: true },
       { source: "/warehouse-concept/:path*", destination: "/warehouse/:path*", permanent: true },
+      // The containers are a tab, not a page: typed as an address it would be read as a position's id (COL-2613).
+      { source: "/warehouse/containers", destination: "/warehouse?tab=containers", permanent: false },
       { source: "/warehouse/:old(in|stock|out)", destination: "/warehouse", permanent: true },
       { source: "/warehouse/:old(in|stock|out)/:id", destination: "/warehouse/shipment/:id", permanent: true },
     ];

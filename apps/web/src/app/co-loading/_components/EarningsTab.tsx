@@ -167,7 +167,7 @@ function BoxCosts({
                       </span>
                     )}
                   </td>
-                  <td className={`${TD} text-right tabular-nums whitespace-nowrap ${line.amount === null ? "text-slate-400" : ""}`}>{boxCostWords(line.amount, line.currency)}</td>
+                  <td className={`${TD} text-right tabular-nums whitespace-nowrap ${line.amount === null ? "!text-slate-400" : ""}`}>{boxCostWords(line.amount, line.currency)}</td>
                   <td className={`${TD} text-right tabular-nums whitespace-nowrap max-sm:hidden`}>
                     {line.amount === null ? EMPTY_CELL : line.czk === null ? <Pill tone="red">No rate</Pill> : amountWords({ czk: line.czk, eur: box.eurRate ? line.czk / box.eurRate : null }).main}
                   </td>
@@ -491,7 +491,7 @@ export function EarningsTab({ sailingId, containerType, closed, onOpenShipments 
                         <Amount amount={row.beforeBox} known={row.moneyKnown} negativeRed={row.counted} />
                       </td>
                       {/* Shipments compared as rates (B2): below the box's cost per W/M, it does not pay its place. */}
-                      <td className={`${TD} text-right tabular-nums max-xl:hidden ${rowPerWm && boxPerWm && rowPerWm.value < boxPerWm.value ? "text-red-600" : ""}`}>
+                      <td className={`${TD} text-right tabular-nums max-xl:hidden ${rowPerWm && boxPerWm && rowPerWm.value < boxPerWm.value ? "!text-red-600" : ""}`}>
                         {rowPerWm ? perWmWords(rowPerWm) : EMPTY_CELL}
                       </td>
                       {boxSet && <td className={`${TD} text-right tabular-nums max-lg:hidden`}>{row.boxShare ? <Amount amount={row.boxShare} /> : EMPTY_CELL}</td>}

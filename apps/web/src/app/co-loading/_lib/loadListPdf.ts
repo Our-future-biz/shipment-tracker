@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import { fontFile } from "@/lib/pdfFonts";
-import { LOAD_LIST_COLUMNS, loadListFileName, notLinkedWords, type LoadList, type LoadListRow } from "./loadList";
+import { lackingWords, LOAD_LIST_COLUMNS, loadListFileName, notLinkedWords, type LoadList, type LoadListRow } from "./loadList";
 
 // A sailing's load list as a PDF (Council Outlay 14, A8): A4 landscape, the sailing's facts on top,
 // one row per shipment with the headings repeated on every page, the totals, and room to sign. Made
@@ -232,6 +232,18 @@ export function buildLoadListPdf(lists: LoadList | readonly LoadList[], fonts?: 
   if (list.notLinked.length > 0) {
     font("normal", 7.5, MUTED);
     const lines = doc.splitTextToSize(clean(notLinkedWords(list.notLinked)), PAGE_W - 2 * MARGIN) as string[];
+    doc.text(lines, MARGIN, y + 5);
+    y += 2 + 4 * lines.length;
+  }
+  // What its shipments still lack, named: an empty cell alone would pass unseen (COL-2508).
+  if (list.lacking.length > 0) {
+    font("bold", 7.5);
+    const lines = doc.splitTextToSize(clean(lackingWords(list.lacking)), PAGE_W - 2 * MARGIN) as string[];
+    // A long one starts a new page, never runs off the foot of this one.
+    if (y + 5 + 4 * lines.length > PAGE_H - 12) {
+      doc.addPage();
+      y = MARGIN;
+    }
     doc.text(lines, MARGIN, y + 5);
     y += 2 + 4 * lines.length;
   }

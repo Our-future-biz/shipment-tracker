@@ -92,15 +92,15 @@ describe("locationRepository.search", () => {
     expect(params.filter((p) => p === "CNSHA").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("ranks a place by its English name as a name typed in full only when the text is that whole name", async () => {
+  it("lists a place before the towns of its English name only when the text is that whole name (COL-2659, COL-2668)", async () => {
     // "Ge" starts Genoa and Geneva: ranked with the names it starts, not before them.
     await locationRepository.search("Ge", null, 30);
     let { sql, params } = lastQuery();
-    expect(sql).toMatch(/THEN 1 WHEN p\.name_ascii ILIKE \$\d+ THEN 2 WHEN p\.code IN \(\$\d+, \$\d+\) THEN 2 ELSE 3 END/);
+    expect(sql).toMatch(/THEN 0 WHEN p\.name_ascii ILIKE \$\d+ THEN 2 WHEN p\.name_ascii ILIKE \$\d+ THEN 3 WHEN p\.code IN \(\$\d+, \$\d+\) THEN 3 ELSE 4 END/);
     expect(params).toEqual(expect.arrayContaining(["ITGOA", "CHGVA"]));
     await locationRepository.search("genoa", null, 30);
     ({ sql, params } = lastQuery());
-    expect(sql).toMatch(/THEN 1 WHEN p\.code IN \(\$\d+\) THEN 1 WHEN p\.name_ascii ILIKE \$\d+ THEN 2 ELSE 3 END/);
+    expect(sql).toMatch(/THEN 0 WHEN p\.code IN \(\$\d+\) THEN 1 WHEN p\.name_ascii ILIKE \$\d+ THEN 2 WHEN p\.name_ascii ILIKE \$\d+ THEN 3 ELSE 4 END/);
     expect(params).toContain("ITGOA");
   });
 

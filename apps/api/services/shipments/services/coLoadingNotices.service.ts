@@ -94,7 +94,8 @@ class CoLoadingNoticesService {
     if (!written) throw APIError.notFound("A ticked shipment was not found: nothing was recorded. Read the list again.");
     // A customer told that their cargo was rolled is news sales must find in the customer's own
     // Communication log (Owl Council 2, S2), as a notice written on the shipment's page is
-    // (customerNotice.service). Best effort: the notices stand either way.
+    // (customerNotice.service). Best effort: the notices stand either way, and what did not get there is named (COL-2785).
+    const notLogged: string[] = [];
     if (kind === "rolled") {
       const customerOf = new Map((await logRepo.noticeLinks(sailing.id, actor.companyID)).map((l) => [l.shipmentId, l.customerId]));
       for (const n of written) {
@@ -104,11 +105,13 @@ class CoLoadingNoticesService {
         try {
           await customers._internalNoteFromShipment({ customerId, type: noteTypeOf(channel), content: [n.subject, jobNumber && `job ${jobNumber}`, n.toldTo && `to ${n.toldTo}`].filter(Boolean).join(" · ") });
         } catch (err) {
+          notLogged.push(jobNumber || "A shipment with no number yet");
           log.warn(err, "Co-Loading: a \"rolled\" notice did not reach the Communication log", { shipmentId: n.shipmentId });
         }
       }
     }
-    return this.list(sailing.id, actor.companyID);
+    const answer = await this.list(sailing.id, actor.companyID);
+    return notLogged.length > 0 ? { ...answer, notLogged } : answer;
   }
 }
 

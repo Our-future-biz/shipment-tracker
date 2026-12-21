@@ -445,7 +445,7 @@ export function SailingShipmentsTab({
                 <td className={`${TD} truncate`}>{cell(s.customer)}</td>
                 <td className={`${TD} truncate`}>{cell(s.shipper)}</td>
                 <td className={`${TD} truncate`}>{cell(s.consignee)}</td>
-                <td className={`${TD} truncate ${behind.some((b) => b.id === s.id) ? "font-medium text-amber-700" : ""}`}>{cell(s.status)}</td>
+                <td className={`${TD} truncate ${behind.some((b) => b.id === s.id) ? "font-medium !text-amber-700" : ""}`}>{cell(s.status)}</td>
                 <td className={TD}>
                   {/* A cancelled shipment is in no box: it carries no mark. */}
                   {part && !part.counted ? (

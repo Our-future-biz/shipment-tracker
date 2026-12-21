@@ -391,6 +391,12 @@ class CoLoadingRollService {
       done.set(s.id, { written: write?.written ?? [], cleared: write?.cleared ?? [], stale });
     }
 
+    // The ETA is the service's transit days: not read, the person who rolled is told too, not only the chat (COL-2744).
+    if (next && transit === "unread") {
+      const noEta = before.filter((s) => (done.get(s.id)?.written.length ?? 0) > 0);
+      if (noEta.length > 0) outcome.notes.push(`No ETA of ${nameOf(to)} was written to ${jobsOf(noEta)}: its service's transit days could not be read. Set it yourself.`);
+    }
+
     // Each shipment's people are told in its chat: where it went, why, what was done and what still shows the old sailing.
     const untold: string[] = [];
     const users = await companyUsers().catch((err: unknown) => {
@@ -410,7 +416,8 @@ class CoLoadingRollService {
       }
     }
     // Only the ones not told are named: the others were (Test Council S1-12).
-    if (untold.length > 0)
+    if (untold.length > 0 && !users) outcome.notes.push(`The people of ${untold.join(", ")} could not be told in ${untold.length === 1 ? "its chat" : "their chats"} - the company's users could not be read: tell them yourself.`);
+    else if (untold.length > 0)
       outcome.notes.push(untold.length === before.length ? "The shipments' people could not be told in their chats: tell them yourself." : `The people of ${untold.join(", ")} could not be told in ${untold.length === 1 ? "its chat" : "their chats"}: tell them yourself.`);
     return outcome;
   }

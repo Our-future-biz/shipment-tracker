@@ -15,6 +15,13 @@ export const toTell = <T extends Pick<interfaces.SailingNoticeRow, "told">>(rows
 export const notToldOf = (n: Pick<interfaces.SailingCustomerNotices, "hasSailed" | "sailed" | "rolled">): number =>
   (n.hasSailed ? toTell(n.sailed).length : 0) + toTell(n.rolled).length;
 
+/**
+ * What a recording says of the notices that did not reach the customers' Communication log (COL-2785); null when all did.
+ * The notices themselves stand, so nothing is recorded again: the entry is written there by hand.
+ */
+export const notLoggedWords = (jobNumbers: readonly string[] | undefined): string | null =>
+  jobNumbers?.length ? `${jobNumbers.join(", ")}: recorded as told, but not written to the customer's Communication log. Write it there yourself.` : null;
+
 export type ChecklistDirection = "import" | "export";
 
 /** The two lists of checklist steps as their boxes hold them: one step per line. */

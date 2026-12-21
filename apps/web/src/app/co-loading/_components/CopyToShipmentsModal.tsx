@@ -115,7 +115,7 @@ export function CopyToShipmentsModal({
                       )}
                       <td className={TD}>{c.label}</td>
                       {/* A value that would be overwritten stands out; an empty one is only filled in. */}
-                      <td className={`${TD} ${c.old ? "font-medium text-amber-700" : "text-slate-400"}`}>{shown(c.field, c.old)}</td>
+                      <td className={`${TD} ${c.old ? "font-medium !text-amber-700" : "!text-slate-400"}`}>{shown(c.field, c.old)}</td>
                       <td className={`${TD} font-medium`}>{shown(c.field, c.next)}</td>
                     </tr>
                   )),

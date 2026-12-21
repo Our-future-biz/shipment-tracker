@@ -7,6 +7,7 @@ describe("next.config redirects", () => {
       expect.arrayContaining([
         { source: "/warehouse-concept", destination: "/warehouse", permanent: true },
         { source: "/warehouse-concept/:path*", destination: "/warehouse/:path*", permanent: true },
+        { source: "/warehouse/containers", destination: "/warehouse?tab=containers", permanent: false },
         { source: "/warehouse/:old(in|stock|out)", destination: "/warehouse", permanent: true },
         { source: "/warehouse/:old(in|stock|out)/:id", destination: "/warehouse/shipment/:id", permanent: true },
       ]),

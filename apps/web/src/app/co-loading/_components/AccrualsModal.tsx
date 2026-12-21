@@ -189,7 +189,7 @@ function AccrualGroupTable({ label, hint, rows }: { label: string; hint: string;
                 </td>
                 {/* Review money minor 3: outside the box's total, and accrued nowhere in the app. */}
                 <td className={`${TD} text-right tabular-nums`}>{extrasWords(r) ? <span className="text-amber-800">{extrasWords(r)}</span> : <span className="text-slate-400">—</span>}</td>
-                <td className={`${TD} text-right tabular-nums ${r.variance && r.variance.czk < 0 ? "text-emerald-700" : r.variance ? "text-red-600" : ""}`}>
+                <td className={`${TD} text-right tabular-nums ${r.variance && r.variance.czk < 0 ? "!text-emerald-700" : r.variance ? "!text-red-600" : ""}`}>
                   {r.variance ? fmtMoney(r.variance.czk, "CZK", true) : <span className="text-slate-400">—</span>}
                 </td>
                 <td className={`${TD} text-[12px]`}>

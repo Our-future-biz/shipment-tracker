@@ -138,7 +138,9 @@ describe("a roll with everything asked", () => {
     repo.get.mockImplementation(async (id: string) => (id === FROM ? sailing(FROM, "WEEK 51", { departureDate: "2026-12-01" }) : id === TO ? sailing(TO, "MSC BETA", { voyage: "12E", departureDate: "2026-12-08" }) : null));
     serviceOf.get.mockRejectedValue(new Error("connection reset"));
     stored.shipment.mockResolvedValue(record(B, { vessel: "MSC BETA", voyage: "12E", estimatedArrival: "2026-12-20", estimatedDeparture: "2026-12-01", closingDate: null, masterBolNumber: "", bookingNumber: "" }));
-    await service.move(FROM, [B], TO, "Late", both, USER, true);
+    const outcome = await service.move(FROM, [B], TO, "Late", both, USER, true);
+    // The one who rolled is told too, not only the shipment's chat (COL-2744).
+    expect(outcome.notes).toContain("No ETA of MSC BETA 12E was written to CZLCL00000002: its service's transit days could not be read. Set it yourself.");
     const [, posted] = chat.post.mock.calls[0] as unknown as [string, { message: string }];
     expect(posted.message).toContain("its ETA 20.12.2026 was kept: the new sailing's service's transit days could not be read");
     expect(posted.message).not.toContain("has no transit days");
@@ -231,6 +233,12 @@ describe("a roll with less asked, or less done", () => {
     expect((await service.move(FROM, [A, B], TO, "Box full", both, USER)).notes).toContain("The people of CZLCL00000002 could not be told in its chat: tell them yourself.");
     chat.post.mockRejectedValue(new Error("chat down"));
     expect((await service.move(FROM, [A, B], TO, "Box full", both, USER)).notes).toContain("The shipments' people could not be told in their chats: tell them yourself.");
+  });
+
+  it("names the shipments and the reason when the company's users could not be read (COL-2745)", async () => {
+    chat.users.mockRejectedValue(new Error("auth down"));
+    expect((await service.move(FROM, [B], TO, "Box full", both, USER)).notes).toContain("The people of CZLCL00000002 could not be told in its chat - the company's users could not be read: tell them yourself.");
+    expect(chat.post).not.toHaveBeenCalled();
   });
 
   it("says when a shipment's dates are left as they are because it has departed", async () => {

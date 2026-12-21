@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LOAD_LIST_COLUMNS, loadListOf } from "./loadList";
+import { LOAD_LIST_COLUMNS, loadListOf, manifestsOf } from "./loadList";
 import { buildLoadListPdf, cellLines, CUT_MARK, headingLines, oneLine, twoLines } from "./loadListPdf";
 
 // What the PDF draws, as its page content holds it before it is compressed: Helvetica text stands there as written.
@@ -36,6 +36,16 @@ describe("the load list PDF (Council Outlay 14, A8)", () => {
     expect((doc.splitTextToSize(address, 24 - 3) as string[]).length).toBeGreaterThan(6);
     expect(drawn(doc)).toContain("14:00");
     expect(drawn(doc)).not.toContain(CUT_MARK);
+  });
+
+  it("names under a manifest what its shipments still lack; a load list does not (COL-2508)", () => {
+    expect(drawn(buildLoadListPdf(manifestsOf(sailing, "Import", [], [row], null, "2026-11-25")))).toContain("Still missing on this manifest: CZLCL00000001");
+    expect(drawn(buildLoadListPdf(loadListOf(sailing, "Import", [], [row], "2026-11-25")))).not.toContain("Still missing");
+    // Many of them: the note is printed whole, on a new page where this one has no room left.
+    const many = Array.from({ length: 60 }, (_, i) => ({ ...(row as object), shipmentId: `s${i}`, jobNumber: `CZLCL${String(i).padStart(8, "0")}` }) as never);
+    const one = buildLoadListPdf(manifestsOf(sailing, "Import", [], many, null, "2026-11-25"));
+    expect(drawn(one).split("Still missing on this manifest")[1]).toContain("CZLCL00000059");
+    expect(one.getNumberOfPages()).toBeGreaterThan(buildLoadListPdf(loadListOf(sailing, "Import", [], many, "2026-11-25")).getNumberOfPages());
   });
 
   it("cuts only a cell longer than a page, and marks it", () => {

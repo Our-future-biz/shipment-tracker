@@ -53,13 +53,15 @@ describe("recording that a sailing's customers were told", () => {
       link(A, "CZLCL1", { customerId: "cust-a" }),
       link(B, "CZLCL2", { customerId: "cust-b", removedAt: new Date("2026-11-22T08:00:00Z"), removedReason: "moved", removedNote: "Box full", movedToVessel: "WEEK 52", movedToVoyage: "" }),
     ]);
-    await service.record(SAILING, { kind: "rolled", shipmentIds: [B], channel: "phone" }, USER);
+    const recorded = await service.record(SAILING, { kind: "rolled", shipmentIds: [B], channel: "phone" }, USER);
     expect(customerLog._internalNoteFromShipment.mock.calls).toEqual([[{ customerId: "cust-b", type: "Call", content: "Rolled from MSC Anna 445W to WEEK 52: Box full · job CZLCL2 · to Alfa s.r.o." }]]);
+    expect(recorded).not.toHaveProperty("notLogged");
     await service.record(SAILING, { kind: "sailed", shipmentIds: [A], channel: "email" }, USER);
     expect(customerLog._internalNoteFromShipment).toHaveBeenCalledTimes(1);
     // The log cannot be reached, or the shipment has no customer of the Customer Database: the notice stands.
     customerLog._internalNoteFromShipment.mockRejectedValue(new Error("customers down"));
-    await expect(service.record(SAILING, { kind: "rolled", shipmentIds: [B], channel: "email" }, USER)).resolves.toBeDefined();
+    // ... and the answer names it, so the screen can say it (COL-2785); one that got there is not named.
+    expect((await service.record(SAILING, { kind: "rolled", shipmentIds: [B], channel: "email" }, USER)).notLogged).toEqual(["CZLCL2"]);
     expect(notices.createForShipments).toHaveBeenCalledTimes(3);
   });
 

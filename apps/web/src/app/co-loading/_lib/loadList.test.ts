@@ -146,6 +146,12 @@ describe("the manifest", () => {
   it("names what a house's line still lacks", () => {
     const [list] = manifestsOf(sailingOf, "S", [ship("a", { hsCode: "", incotermOrigin: "", houseBolNumber: null })], rows.slice(0, 1), null, "2026-11-26");
     expect(list!.rows[0]!.missing).toEqual(["House B/L", "HS code", "Prepaid / collect (Incoterm)"]);
+    // Under the list too, in the file for Excel as in the PDF: an empty cell alone would pass unseen (COL-2508).
+    expect(list!.lacking).toEqual(["a (House B/L, HS code, Prepaid / collect (Incoterm))"]);
+    expect(manifestCells([list!])).toContainEqual(["", "Still missing on this manifest: a (House B/L, HS code, Prepaid / collect (Incoterm))."]);
+    // A complete manifest says nothing, and a load list is no manifest.
+    expect(manifestsOf(sailingOf, "S", [ship("a")], rows.slice(0, 1), mj, "2026-11-26")[0]!.lacking).toEqual([]);
+    expect(loadListOf(sailing, "S", [], rows.slice(0, 1), "2026-11-26").lacking).toEqual([]);
   });
 
   it("reads prepaid or collect as Customs does, by direction: an import from Incoterms Origin, an export from Incoterms Destination (Test Council S2-Q5)", () => {

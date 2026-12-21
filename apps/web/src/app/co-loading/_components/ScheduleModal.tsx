@@ -21,6 +21,8 @@ export function ScheduleModal({ open, onClose, service }: { open: boolean; onClo
   const today = businessToday();
   const schedule = scheduleOf(service.name, sailings ?? [], today, formatDate);
   const view = scheduleView({ isLoading, isError }, schedule);
+  // Nothing open for booking is an answer too: the text and the PDF say so (COL-2683). Only what is not read yet, or could not be, is not sent.
+  const unread = view === "loading" || view === "failed";
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(scheduleText(schedule));
@@ -38,10 +40,10 @@ export function ScheduleModal({ open, onClose, service }: { open: boolean; onClo
       footer={
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Close</Button>
-          <Button onClick={() => void copy()} disabled={!schedule.rows.length}>
+          <Button onClick={() => void copy()} disabled={unread}>
             Copy text
           </Button>
-          <Button type="primary" onClick={() => void downloadSchedulePdf(schedule, scheduleFileName(service.name, today))} disabled={!schedule.rows.length}>
+          <Button type="primary" onClick={() => void downloadSchedulePdf(schedule, scheduleFileName(service.name, today))} disabled={unread}>
             Download PDF
           </Button>
         </div>

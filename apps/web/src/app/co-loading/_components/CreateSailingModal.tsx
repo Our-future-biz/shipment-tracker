@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Input, Modal, Select, Space, type InputRef } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import { GeoSelect } from "@/components/GeoSelect";
@@ -72,15 +72,21 @@ export function CreateSailingModal({
     setError(null);
     onClose();
   };
+  // One create at a time: a double click must not make the sailing twice (COL-0610). A ref, as `saving` only follows a render later.
+  const sending = useRef(false);
   const save = async () => {
+    if (saving || sending.current) return;
     const missing = sailingFormError(form);
     if (missing) return setError(missing);
     if (form.containerCount === null || countProblem) return;
+    sending.current = true;
     try {
       await onCreate({ ...form, containerCount: form.containerCount });
       close();
     } catch (err) {
       setError(apiErrorMessage(err));
+    } finally {
+      sending.current = false;
     }
   };
 

@@ -2530,6 +2530,8 @@ export interface SailingCustomerNotices {
   sailed: SailingNoticeRow[];
   /** The shipments moved on from this sailing to another, the last moved first. */
   rolled: SailingNoticeRow[];
+  /** On a recording's answer: the shipments, by job number, whose notice did not reach the customer's Communication log. Left out when all did. */
+  notLogged?: string[];
 }
 
 /** A sailing's checklist, hand-over note and history (Council Outlay 14, C5). */

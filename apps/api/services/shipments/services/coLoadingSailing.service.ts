@@ -259,7 +259,11 @@ class CoLoadingSailingService {
     const rows = await repo.listByService(serviceId, companyId);
     // Each sailing with how full its box is, so every open box is seen on the one list.
     const [cargo, planningPct] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId)]);
-    return rows.map((r) => ({ ...toItem(r, service), fill: boxFillOf(fillOf(r, service, planningPct, cargo.get(r.id) ?? [])) }));
+    return rows.map((r) => {
+      const box = fillOf(r, service, planningPct, cargo.get(r.id) ?? []);
+      // Its short-shipped cargo as the board counts it (COL-1022); who is still to be told is not read for the list.
+      return { ...toItem(r, service), ...boardMarks(r.id, box, null), fill: boxFillOf(box) };
+    });
   }
 
   /** One sailing, for its own page (Box utilization, Linked shipments, Earnings). */

@@ -105,6 +105,11 @@ export function measuredLines(s: Pick<ShipmentWarehouseState, "measured">, decla
     out.push({ text: `Weighed ${kg(m.weighedKg)}${m.weighedVariancePct !== null ? ` (${pct(m.weighedVariancePct)})` : ""}`, over: m.weighedFlagged });
   }
   const r = m.remeasured;
+  // Its measured weight, where no weighbridge figure stands above: a difference in the weight alone is marked too (COL-1067).
+  if (r && r.kg > 0 && !(m.weighedKg !== null && m.weighedKg > 0)) {
+    const p = declared.weightKg > 0 ? (r.kg - declared.weightKg) / declared.weightKg : null;
+    out.push({ text: `Measured ${kg(r.kg)}${p !== null ? ` (${pct(p)})` : ""}`, over: p !== null && Math.abs(p) > tolerancePct / 100 + 1e-9 });
+  }
   if (r && r.cbm > 0) {
     const p = declared.volumeCbm > 0 ? (r.cbm - declared.volumeCbm) / declared.volumeCbm : null;
     out.push({ text: `Measured ${cbm(r.cbm)}${p !== null ? ` (${pct(p)})` : ""}`, over: p !== null && Math.abs(p) > tolerancePct / 100 + 1e-9 });

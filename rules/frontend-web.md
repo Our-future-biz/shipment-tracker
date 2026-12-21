@@ -110,7 +110,7 @@ export const useCustomerNotes = (customerId: string) => {
   Mark a list stale with `refetchType: "none"` when it is not on screen. When several hooks share
   keys, keep the keys in one file (`customerKeys.ts`, `salesQueryKeys.ts`, `truckingKeys.ts`,
   `warehouseKeys.ts`).
-- The defaults (`Providers.tsx`): `staleTime` 1 minute, no refetch on window focus, one retry.
+- The defaults (`Providers.tsx`): `staleTime` 1 minute, no refetch on window focus, one retry. A hook that opts in (`refetchOnWindowFocus: true`) is read again when the tab is shown again and when its window is clicked (`src/lib/windowFocus.ts`).
 
 ### Errors and messages
 

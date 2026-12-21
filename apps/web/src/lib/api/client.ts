@@ -19233,6 +19233,10 @@ export namespace interfaces {
         hasSailed: boolean
         sailed: SailingNoticeRow[]
         rolled: SailingNoticeRow[]
+        /**
+         * On a recording's answer: the shipments, by job number, whose notice did not reach the customer's Communication log. Left out when all did.
+         */
+        notLogged?: string[]
     }
 
     /**

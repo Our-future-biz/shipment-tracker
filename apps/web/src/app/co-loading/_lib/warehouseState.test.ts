@@ -64,7 +64,15 @@ describe("the measured figures and storage in the Warehouse column", () => {
       { text: "Measured 4.10 cbm (+2.5 %)", over: false },
     ]);
     // Nothing declared to compare with: the figure alone, no mark.
-    expect(measuredLines({ measured: measured({ weighedKg: null, remeasured: { colli: 1, kg: 1, cbm: 2 } }) }, { weightKg: 0, volumeCbm: 0 }, 5)).toEqual([{ text: "Measured 2.00 cbm", over: false }]);
+    expect(measuredLines({ measured: measured({ weighedKg: null, remeasured: { colli: 1, kg: 1, cbm: 2 } }) }, { weightKg: 0, volumeCbm: 0 }, 5)).toEqual([
+      { text: "Measured 1 kg", over: false },
+      { text: "Measured 2.00 cbm", over: false },
+    ]);
+    // Only the weight differs, and no weighbridge weighed it: the weight is marked (COL-1067).
+    expect(measuredLines({ measured: measured({ weighedKg: null, weighedVariancePct: null, weighedFlagged: false, remeasured: { colli: 2, kg: 1000, cbm: 5.88 } }) }, { weightKg: 860, volumeCbm: 5.88 }, 5)).toEqual([
+      { text: "Measured 1,000 kg (+16.3 %)", over: true },
+      { text: "Measured 5.88 cbm (+0.0 %)", over: false },
+    ]);
     expect(measuredLines({}, { weightKg: 1, volumeCbm: 1 }, 5)).toEqual([]);
   });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { afterChecklistSave, checklistTexts, notToldOf, noteChangedMeanwhile, noteEditorOnRead, noteRequest, toTell } from "./sailingLog";
+import { afterChecklistSave, checklistTexts, notLoggedWords, notToldOf, noteChangedMeanwhile, noteEditorOnRead, noteRequest, toTell } from "./sailingLog";
 
 describe("the customers still to tell (Council Outlay 14, C6)", () => {
   it("are the rows nobody has told yet", () => {
@@ -20,6 +20,14 @@ describe("the customers still to tell (Council Outlay 14, C6)", () => {
     const rows = (...t: (typeof told | null)[]) => t.map((x, i) => ({ shipmentId: String(i), told: x })) as unknown as interfaces.SailingNoticeRow[];
     expect(notToldOf({ hasSailed: true, sailed: rows(null, told, null), rolled: rows(null) })).toBe(3);
     expect(notToldOf({ hasSailed: false, sailed: rows(null), rolled: rows(told) })).toBe(0);
+  });
+});
+
+describe("a recording that did not reach the Communication log (COL-2785)", () => {
+  it("names the shipments, and says nothing when all did", () => {
+    expect(notLoggedWords(["CZLCL1", "CZLCL2"])).toBe("CZLCL1, CZLCL2: recorded as told, but not written to the customer's Communication log. Write it there yourself.");
+    expect(notLoggedWords([])).toBeNull();
+    expect(notLoggedWords(undefined)).toBeNull();
   });
 });
 

@@ -65,7 +65,7 @@ export function ServiceTrendCard({ serviceId }: { serviceId: string }) {
                         {s.fullPct === null ? "—" : `${s.fullPct}%`}
                         <Arrow way={trendArrow(s.fullPct, before?.fullPct)} />
                       </td>
-                      <td className={`${TD} text-right tabular-nums ${s.profitEur !== null && s.profitEur < 0 ? "text-red-600" : ""}`}>
+                      <td className={`${TD} text-right tabular-nums ${s.profitEur !== null && s.profitEur < 0 ? "!text-red-600" : ""}`}>
                         {s.profitEur === null ? <span className="text-slate-500">not known</span> : fmtMoney(s.profitEur, "EUR", true)}
                         <Arrow way={trendArrow(s.profitEur, before?.profitEur)} />
                       </td>

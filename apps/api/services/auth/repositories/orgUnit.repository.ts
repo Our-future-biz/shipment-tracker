@@ -189,8 +189,9 @@ class LocationRepository {
     const carrierList = sql.join(carrierCodes.map((c) => sql`${c}`), sql`, `);
     const carrierPorts = carrierCodes.length ? sql` OR code IN (${carrierList})` : sql``;
     const carrierFirst = carrierCodes.length ? sql` CASE WHEN p.code IN (${carrierList}) THEN 0 ELSE 1 END,` : sql``;
-    // A place known by an English name the release does not give it ("Prague" for Praha), by every picker; ranked as a
-    // name typed in full when the text is that whole name, else as a name the text starts ("Ge" for Genoa).
+    // A place known by an English name the release does not give it ("Prague" for Praha), by every picker; before the
+    // places of that very name when the text is the whole of it - the towns called Hanover or Athens in America stood above
+    // Hannover and Athinai, out of sight in the open list (COL-2659, COL-2668) - else ranked as a name the text starts ("Ge" for Genoa).
     const typed = query.replace(/\\([\\%_])/g, "$1");
     const englishCodes = placesNamedInEnglish(typed);
     const englishList = sql.join(englishCodes.map((c) => sql`${c}`), sql`, `);
@@ -198,7 +199,7 @@ class LocationRepository {
     const englishWhole = placesWithEnglishName(typed);
     const englishStart = englishCodes.filter((c) => !englishWhole.includes(c));
     const englishWholeRank = englishWhole.length ? sql` WHEN p.code IN (${sql.join(englishWhole.map((c) => sql`${c}`), sql`, `)}) THEN 1` : sql``;
-    const englishStartRank = englishStart.length ? sql` WHEN p.code IN (${sql.join(englishStart.map((c) => sql`${c}`), sql`, `)}) THEN 2` : sql``;
+    const englishStartRank = englishStart.length ? sql` WHEN p.code IN (${sql.join(englishStart.map((c) => sql`${c}`), sql`, `)}) THEN 3` : sql``;
     const name = seaports ? shownName("name") : sql`name`;
     const nameAscii = seaports ? shownName("name_ascii") : sql`name_ascii`;
     const subdivision = seaports ? shownSubdivision() : sql`subdivision_name`;
@@ -210,7 +211,7 @@ class LocationRepository {
       ) p
       ${picks}
       ORDER BY ${portsFirst}${carrierFirst} COALESCE(lp.picks, 0) DESC,
-        CASE WHEN p.code ILIKE ${query} THEN 0 WHEN p.name_ascii ILIKE ${query} THEN 1${englishWholeRank} WHEN p.name_ascii ILIKE ${prefix} THEN 2${englishStartRank} ELSE 3 END,
+        CASE WHEN p.code ILIKE ${query} THEN 0${englishWholeRank} WHEN p.name_ascii ILIKE ${query} THEN 2 WHEN p.name_ascii ILIKE ${prefix} THEN 3${englishStartRank} ELSE 4 END,
         length(p.name), p.name, p.code
       LIMIT ${limit}`);
     return result.rows;
