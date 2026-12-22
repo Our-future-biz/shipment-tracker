@@ -6,11 +6,13 @@ import { describe, expect, it } from "vitest";
 // marked as sent, Quoted) and prints any other as it stands. The revision of a Won quote is open
 // to change yet stays Won - the server does not mark it as sent - so it is printed as it stands
 // too: the decision goes by exportClosesQuote(status), not by whether the page shows the quote
-// closed (quoteClosed), which a Won revision is not.
+// closed (quoteClosed), which a Won revision is not. Since the owner's yes of 22 Dec 2026 to SA30-2446
+// a Won revision is first held by what holds its e-mail (a margin no manager approved): printing it
+// unapproved, as this test had it, gave the customer the prices the e-mail was stopped for.
 describe("Export PDF on the quote page", () => {
-  it("prints a quote whose status does not close on export as it stands, the revision of a Won quote among them", () => {
+  it("prints a quote whose status does not close on export as it stands, the revision of a Won quote once nothing holds its e-mail", () => {
     const source = readFileSync(join(__dirname, "QuoteWorkflow.tsx"), "utf8");
-    expect(source).toMatch(/const exportPdf = \(\) => \{\s*if \(quote && !exportClosesQuote\(quote\.status\)\) printNow\(\);/);
+    expect(source).toMatch(/const exportPdf = \(\) => \{\s*const problem = unprintable\(\);\s*if \(wonRevision && emailBlocked\) toast\.error\([^;]*\);\s*else if \(quote && !exportClosesQuote\(quote\.status\)\) printNow\(\);/);
   });
 });
 

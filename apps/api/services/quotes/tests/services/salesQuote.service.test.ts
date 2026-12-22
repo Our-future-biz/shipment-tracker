@@ -11,6 +11,7 @@ vi.mock("~encore/clients", () => ({
   customers: { customerActivate: vi.fn(), _internalCustomerRefs: vi.fn(), _internalSupplierApprovalStates: vi.fn() },
   fx: { fxRatesOn: vi.fn() },
   loadingPlanner: { _internalPlansMoveQuote: vi.fn() },
+  sales: { termsList: vi.fn() },
   shipments: { _internalShipmentsNamingQuote: vi.fn(), _internalShipmentsMoveQuote: vi.fn(), _internalQuoteReferencesByJob: vi.fn(), _internalCoLoadingNextSailings: vi.fn() },
   trucking: { _internalTruckingRate: vi.fn(), _internalTruckingMarginFloor: vi.fn(), _internalTruckingNamingQuote: vi.fn() },
 }));
@@ -49,7 +50,7 @@ vi.mock("../../repositories/salesQuote.repository", () => ({
 }));
 
 import log from "encore.dev/log";
-import { auth, customers, fx, loadingPlanner, shipments, trucking } from "~encore/clients";
+import { auth, customers, fx, loadingPlanner, sales, shipments, trucking } from "~encore/clients";
 import type { Actor } from "../../../../lib/rbac";
 import { quoteAttachmentRepository } from "../../repositories/quoteAttachment.repository";
 import { quoteCommentRepository } from "../../repositories/quoteComment.repository";
@@ -76,6 +77,7 @@ const truckingRate = vi.mocked(trucking._internalTruckingRate);
 const marginFloor = vi.mocked(trucking._internalTruckingMarginFloor);
 const namingConsignments = vi.mocked(trucking._internalTruckingNamingQuote);
 const customerActivate = vi.mocked(customers.customerActivate);
+const termsList = vi.mocked(sales.termsList);
 const customerRefs = vi.mocked(customers._internalCustomerRefs);
 
 // 10 October 2026, noon in Prague.
@@ -144,6 +146,15 @@ const quote = (over: Partial<SalesQuoteRecord> = {}): SalesQuoteRecord => ({
   ...over,
 });
 
+/** What a quote needs to be Quoted besides its Shipping terms and a date: whom it is for, and a price (well above the floor, in CZK so no rate is needed). */
+const FOR_SENDING = {
+  customerName: "ACME s.r.o.",
+  serviceType: "Air",
+  currency: "CZK",
+  sellingLines: [{ type: "Air freight", description: "", currency: "CZK", amount: 10000 }],
+  buyingLines: [{ type: "Air freight", description: "", currency: "CZK", amount: 5000 }],
+};
+
 /** What the one lifecycle write of a test stored. */
 const written = (): LifecycleWrite => {
   expect(repository.writeLifecycle).toHaveBeenCalledTimes(1);
@@ -157,6 +168,7 @@ beforeEach(() => {
   // Sending a quote reads today's ČNB rates first (outside the lock); a quiet default for the tests
   // that are not about them.
   fxRatesOn.mockResolvedValue({ date: "2026-10-10", fixingDate: "2026-10-09", provisional: false, missing: false, roePct: 100, rates: [] } as never);
+  termsList.mockResolvedValue({ data: ["SEA EXPORT", "Standard", "ROAD"].map((name) => ({ name })) } as never);
   namingShipments.mockResolvedValue({ shipments: [] });
   namingConsignments.mockResolvedValue({ consignments: [] });
 
@@ -355,6 +367,18 @@ describe("list", () => {
     byJob.mockClear();
     await asked({ columnFilters: JSON.stringify([{ key: "customer", value: "Alza" }]) });
     expect(byJob).not.toHaveBeenCalled();
+  });
+
+  it("still lists the quotes that keep the job number when Shipments does not answer, and says so (SA30-0145)", async () => {
+    const byJob = vi.mocked(shipments._internalQuoteReferencesByJob);
+    byJob.mockRejectedValue(new Error("shipments down"));
+    const columnFilters = JSON.stringify([{ key: "shipment", value: "CZ0042" }]);
+    const { filter } = await asked({ columnFilters });
+    expect(filter.columns).toEqual([{ key: "shipment", value: "cz0042", exact: false, text: "cz0042" }]);
+    await expect(salesQuoteService.list(martin, { columnFilters })).resolves.toMatchObject({ shipmentsUnavailable: true });
+    await expect(salesQuoteService.list(martin, { search: "CZ0042" })).resolves.toMatchObject({ shipmentsUnavailable: true });
+    byJob.mockResolvedValue({ references: [] });
+    await expect(salesQuoteService.list(martin, { columnFilters })).resolves.toMatchObject({ shipmentsUnavailable: false });
   });
 
   // SAL-0048: the main (top-bar) search finds a quote by a later shipment's job number too.
@@ -732,10 +756,10 @@ describe("save", () => {
     for (const status of ["quoted", "feedback", "won", "lost", "replaced"]) {
       stored = quote({ status });
       repository.saveDocument.mockResolvedValue(quote({ status, dataVersion: 4 }));
-      const data = { sellingLines: [], origin: "Prague", commodity: "Parts" };
-      await salesQuoteService.save(martin, REF, data, 3);
+      // The document as it is stored, sent back by a page.
+      await salesQuoteService.save(martin, REF, structuredClone(stored.data) as Record<string, unknown>, 3);
       const carry = repository.saveDocument.mock.lastCall![2].carry as string[];
-      expect(carry).toEqual(expect.arrayContaining([...PROTECTED_KEYS, ...Object.keys(stored.data as object), "sellingLines", "origin", "commodity"]));
+      expect(carry).toEqual(expect.arrayContaining([...PROTECTED_KEYS, ...Object.keys(stored.data as object)]));
     }
     for (const status of ["draft", "ready_to_send", "revised"]) {
       stored = quote({ status });
@@ -744,9 +768,28 @@ describe("save", () => {
       expect(repository.saveDocument).toHaveBeenLastCalledWith(martin.companyID, REF, { data: { sellingLines: [] }, carry: [...PROTECTED_KEYS] }, { dataVersion: 3 });
     }
   });
+
+  it("refuses a change of a quote closed since the page was loaded, instead of dropping it in silence (mock test 0604)", async () => {
+    // How it is changed all the same goes by its status: only a quote that was sent can be revised.
+    for (const [status, label, wayOut] of [
+      ["quoted", "Quoted", "change a revision of it"],
+      ["won", "Won", "change a revision of it"],
+      ["lost", "Lost", "set it back to Draft to change it"],
+      ["replaced", "Replaced", "change the revision that took its place"],
+    ] as const) {
+      stored = quote({ status });
+      const data = { ...(structuredClone(stored.data) as object), commodity: "Parts" };
+      await expect(salesQuoteService.save(martin, REF, data, 3)).rejects.toMatchObject({
+        code: "aborted",
+        message: `the quote is ${label}: it stays as it is, so nothing was saved - ${wayOut}`,
+      });
+    }
+    expect(repository.saveDocument).not.toHaveBeenCalled();
+  });
 });
 
 describe("revise", () => {
+  // Jana's quote, sent: a manager revises it (or she does).
   const sent = () =>
     quote({
       status: "feedback",
@@ -786,21 +829,21 @@ describe("revise", () => {
     stored = sent();
     // The page showed Feedback; a colleague's shipment has made it Won since - no document key moved.
     stored = { ...stored, status: "won" } as SalesQuoteRecord;
-    await expect(salesQuoteService.revise(martin, REF, undefined, "feedback")).rejects.toMatchObject({ message: expect.stringContaining("the quote is now Won") });
+    await expect(salesQuoteService.revise(manager, REF, undefined, "feedback")).rejects.toMatchObject({ message: expect.stringContaining("the quote is now Won") });
     // As shown, it goes.
     stored = sent();
-    await expect(salesQuoteService.revise(martin, REF, undefined, "feedback")).resolves.toMatchObject({ revision: { quoteNumber: `${REF}-R2` } });
+    await expect(salesQuoteService.revise(manager, REF, undefined, "feedback")).resolves.toMatchObject({ revision: { quoteNumber: `${REF}-R2` } });
   });
 
   it("makes the next revision with everything the quote holds, Revised, and replaces the quote", async () => {
     stored = sent();
-    const result = await salesQuoteService.revise(martin, REF, 3);
+    const result = await salesQuoteService.revise(manager, REF, 3);
     expect(repository.revise.mock.calls[0]!.slice(0, 3)).toEqual([martin.companyID, REF, `${REF}-R`]);
     expect(planned!.reference).toBe(`${REF}-R2`);
     expect(result.quote).toMatchObject({ quoteNumber: REF, status: "replaced" });
     expect(result.revision).toMatchObject({ quoteNumber: `${REF}-R2`, status: "revised" });
     expect(planned!.write.entries).toEqual([
-      { kind: "status", status: "replaced", at: NOW.toISOString(), user: "martin@forwarder.cz", userId: U_MARTIN, comment: `Replaced by ${REF}-R2` },
+      { kind: "status", status: "replaced", at: NOW.toISOString(), user: "marie@forwarder.cz", userId: U_MANAGER, comment: `Replaced by ${REF}-R2` },
     ]);
     // The quote names its revision, for the screens that lead to it.
     expect(planned!.write.document).toEqual({ replacedBy: `${REF}-R2` });
@@ -819,13 +862,13 @@ describe("revise", () => {
     expect(data).not.toHaveProperty("fx");
     expect(data).not.toHaveProperty("replacedBy");
     expect((data as { timeline: unknown[] }).timeline).toEqual([
-      { kind: "status", status: "revised", at: NOW.toISOString(), user: "martin@forwarder.cz", userId: U_MARTIN, comment: `Revision of ${REF}` },
+      { kind: "status", status: "revised", at: NOW.toISOString(), user: "marie@forwarder.cz", userId: U_MANAGER, comment: `Revision of ${REF}` },
     ]);
   });
 
   it("numbers a revision of a revision from the same quote", async () => {
     stored = { ...sent(), quoteNumber: `${REF}-R1` };
-    await salesQuoteService.revise(martin, `${REF}-R1`);
+    await salesQuoteService.revise(manager, `${REF}-R1`);
     expect(repository.revise.mock.calls[0]![2]).toBe(`${REF}-R`);
     expect(planned!.reference).toBe(`${REF}-R2`);
   });
@@ -836,7 +879,7 @@ describe("revise", () => {
     stored = quote({ status: "lost" });
     await expect(salesQuoteService.revise(martin, REF)).rejects.toMatchObject({ code: "failed_precondition" });
     stored = sent();
-    await expect(salesQuoteService.revise(martin, REF, 2)).rejects.toMatchObject({ code: "aborted" });
+    await expect(salesQuoteService.revise(manager, REF, 2)).rejects.toMatchObject({ code: "aborted" });
   });
 
   it("is not found for a quote that is not there", async () => {
@@ -846,7 +889,7 @@ describe("revise", () => {
 
   it("revises a Won quote into a Won revision that takes over its shipments", async () => {
     stored = quote({ status: "won", sentAt: SENT, firstSentAt: SENT, decidedAt: SENT, data: { reference: REF, quoteStatus: "won", sellingLines: [] } });
-    vi.mocked(shipments._internalShipmentsMoveQuote).mockResolvedValue({ moved: ["CZ00000042"] });
+    vi.mocked(shipments._internalShipmentsMoveQuote).mockResolvedValue({ moved: ["CZ00000042"], invoiced: [] });
     const result = await salesQuoteService.revise(martin, REF);
     expect(planned!.write.state.status).toBe("replaced");
     expect(planned!.row.status).toBe("won");
@@ -855,6 +898,14 @@ describe("revise", () => {
     expect((planned!.row.data as Record<string, unknown>).wonRevisionOf).toBe(REF);
     expect(shipments._internalShipmentsMoveQuote).toHaveBeenCalledWith({ from: REF, to: `${REF}-R2` });
     expect(result.warning).toBeUndefined();
+  });
+
+  it("names the invoiced shipments that stay with the quote they were invoiced from (SA30-3084)", async () => {
+    stored = quote({ status: "won", sentAt: SENT, firstSentAt: SENT, decidedAt: SENT, data: { reference: REF, quoteStatus: "won" } });
+    vi.mocked(shipments._internalShipmentsMoveQuote).mockResolvedValueOnce({ moved: ["CZ00000042"], invoiced: ["CZ00000041"] });
+    expect((await salesQuoteService.revise(martin, REF)).warning).toBe(`Shipment CZ00000041 is invoiced and stays with ${REF}`);
+    vi.mocked(shipments._internalShipmentsMoveQuote).mockResolvedValueOnce({ moved: [], invoiced: ["CZ00000041", "CZ00000043"] });
+    expect((await salesQuoteService.revise(martin, REF)).warning).toBe(`Shipments CZ00000041, CZ00000043 are invoiced and stay with ${REF}`);
   });
 
   it("still makes the revision of a Won quote when its shipments cannot be moved, and says what to do", async () => {
@@ -867,14 +918,14 @@ describe("revise", () => {
 
   it("does not move shipments for the revision of a quote that was not Won", async () => {
     stored = sent();
-    await salesQuoteService.revise(martin, REF);
+    await salesQuoteService.revise(manager, REF);
     expect(shipments._internalShipmentsMoveQuote).not.toHaveBeenCalled();
   });
 
   it("takes the quote's loading plans along to the revision, Won or not", async () => {
     const revised = sent();
     stored = revised;
-    const result = await salesQuoteService.revise(martin, REF);
+    const result = await salesQuoteService.revise(manager, REF);
     // From the quote to its revision, by their ids - never the other way round.
     expect(loadingPlanner._internalPlansMoveQuote).toHaveBeenCalledWith({ fromQuoteId: revised.id, toQuoteId: REVISION_ID, toReference: `${REF}-R2` });
     expect(result.warning).toBeUndefined();
@@ -883,7 +934,7 @@ describe("revise", () => {
   it("still makes the revision when the loading plans cannot be moved, and says what to do", async () => {
     stored = sent();
     vi.mocked(loadingPlanner._internalPlansMoveQuote).mockRejectedValue(new Error("down"));
-    const result = await salesQuoteService.revise(martin, REF);
+    const result = await salesQuoteService.revise(manager, REF);
     expect(result.revision).toMatchObject({ quoteNumber: `${REF}-R2` });
     expect(result.warning).toBe(`The loading plans of ${REF} could not be moved to ${REF}-R2 - link them to ${REF}-R2 in the Loading Planner`);
   });
@@ -922,6 +973,53 @@ describe("transition", () => {
     await expect(salesQuoteService.transition(martin, REF, { to: "lost", lostReason: "Price: too high" })).resolves.toMatchObject({ changed: true });
   });
 
+  it("is Quoted only with a customer, a selling price and a Valid until, naming what is missing; Ready to Send needs none (SA30-2870, 2878, 2879)", async () => {
+    const full = { ...(quote().data as object), ...FOR_SENDING };
+    const send = (data: object, more: object = {}) => {
+      stored = quote({ data });
+      return salesQuoteService.transition(martin, REF, { to: "quoted", ...more });
+    };
+    const LACKS = "yet — fill it in before the quote goes to the customer";
+    await expect(send(full)).rejects.toMatchObject({ code: "failed_precondition", message: `The quote has no Valid until date ${LACKS}` });
+    await expect(send({ ...full, customerName: "" }, { validUntil: "2026-10-31" })).rejects.toMatchObject({ message: `The quote has no customer ${LACKS}` });
+    await expect(send({ ...full, sellingLines: [], buyingLines: [] }, { validUntil: "2026-10-31" })).rejects.toMatchObject({ message: `The quote has no selling price ${LACKS}` });
+    await expect(send({ ...(quote().data as object), serviceType: "Air" })).rejects.toMatchObject({ message: "The quote has no customer, selling price or Valid until date yet — fill them in before the quote goes to the customer" });
+    expect(repository.writeLifecycle).not.toHaveBeenCalled();
+    await expect(salesQuoteService.transition(martin, REF, { to: "ready_to_send" })).resolves.toMatchObject({ changed: true });
+    await expect(send(full, { validUntil: "2026-10-31" })).resolves.toMatchObject({ changed: true, quote: { validUntil: "2026-10-31" } });
+  });
+
+  it("does not ask it of a quote sent before: an old one without a date is still worked with", async () => {
+    stored = quote({ status: "feedback", sentAt: SENT, firstSentAt: SENT, data: { reference: REF, quoteStatus: "feedback" } });
+    await expect(salesQuoteService.transition(martin, REF, { to: "quoted" })).resolves.toMatchObject({ changed: true });
+    await expect(salesQuoteService.transition(martin, REF, { to: "won" })).resolves.toMatchObject({ changed: true });
+  });
+
+  it("holds a quote whose Shipping terms template was deleted, and says so when the templates cannot be read (SA30-4265)", async () => {
+    termsList.mockResolvedValue({ data: [{ name: "AIR EXPORT" }] } as never);
+    await expect(salesQuoteService.transition(martin, REF, { to: "ready_to_send" })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "The Shipping terms template SEA EXPORT is no longer in Sales Settings (deleted or renamed) — choose another one in the Shipping terms step before the quote goes out",
+    });
+    termsList.mockRejectedValue(new Error("down"));
+    await expect(salesQuoteService.transition(martin, REF, { to: "ready_to_send" })).rejects.toMatchObject({ code: "unavailable", message: expect.stringMatching(/could not be read/) });
+    // A quote sent with it is not held: Quoted to Won asks nothing of the templates.
+    stored = quote({ status: "quoted", sentAt: SENT, firstSentAt: SENT });
+    await expect(salesQuoteService.transition(martin, REF, { to: "won" })).resolves.toMatchObject({ changed: true });
+  });
+
+  it("holds an overloaded container and a reefer without its set-point (SA30-1187, SA30-1201)", async () => {
+    const fcl = (containers: object[], more: object = {}) => quote({ data: { ...(quote().data as object), serviceType: "Sea FCL", containers, ...more } });
+    const line = (containerType: string, unitPrice: number) => ({ type: "Ocean freight", basis: "container", containerType, unitPrice, amount: unitPrice, currency: "EUR", qty: 1 });
+    const priced = (type: string) => ({ buyingLines: [line(type, 100)], sellingLines: [line(type, 900)] });
+    const send = () => salesQuoteService.transition(martin, REF, { to: "ready_to_send" });
+    stored = fcl([{ qty: 1, type: "40' HC", weight: 30000 }], priced("40' HC"));
+    await expect(send()).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/^30,000 kg is too heavy for a 40' HC, which takes at most 28,400 kg/) });
+    stored = fcl([{ qty: 1, type: "40' HRF", weight: 20000 }], priced("40' HRF"));
+    await expect(send()).rejects.toMatchObject({ message: "Enter the reefer set-point temperature in Cargo details before the quote goes out" });
+    expect(repository.writeLifecycle).not.toHaveBeenCalled();
+  });
+
   it("refuses a send of a Sea FCL quote with a container type without a profit; Lost is let", async () => {
     const line = (containerType: string, unitPrice: number) => ({ type: "Ocean freight", basis: "container", containerType, unitPrice, amount: unitPrice, currency: "EUR" });
     const data = { reference: REF, quoteStatus: "draft", salesOwner: "martin@forwarder.cz", timeline: [], shippingTerms: "Standard", direction: "Import", serviceType: "Sea FCL", containers: [{ type: "20' DC", qty: 1 }, { type: "40' DC", qty: 1 }] };
@@ -957,7 +1055,7 @@ describe("transition", () => {
 
   it("leaves a Feedback quote as it is when Feedback is set again without a sub-status (the bulk action)", async () => {
     stored = quote({ status: "feedback", substatus: "Negotiation", sentAt: SENT, firstSentAt: SENT, lastContactAt: SENT });
-    await expect(salesQuoteService.transition(jana, REF, { to: "feedback" })).resolves.toMatchObject({
+    await expect(salesQuoteService.transition(martin, REF, { to: "feedback" })).resolves.toMatchObject({
       changed: false,
       quote: { substatus: "Negotiation", lastContactAt: SENT.toISOString() },
     });
@@ -1051,7 +1149,7 @@ describe("transition", () => {
     beforeEach(() => fxRatesOn.mockResolvedValue(TODAY_FX as never));
 
     it("stamps today's ČNB rates and ROE % when the quote is sent", async () => {
-      stored = quote({ data: { reference: REF, quoteStatus: "draft", currency: "EUR", shippingTerms: "SEA EXPORT" } });
+      stored = quote({ data: { reference: REF, quoteStatus: "draft", shippingTerms: "SEA EXPORT", ...FOR_SENDING } });
       await salesQuoteService.transition(martin, REF, { to: "quoted", validityDays: 15 });
       expect(written().document).toEqual({
         fx: { date: "2026-10-10", fixingDate: "2026-10-09", roePct: 102, rates: { EUR: 24.375, USD: 21.04 }, lockedAt: NOW.toISOString() },
@@ -1064,7 +1162,19 @@ describe("transition", () => {
       expect(written().document).toBeUndefined();
     });
 
+    it("needs no rate service for a quote that stores its rates; one sent now still does (SA30-4808, SA30-4807)", async () => {
+      fxRatesOn.mockRejectedValue(new Error("the rates are down"));
+      stored = quote({ status: "quoted", validUntil: "2026-10-25", data: { reference: REF, quoteStatus: "quoted", fx: STORED_FX } });
+      for (const to of ["won", "feedback"] as const) await expect(salesQuoteService.transition(martin, REF, { to })).resolves.toMatchObject({ changed: true });
+      expect(repository.writeLifecycle.mock.calls.map(([, , write]) => write.document)).toEqual([undefined, undefined]);
+      stored = quote({ data: { ...(quote().data as object), ...FOR_SENDING } });
+      await expect(salesQuoteService.transition(martin, REF, { to: "quoted", validityDays: 15 })).rejects.toThrow("the rates are down");
+      expect(repository.writeLifecycle).toHaveBeenCalledTimes(2);
+      fxRatesOn.mockResolvedValue(TODAY_FX as never);
+    });
+
     it("reads today's rates before locking the quote", async () => {
+      stored = quote({ data: { ...(quote().data as object), ...FOR_SENDING } });
       const order: string[] = [];
       fxRatesOn.mockImplementation(async () => {
         order.push("rates");
@@ -1075,7 +1185,8 @@ describe("transition", () => {
         return change(stored!, TX);
       });
       await salesQuoteService.transition(martin, REF, { to: "quoted", validityDays: 15 });
-      expect(order).toEqual(["rates", "lock"]);
+      // Those it stores and those its margin is judged with; after the lock only the answer's margin.
+      expect(order).toEqual(["rates", "rates", "lock", "rates"]);
     });
 
     it("drops the rates of a quote reopened as a Draft", async () => {
@@ -1155,9 +1266,9 @@ describe("setValidity", () => {
 
   it("leaves a history line under the acting user's e-mail once the quote was sent", async () => {
     stored = quote({ status: "revised", sentAt: SENT, firstSentAt: SENT, validUntil: "2026-10-20" });
-    await salesQuoteService.setValidity(jana, REF, "2026-11-30");
+    await salesQuoteService.setValidity(manager, REF, "2026-11-30");
     expect(written().entries).toEqual([
-      { kind: "validity", at: NOW.toISOString(), user: "jana@forwarder.cz", userId: U_JANA, comment: "Valid until 2026-11-30 (was 2026-10-20)" },
+      { kind: "validity", at: NOW.toISOString(), user: "marie@forwarder.cz", userId: U_MANAGER, comment: "Valid until 2026-11-30 (was 2026-10-20)" },
     ]);
   });
 
@@ -1198,11 +1309,11 @@ describe("followUp", () => {
 
   it("records the contact under the lock: last contact now, a history line with who and what - and nothing else", async () => {
     stored = quoted();
-    const item = await salesQuoteService.followUp(jana, REF, "  called, decision next week ");
+    const item = await salesQuoteService.followUp(manager, REF, "  called, decision next week ");
     expect(item).toMatchObject({ status: "quoted", followUpDue: false, lastContactAt: NOW.toISOString(), sentAt: SENT.toISOString() });
     const write = written();
     expect(write.state).toEqual({ ...columnsOf(stored), createdAt: stored.createdAt, lastContactAt: NOW });
-    expect(write.entries).toEqual([{ kind: "follow_up", at: NOW.toISOString(), user: "jana@forwarder.cz", userId: U_JANA, comment: "called, decision next week" }]);
+    expect(write.entries).toEqual([{ kind: "follow_up", at: NOW.toISOString(), user: "marie@forwarder.cz", userId: U_MANAGER, comment: "called, decision next week" }]);
     // No document key: the document keeps its version, an open editor is not disturbed.
     expect(write.document).toBeUndefined();
     expect(repository.writeLifecycle.mock.calls[0]!.slice(0, 2)).toEqual([TX, stored]);
@@ -1530,16 +1641,79 @@ describe("customerFacts", () => {
   });
 });
 
+describe("who may change a quote (the owner's decision of 22 Dec 2026)", () => {
+  const ROAD = {} as QuoteRoadInput;
+  const changes = (actor: Actor): [string, () => Promise<unknown>][] => [
+    ["save", () => salesQuoteService.save(actor, REF, {}, 3)],
+    ["status", () => salesQuoteService.transition(actor, REF, { to: "lost" })],
+    ["revise", () => salesQuoteService.revise(actor, REF)],
+    ["road price", () => salesQuoteService.roadPrice(actor, REF, { road: ROAD, serviceLevel: "D1" as never, haulierCustomerId: null, expectedDataVersion: 3 } as never)],
+    ["warehouse question", () => salesQuoteService.inquireWarehouse(actor, REF, { pieces: 1, grossWeightKg: 13000 })],
+    ["validity", () => salesQuoteService.setValidity(actor, REF, "2026-11-30")],
+    ["follow-up", () => salesQuoteService.followUp(actor, REF)],
+  ];
+  beforeEach(() => {
+    repository.revise.mockImplementation(async (_companyId, _quoteNumber, _prefix, plan) => (plan(stored!, [REF]), null));
+  });
+
+  it("refuses every change to a colleague, saying who can, and writes nothing", async () => {
+    for (const [what, change] of changes(jana)) {
+      await expect(change(), what).rejects.toMatchObject({ code: "permission_denied", message: "only martin@forwarder.cz (Quoted by) or a manager can change this quote" });
+    }
+    expect(repository.writeLifecycle).not.toHaveBeenCalled();
+    expect(repository.saveDocument).not.toHaveBeenCalled();
+    expect(truckingRate).not.toHaveBeenCalled();
+    expect((await salesQuoteService.get(jana, REF)).permissions).toMatchObject({ canEdit: false, editBlockedReason: "only martin@forwarder.cz (Quoted by) or a manager can change this quote" });
+  });
+
+  it("lets the person in Quoted by and a manager", async () => {
+    for (const actor of [martin, manager]) {
+      expect((await salesQuoteService.get(actor, REF)).permissions).toMatchObject({ canEdit: true });
+      await expect(salesQuoteService.transition(actor, REF, { to: "lost" })).resolves.toMatchObject({ changed: true });
+    }
+  });
+
+  it("asks who takes over a quote that is nobody's first; a text nobody compared yet counts as the colleague it names", async () => {
+    stored = quote({ ownerUserId: null, ownerLabel: "" });
+    await expect(salesQuoteService.setValidity(jana, REF, "2026-11-30")).rejects.toMatchObject({
+      code: "permission_denied",
+      message: "nobody is in Quoted by - put yourself there to change this quote, or ask a manager",
+    });
+    stored = quote({ ownerUserId: null, ownerLabel: "Martin Koubek", ownerMatchCheckedAt: null });
+    await expect(salesQuoteService.setValidity(jana, REF, "2026-11-30")).rejects.toMatchObject({ message: "only martin@forwarder.cz (Quoted by) or a manager can change this quote" });
+    await salesQuoteService.setValidity(martin, REF, "2026-11-30");
+    expect(written()).toMatchObject({ state: { validUntil: "2026-11-30" } });
+  });
+
+  it("does not hold what the app does with a quote for others: a shipment created from it, a copy", async () => {
+    const shipment = { id: "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01", jobNumber: "CZ00000101" };
+    stored = quote({ status: "quoted", sentAt: SENT, firstSentAt: SENT });
+    await expect(salesQuoteService.syncShipments(jana, [{ quoteNumber: REF, shipments: [shipment], wonByShipmentId: shipment.id }])).resolves.toMatchObject([{ becameWon: true }]);
+    repository.createVariantOf.mockResolvedValue(quote({ quoteNumber: `${REF}-2`, ownerUserId: U_JANA }));
+    await expect(salesQuoteService.duplicate(jana, REF, {})).resolves.toMatchObject({ quoteNumber: `${REF}-2` });
+  });
+});
+
 describe("setOwner", () => {
   const denied = { code: "permission_denied", message: "only a manager can reassign this quote" };
 
-  it("refuses on a closed quote, even a manager, and writes nothing", async () => {
+  // Refused to everybody until the owner's decision of 22 Dec 2026: a manager hands a sent quote over (SA30-5270).
+  it("lets a manager hand over a quote that was sent, with its history line; its salesperson may not", async () => {
     stored = quote({ status: "quoted", sentAt: SENT, firstSentAt: SENT });
-    await expect(salesQuoteService.setOwner(manager, REF, U_JANA)).rejects.toMatchObject({
+    await expect(salesQuoteService.setOwner(martin, REF, U_JANA)).rejects.toMatchObject({
       code: "failed_precondition",
-      message: "Quoted by cannot be changed on a Quoted quote - revise it",
+      message: "only a manager can change Quoted by on a Quoted quote",
     });
     expect(repository.writeLifecycle).not.toHaveBeenCalled();
+    await expect(salesQuoteService.setOwner(manager, REF, U_JANA)).resolves.toMatchObject({ changed: true, quote: { status: "quoted", ownerUserId: U_JANA } });
+    expect(written().entries).toEqual([
+      { kind: "owner", at: NOW.toISOString(), user: "marie@forwarder.cz", userId: U_MANAGER, comment: "Quoted by jana@forwarder.cz (was martin@forwarder.cz)" },
+    ]);
+  });
+
+  it("lets a salesperson take over a sent quote that is nobody's, or nobody could work with it", async () => {
+    stored = quote({ status: "quoted", sentAt: SENT, firstSentAt: SENT, ownerUserId: null, ownerLabel: "Petr" });
+    await expect(salesQuoteService.setOwner(jana, REF, U_JANA)).resolves.toMatchObject({ changed: true, quote: { ownerUserId: U_JANA, permissions: { canEdit: true } } });
   });
 
   it("refuses somebody who is not a user of the company, before the quote is touched", async () => {
@@ -1605,6 +1779,12 @@ describe("setOwner", () => {
     expect(repository.writeLifecycle).not.toHaveBeenCalled();
     // The one it names may hand it over, as an owner may.
     await expect(salesQuoteService.setOwner(martin, REF, U_JANA)).resolves.toMatchObject({ changed: true, quote: { ownerUserId: U_JANA } });
+  });
+
+  it("does not tell the owner it is nobody's quote when the users could not be read to match its owner text", async () => {
+    stored = quote({ ownerUserId: null, ownerLabel: "Martin", ownerMatchCheckedAt: null });
+    usersList.mockRejectedValue(new Error("auth is unreachable"));
+    await expect(salesQuoteService.setValidity(martin, REF, "2026-11-30")).rejects.toMatchObject({ code: "unavailable" });
   });
 
   it("lets anybody take a quote whose unexamined owner text names no user", async () => {
@@ -1754,7 +1934,7 @@ describe("delete", () => {
 
     // No fact of the Draft says it went out any more; the line by which it left Quoted does.
     expect(reopened).toMatchObject({ status: "draft", firstSentAt: null, sentAt: null, ownerUserId: U_MARTIN });
-    expect(reopened.permissions).toEqual({ canChangeOwner: "own", canDelete: false, deleteBlockedReason: SENT_BEFORE, deleteBlockedBy: "status", canApproveMargin: false });
+    expect(reopened.permissions).toEqual({ canEdit: true, canChangeOwner: "own", canDelete: false, deleteBlockedReason: SENT_BEFORE, deleteBlockedBy: "status", canApproveMargin: false });
     repository.writeLifecycle.mockClear();
     await expect(salesQuoteService.delete(martin, REF)).rejects.toMatchObject(sentBefore);
     await expect(salesQuoteService.delete(manager, REF)).rejects.toMatchObject(sentBefore);
@@ -1930,7 +2110,7 @@ const oldTrucking = (amount: number) => ({ type: "Road freight", description: "o
 const roadQuote = (selling: unknown[], buying: unknown[], over: Record<string, unknown> = {}, row: Partial<SalesQuoteRecord> = {}) =>
   quote({
     customerId: CUSTOMER,
-    data: { reference: REF, quoteStatus: "draft", salesOwner: "martin@forwarder.cz", timeline: [], serviceType: "Road", sellingLines: selling, buyingLines: buying, shippingTerms: "ROAD", ...over },
+    data: { reference: REF, quoteStatus: "draft", salesOwner: "martin@forwarder.cz", timeline: [], customerName: "ACME s.r.o.", serviceType: "Road", sellingLines: selling, buyingLines: buying, shippingTerms: "ROAD", ...over },
     ...row,
   });
 
@@ -1948,7 +2128,7 @@ describe("road transport", () => {
     truckingRate.mockResolvedValue({ request: {} as never, ratedAt: NOW.toISOString(), results: [levelResult()] });
     // The row after a write, document keys and all, as the statement leaves it.
     repository.writeLifecycle.mockImplementation(async (_tx, row, write) => {
-      const data = { ...(row.data as Record<string, unknown>), ...write.document };
+      const data: Record<string, unknown> = { ...(row.data as Record<string, unknown>), salesOwner: write.state.ownerLabel, ...write.serverKeys, ...write.document };
       for (const key of write.drop ?? []) delete data[key];
       return { ...row, ...columnsOf(write.state), data, dataVersion: row.dataVersion + (write.document ? 1 : 0) };
     });
@@ -2003,8 +2183,9 @@ describe("road transport", () => {
         manual(500),
         // The customer's lines in its words, each under its charge code (Owl Council 3, S3 · F8); the haulier's keep the engine's notes.
         // Czech and English: the trucking tariffs price domestic lanes only (Test Council S12-Q4); it pinned the English alone.
-        { type: "Road freight", chargeCode: "road_freight", description: "Silniční doprava (následující pracovní den) / Road transport (next working day)", currency: "CZK", amount: 4000, qty: 1, unit: "shipment", unitPrice: 4000, tariffRef },
-        { type: "Road freight", chargeCode: "road_fuel", description: "Palivový příplatek 6,25 % / Fuel surcharge 6.25 %", currency: "CZK", amount: 250, qty: 4000, unit: "base", unitPrice: 0.0625, tariffRef },
+        // The two lines of one charge share a pair, so removing one asks for the other (SA30-1510); it pinned none.
+        { type: "Road freight", chargeCode: "road_freight", description: "Silniční doprava (následující pracovní den) / Road transport (next working day)", currency: "CZK", amount: 4000, qty: 1, unit: "shipment", unitPrice: 4000, tariffRef, pairId: "road:FREIGHT" },
+        { type: "Road freight", chargeCode: "road_fuel", description: "Palivový příplatek 6,25 % / Fuel surcharge 6.25 %", currency: "CZK", amount: 250, qty: 4000, unit: "base", unitPrice: 0.0625, tariffRef, pairId: "road:FUEL" },
       ]);
       expect(document!.buyingLines).toEqual([
         {
@@ -2019,6 +2200,7 @@ describe("road transport", () => {
           unit: "shipment",
           unitPrice: 3500,
           tariffRef: "trucking:version-Alfa Trans:D1",
+          pairId: "road:FREIGHT",
         },
         manual(400, { supplier: "Celní" }),
       ]);
@@ -2221,6 +2403,26 @@ describe("road transport", () => {
       expect(item.roadMargin).toMatchObject({ belowFloor: true, approvalValid: true, needsApproval: false });
     });
 
+    // The approval names who quoted it: without this, a quote handed over once sent read as below the floor and
+    // unapproved, and Trucking refused its consignment.
+    it("keeps the approval of a sent quote that is handed over; an open one needs a new approval", async () => {
+      const basis = { customerId: null, serviceType: "Road", containers: 0, salesOwner: "martin@forwarder.cz", validUntil: null };
+      const approved = (over: Partial<SalesQuoteRecord>) => {
+        const row = roadQuote([manual(10000)], [manual(9600)], { salesOwner: "martin@forwarder.cz", marginApproval: { ...APPROVAL, basis } });
+        return { ...row, ...over } as SalesQuoteRecord;
+      };
+      stored = approved({ status: "quoted", sentAt: SENT, firstSentAt: SENT });
+      const { quote: handed } = await salesQuoteService.setOwner(manager, REF, U_JANA);
+      expect(written().serverKeys).toEqual({ marginApproval: { ...APPROVAL, basis: { ...basis, salesOwner: "jana@forwarder.cz" } } });
+      expect(handed.roadMargin).toMatchObject({ belowFloor: true, approvalValid: true, needsApproval: false });
+
+      repository.writeLifecycle.mockClear();
+      stored = approved({ status: "draft" });
+      const { quote: open } = await salesQuoteService.setOwner(manager, REF, U_JANA);
+      expect(written().serverKeys).toBeUndefined();
+      expect(open.roadMargin).toMatchObject({ approvalValid: false, needsApproval: true });
+    });
+
     it("refuses a margin above the floor, a quote without a road margin, and one that cannot be worked out", async () => {
       stored = roadQuote([manual(10000)], [manual(5000)]);
       await expect(salesQuoteService.approveMargin(manager, REF, "Key account", 3)).rejects.toMatchObject({
@@ -2277,7 +2479,7 @@ describe("road transport", () => {
 
     it("lets a margin above the floor go without any approval", async () => {
       stored = roadQuote([manual(10000)], [manual(5000)]);
-      await expect(salesQuoteService.transition(martin, REF, { to: "quoted" })).resolves.toMatchObject({ changed: true });
+      await expect(salesQuoteService.transition(martin, REF, { to: "quoted", validityDays: 15 })).resolves.toMatchObject({ changed: true });
     });
 
     it("gates Won from a quote that never went out, not from one that was sent - expired since, or answered (D11)", async () => {
@@ -2394,6 +2596,13 @@ describe("the warehouse inquiry of pieces of 12.5 t or more", () => {
     stored = withData({});
     await expect(salesQuoteService.inquireWarehouse(martin, REF, { pieces: 1.5, grossWeightKg: 13000 })).rejects.toMatchObject({ code: "invalid_argument" });
     expect(repository.writeLifecycle).not.toHaveBeenCalled();
+  });
+
+  it("names the day in Prague the waiting question was asked, not the day before in UTC (SA30-1294)", async () => {
+    stored = withData({ warehouseInquiry: { ...pending, requestedAt: "2026-10-09T22:30:00.000Z" } });
+    await expect(salesQuoteService.inquireWarehouse(martin, REF, { pieces: 1, grossWeightKg: 13000 })).rejects.toMatchObject({
+      message: "The warehouse was asked 2026-10-10 by martin@forwarder.cz - wait for its answer",
+    });
   });
 
   it("refuses a quote that is not Sea LCL, or whose cargo is under 12.5 t in all (SAL#20)", async () => {
@@ -2702,7 +2911,7 @@ describe("who a quote is for (the Customer Database)", () => {
   it("asks nothing for a quote that names no customer record, or one that went out (kept as stored)", async () => {
     await salesQuoteService.save(martin, REF, { customerName: "Typed s.r.o." }, 3);
     stored = quote({ status: "quoted" });
-    await salesQuoteService.save(martin, REF, { customerId: ACME, customerContactId: KAREL }, 3);
+    await salesQuoteService.save(martin, REF, structuredClone(stored.data) as Record<string, unknown>, 3);
     expect(customerRefs).not.toHaveBeenCalled();
     expect(repository.saveDocument).toHaveBeenCalledTimes(2);
   });
@@ -2787,6 +2996,16 @@ describe("the suppliers of the buying lines (Customer Database only, a new one a
     supplierStates.mockResolvedValue({ states: [{ id: WAITS, companyName: "DANGO s.r.o.", status: "pending", comment: "" }] });
     await expect(salesQuoteService.transition(martin, REF, { to: "ready_to_send" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/^The new supplier DANGO s\.r\.o\. waits/) });
     expect(supplierStates).toHaveBeenCalledWith({ ids: [WAITS] });
+  });
+
+  it("says that the Customer Database could not be read, in the words of the quote page, when it fails (SA30-4684)", async () => {
+    stored = priced([line("DANGO", WAITS)]);
+    supplierStates.mockRejectedValue(new Error("connect ECONNREFUSED"));
+    await expect(salesQuoteService.transition(martin, REF, { to: "ready_to_send" })).rejects.toMatchObject({
+      code: "unavailable",
+      message: "Where the customer and the suppliers stand in the Customer Database could not be read — try again in a moment",
+    });
+    expect(repository.writeLifecycle).not.toHaveBeenCalled();
   });
 
   it("does not hold a quote sent before, nor ask where its suppliers stand: Quoted → Won", async () => {

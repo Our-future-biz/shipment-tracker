@@ -1,6 +1,6 @@
 import { api } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
-import { permissionsService } from "../services/permissions.service";
+import { salesPermissionsService } from "../services/salesPermissions.service";
 import type { SalesPermissions } from "../interfaces/interfaces";
 
 /**
@@ -11,6 +11,6 @@ import type { SalesPermissions } from "../interfaces/interfaces";
 export const salesPermissions = api(
   { expose: true, auth: true, method: "GET", path: "/sales/permissions" },
   async (): Promise<SalesPermissions> => {
-    return permissionsService.get(getAuthData()!);
+    return salesPermissionsService.get(getAuthData()!);
   },
 );

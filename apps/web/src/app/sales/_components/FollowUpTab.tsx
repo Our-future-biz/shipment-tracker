@@ -14,6 +14,7 @@ import { formatDate } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { quoteHref, type QuoteOrigin } from "../_lib/quoteHref";
 import { quoteProblem } from "../_lib/quoteProblem";
+import { editBlockedText } from "../_lib/quoteEdit";
 import { businessDay, needsFollowUp, daysOpen, followUpLines, type SalesQuote } from "../_lib/salesQuote";
 import { AWAITING_QUOTE_STATUSES } from "../_lib/types";
 import { CustomerLink } from "./CustomerLink";
@@ -146,6 +147,8 @@ export function FollowUpTab() {
       render: (_: unknown, r) => (
         <Button
           size="small"
+          disabled={r.canEdit === false}
+          title={r.canEdit === false ? (editBlockedText({ canEdit: false, editBlockedReason: r.editBlockedReason }) ?? undefined) : undefined}
           onClick={(e) => {
             // The row itself opens the quote.
             e.stopPropagation();

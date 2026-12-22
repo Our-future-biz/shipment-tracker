@@ -46,6 +46,8 @@ import { UnlinkedPersonMark } from "@/app/shipments/_components/UnlinkedPersonMa
 import { isPersonField, personChange, splitPersonStamp } from "@/lib/personFields";
 import { nameOf, emailBehind, personShown } from "@/lib/personNames";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
+import { useUsers } from "@/hooks/useUsers";
+import { quoteOwnerShown } from "@/lib/people";
 import { isSalesQuoteRef } from "@/app/sales/_lib/salesQuote";
 import { quoteHref } from "@/app/sales/_lib/quoteHref";
 import Link from "next/link";
@@ -67,7 +69,7 @@ import { useShipmentAlerts } from "@/hooks/useShipmentAlerts";
 import { ShipmentWarehouseTab } from "@/components/warehouse/ShipmentWarehouseTab";
 import { CustomsProcedureRow } from "./_components/CustomsProcedureRow";
 import { CustomsTab } from "./tabs/CustomsTab";
-import { ApprovedByLockedContext, CancelOfferedContext, CreditCheckLockedContext, EditableCell, ShipmentDetailsEditableContext, FreightModeContext, ShipmentCustomerContext, ShipmentCustomerPicContext, ShipmentEmailSubjectContext, TradeDirectionContext } from "./_components/EditableCell";
+import { ApprovedByLockedContext, CancelOfferedContext, CreditCheckLockedContext, EditableCell, fillOnly, ShipmentDetailsEditableContext, FreightModeContext, ShipmentCustomerContext, ShipmentCustomerPicContext, ShipmentEmailSubjectContext, TradeDirectionContext } from "./_components/EditableCell";
 import { shipmentEmailSubject } from "../_lib/shipmentEmail";
 import { FROM_LINES_HINT, FROM_LINES_TITLE, lockedByLines } from "../_lib/cargoFromLines";
 import { airChargeableWeight, carrierCardTitle, equipmentCardTitle, fieldsForMode, houseReleaseWords, showsChargeableWeight, showsContainerTab, workflowHeading } from "./freightModeFields";
@@ -322,7 +324,8 @@ function SalesReferenceRow({ shipment, costsQuoteRef, onCommit, styleFor }: Sale
         placeholder={costsQuoteRef || "—"}
         displayClassName="text-slate-900"
         emptyClassName={costsQuoteRef ? "text-slate-500" : EMPTY}
-        displayStyle={styleFor?.("salesNumber", salesNumber)}
+        // The colour says whether the number's quote is still valid: with no number there is nothing to colour.
+        displayStyle={salesNumber ? styleFor?.("salesNumber", salesNumber) : undefined}
       />
     </div>
   );
@@ -507,7 +510,7 @@ function InvoiceRow({
         className={`flex-1 min-w-0 truncate rounded px-1 -mx-1 cursor-pointer hover:bg-slate-100 transition-colors ${
           value ? "text-slate-900" : EMPTY
         }`}
-        style={value ? styleFor?.(fieldKey, value) ?? undefined : undefined}
+        style={value ? styleFor?.(fieldKey, value) : fillOnly(styleFor?.(fieldKey, ""))}
       >
         {value || "—"}
       </span>
@@ -526,8 +529,8 @@ function InvoiceRow({
       <CommercialInvoicesModal
         shipment={open ? shipment : null}
         onClose={() => setOpen(false)}
-        onSave={(s, commercialInvoices) =>
-          updateShipment({ id: s.id, data: { commercialInvoices } }).catch((e) => {
+        onSave={(s, commercialInvoices, expectedCommercialInvoices) =>
+          updateShipment({ id: s.id, data: { commercialInvoices, expectedCommercialInvoices } }).catch((e) => {
             toast.error(`Could not save the invoices: ${apiErrorMessage(e)}`);
             throw e;
           })
@@ -548,10 +551,12 @@ interface RoRowProps {
   mark?: React.ReactNode;
   /** The value's hover, e.g. the e-mail of a person shown by name. */
   title?: string;
+  /** The value's conditional format, as the list shows it. */
+  style?: React.CSSProperties;
 }
 
 // Read-only horizontal row (label | value), matching FieldRow's look.
-export function RoRow({ label, value, labelW = LABEL_W, wrap = false, mark, title }: RoRowProps) {
+export function RoRow({ label, value, labelW = LABEL_W, wrap = false, mark, title, style }: RoRowProps) {
   const lbl = LABEL.replace(LABEL_W, labelW);
   return (
     <div className={wrap ? ROW_TOP : ROW}>
@@ -559,7 +564,7 @@ export function RoRow({ label, value, labelW = LABEL_W, wrap = false, mark, titl
       {value && wrap ? (
         <span className={`${VALUE} break-words`} title={title}>{value}</span>
       ) : value ? (
-        <FadeText className="flex-1 text-slate-900 tabular-nums" title={title}>{value}</FadeText>
+        <FadeText className="flex-1 text-slate-900 tabular-nums" title={title} style={style}>{value}</FadeText>
       ) : (
         <span className={`flex-1 min-w-0 ${EMPTY}`}>—</span>
       )}
@@ -1236,6 +1241,9 @@ export function ShipmentDetailContent() {
   const costs = useCostsData(shipment);
   // The quote uploaded there, whose details the Quote card shows: the invoicing data brings it.
   const costsQuote = invoicingData?.costsQuote ?? null;
+  // Its owner, in step with the Shipment Overview's Sales Person: the quote keeps the e-mail of one who has left the company.
+  const { users, loaded: usersLoaded } = useUsers();
+  const quoteOwner = usersLoaded ? quoteOwnerShown(costsQuote?.ownerName, shipment?.salesPerson, users) : costsQuote?.ownerName;
 
 
   const isManager = isDetailsManager(user?.role ?? "");
@@ -1968,7 +1976,7 @@ export function ShipmentDetailContent() {
                     quoteValidity: <RoRow key="quoteValidity" label="Quote Validity" value={validUntil && formatDate(validUntil)} />,
                     validityStatus: <RoRow key="validityStatus" label="Validity Status" value={validity} />,
                     // The quote's owner is kept by e-mail: shown by name, as the Shipment Overview does (SHP-0644).
-                    salesPerson: <PersonRoRow key="salesPerson" label="Sales Person" value={costsQuote?.ownerName} />,
+                    salesPerson: <PersonRoRow key="salesPerson" label="Sales Person" value={quoteOwner} />,
                   };
                   const allKeys = [...QUOTE_L, ...QUOTE_R].map((f) => f.key);
                   const shown = new Set(visibleCardKeys("quote", allKeys));
@@ -2085,7 +2093,10 @@ export function ShipmentDetailContent() {
                 </div>
               </div>
 
-              <DetailCard icon={<SafetyCertificateOutlined />} title="Compliance" cardId="compliance" className="[--lw:150px]" columns={[COMPLIANCE_FIELDS]} shipment={shipment} onCommit={handleCommit} styleFor={styleFor} />
+              <DetailCard icon={<SafetyCertificateOutlined />} title="Compliance" cardId="compliance" className="[--lw:150px]" columns={[COMPLIANCE_FIELDS]} shipment={shipment} onCommit={handleCommit} styleFor={styleFor}
+                // Read only (the Claim tab sets it), but coloured as in the list: Yes red, No green.
+                renderField={{ claim: <RoRow label="Claim" value={shipment.claim} style={styleFor("claim", shipment.claim)} /> }}
+              />
               {/* Named by its two fields, as Equipment & Depot is: a longer name ran onto three lines beside its tools. */}
               <DetailCard icon={<HomeOutlined />} title="HUB & CFS" cardId="destinationRouting" columns={[DESTINATION_ROUTING_FIELDS]} shipment={shipment} onCommit={handleCommit} styleFor={styleFor} />
             </div>
@@ -2173,7 +2184,7 @@ export function ShipmentDetailContent() {
 
         {activeTab === "alerts" && <NotificationsTab shipment={shipment} onOpen={setActiveTab} />}
 
-        {activeTab === "history" && isManager && <HistoryTab shipmentId={shipment.id} />}
+        {activeTab === "history" && isManager && <HistoryTab shipmentId={shipment.id} job={shipment} />}
 
         {activeTab === "notes" && <NotesTab shipment={shipment} freeCommentsEditable={detailsEditable} onSaveFreeComments={(value) => handleCommit("freeComments", value)} />}
       </div>

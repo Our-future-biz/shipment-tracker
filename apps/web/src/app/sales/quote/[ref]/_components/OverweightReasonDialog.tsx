@@ -17,18 +17,20 @@ interface OverweightReasonDialogProps {
 // at 0 for Sales to price. Leaving it at 0, or removing it, is done only with a reason, kept on the quote.
 export function OverweightReasonDialog({ asking, onConfirm, onCancel }: OverweightReasonDialogProps) {
   const [reason, setReason] = useState("");
-  // Each time it asks, it starts empty.
-  const [asked, setAsked] = useState<typeof asking>(null);
-  if (asking !== asked) {
-    setAsked(asking);
-    if (asking) setReason("");
+  // Each time it opens, it starts empty. Told by opening, not by `asking`: the page makes a new one
+  // whenever it draws itself again (the quote saved itself meanwhile), which must not clear what is typed.
+  const open = asking !== null;
+  const [wasOpen, setWasOpen] = useState(false);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setReason("");
   }
   const removing = !!asking?.removing;
   const ratio = asking?.ratio != null ? `${asking.ratio} cbm/t` : "under 2.2 cbm/t";
 
   return (
     <SalesDialog
-      open={asking !== null}
+      open={open}
       onClose={onCancel}
       title={removing ? "Why is the Overweight surcharge removed?" : "Why is there no Overweight surcharge?"}
       subtitle={`The shipment is over 2 t and dense (${ratio}, under 2.2): it is charged an Overweight surcharge${removing ? "" : ", which is still 0 in Selling"}. Say why, so it can be traced later.`}

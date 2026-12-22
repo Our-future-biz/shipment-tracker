@@ -666,6 +666,7 @@ export interface JobProfitRow {
   date: string;
   month: string;
   provisional: boolean; // dated by ETA / ETD, not yet by the tax date
+  cancelled: boolean; // only what was really invoiced and the real costs count, and it is in no number of jobs
   revenueCzk: number;
   costCzk: number;
   profitCzk: number;
@@ -675,6 +676,7 @@ export interface JobProfitRow {
 /** A month of the job-profit report */
 export interface MonthSummary {
   month: string;
+  /** The month's jobs, the cancelled ones not counted */
   jobs: number;
   revenueCzk: number;
   costCzk: number;
@@ -689,6 +691,8 @@ export interface MonthSummary {
 export interface JobProfitReport {
   from: string;
   to: string;
+  /** Whose jobs these are: every job (a manager), or only those the caller is the Sales Person of */
+  scope: "all" | "own";
   rows: JobProfitRow[];
   months: MonthSummary[];
   /** Jobs with neither ATA/ATD nor ETA/ETD — not in any period */

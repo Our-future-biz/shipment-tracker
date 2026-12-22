@@ -13,17 +13,19 @@ interface ShipmentsMoveQuoteRequest {
 interface ShipmentsMoveQuoteResponse {
   /** The job numbers of the shipments moved, the oldest first; none when no shipment named the quote. */
   moved: string[];
+  /** Those that stay with `from`, the offer they were invoiced from. */
+  invoiced: string[];
 }
 
 /**
  * Internal API of the quotes service: a Won quote was revised, and its revision takes over the
  * quote's shipments - every live shipment of the caller's company that names `from` in its Sales
- * Number names `to` instead, with a line in its history, and both quotes are told.
+ * Number and is not invoiced names `to` instead, with a line in its history, and both quotes are told.
  */
 export const _internalShipmentsMoveQuote = api(
   { expose: false, auth: true, method: "POST", path: "/internal/shipments/move-quote" },
   async (req: ShipmentsMoveQuoteRequest): Promise<ShipmentsMoveQuoteResponse> => {
     const { companyID, userID } = getAuthData()!;
-    return { moved: await shipmentService.moveQuoteReference(companyID, userID, req.from, req.to) };
+    return shipmentService.moveQuoteReference(companyID, userID, req.from, req.to);
   },
 );

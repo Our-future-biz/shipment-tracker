@@ -29,6 +29,8 @@ export interface QuoteMargin {
   marginCzk: number | null;
   /** Profit in percent of selling, to one decimal as the editor shows it (of the CZK figures when every line is in CZK); null when marginCzk is, or nothing is sold. */
   marginPercent: number | null;
+  /** The same percent before it is rounded: what a floor is compared with (9.96 % is not 10 %). */
+  exactPercent: number | null;
   /** Why the margin cannot be worked out, e.g. "No ČNB rate for EUR on 2026-10-15". */
   problem: string | null;
   /** No selling and no buying lines: nothing to judge. */
@@ -133,7 +135,9 @@ export function quoteMargin(data: unknown, ctx: QuoteRates): QuoteMargin | null 
   const empty = !sellingLines.length && !buyingLines.length;
   const marginCzk = problem || empty ? null : allCzk ? roundCents(sellingCzk - buyingCzk) : inCzk(profit);
   // The percent of the same figures as marginCzk: 465 of 1,725 CZK is 27 %, though the cents in EUR give 26.9.
+  // None of a selling below 0: a loss of 750 on it would read as a margin of 300 % (SA30-2175).
   const [gain, sold] = allCzk ? [roundCents(sellingCzk - buyingCzk), sellingCzk] : [profit, selling];
+  const known = marginCzk !== null && sold > 0;
   return {
     currency: to,
     selling,
@@ -142,7 +146,9 @@ export function quoteMargin(data: unknown, ctx: QuoteRates): QuoteMargin | null 
     sellingCzk,
     buyingCzk,
     marginCzk,
-    marginPercent: marginCzk !== null && sold !== 0 ? Math.round((gain / sold) * 1000) / 10 : null,
+    marginPercent: known ? Math.round((gain / sold) * 1000) / 10 : null,
+    // To the hundred-millionth: the float's last digits drop away, so 290 of 1,000 is 29 %, not 28.999….
+    exactPercent: known ? Math.round((gain / sold) * 1e10) / 1e8 : null,
     problem,
     empty,
   };

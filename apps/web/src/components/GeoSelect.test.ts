@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", () => ({ api: {} }));
 
-import { codedOption, optionGroups } from "./GeoSelect";
+import { codedOption, optionGroups, shownSearch } from "./GeoSelect";
 
 // User council O1 / S10, owner's answer Q3: the code leads, so a long name cut by the list never hides it.
 describe("codedOption", () => {
@@ -14,6 +14,18 @@ describe("codedOption", () => {
     const text = renderToStaticMarkup(option.label as ReactElement).replace(/<[^>]+>/g, "");
     expect(text.indexOf("CNPVG")).toBeLessThan(text.indexOf("Shanghai Pudong"));
     expect(text).toContain("Shanghai Shi, CN");
+  });
+});
+
+// SA30-0738: "PORT OF HALIFAX, CANADA" stood in the closed box as its search word, "HALIFAX".
+describe("shownSearch", () => {
+  it("leaves a closed box to the whole stored text, and searches for its word once open", () => {
+    expect(shownSearch("HALIFAX", true, false)).toBe("");
+    expect(shownSearch("HALIFAX", true, true)).toBe("HALIFAX");
+  });
+
+  it("keeps what is typed in any other box", () => {
+    expect(shownSearch("Ham", false, false)).toBe("Ham");
   });
 });
 

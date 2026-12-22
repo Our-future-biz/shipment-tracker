@@ -3,6 +3,7 @@
 import { Spin } from "antd";
 import { UploadOutlined } from "@ant-design/icons";
 import { SectionCard, CountChip } from "@/components/SectionCard";
+import { LoadFailed } from "@/components/LoadFailed";
 import { PreviewButton } from "@/components/PreviewButton";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { fetchConsignmentCmr, fetchTruckingDocument, type ConsignmentDetail, type TruckingDocument } from "@/hooks/useTruckingConsignments";
@@ -20,6 +21,9 @@ interface ConsignmentDocumentsTabProps {
   c: ConsignmentDetail;
   documents: readonly TruckingDocument[];
   isLoading: boolean;
+  /** Why the documents could not be read, while none are known */
+  loadError: string | null;
+  onReload: () => void;
   onUpload: () => void;
   /** A manager replaces the POD with a corrected file */
   manager?: boolean;
@@ -29,7 +33,7 @@ interface ConsignmentDocumentsTabProps {
 // Documents of a consignment: the CMR made from its data, and what users and the haulier uploaded
 // (POD, CMR, delivery notes). A POD the haulier sent through the link is marked "Haulier". An
 // uploaded file opens in the app's preview from its name or the eye.
-export const ConsignmentDocumentsTab = ({ c, documents, isLoading, onUpload, manager = false, onReplacePod }: ConsignmentDocumentsTabProps) => {
+export const ConsignmentDocumentsTab = ({ c, documents, isLoading, loadError, onReload, onUpload, manager = false, onReplacePod }: ConsignmentDocumentsTabProps) => {
   const preview = useFilePreview();
   const show = (d: TruckingDocument) => void preview.open(truckingFileSource(d.fileName, () => fetchTruckingDocument(d.id)));
 
@@ -40,7 +44,7 @@ export const ConsignmentDocumentsTab = ({ c, documents, isLoading, onUpload, man
         title="Documents"
         extra={
           <>
-            <CountChip count={documents.length} />
+            {!isLoading && !loadError && <CountChip count={documents.length} />}
             <TariffDownloadButton size="small" load={() => fetchConsignmentCmr(c.id)} ariaLabel={`Download the ${TERMS.cmr} of ${c.ref}`}>
               {TERMS.cmr} PDF
             </TariffDownloadButton>
@@ -55,6 +59,10 @@ export const ConsignmentDocumentsTab = ({ c, documents, isLoading, onUpload, man
           <div className="flex justify-center p-6">
             <Spin />
           </div>
+        ) : loadError ? (
+          <p className="m-0 p-4">
+            <LoadFailed what="the documents" error={loadError} onRetry={onReload} />
+          </p>
         ) : documents.length === 0 ? (
           <p className="m-0 p-4 text-[13px] text-slate-500">No documents yet. The haulier uploads the {TERMS.pod} through the link in the transport order, or upload it here.</p>
         ) : (

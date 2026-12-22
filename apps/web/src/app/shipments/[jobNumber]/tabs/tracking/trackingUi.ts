@@ -5,8 +5,11 @@ import { CARD_TITLE } from "@/styles/ui";
 // padding, fixed columns, the app's TH / TD cells, a row lit on hover, no line under the last row,
 // and groups under an indigo band in the card title's type.
 
-/** The box a card's table sits in: the card's padding, scrolling sideways on a narrow screen. */
-export const TABLE_BOX = "p-4 overflow-x-auto";
+/**
+ * The box a card's table sits in: the card's padding, scrolling sideways on a narrow screen. `relative`: it holds
+ * its own sr-only heads, which are positioned and otherwise widened the page beside the box.
+ */
+export const TABLE_BOX = "relative p-4 overflow-x-auto";
 /** A card's table: fixed columns (each head gives its width), cells parted by their own lines. */
 export const TABLE = "w-full table-fixed border-separate border-spacing-0";
 /** A table body: no line under its last row (the card's edge closes it). */

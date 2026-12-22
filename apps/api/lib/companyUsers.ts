@@ -29,6 +29,16 @@ export async function companyUsersWithReportsTo(): Promise<(CompanyUser & { repo
   return users.map((u) => ({ id: u.id, email: storedEmail(u.email), displayName: u.displayName, reportsToUserId: u.reportsToUserId }));
 }
 
+/** A user of the company with the name of their department (Settings → Users), null for none; null when there is no such user. Throws when it can't be loaded. */
+export async function companyUserWithDepartment(userId: string): Promise<{ email: string; department: string | null } | null> {
+  const { users } = await auth.usersList();
+  const user = users.find((u) => u.id === userId);
+  if (!user) return null;
+  if (!user.departmentId) return { email: user.email, department: null };
+  const { departments } = await auth.departmentList();
+  return { email: user.email, department: departments.find((d) => d.id === user.departmentId)?.name ?? null };
+}
+
 export const USER_LOOKUP_UNAVAILABLE = "Who you are could not be read just now — try again in a moment";
 
 /**

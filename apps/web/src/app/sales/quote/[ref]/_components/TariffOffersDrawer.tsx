@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Alert, Drawer, Spin } from "antd";
 import { apiErrorMessage } from "@/lib/api";
+import { sentence } from "@/lib/sentence";
 
 interface TariffOffersDrawerProps {
   open: boolean;
@@ -33,7 +34,7 @@ export const TariffOffersDrawer = ({ open, onClose, width, form, problem, error,
       {form}
 
       {problem && <Alert type="info" showIcon message={problem} />}
-      {error && <Alert type="error" showIcon message={`Could not look up the tariffs — ${apiErrorMessage(error)}.`} />}
+      {error && <Alert type="error" showIcon message={sentence(`Could not look up the tariffs — ${apiErrorMessage(error)}`)} />}
       {!problem && !!notes?.length && (
         <Alert
           type="warning"

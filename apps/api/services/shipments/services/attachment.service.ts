@@ -6,6 +6,7 @@ import type { ShipmentAttachmentRecord } from "../schemas/shipmentAttachment.sch
 import { attachmentBucket } from "../storage/attachmentBucket";
 import { APPROVED_DOCUMENT_REFUSAL, canManageDocuments, documentReviewRefusal, ownUploadApprovalRefusal } from "../lib/documentRules";
 import { userNames } from "../../../lib/userNames";
+import { withSuperadminNames } from "../../../lib/superadminNames";
 import { attachmentContentUrl, companyOfContentToken } from "../lib/contentToken";
 import { iso, isoOrNull } from "../../../lib/db/serialize";
 import { isUuid } from "../../../lib/uuid";
@@ -45,6 +46,9 @@ export interface NewAttachment {
 /** What a handed-over file's name starts with once its module replaced it (a Trucking POD, Owl Council 3, T5). */
 export const REPLACED_PREFIX = "REPLACED – ";
 
+/** The names one document shows: who uploaded it and who reviewed it for customs. */
+const namesOf = async (row: ShipmentAttachmentRecord) => withSuperadminNames(await userNames(), [row.uploadedById, row.customsReviewedById]);
+
 class AttachmentService {
   async list(shipmentId: string, companyId: string): Promise<AttachmentItem[]> {
     await shipmentService.requireLive(shipmentId, companyId);
@@ -52,7 +56,8 @@ class AttachmentService {
       shipmentAttachmentRepository.listByShipmentId(shipmentId, companyId),
       userNames(),
     ]);
-    return rows.map((r) => toItem(r, names));
+    const everybody = await withSuperadminNames(names, rows.flatMap((r) => [r.uploadedById, r.customsReviewedById]));
+    return rows.map((r) => toItem(r, everybody));
   }
 
   /**
@@ -85,7 +90,7 @@ class AttachmentService {
         documentType: file.documentType,
         uploadedById,
       });
-      return toItem(row, await userNames());
+      return toItem(row, await namesOf(row));
     } catch (err) {
       await attachmentBucket
         .remove(storageKey)
@@ -164,7 +169,7 @@ class AttachmentService {
       if (current?.customsStatus === "approved") throw APIError.permissionDenied(APPROVED_DOCUMENT_REFUSAL);
       throw APIError.notFound("Attachment not found");
     }
-    return toItem(row, await userNames());
+    return toItem(row, await namesOf(row));
   }
 
   /**
@@ -190,7 +195,7 @@ class AttachmentService {
       if (!current) throw APIError.notFound("Attachment not found");
       const refusal = documentReviewRefusal(current.customsStatus, status, role);
       if (refusal) throw APIError.permissionDenied(refusal);
-      if (current.customsStatus === "approved") return toItem(current, await userNames());
+      if (current.customsStatus === "approved") return toItem(current, await namesOf(current));
       // Four eyes: a regular user does not approve their own upload (lib/documentRules).
       const own = ownUploadApprovalRefusal(current, status, userId, role);
       if (own) throw APIError.permissionDenied(own);
@@ -211,7 +216,7 @@ class AttachmentService {
     // Approved by someone else between the read and the write.
     if (!row && guarded) throw APIError.permissionDenied(APPROVED_DOCUMENT_REFUSAL);
     if (!row) throw APIError.notFound("Attachment not found");
-    return toItem(row, await userNames());
+    return toItem(row, await namesOf(row));
   }
 
   /**

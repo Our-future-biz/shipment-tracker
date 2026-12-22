@@ -793,13 +793,16 @@ describe("applyOwner", () => {
     expect(result.changed && mirrorOf(result.state).set).toMatchObject({ salesOwner: "jana@forwarder.cz" });
   });
 
-  it("is refused on a closed quote, sent, expired or decided: another owner is a revision", () => {
+  // For everybody until the owner's decision of 22 Dec 2026: a manager hands a sent quote over (SA30-5270).
+  it("is refused on a closed quote, sent, expired or decided - but as a hand-over by a manager", () => {
     for (const status of ["quoted", "feedback", "won", "lost", "expired", "replaced"]) {
       const closed = { ...martins, status };
       expect(refusal(() => applyOwner(closed, jana, ctx)), status).toBe("not_allowed");
       expect(refusal(() => applyOwner(closed, null, ctx)), status).toBe("not_allowed");
+      const handedOver = applyOwner(closed, jana, ctx, { handOver: true });
+      expect(handedOver, status).toMatchObject({ changed: true, state: { status, ownerUserId: "user-2" }, entry: { kind: "owner" } });
     }
-    expect(() => applyOwner({ ...martins, status: "quoted" }, jana, ctx)).toThrow("Quoted by cannot be changed on a Quoted quote - revise it");
+    expect(() => applyOwner({ ...martins, status: "quoted" }, jana, ctx)).toThrow("only a manager can change Quoted by on a Quoted quote");
   });
 
   it("is still no change on a closed quote that already has that owner", () => {

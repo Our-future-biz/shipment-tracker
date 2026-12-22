@@ -1,6 +1,8 @@
 import type { interfaces } from "@/lib/api/client";
 import { COLUMNS } from "@/lib/columnConfig";
 import { businessDateTime, formatDate } from "@/lib/date";
+import { loadTypeLabel } from "@/lib/enums";
+import { modeLabel, type JobMode } from "../freightModeFields";
 
 // The History tab's rows (Council Outlay 11, step 6): a job's shipment_audit entries as a manager
 // reads them - which field, what it was and what it became, who changed it and when, on Prague's
@@ -39,9 +41,13 @@ const keyInWords = (field: string): string =>
         .replace(/^./, (c) => c.toUpperCase())
     : field;
 
-/** What changed, in words: the server's own label (a claim, a hand-over…), else the column's or list's title, else the key in words. */
-export const historyLabel = (entry: Pick<Entry, "field" | "label">): string =>
-  entry.label?.trim() || FIELD_TITLES.get(entry.field) || LIST_TITLES[entry.field] || keyInWords(entry.field);
+/**
+ * What changed, in words: the server's own label (a claim, a hand-over…), else the list's or the column's title, else
+ * the key in words. The lists come first: "cargoDimensions" is also the field behind the column "Dimensions". A field
+ * the job page names by the job's freight mode (`job`) is named so here too: an air job's vessel is its Flight.
+ */
+export const historyLabel = (entry: Pick<Entry, "field" | "label">, job?: JobMode): string =>
+  entry.label?.trim() || LIST_TITLES[entry.field] || modeLabel(entry.field, FIELD_TITLES.get(entry.field) ?? "", job) || keyInWords(entry.field);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -173,20 +179,21 @@ function recordValue(v: string): string | null {
 /**
  * A value as the row shows it: a day as DD.MM.YYYY, a moment on Prague's clock, a list (cargo lines,
  * containers…) a line per row, a computed weight or volume of `field` rounded, anything else as stored;
- * "" for none.
+ * "" for none. A Load Type reads as the job's page names it (`job`): by air a Full Load is a Single Shipment.
  */
-export function historyValue(value: string | null | undefined, field?: string): string {
+export function historyValue(value: string | null | undefined, field?: string, job?: JobMode): string {
   const v = (value ?? "").trim();
+  if (field === "loadType") return loadTypeLabel(v, job?.freightMode);
   if (DAY.test(v)) return formatDate(v);
   if (MOMENT.test(v)) return businessDateTime(v) || v;
   return recordValue(v) ?? (field && FIGURE_FIELDS.has(field) && DECIMALS.test(v) ? figure(v) : (value ?? ""));
 }
 
-/** Who made the change: their name with their e-mail beside it; the user id when the names could not be read. */
+/** Who made the change: their name with their e-mail beside it (once, for an account with no name: its e-mail stands in for it); the user id when the names could not be read. */
 export function historyWho(entry: Pick<Entry, "userId" | "userName" | "userEmail">, namesKnown: boolean): { who: string; hint: string } {
   const name = entry.userName.trim();
   const email = entry.userEmail.trim();
-  if (name || email) return { who: name || email, hint: name && email ? email : "" };
+  if (name || email) return { who: name || email, hint: name && name.toLowerCase() !== email.toLowerCase() ? email : "" };
   if (!namesKnown) return { who: entry.userId, hint: "The names could not be read just now" };
   return { who: "A user no longer known", hint: entry.userId };
 }
@@ -245,8 +252,9 @@ export const mergesSaves = (field: string): boolean => TYPED_FIELDS.has(field);
  * The rows of the pages read so far, newest first, each page's entries with what it says of the names.
  * An id-only entry is left out; a run of saves of the same field by the same person, each within
  * ONE_EDIT_MS of the next, is one row: what it was before the first, what it became after the last.
+ * `job` names its fields by its freight mode (historyLabel).
  */
-export function historyRows(pages: readonly Pick<interfaces.ShipmentHistoryPage, "entries" | "namesKnown">[]): HistoryRow[] {
+export function historyRows(pages: readonly Pick<interfaces.ShipmentHistoryPage, "entries" | "namesKnown">[], job?: JobMode): HistoryRow[] {
   const rows: HistoryRow[] = [];
   // When each entry was made, by its id: a "customer told" names the remeasurement it answers by that entry's id.
   const madeAt = new Map(pages.flatMap((page) => page.entries.map((e) => [e.id, e.changedAt] as const)));
@@ -266,7 +274,7 @@ export function historyRows(pages: readonly Pick<interfaces.ShipmentHistoryPage,
         newer.entry.userId === e.userId &&
         Date.parse(newer.entry.changedAt) - Date.parse(e.changedAt) <= ONE_EDIT_MS
       ) {
-        newer.row.from = historyValue(e.oldValue, e.field);
+        newer.row.from = historyValue(e.oldValue, e.field, job);
         newer.row.cut = newer.row.cut || e.cut;
         newer = { entry: e, row: newer.row };
         continue;
@@ -274,9 +282,9 @@ export function historyRows(pages: readonly Pick<interfaces.ShipmentHistoryPage,
       const { who, hint } = historyWho(e, page.namesKnown);
       const row: HistoryRow = {
         id: e.id,
-        label: historyLabel(e),
-        from: historyValue(e.oldValue, e.field),
-        to: e.field === REMEASURE_CUSTOMER_TOLD ? customerToldValue(e.newValue, madeAt) : historyValue(e.newValue, e.field),
+        label: historyLabel(e, job),
+        from: historyValue(e.oldValue, e.field, job),
+        to: e.field === REMEASURE_CUSTOMER_TOLD ? customerToldValue(e.newValue, madeAt) : historyValue(e.newValue, e.field, job),
         cut: e.cut,
         who,
         whoHint: hint,

@@ -30,17 +30,18 @@ export const AppShell = ({ children }: AppShellProps) => {
   const router = useRouter();
   const pathname = usePathname();
   const [hasRedirected, setHasRedirected] = useState(false);
-  // A warehouse hand on any page but floor mode is taken there.
-  const handAway = isWarehouseHand(user) && !warehouseHandPath(pathname);
+  const isPublicPath = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
+  const isOpenPath = OPEN_PATHS.some((p) => pathname.startsWith(p));
+
+  // A warehouse hand on any page but floor mode is taken there - but not from an open page, which
+  // anyone with the link sees (SH30-2678).
+  const handAway = isWarehouseHand(user) && !isOpenPath && !warehouseHandPath(pathname);
   useEffect(() => {
     if (handAway) router.replace(WAREHOUSE_HAND_HOME);
   }, [handAway, router]);
 
   // Every plain table keeps its column titles in view while its rows scroll (antd's tables do it themselves).
   useEffect(() => pinTableHeads(), []);
-
-  const isPublicPath = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
-  const isOpenPath = OPEN_PATHS.some((p) => pathname.startsWith(p));
 
   useEffect(() => {
     // A session that could not be checked is no session over: no redirect to the login page.

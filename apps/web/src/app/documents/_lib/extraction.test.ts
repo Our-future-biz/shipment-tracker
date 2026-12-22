@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { containerNumbersOnFile, containersAfterReading, currencyOptions, currencyProblem, customerNamed, fieldName, keepsPartyLink, keptPartyDetails, mblContainers, mblDefaultTicks, mblToMasterJobUpdate, normalizeExtracted, partyLinks, readCurrency, sealNote, sealsOf, sealsOnFileThatDiffer, withMblSeals, type ShipmentPartyDetails } from "./extraction";
+import { baseCreatePayload, containerNumbersOnFile, containersAfterReading, currencyOptions, currencyProblem, customerNamed, fieldName, keepsPartyLink, keptPartyDetails, mblContainers, mblDefaultTicks, mblToMasterJobUpdate, normalizeExtracted, partyLinks, readCurrency, sealNote, sealsOf, sealsOnFileThatDiffer, withMblSeals, type ShipmentPartyDetails } from "./extraction";
 
 const acme = { id: "k1", companyName: "Acme Logistics s.r.o." };
 const zelezny = { id: "k2", companyName: "Železný a syn" };
@@ -255,5 +255,12 @@ describe("an invoice's currency", () => {
     expect(currencyOptions("PLN").map((o) => o.value)).toEqual(["CZK", "USD", "EUR", "GBP", "CHF", "CNY", "JPY", "PLN"]);
     expect(currencyOptions("EUR")).toHaveLength(7);
     expect(currencyOptions("")).toHaveLength(7);
+  });
+});
+
+describe("the shipment a reading creates", () => {
+  it("has whoever creates it as its Handled By, by e-mail in lower case (mock test 6008)", () => {
+    expect(baseCreatePayload(" Jan.Novak@Firma.cz ").personInCharge).toBe("jan.novak@firma.cz");
+    expect(baseCreatePayload(undefined).personInCharge).toBe("");
   });
 });

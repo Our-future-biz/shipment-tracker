@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildJobProfit, jobPeriod, type MonthAverages, type ReportShipment } from "../lib/jobProfitReport";
+import { buildJobProfit, jobPeriod, type DocumentedRows, type MonthAverages, type ReportBuyRow, type ReportSellRow, type ReportShipment } from "../lib/jobProfitReport";
 
 const ship = (over: Partial<ReportShipment>): ReportShipment => ({
   id: "s1", jobNumber: "J1", customer: "C", freightMode: "Sea", status: "active", tradeDirection: "Import",
@@ -9,6 +9,8 @@ const AVG: MonthAverages = new Map([
   ["2026-09", { EUR: 24.3, USD: 21.0 }],
   ["2026-10", { EUR: 24.4, USD: 21.8 }],
 ]);
+
+const NO_DOCUMENTS: DocumentedRows = { billed: new Set(), credited: new Set() };
 
 describe("jobPeriod", () => {
   it("uses ATA for imports and ATD for exports, else ETA / ETD provisionally", () => {
@@ -35,10 +37,11 @@ describe("buildJobProfit", () => {
         { shipmentId: "s1", estQty: "2", estAmount: "50", estCurrency: "EUR", realQty: null, realAmount: null, realCurrency: "CZK" }, // est 2 × 50
       ],
       [
-        { shipmentId: "s1", qty: null, amount: "1200", currency: "USD", invoice: true },
-        { shipmentId: "s1", qty: null, amount: "3000", currency: "CZK", invoice: true },
-        { shipmentId: "s1", qty: null, amount: "999", currency: "EUR", invoice: false }, // not invoiced
+        { id: "row", shipmentId: "s1", qty: null, amount: "1200", currency: "USD", invoice: true },
+        { id: "row", shipmentId: "s1", qty: null, amount: "3000", currency: "CZK", invoice: true },
+        { id: "row", shipmentId: "s1", qty: null, amount: "999", currency: "EUR", invoice: false }, // not invoiced
       ],
+      NO_DOCUMENTS,
       AVG,
       "2026-01",
       "2026-12",
@@ -51,9 +54,10 @@ describe("buildJobProfit", () => {
       [ship({ id: "a", jobNumber: "A", actualArrival: "2026-09-15" }), ship({ id: "b", jobNumber: "B", actualArrival: "2026-10-15" }), ship({ id: "c", jobNumber: "C", actualArrival: "2026-08-15" })],
       [],
       [
-        { shipmentId: "a", qty: null, amount: "100", currency: "EUR", invoice: true },
-        { shipmentId: "b", qty: null, amount: "100", currency: "EUR", invoice: true },
+        { id: "row", shipmentId: "a", qty: null, amount: "100", currency: "EUR", invoice: true },
+        { id: "row", shipmentId: "b", qty: null, amount: "100", currency: "EUR", invoice: true },
       ],
+      NO_DOCUMENTS,
       AVG,
       "2026-09",
       "2026-10",
@@ -71,6 +75,7 @@ describe("buildJobProfit", () => {
       ],
       [],
       [],
+      NO_DOCUMENTS,
       AVG,
       "2026-10",
       "2026-10",
@@ -79,12 +84,12 @@ describe("buildJobProfit", () => {
   });
 
   it("leaves out and reports a currency with no average, never counting it at 1", () => {
-    const { rows } = buildJobProfit([ship({ actualArrival: "2026-10-01" })], [], [{ shipmentId: "s1", qty: null, amount: "100", currency: "XYZ", invoice: true }], AVG, "2026-10", "2026-10");
+    const { rows } = buildJobProfit([ship({ actualArrival: "2026-10-01" })], [], [{ id: "row", shipmentId: "s1", qty: null, amount: "100", currency: "XYZ", invoice: true }], NO_DOCUMENTS, AVG, "2026-10", "2026-10");
     expect(rows[0]).toMatchObject({ revenueCzk: 0, unconverted: ["XYZ"] });
   });
 
   it("counts jobs without any date separately", () => {
-    expect(buildJobProfit([ship({})], [], [], AVG, "2026-01", "2026-12")).toEqual({ rows: [], undated: 1 });
+    expect(buildJobProfit([ship({})], [], [], NO_DOCUMENTS, AVG, "2026-01", "2026-12")).toEqual({ rows: [], undated: 1 });
   });
 });
 
@@ -94,9 +99,10 @@ describe("buildJobProfit quantities", () => {
       [ship({ actualArrival: "2026-10-12" })],
       [{ shipmentId: "s1", estQty: null, estAmount: "500", estCurrency: "CZK", realQty: null, realAmount: "0", realCurrency: "CZK" }],
       [
-        { shipmentId: "s1", qty: "0", amount: "1000", currency: "CZK", invoice: true },
-        { shipmentId: "s1", qty: null, amount: "300", currency: "CZK", invoice: true },
+        { id: "row", shipmentId: "s1", qty: "0", amount: "1000", currency: "CZK", invoice: true },
+        { id: "row", shipmentId: "s1", qty: null, amount: "300", currency: "CZK", invoice: true },
       ],
+      NO_DOCUMENTS,
       AVG,
       "2026-10",
       "2026-10",
@@ -112,10 +118,40 @@ describe("buildJobProfit quantities", () => {
         { shipmentId: "s1", estQty: null, estAmount: "200", estCurrency: "CZK", realQty: null, realAmount: "0", realCurrency: "XYZ" },
       ],
       [],
+      NO_DOCUMENTS,
       AVG,
       "2026-10",
       "2026-10",
     );
     expect(rows[0]).toMatchObject({ costCzk: 0, unconverted: [] });
+  });
+});
+
+describe("buildJobProfit of credited and cancelled jobs", () => {
+  const sell = (id: string, amount: string): ReportSellRow => ({ id, shipmentId: "s1", qty: null, amount, currency: "CZK", invoice: true });
+  const buy = (estAmount: string | null, realAmount: string | null): ReportBuyRow => ({ shipmentId: "s1", estQty: null, estAmount, estCurrency: "CZK", realQty: null, realAmount, realCurrency: "CZK" });
+  const report = (over: Partial<ReportShipment>, buys: ReportBuyRow[], sells: ReportSellRow[], documented: DocumentedRows) =>
+    buildJobProfit([ship({ actualArrival: "2026-10-12", ...over })], buys, sells, documented, AVG, "2026-10", "2026-10").rows[0];
+  const docs = (billed: string[], credited: string[] = []): DocumentedRows => ({ billed: new Set(billed), credited: new Set(credited) });
+
+  it("counts no revenue of an invoice credited in full, until its lines are invoiced again (SA30-3931)", () => {
+    expect(report({}, [buy("4000", null)], [sell("a", "6000")], docs(["a"]))).toMatchObject({ revenueCzk: 6000, profitCzk: 2000 });
+    expect(report({}, [buy("4000", null)], [sell("a", "6000")], docs([], ["a"]))).toMatchObject({ revenueCzk: 0, costCzk: 4000, profitCzk: -4000 });
+  });
+
+  it("lowers the revenue by a partial credit note's amount once, and by nothing more when the rest is credited too", () => {
+    const rows = [sell("a", "6000"), sell("credit", "-1000")];
+    expect(report({}, [], rows, docs(["a", "credit"]))).toMatchObject({ revenueCzk: 5000 });
+    expect(report({}, [], rows, docs([], ["a", "credit"]))).toMatchObject({ revenueCzk: 0 });
+  });
+
+  it("keeps a line never invoiced in the revenue of a running job", () => {
+    expect(report({}, [], [sell("a", "6000"), sell("b", "500")], docs([], ["a"]))).toMatchObject({ revenueCzk: 500, cancelled: false });
+  });
+
+  it("counts of a cancelled job only what is invoiced and the real costs, and keeps it marked in the list (SA30-3932)", () => {
+    const cancelled = { status: "Cancelled Shipment" };
+    expect(report(cancelled, [buy("1000", null)], [sell("a", "6000")], docs([]))).toMatchObject({ cancelled: true, revenueCzk: 0, costCzk: 0, profitCzk: 0 });
+    expect(report(cancelled, [buy("1000", "800"), buy("500", null)], [sell("fee", "2000"), sell("a", "6000")], docs(["fee"]))).toMatchObject({ revenueCzk: 2000, costCzk: 800, profitCzk: 1200 });
   });
 });

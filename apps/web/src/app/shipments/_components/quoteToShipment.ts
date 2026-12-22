@@ -6,13 +6,14 @@
 // The same mapping read the other way round is at the end: what a quote takes
 // from a shipment ("Copy from shipment").
 
-import { computeCargo, computeTotals, quoteCurrency } from "@/app/sales/_lib/salesQuote";
+import { computeCargo, computeTotals, isAirQuote, quoteCurrency, type LivePricing } from "@/app/sales/_lib/salesQuote";
 import { DIRECTIONS, type PackageLine, type QuoteAdr, type QuoteContainerLine, type SalesQuoteData } from "@/app/sales/_lib/types";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { NOT_STACKABLE, STACKABLE, hasAllSizes, num } from "@/lib/cargo";
 import type { ExchangeRates } from "@/lib/exchangeRates";
 import { businessToday } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
+import { serviceTypeLabel } from "@/lib/quoteFreightMode";
 
 const s = (v: unknown): string => (v == null || v === 0 ? "" : String(v));
 const isIsoDate = (v: string | null | undefined): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -34,9 +35,15 @@ const LOAD_TYPE: Record<string, string> = {
   "Sea LCL": "Consolidation",
 };
 
+// The cargo the shipment gets: an air shipment has no containers. A quote changed to Air may still list
+// those of its sea days: they stay behind, and the weight the quote counts from them goes as its total.
+const cargoToCarry = (data: SalesQuoteData): SalesQuoteData =>
+  isAirQuote(data) ? { ...data, containers: undefined, weight: computeCargo(data).grossWeight } : data;
+
 // `sheet` is the current Exchange sheet, which the quote's totals are converted with where the
-// quote stores no rate of its own.
-export function quoteToCreateRequest(quoteNumber: string, data: SalesQuoteData, sheet: ExchangeRates): Partial<controllers.ShipmentCreateRequest> {
+// quote stores no rate of its own, and `live` its fixing date and the company's ROE %: with them the
+// totals are the ones the quote's page shows.
+export function quoteToCreateRequest(quoteNumber: string, data: SalesQuoteData, sheet: ExchangeRates, live?: LivePricing): Partial<controllers.ShipmentCreateRequest> {
   // Created from the quote: the server makes it the shipment's Sales Number and its owner the
   // Sales Person, links the quote and marks it Won, and copies its cost lines. It also gives a Sea
   // LCL booking the Service Name of the open Co-Loading service its quote names (Owl Council 2, L2),
@@ -80,13 +87,14 @@ export function quoteToCreateRequest(quoteNumber: string, data: SalesQuoteData, 
   // The shipment's own selling and buying are one figure each: the quote's totals, converted
   // into the quote's currency. A total that leaves a line out for want of an exchange rate is
   // not sent at all - amounts in different currencies are never added up as they stand.
-  const totals = computeTotals(data, sheet);
+  const totals = computeTotals(data, sheet, live);
   if (totals.selling && !totals.missingSellingRates.length) set("selling", totals.selling.toFixed(2));
   if (totals.buying && !totals.missingBuyingRates.length) set("buying", totals.buying.toFixed(2));
 
   // Containers: one row per box of the type the quote names. Their numbers and seals come with
   // the booking; the cargo weight the quote declares per box goes with each row.
-  const containers: interfaces.ContainerLine[] = (data.containers ?? []).flatMap((c) =>
+  const carried = cargoToCarry(data);
+  const containers: interfaces.ContainerLine[] = (carried.containers ?? []).flatMap((c) =>
     Array.from({ length: Math.max(0, Math.floor(Number(c.qty) || 0)) }, () => ({
       containerNumber: "",
       sealNumber: "",
@@ -148,10 +156,10 @@ export function quoteToCreateRequest(quoteNumber: string, data: SalesQuoteData, 
   // the figures the quote's screens and the printed quotation show then (computeCargo), each on
   // its own. Where the container or package lines give a figure, the shipment works it out from
   // its own rows; a stored total is what it shows when its rows carry none.
-  const cargo = computeCargo(data);
+  const cargo = computeCargo(carried);
   // To 0.1 kg, as the quote's chargeable weight is counted (chargeableKg) and the job stores it (4
   // decimals of a ton): 640.45 kg is 640.5 kg on both, not 640.0 on the job (mock council S2-3).
-  if (data.weight && !cargo.weightFromLines) set("totalWeightTons", (Math.round(cargo.grossWeight * 10) / 10_000).toFixed(4));
+  if (carried.weight && !cargo.weightFromLines) set("totalWeightTons", (Math.round(cargo.grossWeight * 10) / 10_000).toFixed(4));
   if (data.cbm && !cargo.cbmFromLines) set("totalVolumeCbm", String(data.cbm));
 
   return out;
@@ -183,14 +191,14 @@ const adrText = (adr: QuoteAdr | undefined): string =>
 
 // ── Preview shown in the wizard before creating ──
 
-export function quotePreview(data: SalesQuoteData, sheet: ExchangeRates): { label: string; value: string }[] {
+export function quotePreview(data: SalesQuoteData, sheet: ExchangeRates, live?: LivePricing): { label: string; value: string }[] {
   // The cargo as the quote's own screens and the printed quotation count it (computeCargo): the
   // lines added up, and the weight and volume typed for the whole shipment where the lines give
   // none - the figures the shipment above gets as well.
-  const { totalPackages: pieces, grossWeight: weight, cbm, equipment, teu } = computeCargo(data);
+  const { totalPackages: pieces, grossWeight: weight, cbm, equipment, teu } = computeCargo(cargoToCarry(data));
   // The selling lines converted into the quote's currency. Lines that cannot be converted are not
   // in the figure, and it says so: a partial total must not pass for the price.
-  const totals = computeTotals(data, sheet);
+  const totals = computeTotals(data, sheet, live);
   const noRate = totals.missingSellingRates.join(", ");
   const selling =
     totals.selling || noRate ? `${fmtMoney(totals.selling, totals.currency)}${noRate ? ` - without the lines that need a ${noRate} rate` : ""}` : "";
@@ -198,7 +206,7 @@ export function quotePreview(data: SalesQuoteData, sheet: ExchangeRates): { labe
   return [
     { label: "Customer", value: data.customerName ?? "" },
     { label: "Direction", value: data.direction ?? "" },
-    { label: "Service", value: data.serviceType ?? "" },
+    { label: "Service", value: serviceTypeLabel(data.serviceType ?? "") },
     { label: "Incoterms", value: data.incoterm ?? "" },
     // The ports the quote names; a quote from before POL / POD has only its origin and destination (as the request above).
     { label: "Port of Loading", value: data.pol || data.origin || "" },

@@ -4,6 +4,7 @@ import type { Actor } from "../../../lib/rbac";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import { assertShipmentExists } from "../../../lib/shipmentRefs";
 import { isUuid } from "../../../lib/uuid";
+import { assertMaxChars } from "../../../lib/textLength";
 import { toDecimal } from "../lib/amounts";
 import { answerProblem } from "../lib/sellingAmount";
 import { sellingAmountRequestRepository as requests } from "../repositories/sellingAmountRequest.repository";
@@ -51,6 +52,7 @@ const toItem = (r: SellingAmountRequestRecord): SellingAmountRequestItem => ({
 
 class SellingAmountRequestService {
   async change(actor: Actor, shipmentId: string, sellingId: string, input: { amount: string; reason?: string }): Promise<SellingAmountChangeResult> {
+    assertMaxChars(input.reason, 1000, "The reason");
     if (!isUuid(shipmentId) || !isUuid(sellingId)) throw notFound();
     const amount = toDecimal(input.amount, "amount");
     if (amount == null) throw APIError.invalidArgument("Enter an amount");
@@ -82,6 +84,7 @@ class SellingAmountRequestService {
 
   /** Asks a manager to take the row off the shipment's selling: it stays until a manager approves. */
   async askRemoval(actor: Actor, shipmentId: string, sellingId: string, input: { reason: string }): Promise<SellingAmountRequestItem> {
+    assertMaxChars(input.reason, 1000, "The reason");
     if (!isUuid(shipmentId) || !isUuid(sellingId)) throw notFound();
     const reason = (input.reason ?? "").trim();
     if (reason.length < 3) throw APIError.invalidArgument("Say why the row should go");
@@ -102,6 +105,7 @@ class SellingAmountRequestService {
   }
 
   async answer(actor: Actor, id: string, input: { decision: string; comment?: string }): Promise<SellingAmountRequestItem> {
+    assertMaxChars(input.comment, 1000, "The comment");
     if (!canDecideQuoteInquiry(actor.role)) throw APIError.permissionDenied("Only a manager answers this");
     if (!isUuid(id)) throw APIError.notFound("This request is not there");
     const comment = (input.comment ?? "").trim();

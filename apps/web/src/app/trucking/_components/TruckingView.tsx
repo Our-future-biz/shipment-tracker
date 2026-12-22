@@ -29,8 +29,8 @@ export const TruckingView = () => {
   const tabParam = searchParams.get("tab");
   const activeTab = TRUCKING_TABS.find((t) => t.key === tabParam) ?? TRUCKING_TABS[0];
   const [helpOpen, setHelpOpen] = useState(false);
-  const { hauliers, isLoading: hauliersLoading } = useHauliers();
-  const { tariffs, isLoading: tariffsLoading } = useTariffs();
+  const { hauliers, isLoading: hauliersLoading, loadError: hauliersFailed } = useHauliers();
+  const { tariffs, isLoading: tariffsLoading, loadError: tariffsFailed } = useTariffs();
   // Work queues count what waits: consignments that need attention, trips ordered but not confirmed
   // (counted by the server over every trip, not the newest listed).
   const { counts: consignmentCounts } = useConsignments(badgeListRequest(activeTab.key));
@@ -42,8 +42,8 @@ export const TruckingView = () => {
     ...(consignmentCounts ? { consignments: consignmentCounts.attention } : {}),
     ...(tripCounts ? { trips: tripCounts.notConfirmed } : {}),
     ...(invoiceCounts ? { haulierInvoices: haulierInvoicesWaiting(invoiceCounts) } : {}),
-    ...(hauliersLoading ? {} : { hauliers: hauliers.length }),
-    ...(tariffsLoading ? {} : { tariffs: tariffs.length }),
+    ...(hauliersLoading || hauliersFailed ? {} : { hauliers: hauliers.length }),
+    ...(tariffsLoading || tariffsFailed ? {} : { tariffs: tariffs.length }),
   };
 
   const handleTabChange = (tab: TruckingTab) => {

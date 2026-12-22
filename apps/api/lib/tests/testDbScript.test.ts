@@ -32,7 +32,7 @@ describe("the database test run", () => {
   });
 
   it("switches on every suite's own gate, and runs the suites that need a database address", () => {
-    for (const gate of ["WAREHOUSE_DB_TESTS=1", "SHIPMENTS_DB_TESTS=1", "TRUCKING_DB_TESTS=1", "INVOICING_DB_TESTS=1", "QUOTES_DB_TESTS=1"]) expect(scripts["test:db"]).toContain(gate);
+    for (const gate of ["WAREHOUSE_DB_TESTS=1", "SHIPMENTS_DB_TESTS=1", "TRUCKING_DB_TESTS=1", "INVOICING_DB_TESTS=1", "QUOTES_DB_TESTS=1", "CUSTOMERS_DB_TESTS=1"]) expect(scripts["test:db"]).toContain(gate);
     expect(scripts["test:db"]).toContain("test:db:urls");
     // Through the script that reads the addresses first: `X=$(encore db conn-uri …)` passed on an empty one.
     expect(scripts["test:db:urls"]).toMatch(/^tsx scripts\/test-db-urls\.ts \S/);

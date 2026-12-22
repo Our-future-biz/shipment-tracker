@@ -13,8 +13,9 @@ import { PAGE_SUBTITLE } from "@/styles/ui";
 // number need not be one - or while that is not known.
 //
 // A quote remembers its shipment in another database, and telling it can fail after the shipment
-// was saved. While the quote has no shipment at all although this one names it, that is said
-// here, with the way to repair it at once instead of waiting for the server's hourly comparison.
+// was saved. While the quote has no shipment at all although this one names it, the header tells it
+// once by itself; what that could not repair is said here, with the way to try again at once instead
+// of waiting for the server's hourly comparison.
 interface SalesQuoteLinkProps {
   shipmentId: string;
   quoteNumber: string;
@@ -22,7 +23,7 @@ interface SalesQuoteLinkProps {
 
 export function SalesQuoteLink({ shipmentId, quoteNumber }: SalesQuoteLinkProps) {
   const toast = useToast();
-  const { quote, notFound, isFetching, saving, linkQuote, isLinking } = useSalesQuote(quoteNumber, shipmentId);
+  const { quote, notFound, missing, linkQuote, isLinking } = useSalesQuote(quoteNumber, shipmentId);
 
   const handleLink = () => {
     linkQuote()
@@ -45,9 +46,6 @@ export function SalesQuoteLink({ shipmentId, quoteNumber }: SalesQuoteLinkProps)
     );
   }
 
-  // Said only of a copy that is up to date: one kept from before a write, or being read again
-  // after it, may be from before the link. It stays while "Link now" itself is at work.
-  const unknown = quote.shipmentId === null && (isLinking || (!isFetching && !saving));
   return (
     // The note sits under the link, so the header's row keeps its width and the two read as one
     // sentence: "Quote QCZ... does not know this shipment yet - Link now".
@@ -59,7 +57,7 @@ export function SalesQuoteLink({ shipmentId, quoteNumber }: SalesQuoteLinkProps)
         <SplitCellsOutlined />
         {label}
       </Link>
-      {unknown && (
+      {missing && (
         <span className="text-[11px] text-amber-700 whitespace-nowrap">
           does not know this shipment yet -{" "}
           <button
@@ -68,7 +66,7 @@ export function SalesQuoteLink({ shipmentId, quoteNumber }: SalesQuoteLinkProps)
             onClick={handleLink}
             className="font-semibold underline bg-transparent border-none p-0 cursor-pointer text-amber-700 disabled:opacity-50"
           >
-            Link now
+            {isLinking ? "Linking…" : "Link now"}
           </button>
         </span>
       )}

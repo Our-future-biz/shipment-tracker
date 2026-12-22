@@ -72,6 +72,7 @@ import { db } from "../db/db";
 import type { CreditNoteRequestRecord } from "../schemas/creditNoteRequest.schema";
 import { userEmailOf } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
+import { assertMaxChars } from "../../../lib/textLength";
 
 /**
  * Issuing tax documents. Everything is computed on the server from stored data: the
@@ -718,6 +719,7 @@ class InvoiceDocumentService {
   }
 
   async issue(shipmentId: string, companyId: string, userId: string, params: IssueParams): Promise<InvoiceDocItem> {
+    assertMaxChars(params.note, 1000, "The note");
     const key = params.idempotencyKey?.trim() || null;
     const sameRequest = (r: InvoiceRecord) => r.kind === "invoice" && r.shipmentId === shipmentId;
     return issueOnce(companyId, key, sameRequest, async () => {
@@ -821,6 +823,7 @@ class InvoiceDocumentService {
    * partial one still waiting for a manager is taken back, as nothing is left to credit in part.
    */
   async credit(invoiceId: string, companyId: string, userId: string, reason: string, idempotencyKey?: string): Promise<InvoiceDocItem> {
+    assertMaxChars(reason, 500, "The reason");
     const key = idempotencyKey?.trim() || null;
     const sameRequest = (r: InvoiceRecord) => r.kind === "credit_note" && r.correctsInvoiceId === invoiceId;
     return issueOnce(companyId, key, sameRequest, async () => {

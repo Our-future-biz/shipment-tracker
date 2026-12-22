@@ -388,6 +388,8 @@ describe("buy side", () => {
     expect(margin(side({ totalCzk: 10000 }), [side({ totalCzk: 8000 })], floor)).toEqual({ marginCzk: 2000, marginPercent: 20, belowFloor: false });
     expect(margin(side({ totalCzk: 10000 }), [side({ totalCzk: 9500 })], floor)).toEqual({ marginCzk: 500, marginPercent: 5, belowFloor: true });
     expect(margin(side({ totalCzk: 2000 }), [side({ totalCzk: 1800 })], floor)).toEqual({ marginCzk: 200, marginPercent: 10, belowFloor: true });
+    // Judged before the percent is rounded (7.9965 % is below 8 %).
+    expect(margin(side({ totalCzk: 20000 }), [side({ totalCzk: 18400.7 })], floor)).toEqual({ marginCzk: 1599.3, marginPercent: 8, belowFloor: true });
     expect(margin({ reason: "x" }, [side({})], floor)).toEqual({ marginCzk: null, marginPercent: null, belowFloor: false });
     expect(margin(side({}), [], floor)).toEqual({ marginCzk: null, marginPercent: null, belowFloor: false });
   });

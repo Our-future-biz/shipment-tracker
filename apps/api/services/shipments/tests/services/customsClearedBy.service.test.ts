@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const history = vi.hoisted(() => ({ latestByShipmentIds: vi.fn() }));
 const names = vi.hoisted(() => ({ userNames: vi.fn() }));
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: history }));
+vi.mock("../../../../lib/superadminNames", () => ({ withSuperadminNames: async (names: Map<string, string>) => names }));
 vi.mock("../../../../lib/userNames", () => names);
 
 import { CUSTOMS_CLEARED, customsClearedBy } from "../../services/customsClearedBy.service";

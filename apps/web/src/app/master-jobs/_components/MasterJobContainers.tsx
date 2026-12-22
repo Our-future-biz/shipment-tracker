@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { rowKey } from "@/lib/rowKey";
+import { tabOutOfList } from "@/lib/tabOutOfList";
 import { Button, Input, Select, Tooltip, type InputRef } from "antd";
 import { useMessages } from "@/lib/toast";
 import { apiErrorMessage } from "@/lib/api";
@@ -241,6 +242,7 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
                       value={containerType(c.type) || undefined}
                       placeholder={locked ? undefined : "Select..."}
                       aria-label="Container type"
+                      onKeyDown={tabOutOfList}
                       options={typeOptions}
                       popupMatchSelectWidth={180}
                       onChange={(type: string) => {
@@ -259,6 +261,7 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
                       value={c.shipmentIds}
                       placeholder={locked ? undefined : shipments.length ? "Pick shipments" : "Link shipments first"}
                       aria-label="Assigned shipments"
+                      onKeyDown={tabOutOfList}
                       options={houseOptions}
                       onChange={(shipmentIds) => handleChange(i, { shipmentIds })}
                     />

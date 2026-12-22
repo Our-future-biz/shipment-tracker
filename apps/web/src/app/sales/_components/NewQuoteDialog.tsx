@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Checkbox, Select } from "antd";
+import { Alert, Button, Checkbox, Select } from "antd";
 import { CopyOutlined, FileAddOutlined } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { AppModal } from "@/components/AppModal";
@@ -13,7 +13,7 @@ import { useToast } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { quoteHref, type QuoteOrigin } from "../_lib/quoteHref";
 import { SECTIONS, pickSections, type SectionKey } from "../_lib/quoteSections";
-import type { SalesQuote } from "../_lib/salesQuote";
+import { containerPricesNotice, type SalesQuote } from "../_lib/salesQuote";
 import { withTemplateTerms } from "../_lib/shippingTerms";
 import { SERVICE_TYPES, serviceTypeLabel, type SalesQuoteData } from "../_lib/types";
 import { api, apiErrorMessage } from "@/lib/api";
@@ -86,6 +86,9 @@ export function NewQuoteDialog({ open, onClose, start, origin }: NewQuoteDialogP
     // The copy starts in the earlier quote's Freight Mode; it can be changed before it is created.
     setServiceType(offeredMode(quote?.data?.serviceType));
   };
+
+  // An earlier quote's container prices on a new quote of another mode, said before it is created.
+  const pricesNotice = step === "copy" && source && serviceType ? containerPricesNotice({ ...copiedQuoteStart(source.data ?? {}, checked, null), serviceType }) : null;
 
   // What the new quote starts with: blank (or the customer it is made for), or a copy.
   const content = async (): Promise<SalesQuoteData> => {
@@ -207,6 +210,7 @@ export function NewQuoteDialog({ open, onClose, start, origin }: NewQuoteDialogP
             </Checkbox.Group>
           </div>
           <div>{freightMode}</div>
+          {pricesNotice && <Alert type="warning" showIcon message="Container prices will not count" description={pricesNotice} />}
         </div>
       )}
     </AppModal>

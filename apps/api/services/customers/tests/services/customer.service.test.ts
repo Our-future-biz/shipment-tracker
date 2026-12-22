@@ -22,8 +22,8 @@ vi.mock("../../repositories/customer.repository", () => ({
   },
 }));
 vi.mock("../../services/ares.service", () => ({ aresService: { lookup: vi.fn() } }));
-// The change events need the Encore runtime; what is published is checked in ../customer.service.test.ts.
-vi.mock("../../topics", () => ({ customerChanged: { publish: vi.fn() }, contactChanged: { publish: vi.fn() } }));
+// The change events need the Encore runtime; what is published is checked in customerEvents.service.test.ts.
+vi.mock("../../services/customerEvents.service", () => ({ deliverCustomerEvents: vi.fn() }));
 
 import { customerRepository } from "../../repositories/customer.repository";
 import { aresService } from "../../services/ares.service";
@@ -129,9 +129,15 @@ describe("roles", () => {
   it("are stored once each when changed, with the row locked", async () => {
     lockedOn({ roles: ["customer", "haulier"] });
     await customerService.update("customer-1", COMPANY, "manager", { roles: ["haulier", "customer", "haulier"] });
-    expect(repository.updateLocked).toHaveBeenCalledWith("customer-1", COMPANY, expect.any(Function));
+    expect(repository.updateLocked).toHaveBeenCalledWith("customer-1", COMPANY, expect.any(Function), { announce: true });
     expect(written).toEqual({ roles: ["haulier", "customer"] });
     expect(repository.updateForCompany).not.toHaveBeenCalled();
+  });
+
+  it("refuses a warehouse account as the sales owner, as a quote and a task do", async () => {
+    const USER = "6f1c2b9e-1d3a-4c5b-8e7f-0a1b2c3d4e5f";
+    vi.mocked(auth.userLookup).mockResolvedValue({ users: [{ id: USER, email: "floor@firm.cz", name: "Floor", role: "warehouse" }] } as never);
+    await expect(customerService.update("customer-1", COMPANY, "manager", { salesOwnerUserId: USER })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringMatching(/^Floor has a warehouse account/) });
   });
 
   it("made a haulier, read who changes them before the row is locked: no other service is asked under the lock but Trucking", async () => {
@@ -173,7 +179,7 @@ describe("roles", () => {
     lockedOn({ roles: ["customer", "co_loader"] });
     await customerService.addRoles("customer-1", COMPANY, "manager", ["shipping_line", "customer"], "user-1");
     expect(repository.getByIdForCompany).toHaveBeenCalledWith("customer-1", COMPANY);
-    expect(repository.updateLocked).toHaveBeenCalledWith("customer-1", COMPANY, expect.any(Function));
+    expect(repository.updateLocked).toHaveBeenCalledWith("customer-1", COMPANY, expect.any(Function), { announce: true });
     expect(written).toEqual({ roles: ["customer", "co_loader", "shipping_line"] });
     await expect(customerService.addRoles("customer-1", COMPANY, "user", ["shipping_line"], "user-1")).rejects.toMatchObject({ code: "permission_denied" });
   });

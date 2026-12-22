@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SALES_MANAGE_ROLES, canApproveMargin, canDecideQuoteInquiry, canManageSupplierTerms, canRateSupplier, canEditSalesSettings, canManageSales, canSetOwner, ownerChangeRight, quoteCostCopyRefusal, quoteDeletePermission, shipmentFromQuoteBlocked, shipmentFromQuoteRefusal, shipmentLinkRefusal } from "../salesPolicy";
+import { SALES_MANAGE_ROLES, canApproveMargin, canDecideQuoteInquiry, canManageSupplierTerms, canRateSupplier, canEditSalesSettings, canManageSales, canSetOwner, isSalesDepartment, jobProfitScope, ownerChangeRight, quoteCostCopyRefusal, quoteDeletePermission, quoteEditRefusal, shipmentFromQuoteBlocked, shipmentFromQuoteRefusal, shipmentLinkRefusal } from "../salesPolicy";
 
 const ME = "user-me";
 const COLLEAGUE = "user-colleague";
@@ -317,6 +317,12 @@ describe("shipmentFromQuoteBlocked", () => {
     );
   });
 
+  it("speaks of the shipment where a gate says what to do before the quote goes out", () => {
+    expect(shipmentFromQuoteBlocked("Enter the reefer set-point temperature in Cargo details before the quote goes out")).toBe(
+      "Enter the reefer set-point temperature in Cargo details before the shipment is created",
+    );
+  });
+
   it("leaves a reason that does not speak of sending as it is", () => {
     expect(shipmentFromQuoteBlocked("Choose a Freight Mode first")).toBe("Choose a Freight Mode first");
   });
@@ -341,6 +347,16 @@ describe("shipmentLinkRefusal", () => {
   });
 });
 
+describe("jobProfitScope", () => {
+  it("shows managers every job, a user of a Sales department their own, and everybody else none", () => {
+    for (const role of ["manager", "admin", "superadmin"]) expect(jobProfitScope(role, null), role).toBe("all");
+    for (const department of ["Sales", "Air Sales", "Sales CZ"]) expect(jobProfitScope("user", department), department).toBe("own");
+    for (const department of ["Operations", "Invoicing", "", null, undefined]) expect(jobProfitScope("user", department)).toBe("none");
+    expect(jobProfitScope("warehouse", "Sales")).toBe("none");
+    expect(isSalesDepartment("Wholesales")).toBe(false);
+  });
+});
+
 describe("shipmentFromQuoteRefusal", () => {
   it("lets a shipment be created from an open, expired or Won quote", () => {
     for (const status of ["draft", "ready_to_send", "quoted", "feedback", "revised", "expired", "won"]) expect(shipmentFromQuoteRefusal(status)).toBeNull();
@@ -357,5 +373,28 @@ describe("quoteCostCopyRefusal", () => {
     expect(quoteCostCopyRefusal("won")).toBeNull();
     expect(quoteCostCopyRefusal("draft")).toBe("the quote is Draft - only a Won quote's costs can be copied to a shipment");
     expect(quoteCostCopyRefusal("expired")).toBe("the quote is Expired - only a Won quote's costs can be copied to a shipment");
+  });
+});
+
+describe("quoteEditRefusal", () => {
+  const quote = { ownerUserId: "user-1", ownerName: "martin@forwarder.cz" };
+
+  it("lets the person in Quoted by and whoever manages Sales change a quote", () => {
+    expect(quoteEditRefusal({ userID: "user-1", role: "user" }, quote)).toBeNull();
+    for (const role of ["superadmin", "admin", "manager"]) {
+      expect(quoteEditRefusal({ userID: "user-9", role }, quote)).toBeNull();
+      expect(quoteEditRefusal({ userID: "user-9", role }, { ownerUserId: null, ownerName: "" })).toBeNull();
+    }
+  });
+
+  it("refuses everybody else, naming who can", () => {
+    expect(quoteEditRefusal({ userID: "user-2", role: "user" }, quote)).toBe("only martin@forwarder.cz (Quoted by) or a manager can change this quote");
+    expect(quoteEditRefusal({ userID: "user-2", role: "user" }, { ownerUserId: "user-1", ownerName: "" })).toBe("only the person in Quoted by or a manager can change this quote");
+    expect(quoteEditRefusal({ userID: "user-2", role: "warehouse" }, quote)).not.toBeNull();
+  });
+
+  it("asks a salesperson to take over a quote that is nobody's first", () => {
+    expect(quoteEditRefusal({ userID: "user-2", role: "user" }, { ownerUserId: null, ownerName: "" })).toBe("nobody is in Quoted by - put yourself there to change this quote, or ask a manager");
+    expect(quoteEditRefusal({ userID: "user-2", role: "user" }, { ownerUserId: null, ownerName: "Petr" })).toMatch(/^Quoted by \(Petr\) names no user - put yourself there/);
   });
 });

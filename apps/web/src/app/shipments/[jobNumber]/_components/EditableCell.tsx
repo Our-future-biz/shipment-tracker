@@ -56,6 +56,14 @@ function DateTimeBoxes({ value, style, title }: { value: string; style?: React.C
 }
 
 /**
+ * What a blank value takes of its conditional format: the fill alone, red where the column's rule asks for a value
+ * (HS code, cargo description…), as the list fills the cell. Never the text's colour, which would redden the "—" of
+ * every blank field on a row whose text is red.
+ */
+export const fillOnly = (style: React.CSSProperties | undefined): React.CSSProperties | undefined =>
+  style?.backgroundColor ? { backgroundColor: style.backgroundColor } : undefined;
+
+/**
  * A date alone (ETD, ETA, ATD…): a day picked in the panel is saved at once; a day typed is saved by
  * Enter, Tab or a click elsewhere, as DD.MM.YYYY as the screens show it, D.M.YYYY, DD.MM.YY or
  * YYYY-MM-DD (user council O4 / E8 / M2), as the date + time editor saves it. Typing that isn't a
@@ -389,7 +397,9 @@ function EditableCellBody({
         : fieldKey === "status" ? statusLabel(original) : fieldKey === "loadType" ? loadTypeLabel(original, freightMode) : original
       : placeholder;
     const textClass = hasValue ? displayClassName : (emptyClassName ?? displayClassName);
-    const textStyle = hasValue ? displayStyle : undefined;
+    const textStyle = hasValue ? displayStyle : fillOnly(displayStyle);
+    // A blank value's fill takes the whole field: behind the "—" alone it was a sliver nobody saw.
+    const lineClass = !hasValue && textStyle ? `${textClass ?? ""} flex-1` : textClass;
     return (
       <span
         // Locked, it reads as a plain value: no pointer, no hover and no hint to edit it.
@@ -434,7 +444,7 @@ function EditableCellBody({
           ) : isUser && hasValue ? (
             <PersonText value={original} className={textClass} style={textStyle} hint={locked ? "" : "Double-click to edit"} />
           ) : (
-            <FadeText className={textClass} style={textStyle} title={locked ? undefined : "Double-click to edit"}>
+            <FadeText className={lineClass} style={textStyle} title={locked ? undefined : "Double-click to edit"}>
               {shown}
             </FadeText>
           )

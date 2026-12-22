@@ -102,7 +102,8 @@ interface AppGridProps<T> {
   exportFilePrefix: string;
   /** Hide the CSV export (toolbar + bulk bar). */
   hideExport?: boolean;
-  emptyText?: string;
+  /** In place of the rows when there are none: the words, or why they could not be read (LoadFailed). */
+  emptyText?: ReactNode;
   /** Changes to this reset paging (e.g. an outside filter). */
   resetKey?: unknown;
   /**

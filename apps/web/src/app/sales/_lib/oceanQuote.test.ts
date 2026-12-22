@@ -13,7 +13,9 @@ import {
   withOceanOffer,
   type OceanOffer,
 } from "./oceanQuote";
-import { TRADE_DIRECTION_FIRST } from "./tariffQuote";
+import { fclBlockTotals, fclBlocks, fclOfferGroups, withFclPricing } from "./fclPricing";
+import { computeTotals, withLineBasis } from "./salesQuote";
+import { TRADE_DIRECTION_FIRST, containerCoverageWarnings } from "./tariffQuote";
 import type { CostLine, SalesQuoteData } from "./types";
 
 const TODAY = "2026-10-28";
@@ -73,6 +75,7 @@ describe("oceanRouteOf", () => {
       comparePols: false,
       date: TODAY,
       containers: [{ type: "40' HC", qty: 2 }],
+      cargoLines: [0],
       dangerous: false,
     });
   });
@@ -255,5 +258,102 @@ describe("sellingAfterOceanPick (mock council S2-4)", () => {
     // Lines from before pairs were kept: the same text is the pair.
     const unpaired = { ...sold(OLD), pairId: undefined };
     expect(sellingAfterOceanPick([unpaired], { ...before, pairId: undefined }, { ...freight, pairId: undefined })).toEqual([{ ...unpaired, description: "Ocean freight Hamburg → Shanghai" }]);
+  });
+});
+
+// X-01 of the mock test run on system-29: 2 + 1 × 40' HC at 1,900 came to 11,400, two tariffs to 12,000.
+describe("two container lines of the same type", () => {
+  const TWO: SalesQuoteData = { ...QUOTE, currency: "USD", containers: [{ qty: 2, type: "40' HC", weight: 18000 }, { qty: 1, type: "40' HC", weight: 9000 }] };
+  const RATES = { USD: 23, EUR: 25 };
+  const priced = (lines: [number, number][], over: Partial<OceanOffer> = {}) =>
+    offer({ lines: lines.map(([qty, price]) => ({ type: "40' HC", qty, equipment: "40HC", price, amount: qty * price })), surcharges: [], ...over });
+  const put = (data: SalesQuoteData, index: number, picked: OceanOffer, cargoLines?: number[]): SalesQuoteData => {
+    const pick = withOceanOffer(data.buyingLines ?? [], index, picked, { ...oceanRouteOf(data, TODAY), ...(cargoLines ? { cargoLines } : {}) }, data);
+    return { ...data, buyingLines: pick.lines, ...(pick.containers ? { containers: pick.containers } : {}) };
+  };
+  const buying = (data: SalesQuoteData) => computeTotals(data, RATES).buying;
+  const start = { ...TWO, buyingLines: [freightLine] };
+  const second = { ...freightLine, pairId: "p2" };
+  // Two tariffs: the first for the 2 boxes of the first line at 1,900, the second for the 1 of the other at 2,100.
+  const first = put(start, 0, priced([[2, 1900]]), [0]);
+  const both = put({ ...first, buyingLines: [...first.buyingLines!, second] }, 1, priced([[1, 2100]], { rateId: "rate-2" }), [1]);
+
+  it("are charged once per box with one tariff, before and after the quote counts its containers again", () => {
+    const data = put(start, 0, priced([[2, 1900], [1, 1900]]));
+    expect(data.buyingLines).toHaveLength(1);
+    expect(data.buyingLines![0]).toMatchObject({ qty: 3, amount: 5700, description: "Ocean freight Hamburg → Shanghai" });
+    expect(data.buyingLines![0]!.containerLines).toBeUndefined();
+    expect(data.containers).toEqual(TWO.containers);
+    expect(buying({ ...data, ...withLineBasis(data) })).toBe(5700);
+  });
+
+  it("are charged each by its own tariff, only for the boxes of its own line", () => {
+    const counted = { ...both, ...withLineBasis(both) };
+    expect(counted.buyingLines!.map((l) => [l.qty, l.unitPrice, l.amount])).toEqual([[2, 1900, 3800], [1, 2100, 2100]]);
+    expect(buying(counted)).toBe(5900);
+    expect(containerCoverageWarnings(counted)).toEqual([]);
+  });
+
+  it("follow the number of boxes of their own line", () => {
+    const more = { ...both, containers: both.containers!.map((c, i) => (i === 1 ? { ...c, qty: 4 } : c)) };
+    expect(withLineBasis(more)!.buyingLines!.map((l) => l.qty)).toEqual([2, 4]);
+  });
+
+  it("are sold once per box too, a profit per container counted for every box once", () => {
+    const layout = { ...both, fclPricing: { blocks: { "40' HC": { mode: "sum" as const, value: 100 } } } };
+    const sold = { ...layout, ...withFclPricing(layout, RATES) };
+    const { buying: cost, selling } = computeTotals(sold, RATES);
+    expect(cost).toBe(5900);
+    expect(selling - cost).toBeGreaterThanOrEqual(300);
+    expect(selling - cost).toBeLessThan(330);
+    const rows = fclOfferGroups(sold, sold.sellingLines!, (l) => l.amount).flatMap((g) => g.rows);
+    expect(rows.map((r) => r.label)).toEqual([expect.stringMatching(/ - 2 × 40' HC$/), expect.stringMatching(/ - 1 × 40' HC$/)]);
+  });
+
+  it("are told of when a box is charged twice (picked before the fix) or by no tariff", () => {
+    const old = { ...TWO, buyingLines: [{ ...freightLine, containerType: "40' HC", unitPrice: 1900, qty: 3, amount: 5700, tariffRef: "ocean:v1:r1" }, { ...second, containerType: "40' HC", unitPrice: 2100, qty: 3, amount: 6300, tariffRef: "ocean:v1:r2" }] };
+    expect(containerCoverageWarnings(old)).toEqual(["Ocean freight (OF / BAS) is charged more than once for 3 × 40' HC: 2 lines count the same containers"]);
+    expect(containerCoverageWarnings(first)).toEqual(["Ocean freight (OF / BAS) is not priced for 1 × 40' HC: its tariff was picked for the other containers"]);
+    expect(containerCoverageWarnings(put(start, 0, priced([[2, 1900], [1, 1900]])))).toEqual([]);
+  });
+
+  it("are told of when their container line was deleted: the tariff's line is left with no box", () => {
+    const left = { ...both, containers: both.containers!.slice(0, 1) };
+    expect(containerCoverageWarnings({ ...left, ...withLineBasis(left) })).toEqual(["Ocean freight (OF / BAS) is priced for 40' HC containers the quote no longer has: remove the line, or pick its tariff again"]);
+  });
+
+  it("show the customer an all-in rate for the boxes it is for, when another tariff's line is outside it", () => {
+    const rowsOf = (outside: number | null) => {
+      const lines = both.buyingLines!.map((l, i) => ({ ...l, inAllIn: i !== outside }));
+      return fclOfferGroups({ ...both, allIn: true }, lines, (l) => l.amount).flatMap((g) => g.rows);
+    };
+    // 2 × 1,900 in the all-in price, 1 × 2,100 beside it - not 3,800 over all 3 boxes.
+    expect(rowsOf(1)[0]).toEqual({ label: "All-in rate - 2 × 40' HC", amount: 3800, each: { amount: 1900, count: 2 } });
+    expect(rowsOf(0)[0]).toEqual({ label: "All-in rate - 1 × 40' HC", amount: 2100 });
+    // Everything in it: the boxes cost 1,900 and 2,100, so no price per box stands.
+    expect(rowsOf(null)).toEqual([{ label: "All-in rate", amount: 5900 }]);
+  });
+
+  it("show no all-in price per box that no box costs: a surcharge for every box beside a tariff for two (R2 NEW-1)", () => {
+    const [two, one] = both.buyingLines!;
+    const baf: CostLine = { type: "BAF", description: "BAF", basis: "container", containerType: "40' HC", currency: two!.currency, unitPrice: 300, qty: 3, amount: 900 };
+    const rowsFor = (lines: CostLine[]) => fclOfferGroups({ ...both, allIn: true }, lines, (l) => l.amount).flatMap((g) => g.rows);
+    // 2,200 for two of the boxes, 300 for the third beside its own 2,100: the average 1,566.67 is nobody's.
+    expect(rowsFor([{ ...two!, inAllIn: true }, { ...one!, inAllIn: false }, { ...baf, inAllIn: true }])[0]).toEqual({ label: "All-in rate", amount: 4700 });
+    expect(rowsFor([{ ...two!, inAllIn: true }, { ...one!, inAllIn: true, unitPrice: 1900, amount: 1900 }, { ...baf, inAllIn: true }])[0]).toEqual({ label: "All-in rate", amount: 6600, each: { amount: 2200, count: 3 } });
+  });
+
+  it("come to their lines' own amounts in the block's footer, to the cent", () => {
+    // 2 boxes and 1, with a profit that does not divide evenly.
+    const layout = { ...both, fclPricing: { byCharge: true, blocks: {} }, buyingLines: both.buyingLines!.map((l) => ({ ...l, chargeProfit: { mode: "percent" as const, value: 7.77 } })) };
+    const sold = { ...layout, ...withFclPricing(layout, RATES) } as SalesQuoteData;
+    const totals = computeTotals(sold, RATES);
+    const [block] = fclBlocks(sold);
+    expect(fclBlockTotals(sold, RATES, block!)).toEqual({ buying: totals.buying, selling: totals.selling, profit: Math.round((totals.selling - totals.buying) * 100) / 100 });
+  });
+
+  it("keep the price of a line saved before it knew its boxes: it counts every box of its type", () => {
+    const old = { ...TWO, buyingLines: [{ ...freightLine, containerType: "40' HC", unitPrice: 1900, qty: 3, amount: 5700, tariffRef: "ocean:v1:r1" }] };
+    expect(buying({ ...old, ...withLineBasis(old) })).toBe(5700);
   });
 });

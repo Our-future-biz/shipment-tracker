@@ -10,6 +10,7 @@ import {
   RELEASE_KIND,
   RELEASE_REQUEST_FIELD,
   RELEASE_WHATS,
+  WITHDRAW_MEANWHILE,
   WITHDRAW_NOT_YOURS,
   WITHDRAW_ONLY_MANAGERS,
   alreadyApproved,
@@ -90,7 +91,7 @@ class ReleaseRequestService {
     if (nothing) throw APIError.failedPrecondition(nothing);
     const pass = await requests.usablePass(actor.companyID, shipmentId, what, passDecidedSince(now));
     if (pass) throw APIError.failedPrecondition(alreadyApproved(validUntil(pass)!));
-    if (!(await shipmentService.prepaymentRefusal(shipmentId, RELEASE_KIND[what]))) {
+    if (!(await shipmentService.prepaymentRefusal(shipmentId, RELEASE_KIND[what], shipment.customerId))) {
       throw APIError.failedPrecondition("This job is not held for payment: it can be released without a manager");
     }
 
@@ -179,7 +180,7 @@ class ReleaseRequestService {
       { id: actor.userID, name: await userNameOf(actor.userID), reason, at: now },
       { userId: actor.userID, field: RELEASE_REQUEST_FIELD, oldValue: null, newValue: withdrawnLine(request, what.kind, reason) },
     );
-    if (!withdrawn) throw APIError.failedPrecondition("This request was answered, used or closed meanwhile: nothing was withdrawn");
+    if (!withdrawn) throw APIError.failedPrecondition(WITHDRAW_MEANWHILE);
     return toItem({ ...withdrawn, jobNumber: request.jobNumber, customer: request.customer }, now);
   }
 

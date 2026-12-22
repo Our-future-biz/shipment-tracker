@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, publicApi } from "@/lib/api";
+import { api, apiErrorMessage, publicApi } from "@/lib/api";
 import { truckingKeys } from "./truckingKeys";
 import { invalidateAfterTruckingWrite } from "./truckingRefresh";
 
@@ -342,6 +342,9 @@ export function useConsignmentDocuments(consignmentId: string) {
   return {
     documents: query.data?.documents ?? NO_DOCUMENTS,
     isLoading: query.isLoading,
+    /** Why the documents could not be read, while none are known. */
+    loadError: query.isLoadingError ? apiErrorMessage(query.error) : null,
+    reload: () => void query.refetch(),
     upload: upload.mutateAsync,
     isUploading: upload.isPending,
     replacePod: replacePod.mutateAsync,

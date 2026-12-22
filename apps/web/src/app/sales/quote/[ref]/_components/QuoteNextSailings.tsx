@@ -49,7 +49,7 @@ export function QuoteNextSailings({ serviceId, direction, nextSailings, onPick, 
         <Select
           aria-label="Co-Loading service of this quote"
           size="small"
-          className="min-w-[260px]"
+          className="min-w-[min(260px,100%)] max-w-full"
           allowClear
           placeholder="Pick the Co-Loading service"
           loading={servicesLoading}

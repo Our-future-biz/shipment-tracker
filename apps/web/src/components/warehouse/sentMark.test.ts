@@ -14,14 +14,14 @@ describe("a sent mark from the shipment's Warehouse tab", () => {
   });
 
   it("of a job in the warehouse is recorded on its position, as Warehouse records it (who, the history, the re-weighed kg)", () => {
-    expect(sentMarkSave("task-1", vgm, "sent to the carrier", undefined, NOW)).toEqual({ via: "position", taskId: "task-1", what: "vgm", note: "sent to the carrier" });
+    expect(sentMarkSave("task-1", vgm, "sent to the carrier", undefined, NOW, "Jana Nováková")).toEqual({ via: "position", taskId: "task-1", what: "vgm", note: "sent to the carrier" });
   });
 
-  it("of a job with no position is kept in the job's own field, refused if someone marked it meanwhile", () => {
-    expect(sentMarkSave(null, vgm, "sent", undefined, NOW)).toEqual({
+  it("of a job with no position is kept in the job's own field with who sent it, refused if someone marked it meanwhile", () => {
+    expect(sentMarkSave(null, vgm, "sent", undefined, NOW, "Jana Nováková")).toEqual({
       via: "section",
-      change: { key: "vgm_sent", value: JSON.stringify({ timestamp: NOW, note: "sent" }), expected: "" },
+      change: { key: "vgm_sent", value: JSON.stringify({ timestamp: NOW, note: "sent", by: "Jana Nováková" }), expected: "" },
     });
-    expect(sentMarkSave(null, vgm, "", "2026-12-15", NOW)).toMatchObject({ via: "section", change: { expected: "2026-12-15" } });
+    expect(sentMarkSave(null, vgm, "", "2026-12-15", NOW, "Jana Nováková")).toMatchObject({ via: "section", change: { expected: "2026-12-15" } });
   });
 });

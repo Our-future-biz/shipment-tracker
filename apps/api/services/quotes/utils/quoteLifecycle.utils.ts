@@ -443,7 +443,7 @@ export function revisionOf(source: LifecycleState, sourceReference: string, ctx:
 }
 
 /**
- * Whether a quote keeps what the customer was given - its validity and its owner: it is closed
+ * Whether a quote keeps what the customer was given - its validity, and its owner but for a manager: it is closed
  * (PRICING_CLOSED - sent, expired or decided), but for the revision of a Won quote, which is made
  * to get a new validity and may change both.
  */
@@ -483,21 +483,23 @@ export function applyValidity(
 /**
  * A new owner, or nobody. The owner is a user; the label old readers see is that user's e-mail -
  * a person is recorded by e-mail everywhere - so one person is spelled one way. A closed quote
- * (PRICING_CLOSED) keeps its owner, as it keeps its validity: another owner is a revision of it.
+ * (PRICING_CLOSED) keeps its owner, as it keeps its validity - but `handOver`: a manager hands a
+ * quote that went out to another salesperson (the owner's decision of 22 Dec 2026), and one with
+ * nobody in Quoted by may be taken over whatever its status, or nobody could work with it.
  * Naming the owner the quote already has is no change.
  */
 export function applyOwner(
   state: LifecycleState,
   owner: { userId: string; email: string } | null,
   ctx: LifecycleContext,
-  { wonRevision = false }: { wonRevision?: boolean } = {},
+  { wonRevision = false, handOver = false }: { wonRevision?: boolean; handOver?: boolean } = {},
 ): LifecycleChange {
   const ownerUserId = owner?.userId ?? null;
   const ownerLabel = ownerLabelOf(owner?.email);
   // Before the refusal: a bulk assign over quotes that already have that owner tells them apart.
   if (ownerUserId === state.ownerUserId && ownerLabel === state.ownerLabel) return { changed: false };
-  if (keepsGivenTerms(state.status, wonRevision)) {
-    throw new LifecycleError("not_allowed", `Quoted by cannot be changed on a ${label(state.status)} quote - revise it`);
+  if (!handOver && keepsGivenTerms(state.status, wonRevision)) {
+    throw new LifecycleError("not_allowed", `only a manager can change Quoted by on a ${label(state.status)} quote`);
   }
 
   const was = state.ownerLabel ? ` (was ${state.ownerLabel})` : "";

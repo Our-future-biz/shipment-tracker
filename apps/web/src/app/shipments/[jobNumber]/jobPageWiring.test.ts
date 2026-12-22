@@ -37,4 +37,19 @@ describe("the job page (user council O24, x2, M23, O25, c4)", () => {
     expect(source("tabs/CostsTab.tsx").match(/Rows\.length && costsLoading && \(/g)).toHaveLength(2);
     expect(source("tabs/CustomsTab.tsx")).toMatch(/documents\.length === 0 && documentsLoading\s*\?\s*"Loading documents…"/);
   });
+
+  // The server refuses a save made from older lines only when it is told which lines those were (SH30-5566).
+  it("sends each save of a Cargo Details table with the lines it was made from", () => {
+    const cargo = source("tabs/CargoDetailsTab.tsx");
+    expect(cargo).toMatch(/onChange\(\{ cargoItems: payload, expectedCargoItems \}\)/);
+    expect(cargo).toMatch(/onChange\(\{ cargoDimensions: payload, expectedCargoDimensions \}\)/);
+    // No other save of the lines leaves them out.
+    expect(cargo.match(/onChange\(\{ cargo/g)).toHaveLength(2);
+  });
+
+  it("says a list that could not be read so, never 'nothing here' or a count of 0", () => {
+    for (const tab of ["NotesTab", "ClaimsTab", "DocumentsTab", "CustomsTab"]) expect(source(`tabs/${tab}.tsx`), tab).toMatch(/<LoadFailed what="the \w+"/);
+    expect(source("tabs/DocumentsTab.tsx").match(/\{listRead && <CountChip/g)).toHaveLength(2);
+    expect(source("tabs/CustomsTab.tsx")).toMatch(/\{!documentsLoading && !documentsFailed && \(\s*<CountChip/);
+  });
 });

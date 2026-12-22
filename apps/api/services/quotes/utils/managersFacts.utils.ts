@@ -41,6 +41,28 @@ export function statusSinceOf(data: Record<string, unknown>, createdAt: Date): s
   return createdAt.toISOString();
 }
 
+/**
+ * The approvals managers gave with "Approve margin…" on the quote itself since `since`, no question
+ * waiting: only the quote's history tells of them. One that answered a question - from the list, or
+ * by approving on the quote (closeByDirectApproval) - is that question's, decided at the very moment
+ * of its line, and is left out here so no approval counts twice.
+ */
+export function directApprovals(
+  quotes: { id: string; timeline: unknown }[],
+  questions: { quoteId: string; decidedAt: Date | null }[],
+  since: number,
+): { quoteId: string; at: string; self: boolean }[] {
+  const answered = new Set(questions.flatMap((q) => (q.decidedAt ? [`${q.quoteId} ${q.decidedAt.getTime()}`] : [])));
+  return quotes.flatMap(({ id, timeline }) =>
+    (Array.isArray(timeline) ? timeline : []).filter(isPlainObject).flatMap((e) => {
+      if (e.kind !== "margin_approval" || typeof e.comment !== "string" || !e.comment.startsWith("Margin approved")) return [];
+      const at = typeof e.at === "string" ? Date.parse(e.at) : NaN;
+      if (!(at >= since) || answered.has(`${id} ${at}`)) return [];
+      return [{ quoteId: id, at: new Date(at).toISOString(), self: e.comment.endsWith("(self-approval)") }];
+    }),
+  );
+}
+
 /** The middle of the figures (the mean of the middle two), rounded; null for none. */
 export const median = (values: number[]) => {
   if (!values.length) return null;

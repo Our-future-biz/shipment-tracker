@@ -122,7 +122,7 @@ interface GateMovementWalkInRequest {
   direction: "In" | "Out";
   /** The plate scanned or typed at the gate. */
   plate?: string & MaxLen<64>;
-  note?: string & MaxLen<2000>;
+  note?: string & MaxLen<8000>; // bytes; the service counts the characters
 }
 
 // A truck at the fence with no pre-advice (walk-in): an unlinked record, gate-in now. The office and
@@ -139,11 +139,11 @@ export const gateMovementWalkIn = api(
 interface GateMovementUpdateRequest extends GateMovementInput {
   id: string;
   /** Required (managers only) to change the link or direction of a position linked to a shipment. */
-  linkChangeReason?: string & MaxLen<500>;
+  linkChangeReason?: string & MaxLen<2000>; // bytes; the service counts the characters
   /** Required (managers only) to move earlier the "Received in warehouse" day a receipt set (R28). */
-  receivedDateReason?: string & MaxLen<500>;
+  receivedDateReason?: string & MaxLen<2000>; // bytes; the service counts the characters
   /** Required (managers only) to change the customs procedure or a recorded MRN of a position linked to a shipment (Owl Council 2, C1). */
-  customsChangeReason?: string & MaxLen<500>;
+  customsChangeReason?: string & MaxLen<2000>; // bytes; the service counts the characters
   /**
    * One transport leg's changed fields only, merged into the legs as stored (the gate job's field
    * saves send this instead of the whole `transportLegs`, so a quick second save never undoes the first).
@@ -190,8 +190,9 @@ interface GateStampRequest {
   /**
    * A manager's reason (at least 3 characters) to WH-release a job on prepayment that is not paid: the release is
    * refused without it (services/releasePayment), and recorded with it on the record's history.
+   * At most 500 characters (the service says so): MaxLen counts bytes, and a Czech letter takes two.
    */
-  paymentOverrideReason?: string & MaxLen<500>;
+  paymentOverrideReason?: string & MaxLen<2000>;
   /** The WH receipt of inbound cargo (expReceipt): the colli counted, the condition and the location (Owl Council 2, W5). */
   receipt?: { pieces?: number | null; condition?: string; location?: string };
   /** Who takes the cargo at the WH release (Owl Council 2, C12): asked of every WH release. */
@@ -240,7 +241,7 @@ export const gateMovementRestore = api(
 // earlier than the stamp, at most 24 hours, with a reason; logged with what it was.
 export const gateMovementReleaseTime = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/gate/:id/release-time" },
-  async ({ id, releasedAt, reason }: { id: string; releasedAt: string; reason: string & MaxLen<500> }): Promise<GateMovementResponse> => {
+  async ({ id, releasedAt, reason }: { id: string; releasedAt: string; reason: string & MaxLen<2000> }): Promise<GateMovementResponse> => {
     const { companyID, userID, role } = requireRole("superadmin", "admin", "manager");
     return { movement: await gateAdminService.setReleaseTime(id, companyID, userID, role, releasedAt, reason) };
   },
@@ -347,7 +348,7 @@ interface GateReleaseGateRequest {
    * Test Council S4-06 / S4-Q2: "Storage settled" also takes how "nothing_due" while no chargeable day
    * shows, and "invoiced" may name a selling line of the job by its id (`sellingId`) instead of a text.
    */
-  settle?: { how?: "invoiced" | "waived" | "nothing_due"; reference?: string & MaxLen<100>; reason?: string & MaxLen<500>; amountCzk?: number; sellingId?: string & MaxLen<64> };
+  settle?: { how?: "invoiced" | "waived" | "nothing_due"; reference?: string & MaxLen<400>; reason?: string & MaxLen<2000>; amountCzk?: number; sellingId?: string & MaxLen<64> };
 }
 
 // Ticks one release-gate line OK (or back to Pending); any user, logged on the movement.
@@ -407,7 +408,7 @@ interface GateSurveySaveRequest {
   /** Floor mode: id of this request (UUID); the same id sent again changes nothing. */
   clientRequestId?: string;
   /** A manager's reason to save over a pass of cargo that has left (Owl Council 2, C6). */
-  evidenceReason?: string & MaxLen<500>;
+  evidenceReason?: string & MaxLen<2000>; // bytes; the service counts the characters
 }
 
 interface GateSurveySaveResponse {

@@ -17,11 +17,11 @@ interface CustomerSiteUpdateRequest {
   country?: string & MatchesRegexp<"^\\s*[A-Za-z]{2}\\s*$">;
   lat?: number | null;
   lng?: number | null;
-  openingHours?: string & MaxLen<500>;
+  openingHours?: string & MaxLen<2000>; // bytes; the service counts the characters
   avizaceName?: string & MaxLen<200>;
   avizacePhone?: string & MaxLen<50>;
   avizaceEmail?: string & MaxLen<320>;
-  loadingNotes?: string & MaxLen<2000>;
+  loadingNotes?: string & MaxLen<8000>; // bytes; the service counts the characters
   tailLiftNeeded?: boolean;
   isDefault?: boolean;
 }

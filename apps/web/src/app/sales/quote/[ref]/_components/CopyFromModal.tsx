@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useMemo, type ReactNode } from "react";
-import { Select, Checkbox, Button, Form } from "antd";
+import { Alert, Select, Checkbox, Button, Form } from "antd";
 import type { SalesQuoteData } from "@/app/sales/_lib/types";
-import type { SalesQuote } from "@/app/sales/_lib/salesQuote";
+import { containerPricesNotice, type SalesQuote } from "@/app/sales/_lib/salesQuote";
 import { useQuoteCustomerFields } from "@/hooks/useQuoteCustomerFields";
 import { SECTIONS, hasSection, pickCarried, pickSections, type SectionKey } from "@/app/sales/_lib/quoteSections";
 import { withTemplateTerms } from "@/app/sales/_lib/shippingTerms";
@@ -96,11 +96,13 @@ interface CopyFromModalProps {
   open: boolean;
   mode: "quote" | "shipment";
   currentRef: string;
+  /** The quote copied into, as it is now. */
+  current: SalesQuoteData;
   onClose: () => void;
   onApply: (patch: Partial<SalesQuoteData>) => void;
 }
 
-export function CopyFromModal({ open, mode, currentRef, onClose, onApply }: CopyFromModalProps) {
+export function CopyFromModal({ open, mode, currentRef, current, onClose, onApply }: CopyFromModalProps) {
   // What a shipment carries of its customer, completed from the Customer Database where linked;
   // a contact person copied from another quote, checked against the customer's contacts.
   const { withCustomerRecord, withLiveContact } = useQuoteCustomerFields();
@@ -126,6 +128,10 @@ export function CopyFromModal({ open, mode, currentRef, onClose, onApply }: Copy
   const offered = sections.filter((section) => !carried || hasSection(carried, section.key)).map((section) => section.key);
   const ticked = offered.filter((key) => !unticked.includes(key));
   const hasSource = fromShipment ? !!carried : !!sourceQuote;
+
+  // Container prices that the copy leaves without a container to count, said before it is made.
+  const copied = carried ? pickCarried(carried, ticked) : sourceQuote ? pickSections(sourceQuote.data, ticked) : null;
+  const pricesNotice = copied && (ticked.includes("pricing") || !containerPricesNotice(current)) ? containerPricesNotice({ ...current, ...copied }) : null;
 
   const reset = () => {
     setSourceQuote(null);
@@ -217,6 +223,7 @@ export function CopyFromModal({ open, mode, currentRef, onClose, onApply }: Copy
             </div>
           </Checkbox.Group>
         </Form.Item>
+        {pricesNotice && <Alert className="!mt-3" type="warning" showIcon message="Container prices will not count" description={pricesNotice} />}
       </Form>
     </SalesDialog>
   );

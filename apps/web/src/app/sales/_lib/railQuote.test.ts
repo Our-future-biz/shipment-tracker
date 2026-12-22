@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isInlandHaulageLine, railContainersOf, railDescription, railOffersRequest, railRouteOf, railRouteProblem, railVersionId, withRailOffer, type RailOffer } from "./railQuote";
+import { withLineBasis } from "./salesQuote";
 import { TRADE_DIRECTION_FIRST } from "./tariffQuote";
 import type { CostLine, SalesQuoteData } from "./types";
 
@@ -51,6 +52,7 @@ describe("railRouteOf", () => {
       country: "CZ",
       date: TODAY,
       containers: [{ type: "20' DC", qty: 2, cargoKg: 12000 }],
+      cargoLines: [0],
     });
   });
 
@@ -171,5 +173,22 @@ describe("isInlandHaulageLine", () => {
     expect(isInlandHaulageLine(haulage)).toBe(true);
     expect(isInlandHaulageLine({ type: "Inland container haulage" })).toBe(true);
     expect(isInlandHaulageLine({ type: "Ocean freight", chargeCode: "ocean_freight" })).toBe(false);
+  });
+});
+
+describe("a rail tariff for two container lines of the same type (X-01)", () => {
+  const TWO: SalesQuoteData = { ...QUOTE, containers: [{ qty: 2, type: "40' HC", weight: 9000 }, { qty: 1, type: "40' HC", weight: 24000 }] };
+  const priced = (lines: [number, number][]) => offer({ lines: lines.map(([qty, price]) => ({ type: "40' HC", qty, bandCode: "40ft", bandLabel: "40'", price, amount: qty * price })) });
+  const recounted = (data: SalesQuoteData) => ({ ...data, ...withLineBasis(data) }).buyingLines!.map((l) => l.amount);
+
+  it("charges each box once: 3 × 650, not 6", () => {
+    const { lines } = withRailOffer([haulage], 0, priced([[2, 650], [1, 650]]), "DEHAM", "import", TWO);
+    expect(recounted({ ...TWO, buyingLines: lines })).toEqual([1950]);
+  });
+
+  it("charges the heavier line's own band for its box only", () => {
+    const pick = withRailOffer([haulage], 0, priced([[2, 650], [1, 800]]), "DEHAM", "import", TWO);
+    const data = { ...TWO, containers: pick.containers, buyingLines: pick.lines };
+    expect(recounted(data)).toEqual([1300, 800]);
   });
 });

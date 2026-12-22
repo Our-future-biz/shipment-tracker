@@ -94,6 +94,30 @@ export function canManageSupplierTerms(role: string): boolean {
 }
 
 /**
+ * Whether a department (its name in Settings → Users) is a Sales one: "Sales", "Sales CZ", "Air
+ * Sales". The app has no Sales role - the roles are user, manager and admin - so a user counts as
+ * Sales by the department they sit in, as Invoicing does (shipments lib/shipmentEditRule). The web's
+ * Add customer prefills its Sales owner by the same test (customers/_lib/salesOwnerDefault).
+ */
+export const isSalesDepartment = (name: string | null | undefined): boolean => /\bsales\b/i.test((name ?? "").trim());
+
+/** Whose jobs the Job Profit report shows a user: every job, those they are the Sales Person of, or none. */
+export type JobProfitScope = "all" | "own" | "none";
+
+/**
+ * Whose jobs a user sees in Job Profit (owner's decision, 22 Dec 2026): the managers all of them, a
+ * user of a Sales department only their own, and everybody else - Operations, Invoicing, a user with
+ * no department - none.
+ */
+export function jobProfitScope(role: string, department: string | null | undefined): JobProfitScope {
+  if (canManageSales(role)) return "all";
+  return role === "user" && isSalesDepartment(department) ? "own" : "none";
+}
+
+/** Why Job Profit shows a user nothing (jobProfitScope "none"), in words for them. */
+export const JOB_PROFIT_REFUSAL = "Job Profit is for managers, and for Sales with their own jobs";
+
+/**
  * How far a user may change the owner of a quote:
  * `any` - a manager: to anybody, or to nobody;
  * `own` - a plain user on their own quote: may hand it to anybody, or give it up;
@@ -124,6 +148,26 @@ export function canSetOwner(
   const right = ownerChangeRight(actor, quote);
   if (right === "claim") return targetUserId === actor.userID;
   return right !== "none";
+}
+
+/**
+ * Why the user may not change a quote - its data, prices, status, validity, follow-ups, nor revise
+ * it - finishing the sentence "QCZ… - …"; null when they may: the person in Quoted by, and whoever
+ * manages Sales (the owner's decision of 22 Dec 2026). Everybody else of the company reads it, writes
+ * in its chat and copies it into a quote of their own. A quote with nobody in Quoted by is taken over
+ * first (ownerChangeRight's claim), so there is always somebody whose quote it is. `ownerName` is
+ * the owner as shown; on an old quote it may be a text that fits no user.
+ */
+export function quoteEditRefusal(
+  actor: { userID: string; role: string },
+  quote: { ownerUserId: string | null; ownerName: string },
+): string | null {
+  if (canManageSales(actor.role)) return null;
+  if (quote.ownerUserId === null) {
+    return `${quote.ownerName ? `Quoted by (${quote.ownerName}) names no user` : "nobody is in Quoted by"} - put yourself there to change this quote, or ask a manager`;
+  }
+  if (quote.ownerUserId === actor.userID) return null;
+  return `only ${quote.ownerName ? `${quote.ownerName} (Quoted by)` : "the person in Quoted by"} or a manager can change this quote`;
 }
 
 /**
@@ -217,5 +261,7 @@ export function quoteDeletePermission(
  * say when "the quote can be sent", and here the shipment is what waits.
  */
 export function shipmentFromQuoteBlocked(sendBlocked: string): string {
-  return sendBlocked.replace(/\b([Tt])he quote can be sent once\b/g, "$1he shipment can be created once");
+  return sendBlocked
+    .replace(/\b([Tt])he quote can be sent once\b/g, "$1he shipment can be created once")
+    .replace(/\bbefore the quote (?:is sent|goes out)\b/g, "before the shipment is created");
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { sameCargoLines, sameContainers } from "../lib/cargoLinesGuard";
-import type { CargoDimensionLine, ContainerLine } from "../interfaces/interfaces";
+import { sameCargoItems, sameCargoLines, sameCommercialInvoices, sameContainers } from "../lib/cargoLinesGuard";
+import type { CargoDimensionLine, CargoItemLine, ContainerLine } from "../interfaces/interfaces";
 
 const line = (over: Partial<CargoDimensionLine> = {}): CargoDimensionLine => ({
   containerId: "c1",
@@ -41,6 +41,47 @@ describe("sameCargoLines", () => {
   it("compares the containers only when there are several: with one every line is its", () => {
     expect(sameCargoLines([line({ containerId: null })], [line({ containerId: "c1" })], 1)).toBe(true);
     expect(sameCargoLines([line({ containerId: "c2" })], [line({ containerId: "c1" })], 2)).toBe(false);
+  });
+});
+
+// Mock test 5566: two pages with the Description table open, the second save took the first one's row away.
+describe("sameCargoItems", () => {
+  const item = (over: Partial<CargoItemLine> = {}): CargoItemLine => ({
+    containerId: "c1",
+    cargoDescription: "Gears",
+    hsCode: "84834021",
+    pieces: "4",
+    packageType: "Pallet(s)",
+    grossWeight: "120",
+    commercialInvoiceValue: "",
+    currency: "EUR",
+    ...over,
+  });
+
+  it("finds the same rows, and any row changed, added or moved", () => {
+    expect(sameCargoItems([item({ cargoDescription: " Gears " })], [item()], 1)).toBe(true);
+    expect(sameCargoItems([item()], [item({ cargoDescription: "Bearings" })], 1)).toBe(false);
+    expect(sameCargoItems([item()], [item(), item({ cargoDescription: "Bearings" })], 1)).toBe(false);
+    expect(sameCargoItems([item({ pieces: "1" }), item()], [item(), item({ pieces: "1" })], 1)).toBe(false);
+  });
+
+  it("compares the containers only when there are several", () => {
+    expect(sameCargoItems([item({ containerId: null })], [item()], 1)).toBe(true);
+    expect(sameCargoItems([item({ containerId: "c2" })], [item()], 2)).toBe(false);
+  });
+});
+
+describe("sameCommercialInvoices", () => {
+  const invoice = (over = {}) => ({ invoiceNumber: "INV-1", value: "100", currency: "EUR", ...over });
+
+  it("finds the same invoices, and any changed, added, removed or moved", () => {
+    expect(sameCommercialInvoices([], [])).toBe(true);
+    expect(sameCommercialInvoices([invoice({ invoiceNumber: " INV-1 " })], [invoice()])).toBe(true);
+    for (const over of [{ invoiceNumber: "INV-2" }, { value: "120" }, { currency: "USD" }]) expect(sameCommercialInvoices([invoice()], [invoice(over)])).toBe(false);
+    expect(sameCommercialInvoices([], [invoice()])).toBe(false);
+    expect(sameCommercialInvoices([invoice()], [])).toBe(false);
+    const two = [invoice(), invoice({ invoiceNumber: "INV-2" })];
+    expect(sameCommercialInvoices(two, [...two].reverse())).toBe(false);
   });
 });
 

@@ -1,27 +1,43 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { readStored, writeStored } from "@/lib/browserStorage";
 
 const STORAGE_KEY = "sidebar-collapsed";
 /** Narrower than a tablet. */
 const NARROW = "(max-width: 767px)";
 
+/**
+ * Whether the menu is folded when a page opens or the window crosses the narrow width: a narrow
+ * window (a phone) always starts with it folded - open, it takes most of the width (COL-2622) - and a
+ * wide one as it was last left there.
+ */
+export const startsFolded = (narrow: boolean, foldedWhenWide: boolean): boolean => narrow || foldedWhenWide;
+
 export function useSidebarState() {
   const [collapsed, setCollapsed] = useState(false);
 
+  // How the menu was last left in a wide window: what the window goes back to when it is widened again.
+  const foldedWhenWide = useRef(false);
+
   useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    // A narrow window (a phone) starts with it folded: open, it took most of the width (COL-2622).
-    if (stored === "true" || window.matchMedia(NARROW).matches) setCollapsed(true);
+    foldedWhenWide.current = readStored(STORAGE_KEY) === "true";
+    const narrow = window.matchMedia(NARROW);
+    const start = () => setCollapsed(startsFolded(narrow.matches, foldedWhenWide.current));
+    start();
+    // Only when the window crosses the width: a menu opened by hand in a narrow window stays open.
+    narrow.addEventListener("change", start);
+    return () => narrow.removeEventListener("change", start);
   }, []);
 
   const toggle = useCallback(() => {
-    setCollapsed((prev) => {
-      const next = !prev;
-      localStorage.setItem(STORAGE_KEY, String(next));
-      return next;
-    });
-  }, []);
+    const next = !collapsed;
+    setCollapsed(next);
+    // Folded or opened on a phone, it says nothing about how a wide window should start.
+    if (window.matchMedia(NARROW).matches) return;
+    foldedWhenWide.current = next;
+    writeStored(STORAGE_KEY, String(next));
+  }, [collapsed]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {

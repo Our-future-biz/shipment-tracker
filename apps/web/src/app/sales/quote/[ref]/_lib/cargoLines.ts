@@ -6,11 +6,16 @@ import { fmtQuantity } from "./fmtQuantity";
 // each line reads as text until it is opened for editing, as on a shipment's Container Details,
 // and its "⋯" menu copies or deletes it. Pure, so it is unit-tested.
 
-/** The lines with a copy of line `index` right after it (the "⋯" menu's Copy); a line that is not there copies nothing. */
+/**
+ * The lines with a copy of line `index` right after it (the "⋯" menu's Copy); a line that is not there
+ * copies nothing. The copy is a line of its own: not one the tariff picked for the first was priced for (its id).
+ */
 export function withLineCopied<T extends object>(lines: readonly T[], index: number): T[] {
   const line = lines[index];
   if (!line) return [...lines];
-  return [...lines.slice(0, index + 1), { ...line }, ...lines.slice(index + 1)];
+  const copy: T & { id?: string } = { ...line };
+  delete copy.id;
+  return [...lines.slice(0, index + 1), copy, ...lines.slice(index + 1)];
 }
 
 /** The lines without line `index` (the "⋯" menu's Delete). */

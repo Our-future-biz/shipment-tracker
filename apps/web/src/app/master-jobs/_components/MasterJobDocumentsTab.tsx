@@ -388,7 +388,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
               </button>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full table-fixed border-separate border-spacing-0 min-w-[620px]">
                 <thead>
                   <tr>

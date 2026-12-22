@@ -132,6 +132,9 @@ describe("margin, gates and attention", () => {
     expect(marginOf(12000, 9000, floor)).toEqual({ marginCzk: 3000, marginPercent: 25, belowFloor: false });
     expect(marginOf(10000, 9500, floor).belowFloor).toBe(true);
     expect(marginOf(2000, 1750, floor).belowFloor).toBe(true);
+    // Judged before the percent is rounded: 7.9965 % shows as 8 % and is below the floor of 8 %.
+    expect(marginOf(20000, 18400.7, floor)).toEqual({ marginCzk: 1599.3, marginPercent: 8, belowFloor: true });
+    expect(marginOf(20000, 18400, floor).belowFloor).toBe(false);
     expect(marginOf(12000, null, floor)).toEqual({ marginCzk: null, marginPercent: null, belowFloor: false });
   });
 

@@ -7,6 +7,7 @@ import type { Messages } from "@/lib/toast";
 import { SectionConflictError, usePositionSection, useWarehouseSection } from "@/hooks/useWarehouseSection";
 import { useJobPosition } from "@/hooks/useJobPosition";
 import { apiErrorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { SectionCard as Card } from "@/components/SectionCard";
 import { formatDate } from "@/lib/date";
 import { BTN_BAR_PRIMARY, HINT, LABEL_TEXT } from "@/styles/ui";
@@ -80,13 +81,14 @@ export function JobNotes({ ownerId, messageApi }: { ownerId: string; messageApi:
 
 // ─── Sent marks (VGM / Survey / Remeasurement) and Import Instructions ───
 // Nothing is e-mailed from here: a mark only records that the document was sent outside the app
-// (when, and an optional note), as the council review decided for the warehouse.
+// (who, when, and an optional note), as the council review decided for the warehouse.
 interface ActionModalState {
   mark: SentMark;
   note: string;
 }
 
-function parseActionData(val: string | undefined): { timestamp: string; note?: string } | null {
+/** A mark as stored; one made before the name was kept has no `by`. */
+function parseActionData(val: string | undefined): { timestamp: string; note?: string; by?: string } | null {
   if (!val) return null;
   try {
     return JSON.parse(val);
@@ -102,11 +104,12 @@ export function SentMarks({ ownerId, messageApi }: { ownerId: string; messageApi
   const position = usePositionSection(job.position?.id, "job");
   const routeKnown = !job.isLoading && !job.isError;
   const section = asJob(data);
+  const { user } = useAuth();
   const [modalState, setModalState] = useState<ActionModalState | null>(null);
 
   const handleMark = async () => {
     if (!modalState) return;
-    const save = sentMarkSave(job.position?.id ?? null, modalState.mark, modalState.note, section[modalState.mark.key], new Date().toISOString());
+    const save = sentMarkSave(job.position?.id ?? null, modalState.mark, modalState.note, section[modalState.mark.key], new Date().toISOString(), user?.displayName || user?.email || "");
     try {
       if (save.via === "position") await position.markSent({ what: save.what, note: save.note });
       else await saveKeys([save.change]);
@@ -136,6 +139,7 @@ export function SentMarks({ ownerId, messageApi }: { ownerId: string; messageApi
                   <>
                     <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-emerald-700">
                       <CheckCircleFilled /> Sent {formatDate(parsed.timestamp)}
+                      {parsed.by && ` · ${parsed.by}`}
                     </span>
                     {parsed.note && <span className={`block truncate ${HINT}`} title={parsed.note}>{parsed.note}</span>}
                   </>

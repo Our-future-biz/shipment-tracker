@@ -1,14 +1,15 @@
 import { and, arrayContains, arrayOverlaps, asc, count, eq, exists, getTableColumns, gte, inArray, desc, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { containsAllWords } from "../../../lib/db/textSearch";
-import { TenantRepository } from "../../../lib/db/repository";
+import { TenantRepository, updatable } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { customerTable, type CustomerItemRow, type CustomerRecord, type NewCustomerRecord } from "../schemas/customer.schema";
-import { contactTable, type NewContactRecord } from "../schemas/contact.schema";
+import { contactTable, type ContactRecord, type NewContactRecord } from "../schemas/contact.schema";
 import { customerAddressTable, type NewCustomerAddressRecord } from "../schemas/customerAddress.schema";
 import { customerNoteTable } from "../schemas/customerNote.schema";
 import { customerDocumentTable } from "../schemas/customerDocument.schema";
 import { customerInvoiceTable } from "../schemas/customerInvoice.schema";
 import { customerSiteTable } from "../schemas/customerSite.schema";
+import { oweContactsChanged, oweCustomerChanged } from "./customerEventOutbox.repository";
 import { registerCountry } from "../lib/registerNumber";
 import { SUPPLIER_ROLES, type CustomerLabel, type CustomerListKind, type CustomerRole, type CustomerStatus } from "../interfaces/interfaces";
 
@@ -74,14 +75,18 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 /**
  * Hides what is filed under a customer being deleted - its addresses, contacts, notes, documents,
  * invoices and sites - with the customer's own stamp, in the caller's transaction: a restore brings
- * back exactly the rows of that stamp.
+ * back exactly the rows of that stamp. The delete's own events are owed with it: the customer's, and one of
+ * each contact with its last name, so a rename of one whose event is handled after this delete still
+ * reaches the copies.
  */
-export async function hideChildren(tx: Tx, id: string, companyId: string, now: Date): Promise<void> {
+export async function hideChildren(tx: Tx, customer: CustomerRecord, now: Date): Promise<void> {
+  const { id, companyId } = customer;
   const gone = { deletedAt: now, updatedAt: now };
   await tx.update(customerAddressTable).set(gone)
     .where(and(eq(customerAddressTable.companyId, companyId), eq(customerAddressTable.customerId, id), isNull(customerAddressTable.deletedAt)));
-  await tx.update(contactTable).set(gone)
-    .where(and(eq(contactTable.companyId, companyId), eq(contactTable.customerId, id), isNull(contactTable.deletedAt)));
+  const contacts: ContactRecord[] = await tx.update(contactTable).set(gone)
+    .where(and(eq(contactTable.companyId, companyId), eq(contactTable.customerId, id), isNull(contactTable.deletedAt)))
+    .returning();
   await tx.update(customerNoteTable).set(gone)
     .where(and(eq(customerNoteTable.companyId, companyId), eq(customerNoteTable.customerId, id), isNull(customerNoteTable.deletedAt)));
   await tx.update(customerDocumentTable).set(gone)
@@ -90,6 +95,8 @@ export async function hideChildren(tx: Tx, id: string, companyId: string, now: D
     .where(and(eq(customerInvoiceTable.companyId, companyId), eq(customerInvoiceTable.customerId, id), isNull(customerInvoiceTable.deletedAt)));
   await tx.update(customerSiteTable).set(gone)
     .where(and(eq(customerSiteTable.companyId, companyId), eq(customerSiteTable.customerId, id), isNull(customerSiteTable.deletedAt)));
+  await oweCustomerChanged(tx, customer, true);
+  await oweContactsChanged(tx, contacts, true);
 }
 
 // A manager's answer to a new supplier, wiped: the decline of one brought back no longer stands.
@@ -105,6 +112,11 @@ const NO_ANSWER = {
 class CustomerRepository extends TenantRepository<typeof customerTable> {
   constructor() {
     super(db, customerTable, "customer");
+  }
+
+  /** An edit of a live customer, with the event it owes the services that copy its name. Null when there is no such customer. */
+  override async updateForCompany(id: string, companyId: string, values: Partial<NewCustomerRecord>): Promise<CustomerRecord | null> {
+    return this.updateLocked(id, companyId, async () => values, { announce: true });
   }
 
   /**
@@ -406,9 +418,15 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
    * Changes a live customer while its row is locked: `work` reads the row as it is now and gives the
    * values to write (null writes nothing). Two such changes of one customer run one after the other,
    * so what `work` does elsewhere before the write (a supplier's copy in Trucking) is in the same order.
-   * Null when there is no such customer.
+   * With `announce` the write owes its customer-changed event (an edit; a save of the supplier terms changes
+   * nothing that is copied). Null when there is no such customer.
    */
-  async updateLocked(id: string, companyId: string, work: (row: CustomerRecord) => Promise<Partial<NewCustomerRecord> | null>): Promise<CustomerRecord | null> {
+  async updateLocked(
+    id: string,
+    companyId: string,
+    work: (row: CustomerRecord) => Promise<Partial<NewCustomerRecord> | null>,
+    options: { announce?: boolean } = {},
+  ): Promise<CustomerRecord | null> {
     return this.db.transaction(async (tx) => {
       const [row] = await tx
         .select()
@@ -418,7 +436,8 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
       if (!row) return null;
       const values = await work(row);
       if (!values) return row;
-      const [saved] = await tx.update(customerTable).set({ ...values, updatedAt: new Date() }).where(eq(customerTable.id, id)).returning();
+      const [saved] = await tx.update(customerTable).set({ ...updatable(values), updatedAt: new Date() }).where(eq(customerTable.id, id)).returning();
+      if (saved && options.announce) await oweCustomerChanged(tx, saved, false);
       return saved ?? null;
     });
   }
@@ -450,7 +469,7 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
         .where(and(eq(customerTable.id, id), eq(customerTable.companyId, companyId), isNull(customerTable.deletedAt)))
         .returning();
       if (!customer) return null;
-      await hideChildren(tx, id, companyId, now);
+      await hideChildren(tx, customer, now);
       return customer;
     });
   }
@@ -530,8 +549,9 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
       if (!customer) return null;
       await tx.update(customerAddressTable).set(back)
         .where(and(eq(customerAddressTable.companyId, companyId), eq(customerAddressTable.customerId, id), eq(customerAddressTable.deletedAt, stamp)));
-      await tx.update(contactTable).set(back)
-        .where(and(eq(contactTable.companyId, companyId), eq(contactTable.customerId, id), eq(contactTable.deletedAt, stamp)));
+      const contacts = await tx.update(contactTable).set(back)
+        .where(and(eq(contactTable.companyId, companyId), eq(contactTable.customerId, id), eq(contactTable.deletedAt, stamp)))
+        .returning();
       await tx.update(customerNoteTable).set(back)
         .where(and(eq(customerNoteTable.companyId, companyId), eq(customerNoteTable.customerId, id), eq(customerNoteTable.deletedAt, stamp)));
       await tx.update(customerDocumentTable).set(back)
@@ -540,6 +560,10 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
         .where(and(eq(customerInvoiceTable.companyId, companyId), eq(customerInvoiceTable.customerId, id), eq(customerInvoiceTable.deletedAt, stamp)));
       await tx.update(customerSiteTable).set(back)
         .where(and(eq(customerSiteTable.companyId, companyId), eq(customerSiteTable.customerId, id), eq(customerSiteTable.deletedAt, stamp)));
+      // The copies take the customer's name again; those that let go of its contacts when it was deleted -
+      // open quotes keep them as typed text - link them again.
+      await oweCustomerChanged(tx, customer, false);
+      await oweContactsChanged(tx, contacts, false);
       return customer;
     });
   }

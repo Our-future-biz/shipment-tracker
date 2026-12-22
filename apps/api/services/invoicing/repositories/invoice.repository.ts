@@ -198,6 +198,35 @@ class InvoiceRepository extends TenantRepository<typeof t> {
   }
 
   /**
+   * The selling rows of these shipments that are on a tax document (the job-profit report reads many
+   * jobs at once): `billed` on one that bills now (billsNow); `credited` on none of those, but on an
+   * invoice credited in full or on a credit note of one - what was earned there was given back, and the
+   * row is no revenue until it is invoiced again. A row of an invoice cancelled on its issue day is in
+   * neither: it is billed again corrected.
+   */
+  async documentedSellingRows(shipmentIds: string[], companyId: string): Promise<{ billed: Set<string>; credited: Set<string> }> {
+    const billed = new Set<string>();
+    const credited = new Set<string>();
+    if (!shipmentIds.length) return { billed, credited };
+    const rows = await this.db
+      .selectDistinct({ source: lineT.sourceSellingCostId, billsNow: sql<boolean>`coalesce(${billsNow(companyId)}, false)` })
+      .from(lineT)
+      .innerJoin(t, eq(lineT.invoiceId, t.id))
+      .where(
+        and(
+          eq(t.companyId, companyId),
+          eq(lineT.companyId, companyId),
+          inArray(t.shipmentId, shipmentIds),
+          isNull(t.deletedAt),
+          or(eq(t.kind, "credit_note"), inArray(t.status, ["issued", "credited"])),
+        ),
+      );
+    for (const r of rows) if (r.source && r.billsNow) billed.add(r.source);
+    for (const r of rows) if (r.source && !billed.has(r.source)) credited.add(r.source);
+    return { billed, credited };
+  }
+
+  /**
    * Whether a tax document of the shipment came, or was credited in full or cancelled, after `since` (mock test
    * S20-195, review): whether a row below nothing is owed depends on the documents billing it, and none of these
    * writes the row - an invoice that took the credit off (+80 handling, −20), a partial credit note of another

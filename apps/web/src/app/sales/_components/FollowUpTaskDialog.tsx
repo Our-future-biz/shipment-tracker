@@ -136,14 +136,13 @@ export function FollowUpTaskDialog({
   const [saving, setSaving] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
 
-  // The company's users by e-mail, as a person is shown everywhere; found by name or e-mail.
-  const userOptions = userIdOptions(users);
-  // The assignee stays selectable while the users load, and when they are no longer among them: a
-  // task keeps a colleague who has left the company until it is handed to somebody else.
-  if (assigneeUserId && !users.some((u) => u.id === assigneeUserId)) {
-    const email = assigneeUserId === user?.id ? user.email : task?.assigneeName;
-    userOptions.unshift({ value: assigneeUserId, label: email || "Unknown user" });
-  }
+  // The company's users by e-mail, as a person is shown everywhere; found by name or e-mail. The
+  // assignee stays selectable while the users load, and when they are not offered: a task keeps a
+  // colleague who has left the company until it is handed to somebody else.
+  const userOptions = userIdOptions(users, {
+    id: assigneeUserId,
+    label: (assigneeUserId === user?.id ? user?.email : task?.assigneeName) || "Unknown user",
+  });
 
   // A task that names no company, no quote and says nothing is a tick box about nothing.
   const blank = !customer.label.trim() && !quote && !note.trim();

@@ -22,8 +22,8 @@ interface QuoteMarginPanelProps {
 }
 
 const Figure = ({ label, value }: { label: string; value: string }) => (
-  <div className="min-w-0">
-    <div className={LABEL_TEXT}>{label}</div>
+  <div>
+    <div className={`${LABEL_TEXT} whitespace-nowrap`}>{label}</div>
     <div className="text-[13px] font-semibold text-slate-900 tabular-nums whitespace-nowrap">{value}</div>
   </div>
 );
@@ -43,7 +43,7 @@ export const QuoteMarginPanel = ({ margin, canApprove, onApprove, inquiry, onAsk
   return (
     <div className={`rounded-xl border px-3 py-2.5 ${tone}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-2">
+        <div className="flex flex-wrap gap-x-6 gap-y-2 min-w-0">
           <Figure label="Selling (CZK)" value={formatMoney(margin.sellingCzk, "CZK")} />
           <Figure label="Buying (CZK)" value={formatMoney(margin.buyingCzk, "CZK")} />
           <Figure label="Margin" value={marginText(margin.marginCzk, margin.marginPercent)} />
@@ -59,8 +59,8 @@ export const QuoteMarginPanel = ({ margin, canApprove, onApprove, inquiry, onAsk
         <div className="mt-2 flex items-start gap-1.5 text-[13px] text-red-700">
           <WarningFilled className="mt-0.5" aria-hidden />
           <span>
-            <b>{margin.noBuying ? "No buying lines." : "Below margin floor."}</b>{" "}
-            {margin.noBuying ? "Without buying the margin can't be judged: enter the buying, or a manager approves it." : "Needs a manager's approval before the quote is sent or marked Ready to send."}
+            <b>{margin.floorUnavailable ? "Trucking's margin floor could not be read." : margin.noBuying ? "No buying lines." : "Below margin floor."}</b>{" "}
+            {margin.floorUnavailable ? "The margin can't be judged now, so the quote can't be sent or marked Ready to send. Reload the page in a moment." : margin.noBuying ? "Without buying the margin can't be judged: enter the buying, or a manager approves it." : "Needs a manager's approval before the quote is sent or marked Ready to send."}
             {margin.approval &&
               !margin.approvalValid &&
               ` The approval of ${marginText(margin.approval.marginCzk, margin.approval.marginPercent)} no longer covers it${margin.approvalEnded ? `: ${margin.approvalEnded}` : ""}.`}
@@ -106,7 +106,7 @@ export const QuoteMarginPanel = ({ margin, canApprove, onApprove, inquiry, onAsk
           </span>
         </div>
       )}
-      {margin.problem && <div className="mt-1.5 text-[13px] text-amber-700">{margin.problem}</div>}
+      {margin.problem && !(margin.floorUnavailable && margin.marginCzk !== null) && <div className="mt-1.5 text-[13px] text-amber-700">{margin.problem}</div>}
     </div>
   );
 };

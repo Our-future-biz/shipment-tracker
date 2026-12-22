@@ -12,6 +12,7 @@ import {
   heavyBandsFor,
   heavyPiecesProblems,
   heavyTotal,
+  INQUIRY_BAND,
   rateSurcharge,
   warehouseStanding,
   withinWeight,
@@ -33,13 +34,15 @@ interface QuoteHeavyPiecesDialogsProps {
   grossWeight: number;
   /** What the quote answered last time, to start from. */
   initial?: QuoteHeavyPieces;
+  /** The colli of 12.5 t or more its package lines have: with one, "No" is no answer. */
+  packagePieces?: number;
   /** Back to the cargo, nothing saved. */
   onCancel: () => void;
   onSave: (heavy: QuoteHeavyPieces) => void;
   /** The warehouse's answer about pieces of 12.5 t or more (or the question waiting); none when never asked. */
   inquiry?: QuoteWarehouseInquiry | null;
-  /** Asks the warehouse about `pieces` of 12.5 t or more; resolves with why it was refused, or null. */
-  onInquire?: (pieces: number, note: string) => Promise<string | null>;
+  /** Asks the warehouse about the answer's pieces of 12.5 t or more, its other pieces kept; resolves with why it was refused, or null. */
+  onInquire?: (heavy: QuoteHeavyPieces, note: string) => Promise<string | null>;
 }
 
 // The 12.5 t+ band has no rate: the warehouse is asked ("Inquire Warehouse") and answers on the
@@ -104,7 +107,7 @@ function InquiryCell({ pieces, inquiry, onAsk }: { pieces: number; inquiry?: Quo
 // for the pieces per weight band and shows the warehouse's extra handling for them. A surcharge
 // changed from the rate then asks for the reason. Pieces of 12.5 t or more are saved only once the
 // warehouse approved them; until then the dialog can only go back or be closed.
-export function QuoteHeavyPiecesDialogs({ open, grossWeight, initial, onCancel, onSave, inquiry, onInquire }: QuoteHeavyPiecesDialogsProps) {
+export function QuoteHeavyPiecesDialogs({ open, grossWeight, initial, packagePieces = 0, onCancel, onSave, inquiry, onInquire }: QuoteHeavyPiecesDialogsProps) {
   const [step, setStep] = useState<"ask" | "pieces" | "reason">("ask");
   const [heavy, setHeavy] = useState<QuoteHeavyPieces>({ anyOver2t: true });
   const [tried, setTried] = useState(false);
@@ -120,18 +123,22 @@ export function QuoteHeavyPiecesDialogs({ open, grossWeight, initial, onCancel, 
     setWasOpen(open);
     if (open) {
       setStep("ask");
-      setHeavy(withinWeight({ anyOver2t: true, pieces: initial?.pieces, surcharge: initial?.surcharge, reason: initial?.reason }, grossWeight));
+      // Pieces asked about are not the quote's until approved: while the question waits, or after a
+      // rejection, they are shown from it; else the package lines may name them.
+      const asked = inquiry && inquiry.status !== "approved" ? inquiry.pieces : 0;
+      const pieces = { ...initial?.pieces, [INQUIRY_BAND]: Math.max(initial?.pieces?.[INQUIRY_BAND] ?? 0, packagePieces) || asked };
+      setHeavy(withinWeight({ anyOver2t: true, pieces, surcharge: initial?.surcharge, reason: initial?.reason }, grossWeight));
       setTried(false);
       setAsking(false);
       setInquiryError("");
     }
   }
 
-  const sendInquiry = async (pieces: number) => {
+  const sendInquiry = async () => {
     if (!onInquire) return;
     setSending(true);
     setInquiryError("");
-    const refused = await onInquire(pieces, inquiryNote.trim());
+    const refused = await onInquire(heavy, inquiryNote.trim());
     setSending(false);
     if (refused) setInquiryError(refused);
     else {
@@ -173,14 +180,20 @@ export function QuoteHeavyPiecesDialogs({ open, grossWeight, initial, onCancel, 
         footer={
           <>
             <Button onClick={onCancel}>Back to cargo</Button>
-            <Button onClick={() => onSave({ anyOver2t: false })}>No</Button>
+            <Button disabled={packagePieces > 0} title={packagePieces > 0 ? `The package lines have ${packagePieces} colli of 12,500 kg or more` : undefined} onClick={() => onSave({ anyOver2t: false })}>
+              No
+            </Button>
             <Button type="primary" onClick={() => setStep("pieces")}>
               Yes
             </Button>
           </>
         }
       >
-        <p className="m-0 text-[13px] text-slate-700">No saves the cargo as it is. Yes asks how many colli there are by weight.</p>
+        <p className="m-0 text-[13px] text-slate-700">
+          {packagePieces > 0
+            ? `The package lines have ${packagePieces} colli of 12,500 kg or more: the warehouse is asked about them. Yes asks how many colli there are by weight.`
+            : "No saves the cargo as it is. Yes asks how many colli there are by weight."}
+        </p>
       </SalesDialog>
     );
   }
@@ -280,7 +293,8 @@ export function QuoteHeavyPiecesDialogs({ open, grossWeight, initial, onCancel, 
                         </div>
                         <div className="text-[11px] text-amber-700 mb-2">
                           A warehouse manager approves with the extra handling per piece, or rejects; the answer comes to your notifications. Once approved, the fee is put to
-                          Pricing by itself (buying, and selling EUR {HEAVY_CARGO_MARKUP_EUR} above it) and the quote can be sent. Until then the colli cannot be saved.
+                          Pricing by itself (buying, and selling EUR {HEAVY_CARGO_MARKUP_EUR} above it) and the quote can be sent. Until then these colli cannot be saved; the
+                          lighter ones above are saved now, with their extra handling.
                         </div>
                         <Input.TextArea
                           rows={2}
@@ -291,9 +305,19 @@ export function QuoteHeavyPiecesDialogs({ open, grossWeight, initial, onCancel, 
                           maxLength={1000}
                           onChange={(e) => setInquiryNote(e.target.value)}
                         />
+                        {changed.length > 0 && (
+                          <Input.TextArea
+                            className="!mt-2"
+                            rows={2}
+                            aria-label="Reason for the changed extra handling"
+                            placeholder="Why the extra handling of the other colli differs from the agreed rate — required"
+                            value={heavy.reason ?? ""}
+                            onChange={(e) => setHeavy((h) => ({ ...h, reason: e.target.value }))}
+                          />
+                        )}
                         {inquiryError && <Alert className="mt-2" type="error" showIcon message={inquiryError} />}
                         <div className="mt-2 flex gap-2">
-                          <Button type="primary" size="small" loading={sending} onClick={() => sendInquiry(pieces)}>
+                          <Button type="primary" size="small" loading={sending} disabled={changed.length > 0 && !heavy.reason?.trim()} onClick={sendInquiry}>
                             Send to the warehouse
                           </Button>
                           <Button size="small" disabled={sending} onClick={() => setAsking(false)}>

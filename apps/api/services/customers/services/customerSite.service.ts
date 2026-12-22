@@ -11,6 +11,7 @@ import { customerService } from "./customer.service";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { CUSTOMER_ICO_UNIQUE } from "../lib/registerNumber";
 import { assertCzechPhone } from "../../../lib/phone";
+import { assertMaxChars } from "../../../lib/textLength";
 
 const checkedAvizacePhone = (phone: string): string => {
   assertCzechPhone(phone, "Delivery notice phone");
@@ -100,6 +101,8 @@ class CustomerSiteService {
   }
 
   async create(companyId: string, customerId: string, input: CustomerSiteInput): Promise<CustomerSiteItem> {
+    assertMaxChars(input.openingHours, 500, "The opening hours text");
+    assertMaxChars(input.loadingNotes, 2000, "The loading notes text");
     const country = normaliseCountry(input.country ?? DEFAULT_COUNTRY);
     requirePostcode(country, input.postcode);
     requireCoordinate(input.lat, 90, "Latitude");
@@ -137,6 +140,8 @@ class CustomerSiteService {
   // together with the other one as stored, so the pair always stays valid.
   // `role`: the caller's, when a person makes the write (the endpoint): a supplier's seat country is a manager's.
   async update(id: string, companyId: string, input: Partial<CustomerSiteInput>, role?: string): Promise<CustomerSiteItem> {
+    assertMaxChars(input.openingHours, 500, "The opening hours text");
+    assertMaxChars(input.loadingNotes, 2000, "The loading notes text");
     const existing = await customerSiteRepository.getByIdForCompany(id, companyId);
     if (!existing) throw APIError.notFound(SITE_GONE);
     requireCoordinate(input.lat, 90, "Latitude");

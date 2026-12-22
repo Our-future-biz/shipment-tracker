@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { base64ToBlob, dataUrlToBlob, downloadDataUrl } from "./files";
+import { base64ToBlob, dataUrlToBlob, downloadDataUrl, withoutEmptyFiles } from "./files";
 
 describe("a base64 data URL as a Blob", () => {
   it("has the file's bytes and the type asked for, whatever the URL claims", async () => {
@@ -50,5 +50,13 @@ describe("saving a data URL", () => {
 
   it("refuses any other kind of address", () => {
     expect(() => downloadDataUrl("https://example.com/a.pdf", "a.pdf")).toThrow("Not a data URL");
+  });
+});
+
+describe("files picked together", () => {
+  it("keeps the rest when one of them is empty, and names the empty one (SA30-1040)", () => {
+    const pdf = { name: "offer.pdf", size: 1200 };
+    const blank = { name: "blank.txt", size: 0 };
+    expect(withoutEmptyFiles([pdf, blank])).toEqual({ files: [pdf], empty: [blank] });
   });
 });

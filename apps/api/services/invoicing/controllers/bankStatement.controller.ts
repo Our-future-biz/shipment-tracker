@@ -51,7 +51,7 @@ interface HaulierPaymentRequest {
   /** The haulier invoices it paid, and the credit notes taken off it, each with the version the manager saw */
   items: { id: string & MaxLen<64>; version: number }[] & MaxLen<100>;
   /** Asked for when something is against the payment (the refusal's payReasons): why it is noted all the same */
-  reason?: string & MaxLen<500>;
+  reason?: string & MaxLen<2000>; // bytes; the service counts the characters
 }
 
 // Managers only: money out confirmed as the payment of haulier invoices, noted on them in Trucking (Owl Council 4, step 8).
@@ -65,7 +65,7 @@ interface IgnoreRequest {
   id: string;
   entryId: string;
   version: number;
-  reason: string & MaxLen<1000>;
+  reason: string & MaxLen<4000>; // bytes; the service counts the characters
 }
 
 export const bankStatementIgnore = api(

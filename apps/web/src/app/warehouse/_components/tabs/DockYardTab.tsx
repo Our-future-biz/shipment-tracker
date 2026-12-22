@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button, Tooltip } from "antd";
 import { LeftOutlined, PlusOutlined, RightOutlined } from "@ant-design/icons";
 import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
+import { LoadFailed } from "@/components/LoadFailed";
 import {
   useDockSlots,
   useEquipment,
@@ -148,7 +149,7 @@ function DockSchedule() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const toast = useToast();
-  const { items, isLoading, create, update, remove, isSaving } = useDockSlots();
+  const { items, isLoading, loadError, retry, create, update, remove, isSaving } = useDockSlots();
   const { movements, isLoading: movementsLoading } = useGateLog();
   // The day is in the address (?day=, today left out), so it survives Back and refresh.
   const date = dayParamOf(searchParams.get("day"), businessToday());
@@ -379,7 +380,7 @@ function DockSchedule() {
         onRowClick={(s) => setEditing({ slot: s })}
         storageKey="warehouse:dock-slots"
         exportFilePrefix={`dock-slots-${date}`}
-        emptyText="No slots booked for this day."
+        emptyText={loadError ? <LoadFailed what="the dock slots" error={loadError} onRetry={retry} /> : "No slots booked for this day."}
         resetKey={date}
       />
 
@@ -413,7 +414,7 @@ const YARD_FILTERS = ["risk", "empties"] as const satisfies readonly YardFilter[
 
 function YardPark() {
   const router = useRouter();
-  const { items, isLoading, create, update, remove, isSaving } = useWarehouseContainers();
+  const { items, isLoading, loadError, retry, create, update, remove, isSaving } = useWarehouseContainers();
   // Kept in the address (?yard=), so it survives Back and refresh.
   const [filter, setFilter] = useUrlParam<YardFilter>("yard", YARD_FILTERS, "");
   const [editing, setEditing] = useState<{ container?: WarehouseContainer } | null>(null);
@@ -513,7 +514,7 @@ function YardPark() {
         onRowClick={(c) => setEditing({ container: c })}
         storageKey="warehouse:yard"
         exportFilePrefix="yard"
-        emptyText={filter ? "No containers match this filter." : "No containers on the yard."}
+        emptyText={loadError ? <LoadFailed what="the containers" error={loadError} onRetry={retry} /> : filter ? "No containers match this filter." : "No containers on the yard."}
         resetKey={filter}
       />
       {editing && (
@@ -580,7 +581,7 @@ function Resources() {
           onRowClick={(s) => setEditingStaff({ item: s })}
           storageKey="warehouse:staff"
           exportFilePrefix="shift-roster"
-          emptyText="Nobody on the roster yet."
+          emptyText={staff.loadError ? <LoadFailed what="the roster" error={staff.loadError} onRetry={staff.retry} /> : "Nobody on the roster yet."}
         />
       </Card>
       <Card title="Equipment" bodyClassName="p-4">
@@ -598,7 +599,7 @@ function Resources() {
           onRowClick={(e) => setEditingEquipment({ item: e })}
           storageKey="warehouse:equipment"
           exportFilePrefix="equipment"
-          emptyText="No equipment recorded yet."
+          emptyText={equipment.loadError ? <LoadFailed what="the equipment" error={equipment.loadError} onRetry={equipment.retry} /> : "No equipment recorded yet."}
         />
       </Card>
 

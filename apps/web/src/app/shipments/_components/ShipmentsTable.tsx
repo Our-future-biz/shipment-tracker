@@ -25,11 +25,12 @@ import {
   horizontalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { getFieldValue, buildRowData, useShipmentMutations, type ShipmentItem } from "@/hooks/useShipments";
+import { useShipment } from "@/hooks/useShipment";
 import { ListCapNotice } from "@/components/ListCapNotice";
 import Link from "next/link";
 import { canChangeShipmentDetails, canChangeShipmentField, isApprovedByLocked, isCreditCheckLocked, SALES_REFERENCE_LOCKED_HINT, salesReferenceLocked, WAREHOUSE_DATE_FIELDS, WAREHOUSE_DATES_BY_WAREHOUSE } from "@/lib/shipmentEditRule";
 import { CUSTOMS_PROCEDURE_LOCKED_HINT, customsProcedureLocked } from "@/lib/customsOffices";
-import { COLUMNS, COLUMN_MAP, cellMatchesFilter, getCellConditionalStyle, getFilteredStatusOptions, getRowConditionalStyle, getShipmentUrgency, gridFilterOptions, isFixedColumn, withFixedColumns, type CellStyle } from "@/lib/columnConfig";
+import { COLUMNS, COLUMN_MAP, cellMatchesFilter, getCellConditionalStyle, getFilteredStatusOptions, getRowConditionalStyle, getShipmentUrgency, gridFilterOptions, isFixedColumn, shownDate, withFixedColumns, type CellStyle } from "@/lib/columnConfig";
 import { useAuth, useCanChangeCustomsOffice } from "@/lib/auth/AuthContext";
 import { useColumnView } from "@/hooks/useColumnView";
 import { DEFAULT_SHIPMENT_COLUMNS, SHIPMENT_DEFAULTS_VERSION } from "@/hooks/useColumnPrefs";
@@ -54,7 +55,8 @@ import { ApprovedByLockedContext, CancelOfferedContext, CreditCheckLockedContext
 import { shipmentEmailSubject } from "@/app/shipments/_lib/shipmentEmail";
 import { typedSearchParams } from "@/app/shipments/_lib/allFieldsSearch";
 import { addressFiltersKey } from "@/app/shipments/_lib/addressFilters";
-import { keepsToItsAddress, rememberedAfter, type RememberedFilters } from "@/app/shipments/_lib/rememberedFilters";
+import { keepsToItsAddress, listAddresses, rememberedAfter, type RememberedFilters } from "@/app/shipments/_lib/rememberedFilters";
+import { rowHref } from "@/app/shipments/_lib/rowHref";
 import { CustomerCell } from "./CustomerCell";
 import { PersonCell } from "./PersonCell";
 import { personText, type PeopleNames } from "@/lib/personNames";
@@ -114,6 +116,15 @@ export interface ShipmentsTableProps {
 
 type ColFilter = { key: string; value: string };
 
+// The column filters an address holds, as ?f.<colKey>=<value>.
+const columnFiltersOf = (params: Pick<URLSearchParams, "forEach">): ColFilter[] => {
+  const out: ColFilter[] = [];
+  params.forEach((value, key) => {
+    if (key.startsWith("f.")) out.push({ key: key.slice(2), value });
+  });
+  return out;
+};
+
 // Columns holding a party name, each paired with the CRM customer id it links to.
 const PARTY_ID_FIELD = {
   customer: "customerId",
@@ -137,6 +148,10 @@ const PAGE_SIZE_OPTIONS = [50, 100, 150, 200];
 // Cells that open the shipment's Container Details tab.
 const CONTAINER_LINK_COLUMNS = new Set(["containerNumber", "containerTypeSummary", "totalTeu"]);
 
+// A date column: its cells show 22.12.2026, the stored date is 2026-12-22. Customs Deadline is kept as a text, a
+// date and its time.
+const isDateColumn = (key: string): boolean => COLUMN_MAP.get(key)?.type === "date" || key === "customsDeadline";
+
 // The value a cell is coloured by: what it shows. Invoice Value shows the commercial invoices' totals per
 // currency (civByCurrency) once there are any, and the single typed field is then empty: coloured by that,
 // a filled cell came out red (QA SHP-0085).
@@ -156,6 +171,16 @@ function cellText(shipment: ShipmentItem, key: string, names: PeopleNames): stri
   if (key === "status") return statusLabel(shipment.status);
   if (key === "loadType") return loadTypeLabel(shipment.loadType, shipment.freightMode);
   return getFieldValue(shipment, key);
+}
+
+// Whether a row passes a column filter: by what the cell shows, and by the stored value where that reads
+// otherwise - a status with its direction, a date as 2026-12-22.
+function passesFilter(shipment: ShipmentItem, { key, value }: ColFilter, names: PeopleNames): boolean {
+  if (isDateColumn(key)) {
+    const date = getFieldValue(shipment, key);
+    return cellMatchesFilter(shownDate(date), date, value);
+  }
+  return cellMatchesFilter(cellText(shipment, key, names), key === "status" ? shipment.status : null, value);
 }
 
 // Export the given shipments to a CSV of the currently visible columns (respects
@@ -207,7 +232,19 @@ export const ShipmentsTable = ({
   onVisibleColumnsChange,
   notice,
 }: ShipmentsTableProps) => {
-  const router = useRouter();
+  const appRouter = useRouter();
+  // What the list's own controls make of its address is noted as theirs: it is no new arrival (the
+  // remembered filters, below).
+  const router = useMemo(
+    () => ({
+      ...appRouter,
+      replace: (href: string, options?: Parameters<typeof appRouter.replace>[1]) => {
+        listAddresses.wrote(href);
+        appRouter.replace(href, options);
+      },
+    }),
+    [appRouter],
+  );
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { user, token } = useAuth();
@@ -326,25 +363,36 @@ export const ShipmentsTable = ({
   const [pageSize, setPageSize] = useState(50);
   const [currentPage, setCurrentPage] = useState(1);
   const [docsShipment, setDocsShipment] = useState<ShipmentItem | null>(null);
-  // Shipment whose Commercial Invoices dialog is open, by id so the dialog sees fresh rows.
-  const [invoicesShipmentId, setInvoicesShipmentId] = useState<string | null>(null);
+  // Shipment whose Commercial Invoices dialog is open, as it was clicked. The dialog gets its fresh row
+  // while the list has one, else this one: after a save that failed, the list read again may not have
+  // the job any more (deleted meanwhile), and the dialog closed with the rows typed (SH30-3133).
+  const [invoicesShipment, setInvoicesShipment] = useState<ShipmentItem | null>(null);
   const [chatShipment, setChatShipment] = useState<Pick<ShipmentItem, "id" | "jobNumber"> | null>(null);
   // A row whose status is being set to Cancelled Shipment: the reason is asked first (D22).
   const [cancelling, setCancelling] = useState<ShipmentItem | null>(null);
   // A job being set to Billing, and the Billing status picked: what it still lacks is shown first (O11 / Q9 b).
   const [releasing, setReleasing] = useState<{ shipment: ShipmentItem; status: string } | null>(null);
   // ?chat=<shipmentId> (from a mention notification) opens that shipment's chat, then
-  // drops out of the URL so the drawer can be closed and the same link used again.
+  // drops out of the URL so the drawer can be closed and the same link used again. A job that is not
+  // among the loaded rows is read on its own; one that can't be read (another company's, a deleted
+  // one) is said to be so, instead of an empty chat (SH30-0349).
   const chatParam = searchParams.get("chat");
+  const { shipment: chatTarget, isLoading: chatTargetLoading, error: chatTargetError } = useShipment(chatParam ?? undefined, { shipments, isLoading });
+  // The link answered already: it stays in the URL for a moment after.
+  const chatAnswered = useRef<string | null>(null);
   useEffect(() => {
-    if (!chatParam || isLoading) return;
-    const hit = shipments.find((s) => s.id === chatParam);
-    setChatShipment(hit ?? { id: chatParam, jobNumber: "" });
+    if (!chatParam) chatAnswered.current = null;
+    if (!chatParam || isLoading || chatTargetLoading) return;
+    if (chatAnswered.current !== chatParam) {
+      chatAnswered.current = chatParam;
+      if (chatTarget) setChatShipment(chatTarget);
+      else message.error(chatTargetError ?? "Shipment not found.");
+    }
     const params = new URLSearchParams(searchParams.toString());
     params.delete("chat");
     const qs = params.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
-  }, [chatParam, isLoading, shipments, searchParams, router, pathname]);
+  }, [chatParam, isLoading, chatTarget, chatTargetLoading, chatTargetError, message, searchParams, router, pathname]);
   // Unread chat messages per shipment, for the red badge on the chat icon.
   const { data: unreadData } = useQuery({
     queryKey: ["shipment-comments", "unread"],
@@ -361,13 +409,7 @@ export const ShipmentsTable = ({
   };
 
   // Per-column filters, persisted in the URL as ?f.<colKey>=<value>
-  const [filters, setFilters] = useState<ColFilter[]>(() => {
-    const out: ColFilter[] = [];
-    searchParams.forEach((value, key) => {
-      if (key.startsWith("f.")) out.push({ key: key.slice(2), value });
-    });
-    return out;
-  });
+  const [filters, setFilters] = useState<ColFilter[]>(() => columnFiltersOf(searchParams));
 
   // The URL holds the current filters so a view can be shared or reloaded, but
   // leaving for another section and coming back lands on a bare /shipments.
@@ -376,11 +418,14 @@ export const ShipmentsTable = ({
   // The search text is deliberately not remembered: it only applies while it is
   // being typed, and leaving the page clears it.
   const detailHref = view?.detailHref ?? "/shipments/:id";
+  // A view that opens a shipment on its own page (Customs' ?open=) keeps the list's search and filters
+  // in the address, for the way back.
+  const listQuery = detailHref.split("?")[0] === pathname.replace(/\/$/, "") ? searchParams.toString() : "";
   const storageKey = `${view?.key ?? "shipments"}:list-filters:${user?.id ?? "anon"}`;
-  // Read once, from the address the page was entered by: "Show all" from the main search, or a
-  // link that names a tile or a filter of its own (a tile of Shipments → Managers), opens exactly
-  // what it names (_lib/rememberedFilters keepsToItsAddress).
-  const [enteredByLink] = useState(() => keepsToItsAddress(searchParams, !!viewKey));
+  // Read from the address the page was entered by, not from what is done on it: "Show all" from the
+  // main search, or a link that names a tile or a filter of its own (a tile of Shipments → Managers),
+  // opens exactly what it names (_lib/rememberedFilters keepsToItsAddress).
+  const [enteredByLink, setEnteredByLink] = useState(() => keepsToItsAddress(searchParams, !!viewKey));
   const persist = (next: RememberedFilters) => {
     // Entered by such a link, the filters on screen are the link's: they are not remembered, and
     // what was remembered before stays for the next plain arrival.
@@ -393,15 +438,28 @@ export const ShipmentsTable = ({
     }
   };
 
-  const restored = useRef(false);
+  // The address the list was last seen at; none before it is entered.
+  const seenQuery = useRef<string | null>(null);
   useEffect(() => {
-    if (restored.current) return;
-    restored.current = true;
+    const query = searchParams.toString();
+    if (seenQuery.current === query) return;
+    const entering = seenQuery.current === null;
+    seenQuery.current = query;
+    const byHand = listAddresses.ledTo(query);
+    const byLink = keepsToItsAddress(searchParams, !!viewKey);
+    if (!entering) {
+      // The menu's Shipments clicked on the open list, Back or a link leaves the page where it is, and
+      // is an arrival all the same, like one from another page (SH30-0159): else the Status went back to
+      // All with the column filters still on.
+      if (byHand) return;
+      setEnteredByLink(byLink);
+      setFilters(columnFiltersOf(searchParams));
+    }
     // Entered by a link that keeps to its address, the list opens the rows it counted, not fewer.
     // Nothing is cleared - what is remembered stays so for the next plain arrival, and nothing done
     // on this page writes over it (persist) - and this runs on arrival only, never on a tile
     // clicked on the page.
-    if (enteredByLink) return;
+    if (byLink) return;
     let stored: RememberedFilters | null = null;
     try {
       stored = JSON.parse(localStorage.getItem(storageKey) ?? "null");
@@ -434,8 +492,8 @@ export const ShipmentsTable = ({
       const qs = params.toString();
       router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
     }
-    // Runs once (the `restored` guard): restoring is what happens when the page is entered.
-  }, [searchParams, storageKey, router, pathname, enteredByLink, viewKey]);
+    // Restoring is what happens when the page is entered: any other change of the address ends above.
+  }, [searchParams, storageKey, router, pathname, viewKey]);
 
   const applyFilters = (next: ColFilter[]) => {
     setFilters(next);
@@ -518,11 +576,7 @@ export const ShipmentsTable = ({
         ? shipments.filter((s) => (getFieldValue(s, quickColumn) || quickDefault) === quick)
         : shipments;
     if (activeFilters.length === 0) return quickRows;
-    return quickRows.filter((s) =>
-      activeFilters.every((f) =>
-        cellMatchesFilter(cellText(s, f.key, peopleNames), f.key === "status" ? s.status : null, f.value),
-      ),
-    );
+    return quickRows.filter((s) => activeFilters.every((f) => passesFilter(s, f, peopleNames)));
   }, [shipments, activeFilters, quickColumn, quick, peopleNames]);
 
   // Precompute per-row data + whole-row conditional tint once (used by every cell).
@@ -572,7 +626,7 @@ export const ShipmentsTable = ({
           return (
             <ShipmentHoverCard shipment={record} jobNumberColor={cellStyle?.color}>
               <span
-                onClick={() => router.push(detailHref.replace(":id", record.id))}
+                onClick={() => router.push(rowHref(detailHref, record.id, listQuery))}
                 // cf-own-color: the department's colour is the legend's meaning, so a red (OBL waiting)
                 // row doesn't turn it red (mock council S9-3), as the deadline triangle keeps its own (c2).
                 className={`tabular-nums cursor-pointer ${cellLinkClass(cellStyle?.color)} ${cellStyle?.fontWeight ? "" : "font-bold"} ${cellStyle?.color ? "cf-own-color" : ""}`}
@@ -691,7 +745,7 @@ export const ShipmentsTable = ({
           }
           return (
             <button
-              onClick={(e) => { e.stopPropagation(); setInvoicesShipmentId(record.id); }}
+              onClick={(e) => { e.stopPropagation(); setInvoicesShipment(record); }}
               className={`hover:underline bg-transparent border-none p-0 cursor-pointer text-left ${shown ? "text-slate-700" : EMPTY}`}
               style={shown ? textStyle : undefined}
             >
@@ -714,7 +768,8 @@ export const ShipmentsTable = ({
         }
         // Read-only columns (computed, createdBy\u2026) \u2014 plain text.
         if (col.readonly || viewReadonly?.includes(col.key)) {
-          const shown = col.key === "loadType" ? loadTypeLabel(val, record.freightMode) : val;
+          // Dates read as in the editable cells (SH30-4321).
+          const shown = col.key === "loadType" ? loadTypeLabel(val, record.freightMode) : isDateColumn(col.key) ? shownDate(val) : val;
           // One line that fades out at the column's edge, whole on hover, as the editable cells (mock test S21-058).
           // The warehouse's own dates say why they can't be typed, empty ones too, across the cell (WHC-2530).
           const why = WAREHOUSE_DATE_FIELDS.has(col.key) ? WAREHOUSE_DATES_BY_WAREHOUSE : undefined;
@@ -857,7 +912,7 @@ export const ShipmentsTable = ({
     // Each titled column's width can be dragged (not the icon columns). The table is drawn fixed-layout: a dragged
     // column's title still wraps and its cells keep their own look (review of system-22).
     return resizableColumns(cols, { widthOf, resizeProps }, { fixedLayout: true });
-  }, [user, canChangeOffice, visible, leadColumn, viewReadonly, rowInfo, router, updateField, updateShipment, message, unreadBy, detailHref, widthOf, resizeProps]);
+  }, [user, canChangeOffice, visible, leadColumn, viewReadonly, rowInfo, router, updateField, updateShipment, message, unreadBy, detailHref, listQuery, widthOf, resizeProps]);
 
   // The table as wide as its columns' widths together (the dragged ones included), drawn with a fixed
   // layout: each column keeps its width instead of growing with a long customer or port, so the default
@@ -1255,11 +1310,11 @@ export const ShipmentsTable = ({
       </div>
 
       <CommercialInvoicesModal
-        shipment={shipments.find((s) => s.id === invoicesShipmentId) ?? null}
-        onClose={() => setInvoicesShipmentId(null)}
-        onSave={(shipment, commercialInvoices) =>
-          updateShipment({ id: shipment.id, data: { commercialInvoices } }).catch((e) => {
-            toast.error("Could not save the invoices");
+        shipment={shipments.find((s) => s.id === invoicesShipment?.id) ?? invoicesShipment}
+        onClose={() => setInvoicesShipment(null)}
+        onSave={(shipment, commercialInvoices, expectedCommercialInvoices) =>
+          updateShipment({ id: shipment.id, data: { commercialInvoices, expectedCommercialInvoices } }).catch((e) => {
+            toast.error(`Could not save the invoices: ${apiErrorMessage(e)}`);
             throw e;
           })
         }

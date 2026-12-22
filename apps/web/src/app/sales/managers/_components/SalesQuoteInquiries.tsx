@@ -178,7 +178,7 @@ export function SalesQuoteInquiries({ mode }: { mode: SalesCockpitMode }) {
                           </div>
                         )}
                       </td>
-                      <td className={`${CELL} max-w-[300px]`}>
+                      <td className={`${CELL} max-w-[300px] break-words`}>
                         <div className="font-semibold text-slate-900">{i.reason}</div>
                         {i.note && <div className="whitespace-pre-wrap">{i.note}</div>}
                         {(i.competitorPrice || i.volume) && (
@@ -224,7 +224,7 @@ export function SalesQuoteInquiries({ mode }: { mode: SalesCockpitMode }) {
                               {i.selfDecision ? " · self-decision" : ""}
                               {i.answerSeenAt ? " · seen by Sales" : ""}
                             </div>
-                            {i.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap">{i.comment}</div>}
+                            {i.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap break-words">{i.comment}</div>}
                           </div>
                         )}
                       </td>

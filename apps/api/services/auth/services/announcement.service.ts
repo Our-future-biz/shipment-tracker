@@ -1,5 +1,6 @@
 import { APIError } from "encore.dev/api";
 import { isAdminLevel } from "../../../lib/rbac";
+import { assertMaxChars } from "../../../lib/textLength";
 import { announcementRepository } from "../repositories/announcement.repository";
 import { announcementAttachmentRepository } from "../repositories/announcementAttachment.repository";
 import { departmentRepository, branchRepository, countryRepository } from "../repositories/orgUnit.repository";
@@ -173,6 +174,8 @@ class AnnouncementService {
 
   // Returns the new post's id and whom it went to, worded as on the board.
   async create(actor: Actor, input: AnnouncementInput): Promise<{ id: string; target: string }> {
+    assertMaxChars(input.title, 200, "The title");
+    assertMaxChars(input.body, 20000, "The text");
     const title = checkTitle(input.title);
     const { label, ...columns } = await this.#resolveTarget(actor.companyID, input);
     const row = await announcementRepository.createForCompany(actor.companyID, {
@@ -186,6 +189,8 @@ class AnnouncementService {
   }
 
   async update(actor: Actor, id: string, patch: AnnouncementPatch): Promise<void> {
+    assertMaxChars(patch.title, 200, "The title");
+    assertMaxChars(patch.body, 20000, "The text");
     await this.#editable(actor, id);
     const changes: AnnouncementPatch = {};
     if (patch.title !== undefined) changes.title = checkTitle(patch.title);

@@ -108,8 +108,8 @@ Why each topic exists (who subscribes now is in the [inventory](inventory.md#pub
 |---|---|---|
 | `shipment-deleted` | shipments (through its outbox) | services that keep rows for a shipment retire them |
 | `shipment-parties-changed` | shipments | the gate record copies the Customer and Customer's PIC |
-| `customer-changed` | customers (directly, no outbox) | rewrite copied customer names |
-| `contact-changed` | customers (directly, no outbox) | rewrite copied contact names |
+| `customer-changed` | customers (through its outbox) | rewrite copied customer names |
+| `contact-changed` | customers (through its outbox) | rewrite copied contact names |
 | `quote-renamed` | quotes (through its outbox) | move copies of a quote reference to the new one |
 | `warehouse-gate-stamped` | warehouse (through its outbox) | move LTL consignments on gate-in/gate-out |
 
@@ -138,6 +138,7 @@ When a change must reach a topic or another service even if that is down right n
 |---|---|---|
 | `shipment_event_outbox` | `shipment-deleted` events | `shipments-event-outbox` |
 | `quote_event_outbox` | `quote-renamed` events | `quotes-event-outbox` |
+| `customer_event_outbox` | `customer-changed` and `contact-changed` events | `customers-event-outbox` |
 | `warehouse_gate_event_outbox` | `warehouse-gate-stamped` events | `warehouse-shipment-outbox` (the same run delivers both) |
 | `warehouse_shipment_outbox` | gate dates written to the shipment | `warehouse-shipment-outbox` |
 | `shipment_push_outbox` | a job's changes passed on to Trucking and the warehouse gate records, and a new customer to Invoicing's billing currency | `shipments-push-outbox` |
@@ -156,7 +157,7 @@ The shared pieces are in `apps/api/lib/outbox/`:
 
 Cron jobs do not fire under `encore run`, so each outbox service also starts a minute timer locally (`startShipmentEventTimer`, `startQuoteEventTimer`, …). In the cloud both run, and `SKIP LOCKED` keeps them from taking the same row.
 
-Not every publish goes through an outbox: customers publishes `customer-changed` and `contact-changed` directly after the write, and shipments publishes `shipment-parties-changed` directly.
+Not every publish goes through an outbox: shipments publishes `shipment-parties-changed` directly after the write.
 
 ---
 

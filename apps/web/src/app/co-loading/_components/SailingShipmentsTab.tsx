@@ -833,7 +833,7 @@ function LinkSailingShipmentsModal({
               </p>
             ),
         )}
-        <div className="max-h-[420px] overflow-auto scroll-pt-9 rounded-lg border border-slate-200">
+        <div className="relative max-h-[420px] overflow-auto scroll-pt-9 rounded-lg border border-slate-200">
           <table className="w-full min-w-[800px] table-fixed border-separate border-spacing-0">
             <thead>
               <tr>

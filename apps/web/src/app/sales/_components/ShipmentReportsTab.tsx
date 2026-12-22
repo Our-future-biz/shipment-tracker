@@ -5,6 +5,7 @@ import { Alert, Button, DatePicker, Input, Tooltip } from "antd";
 import { SearchOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import dayjs from "dayjs";
+import { apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import { formatDate, todayIso } from "@/lib/date";
 import { useJobProfitReport } from "@/hooks/useJobProfitReport";
 import { fmtMoney } from "@/lib/money";
@@ -27,7 +28,9 @@ const tone = (v: number) => (v >= 0 ? "text-emerald-600" : "text-red-600");
 // Job profit from Costs Breakdown, in CZK at each month's fixed ČNB average (mean of the
 // month's fixing days, without the ROE %). A job falls in the month of its ATA (import) /
 // ATD (export); until then of its ETA / ETD, marked provisional. A road job falls in the month it was
-// delivered; until then of its planned delivery date, marked provisional.
+// delivered; until then of its planned delivery date, marked provisional. The server gives a manager every
+// job and Sales their own, and refuses anybody else. A cancelled job stays in the list with what was really
+// invoiced and paid on it, and is in no number of jobs.
 export function ShipmentReportsTab() {
   // The default range (this year to this month) is read from the browser's clock after mount,
   // so a page rendered on the server (possibly in another month) can't disagree with it.
@@ -39,7 +42,7 @@ export function ShipmentReportsTab() {
     setRange((r) => r ?? [`${thisMonth.slice(0, 4)}-01`, thisMonth]);
   }, []);
 
-  const { data, isError, isLoading, refetch } = useJobProfitReport(range);
+  const { data, error, isError, isLoading, refetch } = useJobProfitReport(range);
 
   const rows = useMemo<Row[]>(() => {
     const term = search.trim().toLowerCase();
@@ -52,12 +55,14 @@ export function ShipmentReportsTab() {
     let revenue = 0;
     let profit = 0;
     let provisional = 0;
+    let cancelled = 0;
     for (const r of rows) {
       revenue += r.revenueCzk;
       profit += r.profitCzk;
-      if (r.provisional) provisional += 1;
+      if (r.cancelled) cancelled += 1;
+      else if (r.provisional) provisional += 1;
     }
-    return { count: rows.length, revenue, profit, provisional, margin: revenue ? Math.round((profit / revenue) * 100) : 0 };
+    return { count: rows.length - cancelled, revenue, profit, provisional, cancelled, margin: revenue ? Math.round((profit / revenue) * 100) : 0 };
   }, [rows]);
 
   const unconverted = useMemo(() => [...new Set(rows.flatMap((r) => r.unconverted))].sort(), [rows]);
@@ -133,6 +138,11 @@ export function ShipmentReportsTab() {
     },
   ];
 
+  // Whose report it is not for is told so, not offered a Retry.
+  if (!data && isAPIError(error) && error.code === ErrCode.PermissionDenied) {
+    return <Alert type="info" showIcon message={apiErrorMessage(error)} />;
+  }
+
   return (
     <div>
       {/* The figures only once the report is here: while it loads, or when it could not be read,
@@ -177,8 +187,10 @@ export function ShipmentReportsTab() {
           className="max-w-xs"
         />
         <span className="text-[13px] text-slate-500">
+          {data?.scope === "own" && "Only the jobs you are the Sales Person of · "}
           CZK at each month&apos;s ČNB average (fixing days, no ROE %) · by ATA (import) / ATD (export)
           {totals.provisional > 0 && ` · ${totals.provisional} provisional (no ATA / ATD or delivery yet)`}
+          {totals.cancelled > 0 && ` · ${totals.cancelled} cancelled: only invoiced revenue and real costs count, and not in Jobs`}
           {data?.undated ? ` · ${data.undated} job${data.undated === 1 ? "" : "s"} without any date not shown` : ""}
         </span>
       </div>

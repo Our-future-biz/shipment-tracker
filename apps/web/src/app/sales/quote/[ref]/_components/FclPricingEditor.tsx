@@ -74,7 +74,7 @@ export function FclPricingEditor({ quote, sheet, live, onChange, lineTag, lineAc
           onAdd={() => addCharge(block)}
           onPatchLine={patchLine}
           onChooseService={(i, code) => patchLine(i, serviceChange(lines[i]!, code).line)}
-          onRate={(i, rate) => change(lines.map((l, j) => (j === i ? withRate(l, rate, basisUnits(quote, l.basis, l.containerType)) : l)))}
+          onRate={(i, rate) => change(lines.map((l, j) => (j === i ? withRate(l, rate, basisUnits(quote, l.basis, l.containerType, l.containerLines)) : l)))}
           onRemove={(i) => change(lines.filter((_, j) => j !== i))}
           onEditPerCharge={() => setPerCharge(block)}
           lineTag={lineTag}

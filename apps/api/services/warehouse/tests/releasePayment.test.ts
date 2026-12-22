@@ -18,7 +18,6 @@ import {
   gateReleaseVerdict,
   giveBackPass,
   HELD_UNCHECKED,
-  isPrepaymentTerms,
   isUncheckedPayload,
   overrideOfPayload,
   overrideOutboxPayload,
@@ -310,13 +309,6 @@ describe("a job Shipments released first (Y6)", () => {
 });
 
 describe("the stop when Invoicing can't be asked (P17)", () => {
-  it("reads prepayment terms as Invoicing does", () => {
-    expect(isPrepaymentTerms("Prepayment")).toBe(true);
-    expect(isPrepaymentTerms("100% PREPAYMENT before release")).toBe(true);
-    expect(isPrepaymentTerms("14 days")).toBe(false);
-    expect(isPrepaymentTerms(null)).toBe(false);
-  });
-
   it("goes by the customer's terms in the Customer Database: a customer not on prepayment is never stopped, one on prepayment is, and a read that fails refuses", async () => {
     releaseChecks.set("job-a", new Error("invoicing down"));
     releaseChecks.set("job-b", new Error("invoicing down"));
@@ -400,6 +392,9 @@ describe("a prepayment customer's job with nothing priced", () => {
       expect(gateOverrideEvent((let_out.verdict as { override: GateReleaseOverride }).override, "2026-11-26T08:00:00.000Z", "Max").label).toBe(
         "WH release on prepayment (nothing priced) - reason: Agreed with the customer by phone",
       );
+      // An approved request lets it through as a manager's own reason does, and the record's line says the same.
+      const approved = gatePassOverride(let_out.check, { requestId: "req-1", reason: "Asked by Jan Novák: urgent", usedAt: "2026-11-26T08:00:00.000Z" });
+      expect(gateOverrideEvent(approved, "2026-11-26T08:00:00.000Z", "Max").label).toBe("WH release on prepayment (nothing priced) - reason: Asked by Jan Novák: urgent");
     } finally {
       releaseChecks.delete("job-f8");
       customerTermsOf.delete("job-f8");

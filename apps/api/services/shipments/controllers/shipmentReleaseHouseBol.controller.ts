@@ -9,8 +9,9 @@ interface ReleaseHouseBolRequest {
   /**
    * A manager's reason (at least 3 characters) to release a job on prepayment that is not paid - or whose payment
    * could not be checked (lib/prepaymentStop). Recorded with the release; not needed, and not recorded, otherwise.
+   * At most 500 characters (the service says so): MaxLen counts bytes, and a Czech letter takes two.
    */
-  paymentOverrideReason?: string & MaxLen<500>;
+  paymentOverrideReason?: string & MaxLen<2000>;
 }
 
 interface ReleaseHouseBolResponse {

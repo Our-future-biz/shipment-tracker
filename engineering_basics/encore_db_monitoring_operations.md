@@ -69,6 +69,7 @@ Cron jobs are declared with `new CronJob(...)` from `encore.dev/cron`. Their sch
 | `shipments-event-outbox` | shipments | every 1 min | Publishes shipment-deleted events not yet published | Timer |
 | `shipments-quote-links-reconcile` | shipments | every 1 h | Repairs links between sales quotes and shipments | None: `POST /shipment-quote-links/sync`, or the Shipments list starts it |
 | `quotes-event-outbox` | quotes | every 1 min | Publishes quote-renamed events not yet published | Timer |
+| `customers-event-outbox` | customers | every 1 min | Publishes customer-changed and contact-changed events not yet published | Timer |
 | `quotes-tariff-check` | quotes | `0 2 * * *` (02:00 UTC) | Checks the tariffs of quotes not yet sent | Timer, 03:00 Prague |
 | `fx-cnb-import` | fx | `0,30 13-15 * * 1-5` | ČNB pull at 15:00, 15:30 and 16:00 Prague time (the code picks the slot that is due) | Timer |
 | `trucking-shipment-outbox` | trucking | every 1 min | Sends what consignments and trips owe their jobs, with retries | Timer |
@@ -98,6 +99,7 @@ Cron jobs are declared with `new CronJob(...)` from `encore.dev/cron`. Their sch
   |---|---|
   | `shipments` | `shipment_event_outbox`, `shipment_push_outbox` |
   | `quotes` | `quote_event_outbox` |
+  | `customers` | `customer_event_outbox` |
   | `trucking` | `trucking_outbox` |
   | `warehouse` | `warehouse_shipment_outbox`, `warehouse_gate_event_outbox` |
   | `invoicing` | `invoice_followup_outbox` |

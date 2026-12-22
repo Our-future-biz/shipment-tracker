@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLEARABLE_DROPDOWNS, cellMatchesFilter, COLUMN_MAP, computeDimensionTotals, dateTimeUpdate, getRowConditionalStyle, gridFilterOptions, incotermOptionsFor, joinDateTime, splitDateTime, summarizeDimensions, waitsForOriginalBl, getComputedValue, getCellConditionalStyle } from "./columnConfig";
+import { CLEARABLE_DROPDOWNS, cellMatchesFilter, COLUMN_MAP, computeDimensionTotals, dateTimeUpdate, getRowConditionalStyle, gridFilterOptions, incotermOptionsFor, joinDateTime, shownDate, splitDateTime, summarizeDimensions, waitsForOriginalBl, getComputedValue, getCellConditionalStyle } from "./columnConfig";
 
 describe("summarizeDimensions", () => {
   it("writes each line in the unit it was typed in", () => {
@@ -44,6 +44,12 @@ describe("date + time columns", () => {
     expect(splitDateTime("2026-11-20 12:00")).toEqual({ date: "2026-11-20", time: "12:00" });
     expect(splitDateTime("2026-11-20")).toEqual({ date: "2026-11-20", time: "" });
     expect(splitDateTime("")).toEqual({ date: "", time: "" });
+  });
+
+  it("read as DD.MM.YYYY, a kept time after the date (SH30-4321)", () => {
+    expect(shownDate("2026-12-22")).toBe("22.12.2026");
+    expect(shownDate("2026-11-20 12:00")).toBe("20.11.2026 12:00");
+    expect(shownDate("")).toBe("");
   });
 
   it("save the date and the time to their own fields", () => {
@@ -163,6 +169,13 @@ describe("cellMatchesFilter (SHP-0099)", () => {
     expect(cellMatchesFilter("Billing", "Billing [EXP]", "Billing [EXP]")).toBe(true);
     expect(cellMatchesFilter("Billing", "Billing [IMP]", "Billing [EXP]")).toBe(false);
     expect(cellMatchesFilter("Billing", "Billing [IMP]", "billing")).toBe(true);
+  });
+
+  it("finds a date as its cell shows it, a part of it too, and as it is stored", () => {
+    const date = "2026-12-22";
+    for (const typed of ["22.12.2026", "22.12.", "12.2026", "2026-12", "2026-12-22"]) expect(cellMatchesFilter(shownDate(date), date, typed)).toBe(true);
+    expect(cellMatchesFilter(shownDate(date), date, "23.12.2026")).toBe(false);
+    expect(cellMatchesFilter(shownDate(""), "", "22.12.2026")).toBe(false);
   });
 
   it("matches the shown text alone when there is no stored value", () => {

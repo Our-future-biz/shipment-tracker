@@ -10,10 +10,11 @@ interface SupplierApprovalListResponse {
 }
 
 // Sales → Managers → Company approval, and the bell: a manager is told what waits, the one who asked the answer.
+// Everyone else gets of a colleague's request only where the company stands, as a quote's supplier fields need it.
 export const supplierApprovalList = api(
   { expose: true, auth: true, method: "GET", path: "/customers/supplier-approvals" },
   async (): Promise<SupplierApprovalListResponse> => {
-    return { approvals: await supplierApprovalService.list(getAuthData()!.companyID) };
+    return { approvals: await supplierApprovalService.listFor(getAuthData()!) };
   },
 );
 
@@ -21,7 +22,7 @@ interface SupplierApprovalDecideRequest {
   id: string;
   decision: "approve" | "decline";
   /** Why it is declined (needed), or a note with an approval. */
-  comment?: string & MaxLen<500>;
+  comment?: string & MaxLen<2000>; // bytes; the service counts the characters
 }
 
 interface SupplierApprovalDecideResponse {

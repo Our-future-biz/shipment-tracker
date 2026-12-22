@@ -3,6 +3,7 @@ import { invoiceProfileRepository } from "../repositories/invoiceProfile.reposit
 import { missingForIssue, normaliseProfile, validateProfile, type InvoiceProfileInput } from "../lib/invoiceProfile";
 import type { InvoiceProfileItem } from "../interfaces/interfaces";
 import { assertCzechPhone } from "../../../lib/phone";
+import { assertMaxChars } from "../../../lib/textLength";
 
 /** What a company that has not filled in its issuer details yet sees. */
 const EMPTY: InvoiceProfileInput = normaliseProfile({
@@ -21,6 +22,7 @@ class InvoiceProfileService {
 
   /** Saves the issuer details; IČO / DIČ / IBAN checks and the rest are in lib/invoiceProfile. */
   async save(companyId: string, input: InvoiceProfileInput): Promise<InvoiceProfileItem> {
+    assertMaxChars(input.footerNote, 1000, "The footer note");
     const profile = normaliseProfile(input);
     assertCzechPhone(profile.phone);
     const errors = validateProfile(profile);

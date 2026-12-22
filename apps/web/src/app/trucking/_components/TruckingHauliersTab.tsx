@@ -10,6 +10,7 @@ import { Tooltip } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
+import { LoadFailed } from "@/components/LoadFailed";
 import { AddCustomerModal } from "@/app/customers/_components/AddCustomerModal";
 import { useCustomers } from "@/hooks/useCustomers";
 import { truckingKeys } from "@/hooks/truckingKeys";
@@ -109,7 +110,7 @@ export const TruckingHauliersTab = () => {
   const { user } = useAuth();
   // The server lets only a manager add a supplier (assertMayGiveRoles), so a plain user is told why up front.
   const addReason = managerOnlyReason(user, "add a haulier");
-  const { hauliers, isLoading } = useHauliers();
+  const { hauliers, isLoading, loadError, reload } = useHauliers();
   const { settings } = useTruckingSettings();
   // Only the create call: the dialog needs no customer list.
   const { createCustomer, createManualCustomer, isCreating } = useCustomers({}, { enabled: false });
@@ -168,7 +169,7 @@ export const TruckingHauliersTab = () => {
         onRowClick={(h) => router.push(haulierHref(h.customerId))}
         storageKey="trucking:hauliers:v1"
         exportFilePrefix="hauliers"
-        emptyText={isLoading ? LOADING_TEXT : hauliers.length ? "No hauliers match this filter." : "No hauliers yet. Add one, or give a company the Haulier role in the Customer Database."}
+        emptyText={isLoading ? LOADING_TEXT : loadError ? <LoadFailed what="the hauliers" error={loadError} onRetry={reload} /> : hauliers.length ? "No hauliers match this filter." : "No hauliers yet. Add one, or give a company the Haulier role in the Customer Database."}
         resetKey={`${activeStatus ?? ""}|${activeChip?.id ?? ""}`}
         actions={
           <Tooltip title={addReason || "Adds a company to the Customer Database with the Haulier role. A company already there gets the Haulier role in the CRM card of its Customer Database page."}>

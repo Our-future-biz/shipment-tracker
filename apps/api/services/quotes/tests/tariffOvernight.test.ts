@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   actionForLapsed,
   applyTariffActions,
+  cargoLinesOf,
   offersRequestOf,
   roadActionFor,
   roadPricingOf,
@@ -260,6 +261,23 @@ describe("what the tariffs are asked", () => {
     });
   });
 
+  it("is only the containers a line was picked for, when they are not all of their type", () => {
+    const ref = "ocean:v1:r1";
+    const freight = { basis: "container", tariffRef: ref, containerLines: ["b"] };
+    const two = { ...quote, containers: [{ type: "40' DC", qty: 2, id: "a" }, { type: "40' DC", qty: 1, id: "b" }], buyingLines: [freight, { basis: "lumpsum", tariffRef: ref }] };
+    expect(cargoLinesOf(two, ref)).toEqual([1]);
+    expect(offersRequestOf("ocean", two, "2026-11-09", cargoLinesOf(two, ref))).toMatchObject({ ocean: { containers: [{ type: "40' DC", qty: 1 }] } });
+    // Picked before a line kept its containers: all of them.
+    expect(cargoLinesOf({ ...two, buyingLines: [{ ...freight, containerLines: undefined }] }, ref)).toBeNull();
+    // One type whole, another in part: those boxes, not the ones another tariff charges.
+    const split = {
+      ...quote,
+      containers: [{ type: "20' DC", qty: 1 }, { type: "40' HC", qty: 2, id: "a" }, { type: "40' HC", qty: 1, id: "b" }],
+      buyingLines: [{ basis: "container", tariffRef: ref, containerType: "20' DC" }, { basis: "container", tariffRef: ref, containerType: "40' HC", containerLines: ["a"] }],
+    };
+    expect(offersRequestOf("ocean", split, "2026-11-09", cargoLinesOf(split, ref))).toMatchObject({ ocean: { containers: [{ type: "20' DC", qty: 1 }, { type: "40' HC", qty: 2 }] } });
+  });
+
   it("is nothing without a Trade Direction or containers", () => {
     expect(offersRequestOf("ocean", { ...quote, direction: undefined }, "2026-11-09")).toBeNull();
     expect(offersRequestOf("rail", { ...quote, containers: [] }, "2026-11-09")).toBeNull();
@@ -293,8 +311,8 @@ describe("a road quote", () => {
     sell: sellSide,
     buy: { ...buySide, ...haulier },
     buyLines: [
-      { type: "Road freight", chargeCode: "road_freight", description: "Freight", supplier: haulier.haulierName, supplierCustomerId: haulier.haulierCustomerId, currency: "CZK", amount: buySide.total - 200, qty: 1, unit: "shipment", unitPrice: buySide.total - 200, tariffRef: `trucking:${buySide.tariffVersionId}:EXPRESS` },
-      { type: "Road freight", chargeCode: "road_freight", description: "Fuel surcharge", supplier: haulier.haulierName, supplierCustomerId: haulier.haulierCustomerId, currency: "CZK", amount: 200, qty: 1, unit: "shipment", unitPrice: 200, tariffRef: `trucking:${buySide.tariffVersionId}:EXPRESS` },
+      { type: "Road freight", chargeCode: "road_freight", description: "Freight", supplier: haulier.haulierName, supplierCustomerId: haulier.haulierCustomerId, currency: "CZK", amount: buySide.total - 200, qty: 1, unit: "shipment", unitPrice: buySide.total - 200, tariffRef: `trucking:${buySide.tariffVersionId}:EXPRESS`, pairId: "road:FREIGHT" },
+      { type: "Road freight", chargeCode: "road_freight", description: "Fuel surcharge", supplier: haulier.haulierName, supplierCustomerId: haulier.haulierCustomerId, currency: "CZK", amount: 200, qty: 1, unit: "shipment", unitPrice: 200, tariffRef: `trucking:${buySide.tariffVersionId}:EXPRESS`, pairId: "road:FUEL" },
     ],
   });
 

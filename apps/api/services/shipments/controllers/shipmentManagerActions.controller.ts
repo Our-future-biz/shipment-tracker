@@ -18,8 +18,8 @@ interface ShipmentHandOverRequest {
   handledBy?: string & MaxLen<320>;
   /** The new Holiday Cover: the e-mail of a user of the company, or "" to clear it. Left out, it stays as it is. */
   holidayCover?: string & MaxLen<320>;
-  /** Why (at least 3 characters): kept in each job's history. */
-  reason: string & MaxLen<500>;
+  /** Why (3 to 500 characters, the service says so: MaxLen counts bytes, and a Czech letter takes two): kept in each job's history. */
+  reason: string & MaxLen<2000>;
   /**
    * What the dialog's preview showed for each job, by shipment id (mock test S20-123). A job whose Handled By /
    * Holiday Cover (whichever the hand-over writes) is no longer so is left as it is, in `skipped` with "Changed
@@ -76,8 +76,8 @@ export const shipmentHandOverJobs = api(
 
 interface ShipmentNudgeRequest {
   shipmentId: string;
-  /** The to-do's title. */
-  text: string & MaxLen<300>;
+  /** The to-do's title (at most 300 characters, the service says so: MaxLen counts bytes). */
+  text: string & MaxLen<1200>;
   /** By when: YYYY-MM-DD, today or later. */
   dueDate: string & MaxLen<10>;
 }

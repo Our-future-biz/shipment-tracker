@@ -1,6 +1,7 @@
 import { and, eq, asc, inArray, isNull, ne } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
+import { oweContactsChanged } from "./customerEventOutbox.repository";
 import { contactTable, type ContactRecord, type NewContactRecord } from "../schemas/contact.schema";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -57,7 +58,7 @@ class ContactRepository extends TenantRepository<typeof contactTable> {
   /**
    * An edit of a live contact of the customer; null when there is none. Made the main one, the
    * customer's other main contact stops being it in the same transaction. The contact is locked
-   * first, so one deleted meanwhile changes nobody else.
+   * first, so one deleted meanwhile changes nobody else. The edit's contact-changed event is owed with it.
    */
   async updateInCustomer(id: string, companyId: string, customerId: string, patch: ContactPatch): Promise<ContactRecord | null> {
     return this.db.transaction(async (tx) => {
@@ -66,16 +67,23 @@ class ContactRepository extends TenantRepository<typeof contactTable> {
       if (!found) return null;
       if (patch.isMain) await clearMain(tx, customerId, companyId, id);
       const [row] = await tx.update(contactTable).set({ ...patch, updatedAt: new Date() }).where(live).returning();
+      if (row) await oweContactsChanged(tx, [row], false);
       return row ?? null;
     });
   }
 
-  /** The contacts hidden together with their customer (the same deleted_at as the customer's). */
-  async hiddenWithCustomer(companyId: string, customerId: string, deletedAt: Date) {
-    return this.db
-      .select()
-      .from(contactTable)
-      .where(and(eq(contactTable.companyId, companyId), eq(contactTable.customerId, customerId), eq(contactTable.deletedAt, deletedAt)));
+  /** Hides a live contact, with the event of its delete: the name, e-mail and phone it had. */
+  override async softDeleteForCompany(id: string, companyId: string): Promise<ContactRecord | null> {
+    return this.db.transaction(async (tx) => {
+      const now = new Date();
+      const [row] = await tx
+        .update(contactTable)
+        .set({ deletedAt: now, updatedAt: now })
+        .where(and(eq(contactTable.id, id), eq(contactTable.companyId, companyId), isNull(contactTable.deletedAt)))
+        .returning();
+      if (row) await oweContactsChanged(tx, [row], true);
+      return row ?? null;
+    });
   }
 
   /** Live contacts of the company's customers among `customerIds`, oldest first. */

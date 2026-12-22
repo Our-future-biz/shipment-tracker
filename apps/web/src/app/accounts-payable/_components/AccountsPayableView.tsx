@@ -175,7 +175,7 @@ export function AccountsPayableView() {
         <div className={KPI_GRID_CLASS}>
           <KpiTile
             label="To pay"
-            value={totals ? <Amounts list={totals.toPay} /> : "—"}
+            value={totals ? (totals.toPay.length ? <Amounts list={totals.toPay} /> : "0") : "—"}
             hint={hints?.toPay}
             onClick={() => setTab("to_pay")}
           />
@@ -198,7 +198,7 @@ export function AccountsPayableView() {
           />
           <KpiTile
             label="Expected"
-            value={totals ? <Amounts list={totals.expected} /> : "—"}
+            value={totals ? (totals.expected.length ? <Amounts list={totals.expected} /> : "0") : "—"}
             hint={
               counts
                 ? `${counts.expected} estimates, no invoice yet${data?.expected.some((e) => e.fromTrucking) ? "; Trucking's are accrued in Trucking → Month-end, not in this total" : ""}`

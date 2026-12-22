@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ConfigProvider, InputNumber } from "antd";
 import { ConfirmModal } from "@/components/ConfirmModal";
-import { fmtMoney, money, moneyInputParser } from "@/lib/money";
+import { fmtMoney, money, moneyInputParser, round2 } from "@/lib/money";
 
 interface LockedAmountInputProps {
   value: number;
@@ -17,6 +17,9 @@ interface LockedAmountInputProps {
   // (User Council S20: every change of a draft's amount asked): it opens as a 0.00 does.
   askFirst?: boolean;
 }
+
+/** The amount an edit ends with: in cents, as the field shows it - 0.004 typed is 0 (SA30-2176) - and one left alone as it was. */
+export const committedAmount = (typed: number, before: number): number => (typed === before ? before : round2(typed));
 
 // An amount that a stray click and typing cannot change. Locked, it is shown, not an input; a
 // double-click (or Enter, Tab to a 0.00, or a figure typed after Tab) puts a fresh input there,
@@ -98,7 +101,7 @@ export function LockedAmountInput({ value, onChange, "aria-label": label, curren
         }}
         onBlur={() => {
           setEditing(false);
-          if (!cancelled.current) onCommit?.(typed.current, before.current);
+          if (!cancelled.current) onCommit?.(committedAmount(typed.current, before.current), before.current);
         }}
       />
     );

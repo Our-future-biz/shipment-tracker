@@ -87,6 +87,7 @@ import { isManager, userName } from "./users";
 import { syncStockForMovement } from "./warehouseStockSync";
 import { COUNT_VOIDED } from "./warehouseStockPlan";
 import { isUniqueViolation } from "../../../lib/db/errors";
+import { assertMaxChars } from "../../../lib/textLength";
 import { CONTAINER_GATE_OUT_STAMP, TALLY_STAMP, conditionNotGood, countedText, damageNotice } from "./positionReceipt";
 
 // One container, many positions (houses): the stuffing plan of an export container and the
@@ -907,6 +908,7 @@ class ContainerService {
    * stripping starts; a manager clears a wrong one (voidCustomsUnload) while stripping has not begun.
    */
   async recordCustomsUnload(id: string, companyId: string, userId: string, input: CustomsUnloadInput): Promise<WarehouseContainerItem> {
+    assertMaxChars(input.note, 500, "The note");
     const by = await userName(userId);
     const at = new Date();
     // A box made from a Master Job: the seal on the papers is its line's, as the desk holds it now (Test Council

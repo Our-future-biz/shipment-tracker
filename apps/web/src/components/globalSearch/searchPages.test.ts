@@ -40,6 +40,15 @@ describe("menuPages", () => {
   });
 });
 
+describe("Job Profit in the app's own menu", () => {
+  it("is listed only for those the server shows it to", () => {
+    const listed = (seesJobProfit: boolean) => menuPages(visibleNavItems({ role: "user" }), false, seesJobProfit).map((p) => p.path);
+    expect(listed(true)).toContain("/sales/shipments");
+    expect(listed(false)).not.toContain("/sales/shipments");
+    expect(listed(false)).toContain("/sales/report");
+  });
+});
+
 describe("matchPages", () => {
   const pages = menuPages(items, true);
 

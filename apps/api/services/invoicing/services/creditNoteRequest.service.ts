@@ -3,6 +3,7 @@ import { userEmailOf } from "../../../lib/companyUsers";
 import type { Actor } from "../../../lib/rbac";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import { isUuid } from "../../../lib/uuid";
+import { assertMaxChars } from "../../../lib/textLength";
 import { round2 } from "../lib/invoiceCalc";
 import { partialCreditTotals, planPartialCredit, type AskedLine, type RemainingLine } from "../lib/partialCredit";
 import { answerProblem } from "../lib/sellingAmount";
@@ -93,6 +94,7 @@ class CreditNoteRequestService {
 
   /** Asks a manager to credit the invoice in part; nothing is issued until one approves. */
   async ask(actor: Actor, invoiceId: string, input: { lines: AskedLine[]; reason: string }): Promise<CreditNoteRequestItem> {
+    assertMaxChars(input.reason, 1000, "The reason");
     const reason = (input.reason ?? "").trim();
     if (reason.length < 3) throw APIError.invalidArgument("Give the reason for the credit note");
     const { original, credits, remaining } = await invoiceDocumentService.creditState(invoiceId, actor.companyID);
@@ -148,6 +150,7 @@ class CreditNoteRequestService {
 
   /** A manager's answer: approving issues the credit note, rejecting needs a reason. */
   async answer(actor: Actor, id: string, input: { decision: string; comment?: string }): Promise<CreditNoteRequestItem> {
+    assertMaxChars(input.comment, 1000, "The comment");
     if (!canDecideQuoteInquiry(actor.role)) throw APIError.permissionDenied("Only a manager answers this");
     if (!isUuid(id)) throw notThere();
     const comment = (input.comment ?? "").trim();

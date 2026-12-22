@@ -7,7 +7,9 @@ import { containerType, teuForType } from "@/lib/cargo";
 import { AIR_DIVISOR, chargeableKg, isAirFreight } from "@/lib/chargeBasis";
 import { buyingBasis, withBuyingTerms } from "./costPairs";
 import { businessDay, businessToday, formatDate } from "@/lib/date";
-import { FX_DRAFT_STATUSES, PRICING_CLOSED_STATUSES, PRICING_KEYS, PROTECTED_KEYS, type QuoteStatus } from "./types";
+import { alignIds, mergeLines } from "./rebaseLines";
+import { FX_DRAFT_STATUSES, PRICING_CLOSED_STATUSES, PRICING_KEYS, PROTECTED_KEYS, QUOTE_STATUS_MAP, type QuoteStatus } from "./types";
+import { serviceTypeLabel } from "@/lib/quoteFreightMode";
 
 // A sales quote as the lists, reports and pickers work with it: its document, and next to it what
 // the server keeps and works out about the quote. Those facts are read from here and not from the
@@ -26,6 +28,11 @@ export type SalesQuote = Pick<
   storedStatus: QuoteStatus;
   /** The statuses the quote may be set to now. */
   allowedTransitions: QuoteStatus[];
+  /** Why the quote can't go out now, in the server's words (SalesQuoteItem); null when nothing stops it. Optional: older callers build quotes without them. */
+  sendBlocked?: string | null;
+  /** Whether the signed-in user may change the quote, and why not. */
+  canEdit?: boolean;
+  editBlockedReason?: string;
 };
 
 export function asData(d: unknown): SalesQuoteData {
@@ -76,27 +83,67 @@ function sameValue(a: unknown, b: unknown): boolean {
   return false;
 }
 
+const LIST_LABELS: Readonly<Record<string, string>> = { buyingLines: "Buying", sellingLines: "Selling", containers: "Containers", packages: "Packages" };
+/** A field of the quote's document in words: "customerName" → "customer name". */
+export const fieldLabel = (key: string): string => LIST_LABELS[key] ?? key.replace(/([A-Z])/g, " $1").toLowerCase();
+
 /**
  * The kept-aside changes (`changes`, made against `base`) as they go on top of `latest`, the newer
  * stored version: a list of lines (buying, selling, containers, packages) changed here is re-applied
- * line by line - each line changed here replaces its line of `latest`, every other line stays as
- * `latest` has it - so a line changed only in the other tab (an 11 % profit on the ocean freight)
- * is not put back as this page had it (SAL-0759). That works while the three lists have the same
- * lines; once a line was added or removed on either side, they cannot be matched, and the list
- * goes on as this page had it. Every other key goes on as it was changed here.
+ * line by line (mergeLines) - only the lines changed, added or removed here are, every other line stays
+ * as `latest` has it - so a line changed only in the other tab (an 11 % profit on the ocean freight)
+ * is not put back as this page had it (SAL-0759), nor one a colleague added dropped (SA30-5050).
+ * Every other key goes on as it was changed here. `both` names what the two sides changed
+ * differently, for the user to look at: it is now as this page had it. `kept` names the lines removed
+ * here that stay, as a colleague changed them meanwhile; `twice` those both sides added under one name.
  */
-export function rebaseChanges(base: SalesQuoteData, changes: Partial<SalesQuoteData>, latest: SalesQuoteData): Partial<SalesQuoteData> {
-  const out: Record<string, unknown> = { ...changes };
-  const was = base as Record<string, unknown>;
-  const now = latest as Record<string, unknown>;
-  for (const [key, mine] of Object.entries(changes)) {
-    const before = was[key];
-    const theirs = now[key];
-    if (!Array.isArray(mine) || !Array.isArray(before) || !Array.isArray(theirs)) continue;
-    if (mine.length !== before.length || theirs.length !== before.length) continue;
-    out[key] = mine.map((line, i) => (sameValue(line, before[i]) ? theirs[i] : line));
+export function rebaseChanges(base: SalesQuoteData, changes: Partial<SalesQuoteData>, latest: SalesQuoteData): { patch: Partial<SalesQuoteData>; both: string[]; kept: string[]; twice: string[] } {
+  const patch: Record<string, unknown> = { ...changes };
+  const both: string[] = [];
+  const kept: string[] = [];
+  const twice: string[] = [];
+  // Listed as changed for the order of its keys only: it is as the colleague has it.
+  const stored = base as Record<string, unknown>;
+  for (const key of Object.keys(changes)) if (sameValue(patch[key], stored[key])) delete patch[key];
+  const [was, own, now] = withSameIds(base, patch as Partial<SalesQuoteData>, latest);
+  const listOf = (value: unknown) => (Array.isArray(value) ? (value as unknown[]) : value === undefined || value === null ? [] : null);
+  for (const [key, mine] of Object.entries(own)) {
+    const [before, here, theirs] = [listOf(was[key]), listOf(mine), listOf(now[key])];
+    if (before && here && theirs && [was[key], mine, now[key]].some(Array.isArray)) {
+      const merged = mergeLines(before, here, theirs, sameValue);
+      patch[key] = merged.lines;
+      const named = (name: string) => `${fieldLabel(key)}${name ? ` ${name}` : ""}`;
+      both.push(...merged.both.map(named));
+      kept.push(...merged.kept.map(named));
+      twice.push(...merged.twice.map(named));
+    } else if (!sameValue(now[key], was[key]) && !sameValue(now[key], mine)) {
+      both.push(fieldLabel(key));
+    }
   }
-  return out as Partial<SalesQuoteData>;
+  return { patch: patch as Partial<SalesQuoteData>, both, kept, twice };
+}
+
+// The three versions with one id for each container line and one pairId for each buying line that both
+// sides may have named since (alignIds), and what points at them on this side - the charges priced for
+// some containers (containerLines), the selling lines - pointing at those.
+function withSameIds(base: SalesQuoteData, changes: Partial<SalesQuoteData>, latest: SalesQuoteData): [Record<string, unknown>, Record<string, unknown>, Record<string, unknown>] {
+  const [was, own, now] = [{ ...base }, { ...changes }, { ...latest }];
+  if (Array.isArray(own.containers)) {
+    const one = alignIds(was.containers ?? [], own.containers, now.containers ?? [], "id", sameValue);
+    [was.containers, own.containers, now.containers] = [one.before, one.mine, one.theirs];
+    const pointed = (lines: CostLine[]) =>
+      lines.map((l) => (l.containerLines?.some((id) => one.renamed.has(id)) ? { ...l, containerLines: l.containerLines.map((id) => one.renamed.get(id) ?? id) } : l));
+    if (Array.isArray(own.buyingLines)) own.buyingLines = pointed(own.buyingLines);
+    if (Array.isArray(own.sellingLines)) own.sellingLines = pointed(own.sellingLines);
+  }
+  if (Array.isArray(own.buyingLines)) {
+    const one = alignIds(was.buyingLines ?? [], own.buyingLines, now.buyingLines ?? [], "pairId", sameValue);
+    [was.buyingLines, own.buyingLines, now.buyingLines] = [one.before, one.mine, one.theirs];
+    if (Array.isArray(own.sellingLines)) {
+      own.sellingLines = own.sellingLines.map((l) => (l.pairId && one.renamed.has(l.pairId) ? { ...l, pairId: one.renamed.get(l.pairId)! } : l));
+    }
+  }
+  return [was, own, now] as [Record<string, unknown>, Record<string, unknown>, Record<string, unknown>];
 }
 
 export function toSalesQuote(item: interfaces.SalesQuoteItem): SalesQuote {
@@ -115,6 +162,9 @@ export function toSalesQuote(item: interfaces.SalesQuoteItem): SalesQuote {
     lastContactAt: item.lastContactAt,
     followUpDue: item.followUpDue,
     allowedTransitions: item.allowedTransitions,
+    sendBlocked: item.sendBlocked,
+    canEdit: item.permissions.canEdit,
+    editBlockedReason: item.permissions.editBlockedReason,
     shipmentId: item.shipmentId,
     shipmentJobNumber: item.shipmentJobNumber,
   };
@@ -227,6 +277,33 @@ export function isWonRevision(status: QuoteStatus, data: Partial<SalesQuoteData>
 }
 
 /**
+ * Whether the quote stays as it went out, so the server refuses a save that changes it (its
+ * pricingClosed): sent or decided, by the status as stored, and no revision of a Won quote.
+ */
+export function isClosedQuote(status: QuoteStatus, data: Partial<SalesQuoteData>): boolean {
+  return PRICING_CLOSED_STATUSES.includes(status) && !isWonRevision(status, data);
+}
+
+/**
+ * How a closed quote (isClosedQuote) is changed all the same, by what the server lets it be set to: by its
+ * revision, or - a Lost one, which has none to make - set back to Draft; null when neither can be (a Replaced one).
+ */
+export function closedQuoteWayOut(allowedTransitions: readonly string[]): "revise" | "draft" | null {
+  if (allowedTransitions.includes("revised")) return "revise";
+  return allowedTransitions.includes("draft") ? "draft" : null;
+}
+
+/** Why nothing can be added to the quote picked for it (isClosedQuote), and what to do instead; null while it takes changes. */
+export function closedQuoteText({ quoteNumber, status, storedStatus, data, allowedTransitions }: SalesQuote): string | null {
+  if (!isClosedQuote(storedStatus, data)) return null;
+  if (storedStatus === "replaced" && data.replacedBy) return `${quoteNumber} was replaced by its revision ${data.replacedBy}: pick that one.`;
+  const closed = `${quoteNumber} is ${QUOTE_STATUS_MAP[status]?.label ?? status}: it stays as it is.`;
+  const wayOut = closedQuoteWayOut(allowedTransitions);
+  if (wayOut === "revise") return `${closed} Revise it on its page, then pick the revision here.`;
+  return wayOut === "draft" ? `${closed} Set it back to Draft on its page to add to it.` : closed;
+}
+
+/**
  * The draft after the server answered with the stored quote: the keys only the server writes are
  * taken from it and, for a quote whose prices are closed (PRICING_CLOSED_STATUSES), so are the
  * prices - the server keeps those as stored on every save, and the page shows what is stored.
@@ -239,7 +316,7 @@ export function followStored(draft: Partial<SalesQuoteData>, stored: SalesQuoteD
   for (const key of PROTECTED_KEYS) {
     if (key in data) next[key] = data[key];
   }
-  if (PRICING_CLOSED_STATUSES.includes(status) && !isWonRevision(status, stored)) {
+  if (isClosedQuote(status, stored)) {
     for (const key of PRICING_KEYS) {
       if (key in data) next[key] = data[key];
       else delete next[key];
@@ -412,23 +489,42 @@ export const perBasisText = (basis: ChargeBasis | undefined): string =>
 /**
  * The containers a line charged per container is counted by: those of a full-container quote, of
  * one type when `type` is given ("40' HC"; an old "40' GP" is a 40' DC). A quote of another mode
- * has none, even with the container lines it kept from an earlier mode.
+ * has none, even with the container lines it kept from an earlier mode. `only`: a line priced for some
+ * of the type's container lines counts the boxes of those (CostLine.containerLines).
  */
-export function quoteContainerCount(data: SalesQuoteData, type?: string): number {
+export function quoteContainerCount(data: SalesQuoteData, type?: string, only?: readonly string[]): number {
   if (!isContainerQuote(data)) return 0;
   if (!type) return computeCargo(data).totalContainers;
   const wanted = containerType(type);
-  return (data.containers ?? []).reduce((sum, c) => sum + (containerType(c.type) === wanted ? Number(c.qty) || 0 : 0), 0);
+  const counted = (c: QuoteContainerLine) => containerType(c.type) === wanted && (!only || (!!c.id && only.includes(c.id)));
+  return (data.containers ?? []).reduce((sum, c) => sum + (counted(c) ? Number(c.qty) || 0 : 0), 0);
 }
 
 /**
- * The units a line of this basis is counted in on this quote: its weight / measure, its chargeable
+ * The units a line of this basis is counted in on this quote: its weight / measure (on Sea LCL 1 at least), its chargeable
  * weight in kg (the figure Cargo details shows), or its containers - those of its container type,
- * when it has one.
+ * when it has one, and of its own container lines, when it is priced for those only.
  */
-export function basisUnits(data: SalesQuoteData, basis: ChargeBasis | undefined, type?: string): number {
-  if (basis === "container") return quoteContainerCount(data, type);
-  return basis === "kg" ? computeCargo(data).chargeableWeight : computeCargo(data).weightMeasure;
+export function basisUnits(data: SalesQuoteData, basis: ChargeBasis | undefined, type?: string, only?: readonly string[]): number {
+  if (basis === "container") return quoteContainerCount(data, type, only);
+  return basis === "kg" ? computeCargo(data).chargeableWeight : chargedWm(data);
+}
+
+/** The least W/M a Sea LCL shipment is charged for, as groupage is: 0.2 W/M pays for 1 (SA30-1959). */
+export const MIN_LCL_WM = 1;
+
+// The W/M a line per W/M is charged for: the cargo's, but on Sea LCL at least MIN_LCL_WM. None while it is not known.
+function chargedWm(data: SalesQuoteData): number {
+  const wm = computeCargo(data).weightMeasure;
+  return data.serviceType === "Sea LCL" && wm > 0 ? Math.max(wm, MIN_LCL_WM) : wm;
+}
+
+/**
+ * Whether a line per W/M is charged the minimum, not the cargo's own W/M: said beside it in Pricing and
+ * on the customer's document. A line sent before the minimum was charged keeps its smaller quantity.
+ */
+export function chargesMinimumWm(line: CostLine, data: SalesQuoteData): boolean {
+  return line.basis === "wm" && Number(line.qty) === MIN_LCL_WM && data.serviceType === "Sea LCL" && computeCargo(data).weightMeasure < MIN_LCL_WM;
 }
 
 /**
@@ -437,12 +533,12 @@ export function basisUnits(data: SalesQuoteData, basis: ChargeBasis | undefined,
  * what is measured so far - dimensions typed before the weight (S22-074: 600 kg, then 640 kg once weighed) - and a rate
  * made of it would stay when the chargeable weight moves.
  */
-function rateUnits(data: SalesQuoteData, basis: ChargeBasis | undefined, type?: string): number {
+function rateUnits(data: SalesQuoteData, basis: ChargeBasis | undefined, type?: string, only?: readonly string[]): number {
   const cargo = computeCargo(data);
   if (basis === "kg" && !(cargo.grossWeight > 0)) return 0;
   // W/M is the greater of tonnes and cubic metres: with only one of them known it may still move the same way.
   if (basis === "wm" && !(cargo.grossWeight > 0 && cargo.cbm > 0)) return 0;
-  return basisUnits(data, basis, type);
+  return basisUnits(data, basis, type, only);
 }
 
 /** What a line's Amount column holds: per W/M, container or chargeable kg the rate per unit, otherwise the whole line. */
@@ -491,7 +587,7 @@ function asLumpsum(line: CostLine): CostLine {
 export function withBasis(line: CostLine, basis: ChargeBasis, data: SalesQuoteData): CostLine {
   if ((line.basis ?? "lumpsum") === basis) return line;
   if (!perUnitBasis(basis)) return asLumpsum({ ...line, basis });
-  const units = rateUnits(data, basis, line.containerType);
+  const units = rateUnits(data, basis, line.containerType, line.containerLines);
   const total = Number(line.amount) || 0;
   if (units > 0) return withRate({ ...line, basis }, roundCents(total / units), units);
   return { ...withRate({ ...line, basis }, 0, 0), amount: total };
@@ -583,9 +679,24 @@ export function basisMismatches(data: SalesQuoteData): string[] {
 }
 
 /**
+ * What a copy that puts container prices on a quote of another freight mode is told as it is made
+ * (owner's answer, 22 Dec 2026): they are per container, so on a Sea LCL quote they come to 0 until
+ * they are priced again; their rates stay on the lines. Null when `data`, the quote as copied, has no such price.
+ */
+export function containerPricesNotice(data: SalesQuoteData): string | null {
+  if (isContainerQuote(data)) return null;
+  const perBox = (lines: CostLine[] | undefined) => (lines ?? []).filter((l) => l.basis === "container" && lineRate(l) !== 0).length;
+  const count = Math.max(perBox(data.buyingLines), perBox(data.sellingLines));
+  if (!count) return null;
+  const mode = serviceTypeLabel(data.serviceType?.trim() ?? "");
+  const [lines, they, their] = count === 1 ? ["1 charge is", "it comes", "Its rate stays on the line"] : [`${count} charges are`, "they come", "Their rates stay on the lines"];
+  return `${lines} priced per container, and ${mode ? `${/^[aeiou]/i.test(mode) ? "an" : "a"} ${mode} quote` : "a quote without a freight mode"} has none: ${they} to 0 and must be priced again in Pricing. ${their}.`;
+}
+
+/**
  * The quote's lines as their basis has them: a selling line is charged by its buying line's basis,
  * and as a lump sum has its buying line's quantity;
- * a line charged per W/M has the cargo's weight / measure as its quantity, one charged per
+ * a line charged per W/M has the cargo's weight / measure as its quantity (on Sea LCL 1 at least), one charged per
  * chargeable kg the chargeable weight, one charged per container the quote's number of containers (quoteContainerCount), and costs its rate times that - taken as it is set
  * to the basis, and followed while the cargo changes; a line set back to a lump sum keeps its total,
  * and so does one set to its basis before Cargo details had the figure, until it has (awaitsRate).
@@ -601,15 +712,14 @@ export function withLineBasis(data: SalesQuoteData): Pick<SalesQuoteData, "buyin
     const to = l.basis ?? "lumpsum";
     return was && perUnitBasis(to) && (was.basis ?? "lumpsum") !== to ? withBasis({ ...l, basis: was.basis }, to, data) : l;
   }) ?? data.sellingLines;
-  const { weightMeasure: wm, chargeableWeight } = computeCargo(data);
   const asBasis = (l: CostLine): CostLine => {
     if (perUnitBasis(l.basis)) {
-      const units = l.basis === "wm" ? wm : l.basis === "kg" ? chargeableWeight : quoteContainerCount(data, l.containerType);
+      const units = basisUnits(data, l.basis, l.containerType, l.containerLines);
       // Given its basis before Cargo details had the figure: its total stays until it has, then
       // makes the rate, as a change of basis would have (withBasis) - per chargeable kg once the
       // cargo is weighed, not of the volume weight of dimensions typed first (rateUnits, S22-074).
       if (awaitsRate(l)) {
-        const held = rateUnits(data, l.basis, l.containerType);
+        const held = rateUnits(data, l.basis, l.containerType, l.containerLines);
         return held > 0 ? withRate(l, roundCents((Number(l.amount) || 0) / held), held) : l;
       }
       return withRate(l, lineRate(l), units);
@@ -764,7 +874,7 @@ export interface QuoteTotals {
   selling: number;
   buying: number;
   profit: number;
-  /** Profit in percent of selling, to one decimal. Null when there is no selling to relate it to. */
+  /** Profit in percent of selling, to one decimal. Null when there is no selling to relate it to (or one below 0: a loss would read as a profit of 300 %). */
   margin: number | null;
   /** Currencies that could not be converted, sorted: no rate is known for them, and the lines that need one are not in the amounts above. */
   missingRates: string[];
@@ -802,7 +912,7 @@ export function computeTotals(data: SalesQuoteData, sheet: ExchangeRates, live?:
     selling: selling.total,
     buying: buying.total,
     profit,
-    margin: share.sold ? Math.round((share.gain / share.sold) * 1000) / 10 : null,
+    margin: share.sold > 0 ? Math.round((share.gain / share.sold) * 1000) / 10 : null,
     missingRates: [...new Set([...selling.missingRates, ...buying.missingRates])].sort(),
     missingSellingRates: selling.missingRates,
     missingBuyingRates: buying.missingRates,

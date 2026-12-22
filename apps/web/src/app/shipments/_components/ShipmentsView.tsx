@@ -16,6 +16,7 @@ import { searchColumnsFor, searchesAllFields, shownColumnsParams } from "../_lib
 import { addressFiltersOf, withoutAddressFilter, type AddressFilterParam } from "../_lib/addressFilters";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { myJobsOf, myJobsWaiting } from "../_lib/myJobs";
+import { listAddresses } from "../_lib/rememberedFilters";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { HINT } from "@/styles/ui";
 
@@ -58,11 +59,15 @@ export const ShipmentsView = () => {
     enabled: !waitingForUser,
   });
   const isLoading = listLoading || waitingForUser;
-  // A chip's ×: its parameter leaves the address, everything else in it stays.
-  const clearAddressFilter = (param: AddressFilterParam) => {
-    const qs = withoutAddressFilter(searchParams, param).toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  // An address changed by hand over the table is no new arrival at the list (_lib/rememberedFilters).
+  const replaceQuery = (params: URLSearchParams) => {
+    const qs = params.toString();
+    const href = qs ? `${pathname}?${qs}` : pathname;
+    listAddresses.wrote(href);
+    router.replace(href, { scroll: false });
   };
+  // A chip's ×: its parameter leaves the address, everything else in it stays.
+  const clearAddressFilter = (param: AddressFilterParam) => replaceQuery(withoutAddressFilter(searchParams, param));
   const toast = useToast();
   const [createOpen, setCreateOpen] = useState(false);
   const [masterJobOpen, setMasterJobOpen] = useState(false);
@@ -158,7 +163,7 @@ export const ShipmentsView = () => {
                 className="!mb-3"
                 message={`Searching every field for “${searchParams.get("q")?.trim()}”, as the main search does, so some shipments match in fields that aren't shown as columns.`}
                 action={
-                  <Button size="small" onClick={() => router.replace(`${pathname}?${shownColumnsParams(searchParams).toString()}`, { scroll: false })}>
+                  <Button size="small" onClick={() => replaceQuery(shownColumnsParams(searchParams))}>
                     Search shown columns only
                   </Button>
                 }

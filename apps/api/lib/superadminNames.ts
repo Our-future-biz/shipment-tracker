@@ -1,0 +1,25 @@
+import log from "encore.dev/log";
+import { auth } from "~encore/clients";
+
+// The most ids one look-up takes (auth/_internalUserLookup).
+const LOOKUP_MAX = 200;
+
+/**
+ * `names` (lib/userNames userNames: the company's own users) with the superadmins among `ids` added:
+ * one who worked as this company did something here, though their account is in their own company.
+ * Nothing is asked while the company's list names everybody. A failed look-up is logged and leaves
+ * them out, as userNames does. Nobody else is added (Trucking's service identity keeps its own words).
+ */
+export async function withSuperadminNames(names: ReadonlyMap<string, string>, ids: readonly (string | null | undefined)[]): Promise<Map<string, string>> {
+  const all = new Map(names);
+  const missing = [...new Set(ids.filter((id): id is string => !!id && !all.has(id)))];
+  try {
+    for (let i = 0; i < missing.length; i += LOOKUP_MAX) {
+      const { users } = await auth.userLookup({ ids: missing.slice(i, i + LOOKUP_MAX), orSuperadmin: true });
+      for (const u of users) if (u.role === "superadmin") all.set(u.id, u.name);
+    }
+  } catch (err) {
+    log.warn(err, "superadmins' names could not be looked up");
+  }
+  return all;
+}

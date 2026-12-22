@@ -119,7 +119,7 @@ export function discountPatch(data: SalesQuoteData, percents: DiscountPercents, 
     // quantity until the cargo is weighed (a rate of 0 would make it nothing).
     if (awaitsRate(line)) return { ...line, amount: off(amount) };
     // A discount changes the rate, never the quantity the line already counts.
-    if (perUnitBasis(line.basis)) return withRate(line, off(lineRate(line)), Number(line.qty) || basisUnits(data, line.basis, line.containerType));
+    if (perUnitBasis(line.basis)) return withRate(line, off(lineRate(line)), Number(line.qty) || basisUnits(data, line.basis, line.containerType, line.containerLines));
     if (typeof line.unitPrice !== "number") return { ...line, amount: off(amount) };
     // A lump sum that also says how it was counted (a surcharge: 3 × 12.35) keeps saying it right:
     // Costs Breakdown copies it as quantity × unit price. So its unit price comes down, and where

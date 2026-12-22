@@ -27,7 +27,7 @@ export function RequiredMilestones({
   byType: Map<string, { fileName?: string | null }>;
   /** Opens the file picker with this type chosen; left out, a missing document is not a button. */
   onPick?: (type: string) => void;
-  /** While the list loads the states are not known yet: grey bars, no Missing. */
+  /** While the list loads, or could not be read, the states are not known: grey bars, no Missing and no count. */
   loading: boolean;
   /** Dangerous goods: the safety paperwork is required too. */
   dangerous: boolean;
@@ -98,17 +98,19 @@ export function RequiredMilestones({
         <h3 id="req-docs-title" className={`m-0 ${LABEL_TEXT}`}>
           Required documents
         </h3>
-        <span className="text-[12px] font-medium text-indigo-600 tabular-nums">
-          {have} / {required.length}
-        </span>
         {!loading && (
-          <span className={`ml-auto text-[13px] font-medium ${left ? "text-amber-700" : "text-emerald-700"}`}>
-            {left
-              ? left === 1
-                ? "1 required document is missing"
-                : `${left} required documents are missing`
-              : "All required documents are in place"}
-          </span>
+          <>
+            <span className="text-[12px] font-medium text-indigo-600 tabular-nums">
+              {have} / {required.length}
+            </span>
+            <span className={`ml-auto text-[13px] font-medium ${left ? "text-amber-700" : "text-emerald-700"}`}>
+              {left
+                ? left === 1
+                  ? "1 required document is missing"
+                  : `${left} required documents are missing`
+                : "All required documents are in place"}
+            </span>
+          </>
         )}
       </div>
       <ol

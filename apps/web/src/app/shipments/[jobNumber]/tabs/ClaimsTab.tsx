@@ -13,6 +13,7 @@ import { ADD_BTN, CARD, CARD_BAR, CARD_ICON, CARD_TITLE, EMPTY, HINT, LINK, TD, 
 import { noticeWords } from "./tracking/trackingText";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { LoadFailed } from "@/components/LoadFailed";
 import { ClaimFormModal, type ClaimValues } from "./ClaimFormModal";
 import { carrierLabel, claimAmountText, claimCarrierOf, claimDeadlines, claimStatusOf, deadlineFromText, figureText, lateInTruckingOnly, lateNoticeConfirmedText, truckingDecisionLocked, type Claim } from "./claimValues";
 import { apInvoiceHref } from "@/lib/accountsPayable";
@@ -36,7 +37,7 @@ const CARGO_STATE_TONE: Record<string, string> = {
 const CELL = TD;
 
 export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
-  const { data, isLoading, create, update, remove, confirmLate } = useShipmentClaims(shipment.id);
+  const { data, isLoading, loadError, reload, create, update, remove, confirmLate } = useShipmentClaims(shipment.id);
   const claims = data?.claims ?? [];
   // On a road job it is the haulier who is notified.
   const who = claimCarrierOf(shipment);
@@ -115,7 +116,8 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
           data && kind === "cargo" && <span className={`${HINT} ml-auto`}>Handled By, Holiday Cover or a manager adds claims on the shipment</span>
         )}
       </div>
-      <div className="overflow-x-auto">
+      {/* relative: the box holds the sr-only heads of its table, which otherwise widen the page on a narrow screen. */}
+      <div className="relative overflow-x-auto">
         <table className={`w-full ${kind === "cost" ? "min-w-[720px]" : "min-w-[860px]"} table-fixed border-collapse`}>
           <thead>
             <tr>
@@ -134,7 +136,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
             {!isLoading && !claims.some((c) => c.kind === kind) && (
               <tr>
                 <td colSpan={columns.length + 1} className={`px-4 py-8 text-center ${HINT}`}>
-                  {empty}
+                  {loadError ? <LoadFailed what="the claims" error={loadError} onRetry={() => void reload()} /> : empty}
                 </td>
               </tr>
             )}

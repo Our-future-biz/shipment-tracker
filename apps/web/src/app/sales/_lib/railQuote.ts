@@ -2,8 +2,7 @@ import type { controllers, interfaces } from "@/lib/api/client";
 import { containerType } from "@/lib/cargo";
 import { formatPostcode } from "@/lib/postcode";
 import { TARIFF_PORTS, portsText } from "@/app/tariffs/_lib/railTariffs";
-import { isContainerQuote } from "./salesQuote";
-import { ADDRESS_POSTCODE, containerFreightLines, hasTariffRef, isChargeLine, tariffRefVersionId, TRADE_DIRECTION_FIRST, tradeDirectionOf, withTariffLines, withTariffValidity, type TariffPick } from "./tariffQuote";
+import { ADDRESS_POSTCODE, containerFreightLines, hasTariffRef, isChargeLine, offerBoxes, pricedCargoLines, tariffRefVersionId, TRADE_DIRECTION_FIRST, tradeDirectionOf, withTariffLines, withTariffValidity, type OfferBoxes, type TariffPick } from "./tariffQuote";
 import type { CostLine, SalesQuoteData } from "./types";
 
 // Pure helpers of rail tariffs on a quote (Pricing → "Tariffs available" on an inland container
@@ -37,6 +36,8 @@ export interface RailRoute {
   /** YYYY-MM-DD */
   date: string;
   containers: interfaces.RailOfferContainer[];
+  /** The places in Cargo details of those container lines (tariffQuote pricedCargoLines): the lines a pick is charged for. */
+  cargoLines?: number[];
   /** False while the quote has no Trade Direction: `direction` is then only a guess, and no tariff is asked. */
   directionChosen?: boolean;
 }
@@ -76,15 +77,15 @@ export function railRouteOf(data: SalesQuoteData, today: string): RailRoute {
     country,
     date: today,
     containers: railContainersOf(data),
+    cargoLines: pricedCargoLines(data),
   };
 }
 
 /** The quote's container lines as the tariffs are asked for them: those with a type and a number. */
 export function railContainersOf(data: SalesQuoteData): interfaces.RailOfferContainer[] {
-  if (!isContainerQuote(data)) return [];
-  return (data.containers ?? [])
-    .map((c) => ({ type: containerType(c.type), qty: Math.floor(Number(c.qty) || 0), cargoKg: Number(c.weight) > 0 ? Number(c.weight) : null }))
-    .filter((c) => c.type && c.qty > 0);
+  return pricedCargoLines(data)
+    .map((i) => data.containers![i]!)
+    .map((c) => ({ type: containerType(c.type), qty: Math.floor(Number(c.qty)), cargoKg: Number(c.weight) > 0 ? Number(c.weight) : null }));
 }
 
 /** The route's port by its name for the direction (railRouteOf): an import runs from the Port of Discharge, an export to the Port of Loading. */
@@ -119,7 +120,7 @@ export function railDescription(offer: Pick<RailOffer, "place" | "via">, port: s
  * its last valid day (tariffRecheck tariffValidityWarning). One line per container or one per
  * container type (containerFreightLines).
  */
-function railOfferLines(line: CostLine, offer: RailOffer, port: string, direction: interfaces.RailDirection, quote: SalesQuoteData): CostLine[] {
+function railOfferLines(line: CostLine, offer: RailOffer, port: string, direction: interfaces.RailDirection, quote: SalesQuoteData, { boxes }: OfferBoxes): CostLine[] {
   const base: CostLine = withTariffValidity(
     {
       ...line,
@@ -130,15 +131,18 @@ function railOfferLines(line: CostLine, offer: RailOffer, port: string, directio
     },
     offer.validTo,
   );
-  return containerFreightLines(base, railDescription(offer, port, direction), offer.lines, quote);
+  return containerFreightLines(base, railDescription(offer, port, direction), boxes, quote);
 }
 
 /**
  * The buying lines with an offer put on line `index`: its lines take that line's place, and lines
  * the earlier pick on it made (tariffQuote pickLinesOf) go, so picking again replaces them and no line
  * another pick priced from the same tariff row. `whole`: the offer is for all of the quote's containers
- * (an approved new rate), so every line of the old tariff row goes.
+ * (an approved new rate), so every line of the old tariff row goes. `cargoLines`: the places of the
+ * container lines the offer was asked for (RailRoute), all of them when absent.
  */
-export function withRailOffer(lines: CostLine[], index: number, offer: RailOffer, port: string, direction: interfaces.RailDirection, quote: SalesQuoteData, options: { whole?: boolean } = {}): TariffPick {
-  return withTariffLines(lines, index, RAIL_REF_PREFIX, (picked) => railOfferLines(picked, offer, port, direction, quote), options);
+export function withRailOffer(lines: CostLine[], index: number, offer: RailOffer, port: string, direction: interfaces.RailDirection, quote: SalesQuoteData, options: { whole?: boolean; cargoLines?: number[] } = {}): TariffPick {
+  const priced = offerBoxes(quote, offer.lines, options.cargoLines ?? pricedCargoLines(quote));
+  const pick = withTariffLines(lines, index, RAIL_REF_PREFIX, (picked) => railOfferLines(picked, offer, port, direction, quote, priced), { whole: options.whole });
+  return priced.containers ? { ...pick, containers: priced.containers } : pick;
 }

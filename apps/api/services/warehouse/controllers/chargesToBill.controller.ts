@@ -56,7 +56,7 @@ interface ChargeDismissRequest {
   /** billed (the job's Selling holds it another way) | not_chargeable */
   how?: ChargeDismissHow;
   /** Where it is billed, or why it is not charged (at least 5 characters). */
-  reason?: string & MaxLen<500>;
+  reason?: string & MaxLen<2000>; // bytes; the service counts the characters
   /** True: take the setting-aside back, so the charge is proposed again. */
   again?: boolean;
 }

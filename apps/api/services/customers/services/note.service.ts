@@ -5,6 +5,7 @@ import type { NoteItem, NoteType } from "../interfaces/interfaces";
 import { toNoteItem } from "../lib/mappers";
 import { customerService } from "./customer.service";
 import { companyUsers, requireUserEmail, userEmailOf } from "../../../lib/companyUsers";
+import { assertMaxChars } from "../../../lib/textLength";
 
 export interface NoteInput {
   type?: NoteType;
@@ -23,6 +24,7 @@ class NoteService {
    * colleagues - only a visit names them - must be users of the company too, each once and never the author.
    */
   async create(companyId: string, customerId: string, userId: string, input: NoteInput): Promise<NoteItem> {
+    assertMaxChars(input.content, 20000, "The note");
     await customerService.requireLive(customerId, companyId);
     const type = input.type ?? "Note";
     if (type !== "Visit" && (input.colleagues ?? []).some((value) => value.trim())) {

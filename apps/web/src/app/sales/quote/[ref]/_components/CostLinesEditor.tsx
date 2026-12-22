@@ -13,6 +13,9 @@ import { CURRENCIES } from "@/lib/enums";
 import { useListKeys } from "@/hooks/useListKeys";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import {
+  MIN_LCL_WM,
+  chargesMinimumWm,
+  computeCargo,
   basisChangeNote,
   basisOffered,
   basisUnits,
@@ -212,7 +215,7 @@ export function CostLinesEditor({
   const patch = (i: number, p: Partial<CostLine>) => onChange(lines.map((x, j) => (j === i ? { ...x, ...p } : x)));
   // A line's Amount column: per W/M, chargeable kg or container the rate, which the cargo's weight /
   // measure, its chargeable weight or the number of containers multiplies.
-  const priced = (line: CostLine, rate: number) => withRate(line, rate, basisUnits(quote, line.basis, line.containerType));
+  const priced = (line: CostLine, rate: number) => withRate(line, rate, basisUnits(quote, line.basis, line.containerType, line.containerLines));
   // The line whose service was changed while its description held text of its own: whether that
   // text gives way to the service's name is asked.
   const [asked, setAsked] = useState<{ index: number; description: string; service: string } | null>(null);
@@ -248,7 +251,7 @@ export function CostLinesEditor({
       {lines.length === 0 ? (
         <LineBlockEmpty>No {kind} costs yet.</LineBlockEmpty>
       ) : (
-        <LineTable minWidthClass={buying ? "min-w-[850px]" : "min-w-[740px]"}>
+        <LineTable minWidthClass={buying ? "min-w-[910px]" : "min-w-[800px]"}>
           <colgroup>
             <col className="w-[140px]" />
             <col />
@@ -308,6 +311,11 @@ export function CostLinesEditor({
                       </div>
                     )}
                     {note && <div className="mt-1 text-[12px] text-slate-500">{note}</div>}
+                    {chargesMinimumWm(l, quote) && (
+                      <div className="mt-1 text-[12px] text-slate-500">
+                        Minimum {MIN_LCL_WM} W/M charged: the cargo is {computeCargo(quote).weightMeasure} W/M
+                      </div>
+                    )}
                   </td>
                   {buying && (
                     <td className={LINE_TD_CLASS}>

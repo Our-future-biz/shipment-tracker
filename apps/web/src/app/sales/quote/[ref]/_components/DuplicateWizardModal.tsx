@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Checkbox, Button, Form, Radio } from "antd";
+import { Alert, Checkbox, Button, Form, Radio } from "antd";
 import type { SalesQuoteData } from "@/app/sales/_lib/types";
-import type { SalesQuote } from "@/app/sales/_lib/salesQuote";
+import { containerPricesNotice, type SalesQuote } from "@/app/sales/_lib/salesQuote";
 import { quoteProblem } from "@/app/sales/_lib/quoteProblem";
 import { SECTIONS, pickSections, type SectionKey } from "@/app/sales/_lib/quoteSections";
 import { withTemplateTerms } from "@/app/sales/_lib/shippingTerms";
@@ -42,6 +42,10 @@ export function DuplicateWizardModal({
   // The other quote picked to copy from, whole, as the picker found it.
   const [sourceQuote, setSourceQuote] = useState<SalesQuote | null>(null);
   const [creating, setCreating] = useState(false);
+
+  // Container prices the duplicate has no container to count, said before it is made.
+  const copiedFrom = source === "other" ? sourceQuote?.data : data;
+  const pricesNotice = copiedFrom ? containerPricesNotice(pickSections(copiedFrom, checked)) : null;
 
   const reset = () => {
     setChecked(SECTIONS.map((s) => s.key));
@@ -125,6 +129,7 @@ export function DuplicateWizardModal({
             </div>
           </Checkbox.Group>
         </Form.Item>
+        {pricesNotice && <Alert className="!mt-3" type="warning" showIcon message="Container prices will not count" description={pricesNotice} />}
       </Form>
     </SalesDialog>
   );

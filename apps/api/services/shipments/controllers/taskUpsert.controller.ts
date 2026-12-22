@@ -25,7 +25,8 @@ export const taskUpsert = api(
 interface TaskReopenRequest {
   shipmentId: string;
   taskKey: string;
-  reason: string & MinLen<1> & MaxLen<500>;
+  // MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's.
+  reason: string & MinLen<1> & MaxLen<2000>;
 }
 
 // A manager takes a wrong tick back, saying why.

@@ -8,7 +8,8 @@ vi.mock("../../repositories/supplierApproval.repository", () => ({
 vi.mock("../../repositories/companyRegistration.repository", () => ({
   companyRegistrationRepository: { forApprovals: vi.fn(), duplicateById: vi.fn(), ofCustomer: vi.fn(), answer: vi.fn(), reopen: vi.fn(), markSeen: vi.fn() },
 }));
-vi.mock("../../services/customer.service", () => ({ customerService: { announceDeleted: vi.fn(), undoDecline: vi.fn(), addRoles: vi.fn() } }));
+vi.mock("../../services/customer.service", () => ({ customerService: { undoDecline: vi.fn(), addRoles: vi.fn() } }));
+vi.mock("../../services/customerEvents.service", () => ({ deliverCustomerEvents: vi.fn() }));
 vi.mock("../../services/contact.service", () => ({ contactService: { create: vi.fn() } }));
 vi.mock("../../services/note.service", () => ({ noteService: { create: vi.fn() } }));
 
@@ -17,6 +18,7 @@ import { supplierApprovalRepository } from "../../repositories/supplierApproval.
 import { companyRegistrationRepository } from "../../repositories/companyRegistration.repository";
 import { contactService } from "../../services/contact.service";
 import { customerService } from "../../services/customer.service";
+import { deliverCustomerEvents } from "../../services/customerEvents.service";
 import { noteService } from "../../services/note.service";
 import { supplierApprovalService } from "../../services/supplierApproval.service";
 
@@ -51,6 +53,30 @@ const registration = (over: Record<string, unknown> = {}) =>
     termsUrl: "https://austromar.cz/terms", termsAcceptedAt: new Date("2026-11-09T08:00:00Z"), requestedBy: "rep@firm.cz", requestedByUserId: "22222222-2222-4222-8222-222222222222",
     createdAt: new Date("2026-11-09T08:00:00Z"), status: "pending", decidedBy: "", decidedAt: null, comment: "", answerSeenAt: null, ...over,
   }) as never;
+
+describe("the list as each may read it", () => {
+  const REP = "22222222-2222-4222-8222-222222222222";
+  const colleague = { companyID: COMPANY, userID: "33333333-3333-4333-8333-333333333333", role: "user" };
+  const declined = { approvalStatus: "declined", approvalDecision: "declined", approvalDecidedBy: "boss@firm.cz", approvalComment: "In insolvency", contactEmail: "jan@dango.cz", contactPhone: "+420 1" };
+  beforeEach(() => {
+    repository.list.mockResolvedValue([row(declined)]);
+    registrations.forApprovals.mockResolvedValue([registration()]);
+  });
+
+  it("gives a manager, and the one who asked, everything", async () => {
+    const all = await supplierApprovalService.list(COMPANY);
+    expect(all).toHaveLength(2);
+    await expect(supplierApprovalService.listFor(MANAGER)).resolves.toEqual(all);
+    await expect(supplierApprovalService.listFor({ ...colleague, userID: REP })).resolves.toEqual(all);
+  });
+
+  it("gives any other user only where a new company stands: no contacts, no reason, nobody's name (SA30-4568)", async () => {
+    const items = await supplierApprovalService.listFor(colleague);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ customerId: ID, threadId: ID, companyName: "DANGO s.r.o.", status: "declined", decision: "declined" });
+    expect(JSON.stringify(items)).not.toMatch(/Novák|jan@|\+420|insolvency|firm\.cz|QCZ1|12345678/);
+  });
+});
 
 describe("a company registered through a link", () => {
   it("shows the terms it accepted beside a new company", async () => {
@@ -134,7 +160,7 @@ describe("a company registered through a link", () => {
     await supplierApprovalService.decide(MANAGER, REG, "decline", "not ours");
     expect(contactService.create).not.toHaveBeenCalled();
     expect(customerService.addRoles).not.toHaveBeenCalled();
-    expect(customerService.announceDeleted).not.toHaveBeenCalled();
+    expect(deliverCustomerEvents).not.toHaveBeenCalled();
   });
 
   it("goes back to waiting when the contact can't be added, and refuses a second answer", async () => {
@@ -160,7 +186,7 @@ describe("decide", () => {
     const item = await supplierApprovalService.decide(MANAGER, ID, "approve");
     expect(repository.decide).toHaveBeenCalledWith(COMPANY, ID, { decision: "approved", by: "boss@firm.cz", byUserId: MANAGER.userID, comment: "" });
     expect(item).toMatchObject({ customerId: ID, status: "", decision: "approved" });
-    expect(customerService.announceDeleted).not.toHaveBeenCalled();
+    expect(deliverCustomerEvents).not.toHaveBeenCalled();
   });
 
   it("declines only with a reason; the company was deleted with the answer, and its copies are told", async () => {
@@ -170,12 +196,24 @@ describe("decide", () => {
     repository.list.mockResolvedValue([row({ approvalStatus: "declined", approvalDecision: "declined", approvalComment: "Unknown company" })]);
     await supplierApprovalService.decide(MANAGER, ID, "decline", " Unknown company ");
     expect(repository.decide).toHaveBeenCalledWith(COMPANY, ID, expect.objectContaining({ decision: "declined", comment: "Unknown company" }));
-    expect(customerService.announceDeleted).toHaveBeenCalledWith(COMPANY, declined);
+    expect(deliverCustomerEvents).toHaveBeenCalledWith(ID);
   });
 
   it("refuses a supplier that no longer waits", async () => {
     repository.decide.mockResolvedValue(null);
     await expect(supplierApprovalService.decide(MANAGER, ID, "approve")).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  it("counts the reason in letters, not bytes: 500 Czech letters are not too long", async () => {
+    repository.decide.mockResolvedValue(row({ approvalStatus: "declined", approvalDecision: "declined", approvalComment: "ř".repeat(500) }));
+    repository.list.mockResolvedValue([row({ approvalStatus: "declined", approvalDecision: "declined", approvalComment: "ř".repeat(500) })]);
+    await supplierApprovalService.decide(MANAGER, ID, "decline", "ř".repeat(500));
+    expect(repository.decide).toHaveBeenCalledWith(COMPANY, ID, expect.objectContaining({ comment: "ř".repeat(500) }));
+  });
+
+  it("refuses a reason over 500 letters, even all-ASCII", async () => {
+    await expect(supplierApprovalService.decide(MANAGER, ID, "decline", "a".repeat(501))).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(repository.decide).not.toHaveBeenCalled();
   });
 });
 

@@ -137,7 +137,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const { trip } = useTrip(c?.tripId ?? c?.lastTripId ?? null);
   // A groupage consignment's own page has no trip: its Picked up is judged by its pick-up run (pickupPapersText).
   const { trip: pickupRun } = useTrip(c ? pickupRunId(c) : null);
-  const { documents, isLoading: docsLoading, upload, replacePod } = useConsignmentDocuments(consignmentId);
+  const { documents, isLoading: docsLoading, loadError: docsError, reload: reloadDocs, upload, replacePod } = useConsignmentDocuments(consignmentId);
   const [tab, setTab] = useUrlParam<Tab>("tab", TABS, "overview");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [tripDialog, setTripDialog] = useState<TripDialog>(null);
@@ -461,6 +461,8 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
             c={c}
             documents={documents}
             isLoading={docsLoading}
+            loadError={docsError}
+            onReload={reloadDocs}
             onUpload={() => setDialog({ kind: "upload" })}
             manager={isTruckingManager(user)}
             onReplacePod={(pod) => setDialog({ kind: "replacePod", pod })}

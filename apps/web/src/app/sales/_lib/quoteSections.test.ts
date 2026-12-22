@@ -22,3 +22,15 @@ describe("the Routing section of a quote", () => {
     expect(pickCarried({ origin: "Busan" }, ["routing"])).not.toHaveProperty("coLoadingServiceId");
   });
 });
+
+describe("pricing with charges for some of the container lines", () => {
+  const source = {
+    containers: [{ qty: 2, type: "40' HC", id: "a" }, { qty: 1, type: "40' HC", id: "b" }],
+    buyingLines: [{ type: "Ocean freight", description: "", currency: "USD", amount: 3800, basis: "container" as const, containerType: "40' HC", containerLines: ["a"] }],
+  };
+
+  it("keeps them when the cargo comes along, and counts every box of the type when it does not", () => {
+    expect(pickSections(source, ["cargo", "pricing"]).buyingLines![0]!.containerLines).toEqual(["a"]);
+    expect(pickSections(source, ["pricing"]).buyingLines![0]).not.toHaveProperty("containerLines");
+  });
+});

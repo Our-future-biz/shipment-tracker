@@ -8,6 +8,7 @@ import {
   keepChargeSettings,
   linesWaitingForRate,
   roadForToday,
+  routeOfUpdate,
   tariffUpdateBlock,
   tariffUpdateChange,
   tariffUpdateSelling,
@@ -19,6 +20,19 @@ import type { CostLine, SalesQuoteData, TariffUpdate } from "./types";
 
 const update: TariffUpdate = { oldRef: "ocean:v1:r1", kind: "ocean", newVersionId: "v2", newRateId: "r9", supplierName: "OOCL", was: [{ currency: "USD", amount: 1200 }], now: [{ currency: "USD", amount: 1350 }] };
 const line = (tariffRef?: string): CostLine => ({ type: "Ocean freight", description: "", currency: "USD", amount: 1200, tariffRef });
+
+describe("routeOfUpdate", () => {
+  // 1 × 20' DC and the first 2 × 40' HC from tariff A, the last 1 × 40' HC from tariff B: A's new rate asked for all
+  // the boxes, and the last one was charged twice.
+  it("asks for the boxes of the old rate only, when it charges one type whole and another in part", () => {
+    const freight = (tariffRef: string, containerType: string, containerLines?: string[]): CostLine => ({ ...line(tariffRef), basis: "container", containerType, containerLines });
+    const containers = [{ type: "20' DC", qty: 1 }, { type: "40' HC", qty: 2, id: "a" }, { type: "40' HC", qty: 1, id: "b" }];
+    const route = { containers: ["20", "40a", "40b"], cargoLines: [0, 1, 2] };
+    const split: SalesQuoteData = { containers, buyingLines: [freight("ocean:v1:r1", "20' DC"), freight("ocean:v1:r1", "40' HC", ["a"]), freight("ocean:v5:r5", "40' HC", ["b"])] };
+    expect(routeOfUpdate(route, split, update)).toEqual({ containers: ["20", "40a"], cargoLines: [0, 1] });
+    expect(routeOfUpdate(route, { containers, buyingLines: [freight("ocean:v1:r1", "20' DC"), freight("ocean:v1:r1", "40' HC")] }, update)).toBe(route);
+  });
+});
 
 describe("a new tariff rate", () => {
   it("waits while its lines are on the quote, and marks them", () => {

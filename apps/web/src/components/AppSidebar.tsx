@@ -33,11 +33,12 @@ import { useNavUser } from "@/hooks/useNavUser";
 import { SALES_NAV, type SalesNavItem } from "@/app/sales/_lib/tabs";
 import { TARIFF_NAV } from "@/app/tariffs/_lib/tariffPages";
 import { ContainerHookIcon } from "@/components/icons/ContainerHookIcon";
+import { navPageShown } from "@/lib/navPage";
 import { ICON_BTN_GHOST } from "@/styles/ui";
 
 // An item of a submenu. Its shape is defined with the Sales menu, the one that uses most of it.
 // `roles` is the menu's own gate, as on a top-level item: the page is listed only for these roles
-// (Shipments' Managers). Sales' managers' pages are gated by the server's answer instead (`managersOnly`).
+// (Shipments' Managers). Sales' managers' pages are gated by the server's answer instead (`managersOnly`), and so is Job Profit (`jobProfitOnly`).
 type NavChild = SalesNavItem & { roles?: string[] };
 
 // Who a managers' cockpit is for (the server asks for the same three roles).
@@ -319,7 +320,7 @@ export function AppSidebar() {
   const router = useRouter();
   const { collapsed, toggle } = useSidebarState();
   const { user } = useAuth();
-  const { canManageSales } = useSalesPermissions();
+  const { canManageSales, seesJobProfit } = useSalesPermissions();
 
   // Hide role-restricted items, and pages under an item, the current user can't access.
   const navUser = useNavUser();
@@ -390,7 +391,7 @@ export function AppSidebar() {
   };
 
   const renderGroup = (item: NavItem) => {
-    const children = (item.children ?? []).filter((c) => !c.managersOnly || canManageSales);
+    const children = (item.children ?? []).filter((c) => navPageShown(c, { canManageSales, seesJobProfit }));
     const holdsPage = navItemOwns(item, pathname);
     const current = navActiveChild(children, pathname);
     // The section's own page, or one of its pages its menu doesn't list (Warehouse's Gate Log).

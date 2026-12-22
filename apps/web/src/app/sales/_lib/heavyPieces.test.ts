@@ -5,6 +5,8 @@ import {
   HEAVY_BANDS,
   HEAVY_PAIR_ID,
   heavyBandsFor,
+  heavyPiecesSendBlock,
+  heavyWhileAsked,
   missingWarehouseFee,
   heavyPiecesProblems,
   heavyTotal,
@@ -15,7 +17,7 @@ import {
   type QuoteHeavyPieces,
   staleHeavyPieces,
 } from "./heavyPieces";
-import type { CostLine, QuoteWarehouseInquiry } from "./types";
+import type { CostLine, QuoteWarehouseInquiry, SalesQuoteData } from "./types";
 
 const band = (key: string) => HEAVY_BANDS.find((b) => b.key === key)!;
 
@@ -173,6 +175,36 @@ describe("the warehouse inquiry (pieces of 12.5 t or more)", () => {
     const gone = withHeavyPieces({ buyingLines: [fee], sellingLines: [sold] }, heavy({ pieces: { "2000": 1 } }));
     expect(gone.buyingLines?.map((l) => l.pairId)).toEqual([HEAVY_PAIR_ID]);
     expect(gone.sellingLines?.map((l) => l.pairId)).toEqual([HEAVY_PAIR_ID]);
+  });
+
+  it("keeps the pieces of the lower bands, charged, while the warehouse is asked about the heaviest (SA30-5400)", () => {
+    const answer = heavy({ pieces: { "2000": 1, "12500": 1 } });
+    const asked = withHeavyPieces({ buyingLines: [], sellingLines: [] }, heavyWhileAsked(undefined, answer));
+    expect(asked.heavyPieces).toEqual({ anyOver2t: true, pieces: { "2000": 1 } });
+    expect(asked.buyingLines).toEqual([expect.objectContaining({ pairId: HEAVY_PAIR_ID, amount: 50 })]);
+    expect(asked.sellingLines).toEqual([expect.objectContaining({ pairId: HEAVY_PAIR_ID, amount: 50 })]);
+    // Asked again about another number: the approved ones stay until the new answer, with their fee.
+    expect(heavyWhileAsked(heavy(), { ...answer, pieces: { "2000": 1, "12500": 3 } }).pieces).toEqual({ "2000": 1, "12500": 2 });
+  });
+
+  it("holds lines without a weight when the typed total makes a piece of them that heavy, as the server does", () => {
+    const typed = (qty: number, weight: number) => ({ serviceType: "Sea LCL", packages: [{ qty }], weight, heavyPieces: { anyOver2t: false } }) as unknown as SalesQuoteData;
+    expect(heavyPiecesSendBlock(typed(1, 13000))).toMatch(/ask the warehouse first/);
+    expect(heavyPiecesSendBlock(typed(2, 25000))).toMatch(/ask the warehouse first/);
+    expect(heavyPiecesSendBlock(typed(2, 24000))).toBeNull();
+    expect(heavyPiecesSendBlock({ ...typed(1, 13000), packages: [{ qty: 1 }, { qty: 1, weight: 500 }] } as unknown as SalesQuoteData)).toBeNull();
+  });
+
+  it("holds the sending by the package lines too, whatever was answered (SA30-1330, 1331, 1376, 2892)", () => {
+    const cargo = { serviceType: "Sea LCL", packages: [{ qty: 1, type: "Crate", weight: 13000 }] };
+    expect(heavyPiecesSendBlock(cargo)).toMatch(/ask the warehouse first/);
+    expect(heavyPiecesSendBlock({ ...cargo, heavyPieces: { anyOver2t: false } })).toMatch(/ask the warehouse first/);
+    expect(heavyPiecesSendBlock({ ...cargo, warehouseInquiry: inquiry({ pieces: 1 }) })).toBeNull();
+    expect(heavyPiecesSendBlock({ ...cargo, packages: [{ qty: 2, type: "Crate", weight: 13000 }], warehouseInquiry: inquiry({ pieces: 1 }) })).toBe(
+      "The warehouse approved 1 colli of 12.5 t or more, the quote has 2 — ask the warehouse again",
+    );
+    expect(heavyPiecesSendBlock({ ...cargo, packages: [{ qty: 20, type: "Crate", weight: 1000 }] })).toBeNull();
+    expect(heavyPiecesSendBlock({ ...cargo, serviceType: "Break Bulk" })).toBeNull();
   });
 
   it("adds the fee of an approval that has no lines in Pricing yet, buying and selling EUR 50 above", () => {

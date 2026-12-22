@@ -194,9 +194,15 @@ describe("period and export", () => {
 
 describe("tariff change", () => {
   it("says how many open quotes and consignments it touches", () => {
-    expect(affectedText(null, null)).toBeNull();
     expect(affectedText(0, 0)).toBe("No open quote or consignment is priced with this tariff.");
     expect(affectedText(3, 1)).toBe("3 open quotes and 1 open consignment are priced with this tariff.");
-    expect(affectedText(1, null)).toBe("1 open quote is priced with this tariff.");
+  });
+
+  it("tells a count that could not be read from none (SA30-4783)", () => {
+    const again = "could not be counted. Open the comparison again in a moment.";
+    expect(affectedText(null, 0)).toBe(`No open consignment is priced with this tariff. Open quotes ${again}`);
+    expect(affectedText(0, null)).toBe(`No open quote is priced with this tariff. Open consignments ${again}`);
+    expect(affectedText(1, null)).toBe(`1 open quote is priced with this tariff. Open consignments ${again}`);
+    expect(affectedText(null, null)).toBe(`Open quotes and consignments ${again}`);
   });
 });

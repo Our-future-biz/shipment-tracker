@@ -25,9 +25,10 @@ interface TrackingEventRecordRequest {
   occurredOn: string;
   /** HH:MM in Prague; left out when not known. */
   occurredTime?: string;
-  place?: string & MaxLen<200>;
+  // MaxLen counts bytes and a Czech letter takes two: the limits in characters are the service's.
+  place?: string & MaxLen<800>;
   containerNumber?: string & MaxLen<20>;
-  note?: string & MaxLen<1000>;
+  note?: string & MaxLen<4000>;
   /** The checklist tick this event comes with. */
   taskKey?: string;
 }
@@ -74,7 +75,8 @@ export const trackingEventResolve = api(
 );
 
 interface TrackingEventStrikeRequest extends TrackingEventRequest {
-  reason: string & MinLen<1> & MaxLen<500>;
+  // MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's.
+  reason: string & MinLen<1> & MaxLen<2000>;
 }
 
 // Takes back what somebody recorded by mistake, with a reason.

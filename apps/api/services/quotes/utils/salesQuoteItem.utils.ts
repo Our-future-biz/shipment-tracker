@@ -1,7 +1,9 @@
 import { businessDay } from "../../../lib/businessDate";
 import { seaPortText } from "../../../lib/geo/carrierPorts";
-import { canApproveMargin, ownerChangeRight, quoteDeletePermission, type OwnerChangeRight } from "../../../lib/salesPolicy";
+import { canApproveMargin, ownerChangeRight, quoteDeletePermission, quoteEditRefusal, type OwnerChangeRight } from "../../../lib/salesPolicy";
 import { freightModeGateMessage, marginGateMessage, roadMargin, type MarginContext } from "../lib/roadMargin";
+import { containerGateMessage } from "./containerGate.utils";
+import { lclMinimumGateMessage } from "./lclMinimum.utils";
 import { fclProfitGateMessage } from "./fclProfit.utils";
 import { inquiryGateMessage } from "./warehouseInquiry.utils";
 import { shippingTermsGateMessage } from "./shippingTerms.utils";
@@ -19,7 +21,8 @@ const pricesOpen = (row: SalesQuoteRecord, shown: string) => !PRICING_CLOSED.inc
 
 /** The Customer Database could not be asked where a quote's customer and suppliers stand. */
 export const STATES_UNAVAILABLE = "unavailable" as const;
-const STATES_UNAVAILABLE_MESSAGE = "Where the customer and the suppliers stand in the Customer Database could not be read — try again in a moment";
+/** What the user is told then: the list, the quote and a refused change of status alike. */
+export const STATES_UNAVAILABLE_MESSAGE = "Where the customer and the suppliers stand in the Customer Database could not be read — try again in a moment";
 
 /**
  * Where the companies a quote is linked to stand (its customer, its buying lines' suppliers), by id;
@@ -48,6 +51,12 @@ function sendBlockedOf(row: SalesQuoteRecord, shown: string, margin: RoadMargin 
   if (profit) return profit;
   const terms = shippingTermsGateMessage(row.data);
   if (terms) return terms;
+  // Not a Won quote's revision: its cargo was won with it, and new prices are not held for it.
+  const container = isWonRevision(row.status, row.data) ? null : containerGateMessage(row.data);
+  if (container) return container;
+  // Nor are its prices, won as they are.
+  const minimum = isWonRevision(row.status, row.data) ? null : lclMinimumGateMessage(row.data);
+  if (minimum) return minimum;
   const direction = tariffDirectionGateMessage(row.data);
   if (direction) return direction;
   const tariffUpdate = tariffUpdateGateMessage(row.data);
@@ -77,18 +86,24 @@ function shownMargin(margin: RoadMargin | null, userEmails: Map<string, string>)
   return { ...margin, approval: { ...margin.approval, byName } };
 }
 
-// How far the user may change the owner, and why not when they may not. A closed quote keeps its
-// owner whoever asks (applyOwner refuses another); otherwise it is the user's right (salesPolicy).
+// How far the user may change the owner, and why not when they may not: the user's right
+// (salesPolicy) - but a salesperson hands their own quote over only until it is closed (applyOwner).
 function ownerPermission(
   actor: { userID: string; role: string },
   state: LifecycleState,
   data: unknown,
 ): { canChangeOwner: OwnerChangeRight; ownerChangeBlockedReason?: string } {
-  if (keepsGivenTerms(state.status, isWonRevision(state.status, data))) {
-    return { canChangeOwner: "none", ownerChangeBlockedReason: "Quoted by cannot be changed on a closed quote - revise it" };
-  }
   const right = ownerChangeRight(actor, state);
+  if (right === "own" && keepsGivenTerms(state.status, isWonRevision(state.status, data))) {
+    return { canChangeOwner: "none", ownerChangeBlockedReason: "Only a manager can change Quoted by on a closed quote" };
+  }
   return right === "none" ? { canChangeOwner: right, ownerChangeBlockedReason: "Only a manager can reassign this quote" } : { canChangeOwner: right };
+}
+
+// Whether the user may change the quote, and why not (salesPolicy): the actions refuse it in these words.
+function editPermission(actor: { userID: string; role: string }, state: LifecycleState, ownerName: string): { canEdit: boolean; editBlockedReason?: string } {
+  const refusal = quoteEditRefusal(actor, { ownerUserId: state.ownerUserId, ownerName });
+  return refusal === null ? { canEdit: true } : { canEdit: false, editBlockedReason: refusal };
 }
 
 /**
@@ -132,6 +147,8 @@ export function toItem(
   const margin = margins ? roadMargin(row.data, margins) : null;
   const everSent = wasEverSent(state, isPlainObject(row.data) ? row.data.timeline : undefined);
   const shown = effectiveStatus(state.status, state.validUntil, today);
+  // The owner user's e-mail as the users have it now; a label nobody is linked to shows as it is.
+  const ownerName = (state.ownerUserId && userEmails.get(state.ownerUserId)) || state.ownerLabel;
   const deletion = quoteDeletePermission(actor, { ...state, status: shown, everSent, replaces, followedBy });
   return {
     id: row.id,
@@ -155,14 +172,14 @@ export function toItem(
     lastContactAt: iso(lastContact(state)),
     followUpDue: isFollowUpDue(state, now, today),
     ownerUserId: state.ownerUserId,
-    // The owner user's e-mail as the users have it now; a label nobody is linked to shows as it is.
-    ownerName: (state.ownerUserId && userEmails.get(state.ownerUserId)) || state.ownerLabel,
+    ownerName,
     ownerLabel: state.ownerLabel,
     shipmentId: state.shipmentId,
     shipmentJobNumber: state.shipmentJobNumber,
     roadMargin: margin ? shownMargin(margin, userEmails) : null,
     sendBlocked: sendBlockedOf(row, shown, margin, margins, states),
     permissions: {
+      ...editPermission(actor, state, ownerName),
       ...ownerPermission(actor, state, row.data),
       canDelete: deletion.allowed,
       ...(deletion.allowed ? {} : { deleteBlockedReason: deletion.reason, deleteBlockedBy: deletion.blockedBy }),

@@ -12,7 +12,8 @@ interface CustomsOfficeAskRequest {
   shipmentId: string;
   /** The office asked for: its code and name, as in the list. */
   toOffice: string & MaxLen<200>;
-  reason: string & MaxLen<1000>;
+  // MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's.
+  reason: string & MaxLen<4000>;
 }
 
 export const customsOfficeRequestAsk = api(
@@ -41,8 +42,8 @@ export const customsOfficeRequestList = api(
 interface CustomsOfficeDecideRequest {
   id: string;
   approve: boolean;
-  /** Rejected: why (required); approved: optional. */
-  comment?: string & MaxLen<1000>;
+  /** Rejected: why (required); approved: optional. At most 1000 characters, the service says so: MaxLen counts bytes. */
+  comment?: string & MaxLen<4000>;
 }
 
 // Managers only.

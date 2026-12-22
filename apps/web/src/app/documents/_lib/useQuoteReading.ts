@@ -4,9 +4,10 @@ import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
+import { sentence } from "@/lib/sentence";
 import { invalidateQuoteLists, useSalesQuotes } from "@/hooks/useSalesQuotes";
 import { quoteProblem } from "@/app/sales/_lib/quoteProblem";
-import { asData, type SalesQuote } from "@/app/sales/_lib/salesQuote";
+import { asData, closedQuoteText, toSalesQuote, type SalesQuote } from "@/app/sales/_lib/salesQuote";
 import type { TargetMode } from "./extraction";
 import { EMPTY_QUOTE_REVIEW, quoteAfterReading, quoteReadingPatch, quoteReviewRows, type QuoteReview } from "./quoteReading";
 import { salesQuoteKeys } from "@/hooks/salesQueryKeys";
@@ -37,6 +38,8 @@ export function useQuoteReading() {
   const [written, setWritten] = useState<{ quoteNumber: string; created: boolean; count: number } | null>(null);
   // A second click while a write is on its way is ignored.
   const busy = useRef(false);
+  // A quote that went out or is decided takes nothing more: said as it is picked, before a document is read for it.
+  const closed = mode === "existing" && picked ? closedQuoteText(picked) : null;
 
   // Reads the document, then - for an existing quote - the quote as it is stored now: never the
   // picker's copy, which has no version and may be old. Throws the sentence to show on the upload step.
@@ -52,8 +55,11 @@ export function useQuoteReading() {
       try {
         stored = (await api.quotes.salesQuoteGet(picked.quoteNumber)).quote;
       } catch (err) {
-        throw new Error(`Could not read ${picked.quoteNumber} - ${quoteProblem(err).reason}.`);
+        throw new Error(sentence(`Could not read ${picked.quoteNumber} - ${quoteProblem(err).reason}`));
       }
+      // Sent or decided while the document was read.
+      const closedNow = closedQuoteText(toSalesQuote(stored));
+      if (closedNow) throw new Error(closedNow);
     }
     const next = quoteReviewRows(result.extracted, stored ? asData(stored.data) : null);
     if (next.fields.length === 0) {
@@ -83,13 +89,15 @@ export function useQuoteReading() {
   // again and compared again: nothing is overwritten and nothing is sent a second time by itself.
   const refusal = async (err: unknown): Promise<string> => {
     const { kind, reason } = quoteProblem(err);
-    if (!base) return `The quote was not created - ${reason}.`;
+    if (!base) return sentence(`The quote was not created - ${reason}`);
     const ref = base.quoteNumber;
-    if (kind !== "conflict") return `Nothing was written to ${ref} - ${reason}.`;
+    if (kind !== "conflict") return sentence(`Nothing was written to ${ref} - ${reason}`);
     // The remembered copy is now known to be older than the stored quote.
     queryClient.removeQueries({ queryKey: salesQuoteKeys.one(ref) });
     try {
       const { quote } = await api.quotes.salesQuoteGet(ref);
+      const closedNow = closedQuoteText(toSalesQuote(quote));
+      if (closedNow) return `Nothing was written. ${closedNow}`;
       const next = quoteReviewRows(extracted, asData(quote.data), review.fields);
       setBase(quote);
       setReview(next);
@@ -154,8 +162,10 @@ export function useQuoteReading() {
     setMode,
     picked,
     setPicked,
-    /** A target is chosen: a new quote, or a picked one. */
-    ready: mode === "new" || picked !== null,
+    /** Why the picked quote can't be added to; null when it can. */
+    closed,
+    /** A target is chosen: a new quote, or a picked one that takes changes. */
+    ready: mode === "new" || (picked !== null && !closed),
     base,
     review,
     problem,

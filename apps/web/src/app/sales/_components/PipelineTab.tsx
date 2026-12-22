@@ -408,7 +408,7 @@ export function PipelineTab() {
       <>
         <ExchangeRatesError exchange={exchange} />
 
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] items-start gap-4">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] items-start gap-4">
           {COLUMNS.map(({ stage, name, meaning }) => {
             // Only the Won column depends on the period: it is the one that chooses it, in its own
             // header. Every column waits while another period or other filters are on their way.
@@ -459,7 +459,7 @@ export function PipelineTab() {
     >
       {/* Toolbar: finding customers, on the right as on Quotes. */}
       <div className={`flex flex-wrap items-center justify-between gap-3 ${CARD} px-4 py-3`}>
-        <div className="flex flex-wrap items-center gap-3 ml-auto">
+        <div className="flex flex-wrap items-center gap-3 min-w-0 ml-auto">
           {/* antd gives the input width: 100% outside Tailwind's cascade layers - hence the important flag. */}
           <Input
             placeholder="Search customers…"
@@ -468,13 +468,13 @@ export function PipelineTab() {
             value={search}
             onChange={(e: ChangeEvent<HTMLInputElement>) => setSearch(e.target.value)}
             allowClear
-            className="!w-60"
+            className="!w-60 max-w-full"
           />
           <div className="w-px h-6 bg-slate-200 shrink-0" />
           <Select<string>
             aria-label="Account type"
             placeholder="Account type"
-            className="w-48"
+            className="w-48 max-w-full"
             allowClear
             value={label || undefined}
             onChange={(value) => setLabel(value ?? "")}
@@ -483,7 +483,7 @@ export function PipelineTab() {
           <Select<string>
             aria-label="Quoted by"
             placeholder="Quoted by"
-            className="w-56"
+            className="w-56 max-w-full"
             showSearch
             allowClear
             loading={usersLoading}

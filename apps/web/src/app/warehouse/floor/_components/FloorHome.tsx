@@ -4,6 +4,7 @@ import { FloorLink } from "../_lib/floorNav";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CameraOutlined } from "@ant-design/icons";
 import { useGateLog } from "@/hooks/useGateLog";
+import { LoadFailed } from "@/components/LoadFailed";
 import { useToast } from "@/lib/toast";
 import { directionOf } from "@/app/warehouse/_lib/glossary";
 import { expectedBecause, expectedSortKey, isExpectedToday, pragueToday } from "@/app/warehouse/_lib/worklist";
@@ -21,7 +22,7 @@ import { FLOOR_SIDE_BTN, FLOOR_SIDE_BTN_ON, useFloorKeyboard } from "../_lib/use
 // browser supports it, and below is what is expected at the gate today, earliest dock slot first.
 export function FloorHome() {
   const toast = useToast();
-  const { movements, isLoading, unread } = useGateLog();
+  const { movements, isLoading, unread, loadError, reload } = useGateLog();
   const open = useScanOpen("floor");
   const [keyboard, toggleKeyboard] = useFloorKeyboard();
   const [camera, setCamera] = useState(false);
@@ -76,9 +77,13 @@ export function FloorHome() {
         Stock count
       </FloorLink>
 
-      <FloorCard title={`Expected today (${expected.length})`}>
+      <FloorCard title={loadError ? "Expected today" : `Expected today (${expected.length})`}>
         {isLoading ? (
           <div className="py-3 text-[14px] text-slate-500">Loading…</div>
+        ) : loadError ? (
+          <div className="py-3">
+            <LoadFailed what="the positions" error={loadError} onRetry={reload} />
+          </div>
         ) : expected.length === 0 ? (
           <div className="py-3 text-[14px] text-slate-500">Nothing expected today.</div>
         ) : (

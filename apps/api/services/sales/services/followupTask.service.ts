@@ -10,6 +10,7 @@ import { followupTaskRepository, type FollowupTaskFilter, type FollowupTaskPage 
 import type { FollowupTaskRecord, NewFollowupTaskRecord } from "../schemas/followupTask.schema";
 import { isTaskType, toTaskItem } from "../utils/followupTask.utils";
 import { companyUsers } from "../../../lib/companyUsers";
+import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
 
 /** What a request says about a task. A field that is left out takes its default in a new task and stays as it is in a change. */
 export interface FollowupTaskFields {
@@ -147,7 +148,12 @@ class FollowupTaskService {
   private async emailsWith(assignee: string | null | undefined): Promise<Map<string, string>> {
     if (assignee === null || assignee === undefined) return userEmails();
     const users = await companyUsers();
-    if (!users.some((u) => u.id === assignee)) throw APIError.invalidArgument("the assignee is not a user of this company");
+    const picked = users.find((u) => u.id === assignee);
+    if (!picked) throw APIError.invalidArgument("the assignee is not a user of this company");
+    // As a quote's owner (setOwner) and every picked person (requireUserEmail): a hand never sees Sales.
+    if (picked.role === WAREHOUSE_ROLE) {
+      throw APIError.invalidArgument(`${picked.displayName || picked.email} has a warehouse account, which works in the warehouse only - pick another user of the company`);
+    }
     return new Map(users.map((u) => [u.id, u.email]));
   }
 

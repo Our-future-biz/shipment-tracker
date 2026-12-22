@@ -2,8 +2,8 @@ import { APIError } from "encore.dev/api";
 import { shipmentNoteRepository, type NoteChange } from "../repositories/shipmentNote.repository";
 import type { ShipmentNoteRecord } from "../schemas/shipmentNote.schema";
 import { iso } from "../../../lib/db/serialize";
-import { userNames } from "../../../lib/userNames";
 import type { ShipmentNoteChangeInput, ShipmentNoteItem } from "../interfaces/interfaces";
+import { userNamesOf } from "../lib/userName";
 import { shipmentService } from "./shipment.service";
 import { isRealYmd } from "../../../lib/businessDate";
 
@@ -43,7 +43,7 @@ export interface NewNote {
 }
 
 // Who wrote or ticked off a to-do reads by name, the e-mail for a user with none (user council x4,
-// mock test of 21 Nov): `names` are userNames(), by user id.
+// mock test of 21 Nov): `names` are namesFor(), by user id.
 const item = (r: ShipmentNoteRecord, names: Map<string, string>): ShipmentNoteItem => ({
   id: r.id,
   shipmentId: r.shipmentId,
@@ -59,12 +59,15 @@ const item = (r: ShipmentNoteRecord, names: Map<string, string>): ShipmentNoteIt
   pinnedAt: r.pinnedAt ? iso(r.pinnedAt) : null,
 });
 
+const namesFor = (rows: readonly ShipmentNoteRecord[]) => userNamesOf(rows.flatMap((r) => [r.authorId, r.doneById]));
+
 // The shipment's notepad. Anyone of the company may write, tick off, change or delete a note: it is
 // the team's shared to-do list for the shipment, not a field of its details.
 class NoteService {
   async list(shipmentId: string, companyId: string): Promise<ShipmentNoteItem[]> {
     await shipmentService.requireLive(shipmentId, companyId);
-    const [rows, names] = await Promise.all([shipmentNoteRepository.listByShipmentId(shipmentId, companyId), userNames()]);
+    const rows = await shipmentNoteRepository.listByShipmentId(shipmentId, companyId);
+    const names = await namesFor(rows);
     return rows.map((r) => item(r, names));
   }
 
@@ -72,7 +75,7 @@ class NoteService {
     const values = { text: noteText(input.text), details: noteDetails(input.details), dueDate: noteDueDate(input.dueDate) };
     await shipmentService.requireLive(shipmentId, companyId);
     const row = await shipmentNoteRepository.createForCompany(companyId, { shipmentId, ...values, authorId: userId });
-    return item(row, await userNames());
+    return item(row, await namesFor([row]));
   }
 
   async update(shipmentId: string, id: string, companyId: string, userId: string, input: ShipmentNoteChangeInput): Promise<ShipmentNoteItem> {
@@ -93,7 +96,7 @@ class NoteService {
     await shipmentService.requireLive(shipmentId, companyId);
     const row = await shipmentNoteRepository.updateNote(id, shipmentId, companyId, change);
     if (!row) throw APIError.notFound("Note not found");
-    return item(row, await userNames());
+    return item(row, await namesFor([row]));
   }
 
   async delete(shipmentId: string, id: string, companyId: string): Promise<void> {

@@ -56,6 +56,7 @@ import { isUuid } from "../../../lib/uuid";
 import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
 import { receivedDateRefusal } from "../../../lib/warehouseReceivedRule";
 import { acceptRecordedAt, checkRequestId, latest, offlineDetail, pragueHhmm, type StampOutcome, type SurveyOutcome } from "./offline";
+import { assertMaxChars } from "../../../lib/textLength";
 import { dockSlotsOf } from "./dockSlots";
 import { deliverGateEvents, enqueueGateEvents } from "./gateEvents.service";
 import { arrivesOnPickupRun, gateInIsArrival, gateInLabel, stampDeparts } from "./gateEvents";
@@ -1065,6 +1066,7 @@ class GateMovementService {
    * (gateMovementWalkIn).
    */
   async createWalkIn(companyId: string, userId: string, input: { direction: WalkInDirection; plate?: string; note?: string }, role = "user") {
+    assertMaxChars(input.note, 2000, "The note");
     if (!WALK_IN_DIRECTIONS.includes(input.direction)) throw APIError.invalidArgument("Say whether the truck brings cargo (In) or collects it (Out)");
     const plate = (input.plate ?? "").trim();
     const note = walkInNote(plate, (input.note ?? "").trim());
@@ -1117,6 +1119,7 @@ class GateMovementService {
   // `receivedDateReason`: a manager moving the "Received in warehouse" day a receipt set earlier
   // gives one (R28); it is logged.
   async update(id: string, companyId: string, userId: string, input: GateMovementInput, role = "user", linkChangeReason = "", receivedDateReason = "", customsChangeReason = "") {
+    for (const why of [linkChangeReason, receivedDateReason, customsChangeReason, input.dangerousReason]) assertMaxChars(why, 500, "The reason");
     const m = await this.load(id, companyId);
     const patch = await this.fields(input, companyId, m);
     // MRNs are stored clean, in an MRN's format (Owl Council 2, C1); one sent back as stored is not a change.
@@ -1621,6 +1624,7 @@ class GateMovementService {
     survey: GateSurveyInput,
     opts: StampOptions = {},
   ): Promise<{ movement: GateMovementItem; outcome: SurveyOutcome; notice: string }> {
+    assertMaxChars(opts.evidenceReason, 500, "The reason");
     if (!SURVEY_PHASES.includes(survey.phase)) throw APIError.invalidArgument(`Survey phase must be one of: ${SURVEY_PHASES.join(", ")}`);
     const requestId = checkRequestId(opts.clientRequestId);
     const m = await this.load(id, companyId);
@@ -1792,6 +1796,7 @@ class GateMovementService {
     opts: StampOptions = {},
   ): Promise<{ movement: GateMovementItem; outcome: StampOutcome; notice: string }> {
     const requestId = checkRequestId(opts.clientRequestId);
+    assertMaxChars(opts.paymentOverrideReason, 500, "The reason");
     if (opts.recordedAt && kind === "impRelease") {
       throw APIError.failedPrecondition("WH release needs a connection — it is checked against the release gates when it is stamped");
     }
@@ -2277,6 +2282,8 @@ class GateMovementService {
   // Council 2, F6; services/lineSettlement): invoiced, with the invoice or line - or waived, by a
   // manager with a reason and the amount, kept for the month's waiver list.
   async setReleaseGate(id: string, companyId: string, userId: string, gate: string, ok: boolean, settle?: SettlementInput, role = "user") {
+    assertMaxChars(settle?.reference, 100, "The invoice number");
+    assertMaxChars(settle?.reason, 500, "The reason");
     if (/^customs$/i.test(gate)) throw APIError.invalidArgument("The Customs line follows the customs status");
     if (gate.trim().toLowerCase() === PICKUP_PIN_GATE.toLowerCase()) {
       throw APIError.invalidArgument(`The ${PICKUP_PIN_GATE} line is set by the PIN check at the gate`);

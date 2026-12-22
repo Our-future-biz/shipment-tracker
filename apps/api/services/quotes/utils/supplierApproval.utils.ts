@@ -8,7 +8,8 @@ import { isPlainObject } from "./quoteDocument.utils";
 // names a supplier only typed (a line left so by a reload while the Add supplier dialog was open, a
 // duplicated line, a save from elsewhere). The transition asks the customers service where the linked
 // suppliers stand, and refuses in these words; the quote page says the same beforehand
-// (web sales/_lib/supplierApproval.ts).
+// (web sales/_lib/supplierApproval.ts). Nor while a line is linked to a company the Customer Database
+// never had: an id only a caller of the API can have made up. A supplier deleted since is let.
 
 /** Where a linked supplier stands, as the customers service answers. */
 export interface LinkedSupplierState {
@@ -75,7 +76,7 @@ export function typedSupplierMessage(lines: readonly { charge: string; supplier:
 
 /**
  * Why the quote can't go out for its suppliers: one waits for a manager's approval, a manager declined
- * it, or a line's supplier is only typed. Null when none does. `unknown` is true when a line is linked
+ * it, it is not in the Customer Database, or a line's supplier is only typed. Null when none does. `unknown` is true when a line is linked
  * to a supplier not among `states` (the quote changed since they were read): the caller tries again.
  */
 export function supplierGate(data: unknown, states: ReadonlyMap<string, LinkedSupplierState>): { message: string | null; unknown: boolean } {
@@ -85,6 +86,10 @@ export function supplierGate(data: unknown, states: ReadonlyMap<string, LinkedSu
     const state = states.get(id);
     if (!state) return { message: null, unknown: true };
     const name = state.companyName || text(line.supplier) || "The supplier";
+    if (state.status === "missing") {
+      const charge = text(line.type) || text(line.description) || "a charge";
+      return { message: `The supplier of the buying line ${charge}${text(line.supplier) ? ` (${text(line.supplier)})` : ""} is not in the Customer Database — pick it from there on Pricing (or add it there)`, unknown: false };
+    }
     if (state.status === "pending") {
       return { message: `The new supplier ${name} waits for a manager's approval (Sales → Managers → Company approval) — the quote can be sent once it is approved`, unknown: false };
     }

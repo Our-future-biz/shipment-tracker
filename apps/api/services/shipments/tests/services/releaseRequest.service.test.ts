@@ -43,6 +43,7 @@ const shipment = (over = {}) => ({
   id: SHIPMENT,
   jobNumber: "CZFCL00000001",
   customer: "Alza",
+  customerId: "k-alza",
   personInCharge: "jan@firma.cz",
   holidayCover: "",
   houseBolRelease: "",
@@ -98,14 +99,14 @@ describe("asking a manager to release", () => {
       { userId: user.userID, field: "releaseRequest", oldValue: null, newValue: "House BoL release asked: Customer pays on Friday" },
     );
     expect(item).toMatchObject({ status: "pending", what: "house_bol", jobNumber: "CZFCL00000001", customer: "Alza", usable: false, validUntil: null, usedAt: null, usedByName: "", closedAt: null });
-    expect(service.prepaymentRefusal).toHaveBeenCalledWith(SHIPMENT, "house_bol");
+    expect(service.prepaymentRefusal).toHaveBeenCalledWith(SHIPMENT, "house_bol", "k-alza");
     expect(service.releaseHouseBol).not.toHaveBeenCalled();
     expect(service.update).not.toHaveBeenCalled();
   });
 
   it("asks the stop about the warehouse's release by its own name", async () => {
     await requests.ask(user, SHIPMENT, { what: "warehouse", reason: "Truck is waiting" });
-    expect(service.prepaymentRefusal).toHaveBeenCalledWith(SHIPMENT, "warehouse_released");
+    expect(service.prepaymentRefusal).toHaveBeenCalledWith(SHIPMENT, "warehouse_released", "k-alza");
     expect(repo.create.mock.lastCall![1]).toMatchObject({ newValue: "Warehouse Released asked: Truck is waiting" });
   });
 
@@ -422,7 +423,11 @@ describe("withdrawing (K20)", () => {
   it("refuses somebody else's waiting request, a user's take on an approval, and a used approval - nothing is written", async () => {
     await expect(requests.withdraw(manager, ID, { reason: "Not needed" }, NOW)).rejects.toMatchObject({ code: "permission_denied" });
     repo.get.mockResolvedValue(approved());
-    await expect(requests.withdraw(user, ID, { reason: "Not needed" }, NOW)).rejects.toMatchObject({ code: "permission_denied", message: "Only a manager can withdraw an approval" });
+    await expect(requests.withdraw(user, ID, { reason: "Not needed" }, NOW)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "This request was answered, used or closed meanwhile: nothing was withdrawn",
+    });
+    await expect(requests.withdraw({ ...user, userID: "u-somebody" }, ID, { reason: "Not needed" }, NOW)).rejects.toMatchObject({ code: "permission_denied", message: "Only a manager can withdraw an approval" });
     repo.get.mockResolvedValue(approved({ usedAt: NOW, usedByName: "jan@firma.cz" }));
     await expect(requests.withdraw(manager, ID, { reason: "Not needed" }, NOW)).rejects.toMatchObject({ code: "failed_precondition" });
     for (const status of ["rejected", "closed"]) {

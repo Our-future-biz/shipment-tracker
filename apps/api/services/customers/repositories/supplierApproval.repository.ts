@@ -116,7 +116,7 @@ class SupplierApprovalRepository {
         )
         .returning();
       if (!row) return null;
-      if (declined) await hideChildren(tx, id, companyId, now);
+      if (declined) await hideChildren(tx, row, now);
       return row;
     });
   }

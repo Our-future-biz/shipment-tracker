@@ -101,7 +101,7 @@ export const useFollowupTasks = ({ assignee, state, page, pageSize }: FollowupTa
     // list: a request that failed or is still out found no "0 tasks".
     total: state === "open" ? open.data?.length : done.data?.pagination.total,
     // The tasks asked for are not on screen yet - nothing is, or the page before. Their request is
-    // on its way or, while the browser is offline, waits for the connection.
+    // on its way.
     isLoading: query.isPending || query.isPlaceholderData,
     // The last request failed. Tasks read earlier may still be shown, and may be out of date.
     isError: query.isError && !query.isFetching,

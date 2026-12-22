@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { customerContactHref, dayBlocked } from "./EditableCell";
+import { getCellConditionalStyle } from "@/lib/columnConfig";
+import { customerContactHref, dayBlocked, fillOnly } from "./EditableCell";
 
 describe("customerContactHref", () => {
   it("picks the contact out by its id when the shipment keeps one", () => {
@@ -21,5 +22,25 @@ describe("dayBlocked", () => {
       expect(dayBlocked(field, "2026-11-01", "2026-11-19")).toBe(false);
     }
     expect(dayBlocked("estimatedArrival", "2026-12-24", "2026-11-19")).toBe(false);
+  });
+});
+
+// Test run of system-29, #31: a required field left blank is red on the job page too, as in the list.
+describe("the fill of a blank value", () => {
+  const blank = (key: string) => fillOnly(getCellConditionalStyle(key, "", {}) ?? undefined);
+
+  it("is red where the column's rule asks for a value, and nothing on the other fields", () => {
+    for (const key of ["commercialInvoice", "commercialInvoiceValue", "hsCode", "cargoDescription", "vgm", "ams", "isf"]) {
+      expect(blank(key)).toEqual({ backgroundColor: "rgba(244, 63, 94, 0.12)" });
+    }
+    for (const key of ["vessel", "estimatedArrival", "houseBolType", "claim", "insurance", "creditCheck", "bolDraft", "status"]) {
+      expect(blank(key)).toBeUndefined();
+    }
+  });
+
+  it("never takes the text's colour: a row in red text keeps its blank fields grey", () => {
+    expect(fillOnly({ color: "#b91c1c" })).toBeUndefined();
+    expect(fillOnly({ color: "#b91c1c", fontWeight: 700, backgroundColor: "red" })).toEqual({ backgroundColor: "red" });
+    expect(fillOnly(undefined)).toBeUndefined();
   });
 });

@@ -1,4 +1,6 @@
 import { toChargeCode } from "@/lib/chargeCodes";
+import { round2 } from "@/lib/money";
+import { isTruckingLine } from "./roadQuote";
 import type { ChargeBasis, CostLine } from "./types";
 
 // A buying line and the selling line made from it (the markup question, "Copy buying → selling")
@@ -12,19 +14,35 @@ export function newPairId(): string {
 const itemOf = (line: CostLine) => line.chargeCode || toChargeCode(line.type);
 const textOf = (line: CostLine) => (line.description ?? "").trim().toLowerCase();
 
+// What a line priced from the trucking tariffs is for: the haulier's reads "Freight D1, zone 6", the
+// customer's "Silniční doprava / Road transport", so their texts never match. Its charge, and of the
+// charges booked as road freight only the freight itself. Null when that can't be told.
+const roadChargeOf = (line: CostLine): string | null => {
+  const item = itemOf(line);
+  if (item !== "road_freight") return item || null;
+  return /^freight\b|\broad transport\b/.test(textOf(line)) ? item : null;
+};
+
+/** The road line on the other side for the same charge, of lines priced before pricing paired them. */
+function roadCounterpart(line: CostLine, others: readonly CostLine[]): number {
+  const charge = isTruckingLine(line) ? roadChargeOf(line) : null;
+  if (!charge) return -1;
+  return others.findIndex((o) => isTruckingLine(o) && !(o.pairId && line.pairId) && roadChargeOf(o) === charge);
+}
+
 /**
  * The index of the line on the other side that goes with `line`: the one sharing its pairId (none
  * when that one was removed alone); for lines from before pairs, the first unpaired one with the
  * same item and description - the item alone is no match ("Other" least of all). -1 when there is none.
  */
 export function counterpartIndex(line: CostLine, others: readonly CostLine[]): number {
-  if (line.pairId) return others.findIndex((o) => o.pairId === line.pairId);
   // A line paired with another one is not taken for a guess.
-  return others.findIndex((o) => !o.pairId && itemOf(o) === itemOf(line) && textOf(o) === textOf(line));
+  const at = line.pairId ? others.findIndex((o) => o.pairId === line.pairId) : others.findIndex((o) => !o.pairId && itemOf(o) === itemOf(line) && textOf(o) === textOf(line));
+  return at < 0 ? roadCounterpart(line, others) : at;
 }
 
-/** Whether a buying line that just got its amount is offered to selling: not when selling has it already. */
-export const offerToSelling = (line: CostLine, selling: readonly CostLine[]): boolean => counterpartIndex(line, selling) < 0;
+/** Whether a buying line that just got its amount is offered to selling: not when selling has it already, nor when the amount is nothing but a rounding (0.004 is 0.00, SA30-2176). */
+export const offerToSelling = (line: CostLine, selling: readonly CostLine[]): boolean => round2(Math.abs(Number(line.amount) || 0)) > 0 && counterpartIndex(line, selling) < 0;
 
 export type LineSide = "buying" | "selling";
 export interface LineRemoval {
@@ -45,8 +63,12 @@ export function pairedCopies(buying: readonly CostLine[]): { buying: CostLine[];
   return { buying: withIds, selling: withIds.map((l) => ({ ...l, supplier: undefined })) };
 }
 
-/** The basis a selling line is charged by: its buying line's, when it has one (lumpsum when that has none). */
+/**
+ * The basis a selling line is charged by: its buying line's, when it has one (lumpsum when that has none).
+ * Not a road line's: the trucking tariffs price what is bought and what is sold each in its own units.
+ */
 export function buyingBasis(line: CostLine, buying: readonly CostLine[]): ChargeBasis | undefined {
+  if (isTruckingLine(line)) return undefined;
   const i = counterpartIndex(line, buying);
   return i < 0 ? undefined : (buying[i]!.basis ?? "lumpsum");
 }
@@ -56,6 +78,7 @@ export function buyingBasis(line: CostLine, buying: readonly CostLine[]): Charge
  * may be none). Null when the line has no buying line, or is charged per unit: the cargo sets those.
  */
 export function buyingQuantity(line: CostLine, buying: readonly CostLine[]): { value: number | undefined } | null {
+  if (isTruckingLine(line)) return null;
   const i = counterpartIndex(line, buying);
   if (i < 0 || (buying[i]!.basis ?? "lumpsum") !== "lumpsum") return null;
   return { value: buying[i]!.value };

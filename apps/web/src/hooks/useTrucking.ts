@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { truckingKeys } from "./truckingKeys";
 import { invalidateAfterHaulierChange, invalidateAfterHaulierVatCheck, invalidateAfterRetentionRun, invalidateGoChecklist, invalidateTruckingApprovals } from "./truckingRefresh";
@@ -72,6 +72,9 @@ export function useHauliers() {
     isLoading: query.isLoading,
     isError: query.isError,
     refetch: query.refetch,
+    /** Why the hauliers could not be read, while none are known. */
+    loadError: query.isLoadingError ? apiErrorMessage(query.error) : null,
+    reload: () => void query.refetch(),
   };
 }
 
@@ -208,6 +211,9 @@ export function useTariffs() {
     endsSoonDays: query.data?.endsSoonDays ?? 0,
     isLoading: query.isLoading,
     isError: query.isError,
+    /** Why the tariffs could not be read, while none are known. */
+    loadError: query.isLoadingError ? apiErrorMessage(query.error) : null,
+    reload: () => void query.refetch(),
     create: create.mutateAsync,
     isCreating: create.isPending,
   };

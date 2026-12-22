@@ -342,6 +342,9 @@ describe("softDeleteWithEvent", () => {
 });
 
 describe("customerFacts", () => {
+  // Live and not cancelled: a cancelled shipment is no order and keeps no customer in Won (SA30-3671).
+  const ORDERED = `${LIVE} and "shipment"."status" IS DISTINCT FROM $2`;
+
   it("reads one row per customer of the company's live shipments - its oldest shipment - and counts the shipments without a customer record", async () => {
     const facts = [
       {
@@ -360,11 +363,11 @@ describe("customerFacts", () => {
 
     const [read] = fake.state.perCustomerReads;
     expect(read!.on).toEqual([shipmentTable.customerId]);
-    expect(sent(read!.where)).toEqual({ sql: `((${LIVE}) and "shipment"."customer_id" is not null)`, params: [COMPANY] });
+    expect(sent(read!.where)).toEqual({ sql: `((${ORDERED}) and "shipment"."customer_id" is not null)`, params: [COMPANY, "Cancelled Shipment"] });
     // The row DISTINCT ON keeps is the first in this order: per customer the oldest, as wherever
     // shipments are put in order.
     expect(read!.orderBy.map((order) => sent(order).sql)).toEqual(['"shipment"."customer_id" asc', ...OLDEST_FIRST]);
-    expect(sent(fake.state.counts[0])).toEqual({ sql: `((${LIVE}) and "shipment"."customer_id" is null)`, params: [COMPANY] });
+    expect(sent(fake.state.counts[0])).toEqual({ sql: `((${ORDERED}) and "shipment"."customer_id" is null)`, params: [COMPANY, "Cancelled Shipment"] });
   });
 
   it("takes the first shipment from the row kept, and the newest and the number from all of the customer's rows", async () => {

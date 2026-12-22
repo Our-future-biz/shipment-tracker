@@ -452,7 +452,8 @@ class MasterJobService {
   /**
    * Puts a shipment on the master job with this MCZ number (created when new) and copies
    * the master job's values onto it. A shipment moved off another master job is taken
-   * out of that one's container assignments.
+   * out of that one's container assignments, and carries its containers no more (mock test 4765):
+   * with the new master job's assigned it would name both.
    */
   async attachShipment(shipmentId: string, companyId: string, mczNumber: string, userId: string, { dropShares = true } = {}): Promise<void> {
     const shipment = await shipmentRepository.getByIdForCompany(shipmentId, companyId);
@@ -460,7 +461,8 @@ class MasterJobService {
     await this.assertKindFits(mczNumber, companyId, [shipment]);
     const linked = await shipmentService.linkMasterJob(shipmentId, companyId, mczNumber, userId);
     try {
-      await this.syncShipment(shipmentId, companyId, userId);
+      const left = shipment.masterJobId && shipment.masterJobId !== linked?.masterJobId ? await this.containersGivenTo(shipment.masterJobId, companyId, shipment) : [];
+      await this.syncShipment(shipmentId, companyId, userId, left);
     } catch (err) {
       // The house refused the master job's values (an invoiced job's ATA / ATD): it is not left
       // linked without them - it goes back to where it was, and the refusal is the answer.
@@ -562,8 +564,21 @@ class MasterJobService {
       .sort((a, b) => compareJobNumbers(a.jobNumber, b.jobNumber));
   }
 
-  /** Copy the master job's filled-in values onto a shipment that was just linked to it. */
-  private async syncShipment(shipmentId: string, companyId: string, userId: string): Promise<void> {
+  /**
+   * The containers this master job gave the shipment, as ones it has no more (no shipment on them): what
+   * applyToHouse takes off it. None on a Full Load, whose containers are the houses' own - nor off a Full
+   * Load shipment, whatever its master job is (a plain MCZ): its container goes with it.
+   */
+  private async containersGivenTo(id: string, companyId: string, shipment: Pick<ShipmentRecord, "id" | "loadType">): Promise<MasterContainer[]> {
+    if (shipment.loadType === FULL_LOAD) return [];
+    const row = await masterJobRepository.getByIdForCompany(id, companyId);
+    if (!row || row.loadType === FULL_LOAD) return [];
+    const containers = (await masterJobContainerRepository.listByMasterJobId(id, companyId)).map(toMasterContainerLine);
+    return containers.filter((c) => c.shipmentIds.includes(shipment.id)).map((c) => ({ ...c, shipmentIds: [] }));
+  }
+
+  /** Copy the master job's filled-in values onto a shipment that was just linked to it; `left`: the containers of the one it left (containersGivenTo). */
+  private async syncShipment(shipmentId: string, companyId: string, userId: string, left: MasterContainer[] = []): Promise<void> {
     const shipment = await shipmentRepository.getByIdForCompany(shipmentId, companyId);
     if (!shipment?.masterJobId) return;
     const row = await masterJobRepository.getByIdForCompany(shipment.masterJobId, companyId);
@@ -577,7 +592,7 @@ class MasterJobService {
     // A place the house has by the master job's code keeps its own text (mock council S4-7).
     // A house keeps its own Warehouse Received day: it is set at the house's own gate, never copied from the master job.
     const data = linkedHouseData(syncedShipmentData(row), shipment);
-    await this.applyToHouse(shipmentId, companyId, userId, data, containers, "master_job");
+    await this.applyToHouse(shipmentId, companyId, userId, data, [...containers, ...left], "master_job");
   }
 
   /** The job numbers of the shipments that are invoiced and whose tax date (ATA / ATD) `synced` would change. */

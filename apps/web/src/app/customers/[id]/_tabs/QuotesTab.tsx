@@ -9,6 +9,7 @@ import { useCustomerQuotes } from "@/hooks/useCustomerQuotes";
 import { useCustomer } from "@/hooks/useCustomers";
 import { useCurrentExchangeRates } from "@/hooks/useExchangeRates";
 import { formatDate } from "@/lib/date";
+import { serviceTypeLabel } from "@/lib/quoteFreightMode";
 import { ExchangeRatesError } from "@/app/sales/_components/ExchangeRatesError";
 import { NewQuoteButton } from "@/app/sales/_components/NewQuoteButton";
 import { QuoteRefLink } from "@/app/sales/_components/QuoteRefLink";
@@ -95,7 +96,7 @@ export function QuotesTab({ customerId }: QuotesTabProps) {
       render: (v: string) => <QuoteRefLink quoteNumber={v} origin={origin} />,
     },
     { title: "Status", key: "status", width: 130, render: (_: unknown, r) => <QuoteStatusPill status={r.status} /> },
-    { title: "Freight Mode", key: "service", width: 110, render: (_: unknown, r) => r.data.serviceType || EMPTY_CELL },
+    { title: "Freight Mode", key: "service", width: 110, render: (_: unknown, r) => (r.data.serviceType ? serviceTypeLabel(r.data.serviceType) : EMPTY_CELL) },
     {
       title: "Route",
       key: "route",

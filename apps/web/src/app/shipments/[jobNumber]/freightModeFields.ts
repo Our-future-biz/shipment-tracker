@@ -1,8 +1,8 @@
 // The job page's rows in the words of the job's freight mode (user council O17, owner's answer Q8):
 // an air job names its documents, flight and airports as air freight does, and leaves out the rows
 // only sea freight has. A row left out on air that already holds a value stays, under its sea name,
-// so nothing typed disappears; switched back to sea, the job shows every row again. The grid's column
-// titles and History's field names stay generic (columnConfig). Pure.
+// so nothing typed disappears; switched back to sea, the job shows every row again. History names
+// its fields so too; the grid's column titles stay generic (columnConfig). Pure.
 // A road job leaves out the empty rows a truck has no use for the same way (user council T9).
 
 import { chargeBasis, fmtChargeBasis, isAirFreight } from "@/lib/chargeBasis";

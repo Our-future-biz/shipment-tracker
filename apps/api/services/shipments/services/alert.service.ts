@@ -8,6 +8,7 @@ import { judgedCharge, matchesNow, type ShownCargo } from "../lib/remeasureMatch
 import { REMEASURE_ACCEPTED, readFigures, sameRemeasuredFigures } from "../lib/remeasureAccept";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { userNames } from "../../../lib/userNames";
+import { withSuperadminNames } from "../../../lib/superadminNames";
 import { shipmentAlertReadRepository } from "../repositories/shipmentAlertRead.repository";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import { shipmentService } from "./shipment.service";
@@ -48,10 +49,8 @@ class AlertService {
       shipmentAuditRepository.listByShipmentId(shipmentId, companyId, [REMEASURE_CUSTOMER_TOLD], REMEASURE_INFORMED_LIMIT),
       shipmentService.get(shipmentId, companyId),
     ]);
-    const nameOf = (userId: string) => {
-      const u = users.find((x) => x.id === userId);
-      return u ? u.displayName || u.email : "";
-    };
+    const names = await withSuperadminNames(new Map(users.map((u) => [u.id, u.displayName || u.email])), [...rows, ...accepted, ...tolds].map((r) => r.userId));
+    const nameOf = (userId: string) => names.get(userId) ?? "";
     // Oldest first, so an alert finds the first acceptance after it.
     const acceptances = [...accepted].sort((a, b) => a.changedAt.getTime() - b.changedAt.getTime());
     // What the job is charged by now: for a record written before its own was kept.
@@ -151,7 +150,7 @@ class AlertService {
     );
     // Who gave the verdict reads by name (the e-mail for a user with none), as the Customs tab says it
     // (mock test of 21 Nov; review of system-22). The user's own e-mail above stays one: it finds their shipments.
-    const names = await userNames();
+    const names = await withSuperadminNames(await userNames(), rows.map((r) => r.reviewedById));
     return rows.map((r) => ({
       id: r.id,
       shipmentId: r.shipmentId,

@@ -14,7 +14,7 @@ import {
   type SalesQuote,
   type QuotePricing,
 } from "../_lib/salesQuote";
-import { QUOTE_STATUS_MAP } from "../_lib/types";
+import { QUOTE_STATUS_MAP, serviceTypeLabel } from "../_lib/types";
 import { CustomerLink } from "./CustomerLink";
 import { QuoteRefLink } from "./QuoteRefLink";
 import { QuoteSelling } from "./QuoteSelling";
@@ -95,12 +95,13 @@ const withUnit = (figure: number, unit: string) => (figure ? `${figure} ${unit}`
 
 // A port or place in the list: a long name ("Shanghai Hongqiao International Apt (CNSHA)") is cut
 // with "…", whole on hover, so the columns after it - Status, Valid until, Selling total - stay in
-// view at 1440 px (User Council S23).
-function PlaceText({ place }: { place: string }) {
-  if (!place) return EMPTY_CELL;
+// view at 1440 px (User Council S23). The same for what the cargo is: one long word made its column
+// 2,764 px wide (SA30-5105). In a column the user made wider (its cells hold a max-width) it fills it.
+function ShortText({ text }: { text: string }) {
+  if (!text) return EMPTY_CELL;
   return (
-    <span className="inline-block max-w-[180px] truncate align-bottom" title={place}>
-      {place}
+    <span className="inline-block max-w-[180px] [td[style*=max-width]_&]:max-w-full truncate align-bottom" title={text}>
+      {text}
     </span>
   );
 }
@@ -125,8 +126,8 @@ export const QUOTE_COLUMNS: QuoteColumn[] = [
   },
   // A quote without ports (Road, door to door) shows its Origin and Destination here, as its preview
   // and its invoice do, so a row never loses where the cargo goes.
-  { key: "pol", title: "Port of Loading", width: 140, render: (q) => <PlaceText place={loadingPlace(q)} /> },
-  { key: "pod", title: "Port of Discharge", width: 150, render: (q) => <PlaceText place={dischargePlace(q)} /> },
+  { key: "pol", title: "Port of Loading", width: 140, render: (q) => <ShortText text={loadingPlace(q)} /> },
+  { key: "pod", title: "Port of Discharge", width: 150, render: (q) => <ShortText text={dischargePlace(q)} /> },
   { key: "status", title: "Status", width: 110, sortBy: "status", render: (q) => <QuoteStatusPill status={q.status} /> },
   { key: "validity", title: "Valid until", width: 104, sortBy: "validUntil", render: (q) => <ValidUntil quote={q} /> },
   { key: "owner", title: "Quoted By", width: 110, sortBy: "owner", render: (q) => q.ownerName || EMPTY_CELL },
@@ -152,19 +153,19 @@ export const QUOTE_COLUMNS: QuoteColumn[] = [
     // How many shipments name the quote; a click on the number lists them.
     render: (q) => <QuoteShipmentsCell quote={q} />,
   },
-  { key: "service", title: "Freight Mode", width: 104, render: (q) => q.data.serviceType || EMPTY_CELL },
+  { key: "service", title: "Freight Mode", width: 104, render: (q) => (q.data.serviceType ? serviceTypeLabel(q.data.serviceType) : EMPTY_CELL) },
   { key: "incoterm", title: "Incoterms", width: 80, render: (q) => q.data.incoterm || EMPTY_CELL },
   { key: "cargoReady", title: "Cargo ready", width: 100, render: (q) => formatDate(cargoReadyDay(q.data)) || EMPTY_CELL },
   { key: "created", title: "Created", width: 110, sortBy: "createdAt", firstSort: "descend", render: (q) => dayOf(q.createdAt) },
   { key: "direction", title: "Trade Direction", width: 130, render: (q) => q.data.direction || EMPTY_CELL },
-  { key: "commodity", title: "Cargo Description", width: 180, render: (q) => q.data.commodity || EMPTY_CELL },
+  { key: "commodity", title: "Cargo Description", width: 180, render: (q) => <ShortText text={q.data.commodity ?? ""} /> },
   { key: "packages", title: "Colli", width: 110, render: (q) => (q.data.packages?.length ? computeCargo(q.data).totalPackages : EMPTY_CELL) },
   // Weight and volume are the package lines added up, or - for a quote without lines - the totals
   // stored for the whole shipment. Pieces are counted from lines only.
   { key: "weight", title: "Total Gross Weight (kg)", width: 180, render: (q) => withUnit(computeCargo(q.data).grossWeight, "kg") },
   { key: "cbm", title: "Total Volume (m³)", width: 150, render: (q) => withUnit(computeCargo(q.data).cbm, "m³") },
   { key: "method", title: "Method", width: 90, render: (q) => q.data.method || EMPTY_CELL },
-  { key: "shippingTerms", title: "Shipping terms", width: 130, render: (q) => q.data.shippingTerms || EMPTY_CELL },
+  { key: "shippingTerms", title: "Shipping terms", width: 130, render: (q) => <ShortText text={q.data.shippingTerms ?? ""} /> },
   { key: "sent", title: "Sent Date", width: 110, sortBy: "sentAt", firstSort: "descend", render: (q) => dayOf(q.sentAt) },
   // A quote that never got a sent date has no days to show. Whether a follow-up is due is not
   // said here: that is the dot in front of the reference.
@@ -220,7 +221,7 @@ const CSV_TEXT: Record<string, (q: SalesQuote, pricing: QuotePricing) => string>
     return totals.missingSellingRates.length ? "" : totals.selling.toFixed(2);
   },
   shipment: (q) => q.shipmentJobNumber ?? "",
-  service: (q) => q.data.serviceType ?? "",
+  service: (q) => serviceTypeLabel(q.data.serviceType ?? ""),
   incoterm: (q) => q.data.incoterm ?? "",
   cargoReady: (q) => cargoReadyDay(q.data),
   // A day, as the list shows one and as Valid until is exported - not the moment to the millisecond.

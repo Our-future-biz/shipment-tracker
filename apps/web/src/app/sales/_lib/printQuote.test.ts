@@ -121,6 +121,13 @@ describe("a selling line on the customer document", () => {
     expect(sellingLineLabel({ ...kg, description: "" }, "EUR")).toBe("Air freight (2.10 EUR per chargeable kg × 640 kg)");
   });
 
+  it("says when a Sea LCL line is charged the minimum of 1 W/M (SA30-1959)", () => {
+    const wm = { type: "Ocean freight", description: "LCL freight", currency: "EUR", amount: 55, basis: "wm" as const, qty: 1, unit: "W/M", unitPrice: 55 };
+    const data = { serviceType: "Sea LCL", weight: 200, cbm: 0.15, currency: "EUR", sellingLines: [wm] };
+    expect(quoteDocument("Q1", data, { ...exchange, rates: { CZK: 1, EUR: 25 } }, company, usersIn, noWhere).html).toContain("LCL freight (minimum 1 W/M)");
+    expect(sellingLineLabel(wm, "EUR", { ...data, cbm: 2 })).toBe("LCL freight");
+  });
+
   it("prints the out-of-gauge measures on an open top or flat rack (SAL-2834)", () => {
     const data = { serviceType: "Sea FCL", commodity: "Machine", containers: [{ qty: 1, type: "40' FR" }, { qty: 1, type: "40' HC" }], oog: { inGauge: false, length: 1250, width: 300, height: 280 } };
     const { html } = quoteDocument("Q1", data, exchange, company, usersIn, noWhere);

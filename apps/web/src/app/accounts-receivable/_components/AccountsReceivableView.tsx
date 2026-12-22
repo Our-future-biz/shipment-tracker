@@ -6,7 +6,6 @@ import { Alert, Input, Select, Tooltip } from "antd";
 import { DollarOutlined, DownloadOutlined, FileAddOutlined, SearchOutlined } from "@ant-design/icons";
 import { ColumnFiltersPopover } from "@/components/ColumnFiltersPopover";
 import { ColumnPickerPopover } from "@/components/ColumnPickerPopover";
-import { Amounts } from "@/components/finance/Amounts";
 import { CountedTabs } from "@/components/finance/CountedTabs";
 import { KPI_GRID_CLASS, KpiTile } from "@/components/KpiTile";
 import { SectionBackLink } from "@/components/SectionBackLink";
@@ -279,7 +278,7 @@ export function AccountsReceivableView() {
                 // Its label takes a second line rather than be cut at 1440 px (user council A5).
                 wrapLabel
                 label={a ? `To collect · ${a.currency} · with VAT` : "To collect · with VAT"}
-                value={!totals ? "—" : a ? formatAmount(a.amount, a.currency) : <Amounts list={[]} />}
+                value={!totals ? "—" : a ? formatAmount(a.amount, a.currency) : "0"}
                 hint={overdue ? `${formatAmount(overdue.amount, overdue.currency)} overdue` : totals ? "none overdue" : undefined}
                 hintTone={overdue ? "red" : undefined}
                 onClick={() => openTile("unpaid")}

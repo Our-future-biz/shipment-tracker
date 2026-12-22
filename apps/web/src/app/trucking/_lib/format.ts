@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { businessDayOf, formatDate } from "@/lib/date";
 import { EMPTY } from "@/styles/ui";
 import { formatPsc } from "./hauliers";
+import { sentence } from "@/lib/sentence";
 
 // Small display helpers every Trucking list and card uses: sorting by text or number, a postcode
 // with its city, and the grey dash of an empty cell. Tested in format.test.ts.
@@ -27,11 +28,5 @@ export const dash = createElement("span", { className: EMPTY }, "—");
 /** "16.10.2026": the day of a stored time on the company's calendar (Prague), whatever the viewer's clock; "" for none. */
 export const pragueDate = (at: string | null | undefined) => formatDate(businessDayOf(at));
 
-/**
- * A sentence ending in one full stop: the server's message often ends with its own, so
- * `${message}.` showed "..". Adds the stop only when the text does not end a sentence already.
- */
-export const sentence = (text: string) => {
-  const t = text.trimEnd();
-  return /[.!?…]$/.test(t) ? t : `${t}.`;
-};
+// A sentence with one full stop at its end: lib/sentence, which the other features use too.
+export { sentence };

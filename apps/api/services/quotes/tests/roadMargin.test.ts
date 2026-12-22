@@ -54,6 +54,21 @@ describe("roadMargin", () => {
     expect(roadMargin({ serviceType: "Air", currency: "CZK", sellingLines: [line(20000)], buyingLines: [line(18500)] }, ctx({ settings }))).toMatchObject({ floorPercent: 5, belowFloor: false });
   });
 
+  it("compares the percent with the floor before it is rounded: 9.96 % is below 10 %, and is not called 10 % (SA30-4237)", () => {
+    const air = (buying: number) => roadMargin({ serviceType: "Air", currency: "CZK", sellingLines: [line(20000)], buyingLines: [line(buying)] }, ctx())!;
+    expect(air(18008)).toMatchObject({ marginCzk: 1992, marginPercent: 9.96, belowFloor: true, needsApproval: true });
+    expect(marginGateMessage(air(18008))).toBe("The margin of 1,992 CZK (9.96 %) is below the Air floor of 10 % / 1,000 CZK. A manager must approve it before the quote is sent.");
+    // Exactly the floor passes, and a margin that reads below it anyway keeps its one decimal.
+    expect(air(18000)).toMatchObject({ marginPercent: 10, belowFloor: false });
+    expect(air(18012)).toMatchObject({ marginPercent: 9.9, belowFloor: true });
+    // The float of 290 / 1,000 is a hair under 29 %: still 29 %.
+    const settings = guardrailSettings([{ serviceType: "Air", percent: 29, minAmountCzk: 0 }], { percent: 8, minAmountCzk: 300 });
+    expect(roadMargin({ serviceType: "Air", currency: "CZK", sellingLines: [line(1000)], buyingLines: [line(710)] }, ctx({ settings }))).toMatchObject({ marginPercent: 29, belowFloor: false });
+    // Sea LCL's 15 % and Trucking's floor for Road alike (SA30-2389).
+    expect(roadMargin({ serviceType: "Sea LCL", currency: "CZK", sellingLines: [line(10000)], buyingLines: [line(8504)] }, ctx())).toMatchObject({ marginPercent: 14.96, belowFloor: true });
+    expect(roadMargin(road([line(10000)], [line(9204)]), ctx())).toMatchObject({ mode: "Road", marginPercent: 7.96, belowFloor: true });
+  });
+
   it("holds selling with no buying for approval: its margin can't be judged (D5)", () => {
     const margin = roadMargin(road([line(5000)], []), ctx())!;
     expect(margin).toMatchObject({ noBuying: true, marginCzk: 5000, belowFloor: true, needsApproval: true });
@@ -69,6 +84,7 @@ describe("roadMargin", () => {
       marginPercent: 20,
       floorPercent: 8,
       floorMinCzk: 300,
+      floorUnavailable: false,
       belowFloor: false,
       approval: null,
       approvalValid: false,
@@ -195,7 +211,8 @@ describe("roadMargin", () => {
   it("holds a Road quote while Trucking's floor could not be read, unless an approval covers its margin", () => {
     const unread = ctx({ roadFloorUnavailable: true });
     const margin = roadMargin(road([line(20000)], [line(10000)]), unread)!;
-    expect(margin).toMatchObject({ belowFloor: true, needsApproval: true, problem: "Trucking's margin floor could not be read" });
+    expect(margin).toMatchObject({ belowFloor: true, needsApproval: true, floorUnavailable: true, problem: "Trucking's margin floor could not be read" });
+    expect(roadMargin(road([line(20000)], [line(10000)]), ctx())).toMatchObject({ floorUnavailable: false });
     expect(marginGateMessage(margin)).toBe("The margin cannot be judged: Trucking's margin floor could not be read. Try again in a moment.");
     // Other modes never wait for Trucking.
     expect(roadMargin({ serviceType: "Air", currency: "CZK", sellingLines: [line(20000)], buyingLines: [line(10000)] }, unread)).toMatchObject({ belowFloor: false, problem: null });

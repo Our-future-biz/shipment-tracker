@@ -14,6 +14,7 @@ import {
   actionForLapsed,
   applyTariffActions,
   isTariffCheckable,
+  cargoLinesOf,
   offersRequestOf,
   roadActionFor,
   roadPricingOf,
@@ -93,20 +94,23 @@ export async function checkQuote(found: { companyId: string; quoteNumber: string
   const refs = tariffRefsOf(data);
   const { checks } = refs.length ? await tariffs._quoteTariffRefs({ date: today, refs }, { authData }) : { checks: [] };
 
-  // Each kind of tariff is asked once for the quote's route; null when the route can't be asked.
-  const asked = new Map<TariffKind, OffersAsked | null>();
-  const offersFor = async (kind: TariffKind) => {
-    if (!asked.has(kind)) {
-      const request = offersRequestOf(kind, data, today);
-      asked.set(kind, request ? await tariffs._quoteTariffOffers({ ...request }, { authData }) : null);
+  // Each kind of tariff is asked once for the quote's route and the containers its lines were picked
+  // for (cargoLinesOf); null when the route can't be asked.
+  const asked = new Map<string, OffersAsked | null>();
+  const offersFor = async (kind: TariffKind, ref: string) => {
+    const only = cargoLinesOf(data, ref);
+    const key = `${kind}|${only?.join() ?? "all"}`;
+    if (!asked.has(key)) {
+      const request = offersRequestOf(kind, data, today, only);
+      asked.set(key, request ? await tariffs._quoteTariffOffers({ ...request }, { authData }) : null);
     }
-    return asked.get(kind)!;
+    return asked.get(key)!;
   };
 
   const actions: TariffAction[] = [];
   for (const { ref, valid, tariffId, validTo } of checks) {
     const kind = tariffKindOf(ref)!;
-    actions.push(valid ? { ref, do: "keep", validTo } : actionForLapsed(ref, data, tariffId, await offersFor(kind), unaskableReason(kind)));
+    actions.push(valid ? { ref, do: "keep", validTo } : actionForLapsed(ref, data, tariffId, await offersFor(kind, ref), unaskableReason(kind)));
   }
   const road = await roadAction(quote, data, today, authData);
   if (road) actions.push(road);

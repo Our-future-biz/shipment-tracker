@@ -29,7 +29,10 @@ export function QuoteTarget({ reading }: QuoteTargetProps) {
         // No number to show: the server assigns the reference while it creates the quote.
         <div className={HINT}>The reference is assigned when the quote is created.</div>
       ) : (
-        <QuotePicker value={reading.picked} onChange={reading.setPicked} />
+        <>
+          <QuotePicker value={reading.picked} onChange={reading.setPicked} />
+          {reading.closed && <Alert className="mt-2" type="warning" showIcon message={reading.closed} />}
+        </>
       )}
     </div>
   );

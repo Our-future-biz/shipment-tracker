@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fclBlocks, fclChanges, fclLines, fclOfferGroups, fclProfitBlock, isInAllIn, priceFclBlock, usesFclPricing, withContainerTypes, withFclPricing } from "./fclPricing";
+import { fclBlocks, fclChanges, fclLines, fclOfferGroups, fclProfitBlock, isInAllIn, openingPatch, priceFclBlock, usesFclPricing, withContainerTypes, withFclPricing } from "./fclPricing";
 import { basisUnits, computeTotals, convertLine } from "./salesQuote";
 import type { CostLine, SalesQuoteData } from "./types";
 
@@ -54,6 +54,30 @@ const quote = (over: Partial<SalesQuoteData> = {}): SalesQuoteData => ({
 
 const block = (data: SalesQuoteData, key: string) => fclBlocks(data).find((b) => b.key === key)!;
 const profits = (data: SalesQuoteData, key: string) => priceFclBlock(data, SHEET, block(data, key)).charges.map((c) => c.profit);
+
+// SA30 finding 45: a new Sea FCL draft made through the API was saved by being opened.
+describe("openingPatch", () => {
+  const settings = { fclPricing: { blocks: {}, roundUp: true, byCharge: true }, allIn: true, buyingLines: [], sellingLines: [] };
+
+  it("puts nothing on a quote without a line, whose settings come with the first change", () => {
+    expect(openingPatch({ serviceType: "Sea FCL" }, settings)).toEqual({});
+    expect(openingPatch({ serviceType: "Sea FCL", buyingLines: [], sellingLines: [] }, settings)).toEqual({});
+  });
+
+  it("puts right the lines a quote has, or gets", () => {
+    const patch = { sellingLines: [perShipment("fcl_documentation", 60)] };
+    expect(openingPatch(quote(), patch)).toEqual(patch);
+    expect(openingPatch({ serviceType: "Sea LCL" }, patch)).toEqual(patch);
+  });
+
+  it("puts nothing on a quote whose lines come out as they are, the order of their keys aside", () => {
+    const [a, b] = [perShipment("fcl_documentation", 60), perShipment("fcl_documentation", 70)];
+    const turned = Object.fromEntries(Object.entries(a).reverse()) as unknown as CostLine;
+    const data = quote({ buyingLines: [a], sellingLines: [b] });
+    expect(openingPatch(data, { buyingLines: [turned], sellingLines: [b] })).toEqual({});
+    expect(openingPatch(data, { buyingLines: [turned], sellingLines: [a] })).toEqual({ sellingLines: [a] });
+  });
+});
 
 describe("FCL pricing blocks", () => {
   it("has a block per container type of the cargo, then one for the charges per shipment", () => {

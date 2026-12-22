@@ -71,6 +71,7 @@ import type { NewReceivableRecord, ReceivableAction, ReceivablePaymentRecord, Re
 import { deliverInvoiceFollowups, followupsOfReceivable, type FollowupActor } from "./invoiceFollowups.service";
 import { CARRY_OVER_CHUNK, carryOverAll, carryOverChunk, NOT_CHECKED } from "./receivableCarryOver";
 import { asCompany } from "../../../lib/internalCall";
+import { assertMaxChars } from "../../../lib/textLength";
 import type {
   ReceivableAsAtRow,
   ReceivableCustomerFacts,
@@ -697,6 +698,7 @@ class ReceivableService {
     invoiceId: string,
     input: { version: number; paidOn: string; amount: number; note?: string; bankRef?: string; idempotencyKey?: string },
   ): Promise<ReceivableDetailResponse> {
+    assertMaxChars(input.note, 1000, "The note");
     this.requireManager(actor);
     const paidOn = String(input.paidOn ?? "").trim();
     if (!isRealYmd(paidOn)) throw APIError.invalidArgument("The day it was paid must be a date (yyyy-mm-dd)");
@@ -795,6 +797,7 @@ class ReceivableService {
     paymentId: string,
     input: { version: number; reason: string; kind?: string; reversedOn?: string },
   ): Promise<ReceivableDetailResponse> {
+    assertMaxChars(input.reason, 1000, "The reason");
     this.requireManager(actor);
     const why = String(input.reason ?? "").trim();
     if (why.length < MIN_REASON) throw APIError.invalidArgument("Say why it is taken back");
@@ -850,6 +853,7 @@ class ReceivableService {
     invoiceId: string,
     input: { kind: string; text: string; promisedOn?: string; reminderLevel?: number; recipient?: string },
   ): Promise<ReceivableDetailResponse> {
+    assertMaxChars(input.text, 2000, "The text");
     if (!isUuid(invoiceId)) throw notThere();
     const by = await userEmailOf(actor.userID);
     const text = String(input.text ?? "").trim();
@@ -973,6 +977,7 @@ class ReceivableService {
    * waiting list, Billing approvals). Checked again under the invoice's credit lock and the company's lock.
    */
   async writeOff(actor: Actor, invoiceId: string, input: { version: number; kind: string; amount: number; reason: string }): Promise<ReceivableDetailResponse> {
+    assertMaxChars(input.reason, 1000, "The reason");
     if (!this.canAct(actor)) throw APIError.permissionDenied("Only a manager writes off what is left or closes it as a bank charge");
     const kind = String(input.kind ?? "");
     if (!isWriteOffKind(kind)) throw APIError.invalidArgument("A write-off line is a write-off or a bank charge");
@@ -1250,6 +1255,7 @@ class ReceivableService {
     actor: Actor,
     input: { paidOn: string; note?: string; bankRef?: string; idempotencyKey?: string; items: BatchItemInput[] },
   ): Promise<ReceivableRowsResponse> {
+    assertMaxChars(input.note, 1000, "The note");
     const key = input.idempotencyKey?.trim();
     await this.noteAllocations(actor, { paidOn: input.paidOn, note: input.note, bankRef: input.bankRef, idempotencyKeyPrefix: key ? `batch:${key}` : null, items: input.items });
     const ids = (input.items ?? []).map((i) => i.invoiceId.trim());

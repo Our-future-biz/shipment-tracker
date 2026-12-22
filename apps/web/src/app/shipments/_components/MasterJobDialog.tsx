@@ -339,8 +339,9 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, onLink, initi
         )}
 
         {/* The shipments to link, in the app's table look; a click anywhere on a row ticks it.
-            scroll-pt-9: a box reached from the keyboard stops below the sticky head, focus ring and all. */}
-        <div className="max-h-[360px] overflow-auto scroll-pt-9 rounded-lg border border-slate-200">
+            scroll-pt-9: a box reached from the keyboard stops below the sticky head, focus ring and all.
+            relative: the box holds its own sr-only head and boxes, which otherwise widen the page. */}
+        <div className="relative max-h-[360px] overflow-auto scroll-pt-9 rounded-lg border border-slate-200">
           {/* Fixed columns, so the table fits the dialog: a long customer is cut short (in full on hover).
               Internal Reference fits the longest reference, CZPROJECT00000023. */}
           <table className="w-full min-w-[720px] table-fixed border-separate border-spacing-0">

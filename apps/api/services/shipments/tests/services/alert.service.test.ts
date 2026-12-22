@@ -6,6 +6,7 @@ const audit = vi.hoisted(() => ({ listByShipmentId: vi.fn() }));
 const shipments = vi.hoisted(() => ({ requireLive: vi.fn(), get: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../../../lib/companyUsers", () => lookup);
+vi.mock("../../../../lib/superadminNames", () => ({ withSuperadminNames: async (names: Map<string, string>) => names }));
 vi.mock("../../../../lib/userNames", () => ({ userNames: async () => new Map([["r1", "Hana Celní"]]) }));
 vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: attachments }));
 vi.mock("../../repositories/shipmentAlertRead.repository", () => ({ shipmentAlertReadRepository: {} }));

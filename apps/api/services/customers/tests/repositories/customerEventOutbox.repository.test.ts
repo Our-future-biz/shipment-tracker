@@ -1,0 +1,95 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getTableName, type Table } from "drizzle-orm";
+
+// Every change of a name other services copy writes the event it owes in its own transaction, so an event
+// that can't be published is never lost (before, the edit was saved, the user was told "Failed to save" and
+// the quotes kept the old name). Run against a stand-in for the database that records the writes.
+const fake = vi.hoisted(() => {
+  const state = { inTx: false, owed: [] as { inTx: boolean; topic: unknown; subjectId: unknown; customerId: unknown; event: unknown }[], returning: {} as Record<string, unknown[]>, found: [] as unknown[] };
+  return { state, tableName: (_table: unknown): string => "" };
+});
+vi.mock("../../db/db", () => {
+  const tx = {
+    select: () => ({ from: () => ({ where: () => ({ for: async () => fake.state.found, limit: () => Object.assign(Promise.resolve(fake.state.found), { for: async () => fake.state.found }) }) }) }),
+    update: (table: unknown) => ({
+      set: (set: Record<string, unknown>) => ({
+        where: () => Object.assign(Promise.resolve(undefined), { returning: async () => (fake.state.returning[fake.tableName(table)] ?? []).map((row) => ({ ...(row as object), ...set })) }),
+      }),
+    }),
+    insert: (table: unknown) => ({
+      values: async (values: Record<string, unknown> | Record<string, unknown>[]) => {
+        if (fake.tableName(table) !== "customer_event_outbox") return;
+        for (const { topic, subjectId, customerId, event } of [values].flat()) fake.state.owed.push({ inTx: fake.state.inTx, topic, subjectId, customerId, event });
+      },
+    }),
+  };
+  return {
+    db: {
+      transaction: async (work: (t: typeof tx) => Promise<unknown>) => {
+        fake.state.inTx = true;
+        try {
+          return await work(tx);
+        } finally {
+          fake.state.inTx = false;
+        }
+      },
+    },
+  };
+});
+vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
+
+import { contactRepository } from "../../repositories/contact.repository";
+import { customerRepository } from "../../repositories/customer.repository";
+
+const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
+const ALFA = { id: "c1", companyId: COMPANY, companyName: "Alfa s.r.o.", label: "KEY ACCOUNT" };
+const PETR = { id: "k1", companyId: COMPANY, customerId: "c1", name: "Petr Masák", email: "petr@alfa.cz", phone: "+420 777 111 222" };
+const customerEvent = (over: object = {}) => ({
+  inTx: true, topic: "customer-changed", customerId: "c1", subjectId: "c1", event: { companyId: COMPANY, customerId: "c1", companyName: "Alfa s.r.o.", label: "KEY ACCOUNT", deleted: false, ...over },
+});
+const contactEvent = (over: object = {}) => ({
+  inTx: true, topic: "contact-changed", customerId: "c1", subjectId: "k1",
+  event: { companyId: COMPANY, customerId: "c1", contactId: "k1", name: "Petr Masák", email: "petr@alfa.cz", phone: "+420 777 111 222", deleted: false, ...over },
+});
+
+beforeEach(() => {
+  fake.tableName = (table) => getTableName(table as Table);
+  Object.assign(fake.state, { inTx: false, owed: [], returning: { customer: [ALFA], contact: [PETR] }, found: [{ ...ALFA, deletedAt: new Date() }] });
+});
+
+describe("the event a change of a customer owes", () => {
+  it("is written with an edit, with the name and account type as saved", async () => {
+    await customerRepository.updateForCompany("c1", COMPANY, { companyName: "Alfa Group s.r.o." });
+    await customerRepository.updateLocked("c1", COMPANY, async () => ({ label: "STANDARD" }), { announce: true });
+    expect(fake.state.owed).toEqual([customerEvent({ companyName: "Alfa Group s.r.o." }), customerEvent({ label: "STANDARD" })]);
+  });
+
+  it("is not written by a save of the supplier terms, nor for a customer that isn't there", async () => {
+    await customerRepository.updateLocked("c1", COMPANY, async () => ({ supplierPaymentDays: 30 }));
+    fake.state.found = [];
+    await expect(customerRepository.updateForCompany("x", COMPANY, { companyName: "Beta" })).resolves.toBeNull();
+    expect(fake.state.owed).toEqual([]);
+  });
+
+  it("is written with a delete (deleted: true), and one of each contact hidden with it", async () => {
+    await customerRepository.softDeleteWithChildren("c1", COMPANY);
+    expect(fake.state.owed).toEqual([customerEvent({ deleted: true }), contactEvent({ deleted: true })]);
+  });
+
+  it("is written with a restore (deleted: false), and its contacts' again so the copies link them again", async () => {
+    await customerRepository.restoreWithChildren("c1", COMPANY);
+    expect(fake.state.owed).toEqual([customerEvent(), contactEvent()]);
+  });
+});
+
+describe("the event a change of a contact owes", () => {
+  it("is written with an edit, with the name, e-mail and phone as saved", async () => {
+    await contactRepository.updateInCustomer("k1", COMPANY, "c1", { email: "masak@alfa.cz" });
+    expect(fake.state.owed).toEqual([contactEvent({ email: "masak@alfa.cz" })]);
+  });
+
+  it("is written with a delete, with the last details it had", async () => {
+    await contactRepository.softDeleteForCompany("k1", COMPANY);
+    expect(fake.state.owed).toEqual([contactEvent({ deleted: true })]);
+  });
+});

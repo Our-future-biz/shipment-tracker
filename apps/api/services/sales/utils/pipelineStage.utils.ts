@@ -78,7 +78,8 @@ export interface BoardView {
 
 /**
  * Where a customer stands, or null for one the pipeline does not show.
- * - Won: the customer ordered - a shipment exists for it. A shipment beats everything, also the
+ * - Won: the customer ordered - a shipment exists for it that is not cancelled (Shipments leaves the
+ *   cancelled ones out of its facts). A shipment beats everything, also the
  *   status somebody set on the customer.
  * - Otherwise a customer set to Inactive is not shown.
  * - Proposal: a quote for the customer went out.

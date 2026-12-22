@@ -2,6 +2,8 @@
 // belong to whom, and reads the few values the server has to understand. The document comes
 // from browsers, so nothing about its shape is taken for granted.
 
+import { isDeepStrictEqual } from "node:util";
+
 /**
  * Keys only the server writes: the reference, the lifecycle (status, dates, validity, owner,
  * history), what the lifecycle keeps aside, and the rates a sent quote is priced with (`fx`, the
@@ -82,6 +84,14 @@ export function carryKeys(): string[] {
  */
 export function closedCarryKeys(stored: Record<string, unknown>, incoming: Record<string, unknown>): string[] {
   return [...new Set([...PROTECTED_KEYS, ...Object.keys(stored), ...Object.keys(incoming)])];
+}
+
+/**
+ * Whether a save would change the stored document: any key the editor may change has another value, is
+ * new or is left out. Values are compared as JSON ones, whatever order their keys come in.
+ */
+export function changesDocument(stored: Record<string, unknown>, incoming: Record<string, unknown>): boolean {
+  return !isDeepStrictEqual(stripProtected(stored), stripProtected(incoming));
 }
 
 /**

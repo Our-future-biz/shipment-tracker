@@ -20,7 +20,7 @@ interface AskPartialCreditRequest {
   /** The lines to credit, each by an amount in the line's own currency */
   lines: { lineId: string; amount: string & MaxLen<20> }[] & MaxLen<200>;
   /** Why (printed on the credit note) */
-  reason: string & MaxLen<1000>;
+  reason: string & MaxLen<4000>; // bytes; the service counts the characters
 }
 
 /** Asks a manager to credit the invoice in part: nothing is issued until one approves. */
@@ -60,7 +60,7 @@ export const creditNoteRequestSeen = api(
 interface DecideCreditRequest {
   id: string;
   decision: "approve" | "reject";
-  comment?: string & MaxLen<1000>;
+  comment?: string & MaxLen<4000>; // bytes; the service counts the characters
 }
 
 /** A manager's answer: approving issues the credit note at once. */

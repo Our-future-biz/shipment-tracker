@@ -12,7 +12,7 @@ interface ChangeAmountRequest {
   sellingId: string;
   amount: string & MaxLen<20>;
   /** Why it is lower than the cost; required then. */
-  reason?: string & MaxLen<1000>;
+  reason?: string & MaxLen<4000>; // bytes; the service counts the characters
 }
 
 export const invoicingSellingAmountChange = api(
@@ -25,7 +25,7 @@ interface AskRemovalRequest {
   shipmentId: string;
   sellingId: string;
   /** Why the row should go. */
-  reason: string & MaxLen<1000>;
+  reason: string & MaxLen<4000>; // bytes; the service counts the characters
 }
 
 /** Asks a manager to take the row off the shipment's selling: it stays until a manager approves. */
@@ -65,7 +65,7 @@ export const sellingAmountRequestSeen = api(
 interface DecideAmountRequest {
   id: string;
   decision: "approve" | "reject";
-  comment?: string & MaxLen<1000>;
+  comment?: string & MaxLen<4000>; // bytes; the service counts the characters
 }
 
 export const sellingAmountRequestDecide = api(

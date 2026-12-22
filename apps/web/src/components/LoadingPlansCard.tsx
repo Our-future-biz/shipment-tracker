@@ -27,6 +27,8 @@ interface LoadingPlansCardProps {
   jobWord?: string;
   /** The job has no cargo lines a plan could start from: the card then shows only when plans exist. */
   onlyWithPlans?: boolean;
+  /** The job has no cargo lines, and the card shows all the same (every Sea FCL quote): a new plan starts empty, which it says. */
+  startsEmpty?: boolean;
   /**
    * Sends what the job's page has not saved yet and resolves once the server has it: a new plan reads
    * the job's cargo from the server. False when the save was refused (the page says why): no plan opens.
@@ -39,7 +41,7 @@ interface LoadingPlansCardProps {
 
 // The loading plans linked to a shipment, a quote or a Co-Loading sailing, on that job's page, and the way to a new one
 // that starts with the job's cargo. A plan never changes the job.
-export function LoadingPlansCard({ kind, id, newPlanKey, onlyWithPlans = false, beforeNewPlan, title = "Loading plans", newLabel = "New loading plan", jobWord = kind, onUsePlan, useLabel = "Use" }: LoadingPlansCardProps) {
+export function LoadingPlansCard({ kind, id, newPlanKey, onlyWithPlans = false, startsEmpty = false, beforeNewPlan, title = "Loading plans", newLabel = "New loading plan", jobWord = kind, onUsePlan, useLabel = "Use" }: LoadingPlansCardProps) {
   const { plans, isLoading, isError } = useLoadingPlans({ kind, id });
   // A plan stores who saved it by e-mail; the card shows the user's name, the e-mail on hover, as
   // people are shown elsewhere. The e-mail while the users load, or for one who is no user (SHP-0818).
@@ -66,7 +68,9 @@ export function LoadingPlansCard({ kind, id, newPlanKey, onlyWithPlans = false, 
   let empty: string | null = null;
   if (isLoading) empty = "Loading…";
   else if (isError) empty = "Could not load the loading plans.";
-  else if (plans.length === 0) empty = `No loading plan yet. ${newLabel} starts one with the cargo of this ${jobWord}.`;
+  else if (plans.length === 0) empty = startsEmpty
+      ? `No loading plan yet. This ${jobWord} has no package lines: ${newLabel} starts an empty one, linked to it.`
+      : `No loading plan yet. ${newLabel} starts one with the cargo of this ${jobWord}.`;
 
   return (
     <SectionCard

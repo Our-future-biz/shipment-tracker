@@ -11,6 +11,7 @@ vi.mock("../repositories/shipmentAttachment.repository", () => ({
   shipmentAttachmentRepository: { linkToComment: vi.fn(), listChatFilesByShipmentId: vi.fn(async () => []) },
 }));
 // Who wrote a message is shown by name, the e-mail for a user with none (mock test of 21 Nov).
+vi.mock("../../../lib/superadminNames", () => ({ withSuperadminNames: async (names: Map<string, string>) => names }));
 vi.mock("../../../lib/userNames", () => ({
   userNames: vi.fn(async () => new Map([["u-eva", "Eva"], ["u-me", "me@firma.cz"]])),
   nameOf: (u: { displayName: string; email: string }) => u.displayName || u.email,

@@ -61,6 +61,13 @@ export interface SalesQuoteItem {
   sendBlocked: string | null;
   /** What the signed-in user may do with this quote. */
   permissions: {
+    /**
+     * Whether the user may change the quote - its data, prices, status, validity, follow-ups, or
+     * revise it: the person in Quoted by, or a manager. Everybody else reads it.
+     */
+    canEdit: boolean;
+    /** Why not, when they may not - the sentence to show, finishing "QCZ… - …", which says who can. */
+    editBlockedReason?: string;
     /** any: reassign freely. own: hand over or give up. claim: take for themselves. none: nothing. */
     canChangeOwner: "any" | "own" | "claim" | "none";
     /** Why not, when canChangeOwner is none - the sentence to show: the quote is closed, or the user would have to be a manager. */
@@ -256,6 +263,8 @@ export interface RoadMargin {
   marginPercent: number | null;
   floorPercent: number;
   floorMinCzk: number;
+  /** Trucking's floor could not be read (Road): the two figures above are a stand-in, and the quote waits. */
+  floorUnavailable: boolean;
   belowFloor: boolean;
   approval: QuoteMarginApproval | null;
   /** The approval covers the margin as it is now: it is the same or better than the one approved. */
@@ -441,6 +450,7 @@ export interface SalesManagersFacts {
     days: number;
     won: number;
     lost: number;
+    /** Quotes first sent, a revision not counted again */
     sent: number;
     medianHoursToFirstSent: number | null;
     lostReasons: { reason: string; count: number }[];

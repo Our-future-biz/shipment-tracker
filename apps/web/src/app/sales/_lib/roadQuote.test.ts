@@ -59,6 +59,7 @@ const margin = (patch: Partial<RoadMargin> = {}): RoadMargin => ({
   marginPercent: 4.2,
   floorPercent: 8,
   floorMinCzk: 300,
+  floorUnavailable: false,
   belowFloor: true,
   approval: null,
   approvalValid: false,
@@ -179,9 +180,14 @@ describe("a site picked on the Road transport card (Test Council S12-15)", () =>
 describe("margin", () => {
   it("reads as amount and percent against the floor", () => {
     expect(marginText(380, 4.2)).toBe("380 CZK (4.2 %)");
+    // The server sends a margin just below its floor with two decimals, so it never reads as the floor (SA30-4237).
+    expect(marginText(1992, 9.96)).toBe("1,992 CZK (9.96 %)");
+    expect(marginText(-50, -4.2)).toBe("−50 CZK (−4.2 %)");
     expect(marginText(380, null)).toBe("380 CZK");
     expect(marginText(null, null)).toBe("unknown");
     expect(floorText({ floorPercent: 8, floorMinCzk: 300 })).toBe("8 % / 300 CZK");
+    // Trucking did not answer: the stand-in is not shown as if it were its floor (SA30-4232).
+    expect(floorText({ floorPercent: 8, floorMinCzk: 300, floorUnavailable: true })).toBe("could not be read");
   });
 
   it("states whether a manager has to approve it", () => {

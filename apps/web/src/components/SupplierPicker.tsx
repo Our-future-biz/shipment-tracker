@@ -201,12 +201,18 @@ export function SupplierPicker({
   );
 
   // `className` styles the field only (a locked grid row passes one that ignores the mouse), so the note
-  // under it and its link stay usable.
+  // under it and its link stay usable - and so does the reason it is locked: its tooltip sits on a box around
+  // the field, as a field that ignores the mouse is never hovered.
+  const styledField = <div className={className}>{field}</div>;
   return (
     <div>
-      <div className={className}>
-        {readOnly ? <Tooltip title={readOnlyReason}>{field}</Tooltip> : field}
-      </div>
+      {readOnly ? (
+        <Tooltip title={readOnlyReason}>
+          <div>{styledField}</div>
+        </Tooltip>
+      ) : (
+        styledField
+      )}
       {linkedApproval === "declined" ? (
         <div className="mt-1 text-[11px] font-medium leading-4 text-red-600">
           Declined by a manager{declinedAnswer?.comment ? `: “${declinedAnswer.comment}”` : ""} — pick another supplier

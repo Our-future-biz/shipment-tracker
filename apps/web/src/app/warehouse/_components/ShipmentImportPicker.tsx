@@ -2,10 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Select, Tooltip } from "antd";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Table } from "@/components/Table";
 import { SearchOutlined } from "@ant-design/icons";
 import { useImportMasterJobDetails, useImportMasterJobs, useImportShipmentSearch } from "@/hooks/useWarehouseImport";
 import { useDebounced } from "@/hooks/useDebounced";
+import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import type { interfaces } from "@/lib/api/client";
 import { TERMS } from "../_lib/glossary";
@@ -106,7 +108,7 @@ function ShipmentsList({ inWarehouse, selected, onChange, results }: ListProps) 
   const [query, setQuery] = useState("");
   const search = useDebounced(query.trim(), 300);
 
-  const { data, isFetching, hasNextPage, fetchNextPage } = useImportShipmentSearch(search, PAGE);
+  const { data, isFetching, hasNextPage, fetchNextPage, isLoadingError, error, refetch } = useImportShipmentSearch(search, PAGE);
 
   const rows = useMemo<ImportRow[]>(
     () =>
@@ -145,7 +147,7 @@ function ShipmentsList({ inWarehouse, selected, onChange, results }: ListProps) 
         pagination={false}
         scroll={{ y: 360 }}
         rowSelection={{ selectedRowKeys: selected, onChange: (keys) => onChange(keys as string[]), preserveSelectedRowKeys: true }}
-        locale={{ emptyText: "No shipments to import" }}
+        locale={{ emptyText: isLoadingError ? <LoadFailed what="the shipments" error={apiErrorMessage(error)} onRetry={() => void refetch()} /> : "No shipments to import" }}
       />
       {hasNextPage && (
         <div className="flex justify-center mt-2">
@@ -161,8 +163,9 @@ function ShipmentsList({ inWarehouse, selected, onChange, results }: ListProps) 
 function MasterJobsList({ inWarehouse, selected, onChange, results }: ListProps) {
   const [masterIds, setMasterIds] = useState<string[]>([]);
 
-  const { data: masters, isFetching: mastersLoading } = useImportMasterJobs();
+  const { data: masters, isFetching: mastersLoading, isLoadingError: mastersFailed, error: mastersError, refetch: readMasters } = useImportMasterJobs();
   const details = useImportMasterJobDetails(masterIds);
+  const unread = details.filter((d) => d.isLoadingError);
 
   const rows = useMemo<ImportRow[]>(() => {
     const seen = new Set<string>();
@@ -222,11 +225,18 @@ function MasterJobsList({ inWarehouse, selected, onChange, results }: ListProps)
           });
           setMasterIds(ids);
         }}
+        notFoundContent={mastersFailed ? <LoadFailed what="the master jobs" error={apiErrorMessage(mastersError)} onRetry={() => void readMasters()} /> : undefined}
         options={(masters?.data ?? []).map((m) => ({
           value: m.id,
           label: [m.mczNumber, m.shipper || m.consignee].filter(Boolean).join(" — ") + ` (${m.shipmentCount})`,
         }))}
       />
+      {/* Said over the table: the other master jobs' shipments are listed all the same. */}
+      {unread.length > 0 && (
+        <p className="m-0 mb-3">
+          <LoadFailed what={unread.length === 1 ? "one master job's shipments" : `the shipments of ${unread.length} master jobs`} error={apiErrorMessage(unread[0]!.error)} onRetry={() => unread.forEach((d) => void d.refetch())} />
+        </p>
+      )}
       <Table<ImportRow>
         size="small"
         rowKey="id"
@@ -240,7 +250,7 @@ function MasterJobsList({ inWarehouse, selected, onChange, results }: ListProps)
           onChange: (keys) => onChange(keys as string[]),
           getCheckboxProps: (r) => ({ disabled: inWarehouse.has(r.id) }),
         }}
-        locale={{ emptyText: masterIds.length ? "These master jobs have no shipments" : "Choose master jobs to see their shipments" }}
+        locale={{ emptyText: unread.length ? " " : masterIds.length ? "These master jobs have no shipments" : "Choose master jobs to see their shipments" }}
       />
     </>
   );

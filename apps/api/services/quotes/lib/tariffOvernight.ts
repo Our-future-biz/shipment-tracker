@@ -143,20 +143,40 @@ const directionOf = (data: Doc): "import" | "export" | null => (data.direction =
 const containerType = (type: unknown) => text(type).replace(/^(\d\d')\s*GP$/i, "$1 DC");
 const objects = (v: unknown): Doc[] => (Array.isArray(v) ? v.filter(isObject) : []);
 
-function boxesOf(data: Doc): { type: string; qty: number; weight: number }[] {
+/**
+ * The container lines (their places among the quote's) the freight of a tariff was picked for, when some of
+ * it was not for every box of its type (the web's CostLine.containerLines): those it names, and all of a type
+ * another of its lines charges. Null when none names any: all of them. Twin of the web's routeOfUpdate.
+ */
+export function cargoLinesOf(data: Doc, ref: string): number[] | null {
+  const freight = linesOf(data, "buyingLines").filter((l) => text(l.tariffRef) === ref && l.basis === "container");
+  if (!freight.some((l) => Array.isArray(l.containerLines))) return null;
+  return objects(data.containers).flatMap((box, at) => {
+    const charged = freight.some((l) =>
+      Array.isArray(l.containerLines) ? !!text(box.id) && l.containerLines.includes(box.id) : !text(l.containerType) || containerType(l.containerType) === containerType(box.type),
+    );
+    return charged ? [at] : [];
+  });
+}
+
+function boxesOf(data: Doc, only: readonly number[] | null): { type: string; qty: number; weight: number }[] {
   if (data.serviceType !== "Sea FCL") return [];
   return objects(data.containers)
+    .filter((_, at) => !only || only.includes(at))
     .map((c) => ({ type: containerType(c.type), qty: Math.floor(num(c.qty)), weight: num(c.weight) }))
     .filter((c) => c.type && c.qty > 0);
 }
 
-/** What to ask the tariffs for this kind of line, today; null when the quote can't be asked for it. */
-export function offersRequestOf(kind: TariffKind, data: Doc, date: string): Doc | null {
+/**
+ * What to ask the tariffs for this kind of line, today; null when the quote can't be asked for it.
+ * `only`: the container lines to ask for (cargoLinesOf), all of the quote's when null.
+ */
+export function offersRequestOf(kind: TariffKind, data: Doc, date: string, only: readonly number[] | null = null): Doc | null {
   const direction = directionOf(data);
   if (kind === "ocean") {
     const polCode = LOCODE.exec(text(data.pol))?.[1];
     const podCode = LOCODE.exec(text(data.pod))?.[1];
-    const containers = boxesOf(data).map(({ type, qty }) => ({ type, qty }));
+    const containers = boxesOf(data, only).map(({ type, qty }) => ({ type, qty }));
     if (!direction || data.serviceType !== "Sea FCL" || !polCode || !podCode || !containers.length) return null;
     return { ocean: { direction, polCode, podCode, comparePols: false, date, containers, dangerous: !!data.dangerous } };
   }
@@ -168,7 +188,7 @@ export function offersRequestOf(kind: TariffKind, data: Doc, date: string): Doc 
     const country = PLACE_COUNTRY.exec(town)?.[1] ?? "CZ";
     const postcode = POSTCODE.exec(address);
     const place = postcode ? (country === "CZ" ? `${postcode[1]} ${postcode[2]}` : `${postcode[1]}${postcode[2]}`) : town.replace(PLACE_COUNTRY, "").trim();
-    const containers = boxesOf(data).map((c) => ({ type: c.type, qty: c.qty, cargoKg: c.weight > 0 ? c.weight : null }));
+    const containers = boxesOf(data, only).map((c) => ({ type: c.type, qty: c.qty, cargoKg: c.weight > 0 ? c.weight : null }));
     if (!port || !place || !containers.length) return null;
     return { rail: { port, direction, place, country, date, containers } };
   }

@@ -6,11 +6,15 @@
 // delivered). Line rules are those of Costs Breakdown: qty × amount (blank qty = 1);
 // buying counts the real cost once its amount is filled in, even when it comes to 0, and the
 // estimate only while the real amount is blank (lib/jobCostTotals countedCost); selling counts
-// only rows ticked "invoice". An amount whose currency has no average is left out and reported
-// (a 0 needs none).
+// only rows ticked "invoice", and not one whose invoice was credited in full until it is invoiced
+// again (mock test SA30-3931; a partial credit note already puts its amount below nothing on the job).
+// A cancelled job counts only what is on an invoice now and its real costs, no estimate and no line
+// never invoiced (SA30-3932). An amount whose currency has no average is left out and reported (a 0
+// needs none).
 
 import { isDeliveryDated, qtyOrOne } from "./invoiceCalc";
-import { countedCost } from "./jobCostTotals";
+import { countedCost, realCounts } from "./jobCostTotals";
+import { CANCELLED_STATUS } from "./supplierCosts";
 import { compareJobNumbers } from "../../../lib/jobNumber";
 import type { JobProfitRow } from "../interfaces/interfaces";
 
@@ -43,11 +47,20 @@ export interface ReportBuyRow {
 }
 
 export interface ReportSellRow {
+  id: string;
   shipmentId: string;
   qty: string | null;
   amount: string | null;
   currency: string;
   invoice: boolean;
+}
+
+/** Selling rows by the documents they are on, by row id (invoiceRepository.documentedSellingRows). */
+export interface DocumentedRows {
+  /** On an issued, not credited invoice, or on a partial credit note of one: billed now. */
+  billed: ReadonlySet<string>;
+  /** On nothing billing now, but on an invoice credited in full, or on a credit note of one. */
+  credited: ReadonlySet<string>;
 }
 
 // Month (YYYY-MM) → currency → CZK per 1 unit.
@@ -78,6 +91,7 @@ export function buildJobProfit(
   shipments: ReportShipment[],
   buys: ReportBuyRow[],
   sells: ReportSellRow[],
+  documented: DocumentedRows,
   averages: MonthAverages,
   fromMonth: string,
   toMonth: string,
@@ -112,14 +126,17 @@ export function buildJobProfit(
       return amount * r;
     };
 
+    const cancelled = s.status.trim() === CANCELLED_STATUS;
     let costCzk = 0;
     for (const b of buyBy.get(s.id) ?? []) {
+      if (cancelled && !realCounts(b)) continue;
       const { amount, currency } = countedCost(b);
       costCzk += toCzk(amount, currency);
     }
     let revenueCzk = 0;
     for (const r of sellBy.get(s.id) ?? []) {
-      if (r.invoice) revenueCzk += toCzk(n(r.amount) * qtyOrOne(r.qty), r.currency);
+      if (!r.invoice || (cancelled ? !documented.billed.has(r.id) : documented.credited.has(r.id))) continue;
+      revenueCzk += toCzk(n(r.amount) * qtyOrOne(r.qty), r.currency);
     }
 
     rows.push({
@@ -133,6 +150,7 @@ export function buildJobProfit(
       date: period.date,
       month,
       provisional: period.provisional,
+      cancelled,
       revenueCzk: Math.round(revenueCzk * 100) / 100,
       costCzk: Math.round(costCzk * 100) / 100,
       profitCzk: Math.round((revenueCzk - costCzk) * 100) / 100,

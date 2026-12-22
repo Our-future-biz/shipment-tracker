@@ -7,7 +7,7 @@ import { noteService } from "../services/note.service";
 interface NoteFromShipmentRequest {
   customerId: string;
   type: NoteType;
-  content: string & MinLen<1> & MaxLen<20000>;
+  content: string & MinLen<1> & MaxLen<80000>; // bytes; the service counts the characters
 }
 
 /**

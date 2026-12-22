@@ -6,6 +6,7 @@ import { companyUsersWithRoles, userEmailOf } from "../../../lib/companyUsers";
 import type { Actor } from "../../../lib/rbac";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import { isUuid } from "../../../lib/uuid";
+import { assertMaxChars } from "../../../lib/textLength";
 import { toDecimal } from "../lib/amounts";
 import { BILLED_LATE_DECIDED } from "../lib/billedLock";
 import { INVOICED } from "../lib/shipmentStatus";
@@ -604,6 +605,7 @@ class SupplierInvoiceService {
    * what it was, any other line goes - and kept on the invoice; its number is free for the corrected invoice.
    */
   async refuse(actor: Actor, id: string, version: number, reason: string): Promise<PayableDetailResponse> {
+    assertMaxChars(reason, 1000, "The reason");
     this.requireManager(actor);
     const why = reason.trim();
     if (why.length < MIN_REASON) throw APIError.invalidArgument("Say why it is refused: the supplier is told so");
@@ -628,6 +630,7 @@ class SupplierInvoiceService {
 
   /** A manager takes an approval back while it is not paid: it waits for approval again. */
   async takeBackApproval(actor: Actor, id: string, version: number, reason: string): Promise<PayableDetailResponse> {
+    assertMaxChars(reason, 1000, "The reason");
     this.requireManager(actor);
     const why = reason.trim();
     if (why.length < MIN_REASON) throw APIError.invalidArgument("Say why the approval is taken back");

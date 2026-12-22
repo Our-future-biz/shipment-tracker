@@ -28,7 +28,7 @@ import { NOTICE_KINDS, isNoticeKind, toldDifferences } from "./customerNotice";
 import { clockApplies, clockOf } from "./detentionClock";
 import type { ContainerRecord } from "../schemas/container.schema";
 import type { TrackingContainerClock } from "../interfaces/interfaces";
-import { CUSTOMS_CLEARED, SOURCE_LABELS, TRACKING_KINDS, isExceptionKind, isTrackingKind, isTruckingJob, labelOfKind, recordableKinds, setsWord, type TrackingKind, type TrackingSource } from "./trackingEvents";
+import { CUSTOMS_CLEARED, SOURCE_LABELS, TRACKING_KINDS, freightKindOf, isExceptionKind, isTrackingKind, isTruckingJob, labelOfKind, recordableKinds, setsWord, type TrackingKind, type TrackingSource } from "./trackingEvents";
 import { ARRIVAL_LATE_AFTER_DAYS, DATE_MOVED_WINDOW_DAYS, EXPORT_DEPARTURE_LATE_AFTER_DAYS } from "./trackingThresholds";
 
 type Field = keyof ShipmentRecord & string;
@@ -61,6 +61,8 @@ const ROUTING_LABELS = {
 } as const satisfies Partial<Record<Field, string>>;
 
 const CHANGE_LABELS: Record<string, string> = { ...DATE_LABELS, ...ROUTING_LABELS, freeTime: "Free time" };
+// By air the page names them so (the web's freightModeFields AIR_LABELS).
+const AIR_CHANGE_LABELS: Record<string, string> = { ...CHANGE_LABELS, vessel: "Flight", pol: "Airport of Departure", pod: "Airport of Destination" };
 
 /** The fields the timeline reads from the audit log. */
 export const TRACKING_AUDIT_FIELDS: readonly string[] = [...Object.keys(CHANGE_LABELS), "customsStatus"];
@@ -314,7 +316,7 @@ export function buildTracking({ shipment, customsStatus, audit, events, notices,
 
   return {
     milestones,
-    changes: audit.filter((row) => row.field in CHANGE_LABELS).map(toChange(nameOf)),
+    changes: audit.filter((row) => row.field in CHANGE_LABELS).map(toChange(nameOf, freightKindOf(shipment) === "air" ? AIR_CHANGE_LABELS : CHANGE_LABELS)),
     changesCapped,
     attention: [...exceptionsOf(events, nameOf), ...notToldOf(notices, shipment, nameOf), ...attentionOf(milestones, shipment, lastChange, nameOf, today)],
     customerNotices: notices.map(toNoticeItem(nameOf)),
@@ -329,13 +331,13 @@ export function buildTracking({ shipment, customsStatus, audit, events, notices,
   };
 }
 
-const toChange = (nameOf: (id: string) => string) => (row: ShipmentAuditRecord): TrackingChange => {
+const toChange = (nameOf: (id: string) => string, labels: Record<string, string>) => (row: ShipmentAuditRecord): TrackingChange => {
   const from = dayOf(row.oldValue);
   const to = dayOf(row.newValue);
   return {
     id: row.id,
     field: row.field,
-    label: CHANGE_LABELS[row.field] ?? row.field,
+    label: labels[row.field] ?? row.field,
     isDate: row.field in DATE_LABELS,
     oldValue: text(row.oldValue) || null,
     newValue: text(row.newValue) || null,

@@ -89,7 +89,7 @@ describe("toItem", () => {
       roadMargin: null,
       // A new draft has no Shipping terms template yet.
       sendBlocked: SHIPPING_TERMS_FIRST,
-      permissions: { canChangeOwner: "own", canDelete: true, canApproveMargin: false },
+      permissions: { canEdit: true, canChangeOwner: "own", canDelete: true, canApproveMargin: false },
     });
   });
 
@@ -187,11 +187,13 @@ describe("toItem", () => {
     it("lets a manager reassign any quote that is open, and delete any Draft that never went out", () => {
       for (const role of ["superadmin", "admin", "manager"]) {
         expect(permissions({ ownerUserId: "user-2" }, { userID: "user-9", role })).toEqual({
+          canEdit: true,
           canChangeOwner: "any",
           canDelete: true,
           canApproveMargin: true,
         });
         expect(permissions({ ownerUserId: "user-2", status: "revised", sentAt: SENT, firstSentAt: SENT }, { userID: "user-9", role })).toEqual({
+          canEdit: true,
           canChangeOwner: "any",
           canDelete: false,
           deleteBlockedReason: "the quote is Revised - only a Draft can be deleted; mark it Lost instead",
@@ -231,21 +233,26 @@ describe("toItem", () => {
       expect(permissions({ ownerUserId: "user-2" }, martin)).toMatchObject({ canChangeOwner: "none", ownerChangeBlockedReason: REASSIGN_MANAGERS_ONLY });
     });
 
-    it("lets nobody change the owner of a closed quote, and says why; the revision of a Won quote may", () => {
-      const CLOSED = "Quoted by cannot be changed on a closed quote - revise it";
+    // Nobody could until the owner's decision of 22 Dec 2026: a manager hands a sent quote over (SA30-5270).
+    it("lets only a manager change the owner of a closed quote, and says so; the revision of a Won quote its salesperson too", () => {
+      const CLOSED = "Only a manager can change Quoted by on a closed quote";
       for (const status of ["quoted", "feedback", "won", "lost", "expired", "replaced"]) {
-        expect(permissions({ ownerUserId: "user-1", status, sentAt: SENT, firstSentAt: SENT }, manager), status).toMatchObject({ canChangeOwner: "none", ownerChangeBlockedReason: CLOSED });
+        expect(permissions({ ownerUserId: "user-1", status, sentAt: SENT, firstSentAt: SENT }, manager).canChangeOwner, status).toBe("any");
         expect(permissions({ ownerUserId: "user-1", status, sentAt: SENT, firstSentAt: SENT }, martin), status).toMatchObject({ canChangeOwner: "none", ownerChangeBlockedReason: CLOSED });
+        // One that is nobody's may be taken, or nobody but a manager could work with it.
+        expect(permissions({ ownerUserId: null, status, sentAt: SENT, firstSentAt: SENT }, martin).canChangeOwner, status).toBe("claim");
       }
       const wonRevision = { ownerUserId: "user-1", status: "won", data: { reference: "QCZ20261010001-2", quoteStatus: "won", wonRevisionOf: "QCZ20261010001" } };
-      expect(permissions(wonRevision, manager).canChangeOwner).toBe("any");
-      expect(permissions(wonRevision, manager)).not.toHaveProperty("ownerChangeBlockedReason");
+      expect(permissions(wonRevision, martin).canChangeOwner).toBe("own");
+      expect(permissions(wonRevision, martin)).not.toHaveProperty("ownerChangeBlockedReason");
     });
 
     it("lets a plain user delete their own Draft that was never sent - and says why not for anything else", () => {
-      expect(permissions({ ownerUserId: "user-1" }, martin)).toEqual({ canChangeOwner: "own", canDelete: true, canApproveMargin: false });
+      expect(permissions({ ownerUserId: "user-1" }, martin)).toEqual({ canEdit: true, canChangeOwner: "own", canDelete: true, canApproveMargin: false });
       // A colleague's Draft, and one that belongs to no user until it is taken.
       expect(permissions({ ownerUserId: "user-2" }, martin)).toEqual({
+        canEdit: false,
+        editBlockedReason: "only jana@forwarder.cz (Quoted by) or a manager can change this quote",
         canChangeOwner: "none",
         ownerChangeBlockedReason: REASSIGN_MANAGERS_ONLY,
         canDelete: false,
@@ -253,7 +260,7 @@ describe("toItem", () => {
         deleteBlockedBy: "role",
         canApproveMargin: false,
       });
-      expect(permissions({ ownerLabel: "Petr" }, martin)).toEqual({ canChangeOwner: "claim", canDelete: false, deleteBlockedReason: MANAGERS_ONLY, deleteBlockedBy: "role", canApproveMargin: false });
+      expect(permissions({ ownerLabel: "Petr" }, martin)).toEqual({ canEdit: false, editBlockedReason: "Quoted by (Petr) names no user - put yourself there to change this quote, or ask a manager", canChangeOwner: "claim", canDelete: false, deleteBlockedReason: MANAGERS_ONLY, deleteBlockedBy: "role", canApproveMargin: false });
       // Their own quote that is with the customer, and one that was and is a Draft again: kept for the reports.
       expect(permissions({ ownerUserId: "user-1", status: "quoted", sentAt: SENT, firstSentAt: SENT }, martin)).toMatchObject({
         canDelete: false,
@@ -277,7 +284,7 @@ describe("toItem", () => {
       const at = SENT.toISOString();
       // Set to Quoted in bulk before sendings were dated, then Lost, then a Draft again.
       const reopened = history({ kind: "status", status: "lost", from: "quoted", at }, { kind: "status", status: "draft", at });
-      expect(permissions(reopened, martin)).toEqual({ canChangeOwner: "own", canDelete: false, deleteBlockedReason: SENT_BEFORE, deleteBlockedBy: "status", canApproveMargin: false });
+      expect(permissions(reopened, martin)).toEqual({ canEdit: true, canChangeOwner: "own", canDelete: false, deleteBlockedReason: SENT_BEFORE, deleteBlockedBy: "status", canApproveMargin: false });
       expect(permissions(reopened, manager).canDelete).toBe(false);
       // A Draft whose history shows no sending - also one a shipment had made Won for a while.
       const neverSent = history(
@@ -285,7 +292,7 @@ describe("toItem", () => {
         { kind: "status", status: "won", from: "draft", shipmentId: SHIPMENT.shipmentId, jobNumber: "CZ2610001", at },
         { kind: "status", status: "draft", shipmentId: SHIPMENT.shipmentId, jobNumber: "CZ2610001", at },
       );
-      expect(permissions(neverSent, martin)).toEqual({ canChangeOwner: "own", canDelete: true, canApproveMargin: false });
+      expect(permissions(neverSent, martin)).toEqual({ canEdit: true, canChangeOwner: "own", canDelete: true, canApproveMargin: false });
       // A document that is no object has no history to read.
       expect(permissions({ ownerUserId: "user-1", data: [] }, martin).canDelete).toBe(true);
     });
@@ -293,6 +300,7 @@ describe("toItem", () => {
     it("lets nobody delete a quote a shipment is linked to, and names the shipment", () => {
       expect(permissions({ ownerUserId: "user-1", ...SHIPMENT }, martin)).toMatchObject({ canDelete: false, deleteBlockedReason: BLOCKED_BY_SHIPMENT, deleteBlockedBy: "shipment" });
       expect(permissions({ ownerUserId: "user-1", ...SHIPMENT }, manager)).toEqual({
+        canEdit: true,
         canChangeOwner: "any",
         canDelete: false,
         deleteBlockedReason: BLOCKED_BY_SHIPMENT,
@@ -327,6 +335,19 @@ describe("shippingTermsGateMessage", () => {
 });
 
 describe("toItem's sendBlocked: the gates the sending is refused by, said beforehand", () => {
+  it("holds a Sea LCL quote priced below 1 W/M, so no shipment is made from it either, but not a Won quote's revision", () => {
+    const data = { serviceType: "Sea LCL", shippingTerms: "Standard", sellingLines: [{ type: "Freight", currency: "EUR", basis: "wm", qty: 0.2, unitPrice: 5500, amount: 1100 }] };
+    expect(toItem(row({ data }), emails, manager, NOW).sendBlocked).toMatch(/^It is priced for 0.2 W\/M/);
+    expect(toItem(row({ data: { ...data, sellingLines: [{ ...data.sellingLines[0], qty: 1, amount: 5500 }] } }), emails, manager, NOW).sendBlocked ?? "").not.toMatch(/W\/M/);
+    expect(toItem(row({ status: "won", data: { ...data, wonRevisionOf: "QCZ20261010001" } }), emails, manager, NOW).sendBlocked ?? "").not.toMatch(/W\/M/);
+  });
+
+  it("holds a container too heavy for its type until the quote is won - a Won quote's revision keeps its cargo (SA30-1187)", () => {
+    const data = { serviceType: "Sea FCL", direction: "Export", shippingTerms: "Standard", containers: [{ qty: 1, type: "40' HC", weight: 30000 }], sellingLines: [{ basis: "container", unitPrice: 100, amount: 100, currency: "EUR" }] };
+    expect(toItem(row({ data }), emails, manager, NOW).sendBlocked).toMatch(/^30,000 kg is too heavy for a 40' HC/);
+    expect(toItem(row({ status: "won", data: { ...data, wonRevisionOf: "QCZ20261010001" } }), emails, manager, NOW).sendBlocked).toBeNull();
+  });
+
   const ready = { reference: "QCZ20261010001", quoteStatus: "draft", serviceType: "Air", shippingTerms: "AIR EXPORT" };
   const CUSTOMER = "946e01e8-a4ed-4aa7-932b-2c5d5e991c30";
 

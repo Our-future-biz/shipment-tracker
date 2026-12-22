@@ -13,6 +13,7 @@ const row = (over: Partial<interfaces.JobProfitRow>): interfaces.JobProfitRow =>
   date: "2026-10-10",
   month: "2026-10",
   provisional: false,
+  cancelled: false,
   revenueCzk: 0,
   costCzk: 0,
   profitCzk: 0,
@@ -30,6 +31,13 @@ const rows = [
 describe("a month in full", () => {
   it("adds up only that month's jobs", () => {
     expect(monthBreakdown(rows, "2026-10").totals).toEqual({ jobs: 3, revenueCzk: 1300.3, costCzk: 750, profitCzk: 550.3, margin: 42 });
+  });
+
+  it("counts a cancelled job in no number of jobs, but its real money and its line stay", () => {
+    const withCancelled = [...rows, row({ jobNumber: "CZ4", cancelled: true, revenueCzk: 100, costCzk: 40, profitCzk: 60 })];
+    const month = monthBreakdown(withCancelled, "2026-10");
+    expect(month.totals).toMatchObject({ jobs: 3, revenueCzk: 1400.3, profitCzk: 610.3 });
+    expect(month.rows.map((r) => r.jobNumber)).toContain("CZ4");
   });
 
   it("lists the jobs by the day they are dated, then by reference", () => {

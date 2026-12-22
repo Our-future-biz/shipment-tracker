@@ -67,11 +67,8 @@ export function CustomerSalesOwnerSelect({ customer }: CustomerSalesOwnerSelectP
   const ownerId = picked !== undefined ? picked : customer.salesOwnerUserId;
 
   // Shown by name, the e-mail where there is none; the owner stays shown as stored while the users load, or once
-  // it is no longer one of them.
-  const options: UserIdOption[] = userIdOptions(users);
-  if (customer.salesOwnerUserId && !users.some((user) => user.id === customer.salesOwnerUserId)) {
-    options.unshift({ value: customer.salesOwnerUserId, label: customer.salesOwner });
-  }
+  // it is not one of those offered.
+  const options: UserIdOption[] = userIdOptions(users, { id: customer.salesOwnerUserId, label: customer.salesOwner });
   // A name typed before owners were users: shown so it can be matched, but it is no user.
   const unlinked = customer.salesOwnerUserId ? "" : customer.salesOwner.trim();
 

@@ -44,7 +44,7 @@ interface NoticeBoardCardProps {
   // Shown in the middle of the header bar, e.g. the search box.
   headerExtra?: ReactNode;
   isLoading: boolean;
-  emptyText: string;
+  emptyText: ReactNode;
   // Posts on this board are addressed to more than the reader's own unit, so say to whom.
   showTarget: boolean;
   canPost: boolean;

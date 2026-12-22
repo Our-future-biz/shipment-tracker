@@ -228,7 +228,7 @@ interface TruckingConsignmentPromiseMoveRequest {
   /** The new promised day, YYYY-MM-DD, today or later */
   date: string;
   /** Why it moves (3 to 500 characters); the customer is told */
-  reason: string & MaxLen<500>;
+  reason: string & MaxLen<2000>; // bytes; the service keeps the first 500 characters
   /** Who asked; left out = it counts as ours */
   cause?: PromiseCause;
 }

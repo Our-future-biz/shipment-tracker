@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isUnlinkedPerson, offeredUsers, sortedUsers, userByEmail, userMatches } from "./people";
+import { companyPersonEmail, isUnlinkedPerson, offeredUsers, quoteOwnerShown, sortedUsers, userByEmail, userMatches } from "./people";
 
 const users = [
   { id: "u1", email: "lukas@ourfuture.biz", displayName: "Lukáš" },
@@ -41,5 +41,32 @@ describe("people", () => {
     expect(isUnlinkedPerson("petr@ourfuture.biz", withHand)).toBe(false);
     // The list handed in is not changed.
     expect(withHand).toHaveLength(5);
+  });
+});
+
+// Test run of system-29, #38: the Quote card named an owner who had left the company.
+describe("a person of the company by e-mail or name", () => {
+  const users = [
+    { id: "1", email: "jana@cto.cz", displayName: "Jana Nováková" },
+    { id: "2", email: "petr@cto.cz", displayName: "Petr Malý" },
+    { id: "3", email: "petr2@cto.cz", displayName: "Petr Malý" },
+    { id: "4", email: "noname@cto.cz", displayName: "" },
+  ];
+
+  it("is their e-mail; nobody for one who has left, for nothing and for a name two have", () => {
+    expect(companyPersonEmail("JANA@cto.cz", users)).toBe("jana@cto.cz");
+    expect(companyPersonEmail("jana novakova", users)).toBe("jana@cto.cz");
+    expect(companyPersonEmail("left@cto.cz", users)).toBe("");
+    expect(companyPersonEmail("Petr Malý", users)).toBe("");
+    expect(companyPersonEmail("", users)).toBe("");
+    expect(companyPersonEmail(undefined, users)).toBe("");
+  });
+
+  it("is the quote's owner as the shipment names them: one who has left only while the shipment does too", () => {
+    expect(quoteOwnerShown("left@cto.cz", "", users)).toBe("");
+    expect(quoteOwnerShown("left@cto.cz", "LEFT@cto.cz", users)).toBe("left@cto.cz");
+    expect(quoteOwnerShown("left@cto.cz", "petr@cto.cz", users)).toBe("");
+    expect(quoteOwnerShown("Jana Nováková", "petr@cto.cz", users)).toBe("jana@cto.cz");
+    expect(quoteOwnerShown(undefined, "", users)).toBe("");
   });
 });

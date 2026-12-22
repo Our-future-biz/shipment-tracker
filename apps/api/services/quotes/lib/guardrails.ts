@@ -70,6 +70,29 @@ export function floorFor(mode: GuardrailMode, data: unknown, settings: Guardrail
   return { percent: s.percent, minAmountCzk: s.perContainer ? s.minAmountCzk * Math.max(1, containersOf(data)) : s.minAmountCzk };
 }
 
+/** A floor to store, with the version of its row the manager's page showed ("" = the starting floor); left out, it is not checked. */
+export interface GuardrailChange {
+  serviceType: string;
+  percent: number;
+  minAmountCzk: number;
+  expectedVersion?: string;
+}
+
+/** The version of a mode's stored floor: when it was last written; "" while it is the starting floor. */
+export const guardrailVersion = (row: { updatedAt: Date } | undefined): string => row?.updatedAt.toISOString() ?? "";
+
+/**
+ * The stored floors a save would write over although somebody changed them since the page was loaded.
+ * One that already holds the figures being saved is in nobody's way.
+ */
+export function overtakenFloors<R extends { serviceType: string; percent: number; minAmountCzk: number; updatedAt: Date }>(stored: readonly R[], changes: readonly GuardrailChange[]): R[] {
+  return changes.flatMap((c) => {
+    const row = stored.find((r) => r.serviceType === c.serviceType);
+    if (c.expectedVersion === undefined || !row || guardrailVersion(row) === c.expectedVersion) return [];
+    return row.percent === c.percent && row.minAmountCzk === c.minAmountCzk ? [] : [row];
+  });
+}
+
 /** Why a manager's floors are refused; null when they may be stored. */
 export function settingsProblem(rows: { serviceType: string; percent: number; minAmountCzk: number }[]): string | null {
   for (const r of rows) {

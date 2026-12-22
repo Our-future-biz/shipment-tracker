@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Tooltip } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { PillTabs } from "@/components/SectionCard";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -102,7 +103,7 @@ export const TruckingTariffsTab = () => {
   const searchParams = useSearchParams();
   const { user } = useAuth();
   const createReason = managerOnlyReason(user, "create a tariff");
-  const { tariffs, endsSoonDays, isLoading, create, isCreating } = useTariffs();
+  const { tariffs, endsSoonDays, isLoading, loadError, reload, create, isCreating } = useTariffs();
   const columns = useMemo(() => columnsFor(endsSoonDays), [endsSoonDays]);
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -138,7 +139,7 @@ export const TruckingTariffsTab = () => {
         onRowClick={(t) => router.push(tariffHref(t.id))}
         storageKey="trucking:tariffs:v1"
         exportFilePrefix={`tariffs-${side.toLowerCase()}`}
-        emptyText={isLoading ? LOADING_TEXT : `No ${sideInfo.label.toLowerCase()} tariffs yet.${isTruckingManager(user) ? " Create one with “New tariff”." : ""}`}
+        emptyText={isLoading ? LOADING_TEXT : loadError ? <LoadFailed what="the tariffs" error={loadError} onRetry={reload} /> : `No ${sideInfo.label.toLowerCase()} tariffs yet.${isTruckingManager(user) ? " Create one with “New tariff”." : ""}`}
         resetKey={side}
         actions={
           <Tooltip title={createReason || undefined}>

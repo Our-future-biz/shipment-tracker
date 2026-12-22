@@ -73,6 +73,35 @@ describe("userNames", () => {
   });
 });
 
+// Their account is in their own company, so the company's list does not have them (mock test of the shipments).
+describe("a superadmin who worked as this company", () => {
+  beforeEach(() => {
+    vi.mocked(auth.userLookup).mockResolvedValue({ users: [{ id: "u-sup", name: "Lucie Správcová", email: "l@x.cz", role: "superadmin" }] } as never);
+  });
+
+  it("is named in the chat", async () => {
+    vi.mocked(shipmentCommentRepository.listByShipmentId).mockResolvedValue([
+      { id: "m1", shipmentId: "s1", companyId: "c1", authorId: "u-sup", message: "hi", createdAt: AT },
+    ] as never);
+    expect((await commentService.list("s1", "c1", "u-eva")).map((i) => i.authorName)).toEqual(["Lucie Správcová"]);
+  });
+
+  it("is named as the uploader and the customs reviewer of a document", async () => {
+    const row = { id: "a1", shipmentId: "s1", companyId: "c1", fileName: "inv.pdf", fileSize: 1, fileType: "application/pdf", createdAt: AT, documentType: "", customsStatus: "approved", customsNote: "", customsReviewedAt: AT };
+    vi.mocked(shipmentAttachmentRepository.listByShipmentId).mockResolvedValue([{ ...row, uploadedById: "u-sup", customsReviewedById: "u-sup" }] as never);
+    const [item] = await attachmentService.list("s1", "c1");
+    expect([item!.uploadedByName, item!.customsReviewedByName]).toEqual(["Lucie Správcová", "Lucie Správcová"]);
+  });
+
+  it("is named on a master job's document", async () => {
+    vi.mocked(masterJobRepository.getByIdForCompany).mockResolvedValue({ id: MJ } as never);
+    vi.mocked(masterJobDocumentRepository.listByMasterJobId).mockResolvedValue([
+      { id: "d1", masterJobId: MJ, companyId: "c1", fileName: "MBL.pdf", fileSize: 1, fileType: "application/pdf", storageKey: "k", createdAt: AT, documentType: "Bill of Lading", uploadedById: "u-sup" },
+    ] as never);
+    expect((await masterJobDocumentService.list(MJ, "c1"))[0]!.uploadedByName).toBe("Lucie Správcová");
+  });
+});
+
 describe("documents", () => {
   it("name the uploader and the customs reviewer by name", async () => {
     const row = { id: "a1", shipmentId: "s1", companyId: "c1", fileName: "inv.pdf", fileSize: 1, fileType: "application/pdf", createdAt: AT, documentType: "", customsStatus: "approved", customsNote: "", customsReviewedAt: AT };

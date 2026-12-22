@@ -170,15 +170,19 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * What a tariff change touches today: "3 open quotes and 1 open consignment are priced with this
- * tariff". null while the server does not count it.
+ * tariff". A count the server could not read (null) is said to be missing, never taken for none
+ * (mock test SA30-4783).
  */
-export function affectedText(affectedOpenQuotes: number | null, affectedOpenConsignments: number | null): string | null {
-  if (affectedOpenQuotes == null && affectedOpenConsignments == null) return null;
+export function affectedText(affectedOpenQuotes: number | null, affectedOpenConsignments: number | null): string {
+  const uncounted = affectedOpenQuotes == null ? (affectedOpenConsignments == null ? "Open quotes and consignments" : "Open quotes") : affectedOpenConsignments == null ? "Open consignments" : null;
+  const missing = uncounted && `${uncounted} could not be counted. Open the comparison again in a moment.`;
+  if (affectedOpenQuotes == null && affectedOpenConsignments == null) return missing!;
   const parts = [
     affectedOpenQuotes != null ? plural(affectedOpenQuotes, "open quote") : null,
     affectedOpenConsignments != null ? plural(affectedOpenConsignments, "open consignment") : null,
   ].filter((p): p is string => p != null);
   const total = (affectedOpenQuotes ?? 0) + (affectedOpenConsignments ?? 0);
-  if (total === 0) return "No open quote or consignment is priced with this tariff.";
-  return `${parts.join(" and ")} ${parts.length === 1 && total === 1 ? "is" : "are"} priced with this tariff.`;
+  const none = affectedOpenQuotes == null ? "No open consignment" : affectedOpenConsignments == null ? "No open quote" : "No open quote or consignment";
+  const counted = total === 0 ? `${none} is priced with this tariff.` : `${parts.join(" and ")} ${parts.length === 1 && total === 1 ? "is" : "are"} priced with this tariff.`;
+  return missing ? `${counted} ${missing}` : counted;
 }

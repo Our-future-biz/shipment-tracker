@@ -117,6 +117,7 @@ export function GeoSelect({
   // Antd clears the search text as the list opens and closes; the old text stays until the
   // user types.
   const typed = useRef(false);
+  const [open, setOpen] = useState(!!defaultOpen);
   const onSearch = (text: string) => {
     if (!text && !typed.current) return;
     typed.current = true;
@@ -188,7 +189,8 @@ export function GeoSelect({
       className={className}
       placeholder={unmatched ? current : (placeholder ?? (kind === "place" ? placePrompt(airports, terminals) : "Choose a country"))}
       value={selected}
-      searchValue={search}
+      searchValue={shownSearch(search, unmatched, open)}
+      onOpenChange={setOpen}
       onSearch={onSearch}
       options={options}
       labelRender={
@@ -221,6 +223,12 @@ export function GeoSelect({
     />
   );
 }
+
+/**
+ * The search text as the box shows it. A stored text that is not in the database stands in the closed
+ * box whole, as its placeholder: the word searched for, which would cover it, only once the list is open.
+ */
+export const shownSearch = (search: string, unmatched: boolean, open: boolean): string => (unmatched && !open ? "" : search);
 
 /** The part of a free-text place worth searching: "PORT OF HALIFAX, CANADA" → "HALIFAX". */
 function searchTextOf(text: string): string {

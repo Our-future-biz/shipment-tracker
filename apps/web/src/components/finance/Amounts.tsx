@@ -10,7 +10,7 @@ export function Amounts({ list }: { list: readonly CurrencyAmount[] }) {
   return (
     <>
       {list.map((a) => (
-        <div key={a.currency} className="truncate">
+        <div key={a.currency}>
           {formatAmount(a.amount, a.currency)}
         </div>
       ))}

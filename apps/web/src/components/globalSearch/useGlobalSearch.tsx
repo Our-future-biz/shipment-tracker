@@ -233,10 +233,10 @@ function useSourceGroup<T>(source: Source<T>, q: string, limit: number, allowed 
 export function useGlobalSearch(q: string, limit: number): SearchGroup[] {
   const { user } = useAuth();
   const navUser = useNavUser();
-  const { canManageSales } = useSalesPermissions();
+  const { canManageSales, seesJobProfit } = useSalesPermissions();
   const pageHits: SearchHit[] =
     q.length >= MIN_QUERY
-      ? matchPages(menuPages(visibleNavItems(navUser), canManageSales), q, limit).map((p) => ({
+      ? matchPages(menuPages(visibleNavItems(navUser), canManageSales, seesJobProfit), q, limit).map((p) => ({
           key: `page-${p.path}`,
           href: p.path,
           title: p.label,

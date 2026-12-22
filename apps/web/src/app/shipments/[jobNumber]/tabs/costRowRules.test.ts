@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billedRealCostOpen, closesRow, curBoxAfter, ownDirectionFirst, typedNumbersAfterSave } from "./costRowRules";
+import { billedRealCostOpen, closesRow, curBoxAfter, ownDirectionFirst, placeForNewRow, typedNumbersAfterSave } from "./costRowRules";
 import { chargeOptions } from "@/lib/chargeCodes";
 
 // A stand-in for an element: its tag, its type and the selectors it sits inside.
@@ -119,5 +119,60 @@ describe("the cost categories in the job's direction (user council O25)", () => 
     const imp = ownDirectionFirst(all, "Import");
     expect(imp.findIndex((o) => o.value === "air_import_handling")).toBeLessThan(imp.findIndex((o) => o.value === "air_export_handling"));
     expect(ownDirectionFirst(all, "")).toBe(all);
+  });
+});
+
+// Test run of system-29, #21: a copy went under its row, but took the own rows below a master job's share above it.
+describe("the place of a copied or restored cost row", () => {
+  type Row = { id: string; sortOrder: number };
+  // "T…" is one of Trucking's rows or a master job's share: it never moves.
+  const own = (r: Row) => !r.id.startsWith("T");
+  const rows = (...list: [string, number][]): Row[] => list.map(([id, sortOrder]) => ({ id, sortOrder }));
+  /** The list as the server then gives it: by number, the new row last among equals. */
+  const after = (list: Row[], at: number): string[] => {
+    const { sortOrder, moves } = placeForNewRow(list, at, own);
+    expect(moves.every(own)).toBe(true);
+    const moved = new Map(moves.map((m) => [m.id, m.sortOrder]));
+    return [...list.map((r) => ({ ...r, sortOrder: moved.get(r.id) ?? r.sortOrder })), { id: "new", sortOrder }]
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((r) => r.id);
+  };
+
+  it("leaves a share and the rows below it where they are", () => {
+    const list = rows(["A", 0], ["T", 100000], ["B", 200000]);
+    expect(placeForNewRow(list, 1, own)).toEqual({ sortOrder: 1, moves: [] });
+    expect(after(list, 1)).toEqual(["A", "new", "T", "B"]);
+    expect(after(list, 3)).toEqual(["A", "T", "B", "new"]);
+  });
+
+  it("moves the job's own rows down, only as far as they must", () => {
+    expect(placeForNewRow(rows(["A", 0], ["B", 1], ["C", 2], ["D", 9]), 1, own)).toEqual({
+      sortOrder: 1,
+      moves: [{ id: "B", sortOrder: 2 }, { id: "C", sortOrder: 3 }],
+    });
+  });
+
+  it("parts rows of an equal number", () => {
+    expect(after(rows(["A", 0], ["B", 0], ["C", 0]), 1)).toEqual(["A", "new", "B", "C"]);
+    expect(after(rows(["A", 0], ["B", 0], ["T", 0], ["C", 0]), 1)).toEqual(["A", "new", "B", "T", "C"]);
+  });
+
+  it("makes room above a row that can't move, below zero if need be", () => {
+    expect(placeForNewRow(rows(["A", 0], ["T", 1], ["B", 2]), 1, own)).toEqual({ sortOrder: 0, moves: [{ id: "A", sortOrder: -1 }] });
+    expect(after(rows(["A", 0], ["B", 1], ["T", 2], ["C", 3]), 1)).toEqual(["A", "new", "B", "T", "C"]);
+    expect(after(rows(["A", 0], ["B", 1], ["T", 2], ["C", 3]), 2)).toEqual(["A", "B", "new", "T", "C"]);
+  });
+
+  it("copies a row that can't move under it, with room beside it or none", () => {
+    expect(after(rows(["T1", 0], ["T2", 1], ["A", 2]), 1)).toEqual(["T1", "new", "T2", "A"]);
+    expect(after(rows(["T1", 0], ["A", 1], ["T2", 2]), 1)).toEqual(["T1", "new", "A", "T2"]);
+    expect(after(rows(["A", 0], ["T1", 1]), 2)).toEqual(["A", "T1", "new"]);
+  });
+
+  it("brings a row back to the top, and into an empty list", () => {
+    expect(after(rows(["T", 0], ["A", 1]), 0)).toEqual(["new", "T", "A"]);
+    expect(placeForNewRow([], 0, own)).toEqual({ sortOrder: 0, moves: [] });
+    // rows deleted since: its place is past the end
+    expect(after(rows(["A", 0]), 4)).toEqual(["A", "new"]);
   });
 });

@@ -6,6 +6,8 @@ import { chargeReading } from "../lib/readingBudget";
 
 interface ResolvePlacesRequest {
   items: GeoItem[] & MaxLen<50>;
+  /** The places are a sea quote's or job's: a carrier code is named as its port (CNSHA "Shanghai"), not the airport. */
+  sea?: boolean;
 }
 interface ResolvePlacesResponse {
   // Per item, its form in the database ("Hamburg (DEHAM)", "Germany (DE)", "DE"), or null.
@@ -18,6 +20,6 @@ export const resolvePlaces = api(
   async (req: ResolvePlacesRequest): Promise<ResolvePlacesResponse> => {
     // Matched in the database for free; asking the AI is a paid call, counted like a page read.
     const userID = getAuthData()!.userID;
-    return { values: await resolveGeo(req.items, { beforeAi: () => chargeReading(userID, 1) }) };
+    return { values: await resolveGeo(req.items, { beforeAi: () => chargeReading(userID, 1), sea: req.sea }) };
   },
 );

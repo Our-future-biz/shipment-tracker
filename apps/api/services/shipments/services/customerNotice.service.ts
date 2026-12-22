@@ -1,6 +1,7 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers } from "~encore/clients";
+import { assertMaxChars } from "../../../lib/textLength";
 import { LOGGED_NOTICE_KINDS, NOTICE_KINDS, TICK_NOTICES, noticeTaskOf, communicationLogText, datesToTell, isNoticeChannel, isNoticeKind, noteTypeOf, type NoticeChannel, type NoticeKind } from "../lib/customerNotice";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
@@ -32,13 +33,18 @@ class CustomerNoticeService {
     if (input.taskKey !== undefined && TICK_NOTICES[input.taskKey] !== input.kind) throw APIError.invalidArgument("That task doesn't go with this notice");
 
     const toldTo = (input.toldTo ?? "").trim();
+    const subject = (input.subject ?? "").trim();
+    const note = (input.note ?? "").trim();
+    assertMaxChars(toldTo, 500, "Who was told");
+    assertMaxChars(subject, 500, "The subject");
+    assertMaxChars(note, 1000, "The note");
     const row = await shipmentCustomerNoticeRepository.createForCompany(companyId, {
       shipmentId,
       kind: input.kind,
       channel: input.channel,
       toldTo,
-      subject: (input.subject ?? "").trim(),
-      note: (input.note ?? "").trim(),
+      subject,
+      note,
       ...datesToTell(shipment),
       toldById: userId,
     });

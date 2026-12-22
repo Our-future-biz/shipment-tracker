@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PlusOutlined } from "@ant-design/icons";
 import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
+import { LoadFailed } from "@/components/LoadFailed";
 import { useWarehouseContainers, type WarehouseContainer } from "@/hooks/useWarehouseRecords";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { Badge } from "@/app/warehouse/gate-log/_lib/gate";
@@ -29,7 +30,7 @@ export const containerHref = (id: string) => `/warehouse/containers/${id}`;
 
 export function ContainersTab() {
   const router = useRouter();
-  const { items, isLoading, create, remove, isSaving } = useWarehouseContainers();
+  const { items, isLoading, loadError, retry, create, remove, isSaving } = useWarehouseContainers();
   const [creating, setCreating] = useState<ContainerFormMode | null>(null);
   const [fromMasterJob, setFromMasterJob] = useState(false);
 
@@ -208,7 +209,7 @@ export function ContainersTab() {
         bulkActions={bulkDelete}
         storageKey="warehouse:containers:v2"
         exportFilePrefix="containers"
-        emptyText="No containers recorded yet."
+        emptyText={loadError ? <LoadFailed what="the containers" error={loadError} onRetry={retry} /> : "No containers recorded yet."}
       />
 
       <FromMasterJobModal open={fromMasterJob} onClose={() => setFromMasterJob(false)} onCreated={(id) => router.push(containerHref(id))} />

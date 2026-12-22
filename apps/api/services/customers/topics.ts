@@ -17,7 +17,7 @@ export interface CustomerChangedEvent {
   deleted: boolean;
 }
 
-// Published after a customer is edited, deleted or restored.
+// Published after a customer is edited, deleted or restored, through customer_event_outbox.
 export const customerChanged = new Topic<CustomerChangedEvent>("customer-changed", {
   deliveryGuarantee: "at-least-once",
 });
@@ -34,7 +34,7 @@ export interface ContactChangedEvent {
   deleted: boolean;
 }
 
-// Published after a contact person is edited or deleted.
+// Published after a contact person is edited, deleted or brought back with its customer, through customer_event_outbox.
 export const contactChanged = new Topic<ContactChangedEvent>("contact-changed", {
   deliveryGuarantee: "at-least-once",
 });

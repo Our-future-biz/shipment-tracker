@@ -42,16 +42,18 @@ import { useCurrentExchangeRates } from "@/hooks/useExchangeRates";
 import { useUsers } from "@/hooks/useUsers";
 import { api, apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
-import { asData, exportQuotesCsv, type SalesQuote } from "../_lib/salesQuote";
+import { asData, businessToday, exportQuotesCsv, validUntilAfter, type SalesQuote } from "../_lib/salesQuote";
 import type { SettableQuoteStatus } from "../_lib/types";
 import { QUOTE_STATUS_MAP, SETTABLE_QUOTE_STATUSES } from "../_lib/types";
-import { printQuote } from "../_lib/printQuote";
+import { printQuote, quoteDocument } from "../_lib/printQuote";
 import { useFetchRouteWhere } from "@/hooks/usePlaceSearch";
 import { matchesUserOption, userIdOptions, UserOptionLabel } from "../_lib/userOptions";
-import { PRINT_WINDOW_BLOCKED, exportClosesQuote } from "../_lib/exportClose";
+import { PRINT_WINDOW_BLOCKED, exportClosesQuote, reprintBlock } from "../_lib/exportClose";
 import { ExportCloseDialog } from "./ExportCloseDialog";
+import { ValidUntilField } from "./ValidUntilField";
 import { bulkValidityText, bulkValidityWarnings, TARIFF_VALIDITY_ADVICE, tariffValidityWarning } from "../_lib/tariffRecheck";
 import { quoteHref } from "../_lib/quoteHref";
+import { editBlockedText } from "../_lib/quoteEdit";
 import { rememberQuoteListQuery } from "../_lib/quoteListHref";
 import {
   BUILTIN_VIEWS,
@@ -66,7 +68,7 @@ import {
   type ListState,
   type SavedView,
 } from "../_lib/quoteListState";
-import { transitionRequest } from "../_lib/statusChange";
+import { DEFAULT_VALIDITY_DAYS, asksValidity, transitionRequest } from "../_lib/statusChange";
 import { SALES_PAGES } from "../_lib/tabs";
 import { PdfPreviewModal } from "../quote/[ref]/_components/PdfPreviewModal";
 import { ExchangeRatesError } from "./ExchangeRatesError";
@@ -105,14 +107,16 @@ interface StatusTarget {
   status: SettableQuoteStatus;
   /** To Lost: "Category: reason", as the quote page's Lost dialog writes it. */
   lostReason?: string;
-  quotes: { quoteNumber: string; status: string }[];
-  /** To Ready to Send or Quoted: the ticked quotes valid longer than their tariff (mock council M4). */
-  validityWarning?: string | null;
+  quotes: SalesQuote[];
+  /** To Quoted: the Valid until of the quotes that have none that still holds. */
+  validUntil: string;
 }
 
 // Lost · No response for several quotes at once: the customer never answered (Council Outlay 6
 // D19). Nothing sets it by itself - an expired quote stays Expired until somebody records it.
 const NO_RESPONSE = "Customer: No response";
+// Quotes that no change of status moves any more: no date is asked for them.
+const DECIDED: readonly string[] = ["won", "lost", "replaced"];
 const targetLabel = (t: StatusTarget) => (t.status === "lost" && t.lostReason === NO_RESPONSE ? "Lost · No response" : statusLabel(t.status));
 
 const countOf = (quotes: number) => (quotes === 1 ? "1 quote" : `${quotes.toLocaleString("en-US")} quotes`);
@@ -316,7 +320,7 @@ export function QuotesList() {
     }),
     [matching, sortedBy, sortDirection, page, pageSize],
   );
-  const { quotes, total, isLoading: isReading, isError, reload } = useSalesQuoteList(request, { enabled: settled });
+  const { quotes, total, isLoading: isReading, isError, shipmentsUnavailable, reload } = useSalesQuoteList(request, { enabled: settled });
   // How many shipments each quote on the page has, asked for the page at once - only while the
   // Shipment(s) column is shown.
   const pageReferences = useMemo(() => quotes.map((q) => q.quoteNumber), [quotes]);
@@ -478,12 +482,16 @@ export function QuotesList() {
   // is refused ("the quote is now Draft") rather than moved on from a status nobody here saw.
   const bulkStatus = async () => {
     if (!statusTarget) return;
-    const { status, lostReason, quotes: confirmed } = statusTarget;
-    const request = transitionRequest({ status, lostReason });
-    const shown = new Map(confirmed.map((q) => [q.quoteNumber, q.status]));
+    const { status, lostReason, validUntil, quotes: confirmed } = statusTarget;
+    const day = businessToday();
+    const shown = new Map(confirmed.map((q) => [q.quoteNumber, q]));
     await runAndReport(
       confirmed.map((q) => q.quoteNumber),
-      (quoteNumber) => api.quotes.salesQuoteTransition(quoteNumber, { ...request, expectedStatus: shown.get(quoteNumber) }),
+      (quoteNumber) => {
+        const quote = shown.get(quoteNumber);
+        const dated = quote && asksValidity(quote.validUntil, day) ? validUntil : undefined;
+        return api.quotes.salesQuoteTransition(quoteNumber, transitionRequest({ status, lostReason, validUntil: dated }, quote?.status));
+      },
       `Set ${targetLabel(statusTarget)} on`,
     );
     setStatusTarget(null);
@@ -498,8 +506,14 @@ export function QuotesList() {
     const blocked = printQuote(quote.quoteNumber, quote.data, exchange, company, people, route, target);
     if (blocked) toast.error(`${quote.quoteNumber}: ${blocked}`);
   };
+  // Why a quote would not print: its places are looked up only as it is printed, and never stop it.
+  const unprintable = (quote: SalesQuote) => quoteDocument(quote.quoteNumber, quote.data, exchange, company, people, { where: {}, isLoading: false }).blocked;
   const exportQuote = (quote: SalesQuote) => {
-    if (exportClosesQuote(quote.storedStatus)) setExportTarget(quote);
+    const closes = exportClosesQuote(quote.storedStatus);
+    // Nothing is closed for a document that would not print, nor offered where the server would refuse.
+    const problem = (closes ? editBlockedText({ canEdit: quote.canEdit ?? true, editBlockedReason: quote.editBlockedReason }) : reprintBlock(quote)) ?? unprintable(quote);
+    if (problem) toast.error(`${quote.quoteNumber}: ${problem}`);
+    else if (closes) setExportTarget(quote);
     else void printNow(quote, window.open("", "_blank"));
   };
   exportQuoteRef.current = exportQuote;
@@ -509,6 +523,11 @@ export function QuotesList() {
   const exportAndClose = async (validUntil?: string) => {
     if (!exportTarget) return;
     const quote = exportTarget;
+    const problem = unprintable(quote);
+    if (problem) {
+      toast.error(`${quote.quoteNumber}: ${problem}`);
+      return;
+    }
     const target = window.open("", "_blank");
     if (!target) {
       toast.error(PRINT_WINDOW_BLOCKED);
@@ -647,6 +666,12 @@ export function QuotesList() {
     else applySaved(key.slice("view:".length));
   };
 
+  const today = businessToday();
+  // Quoted needs a Valid until: the ticked quotes that have none that still holds get the date chosen in the confirmation.
+  const undated = statusTarget?.status === "quoted" ? statusTarget.quotes.filter((q) => !DECIDED.includes(q.status) && asksValidity(q.validUntil, today)) : [];
+  // The bulk move is a way to send a quote too: the ones valid past their tariff are named (mock council M4).
+  const bulkWarning = statusTarget && bulkValidityText(bulkValidityWarnings(statusTarget.status, statusTarget.quotes, { validUntil: statusTarget.validUntil, today }));
+
   const bulkItems: MenuProps["items"] = [
     {
       key: "owner",
@@ -664,17 +689,12 @@ export function QuotesList() {
       key: `st:${key}`,
       label: `Set status: ${statusLabel(key)}`,
       onClick: () =>
-        setStatusTarget({
-          status: key,
-          quotes: selected.map((q) => ({ quoteNumber: q.quoteNumber, status: q.status })),
-          // The bulk move is a way to send a quote too: the ones valid past their tariff are named (mock council M4).
-          validityWarning: bulkValidityText(bulkValidityWarnings(key, selected)),
-        }),
+        setStatusTarget({ status: key, quotes: selected, validUntil: validUntilAfter(today, DEFAULT_VALIDITY_DAYS) ?? today }),
     })),
     {
       key: "st:lost_no_response",
       label: "Set status: Lost · No response",
-      onClick: () => setStatusTarget({ status: "lost", lostReason: NO_RESPONSE, quotes: selected.map((q) => ({ quoteNumber: q.quoteNumber, status: q.status })) }),
+      onClick: () => setStatusTarget({ status: "lost", lostReason: NO_RESPONSE, quotes: selected, validUntil: today }),
     },
   ];
 
@@ -697,7 +717,7 @@ export function QuotesList() {
             New Quote
           </ToolbarButton>
         </div>
-        <div className="flex flex-wrap items-center gap-3 ml-auto">
+        <div className="flex flex-wrap items-center gap-3 min-w-0 ml-auto">
           {/* antd gives the input width: 100% outside Tailwind's cascade layers, where a plain
               w-60 cannot override it — hence the important flag. */}
           <Tooltip title={SEARCH_TIPS} trigger="focus" placement="bottomLeft" color="white" classNames={{ body: "!text-slate-700" }}>
@@ -708,7 +728,7 @@ export function QuotesList() {
               value={search}
               onChange={(e: ChangeEvent<HTMLInputElement>) => show({ search: e.target.value })}
               allowClear
-              className="!w-60"
+              className="!w-60 max-w-full"
             />
           </Tooltip>
           <div className="w-px h-6 bg-slate-200 shrink-0" />
@@ -774,6 +794,18 @@ export function QuotesList() {
 
       <ExchangeRatesError exchange={exchange} />
       {isError && <QuotesLoadError onRetry={() => reload()} />}
+      {!isError && shipmentsUnavailable && (
+        <Alert
+          type="warning"
+          showIcon
+          message="Shipments could not be looked up: a quote whose other shipment has this job number may be missing."
+          action={
+            <Button size="small" onClick={() => reload()}>
+              Retry
+            </Button>
+          }
+        />
+      )}
       <QuoteNewDefaultsNotice shown={visibleKeys} status={columnSet.status} onChange={columnSet.change} />
 
       <QuoteShipmentsContext.Provider value={shipmentsByQuote}>
@@ -893,12 +925,21 @@ export function QuotesList() {
           onConfirm={bulkStatus}
           title={`Set ${targetLabel(statusTarget)} on ${countOf(statusTarget.quotes.length)}?`}
           description={`${statusTarget.status === "won" ? "Won cannot be changed afterwards. " : ""}A quote whose status does not allow the change stays as it is, and is listed with the reason.${
-            statusTarget.validityWarning ? ` ${statusTarget.validityWarning}` : ""
+            bulkWarning ? ` ${bulkWarning}` : ""
           }`}
           confirmLabel={`Set ${targetLabel(statusTarget)}`}
           danger={statusTarget.status === "won"}
           loading={isRunningOnQuotes}
-        />
+        >
+          {undated.length > 0 && (
+            <Form layout="vertical" disabled={isRunningOnQuotes} className="mt-3">
+              <div className="mb-2 text-[13px] text-slate-700">
+                {undated.length === 1 ? "1 quote has" : `${undated.length} quotes have`} no Valid until that still holds and will get this one: {undated.map((q) => q.quoteNumber).join(", ")}
+              </div>
+              <ValidUntilField value={statusTarget.validUntil} onChange={(validUntil) => setStatusTarget({ ...statusTarget, validUntil })} today={today} />
+            </Form>
+          )}
+        </ConfirmModal>
       )}
 
       {exportTarget && (

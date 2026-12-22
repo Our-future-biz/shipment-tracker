@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { computeCargo } from "@/app/sales/_lib/salesQuote";
+import { computeCargo, computeTotals } from "@/app/sales/_lib/salesQuote";
 import type { interfaces } from "@/lib/api/client";
 import type { ExchangeRates } from "@/lib/exchangeRates";
-import { quoteToCreateRequest, shipmentToQuoteData } from "./quoteToShipment";
+import { fmtMoney } from "@/lib/money";
+import { quotePreview, quoteToCreateRequest, shipmentToQuoteData } from "./quoteToShipment";
 
 const NO_RATES = {} as ExchangeRates;
+type SalesQuoteData = Parameters<typeof quoteToCreateRequest>[1];
 
 describe("quote → shipment ports", () => {
   it("takes the quote's POL and POD", () => {
@@ -20,6 +22,42 @@ describe("quote → shipment ports", () => {
   it("copies a shipment's POL and POD back into a quote", () => {
     const data = shipmentToQuoteData({ pol: "Hamburg (DEHAM)", pod: "Yokohama (JPYOK)" } as interfaces.ShipmentItem);
     expect(data).toMatchObject({ pol: "Hamburg (DEHAM)", pod: "Yokohama (JPYOK)" });
+  });
+});
+
+describe("the quote's totals on the shipment", () => {
+  it("are the ones the quote's page shows, the company's ROE % counted (mock test 0617)", () => {
+    const sheet = { CZK: 1, EUR: 25, USD: 20 } as unknown as ExchangeRates;
+    const live = { roePct: 102, fixingDate: "2026-12-22" };
+    const data = { currency: "CZK", sellingLines: [{ type: "Freight", amount: 100, currency: "EUR" }] } as unknown as SalesQuoteData;
+    const page = computeTotals(data, sheet, live).selling;
+    expect(page).not.toBe(computeTotals(data, sheet).selling);
+    expect(quoteToCreateRequest("QCZ1", data, sheet, live).selling).toBe(page.toFixed(2));
+    expect(quotePreview(data, sheet, live)).toContainEqual({ label: "Selling Total", value: fmtMoney(page, "CZK") });
+  });
+});
+
+describe("an air quote that still stores containers", () => {
+  const boxes = [{ qty: 2, type: "40' HC", weight: 9000 }];
+
+  it("gives the shipment none of them but the weight its page counts, and the preview says the same (mock test 0616)", () => {
+    const data: SalesQuoteData = { serviceType: "Air", weight: 640, containers: boxes };
+    expect(computeCargo(data).grossWeight).toBe(18000);
+    const req = quoteToCreateRequest("QCZ1", data, NO_RATES);
+    expect(req.containers).toBeUndefined();
+    expect(req.totalWeightTons).toBe("18.0000");
+    const preview = quotePreview(data, NO_RATES);
+    expect(preview.some((i) => i.label === "Containers")).toBe(false);
+    expect(preview).toContainEqual({ label: "Gross Weight", value: "18,000 kg" });
+  });
+
+  it("keeps the typed weight when they give none, and its packages' own weight before theirs", () => {
+    const typed: SalesQuoteData = { serviceType: "Air", weight: 640, containers: [{ qty: 2, type: "40' HC" }] };
+    expect(quoteToCreateRequest("QCZ1", typed, NO_RATES).totalWeightTons).toBe("0.6400");
+    // The shipment counts its packages' rows, so a total is not sent beside them.
+    const packed: SalesQuoteData = { serviceType: "Air", packages: [{ qty: 2, type: "Pallets", weight: 300 }], containers: boxes };
+    expect(quoteToCreateRequest("QCZ1", packed, NO_RATES).totalWeightTons).toBeUndefined();
+    expect(quotePreview(packed, NO_RATES)).toContainEqual({ label: "Gross Weight", value: "600 kg" });
   });
 });
 

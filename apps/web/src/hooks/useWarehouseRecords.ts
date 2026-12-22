@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { gateKeys, invalidateAfterGateEvent, warehouseRecordKeys } from "./warehouseKeys";
 
@@ -42,6 +42,8 @@ function useRecords<Item, Input>({ key, list, create, update, remove }: RecordAp
     isLoading: query.isLoading,
     /** The list could not be read and none is kept: not "no records". */
     isError: query.isLoadingError,
+    /** Why, in words (LoadFailed). */
+    loadError: query.isLoadingError ? apiErrorMessage(query.error) : null,
     retry: () => void query.refetch(),
     create: createMut.mutateAsync,
     update: (id: string, input: Input) => updateMut.mutateAsync({ id, input }),
@@ -160,7 +162,15 @@ export const useStockMovements = () => {
     mutationFn: (input: interfaces.WarehouseStockMovementInput) => w.warehouseStockMovementCreate(input),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: warehouseRecordKeys.of("stock-movements") }),
   });
-  return { items: query.data ?? [], isLoading: query.isLoading, record: record.mutateAsync, isSaving: record.isPending };
+  return {
+    items: query.data ?? [],
+    isLoading: query.isLoading,
+    /** Why the movements could not be read, while none are known. */
+    loadError: query.isLoadingError ? apiErrorMessage(query.error) : null,
+    retry: () => void query.refetch(),
+    record: record.mutateAsync,
+    isSaving: record.isPending,
+  };
 };
 
 // ---------- One container, many positions (houses) ----------

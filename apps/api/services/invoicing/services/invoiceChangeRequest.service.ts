@@ -3,6 +3,7 @@ import { userEmailOf } from "../../../lib/companyUsers";
 import type { Actor } from "../../../lib/rbac";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import { isUuid } from "../../../lib/uuid";
+import { assertMaxChars } from "../../../lib/textLength";
 import { answerProblem } from "../lib/sellingAmount";
 import { waitingRequestProblem } from "../lib/waitingRequest";
 import { creditNoteRequestRepository as creditRequests } from "../repositories/creditNoteRequest.repository";
@@ -62,6 +63,7 @@ function fixesOf(input: readonly string[]): InvoiceFix[] | null {
 class InvoiceChangeRequestService {
   /** Asks a manager to cancel the invoice so it can be issued again corrected: on its issue day only. */
   async ask(actor: Actor, invoiceId: string, input: { fixes: string[]; reason: string }): Promise<InvoiceChangeRequestItem> {
+    assertMaxChars(input.reason, 1000, "The reason");
     const reason = (input.reason ?? "").trim();
     if (reason.length < 3) throw APIError.invalidArgument("Say what is wrong with the invoice");
     const fixes = fixesOf(input.fixes ?? []);
@@ -110,6 +112,7 @@ class InvoiceChangeRequestService {
 
   /** A manager's answer, on the invoice's issue day: approving cancels the invoice, rejecting needs a reason. */
   async answer(actor: Actor, id: string, input: { decision: string; comment?: string }): Promise<InvoiceChangeRequestItem> {
+    assertMaxChars(input.comment, 1000, "The comment");
     if (!canDecideQuoteInquiry(actor.role)) throw APIError.permissionDenied("Only a manager answers this");
     if (!isUuid(id)) throw notThere();
     const comment = (input.comment ?? "").trim();

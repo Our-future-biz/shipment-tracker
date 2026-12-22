@@ -189,11 +189,11 @@ export interface ContainerTallyInput {
   outcome: string;
   /** Pieces counted. */
   pieces?: number | null;
-  condition?: string & MaxLen<200>;
-  location?: string & MaxLen<100>;
-  note?: string & MaxLen<2000>;
+  condition?: string & MaxLen<800>; // bytes; the service counts the characters
+  location?: string & MaxLen<400>; // bytes; the service counts the characters
+  note?: string & MaxLen<8000>; // bytes; the service counts the characters
   /** Required for short / not arrived. */
-  reason?: string & MaxLen<500>;
+  reason?: string & MaxLen<2000>; // bytes; the service counts the characters
 }
 
 /** Stuff / ticks answer like stamps: what happened and a text for a toast. */

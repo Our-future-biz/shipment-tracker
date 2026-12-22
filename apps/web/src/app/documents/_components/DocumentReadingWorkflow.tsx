@@ -27,6 +27,7 @@ import { fileToBase64, formatFileSize } from "@/lib/files";
 import { CANCELLED_STATUS, FULL_LOAD } from "@/lib/enums";
 import { existingMczNumbers, nextMczNumber, sameMczNumber } from "@/lib/mcz";
 import { useToast } from "@/lib/toast";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { useShipments, getFieldValue, type ShipmentItem } from "@/hooks/useShipments";
 import { ShipmentPicker } from "@/app/sales/quote/[ref]/_components/CopyFromModal";
 import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
@@ -237,6 +238,7 @@ export function DocumentReadingWorkflow() {
   const toast = useToast();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const { shipments, createShipment, updateShipment, linkMasterJob } = useShipments();
   const quoteReading = useQuoteReading();
   const searchParams = useSearchParams();
@@ -1120,7 +1122,7 @@ export function DocumentReadingWorkflow() {
         let written = "";
         const created = await createAndWrite(
           createdShipment,
-          async () => (await createShipment(baseCreatePayload())).shipment,
+          async () => (await createShipment(baseCreatePayload(user?.email))).shipment,
           async (shipment) => {
             let data = await withPartyLinks(toShipmentUpdate(approved), async () => shipment, keptPartyDetails);
             const after = containersRead ? containersFrom([]) : [];
@@ -1616,7 +1618,7 @@ export function DocumentReadingWorkflow() {
       const fromHouseBol = approved["House BoL Number"]?.trim() || undefined;
       const shipment = await createAndWrite(
         progress,
-        async () => (await createShipment({ ...baseCreatePayload(), fromHouseBol })).shipment,
+        async () => (await createShipment({ ...baseCreatePayload(user?.email), fromHouseBol })).shipment,
         async (created) => {
           let data = await withPartyLinks(toShipmentUpdate(approved), async () => created, keptPartyDetails);
           const newContainers = approved["Container Number"]

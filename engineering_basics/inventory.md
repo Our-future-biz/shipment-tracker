@@ -8,15 +8,15 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 |---|---|
 | Services | 15 |
 | Databases | 13 |
-| Tables | 193 |
-| Migrations | 40 |
+| Tables | 194 |
+| Migrations | 41 |
 | Endpoints the web can call (`expose: true`) | 833 |
 | …of which public (`auth` not `true`) | 31 |
-| Internal endpoints (`expose: false`) | 159 |
+| Internal endpoints (`expose: false`) | 160 |
 | Pub/Sub topics | 6 |
 | Pub/Sub subscriptions | 18 |
-| Cron jobs | 18 |
-| Outbox tables | 7 |
+| Cron jobs | 19 |
+| Outbox tables | 8 |
 | Buckets | 8 |
 | Secrets | 2 |
 
@@ -29,7 +29,7 @@ Every service registers a guard that runs before each endpoint the web can call.
 | `auth` | `auth` | `warehouseRoleGuard`, `badIdGuard` | 45 / 6 | 13 | 1 |
 | `automation` | `automation` | `warehouseRoleGuard` | 2 / 0 | 1 | 1 |
 | `bell` | — | `warehouseRoleGuard` | 1 / 0 | 0 | 0 |
-| `customers` | `customers` | `warehouseRoleGuard`, `badIdGuard` | 69 / 18 | 15 | 1 |
+| `customers` | `customers` | `warehouseRoleGuard`, `badIdGuard` | 69 / 19 | 16 | 2 |
 | `extraction` | — | `warehouseRoleGuard` | 12 / 0 | 0 | 0 |
 | `fx` | `fx` | `warehouseRoleGuard` | 11 / 3 | 5 | 1 |
 | `holidays` | `holidays` | `warehouseRoleGuard` | 6 / 1 | 2 | 1 |
@@ -106,6 +106,7 @@ Cron jobs do not fire under `encore run`. Locally, some services start a timer i
 
 | Cron job | Service | When | What | Endpoint |
 |---|---|---|---|---|
+| `customers-event-outbox` | `customers` | `every 1m` | Publish customer and contact changes | `/internal/customers/event-outbox/deliver` (`_cronCustomerEventOutbox`) |
 | `fx-cnb-import` | `fx` | `0,30 13-15 * * 1-5` | Import ČNB exchange rates | `/fx/cron/import` (`_cronFxImport`) |
 | `invoicing-followups` | `invoicing` | `every 1m` | Send invoice follow-ups | `/internal/invoicing/followups/deliver` (`_cronInvoiceFollowups`) |
 | `invoicing-receivable-reminders` | `invoicing` | `0 9 * * *` | Send automatic payment reminders | `/internal/invoicing/receivable-reminders/run` (`_cronReceivableReminders`) |
@@ -131,6 +132,7 @@ Tables that spread `outboxColumns` (`lib/outbox/outbox.columns.ts`): what a serv
 
 | Table | Service | Schema |
 |---|---|---|
+| `customer_event_outbox` | `customers` | `services/customers/schemas/customerEventOutbox.schema.ts` |
 | `invoice_followup_outbox` | `invoicing` | `services/invoicing/schemas/invoiceFollowupOutbox.schema.ts` |
 | `quote_event_outbox` | `quotes` | `services/quotes/schemas/quoteEventOutbox.schema.ts` |
 | `shipment_event_outbox` | `shipments` | `services/shipments/schemas/shipmentEventOutbox.schema.ts` |
@@ -172,7 +174,7 @@ Read with `process.env` in the services and `lib/` (scripts and tests not includ
 | `APP_URL` | `lib/appUrl.ts`, `services/fx/services/fxAlert.service.ts`, `services/trucking/encore.service.ts` |
 | `EMAIL_FROM` | `lib/email.ts` |
 | `JWT_SECRET` | `services/auth/services/auth.service.ts` |
-| `VITEST` | `services/fx/services/fxScheduler.ts`, `services/invoicing/services/invoiceFollowups.service.ts`, `services/quotes/services/quoteEvents.service.ts`, `services/shipments/services/absenceCover.service.ts`, `services/shipments/services/shipmentEvents.service.ts`, `services/shipments/services/shipmentPush.service.ts`, `services/trucking/services/truckingOutbox.service.ts`, `services/warehouse/services/customsFollow.service.ts`, `services/warehouse/services/shipmentOutbox.service.ts`, `services/warehouse/services/storageSettled.service.ts` |
+| `VITEST` | `services/customers/services/customerEvents.service.ts`, `services/fx/services/fxScheduler.ts`, `services/invoicing/services/invoiceFollowups.service.ts`, `services/quotes/services/quoteEvents.service.ts`, `services/shipments/services/absenceCover.service.ts`, `services/shipments/services/shipmentEvents.service.ts`, `services/shipments/services/shipmentPush.service.ts`, `services/trucking/services/truckingOutbox.service.ts`, `services/warehouse/services/customsFollow.service.ts`, `services/warehouse/services/shipmentOutbox.service.ts`, `services/warehouse/services/storageSettled.service.ts` |
 | `WAREHOUSE_EMAIL_SIGNATURE` | `services/warehouse/services/emailSupplier.service.ts` |
 
 ## Public endpoints

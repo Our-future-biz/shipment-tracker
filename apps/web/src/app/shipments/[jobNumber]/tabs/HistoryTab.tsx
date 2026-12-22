@@ -5,6 +5,7 @@ import { HistoryOutlined } from "@ant-design/icons";
 import { apiErrorMessage } from "@/lib/api";
 import { useShipmentHistory } from "@/hooks/useShipmentHistory";
 import { CARD, CARD_BAR, CARD_ICON, CARD_TITLE, EMPTY, HINT, TD, TH } from "@/styles/ui";
+import type { JobMode } from "../freightModeFields";
 import { historyRows } from "./historyRows";
 
 // The job's history for managers (Council Outlay 11, step 6): every change recorded on it, newest
@@ -22,9 +23,9 @@ function Value({ text }: { text: string }) {
   );
 }
 
-export function HistoryTab({ shipmentId }: { shipmentId: string }) {
+export function HistoryTab({ shipmentId, job }: { shipmentId: string; /** The job, whose freight mode names its fields. */ job: JobMode }) {
   const { pages, isLoading, isError, error, refetch, hasOlder, loadOlder, loadingOlder } = useShipmentHistory(shipmentId);
-  const rows = historyRows(pages);
+  const rows = historyRows(pages, job);
 
   return (
     <section className={`${CARD} min-w-0 overflow-hidden`}>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { median, overLimitCzk, statusSinceOf } from "../../utils/managersFacts.utils";
+import { directApprovals, median, overLimitCzk, statusSinceOf } from "../../utils/managersFacts.utils";
 
 const SHEET = { today: "2026-11-03", rates: { EUR: 25, USD: 23, CNY: null }, roePct: 100 };
 const credit = (over = {}) => ({ creditLimit: 100_000, currency: "CZK", unpaid: [], overdueCount: 0, oldestOverdueDue: null, ...over });
@@ -36,6 +36,33 @@ describe("statusSinceOf", () => {
     // A moment that is no date (a browser wrote it) is no moment: the creation stands in, never the text.
     expect(statusSinceOf({ timeline: [{ at: "13.10.2026 14:05", status: "ready_to_send" }] }, created)).toBe(created.toISOString());
     expect(statusSinceOf({ timeline: [{ at: "2026-10-05T10:00:00+02:00", status: "quoted" }] }, created)).toBe("2026-10-05T08:00:00.000Z");
+  });
+});
+
+describe("directApprovals", () => {
+  const line = (at: string, comment: string, kind = "margin_approval") => ({ kind, at, comment });
+  const SINCE = Date.parse("2026-12-15T00:00:00.000Z");
+
+  it("counts the approvals given on the quote itself, saying which are a manager's own (SA30-5341)", () => {
+    const timeline = [
+      line("2026-12-22T10:00:00.000Z", "Margin approved: 1,000 CZK (10 %) - Strategic customer (self-approval)"),
+      line("2026-12-22T11:00:00.000Z", "Margin approved: 900 CZK (9 %) - Strategic customer"),
+      line("2026-12-14T11:00:00.000Z", "Margin approved: 800 CZK (8 %) - too long ago (self-approval)"),
+      line("2026-12-22T12:00:00.000Z", "Margin approval asked: 800 CZK"),
+      line("2026-12-22T12:00:00.000Z", "Margin approval rejected: no (self-decision)"),
+    ];
+    expect(directApprovals([{ id: "q1", timeline }], [], SINCE)).toEqual([
+      { quoteId: "q1", at: "2026-12-22T10:00:00.000Z", self: true },
+      { quoteId: "q1", at: "2026-12-22T11:00:00.000Z", self: false },
+    ]);
+  });
+
+  it("leaves out one that answered a question: that is counted as the question's", () => {
+    const at = "2026-12-22T10:00:00.000Z";
+    const quotes = [{ id: "q1", timeline: [line(at, "Margin approved: 1,000 CZK (10 %) - ok (self-approval)")] }];
+    expect(directApprovals(quotes, [{ quoteId: "q1", decidedAt: new Date(at) }], SINCE)).toEqual([]);
+    expect(directApprovals(quotes, [{ quoteId: "q2", decidedAt: new Date(at) }, { quoteId: "q1", decidedAt: null }], SINCE)).toHaveLength(1);
+    expect(directApprovals([{ id: "q1", timeline: "broken" }], [], SINCE)).toEqual([]);
   });
 });
 

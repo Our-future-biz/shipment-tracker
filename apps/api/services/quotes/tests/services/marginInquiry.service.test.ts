@@ -130,6 +130,11 @@ describe("ask", () => {
     await expect(marginInquiryService.ask(rep, REF, { reason: "Retention" })).rejects.toMatchObject({ message: "A question about this margin is already waiting for a manager" });
   });
 
+  it("is refused to a colleague of the person in Quoted by (the owner's decision of 22 Dec 2026)", async () => {
+    await expect(marginInquiryService.ask({ ...rep, userID: "0d5f0a43-52a1-4d0e-9a39-0c6f3b1f6a77" }, REF, { reason: "Retention" })).rejects.toMatchObject({ code: "permission_denied" });
+    expect(quoteInquiryRepository.insert).not.toHaveBeenCalled();
+  });
+
   it("tells the admins when the owner reports to nobody", async () => {
     vi.mocked(auth.usersList).mockResolvedValue({ users: [{ id: REP, companyId: COMPANY, email: "jan@forwarder.cz", displayName: "", role: "user", departmentId: null, branchId: null, reportsToUserId: null }] } as never);
     const item = await marginInquiryService.ask(rep, REF, { reason: "Retention" });

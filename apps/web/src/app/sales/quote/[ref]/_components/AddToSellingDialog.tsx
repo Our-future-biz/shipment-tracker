@@ -27,6 +27,9 @@ function sellingAt(line: CostLine, rate: number): CostLine {
   return withRate(selling, rate, line.value ?? 0);
 }
 
+/** Why an amount can't be the selling price: below 0, by a markup under -100 % or a sum off it larger than the buying. */
+export const sellingProblem = (selling: number | null): string | null => (selling !== null && selling < 0 ? "The selling price would be below 0" : null);
+
 interface AddToSellingDialogProps {
   // The buying line that just got its amount.
   line: CostLine;
@@ -68,8 +71,9 @@ export function AddToSellingDialog({ line, onAdd, onClose }: AddToSellingDialogP
     setLump(sum);
   };
 
+  const problem = sellingProblem(selling);
   const add = () => {
-    if (selling === null) return;
+    if (selling === null || problem) return;
     onAdd(sellingAt(line, round2(selling)));
   };
 
@@ -83,7 +87,7 @@ export function AddToSellingDialog({ line, onAdd, onClose }: AddToSellingDialogP
       footer={
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>No, buying only</Button>
-          <Button type="primary" disabled={selling === null} onClick={add}>
+          <Button type="primary" disabled={selling === null || !!problem} onClick={add}>
             Add to selling
           </Button>
         </div>
@@ -101,6 +105,7 @@ export function AddToSellingDialog({ line, onAdd, onClose }: AddToSellingDialogP
             className="!w-full"
             aria-label="Markup %"
             suffix="%"
+            status={problem ? "error" : undefined}
             precision={2}
             value={markup}
             onChange={changeMarkup}
@@ -113,6 +118,7 @@ export function AddToSellingDialog({ line, onAdd, onClose }: AddToSellingDialogP
             className="!w-full"
             aria-label="Markup lump sum"
             prefix="+"
+            status={problem ? "error" : undefined}
             suffix={line.currency}
             precision={2}
             parser={moneyInputParser}
@@ -135,6 +141,11 @@ export function AddToSellingDialog({ line, onAdd, onClose }: AddToSellingDialogP
             onPressEnter={add}
           />
         </label>
+        {problem && (
+          <div role="alert" className="text-[12px] text-red-600">
+            {problem}: a markup goes down to -100 %, a sum to the buying amount.
+          </div>
+        )}
       </div>
     </Modal>
   );

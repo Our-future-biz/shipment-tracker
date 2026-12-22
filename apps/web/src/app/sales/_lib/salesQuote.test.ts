@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CostLine, SalesQuoteData } from "./types";
 import type { QuoteTotals } from "./salesQuote";
 import { chargeBasis } from "@/lib/chargeBasis";
-import { baseRef, computeCargo, fxClause as fxClauseOf, cyAtDestination, cyAtOrigin, cyTermsOf, fxNote, hasReefer, isReeferType, reeferMissing, followStored, followUpLines, quoteProfitIn, quoteFamily, lineRate, revisionRoot, routingMissing, routingNeeds, withLineBasis, withRate, withBasis, basisChangeNote, basisMismatches, basisOffered, basisUnits, computeTotals, isAirQuote, perBasisText, CONTAINER_UNIT, KG_UNIT, WM_UNIT, type SalesQuote, isDraftQuote } from "./salesQuote";
+import { baseRef, computeCargo, fxClause as fxClauseOf, cyAtDestination, cyAtOrigin, cyTermsOf, fxNote, hasReefer, isReeferType, reeferMissing, followStored, followUpLines, quoteProfitIn, quoteFamily, lineRate, revisionRoot, routingMissing, routingNeeds, withLineBasis, withRate, withBasis, basisChangeNote, basisMismatches, basisOffered, basisUnits, computeTotals, isAirQuote, perBasisText, CONTAINER_UNIT, KG_UNIT, WM_UNIT, type SalesQuote, closedQuoteText, isDraftQuote, containerPricesNotice, chargesMinimumWm } from "./salesQuote";
 
 const quote = (quoteNumber: string): SalesQuote => ({ quoteNumber }) as SalesQuote;
 
@@ -43,6 +43,25 @@ describe("followStored", () => {
     expect(followStored(draft, won, "won")).toEqual({ ...draft, quoteStatus: "won", wonRevisionOf: "QCZ20261010001" });
     // Any other Won quote has its prices as stored.
     expect(followStored(draft, { ...stored, quoteStatus: "won" }, "won")).toEqual({ buyingLines: stored.buyingLines, currency: "EUR", quoteStatus: "won" });
+  });
+});
+
+// Documents adds what it read to a picked quote: the server refuses a save that changes a closed one.
+describe("closedQuoteText", () => {
+  const picked = (storedStatus: string, over: object = {}) => ({ quoteNumber: "QCZ20261010001", status: storedStatus, storedStatus, data: {}, allowedTransitions: [], ...over }) as unknown as SalesQuote;
+
+  it("is nothing for a quote still open to change, the revision of a Won quote among them", () => {
+    for (const status of ["draft", "ready_to_send", "revised"]) expect(closedQuoteText(picked(status))).toBeNull();
+    expect(closedQuoteText(picked("won", { data: { wonRevisionOf: "QCZ20261010001" } }))).toBeNull();
+  });
+
+  it("names the status shown and what to pick instead", () => {
+    expect(closedQuoteText(picked("quoted", { status: "expired", allowedTransitions: ["revised"] }))).toBe(
+      "QCZ20261010001 is Expired: it stays as it is. Revise it on its page, then pick the revision here.",
+    );
+    expect(closedQuoteText(picked("lost", { allowedTransitions: ["draft"] }))).toBe("QCZ20261010001 is Lost: it stays as it is. Set it back to Draft on its page to add to it.");
+    expect(closedQuoteText(picked("replaced"))).toBe("QCZ20261010001 is Replaced: it stays as it is.");
+    expect(closedQuoteText(picked("replaced", { data: { replacedBy: "QCZ20261010001-R1" } }))).toBe("QCZ20261010001 was replaced by its revision QCZ20261010001-R1: pick that one.");
   });
 });
 
@@ -192,6 +211,21 @@ describe("withLineBasis", () => {
 
   it("follows the cargo: the rate stays, the quantity and the amount change", () => {
     expect(withLineBasis({ weight: 5917, cbm: 2, buyingLines: [perWm(40)] })?.buyingLines).toEqual([line({ basis: "wm", value: 5.917, qty: 5.917, unit: WM_UNIT, unitPrice: 40, amount: 236.68 })]);
+  });
+
+  it("charges a Sea LCL shipment of under 1 W/M for 1, its lump sums and the other modes as they are (SA30-1959)", () => {
+    const small = { serviceType: "Sea LCL", weight: 200, cbm: 0.15 };
+    const lines = [perWm(35), line({ basis: "lumpsum", value: 1, amount: 60 })];
+    const priced = withLineBasis({ ...small, buyingLines: lines, sellingLines: [perWm(55)] })!;
+    expect(priced.buyingLines).toEqual([expect.objectContaining({ qty: 1, unitPrice: 35, amount: 35 }), lines[1]]);
+    expect(priced.sellingLines).toEqual([expect.objectContaining({ qty: 1, unitPrice: 55, amount: 55 })]);
+    expect(chargesMinimumWm(priced.buyingLines![0]!, small)).toBe(true);
+    // Not for a cargo of just 1 W/M, nor a quote sent with the cargo's own 0.2.
+    expect(chargesMinimumWm(priced.buyingLines![0]!, { ...small, cbm: 1 })).toBe(false);
+    expect(chargesMinimumWm(perWm(35, { qty: 0.2 }), small)).toBe(false);
+    expect(basisUnits({ ...small, serviceType: "Sea Break Bulk" }, "wm")).toBe(0.2);
+    // Without weight or volume there is nothing to charge yet.
+    expect(basisUnits({ serviceType: "Sea LCL" }, "wm")).toBe(0);
   });
 
   // The chair's finding (User Council, 20 Nov 2026): a change of basis keeps the line's total.
@@ -476,6 +510,28 @@ describe("a change of basis", () => {
 });
 
 // User Council S1: a line keeps the basis it has after the quote's mode changes - warned of, not changed.
+// Owner's answer, 22 Dec 2026: copying a Sea FCL quote into another mode says at once that its prices don't count (SA30-0542).
+describe("containerPricesNotice", () => {
+  const ocean: CostLine = { type: "Ocean freight", description: "Ocean freight", currency: "USD", amount: 1500, basis: "container", unitPrice: 750, qty: 2 };
+
+  it("says that the container prices of a copy into Sea LCL come to 0 and keep their rates", () => {
+    expect(containerPricesNotice({ serviceType: "Sea LCL", buyingLines: [ocean], sellingLines: [{ ...ocean, unitPrice: 900 }] })).toBe(
+      "1 charge is priced per container, and a Sea LCL quote has none: it comes to 0 and must be priced again in Pricing. Its rate stays on the line.",
+    );
+    expect(containerPricesNotice({ buyingLines: [ocean, { ...ocean, description: "THC" }] })).toMatch(/^2 charges are priced per container, and a quote without a freight mode has none: they come to 0/);
+  });
+
+  it("names the other freight modes as the screens do", () => {
+    expect(containerPricesNotice({ serviceType: "Air", buyingLines: [ocean] })).toContain("and an Air Freight quote has none");
+  });
+
+  it("says nothing on a Sea FCL quote, nor without a price per container", () => {
+    expect(containerPricesNotice({ serviceType: "Sea FCL", buyingLines: [ocean] })).toBeNull();
+    expect(containerPricesNotice({ serviceType: "Sea LCL", buyingLines: [{ ...ocean, basis: "lumpsum" }] })).toBeNull();
+    expect(containerPricesNotice({ serviceType: "Sea LCL", buyingLines: [{ ...ocean, unitPrice: 0, amount: 0 }] })).toBeNull();
+  });
+});
+
 describe("basisMismatches", () => {
   const line = (over: Partial<CostLine> = {}): CostLine => ({ type: "Air freight", description: "PRG → ORD", currency: "EUR", amount: 1344, ...over });
   const packages = [{ qty: 4, type: "Pallet", length: 120, width: 80, height: 100, weight: 87.5 }];

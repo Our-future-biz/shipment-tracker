@@ -17,7 +17,7 @@ interface QuoteFigureProps {
 export function QuoteFigure({ label, value, tone }: QuoteFigureProps) {
   return (
     <div className="min-w-0 px-4 py-2.5">
-      <div className={`${LABEL_TEXT} truncate`}>{label}</div>
+      <div className={`${LABEL_TEXT} truncate max-md:whitespace-normal`}>{label}</div>
       <div className={`mt-0.5 text-[16px] leading-6 font-semibold tabular-nums ${tone ? KPI_TONE_CLASS[tone] : "text-slate-900"}`}>{value}</div>
     </div>
   );

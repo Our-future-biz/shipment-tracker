@@ -38,6 +38,14 @@ describe("telling the customer", () => {
     expect(notices.createForCompany).not.toHaveBeenCalled();
   });
 
+  it("holds its texts to the characters the dialog takes, Czech ones too", async () => {
+    await expect(record({ toldTo: "ř".repeat(500), subject: "ř".repeat(500), note: "ř".repeat(1000) })).resolves.toMatchObject({ id: "n1" });
+    await expect(record({ toldTo: "a".repeat(501) })).rejects.toThrow("Who was told is too long (at most 500 characters)");
+    await expect(record({ subject: "a".repeat(501) })).rejects.toThrow("The subject is too long (at most 500 characters)");
+    await expect(record({ note: "a".repeat(1001) })).rejects.toThrow("The note is too long (at most 1000 characters)");
+    expect(notices.createForCompany).toHaveBeenCalledTimes(1);
+  });
+
   it("ticks the task it comes with, and only one that goes with it", async () => {
     await record({ kind: "arrival_notice", taskKey: "imp_arrival_notice" });
     expect(tasks.upsert).toHaveBeenCalledWith("s1", "c1", "imp_arrival_notice", true, "u1");

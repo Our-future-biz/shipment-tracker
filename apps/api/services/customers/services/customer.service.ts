@@ -25,21 +25,21 @@ import type {
 import { isCustomerLanguage, isSupplier, SUPPLIER_ROLES } from "../interfaces/interfaces";
 import type { NewContactRecord } from "../schemas/contact.schema";
 import { iso } from "../../../lib/db/serialize";
-import { canManageSales, canManageSupplierTerms, canRateSupplier } from "../../../lib/salesPolicy";
+import { canManageSales, canManageSupplierTerms, canRateSupplier, isSalesDepartment } from "../../../lib/salesPolicy";
 import { screeningLapses } from "../../../lib/screening";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
+import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
 import { isSalesReference } from "../../../lib/salesReference";
 import { storedEmail } from "../../../lib/personPick";
-import { userEmailOf } from "../../../lib/companyUsers";
+import { companyUserWithDepartment, userEmailOf } from "../../../lib/companyUsers";
 import { dateInput } from "../lib/dates";
 import { toCustomerItem } from "../lib/mappers";
 import { companyOfLogoToken } from "../lib/logoUrl";
 import { aresService } from "./ares.service";
 import { contactNames } from "./contact.service";
 import { assertCzechPhone } from "../../../lib/phone";
-import { contactChanged, customerChanged } from "../topics";
-import { contactRepository } from "../repositories/contact.repository";
+import { deliverCustomerEvents } from "./customerEvents.service";
 import { seatText } from "../lib/seat";
 import { CUSTOMER_ICO_UNIQUE, deletedTwinRefusal, registerCountry } from "../lib/registerNumber";
 import { customerDeleteRefusal, type CustomerUses } from "../lib/customerInUse";
@@ -88,46 +88,6 @@ export function firstContact(contact: NewCustomerContact): Omit<NewContactRecord
   if (!email && !phone) throw APIError.invalidArgument("The contact person needs an email or a phone number");
   assertCzechPhone(phone);
   return { ...names, email, phone, role: contact.role ?? "Logistics Manager", isMain: true };
-}
-
-// Tells the services that copy the customer's name and account type (shipments, quotes, follow-ups,
-// trucking). After the write and outside its transaction; for an edit a publish that fails fails the
-// request, so the user sees it and can save again. Subscribers are idempotent, so every edit is sent.
-// Lost events are repaired by the superadmin …/links/normalize backfills (shipments, quotes, sales,
-// trucking, warehouse).
-async function announce(companyId: string, row: CustomerRecord, deleted: boolean): Promise<void> {
-  await customerChanged.publish({ companyId, customerId: row.id, companyName: row.companyName, label: row.label, deleted });
-}
-
-// A delete or restore can't be done again (a second try gets 404), so a failed publish after it is only logged.
-async function announceLogged(companyId: string, row: CustomerRecord, deleted: boolean): Promise<void> {
-  try {
-    await announce(companyId, row, deleted);
-  } catch (err) {
-    log.error(err, "customer change not published", { companyId, customerId: row.id, deleted });
-  }
-}
-
-/**
- * A customer brought back: each of its contacts is announced again (deleted: false), so the copies
- * that let go of them when the customer was deleted - open quotes keep them as typed text - link
- * them again. The restore is done, so nothing here fails it: it is only logged.
- */
-async function announceContactsBack(companyId: string, customerId: string): Promise<void> {
-  let contacts: Awaited<ReturnType<typeof contactRepository.findByCustomer>>;
-  try {
-    contacts = await contactRepository.findByCustomer(customerId, companyId);
-  } catch (err) {
-    log.error(err, "contacts of a restored customer not read", { companyId, customerId });
-    return;
-  }
-  for (const contact of contacts) {
-    try {
-      await contactChanged.publish({ companyId, customerId, contactId: contact.id, name: contact.name, email: contact.email, phone: contact.phone, deleted: false });
-    } catch (err) {
-      log.error(err, "contact restore not published", { companyId, customerId, contactId: contact.id });
-    }
-  }
 }
 
 /** What a user may change on a customer (the rollups belong to the shipments service). */
@@ -315,29 +275,24 @@ async function userAsOwner(userId: string): Promise<SalesOwnerColumns | null> {
 async function salesOwnerOf(userId: string | null): Promise<SalesOwnerColumns> {
   if (userId === null) return { salesOwner: "", salesOwnerUserId: null };
   if (!isUuid(userId)) throw APIError.invalidArgument("salesOwnerUserId must be the id of a user");
-  const owner = await userAsOwner(userId);
-  if (!owner) throw APIError.invalidArgument("salesOwnerUserId must be a user of the company");
-  return owner;
+  const { users } = await auth.userLookup({ ids: [userId] });
+  const user = users.find((u) => u.id === userId);
+  if (!user) throw APIError.invalidArgument("salesOwnerUserId must be a user of the company");
+  // As a quote's owner and a follow-up task's assignee: a warehouse account never sees Sales.
+  if (user.role === WAREHOUSE_ROLE) {
+    throw APIError.invalidArgument(`${user.name || user.email} has a warehouse account, which works in the warehouse only - pick another user of the company`);
+  }
+  return { salesOwner: storedEmail(user.email), salesOwnerUserId: user.id };
 }
 
-/**
- * Whether a department (its name in Settings → Users) is a Sales one: "Sales", "Sales CZ", "Air
- * Sales". The app has no Sales role - the roles are user, manager and admin - so a user counts as
- * Sales by the department they sit in, as Invoicing does (shipments lib/shipmentEditRule). The web's
- * Add customer prefills its Sales owner by the same test (customers/_lib/salesOwnerDefault).
- */
-export const isSalesDepartment = (name: string | null | undefined): boolean => /\bsales\b/i.test((name ?? "").trim());
+export { isSalesDepartment };
 
 // The roles that own a customer they add, whatever their department (mock council R12).
 const OWNING_ROLES = ["manager", "admin", "superadmin"];
 
 // Whether the user sits in a Sales department (Settings → Users).
 async function inSalesDepartment(userId: string): Promise<boolean> {
-  const { users } = await auth.usersList();
-  const departmentId = users.find((u) => u.id === userId)?.departmentId;
-  if (!departmentId) return false;
-  const { departments } = await auth.departmentList();
-  return isSalesDepartment(departments.find((d) => d.id === departmentId)?.name);
+  return isSalesDepartment((await companyUserWithDepartment(userId))?.department);
 }
 
 /**
@@ -715,10 +670,12 @@ class CustomerService {
             Object.assign(locked, await supplierTermsService.beforeRolesChange(current, locked.roles, { userId: actorUserId, by: rolesBy }));
           }
           return locked;
-        })
+        }, { announce: true })
       : await customerRepository.updateForCompany(id, companyId, values);
     if (!row) throw APIError.notFound("Customer not found");
-    await announce(companyId, row, false);
+    // The services that copy the customer's name and account type (shipments, quotes, follow-ups, trucking) are
+    // told by the event the edit owes (customerRepository), published now or by its outbox: every edit is sent.
+    await deliverCustomerEvents(id);
     return toCustomerItem(row);
   }
 
@@ -753,7 +710,7 @@ class CustomerService {
     return customerRepository.activate(id, companyId, opts);
   }
 
-  // Its contacts go with it; the one customer event tells the copies of both. Refused while live
+  // Its contacts go with it, each with its own delete event. Refused while live
   // shipments or open quotes name it - they would be left with a deleted company - while it still
   // owes an invoice (Council Outlay 10 D24), and while Trucking has open trips or unpaid invoices of it as a haulier.
   async softDelete(id: string, companyId: string): Promise<void> {
@@ -762,34 +719,7 @@ class CustomerService {
     if (refusal) throw APIError.failedPrecondition(refusal);
     const row = await customerRepository.softDeleteWithChildren(id, companyId);
     if (!row) throw APIError.notFound("Customer not found");
-    await this.announceDeleted(companyId, row);
-  }
-
-  /**
-   * Tells the copies that a customer was deleted (here, or by a manager's decline of a new supplier).
-   * The delete is done and can't be done again, so nothing here fails the request: it is only logged.
-   */
-  async announceDeleted(companyId: string, row: CustomerRecord): Promise<void> {
-    await announceLogged(companyId, row, true);
-    // Its contacts were hidden with it: each gets its own delete event with its last name, so a
-    // rename of one whose event is handled after this delete still reaches the copies.
-    if (!row.deletedAt) return;
-    let hidden: Awaited<ReturnType<typeof contactRepository.hiddenWithCustomer>>;
-    try {
-      hidden = await contactRepository.hiddenWithCustomer(companyId, row.id, row.deletedAt);
-    } catch (err) {
-      log.error(err, "contacts of a deleted customer not read", { companyId, customerId: row.id });
-      return;
-    }
-    for (const contact of hidden) {
-      try {
-        await contactChanged.publish({
-          companyId, customerId: row.id, contactId: contact.id, name: contact.name, email: contact.email, phone: contact.phone, deleted: true,
-        });
-      } catch (err) {
-        log.error(err, "contact delete not published", { companyId, customerId: row.id, contactId: contact.id });
-      }
-    }
+    await deliverCustomerEvents(id);
   }
 
   /** The company's deleted customers, the most recently deleted first. */
@@ -808,8 +738,7 @@ class CustomerService {
     // A declined new supplier brought back is a company like any other: its decline ends there.
     const row = await bringBack(id, deleted, companyId, "restore");
     if (!row) throw APIError.notFound("Deleted customer not found");
-    await announceLogged(companyId, row, false);
-    await announceContactsBack(companyId, row.id);
+    await deliverCustomerEvents(id);
     return toCustomerItem(row);
   }
 
@@ -823,8 +752,7 @@ class CustomerService {
     if (!deleted || deleted.approvalDecision !== "declined") throw APIError.failedPrecondition(NOT_DECLINED);
     const row = await bringBack(id, deleted, companyId, "undoDecline");
     if (!row) throw APIError.failedPrecondition(NOT_DECLINED);
-    await announceLogged(companyId, row, false);
-    await announceContactsBack(companyId, row.id);
+    await deliverCustomerEvents(id);
   }
 
   async uploadLogo(id: string, companyId: string, dataUrl: string): Promise<CustomerItem> {
@@ -859,7 +787,8 @@ class CustomerService {
     companyId: string,
     logo: Pick<NewCustomerRecord, "logoData" | "logoSource" | "logoUpdatedAt">,
   ): Promise<CustomerItem> {
-    const row = await customerRepository.updateForCompany(id, companyId, logo);
+    // Not announced: the services copy the name, which a logo does not change.
+    const row = await customerRepository.updateLocked(id, companyId, async () => logo);
     if (!row) throw APIError.notFound("Customer not found");
     return toCustomerItem(row);
   }

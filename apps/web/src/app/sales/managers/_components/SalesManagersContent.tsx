@@ -177,7 +177,7 @@ function HealthLine({ cockpit }: { cockpit: Cockpit }) {
 
 const pct = (v: number | null) => (v === null ? "–" : `${v} %`);
 
-// The audit line (H2): what managers were asked about margins over the last days and how they
+// The audit line (H2): what managers were asked about margins over the last days, or approved on the quote unasked, and how they
 // answered, company-wide. Self-approvals are allowed and counted here, by name in the quote's history (D9).
 function AuditLine({ cockpit }: { cockpit: Cockpit }) {
   const a = cockpit.audit;

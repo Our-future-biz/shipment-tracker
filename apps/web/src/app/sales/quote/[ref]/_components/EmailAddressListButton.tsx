@@ -35,17 +35,19 @@ export function EmailAddressListButton({ label, icon, title, entries, empty, onA
       trigger="click"
       placement="bottomRight"
       title={title}
+      // In a narrow window it moves sideways to stay on screen, over the button if need be.
+      align={{ overflow: { shiftX: true, adjustY: true } }}
       onOpenChange={(open) => open && setSearch("")}
       content={
-        <div className="w-[420px] max-w-[80vw]">
+        <div className="w-[min(420px,80vw)]">
           <Input size="small" allowClear placeholder="Search" aria-label={`Search ${label}`} value={search} onChange={(e) => setSearch(e.target.value)} />
           <div className="mt-2 max-h-64 overflow-y-auto flex flex-col">
             {shown.length === 0 ? (
               <div className="py-3 text-center text-[13px] text-slate-500">{entries.length ? "No address matches" : empty}</div>
             ) : (
               shown.map((e) => (
-                <div key={e.address} className="flex items-center gap-1 py-1 border-b border-slate-100 last:border-0">
-                  <span className="flex-1 min-w-0 truncate text-[13px]" title={e.name ? `${e.name} <${e.address}>` : e.address}>
+                <div key={e.address} className="flex items-center gap-1 max-md:flex-wrap py-1 border-b border-slate-100 last:border-0">
+                  <span className="flex-1 min-w-0 truncate max-md:basis-full max-md:whitespace-normal max-md:break-all text-[13px]" title={e.name ? `${e.name} <${e.address}>` : e.address}>
                     {e.name && <span className="text-slate-900">{e.name} </span>}
                     <span className={e.name ? "text-slate-500" : undefined}>{e.address}</span>
                   </span>

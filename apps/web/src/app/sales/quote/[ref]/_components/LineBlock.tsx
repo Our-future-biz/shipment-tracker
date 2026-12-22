@@ -18,9 +18,9 @@ interface LineBlockProps {
 export function LineBlock({ title, note, noteText, actions, children }: LineBlockProps) {
   return (
     <div className={`${CARD} overflow-hidden`}>
-      <div className={`${CARD_BAR} justify-between`}>
+      <div className={`${CARD_BAR} max-lg:flex-wrap justify-between`}>
         <div className="flex items-baseline gap-2.5 min-w-0">
-          <h3 className={`${CARD_TITLE} min-w-0 truncate`}>{title}</h3>
+          <h3 className={`${CARD_TITLE} min-w-0 truncate max-md:whitespace-normal`}>{title}</h3>
           {/* The note gives way first in a narrow card; its whole text stays on hover. */}
           {note && (
             <span className="min-w-0 shrink-[9999] truncate text-[12px] text-slate-500" title={noteText}>
@@ -28,7 +28,7 @@ export function LineBlock({ title, note, noteText, actions, children }: LineBloc
             </span>
           )}
         </div>
-        {actions && <div className="shrink-0 flex items-center gap-2">{actions}</div>}
+        {actions && <div className="shrink-0 flex items-center gap-2 max-w-full flex-wrap">{actions}</div>}
       </div>
       {children}
     </div>

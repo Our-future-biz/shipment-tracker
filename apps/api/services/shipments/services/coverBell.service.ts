@@ -3,6 +3,7 @@ import type { CoverNotesNotice } from "../interfaces/interfaces";
 import { coverNotices } from "../lib/coverBell";
 import { BELL_KEEP_DAYS } from "../lib/trackingThresholds";
 import { userNames } from "../../../lib/userNames";
+import { withSuperadminNames } from "../../../lib/superadminNames";
 import { coverBellRepository } from "../repositories/coverBell.repository";
 import { shipmentService } from "./shipment.service";
 
@@ -20,7 +21,7 @@ class CoverBellService {
     // Who made the change reads by name (the e-mail for a user with none), as the bell's other lines do
     // (mock test of 21 Nov; review of system-22). The user's own e-mail above stays one: it finds their shipments.
     const [openNotes, names] = await Promise.all([coverBellRepository.openNotes(companyId, [...new Set(rows.map((r) => r.shipmentId))]), userNames()]);
-    return coverNotices(rows, openNotes, { userId, email }, names);
+    return coverNotices(rows, openNotes, { userId, email }, await withSuperadminNames(names, rows.map((r) => r.userId)));
   }
 
   /** The user opened the shipment's Notes To-Do tab: what they were made to cover so far is seen. */

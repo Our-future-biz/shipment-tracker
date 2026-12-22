@@ -110,13 +110,15 @@ export const useCustomerNotes = (customerId: string) => {
   Mark a list stale with `refetchType: "none"` when it is not on screen. When several hooks share
   keys, keep the keys in one file (`customerKeys.ts`, `salesQueryKeys.ts`, `truckingKeys.ts`,
   `warehouseKeys.ts`).
-- The defaults (`Providers.tsx`): `staleTime` 1 minute, no refetch on window focus, one retry. A hook that opts in (`refetchOnWindowFocus: true`) is read again when the tab is shown again and when its window is clicked (`src/lib/windowFocus.ts`).
+- The defaults (`src/lib/queryClient.ts`): `staleTime` 1 minute, no refetch on window focus, one retry. With the network off, a read with no data yet fails at once with its error; one whose data is here keeps it and is read again on reconnect. A hook that opts in (`refetchOnWindowFocus: true`) is read again when the tab is shown again and when its window is clicked (`src/lib/windowFocus.ts`).
 
 ### Errors and messages
 
 - Show the server's own sentence: `apiErrorMessage(err)` returns the API's message, or "the server
   could not be reached". Do not invent a reason on the client. `isNotFound(err)` tells a missing
   record apart from any other failure.
+- A list that could not be read says so, with a way to read it again (`LoadFailed`): never
+  "nothing here yet" or a count of 0.
 - Show messages with `useToast()` from `@/lib/toast`. It is built on antd's `App` context, and
   errors and warnings stay on screen until clicked.
 
@@ -150,7 +152,7 @@ export const useCustomerNotes = (customerId: string) => {
     `CHIP_ON`, `INPUT`, `TEXTAREA`.
   - Components (`src/components`): `PageHeader`, `SectionCard` (and `PillTabs` in the same file),
     `DataTable`, `AppModal`, `ConfirmModal`, `Pill`, `Badge`, `StatusBadge`, `RecordTabs`,
-    `KpiTile`, `EmptyCell`, `InfoRow`.
+    `KpiTile`, `EmptyCell`, `InfoRow`, `LoadFailed`.
 - Type and colour, as `ui.ts` sets them out: Inter only (`font-mono` is Inter too), sizes 10, 11,
   12, 13, 14, 16, 20 and 22 px only. Colours are slate for text and lines, indigo for the accent,
   and emerald / amber / red / sky for status. Use `tabular-nums` for figures in columns and `REF`

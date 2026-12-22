@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The quotes' chat, run for real against stand-ins for the repositories, the bucket and the users.
 // What matters most: every revision of a quote is filed under, and reads, the original reference.
@@ -38,7 +38,9 @@ vi.mock("../../repositories/quoteComment.repository", () => ({
   },
 }));
 
+import { chatFileUrl, companyOfChatFileToken } from "../../lib/chatFileToken";
 import { companyPeople } from "../../lib/people";
+import { quoteAttachmentBucket } from "../../storage/quoteAttachmentBucket";
 import { salesQuoteRepository } from "../../repositories/salesQuote.repository";
 import { quoteCommentRepository } from "../../repositories/quoteComment.repository";
 import { quoteChatService, READ_MENTION_KEEP_DAYS, threadOf } from "../../services/quoteChat.service";
@@ -164,5 +166,35 @@ describe("files and mentions", () => {
       ["a", true, `${ROOT}-R1`, "eva@ourfuture.biz"],
       ["b", false, ROOT, "eva@ourfuture.biz"],
     ]);
+  });
+});
+
+describe("a file for the next message", () => {
+  const file = (contentBase64: string) => ({ fileName: "note.txt", fileSize: 0, fileType: "text/plain", contentBase64 });
+
+  it("is refused in words when it is empty, before the storage is asked (SA30-1040)", async () => {
+    await expect(quoteChatService.uploadFile(me, ROOT, file(""))).rejects.toMatchObject({ code: "invalid_argument", message: "The file is empty" });
+    expect(quoteAttachmentBucket.upload).not.toHaveBeenCalled();
+    expect(repo.createFile).not.toHaveBeenCalled();
+  });
+
+  it("is stored when it holds something", async () => {
+    repo.createFile.mockResolvedValue({ id: "f1" } as never);
+    await expect(quoteChatService.uploadFile(me, ROOT, file(Buffer.from("x").toString("base64")))).resolves.toEqual({ id: "f1" });
+    expect(quoteAttachmentBucket.upload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the link to a chat file", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("works for 5 minutes and no longer (owner's decision, 22 Dec 2026)", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-22T10:00:00.000Z") });
+    const token = decodeURIComponent(chatFileUrl("f1", "c1").split("?t=")[1]!);
+    expect(companyOfChatFileToken(token, "f1")).toBe("c1");
+    vi.setSystemTime(new Date("2026-12-22T10:04:59.000Z"));
+    expect(companyOfChatFileToken(token, "f1")).toBe("c1");
+    vi.setSystemTime(new Date("2026-12-22T10:05:01.000Z"));
+    expect(companyOfChatFileToken(token, "f1")).toBeNull();
   });
 });

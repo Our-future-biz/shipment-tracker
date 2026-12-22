@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Button, Modal, Select, Switch } from "antd";
 import { PlusOutlined, SyncOutlined } from "@ant-design/icons";
 import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
+import { LoadFailed } from "@/components/LoadFailed";
 import {
   useBondedEntries,
   useStockLines,
@@ -223,7 +224,7 @@ const customsDeadlineCol: AppGridColumn<StockLine> = {
 };
 
 function StockOnHand() {
-  const { items: all, isLoading, create, update, remove, isSaving } = useStockLines();
+  const { items: all, isLoading, loadError, retry, create, update, remove, isSaving } = useStockLines();
   const positions = usePositionOptions();
   const [editing, setEditing] = useState<{ line?: StockLine } | null>(null);
   // The filters are kept in the address, so they survive Back and refresh.
@@ -335,9 +336,13 @@ function StockOnHand() {
         // A position that arrived (gate-in) but was never received counts storage days on Positions,
         // yet is no stock until its receipt (user council W16).
         emptyText={
-          shown.length
-            ? "No lines match this filter."
-            : "Nothing in stock yet — a line opens at the receipt (WH receipt, stripping tally or received date). A position that arrived but is not received yet is not stock."
+          loadError ? (
+            <LoadFailed what="the stock" error={loadError} onRetry={retry} />
+          ) : shown.length ? (
+            "No lines match this filter."
+          ) : (
+            "Nothing in stock yet — a line opens at the receipt (WH receipt, stripping tally or received date). A position that arrived but is not received yet is not stock."
+          )
         }
         resetKey={`${status}|${customs}|${showClosed}`}
       />
@@ -391,7 +396,7 @@ const bayTone = (b: Bay) =>
         : "bg-indigo-50 border-indigo-200";
 
 function Locations() {
-  const { items: zones, isLoading, create, update, remove, isSaving } = useZones();
+  const { items: zones, isLoading, loadError, retry, create, update, remove, isSaving } = useZones();
   const { items: allLines } = useStockLines();
   // Only what is on hand occupies a bay.
   const lines = useMemo(() => allLines.filter((l) => !l.closed), [allLines]);
@@ -430,7 +435,9 @@ function Locations() {
         ))}
       >
         {zones.length === 0 ? (
-          <p className={`${HINT} m-0`}>No zones yet — add the storage zones on the right to draw the floor map.</p>
+          <p className={`${HINT} m-0`}>
+            {isLoading ? "Loading…" : loadError ? <LoadFailed what="the zones" error={loadError} onRetry={retry} /> : "No zones yet — add the storage zones on the right to draw the floor map."}
+          </p>
         ) : (
           <div className="flex flex-col gap-4">
             {zones.map((z) => (
@@ -473,7 +480,7 @@ function Locations() {
             </Button>
           }
         >
-          {isLoading ? null : zones.length === 0 ? (
+          {isLoading || loadError ? null : zones.length === 0 ? (
             <p className={`${HINT} m-0 p-4`}>No zones yet.</p>
           ) : (
             <table className="w-full border-collapse">
@@ -569,7 +576,7 @@ const movementFields: FieldDef[] = [
 ];
 
 function Movements() {
-  const { items, isLoading, record, isSaving } = useStockMovements();
+  const { items, isLoading, loadError, retry, record, isSaving } = useStockMovements();
   const [open, setOpen] = useState(false);
   const [type, setType] = useState("");
   const rows = useMemo(() => (type ? items.filter((m) => m.type === type) : items), [items, type]);
@@ -605,7 +612,7 @@ function Movements() {
         loading={isLoading}
         storageKey="warehouse:stock-movements"
         exportFilePrefix="stock-movements"
-        emptyText={items.length ? "No movements match this filter." : "No movements recorded yet."}
+        emptyText={loadError ? <LoadFailed what="the movements" error={loadError} onRetry={retry} /> : items.length ? "No movements match this filter." : "No movements recorded yet."}
         resetKey={type}
       />
       {open && (
@@ -627,7 +634,7 @@ function Movements() {
 // ---------- Ageing & free time ----------
 
 function Ageing() {
-  const { items: all, isLoading } = useStockLines();
+  const { items: all, isLoading, loadError, retry } = useStockLines();
   const items = useMemo(() => all.filter((l) => !l.closed), [all]);
   const rows = useMemo(() => [...items].sort((a, b) => b.overFreeTime - a.overFreeTime), [items]);
   const chargeable = items.filter((l) => l.freeTimeState === "Chargeable");
@@ -674,7 +681,7 @@ function Ageing() {
         loading={isLoading}
         storageKey="warehouse:stock-ageing"
         exportFilePrefix="stock-ageing"
-        emptyText="Nothing in stock yet."
+        emptyText={loadError ? <LoadFailed what="the stock" error={loadError} onRetry={retry} /> : "Nothing in stock yet."}
       />
     </>
   );
@@ -708,7 +715,7 @@ const autoBondedFields = (e: BondedEntry): FieldDef[] => [
 ];
 
 function Bonded() {
-  const { items, isLoading, create, update, remove, isSaving } = useBondedEntries();
+  const { items, isLoading, loadError, retry, create, update, remove, isSaving } = useBondedEntries();
   const positions = usePositionOptions();
   const [editing, setEditing] = useState<{ entry?: BondedEntry } | null>(null);
   const auto = editing?.entry?.source === "auto";
@@ -799,7 +806,7 @@ function Bonded() {
         )}
         storageKey="warehouse:bonded"
         exportFilePrefix="bonded-register"
-        emptyText="No bonded entries yet."
+        emptyText={loadError ? <LoadFailed what="the bonded entries" error={loadError} onRetry={retry} /> : "No bonded entries yet."}
       />
       {editing && (
         <RecordFormModal<interfaces.WarehouseBondedEntryInput>

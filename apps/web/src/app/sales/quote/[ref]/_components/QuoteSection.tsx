@@ -44,27 +44,30 @@ interface QuoteStepTilesProps {
 // click shows that step under the row. One step is on screen at a time.
 export function QuoteStepTiles({ steps, active, onSelect }: QuoteStepTilesProps) {
   return (
-    <div role="tablist" aria-label="Steps of the quote" className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-      {steps.map((step) => {
-        const selected = step.key === active;
-        return (
-          <button
-            key={step.key}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            onClick={() => onSelect(step.key)}
-            className={`flex items-center gap-2 min-w-0 rounded-xl border px-3.5 py-3 text-left cursor-pointer transition-colors ${
-              selected ? "border-indigo-500 bg-indigo-50 shadow-sm" : "border-slate-200 bg-white hover:border-indigo-200 hover:bg-indigo-50/40"
-            }`}
-          >
-            <StepMark status={step.status} />
-            <span className={`min-w-0 truncate ${LABEL_TEXT}`} title={step.title}>
-              {step.title}
-            </span>
-          </button>
-        );
-      })}
+    // The columns follow the room beside the side menu, not the window's width.
+    <div className="@container">
+      <div role="tablist" aria-label="Steps of the quote" className="grid grid-cols-2 @xl:grid-cols-3 @4xl:grid-cols-6 gap-3">
+        {steps.map((step) => {
+          const selected = step.key === active;
+          return (
+            <button
+              key={step.key}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => onSelect(step.key)}
+              className={`flex items-center gap-2 min-w-0 rounded-xl border px-3.5 py-3 text-left cursor-pointer transition-colors ${
+                selected ? "border-indigo-500 bg-indigo-50 shadow-sm" : "border-slate-200 bg-white hover:border-indigo-200 hover:bg-indigo-50/40"
+              }`}
+            >
+              <StepMark status={step.status} />
+              <span className={`min-w-0 ${LABEL_TEXT}`}>
+                {step.title}
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

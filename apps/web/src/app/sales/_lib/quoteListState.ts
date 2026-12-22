@@ -39,13 +39,14 @@ export interface ColumnFilter {
 /**
  * The columns the server filters by (quotes utils/quoteColumnFilters.utils), with the list's titles;
  * Incoterms is picked from its codes. Status, Quoted by, Freight mode, Trade direction and Created
- * have filters of their own above.
+ * have filters of their own above. The two ports keep the keys origin and destination: saved views
+ * and bookmarked addresses carry them.
  */
 export const QUOTE_FILTER_COLUMNS: { key: string; title: string; options?: readonly string[] }[] = [
   { key: "reference", title: "Reference" },
   { key: "customer", title: "Customer" },
-  { key: "origin", title: "Place of Loading" },
-  { key: "destination", title: "Place of Delivery" },
+  { key: "origin", title: "Port of Loading" },
+  { key: "destination", title: "Port of Discharge" },
   { key: "validity", title: "Valid until" },
   { key: "shipment", title: "Shipment (job no.)" },
   { key: "incoterm", title: "Incoterms", options: INCOTERMS_2020 },

@@ -2,6 +2,7 @@
 
 import { Checkbox, Input, Select } from "antd";
 import { ADR_PACKING_GROUPS, type CargoDimensionLine } from "@/lib/cargo";
+import { tabOutOfList } from "@/lib/tabOutOfList";
 
 // The ADR fields alone: a shipment's cargo line has them, and so has a quote's dangerous goods.
 type AdrDetails = Pick<CargoDimensionLine, "adrUn" | "adrClass" | "adrPackingGroup" | "adrLimitedQuantity">;
@@ -65,6 +66,7 @@ export function CargoDimensionAdrFields({ line, onPatch, onCommit }: CargoDimens
           className="!w-24"
           placeholder="—"
           aria-label="Packing group"
+          onKeyDown={tabOutOfList}
           allowClear
           value={line.adrPackingGroup ?? undefined}
           options={ADR_PACKING_GROUPS.map((g) => ({ value: g, label: `PG ${g}` }))}

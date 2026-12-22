@@ -33,6 +33,7 @@ import { EditableCell } from "../_components/EditableCell";
 import { customsTabGroups, documentGroupOf, isReviewedDocumentType, receivedDocumentsByType } from "@/lib/documentTypes";
 import { LABEL, ROW } from "../_components/detailStyles";
 import { NOT_FOR_CUSTOMS, RequiredMilestones } from "./RequiredMilestones";
+import { LoadFailed } from "@/components/LoadFailed";
 import { CountChip } from "@/components/SectionCard";
 import { useImportInstructions } from "@/hooks/useImportInstructions";
 import { dutyVatLine } from "./dutyVat";
@@ -340,7 +341,7 @@ export function CustomsTab({
   const importInstructions = useImportInstructions(shipment.id, { enabled: section !== "documents" && /^(imp|$)/i.test((shipment.tradeDirection ?? "").trim()) });
   const dutyVat = dutyVatLine(importInstructions.state);
 
-  const { attachments, isLoading: documentsLoading, refresh: refreshDocuments, previewSource } = useShipmentAttachments(shipment.id);
+  const { attachments, isLoading: documentsLoading, isLoadingError: documentsFailed, error: documentsError, refetch: reloadDocuments, refresh: refreshDocuments, previewSource } = useShipmentAttachments(shipment.id);
   // The required documents, as on the shipment's Documents tab: on the Customs section's Documents tab.
   const receivedByType = useMemo(() => receivedDocumentsByType(attachments), [attachments]);
 
@@ -454,7 +455,7 @@ export function CustomsTab({
           without the booking confirmation and the CMR / POD, which customs does not need. */}
       {section === "documents" && (
         <section aria-labelledby="req-docs-title" className={`${CARD} px-4 pt-3.5 pb-3`}>
-          <RequiredMilestones byType={receivedByType} loading={documentsLoading} dangerous={isDangerousShipment(shipment)} leaveOut={NOT_FOR_CUSTOMS} />
+          <RequiredMilestones byType={receivedByType} loading={documentsLoading || documentsFailed} dangerous={isDangerousShipment(shipment)} leaveOut={NOT_FOR_CUSTOMS} />
         </section>
       )}
       {section !== "details" && customsTabGroups(isDangerousShipment(shipment), attachments.map((a) => a.documentType)).map((group, index) => {
@@ -480,6 +481,7 @@ export function CustomsTab({
               {/* .right */}
               <div className="ml-auto flex items-center gap-2 flex-wrap">
                 {/* .count-note */}
+                {!documentsLoading && !documentsFailed && (
                 <CountChip
                   count={`${docPlural(documents.length)}${
                     reviewed && documents.length > 0
@@ -487,6 +489,7 @@ export function CustomsTab({
                       : ""
                   }`}
                 />
+                )}
                 {/* .search - one search for all three lists, kept in the first card */}
                 {index === 0 && (
                 <Input
@@ -723,6 +726,8 @@ export function CustomsTab({
                   {/* While the files are on their way, not "No … yet" (user council x2). */}
                   {documents.length === 0 && documentsLoading
                     ? "Loading documents…"
+                    : documents.length === 0 && documentsFailed
+                    ? <LoadFailed what="the documents" error={apiErrorMessage(documentsError)} onRetry={() => void reloadDocuments()} />
                     : documents.length === 0
                     ? `No ${group.title.toLowerCase()} yet — files marked ${group.types.join(" or ")} in the Documents tab show up here.`
                     : `No file matches “${search}”.`}

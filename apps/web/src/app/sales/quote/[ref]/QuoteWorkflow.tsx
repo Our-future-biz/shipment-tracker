@@ -63,10 +63,10 @@ import type { QuoteProblem } from "../../_lib/quoteProblem";
 import { SERVICE_TYPES, DIRECTIONS, serviceTypeLabel } from "../../_lib/types";
 import { quoteIncoterms } from "../../_lib/quoteIncoterms";
 import { SECTIONS } from "../../_lib/quoteSections";
-import { createShipmentHint, shipmentFromQuoteBlockedText } from "../../_lib/shipmentLink";
+import { createShipmentHint, quoteShipmentsLabel, shipmentFromQuoteBlockedText, shipmentWaitText } from "../../_lib/shipmentLink";
 import { CURRENCIES } from "@/lib/enums";
 import { useListKeys } from "@/hooks/useListKeys";
-import { asData, basisMismatches, cargoReadyDay, computeTotals, computeCargo, convertLine, cyAtDestination, cyAtOrigin, cyTermsOf, CY_TERMS, documentBlock, fxNote, hasReefer, isContainerQuote, isSeaQuote, isWonRevision, reeferMissing, revisionRoot, routingMissing, stripProtected, withLineBasis, type CyTerms, type QuoteTotals } from "../../_lib/salesQuote";
+import { asData, basisMismatches, cargoReadyDay, closedQuoteWayOut, computeTotals, computeCargo, convertLine, cyAtDestination, cyAtOrigin, cyTermsOf, CY_TERMS, documentBlock, fxNote, hasReefer, isContainerQuote, isSeaQuote, isWonRevision, reeferMissing, revisionRoot, routingMissing, stripProtected, withLineBasis, type CyTerms, type QuoteTotals, fieldLabel } from "../../_lib/salesQuote";
 import { PRINT_WINDOW_BLOCKED, exportClosesQuote } from "../../_lib/exportClose";
 import { ExportCloseDialog } from "../../_components/ExportCloseDialog";
 import {
@@ -77,7 +77,7 @@ import { useQuoteCustomerFields, useQuoteCustomerLive } from "@/hooks/useQuoteCu
 import { useUsers } from "@/hooks/useUsers";
 import { useQuoteListHref } from "../../_lib/quoteListHref";
 import { useQuoteOrigin } from "../../_lib/useQuoteOrigin";
-import { printQuote } from "../../_lib/printQuote";
+import { printQuote, quoteDocument } from "../../_lib/printQuote";
 import { transitionRequest, type StatusChange } from "../../_lib/statusChange";
 import { salesSettingsHref } from "../../_lib/tabs";
 import { floorText, isRoadQuote, lineTariffTag, roadInputDefaults, roadInputProblems, sideOverridden, type LineTariffTag, type RatePick } from "../../_lib/roadQuote";
@@ -101,9 +101,13 @@ import { buyingBasis, buyingQuantity, counterpartIndex, lineRemovals, newPairId,
 import { CostLinesEditor } from "./_components/CostLinesEditor";
 import { FclPricingEditor } from "./_components/FclPricingEditor";
 import { FclTruckingBlock } from "./_components/FclTruckingBlock";
-import { fclChanges, fclProfitBlock, usesFclPricing, withContainerTypes, withFclPricing } from "../../_lib/fclPricing";
-import { fittingTemplate, templateTerms, termsDifferFromTemplate } from "../../_lib/shippingTerms";
+import { fclChanges, fclProfitBlock, openingPatch, usesFclPricing, withContainerTypes, withFclPricing } from "../../_lib/fclPricing";
+import { deletedTermsBlock, fittingTemplate, templateTerms, termsDifferFromTemplate } from "../../_lib/shippingTerms";
+import { containerSendBlock } from "../../_lib/containerGate";
+import { incompleteBlock } from "../../_lib/quotedGate";
+import { editBlockedText } from "../../_lib/quoteEdit";
 import {
+  legsForOtherDirection,
   linesForOtherDirection,
   linesToRecheck,
   NO_VALIDITY_ADVICE,
@@ -122,6 +126,7 @@ import {
   isOfferOfUpdate,
   linesWaitingForRate,
   roadForToday,
+  routeOfUpdate,
   tariffUpdateBlock,
   tariffUpdateChange,
   tariffUpdateSelling,
@@ -137,7 +142,7 @@ import { MiniButton } from "./_components/QuoteButtons";
 import { QuoteReeferBlock } from "./_components/QuoteReeferBlock";
 import { QuoteOogBlock } from "./_components/QuoteOogBlock";
 import { hasOogEquipment, oogMissing, oogSummary, oogTypes } from "../../_lib/oog";
-import { asksHeavyPieces, missingWarehouseFee, staleHeavyPieces, WAREHOUSE_PAIR_ID, withHeavyPieces } from "../../_lib/heavyPieces";
+import { asksHeavyPieces, heavyPackagePieces, heavyPiecesSendBlock, heavyWhileAsked, INQUIRY_BAND, missingWarehouseFee, staleHeavyPieces, WAREHOUSE_PAIR_ID, withHeavyPieces, type QuoteHeavyPieces } from "../../_lib/heavyPieces";
 import { HeavyFeeReasonDialog } from "./_components/HeavyFeeReasonDialog";
 import { OverweightReasonDialog } from "./_components/OverweightReasonDialog";
 import { OVERWEIGHT_PAIR_ID, overweightUnexplained, staleOverweightReason, withOverweight } from "../../_lib/overweight";
@@ -151,7 +156,7 @@ import { RailTariffsDrawer } from "./_components/RailTariffsDrawer";
 import { useRailOffers } from "@/hooks/useRailTariffs";
 import { railVersionHref } from "@/app/tariffs/_lib/railTariffs";
 import { isInlandHaulageLine, isRailLine, railOffersRequest, railRouteOf, railVersionId, withRailOffer, type RailOffer, type RailRoute } from "../../_lib/railQuote";
-import type { TariffPick } from "../../_lib/tariffQuote";
+import { containerCoverageWarnings, type TariffPick } from "../../_lib/tariffQuote";
 import { CollectionTariffsDrawer } from "./_components/CollectionTariffsDrawer";
 import { useCollectionHubs, useCollectionOffers } from "@/hooks/useCollectionTariffs";
 import { collectionVersionHref } from "@/app/tariffs/_lib/collectionTariffs";
@@ -228,7 +233,7 @@ const CONTACT_FOLLOWS_TITLE = "From the contact in the Customer Database - chang
 // The offer of a lapsed tariff's new rate, asked for again as of today, with the route it was asked for.
 type ApprovedOffer =
   | { kind: "ocean"; offer: OceanOffer; route: OceanRoute }
-  | { kind: "rail"; offer: RailOffer; port: string; direction: RailRoute["direction"] }
+  | { kind: "rail"; offer: RailOffer; port: string; direction: RailRoute["direction"]; cargoLines?: number[] }
   | { kind: "collection"; offer: CollectionOffer; route: CollectionRoute };
 
 // The line a lapsed tariff's new rate goes on (approvalLineOf): its ocean freight, its inland
@@ -270,7 +275,7 @@ export function QuoteWorkflow() {
   // Loading, autosave and everything about not losing or overwriting data live in the hook.
   // `draft` is the document being edited; `quote` is the quote as the server last returned it,
   // with everything the server owns - status, validity, owner - and what may be done with them.
-  const { draft, quote, change, follow, act, load, reload, discard, save, syncedAt, saveNow, pending, reapply, dismissPending } = useSalesQuoteDraft(routeRef);
+  const { draft, quote, change, follow, act, load, reload, remove, save, syncedAt, saveNow, pending, reapply, dismissPending } = useSalesQuoteDraft(routeRef);
   // The quote's reference as stored: QCZ20261109001 becomes QCZLCL20261109001 when its Freight Mode is
   // set (lib/salesReference). The address follows it in place - no navigation, so the page and what
   // is being typed stay - and a reload or a copied link opens it under its reference as it is now.
@@ -320,7 +325,7 @@ export function QuoteWorkflow() {
   // page comes back into view: the contact person is picked from them, and an open quote's copies
   // follow them (below).
   const live = useQuoteCustomerLive(draft.customerId, syncedAt);
-  const { terms } = useTermsConditions();
+  const { terms, isLoaded: termsLoaded } = useTermsConditions();
   // Sales Settings, where the templates are kept, is for managers and admins only.
   const { canManageSales } = useSalesPermissions();
   const supplierDirectory = useSupplierDirectory();
@@ -421,8 +426,9 @@ export function QuoteWorkflow() {
     return fcl ? { ...based, ...fclChanges(fcl, priced) } : based;
   };
   const set = (patch: Partial<SalesQuoteData>) => {
-    // Nothing of a closed quote is changed here (the server would keep it as stored anyway).
-    if (quoteClosed) return;
+    // Nothing of a closed quote is changed here (the server would keep it as stored anyway), nor of
+    // one the user may only read (it would refuse the save).
+    if (locked) return;
     const editable = stripProtected(patch);
     if (changesCustomer(draft, editable)) pickedCustomer.current = null;
     const own = withCustomerUnit(draft, editable);
@@ -461,7 +467,7 @@ export function QuoteWorkflow() {
   // overweight no reason left for a surcharge it does not have. Done as the cargo step is left or
   // the status changes, not as the weight is typed: "1800" passes "1" and "18" on the way.
   const dropStaleCargo = () => {
-    if (quoteClosed) return;
+    if (locked) return;
     const heavy = staleHeavyPieces(draft, computeCargo(draft).grossWeight);
     const reason = staleOverweightReason(draft);
     if (!heavy && !reason) return;
@@ -492,8 +498,12 @@ export function QuoteWorkflow() {
   };
 
   // Pieces of 12.5 t or more have no rate: the warehouse is asked; its answer is the server's (no
-  // new version of the document, so this page's draft goes on). Resolves with why it was refused, or null.
-  const inquireWarehouse = async (pieces: number, note: string) => {
+  // new version of the document, so this page's draft goes on). The pieces of the bands with a rate
+  // are kept with it, their surcharge in Pricing: the approval adds only the pieces asked about.
+  // Resolves with why it was refused, or null.
+  const inquireWarehouse = async (heavy: QuoteHeavyPieces, note: string) => {
+    const pieces = heavy.pieces?.[INQUIRY_BAND] ?? 0;
+    set(withHeavyPieces(draft, heavyWhileAsked(draft.heavyPieces, heavy)));
     const refused = await act(() => api.quotes.salesQuoteWarehouseInquiryAsk(ref, { pieces, grossWeightKg: cargo.grossWeight, note }));
     if (!refused) toast.success("Sent to the warehouse — the answer comes to your notifications");
     return refused;
@@ -561,24 +571,22 @@ export function QuoteWorkflow() {
   // the quote as it is stored, and a save that is refused - the hook says why - stops here.
   // `another`: one more shipment under a quote that has one already - the wizard starts with that ticked.
   const createShipment = async (another = false) => {
+    // A Won revision below its floor waits for the approval its e-mail waits for: the server refuses
+    // the shipment, which is said here rather than at the end of the wizard.
+    if (wonRevision && quote?.roadMargin?.needsApproval) {
+      toast.error(`${ref} - ${shipmentWaitText(quote.sendBlocked ?? "its margin is below the floor and not approved")}`);
+      return;
+    }
     const result = await saveNow();
     if (!result.problem) router.push(`/shipments?fromQuote=${encodeURIComponent(ref)}${another ? "&another=1" : ""}`);
   };
 
-  // Deletes the quote, once that was confirmed. What was typed and not saved yet is given up, not
-  // saved - and with it everything this page could still send, so the request below is the only
-  // one about the quote. Then the Quotes list takes this page's place: it has no quote to show any
-  // more. The server judges the quote as it is now and may refuse although Delete was offered;
-  // the stored quote is then read again - with what may be done with it now - and the dialog
-  // says why.
+  // Deletes the quote, once that was confirmed. What was typed and not saved yet is held back while
+  // the server is asked, and given up only once it is deleted. Then the Quotes list takes this
+  // page's place: it has no quote to show any more. The server judges the quote as it is now and may
+  // refuse although Delete was offered; the dialog says why, and the page goes on with what was typed.
   const deleteThisQuote = async () => {
-    await discard();
-    try {
-      await deleteQuote(ref);
-    } catch (err) {
-      reload();
-      throw err;
-    }
+    await remove(() => deleteQuote(ref));
     setDeleted(true);
     router.replace(listHref);
   };
@@ -629,7 +637,7 @@ export function QuoteWorkflow() {
   // is loaded and open to change; the address is cleaned either way.
   useEffect(() => {
     if (!searchParams.get("discount") || !quote) return;
-    if (exportClosesQuote(quote.status)) setModal("discount");
+    if (exportClosesQuote(quote.status) && quote.permissions.canEdit) setModal("discount");
     const params = new URLSearchParams(searchParams.toString());
     params.delete("discount");
     const qs = params.toString();
@@ -658,6 +666,10 @@ export function QuoteWorkflow() {
   // everything open to change.
   const wonRevision = !!quote && isWonRevision(quote.status, draft);
   const quoteClosed = !!quote && !exportClosesQuote(quote.status) && !wonRevision;
+  // A quote is changed by the person in Quoted by and by managers (the server's word, permissions.canEdit):
+  // everybody else reads it here, locked as a closed one, with who can change it said in one sentence.
+  const editBlocked = quote ? editBlockedText(quote.permissions) : null;
+  const locked = quoteClosed || !!editBlocked;
   // A Sea FCL quote is priced in the FCL layout (fclPricing.ts); one sent before it stays as it was
   // sent. Shown once today's rates are known; until then (or for want of a rate) the lines as they are.
   const fclLayout = usesFclPricing(draft, quoteClosed);
@@ -666,19 +678,23 @@ export function QuoteWorkflow() {
     return fcl && { ...draft, ...fcl };
   }, [fclLayout, draft, exchange, quoteClosed]);
   // Buying lines priced by a tariff for another cargo weight than Cargo details has now: marked, to recheck.
-  const recheck = quoteClosed ? [] : linesToRecheck(draft);
+  const recheck = locked ? [] : linesToRecheck(draft);
   // And those priced from a tariff in another Trade Direction than the quote has now: picked again before sending.
-  const otherDirection = quoteClosed ? [] : linesForOtherDirection(draft);
+  const otherDirection = locked ? [] : linesForOtherDirection(draft);
+  // And a collection or delivery leg priced before the Trade Direction changed: warned of, not blocked.
+  const otherLeg = locked ? [] : legsForOtherDirection(draft);
   // Lines charged by a basis the quote's mode no longer offers (per chargeable kg on a Sea quote, W/M
   // on an Air one): warned of, not blocked, and not changed (User Council S1).
-  const basisMisfits = quoteClosed ? [] : basisMismatches(draft);
+  const basisMisfits = locked ? [] : basisMismatches(draft);
+  // And containers the tariff lines charge more than once, or not at all: warned of, not blocked.
+  const coverage = locked ? [] : containerCoverageWarnings(draft);
   // And those whose lapsed tariff has a new rate waiting for approval.
-  const waitingUpdates = quoteClosed ? [] : waitingTariffUpdates(draft);
-  const waitingRate = quoteClosed ? [] : linesWaitingForRate(draft);
-  const toRecheck = (index: number) => recheck.includes(index) || otherDirection.includes(index) || waitingRate.includes(index);
+  const waitingUpdates = locked ? [] : waitingTariffUpdates(draft);
+  const waitingRate = locked ? [] : linesWaitingForRate(draft);
+  const toRecheck = (index: number) => recheck.includes(index) || otherLeg.includes(index) || otherDirection.includes(index) || waitingRate.includes(index);
   // A warehouse approval from before the server put its fee to Pricing: the lines are added as the
   // quote opens (once per answer; autosave stores them). Not on a quote whose pricing is closed.
-  const missingFee = quote && !quoteClosed ? missingWarehouseFee(draft) : null;
+  const missingFee = quote && !locked ? missingWarehouseFee(draft) : null;
   const missingFeeFor = missingFee ? draft.warehouseInquiry?.id : undefined;
   useEffect(() => {
     if (missingFee) set(missingFee);
@@ -687,22 +703,27 @@ export function QuoteWorkflow() {
   }, [missingFeeFor]);
   // Lines from before the basis was copied, W/M followed the cargo and the Overweight surcharge was
   // put to Pricing are brought in line as the quote opens; and rates priced by weight before the
-  // weight was remembered are taken as priced for the weight the quote has now.
+  // weight was remembered are taken as priced for the weight the quote has now. A Sea FCL quote waits for
+  // today's rates: made without them, its selling lines come out a cent off. A Won quote's revision keeps
+  // the prices it was won with until somebody changes them, and a warehouse fee just put on (above) brought
+  // the lines in line itself.
+  const canBringInLine = !!quote && !wonRevision && (!usesFclPricing(draft, quoteClosed) || exchange.source !== "none");
   useEffect(() => {
-    if (!quote || quoteClosed) return;
-    const staleWm = withPricedForNow(draft, derived(draft));
+    if (!canBringInLine || locked || missingFee) return;
+    const staleWm = openingPatch(draft, withPricedForNow(draft, derived(draft)));
     if (Object.keys(staleWm).length) change(staleWm);
-    // Once as the quote opens; later changes of the cargo carry it themselves (set).
+    // Once as the quote opens - or becomes the user's to change (Assign to me); later changes of the
+    // cargo carry it themselves (set).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [!!quote]);
+  }, [canBringInLine, !!editBlocked]);
   // "Everything must be linked" (owner, 26 Oct 2026): an open quote names its customer and contact
   // person as the Customer Database names them now. A rename saved in another screen, tab or by a
   // colleague shows here once the record is read again, and the link to a contact that was deleted
   // ends (the name stays, as text). The server does the same to the stored quote. A closed quote
   // keeps what it went out with.
   useEffect(() => {
-    if (quote && !quoteClosed) follow(liveCustomerCopies(draft, live.customer, live.contactsFor));
-  }, [quote, quoteClosed, draft, live.customer, live.contactsFor, follow]);
+    if (quote && !locked) follow(liveCustomerCopies(draft, live.customer, live.contactsFor));
+  }, [quote, locked, draft, live.customer, live.contactsFor, follow]);
   // A save the server refused may be about a contact that is no longer the customer's: its
   // contacts are read again, which ends such a link above and tries the save again.
   const saveRefused = save.problem?.kind === "failed" ? save.problem : null;
@@ -713,23 +734,25 @@ export function QuoteWorkflow() {
   }, [saveRefused, contactLinked, reloadContacts]);
   // How many rail tariff offers the quote's route has, for the "Tariffs available" button of its
   // inland container haulage lines; asked only while there is such a line to price.
-  const railCount = useRailOffers(!quoteClosed && (draft.buyingLines ?? []).some(isInlandHaulageLine) ? railOffersRequest(railRouteOf(draft, businessToday())) : null);
+  const railCount = useRailOffers(!locked && (draft.buyingLines ?? []).some(isInlandHaulageLine) ? railOffersRequest(railRouteOf(draft, businessToday())) : null);
   // The same for the collections tariffs, on an inland collection / delivery line of a Sea LCL or
   // air quote; our hubs give the route its other end (asked only on such a quote).
   const collectionHubs = useCollectionHubs({ enabled: !!collectionFreightOf(draft.serviceType) }).hubs;
   const collectionCount = useCollectionOffers(
-    !quoteClosed && collectionFreightOf(draft.serviceType) && (draft.buyingLines ?? []).some(isInlandCollectionLine)
+    !locked && collectionFreightOf(draft.serviceType) && (draft.buyingLines ?? []).some(isInlandCollectionLine)
       ? collectionOffersRequest(collectionRouteOf(draft, collectionHubs, businessToday()))
       : null,
   );
   // The same for the shipping lines' tariffs, on the Ocean freight line of a Sea FCL quote.
   const oceanCount = useOceanOffers(
-    !quoteClosed && draft.serviceType === "Sea FCL" && (draft.buyingLines ?? []).some(isOceanFreightLine) ? oceanOffersRequest(oceanRouteOf(draft, businessToday())) : null,
+    !locked && draft.serviceType === "Sea FCL" && (draft.buyingLines ?? []).some(isOceanFreightLine) ? oceanOffersRequest(oceanRouteOf(draft, businessToday())) : null,
   );
   // Where the route's places are: the quotation says it, as Routing does.
   const routeWhere = useRouteWhere(draft);
   // What an approved rate puts on the quote, as the page was last drawn (see approveTariffUpdate).
   const putApprovedRateNow = useRef<(update: TariffUpdate, found: ApprovedOffer) => void>(() => undefined);
+  // Why the quotation would not print as things are; null when it would.
+  const unprintable = () => quoteDocument(ref, draft, exchange, company, people, routeWhere).blocked;
   const printNow = () => {
     const blocked = printQuote(ref, draft, exchange, company, people, routeWhere);
     if (blocked) toast.error(blocked);
@@ -737,10 +760,14 @@ export function QuoteWorkflow() {
   // Export PDF closes a quote that has not gone out yet: it is sent as it stands (Quoted), which
   // the user confirms first - unless the margin floor stops the sending, which is said instead.
   // A quote that went out is printed again as it is - the revision of a Won quote too: open to
-  // change, yet Won, which the server does not mark as sent again.
+  // change, yet Won, which the server does not mark as sent again. That one is held by what holds
+  // its e-mail (emailBlocked): its new prices reach the customer here first.
   const exportPdf = () => {
-    if (quote && !exportClosesQuote(quote.status)) printNow();
-    else if (documentBlocked) toast.error(documentBlocked);
+    const problem = unprintable();
+    if (wonRevision && emailBlocked) toast.error(`${ref} - ${emailBlocked}`);
+    else if (quote && !exportClosesQuote(quote.status)) printNow();
+    else if (editBlocked) toast.error(editBlocked);
+    else if (problem) toast.error(problem);
     else if (sendBlocked) toast.error(sendBlocked);
     else setModal("closeQuote");
   };
@@ -748,6 +775,13 @@ export function QuoteWorkflow() {
   // take it for a pop-up - and gets the quote as the server stored it when it was sent. A window
   // that does not open closes nothing: the user allows pop-ups and tries again.
   const exportAndClose = async (validUntil?: string) => {
+    // Nothing is closed for a document that would not print: the company details still loading, or
+    // not read (SA30-2781).
+    const problem = unprintable();
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
     const target = window.open("", "_blank");
     if (!target) {
       toast.error(PRINT_WINDOW_BLOCKED);
@@ -834,8 +868,8 @@ export function QuoteWorkflow() {
     else toast.warning(`${ref} - ${applied.message}`);
     return applied;
   };
-  const markSent = async () => {
-    const refused = await changeStatus({ status: "quoted" });
+  const markSent = async (validUntil?: string) => {
+    const refused = await changeStatus({ status: "quoted", validUntil });
     if (!refused) toast.success(`${ref} marked as sent`);
     return refused;
   };
@@ -868,7 +902,7 @@ export function QuoteWorkflow() {
   // The Shipping terms step of an open quote with no template yet takes the one made for its
   // freight mode, where exactly one is (User Council S19); another can be picked as before, and
   // with none or several that fit, one is picked.
-  const fittingTerms = quoteClosed || draft.shippingTerms?.trim() ? null : fittingTemplate(draft, terms);
+  const fittingTerms = locked || draft.shippingTerms?.trim() ? null : fittingTemplate(draft, terms);
   useEffect(() => {
     if (activeSection === "terms" && fittingTerms) set(templateTerms(fittingTerms, terms));
     // Once as the step opens with a template that fits, not on every render while the change is on its way.
@@ -987,19 +1021,27 @@ export function QuoteWorkflow() {
   // So does a line priced from a tariff in the other Trade Direction (a tariff prices only the directions it is for).
   // And a Sea FCL quote with a container type that has no profit yet, a new tariff rate that waits for
   // approval, or a customer that registered through a link and waits for a manager (or was declined).
+  // A box too heavy for its type or a reefer without its set-point, and a Shipping terms template
+  // deleted meanwhile (which only the sending itself checks on the server) - not on a Won quote's
+  // revision, whose cargo and terms are the customer's already.
   const sendBlocked =
     quote.sendBlocked ??
     (quoteClosed
       ? null
-      : (supplierSendBlock(draft.buyingLines ?? [], (id) => supplierDirectory.byId.get(id), supplierApprovals.byId) ??
+      : ((termsLoaded && !wonRevision ? deletedTermsBlock(draft, terms) : null) ??
+        supplierSendBlock(draft.buyingLines ?? [], (id) => supplierDirectory.byId.get(id), supplierApprovals.byId) ??
         otherDirectionBlock(draft) ??
         tariffUpdateBlock(draft) ??
         customerSendBlock(draft.customerId, supplierApprovals.byId) ??
+        heavyPiecesSendBlock(draft) ??
+        (wonRevision ? null : containerSendBlock(draft)) ??
         (exchange.isLoading ? null : fclProfitBlock(fclView ?? draft, exchange.rates, exchange))));
   // E-mailing sends the quote only where Export PDF would close it - one that has not gone out yet
   // - and on the revision of a Won quote, whose new prices go to the customer. A quote that went
   // out is e-mailed again as it was sent, whatever its margin says now.
-  const emailBlocked = exportClosesQuote(quote.status) || wonRevision ? sendBlocked : null;
+  // Marking it as sent is a change of the quote: not for who may only read it.
+  // Nor is one e-mailed for the first time without a customer or a price.
+  const emailBlocked = exportClosesQuote(quote.status) ? (editBlocked ?? sendBlocked ?? incompleteBlock(fclView ?? draft)) : wonRevision ? sendBlocked : null;
   // "Tariff vN" on a line priced from a tariff, and "Override" when it was changed by hand since.
   const buyingTag = (line: CostLine) => {
     if (isRailLine(line)) return <SupplierTariffTag line={line} label="Rail tariff" versionId={railVersionId(line)} versionHref={railVersionHref} />;
@@ -1056,7 +1098,7 @@ export function QuoteWorkflow() {
     return null;
   };
   const buyingAction = (line: CostLine, index: number) => {
-    if (quoteClosed) return null;
+    if (locked) return null;
     const kind = tariffKindOf(line);
     if (!kind) return null;
     const count = { rail: railCount, collection: collectionCount, ocean: oceanCount }[kind].result?.offers.length;
@@ -1082,15 +1124,17 @@ export function QuoteWorkflow() {
     for (let k = 1; k < pick.count; k++) buyingKeys.insert(pick.at + k);
     // The offer's lines are priced for the cargo weight and in the Trade Direction the quote has now.
     const picked = Array.from({ length: pick.count }, (_, k) => pick.at + k);
-    set({ ...also, buyingLines: stampDirection(stampPricedFor(pick.lines, picked, draft), picked, draft) });
+    // Container lines an offer was priced for apart from others of their type got an id to be named by.
+    const named = pick.containers ? { containers: pick.containers } : {};
+    set({ ...also, ...named, buyingLines: stampDirection(stampPricedFor(pick.lines, picked, draft), picked, draft) });
   };
   // An offer picked under "Tariffs available" goes on the line it was opened from (see
   // withRailOffer); the rows keep their React keys. As when an amount is typed on a line that had
   // none, selling is then offered the line. Nothing is put on a quote closed meanwhile.
   const pickRailOffer = (offer: RailOffer, route: RailRoute) => {
-    if (quoteClosed || railLine === null || !route.port) return;
+    if (locked || railLine === null || !route.port) return;
     const before = buyingLines[railLine];
-    const pick = withRailOffer(buyingLines, railLine, offer, route.port, route.direction, draft);
+    const pick = withRailOffer(buyingLines, railLine, offer, route.port, route.direction, draft, { cargoLines: route.cargoLines });
     putPick(pick);
     setRailLine(null);
     toast.success(`Priced from ${offer.supplierName}: ${fmtMoney(offer.total, offer.currency)}`);
@@ -1100,9 +1144,9 @@ export function QuoteWorkflow() {
   // A collections offer replaces the line it was opened from with one lump sum (see
   // withCollectionOffer), so every row keeps its key; selling is offered it as for rail.
   const pickCollectionOffer = (offer: CollectionOffer, route: CollectionRoute) => {
-    if (quoteClosed || collectionLine === null) return;
+    if (locked || collectionLine === null) return;
     const before = buyingLines[collectionLine];
-    const lines = stampPricedFor(withCollectionOffer(buyingLines, collectionLine, offer, route), [collectionLine], draft);
+    const lines = stampDirection(stampPricedFor(withCollectionOffer(buyingLines, collectionLine, offer, route), [collectionLine], draft), [collectionLine], draft);
     updateLines("buyingLines", lines);
     setCollectionLine(null);
     toast.success(`Priced from ${offer.supplierName}: ${fmtMoney(offer.total, offer.currency)}`);
@@ -1112,7 +1156,7 @@ export function QuoteWorkflow() {
   // An ocean offer puts its freight and a line per surcharge in the place of the line it was opened
   // from (see withOceanOffer); the rows keep their React keys, and selling is offered the freight.
   const pickOceanOffer = (offer: OceanOffer, route: OceanRoute) => {
-    if (quoteClosed || oceanLine === null) return;
+    if (locked || oceanLine === null) return;
     const before = buyingLines[oceanLine];
     const pick = withOceanOffer(buyingLines, oceanLine, offer, route, draft);
     // Its selling line drops the old text with the shipping line's name too (mock council S2-4).
@@ -1126,9 +1170,9 @@ export function QuoteWorkflow() {
   };
 
   // What approving a lapsed tariff's new rate puts on the quote once its offer is here (see
-  // approveTariffUpdate). Nothing is put on a quote closed meanwhile.
+  // approveTariffUpdate). Nothing is put on a quote closed meanwhile, or not the user's to change.
   const putApprovedRate = (update: TariffUpdate, found: ApprovedOffer) => {
-    if (quoteClosed) return;
+    if (locked) return;
     const at = approvalLineOf(buyingLines, update, approvalFreightOf(update.kind));
     if (at < 0) return toast.error(`No buying line is priced from the old ${update.supplierName} rate any more`);
     const old = buyingLines.filter((l) => l.tariffRef === update.oldRef);
@@ -1138,12 +1182,12 @@ export function QuoteWorkflow() {
       const { pick, sellingLines: selling } = approvedOceanRate(draft, at, found.offer, found.route, old);
       putPick(pick, selling ? { ...settled, sellingLines: selling } : settled);
     } else if (found.kind === "rail") {
-      putPick(withApprovedRate(withRailOffer(buyingLines, at, found.offer, found.port, found.direction, draft, { whole: true }), old), settled);
+      putPick(withApprovedRate(withRailOffer(buyingLines, at, found.offer, found.port, found.direction, draft, { whole: true, cargoLines: found.cargoLines }), old), settled);
     } else {
       // One leg is re-priced at a time: while another line (the other leg) is still priced from the old
       // rate, the new rate goes on waiting for it - the server keeps it for that line anyway
       // (keepWaitingTariffUpdates), and the page must go on showing what the send gate names.
-      const repriced = stampPricedFor(withCollectionOffer(buyingLines, at, found.offer, found.route), [at], draft);
+      const repriced = stampDirection(stampPricedFor(withCollectionOffer(buyingLines, at, found.offer, found.route), [at], draft), [at], draft);
       const stillOld = repriced.some((l) => l.tariffRef === update.oldRef);
       set({ ...(stillOld ? {} : settled), buyingLines: repriced });
     }
@@ -1162,7 +1206,7 @@ export function QuoteWorkflow() {
   const approveTariffUpdate = async (update: TariffUpdate) => {
     const today = businessToday();
     if (update.kind === "road") {
-      if (quoteClosed || !draft.roadPricing) return;
+      if (locked || !draft.roadPricing) return;
       setApprovingRate(update.oldRef);
       const refused = await priceRoad(
         { serviceLevel: draft.roadPricing.serviceLevel, haulierCustomerId: draft.roadPricing.buy?.haulierCustomerId ?? null },
@@ -1172,25 +1216,25 @@ export function QuoteWorkflow() {
       if (refused) toast.error(refused);
       return;
     }
-    if (quoteClosed || approvalLineOf(buyingLines, update, approvalFreightOf(update.kind)) < 0) {
-      if (!quoteClosed) toast.error(`No buying line is priced from the old ${update.supplierName} rate any more`);
+    if (locked || approvalLineOf(buyingLines, update, approvalFreightOf(update.kind)) < 0) {
+      if (!locked) toast.error(`No buying line is priced from the old ${update.supplierName} rate any more`);
       return;
     }
     const gone = () => toast.error(`The new ${update.supplierName} rate is no longer offered for this route: pick a tariff under Tariffs available`);
     setApprovingRate(update.oldRef);
     try {
       if (update.kind === "ocean") {
-        const route = oceanRouteOf(draft, today);
+        const route = routeOfUpdate(oceanRouteOf(draft, today), draft, update);
         const request = oceanOffersRequest(route);
         const offer = request && (await api.tariffs.oceanOffers(request)).offers.find((o) => isOfferOfUpdate(o, update));
         if (!offer) return gone();
         putApprovedRateNow.current(update, { kind: "ocean", offer, route });
       } else if (update.kind === "rail") {
-        const route = railRouteOf(draft, today);
+        const route = routeOfUpdate(railRouteOf(draft, today), draft, update);
         const request = railOffersRequest(route);
         const offer = request && (await api.tariffs.railOffers(request)).offers.find((o) => isOfferOfUpdate(o, update));
         if (!offer || !route.port) return gone();
-        putApprovedRateNow.current(update, { kind: "rail", offer, port: route.port, direction: route.direction });
+        putApprovedRateNow.current(update, { kind: "rail", offer, port: route.port, direction: route.direction, cargoLines: route.cargoLines });
       } else {
         const route = collectionRouteOf(draft, collectionHubs, today);
         const request = collectionOffersRequest(route);
@@ -1242,7 +1286,7 @@ export function QuoteWorkflow() {
   const chooseTemplate = (name: string) => set(templateTerms(name, terms));
   // The template was changed since its texts were put on this quote (or they were copied from an
   // older quote): choosing the same template again changes nothing in the picker, so it is offered.
-  const termsOutdated = !quoteClosed && termsDifferFromTemplate(draft, terms);
+  const termsOutdated = !locked && termsDifferFromTemplate(draft, terms);
 
   // Only a Draft that never went out is deleted. When nobody may delete the quote as it stands - a
   // shipment carries it, it is Ready to Send or later, it is a revision - the server's sentence,
@@ -1260,11 +1304,11 @@ export function QuoteWorkflow() {
       // The three ways to fill the quote in from something that exists.
       key: "importData",
       type: "group",
-      label: <MenuLabel label="Import data" reason={quoteClosed ? "A closed quote is not changed - revise it" : ""} />,
+      label: <MenuLabel label="Import data" reason={editBlocked ?? (quoteClosed ? "A closed quote is not changed - revise it" : "")} />,
       children: [
-        { key: "import", icon: <ImportOutlined />, label: "Import inquiry data", disabled: quoteClosed, onClick: () => setModal("import") },
-        { key: "copyQuote", icon: <CopyOutlined />, label: "Copy from quote", disabled: quoteClosed, onClick: () => setModal("copyQuote") },
-        { key: "copyShipment", icon: <ContainerOutlined />, label: "Copy from shipment", disabled: quoteClosed, onClick: () => setModal("copyShipment") },
+        { key: "import", icon: <ImportOutlined />, label: "Import inquiry data", disabled: locked, onClick: () => setModal("import") },
+        { key: "copyQuote", icon: <CopyOutlined />, label: "Copy from quote", disabled: locked, onClick: () => setModal("copyQuote") },
+        { key: "copyShipment", icon: <ContainerOutlined />, label: "Copy from shipment", disabled: locked, onClick: () => setModal("copyShipment") },
       ],
     },
     ...(deleteOffer === "offer"
@@ -1308,9 +1352,9 @@ export function QuoteWorkflow() {
   // shown comes from the Customer Database, and Unlink makes it text to be typed over.
   // A typed name that is one of the contacts, beside an e-mail or phone that is not theirs, is not
   // linked on its own (that would replace them): the link is offered here.
-  const offeredContact = draft.customerId && !quoteClosed ? namedContact(live.contacts, draft) : undefined;
+  const offeredContact = draft.customerId && !locked ? namedContact(live.contacts, draft) : undefined;
   let contactNote: ReactNode = null;
-  if (contactLinked && !quoteClosed) {
+  if (contactLinked && !locked) {
     contactNote = (
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <span className="text-xs text-slate-500">The contact person, e-mail and phone follow the Customer Database</span>
@@ -1561,7 +1605,7 @@ export function QuoteWorkflow() {
           </div>
           {/* A Sea LCL quote names its Co-Loading service and sees that service's next sailings (Council Outlay 14, C7). */}
           {draft.serviceType === "Sea LCL" && (
-            <QuoteNextSailings quoteNumber={quote?.quoteNumber} serviceId={draft.coLoadingServiceId} direction={draft.direction} nextSailings={quote?.nextSailings} readOnly={quoteClosed} onPick={(coLoadingServiceId) => set({ coLoadingServiceId })} />
+            <QuoteNextSailings quoteNumber={quote?.quoteNumber} serviceId={draft.coLoadingServiceId} direction={draft.direction} nextSailings={quote?.nextSailings} readOnly={locked} onPick={(coLoadingServiceId) => set({ coLoadingServiceId })} />
           )}
         </>
       ),
@@ -1572,13 +1616,14 @@ export function QuoteWorkflow() {
       subtitle: containerQuote ? "Commodity, containers and weight" : "Commodity, packages and dimensions",
       cards: true,
       content: (
-        <div className="flex flex-col gap-3">
+        // The container the metrics' columns go by: the room beside the side menu, not the window.
+        <div className="@container flex flex-col gap-3">
           <LineBlock title="Cargo description">
             <div className="flex flex-col gap-3 p-4">
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
                 <Input
                   size="small"
-                  className="flex-1 !min-w-[240px] !max-w-[560px]"
+                  className="flex-1 !min-w-[min(240px,100%)] !max-w-[560px]"
                   aria-label="Cargo Description"
                   placeholder="Commodity"
                   value={draft.commodity ?? ""}
@@ -1617,8 +1662,8 @@ export function QuoteWorkflow() {
 
           {/* A full-container quote lists its boxes; container lines a quote still has after its
               service type changed stay in view too - they count in its weight and go with a shipment
-              made from it - rather than counting unseen. */}
-          {(containerQuote || containers.length > 0) && <QuoteContainerLines lines={containers} onChange={updateContainers} readOnly={quoteClosed} />}
+              made from it (an air one takes only the weight) - rather than counting unseen. */}
+          {(containerQuote || containers.length > 0) && <QuoteContainerLines lines={containers} onChange={updateContainers} readOnly={locked} />}
 
           {/* A reefer box among the containers opens its requirements; the set-point is required. */}
           {hasReefer(draft) && (
@@ -1632,19 +1677,20 @@ export function QuoteWorkflow() {
 
           {/* A full-container quote lists its boxes above; package lines it still has (from before
               it was one, or copied from a shipment) stay in view rather than counting unseen. */}
-          {(!containerQuote || packages.length > 0) && <QuotePackageLines lines={packages} onChange={updatePackages} readOnly={quoteClosed} />}
+          {(!containerQuote || packages.length > 0) && <QuotePackageLines lines={packages} onChange={updatePackages} readOnly={locked} />}
 
-          {/* The loading plans made from the package lines (Loading Planner): for a quote that holds some, or that has plans already. */}
+          {/* The loading plans made from the package lines (Loading Planner): for a quote that holds some, or that has plans already - and on every Sea FCL quote (owner's answer, 22 Dec 2026). */}
           {quote && (
             <LoadingPlansCard
               kind="quote"
               id={quote.id}
               newPlanKey={quote.quoteNumber}
-              onlyWithPlans={packages.length === 0}
+              onlyWithPlans={!containerQuote && packages.length === 0}
+              startsEmpty={packages.length === 0}
               // The plan reads the package lines from the server: what was typed is saved first, and a refused save (the hook says why) stops there.
               beforeNewPlan={async () => !(await saveNow()).problem}
               // A full-container quote takes a plan's equipment as its container lines, asked first.
-              onUsePlan={containerQuote && !quoteClosed ? setPlanToUse : undefined}
+              onUsePlan={containerQuote && !locked ? setPlanToUse : undefined}
               useLabel="Put on the quote"
             />
           )}
@@ -1656,7 +1702,7 @@ export function QuoteWorkflow() {
               for Air only; any other quote shows the weight / measure instead - 1 t or 1 cbm, the
               greater - and its chargeable tile says Air only. A full-container quote is priced
               per box: it counts its containers and TEU and names its equipment instead. */}
-          <div className={`grid grid-cols-2 gap-3 ${containerQuote ? "md:grid-cols-5" : "md:grid-cols-6"}`}>
+          <div className={`grid grid-cols-2 @xl:grid-cols-3 gap-3 ${containerQuote ? "@4xl:grid-cols-5" : "@4xl:grid-cols-6"}`}>
             {containerQuote ? (
               <>
                 <KpiTile size="text" label="Containers" value={fmtQuantity(cargo.totalContainers)} />
@@ -1744,7 +1790,7 @@ export function QuoteWorkflow() {
       cards: true,
       content: (
         // A supplier is taken from the Customer Database only; one that is not there is added (and waits for a manager).
-        <NewSupplierFromQuote.Provider value={quoteClosed ? null : ref}>
+        <NewSupplierFromQuote.Provider value={locked ? null : ref}>
         <div className="flex flex-col gap-3">
           <div className={`${CARD} flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5`}>
             <span className={LABEL_TEXT}>Currency</span>
@@ -1792,6 +1838,19 @@ export function QuoteWorkflow() {
               description={`${otherDirectionBlock(draft)}. A tariff only prices the Trade Direction it is for (Import, Export or both, as set on Tariffs). The quote can't be sent until then.`}
             />
           )}
+          {otherLeg.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              message="The Trade Direction changed since the collection / delivery was priced"
+              description={`${otherLeg.map((i) => `"${draft.buyingLines![i]!.description}"`).join(", ")} ${otherLeg.length === 1 ? "was" : "were"} priced for the other Trade Direction. An export is collected from the pickup address, an import delivered to the delivery address: pick the tariff again under Tariffs available, or remove the line on both sides. The quote can still be sent.`}
+              action={
+                <Button size="small" onClick={() => set({ buyingLines: stampDirection(draft.buyingLines ?? [], otherLeg, draft) })}>
+                  The line still holds
+                </Button>
+              }
+            />
+          )}
           {basisMisfits.length > 0 && (
             <Alert
               type="warning"
@@ -1803,6 +1862,21 @@ export function QuoteWorkflow() {
                     <div key={text}>{text}.</div>
                   ))}
                   <div>Choose another Basis for {basisMisfits.length === 1 ? "it" : "them"} if that is not meant. The quote can still be sent.</div>
+                </>
+              }
+            />
+          )}
+          {coverage.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              message="Not every container is priced once"
+              description={
+                <>
+                  {coverage.map((text) => (
+                    <div key={text}>{text}.</div>
+                  ))}
+                  <div>Pick the tariff again under Tariffs available with only its containers ticked, or remove the line that is not meant. The quote can still be sent.</div>
                 </>
               }
             />
@@ -1944,7 +2018,7 @@ export function QuoteWorkflow() {
               canApprove={quote.permissions.canApproveMargin}
               onApprove={() => setModal("approveMargin")}
               inquiry={marginAsk.inquiry}
-              onAsk={quoteClosed ? undefined : () => setModal("askMargin")}
+              onAsk={locked ? undefined : () => setModal("askMargin")}
               // The server lets only the one who asked, or a manager, take a question back.
               onWithdraw={
                 marginAsk.inquiry && (marginAsk.inquiry.requestedById === user?.id || quote.permissions.canApproveMargin) ? (id) => void withdrawMargin(id) : undefined
@@ -1977,7 +2051,8 @@ export function QuoteWorkflow() {
                 className="flex-1 min-w-0"
                 aria-label="Template"
                 placeholder="Select a T&C template (needed before Ready to Send)…"
-                value={draft.shippingTerms}
+                // A copy whose template was deleted has "" here, which would show as an empty box without the hint.
+                value={draft.shippingTerms?.trim() ? draft.shippingTerms : undefined}
                 onChange={chooseTemplate}
                 options={terms.map((t) => ({ value: t.name, label: t.name }))}
               />
@@ -2044,7 +2119,7 @@ export function QuoteWorkflow() {
           </InfoRow>
           {/* Sales Settings keeps no validity to start from, so none is put on by itself (User
               Council S19): an open quote without one says what that means. */}
-          {!shownValidity && !quoteClosed && (
+          {!shownValidity && !locked && (
             <div className="text-[12px] text-slate-500 -mt-1 mb-2">No validity yet: the quote promises none until a date is picked here or when it is sent.</div>
           )}
           {tariffValidityAlert}
@@ -2058,19 +2133,19 @@ export function QuoteWorkflow() {
   // by the hook and stays in the header until one works.
   const saveAndContinue = (to: SectionKey) => {
     // Leaving Pricing with the Overweight surcharge still at 0 asks why first.
-    if (activeSection === "pricing" && !quoteClosed && overweightUnexplained(draft)) {
+    if (activeSection === "pricing" && !locked && overweightUnexplained(draft)) {
       setOverweightAsk({ to, save: true });
       return;
     }
     // Routing saved without an Origin or Destination its terms need asks whether they stay blank;
     // confirmed, the step is complete without them.
-    if (activeSection === "routing" && !quoteClosed && !draft.routingBlank && routingMissing(draft).length > 0) {
+    if (activeSection === "routing" && !locked && !draft.routingBlank && routingMissing(draft).length > 0) {
       setBlankRoutingTo(to);
       return;
     }
     // A Sea LCL shipment of over 2 t is asked whether any piece is over 2 t: the warehouse charges
     // extra handling for those. Not on a quote whose pricing is closed - its lines stay as sent.
-    if (activeSection === "cargo" && !quoteClosed && asksHeavyPieces(draft.serviceType, cargo.grossWeight)) {
+    if (activeSection === "cargo" && !locked && asksHeavyPieces(draft.serviceType, cargo.grossWeight)) {
       setHeavyPiecesTo(to);
       return;
     }
@@ -2090,24 +2165,35 @@ export function QuoteWorkflow() {
 
   // Around a step's content: on a closed quote why nothing can be changed, and at its foot the
   // step's note and the way on. A step in cards has them above and under its cards.
+  const wayOut = closedQuoteWayOut(quote.allowedTransitions);
   const closedAlert = (className?: string) =>
-    quoteClosed && (
+    locked && (
       <Alert
         className={className}
         type="info"
         showIcon
         message={
-          quote.status === "replaced"
+          editBlocked ??
+          (quote.status === "replaced"
             ? "This quote was replaced by its revision: its details and prices stay as they were sent."
-            : "This quote is closed: its details and prices are what the customer was given. To change anything, click Revise at the top - the revision is a new quote."
+            : `This quote is closed: its details and prices are what the customer was given. ${
+                wayOut === "draft" ? "To change anything, set it back to Draft with Change status." : "To change anything, click Revise at the top - the revision is a new quote."
+              }`)
         }
       />
     );
-  // Locked as a whole while closed: every control of every step, antd's and plain buttons alike,
+  // What becomes of the changes kept aside when the quote closed meanwhile.
+  const pendingOnClosed =
+    wayOut === "revise"
+      ? "discard them, or change a revision of it"
+      : wayOut === "draft"
+        ? "discard them, or set the quote back to Draft with Change status to re-apply them"
+        : "discard them, or change the revision that took its place";
+  // Locked as a whole while closed, or for who may only read it: every control of every step, antd's and plain buttons alike,
   // the validity too.
   const shownContent = shown && (
-    <ConfigProvider componentDisabled={quoteClosed}>
-      <fieldset disabled={quoteClosed} className="contents">
+    <ConfigProvider componentDisabled={locked}>
+      <fieldset disabled={locked} className="contents">
         {shown.content}
       </fieldset>
     </ConfigProvider>
@@ -2117,7 +2203,7 @@ export function QuoteWorkflow() {
       <div className={`${className ?? ""} flex flex-wrap items-center justify-between gap-x-3 gap-y-2`}>
         <div className="min-w-0">{shown?.note}</div>
         {nextSection &&
-          (quoteClosed ? (
+          (locked ? (
             <ToolbarButton onClick={() => setActiveSection(nextSection.key)}>Continue</ToolbarButton>
           ) : (
             <ToolbarButton onClick={() => saveAndContinue(nextSection.key)}>Save &amp; continue</ToolbarButton>
@@ -2140,7 +2226,7 @@ export function QuoteWorkflow() {
           <div className="flex flex-col items-end gap-1 max-w-full">
             <div className="flex flex-wrap items-center justify-end gap-2">
               {/* Only when the user asks: a sent quote the server lets be revised (Quoted, Feedback, Expired, Won). */}
-              {quote.allowedTransitions.includes("revised") && (
+              {!editBlocked && quote.allowedTransitions.includes("revised") && (
                 <ToolbarButton icon={<HistoryOutlined />} onClick={() => setModal("revise")}>
                   Revise
                 </ToolbarButton>
@@ -2148,7 +2234,7 @@ export function QuoteWorkflow() {
               {/* After the customer's feedback: requote with a percentage off each charge, as a revision. */}
               {/* Not when no charge can be discounted (a Road quote priced by its tariff, a rate missing):
                   the quote would be revised for nothing. */}
-              {quote.allowedTransitions.includes("revised") && quote.effectiveStatus === "feedback" && discountCharges(draft, exchange.rates, exchange).length > 0 && (
+              {!editBlocked && quote.allowedTransitions.includes("revised") && quote.effectiveStatus === "feedback" && discountCharges(draft, exchange.rates, exchange).length > 0 && (
                 <ToolbarButton icon={<PercentageOutlined />} onClick={() => setModal("discountStart")}>
                   Discount
                 </ToolbarButton>
@@ -2164,10 +2250,10 @@ export function QuoteWorkflow() {
                 </span>
               </Tooltip>
               {/* The shipments booked under this quote (their Sales Number names it): the first one by
-                  its number, several by their count; a click lists them. */}
+                  its number, several - or none any more - by their count; a click lists them. */}
               {quote.shipmentId && (
                 <ToolbarButton icon={<ContainerOutlined />} onClick={() => setModal("shipments")}>
-                  {quoteShipments && quoteShipments.length > 1 ? `Shipments (${quoteShipments.length})` : `Shipment ${quote.shipmentJobNumber ?? ""}`.trim()}
+                  {quoteShipmentsLabel(quoteShipments, quote.shipmentJobNumber)}
                 </ToolbarButton>
               )}
               <span aria-hidden className="w-px h-6 bg-slate-200" />
@@ -2245,12 +2331,21 @@ export function QuoteWorkflow() {
               type="warning"
               showIcon
               message="The latest version is loaded - your earlier changes are kept aside"
-              description={`Changed fields: ${Object.keys(pending).join(", ")}. Re-apply them on top of this version, or discard them.`}
+              // Why they can't be put on it, for who may only read the quote by now, stands under the steps.
+              description={`Changed fields: ${Object.keys(pending).map(fieldLabel).join(", ")}. ${
+                editBlocked
+                  ? "Discard them, or ask a manager to hand the quote back to you."
+                  : quoteClosed
+                    ? `The quote is closed by now, so they can't be put on it: ${pendingOnClosed}.`
+                    : "Re-apply them on top of this version, or discard them."
+              }`}
               action={
                 <span className="flex gap-2">
-                  <Button size="small" type="primary" onClick={reapply}>
-                    Re-apply my changes
-                  </Button>
+                  {!locked && (
+                    <Button size="small" type="primary" onClick={() => reapply((latest, patch) => ({ ...patch, ...derived({ ...latest, ...patch }) }))}>
+                      Re-apply my changes
+                    </Button>
+                  )}
                   <Button size="small" onClick={dismissPending}>
                     Discard
                   </Button>
@@ -2277,7 +2372,7 @@ export function QuoteWorkflow() {
             <PillTabs
               tabs={family.map((q) => ({
                 key: q.quoteNumber,
-                label: [q.quoteNumber, [q.data.serviceType, q.data.direction].filter(Boolean).join(" ")].filter(Boolean).join(" · "),
+                label: [q.quoteNumber, [q.data.serviceType && serviceTypeLabel(q.data.serviceType), q.data.direction].filter(Boolean).join(" ")].filter(Boolean).join(" · "),
               }))}
               active={ref}
               onChange={(quoteNumber) => {
@@ -2292,6 +2387,7 @@ export function QuoteWorkflow() {
       <LifecycleBar
         quote={quote}
         sendBlocked={sendBlocked}
+        editBlocked={editBlocked}
         validityWarning={tariffValidityWarningOf}
         onChange={changeStatus}
         hrefOf={hrefOf}
@@ -2305,7 +2401,7 @@ export function QuoteWorkflow() {
           active={shownSection}
           onSelect={(key) => {
             // Another step from Pricing, with the Overweight surcharge still at 0: why is asked first.
-            if (shownSection === "pricing" && key !== "pricing" && !quoteClosed && overweightUnexplained(draft)) return setOverweightAsk({ to: key as SectionKey });
+            if (shownSection === "pricing" && key !== "pricing" && !locked && overweightUnexplained(draft)) return setOverweightAsk({ to: key as SectionKey });
             setActiveSection(key as SectionKey);
           }}
         />
@@ -2336,6 +2432,7 @@ export function QuoteWorkflow() {
         open={heavyPiecesTo !== null}
         grossWeight={cargo.grossWeight}
         initial={draft.heavyPieces}
+        packagePieces={heavyPackagePieces(draft)}
         inquiry={draft.warehouseInquiry}
         onInquire={inquireWarehouse}
         onCancel={() => setHeavyPiecesTo(null)}
@@ -2413,9 +2510,9 @@ export function QuoteWorkflow() {
       />
 
       {/* A closed quote is not filled in from anything: the Actions menu offers none of the three, and `set` changes nothing of it. */}
-      <ImportInquiryModal open={modal === "import"} onClose={() => setModal(null)} onApply={set} />
-      <CopyFromModal open={modal === "copyQuote"} mode="quote" currentRef={ref} onClose={() => setModal(null)} onApply={set} />
-      <CopyFromModal open={modal === "copyShipment"} mode="shipment" currentRef={ref} onClose={() => setModal(null)} onApply={set} />
+      <ImportInquiryModal open={modal === "import"} onClose={() => setModal(null)} serviceType={draft.serviceType} onApply={set} />
+      <CopyFromModal open={modal === "copyQuote"} mode="quote" currentRef={ref} current={draft} onClose={() => setModal(null)} onApply={set} />
+      <CopyFromModal open={modal === "copyShipment"} mode="shipment" currentRef={ref} current={draft} onClose={() => setModal(null)} onApply={set} />
       {/* Outside the sections: the plan's own page opens it whichever section the quote stands on. Confirmed, the quote shows its Cargo Details. */}
       {planToUse && (
         <PlanToQuoteModal
@@ -2424,7 +2521,7 @@ export function QuoteWorkflow() {
           containers={containers}
           oog={draft.oog}
           containerQuote={containerQuote}
-          closed={quoteClosed}
+          closed={locked}
           onConfirm={(lines, gauge) => {
             updateContainers(lines, gauge ? { oog: gauge } : {});
             setActiveSection("cargo");
@@ -2447,9 +2544,9 @@ export function QuoteWorkflow() {
         quoteNumber={ref}
         data={draft}
         validUntil={quote.validUntil}
-        allowedTransitions={quote.allowedTransitions}
+        allowedTransitions={editBlocked ? [] : quote.allowedTransitions}
         sendBlocked={emailBlocked}
-        sendWarning={exportClosesQuote(quote.status) || wonRevision ? tariffSendWarningOf(quote.validUntil) : null}
+        sendWarningOf={exportClosesQuote(quote.status) || wonRevision ? tariffSendWarningOf : undefined}
         onExportPdf={exportPdf}
         onMarkSent={markSent}
         onClose={() => setModal(null)}
@@ -2536,7 +2633,7 @@ export function QuoteWorkflow() {
         />
       )}
       {modal === "shipments" && (
-        <QuoteShipmentsDialog quoteNumber={ref} shipments={quoteShipments} onClose={() => setModal(null)} />
+        <QuoteShipmentsDialog quoteNumber={ref} onClose={() => setModal(null)} />
       )}
       {modal === "revise" && (
         <ConfirmModal
@@ -2553,7 +2650,7 @@ export function QuoteWorkflow() {
           title="Revise as a new quote"
           description={
             quote.status === "won"
-              ? `${ref} stays as it was sent and becomes Replaced. Its revision - a new quote with the same content and the next free revision number of ${revisionRoot(ref)} (-R1, -R2, ...) - stays Won, takes over its shipments (their Sales Reference moves to it) and opens with its Valid until and prices open to change. Revise it?`
+              ? `${ref} stays as it was sent and becomes Replaced. Its revision - a new quote with the same content and the next free revision number of ${revisionRoot(ref)} (-R1, -R2, ...) - stays Won, takes over its shipments (their Sales Reference moves to it; an invoiced shipment stays with ${ref}) and opens with its Valid until and prices open to change. Revise it?`
               : `${ref} stays as it was sent and becomes Replaced. Its revision - a new quote with the same content and the next free revision number of ${revisionRoot(ref)} (-R1, -R2, ...) - opens, ready for new prices. Revise it?`
           }
           confirmLabel="Revise"
@@ -2718,7 +2815,7 @@ function SaveProblemBanner({ problem, onRetry, onLoadLatest }: SaveProblemBanner
         type="error"
         showIcon
         message="This quote was changed by someone else or in another tab"
-        description="Your changes on this page were not saved, and nothing more is saved from here. Load the latest version: your changes are kept aside and you can re-apply them on top of it."
+        description="Your changes on this page were not saved, and nothing more is saved from here. Load the latest version: your changes are kept aside, and while the quote is still open you can re-apply them on top of it."
         action={
           <Button size="small" danger onClick={onLoadLatest}>
             Load latest version

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CostLine } from "@/app/sales/_lib/types";
-import { sellingFromBuying } from "./AddToSellingDialog";
+import { sellingFromBuying, sellingProblem } from "./AddToSellingDialog";
 
 const buying: CostLine = {
   type: "Ocean freight",
@@ -12,6 +12,16 @@ const buying: CostLine = {
   amount: 750,
   tariffRef: "T-1",
 };
+
+// SA30-2175: a markup of -150 % on 1,000 put a selling line of -500 on the quote.
+describe("sellingProblem", () => {
+  it("refuses a selling price below 0, and nothing else", () => {
+    expect(sellingProblem(-500)).toMatch(/below 0/);
+    expect(sellingProblem(0)).toBeNull();
+    expect(sellingProblem(500)).toBeNull();
+    expect(sellingProblem(null)).toBeNull();
+  });
+});
 
 describe("sellingFromBuying", () => {
   it("takes the charge, description and currency, and marks the amount up", () => {

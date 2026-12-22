@@ -27,8 +27,16 @@ describe("supplierGate", () => {
       "A manager declined the supplier DANGO s.r.o. (Unknown company) — pick another supplier on its buying line",
     );
   });
-  it("lets an approved, deleted or unknown supplier go", () => {
-    for (const s of ["", "missing"] as const) expect(supplierGate(quote, states(s))).toEqual({ message: null, unknown: false });
+  it("lets an approved or deleted supplier go", () => {
+    expect(supplierGate(quote, states(""))).toEqual({ message: null, unknown: false });
+  });
+  // Let through until 22 Dec 2026: an id made up by a caller of the API sent the quote (SA30-2321).
+  it("holds a quote linked to a supplier the Customer Database never had, naming the line", () => {
+    const missing = new Map(states("")).set(A, { companyName: "", status: "missing", comment: "" });
+    expect(supplierGate({ buyingLines: [{ type: "Ocean freight", supplier: "Ghost", supplierCustomerId: A }] }, missing)).toEqual({
+      message: "The supplier of the buying line Ocean freight (Ghost) is not in the Customer Database — pick it from there on Pricing (or add it there)",
+      unknown: false,
+    });
   });
   it("holds a quote with a supplier only typed, naming the line", () => {
     const typed = { buyingLines: [...quote.buyingLines, { type: "Road freight", supplier: " Typed s.r.o. ", supplierCustomerId: "not-an-id" }] };

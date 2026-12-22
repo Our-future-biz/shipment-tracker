@@ -188,6 +188,53 @@ export function withHeavyPieces(data: SalesQuoteData, heavy: QuoteHeavyPieces): 
 /** The band the warehouse is asked about: no rate. */
 export const INQUIRY_BAND: HeavyBandKey = "12500";
 
+/**
+ * What is kept of the answer while the warehouse is asked about `heavy`'s pieces of 12.5 t or more: the
+ * pieces of the bands with a rate, and their surcharge - lost before, so an approval left them
+ * uncharged. The pieces asked about wait for the answer: the quote keeps those it had.
+ */
+export function heavyWhileAsked(stored: QuoteHeavyPieces | undefined, heavy: QuoteHeavyPieces): QuoteHeavyPieces {
+  const pieces = { ...heavy.pieces };
+  delete pieces[INQUIRY_BAND];
+  const had = stored?.anyOver2t ? (stored.pieces?.[INQUIRY_BAND] ?? 0) : 0;
+  return { ...heavy, anyOver2t: true, pieces: had > 0 ? { ...pieces, [INQUIRY_BAND]: had } : pieces };
+}
+
+/**
+ * The pieces of 12.5 t or more the package lines of a Sea LCL quote have, by their weight per piece.
+ * Lines without one share the shipment's typed weight: when that is 12.5 t or more a piece on
+ * average, at least one is that heavy, however it is spread.
+ */
+export function heavyPackagePieces(data: SalesQuoteData): number {
+  if (data.serviceType !== "Sea LCL") return 0;
+  const counted = (data.packages ?? []).filter((p) => Number(p.qty) > 0);
+  if (counted.length && !counted.some((p) => Number(p.weight) > 0)) {
+    return Number(data.weight) >= INQUIRY_MIN_KG * counted.reduce((n, p) => n + Number(p.qty), 0) ? 1 : 0;
+  }
+  return (data.packages ?? []).reduce((n, p) => n + (Number(p.weight) >= INQUIRY_MIN_KG && Number(p.qty) > 0 ? Math.floor(Number(p.qty)) : 0), 0);
+}
+const INQUIRY_MIN_KG = 12_500;
+
+/** The pieces of 12.5 t or more the quote has: those answered, or of its package lines where they have more. */
+export function heavyInquiryPieces(data: SalesQuoteData): number {
+  const answered = data.heavyPieces?.anyOver2t ? (data.heavyPieces.pieces?.[INQUIRY_BAND] ?? 0) : 0;
+  return Math.max(answered, heavyPackagePieces(data));
+}
+
+/**
+ * Why the quote may not go out for its pieces of 12.5 t or more: the warehouse was never asked, or
+ * approved fewer. Twin of the server's (quotes warehouseInquiry.utils inquiryGateMessage), which says so
+ * once the change is saved, and holds a quote for a question waiting, a rejection and a missing fee too.
+ */
+export function heavyPiecesSendBlock(data: SalesQuoteData): string | null {
+  const heavy = heavyInquiryPieces(data);
+  if (heavy === 0) return null;
+  const inquiry = data.warehouseInquiry;
+  if (!inquiry) return "Colli of 12.5 t or more have no handling rate — ask the warehouse first (Inquire Warehouse in the heavy pieces)";
+  if (inquiry.status === "approved" && heavy > inquiry.pieces) return `The warehouse approved ${inquiry.pieces} colli of 12.5 t or more, the quote has ${heavy} — ask the warehouse again`;
+  return null;
+}
+
 /** The pricing lines of the warehouse's approved fee (written by the server on approval) carry this pair id. */
 export const WAREHOUSE_PAIR_ID = "heavy-cargo-warehouse";
 /** What the selling line of the warehouse's fee starts above its buying line, EUR. */

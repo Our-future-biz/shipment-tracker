@@ -80,7 +80,7 @@ interface ContainerStampRequest extends OfflineFields {
    * An export gate-out with something missing (the VGM not sent, a house with no export MRN or not
    * cleared - Owl Council 2, C5 / C13): a manager's reason lets the box go anyway, kept in its history.
    */
-  overrideReason?: string & MaxLen<500>;
+  overrideReason?: string & MaxLen<2000>; // bytes; the service counts the characters
 }
 
 // Container stamps, in strict order. The export gate-out releases every stuffed house (storage
@@ -102,7 +102,7 @@ interface ContainerCustomsUnloadRequest {
   /** The seal as it arrived on the door ("none" when it came unsealed). */
   sealArrived: string & MaxLen<50>;
   /** Needed when the seal on the door is not the one on the papers: what customs said. */
-  note?: string & MaxLen<500>;
+  note?: string & MaxLen<2000>; // bytes; the service counts the characters
 }
 
 // The customs step before an import box is stripped (Owl Council 2, C7): how customs let us unload,
@@ -118,7 +118,7 @@ export const warehouseContainerCustomsUnload = api(
 // A manager clears a wrong customs step, with a reason, while the stripping has not started.
 export const warehouseContainerCustomsUnloadVoid = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/containers/:id/customs-unload/void" },
-  async ({ id, reason }: { id: string; reason: string & MaxLen<500> }): Promise<ContainerResponse> => {
+  async ({ id, reason }: { id: string; reason: string & MaxLen<2000> }): Promise<ContainerResponse> => {
     const { companyID, userID, role } = getAuthData()!;
     return { container: await containerService.voidCustomsUnload(id, companyID, userID, role, reason) };
   },
@@ -193,7 +193,7 @@ export const warehouseContainerTally = api(
 // changed back; logged).
 export const warehouseContainerVoidTally = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/containers/:id/positions/:movementId/void-tally" },
-  async ({ id, movementId, reason }: { id: string; movementId: string; reason: string & MaxLen<500> }): Promise<ContainerVoidResponse> => {
+  async ({ id, movementId, reason }: { id: string; movementId: string; reason: string & MaxLen<2000> }): Promise<ContainerVoidResponse> => {
     const { companyID, userID, role } = requireRole("superadmin", "admin", "manager");
     return containerService.voidTally(id, companyID, userID, role, movementId, reason);
   },
@@ -203,7 +203,7 @@ export const warehouseContainerVoidTally = api(
 // brings the positions that left with it back into the warehouse.
 export const warehouseContainerVoidStamp = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/containers/:id/void-stamp" },
-  async ({ id, kind, reason }: { id: string; kind: ContainerStampKind; reason: string & MaxLen<500> }): Promise<ContainerVoidResponse> => {
+  async ({ id, kind, reason }: { id: string; kind: ContainerStampKind; reason: string & MaxLen<2000> }): Promise<ContainerVoidResponse> => {
     const { companyID, userID, role } = requireRole("superadmin", "admin", "manager");
     return containerService.voidStamp(id, companyID, userID, role, kind, reason);
   },

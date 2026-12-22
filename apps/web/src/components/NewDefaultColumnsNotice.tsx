@@ -50,6 +50,19 @@ export function NewDefaultColumnsNotice({ scope, version, own, defaults, childre
   };
 
   if (!key || seen === undefined || !tellsNewDefaults(own, defaults, seen, version)) return null;
+  const defaultsButton = (
+    <Button
+      size="small"
+      type="primary"
+      disabled={resetDisabled}
+      onClick={() => {
+        onReset();
+        markSeen();
+      }}
+    >
+      Use the new defaults
+    </Button>
+  );
   return (
     <Alert
       type="info"
@@ -58,20 +71,14 @@ export function NewDefaultColumnsNotice({ scope, version, own, defaults, childre
       onClose={markSeen}
       className="!mb-3"
       message="New default columns"
-      description={children}
-      action={
-        <Button
-          size="small"
-          type="primary"
-          disabled={resetDisabled}
-          onClick={() => {
-            onReset();
-            markSeen();
-          }}
-        >
-          Use the new defaults
-        </Button>
+      // On a phone the button stands under the text: beside it, the text had room for a letter a line.
+      description={
+        <>
+          {children}
+          <div className="mt-2 md:hidden">{defaultsButton}</div>
+        </>
       }
+      action={<span className="max-md:hidden">{defaultsButton}</span>}
     />
   );
 }

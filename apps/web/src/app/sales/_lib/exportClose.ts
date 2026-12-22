@@ -1,3 +1,4 @@
+import { isWonRevision, type SalesQuote } from "./salesQuote";
 import { PRICING_CLOSED_STATUSES, type QuoteStatus } from "./types";
 
 // Export PDF closes a quote that has not gone out yet: it is marked as sent (Quoted) and its
@@ -8,6 +9,15 @@ import { PRICING_CLOSED_STATUSES, type QuoteStatus } from "./types";
 /** Whether exporting the PDF of a quote in this status (as stored) closes it first. */
 export function exportClosesQuote(status: QuoteStatus): boolean {
   return !PRICING_CLOSED_STATUSES.includes(status);
+}
+
+/**
+ * Why a quote that is printed again as it is may not be: only the revision of a Won quote is held, by
+ * what holds its e-mail - its new prices (a margin below the floor that no manager approved) reach the
+ * customer first with this print (SA30-2446). Any other quote that went out prints as it was sent.
+ */
+export function reprintBlock(quote: Pick<SalesQuote, "storedStatus" | "data" | "sendBlocked">): string | null {
+  return isWonRevision(quote.storedStatus, quote.data) ? (quote.sendBlocked ?? null) : null;
 }
 
 export const EXPORT_CLOSE_TITLE = "Export and close the quote";

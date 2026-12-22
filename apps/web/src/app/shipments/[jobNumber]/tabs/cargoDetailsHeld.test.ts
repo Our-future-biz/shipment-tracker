@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CargoDimensionLine } from "@/lib/cargo";
-import { heldDims, redrawsDims } from "./CargoDetailsTab";
+import { rowKey } from "@/lib/rowKey";
+import { heldLines, keptRows, redrawsLines, refusedAfterRedraw } from "./CargoDetailsTab";
 
 // After a "changed meanwhile" refusal, Cargo Details' next save of its dimension lines is held to
 // the lines the table was drawn from - never to fresher lines it did not show (round-4 review: an
@@ -10,27 +11,58 @@ const line = (pieces: string): CargoDimensionLine => ({ containerId: null, piece
 const base = [line("10")];
 const server = [line("12")];
 
-describe("heldDims", () => {
+describe("heldLines", () => {
   it("takes the server's lines when the table is redrawn with them", () => {
-    expect(heldDims(base, server, { redraw: true })).toBe(server);
+    expect(heldLines(base, server, { redraw: true })).toBe(server);
   });
 
   it("keeps the lines drawn while the table is not redrawn (a row open)", () => {
-    expect(heldDims(base, server, { redraw: false })).toBe(base);
+    expect(heldLines(base, server, { redraw: false })).toBe(base);
   });
 });
 
-describe("redrawsDims", () => {
+describe("redrawsLines", () => {
   const at = { differs: true, forced: false, openRows: 1, refusedSinceSave: false };
   it("does not redraw over an open row normally", () => {
-    expect(redrawsDims(at)).toBe(false);
+    expect(redrawsLines(at)).toBe(false);
   });
   it("redraws the lines read again after a refusal, also with a row open", () => {
-    expect(redrawsDims({ ...at, refusedSinceSave: true })).toBe(true);
-    expect(redrawsDims({ ...at, forced: true })).toBe(true);
+    expect(redrawsLines({ ...at, refusedSinceSave: true })).toBe(true);
+    expect(redrawsLines({ ...at, forced: true })).toBe(true);
   });
   it("redraws with no row open, never when nothing differs", () => {
-    expect(redrawsDims({ ...at, openRows: 0 })).toBe(true);
-    expect(redrawsDims({ ...at, differs: false, refusedSinceSave: true })).toBe(false);
+    expect(redrawsLines({ ...at, openRows: 0 })).toBe(true);
+    expect(redrawsLines({ ...at, differs: false, refusedSinceSave: true })).toBe(false);
+  });
+});
+
+// A new line typed while an earlier save was on its way and was then refused: it stays under the lines read
+// again, through both redraws - the rollback to the lines from before, then the fresh ones.
+describe("a new row being typed through a refused save", () => {
+  const isEmpty = (l: CargoDimensionLine) => !l.lengthCm;
+  const [saved, typed, untouched] = [line("11"), { ...line("1"), lengthCm: "77" }, { ...line(""), lengthCm: "" }];
+  const refused = { held: "before", gone: new Set([rowKey(saved)]) };
+
+  it("is kept, and what the refused save carried, a closed row and an empty one are not", () => {
+    const rows = [saved, typed, untouched];
+    expect(keptRows(rows, { open: new Set([0, 1, 2]), gone: refused.gone, isEmpty })).toEqual([typed]);
+    expect(keptRows(rows, { open: new Set([0]), gone: refused.gone, isEmpty })).toEqual([]);
+  });
+
+  it("is kept by no other redraw: the rows are then all the server's", () => {
+    expect(keptRows([saved, typed], { open: new Set([1]), gone: undefined, isEmpty })).toEqual([]);
+  });
+
+  it("is told from the server's lines drawn since, so none of them is shown twice", () => {
+    // The rollback drew the line from before; opened meanwhile, it is not a new one.
+    const before = line("10");
+    const after = refusedAfterRedraw(refused, "before", [before]);
+    expect(keptRows([before, typed], { open: new Set([0, 1]), gone: after?.gone, isEmpty })).toEqual([typed]);
+  });
+
+  it("ends with the lines read again: the refusal is over once other lines than before it are drawn", () => {
+    expect(refusedAfterRedraw(refused, "before", [line("10")])).not.toBeNull();
+    expect(refusedAfterRedraw(refused, "read again", [line("12")])).toBeNull();
+    expect(refusedAfterRedraw(null, "before", [])).toBeNull();
   });
 });

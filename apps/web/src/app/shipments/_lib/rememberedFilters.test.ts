@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keepsToItsAddress, rememberedAfter } from "./rememberedFilters";
+import { addressesByHand, keepsToItsAddress, rememberedAfter } from "./rememberedFilters";
 import { tileHref } from "../managers/_lib/cockpitAddress";
 
 const address = (query: string) => new URLSearchParams(query);
@@ -43,5 +43,30 @@ describe("what the list remembers once the user changes a filter", () => {
     expect(rememberedAfter(on, { status: "active" }, true)).toBeNull();
     // Nor a column filter set there, the link's own ones with it.
     expect(rememberedAfter({ status: "all", filters: [{ key: "tradeDirection", value: "Import" }] }, { filters: [{ key: "tradeDirection", value: "Import" }, { key: "pol", value: "Hamburg" }] }, true)).toBeNull();
+  });
+});
+
+describe("the open list taken to another address", () => {
+  it("tells the menu's Shipments from the filters or a tile cleared by hand (SH30-0159)", () => {
+    const addresses = addressesByHand();
+    expect(addresses.ledTo("")).toBe(false);
+    addresses.wrote("/shipments/");
+    expect(addresses.ledTo("")).toBe(true);
+  });
+
+  it("tells a link, and Back to one, from a tile picked on the page", () => {
+    const addresses = addressesByHand();
+    expect(addresses.ledTo("tile=import")).toBe(false);
+    addresses.wrote("/shipments?tile=import");
+    expect(addresses.ledTo("tile=import")).toBe(true);
+  });
+
+  it("knows a search typed fast as its own, seen at each text or only at the last", () => {
+    const addresses = addressesByHand();
+    for (const q of ["A", "Al", "Alz"]) addresses.wrote(`/shipments?q=${q}`);
+    expect(addresses.ledTo("q=A")).toBe(true);
+    expect(addresses.ledTo("q=Alz")).toBe(true);
+    // Each is spent once seen: the same address reached again was not written by hand.
+    expect(addresses.ledTo("q=Al")).toBe(false);
   });
 });

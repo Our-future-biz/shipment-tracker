@@ -5,6 +5,7 @@ import { isOceanLine } from "./oceanQuote";
 import { isRailLine } from "./railQuote";
 import { tradeDirectionOf } from "./tariffQuote";
 import { computeCargo, isContainerQuote } from "./salesQuote";
+import { asksValidity } from "./statusChange";
 import type { CostLine, SalesQuoteData } from "./types";
 
 // A buying line priced from a tariff that prices by weight - rail (each container's cargo weight)
@@ -33,15 +34,32 @@ export function stampPricedFor(lines: CostLine[], indexes: Iterable<number>, dat
   return lines.map((l, i) => (at.has(i) && pricedByWeight(l) ? { ...l, pricedFor: key } : l));
 }
 
-/** Whether a line was priced from a tariff that is for one direction or both: rail and ocean (collections have none). */
+/** Whether a line was priced from a tariff that is for one direction or both: rail and ocean (collections have none, see legsForOtherDirection). */
 export const pricedByDirection = (line: CostLine): boolean => isRailLine(line) || isOceanLine(line);
 
 /** The buying lines with those at `indexes` marked as priced in the quote's Trade Direction. */
 export function stampDirection(lines: CostLine[], indexes: Iterable<number>, data: SalesQuoteData): CostLine[] {
   const at = new Set(indexes);
   const direction = tradeDirectionOf(data);
-  if (!direction) return lines;
-  return lines.map((l, i) => (at.has(i) && pricedByDirection(l) ? { ...l, pricedDirection: direction } : l));
+  return lines.map((l, i) => {
+    if (!at.has(i)) return l;
+    if (isCollectionLine(l)) return { ...l, pricedDirection: legDirectionOf(data) };
+    return direction && pricedByDirection(l) ? { ...l, pricedDirection: direction } : l;
+  });
+}
+
+// A collections tariff serves both directions, but its line is one leg: from the pickup on an export, to
+// the consignee on an import - and without a Trade Direction, as the drawer takes it (collectionRouteOf).
+const legDirectionOf = (data: SalesQuoteData): "import" | "export" => tradeDirectionOf(data) ?? "import";
+
+/**
+ * The indexes of the collections lines priced in another Trade Direction than the quote has now: a
+ * delivery to the consignee left on what is now an export (SA30-1949). Marked and warned of, not taken
+ * off and no bar to sending: a quote may well have both legs.
+ */
+export function legsForOtherDirection(data: SalesQuoteData): number[] {
+  const direction = legDirectionOf(data);
+  return (data.buyingLines ?? []).flatMap((l, i) => (isCollectionLine(l) && l.pricedDirection !== undefined && l.pricedDirection !== direction ? [i] : []));
 }
 
 /**
@@ -92,12 +110,24 @@ export function rechecked(before: readonly CostLine[], after: CostLine[], data: 
 
 /**
  * `patch` (what opening the quote puts right) with the rates priced by weight before the weight was
- * remembered taken as priced for the weight the quote has now, so a later change of it marks them.
+ * remembered taken as priced for the weight the quote has now, so a later change of it marks them - and
+ * the collections lines from before their direction was remembered as priced in the direction their
+ * description names (collectionDescription), else in the quote's.
  */
 export function withPricedForNow(data: SalesQuoteData, patch: Partial<SalesQuoteData>): Partial<SalesQuoteData> {
   const lines = patch.buyingLines ?? data.buyingLines ?? [];
   const unknown = lines.flatMap((l, i) => (pricedByWeight(l) && l.pricedFor === undefined ? [i] : []));
-  return unknown.length ? { ...patch, buyingLines: stampPricedFor(lines, unknown, { ...data, ...patch }) } : patch;
+  const legs = lines.flatMap((l, i) => (isCollectionLine(l) && l.pricedDirection === undefined ? [i] : []));
+  if (!unknown.length && !legs.length) return patch;
+  const now = { ...data, ...patch };
+  const stamped = stampDirection(stampPricedFor(lines, unknown, now), legs, now);
+  return { ...patch, buyingLines: stamped.map((l, i) => (legs.includes(i) ? { ...l, pricedDirection: describedLeg(l) ?? l.pricedDirection } : l)) };
+}
+
+// The leg a collections line says it is: "Delivery Dobrovíz → Brno" is an import's.
+function describedLeg(line: CostLine): "import" | "export" | null {
+  if (/^Delivery /.test(line.description ?? "")) return "import";
+  return /^Collection /.test(line.description ?? "") ? "export" : null;
 }
 
 // A buying line priced from a tariff (ocean, rail, collections) keeps the tariff's last valid day
@@ -135,9 +165,8 @@ export function tariffValidityWarning(data: Pick<SalesQuoteData, "buyingLines">,
 export const TARIFF_VALIDITY_ADVICE = "Set an earlier Valid until under Shipping terms, or pick a tariff valid longer under Tariffs available. The quote can still be sent.";
 
 /**
- * The same for a quote sent with no Valid until at all, as "Mark as sent" in the email dialog sends
- * one (it names no date, the status menu and Export & close ask for one): its price holds with no end,
- * past a tariff its buying was priced from. Null when no line keeps a tariff's day.
+ * The same for a quote e-mailed with no Valid until at all (marking it as sent asks for one, the
+ * e-mail may go before that): its price holds with no end, past a tariff its buying was priced from. Null when no line keeps a tariff's day.
  */
 export function noValidityWarning(data: Pick<SalesQuoteData, "buyingLines">): string | null {
   const earliest = earliestTariffValidity(data);
@@ -147,24 +176,25 @@ export function noValidityWarning(data: Pick<SalesQuoteData, "buyingLines">): st
 }
 
 /** What to do about a quote sent with no Valid until, after its warning. */
-export const NO_VALIDITY_ADVICE = "Set a Valid until under Shipping terms, or pick a tariff valid longer under Tariffs available. The quote can still be sent.";
+export const NO_VALIDITY_ADVICE = "Set a Valid until under Shipping terms, or pick a tariff valid longer under Tariffs available. The e-mail can still go; marking the quote as sent asks for the date.";
 
 /**
  * The quotes of a bulk move to Ready to Send or Quoted on the Quotes list whose price holds longer
  * than a tariff their buying was priced from, by quote number. The list's bulk status change is a
  * way to send a quote too, so it is warned of as the quote page's status menu is (mock council M4).
- * A bulk move keeps each quote's Valid until (server validityOnSending): one with none goes to
- * Quoted with none, past its tariff, as "Mark as sent" sends it. A decided quote is left out - the
+ * A bulk move keeps each quote's Valid until while it holds (server validityOnSending); one without
+ * goes to Quoted with the date `chosen` in the confirmation. A decided quote is left out - the
  * server refuses the move anyway.
  */
 export function bulkValidityWarnings(
   status: string,
   quotes: readonly { quoteNumber: string; status: string; validUntil: string | null; data: Pick<SalesQuoteData, "buyingLines"> }[],
+  chosen: { validUntil: string; today: string },
 ): string[] {
   if (status !== "ready_to_send" && status !== "quoted") return [];
   return quotes
     .filter((q) => !["won", "lost", "replaced"].includes(q.status))
-    .filter((q) => (q.validUntil ? tariffValidityWarning(q.data, q.validUntil) : status === "quoted" && noValidityWarning(q.data)))
+    .filter((q) => tariffValidityWarning(q.data, status === "quoted" && asksValidity(q.validUntil, chosen.today) ? chosen.validUntil : q.validUntil))
     .map((q) => q.quoteNumber);
 }
 

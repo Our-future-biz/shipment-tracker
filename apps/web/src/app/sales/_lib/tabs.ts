@@ -7,6 +7,8 @@ export interface SalesNavItem {
   // Shown only to those the server lets manage Sales (useSalesPermissions). Sales keeps its role
   // rules on the server, so this is its answer and not a list of roles.
   managersOnly?: boolean;
+  // Shown only to those the server shows Job Profit (its answer too): managers, and Sales with their own jobs.
+  jobProfitOnly?: boolean;
   // Set apart from the items above it by a thin line.
   divided?: boolean;
   // One line on what the page is for, on its section's overview (SectionOverview).
@@ -25,7 +27,7 @@ export const SALES_PAGES = {
   pipeline: { label: "Pipeline", path: "/sales/pipeline", description: "The quotes by stage, for the period you choose." },
   report: { label: "Sales Report", path: "/sales/report", description: "Quotes and results, counted by person and period." },
   // Job profit in CZK at the month's ČNB average; the page keeps the old Shipment Reports address.
-  jobProfit: { label: "Job Profit", path: "/sales/shipments", description: "Each job's profit in CZK, at the month's ČNB average rate." },
+  jobProfit: { label: "Job Profit", path: "/sales/shipments", jobProfitOnly: true, description: "Each job's profit in CZK, at the month's ČNB average rate." },
   // The managers' pages, set apart by one line: what the team needs from a manager today
   // (Council Outlay 6), then the settings all of Sales shares - not daily work. Only managers and
   // admins see them and open them (the pages say so to anybody else).

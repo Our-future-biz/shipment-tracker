@@ -2,6 +2,8 @@ import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { isAdminLevel } from "../../../lib/rbac";
 import { auth, shipments } from "~encore/clients";
+import { assertMaxChars } from "../../../lib/textLength";
+import { withSuperadminNames } from "../../../lib/superadminNames";
 import { cnbRateRepository } from "../repositories/cnbRate.repository";
 import { cnbImportRunRepository } from "../repositories/cnbImportRun.repository";
 import { roeSettingRepository } from "../repositories/roeSetting.repository";
@@ -22,7 +24,7 @@ const DEFAULT_CURRENCIES = ["EUR", "USD", "CZK"];
 export const DEFAULT_ROE_PCT = 100;
 
 // Display names by user id; a lookup failure must not fail the read.
-async function userNames(): Promise<Map<string, string>> {
+async function companyNames(): Promise<Map<string, string>> {
   try {
     const { users } = await auth.usersList();
     return new Map(users.map((u) => [u.id, u.displayName || u.email || ""]));
@@ -30,6 +32,12 @@ async function userNames(): Promise<Map<string, string>> {
     log.warn("fx: user names unavailable, showing changes without names", { error: err instanceof Error ? err.message : String(err) });
     return new Map();
   }
+}
+
+/** The company's ROE history with the names of who set it (a superadmin working as the company too). */
+async function roeHistoryWithNames(companyId: string): Promise<[RoeSettingRecord[], Map<string, string>]> {
+  const [history, names] = await Promise.all([roeSettingRepository.history(companyId), companyNames()]);
+  return [history, await withSuperadminNames(names, history.map((h) => h.changedBy))];
 }
 
 function roeInfo(row: RoeSettingRecord | null, names: Map<string, string>): RoeInfo {
@@ -111,9 +119,8 @@ export const fxRatesService = {
     const { currencies: chosen, base: baseArg = "CZK" } = choice ?? (await savedChoice());
     const today = pragueToday();
     const month = today.slice(0, 7);
-    const [history, names, sync, alerts, allCurrencies] = await Promise.all([
-      roeSettingRepository.history(companyId),
-      userNames(),
+    const [[history, names], sync, alerts, allCurrencies] = await Promise.all([
+      roeHistoryWithNames(companyId),
       syncStatus(),
       openAlerts(),
       cnbRateRepository.currencies(),
@@ -210,7 +217,7 @@ export const fxRatesService = {
 
   async roeHistory(companyId: string): Promise<RoeChange[]> {
     const today = pragueToday();
-    const [history, names] = await Promise.all([roeSettingRepository.history(companyId), userNames()]);
+    const [history, names] = await roeHistoryWithNames(companyId);
     const inForce = history.find((h) => h.effectiveFrom <= today) ?? null;
     return history.map((h) => toChange(h, names, inForce, today));
   },
@@ -222,6 +229,7 @@ export const fxRatesService = {
     if (!isIsoDate(input.effectiveFrom)) throw APIError.invalidArgument("Effective from must be a real date (YYYY-MM-DD)");
     const note = input.note.trim();
     if (!note) throw APIError.invalidArgument("Add a note saying why the % changes");
+    assertMaxChars(note, 500, "The note");
     // Backdating is allowed (the page asks the admin to confirm it): it changes the % that
     // drafts and previews of past dates use, so it is logged.
     const today = pragueToday();

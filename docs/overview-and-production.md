@@ -214,11 +214,11 @@ flowchart LR
 | Warehouse position | `WCZ…` |
 | Internal statement (trucking) | `ICZ…` |
 
-### Scheduled jobs (17, all times UTC)
+### Scheduled jobs (19, all times UTC)
 
 | Job | Every | Does |
 |---|---|---|
-| `shipments-event-outbox`, `shipments-push-outbox`, `quotes-event-outbox`, `trucking-shipment-outbox`, `warehouse-shipment-outbox`, `invoicing-followups` | 1 min | Deliver the outboxes. In-process timers also run them, and `SKIP LOCKED` keeps the timer and the cron apart. |
+| `shipments-event-outbox`, `shipments-push-outbox`, `quotes-event-outbox`, `customers-event-outbox`, `trucking-shipment-outbox`, `warehouse-shipment-outbox`, `invoicing-followups` | 1 min | Deliver the outboxes. In-process timers also run them, and `SKIP LOCKED` keeps the timer and the cron apart. |
 | `warehouse-customs-follow` | 5 min | Pulls customs status from shipments. |
 | `shipments-absence-cover` | 15 min | Sets and clears Holiday Cover from absences. |
 | `fx-cnb-import` | 13:00–15:30 on weekdays | ČNB fixing. It alerts admins if the fixing is still missing after 16:00 Prague time. |

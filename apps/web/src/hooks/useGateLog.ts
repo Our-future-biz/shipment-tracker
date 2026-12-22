@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiErrorMessage } from "@/lib/api";
 import { APIError, ErrCode, type controllers, type interfaces } from "@/lib/api/client";
 import { useFilePreview } from "./useFilePreview";
 import { gateKeys, handoversForMeKey, invalidateAfterGateEvent, invalidateGateRow, warehouseRecordKeys, sectionKeys, waiverKeys } from "./warehouseKeys";
@@ -36,7 +36,15 @@ export const useGateLog = ({ archived = false, all = false, enabled = true }: { 
     enabled,
   });
   // isError: a failed read must not read as "no movements".
-  return { movements: query.data?.movements ?? [], isLoading: query.isLoading, isError: query.isError, unread: listUnread(query) };
+  return {
+    movements: query.data?.movements ?? [],
+    isLoading: query.isLoading,
+    isError: query.isError,
+    unread: listUnread(query),
+    /** Why the movements could not be read, while none are known. */
+    loadError: query.isLoadingError ? apiErrorMessage(query.error) : null,
+    reload: () => void query.refetch(),
+  };
 };
 
 /** Reads the Gate Log lists on screen again (a scan while they could not be read). */

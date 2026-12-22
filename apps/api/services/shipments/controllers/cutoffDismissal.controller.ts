@@ -14,8 +14,8 @@ interface CutoffDismissRequest {
   shipmentId: string;
   /** closingDate | vgmClosing | siClosing | amsDeadline | isfDeadline */
   cutoff: string & MaxLen<20>;
-  /** Why it is settled (at least 3 characters). */
-  reason: string & MaxLen<500>;
+  /** Why it is settled (3 to 500 characters, the service says so: MaxLen counts bytes, and a Czech letter takes two). */
+  reason: string & MaxLen<2000>;
 }
 
 // Only a cut-off that is missed or overdue right now. A second click answers the dismissal that stands.

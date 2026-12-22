@@ -15,6 +15,7 @@ import { shipmentCommentRepository } from "../repositories/shipmentComment.repos
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import type { ShipmentCommentRecord } from "../schemas/shipmentComment.schema";
 import { nameOf, userNames } from "../../../lib/userNames";
+import { withSuperadminNames } from "../../../lib/superadminNames";
 import { attachmentContentUrl } from "../lib/contentToken";
 import { customsOfficeRequestNotice, documentChangeNotice } from "../lib/customsOfficeNotice";
 import { canManageDocuments } from "../lib/documentRules";
@@ -64,7 +65,8 @@ class CommentService {
       shipmentCommentRepository.lastReadByOthers(companyId, userId, shipmentId),
       userNames(),
     ]);
-    return comments.map((c) => this.toItem(c, files, othersReadAt, names, userId));
+    const everybody = await withSuperadminNames(names, comments.map((c) => c.authorId));
+    return comments.map((c) => this.toItem(c, files, othersReadAt, everybody, userId));
   }
 
   // The API shape of a message: its author by name, the e-mail for a user with none (user council x4,
@@ -110,11 +112,12 @@ class CommentService {
   // The bell's mentions: unread ones, and read ones written in the last READ_MENTION_KEEP_DAYS days.
   async unreadMentions(companyId: string, userId: string): Promise<CommentMentionItem[]> {
     const [rows, names] = await Promise.all([shipmentCommentRepository.unreadMentions(companyId, userId, READ_MENTION_KEEP_DAYS), userNames()]);
+    const everybody = await withSuperadminNames(names, rows.map((r) => r.authorId));
     return rows.map((r) => ({
       id: r.id,
       shipmentId: r.shipmentId,
       jobNumber: r.jobNumber ?? "",
-      authorName: names.get(r.authorId) ?? "",
+      authorName: everybody.get(r.authorId) ?? "",
       message: r.message,
       createdAt: iso(r.createdAt),
       unread: !r.readAt || r.createdAt > r.readAt,
@@ -139,7 +142,7 @@ class CommentService {
     });
     await shipmentAttachmentRepository.linkToComment(input.attachmentIds, comment.id, shipmentId, companyId);
     const files = await shipmentAttachmentRepository.listChatFilesByShipmentId(shipmentId, companyId);
-    return this.toItem(comment, files, null, colleagues, authorId);
+    return this.toItem(comment, files, null, await withSuperadminNames(colleagues, [authorId]), authorId);
   }
 
   // The company's users by id, for a message that tags somebody: they decide who is tagged, so when

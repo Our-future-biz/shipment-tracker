@@ -3,6 +3,7 @@ import type { TrackingBellNotice } from "../interfaces/interfaces";
 import { BELL_DATE_FIELDS, datesMovedNotices, notToldNotices, proposedNotices } from "../lib/trackingBell";
 import { BELL_KEEP_DAYS, BELL_READ_KEEP_DAYS } from "../lib/trackingThresholds";
 import { userNames } from "../../../lib/userNames";
+import { withSuperadminNames } from "../../../lib/superadminNames";
 import { trackingBellRepository } from "../repositories/trackingBell.repository";
 import { shipmentService } from "./shipment.service";
 
@@ -23,11 +24,12 @@ class TrackingBellService {
       // user's own e-mail above stays an e-mail: it finds their shipments.
       userNames(),
     ]);
-    const [toldShipments, lastChange] = await Promise.all([
+    const [everybody, toldShipments, lastChange] = await Promise.all([
+      withSuperadminNames(names, moved.map((m) => m.userId)),
       trackingBellRepository.toldShipments(companyId, [...new Set(moved.map((m) => m.shipmentId))]),
       trackingBellRepository.lastChanges(companyId, told.map((t) => t.shipmentId), BELL_DATE_FIELDS),
     ]);
-    return [...datesMovedNotices(moved, names, toldShipments), ...proposedNotices(proposed), ...notToldNotices(told, lastChange)]
+    return [...datesMovedNotices(moved, everybody, toldShipments), ...proposedNotices(proposed), ...notToldNotices(told, lastChange)]
       .sort((a, b) => b.at.localeCompare(a.at))
       .slice(0, SHOWN);
   }

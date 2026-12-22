@@ -9,9 +9,9 @@ interface ScreeningRecordRequest {
   /** "clear", "possible_match" or "match". */
   result: string & MaxLen<20>;
   /** The lists it was checked against: "EU, UN, OFAC". */
-  lists: string & MaxLen<200>;
+  lists: string & MaxLen<800>; // bytes; the service counts the characters
   /** Who or what matched; why it is clear after a match. */
-  note?: string & MaxLen<500>;
+  note?: string & MaxLen<2000>; // bytes; the service counts the characters
 }
 
 // Records a sanctions screening of the company (Owl Council 2, C9): everyone may; setting a company

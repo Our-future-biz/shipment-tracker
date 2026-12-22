@@ -34,7 +34,7 @@ interface IssueRequest {
   shipmentId: string;
   customerId?: string;
   duzp?: string;
-  note?: string & MaxLen<1000>;
+  note?: string & MaxLen<4000>; // bytes; the service counts the characters
   /** Sent again on retry / double click: returns the invoice already issued instead of a second one */
   idempotencyKey?: string & MaxLen<200>;
   /** The total with VAT the user confirmed (the preview's gross): an invoice that would come to another one is refused */
@@ -85,7 +85,7 @@ export const invoiceDocGet = api(
 interface CreditRequest {
   invoiceId: string;
   /** Why the invoice is reversed (printed on the credit note) */
-  reason: string & MinLen<1> & MaxLen<500>;
+  reason: string & MinLen<1> & MaxLen<2000>; // bytes; the service counts the characters
   idempotencyKey?: string & MaxLen<200>;
 }
 

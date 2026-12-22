@@ -23,6 +23,7 @@ import type { MasterJobDocumentRecord } from "../schemas/masterJobDocument.schem
 import { masterJobDocumentBucket } from "../storage/masterJobDocumentBucket";
 import { canManageDocuments } from "../lib/documentRules";
 import { userNames } from "../../../lib/userNames";
+import { withSuperadminNames } from "../../../lib/superadminNames";
 import { companyOfMasterJobDocumentToken, masterJobDocumentContentUrl } from "../lib/contentToken";
 import { iso } from "../../../lib/db/serialize";
 import { isUuid } from "../../../lib/uuid";
@@ -68,7 +69,8 @@ class MasterJobDocumentService {
       masterJobDocumentRepository.listByMasterJobId(masterJobId, companyId),
       userNames(),
     ]);
-    return rows.map((r) => toItem(r, names));
+    const everybody = await withSuperadminNames(names, rows.map((r) => r.uploadedById));
+    return rows.map((r) => toItem(r, everybody));
   }
 
   /** Stores the bytes, then the record; when the record can't be written, the stored bytes go again. */
@@ -92,7 +94,7 @@ class MasterJobDocumentService {
         documentType,
         uploadedById,
       });
-      return toItem(row, await userNames());
+      return toItem(row, await withSuperadminNames(await userNames(), [row.uploadedById]));
     } catch (err) {
       await masterJobDocumentBucket
         .remove(storageKey)

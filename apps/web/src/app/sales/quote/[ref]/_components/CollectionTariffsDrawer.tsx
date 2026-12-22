@@ -184,7 +184,7 @@ export const CollectionTariffsDrawer = ({ open, quote, hubs, quoteCurrency, toQu
       answered={!!result}
       summary={summary}
     >
-      {offers.length > 0 && <Table<CollectionOffer> size="small" rowKey="versionId" columns={columns} dataSource={offers} pagination={false} />}
+      {offers.length > 0 && <Table<CollectionOffer> size="small" rowKey="versionId" columns={columns} dataSource={offers} pagination={false} scroll={{ x: 900 }} />}
     </TariffOffersDrawer>
   );
 };

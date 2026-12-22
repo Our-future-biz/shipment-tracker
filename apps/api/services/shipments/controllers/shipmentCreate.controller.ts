@@ -28,7 +28,8 @@ interface ShipmentCreateRequest {
   loadType?: string;
   status?: string;
   /** Why the job is cancelled: required when it is created as "Cancelled Shipment" ("Say why the shipment is cancelled"); stored trimmed. */
-  cancelReason?: string & MaxLen<1000>;
+  // MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's.
+  cancelReason?: string & MaxLen<4000>;
   customsStatus?: string;
   vessel?: string;
   voyage?: string;

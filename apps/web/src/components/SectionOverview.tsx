@@ -3,6 +3,7 @@
 import { Fragment } from "react";
 import Link from "next/link";
 import { CaretRightIcon } from "@phosphor-icons/react";
+import { navPageShown } from "@/lib/navPage";
 import { navSection } from "@/components/AppSidebar";
 import { useSalesPermissions } from "@/hooks/useSalesPermissions";
 import { CARD, HINT, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
@@ -11,12 +12,12 @@ import { CARD, HINT, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 // section's pages as the menu unfolds them, each with a line on what it is for, to pick from.
 export function SectionOverview({ path }: { path: string }) {
   const section = navSection(path);
-  const { canManageSales, status } = useSalesPermissions();
+  const { canManageSales, seesJobProfit, status } = useSalesPermissions();
   if (!section) return null;
-  const pages = (section.children ?? []).filter((c) => !c.managersOnly || canManageSales);
+  const pages = (section.children ?? []).filter((c) => navPageShown(c, { canManageSales, seesJobProfit }));
   // A section with managers' pages (Sales) shows its cards once it is known whether you are one, so
   // those cards don't drop in after the others; usually that answer is at hand from the menu.
-  const waiting = status === "loading" && (section.children ?? []).some((c) => c.managersOnly);
+  const waiting = status === "loading" && (section.children ?? []).some((c) => c.managersOnly || c.jobProfitOnly);
   const SectionIcon = section.icon;
   return (
     <div className="bg-slate-50 min-h-full px-8 py-6">

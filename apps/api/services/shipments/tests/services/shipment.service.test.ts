@@ -91,6 +91,7 @@ import log from "encore.dev/log";
 import { auth, customers, holidays, invoicing, quotes, trucking, warehouse } from "~encore/clients";
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import type { QuoteSyncResult } from "../../interfaces/interfaces";
+import { NOTHING_PRICED_HELD } from "../../lib/prepaymentStop";
 import { cargoDimensionRepository } from "../../repositories/cargoDimension.repository";
 import { cargoItemRepository } from "../../repositories/cargoItem.repository";
 import { commercialInvoiceRepository } from "../../repositories/commercialInvoice.repository";
@@ -147,6 +148,7 @@ const row = (over: Record<string, unknown> = {}) =>
     customerId: null,
     masterJobId: null,
     customsStatus: "",
+    mrn: "",
     createdAt: new Date("2026-10-13T10:00:00Z"),
     updatedAt: new Date("2026-10-13T10:00:00Z"),
     deletedAt: null,
@@ -497,6 +499,32 @@ describe("create from a quote", () => {
     expect(repository.createFromQuote).not.toHaveBeenCalled();
   });
 
+  it("says a manager declined the quote's customer, before the customer is looked up as unknown (mock test 0577)", async () => {
+    salesQuoteGet.mockResolvedValueOnce(quote({ status: "draft", sendBlocked: "A manager declined ACME s.r.o. (Not a customer) — choose another customer" }));
+    vi.mocked(customers.customerGet).mockRejectedValue(APIError.notFound("Customer not found"));
+    await expect(shipmentService.create(COMPANY, { fromQuoteNumber: REF, customerId: "946e01e8-a4ed-4aa7-932b-2c5d5e991c30" } as never, USER)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: `${REF} - A manager declined ACME s.r.o. (Not a customer) — choose another customer`,
+    });
+    expect(repository.createFromQuote).not.toHaveBeenCalled();
+  });
+
+  it("refuses a Won revision whose margin waits for approval, as its e-mail does; an old Won quote below today's floor still works (SA30-2448)", async () => {
+    const below = { sendBlocked: "The margin of 1,200 CZK (12.2 %) is below the Sea LCL floor of 15 % / 1,000 CZK. A manager must approve it before the quote is sent.", roadMargin: { needsApproval: true } };
+    salesQuoteGet.mockResolvedValueOnce(quote({ ...below, data: { wonRevisionOf: REF } }));
+    await expect(fromQuote()).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: `${REF} - The margin of 1,200 CZK (12.2 %) is below the Sea LCL floor of 15 % / 1,000 CZK. A manager must approve it before the shipment is created.`,
+    });
+    expect(repository.createFromQuote).not.toHaveBeenCalled();
+    // Approved, or a Won quote that is no revision: created.
+    salesQuoteGet.mockResolvedValueOnce(quote({ data: { wonRevisionOf: REF }, roadMargin: { needsApproval: false } }));
+    await fromQuote();
+    salesQuoteGet.mockResolvedValueOnce(quote({ sendBlocked: null, roadMargin: { needsApproval: true } }));
+    await fromQuote();
+    expect(repository.createFromQuote).toHaveBeenCalledTimes(2);
+  });
+
   it("refuses a second shipment from the same quote with a conflict that names the first - and does nothing else", async () => {
     repository.createFromQuote.mockResolvedValue({ existing: { id: "shipment-0", jobNumber: "CZ00000100" } });
     await expect(fromQuote()).rejects.toMatchObject({
@@ -702,6 +730,11 @@ describe("Created by", () => {
     );
     await shipmentService.create(COMPANY, {} as never, ROOT);
     expect(repository.createWithJobNumber.mock.calls[0]![1].createdBy).toBe("root@platform.cz");
+    // Handled By names them too, as New Shipment sends it (mock test 0413) - nobody else outside the company.
+    await shipmentService.create(COMPANY, { personInCharge: "root@platform.cz" } as never, ROOT, { creatorRole: "superadmin" });
+    expect(repository.createWithJobNumber.mock.calls[1]![1]).toMatchObject({ personInCharge: "root@platform.cz", createdBy: "root@platform.cz" });
+    await expect(shipmentService.create(COMPANY, { personInCharge: "other@platform.cz" } as never, ROOT, { creatorRole: "superadmin" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(shipmentService.create(COMPANY, { personInCharge: "root@platform.cz" } as never, USER, { creatorRole: "manager" })).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
   it("takes the e-mail from the users list when the lookup fails, and never writes a display name", async () => {
@@ -1123,6 +1156,23 @@ describe("what a change is worth on the Tracking tab", () => {
     expect(events.add).not.toHaveBeenCalled();
   });
 
+  it("adds the MRN corrected on the day it was issued, once (mock test 3628)", async () => {
+    stored.set(SHIPMENT, row({ tradeDirection: "Import", mrn: "26CZ1234567890ABC1" }));
+    events.findSameDay.mockResolvedValue({ id: "e1", note: "26CZ1234567890ABC1" } as never);
+    await update({ mrn: "26CZ1234567890ABC2" }, "admin");
+    expect(events.add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "mrn_issued", note: "26CZ1234567890ABC2" }), TX);
+  });
+
+  it("adds it also when the first one was cleared before, and not for the same number typed back", async () => {
+    stored.set(SHIPMENT, row({ tradeDirection: "Import", mrn: "" }));
+    events.findSameDay.mockResolvedValue({ id: "e1", note: "26CZ1234567890ABC1" } as never);
+    await update({ mrn: "26CZ1234567890ABC1" }, "admin");
+    expect(events.add).not.toHaveBeenCalled();
+    stored.set(SHIPMENT, row({ tradeDirection: "Import", mrn: "" }));
+    await update({ mrn: "26CZ1234567890ABC2" }, "admin");
+    expect(events.add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "mrn_issued", note: "26CZ1234567890ABC2" }), TX);
+  });
+
   it("closes the exceptions the fact ends", async () => {
     await update({ actualArrival: "2026-11-05" }, "admin");
     expect(events.resolveOpen).toHaveBeenCalledWith(SHIPMENT, COMPANY, ["delayed", "rolled"], USER, TX);
@@ -1164,6 +1214,21 @@ describe("what a change is worth on the Tracking tab", () => {
     await update({ actualDeliveryDate: "2026-11-05" });
     expect(vi.mocked(shipmentTaskRepository.upsert)).toHaveBeenCalledWith(SHIPMENT, COMPANY, "imp_delivered", true, USER, TX);
     expect(events.add).toHaveBeenCalledWith(expect.objectContaining({ kind: "delivered", source: "trucking" }), TX);
+  });
+});
+
+describe("the customs status changed by hand", () => {
+  it("is in the history from the status the card showed, not from the empty one stored (mock test 5738)", async () => {
+    stored.set(SHIPMENT, row({ tradeDirection: "Import" }));
+    vi.mocked(shipmentAttachmentRepository.documentTypesByShipmentIds).mockResolvedValue([
+      { shipmentId: SHIPMENT, documentType: "Invoice", customsStatus: "approved" },
+      { shipmentId: SHIPMENT, documentType: "Packing list", customsStatus: "approved" },
+    ] as never);
+    const shown = (await shipmentService.getById(SHIPMENT, COMPANY))!.customsStatus;
+    expect(shown).not.toBe("");
+    await shipmentService.update(SHIPMENT, COMPANY, { customsStatus: "Customs Cleared/Released" } as never, USER, "admin");
+    const line = vi.mocked(shipmentAuditRepository.create).mock.calls.map(([entry]) => entry).find((entry) => entry.field === "customsStatus");
+    expect(line).toMatchObject({ oldValue: shown, newValue: "Customs Cleared/Released" });
   });
 });
 
@@ -1719,10 +1784,20 @@ describe("linkQuote", () => {
     expect(links.syncReference).toHaveBeenCalledWith(COMPANY, REF, {});
   });
 
+  it("says that nobody asked when the shipment's page repairs the link by itself (SA30-4762)", async () => {
+    stored.set(SHIPMENT, row({ salesNumber: REF }));
+    links.syncReference.mockResolvedValue(synced());
+    await shipmentService.linkQuote(SHIPMENT, USER_ACTOR, false, true);
+    expect(links.syncReference).toHaveBeenCalledWith(COMPANY, REF, { automatic: true });
+  });
+
   it("with markWon says that the shipment was created from the quote - when the server made it from that quote", async () => {
     stored.set(SHIPMENT, row({ salesNumber: REF, createdFromQuote: true }));
     await shipmentService.linkQuote(SHIPMENT, USER_ACTOR, true);
     expect(links.syncReference).toHaveBeenCalledWith(COMPANY, REF, { wonByShipmentId: SHIPMENT });
+    // Who made it Won is recorded, whatever the request says of itself.
+    await shipmentService.linkQuote(SHIPMENT, USER_ACTOR, true, true);
+    expect(links.syncReference).toHaveBeenLastCalledWith(COMPANY, REF, { wonByShipmentId: SHIPMENT });
   });
 
   it("links without marking Won when a plain user names a quote the shipment was not created from", async () => {
@@ -1795,7 +1870,7 @@ describe("moveQuoteReference", () => {
       { id: "s-1", jobNumber: "CZ00000101" },
       { id: "s-2", jobNumber: "CZ00000102" },
     ]);
-    await expect(shipmentService.moveQuoteReference(COMPANY, USER, REF, `${REF}-R1`)).resolves.toEqual(["CZ00000101", "CZ00000102"]);
+    await expect(shipmentService.moveQuoteReference(COMPANY, USER, REF, `${REF}-R1`)).resolves.toEqual({ moved: ["CZ00000101", "CZ00000102"], invoiced: [] });
     // Each in its write turn, only while it still names the quote; the history line in the same transaction.
     expect(repository.moveSalesNumber).toHaveBeenCalledWith(TX, "s-1", COMPANY, REF, `${REF}-R1`);
     expect(repository.moveSalesNumber).toHaveBeenCalledWith(TX, "s-2", COMPANY, REF, `${REF}-R1`);
@@ -1810,7 +1885,7 @@ describe("moveQuoteReference", () => {
     ]);
     // s-1 was moved to another quote by hand between the read and its turn.
     repository.moveSalesNumber.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    await expect(shipmentService.moveQuoteReference(COMPANY, USER, REF, `${REF}-R1`)).resolves.toEqual(["CZ00000102"]);
+    await expect(shipmentService.moveQuoteReference(COMPANY, USER, REF, `${REF}-R1`)).resolves.toEqual({ moved: ["CZ00000102"], invoiced: [] });
     expect(vi.mocked(shipmentAuditRepository.create)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(shipmentAuditRepository.create)).toHaveBeenCalledWith(expect.objectContaining({ shipmentId: "s-2" }), TX);
   });
@@ -1820,7 +1895,7 @@ describe("moveQuoteReference", () => {
       { id: "s-1", jobNumber: "CZ00000101", invoicingStatus: "Invoiced" },
       { id: "s-2", jobNumber: "CZ00000102", invoicingStatus: "Not Invoiced" },
     ]);
-    await expect(shipmentService.moveQuoteReference(COMPANY, USER, REF, `${REF}-R1`)).resolves.toEqual(["CZ00000102"]);
+    await expect(shipmentService.moveQuoteReference(COMPANY, USER, REF, `${REF}-R1`)).resolves.toEqual({ moved: ["CZ00000102"], invoiced: ["CZ00000101"] });
     expect(repository.moveSalesNumber).toHaveBeenCalledTimes(1);
     expect(repository.moveSalesNumber).toHaveBeenCalledWith(TX, "s-2", COMPANY, REF, `${REF}-R1`);
   });
@@ -1831,14 +1906,21 @@ describe("moveQuoteReference", () => {
       { id: "s-2", jobNumber: "CZ00000102", invoicingStatus: "Not Invoiced" },
     ]);
     vi.mocked(invoicing.openInvoiceCount).mockImplementation(async ({ shipmentId }) => ({ count: shipmentId === "s-1" ? 1 : 0 }));
-    await expect(shipmentService.moveQuoteReference(COMPANY, USER, REF, `${REF}-R1`)).resolves.toEqual(["CZ00000102"]);
+    await expect(shipmentService.moveQuoteReference(COMPANY, USER, REF, `${REF}-R1`)).resolves.toEqual({ moved: ["CZ00000102"], invoiced: ["CZ00000101"] });
     expect(repository.moveSalesNumber).toHaveBeenCalledTimes(1);
     expect(repository.moveSalesNumber).toHaveBeenCalledWith(TX, "s-2", COMPANY, REF, `${REF}-R1`);
   });
 
+  it("moves nothing when the only shipment is invoiced, and tells both quotes: the revision has no shipment (SA30-3084)", async () => {
+    repository.liveBySalesNumber.mockResolvedValue([{ id: "s-1", jobNumber: "CZ00000101", invoicingStatus: "Invoiced" }]);
+    await expect(shipmentService.moveQuoteReference(COMPANY, USER, REF, `${REF}-R1`)).resolves.toEqual({ moved: [], invoiced: ["CZ00000101"] });
+    expect(repository.moveSalesNumber).not.toHaveBeenCalled();
+    expect(links.syncReference.mock.calls.map((c) => c[1])).toEqual([`${REF}-R1`, REF]);
+  });
+
   it("moves nothing and tells nobody when no shipment names the quote", async () => {
     repository.liveBySalesNumber.mockResolvedValue([]);
-    await expect(shipmentService.moveQuoteReference(COMPANY, USER, REF, `${REF}-R1`)).resolves.toEqual([]);
+    await expect(shipmentService.moveQuoteReference(COMPANY, USER, REF, `${REF}-R1`)).resolves.toEqual({ moved: [], invoiced: [] });
     expect(repository.moveSalesNumber).not.toHaveBeenCalled();
     expect(links.syncReference).not.toHaveBeenCalled();
   });
@@ -2675,6 +2757,13 @@ describe("who may change a shipment's details", () => {
     await expect(asRole({ invoicingStatus: "Billing" }, "user")).resolves.toBeTruthy();
   });
 
+  it("takes Delivery Notes of 500 Czech letters and a Delivery Phone of 50, and says so for longer ones (mock test 0904)", async () => {
+    named("");
+    await expect(asRole({ deliveryNotes: "ř".repeat(500), deliveryPhone: "ř".repeat(50) }, "user")).resolves.toBeTruthy();
+    await expect(asRole({ deliveryNotes: "a".repeat(501) }, "user")).rejects.toThrow("The Delivery Notes text is too long (at most 500 characters)");
+    await expect(asRole({ deliveryPhone: "1".repeat(51) }, "user")).rejects.toThrow("The Delivery Phone is too long (at most 50 characters)");
+  });
+
   it("refuses an edit that mixes a department's field with a detail", async () => {
     named(MARTIN.email);
     await expect(asRole({ mrn: "26CZ1", vessel: "SEASPAN" }, "user")).rejects.toThrow(REFUSAL);
@@ -3102,17 +3191,38 @@ describe("the prepayment stop", () => {
   });
 
   it("says why the stop refuses a user's release right now - what a request to a manager is asked against - and null for a job it does not hold", async () => {
-    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "house_bol")).resolves.toBeNull();
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "house_bol", null)).resolves.toBeNull();
     check.mockResolvedValue(UNPAID);
-    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "house_bol")).resolves.toBe(
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "house_bol", null)).resolves.toBe(
       "The House BoL can't be released: the job is on prepayment and not paid - FV2026-0012 (1,200.00 EUR left to pay). A manager can release it with a reason",
     );
-    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "warehouse_released")).resolves.toContain("Warehouse Released can't be set");
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "warehouse_released", null)).resolves.toContain("Warehouse Released can't be set");
     // Invoicing can't be asked: a user is refused then too, so a manager may be asked.
     check.mockRejectedValue(new Error("timeout"));
-    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "house_bol")).resolves.toBe(`${PAYMENT_UNCHECKED}. A manager can release it with a reason`);
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "house_bol", null)).resolves.toBe(`${PAYMENT_UNCHECKED}. A manager can release it with a reason`);
     // It only asks: nothing is written.
     nothingWritten();
+  });
+
+  it("says that a job with nothing priced is held at the gate for a customer on prepayment, so a request can be asked for it (mock test 4333)", async () => {
+    const facts = vi.fn(async () => ({ customers: [{ id: "k1", paymentTerms: "Prepayment" }] }));
+    (customers as unknown as Record<string, unknown>)._internalCustomerReceivableFacts = facts;
+    check.mockResolvedValue({ ...PAID, nothingPriced: true } as never);
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "warehouse_released", "k1")).resolves.toBe(NOTHING_PRICED_HELD);
+    // Only the gate holds it, only for such a customer; terms that can't be read hold it as the gate does.
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "house_bol", "k1")).resolves.toBeNull();
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "warehouse_released", null)).resolves.toBeNull();
+    facts.mockResolvedValue({ customers: [{ id: "k1", paymentTerms: "14 days" }] });
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "warehouse_released", "k1")).resolves.toBeNull();
+    facts.mockRejectedValue(new Error("customers is unreachable"));
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "warehouse_released", "k1")).resolves.toBe(NOTHING_PRICED_HELD);
+  });
+
+  it("takes a manager's reason of 500 Czech letters, and says so for a longer one (mock test 3792)", async () => {
+    check.mockResolvedValue(UNPAID);
+    await expect(releaseBol("manager", "ř".repeat(501))).rejects.toMatchObject({ code: "invalid_argument", message: "The reason is too long (at most 500 characters)" });
+    nothingWritten();
+    await expect(releaseBol("manager", "ř".repeat(500))).resolves.toBeTruthy();
   });
 
   describe("a release a manager approved on request (lib/releaseRequest: a pass, used once)", () => {
@@ -3760,6 +3870,63 @@ describe("a save of Cargo Details' lines from a page that started from other lin
     vi.mocked(cargoDimensionRepository.listByShipmentId).mockResolvedValue([line({ pieces: "9" })] as never);
     await save(undefined);
     expect(vi.mocked(cargoDimensionRepository.replaceForShipment).mock.calls[0]![2]).toMatchObject([{ pieces: "6" }]);
+  });
+});
+
+// Mock test 5566: the Description table of Cargo Details is held to the lines its page started from too.
+describe("a save of Cargo Details' descriptions from a page that started from other ones", () => {
+  const item = (over: Record<string, unknown> = {}) => ({ containerId: null, cargoDescription: "Shoes", hsCode: "6403", pieces: "10", packageType: "Carton(s)", grossWeight: "120", commercialInvoiceValue: "", currency: "", ...over });
+  const save = (expectedCargoItems: unknown[] | undefined) =>
+    shipmentService.update(SHIPMENT, COMPANY, { cargoItems: [item({ grossWeight: "125" })] } as never, USER, "manager", undefined, undefined, { expectedCargoItems } as never);
+
+  beforeEach(() => {
+    stored.set(SHIPMENT, row({ personInCharge: "", holidayCover: "" }));
+  });
+
+  it("is refused when a colleague changed them since, and nothing is written", async () => {
+    vi.mocked(cargoItemRepository.listByShipmentId).mockResolvedValue([item({ pieces: "12" })] as never);
+    await expect(save([item()])).rejects.toMatchObject({ code: "aborted", message: "Cargo Details changed meanwhile: they are shown again - make your change again" });
+    expect(cargoItemRepository.replaceForShipment).not.toHaveBeenCalled();
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
+    // Read in the write's turn.
+    expect(cargoItemRepository.listByShipmentId).toHaveBeenCalledWith(SHIPMENT, COMPANY, TX);
+  });
+
+  it("is saved while the shipment holds the lines it started from, and as sent when the page names none (the grid, a document reading)", async () => {
+    vi.mocked(cargoItemRepository.listByShipmentId).mockResolvedValue([item()] as never);
+    await save([item()]);
+    expect(vi.mocked(cargoItemRepository.replaceForShipment).mock.calls[0]![2]).toMatchObject([{ grossWeight: "125" }]);
+    vi.mocked(cargoItemRepository.listByShipmentId).mockResolvedValue([item({ pieces: "12" })] as never);
+    await save(undefined);
+    expect(cargoItemRepository.replaceForShipment).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a save of the commercial invoices from a window opened with other ones", () => {
+  const invoice = (over: Record<string, unknown> = {}) => ({ invoiceNumber: "INV-1", value: "100", currency: "EUR", ...over });
+  const save = (expectedCommercialInvoices: unknown[] | undefined) =>
+    shipmentService.update(SHIPMENT, COMPANY, { commercialInvoices: [invoice({ value: "150" })] } as never, USER, "manager", undefined, undefined, { expectedCommercialInvoices } as never);
+
+  beforeEach(() => {
+    stored.set(SHIPMENT, row({ personInCharge: "", holidayCover: "" }));
+  });
+
+  it("is refused when a colleague saved others since, and nothing is written", async () => {
+    vi.mocked(commercialInvoiceRepository.listByShipmentId).mockResolvedValue([invoice(), invoice({ invoiceNumber: "INV-2" })] as never);
+    await expect(save([invoice()])).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("a colleague changed them meanwhile") });
+    expect(commercialInvoiceRepository.replaceForShipment).not.toHaveBeenCalled();
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
+    expect(commercialInvoiceRepository.listByShipmentId).toHaveBeenCalledWith(SHIPMENT, COMPANY, TX);
+  });
+
+  it("is saved while the shipment holds the ones it was opened with, and as sent when none are named", async () => {
+    vi.mocked(commercialInvoiceRepository.listByShipmentId).mockResolvedValue([invoice()] as never);
+    await save([invoice()]);
+    expect(vi.mocked(commercialInvoiceRepository.replaceForShipment).mock.calls[0]![2]).toMatchObject([{ value: "150" }]);
+    vi.mocked(commercialInvoiceRepository.listByShipmentId).mockResolvedValue([invoice({ value: "120" })] as never);
+    await save(undefined);
+    expect(commercialInvoiceRepository.replaceForShipment).toHaveBeenCalledTimes(2);
+    vi.mocked(commercialInvoiceRepository.listByShipmentId).mockResolvedValue([] as never);
   });
 });
 

@@ -15,6 +15,21 @@ describe("userIdOptions", () => {
   });
 });
 
+describe("userIdOptions with who the record has now", () => {
+  const floor = { id: "u3", email: "floor@ourfuture.biz", displayName: "Floor", role: "warehouse" };
+
+  it("shows a warehouse account by e-mail, not by its id, though it is not offered (SA30-3502)", () => {
+    expect(userIdOptions([...users, floor]).map((o) => o.value)).toEqual(["u1", "u2"]);
+    expect(userIdOptions([...users, floor], { id: "u3", label: "floor@ourfuture.biz" })[0]).toEqual({ value: "u3", label: "floor@ourfuture.biz" });
+  });
+
+  it("shows one who left the company, and adds nobody twice or for nobody", () => {
+    expect(userIdOptions(users, { id: "gone", label: "gone@ourfuture.biz" }).map((o) => o.value)).toEqual(["gone", "u1", "u2"]);
+    expect(userIdOptions(users, { id: "u2", label: "martin@ourfuture.biz" })).toEqual(userIdOptions(users));
+    expect(userIdOptions(users, { id: null, label: "" })).toEqual(userIdOptions(users));
+  });
+});
+
 describe("matchesUserOption", () => {
   const [lukas] = userIdOptions(users);
 

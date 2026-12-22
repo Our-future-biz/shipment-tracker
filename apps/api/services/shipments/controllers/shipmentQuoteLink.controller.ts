@@ -10,6 +10,8 @@ interface ShipmentQuoteLinkRequest {
    * create. Taken only for a shipment the server created from that quote, or from a sales manager.
    */
   markWon?: boolean;
+  /** Nobody asked for this: the shipment's page repairs a missing link by itself, and the quote's history says "System". */
+  automatic?: boolean;
 }
 
 /**
@@ -22,6 +24,6 @@ interface ShipmentQuoteLinkRequest {
 export const shipmentQuoteLink = api(
   { expose: true, auth: true, method: "POST", path: "/shipments/:shipmentId/quote-link" },
   async (req: ShipmentQuoteLinkRequest): Promise<QuoteSyncResult> => {
-    return shipmentService.linkQuote(req.shipmentId, getAuthData()!, req.markWon === true);
+    return shipmentService.linkQuote(req.shipmentId, getAuthData()!, req.markWon === true, req.automatic === true);
   },
 );

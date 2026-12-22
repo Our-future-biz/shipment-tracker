@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Alert, Button, Drawer, Spin } from "antd";
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday, businessDateTime } from "@/lib/date";
+import { sentence } from "@/lib/sentence";
 import { useRateQuery, useTruckingSettings } from "@/hooks/useTrucking";
 import { RateResultsTable } from "@/app/trucking/_components/RateResultsTable";
 import { toRateRequest } from "@/app/trucking/_lib/rateCalculator";
@@ -83,7 +84,7 @@ export const QuoteRoadPriceDrawer = ({ open, road, customerId, previousLevel, on
             <Spin />
           </div>
         )}
-        {error && <Alert type="error" showIcon message={`Could not price it — ${apiErrorMessage(error)}.`} />}
+        {error && <Alert type="error" showIcon message={sentence(`Could not price it — ${apiErrorMessage(error)}`)} />}
         {result && (
           <>
             <div className="text-[12px] text-slate-500">

@@ -1,4 +1,5 @@
 import type { Icon } from "@phosphor-icons/react";
+import { navPageShown } from "@/lib/navPage";
 import { fold } from "@/lib/fold";
 
 /** A page of the app the main search can lead to: a sidebar item or one of its sub-pages. */
@@ -15,15 +16,15 @@ interface MenuItem {
   label: string;
   icon: Icon;
   description?: string;
-  children?: { path: string; label: string; description?: string; managersOnly?: boolean }[];
+  children?: { path: string; label: string; description?: string; managersOnly?: boolean; jobProfitOnly?: boolean }[];
 }
 
 /**
  * Every page the user's menu lists, sections first and then their pages, each once. `items` are the
  * user's own menu (visibleNavItems): what their role does not list - Shipments' Managers for anyone
- * but a manager or an admin - is not among them. Sales' managers' pages go by the server's answer.
+ * but a manager or an admin - is not among them. Sales' managers' pages and Job Profit go by the server's answer.
  */
-export function menuPages(items: MenuItem[], canManageSales: boolean): SearchPage[] {
+export function menuPages(items: MenuItem[], canManageSales: boolean, seesJobProfit = false): SearchPage[] {
   const pages: SearchPage[] = [];
   const seen = new Set<string>();
   const add = (page: SearchPage) => {
@@ -34,7 +35,7 @@ export function menuPages(items: MenuItem[], canManageSales: boolean): SearchPag
   for (const item of items) {
     add({ path: item.path, label: item.label, description: item.description ?? "", icon: item.icon });
     for (const child of item.children ?? []) {
-      if (child.managersOnly && !canManageSales) continue;
+      if (!navPageShown(child, { canManageSales, seesJobProfit })) continue;
       add({ path: child.path, label: `${item.label} › ${child.label}`, description: child.description ?? "", icon: item.icon });
     }
   }

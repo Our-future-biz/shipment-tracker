@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { navPageShown } from "@/lib/navPage";
 import {
   flyoutAfterArrival,
   navActiveChild,
@@ -271,7 +272,7 @@ describe("the menu", () => {
           if (looks.leaf(item.path, isPage) === "active") solid.push(item.label);
           continue;
         }
-        const children = item.children.filter((c) => !c.managersOnly || canManageSales);
+        const children = item.children.filter((c) => navPageShown(c, { canManageSales, seesJobProfit: canManageSales }));
         const holdsPage = navItemOwns(item, pathname);
         const current = navActiveChild(children, pathname);
         if (looks.group(item.path, holdsPage, holdsPage && !current) === "active") solid.push(item.label);

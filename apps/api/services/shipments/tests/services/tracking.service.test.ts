@@ -32,6 +32,7 @@ const events = vi.hoisted(() => ({
 }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), info: vi.fn() } }));
+vi.mock("../../../../lib/superadminNames", () => ({ withSuperadminNames: async (names: Map<string, string>) => names }));
 vi.mock("../../../../lib/userNames", () => ({ userNames: async () => new Map([["u1", "Jana Nová"]]) }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: shipments }));
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: auditRows }));
@@ -400,6 +401,7 @@ describe("closing and striking", () => {
   it("asks for a reason", async () => {
     events.getLive.mockResolvedValue(hand);
     await expect(trackingService.strike("s1", "e1", "  ", ACTOR)).rejects.toThrow("Say why");
+    await expect(trackingService.strike("s1", "e1", "ř".repeat(501), ACTOR)).rejects.toThrow("The reason is too long (at most 500 characters)");
   });
 });
 

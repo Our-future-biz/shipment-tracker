@@ -429,8 +429,8 @@ export function TermsTab() {
   }
 
   return (
-    <div className="flex gap-5 items-start">
-      <div className="w-72 shrink-0">
+    <div className="flex gap-5 items-start max-lg:flex-col">
+      <div className="w-72 shrink-0 max-lg:w-full">
         <SectionCard
           title="Templates"
           bodyClassName="p-2"
@@ -494,7 +494,7 @@ export function TermsTab() {
         </SectionCard>
       </div>
 
-      <div className="flex-1 min-w-0">
+      <div className="flex-1 min-w-0 max-lg:w-full">
         <SectionCard
           title="Template"
           extra={

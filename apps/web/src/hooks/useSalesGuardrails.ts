@@ -18,7 +18,7 @@ export const useSalesGuardrails = () => {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: salesGuardrailKeys.all, queryFn: () => api.quotes.salesGuardrailsGet() });
   const save = useMutation({
-    mutationFn: (rows: { serviceType: string; percent: number; minAmountCzk: number }[]) => api.quotes.salesGuardrailsSet({ guardrails: rows }),
+    mutationFn: (rows: { serviceType: string; percent: number; minAmountCzk: number; expectedVersion: string }[]) => api.quotes.salesGuardrailsSet({ guardrails: rows }),
     onSuccess: (data) => {
       queryClient.setQueryData(salesGuardrailKeys.all, data);
       void invalidateQuoteLists(queryClient);

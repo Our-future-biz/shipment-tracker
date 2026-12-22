@@ -662,7 +662,7 @@ export interface GateMovementInput {
   stackable?: boolean | null;
   dangerousGoods?: boolean | null;
   /** Why the dangerous-goods mark is taken off a record linked to a shipment: a manager's, kept in the History (Test Council S5-04). */
-  dangerousReason?: string & MaxLen<500>;
+  dangerousReason?: string & MaxLen<2000>; // bytes; the service counts the characters
   customerContactPhone?: string;
   unNumber?: string;
   jobNumber?: string;

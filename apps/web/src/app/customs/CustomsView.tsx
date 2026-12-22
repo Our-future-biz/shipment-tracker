@@ -10,6 +10,7 @@ import { useShipment } from "@/hooks/useShipment";
 import { useDebounced } from "@/hooks/useDebounced";
 import { BackLink } from "@/components/BackLink";
 import { CountToggleButton } from "@/components/CountToggleButton";
+import { LoadFailed } from "@/components/LoadFailed";
 import { RecordTabs } from "@/components/RecordTabs";
 import { CARD } from "@/styles/ui";
 import { ShipmentsTable } from "@/app/shipments/_components/ShipmentsTable";
@@ -78,9 +79,10 @@ export function CustomsView() {
     refetchInterval: urgentOnly ? URGENT_REFRESH_MS : undefined,
   });
 
-  // The list holds the newest 200; a shipment opened by link may be older, so it is fetched on its own.
+  // The list holds the newest 200, and a change made to the opened shipment can take it off the list as it
+  // is searched or narrowed to the urgent ones: the shipment is read on its own as well, so it stays open.
   const listed = openId ? shipments.find((x) => x.id === openId) : undefined;
-  const fetched = useShipment(!isLoading && !listed ? (openId ?? undefined) : undefined);
+  const fetched = useShipment(openId ?? undefined);
   const openShipment = listed ?? fetched.shipment ?? null;
   // Every shipment opens on its first tab: the chosen tab belongs to the shipment it was picked on.
   type DetailTab = (typeof CUSTOMS_DETAIL_TABS)[number]["key"];
@@ -159,7 +161,10 @@ export function CustomsView() {
                   <Spin />
                 </div>
               ) : (
-                <div className="px-3 py-7 text-center text-[13px] text-slate-500">Shipment not found.</div>
+                <div className="px-3 py-7 text-center text-[13px] text-slate-500">
+                  {/* "Not found" is said only when the server said so (as on the shipment's own page). */}
+                  {fetched.notFound ? "Shipment not found." : <LoadFailed what="the shipment" error={fetched.error} onRetry={() => void fetched.reload()} />}
+                </div>
               )}
             </div>
           </div>

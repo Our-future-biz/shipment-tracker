@@ -1,6 +1,7 @@
 import log from "encore.dev/log";
 import { customers } from "~encore/clients";
 import { addDays, businessDay } from "../../../lib/businessDate";
+import { quoteThreadOf } from "../../../lib/salesReference";
 import { COCKPIT_EXPIRED_DAYS, COCKPIT_WON_DAYS } from "../../../lib/salesCockpitWindows";
 import { quoteMargin } from "../lib/quoteMargin";
 import { roadMargin } from "../lib/roadMargin";
@@ -18,7 +19,7 @@ import { isEscalated, officeMinutesBetween } from "../lib/marginInquiry";
 import { ownerBackfillService } from "./ownerBackfill.service";
 import type { MarginContext } from "../lib/roadMargin";
 import type { QuoteRates } from "../lib/quoteMargin";
-import { median, overLimitCzk, statusSinceOf, type CreditFacts } from "../utils/managersFacts.utils";
+import { directApprovals, median, overLimitCzk, statusSinceOf, type CreditFacts } from "../utils/managersFacts.utils";
 
 // What the Sales managers' cockpit judges, quote by quote (Council Outlay 6, step 2). The sales
 // service turns these into tiles and cards; the facts are the quotes service's, as its own lists
@@ -115,7 +116,8 @@ class ManagersFactsService {
     const teamSince = new Date(now.getTime() - TEAM_DAYS * DAY);
     // One sheet for the margins and the credit: read once, so the two cannot disagree.
     const sheet = await todaysSheet(now);
-    const [people, margins, pending, credits, team, asked, unseen] = await Promise.all([
+    const auditSince = now.getTime() - AUDIT_DAYS * DAY;
+    const [people, margins, pending, credits, team, asked, unseen, histories] = await Promise.all([
       companyPeople(),
       marginsFor(companyId, rows, now, sheet),
       quoteInquiryRepository.pending(companyId),
@@ -130,29 +132,32 @@ class ManagersFactsService {
       salesQuoteRepository.teamFacts(companyId, teamSince),
       quoteInquiryRepository.marginSince(companyId, teamSince),
       quoteInquiryRepository.unseenMarginAnswers(companyId, teamSince),
+      salesQuoteRepository.marginApprovalHistories(companyId, new Date(auditSince)),
     ]);
     const pendingByQuote = new Map(pending.map((p) => [p.quoteId, p]));
     const creditOf = new Map(credits.map((c) => [c.customerId, c]));
     const quotes = rows.map((row) => factOf(row, people.emails, now, sheet, margins, pendingByQuote.get(row.id), row.customerId ? creditOf.get(row.customerId) : undefined));
 
-    // The audit line: the last AUDIT_DAYS days of margin questions.
-    const auditSince = now.getTime() - AUDIT_DAYS * DAY;
+    // The audit line: the last AUDIT_DAYS days of margin questions, and the approvals given on a
+    // quote nobody asked about.
+    const direct = directApprovals(histories, asked, auditSince);
     const decidedIn = (r: QuoteInquiryRecord) => !!r.decidedAt && r.decidedAt.getTime() >= auditSince;
     const recent = asked.filter((r) => r.requestedAt.getTime() >= auditSince || (r.updatedAt.getTime() >= auditSince && r.status !== "pending"));
     const audit = {
       days: AUDIT_DAYS,
       asked: recent.filter((r) => r.requestedAt.getTime() >= auditSince).length,
-      approved: recent.filter((r) => decidedIn(r) && r.decision === "approve").length,
+      approved: recent.filter((r) => decidedIn(r) && r.decision === "approve").length + direct.length,
       counter: recent.filter((r) => decidedIn(r) && r.decision === "counter").length,
       rejected: recent.filter((r) => decidedIn(r) && r.decision === "reject").length,
       withdrawn: recent.filter((r) => r.status === "withdrawn" && r.updatedAt.getTime() >= auditSince).length,
-      selfApprovals: recent.filter((r) => decidedIn(r) && r.selfDecision && r.decision !== "reject").length,
+      selfApprovals: recent.filter((r) => decidedIn(r) && r.selfDecision && r.decision !== "reject").length + direct.filter((d) => d.self).length,
       escalated: pending.filter((p) => isEscalated({ requestedAt: p.requestedAt, needsBy: p.needsBy, notifyUserId: p.notifyUserId }, now)).length,
       medianOfficeMinutesToDecide: median(recent.filter(decidedIn).map((r) => officeMinutesBetween(r.requestedAt, r.decidedAt!))),
     };
     const inTeam = asked.filter((r) => r.requestedAt.getTime() >= teamSince.getTime());
-    // Quotes asked about, not questions: one asked again after a rejection counts once.
-    const quotesAsked = new Set(inTeam.map((r) => r.quoteId)).size;
+    // Quotes asked about, not questions: one asked again after a rejection counts once, and so does one
+    // asked again on its revision, as the quotes sent count (teamFacts).
+    const quotesAsked = new Set(inTeam.map((r) => quoteThreadOf(r.quoteNumber))).size;
 
     // Questions waiting on a quote that can no longer be sent, and answers nobody will open.
     const open = new Map(quotes.map((q) => [q.quoteNumber, q]));

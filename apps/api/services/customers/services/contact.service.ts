@@ -1,5 +1,4 @@
 import { APIError } from "encore.dev/api";
-import log from "encore.dev/log";
 import { contactRepository, type ContactPatch } from "../repositories/contact.repository";
 import type { NewContactRecord } from "../schemas/contact.schema";
 import { isUniqueViolation } from "../../../lib/db/errors";
@@ -7,8 +6,7 @@ import type { ContactItem, ContactRole } from "../interfaces/interfaces";
 import { toContactItem } from "../lib/mappers";
 import { customerService } from "./customer.service";
 import { assertCzechPhone } from "../../../lib/phone";
-import { contactChanged } from "../topics";
-import type { ContactRecord } from "../schemas/contact.schema";
+import { deliverCustomerEvents } from "./customerEvents.service";
 
 export interface ContactInput {
   firstName: string;
@@ -17,25 +15,6 @@ export interface ContactInput {
   phone?: string;
   role?: ContactRole;
   isMain?: boolean;
-}
-
-// Tells the services that copy the contact's name, e-mail or phone (a shipment's Customer's PIC, open
-// quotes, …). After the write and outside any transaction. An edit whose publish fails fails the
-// request, so the user sees it and saves again. Lost events are repaired by the superadmin
-// …/links/normalize backfills (shipments, quotes, sales, trucking, warehouse).
-async function announce(companyId: string, row: ContactRecord, deleted: boolean): Promise<void> {
-  await contactChanged.publish({
-    companyId, customerId: row.customerId, contactId: row.id, name: row.name, email: row.email, phone: row.phone, deleted,
-  });
-}
-
-// A delete can't be saved again (a second try gets 404), so a failed publish after it is only logged.
-async function announceDeleted(companyId: string, row: ContactRecord): Promise<void> {
-  try {
-    await announce(companyId, row, true);
-  } catch (err) {
-    log.error(err, "contact delete not published", { companyId, customerId: row.customerId, contactId: row.id });
-  }
 }
 
 // Two saves making different contacts the main one at the same moment: the one-main index refuses the second.
@@ -103,7 +82,9 @@ class ContactService {
     // so a refused or failed edit changes nothing.
     const row = await oneMain(() => contactRepository.updateInCustomer(id, companyId, existing.customerId, patch));
     if (!row) throw APIError.notFound("Contact not found");
-    await announce(companyId, row, false);
+    // The services that copy the contact's name, e-mail or phone (a shipment's Customer's PIC, open quotes, …)
+    // are told by the event the edit owes (contactRepository), published now or by its outbox.
+    await deliverCustomerEvents(row.customerId);
     return toContactItem(row);
   }
 
@@ -111,7 +92,7 @@ class ContactService {
   async softDelete(id: string, companyId: string): Promise<void> {
     const row = await contactRepository.softDeleteForCompany(id, companyId);
     if (!row) throw APIError.notFound("Contact not found");
-    await announceDeleted(companyId, row);
+    await deliverCustomerEvents(row.customerId);
   }
 }
 

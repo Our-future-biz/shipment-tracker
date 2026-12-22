@@ -6,10 +6,11 @@ import { Button, Input, Tooltip } from "antd";
 import { useMessages } from "@/lib/toast";
 import { DeleteOutlined, DownloadOutlined, PlusOutlined, SearchOutlined } from "@ant-design/icons";
 import { useMutation } from "@tanstack/react-query";
-import { api, apiFileUrl } from "@/lib/api";
+import { api, apiErrorMessage, apiFileUrl } from "@/lib/api";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { PreviewButton } from "@/components/PreviewButton";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { LoadFailed } from "@/components/LoadFailed";
 import { fileToBase64, formatFileSize } from "@/lib/files";
 import { useShipmentAttachments, type AttachmentItem } from "@/hooks/useShipmentAttachments";
 import { guessDocumentType } from "@/lib/documentTypes";
@@ -32,7 +33,7 @@ export function DocumentsPanel({ shipmentId }: { shipmentId: string }) {
   const filePreview = useFilePreview();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { attachments, isLoading, refresh, previewSource } = useShipmentAttachments(shipmentId);
+  const { attachments, isLoading, isLoadingError, error, refetch, refresh, previewSource } = useShipmentAttachments(shipmentId);
   const files = attachments.filter((a) => a.fileName.toLowerCase().includes(search.trim().toLowerCase()));
 
   // The file is removed from storage too, so Delete asks first (as in the Documents tab).
@@ -117,7 +118,13 @@ export function DocumentsPanel({ shipmentId }: { shipmentId: string }) {
           {isLoading && <p className={`${HINT} text-center py-6`}>Loading…</p>}
           {!isLoading && files.length === 0 && (
             <p className={`${HINT} text-center py-10 px-6`}>
-              {search ? "No file matches the search." : "No documents yet — drop files here or add them with +."}
+              {isLoadingError ? (
+                <LoadFailed what="the documents" error={apiErrorMessage(error)} onRetry={() => void refetch()} />
+              ) : search ? (
+                "No file matches the search."
+              ) : (
+                "No documents yet — drop files here or add them with +."
+              )}
             </p>
           )}
           {files.map((f) => (

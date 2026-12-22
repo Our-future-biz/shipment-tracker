@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hitRate, inMonthRange, percentText, reportMonthOf, tileCzk, weightedMargin, wentToCustomer } from "./salesReport";
+import { countedQuotes, hitRate, inMonthRange, percentText, reportMonthOf, tileCzk, weightedMargin, wentToCustomer } from "./salesReport";
 
 describe("weightedMargin", () => {
   it("is the profit over the selling of all quotes, not the mean of their margins", () => {
@@ -66,6 +66,10 @@ describe("reportMonthOf", () => {
     expect(reportMonthOf({ data: { sentAt: "2026-10-31T22:30:00.000Z" }, createdAt: "2026-10-02T08:00:00.000Z" })).toBe("2026-10");
   });
 
+  it("stays the month of the first sending when the quote is sent again, as in the Pipeline (SA30-5308)", () => {
+    expect(reportMonthOf({ firstSentAt: "2026-11-27T10:00:00.000Z", data: { sentAt: "2026-12-02T10:00:00.000Z" }, createdAt: "2026-10-02T08:00:00.000Z" })).toBe("2026-11");
+  });
+
   it("is the month it was created in when it was never sent", () => {
     expect(reportMonthOf({ data: {}, createdAt: "2026-12-31T23:15:00.000Z" })).toBe("2027-01");
   });
@@ -99,5 +103,36 @@ describe("wentToCustomer (SAL-2876)", () => {
     expect(wentToCustomer(q("lost", { data: { timeline: [{ status: "draft", from: "quoted", at: "a" }, { status: "lost", at: "b" }] } }))).toBe(true);
     // A Won a shipment made proves nothing.
     expect(wentToCustomer(q("lost", { data: { timeline: [{ status: "won", shipmentId: "s1", at: "a" }, { status: "lost", at: "b" }] } }))).toBe(false);
+  });
+});
+
+describe("countedQuotes: a quote and its revisions are one business case (SA30-3750, SA30-5309)", () => {
+  type Counted = Parameters<typeof countedQuotes>[0][number];
+  const q = (quoteNumber: string, status: string, firstSentAt: string | null, createdAt = "2026-10-01T08:00:00Z") =>
+    ({ quoteNumber, status, firstSentAt, sentAt: firstSentAt, createdAt, data: firstSentAt ? { sentAt: firstSentAt } : {} }) as unknown as Counted;
+  const counted = (...quotes: Counted[]) => countedQuotes(quotes).map((c) => [c.quoteNumber, c.month]);
+  const NOV = "2026-11-20T10:00:00Z";
+  const DEC = "2026-12-10T10:00:00Z";
+
+  it("counts only the latest one sent, in the month the first was sent", () => {
+    const revised = [q("QCZ20261101001", "replaced", NOV), q("QCZ20261101001-R1", "replaced", DEC), q("QCZ20261101001-R2", "quoted", "2027-01-05T10:00:00Z")];
+    expect(counted(...revised)).toEqual([["QCZ20261101001-R2", "2026-11"]]);
+    // In whatever order the quotes come.
+    expect(counted(...[...revised].reverse())).toEqual([["QCZ20261101001-R2", "2026-11"]]);
+  });
+
+  it("keeps the replaced one while its revision is not sent, which is listed for itself", () => {
+    expect(counted(q("QCZ20261101001", "replaced", NOV), q("QCZ20261101001-R1", "revised", null, DEC))).toEqual([["QCZ20261101001", "2026-11"], ["QCZ20261101001-R1", "2026-12"]]);
+  });
+
+  it("counts the revision of a Won quote as the one won deal", () => {
+    expect(counted(q("QCZ20261101001", "replaced", NOV), q("QCZ20261101001-R1", "won", NOV))).toEqual([["QCZ20261101001-R1", "2026-11"]]);
+  });
+
+  it("knows a revision whose Freight Mode letters differ, and keeps a variant as another offer", () => {
+    expect(counted(q("QCZLCL20261101001", "replaced", NOV), q("QCZFCL20261101001-R1", "quoted", DEC), q("QCZ20261101001-2", "quoted", DEC))).toEqual([
+      ["QCZFCL20261101001-R1", "2026-11"],
+      ["QCZ20261101001-2", "2026-12"],
+    ]);
   });
 });

@@ -16,7 +16,7 @@ import type { SalesQuote } from "@/app/sales/_lib/salesQuote";
 import { SalesDialog } from "@/app/sales/_components/SalesDialog";
 import { hasCompanyDetails } from "@/app/sales/_lib/companyDetails";
 import { printQuote, quoteDocument } from "@/app/sales/_lib/printQuote";
-import { exportClosesQuote } from "@/app/sales/_lib/exportClose";
+import { exportClosesQuote, reprintBlock } from "@/app/sales/_lib/exportClose";
 import { salesSettingsHref } from "@/app/sales/_lib/tabs";
 
 interface PdfPreviewModalProps {
@@ -72,6 +72,8 @@ export function PdfPreviewModal({
   // one still open is exported from its own page.
   const own = shownRef === quoteNumber;
   const variantOpen = !own && activeQuote !== undefined && exportClosesQuote(activeQuote.storedStatus);
+  // The revision of a Won quote waits for the approval its e-mail waits for.
+  const held = !own && activeQuote ? reprintBlock(activeQuote) : null;
   const exportPdf = () => {
     if (own && onExport) {
       onClose();
@@ -93,8 +95,8 @@ export function PdfPreviewModal({
           <Button onClick={onClose}>Close</Button>
           <Button
             type="primary"
-            disabled={doc.blocked !== null || variantOpen}
-            title={variantOpen ? `Open ${shownRef} to export it: exporting closes a quote that has not gone out yet` : undefined}
+            disabled={doc.blocked !== null || variantOpen || held !== null}
+            title={variantOpen ? `Open ${shownRef} to export it: exporting closes a quote that has not gone out yet` : (held ?? undefined)}
             onClick={exportPdf}
           >
             Export PDF

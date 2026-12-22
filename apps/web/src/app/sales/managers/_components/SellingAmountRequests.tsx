@@ -107,7 +107,7 @@ export function SellingAmountRequests() {
                         </div>
                       )}
                     </td>
-                    <td className={`${CELL} max-w-[300px] whitespace-pre-wrap`}>{r.reason}</td>
+                    <td className={`${CELL} max-w-[300px] whitespace-pre-wrap break-words`}>{r.reason}</td>
                     <td className={`${CELL} whitespace-nowrap`}>
                       {r.requestedByName || "—"}
                       <div className="text-[11px] text-slate-400 tabular-nums">{businessDateTime(r.requestedAt)}</div>
@@ -132,7 +132,7 @@ export function SellingAmountRequests() {
                             {r.decidedAt ? ` · ${businessDateTime(r.decidedAt)}` : ""}
                             {r.selfDecision ? " · self-approval" : ""}
                           </div>
-                          {r.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap">{r.comment}</div>}
+                          {r.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap break-words">{r.comment}</div>}
                         </div>
                       )}
                     </td>

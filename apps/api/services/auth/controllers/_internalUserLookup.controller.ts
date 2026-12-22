@@ -12,8 +12,9 @@ interface UserLookupRequest {
    */
   selfInOwnCompany?: boolean;
   /**
-   * For a write owed by an outbox row: of the ids that are no user of the caller's company, the live
-   * superadmins are found too (with homeCompanyId), as they work in every company. Nobody else.
+   * For a write owed by an outbox row and for the names on a record: of the ids that are no user of the
+   * caller's company, the live superadmins are found too (with homeCompanyId), as they work in every
+   * company. Nobody else.
    */
   orSuperadmin?: boolean;
 }

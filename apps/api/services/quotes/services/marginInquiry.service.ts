@@ -8,6 +8,7 @@ import { isUuid } from "../../../lib/uuid";
 import type { QuoteMarginApproval, QuoteMarginInquiryItem, QuoteMarginInquiryRow } from "../interfaces/interfaces";
 import { answerProblem, askProblem, isEscalated, isToldAbout, officeMinutesBetween, withLiveNotifier, type InquiryAnswer } from "../lib/marginInquiry";
 import { approvalBasisOf, formatMargin, roadMargin } from "../lib/roadMargin";
+import { requireEdit } from "../lib/quoteEdit";
 import { companyDirectory, companyPeople, type People } from "../lib/people";
 import { quoteCommentRepository } from "../repositories/quoteComment.repository";
 import { quoteInquiryRepository } from "../repositories/quoteInquiry.repository";
@@ -113,6 +114,7 @@ class MarginInquiryService {
     const ctx = contextOf(actor, at, people);
     let created: QuoteInquiryRecord | null = null;
     const written = await salesQuoteRepository.withLockedQuote(actor.companyID, quoteNumber, async (quote, tx) => {
+      requireEdit(actor, quote, people);
       const shown = effectiveStatus(quote.status, quote.validUntil, ctx.today);
       // Before the quote goes out - or on the revision of a Won quote, whose prices stay open.
       if (!ASKABLE.includes(shown) && !isWonRevision(quote.status, quote.data)) {

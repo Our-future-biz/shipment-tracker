@@ -4,6 +4,7 @@ import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import type { MasterJobTrackingHouse, ShipmentTracking, TrackingReadingPreview, TrackingVesselChange } from "../interfaces/interfaces";
 import { businessDay, businessInstant, isRealYmd } from "../../../lib/businessDate";
+import { assertMaxChars } from "../../../lib/textLength";
 import { MASTER_JOB_SYNCED_FIELDS } from "../lib/masterJobSync";
 import { normalizeContainerNumber } from "../lib/cargoProjection";
 import {
@@ -29,6 +30,7 @@ import { documentEffect, lastFreeDayChangeOf, readingExternalId, readingPreview 
 import type { ContainerRecord } from "../schemas/container.schema";
 import { DETAILS_REFUSAL } from "../lib/shipmentEditRule";
 import { userNames } from "../../../lib/userNames";
+import { withSuperadminNames } from "../../../lib/superadminNames";
 import { containerRepository } from "../repositories/container.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
@@ -150,6 +152,12 @@ class TrackingService {
       shipmentService.mayChangeDetails(shipment, actor.userID, actor.role),
       containerRepository.listByShipmentId(shipmentId, companyId),
     ]);
+    const everybody = await withSuperadminNames(names, [
+      ...audit.map((a) => a.userId),
+      ...events.map((e) => e.recordedById),
+      ...notices.map((n) => n.toldById),
+      ...tasks.map((t) => t.completedById),
+    ]);
     return buildTracking({
       containers,
       shipment,
@@ -160,7 +168,7 @@ class TrackingService {
       notices,
       mayChangeDetails,
       tasks,
-      names,
+      names: everybody,
       invoiced,
       now,
     });
@@ -180,6 +188,8 @@ class TrackingService {
     if (time && !HH_MM.test(time)) throw APIError.invalidArgument("The time must be HH:MM");
     const refusal = recordRefusal({ kind: input.kind, occurredOn: input.occurredOn, note }, shipment, businessDay(now));
     if (refusal) throw APIError.invalidArgument(refusal);
+    assertMaxChars(input.place, 200, "The place");
+    assertMaxChars(input.note, 1000, "The note");
     const kind = input.kind as TrackingKind;
     if (input.taskKey !== undefined && TICK_EVENTS[input.taskKey] !== kind) throw APIError.invalidArgument("That task doesn't go with this event");
     await this.assertMayRecord(shipment, kind, actor);
@@ -464,6 +474,7 @@ class TrackingService {
     const { shipment, event } = await this.event(shipmentId, eventId, actor.companyID);
     const why = reason.trim();
     if (!why) throw APIError.invalidArgument("Say why it is struck");
+    assertMaxChars(why, 500, "The reason");
     if (event.source !== "user" && event.source !== "document") throw APIError.failedPrecondition("This came from another module: change it there");
     if (!isTrackingKind(event.kind)) throw APIError.failedPrecondition("This event can't be struck");
     await this.assertMayRecord(shipment, event.kind, actor);

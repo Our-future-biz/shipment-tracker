@@ -12,7 +12,7 @@ interface AskChangeRequest {
   /** What is wrong with the invoice */
   fixes: InvoiceFixItem[] & MaxLen<6>;
   /** Why */
-  reason: string & MaxLen<1000>;
+  reason: string & MaxLen<4000>; // bytes; the service counts the characters
 }
 
 /** Asks a manager to cancel the invoice so it can be issued again corrected: on its issue day only. */
@@ -52,7 +52,7 @@ export const invoiceChangeRequestSeen = api(
 interface DecideChangeRequest {
   id: string;
   decision: "approve" | "reject";
-  comment?: string & MaxLen<1000>;
+  comment?: string & MaxLen<4000>; // bytes; the service counts the characters
 }
 
 /** A manager's answer, on the invoice's issue day: approving cancels the invoice at once. */

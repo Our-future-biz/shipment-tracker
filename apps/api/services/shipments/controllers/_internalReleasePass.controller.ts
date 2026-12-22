@@ -109,8 +109,8 @@ export const _internalReleasePassGiveBack = api(
 interface ReleaseOverrideRecordRequest {
   shipmentId: string;
   kind: ReleaseKind;
-  /** A manager's reason at the gate, or who asked and who approved (an approved request): as long as both can be. */
-  reason: string & MinLen<1> & MaxLen<2000>;
+  /** A manager's reason at the gate, or who asked and who approved (an approved request): as long as both can be, in bytes. */
+  reason: string & MinLen<1> & MaxLen<8000>;
   invoices: { number: string & MaxLen<200>; leftToPay: number; currency: string & MaxLen<10> }[];
   /** False when Invoicing could not be asked. */
   checked: boolean;

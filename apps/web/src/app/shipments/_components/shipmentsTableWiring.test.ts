@@ -21,6 +21,12 @@ describe("the Shipments list's columns", () => {
   });
 
   // Group recheck S24-088: a closed Co-Loading service lists every column read-only, the party columns included.
+  it("sends the invoices their window was opened with, on the list and on the shipment page", () => {
+    const page = readFileSync(join(__dirname, "../[jobNumber]/ShipmentDetailContent.tsx"), "utf8");
+    for (const source of [table, page]) expect(source).toContain("data: { commercialInvoices, expectedCommercialInvoices }");
+    expect(readFileSync(join(__dirname, "CommercialInvoicesModal.tsx"), "utf8")).toContain("onSave(shipment, toSave.lines, openedWith.current)");
+  });
+
   it("keeps a view's read-only columns from being edited: parties, received ticks and invoices too", () => {
     expect(table).toMatch(/locked=\{!!viewReadonly\?\.includes\(col\.key\) \|\| !canChangeShipmentField/);
     expect(table).toMatch(/disabled=\{!!viewReadonly\?\.includes\(field\)\}/);

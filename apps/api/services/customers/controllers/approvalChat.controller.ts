@@ -18,7 +18,7 @@ export const approvalChatGet = api(
 
 interface ApprovalChatPostRequest {
   threadId: string;
-  text: string & MaxLen<2000>;
+  text: string & MaxLen<8000>; // bytes; the service counts the characters
 }
 
 export const approvalChatPost = api(

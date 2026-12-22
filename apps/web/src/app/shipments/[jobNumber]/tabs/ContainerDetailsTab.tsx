@@ -73,6 +73,11 @@ const COLS = "grid grid-cols-[1.1fr_1.1fr_1fr_0.7fr_1.1fr_1.1fr_1fr_36px] gap-3 
 // height, so a double-click on it fell to the row and opened Container Number instead (SHP-0897).
 const READ_CELL = "self-stretch content-center text-[13px] text-slate-700";
 
+/** A row's field as the refs keep it: an Input or a Select. `cursor: "all"` picks an Input's text out, as a Tab into it does. */
+interface Focusable {
+  focus: (options?: FocusOptions & { cursor?: "all" }) => void;
+}
+
 /** The row's cell nearest a point across it, for a double-click that lands between two cells. */
 function nearestField(row: HTMLElement, x: number): HTMLElement | undefined {
   let best: HTMLElement | undefined;
@@ -132,7 +137,7 @@ export function ContainerDetailsTab({
   const baseContainers = useRef<ContainerLine[]>(shipment.containers ?? []);
   // antd Input and AutoComplete expose different ref classes; all we need from
   // either is focus().
-  const inputRefs = useRef(new Map<string, { focus: () => void }>());
+  const inputRefs = useRef(new Map<string, Focusable>());
   const focusAfterRender = useRef<string | null>(null);
 
   // Reset local edit state when navigating to a different shipment.
@@ -302,9 +307,18 @@ export function ContainerDetailsTab({
     closeRow(i);
   };
 
-  const setInputRef = (key: string) => (el: { focus: () => void } | null) => {
+  const setInputRef = (key: string) => (el: Focusable | null) => {
     if (el) inputRefs.current.set(key, el);
     else inputRefs.current.delete(key);
+  };
+
+  // A Tab in a field whose list is open takes the marked value and stays in the field, so the next value
+  // typed went into it ("40' HC8"): it goes on to the next field here, as in the others. Once the value is
+  // in the row, as leaving the field saves it.
+  const tabOutOfList = (before: string, after: string) => (e: React.KeyboardEvent) => {
+    if (e.key !== "Tab" || !e.defaultPrevented) return;
+    const next = e.shiftKey ? before : after;
+    setTimeout(() => inputRefs.current.get(next)?.focus({ cursor: "all" }), 0);
   };
 
   // Read-only, the empty row kept to type into is not shown.
@@ -442,6 +456,7 @@ export function ContainerDetailsTab({
                     onFocus={() => setTypeQuery(c.type)}
                     onSearch={setTypeQuery}
                     onChange={(v) => patch(i, { type: v })}
+                    onKeyDown={tabOutOfList(`${i}:sealNumber`, `${i}:packages`)}
                     onBlur={persist}
                     className="w-full [&_input]:!text-center"
                   />
@@ -467,6 +482,7 @@ export function ContainerDetailsTab({
                       patch(i, { packageType: v ?? "" });
                       setTimeout(persist, 0);
                     }}
+                    onKeyDown={tabOutOfList(`${i}:packages`, `${i}:grossWeight`)}
                     onBlur={persist}
                     className="w-full [&_.ant-select-selection-item]:!text-center [&_.ant-select-selection-placeholder]:!text-center"
                   />

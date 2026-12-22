@@ -57,7 +57,7 @@ export function QuoteHistoryDialog({ quoteNumber, data, onClose }: QuoteHistoryD
                     <td className={`${TD} break-words`}>
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         {row.status && <QuoteStatusPill status={row.status} />}
-                        {row.detail && <span className="whitespace-pre-wrap">{row.detail}</span>}
+                        {row.detail && <span className="min-w-0 whitespace-pre-wrap">{row.detail}</span>}
                         {!row.status && !row.detail && EMPTY_CELL}
                       </span>
                     </td>

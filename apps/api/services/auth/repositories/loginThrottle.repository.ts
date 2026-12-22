@@ -17,15 +17,26 @@ class LoginThrottleRepository {
   /** One more failed login under `key`, counted under a row lock; rows quiet for 2 days are pruned. */
   async fail(key: string, now: Date, rule: FailureRule): Promise<LoginThrottleRecord> {
     return db.transaction(async (tx) => {
-      await tx.insert(th).values({ key, failures: 0, windowStartedAt: now, updatedAt: now }).onConflictDoNothing();
-      const [cur] = await tx.select().from(th).where(eq(th.key, key)).for("update");
+      // One statement makes the row or takes its lock, so another login's prune can't remove it in between.
+      const [cur] = await tx
+        .insert(th)
+        .values({ key, failures: 0, windowStartedAt: now, updatedAt: now })
+        .onConflictDoUpdate({ target: th.key, set: { key: sql`excluded.key` } })
+        .returning();
       const next = nextFailure({ failures: cur!.failures, windowStartedAt: cur!.windowStartedAt, lockedUntil: cur!.lockedUntil, lockLevel: cur!.lockLevel }, now, rule);
       const [row] = await tx
         .update(th)
         .set({ failures: next.failures, windowStartedAt: next.windowStartedAt ?? now, lockedUntil: next.lockedUntil, lockLevel: next.lockLevel, updatedAt: now })
         .where(eq(th.key, key))
         .returning();
-      await tx.delete(th).where(and(lt(th.updatedAt, new Date(now.getTime() - THROTTLE_KEEP_MS)), sql`(${th.lockedUntil} IS NULL OR ${th.lockedUntil} < ${now.toISOString()}::timestamptz)`));
+      // Rows another login is counting on right now are passed over: two logins that each waited for
+      // the other's row stopped one another (a deadlock at the first sign-in after two quiet days).
+      const quiet = tx
+        .select({ key: th.key })
+        .from(th)
+        .where(and(lt(th.updatedAt, new Date(now.getTime() - THROTTLE_KEEP_MS)), sql`(${th.lockedUntil} IS NULL OR ${th.lockedUntil} < ${now.toISOString()}::timestamptz)`))
+        .for("update", { skipLocked: true });
+      await tx.delete(th).where(inArray(th.key, quiet));
       return row!;
     });
   }

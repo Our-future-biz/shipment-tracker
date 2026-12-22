@@ -124,7 +124,7 @@ export function QuoteInquiries() {
                       <span className="font-semibold text-slate-900">{i.pieces}</span>
                       <div className={HINT}>{nf(i.grossWeightKg)} kg in all</div>
                     </td>
-                    <td className={`${CELL} max-w-[260px] whitespace-pre-wrap`}>{i.note || <span className={EMPTY}>—</span>}</td>
+                    <td className={`${CELL} max-w-[260px] whitespace-pre-wrap break-words`}>{i.note || <span className={EMPTY}>—</span>}</td>
                     <td className={`${CELL} whitespace-nowrap`}>
                       {i.requestedByName || "—"}
                       <div className={`${HINT} tabular-nums`}>{formatDateTime(i.requestedAt)}</div>
@@ -148,7 +148,7 @@ export function QuoteInquiries() {
                             {i.decidedByName || "—"} · {formatDateTime(i.decidedAt)}
                             {i.answerSeenAt ? " · seen by Sales" : ""}
                           </div>
-                          {i.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap">{i.comment}</div>}
+                          {i.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap break-words">{i.comment}</div>}
                         </div>
                       )}
                     </td>

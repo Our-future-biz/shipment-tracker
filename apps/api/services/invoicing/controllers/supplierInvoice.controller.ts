@@ -39,7 +39,7 @@ interface VersionRequest {
 }
 
 interface ReasonRequest extends VersionRequest {
-  reason: string & MaxLen<1000>;
+  reason: string & MaxLen<4000>; // bytes; the service counts the characters
 }
 
 export const supplierInvoiceApprove = api(

@@ -161,6 +161,11 @@ export function percentProfit(buying: number, percent: number): number {
 export interface FclChargePrice {
   /** Its index in the buying lines. */
   index: number;
+  /**
+   * The part of the block's containers it is charged for: 1, but 2/3 for a tariff picked for 2 of its 3
+   * boxes (CostLine.containerLines). Its figures are per container of its own; the block's count this part.
+   */
+  share: number;
   takesProfit: boolean;
   /** Its buying; null when no rate converts its currency. */
   buying: number | null;
@@ -197,6 +202,13 @@ const wholePercent = (profit: number, selling: number | null) => (selling ? Math
 // A charge's buying as the block counts it, in its own currency: per container, or the whole line.
 const ownBuying = (line: CostLine, block: FclBlock) => (block.perContainer ? lineRate(line) : Number(line.amount) || 0);
 
+// The part of a block's containers a charge is for: all of them, unless a tariff priced it for some of
+// the type's container lines only.
+function shareOf(line: CostLine, block: FclBlock, data: SalesQuoteData): number {
+  if (!line.containerLines || !block.perContainer || !(block.units > 0)) return 1;
+  return basisUnits(data, line.basis, line.containerType, line.containerLines) / block.units;
+}
+
 /**
  * A block priced: each charge's buying, profit and selling, and the block's. A charge in another
  * currency than the quote's is sold at the ROE % as every selling line is (convertLine), `live`'s
@@ -210,7 +222,7 @@ export function priceFclBlock(data: SalesQuoteData, sheet: ExchangeRates, block:
   const charges: FclChargePrice[] = block.lines.map((index) => {
     const line = lines[index]!;
     const factor = quoteCurrencyFactor(line.currency, data, sheet);
-    return { index, takesProfit: byCharge || takesProfit(line, allIn), buying: factor === null ? null : roundCents(ownBuying(line, block) * factor), profit: 0, roe: 0, selling: null, percent: null };
+    return { index, share: shareOf(line, block, data), takesProfit: byCharge || takesProfit(line, allIn), buying: factor === null ? null : roundCents(ownBuying(line, block) * factor), profit: 0, roe: 0, selling: null, percent: null };
   });
   const taking = charges.filter((c) => c.takesProfit && c.buying !== null);
   if (byCharge || setting.perCharge) {
@@ -219,12 +231,12 @@ export function priceFclBlock(data: SalesQuoteData, sheet: ExchangeRates, block:
       c.profit = own.mode === "sum" ? roundCents(Number(own.value) || 0) : percentProfit(c.buying!, Number(own.value) || 0);
     }
   } else {
-    const buying = taking.reduce((sum, c) => sum + c.buying!, 0);
+    const buying = roundCents(taking.reduce((sum, c) => sum + c.buying! * c.share, 0));
     const profit = setting.mode === "sum" ? roundCents(Number(setting.value) || 0) : percentProfit(buying, Number(setting.value) || 0);
     allocate(profit, taking, lines);
   }
   for (const c of charges) if (c.buying !== null) sell(c, lines[c.index]!, data, live);
-  const sum = (pick: (c: FclChargePrice) => number | null) => roundCents(charges.reduce((s, c) => s + (pick(c) ?? 0), 0));
+  const sum = (pick: (c: FclChargePrice) => number | null) => roundCents(charges.reduce((s, c) => s + (pick(c) ?? 0) * c.share, 0));
   const sellingAsEntered = sum((c) => c.selling);
   // No profit yet is no reason to round: a block goes to the full five only once it has one.
   const blockSetsProfit = byCharge ? taking.some((c) => c.profit !== 0) : setting.perCharge || (Number(setting.value) || 0) !== 0;
@@ -242,6 +254,18 @@ export function priceFclBlock(data: SalesQuoteData, sheet: ExchangeRates, block:
     roundedOn,
     roundedUpBy: roundCents(selling - sellingAsEntered),
   };
+}
+
+/**
+ * What opening a quote puts right (`patch`), or nothing while it has no line to put right: the FCL layout's
+ * own empty settings come with the first change made. Only what differs from the quote as stored: a new draft,
+ * and one whose lines came out the very same, was saved and its version raised by only being looked at (SA30
+ * finding 45), which refused a colleague's next save.
+ */
+export function openingPatch(data: SalesQuoteData, patch: Partial<SalesQuoteData>): Partial<SalesQuoteData> {
+  const now = { ...data, ...patch };
+  const lines = [data.buyingLines, data.sellingLines, now.buyingLines, now.sellingLines].some((side) => side?.length);
+  return lines ? fclChanges(patch, data) : {};
 }
 
 /**
@@ -274,23 +298,26 @@ function sell(c: FclChargePrice, line: CostLine, data: SalesQuoteData, live?: Li
 // The block's selling up to full fives (SELLING_ROUNDS_TO), the difference put on the charge the rounding
 // cents go to as more profit; with the ROE % on it, the cents it rounds to are made up one at a time.
 function roundSellingUp(charges: FclChargePrice[], taking: FclChargePrice[], lines: readonly CostLine[], data: SalesQuoteData, live?: LivePricing): number | null {
-  if (!taking.length) return null;
-  const total = () => roundCents(charges.reduce((s, c) => s + (c.selling ?? 0), 0));
+  // A charge for some of the block's containers moves the block by that part only (share); one for none, not at all.
+  const movable = taking.filter((c) => c.share > 0);
+  if (!movable.length) return null;
+  const exact = () => charges.reduce((s, c) => s + (c.selling ?? 0) * c.share, 0);
+  const total = () => roundCents(exact());
   // In whole cents, so 6,275.01 goes to 6,280 and 6,275.00 stays.
   const target = (Math.ceil(Math.round(total() * 100) / (SELLING_ROUNDS_TO * 100)) * SELLING_ROUNDS_TO);
-  const inQuoteCurrency = taking.filter((c) => sellingRoeFactor(lines[c.index]!.currency, data, live) === 1);
-  const pool = inQuoteCurrency.length ? inQuoteCurrency : taking;
+  const inQuoteCurrency = movable.filter((c) => sellingRoeFactor(lines[c.index]!.currency, data, live) === 1);
+  const pool = inQuoteCurrency.length ? inQuoteCurrency : movable;
   const anchor = pool.find((c) => codeOf(lines[c.index]!) === "ocean_freight") ?? pool.reduce((best, c) => (c.buying! > best.buying! ? c : best), pool[0]!);
   if (total() >= target) return anchor.index;
   const line = lines[anchor.index]!;
-  anchor.profit = roundCents(anchor.profit + (target - total()) / sellingRoeFactor(line.currency, data, live));
+  anchor.profit = roundCents(anchor.profit + (target - exact()) / anchor.share / sellingRoeFactor(line.currency, data, live));
   sell(anchor, line, data, live);
   for (let cents = 0; total() < target && cents < 100; cents++) {
     anchor.profit = roundCents(anchor.profit + 0.01);
     sell(anchor, line, data, live);
   }
   // A step of the ROE % can pass the full five by a cent: the five is what the block sells for.
-  if (total() > target) anchor.selling = roundCents(anchor.selling! - (total() - target));
+  if (total() > target) anchor.selling = roundCents(anchor.selling! - (total() - target) / anchor.share);
   return anchor.index;
 }
 
@@ -312,15 +339,32 @@ function settleRounding(priced: FclBlockPrice, block: FclBlock, selling: Map<num
   selling.set(priced.roundedOn!, { ...anchor, amount: Math.round((own / (factor * sellingRoeFactor(anchor.currency, quote, live))) * 1e6) / 1e6 });
 }
 
+/**
+ * What a block comes to for all its containers, in the quote's currency: its lines' own amounts, added up as the
+ * quote's totals are - a rounded price per container times their number is cents off. Null while a rate is missing.
+ */
+export function fclBlockTotals(quote: SalesQuoteData, sheet: ExchangeRates, block: FclBlock, live?: LivePricing): { buying: number; profit: number; selling: number } | null {
+  const lines = block.lines.map((i) => quote.buyingLines![i]!);
+  const pairs = new Set(lines.flatMap((l) => (l.pairId ? [l.pairId] : [])));
+  const bought = lines.map((l) => convertLine(l, quote, sheet));
+  const sold = (quote.sellingLines ?? []).filter((l) => l.pairId && pairs.has(l.pairId)).map((l) => convertLine(l, quote, sheet, { selling: true, live }));
+  if ([...bought, ...sold].some((v) => v === null)) return null;
+  const sum = (values: (number | null)[]) => roundCents(values.reduce<number>((s, v) => s + v!, 0));
+  const [buying, selling] = [sum(bought), sum(sold)];
+  return { buying, selling, profit: roundCents(selling - buying) };
+}
+
 // The block's profit on the charges that take it, pro rata to their buying, each to the cent; what
-// rounding leaves goes to the ocean freight (else the dearest charge), so they add up to it.
-function allocate(profit: number, charges: FclChargePrice[], lines: readonly CostLine[]) {
+// rounding leaves goes to the ocean freight (else the dearest charge), so they add up to it. A charge
+// for some of the block's containers counts for that part of them (share).
+function allocate(profit: number, taking: FclChargePrice[], lines: readonly CostLine[]) {
+  const charges = taking.filter((c) => c.share > 0);
   if (!charges.length || !profit) return;
-  const buying = charges.reduce((sum, c) => sum + c.buying!, 0);
+  const buying = charges.reduce((sum, c) => sum + c.buying! * c.share, 0);
   for (const c of charges) c.profit = buying > 0 ? roundCents((profit * c.buying!) / buying) : 0;
   const anchor =
     charges.find((c) => codeOf(lines[c.index]!) === "ocean_freight") ?? charges.reduce((best, c) => (c.buying! > best.buying! ? c : best), charges[0]!);
-  anchor.profit = roundCents(anchor.profit + profit - charges.reduce((sum, c) => sum + c.profit, 0));
+  anchor.profit = roundCents(anchor.profit + (profit - charges.reduce((sum, c) => sum + c.profit * c.share, 0)) / anchor.share);
 }
 
 // What a selling line does not take from its buying line.
@@ -355,7 +399,7 @@ export function fclLines(data: SalesQuoteData, sheet: ExchangeRates, live?: Live
       const line = buyingLines[c.index]!;
       const factor = quoteCurrencyFactor(line.currency, quote, sheet);
       if (factor === null || c.buying === null) return null;
-      const units = basisUnits(quote, line.basis, line.containerType);
+      const units = basisUnits(quote, line.basis, line.containerType, line.containerLines);
       const own = ownBuying(line, block) + c.profit / factor;
       // Per container (or per W/M) the rate is the selling's; per shipment the whole line.
       const rate = block.perContainer ? roundCents(own) : perUnitBasis(line.basis) ? (units > 0 ? roundCents(own / units) : lineRate(line)) : roundCents(own);
@@ -387,6 +431,24 @@ function perBox(row: OfferRow, boxes: number): OfferRow {
   return roundCents(amount * boxes) === roundCents(row.amount) ? { ...row, each: { amount, count: boxes } } : row;
 }
 
+// The all-in rate of a section. In a container type's it is per box of those its charges are for, and says how many
+// when they are not all of them; its price per box stands only where every one of them costs that - with a charge
+// for some of the boxes beside one for all of them an average would be the price of none.
+function allInOffer(amount: number | null, inAllIn: readonly CostLine[], amountOf: (line: CostLine) => number | null, type: string | null, data: SalesQuoteData): OfferRow {
+  const label = "All-in rate";
+  if (!type) return { label, amount };
+  const all = quoteContainerCount(data, type);
+  if (!inAllIn.some((l) => l.containerLines)) return perBox({ label, amount }, all);
+  const covers = (line: CostLine, id: string | undefined) => !line.containerLines || (!!id && line.containerLines.includes(id));
+  const boxes = (data.containers ?? []).filter((c) => containerType(c.type) === type && (Number(c.qty) || 0) > 0 && inAllIn.some((l) => covers(l, c.id)));
+  const count = boxes.reduce((n, c) => n + Math.floor(Number(c.qty)), 0);
+  const row: OfferRow = { label: count > 0 && count < all ? `${label} - ${count} × ${type}` : label, amount };
+  const prices = boxes.map((c) =>
+    roundCents(inAllIn.filter((l) => covers(l, c.id)).reduce((sum, l) => sum + (amountOf(l) ?? 0) / Math.max(1, quoteContainerCount(data, type, l.containerLines)), 0)),
+  );
+  return prices.every((p) => p === prices[0]) ? perBox(row, count) : row;
+}
+
 /** One section of the rate offer: a container type, or the charges per shipment, as in Pricing. */
 export interface OfferGroup {
   /** "20' DC · 2 containers", "All containers", "Per shipment". */
@@ -395,10 +457,13 @@ export interface OfferGroup {
 }
 
 // A charge's name for the customer. Its section says the containers, so a tariff line's own
-// "- 2 × 20' DC" (from when it was priced, however many there are now) is left off.
-function chargeName(line: CostLine): string {
+// "- 2 × 20' DC" (from when it was priced, however many there are now) is left off. A charge for some
+// of the section's containers says how many it is for.
+function chargeName(line: CostLine, data: SalesQuoteData): string {
   const name = line.description?.trim() || line.type;
-  return line.basis === "container" && line.containerType ? name.replace(new RegExp(` - \\d+ × ${escapeRegExp(line.containerType)}$`), "") : name;
+  if (line.basis !== "container" || !line.containerType) return name;
+  const own = name.replace(new RegExp(` - \\d+ × ${escapeRegExp(line.containerType)}$`), "");
+  return line.containerLines ? `${own} - ${quoteContainerCount(data, line.containerType, line.containerLines)} × ${line.containerType}` : own;
 }
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -429,11 +494,12 @@ export function fclOfferGroups(data: SalesQuoteData, lines: readonly CostLine[],
     if (!block) return [];
     const inAllIn = data.allIn ? block.filter(isInAllIn) : [];
     const amounts = inAllIn.map(amountOf);
-    const allInRow: OfferRow[] = inAllIn.length ? [{ label: "All-in rate", amount: amounts.some((a) => a === null) ? null : roundCents(amounts.reduce((s: number, a) => s + a!, 0)) }] : [];
-    const rest = block.filter((l) => !inAllIn.includes(l)).map((l) => ({ label: chargeName(l), amount: amountOf(l) }));
+    const allInAmount = amounts.some((a) => a === null) ? null : roundCents(amounts.reduce((s: number, a) => s + a!, 0));
     // A container type's section is priced per box: the customer is shown what one costs (User Council S13).
-    const boxes = types.includes(key) ? quoteContainerCount(data, key) : 0;
-    return [{ label: offerGroupLabel(key, data), rows: [...allInRow, ...rest].map((r) => perBox(r, boxes)) }];
+    const boxes = (only?: readonly string[]) => (types.includes(key) ? quoteContainerCount(data, key, only) : 0);
+    const allInRow = inAllIn.length ? [allInOffer(allInAmount, inAllIn, amountOf, types.includes(key) ? key : null, data)] : [];
+    const rest = block.filter((l) => !inAllIn.includes(l)).map((l) => perBox({ label: chargeName(l, data), amount: amountOf(l) }, boxes(l.containerLines)));
+    return [{ label: offerGroupLabel(key, data), rows: [...allInRow, ...rest] }];
   });
 }
 
@@ -527,7 +593,7 @@ function fromTypedSelling(data: SalesQuoteData, sheet: ExchangeRates, live?: Liv
     }
     // Sold without a cost: a charge bought at nothing.
     const free: CostLine = { ...line, pairId: newPairId(), supplier: "" };
-    buyingLines.push(withRate(free, 0, basisUnits(data, free.basis, free.containerType)));
+    buyingLines.push(withRate(free, 0, basisUnits(data, free.basis, free.containerType, free.containerLines)));
     paired.set(buyingLines.length - 1, line);
   }
   const quote: SalesQuoteData = { ...data, buyingLines };

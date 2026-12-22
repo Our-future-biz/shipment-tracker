@@ -7,7 +7,7 @@ import type { NoteItem, NoteType } from "../interfaces/interfaces";
 interface NoteCreateRequest {
   customerId: string;
   type?: NoteType;
-  content: string & MinLen<1> & MaxLen<20000>;
+  content: string & MinLen<1> & MaxLen<80000>; // bytes; the service counts the characters
   /** The colleagues who went on a visit with the signed-in user, by e-mail; refused for another type. */
   colleagues?: string[] & MaxLen<50>;
 }

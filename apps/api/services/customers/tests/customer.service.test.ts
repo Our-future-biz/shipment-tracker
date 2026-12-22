@@ -18,16 +18,16 @@ const contacts = vi.hoisted(() => ({
   createInCustomer: vi.fn(),
   getByIdForCompany: vi.fn(),
   updateInCustomer: vi.fn(),
-  hiddenWithCustomer: vi.fn(async () => []),
-  findByCustomer: vi.fn(async (): Promise<{ id: string; name: string; email: string; phone: string }[]> => []),
 }));
 // Logo links are signed with a secret, which needs the Encore runtime.
 vi.mock("encore.dev/config", () => ({ secret: () => () => "test-secret" }));
 vi.mock("../repositories/customer.repository", () => ({ customerRepository: customers }));
 vi.mock("../repositories/contact.repository", () => ({ contactRepository: contacts }));
 vi.mock("../services/ares.service", () => ({ aresService: { lookup: vi.fn() } }));
-const topics = vi.hoisted(() => ({ customerChanged: { publish: vi.fn() }, contactChanged: { publish: vi.fn() } }));
-vi.mock("../topics", () => topics);
+// Publishes what a change owes the services that copy it; the events themselves are written with the change
+// (repositories/customerEventOutbox.repository.test.ts) and published in services/customerEvents.service.test.ts.
+const publishOwed = vi.hoisted(() => vi.fn());
+vi.mock("../services/customerEvents.service", () => ({ deliverCustomerEvents: publishOwed }));
 const userLookup = vi.hoisted(() => vi.fn());
 // The company's users and departments: who sits in Sales (a new customer's sales owner, mock council R12).
 const usersList = vi.hoisted(() => vi.fn(async (): Promise<{ users: { id: string; departmentId: string | null }[] }> => ({ users: [] })));
@@ -197,7 +197,7 @@ describe("contacts of a customer", () => {
       "The contact person needs a first and a last name",
     );
     expect(contacts.updateInCustomer).not.toHaveBeenCalled();
-    expect(topics.contactChanged.publish).not.toHaveBeenCalled();
+    expect(publishOwed).not.toHaveBeenCalled();
   });
 
   it("an old one-word contact is renamed only with a last name, and keeps its name through other edits", async () => {
@@ -207,7 +207,7 @@ describe("contacts of a customer", () => {
     expect(contacts.updateInCustomer).not.toHaveBeenCalled();
     await contactService.update("k1", COMPANY, { email: "jana@example.cz" });
     expect(contacts.updateInCustomer).toHaveBeenCalledWith("k1", COMPANY, "c1", { email: "jana@example.cz" });
-    expect(topics.contactChanged.publish).toHaveBeenCalledWith(expect.objectContaining({ name: "Jana", deleted: false }));
+    expect(publishOwed).toHaveBeenCalledWith("c1");
   });
 });
 
@@ -294,7 +294,7 @@ describe("a rename or another VAT number after a clear screening (Test Council S
   it("takes the clear result off, judged on the row as it is stored under the lock: the company is due to be screened again", async () => {
     lockedWrite(screened, saved);
     await customerService.update("c1", COMPANY, "manager", { companyName: "ABC Holding s.r.o." });
-    expect(customers.updateLocked).toHaveBeenCalledWith("c1", COMPANY, expect.any(Function));
+    expect(customers.updateLocked).toHaveBeenCalledWith("c1", COMPANY, expect.any(Function), { announce: true });
     expect(written).toEqual({ companyName: "ABC Holding s.r.o.", screeningResult: "" });
     await customerService.update("c1", COMPANY, "user", { dic: "CZ87654321" });
     expect(written).toEqual({ dic: "CZ87654321", screeningResult: "" });
@@ -463,15 +463,6 @@ describe("deleted customers", () => {
     expect(item.id).toBe("c1");
   });
 
-  it("announce their contacts again once restored, so the copies that let go of them link them again", async () => {
-    customers.getDeletedForCompany.mockResolvedValue(deletedRow());
-    customers.findByIco.mockResolvedValue(null);
-    customers.restoreWithChildren.mockResolvedValue(deletedRow({ deletedAt: null }));
-    contacts.findByCustomer.mockResolvedValueOnce([{ id: "k1", name: "Petr Masák", email: "petr@acme.cz", phone: "" }]);
-    await customerService.restore("c1", COMPANY);
-    expect(topics.contactChanged.publish).toHaveBeenCalledWith({ companyId: COMPANY, customerId: "c1", contactId: "k1", name: "Petr Masák", email: "petr@acme.cz", phone: "", deleted: false });
-  });
-
   it("can't be restored when they are not deleted (or of another company)", async () => {
     customers.getDeletedForCompany.mockResolvedValue(null);
     await expect(customerService.restore("c1", COMPANY)).rejects.toThrow("Deleted customer not found");
@@ -512,7 +503,7 @@ describe("deleting a customer that shipments or quotes still name", () => {
     expect(uses.shipments).toHaveBeenCalledWith({ customerId: "c1" });
     expect(uses.openQuotes).toHaveBeenCalledWith({ customerId: "c1" });
     expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
-    expect(topics.customerChanged.publish).not.toHaveBeenCalled();
+    expect(publishOwed).not.toHaveBeenCalled();
   });
 
   it("is refused, not done on a guess, when the shipments or the quotes can't be asked", async () => {
@@ -535,7 +526,7 @@ describe("deleting a customer that shipments or quotes still name", () => {
     });
     expect(uses.unpaidInvoices).toHaveBeenCalledWith({ customerId: "c1" });
     expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
-    expect(topics.customerChanged.publish).not.toHaveBeenCalled();
+    expect(publishOwed).not.toHaveBeenCalled();
   });
 
   it("is refused, not done on a guess, when invoicing can't be asked", async () => {
@@ -785,7 +776,7 @@ describe("a declined new supplier taken back", () => {
     customers.restoreWithChildren.mockResolvedValue(declined({ deletedAt: null, approvalStatus: "pending", approvalDecision: "" }));
     await customerService.undoDecline("c1", COMPANY);
     expect(customers.restoreWithChildren).toHaveBeenCalledWith("c1", COMPANY, "undoDecline");
-    expect(topics.customerChanged.publish).toHaveBeenCalledWith(expect.objectContaining({ customerId: "c1", deleted: false }));
+    expect(publishOwed).toHaveBeenCalledWith("c1");
   });
 
   it("only for a company a manager declined and still deleted; a second click is refused", async () => {
@@ -799,7 +790,7 @@ describe("a declined new supplier taken back", () => {
     customers.findByIco.mockResolvedValue(null);
     customers.restoreWithChildren.mockResolvedValue(null);
     await expect(customerService.undoDecline("c1", COMPANY)).rejects.toMatchObject({ code: "failed_precondition" });
-    expect(topics.customerChanged.publish).not.toHaveBeenCalled();
+    expect(publishOwed).not.toHaveBeenCalled();
   });
 
   it("is refused while a live company has its registration number", async () => {
@@ -816,32 +807,31 @@ describe("customer change events (shipments, quotes, follow-ups and trucking kee
     lastActivityDate: null, logoData: "", createdAt: now, updatedAt: now, deletedAt: null, ...over,
   });
 
-  it("an edit sends the saved name and account type, after the write", async () => {
+  it("a new name is saved with the event it owes, published after the write", async () => {
     // A new name is written with the row locked (Test Council S2-14).
     lockedWrite(STORED, saved({ companyName: "Alfa Group s.r.o." }));
     await customerService.update("c1", COMPANY, "manager", { companyName: "Alfa Group s.r.o.", label: "KEY ACCOUNT" });
-    expect(topics.customerChanged.publish).toHaveBeenCalledWith({
-      companyId: COMPANY, customerId: "c1", companyName: "Alfa Group s.r.o.", label: "KEY ACCOUNT", deleted: false,
-    });
-    expect(customers.updateLocked.mock.invocationCallOrder[0]).toBeLessThan(topics.customerChanged.publish.mock.invocationCallOrder[0]!);
+    expect(customers.updateLocked).toHaveBeenCalledWith("c1", COMPANY, expect.any(Function), { announce: true });
+    expect(publishOwed).toHaveBeenCalledWith("c1");
+    expect(customers.updateLocked.mock.invocationCallOrder[0]).toBeLessThan(publishOwed.mock.invocationCallOrder[0]!);
   });
 
   it("any edit is sent, not only a new name (subscribers skip what is already current)", async () => {
     customers.updateForCompany.mockResolvedValue(saved());
     await customerService.update("c1", COMPANY, "user", { companyWebsite: "https://alfa.cz" });
-    expect(topics.customerChanged.publish).toHaveBeenCalledTimes(1);
+    expect(publishOwed).toHaveBeenCalledTimes(1);
   });
 
   it("the name is stored trimmed, and a blank one is refused before anything is written or sent", async () => {
     lockedWrite(STORED, saved());
     await customerService.update("c1", COMPANY, "manager", { companyName: "  Alfa s.r.o. " });
-    expect(customers.updateLocked).toHaveBeenCalledWith("c1", COMPANY, expect.any(Function));
+    expect(customers.updateLocked).toHaveBeenCalledWith("c1", COMPANY, expect.any(Function), { announce: true });
     expect(written).toEqual({ companyName: "Alfa s.r.o." });
     vi.clearAllMocks();
     await expect(customerService.update("c1", COMPANY, "manager", { companyName: "   " })).rejects.toThrow("The company name can't be empty");
     expect(customers.updateLocked).not.toHaveBeenCalled();
     expect(customers.updateForCompany).not.toHaveBeenCalled();
-    expect(topics.customerChanged.publish).not.toHaveBeenCalled();
+    expect(publishOwed).not.toHaveBeenCalled();
   });
 
   it("nothing is sent for a customer that isn't there", async () => {
@@ -853,48 +843,28 @@ describe("customer change events (shipments, quotes, follow-ups and trucking kee
     customers.findByIco.mockResolvedValue(null);
     customers.restoreWithChildren.mockResolvedValue(null);
     await expect(customerService.restore("x", COMPANY)).rejects.toThrow("Deleted customer not found");
-    expect(topics.customerChanged.publish).not.toHaveBeenCalled();
+    expect(publishOwed).not.toHaveBeenCalled();
   });
 
-  it("a delete is sent with deleted: true, and each contact hidden with it gets its own delete event", async () => {
+  it("a delete publishes what it owes: the customer's event and one of each contact hidden with it", async () => {
     customers.getByIdForCompany.mockResolvedValue(saved());
     customers.softDeleteWithChildren.mockResolvedValue(saved({ deletedAt: now }));
-    contacts.hiddenWithCustomer.mockResolvedValueOnce([
-      { id: "k1", customerId: "c1", name: "Petr Masák", email: "p@alfa.cz", phone: "+420 777 111 222" },
-    ] as never);
     await customerService.softDelete("c1", COMPANY);
-    expect(topics.customerChanged.publish).toHaveBeenCalledWith({
-      companyId: COMPANY, customerId: "c1", companyName: "Alfa s.r.o.", label: "KEY ACCOUNT", deleted: true,
-    });
-    expect(contacts.hiddenWithCustomer).toHaveBeenCalledWith(COMPANY, "c1", now);
-    expect(topics.contactChanged.publish).toHaveBeenCalledWith({
-      companyId: COMPANY, customerId: "c1", contactId: "k1", name: "Petr Masák", email: "p@alfa.cz", phone: "+420 777 111 222", deleted: true,
-    });
+    expect(publishOwed).toHaveBeenCalledWith("c1");
   });
 
-  it("a delete done is not failed by its announcement: a contacts read that fails is only logged", async () => {
-    customers.getByIdForCompany.mockResolvedValue(saved());
-    customers.softDeleteWithChildren.mockResolvedValue(saved({ deletedAt: now }));
-    contacts.hiddenWithCustomer.mockRejectedValueOnce(new Error("db down"));
-    await expect(customerService.softDelete("c1", COMPANY)).resolves.toBeUndefined();
-    expect(topics.customerChanged.publish).toHaveBeenCalledWith(expect.objectContaining({ customerId: "c1", deleted: true }));
-    expect(logger.error).toHaveBeenCalled();
-  });
-
-  it("a restore is sent with deleted: false; one refused for a clashing registration number is not", async () => {
+  it("a restore publishes what it owes; one refused for a clashing registration number is not", async () => {
     customers.getDeletedForCompany.mockResolvedValue(saved({ ico: "12345678", deletedAt: now }));
     customers.findByIco.mockResolvedValue(null);
     customers.restoreWithChildren.mockResolvedValue(saved({ ico: "12345678" }));
     await customerService.restore("c1", COMPANY);
-    expect(topics.customerChanged.publish).toHaveBeenCalledWith({
-      companyId: COMPANY, customerId: "c1", companyName: "Alfa s.r.o.", label: "KEY ACCOUNT", deleted: false,
-    });
+    expect(publishOwed).toHaveBeenCalledWith("c1");
     vi.clearAllMocks();
     customers.getDeletedForCompany.mockResolvedValue(saved({ ico: "12345678", deletedAt: now }));
     customers.findByIco.mockResolvedValue(null);
     customers.restoreWithChildren.mockRejectedValue(Object.assign(new Error("Failed query"), { cause: { code: "23505", constraint: "customer_company_country_ico_unique" } }));
     await expect(customerService.restore("c1", COMPANY)).rejects.toThrow("A customer with this registration number already exists");
-    expect(topics.customerChanged.publish).not.toHaveBeenCalled();
+    expect(publishOwed).not.toHaveBeenCalled();
   });
 
   it("a restore its addresses refuse - two of them the billing address - says so, not that the registration number clashes", async () => {
@@ -904,32 +874,7 @@ describe("customer change events (shipments, quotes, follow-ups and trucking kee
       Object.assign(new Error("Failed query"), { cause: { code: "23505", constraint: "customer_address_one_billing" } }),
     );
     await expect(customerService.restore("c1", COMPANY)).rejects.toThrow("two of its addresses are its billing address");
-    expect(topics.customerChanged.publish).not.toHaveBeenCalled();
-  });
-
-  it("an edit whose publish fails fails the request, so the user can save it again", async () => {
-    customers.updateForCompany.mockResolvedValue(saved());
-    topics.customerChanged.publish.mockRejectedValueOnce(new Error("pubsub down"));
-    await expect(customerService.update("c1", COMPANY, "user", { companyWebsite: "https://alfa.cz" })).rejects.toThrow("pubsub down");
-    expect(logger.error).not.toHaveBeenCalled();
-  });
-
-  it("a delete whose publish fails still succeeds (a retry would get 404); the failure is logged with the ids", async () => {
-    customers.getByIdForCompany.mockResolvedValue(saved());
-    customers.softDeleteWithChildren.mockResolvedValue(saved({ deletedAt: now }));
-    const down = new Error("pubsub down");
-    topics.customerChanged.publish.mockRejectedValueOnce(down);
-    await expect(customerService.softDelete("c1", COMPANY)).resolves.toBeUndefined();
-    expect(logger.error).toHaveBeenCalledWith(down, "customer change not published", { companyId: COMPANY, customerId: "c1", deleted: true });
-  });
-
-  it("a restore whose publish fails still returns the customer; the failure is logged with the ids", async () => {
-    customers.getDeletedForCompany.mockResolvedValue(saved({ ico: "", deletedAt: now }));
-    customers.restoreWithChildren.mockResolvedValue(saved({ ico: "" }));
-    const down = new Error("pubsub down");
-    topics.customerChanged.publish.mockRejectedValueOnce(down);
-    await expect(customerService.restore("c1", COMPANY)).resolves.toMatchObject({ id: "c1", companyName: "Alfa s.r.o." });
-    expect(logger.error).toHaveBeenCalledWith(down, "customer change not published", { companyId: COMPANY, customerId: "c1", deleted: false });
+    expect(publishOwed).not.toHaveBeenCalled();
   });
 
   it("the manual form refuses a blank company name too", async () => {

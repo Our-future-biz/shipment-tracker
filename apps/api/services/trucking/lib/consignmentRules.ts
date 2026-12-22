@@ -556,7 +556,8 @@ export function marginOf(sellCzk: number | null, buyCzk: number | null, floor: {
   if (sellCzk === null || buyCzk === null) return { marginCzk: null, marginPercent: null, belowFloor: false };
   const marginCzk = roundToStep(sellCzk - buyCzk, 0.01);
   const marginPercent = sellCzk > 0 ? roundToStep((marginCzk / sellCzk) * 100, 0.01) : null;
-  const belowFloor = (marginPercent !== null && marginPercent < floor.percent) || marginCzk < floor.minAmountCzk;
+  // Judged before the percent is rounded: 7.996 % is below 8 %.
+  const belowFloor = (sellCzk > 0 && roundToStep((marginCzk / sellCzk) * 100, 1e-6) < floor.percent) || marginCzk < floor.minAmountCzk;
   return { marginCzk, marginPercent, belowFloor };
 }
 

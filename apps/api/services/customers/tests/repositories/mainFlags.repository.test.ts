@@ -26,12 +26,10 @@ const fake = vi.hoisted(() => {
       }),
     }),
     insert: (table: Table) => ({
-      values: (values: Record<string, unknown>) => ({
-        returning: async () => {
-          state.steps.push({ op: "insert", table: getTableName(table), values });
-          return [{ id: "new", ...values }];
-        },
-      }),
+      values: (values: Record<string, unknown>) => {
+        state.steps.push({ op: "insert", table: getTableName(table), values });
+        return Object.assign(Promise.resolve(undefined), { returning: async () => [{ id: "new", ...values }] });
+      },
     }),
     update: (table: Table) => ({
       set: (set: Record<string, unknown>) => ({
@@ -86,7 +84,7 @@ describe("the customer's main contact", () => {
 
   it("an edit making one main locks it, clears the others (not itself), then writes it", async () => {
     await contactRepository.updateInCustomer("k1", COMPANY, "c1", { isMain: true });
-    expect(fake.state.steps.map((s) => `${s.op} ${s.table}`)).toEqual(["select for update contact", "update contact", "update contact"]);
+    expect(fake.state.steps.map((s) => `${s.op} ${s.table}`)).toEqual(["select for update contact", "update contact", "update contact", "update customer_event_outbox", "insert customer_event_outbox"]);
     const others = sent(fake.state.steps[1]!.where);
     expect(others.sql).toContain('"contact"."id" <> $');
     expect(others.params).toEqual([COMPANY, "c1", true, "k1"]);

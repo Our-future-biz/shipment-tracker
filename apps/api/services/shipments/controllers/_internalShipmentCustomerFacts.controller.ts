@@ -4,9 +4,9 @@ import { shipmentService } from "../services/shipment.service";
 import type { CustomerShipmentFacts } from "../interfaces/interfaces";
 
 interface ShipmentCustomerFactsResponse {
-  /** One entry per customer that a live shipment of the company is for. */
+  /** One entry per customer that a live shipment of the company is for, a cancelled one not counted. */
   customers: CustomerShipmentFacts[];
-  /** Live shipments without a customer record: they can place no customer. */
+  /** Live, not cancelled shipments without a customer record: they can place no customer. */
   shipmentsWithoutCustomer: number;
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { rowKey } from "@/lib/rowKey";
 import { AutoComplete, Button, Input, Modal } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
@@ -8,6 +8,7 @@ import type { ShipmentItem } from "@/hooks/useShipments";
 import type { interfaces } from "@/lib/api/client";
 import { CURRENCIES } from "@/lib/cargo";
 import { normaliseAmount } from "@/lib/money";
+import { tabOutOfList } from "@/lib/tabOutOfList";
 import { invoiceLinesToSave, invoiceTotalsByCurrency, isEmptyInvoiceLine } from "@/app/shipments/_lib/commercialInvoices";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 
@@ -42,18 +43,21 @@ export function CommercialInvoicesModal({
   shipment: ShipmentItem | null;
   onClose: () => void;
   /** Saves the invoices (empty rows already left out); the dialog closes when it resolves and
-   * stays open with the rows as typed when it rejects (the caller says what went wrong). */
-  onSave: (shipment: ShipmentItem, lines: CommercialInvoiceLine[]) => Promise<unknown>;
+   * stays open with the rows as typed when it rejects (the caller says what went wrong).
+   * `openedWith`: the invoices the dialog was opened with, so a colleague's save since is not written over. */
+  onSave: (shipment: ShipmentItem, lines: CommercialInvoiceLine[], openedWith: CommercialInvoiceLine[]) => Promise<unknown>;
 }) {
   const [lines, setLines] = useState<CommercialInvoiceLine[]>([]);
   const [saving, setSaving] = useState(false);
   // Why the rows were not saved: a value that is no amount.
   const [error, setError] = useState("");
 
+  const openedWith = useRef<CommercialInvoiceLine[]>([]);
   const shipmentId = shipment?.id;
   useEffect(() => {
     if (!shipment) return;
     const saved = shipment.commercialInvoices ?? [];
+    openedWith.current = saved;
     setLines(saved.length ? saved : [emptyLine()]);
     setError("");
     // Only when another shipment is opened: a refetch must not wipe what is being typed.
@@ -80,7 +84,7 @@ export function CommercialInvoicesModal({
     }
     setSaving(true);
     try {
-      await onSave(shipment, toSave.lines);
+      await onSave(shipment, toSave.lines, openedWith.current);
       onClose();
     } catch {
       // Nothing more to do here: the dialog stays open and the caller has said what went wrong.
@@ -138,6 +142,7 @@ export function CommercialInvoicesModal({
             value={l.currency}
             placeholder="USD"
             options={currencyOptions(l.currency)}
+            onKeyDown={tabOutOfList}
             onChange={(v) => patch(idx, { currency: (v ?? "").toUpperCase() })}
           />
           <Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label="Delete row" onClick={() => remove(idx)} />

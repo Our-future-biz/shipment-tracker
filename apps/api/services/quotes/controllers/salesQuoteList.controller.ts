@@ -78,6 +78,8 @@ interface SalesQuoteListResponse {
     offset: number;
     limit: number;
   };
+  /** true: a job number was looked for and the shipments service did not answer - only quotes that keep the number themselves were found. */
+  shipmentsUnavailable: boolean;
   data: SalesQuoteItem[];
 }
 

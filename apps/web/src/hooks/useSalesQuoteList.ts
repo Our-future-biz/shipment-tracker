@@ -29,9 +29,10 @@ export const useSalesQuoteList = (params: controllers.SalesQuoteListRequest, { e
     quotes,
     // Undefined until the server has counted: a request that failed or is still out found no "0 quotes".
     total: query.data?.pagination.total,
+    // A job number was looked for and Shipments did not answer: quotes may be missing from the list.
+    shipmentsUnavailable: query.data?.shipmentsUnavailable ?? false,
     // The rows asked for are not on screen yet - nothing is, or the page before. Their request is
-    // on its way or, while the browser is offline, waits for the connection: either way no answer
-    // says the list is empty.
+    // on its way: no answer says the list is empty.
     isLoading: enabled && (query.isPending || query.isPlaceholderData),
     // The last request failed. Rows read earlier may still be shown, and may be out of date.
     isError: query.isError && !query.isFetching,

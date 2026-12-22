@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ErrCode, isAPIError } from "@/lib/api";
+import { tabOutOfList } from "@/lib/tabOutOfList";
 import { rowKey } from "@/lib/rowKey";
 import { Input, Button, AutoComplete, Select, Checkbox, Tooltip } from "antd";
 import { CargoDimensionAdrFields } from "./CargoDimensionAdrFields";
@@ -112,25 +114,54 @@ const dimLineKey = (l: CargoDimensionLine) => [
 const dimsKey = (ls: CargoDimensionLine[]) => JSON.stringify(ls.filter((l) => !dimIsEmpty(l)).map(dimLineKey));
 
 /**
- * The lines the next save of the dimension lines is held to (expectedCargoDimensions) after a
+ * The lines the next save of a table is held to (expectedCargoDimensions, expectedCargoItems) after a
  * resync: the server's (`server`) only when the table is redrawn with them, else what it was
  * (`base`). The base is always the lines the table was drawn from: moved without a redraw (a row
  * open), the next save would send the old lines as drawn, held to the fresh ones, and write over a
  * colleague's save or an accepted remeasurement unasked (round-4 review). Held to old lines, that
  * save is refused instead, and the refusal redraws the table.
  */
-export function heldDims(base: CargoDimensionLine[], server: CargoDimensionLine[], at: { redraw: boolean }): CargoDimensionLine[] {
+export function heldLines<T>(base: T[], server: T[], at: { redraw: boolean }): T[] {
   return at.redraw ? server : base;
 }
 
+// The server's refusal of a save held to lines it no longer has.
+const changedMeanwhile = (err: unknown) => isAPIError(err) && err.code === ErrCode.Aborted;
+
 /**
- * Whether a resync redraws the dimension lines: when the server's differ from what the page last
+ * Whether a resync redraws a table's lines: when the server's differ from what the page last
  * sent, and either the refused save's own resync forces it, no row is open, or a save was refused
  * and the lines read again have not been drawn yet (`refusedSinceSave`) - the refetch after a
  * refusal is shown even while a row was opened in between.
  */
-export function redrawsDims(at: { differs: boolean; forced: boolean; openRows: number; refusedSinceSave: boolean }): boolean {
+export function redrawsLines(at: { differs: boolean; forced: boolean; openRows: number; refusedSinceSave: boolean }): boolean {
   return at.differs && (at.forced || at.openRows === 0 || at.refusedSinceSave);
+}
+
+/**
+ * A line save refused as "changed meanwhile", until the lines read again are drawn. The table is first
+ * redrawn with the lines from before that save (the rollback), so a redraw alone doesn't end it.
+ */
+export interface RefusedLines {
+  /** The lines that save was held to, as compared: while the server's are still these, the fresh ones are not here. */
+  held: string;
+  /** The rows (by key) the next redraw doesn't keep: those the save carried, and the server's drawn since. */
+  gone: ReadonlySet<string>;
+}
+
+/** The refusal after a redraw with the server's lines (`key` as compared, `drawn` the rows): null once those are the lines read again. */
+export function refusedAfterRedraw(refused: RefusedLines | null, key: string, drawn: readonly object[]): RefusedLines | null {
+  if (refused?.held !== key) return null;
+  return { held: key, gone: new Set([...refused.gone, ...drawn.map(rowKey)]) };
+}
+
+/**
+ * The rows a redraw after a refused save keeps under the server's lines: the open ones with something typed
+ * into them that are new here, neither part of the refused save nor the server's (`gone`).
+ */
+export function keptRows<T extends object>(rows: readonly T[], at: { open: ReadonlySet<number>; gone: ReadonlySet<string> | undefined; isEmpty: (row: T) => boolean }): T[] {
+  const { gone } = at;
+  return gone ? rows.filter((r, i) => at.open.has(i) && !at.isEmpty(r) && !gone.has(rowKey(r))) : [];
 }
 
 // Weight and volume are typed and shown per piece, or for all the pieces of a line together. They
@@ -223,7 +254,7 @@ export function CargoDetailsTab({
 }: {
   shipment: ShipmentItem;
   /** Saves a table; rejects when the server refuses it (the caller says why). */
-  onChange: (data: { cargoItems?: CargoItemLine[]; cargoDimensions?: CargoDimensionLine[]; expectedCargoDimensions?: CargoDimensionLine[] }) => Promise<unknown>;
+  onChange: (data: { cargoItems?: CargoItemLine[]; cargoDimensions?: CargoDimensionLine[]; expectedCargoDimensions?: CargoDimensionLine[]; expectedCargoItems?: CargoItemLine[] }) => Promise<unknown>;
   focusContainerId?: string | null;
   /**
    * The user may not change the shipment's details (lib/shipmentEditRule): the lines are shown, with
@@ -289,9 +320,12 @@ export function CargoDetailsTab({
   // colleague's save would else write its old lines back with its next line save. Refused, the
   // lines are read again (the write's refetch) and shown once no row is open.
   const baseDims = useRef<CargoDimensionLine[]>(shipment.cargoDimensions ?? []);
-  // A line save was refused and the lines read again not drawn yet: the next resync redraws them
-  // even with a row open (redrawsDims), and the base follows the drawing (heldDims).
-  const dimsRefused = useRef(false);
+  // A line save was refused as changed meanwhile and the lines read again not drawn yet: the next resync
+  // redraws them even with a row open (redrawsLines), and the base follows the drawing (heldLines).
+  const dimsRefused = useRef<RefusedLines | null>(null);
+  // The same two for the Description lines (mock test 5566).
+  const baseItems = useRef<CargoItemLine[]>(shipment.cargoItems ?? []);
+  const itemsRefused = useRef<RefusedLines | null>(null);
   // The Dimensions save on its way, true once the server has it: a new loading plan reads the lines
   // only after it (LoadingPlansCard). Null when none is.
   const dimsSaving = useRef<Promise<boolean> | null>(null);
@@ -308,26 +342,30 @@ export function CargoDetailsTab({
     const serverItems = s.cargoItems ?? [];
     const serverDims = s.cargoDimensions ?? [];
     const keys = panelKeysFor(cargoContainers(s).map((c) => c.id), serverItems, serverDims);
-    const keepOpen = <T extends object>(local: T[], open: Set<number>, isEmpty: (l: T) => boolean, force: boolean) =>
-      force ? local.filter((l, i) => open.has(i) && !isEmpty(l) && !refused!.rows.has(rowKey(l))) : [];
     const forceItems = refused?.table === "items";
     const iKey = itemsKey(serverItems);
-    if (iKey !== sentItems.current && (forceItems || openRef.current.items.size === 0)) {
+    const redrawItems = redrawsLines({ differs: iKey !== sentItems.current, forced: forceItems, openRows: openRef.current.items.size, refusedSinceSave: itemsRefused.current !== null });
+    baseItems.current = heldLines(baseItems.current, serverItems, { redraw: redrawItems });
+    if (redrawItems) {
       sentItems.current = iKey;
-      const kept = keepOpen(itemsRef.current, openRef.current.items, itemIsEmpty, forceItems);
+      const gone = itemsRefused.current?.gone ?? (forceItems ? refused?.rows : undefined);
+      const kept = keptRows(itemsRef.current, { open: openRef.current.items, gone, isEmpty: itemIsEmpty });
+      itemsRefused.current = refusedAfterRedraw(itemsRefused.current, iKey, serverItems);
       setItems(withPanelRows([...serverItems, ...kept], keys, (l) => lineKey(l.containerId), emptyItem));
       openItems.set(kept.map((_, j) => serverItems.length + j));
     }
     const forceDims = refused?.table === "dims";
     const dKey = dimsKey(serverDims);
-    const redraw = redrawsDims({ differs: dKey !== sentDims.current, forced: forceDims, openRows: openRef.current.dims.size, refusedSinceSave: dimsRefused.current });
-    baseDims.current = heldDims(baseDims.current, serverDims, { redraw });
-    // The lines read again after a refusal are drawn once; later reads follow the normal rule.
-    if (redraw && !refused) dimsRefused.current = false;
+    const redraw = redrawsLines({ differs: dKey !== sentDims.current, forced: forceDims, openRows: openRef.current.dims.size, refusedSinceSave: dimsRefused.current !== null });
+    baseDims.current = heldLines(baseDims.current, serverDims, { redraw });
     if (redraw) {
       sentDims.current = dKey;
-      const kept = keepOpen(dimsRef.current, openRef.current.dims, dimIsEmpty, forceDims);
-      setDims(withPanelRows([...serverDims.map(lineInUnit), ...kept], keys, (l) => lineKey(l.containerId), (c) => emptyDim(c)));
+      const drawn = serverDims.map(lineInUnit);
+      const gone = dimsRefused.current?.gone ?? (forceDims ? refused?.rows : undefined);
+      const kept = keptRows(dimsRef.current, { open: openRef.current.dims, gone, isEmpty: dimIsEmpty });
+      // The lines read again after a refusal are drawn once; later reads follow the normal rule.
+      dimsRefused.current = refusedAfterRedraw(dimsRefused.current, dKey, drawn);
+      setDims(withPanelRows([...drawn, ...kept], keys, (l) => lineKey(l.containerId), (c) => emptyDim(c)));
       openDims.set(kept.map((_, j) => serverDims.length + j));
     }
   };
@@ -363,7 +401,14 @@ export function CargoDetailsTab({
     if (key === sentItems.current) return;
     sentItems.current = key;
     const refused = { table: "items" as const, rows: new Set(payload.map(rowKey)) };
-    onChange({ cargoItems: payload }).catch(() => setTimeout(() => resync(refused), 50));
+    // Held to the lines this page started from, as the dimension lines are (sendDims).
+    const expectedCargoItems = baseItems.current;
+    baseItems.current = payload;
+    itemsRefused.current = null;
+    onChange({ cargoItems: payload, expectedCargoItems }).catch((err) => {
+      if (changedMeanwhile(err)) itemsRefused.current = { held: itemsKey(expectedCargoItems), gone: refused.rows };
+      setTimeout(() => resync(refused), 50);
+    });
   };
   const sendDims = (list: CargoDimensionLine[]) => {
     const payload = list.filter((l) => !dimIsEmpty(l)).map(lineInCm);
@@ -373,11 +418,11 @@ export function CargoDetailsTab({
     // Saves go out one after another: the next one starts from what this one leaves.
     const expectedCargoDimensions = baseDims.current;
     baseDims.current = payload;
-    dimsRefused.current = false;
+    dimsRefused.current = null;
     const refused = { table: "dims" as const, rows: new Set(payload.map(rowKey)) };
     const sent = onChange({ cargoDimensions: payload, expectedCargoDimensions });
-    sent.catch(() => {
-      dimsRefused.current = true;
+    sent.catch((err) => {
+      if (changedMeanwhile(err)) dimsRefused.current = { held: dimsKey(expectedCargoDimensions), gone: refused.rows };
       setTimeout(() => resync(refused), 50);
     });
     const saving = sent.then(
@@ -813,6 +858,7 @@ export function CargoDetailsTab({
                           size="small"
                           className={CENTERED_SELECT}
                           aria-label="Package type"
+                          onKeyDown={tabOutOfList}
                           value={l.packageType || undefined}
                           allowClear
                           placeholder="—"
@@ -838,6 +884,7 @@ export function CargoDetailsTab({
                           size="small"
                           className={CENTERED_SELECT}
                           aria-label="Size unit"
+                          onKeyDown={tabOutOfList}
                           value={l.dimensionUnit === "in" ? "in" : "cm"}
                           options={DIMENSION_UNITS}
                           onChange={(v: DimensionUnit) => {
@@ -903,6 +950,7 @@ export function CargoDetailsTab({
                           size="small"
                           className={CENTERED_SELECT}
                           aria-label="Cargo Stackability"
+                          onKeyDown={tabOutOfList}
                           value={l.stackable || undefined}
                           allowClear
                           placeholder="—"
@@ -1014,6 +1062,7 @@ export function CargoDetailsTab({
                       size="small"
                       className={CENTERED_SELECT}
                       aria-label="Package type"
+                      onKeyDown={tabOutOfList}
                       value={l.packageType || undefined}
                       placeholder="Select..."
                       showSearch
@@ -1032,6 +1081,7 @@ export function CargoDetailsTab({
                       size="small"
                       className="w-full [&_input]:!text-center"
                       aria-label="Currency"
+                      onKeyDown={tabOutOfList}
                       value={l.currency}
                       placeholder="USD"
                       options={currencyOptions(l.currency)}

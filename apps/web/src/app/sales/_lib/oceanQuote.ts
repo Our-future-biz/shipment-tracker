@@ -1,8 +1,7 @@
 import type { controllers, interfaces } from "@/lib/api/client";
 import { containerType } from "@/lib/cargo";
 import { chargeLabel } from "@/lib/chargeCodes";
-import { isContainerQuote } from "./salesQuote";
-import { containerFreightLines, hasTariffRef, isChargeLine, tariffRefVersionId, TRADE_DIRECTION_FIRST, tradeDirectionOf, withTariffLines, withTariffValidity, type ToQuoteCurrency, type TariffPick } from "./tariffQuote";
+import { containerFreightLines, hasTariffRef, isChargeLine, offerBoxes, pricedCargoLines, tariffRefVersionId, TRADE_DIRECTION_FIRST, tradeDirectionOf, withTariffLines, withTariffValidity, type OfferBoxes, type ToQuoteCurrency, type TariffPick } from "./tariffQuote";
 import type { CostLine, SalesQuoteData } from "./types";
 
 // Pure helpers of shipping lines' ocean tariffs on a quote (Pricing → "Tariffs available" on the
@@ -40,6 +39,8 @@ export interface OceanRoute {
   /** YYYY-MM-DD */
   date: string;
   containers: { type: string; qty: number }[];
+  /** The places in Cargo details of those container lines (tariffQuote pricedCargoLines): the lines a pick is charged for. */
+  cargoLines?: number[];
   dangerous: boolean;
   /** False while the quote has no Trade Direction: no tariff is asked (railQuote TRADE_DIRECTION_FIRST). */
   directionChosen?: boolean;
@@ -55,8 +56,7 @@ const placeName = (value: string) => value.replace(LOCODE, "").trim();
 
 /** The quote's container lines as the tariffs are asked for them: those with a type and a number. */
 export function oceanContainersOf(data: SalesQuoteData): { type: string; qty: number }[] {
-  if (!isContainerQuote(data)) return [];
-  return (data.containers ?? []).map((c) => ({ type: containerType(c.type), qty: Math.floor(Number(c.qty) || 0) })).filter((c) => c.type && c.qty > 0);
+  return pricedCargoLines(data).map((i) => ({ type: containerType(data.containers![i]!.type), qty: Math.floor(Number(data.containers![i]!.qty)) }));
 }
 
 /**
@@ -75,6 +75,7 @@ export function oceanRouteOf(data: SalesQuoteData, today: string): OceanRoute {
     comparePols: false,
     date: today,
     containers: oceanContainersOf(data),
+    cargoLines: pricedCargoLines(data),
     dangerous: !!data.dangerous,
   };
 }
@@ -158,7 +159,7 @@ function oceanSurchargeLine(s: interfaces.OceanOfferSurcharge, offer: OceanOffer
  * shipping line is the supplier of each, and each is tagged with the tariff row and keeps the
  * tariff's last valid day, which a quote valid longer is warned of (tariffRecheck tariffValidityWarning).
  */
-function oceanOfferLines(line: CostLine, offer: OceanOffer, route: Pick<OceanRoute, "pol" | "pod">, quote: SalesQuoteData, replaced: readonly CostLine[]): CostLine[] {
+function oceanOfferLines(line: CostLine, offer: OceanOffer, route: Pick<OceanRoute, "pol" | "pod">, quote: SalesQuoteData, replaced: readonly CostLine[], { boxes }: OfferBoxes): CostLine[] {
   const tariffRef = `${OCEAN_REF_PREFIX}${offer.versionId}:${offer.rateId}`;
   const base: CostLine = withTariffValidity(
     {
@@ -170,7 +171,7 @@ function oceanOfferLines(line: CostLine, offer: OceanOffer, route: Pick<OceanRou
     },
     offer.validTo,
   );
-  const freight = containerFreightLines(base, oceanDescription(offer, route), offer.lines, quote);
+  const freight = containerFreightLines(base, oceanDescription(offer, route), boxes, quote);
   return [...freight, ...offer.surcharges.flatMap((s) => (chargedAlready(s, offer, replaced, quote) ? [] : [oceanSurchargeLine(s, offer, tariffRef)]))];
 }
 
@@ -198,7 +199,7 @@ function chargedAlready(s: interfaces.OceanOfferSurcharge, offer: OceanOffer, re
  * without it (chargedAlready): it goes over to that pick. `whole`: the offer is for all of the quote's
  * containers (an approved new rate), so every line of the old tariff row goes.
  */
-export function withOceanOffer(lines: CostLine[], index: number, offer: OceanOffer, route: Pick<OceanRoute, "pol" | "pod">, quote: SalesQuoteData, options: { whole?: boolean } = {}): TariffPick {
+export function withOceanOffer(lines: CostLine[], index: number, offer: OceanOffer, route: Pick<OceanRoute, "pol" | "pod" | "cargoLines">, quote: SalesQuoteData, options: { whole?: boolean } = {}): TariffPick {
   const keep = (line: CostLine, others: readonly CostLine[]): CostLine | null => {
     if (!oncePerShipment(line) || sameSupplier(line, offer)) return null;
     const supplier = { supplierCustomerId: line.supplierCustomerId, supplierName: line.supplier };
@@ -209,7 +210,9 @@ export function withOceanOffer(lines: CostLine[], index: number, offer: OceanOff
     else delete next.pickId;
     return next;
   };
-  return withTariffLines(lines, index, OCEAN_REF_PREFIX, (picked, replaced) => oceanOfferLines(picked, offer, route, quote, replaced), options.whole ? { whole: true } : { keep });
+  const priced = offerBoxes(quote, offer.lines, route.cargoLines ?? pricedCargoLines(quote));
+  const pick = withTariffLines(lines, index, OCEAN_REF_PREFIX, (picked, replaced) => oceanOfferLines(picked, offer, route, quote, replaced, priced), options.whole ? { whole: true } : { keep });
+  return priced.containers ? { ...pick, containers: priced.containers } : pick;
 }
 
 /**

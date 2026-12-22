@@ -56,7 +56,7 @@ export const OceanTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency
   // The transshipment ports the user wants; none chosen shows them all. Kept while the quote is open.
   const [vias, setVias] = useState<string[]>([]);
   const chosen = useMemo(() => route.containers.flatMap((c, i) => (leftOut.includes(i) ? [] : [c])), [route.containers, leftOut]);
-  const requested = useMemo<OceanRoute>(() => ({ ...route, containers: chosen }), [route, chosen]);
+  const requested = useMemo<OceanRoute>(() => ({ ...route, containers: chosen, cargoLines: route.cargoLines?.filter((_, i) => !leftOut.includes(i)) }), [route, chosen, leftOut]);
   const asked = useDebounced(requested, 350);
   const nothingTicked = route.containers.length > 0 && chosen.length === 0;
   const problem = nothingTicked ? "Tick at least one container to price" : oceanRouteProblem(requested);
@@ -222,7 +222,7 @@ export const OceanTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency
       filter={ranked.length > 0 && <TariffViaFilter label="Transshipment" placeholder="All, direct too" noneLabel="Direct" offers={ranked} chosen={vias} onChange={setVias} />}
       summary={summary}
     >
-      {offers.length > 0 && <Table<OceanOffer> size="small" rowKey="rateId" columns={columns} dataSource={offers} pagination={false} />}
+      {offers.length > 0 && <Table<OceanOffer> size="small" rowKey="rateId" columns={columns} dataSource={offers} pagination={false} scroll={{ x: 900 }} />}
     </TariffOffersDrawer>
   );
 };

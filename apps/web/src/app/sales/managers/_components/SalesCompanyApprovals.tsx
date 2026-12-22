@@ -203,7 +203,7 @@ export function SalesCompanyApprovals() {
                               {a.decidedAt ? ` · ${businessDateTime(a.decidedAt)}` : ""}
                               {a.answerSeen ? " · seen" : ""}
                             </div>
-                            {a.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap">{a.comment}</div>}
+                            {a.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap break-words">{a.comment}</div>}
                             {a.status === "declined" && (
                               <div className="mt-1.5 flex flex-wrap items-center gap-2">
                                 <span className="text-[11px] text-slate-400">{a.alreadyInDatabase ? "The company stays in the Customer Database" : "Deleted from the Customer Database"}</span>

@@ -29,7 +29,8 @@ interface ShipmentUpdateRequest {
    * cancelled is refused without it ("Say why the shipment is cancelled"). Stored trimmed; kept when
    * the job is un-cancelled.
    */
-  cancelReason?: string & MaxLen<1000>;
+  // MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's.
+  cancelReason?: string & MaxLen<4000>;
   customsStatus?: string;
   vessel?: string;
   voyage?: string;
@@ -113,8 +114,9 @@ interface ShipmentUpdateRequest {
   consigneeOpeningFrom?: string;
   consigneeOpeningTo?: string;
   /** Who to call at delivery, and the delivery time window and unloading notes. */
-  deliveryPhone?: string & MaxLen<50>;
-  deliveryNotes?: string & MaxLen<500>;
+  // MaxLen counts bytes and a Czech letter takes two: the limits in characters are the service's.
+  deliveryPhone?: string & MaxLen<200>;
+  deliveryNotes?: string & MaxLen<2000>;
 
   // Status / mode
   freeComments?: string;
@@ -215,6 +217,8 @@ interface ShipmentUpdateRequest {
    * ("Cargo Details changed meanwhile", code aborted) and the page reads them again. Not stored.
    */
   expectedCargoDimensions?: CargoDimensionLine[] & MaxLen<2000>;
+  /** The same for cargoItems: the cargo description lines the page started from. Not stored. */
+  expectedCargoItems?: CargoItemLine[] & MaxLen<2000>;
   /**
    * The containers the page started from when it sends containers (Container Details): they are
    * saved only while the shipment still has these, else the write is refused ("Container Details
@@ -229,6 +233,11 @@ interface ShipmentUpdateRequest {
   warehouseReleasedReplaces?: string[] & MaxLen<50>;
   // Replaces the shipment's commercial invoices when present.
   commercialInvoices?: CommercialInvoiceLine[] & MaxLen<500>;
+  /**
+   * The commercial invoices their window was opened with when it sends commercialInvoices: they are
+   * saved only while the shipment still has these, else the write is refused (code aborted). Not stored.
+   */
+  expectedCommercialInvoices?: CommercialInvoiceLine[] & MaxLen<500>;
 
   // Quote
   salesNumber?: string;
@@ -247,13 +256,15 @@ interface ShipmentUpdateResponse {
 export const shipmentUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/shipments/:shipmentId" },
   async (req: ShipmentUpdateRequest): Promise<ShipmentUpdateResponse> => {
-    const { shipmentId, expectedCargoDimensions, expectedContainers, warehouseReleasedReplaces, ...data } = req;
+    const { shipmentId, expectedCargoDimensions, expectedCargoItems, expectedCommercialInvoices, expectedContainers, warehouseReleasedReplaces, ...data } = req;
     const auth = getAuthData()!;
     // A person's edit is held to what their role may change; the app's own updates are not (see AuthData.appWrite).
     const role = auth.appWrite ? undefined : auth.role;
     return {
       shipment: await shipmentService.update(shipmentId, auth.companyID, data, auth.userID, role, undefined, undefined, {
         expectedCargoDimensions,
+        expectedCargoItems,
+        expectedCommercialInvoices,
         expectedContainers,
         warehouseReleasedReplaces: auth.appWrite ? warehouseReleasedReplaces : undefined,
       }),

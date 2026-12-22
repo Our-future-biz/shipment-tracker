@@ -18,6 +18,12 @@ const entry = (over: Partial<interfaces.ShipmentHistoryEntry> = {}): interfaces.
 });
 
 describe("a job's history", () => {
+  it("names a Full Load by air a Single Shipment, as the job's page does", () => {
+    expect(historyValue("Full Load", "loadType", { freightMode: "Air Freight" })).toBe("Single Shipment");
+    expect(historyValue("Full Load", "loadType", { freightMode: "Sea Freight" })).toBe("Full Load");
+    expect(historyValue("", "loadType", { freightMode: "Air Freight" })).toBe("");
+  });
+
   it("names a change by the server's label, else the column's title, else the key", () => {
     expect(historyLabel(entry({ field: "claimStatus", label: "Cargo claim (Damaged): status" }))).toBe("Cargo claim (Damaged): status");
     expect(historyLabel(entry())).toBe("ETA Estimated");
@@ -57,7 +63,7 @@ describe("a job's history", () => {
   it("names the detail-row lists and any other key in words, never as code (x5)", () => {
     expect(historyLabel(entry({ field: "cargoItems" }))).toBe("Cargo lines");
     expect(historyLabel(entry({ field: "containers" }))).toBe("Containers");
-    expect(historyLabel(entry({ field: "cargoDimensions" }))).toBe("Dimensions");
+    expect(historyLabel(entry({ field: "cargoDimensions" }))).toBe("Cargo dimensions");
     expect(historyLabel(entry({ field: "commercialInvoices" }))).toBe("Commercial invoices");
     expect(historyLabel(entry({ field: "pickupSiteNote" }))).toBe("Pickup site note");
     // kept on the job, in no column: Document Reading's figures of its House B/L
@@ -131,7 +137,7 @@ describe("a job's history", () => {
       { entries: [entry({ id: "-1", field: "cargoDimensions", oldValue: "[]", newValue: "[]", changedAt: at(-30) })], namesKnown: true },
     ]);
     expect(rows.map((r) => r.id)).toEqual(["3", "0", "-1"]);
-    expect(rows[0]).toMatchObject({ label: "Dimensions", from: "none", to: "1 × 120×800×? cm", when: "19.11.2026 14:04" });
+    expect(rows[0]).toMatchObject({ label: "Cargo dimensions", from: "none", to: "1 × 120×800×? cm", when: "19.11.2026 14:04" });
   });
 
   it("never merges events the server labels: two claims raised within minutes keep a row each", () => {
@@ -195,5 +201,25 @@ describe("a remeasurement's customer told (SHP-1853)", () => {
     const rows = historyRows([{ entries: [entry({ field: "remeasurementCustomerTold", label: "Remeasurement: customer told", oldValue: null, newValue: informedId })], namesKnown: true }]);
     expect(rows[0]?.to).toBe("Told");
     expect(rows[0]?.to).not.toContain(informedId);
+  });
+});
+
+// Test run of system-29, #32 and #33.
+describe("a history named as the job page names it", () => {
+  it("calls an air job's vessel its Flight and its House BoL number its HAWB Number; a sea or road job keeps the sea names", () => {
+    const air = { freightMode: "Air Freight" };
+    expect(historyLabel(entry({ field: "vessel" }), air)).toBe("Flight");
+    expect(historyLabel(entry({ field: "houseBolNumber" }), air)).toBe("HAWB Number");
+    expect(historyLabel(entry({ field: "estimatedArrival" }), air)).toBe("ETA Estimated");
+    expect(historyLabel(entry({ field: "pickupSiteNote" }), air)).toBe("Pickup site note");
+    expect(historyLabel(entry({ field: "vessel", label: "Its own label" }), air)).toBe("Its own label");
+    expect(historyLabel(entry({ field: "vessel" }), { freightMode: "Sea FCL" })).toBe("Vessel");
+    expect(historyLabel(entry({ field: "vessel" }))).toBe("Vessel");
+    expect(historyRows([{ entries: [entry({ field: "vessel", oldValue: "", newValue: "OK456" })], namesKnown: true }], air)[0]).toMatchObject({ label: "Flight", to: "OK456" });
+  });
+
+  it("shows the e-mail of an account with no name once", () => {
+    expect(historyWho(entry({ userName: "jana@cto.cz" }), true)).toEqual({ who: "jana@cto.cz", hint: "" });
+    expect(historyWho(entry(), true)).toEqual({ who: "Jana Nováková", hint: "jana@cto.cz" });
   });
 });

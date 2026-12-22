@@ -310,7 +310,7 @@ function InvoiceChangeApprovals() {
                         ))}
                       </div>
                     </td>
-                    <td className={`${CELL} min-w-[160px] max-w-[260px] whitespace-pre-wrap`}>{r.reason}</td>
+                    <td className={`${CELL} min-w-[160px] max-w-[260px] whitespace-pre-wrap break-words`}>{r.reason}</td>
                     <AskedCell name={r.requestedByName} at={r.requestedAt} />
                     <td className={CELL}>
                       {!answered ? (
@@ -327,7 +327,7 @@ function InvoiceChangeApprovals() {
                               {r.selfDecision ? (r.status === "approved" ? " · self-approval" : " · self-decision") : ""}
                             </div>
                           )}
-                          {r.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap">{r.comment}</div>}
+                          {r.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap break-words">{r.comment}</div>}
                         </div>
                       )}
                     </td>
@@ -431,7 +431,7 @@ function CreditNoteApprovals() {
                       </div>
                       <div className="text-[12px] text-slate-500">of {money(r.invoiceGross, r.currency)} invoiced</div>
                     </td>
-                    <td className={`${CELL} min-w-[160px] max-w-[220px] whitespace-pre-wrap`}>{r.reason}</td>
+                    <td className={`${CELL} min-w-[160px] max-w-[220px] whitespace-pre-wrap break-words`}>{r.reason}</td>
                     <AskedCell name={r.requestedByName} at={r.requestedAt} />
                     <td className={CELL}>
                       {r.status === "pending" ? (
@@ -447,7 +447,7 @@ function CreditNoteApprovals() {
                             {r.decidedAt ? ` · ${businessDateTime(r.decidedAt)}` : ""}
                             {r.selfDecision ? " · self-approval" : ""}
                           </div>
-                          {r.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap">{r.comment}</div>}
+                          {r.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap break-words">{r.comment}</div>}
                         </div>
                       )}
                     </td>

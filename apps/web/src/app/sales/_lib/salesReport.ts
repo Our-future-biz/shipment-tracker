@@ -1,16 +1,45 @@
 import { businessDayOf } from "@/lib/date";
 import { fmtMoney, roundCents } from "@/lib/money";
-import { statusLines, type SalesQuote } from "./salesQuote";
+import { plainQuoteRef, revisionRoot, statusLines, type SalesQuote } from "./salesQuote";
 import { isSentQuote, type QuoteStatus } from "./types";
 
+// When a quote first went to the customer, or was created if it never did. A sending without a kept
+// first one is the last one; a sent quote with neither cannot have gone out before it was created.
+const firstOut = (q: Pick<SalesQuote, "data" | "createdAt" | "firstSentAt">): string => q.firstSentAt || q.data.sentAt || q.createdAt;
+
 /**
- * The month (YYYY-MM) whose ČNB average converts a quote in the Sales Report: when it was sent, or
- * created if never sent, on the company's calendar (Prague). The times are stored in UTC, whose
- * month ends an hour or two before Prague's: a quote sent just after midnight on 1 November in
- * Prague is a November quote.
+ * The month (YYYY-MM) a quote belongs to in the Sales Report, whose ČNB average converts it: when it
+ * was first sent, or created if never sent, on the company's calendar (Prague). Sending it again does
+ * not move it to another month, as in the Pipeline. The times are stored in UTC, whose month ends an
+ * hour or two before Prague's: a quote sent just after midnight on 1 November in Prague is a November
+ * quote.
  */
-export function reportMonthOf(q: Pick<SalesQuote, "data" | "createdAt">): string {
-  return businessDayOf(q.data.sentAt || q.createdAt).slice(0, 7);
+export function reportMonthOf(q: Pick<SalesQuote, "data" | "createdAt" | "firstSentAt">): string {
+  return businessDayOf(firstOut(q)).slice(0, 7);
+}
+
+/**
+ * The quotes the Sales Report counts, each with its month. A quote and its revisions (-R1, -R2) are one
+ * business case (mock test SA30-3750): of those that went to the customer only the latest is counted, in
+ * the month the first of them did - the ones it replaced would count the same business again, in Quotes
+ * Sent and in the money. One that hasn't gone out (a Draft, a revision being priced) is a quote of its
+ * own, and leaves what the customer has as the counted one. A variant (-2) is another offer.
+ */
+export function countedQuotes<Q extends SalesQuote>(quotes: readonly Q[]): (Q & { month: string })[] {
+  const latest = new Map<string, { quote: Q; revision: number; first: string }>();
+  const caseOf = (q: Q) => plainQuoteRef(revisionRoot(q.quoteNumber));
+  for (const q of quotes) {
+    if (!wentToCustomer(q)) continue;
+    const revision = Number(/-R(\d+)$/.exec(q.quoteNumber)?.[1] ?? 0);
+    const known = latest.get(caseOf(q));
+    const first = known && known.first < firstOut(q) ? known.first : firstOut(q);
+    latest.set(caseOf(q), known && known.revision > revision ? { ...known, first } : { quote: q, revision, first });
+  }
+  return quotes.flatMap((q) => {
+    if (!wentToCustomer(q)) return [{ ...q, month: reportMonthOf(q) }];
+    const counted = latest.get(caseOf(q))!;
+    return counted.quote === q ? [{ ...q, month: businessDayOf(counted.first).slice(0, 7) }] : [];
+  });
 }
 
 /** A quote's figures in CZK, or null when its month has no ČNB average for its currency. */

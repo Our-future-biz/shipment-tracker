@@ -26,7 +26,7 @@ interface TariffMatrixProps {
 export const TariffMatrix = ({ matrix, currency }: TariffMatrixProps) => {
   if (!matrix.rows.length) return <p className="m-0 p-4 text-[13px] text-slate-500">No prices for this service level.</p>;
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className="w-full border-collapse tabular-nums">
         <caption className="sr-only">Prices in {currency}: bands down, zones across</caption>
         <thead>

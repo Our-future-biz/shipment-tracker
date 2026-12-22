@@ -17,7 +17,7 @@ const COVER_BELL_KEY = ["cover-notes-bell"] as const;
 export function useShipmentNotes(shipmentId: string) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isLoadingError, error, refetch } = useQuery({
     queryKey: key(shipmentId),
     queryFn: () => api.shipments.noteList(shipmentId),
     enabled: !!shipmentId,
@@ -50,6 +50,9 @@ export function useShipmentNotes(shipmentId: string) {
     notes,
     openCount: notes.filter((n) => !n.done).length,
     isLoading,
+    /** Why the notes could not be read, while none are known. */
+    loadError: isLoadingError ? apiErrorMessage(error) : null,
+    reload: refetch,
     add,
     change,
     remove,

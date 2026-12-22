@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { Checkbox, Input, Select } from "antd";
+import { Pill } from "@/components/Pill";
 import { SupplierPicker } from "@/components/SupplierPicker";
 import { EditOutlined, PlusOutlined } from "@ant-design/icons";
 import type { ExchangeRates } from "@/lib/exchangeRates";
@@ -11,7 +12,7 @@ import { CURRENCIES } from "@/lib/enums";
 import { fmtMoney, roundCents } from "@/lib/money";
 import { formatNumber } from "@/lib/number";
 import { fmtQuantity } from "../_lib/fmtQuantity";
-import { isInAllIn, priceFclBlock, type FclBlock } from "@/app/sales/_lib/fclPricing";
+import { fclBlockTotals, isInAllIn, priceFclBlock, type FclBlock } from "@/app/sales/_lib/fclPricing";
 import { isDraftQuote, lineRate, perUnitBasis, type LivePricing } from "@/app/sales/_lib/salesQuote";
 import type { CostLine, SalesQuoteData } from "@/app/sales/_lib/types";
 import { LABEL_TEXT, TD_TOTAL } from "@/styles/ui";
@@ -70,7 +71,11 @@ export function FclBlockCard({
   const per = block.perContainer ? " per container" : "";
   const title = block.perContainer ? `${block.label} · ${block.units} ${block.units === 1 ? "container" : "containers"}` : block.label;
   const many = block.perContainer && block.units > 1;
-  const times = (amount: number) => fmtMoney(roundCents(amount * block.units), currency);
+  // With a tariff picked for some of its containers only, the totals per container are an average.
+  const averaged = priced.charges.some((c) => c.share !== 1);
+  // For all its containers: then the lines' own amounts, as the quote's totals add them up - an average times the number is cents off.
+  const totals = averaged ? fclBlockTotals(quote, sheet, block, live) : null;
+  const times = (key: "buying" | "profit" | "selling") => fmtMoney(totals ? totals[key] : roundCents((priced[key] ?? 0) * block.units), currency);
   const weights = block.weights.map((w) => `${fmtQuantity(w)} kgs`).join(", ");
 
   return (
@@ -156,8 +161,13 @@ export function FclBlockCard({
                   </td>
                   <td className={LINE_TD_CLASS}>
                     <Input size="small" aria-label="Description" placeholder="Description" value={l.description} onChange={(e) => onPatchLine(c.index, { description: e.target.value })} />
-                    {(tag || action) && (
+                    {(tag || action || c.share !== 1) && (
                       <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {c.share !== 1 && (
+                          <Pill tone="slate" title="The tariff was picked for these containers only">
+                            {Number(l.qty) || 0} of {block.units} containers
+                          </Pill>
+                        )}
                         {tag}
                         {action}
                       </div>
@@ -220,7 +230,7 @@ export function FclBlockCard({
           <tfoot>
             <tr>
               <td className={`${TD_TOTAL} align-baseline`} colSpan={6}>
-                <span className={LABEL_TEXT}>{block.perContainer ? "Total per container" : "Total"}</span>
+                <span className={LABEL_TEXT}>{!block.perContainer ? "Total" : averaged ? "Average per container" : "Total per container"}</span>
               </td>
               <td className={TOTAL_FIGURE_CLASS}>{fmtMoney(priced.buying, currency)}</td>
               <td className={TOTAL_FIGURE_CLASS}>
@@ -245,9 +255,9 @@ export function FclBlockCard({
                 <td className="px-2 pb-2" colSpan={6}>
                   × {block.units} containers
                 </td>
-                <td className="px-2 pb-2 text-right whitespace-nowrap">{times(priced.buying)}</td>
-                <td className="px-2 pb-2 text-right whitespace-nowrap">{times(priced.profit)}</td>
-                <td className="px-2 pb-2 text-right whitespace-nowrap">{times(priced.selling)}</td>
+                <td className="px-2 pb-2 text-right whitespace-nowrap">{times("buying")}</td>
+                <td className="px-2 pb-2 text-right whitespace-nowrap">{times("profit")}</td>
+                <td className="px-2 pb-2 text-right whitespace-nowrap">{times("selling")}</td>
                 <td />
               </tr>
             )}

@@ -15,11 +15,11 @@ interface FactProps {
 
 // One fact of the summary: a small caps label over its value (as ShipmentFacts has it). Label and
 // value keep to one line each: the columns are wide enough for every label, and a value too long
-// for its column is cut, all of it shown on hover.
+// for its column is cut, all of it shown on hover. On a phone, which has no hover, both wrap.
 export function Fact({ label, className = "", children, note }: FactProps) {
   return (
     <div className={`min-w-0 ${className}`}>
-      <div className={`${LABEL_TEXT} truncate`} title={label}>
+      <div className={`${LABEL_TEXT} truncate max-md:whitespace-normal`} title={label}>
         {label}
       </div>
       <div className="mt-0.5 min-h-[22px] flex items-center text-[13px] font-medium text-slate-900 min-w-0">{children}</div>
@@ -31,7 +31,7 @@ export function Fact({ label, className = "", children, note }: FactProps) {
 const dash = <span className={EMPTY}>—</span>;
 
 /** A plain value that fades out instead of widening its column. */
-const text = (v: string | null | undefined) => (v ? <span className="truncate" title={v}>{v}</span> : dash);
+const text = (v: string | null | undefined) => (v ? <span className="truncate max-md:whitespace-normal" title={v}>{v}</span> : dash);
 
 interface QuoteFactsProps {
   quoteNumber: string;
@@ -71,7 +71,7 @@ export function QuoteFacts({ quoteNumber, status, customer, direction, serviceTy
       <Fact label="Sales Reference" className="col-span-2 lg:col-span-1">
         {/* The reference is the page's title, as the job number is on a shipment. */}
         <div className="flex items-center gap-1 min-w-0">
-          <h1 className={`${PAGE_TITLE} ${REF} truncate`} title={quoteNumber}>
+          <h1 className={`${PAGE_TITLE} ${REF} truncate max-md:whitespace-normal max-md:break-all`} title={quoteNumber}>
             {quoteNumber}
           </h1>
           <CopyButton text={quoteNumber} what="reference" />

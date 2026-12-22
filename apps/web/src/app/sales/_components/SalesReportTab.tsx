@@ -10,8 +10,8 @@ import { SectionCard } from "@/components/SectionCard";
 import { useAllSalesQuotes } from "@/hooks/useAllSalesQuotes";
 import { useCurrentExchangeRates } from "@/hooks/useExchangeRates";
 import { computeTotals, fmtByCurrency, newestFirst, type CurrencyAmount, type QuoteTotals, type SalesQuote } from "@/app/sales/_lib/salesQuote";
-import { QUOTE_STATUS_MAP } from "@/app/sales/_lib/types";
-import { hitRate, inMonthRange, percentText, reportMonthOf, tileCzk, weightedMargin, wentToCustomer, type CzkFigures } from "@/app/sales/_lib/salesReport";
+import { QUOTE_STATUS_MAP, serviceTypeLabel } from "@/app/sales/_lib/types";
+import { countedQuotes, hitRate, inMonthRange, percentText, tileCzk, weightedMargin, wentToCustomer, type CzkFigures } from "@/app/sales/_lib/salesReport";
 import { toCzkAt, usePeriodAverages } from "@/app/sales/_lib/usePeriodAverages";
 import { ExchangeRatesError } from "./ExchangeRatesError";
 import { QuotesLoadError } from "./QuotesLoadError";
@@ -31,7 +31,7 @@ interface Kpi {
 }
 
 // Money in the rows below is in CZK: each quote's figures converted at the ČNB average of the month
-// it was sent (or created, if never sent) - fixed rates, no ROE %. Kept as formatted text.
+// it was first sent (or created, if never sent) - fixed rates, no ROE %. Kept as formatted text.
 interface ServiceRow {
   serviceType: string;
   quotes: number;
@@ -60,6 +60,7 @@ interface OwnerRow {
 // A quote with its totals, which are in the quote's own currency, and those in CZK (null when the
 // month's ČNB average for its currency is not known).
 interface PricedQuote extends SalesQuote {
+  month: string;
   totals: QuoteTotals;
   czk: { selling: number; profit: number } | null;
 }
@@ -124,34 +125,35 @@ export function SalesReportTab() {
   const exchange = useCurrentExchangeRates();
   // The row whose quotes are listed in the dialog, while it is open.
   const [group, setGroup] = useState<QuoteGroup | null>(null);
-  // The period the report counts (S6): months by the quote's report month - sent, or created if
+  // The period the report counts (S6): months by the quote's report month - first sent, or created if
   // never sent - as Job Profit's month range. The default (this year to this month) is Prague's month, as
-  // reportMonthOf counts (not the browser's own clock), read after mount, so a page rendered on the
+  // countedQuotes counts (not the browser's own clock), read after mount, so a page rendered on the
   // server can't disagree with it.
   const [range, setRange] = useState<[string, string] | null>(null);
   useEffect(() => {
     const thisMonth = businessToday().slice(0, 7);
     setRange((r) => r ?? [`${thisMonth.slice(0, 4)}-01`, thisMonth]);
   }, []);
+  // A quote and its revisions count once, over every quote and not only the period's: the month is the first sending's.
+  const counted = useMemo(() => countedQuotes(quotes), [quotes]);
   // The averages of every quote's year, so choosing another period does not wait for them again.
-  const avg = usePeriodAverages(quotes.map((q) => Number(reportMonthOf(q).slice(0, 4))).filter(Boolean));
+  const avg = usePeriodAverages(counted.map((q) => Number(q.month.slice(0, 4))).filter(Boolean));
 
   const priced = useMemo<PricedQuote[]>(
     () =>
-      [...quotes]
-        .filter((q) => range !== null && inMonthRange(reportMonthOf(q), range))
+      counted
+        .filter((q) => range !== null && inMonthRange(q.month, range))
         .sort(newestFirst)
         .map((q) => {
         const totals = computeTotals(q.data, exchange.rates, exchange);
-        const month = reportMonthOf(q);
-        const selling = toCzkAt(totals.selling, totals.currency, month, avg);
-        const profit = toCzkAt(totals.profit, totals.currency, month, avg);
+        const selling = toCzkAt(totals.selling, totals.currency, q.month, avg);
+        const profit = toCzkAt(totals.profit, totals.currency, q.month, avg);
         return { ...q, totals, czk: selling === null || profit === null ? null : { selling, profit } };
       }),
-    [quotes, exchange, avg, range],
+    [counted, exchange, avg, range],
   );
 
-  // The report counts the quotes that went to the customer (Quotes Sent); only By status lists every quote.
+  // The report counts the quotes that went to the customer (Quotes Sent); only By status lists the unsent ones too.
   // A Lost quote only when it was sent first: one lost straight from Draft never reached the customer (SAL-2876).
   const sent = useMemo(() => priced.filter(wentToCustomer), [priced]);
 
@@ -236,7 +238,7 @@ export function SalesReportTab() {
     {
       title: "Freight Mode",
       dataIndex: "serviceType",
-      render: (v: string) => <GroupLink onClick={() => setGroup({ by: "service", value: v })}>{v}</GroupLink>,
+      render: (v: string) => <GroupLink onClick={() => setGroup({ by: "service", value: v })}>{serviceTypeLabel(v)}</GroupLink>,
     },
     { title: "Quotes Sent", dataIndex: "quotes" },
     { title: "Won", dataIndex: "won" },
@@ -303,15 +305,16 @@ export function SalesReportTab() {
           onChange={(v) => v && v[0] && v[1] && setRange([v[0].format("YYYY-MM"), v[1].format("YYYY-MM")])}
           format="MMM YYYY"
         />
-        <span className="text-[13px] text-slate-500">A quote counts in the month it was sent (or created, if never sent)</span>
+        <span className="text-[13px] text-slate-500">A quote counts in the month it was first sent (or created, if never sent)</span>
       </div>
       {/* What the figures cover: the quotes of the period that were really loaded - all of them, or the report would not be shown. */}
       <div className="text-xs text-slate-500">
         {sent.length.toLocaleString("en-US")} quotes sent of {priced.length.toLocaleString("en-US")} in the period: the figures count the quotes
-        that went to the customer (Quoted, Feedback, Won, Lost, Expired, Replaced); By status lists every quote.
+        that went to the customer (Quoted, Feedback, Won, Lost, Expired, Replaced); By status lists the unsent ones too. A quote and its
+        revisions count once, as the latest one sent.
       </div>
       <div className="text-xs text-slate-500">
-        Amounts in CZK at the ČNB average of the month each quote was sent (or created). Margin is profit ÷ selling of the quotes together. Hit
+        Amounts in CZK at the ČNB average of the month each quote was first sent (or created). Margin is profit ÷ selling of the quotes together. Hit
         rate is won ÷ (won + lost): open, expired and replaced quotes are not in it, and a quote is Lost only once someone marks it.
       </div>
       {/* Rates that could not be read leave the same lines out, but nothing is missing. */}
@@ -344,6 +347,7 @@ export function SalesReportTab() {
           rowKey="owner"
           dataSource={ownerRows}
           columns={ownerColumns}
+          scroll={{ x: 760 }}
           pagination={false}
           locale={{ emptyText: "No quotes sent in the period" }}
         />
@@ -363,6 +367,7 @@ export function SalesReportTab() {
           rowKey="serviceType"
           dataSource={serviceRows}
           columns={serviceColumns}
+          scroll={{ x: 760 }}
           pagination={false}
           locale={{ emptyText: "No quotes sent in the period" }}
         />
@@ -374,6 +379,7 @@ export function SalesReportTab() {
           rowKey="status"
           dataSource={statusRows}
           columns={statusColumns}
+          scroll={{ x: 480 }}
           pagination={false}
           locale={{ emptyText: "No quotes in the period" }}
         />
@@ -388,14 +394,14 @@ export function SalesReportTab() {
 function GroupQuotesDialog({ group, quotes, onClose }: { group: QuoteGroup; quotes: PricedQuote[]; onClose: () => void }) {
   const title = {
     owner: `Quotes of ${group.value}`,
-    service: `${group.value} quotes`,
+    service: `${serviceTypeLabel(group.value)} quotes`,
     status: `${statusLabel(group.value)} quotes`,
   }[group.by];
   const columns: ColumnsType<PricedQuote> = [
     { title: "Sales Reference", dataIndex: "quoteNumber", width: 170, render: (v: string) => <QuoteRefLink quoteNumber={v} /> },
     { title: "Customer", key: "customer", ellipsis: true, render: (_: unknown, q) => q.data.customerName || "—" },
     ...(group.by === "owner" ? [] : [{ title: "Quoted By", key: "owner", width: 140, ellipsis: true, render: (_: unknown, q: PricedQuote) => ownerOf(q) }]),
-    ...(group.by === "service" ? [] : [{ title: "Freight Mode", key: "service", width: 120, ellipsis: true, render: (_: unknown, q: PricedQuote) => serviceOf(q) }]),
+    ...(group.by === "service" ? [] : [{ title: "Freight Mode", key: "service", width: 120, ellipsis: true, render: (_: unknown, q: PricedQuote) => serviceTypeLabel(serviceOf(q)) }]),
     ...(group.by === "status" ? [] : [{ title: "Status", key: "status", width: 110, render: (_: unknown, q: PricedQuote) => <QuoteStatusPill status={q.status} /> }]),
     { title: "Created", key: "created", width: 100, render: (_: unknown, q) => <span className="tabular-nums">{formatDate(q.createdAt)}</span> },
     {
@@ -423,6 +429,7 @@ function GroupQuotesDialog({ group, quotes, onClose }: { group: QuoteGroup; quot
         dataSource={quotes}
         columns={columns}
         tableLayout="fixed"
+        scroll={{ x: 760 }}
         pagination={quotes.length > 20 ? { pageSize: 20, size: "small", showSizeChanger: false } : false}
         locale={{ emptyText: "No quotes" }}
       />

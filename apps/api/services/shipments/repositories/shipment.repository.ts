@@ -919,10 +919,11 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
    * What the company's live shipments say about each customer they are for: the first one - the
    * oldest, by creation and then by id, as wherever shipments are put in order - when the newest
    * was created, and how many there are. Shipments without a customer record can place no
-   * customer and are only counted.
+   * customer and are only counted. A cancelled shipment is no order (mock test SA30-3671): it is
+   * left out of all of it, so a customer whose only shipment was cancelled is not Won by it.
    */
   async customerFacts(companyId: string): Promise<{ customers: CustomerShipmentFactsRow[]; shipmentsWithoutCustomer: number }> {
-    const live = and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt));
+    const live = and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), NOT_CANCELLED);
     const [customers, [{ value }]] = await Promise.all([
       this.db
         // One row per customer: the first in the order below, its oldest shipment. The window

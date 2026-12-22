@@ -39,6 +39,8 @@ export function CustomerNoticesCard({ notices }: { notices: readonly TrackingCus
                 <td className={`${TD} ${DATE_TEXT}`}>{businessDateTime(n.at)}</td>
                 <td className={`${TD} break-words`}>
                   <span className={MAIN_TEXT}>{n.label}</span>
+                  {/* From what, to what and why: "Rolled from … to …: …" */}
+                  {n.subject && <div className={`${HINT} mt-0.5`}>{n.subject}</div>}
                   {n.note && <div className={`${HINT} mt-0.5`}>{n.note}</div>}
                 </td>
                 <td className={`${TD} break-words`}>

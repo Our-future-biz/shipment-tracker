@@ -25,6 +25,8 @@ export const useSalesPermissions = () => {
     canManageSales: query.data?.canManageSales ?? false,
     canEditTerms: query.data?.canEditTerms ?? false,
     canEditCompanyDetails: query.data?.canEditCompanyDetails ?? false,
+    // Whether Job Profit is offered: to managers with every job, to Sales with their own (the report refuses anybody else).
+    seesJobProfit: (query.data?.jobProfit ?? "none") !== "none",
     reload: query.refetch,
   };
 };

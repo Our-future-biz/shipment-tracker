@@ -68,6 +68,57 @@ export function typedNumbersAfterSave(typed: Map<string, string>, id: string, sa
   return next;
 }
 
+/** A cost row's place in its list: the server lists them by `sortOrder`, and by when they were added where it is equal. */
+interface PlacedRow {
+  id: string;
+  sortOrder: number;
+}
+
+/**
+ * Where a row added at `at` goes (a copy under its row, a deleted row brought back), and the rows that move to make
+ * room for it. Only the job's own rows move: Trucking's rows and a master job's shares keep their number (the server
+ * refuses to move them), so theirs is a wall. Rows below move down as far as they must; where a wall is in the way,
+ * the new row and the own rows above it move up instead - below zero if need be. Counting the rows out as 1, 2, 3
+ * took the own rows below a share (numbered from 100,000) above it. With no room between two walls nothing moves,
+ * and the new row takes the number of the row above it: added last, it comes after it.
+ */
+export function placeForNewRow(rows: readonly PlacedRow[], at: number, isOwn: (row: PlacedRow) => boolean): { sortOrder: number; moves: PlacedRow[] } {
+  const above = rows.slice(0, at);
+  const below = rows.slice(at);
+  const last = above.at(-1);
+  if (!last) return { sortOrder: (below[0]?.sortOrder ?? 1) - 1, moves: [] };
+
+  const down: PlacedRow[] = [];
+  let taken = last.sortOrder + 1;
+  let wall: PlacedRow | null = null;
+  for (const row of below) {
+    if (row.sortOrder > taken) break;
+    if (!isOwn(row)) {
+      wall = row;
+      break;
+    }
+    taken += 1;
+    down.push({ id: row.id, sortOrder: taken });
+  }
+  if (!wall) return { sortOrder: last.sortOrder + 1, moves: down };
+
+  const up: PlacedRow[] = [];
+  let next = wall.sortOrder;
+  const moveUp = (row: PlacedRow) => {
+    next = Math.min(row.sortOrder, next - 1);
+    if (next !== row.sortOrder) up.push({ id: row.id, sortOrder: next });
+  };
+  below.slice(0, down.length).reverse().forEach(moveUp);
+  const sortOrder = Math.min(last.sortOrder + 1, next - 1);
+  next = sortOrder;
+  for (const row of [...above].reverse()) {
+    if (row.sortOrder < next) break;
+    if (!isOwn(row)) return { sortOrder: last.sortOrder, moves: [] };
+    moveUp(row);
+  }
+  return { sortOrder, moves: up };
+}
+
 /** The codes that come as an import and an export twin, the import's first. */
 const DIRECTION_TWINS: readonly (readonly [string, string])[] = [
   ["customs_import", "customs_export"],

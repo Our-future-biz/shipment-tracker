@@ -16,7 +16,7 @@ const key = (shipmentId: string) => ["shipment-claims", shipmentId];
 export function useShipmentClaims(shipmentId: string) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isLoadingError, error, refetch } = useQuery({
     queryKey: key(shipmentId),
     queryFn: () => api.shipments.claimList(shipmentId),
   });
@@ -54,5 +54,6 @@ export function useShipmentClaims(shipmentId: string) {
     onError: failed("Could not confirm it"),
   });
 
-  return { data, isLoading, create, update, remove, confirmLate };
+  /** loadError: why the claims could not be read, while none are known. */
+  return { data, isLoading, loadError: isLoadingError ? apiErrorMessage(error) : null, reload: refetch, create, update, remove, confirmLate };
 }

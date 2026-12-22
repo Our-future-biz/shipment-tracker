@@ -105,9 +105,18 @@ function normaliseDate(raw: string): string | undefined {
 // (12 500 - a mail program may put a no-break space there), or digits with dots and commas
 // between them (12.500 / 1.250,5 / 14,5). It does not start in the middle of another number.
 const NUMBER = String.raw`(?:^|[^\d.,])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*)`;
-const WEIGHT = new RegExp(String.raw`${NUMBER}\s*(kgs?|t(?:on(?:ne)?s?)?)(?![a-z])`, "i");
+// A unit belongs to the number on its own line: "Weight: 12500" over "CBM: 14.5" is no 12,500 cbm (SA30-0558).
+const GAP = String.raw`[ \t\u00a0\u202f]*`;
+const WEIGHT = new RegExp(String.raw`${NUMBER}${GAP}(kgs?|t(?:on(?:ne)?s?)?)(?![a-z])`, "i");
 // "\b" does not end "m³", so the unit ends where no letter or digit follows.
-const VOLUME = new RegExp(String.raw`${NUMBER}\s*(?:cbm|m3|m³)(?![a-z0-9])`, "i");
+const VOLUME = new RegExp(String.raw`${NUMBER}${GAP}(?:cbm|m3|m³)(?![a-z0-9])`, "i");
+// The unit said by the line's name instead: "CBM: 14.5", "Volume (m3): 14.5", "Weight (kg): 12500", and
+// "Weight: 12500", which is kilograms. Nothing else may follow the number: "Volume: 2 containers" is none.
+const LINE_END = String.raw`${GAP}(?=[,;\r\n]|$)`;
+const NAMED_VOLUME = new RegExp(String.raw`(?:^|\n)[^\n:]*\b(?:cbm|m3|m³|volume)\)?${GAP}[:=]${NUMBER}${LINE_END}`, "i");
+const NAMED_WEIGHT = new RegExp(String.raw`(?:^|\n)[^\n:]*\bweight${GAP}(?:\((kgs?|t(?:on(?:ne)?s?)?)\))?${GAP}[:=]${NUMBER}${LINE_END}`, "i");
+// A weight without a unit is read as kilograms only from here up: "Weight: 12.5" may well be tons.
+const MIN_UNITLESS_KG = 100;
 
 /**
  * The value of a number as written. A space only ever groups digits. Of two different
@@ -229,10 +238,15 @@ export function parseInquiry(text: string): InquiryData {
     const value = readNumber(weightRaw, isTons ? "decimal" : "thousands");
     // Tons become kilograms rounded to the gram: 16.1 × 1000 alone gives 16100.000000000002.
     if (Number.isFinite(value)) result.weight = isTons ? Math.round(value * 1e6) / 1e3 : value;
+  } else {
+    const [, unit, raw] = body.match(NAMED_WEIGHT) ?? [];
+    const isTons = !!unit?.toLowerCase().startsWith("t");
+    const value = raw ? readNumber(raw, isTons ? "decimal" : "thousands") : NaN;
+    if (Number.isFinite(value) && (unit || value >= MIN_UNITLESS_KG)) result.weight = isTons ? Math.round(value * 1e6) / 1e3 : value;
   }
 
   // --- CBM ------------------------------------------------------------------
-  const cbmRaw = body.match(VOLUME)?.[1];
+  const cbmRaw = (body.match(VOLUME) ?? body.match(NAMED_VOLUME))?.[1];
   if (cbmRaw) {
     const value = readNumber(cbmRaw, "decimal");
     if (Number.isFinite(value)) result.cbm = value;

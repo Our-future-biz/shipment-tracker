@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
-import { customers, fx, loadingPlanner, shipments, trucking } from "~encore/clients";
+import { customers, fx, loadingPlanner, sales, shipments, trucking } from "~encore/clients";
 import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import type { PaginatedResponse } from "../../../lib/db/interface";
 import type { Actor } from "../../../lib/rbac";
-import { canApproveMargin, canDecideQuoteInquiry, canSetOwner, quoteDeletePermission } from "../../../lib/salesPolicy";
+import { canApproveMargin, canDecideQuoteInquiry, canManageSales, canSetOwner, quoteDeletePermission } from "../../../lib/salesPolicy";
 import { baseReference, formatReference, nextRevision, nextSequence, nextVariant, quoteThreadOf, revisionRoot, salesPrefix, salesReferenceFor } from "../../../lib/salesReference";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { quoteRenameRepository } from "../repositories/quoteRename.repository";
@@ -29,19 +29,22 @@ import { quoteAttachmentRepository } from "../repositories/quoteAttachment.repos
 import { quoteCommentRepository } from "../repositories/quoteComment.repository";
 import { salesQuoteRepository, type NewSalesQuote, type SalesQuoteFilter, type SalesQuotePage } from "../repositories/salesQuote.repository";
 import type { SalesQuoteRecord } from "../schemas/quote.schema";
-import { matchOwnerLabel } from "../utils/ownerMatch.utils";
 import { keepNotedValidTo } from "../lib/tariffOvernight";
-import { carryKeys, closedCarryKeys, costLinesProblem, isPlainObject, isWonRevision, newDocument } from "../utils/quoteDocument.utils";
+import { quoteStatusLabel } from "../../../lib/quoteStatusLabel";
+import { carryKeys, changesDocument, closedCarryKeys, costLinesProblem, isPlainObject, isWonRevision, newDocument } from "../utils/quoteDocument.utils";
 import { customerIdOf, linkForSave, refreshCopies, withRefresh, withSupplierNames } from "../utils/customerLinks.utils";
 import { tryCustomerRefs } from "../lib/customerRefs";
 import { linkedSupplierIds, supplierGate, type LinkedSupplierState, customerGate, linkedCustomerIds } from "../utils/supplierApproval.utils";
 import { fclProfitGateMessage } from "../utils/fclProfit.utils";
-import { shippingTermsGateMessage } from "../utils/shippingTerms.utils";
+import { containerGateMessage } from "../utils/containerGate.utils";
+import { quotedGateMessage } from "../utils/quotedGate.utils";
+import { lclMinimumGateMessage } from "../utils/lclMinimum.utils";
+import { deletedTermsGateMessage, shippingTermsGateMessage } from "../utils/shippingTerms.utils";
 import { keepWaitingTariffUpdates, tariffDirectionGateMessage, tariffUpdateGateMessage, withoutRoadUpdates } from "../utils/tariffDirection.utils";
 import { columnFiltersOf } from "../utils/quoteColumnFilters.utils";
 import { approvedPricing, inquiryAskProblem, inquiryGateMessage, MAX_INQUIRY_NOTE, MAX_INQUIRY_PIECES, MAX_PRICE_PER_PIECE, MIN_REJECT_REASON, readInquiry } from "../utils/warehouseInquiry.utils";
 import { staleCargo, withoutStaleCargo } from "../utils/staleCargo.utils";
-import { fxWriteFor, mayStampFx, type StoredFx } from "../lib/quoteFx";
+import { fxWriteFor, mayStampFx, needsTodaysFx, type StoredFx } from "../lib/quoteFx";
 import { approvalBasisOf, formatMargin, freightModeGateMessage, guardrailModeOf, marginGateMessage, roadMargin, type MarginContext } from "../lib/roadMargin";
 import { marginsFor } from "./marginRates";
 import { marginInquiryService } from "./marginInquiry.service";
@@ -74,10 +77,11 @@ import {
   type StatusChange,
 } from "../utils/quoteLifecycle.utils";
 import { isJobNumberWord, searchTokens, unescapeLike } from "../utils/quoteSearch.utils";
-import { holdsSending, shownDocument, STATES_UNAVAILABLE, toItem, type LinkedStates } from "../utils/salesQuoteItem.utils";
+import { holdsSending, shownDocument, STATES_UNAVAILABLE, STATES_UNAVAILABLE_MESSAGE, toItem, type LinkedStates } from "../utils/salesQuoteItem.utils";
 import { ownerBackfillService } from "./ownerBackfill.service";
 import { companyUsers } from "../../../lib/companyUsers";
 import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
+import { ownerOf, requireEdit } from "../lib/quoteEdit";
 import { companyPeople, peopleOf, withCaller, type People } from "../lib/people";
 import { coLoadingServiceOf, nextSailingsAnswer, nextSailingsUnavailable } from "../lib/nextSailings";
 
@@ -160,6 +164,17 @@ function approvalWithValidity(data: unknown, validUntil: string | null): Record<
   const approval = data.marginApproval;
   if (!isPlainObject(approval.basis) || approval.basis.validUntil) return null;
   return { ...approval, basis: { ...approval.basis, validUntil } };
+}
+/**
+ * The margin approval of a quote that went out, once it is handed over: what the customer was given stays
+ * approved, so the approval names the new owner - null when there is none, or it had ended before. On a quote
+ * whose prices are open another owner ends the approval (roadMargin approvalEnded).
+ */
+function approvalWithOwner(data: unknown, ownerLabel: string): Record<string, unknown> | null {
+  if (!isPlainObject(data) || !isPlainObject(data.marginApproval)) return null;
+  const approval = data.marginApproval;
+  if (!isPlainObject(approval.basis) || approval.basis.salesOwner !== approvalBasisOf(data).salesOwner) return null;
+  return { ...approval, basis: { ...approval.basis, salesOwner: ownerLabel } };
 }
 /** How long the bell keeps a warehouse answer after it was opened. */
 const READ_ANSWER_KEEP_DAYS = 7;
@@ -396,37 +411,54 @@ async function activateCustomer(companyId: string, customerId: string | null): P
   }
 }
 const conflict = () => APIError.aborted("the quote was changed by someone else since it was loaded");
+// How such a quote is changed all the same: one that was sent by a revision, a Lost or Replaced one has none to make.
+const CLOSED_WAY_OUT: Readonly<Record<string, string>> = { lost: "set it back to Draft to change it", replaced: "change the revision that took its place" };
+const closedMeanwhile = (status: string) =>
+  APIError.aborted(`the quote is ${quoteStatusLabel(status)}: it stays as it is, so nothing was saved - ${CLOSED_WAY_OUT[status] ?? "change a revision of it"}`);
 
 // A "Shipment (job no.)" column filter finds a quote by any shipment that names it: the quote keeps
 // only its first shipment's job number, so the shipments service says which quotes the others name.
-async function withShipmentReferences(filter: SalesQuoteFilter): Promise<SalesQuoteFilter> {
-  const withSearch = await withSearchShipmentReferences(filter);
-  if (!filter.columns?.some((f) => f.key === "shipment")) return withSearch;
-  const columns = await Promise.all(
-    filter.columns.map(async (f) =>
-      f.key === "shipment" ? { ...f, references: (await shipments._internalQuoteReferencesByJob({ jobNumber: f.text })).references } : f,
-    ),
-  );
-  return { ...withSearch, columns };
+// When it does not answer, the quotes are still found by the number they keep, as the search below
+// finds them; the list says that the others are missing (mock test SA30-0145).
+async function withShipmentReferences(filter: SalesQuoteFilter): Promise<ReferencedFilter> {
+  const searched = await withSearchShipmentReferences(filter);
+  if (!filter.columns?.some((f) => f.key === "shipment")) return searched;
+  try {
+    const columns = await Promise.all(
+      filter.columns.map(async (f) =>
+        f.key === "shipment" ? { ...f, references: (await shipments._internalQuoteReferencesByJob({ jobNumber: f.text })).references } : f,
+      ),
+    );
+    return { ...searched, filter: { ...searched.filter, columns } };
+  } catch (err) {
+    log.warn("the shipments of the job number filter could not be read", { error: err instanceof Error ? err.message : String(err) });
+    return { ...searched, shipmentsUnavailable: true };
+  }
+}
+
+/** A filter with the quotes its job numbers' shipments name, and whether the shipments service did not say them. */
+interface ReferencedFilter {
+  filter: SalesQuoteFilter;
+  shipmentsUnavailable: boolean;
 }
 
 // The search (the list's and the main one) finds a quote by any shipment that names it too, as the
 // column filter does (SAL#4). Asked only for the words that can be part of a job number (a digit in
 // them): a search by a customer's name does not ask the shipments service at all. When it does not
 // answer, the quote is still found by its own text, logged rather than failing the search.
-async function withSearchShipmentReferences(filter: SalesQuoteFilter): Promise<SalesQuoteFilter> {
+async function withSearchShipmentReferences(filter: SalesQuoteFilter): Promise<ReferencedFilter> {
   const words = filter.search ?? [];
-  if (!words.some(isJobNumberWord)) return filter;
+  if (!words.some(isJobNumberWord)) return { filter, shipmentsUnavailable: false };
   try {
     const searchReferences = await Promise.all(
       words.map(async (word) =>
         isJobNumberWord(word) ? (await shipments._internalQuoteReferencesByJob({ jobNumber: unescapeLike(word) })).references : [],
       ),
     );
-    return { ...filter, searchReferences };
+    return { filter: { ...filter, searchReferences }, shipmentsUnavailable: false };
   } catch (err) {
     log.warn("the shipments naming the searched job numbers could not be read", { error: err instanceof Error ? err.message : String(err) });
-    return filter;
+    return { filter, shipmentsUnavailable: true };
   }
 }
 
@@ -435,6 +467,16 @@ async function linkedSupplierStates(ids: string[]): Promise<Map<string, LinkedSu
   if (!ids.length) return new Map();
   const { states } = await customers._internalSupplierApprovalStates({ ids });
   return new Map(states.map((s) => [s.id, { companyName: s.companyName, status: s.status, comment: s.comment }]));
+}
+
+// The names of the company's Shipping terms templates (Sales Settings), read before the lock.
+async function termsTemplateNames(): Promise<string[]> {
+  try {
+    return (await sales.termsList()).data.map((t) => t.name);
+  } catch (err) {
+    log.warn(err, "the Shipping terms templates could not be read");
+    throw APIError.unavailable("Whether the quote's Shipping terms template is still in Sales Settings could not be read — try again in a moment");
+  }
 }
 
 // Where the companies the quotes are linked to stand - their customers and their buying lines'
@@ -515,6 +557,17 @@ async function todaysFx(): Promise<StoredFx> {
   };
 }
 
+// The same for a quote that may not need them: one that has its stored rates becomes Won or Feedback
+// while the rate service is down. Why they could not be read is kept, and told only for a quote that
+// is to store them (fxToStore) - known for certain only under the lock.
+type TodaysFx = StoredFx | { failed: unknown };
+const tryTodaysFx = (): Promise<TodaysFx> => todaysFx().catch((failed: unknown) => ({ failed }));
+
+function fxToStore(status: string, stored: unknown, today: TodaysFx | undefined): { fx: StoredFx | null } | undefined {
+  if (!today || !("failed" in today)) return fxWriteFor(status, stored, today);
+  if (needsTodaysFx(status, stored)) throw today.failed;
+  return fxWriteFor(status, stored, undefined);
+}
 
 // A quote's reference carries the letters of its Freight Mode while the quote is open: Draft, Ready
 // to Send, Quoted, Feedback or Revised, not Expired by its validity (lib/salesReference). Won, Lost,
@@ -620,8 +673,8 @@ class SalesQuoteService {
   // the next rows by id for a caller that loads everything. Each quote is judged at one and the
   // same moment by the filter (in SQL) and by what it is handed out with (status shown,
   // follow-up flag), so the two cannot disagree. The total is the real number of matches.
-  async list(actor: Actor, request: SalesQuoteListRequest): Promise<PaginatedResponse<SalesQuoteItem>> {
-    const filter = await withShipmentReferences(filterOf(actor, request));
+  async list(actor: Actor, request: SalesQuoteListRequest): Promise<PaginatedResponse<SalesQuoteItem> & { shipmentsUnavailable: boolean }> {
+    const { filter, shipmentsUnavailable } = await withShipmentReferences(filterOf(actor, request));
     const page = pageOf(request);
     await this.catchUp(actor.companyID);
     const at = new Date();
@@ -644,6 +697,7 @@ class SalesQuoteService {
     ]);
     return {
       pagination: { total, offset: page.offset, limit: page.limit },
+      shipmentsUnavailable,
       data: rows.map((row) => toItem(row, people.emails, actor, at, margins, states, undefined, followUps.get(row.quoteNumber) ?? null)),
     };
   }
@@ -656,7 +710,7 @@ class SalesQuoteService {
     const own = filterOf(actor, { search });
     if (!own.search?.length) return { items: [], total: 0 };
     // By a later shipment's job number too, as the list's search (SAL-0048: missed here at first).
-    const filter = await withSearchShipmentReferences(own);
+    const { filter } = await withSearchShipmentReferences(own);
     await this.catchUp(actor.companyID);
     const at = new Date();
     const people = await companyPeople(actor);
@@ -746,12 +800,17 @@ class SalesQuoteService {
     // Loaded first, so a quote older code left without columns is adopted before the save looks for it.
     const stored = await salesQuoteRepository.loadSales(companyID, quoteNumber);
     if (!stored) throw notFound();
+    const people = await companyPeople(actor);
+    requireEdit(actor, stored, people);
     if (stored.dataVersion !== expectedDataVersion) throw conflict();
     // A quote that went out stays what the customer was given, its details as well as its prices:
-    // a save keeps the whole document as stored, whatever the editor sends. The version check
+    // a save keeps the whole document as stored. The version check
     // below makes this the status saved on. The revision of a Won quote stays open (isWonRevision).
     const closed = pricingClosed(stored);
     const storedData = isPlainObject(stored.data) ? stored.data : {};
+    // A change of it is refused, not dropped in silence: a page left open since the quote closed would
+    // say "saved" (mock test 0604). A conflict, as after a colleague's save: the page loads the quote again.
+    if (closed && changesDocument(storedData, data)) throw closedMeanwhile(stored.status);
     const carry = closed ? closedCarryKeys(storedData, data) : carryKeys();
     // An open quote names its customer and contact as the Customer Database has them now, so an
     // editor's older copy cannot bring back a name that changed since it was loaded. Nor does it drop
@@ -768,20 +827,18 @@ class SalesQuoteService {
     // Nothing was written: somebody saved, or deleted, the quote in this very moment.
     if (!saved) throw (await salesQuoteRepository.loadSales(companyID, quoteNumber)) ? conflict() : notFound();
     const at = new Date();
-    return this.item(await followLetters(companyID, saved, at), await companyPeople(actor), actor, at);
+    return this.item(await followLetters(companyID, saved, at), people, actor, at);
   }
 
   // A change of status, with everything it stamps and its history line. Setting the status the
-  // quote already has changes nothing and says so.
-  // OPEN DECISION (product owner): status, validity and follow-up writes check no role, so any
-  // user of the company may move a colleague's quote. Only owner change and delete go through
-  // salesPolicy. Add a canChangeLifecycle rule there if that is not intended.
+  // quote already has changes nothing and says so. As every change of a quote, it is refused to who
+  // may not change it (requireEdit).
   async transition(actor: Actor, quoteNumber: string, request: TransitionRequest): Promise<{ quote: SalesQuoteItem; changed: boolean }> {
     const at = new Date();
     const people = await companyPeople(actor);
     const ctx = contextOf(actor, at, people);
     // Only a status the quote may be sent with can need them; read before the lock (see todaysFx).
-    const today = mayStampFx(request.to) ? await todaysFx() : undefined;
+    const today = mayStampFx(request.to) ? await tryTodaysFx() : undefined;
     // So is what a margin is judged with, for the moves a margin below the floor blocks: worked out
     // from the quote as it is before the lock - its freight mode is checked again under it.
     const before = MARGIN_GATED_STATUSES.includes(request.to) ? await salesQuoteRepository.loadSales(actor.companyID, quoteNumber) : null;
@@ -790,8 +847,17 @@ class SalesQuoteService {
     // Asked only for a move the gates hold (not Quoted → Won); one that turns out gated under the lock
     // with a linked supplier nobody looked up is tried again (supplierGate's unknown).
     const gatedBefore = (q: SalesQuoteRecord) => isGatedMove(effectiveStatus(stateOf(q).status, q.validUntil, ctx.today), request.to);
-    const suppliers = before && gatedBefore(before) ? await linkedSupplierStates([...linkedSupplierIds(before.data), ...linkedCustomerIds(before.data)]) : undefined;
+    const suppliers =
+      before && gatedBefore(before)
+        ? await linkedSupplierStates([...linkedSupplierIds(before.data), ...linkedCustomerIds(before.data)]).catch((err: unknown) => {
+            log.warn(err, "where the quote's customer and suppliers stand could not be read");
+            throw APIError.unavailable(STATES_UNAVAILABLE_MESSAGE);
+          })
+        : undefined;
+    // And the names of the Shipping terms templates there are (none read: the move is not a gated one).
+    const templates = before && gatedBefore(before) ? await termsTemplateNames() : undefined;
     const result = await salesQuoteRepository.withLockedQuote(actor.companyID, quoteNumber, async (quote, tx) => {
+      requireEdit(actor, quote, people);
       if (request.expectedDataVersion !== undefined && request.expectedDataVersion !== quote.dataVersion) throw conflict();
       const state = stateOf(quote);
       const change = ruled(() => {
@@ -819,6 +885,16 @@ class SalesQuoteService {
         // Its Shipping terms come from a template, chosen before it goes on.
         const termsGate = shippingTermsGateMessage(data);
         if (termsGate) throw APIError.failedPrecondition(termsGate);
+        // One that is still there: a deleted template's old texts do not go out.
+        if (!templates) throw conflict();
+        const deletedTermsGate = deletedTermsGateMessage(data, templates);
+        if (deletedTermsGate) throw APIError.failedPrecondition(deletedTermsGate);
+        // No box over what its type takes, and a reefer with its set-point.
+        const containerGate = containerGateMessage(data);
+        if (containerGate) throw APIError.failedPrecondition(containerGate);
+        // Sea LCL priced for the minimum W/M at least: a quote nobody opened since that came is not sent below it.
+        const lclGate = lclMinimumGateMessage(data);
+        if (lclGate) throw APIError.failedPrecondition(lclGate);
         // A rail or ocean tariff prices only its Trade Direction: a line priced in the other is priced again first.
         const directionGate = tariffDirectionGateMessage(data);
         if (directionGate) throw APIError.failedPrecondition(directionGate);
@@ -839,6 +915,9 @@ class SalesQuoteService {
         const customerCheck = customerGate(data, suppliers ?? new Map());
         if (customerCheck.unknown) throw conflict();
         if (customerCheck.message) throw APIError.failedPrecondition(customerCheck.message);
+        // Quoted, it is with the customer: it names them, a price, and how long it holds.
+        const quotedGate = request.to === "quoted" ? quotedGateMessage(data, change.state.validUntil) : null;
+        if (quotedGate) throw APIError.failedPrecondition(quotedGate);
         // An approval given before the quote had a validity covers the one it is sent with, and no later one.
         const stamped = approvalWithValidity(data, change.state.validUntil);
         if (stamped) serverKeys = { marginApproval: stamped };
@@ -847,7 +926,7 @@ class SalesQuoteService {
       // sent: they are stored then and never change; back in a draft status they are dropped
       // (see lib/quoteFx). That writes the document, hence a new version of it - and only then, or
       // when the cargo took something off.
-      const fxKeys = fxWriteFor(change.state.status, quote.data, today);
+      const fxKeys = fxToStore(change.state.status, quote.data, today);
       const document = stale ? { ...stale.set, ...fxKeys } : fxKeys;
       const written = await salesQuoteRepository.writeLifecycle(tx, quote, {
         state: change.state,
@@ -870,7 +949,8 @@ class SalesQuoteService {
   // A Won quote is revised the same way - a delayed shipment, a validity running out - but its
   // revision stays Won and takes over the shipments that named the quote: their Sales Number is
   // moved to the revision once it exists. Should that fail, the revision is still made and the
-  // answer says so (`warning`): the shipments then still name the Replaced quote. The loading plans
+  // answer says so (`warning`): the shipments then still name the Replaced quote. An invoiced one
+  // stays with the quote it was invoiced from, and the answer names it. The loading plans
   // linked to any revised quote move the same way, and a failed move is told in `warning` too.
   async revise(
     actor: Actor,
@@ -888,6 +968,7 @@ class SalesQuoteService {
     const refs = source?.customerId ? await tryCustomerRefs([source.customerId]) : null;
     let won = false;
     const result = await salesQuoteRepository.revise(actor.companyID, quoteNumber, `${root}-R`, (quote, existing) => {
+      requireEdit(actor, quote, people);
       if (expectedDataVersion !== undefined && expectedDataVersion !== quote.dataVersion) throw conflict();
       // The status the user saw: a status change writes no document, so the version alone misses a
       // Quoted quote made Won meanwhile - revising that would make a Won revision take its shipments.
@@ -928,11 +1009,15 @@ class SalesQuoteService {
     let { quote: revised, revision } = result;
     if (won) {
       try {
-        const { moved } = await shipments._internalShipmentsMoveQuote({ from: revised.quoteNumber, to: revision.quoteNumber });
+        const { moved, invoiced } = await shipments._internalShipmentsMoveQuote({ from: revised.quoteNumber, to: revision.quoteNumber });
         // The shipments told both quotes: read them again for their links.
-        if (moved.length) {
+        if (moved.length || invoiced.length) {
           revised = (await salesQuoteRepository.loadSales(actor.companyID, revised.quoteNumber)) ?? revised;
           revision = (await salesQuoteRepository.loadSales(actor.companyID, revision.quoteNumber)) ?? revision;
+        }
+        // An invoiced shipment belongs to the offer it was invoiced from: whoever revised it is told.
+        if (invoiced.length) {
+          warning = `${invoiced.length === 1 ? "Shipment" : "Shipments"} ${invoiced.join(", ")} ${invoiced.length === 1 ? "is" : "are"} invoiced and ${invoiced.length === 1 ? "stays" : "stay"} with ${revised.quoteNumber}`;
         }
       } catch (err) {
         log.warn(err, "the shipments of a revised Won quote could not be moved to its revision", { quoteNumber: revised.quoteNumber, revision: revision.quoteNumber });
@@ -973,7 +1058,9 @@ class SalesQuoteService {
   async roadPrice(actor: Actor, quoteNumber: string, request: RoadPriceRequest): Promise<{ quote: SalesQuoteItem; result: RateLevelResult }> {
     const stored = await salesQuoteRepository.loadSales(actor.companyID, quoteNumber);
     if (!stored) throw notFound();
+    const people = await companyPeople(actor);
     const expectPriceable = (quote: SalesQuoteRecord) => {
+      requireEdit(actor, quote, people);
       if (quote.dataVersion !== request.expectedDataVersion) throw conflict();
       // The revision of a Won quote stays Won with its prices open: priced again like an open quote.
       if (isWonRevision(quote.status, quote.data)) return;
@@ -995,7 +1082,6 @@ class SalesQuoteService {
     const sellLines = truckingLines(sell, result.serviceLevel);
     const buyLines = buy ? truckingLines(buy, result.serviceLevel, { name: buy.ownerName ?? "", customerId: buy.ownerCustomerId ?? "" }) : [];
 
-    const people = await companyPeople(actor);
     const ctx = contextOf(actor, at, people);
     const written = await salesQuoteRepository.withLockedQuote(actor.companyID, quoteNumber, async (quote, tx) => {
       expectPriceable(quote);
@@ -1077,6 +1163,7 @@ class SalesQuoteService {
     const ctx = contextOf(actor, at, people);
     const comment = `Warehouse asked about ${pieces} colli of 12.5 t or more${note ? ` - ${note}` : ""}`;
     const written = await salesQuoteRepository.withLockedQuote(actor.companyID, quoteNumber, async (quote, tx) => {
+      requireEdit(actor, quote, people);
       if (pricingClosed(quote)) {
         throw APIError.failedPrecondition("A quote that was sent cannot ask the warehouse - revise it");
       }
@@ -1085,7 +1172,7 @@ class SalesQuoteService {
       const current = readInquiry(quote.data);
       if (current?.status === "pending") {
         const asker = shownInquiry(current, people.emails).requestedByName;
-        throw APIError.failedPrecondition(`The warehouse was asked ${current.requestedAt.slice(0, 10)} by ${asker || "a colleague"} - wait for its answer`);
+        throw APIError.failedPrecondition(`The warehouse was asked ${businessDay(new Date(current.requestedAt))} by ${asker || "a colleague"} - wait for its answer`);
       }
       const inquiry: QuoteWarehouseInquiry = {
         id: randomUUID(),
@@ -1211,6 +1298,7 @@ class SalesQuoteService {
     const people = await companyPeople(actor);
     const ctx = contextOf(actor, at, people);
     const written = await salesQuoteRepository.withLockedQuote(actor.companyID, quoteNumber, async (quote, tx) => {
+      requireEdit(actor, quote, people);
       const change = ruled(() => applyValidity(stateOf(quote), validUntil, ctx, { wonRevision: isWonRevision(quote.status, quote.data) }));
       if (!change.changed) return quote;
       return salesQuoteRepository.writeLifecycle(tx, quote, { state: change.state, entries: change.entry ? [change.entry] : [] });
@@ -1227,6 +1315,7 @@ class SalesQuoteService {
     const people = await companyPeople(actor);
     const ctx = contextOf(actor, at, people);
     const written = await salesQuoteRepository.withLockedQuote(actor.companyID, quoteNumber, async (quote, tx) => {
+      requireEdit(actor, quote, people);
       const { state, entry } = ruled(() => applyFollowUp(stateOf(quote), note, ctx));
       return salesQuoteRepository.writeLifecycle(tx, quote, { state, entries: [entry] });
     });
@@ -1251,7 +1340,7 @@ class SalesQuoteService {
     const ctx = contextOf(actor, at, automatic ? peopleOf([]) : await companyPeople(actor));
     // A quote a shipment was created from becomes Won here, and a Won quote is a sent one: it
     // keeps the rates stored when it was sent, or gets today's (read before any lock).
-    const today = items.some((item) => item.wonByShipmentId) ? await todaysFx() : undefined;
+    const today = items.some((item) => item.wonByShipmentId) ? await tryTodaysFx() : undefined;
     const results: QuoteShipmentsResult[] = [];
     for (const item of items) {
       const synced = await salesQuoteRepository.withLockedQuote(actor.companyID, item.quoteNumber, async (quote, tx) => {
@@ -1266,7 +1355,7 @@ class SalesQuoteService {
           // Won: the rates of a sent quote. Back to a draft status (its shipment went): priced live
           // again, so the rates of the Won moment are dropped, as on every other way back to a draft.
           const document = change.becameWon
-            ? fxWriteFor("won", quote.data, today)
+            ? fxToStore("won", quote.data, today)
             : change.revertedTo && !mayStampFx(change.revertedTo)
               ? fxWriteFor(change.revertedTo, quote.data, undefined)
               : undefined;
@@ -1360,14 +1449,19 @@ class SalesQuoteService {
       const state = stateOf(quote);
       // An owner text nobody compared with the users yet may name a colleague: the quote is
       // judged as theirs, so it cannot be taken in the gap before the matching has run.
-      const currentOwner = state.ownerUserId ?? (quote.ownerMatchCheckedAt ? null : matchOwnerLabel(state.ownerLabel, users));
+      const currentOwner = ownerOf(quote, users);
       if (!canSetOwner(actor, { ownerUserId: currentOwner }, ownerUserId)) {
         throw APIError.permissionDenied("only a manager can reassign this quote");
       }
       // The owner is recorded by e-mail, as a person picked anywhere is.
-      const change = ruled(() => applyOwner(state, owner && { userId: owner.id, email: owner.email }, ctx, { wonRevision: isWonRevision(quote.status, quote.data) }));
+      const change = ruled(() => applyOwner(state, owner && { userId: owner.id, email: owner.email }, ctx, { wonRevision: isWonRevision(quote.status, quote.data), handOver: canManageSales(actor.role) || currentOwner === null }));
       if (!change.changed) return { quote, changed: false };
-      const written = await salesQuoteRepository.writeLifecycle(tx, quote, { state: change.state, entries: [change.entry] });
+      const approval = pricingClosed(quote) ? approvalWithOwner(quote.data, change.state.ownerLabel) : null;
+      const written = await salesQuoteRepository.writeLifecycle(tx, quote, {
+        state: change.state,
+        entries: [change.entry],
+        ...(approval ? { serverKeys: { marginApproval: approval } } : {}),
+      });
       return { quote: written, changed: true };
     });
     if (!result) throw notFound();

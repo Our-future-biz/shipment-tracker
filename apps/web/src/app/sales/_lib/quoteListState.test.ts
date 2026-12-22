@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addDays, businessToday } from "@/lib/date";
 import { DEFAULT_PAGE_SIZE } from "@/components/DataTable";
-import { activeColumnFilters, builtinViewOf, filtersToQuery, hasFilters, listHref, readList } from "./quoteListState";
+import { QUOTE_FILTER_COLUMNS, activeColumnFilters, builtinViewOf, filtersToQuery, hasFilters, listHref, readList } from "./quoteListState";
 
 describe("the Sales managers' list filters", () => {
   it("reads follow-up due and valid within N days from the address, and writes them back", () => {
@@ -39,6 +39,11 @@ describe("the Sales managers' list filters", () => {
 });
 
 describe("column filters", () => {
+  it("name the two ports as the list's columns do, under the keys saved views carry", () => {
+    const title = (key: string) => QUOTE_FILTER_COLUMNS.find((c) => c.key === key)?.title;
+    expect([title("origin"), title("destination")]).toEqual(["Port of Loading", "Port of Discharge"]);
+  });
+
   it("are read from the address as f.<column>, unknown columns and empty values left out", () => {
     const list = readList(new URLSearchParams("f.customer=Alza&f.origin=%20&f.data=x&f.incoterm=FOB"));
     expect(list.filters.columns).toEqual([

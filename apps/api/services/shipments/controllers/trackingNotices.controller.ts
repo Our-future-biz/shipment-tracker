@@ -28,9 +28,10 @@ interface CustomerNoticeRecordRequest {
   shipmentId: string;
   kind: string & MinLen<1>;
   channel: string & MinLen<1>;
-  toldTo?: string & MaxLen<500>;
-  subject?: string & MaxLen<500>;
-  note?: string & MaxLen<1000>;
+  // MaxLen counts bytes and a Czech letter takes two: the limits in characters are the service's.
+  toldTo?: string & MaxLen<2000>;
+  subject?: string & MaxLen<2000>;
+  note?: string & MaxLen<4000>;
   /** The checklist tick this notice comes with. */
   taskKey?: string;
 }

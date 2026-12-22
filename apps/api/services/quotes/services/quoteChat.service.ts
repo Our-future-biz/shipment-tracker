@@ -73,8 +73,11 @@ class QuoteChatService {
     const { threadRef } = await this.thread(actor, quoteNumber);
     const fileName = file.fileName.trim().slice(0, 255);
     if (!fileName) throw APIError.invalidArgument("The file has no name");
+    // As a shipment's files: the storage takes no empty one ("missing field `size`", mock test SA30-1040).
+    const bytes = Buffer.from(file.contentBase64, "base64");
+    if (bytes.length === 0) throw APIError.invalidArgument("The file is empty");
     const storageKey = `${actor.companyID}/chat/${threadRef}/${randomUUID()}`;
-    await quoteAttachmentBucket.upload(storageKey, Buffer.from(file.contentBase64, "base64"), { contentType: file.fileType || "application/octet-stream" });
+    await quoteAttachmentBucket.upload(storageKey, bytes, { contentType: file.fileType || "application/octet-stream" });
     const row = await quoteCommentRepository.createFile(actor.companyID, threadRef, { fileName, fileSize: file.fileSize, fileType: file.fileType, storageKey });
     return { id: row.id };
   }

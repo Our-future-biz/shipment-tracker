@@ -1,7 +1,7 @@
 import { containerType } from "@/lib/cargo";
 import { toChargeCode } from "@/lib/chargeCodes";
-import { quoteContainerCount, withRate } from "./salesQuote";
-import type { CostLine, SalesQuoteData } from "./types";
+import { isContainerQuote, quoteContainerCount, withRate } from "./salesQuote";
+import type { CostLine, QuoteContainerLine, SalesQuoteData } from "./types";
 
 // What the suppliers' tariffs that price a quote's buying lines (rail, collections, ocean) have in
 // common on a quote: the line a tariff can price, the tariff version a priced line came from, the
@@ -68,20 +68,101 @@ interface ContainerPrice {
 }
 
 /**
+ * The places of the quote's container lines a tariff is asked for: those with a type and a number.
+ * A route's containers are these lines, in this order; `cargoLines` on a route names the ones ticked.
+ */
+export function pricedCargoLines(data: SalesQuoteData): number[] {
+  if (!isContainerQuote(data)) return [];
+  return (data.containers ?? []).flatMap((c, i) => (containerType(c.type) && Math.floor(Number(c.qty) || 0) > 0 ? [i] : []));
+}
+
+/** An offer's prices as its freight lines take them: the boxes of one type at one price. */
+interface PricedBoxes extends Pick<ContainerPrice, "type" | "qty" | "price"> {
+  /** The container lines (their ids) the price is for; absent when it is for every box of the type. */
+  only?: string[];
+}
+
+/** What an offer prices, and the quote's container lines with the ids that name some of them (absent when none is needed). */
+export interface OfferBoxes {
+  boxes: PricedBoxes[];
+  containers?: QuoteContainerLine[];
+}
+
+/**
+ * The prices of an offer, given for the quote's container lines at `cargoLines` in their order, put
+ * together per type and price: two lines of 40' HC at one rate are one price for all of their boxes. A
+ * price that is not for every line of its type - the others left out, or at another price - names its
+ * own lines, so it is charged for their boxes only (two tariffs for 2 and 1 × 40' HC each counted all 3).
+ */
+export function offerBoxes(quote: SalesQuoteData, prices: readonly ContainerPrice[], cargoLines: readonly number[]): OfferBoxes {
+  const groups: { type: string; price: number; qty: number; lines: number[] }[] = [];
+  prices.forEach((p, i) => {
+    const type = containerType(p.type);
+    const group = groups.find((g) => g.type === type && g.price === p.price) ?? groups[groups.push({ type, price: p.price, qty: 0, lines: [] }) - 1]!;
+    group.qty += p.qty;
+    if (cargoLines[i] !== undefined) group.lines.push(cargoLines[i]!);
+  });
+  const all = pricedCargoLines(quote);
+  const partly = (g: { type: string; lines: number[] }) => all.some((i) => containerType(quote.containers![i]!.type) === g.type && !g.lines.includes(i));
+  const named = new Set(groups.filter(partly).flatMap((g) => g.lines));
+  const containers = (quote.containers ?? []).map((c, i) => (named.has(i) && !c.id ? { ...c, id: newPickId() } : c));
+  return {
+    boxes: groups.map((g) => ({ type: g.type, qty: g.qty, price: g.price, ...(g.lines.length && partly(g) ? { only: g.lines.map((i) => containers[i]!.id!) } : {}) })),
+    ...(containers.some((c, i) => c !== quote.containers![i]) ? { containers } : {}),
+  };
+}
+
+/**
  * The freight lines a picked offer makes of `base` (the picked line with the offer's supplier,
- * currency and tariffRef on it): one per container type, charged per container of that type
- * (containerType) at its price, even when the sizes cost the same or there is only one, as its
- * rate is that size's and stays with it when another size is added. Only the first keeps the
+ * currency and tariffRef on it): one per container type and price (offerBoxes), charged per container
+ * of that type (containerType) at its price, even when the sizes cost the same or there is only one,
+ * as its rate is that size's and stays with it when another size is added; a price for some of the
+ * type's container lines is charged for the boxes of those (containerLines). Only the first keeps the
  * pairing with a selling line the picked line had. A line for all of the quote's containers needs
  * no count in its description: the quotation says it from the cargo as it is then.
  */
-export function containerFreightLines(base: CostLine, description: string, prices: readonly ContainerPrice[], quote: SalesQuoteData): CostLine[] {
-  const whole = prices.length === 1 && prices[0]!.qty === quoteContainerCount(quote);
-  return prices.map((l, i) => {
-    const type = containerType(l.type);
-    const sized = withRate({ ...base, description: whole ? description : `${description} - ${l.qty} × ${type}`, basis: "container", containerType: type }, l.price, l.qty);
+export function containerFreightLines(base: CostLine, description: string, boxes: readonly PricedBoxes[], quote: SalesQuoteData): CostLine[] {
+  const whole = boxes.length === 1 && boxes[0]!.qty === quoteContainerCount(quote);
+  return boxes.map((l, i) => {
+    const sized = withRate({ ...base, description: whole ? description : `${description} - ${l.qty} × ${l.type}`, basis: "container", containerType: l.type }, l.price, l.qty);
+    if (l.only) sized.containerLines = l.only;
+    else delete sized.containerLines;
     if (i > 0) delete sized.pairId;
     return sized;
+  });
+}
+
+/**
+ * The buying lines priced for some of the quote's boxes only (containerLines) against its cargo, in
+ * words: a box charged the same freight by more than one line, and a box no line prices (its container
+ * line was added, or its tariff not picked yet). Lines from tariffs picked before a line kept its boxes
+ * each count every box of their type, so two of them are told of too. And a line left with no box at all,
+ * its container line having been deleted. Empty when each box is priced once.
+ */
+export function containerCoverageWarnings(data: SalesQuoteData): string[] {
+  const freights = new Map<string, CostLine[]>();
+  for (const line of data.buyingLines ?? []) {
+    if (line.basis !== "container" || !line.containerType || (Number(line.unitPrice) || 0) === 0) continue;
+    const key = `${line.chargeCode || toChargeCode(line.type)}|${containerType(line.containerType)}`;
+    freights.set(key, [...(freights.get(key) ?? []), line]);
+  }
+  const cargo = pricedCargoLines(data).map((i) => data.containers![i]!);
+  return [...freights.values()].flatMap((lines) => {
+    // Charges typed beside each other for every box (two kinds of one charge) are the user's own.
+    const counted = lines.some((l) => l.containerLines) ? lines : lines.filter((l) => l.tariffRef);
+    const type = containerType(lines[0]!.containerType);
+    const charge = lines[0]!.type;
+    const pricedBy = (c: QuoteContainerLine) => counted.filter((l) => !l.containerLines || (!!c.id && l.containerLines.includes(c.id))).length;
+    const ofType = cargo.filter((c) => containerType(c.type) === type);
+    const boxes = (some: QuoteContainerLine[]) => `${some.reduce((n, c) => n + Math.floor(Number(c.qty)), 0)} × ${type}`;
+    const twice = ofType.filter((c) => pricedBy(c) > 1);
+    const without = ofType.filter((c) => counted.length > 0 && pricedBy(c) === 0);
+    const left = lines.some((l) => l.containerLines && !ofType.some((c) => !!c.id && l.containerLines!.includes(c.id)));
+    return [
+      ...(left ? [`${charge} is priced for ${type} containers the quote no longer has: remove the line, or pick its tariff again`] : []),
+      ...(twice.length ? [`${charge} is charged more than once for ${boxes(twice)}: ${Math.max(...twice.map(pricedBy))} lines count the same containers`] : []),
+      ...(without.length ? [`${charge} is not priced for ${boxes(without)}: its tariff was picked for the other containers`] : []),
+    ];
   });
 }
 
@@ -93,6 +174,8 @@ export interface TariffPick {
   /** Where the offer's lines start in the new lines, and how many there are */
   at: number;
   count: number;
+  /** The quote's container lines with the ids the offer's lines name some of them by; absent when they stay. */
+  containers?: QuoteContainerLine[];
 }
 
 /** A new id for the lines of one pick of a tariff. */

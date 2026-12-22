@@ -4,6 +4,7 @@ import type { interfaces } from "@/lib/api/client";
 type Row = interfaces.JobProfitRow;
 
 export interface BreakdownTotals {
+  /** The jobs, the cancelled ones not counted: what those really earned and cost is in the money. */
   jobs: number;
   revenueCzk: number;
   costCzk: number;
@@ -28,7 +29,7 @@ function totalsOf(rows: readonly Row[]): BreakdownTotals {
   const revenueCzk = roundCents(rows.reduce((sum, r) => sum + r.revenueCzk, 0));
   const profitCzk = roundCents(rows.reduce((sum, r) => sum + r.profitCzk, 0));
   return {
-    jobs: rows.length,
+    jobs: rows.filter((r) => !r.cancelled).length,
     revenueCzk,
     costCzk: roundCents(rows.reduce((sum, r) => sum + r.costCzk, 0)),
     profitCzk,

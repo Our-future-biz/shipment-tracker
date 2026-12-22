@@ -1,3 +1,8 @@
+/** Files picked at once, without the empty ones: the server stores none, so they are named and left out before anything is sent. */
+export function withoutEmptyFiles<T extends { size: number }>(picked: readonly T[]): { files: T[]; empty: T[] } {
+  return { files: picked.filter((f) => f.size > 0), empty: picked.filter((f) => f.size === 0) };
+}
+
 // Read a File's (or any Blob's) bytes as base64 (without the `data:...;base64,` prefix).
 export function fileToBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {

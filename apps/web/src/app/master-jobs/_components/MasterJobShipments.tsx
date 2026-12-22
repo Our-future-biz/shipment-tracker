@@ -422,7 +422,7 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
         />
         {/* The Master Job dialog's table: a click anywhere on a row ticks it. scroll-pt-9: a box reached
             from the keyboard stops below the sticky head. */}
-        <div className="max-h-[420px] overflow-auto scroll-pt-9 rounded-lg border border-slate-200">
+        <div className="relative max-h-[420px] overflow-auto scroll-pt-9 rounded-lg border border-slate-200">
           <table className="w-full min-w-[720px] table-fixed border-separate border-spacing-0">
             <thead>
               <tr>

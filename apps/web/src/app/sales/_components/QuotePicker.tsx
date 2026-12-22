@@ -69,12 +69,16 @@ export function QuotePicker({
   // The request waits until typing pauses: every search reads through the company's quotes.
   const search = useDebounced(typed, 300).trim();
   const { quotes, total, isLoading, isError } = useSalesQuoteList({ search: search || undefined, limit: PICKER_LIMIT, statuses, customerId });
-  const offered = quotes.filter((quote) => quote.quoteNumber !== exclude);
+  const found = quotes.filter((quote) => quote.quoteNumber !== exclude);
+  // While a search is typed or on its way, the rows of the one before are not offered as its answer
+  // (SH30-0519), as in the shipments' picker.
+  const searching = isLoading || typed.trim() !== search;
+  const offered = searching ? [] : found;
   // A quote known by its reference alone reads as the list reads it, while the list holds it.
-  const shown = value && !value.data ? (offered.find((quote) => quote.quoteNumber === value.quoteNumber) ?? value) : value;
+  const shown = value && !value.data ? (found.find((quote) => quote.quoteNumber === value.quoteNumber) ?? value) : value;
 
   let emptyText = "No quotes match";
-  if (isLoading) emptyText = "Searching…";
+  if (searching) emptyText = "Searching…";
   if (isError) emptyText = "Could not load quotes";
 
   return (
@@ -91,15 +95,15 @@ export function QuotePicker({
       // The box empties itself when the list closes; the search has to go with it, or the list
       // would open again on what was typed last time.
       onOpenChange={(open) => !open && setTyped("")}
-      loading={isLoading}
+      loading={searching}
       value={shown ? { value: shown.quoteNumber, label: quoteLabel(shown) } : undefined}
-      onChange={(picked?: { value: string; label: ReactNode }) => onChange(offered.find((quote) => quote.quoteNumber === picked?.value) ?? null)}
+      onChange={(picked?: { value: string; label: ReactNode }) => onChange(found.find((quote) => quote.quoteNumber === picked?.value) ?? null)}
       options={offered.map((quote) => ({ value: quote.quoteNumber, label: quoteLabel(quote), title: quoteText(quote) }))}
       notFoundContent={emptyText}
       popupRender={(menu) => (
         <>
           {menu}
-          {total !== undefined && total > quotes.length && (
+          {!searching && total !== undefined && total > quotes.length && (
             <div className="border-t border-slate-100 px-3 py-1.5 text-xs text-slate-400">
               Showing the newest {quotes.length} of {total.toLocaleString("en-US")} - type to find another.
             </div>

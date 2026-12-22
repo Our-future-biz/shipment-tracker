@@ -92,8 +92,8 @@ export function useSalesQuoteDraft(ref: string) {
     inFlight: null as Promise<QuoteSaveState> | null,
     // The last request about this quote that was asked for; the next one starts when it is done.
     queue: Promise.resolve() as Promise<unknown>,
-    // The draft is being given up (discard): a save that is running finishes its request and
-    // sends nothing after it.
+    // The quote is being deleted (remove): a save that is running finishes its request and sends
+    // nothing after it, unless the server refuses the delete.
     discarding: false,
     mounted: false,
   });
@@ -169,7 +169,9 @@ export function useSalesQuoteDraft(ref: string) {
       const s = session.current;
       const data = asData(stored.data);
       const seen = sent ?? s.base;
-      s.base = data;
+      // What this page's changes are made against stays the version it is based on: against a document
+      // a colleague saved meanwhile, "Re-apply my changes" would take theirs for changes made here.
+      if (stored.dataVersion === s.version) s.base = data;
       s.stored = data;
       // A quote whose prices are closed keeps them as stored, on every save: the draft follows
       // them too, so the page never shows prices the quote does not hold. Who the quote is for is
@@ -233,7 +235,7 @@ export function useSalesQuoteDraft(ref: string) {
   // that is no longer saved. After a conflict nothing more is sent, so every further change is
   // answered this way. Not once the page was left: the leave effect below has its own words then.
   // Nor a refusal the page no longer shows: the draft was dropped while the request was on its
-  // way (discard), and a toast raised after that would outlast the refusal - over a quote that
+  // way (remove), and a toast raised after that would outlast the refusal - over a quote that
   // is being deleted.
   const announce = useCallback(
     (result: QuoteSaveState) => {
@@ -373,23 +375,57 @@ export function useSalesQuoteDraft(ref: string) {
   );
 
   // The kept-aside changes, applied to the latest version as if typed again (they are then saved).
-  const reapply = useCallback(() => {
-    if (pending) change(rebaseChanges(pendingBase.current, pending, session.current.draft));
-    setPending(null);
-  }, [pending, change]);
+  // `withRules`: what the quote's own rules put with a change, as on any edit of the page - a line per
+  // W/M a colleague added is charged for the cargo as it was changed here.
+  const reapply = useCallback(
+    (withRules: (latest: SalesQuoteData, patch: Partial<SalesQuoteData>) => Partial<SalesQuoteData>) => {
+      if (pending) {
+        const latest = session.current.draft;
+        const { patch, both, kept, twice } = rebaseChanges(pendingBase.current, pending, latest);
+        change(withRules(latest, patch));
+        const list = (names: string[]) => (names.length > 5 ? `${names.slice(0, 5).join(", ")} and ${names.length - 5} more` : names.join(", "));
+        const told = [
+          both.length ? `Changed by both of you: ${list(both)}. Your changes were put on - check them.` : "",
+          kept.length ? `Removed by you, but changed by a colleague meanwhile: ${list(kept)}. It stays as they have it - remove it again if it should go.` : "",
+          twice.length ? `Added by both of you: ${list(twice)}. Both lines are there - remove one if it is the same charge.` : "",
+        ].filter(Boolean);
+        if (told.length) message.warning({ content: told.join(" "), duration: 10 });
+      }
+      setPending(null);
+    },
+    [pending, change, message],
+  );
   const dismissPending = useCallback(() => setPending(null), []);
 
-  // Gives up what was changed and not saved yet without sending it, for a quote that is about to
-  // be deleted: saving into it first would be for nothing, and a save the server refuses - the
-  // quote was changed elsewhere - must not keep it from being deleted. From then on nothing is
-  // sent from this page, not by the timer and not when it is left, and typing changes nothing;
-  // only `reload` gives the page a quote again. A request that is already on its way still
-  // arrives: the draft is dropped in its turn after it, and this resolves then, so what the
-  // caller asks of the server next is decided on what that request left.
-  const discard = useCallback(() => {
-    session.current.discarding = true;
-    return enqueue(async () => drop());
-  }, [enqueue, drop]);
+  // Deletes the quote (`run` asks the server). What was changed and not saved yet is held back, not
+  // sent: saving into it first would be for nothing, and a save the server refuses - the quote was
+  // changed elsewhere - must not keep it from being deleted. A request that is already on its way
+  // still arrives first. Once it is deleted the draft is given up: nothing more is sent from this
+  // page, not by the timer and not when it is left. Refused, the page goes on with everything typed
+  // in it - saved as usual now - and what may be done with the quote is read again, without touching
+  // the version the page is based on; the refusal is thrown.
+  const remove = useCallback(
+    (run: () => Promise<unknown>) => {
+      const s = session.current;
+      s.discarding = true;
+      return enqueue(async () => {
+        try {
+          await run();
+        } catch (err) {
+          s.discarding = false;
+          await api.quotes.salesQuoteGet(ref).then(
+            ({ quote: stored }) => adopt(stored, { refetchLists: true }),
+            () => undefined,
+          );
+          stopTimer();
+          if (s.revision !== s.savedRevision) s.timer = setTimeout(() => flush().then(announce), AUTOSAVE_DELAY_MS);
+          throw err;
+        }
+        drop();
+      });
+    },
+    [ref, enqueue, adopt, drop, stopTimer, flush, announce],
+  );
 
   useEffect(() => {
     const s = session.current;
@@ -422,5 +458,5 @@ export function useSalesQuoteDraft(ref: string) {
     };
   }, [ref, flush, message, queryClient]);
 
-  return { draft, quote, change, follow, act, load, reload, discard, save, savedAt, syncedAt, saveNow, pending, reapply, dismissPending };
+  return { draft, quote, change, follow, act, load, reload, remove, save, savedAt, syncedAt, saveNow, pending, reapply, dismissPending };
 }

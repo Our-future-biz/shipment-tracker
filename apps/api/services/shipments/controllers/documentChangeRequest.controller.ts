@@ -17,7 +17,8 @@ interface DocumentChangeAskRequest {
   fileSize?: number & Min<0>;
   fileType: string;
   contentBase64: string;
-  reason: string & MaxLen<1000>;
+  // MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's.
+  reason: string & MaxLen<4000>;
 }
 
 export const documentChangeRequestAsk = api(
@@ -47,8 +48,8 @@ export const documentChangeRequestList = api(
 interface DocumentChangeDecideRequest {
   id: string;
   approve: boolean;
-  /** Rejected: why (required); approved: optional. */
-  comment?: string & MaxLen<1000>;
+  /** Rejected: why (required); approved: optional. At most 1000 characters, the service says so: MaxLen counts bytes. */
+  comment?: string & MaxLen<4000>;
 }
 
 // Managers only.

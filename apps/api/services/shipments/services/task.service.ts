@@ -4,6 +4,7 @@ import { shipmentAuditRepository } from "../repositories/shipmentAudit.repositor
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
 import type { ShipmentTaskRecord } from "../schemas/shipmentTask.schema";
 import { isoOrNull } from "../../../lib/db/serialize";
+import { assertMaxChars } from "../../../lib/textLength";
 import type { TaskItem } from "../interfaces/interfaces";
 import { isDetailsManager } from "../lib/shipmentEditRule";
 import { plainTickRefusal } from "../lib/trackingEvents";
@@ -39,6 +40,7 @@ class TaskService {
     if (!isDetailsManager(actor.role)) throw APIError.permissionDenied("Only a manager can take a tick back");
     const why = reason.trim();
     if (!why) throw APIError.invalidArgument("Say why the tick is taken back");
+    assertMaxChars(why, 500, "The reason");
     await shipmentService.requireLive(shipmentId, companyId);
     const row = await shipmentTaskRepository.reopen(shipmentId, companyId, taskKey);
     if (!row) throw APIError.failedPrecondition("That task isn't ticked");

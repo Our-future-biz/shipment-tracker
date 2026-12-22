@@ -5,14 +5,15 @@ import { Drawer, Input, Popconfirm, Tooltip } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
 import { SendOutlined, DeleteOutlined, PaperClipOutlined, DownloadOutlined, CloseOutlined, StrikethroughOutlined } from "@ant-design/icons";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, apiFileUrl } from "@/lib/api";
+import { api, apiErrorMessage, apiFileUrl } from "@/lib/api";
 import { useFilePreview, type PreviewSource } from "@/hooks/useFilePreview";
+import { LoadFailed } from "@/components/LoadFailed";
 import { PreviewButton } from "@/components/PreviewButton";
 import { useAuth, useCanDeleteAnyChatMessage } from "@/lib/auth/AuthContext";
 import { useUsers } from "@/hooks/useUsers";
 import { offeredUsers } from "@/lib/people";
 import { useToast } from "@/lib/toast";
-import { fileToBase64, formatFileSize } from "@/lib/files";
+import { fileToBase64, formatFileSize, withoutEmptyFiles } from "@/lib/files";
 import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
 import { mentionMatchesOf, rankByUse } from "../_lib/mentionOptions";
 import { Pill } from "@/components/Pill";
@@ -220,7 +221,7 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
   const inputRef = useRef<TextAreaRef>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isLoadingError, error, refetch } = useQuery({
     queryKey: source.key,
     queryFn: source.list,
     refetchInterval: 10000,
@@ -239,7 +240,7 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
       setFiles([]);
       setTagged([]);
     },
-    onError: () => toast.error("Failed to send message"),
+    onError: (e) => toast.error(`Failed to send message: ${apiErrorMessage(e)}`),
   });
 
   const deleteComment = useMutation({
@@ -345,7 +346,7 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
     sendMessage.mutate({ text: message.trim(), attach: files });
   };
 
-  // A file of the chat for the app's preview. Its link lasts an hour; an expired one is renewed by
+  // A file of the chat for the app's preview. Its link lasts an hour, in a quote's chat 5 minutes; an expired one is renewed by
   // reading the messages again.
   const fileSource = (a: Comment["attachments"][number]): PreviewSource => ({
     fileName: a.fileName,
@@ -427,7 +428,8 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
     const struck = !!c.struckAt;
     const text = c.message && (
       <div
-        className={`px-3.5 py-2 rounded-xl text-[13px] leading-snug whitespace-pre-wrap break-words ${
+        // anywhere: a long text with no spaces (a code, a link) wraps too, instead of running out of the panel.
+        className={`max-w-full px-3.5 py-2 rounded-xl text-[13px] leading-snug whitespace-pre-wrap [overflow-wrap:anywhere] ${
           struck ? "bg-slate-100 text-slate-500 line-through" : isMe ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-900"
         }`}
       >
@@ -486,7 +488,9 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-1.5">
         {isLoading && <p className={`${HINT} text-center py-4`}>Loading…</p>}
         {!isLoading && comments.length === 0 && (
-          <p className={`${HINT} text-center py-6`}>{source.emptyText}</p>
+          <p className={`${HINT} text-center py-6`}>
+            {isLoadingError ? <LoadFailed what="the messages" error={apiErrorMessage(error)} onRetry={() => void refetch()} /> : source.emptyText}
+          </p>
         )}
 
         {comments.map((c, i) => {
@@ -558,7 +562,10 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
             multiple
             hidden
             onChange={(e) => {
-              setFiles([...files, ...Array.from(e.target.files ?? [])]);
+              // An empty file is refused here, by name: sent along it failed the whole message (SA30-1040).
+              const picked = withoutEmptyFiles(Array.from(e.target.files ?? []));
+              for (const f of picked.empty) toast.error(`${f.name} is empty and was not attached`);
+              setFiles([...files, ...picked.files]);
               e.target.value = "";
             }}
           />

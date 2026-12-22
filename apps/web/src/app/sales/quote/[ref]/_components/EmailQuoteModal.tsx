@@ -15,7 +15,9 @@ import { lastTemplateId, rememberTemplateId, useEmailTemplates, type SavedEmailT
 import { LINK_CLASS } from "@/components/linkClass";
 import { SalesDialog } from "@/app/sales/_components/SalesDialog";
 import type { SalesQuoteData } from "@/app/sales/_lib/types";
-import { businessToday } from "@/app/sales/_lib/salesQuote";
+import { businessToday, validUntilAfter } from "@/app/sales/_lib/salesQuote";
+import { DEFAULT_VALIDITY_DAYS, asksValidity } from "@/app/sales/_lib/statusChange";
+import { ValidUntilField } from "@/app/sales/_components/ValidUntilField";
 
 interface EmailFormValues {
   to: string;
@@ -45,13 +47,15 @@ interface EmailQuoteModalProps {
   allowedTransitions: readonly string[];
   // Why the quote may not be marked as sent now (its margin waits for a manager); null when nothing stops it.
   sendBlocked: string | null;
-  // What the user should know before the quote goes out, but which stops nothing (a Valid until
-  // later than a tariff its buying was priced from holds); null or absent when there is none.
-  sendWarning?: string | null;
+  // What the user should know before the quote goes out with a validity, but which stops nothing (a
+  // Valid until later than a tariff its buying was priced from holds); null when there is none.
+  // Absent: never asked.
+  sendWarningOf?: (validUntil: string | null) => string | null;
   onExportPdf: () => void;
-  // Asks the server to make the quote Quoted. Resolves with why it refused - a sentence that
+  // Asks the server to make the quote Quoted, valid until the date chosen here when the quote has
+  // none that still holds. Resolves with why it refused - a sentence that
   // finishes "QCZ… - …" - or with null once the quote is Quoted.
-  onMarkSent: () => Promise<string | null>;
+  onMarkSent: (validUntil?: string) => Promise<string | null>;
   onClose: () => void;
 }
 
@@ -62,7 +66,7 @@ export function EmailQuoteModal({
   validUntil,
   allowedTransitions,
   sendBlocked,
-  sendWarning,
+  sendWarningOf,
   onExportPdf,
   onMarkSent,
   onClose,
@@ -75,6 +79,10 @@ export function EmailQuoteModal({
   const [marking, setMarking] = useState(false);
   // Why the server did not mark the quote as sent.
   const [refusal, setRefusal] = useState<string | null>(null);
+  // The Valid until the quote is marked as sent with, asked as the status menu asks for it.
+  const today = businessToday();
+  const askDate = asksValidity(validUntil, today);
+  const [chosenDate, setChosenDate] = useState("");
 
   const toast = useToast();
   // To offers the emails of the quote's customer, from the Customer Database. Three lists put an
@@ -110,6 +118,7 @@ export function EmailQuoteModal({
   useEffect(() => {
     if (open) {
       setOpened(false);
+      setChosenDate(validUntilAfter(today, DEFAULT_VALIDITY_DAYS) ?? today);
       setRefusal(null);
       setNaming(null);
       form.setFieldsValue({ to: prefill.current.to, cc: "", bcc: "" });
@@ -208,7 +217,7 @@ export function EmailQuoteModal({
   const markSent = async () => {
     setMarking(true);
     setRefusal(null);
-    const refused = await onMarkSent();
+    const refused = await onMarkSent(askDate ? chosenDate : undefined);
     setMarking(false);
     if (refused) setRefusal(refused);
     else onClose();
@@ -217,9 +226,7 @@ export function EmailQuoteModal({
   // Asked only when the server would let the quote become Quoted - the same rule the status menu
   // follows. Still asked while the answer is on its way, although the quote may be Quoted by then.
   const askSent = marking || allowedTransitions.includes("quoted");
-  // Marking as sent names no new validity, so a quote whose date has passed is refused for that:
-  // the date has to be set first.
-  const validityPassed = validUntil !== null && validUntil < businessToday();
+  const sendWarning = sendWarningOf?.(opened && askSent && askDate ? chosenDate : validUntil) ?? null;
 
   // What the dialog offers next: to hand the message over, then - once the email program was
   // opened - the answer to whether the quote went out.
@@ -429,14 +436,14 @@ export function EmailQuoteModal({
               Was the quote sent? Marking it as sent sets its status to Quoted.
             </div>
           )}
+          {askSent && askDate && (
+            <Form layout="vertical" disabled={marking} className="mt-2">
+              <ValidUntilField value={chosenDate} onChange={setChosenDate} today={today} passed={validUntil} />
+            </Form>
+          )}
           {refusal && (
             <div className="mt-2">
-              <Alert
-                type="error"
-                showIcon
-                message={`${quoteNumber} - ${refusal}`}
-                description={validityPassed ? "Set Valid until under Shipping terms, then mark as sent." : undefined}
-              />
+              <Alert type="error" showIcon message={`${quoteNumber} - ${refusal}`} />
             </div>
           )}
         </div>

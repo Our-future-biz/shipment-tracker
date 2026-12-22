@@ -504,7 +504,7 @@ retries what failed.
 - An update to another service is sent as the user who caused it (`shipmentUpdateAs.ts`, with
   `appWrite: true`). Rows of a user who has left go out as the company's service identity
   (`serviceIdentity.ts`). "Send again" for failed rows is `sendFailedAgain`.
-- Examples: `quotes/services/quoteEvents.service.ts` and the outboxes of shipments, trucking and
+- Examples: `quotes/services/quoteEvents.service.ts`, `customers/services/customerEvents.service.ts` and the outboxes of shipments, trucking and
   warehouse.
 
 ---
@@ -639,9 +639,9 @@ vi.mock("../repositories/customerNote.repository", () => ({ customerNoteReposito
 
 ```bash
 cd apps/api
-WAREHOUSE_DB_TESTS=1 SHIPMENTS_DB_TESTS=1 TRUCKING_DB_TESTS=1 INVOICING_DB_TESTS=1 QUOTES_DB_TESTS=1 \
+WAREHOUSE_DB_TESTS=1 SHIPMENTS_DB_TESTS=1 TRUCKING_DB_TESTS=1 INVOICING_DB_TESTS=1 QUOTES_DB_TESTS=1 CUSTOMERS_DB_TESTS=1 \
   encore test services/warehouse/tests services/warehouse/services services/shipments/tests/db \
-  services/trucking/tests/db services/invoicing/tests/db services/quotes/tests/db
+  services/trucking/tests/db services/invoicing/tests/db services/quotes/tests/db services/customers/tests/db
 pnpm run test:db:urls   # tsx scripts/test-db-urls.ts <the suites that need an address>
 ```
 

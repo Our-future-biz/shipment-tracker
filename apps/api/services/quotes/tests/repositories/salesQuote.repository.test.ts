@@ -883,6 +883,8 @@ describe("list", () => {
     for (const field of ["quote.quote_number", 'd."customerName"', 'd."serviceType"', "d.direction", "d.origin", "d.destination", "d.commodity", "d.incoterm", "quote.owner_label", "quote.shipment_job_number"]) {
       expect(sql, field).toContain(field);
     }
+    // Shown as "Air Freight", "Rail Freight" and "Road Freight" (the web's lib/quoteFreightMode.ts): found by both words.
+    expect(sql).toContain(`d."serviceType", CASE WHEN d."serviceType" IN ('Air', 'Rail', 'Road') THEN 'Freight' END, d.direction`);
     // A document that is no object has no fields - it must not fail the list of the whole company.
     expect(sql).toContain("FROM jsonb_to_record(CASE WHEN jsonb_typeof(quote.data) = 'object' THEN quote.data ELSE '{}'::jsonb END)");
     expect(sql.endsWith("LIKE ALL (ARRAY(SELECT jsonb_array_elements_text($12::jsonb)))")).toBe(true);

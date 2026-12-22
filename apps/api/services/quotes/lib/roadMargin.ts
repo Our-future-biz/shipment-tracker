@@ -118,6 +118,13 @@ export function approvalOf(data: unknown): QuoteMarginApproval | null {
   };
 }
 
+// The percent as it is shown: to one decimal - or, where that would hide that it is below the floor
+// (9.96 % rounds to 10 %), cut to two, so no screen and no refusal says "10 % is below 10 %".
+function shownPercent(rounded: number | null, exact: number | null, floorPercent: number): number | null {
+  if (rounded === null || exact === null || exact >= floorPercent || rounded < floorPercent) return rounded;
+  return Math.floor(Math.round(exact * 1e8) / 1e6) / 100;
+}
+
 /**
  * The margin of a quote against its mode's guardrail, or null when no guardrail applies to it. A
  * line no rate converts is left out of the sums and the margin is unknown - which counts as below
@@ -128,7 +135,7 @@ export function roadMargin(data: unknown, ctx: MarginContext): RoadMargin | null
   if (!mode) return null;
   const floor = floorFor(mode, data, ctx.settings);
   const margin = quoteMargin(data, ctx)!;
-  const { marginCzk, marginPercent } = margin;
+  const { marginCzk, exactPercent } = margin;
   const d = isObject(data) ? data : {};
   // Judged by value, not by lines: an empty or zero buying line is no buying (D5).
   const priced = (value: unknown) => linesOf(value).some((line) => lineAmount(line) !== 0);
@@ -137,7 +144,8 @@ export function roadMargin(data: unknown, ctx: MarginContext): RoadMargin | null
   const floorUnknown = mode === "Road" && ctx.roadFloorUnavailable === true;
   const belowFloor =
     !margin.empty &&
-    (floorUnknown || noBuying || marginCzk === null || (marginPercent !== null && marginPercent < floor.percent) || marginCzk < floor.minAmountCzk);
+    (floorUnknown || noBuying || marginCzk === null || (exactPercent !== null && exactPercent < floor.percent) || marginCzk < floor.minAmountCzk);
+  const marginPercent = shownPercent(margin.marginPercent, exactPercent, floor.percent);
   const approval = approvalOf(data);
   const tolerance = Math.max(APPROVAL_TOLERANCE_CZK, margin.sellingCzk * APPROVAL_TOLERANCE_SHARE);
   const ended = approval ? approvalEnded(approval, data) : null;
@@ -156,6 +164,7 @@ export function roadMargin(data: unknown, ctx: MarginContext): RoadMargin | null
     marginPercent,
     floorPercent: floor.percent,
     floorMinCzk: floor.minAmountCzk,
+    floorUnavailable: floorUnknown,
     belowFloor,
     approval,
     approvalValid,
@@ -178,9 +187,9 @@ export function formatCzk(amount: number): string {
   return formatMoney(Math.round(amount), "CZK");
 }
 
-/** "4.2 %": one decimal at most. */
+/** "4.2 %", "9.96 %": two decimals at most (a margin comes rounded to one, but for one just below its floor). */
 export function formatPercent(percent: number): string {
-  return `${Number(percent.toFixed(1))} %`;
+  return `${Number(percent.toFixed(2))} %`;
 }
 
 /** "380 CZK (4.2 %)": a margin as the history and the refusals name it. */

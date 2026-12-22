@@ -2,7 +2,7 @@ import { containerType } from "@/lib/cargo";
 import { fmtMoney } from "@/lib/money";
 import { sellingAfterOceanPick, withOceanOffer, type OceanOffer, type OceanRoute } from "./oceanQuote";
 import type { TariffPick } from "./tariffQuote";
-import type { CostLine, SalesQuoteData, TariffUpdate } from "./types";
+import type { CostLine, QuoteContainerLine, SalesQuoteData, TariffUpdate } from "./types";
 
 // A new rate the overnight tariff check found for a lapsed tariff (the server's lib/tariffOvernight).
 // It waits for the user to approve it knowingly in Pricing. A rate whose buying lines are gone -
@@ -81,6 +81,20 @@ export function approvalLineOf(lines: readonly CostLine[], update: TariffUpdate,
   return freight >= 0 ? freight : lines.findIndex((l) => l.tariffRef === update.oldRef);
 }
 
+/**
+ * The route an approved rate is asked for: only the containers the old rate's freight was picked for,
+ * when some of those are not every box of their type (CostLine.containerLines): the lines it names, and all
+ * the boxes of a type one of its other lines charges. The other boxes keep their own tariff.
+ */
+export function routeOfUpdate<T extends { containers: unknown[]; cargoLines?: number[] }>(route: T, quote: SalesQuoteData, update: TariffUpdate): T {
+  const freight = (quote.buyingLines ?? []).filter((l) => l.tariffRef === update.oldRef && l.basis === "container");
+  if (!freight.length || !route.cargoLines || !freight.some((l) => l.containerLines)) return route;
+  const charged = (box: QuoteContainerLine | undefined) => (line: CostLine) =>
+    line.containerLines ? !!box?.id && line.containerLines.includes(box.id) : !line.containerType || containerType(line.containerType) === containerType(box?.type ?? "");
+  const kept = route.cargoLines.map((at) => freight.some(charged(quote.containers?.[at])));
+  return { ...route, containers: route.containers.filter((_, i) => kept[i]), cargoLines: route.cargoLines.filter((_, i) => kept[i]) };
+}
+
 // The charge a line is, and the containers it is for.
 const chargeKey = (line: CostLine) => `${line.chargeCode || line.type}|${containerType(line.containerType)}`;
 
@@ -132,7 +146,7 @@ export function approvedOceanRate(
   quote: SalesQuoteData,
   at: number,
   offer: OceanOffer,
-  route: Pick<OceanRoute, "pol" | "pod">,
+  route: Pick<OceanRoute, "pol" | "pod" | "cargoLines">,
   old: readonly CostLine[],
 ): { pick: TariffPick; sellingLines: CostLine[] | null } {
   const buying = quote.buyingLines ?? [];

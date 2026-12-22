@@ -8,7 +8,7 @@ import type { RoeChange, SyncResult } from "../interfaces/interfaces";
 interface RoeSetRequest {
   pct: number & Min<80> & Max<120>; // e.g. 102 = ČNB + 2 %
   effectiveFrom: string & MatchesRegexp<"^\\d{4}-\\d{2}-\\d{2}$">;
-  note: string & MinLen<1> & MaxLen<500>;
+  note: string & MinLen<1> & MaxLen<2000>; // bytes; the service counts the characters
 }
 
 interface RoeSetResponse {

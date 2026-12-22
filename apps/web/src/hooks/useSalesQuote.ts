@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isNotFound } from "@/lib/api";
 import { salesQuoteKeys } from "@/hooks/salesQueryKeys";
@@ -7,8 +8,18 @@ import { invalidateQuoteLists } from "@/hooks/useSalesQuotes";
 import { SHIPMENT_WRITE_KEY } from "@/hooks/useShipments";
 
 /**
+ * Whether a quote that a shipment names does not know the shipment. Said only of a copy that is up to
+ * date: one kept from before a write, or being read again after it, may be from before the link.
+ */
+export const quoteMissesShipment = (
+  quote: { shipmentId: string | null } | undefined,
+  state: { isFetching: boolean; saving: boolean; isError: boolean },
+): boolean => quote?.shipmentId === null && !state.isFetching && !state.saving && !state.isError;
+
+/**
  * One sales quote as a shipment's header shows it (the quote its Sales Number names), and the way
- * to tell the quote about the shipment when it doesn't know it yet.
+ * to tell the quote about the shipment when it doesn't know it yet: once by itself (the quote did not
+ * answer when the shipment was saved, mock test SA30-4762), and again when the user asks.
  */
 export const useSalesQuote = (quoteNumber: string, shipmentId: string) => {
   const queryClient = useQueryClient();
@@ -37,14 +48,31 @@ export const useSalesQuote = (quoteNumber: string, shipmentId: string) => {
     onSuccess: () => invalidateQuoteLists(queryClient),
   });
 
+  const autoLink = useMutation({
+    mutationFn: () => api.shipments.shipmentQuoteLink(shipmentId, { automatic: true }),
+    retry: 1,
+    retryDelay: 5000,
+    onSuccess: () => invalidateQuoteLists(queryClient),
+  });
+  const missing = quoteMissesShipment(query.data?.quote, { isFetching: query.isFetching, saving, isError: query.isError });
+  // Once for a shipment and quote while the header is open: what it could not repair waits for a click.
+  const repaired = useRef("");
+  const pair = `${shipmentId} ${quoteNumber}`;
+  const { mutate: repair } = autoLink;
+  useEffect(() => {
+    if (!missing || repaired.current === pair) return;
+    repaired.current = pair;
+    repair();
+  }, [missing, pair, repair]);
+
   return {
+    // The quote does not know the shipment: said while it is being told, too.
+    missing: missing || link.isPending || autoLink.isPending,
     // A request that failed says nothing about the quote: no link is offered on the copy read before it.
     quote: query.isError ? undefined : query.data?.quote,
     notFound: isNotFound(query.error),
-    isFetching: query.isFetching,
-    saving,
     linkQuote: link.mutateAsync,
-    isLinking: link.isPending,
+    isLinking: link.isPending || autoLink.isPending,
   };
 };
 

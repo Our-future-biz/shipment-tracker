@@ -4,12 +4,14 @@ import { iso } from "../../../lib/db/serialize";
 import { storedEmail } from "../../../lib/personPick";
 import { canManageSales } from "../../../lib/salesPolicy";
 import { isUuid } from "../../../lib/uuid";
+import { assertMaxChars } from "../../../lib/textLength";
 import type { SupplierApprovalItem, SupplierApprovalState } from "../interfaces/interfaces";
 import { termsNote } from "../lib/registrationLink";
 import { companyRegistrationRepository, type RegistrationAnswer } from "../repositories/companyRegistration.repository";
 import { supplierApprovalRepository, type SupplierApprovalRow } from "../repositories/supplierApproval.repository";
 import type { CompanyRegistrationRecord } from "../schemas/companyRegistration.schema";
 import { contactService } from "./contact.service";
+import { deliverCustomerEvents } from "./customerEvents.service";
 import { customerService } from "./customer.service";
 import { noteService } from "./note.service";
 
@@ -92,6 +94,33 @@ const duplicateItem = (r: CompanyRegistrationRecord & { linkLabel?: string }, ma
   answerSeen: r.answerSeenAt !== null,
 });
 
+/**
+ * A colleague's request as one who is no manager gets it: only where the company stands, for the supplier
+ * fields and the send check of a quote linked to it. Its contacts, who asked and answered, and why it was
+ * declined are the managers' (mock test SA30-4568); a quote held by a decline still says why.
+ */
+const standingOnly = (item: SupplierApprovalItem): SupplierApprovalItem => ({
+  ...item,
+  linkNote: "",
+  termsName: "",
+  termsUrl: "",
+  termsAcceptedAt: null,
+  ico: "",
+  dic: "",
+  registeredAddress: "",
+  city: "",
+  country: "",
+  dataSource: "",
+  contactName: "",
+  contactEmail: "",
+  contactPhone: "",
+  requestedBy: "",
+  requestedByUserId: null,
+  quoteNumber: "",
+  decidedBy: "",
+  comment: "",
+});
+
 interface Actor {
   companyID: string;
   userID: string;
@@ -99,7 +128,21 @@ interface Actor {
 }
 
 class SupplierApprovalService {
-  /** What waits, and what was answered in the last 30 days: the managers' list and everybody's bell. */
+  /**
+   * The list as `actor` may read it: a manager all of it; anyone else their own requests with the answers
+   * (the bell), and of the new companies colleagues asked for only where they stand (standingOnly).
+   */
+  async listFor(actor: Actor): Promise<SupplierApprovalItem[]> {
+    const items = await this.list(actor.companyID);
+    if (canManageSales(actor.role)) return items;
+    return items.flatMap((item) => {
+      if (item.requestedByUserId === actor.userID) return [item];
+      // A registration of a company already in the database says nothing about where that company stands.
+      return item.alreadyInDatabase ? [] : [standingOnly(item)];
+    });
+  }
+
+  /** What waits, and what was answered in the last 30 days. */
   async list(companyId: string, now = new Date()): Promise<SupplierApprovalItem[]> {
     const since = new Date(now.getTime() - ANSWERED_SHOWN_DAYS * 24 * 60 * 60 * 1000);
     const [rows, registrations] = await Promise.all([supplierApprovalRepository.list(companyId, since), companyRegistrationRepository.forApprovals(companyId, since)]);
@@ -122,6 +165,7 @@ class SupplierApprovalService {
   async decide(actor: Actor, id: string, decision: "approve" | "decline", comment = ""): Promise<SupplierApprovalItem> {
     if (!canManageSales(actor.role)) throw APIError.permissionDenied("Only a manager can approve or decline a new supplier");
     if (!isUuid(id)) throw APIError.invalidArgument("Not a company of the Customer Database");
+    assertMaxChars(comment, 500, "The reason");
     const reason = comment.trim();
     if (decision === "decline" && reason.length < MIN_DECLINE_REASON) {
       throw APIError.invalidArgument("Say why the supplier is declined: the one who added it is told");
@@ -141,7 +185,7 @@ class SupplierApprovalService {
     if (!row) throw APIError.failedPrecondition("This supplier no longer waits for approval: another manager answered, or it was deleted");
     // Declined, it left the Customer Database with what was filed under it, in the answer's own
     // transaction; the copies elsewhere are told now.
-    if (decision === "decline") await customerService.announceDeleted(actor.companyID, row);
+    if (decision === "decline") await deliverCustomerEvents(id);
     const registration = await companyRegistrationRepository.ofCustomer(actor.companyID, id);
     if (registration) {
       await companyRegistrationRepository.answer(actor.companyID, registration.id, answer, new Date());

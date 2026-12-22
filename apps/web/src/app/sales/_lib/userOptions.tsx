@@ -15,9 +15,16 @@ export interface UserIdOption {
   name?: string;
 }
 
-/** The company's users as options keyed by id, labelled by e-mail, in the order a picker lists them. */
-export function userIdOptions(users: readonly PickableUser[]): UserIdOption[] {
-  return sortedUsers(users).map((u) => ({ value: u.id, label: u.email, name: u.displayName }));
+/**
+ * The company's users as options keyed by id, labelled by e-mail, in the order a picker lists them.
+ * `stored`: who the record has now, under the label to show them by. They stay an option while the users
+ * load, when they left the company, and when their account is not offered (a warehouse account): without
+ * one the field would show the bare id (mock test SA30-3502).
+ */
+export function userIdOptions(users: readonly PickableUser[], stored?: { id: string | null; label: string }): UserIdOption[] {
+  const options: UserIdOption[] = sortedUsers(users).map((u) => ({ value: u.id, label: u.email, name: u.displayName }));
+  if (stored?.id && !options.some((o) => o.value === stored.id)) options.unshift({ value: stored.id, label: stored.label });
+  return options;
 }
 
 /** filterOption of such a Select: the option fits every word typed, in its name or e-mail. Other options ("Me", "Quoted by nobody") are found by their label. */

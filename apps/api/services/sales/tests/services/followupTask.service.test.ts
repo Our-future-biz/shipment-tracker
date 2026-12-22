@@ -328,6 +328,20 @@ describe("create", () => {
     expect(repository.createForCompany).not.toHaveBeenCalled();
   });
 
+  it("refuses a warehouse account as a new assignee, and keeps one a task already has (SA30-3502)", async () => {
+    const U_FLOOR = "0d5f0a43-52a1-4d0e-9a39-0c6f3b1f6a04";
+    usersList.mockResolvedValue({ users: [...USERS, { ...user(U_FLOOR, "Floor", "floor@forwarder.cz"), role: "warehouse" }] } as never);
+    const refusal = invalid("Floor has a warehouse account, which works in the warehouse only - pick another user of the company");
+    await expect(followupTaskService.create(martin, { type: "Visit", assigneeUserId: U_FLOOR })).rejects.toMatchObject(refusal);
+    expect(repository.createForCompany).not.toHaveBeenCalled();
+    repository.getByIdForCompany.mockResolvedValue(task({ assigneeUserId: U_MARTIN }));
+    await expect(followupTaskService.update(ID, martin, { assigneeUserId: U_FLOOR })).rejects.toMatchObject(refusal);
+    // Given to a hand before this rule: a change of something else goes through, and it is named by e-mail.
+    repository.getByIdForCompany.mockResolvedValue(task({ assigneeUserId: U_FLOOR }));
+    repository.updateForCompany.mockResolvedValue(task({ assigneeUserId: U_FLOOR, note: "x" }));
+    await expect(followupTaskService.update(ID, martin, { assigneeUserId: U_FLOOR, note: "x" })).resolves.toMatchObject({ assigneeName: "floor@forwarder.cz" });
+  });
+
   it("does not assign anybody while the users cannot be read - but a task that names nobody is still created", async () => {
     usersList.mockRejectedValue(new Error("auth is unreachable"));
     await expect(followupTaskService.create(martin, { type: "Call", assigneeUserId: U_JANA })).rejects.toThrow("auth is unreachable");

@@ -45,6 +45,11 @@ export function mayStampFx(status: string): boolean {
   return !DRAFT_STATUSES.has(status) && status !== "lost";
 }
 
+/** Whether a quote moving to `status` gets today's rates: a sent status, and none stored on it yet. */
+export function needsTodaysFx(status: string, stored: unknown): boolean {
+  return status !== "lost" && planQuoteFx({ quoteStatus: status }, stored).action === "stamp";
+}
+
 /**
  * The fx write for a quote moving to `status`, given its stored document and today's rates
  * (fetched beforehand, outside any row lock): the stored rates stay on a sent quote, today's are

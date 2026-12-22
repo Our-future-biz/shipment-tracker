@@ -56,6 +56,16 @@ describe("fclProfitGateMessage", () => {
     expect(fclProfitGateMessage(quote([line("20' DC", 1004.99), line("40' DC", 100)], [line("20' DC", 1005), line("40' DC", 110)]))).toBeNull();
   });
 
+  it("counts a tariff picked for some boxes of a type for its part of them", () => {
+    const containers = [{ type: "40' HC", qty: 2, id: "a" }, { type: "40' HC", qty: 1, id: "b" }];
+    const lines = (up: number) => [line("40' HC", 1900 + up, { containerLines: ["a"] }), line("40' HC", 2100, { containerLines: ["b"] })];
+    expect(fclProfitGateMessage(quote(lines(0), lines(50), { containers }))).toBeNull();
+    expect(fclProfitGateMessage(quote(lines(0), lines(0), { containers }))).toMatch(/^No profit on 40' HC yet/);
+    // 100 more on the one box, 60 less on the two others: a loss in all, however the rates add up.
+    const loss = [line("40' HC", 1840, { containerLines: ["a"] }), line("40' HC", 2200, { containerLines: ["b"] })];
+    expect(fclProfitGateMessage(quote(lines(0), loss, { containers }))).toMatch(/^No profit on 40' HC yet/);
+  });
+
   it("adds a charge per container of every type to a type's own in the same currency, without a rate", () => {
     const all = (unitPrice: number) => ({ basis: "container", unitPrice, amount: unitPrice, currency: "EUR" });
     // 20' DC: +100 of its own, -40 on every container: a profit of 60, no rate needed.

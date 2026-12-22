@@ -14,6 +14,7 @@ import type { ShipmentItem } from "@/hooks/useShipments";
 import { useCoverNotesBell, useCoverNotesMarkRead, useShipmentNotes, type ShipmentNote } from "@/hooks/useShipmentNotes";
 import { businessToday, formatDate, formatDateTime } from "@/lib/date";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { LoadFailed } from "@/components/LoadFailed";
 import { AppModal } from "@/components/AppModal";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { CARD, CARD_BAR, CARD_ICON, CARD_TITLE, LABEL_TEXT, TD, TH } from "@/styles/ui";
@@ -50,7 +51,7 @@ export function NotesTab({
   /** Free Comments, the shipment's older single note: kept here while it holds something. */
   onSaveFreeComments: (value: string) => void;
 }) {
-  const { notes, openCount, add, change, remove } = useShipmentNotes(shipment.id);
+  const { notes, openCount, isLoading, loadError, reload, add, change, remove } = useShipmentNotes(shipment.id);
   // Opening the tab is seeing the to-dos of a shipment the bell says this user now covers, and so
   // is having it open when the bell lists it anew.
   const { mutate: markRead } = useCoverNotesMarkRead();
@@ -191,7 +192,9 @@ export function NotesTab({
         {/* One table: the open to-dos, then the done ones under the last open one (the last few
             ticked off; the rest one click away). */}
         {notes.length === 0 ? (
-          <p className="mt-6 mb-2 text-[13px] text-slate-500 text-center">Nothing to do yet.</p>
+          <p className="mt-6 mb-2 text-[13px] text-slate-500 text-center">
+            {isLoading ? "Loading…" : loadError ? <LoadFailed what="the notes" error={loadError} onRetry={() => void reload()} /> : "Nothing to do yet."}
+          </p>
         ) : (
           <>
             <NotesTable className="mt-4">
@@ -264,7 +267,8 @@ function NotesTable({
   children: React.ReactNode;
 }) {
   return (
-    <div className={`overflow-x-auto rounded-lg border border-slate-200 ${className}`}>
+    // relative: the box holds the sr-only heads of its table, which otherwise widen the page on a narrow screen.
+    <div className={`relative overflow-x-auto rounded-lg border border-slate-200 ${className}`}>
       <table className="w-full min-w-[920px] table-fixed border-collapse">
         <thead>
           <tr>
@@ -472,6 +476,8 @@ function NoteViewModal({ note, today, onClose, onEdit }: { note: ShipmentNote; t
       onClose={onClose}
       title={note.text}
       size="medium"
+      // The second click of a fast double-click on Show details lands beside the dialog: it must not close it again.
+      maskClosable={false}
       footer={
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Close</Button>

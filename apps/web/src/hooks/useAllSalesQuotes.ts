@@ -41,9 +41,8 @@ export const useAllSalesQuotes = (filter: SalesQuoteFilter = EVERY_QUOTE, { enab
   // Never fetched: it only shows what the load above writes down.
   const { data: progress } = useQuery<LoadProgress | null>({ queryKey: progressKey, queryFn: skipToken });
 
-  // No quotes and no failure yet: the first load or another try after a failed one - on its way
-  // or, while the browser is offline, waiting for the connection. A load that only waits has not
-  // found "no quotes" either.
+  // No quotes and no failure yet: the first load or another try after a failed one. A load
+  // still on its way has not found "no quotes" either.
   const isLoading = enabled && query.isPending;
 
   return {

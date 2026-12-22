@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
-// Who wrote or ticked off a to-do is named by userNames (the name, else the e-mail; mock test of 21 Nov).
-vi.mock("../../../../lib/userNames", () => ({
-  userNames: vi.fn(async () => new Map([["u1", "Jan Novák"], ["u2", "eva@firm.cz"]])),
+// Who wrote or ticked off a to-do is named by the look-up that finds a superadmin of another company too
+// (the name, else the e-mail; mock tests of 21 Nov and 3242).
+vi.mock("../../lib/userName", () => ({
+  userNamesOf: vi.fn(async () => new Map([["u1", "Jan Novák"], ["u2", "eva@firm.cz"]])),
 }));
 vi.mock("../../repositories/shipmentNote.repository", () => ({
   shipmentNoteRepository: { listByShipmentId: vi.fn(), createForCompany: vi.fn(), updateNote: vi.fn(), deleteNote: vi.fn() },

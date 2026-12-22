@@ -100,10 +100,13 @@ import { deliverShipmentEvents } from "./shipmentEvents.service";
 import { INVOICED_STATUS, bookingMakesFinal, jobNumberFor, referenceIsFinal } from "../lib/jobNumber";
 import { jobNumberDigits } from "../../../lib/jobNumber";
 import { companyUsers, matchUser, requireUserEmail, userEmailOf, type CompanyUser } from "../../../lib/companyUsers";
+import { isPrepaymentTerms } from "../../../lib/paymentTerms";
+import { assertMaxChars } from "../../../lib/textLength";
+import { userNamesOf } from "../lib/userName";
 import { PERSON_FIELDS, planPeopleNormalize, requireApprovedBy } from "../lib/people";
 import { assertTimes, clearStaleTimes } from "../lib/dateTimes";
 import { dropSharesOfLeftShipments } from "../lib/masterJobCosts";
-import { overrideLine, passOverride, prepaymentStop, setsWarehouseRelease, type PaymentCheck, type ReleaseKind, type ReleaseOverride } from "../lib/prepaymentStop";
+import { NOTHING_PRICED_HELD, overrideLine, passOverride, prepaymentStop, setsWarehouseRelease, type PaymentCheck, type ReleaseKind, type ReleaseOverride } from "../lib/prepaymentStop";
 import { RELEASE_REQUEST_FIELD, WHAT_OF_KIND, approvedReason, closedLine, passDecidedSince, unusedLine } from "../lib/releaseRequest";
 import { shipmentReleaseOverrideRepository } from "../repositories/shipmentReleaseOverride.repository";
 import { shipmentReleaseRequestRepository } from "../repositories/shipmentReleaseRequest.repository";
@@ -120,7 +123,7 @@ import {
   type CargoDetailsRead,
   type RemeasuredLine,
 } from "../lib/remeasureAccept";
-import { CARGO_LINES_CHANGED, CONTAINERS_CHANGED, sameCargoLines, sameContainers } from "../lib/cargoLinesGuard";
+import { CARGO_LINES_CHANGED, CONTAINERS_CHANGED, INVOICES_CHANGED, sameCargoItems, sameCargoLines, sameCommercialInvoices, sameContainers } from "../lib/cargoLinesGuard";
 import { keepsReleasedDay } from "../lib/gateReleasedDay";
 import { PREPAYMENT_UNCHECKED_FIELD, PREPAYMENT_UNCHECKED_LINE } from "../lib/releaseUnchecked";
 import { dimensionFiguresFilled } from "../lib/remeasureNotice";
@@ -251,6 +254,10 @@ export interface ReleaseExtras {
    * over theirs. Left out, the lines are saved as sent.
    */
   expectedCargoDimensions?: CargoDimensionLine[];
+  /** The same for the cargo description lines (mock test 5566): what the page saving them started from. */
+  expectedCargoItems?: CargoItemLine[];
+  /** The same for the commercial invoices: what their window was opened with. */
+  expectedCommercialInvoices?: CommercialInvoiceLine[];
   /**
    * The containers the page saving them started from (Container Details): the write's containers are
    * saved only while the shipment still has these, else it is refused (CONTAINERS_CHANGED) - a page
@@ -601,7 +608,10 @@ function assertBlDates(data: Record<string, unknown>, existing?: Partial<Record<
  * job being created - which, created already Cancelled Shipment, needs a reason as well.
  */
 function assertCancelReason(data: Record<string, unknown>, existing?: Pick<ShipmentRecord, "status">): void {
-  if (typeof data.cancelReason === "string") data.cancelReason = data.cancelReason.trim();
+  if (typeof data.cancelReason === "string") {
+    data.cancelReason = data.cancelReason.trim();
+    assertMaxChars(data.cancelReason as string, 1000, "The reason");
+  }
   if (!("status" in data)) return;
   const refusal = cancelReasonRefusal(existing?.status ?? "", data.status as string | null | undefined, data.cancelReason);
   if (refusal) throw APIError.invalidArgument(refusal);
@@ -700,10 +710,28 @@ function usersOnce(): UsersOnce {
   return () => (users ??= companyUsers());
 }
 
+// A sales quote read for the shipment created from it.
+type SourceQuote = Awaited<ReturnType<typeof quotes.salesQuoteGet>>["quote"];
+
 // What a sales quote says about its owner.
 // The quote a Sales Number names, as far as a shipment write needs it; `quoteNumber` is its reference
 // as it is now (with the letters of its Freight Mode, lib/salesReference).
 type QuoteOwner = { ownerUserId?: string | null; ownerName: string; quoteNumber?: string };
+
+/**
+ * The users with the superadmin who creates the shipment: working as another company they are no user of
+ * it, yet the job they create names them (Handled By), as its Created By does (mock test 0413).
+ */
+function withSuperadmin(users: UsersOnce, userId: string): UsersOnce {
+  let all: Promise<CompanyUser[]> | undefined;
+  const read = async () => {
+    const own = await users();
+    if (own.some((u) => u.id === userId)) return own;
+    const email = await userEmailOf(userId);
+    return email ? [...own, { id: userId, email, displayName: "", role: "superadmin" }] : own;
+  };
+  return () => (all ??= read());
+}
 
 /**
  * A person a write names is a user of the company, stored by their lower-cased e-mail, or nobody
@@ -1086,8 +1114,9 @@ class ShipmentService {
   // What a change of the shipment is worth on the Tracking tab, in its write turn, whoever wrote it:
   // an actual date set, corrected or cleared sets aside the facts of the old day and confirms what
   // a source proposed of the new one; the fact as an event (once: one standing for that day is it);
-  // the exceptions it closes; the ticks it makes true. The turn's lock on the shipment keeps two
-  // writes of it from both finding no event and both adding one.
+  // the exceptions it closes; the ticks it makes true. An MRN corrected on the day it was issued, or cleared
+  // and typed anew, is a fact of its own: the event of the first one names a number that no longer holds.
+  // The turn's lock on the shipment keeps two writes of it from both finding no event and both adding one.
   private async writeTrackingFacts(tx: Tx, existing: ShipmentRecord, changes: Partial<NewShipmentRecord>, userId: string, byPerson: boolean, origin?: TrackingSource): Promise<void> {
     const { companyId, id: shipmentId } = existing;
     for (const { field, value } of heldFieldChanges(existing, changes)) {
@@ -1095,7 +1124,9 @@ class ShipmentService {
       if (value) await shipmentTrackingEventRepository.settle(shipmentId, companyId, field, value, userId, tx);
     }
     for (const fact of eventsFromChanges(existing, changes, { byPerson, origin, today: businessDay(new Date()) })) {
-      if (!(await shipmentTrackingEventRepository.findSameDay(shipmentId, companyId, fact.kind, fact.occurredOn, tx))) {
+      const same = await shipmentTrackingEventRepository.findSameDay(shipmentId, companyId, fact.kind, fact.occurredOn, tx);
+      const anotherMrn = fact.kind === "mrn_issued" && same?.note !== fact.note;
+      if (!same || anotherMrn) {
         await shipmentTrackingEventRepository.add({ ...fact, companyId, shipmentId, recordedById: userId }, tx);
       }
       const closes = EXCEPTIONS_CLOSED_BY[fact.kind];
@@ -1315,22 +1346,9 @@ class ShipmentService {
     }
   }
 
-  // A shipment made from a sales quote: it carries the quote as its Sales Number, the quote
-  // becomes Won and its cost lines arrive in Costs Breakdown. Three databases, no transaction
-  // across them - so the order is shipment, then quote, then costs, and once the shipment
-  // exists nothing fails the request any more: each further step is tried on its own and the
-  // answer says which one did not work, so it can be done again by itself.
-  private async createFromQuote(
-    companyId: string,
-    quoteNumber: string,
-    allowSecond: boolean,
-    shipmentData: NewShipmentData,
-    rows: DetailRows,
-    users: UsersOnce,
-    contactsOf: ContactsOnce,
-    cancelLine: { userId: string; reason: string } | null = null,
-  ): Promise<CreatedShipment> {
-    let quote;
+  /** The quote a shipment is created from, read once: refused when none may be created from it. */
+  private async quoteForShipment(quoteNumber: string): Promise<SourceQuote> {
+    let quote: SourceQuote;
     try {
       ({ quote } = await quotes.salesQuoteGet({ quoteNumber }));
     } catch (err) {
@@ -1347,6 +1365,30 @@ class ShipmentService {
     if (UNSENT_FOR_SHIPMENT.includes(quote.effectiveStatus) && quote.sendBlocked) {
       throw APIError.failedPrecondition(`${quote.quoteNumber} - ${shipmentFromQuoteBlocked(quote.sendBlocked)}`);
     }
+    // The revision of a Won quote stays Won while its prices are changed, so no send gate saw them:
+    // below its floor it waits for the approval its e-mail and its costs wait for (invoicing copyFromQuote).
+    const wonRevision = typeof quote.data === "object" && quote.data !== null && "wonRevisionOf" in quote.data;
+    if (wonRevision && quote.roadMargin?.needsApproval) {
+      throw APIError.failedPrecondition(`${quote.quoteNumber} - ${shipmentFromQuoteBlocked(quote.sendBlocked ?? "its margin is below the floor and not approved")}`);
+    }
+    return quote;
+  }
+
+  // A shipment made from a sales quote: it carries the quote as its Sales Number, the quote
+  // becomes Won and its cost lines arrive in Costs Breakdown. Three databases, no transaction
+  // across them - so the order is shipment, then quote, then costs, and once the shipment
+  // exists nothing fails the request any more: each further step is tried on its own and the
+  // answer says which one did not work, so it can be done again by itself.
+  private async createFromQuote(
+    companyId: string,
+    quote: SourceQuote,
+    allowSecond: boolean,
+    shipmentData: NewShipmentData,
+    rows: DetailRows,
+    users: UsersOnce,
+    contactsOf: ContactsOnce,
+    cancelLine: { userId: string; reason: string } | null = null,
+  ): Promise<CreatedShipment> {
     customerPicFromQuote(shipmentData, quote.data);
     await linkContact(shipmentData, undefined, CUSTOMER_PIC, contactsOf, "lenient");
     const reference = quote.quoteNumber;
@@ -1443,7 +1485,7 @@ class ShipmentService {
     shipmentData.carrierCode = carrierCodeOf(shipmentData.shippingLine);
     assertCancelReason(shipmentData);
     assertBlDates(shipmentData);
-    const users = usersOnce();
+    const users = creatorRole === "superadmin" && creatorUserId ? withSuperadmin(usersOnce(), creatorUserId) : usersOnce();
     await checkPeople(shipmentData, users);
     await linkUsers(shipmentData, users);
     // Who created it, by e-mail ("" when nobody can tell); when is the row's createdAt ("Created on").
@@ -1466,6 +1508,9 @@ class ShipmentService {
     const cancelLine = cancelLineOfNew(shipmentData, creatorUserId);
     // A person's create holds its Customer to the Customer role; one from a quote takes the quote's
     // customer, and the app's own (a Trucking road job) the customer it was asked for.
+    // The quote is asked first: its refusal says why its customer can't be used (declined by a manager), which
+    // the customer's own look-up can't.
+    const sourceQuote = fromQuote ? await this.quoteForShipment(fromQuote) : null;
     const linked = await this.resolveCustomerLinks(shipmentData, creatorRole !== undefined && !fromQuote);
     const contactsOf = contactsOnce();
     await this.fillPartyStops(shipmentData, linked, contactsOf);
@@ -1498,8 +1543,8 @@ class ShipmentService {
       customsOfficeForProcedure(shipmentData.customsProcedure, shipmentData.customsOffice),
     );
 
-    if (fromQuote) {
-      return this.createFromQuote(companyId, fromQuote, allowSecondShipment === true, shipmentData, { containers, cargoItems, cargoDimensions, commercialInvoices }, users, contactsOf, cancelLine);
+    if (sourceQuote) {
+      return this.createFromQuote(companyId, sourceQuote, allowSecondShipment === true, shipmentData, { containers, cargoItems, cargoDimensions, commercialInvoices }, users, contactsOf, cancelLine);
     }
 
     // The Sales Number is stored trimmed: it is what a quote finds its shipments by.
@@ -1595,6 +1640,8 @@ class ShipmentService {
     if (locked) throw APIError.permissionDenied(locked);
     const badOffice = customsOfficeRefusal(data.customsOffice, existing.customsOffice);
     if (badOffice) throw APIError.invalidArgument(badOffice);
+    assertMaxChars(data.deliveryPhone, 50, "The Delivery Phone");
+    assertMaxChars(data.deliveryNotes, 500, "The Delivery Notes text");
     if (role !== undefined && touchesDetails(data)) await this.assertMayChangeDetails(existing, userId, role);
     // Invoiced only once all the charges are, whoever asks (the app's own follow-up of an invoice too).
     if (isInvoicedStatus(data.invoicingStatus) && !isInvoicedStatus(existing.invoicingStatus)) {
@@ -1638,10 +1685,12 @@ class ShipmentService {
     // after it are set by hand, and only once the paperwork is approved.
     // A write of the status the shipment already shows changes nothing; any other value
     // that is not one of those manual steps is refused rather than silently dropped.
+    let shownCustomsStatus = existing.customsStatus;
     if ("customsStatus" in shipmentData) {
       const documents = await this.documentsOf(id, companyId);
       const wanted = shipmentData.customsStatus ?? "";
-      if (wanted === customsStatusFor(existing.customsStatus, documents)) {
+      shownCustomsStatus = customsStatusFor(existing.customsStatus, documents);
+      if (wanted === shownCustomsStatus) {
         delete shipmentData.customsStatus;
       } else if (paperworkStatus(documents) !== PAPERWORK_VERIFIED) {
         throw APIError.failedPrecondition("The customs status follows the paperwork until the invoice and packing list are approved");
@@ -1782,6 +1831,15 @@ class ShipmentService {
         const now = await this.cargoDetailsOf(id, companyId, tx);
         if (!sameCargoLines(extras.expectedCargoDimensions, now.lines, now.containers.length)) throw APIError.aborted(CARGO_LINES_CHANGED);
       }
+      if (extras.expectedCargoItems && cargoItems !== undefined) {
+        const now = (await cargoItemRepository.listByShipmentId(id, companyId, tx)).map(toCargoItemLine);
+        const boxes = await containerRepository.listByShipmentId(id, companyId, tx);
+        if (!sameCargoItems(extras.expectedCargoItems, now, boxes.length)) throw APIError.aborted(CARGO_LINES_CHANGED);
+      }
+      if (extras.expectedCommercialInvoices && commercialInvoices !== undefined) {
+        const now = (await commercialInvoiceRepository.listByShipmentId(id, companyId, tx)).map(toCommercialInvoiceLine);
+        if (!sameCommercialInvoices(extras.expectedCommercialInvoices, now)) throw APIError.aborted(INVOICES_CHANGED);
+      }
       // Container Details' list saved from a page that started from other containers (a colleague's
       // figures or seal): refused, not written over them.
       if (extras.expectedContainers && containers !== undefined) {
@@ -1793,7 +1851,8 @@ class ShipmentService {
       for (const [key, newValue] of Object.entries(shipmentData)) {
         // The users' ids follow the e-mails beside them, whose change is the line in the history.
         if (USER_ID_COLUMNS.has(key)) continue;
-        const oldValue = before[key];
+        // The customs status as the card showed it: what the paperwork gives is not stored.
+        const oldValue = key === "customsStatus" ? shownCustomsStatus : before[key];
         if (oldValue !== newValue) await audit(key, oldValue != null ? String(oldValue) : null, newValue != null ? String(newValue) : null);
       }
       if (hasDetailRows(rows)) {
@@ -1937,16 +1996,19 @@ class ShipmentService {
   /**
    * A Won quote was revised: the live shipments that name `from` in their Sales Number name its
    * revision `to` instead, each with a line in its history, and both quotes are told (the one
-   * gives the shipments up, the other takes them). Returns the job numbers moved.
+   * gives the shipments up, the other takes them). Returns the job numbers moved, and those that
+   * stay with `from` because they are invoiced.
    */
-  async moveQuoteReference(companyId: string, userId: string, from: string, to: string): Promise<string[]> {
+  async moveQuoteReference(companyId: string, userId: string, from: string, to: string): Promise<{ moved: string[]; invoiced: string[] }> {
     const previous = from.trim();
     const next = to.trim();
-    if (!previous || !next || previous === next) return [];
+    if (!previous || !next || previous === next) return { moved: [], invoiced: [] };
     // An invoiced shipment stays with the offer it was invoiced from: marked so, or with an issued invoice not credited.
     const naming: NamingShipment[] = [];
+    const invoiced: NamingShipment[] = [];
     for (const shipment of await shipmentRepository.liveBySalesNumber(companyId, previous)) {
-      if (shipment.invoicingStatus !== INVOICED_STATUS && !(await this.isInvoiced(shipment.id))) naming.push(shipment);
+      const stays = shipment.invoicingStatus === INVOICED_STATUS || (await this.isInvoiced(shipment.id));
+      (stays ? invoiced : naming).push(shipment);
     }
     // Each in the shipment's write turn, and only while it still names the quote: a Sales Number
     // a user changed meanwhile stays. The history line goes with the move, in the same transaction.
@@ -1959,11 +2021,12 @@ class ShipmentService {
       });
       if (done) moved.push(shipment);
     }
-    if (moved.length > 0) {
+    // The revision starts with the quote's link: told too when a shipment stayed behind, or it would show one that is not its own.
+    if (moved.length > 0 || invoiced.length > 0) {
       await this.tellQuote(companyId, next);
       await this.tellQuote(companyId, previous);
     }
-    return moved.map((shipment) => shipment.jobNumber);
+    return { moved: moved.map((shipment) => shipment.jobNumber), invoiced: invoiced.map((shipment) => shipment.jobNumber) };
   }
 
   /**
@@ -1999,19 +2062,23 @@ class ShipmentService {
   // Tells the quote the shipment names about it once more, and passes on what the quote
   // answers or why it could not be asked: the retry after a create that could not tell the
   // quote (`markWon`: the shipment was created from it), and "Link now" on a shipment whose
-  // quote does not know it.
+  // quote does not know it - which the shipment's page first tries by itself (`automatic`).
   /**
    * markWon - "the shipment was created from the quote, make it Won" - is taken only when that is
    * a fact: the server created this shipment from its Sales Number quote, or a sales manager says
    * so. Anyone else gets the link alone, so nobody can decide a colleague's quote by naming it.
    */
-  async linkQuote(id: string, actor: Actor, markWon: boolean): Promise<QuoteSyncResult> {
+  async linkQuote(id: string, actor: Actor, markWon: boolean, automatic = false): Promise<QuoteSyncResult> {
     const companyId = actor.companyID;
     // What is not an id names no shipment, and is kept from SQL.
     const existing = isUuid(id) ? await shipmentRepository.getByIdForCompany(id, companyId) : null;
     if (!existing) throw APIError.notFound("Shipment not found");
     const won = markWon && (existing.createdFromQuote || canManageSales(actor.role));
-    const synced = await quoteLinksService.syncReference(companyId, existing.salesNumber.trim(), won ? { wonByShipmentId: id } : {});
+    const synced = await quoteLinksService.syncReference(companyId, existing.salesNumber.trim(), {
+      ...(won && { wonByShipmentId: id }),
+      // Won is always somebody's: only the repair of a link is recorded as the system's.
+      ...(automatic && !won && { automatic }),
+    });
     if (!synced) throw APIError.failedPrecondition("the Sales Reference of this shipment is not the reference of a sales quote");
     return synced;
   }
@@ -2128,6 +2195,7 @@ class ShipmentService {
       if (isCancelledStatus(status)) throw APIError.failedPrecondition(CANCELLED_RELEASE);
     };
     notReleasedYet(existing);
+    assertMaxChars(person?.paymentOverrideReason, 500, "The reason");
     const gate = person ? await this.releaseGate(id, companyId, "house_bol", person.role, person.paymentOverrideReason) : null;
     const houseBolOverride = gate?.override ?? null;
 
@@ -2261,17 +2329,13 @@ class ShipmentService {
     const [accepted] = await shipmentAuditRepository.listByShipmentId(id, companyId, [REMEASURE_ACCEPTED], 1);
     if (!accepted) return null;
     const [checked] = await shipmentAuditRepository.listByShipmentId(id, companyId, [REMEASURE_COSTS_CHECKED], 1);
-    const users = await companyUsers().catch(() => [] as CompanyUser[]);
-    const nameOf = (userId: string) => {
-      const u = users.find((x) => x.id === userId);
-      return u ? u.displayName || u.email : "";
-    };
     // A check names the acceptance it was made for (its new value, markRemeasureCostsChecked), so
     // one made for an earlier acceptance never counts for a later one, whenever it was written.
     const costsChecked = checked && checked.newValue === iso(accepted.changedAt) ? checked : null;
+    const names = await userNamesOf([accepted.userId, costsChecked?.userId]);
     return {
       acceptedAt: iso(accepted.changedAt)!,
-      acceptedBy: nameOf(accepted.userId),
+      acceptedBy: names.get(accepted.userId) ?? "",
       before: readFigures(accepted.oldValue),
       after: readFigures(accepted.newValue),
       lines: acceptedLinesOf(accepted.newValue),
@@ -2284,7 +2348,7 @@ class ShipmentService {
         return false;
       }),
       costsCheckedAt: costsChecked ? iso(costsChecked.changedAt)! : null,
-      costsCheckedBy: costsChecked ? nameOf(costsChecked.userId) : null,
+      costsCheckedBy: costsChecked ? (names.get(costsChecked.userId) ?? "") : null,
       mayCheckCosts: viewer ? await this.mayCheckRemeasureCosts(existing, viewer) : false,
     };
   }
@@ -2325,10 +2389,27 @@ class ShipmentService {
   /**
    * Why the prepayment stop refuses a user's release of this kind right now, or null when it does not: what a
    * request to a manager is asked against (releaseRequest.service) - a job the stop does not hold needs none.
+   * The warehouse's release is held at the gate also while nothing of a prepayment customer's job is priced
+   * (mock test 4333), so it can be asked for then too.
    */
-  async prepaymentRefusal(shipmentId: string, kind: ReleaseKind): Promise<string | null> {
-    const verdict = prepaymentStop(kind, await this.paymentCheck(shipmentId), "user", undefined);
-    return "refusal" in verdict ? verdict.refusal : null;
+  async prepaymentRefusal(shipmentId: string, kind: ReleaseKind, customerId: string | null): Promise<string | null> {
+    const check = await this.paymentCheck(shipmentId);
+    const verdict = prepaymentStop(kind, check, "user", undefined);
+    if ("refusal" in verdict) return verdict.refusal;
+    return kind === "warehouse_released" && check?.nothingPriced && (await this.mayBeOnPrepayment(customerId)) ? NOTHING_PRICED_HELD : null;
+  }
+
+  // As the gate asks it (warehouse services/releasePayment gateReleaseVerdict): a job with no customer is not
+  // held, one whose customer's terms could not be read is.
+  private async mayBeOnPrepayment(customerId: string | null): Promise<boolean> {
+    if (!customerId) return false;
+    try {
+      const { customers: [customer] = [] } = await customers._internalCustomerReceivableFacts({ ids: [customerId] });
+      return isPrepaymentTerms(customer?.paymentTerms);
+    } catch (err) {
+      log.warn(err, "the customer's payment terms could not be read for a release request", { customerId });
+      return true;
+    }
   }
 
   // The prepayment stop of a person's release (lib/prepaymentStop): throws its refusal, else gives the override

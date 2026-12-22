@@ -46,8 +46,28 @@ export function readInquiry(data: unknown): QuoteWarehouseInquiry | null {
   };
 }
 
-/** Pieces of 12.5 t or more the quote's saved heavy-pieces answer has (0 when none). */
+// Pieces of 12.5 t or more the package lines of a Sea LCL quote have, by their weight per piece: what
+// the cargo says, whatever was answered about it. Lines without one share the shipment's typed weight:
+// when that is 12.5 t or more a piece on average, at least one is that heavy, however it is spread.
+function heavyPackagePieces(data: unknown): number {
+  if (!isPlainObject(data) || data.serviceType !== "Sea LCL") return 0;
+  const counted = lines(data.packages).filter((p) => Number(p.qty) > 0);
+  if (counted.length && !counted.some((p) => Number(p.weight) > 0)) {
+    return Number(data.weight) >= INQUIRY_MIN_KG * counted.reduce((n, p) => n + Number(p.qty), 0) ? 1 : 0;
+  }
+  return lines(data.packages).reduce((n, p) => n + (Number(p.weight) >= INQUIRY_MIN_KG && Number(p.qty) > 0 ? Math.floor(Number(p.qty)) : 0), 0);
+}
+
+/**
+ * Pieces of 12.5 t or more the quote has: those of its saved heavy-pieces answer, or of its package
+ * lines where they have more - a "No", an answer never given, a copy, or a number raised since. The
+ * web's heavyPieces.ts heavyInquiryPieces is its twin.
+ */
 export function heavyInquiryPieces(data: unknown): number {
+  return Math.max(answeredInquiryPieces(data), heavyPackagePieces(data));
+}
+
+function answeredInquiryPieces(data: unknown): number {
   const h = isPlainObject(data) ? data.heavyPieces : undefined;
   if (!isPlainObject(h) || h.anyOver2t !== true || !isPlainObject(h.pieces)) return 0;
   const n = num(h.pieces[INQUIRY_BAND]);

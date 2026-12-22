@@ -5,7 +5,8 @@ import { Input, Button, Form, Upload } from "antd";
 import { UploadOutlined } from "@ant-design/icons";
 import { InfoRow } from "@/components/InfoRow";
 import { SalesDialog } from "@/app/sales/_components/SalesDialog";
-import type { SalesQuoteData } from "@/app/sales/_lib/types";
+import { serviceTypeLabel, type SalesQuoteData } from "@/app/sales/_lib/types";
+import { isSeaQuote } from "@/app/sales/_lib/salesQuote";
 import { parseInquiry, type InquiryData } from "@/app/sales/_lib/parseInquiry";
 import { api } from "@/lib/api";
 import { tradeDirectionTo } from "@/lib/places";
@@ -14,6 +15,8 @@ import { GeoFlag } from "@/components/GeoSelect";
 interface ImportInquiryModalProps {
   open: boolean;
   onClose: () => void;
+  /** The quote's Freight Mode, for an inquiry that names none: by sea its places are ports, not airports. */
+  serviceType?: string;
   onApply: (patch: Partial<SalesQuoteData>) => void;
 }
 
@@ -35,7 +38,7 @@ const FIELD_LABELS: Record<keyof InquiryData, string> = {
   cbm: "CBM",
 };
 
-export function ImportInquiryModal({ open, onClose, onApply }: ImportInquiryModalProps) {
+export function ImportInquiryModal({ open, onClose, serviceType, onApply }: ImportInquiryModalProps) {
   const [text, setText] = useState<string>("");
   const [parsed, setParsed] = useState<InquiryData | null>(null);
   const [parsing, setParsing] = useState(false);
@@ -79,6 +82,7 @@ export function ImportInquiryModal({ open, onClose, onApply }: ImportInquiryModa
             kind: "place",
             role: k === "origin" ? "origin: port or place the cargo leaves from" : "destination: port or place the cargo goes to",
           })),
+          sea: isSeaQuote({ serviceType: result.serviceType ?? serviceType }),
         });
         keys.forEach((k, i) => {
           if (values[i]) result[k] = values[i]!;
@@ -164,7 +168,7 @@ export function ImportInquiryModal({ open, onClose, onApply }: ImportInquiryModa
               <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-200 px-3">
                 {parsedEntries.map(([key, value]) => (
                   <InfoRow key={key} label={FIELD_LABELS[key]}>
-                    {String(value)}
+                    {key === "serviceType" ? serviceTypeLabel(String(value)) : String(value)}
                     {(key === "origin" || key === "destination") && <GeoFlag kind="place" value={String(value ?? "")} />}
                   </InfoRow>
                 ))}

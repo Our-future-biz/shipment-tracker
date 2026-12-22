@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Alert, App, Input, Select, Checkbox, Tooltip, Modal, Popover } from "antd";
+import { Alert, App, Input, Select, Checkbox, Tooltip, Modal, Popover, type InputRef } from "antd";
 import { RemeasureCostsNotice } from "./RemeasureCostsNotice";
 import { RemeasureNotToldNotice } from "@/components/finance/RemeasureNotToldNotice";
 import { ChargesToBillCard } from "@/components/finance/ChargesToBillCard";
@@ -19,7 +19,7 @@ import { onAmountBlur } from "./amountBox";
 import { RealCostInput } from "./RealCostInput";
 import { realCostSaves, shownRealCost, type ShownRealCost } from "./realCostQueue";
 import { StoredTextInput } from "./StoredTextInput";
-import { billedRealCostOpen, closesRow, curBoxAfter, ownDirectionFirst, typedNumbersAfterSave } from "./costRowRules";
+import { billedRealCostOpen, closesRow, curBoxAfter, ownDirectionFirst, placeForNewRow, typedNumbersAfterSave } from "./costRowRules";
 import { asData, computeTotals, isSalesQuoteRef, quoteProfitIn } from "@/app/sales/_lib/salesQuote";
 import { useSalesQuoteByRef } from "@/hooks/useSalesQuote";
 import { useShipmentSellingAmountRequests } from "@/hooks/useSellingAmountRequests";
@@ -28,6 +28,7 @@ import { invalidateInvoicingDerived } from "@/hooks/useInvoiceQueue";
 import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
 import { invoicePdfSource, useInvoiceDocList, type InvoiceDoc } from "@/hooks/useInvoiceDocs";
 import { useFilePreview } from "@/hooks/useFilePreview";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { billingDocs, isOpenInvoice, notInvoicedMark } from "@/app/invoicing/_lib/openInvoices";
 import { chargeLabel, chargeOptions } from "@/lib/chargeCodes";
 import { clearsHandEstimate, manualEstimateClosed, money, signed, num, realCounts, type BuyingRow, type SellingRow } from "./costsCalc";
@@ -41,6 +42,7 @@ import { isDetailsManager } from "@/lib/shipmentEditRule";
 import { SupplierPicker, type SupplierValue } from "@/components/SupplierPicker";
 import { CostPaidCell } from "./CostPaidCell";
 import { apInvoiceHref } from "@/lib/accountsPayable";
+import { sentence } from "@/lib/sentence";
 import { SectionCard } from "@/components/SectionCard";
 import { Pill } from "@/components/Pill";
 import { CurrencyPicker } from "@/components/CurrencyPicker";
@@ -203,6 +205,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   const [quoteLoading, setQuoteLoading] = useState(false);
   // the Copy from quote dialog
   const [quoteModal, setQuoteModal] = useState(false);
+  const quoteFocus = useFocusOnOpen<InputRef>();
   const [quoteErr, setQuoteErr] = useState("");
   // The server refused because this quote's lines are on both sides already: the next try says to copy them again.
   const [quoteAgain, setQuoteAgain] = useState(false);
@@ -536,13 +539,11 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     const entry = undoBuyStack.current.pop();
     setUndoBuyCount(undoBuyStack.current.length);
     if (!entry) return;
-    // back to its original position: the row gets the sortOrder of its saved index
-    // and the rows after it move down
+    // back to its original position, the job's own rows around it making room (placeForNewRow)
+    const { sortOrder, moves } = placeForNewRow(data?.costs ?? [], entry.index, ownRow);
     await Promise.all([
-      api.invoicing.invoicingRestoreBuyingCost(shipment.id, entry.id, { sortOrder: entry.index }),
-      ...buyRows.flatMap((r, i) => i >= entry.index && ownRow(r)
-        ? [api.invoicing.invoicingUpdateBuyingCost(shipment.id, r.id, { sortOrder: i + 1 })]
-        : []),
+      api.invoicing.invoicingRestoreBuyingCost(shipment.id, entry.id, { sortOrder }),
+      ...moves.map((m) => api.invoicing.invoicingUpdateBuyingCost(shipment.id, m.id, { sortOrder: m.sortOrder })),
     ]);
     await invalidateBuy();
   };
@@ -561,11 +562,10 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     const entry = undoSellStack.current.pop();
     setUndoSellCount(undoSellStack.current.length);
     if (!entry) return;
+    const { sortOrder, moves } = placeForNewRow(data?.sellingCosts ?? [], entry.index, ownRow);
     await Promise.all([
-      api.invoicing.invoicingAddSellingCost(shipment.id, { ...entry.values, sortOrder: entry.index }),
-      ...sellRows.flatMap((r, i) => i >= entry.index && ownRow(r)
-        ? [api.invoicing.invoicingUpdateSellingCost(shipment.id, r.id, { sortOrder: i + 1 })]
-        : []),
+      api.invoicing.invoicingAddSellingCost(shipment.id, { ...entry.values, sortOrder }),
+      ...moves.map((m) => api.invoicing.invoicingUpdateSellingCost(shipment.id, m.id, { sortOrder: m.sortOrder })),
     ]);
     await invalidate();
   };
@@ -574,6 +574,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
      Invoice number and Received are not copied: they belong to one particular invoice.
      A selling copy does not keep the link to its source row: it is a new, independent row. */
   const duplicateBuy = async (r: BuyingRow, index: number) => {
+    // right under its row; Trucking's rows and master job shares keep their place (placeForNewRow)
+    const { sortOrder, moves } = placeForNewRow(data?.costs ?? [], index + 1, ownRow);
     // the copy is a line added by hand: no estimate of its own once the quote's lines are in
     await api.invoicing.invoicingAddBuyingCost(shipment.id, {
       category: r.category, description: r.description, vendor: r.vendor,
@@ -581,11 +583,9 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
       ...(r.supplierCustomerId ? { supplierCustomerId: r.supplierCustomerId } : {}),
       ...(quotePriced ? {} : { estQty: r.estQty, estAmount: r.estAmount, estCurrency: r.estCurrency }),
       realQty: r.realQty, realAmount: r.realAmount, realCurrency: r.realCurrency,
-      sortOrder: index + 1,
+      sortOrder,
     });
-    await Promise.all(buyRows.flatMap((row, i) => i > index && ownRow(row)
-      ? [api.invoicing.invoicingUpdateBuyingCost(shipment.id, row.id, { sortOrder: i + 1 })]
-      : []));
+    await Promise.all(moves.map((m) => api.invoicing.invoicingUpdateBuyingCost(shipment.id, m.id, { sortOrder: m.sortOrder })));
     await invalidateBuy();
   };
 
@@ -593,15 +593,14 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   // ticked for Invoice (or it would go straight onto the next one) and takes no own text from that
   // invoice - it is printed by its Description until it is given one.
   const duplicateSell = async (r: SellingRow, index: number, invoiced = false) => {
+    const { sortOrder, moves } = placeForNewRow(data?.sellingCosts ?? [], index + 1, ownRow);
     await api.invoicing.invoicingAddSellingCost(shipment.id, {
       category: r.category, description: r.description,
       ...(invoiced ? { invoice: false } : { customer: r.customer, invoice: r.invoice }),
       qty: r.qty, amount: r.amount, currency: r.currency,
-      sortOrder: index + 1,
+      sortOrder,
     });
-    await Promise.all(sellRows.flatMap((row, i) => i > index && ownRow(row)
-      ? [api.invoicing.invoicingUpdateSellingCost(shipment.id, row.id, { sortOrder: i + 1 })]
-      : []));
+    await Promise.all(moves.map((m) => api.invoicing.invoicingUpdateSellingCost(shipment.id, m.id, { sortOrder: m.sortOrder })));
     await invalidate();
   };
 
@@ -765,7 +764,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
       if (isAPIError(err) && err.code === ErrCode.FailedPrecondition && err.details?.alreadyCopied === true) setQuoteAgain(true);
       // The server's own sentence: it names the reference that was not found or already copied.
       const reason = apiErrorMessage(err);
-      setQuoteErr(`${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`);
+      setQuoteErr(sentence(`${reason.charAt(0).toUpperCase()}${reason.slice(1)}`));
     }
     setQuoteLoading(false);
   });
@@ -1719,13 +1718,14 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
         confirmLoading={quoteLoading}
         title="Copy from quote"
         width={430}
+        afterOpenChange={quoteFocus.afterOpenChange}
       >
         <p className="text-[13px] text-slate-700 mb-3.5">
           Enter the reference of a Won quotation. Its buying and selling costs will be imported to the
           buying and selling costs here.
         </p>
         <Input
-          autoFocus
+          ref={quoteFocus.ref}
           placeholder="QCZ20260815001"
           value={quoteInput}
           onChange={(e) => { setQuoteInput(e.target.value); setQuoteErr(""); setQuoteAgain(false); }}

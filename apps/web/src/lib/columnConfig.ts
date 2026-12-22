@@ -2,7 +2,7 @@ import type { GeoKind } from "./places";
 import { CANCELLED_STATUS, LOAD_TYPES, LOAD_TYPE_FILTER_OPTIONS, STATUS_COLORS } from "./enums";
 import { fold } from "./fold";
 import { INCOTERMS } from "./incoterms";
-import { formatDateTime } from "./date";
+import { formatDate, formatDateTime } from "./date";
 import { dimensionVolumePerPiece, hasAllSizes, lineInUnit, unitLabel, type DimensionUnit } from "./cargo";
 
 // "place" / "country" / "countryCode" are picked from the location database (see lib/places.ts).
@@ -134,6 +134,12 @@ export function joinDateTime(date: string | null | undefined, time: string | nul
 export function splitDateTime(value: string): { date: string; time: string } {
   const [date = "", time = ""] = value.trim().split(/\s+/);
   return { date, time: date ? time : "" };
+}
+
+/** A stored date as a read-only cell shows it, a time kept with it after it: "2026-11-20 12:00" → "20.11.2026 12:00". */
+export function shownDate(value: string): string {
+  const { date, time } = splitDateTime(value);
+  return time ? `${formatDate(date)} ${time}` : formatDate(value);
 }
 
 /** The API fields a value of a date + time column is saved to (just the column's field otherwise). */
@@ -395,7 +401,7 @@ export function gridFilterOptions(key: string, held: () => readonly string[]): s
  * Whether a row passes a grid filter: what the cell shows (`shown`) contains the filter's text, or the stored
  * value (`stored`) does. A Shipment Status shows without its direction ("Billing") while the filter offers the
  * stored choices ("Billing [EXP]"), so picking one has to be matched against the stored value too, or it never
- * finds a row (SHP-0099).
+ * finds a row (SHP-0099). A date is found as it shows (22.12.2026) and as it is stored (2026-12-22).
  */
 export function cellMatchesFilter(shown: string, stored: string | null | undefined, filter: string): boolean {
   const s = fold(shown);

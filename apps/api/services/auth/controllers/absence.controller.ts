@@ -40,7 +40,7 @@ interface AbsenceCreateRequest {
   toDate: string;
   /** Who covers meanwhile: another active user of the company; null or left out for nobody. */
   coverUserId?: string | null;
-  note?: string & MaxLen<500>;
+  note?: string & MaxLen<2000>; // bytes; the service counts the characters
 }
 
 interface AbsenceResponse {
@@ -61,7 +61,7 @@ interface AbsenceUpdateRequest {
   toDate?: string;
   /** null clears the cover. */
   coverUserId?: string | null;
-  note?: string & MaxLen<500>;
+  note?: string & MaxLen<2000>; // bytes; the service counts the characters
 }
 
 export const absenceUpdate = api(

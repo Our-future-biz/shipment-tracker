@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Alert, Segmented, Spin } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
+import { LoadFailed } from "@/components/LoadFailed";
 import { useClaims, useSavedReports, type Claim, type SavedReport } from "@/hooks/useWarehouseRecords";
 import { formatDateTime } from "@/lib/date";
 import type { interfaces } from "@/lib/api/client";
@@ -362,7 +363,7 @@ function QualityAndClaims({ report, slim }: { report?: Report; slim: boolean }) 
           onRowClick={(c) => setEditing({ claim: c })}
           storageKey="warehouse:claims"
           exportFilePrefix="claims-register"
-          emptyText="No claims raised."
+          emptyText={claims.loadError ? <LoadFailed what="the claims" error={claims.loadError} onRetry={claims.retry} /> : "No claims raised."}
         />
       </Card>}
       {editing && (
@@ -422,7 +423,7 @@ function Library() {
         onRowClick={(r) => setEditing({ report: r })}
         storageKey="warehouse:saved-reports"
         exportFilePrefix="report-library"
-        emptyText="No saved reports yet."
+        emptyText={reports.loadError ? <LoadFailed what="the saved reports" error={reports.loadError} onRetry={reports.retry} /> : "No saved reports yet."}
       />
       {editing && (
         <RecordFormModal<interfaces.WarehouseSavedReportInput>

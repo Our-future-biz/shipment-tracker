@@ -37,7 +37,7 @@ export interface PaginationOptions {
 // when it was made and whether it is deleted (soft-delete and restore have their own methods). A
 // request object passed straight through can't move a row to another company or bring it back.
 const PROTECTED_ON_UPDATE = ["id", "companyId", "createdAt", "deletedAt"] as const;
-function updatable<T extends object>(data: T): T {
+export function updatable<T extends object>(data: T): T {
   const out = { ...data } as Record<string, unknown>;
   for (const key of PROTECTED_ON_UPDATE) delete out[key];
   return out as T;

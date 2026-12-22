@@ -117,6 +117,8 @@ export interface SalesPermissions {
   canEditTerms: boolean;
   /** Change the company details printed on quotations. */
   canEditCompanyDetails: boolean;
+  /** Whose jobs Job Profit shows them: every job, their own (the Sales Person), or none. "none" also while it can't be told. */
+  jobProfit: "all" | "own" | "none";
 }
 
 /**
@@ -254,7 +256,7 @@ export interface SalesCockpitTeam {
   lost: number;
   /** Won ÷ (Won + Lost), %; null with nothing decided. */
   hitRatePercent: number | null;
-  /** Quotes first sent in the days. */
+  /** Quotes first sent in the days, a revision not counted again. */
   sent: number;
   medianHoursToFirstSent: number | null;
   /** Lost quotes by the category of their reason, the most first. */

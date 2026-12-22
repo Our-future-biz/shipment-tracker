@@ -1,7 +1,7 @@
 import type { CurrentExchangeRates } from "@/hooks/useExchangeRates";
 import { fmtMoney } from "@/lib/money";
 import type { SalesQuoteData, PackageLine, CostLine } from "./types";
-import { UNSENT_QUOTE_STATUSES } from "./types";
+import { UNSENT_QUOTE_STATUSES, serviceTypeLabel } from "./types";
 import { hasCompanyDetails, type StoredCompanyDetails } from "./companyDetails";
 import { escapeHtml } from "@/lib/html";
 import { formatDate } from "@/lib/date";
@@ -12,7 +12,7 @@ import { roadBlock } from "./roadBlock";
 import { fclOfferGroups, type OfferRow } from "./fclPricing";
 import type { PickableUser } from "@/lib/people";
 import { ownerNameForCustomer, ownerNameLoading } from "./ownerName";
-import { businessDay, businessToday, cargoReadyDay, computeTotals, computeCargo, convertLine, documentBlock, fmtDimensions, fxClause, isContainerQuote, quoteValidUntil, ratesNeeded } from "./salesQuote";
+import { MIN_LCL_WM, businessDay, businessToday, cargoReadyDay, chargesMinimumWm, computeTotals, computeCargo, convertLine, documentBlock, fmtDimensions, fxClause, isContainerQuote, quoteValidUntil, ratesNeeded } from "./salesQuote";
 
 // Whatever a user typed is text on the document, never markup.
 const esc = escapeHtml;
@@ -41,10 +41,12 @@ export function routeEnds(data: Pick<SalesQuoteData, "origin" | "destination" | 
  * currency names its rate and weight, as air offers are read: "Air freight PRG → ORD (2.10 EUR per
  * chargeable kg × 640 kg)" (owner's answer R6, mock council of system-21), like the FCL layout's
  * "per container × n". A line in another currency is shown converted, so its own rate would not add
- * up to the amount beside it: it keeps its text alone.
+ * up to the amount beside it: it keeps its text alone. One charged for the least W/M a Sea LCL
+ * shipment pays, more than its cargo has, says so.
  */
-export function sellingLineLabel(line: CostLine, currency: string): string {
+export function sellingLineLabel(line: CostLine, currency: string, data?: SalesQuoteData): string {
   const label = line.description?.trim() || line.type;
+  if (data && chargesMinimumWm(line, data)) return `${label} (minimum ${MIN_LCL_WM} W/M)`;
   const rate = Number(line.unitPrice);
   const kg = Number(line.qty);
   if (line.basis !== "kg" || (line.currency || currency) !== currency || !(rate > 0) || !(kg > 0)) return label;
@@ -219,7 +221,7 @@ export function quoteDocument(
   const offerLabel = (r: OfferRow) => (r.each ? `${r.label} (${fmtMoney(r.each.amount, currency, true)} per container × ${r.each.count})` : r.label);
   const lineRows = fclGroups
     ? fclGroups.map((g) => groupHead(g.label) + g.rows.map((r) => row(offerLabel(r), r.amount)).join("")).join("")
-    : sellingLines.map((l) => row(sellingLineLabel(l, currency), sellingAmount(l))).join("");
+    : sellingLines.map((l) => row(sellingLineLabel(l, currency, data), sellingAmount(l))).join("");
   // Any other all-in quote offers the total as one price.
   const sellingRows = lineRows && data.allIn && !fclGroups ? row("All-in rate", totals.selling) : lineRows;
 
@@ -295,7 +297,7 @@ export function quoteDocument(
       <div>
         <h1>Freight Quotation</h1>
         <div class="ref">${esc(quoteNumber)}</div>
-        <div class="meta">${esc([data.serviceType, data.incoterm].filter(Boolean).join(" · "))}</div>
+        <div class="meta">${esc([data.serviceType && serviceTypeLabel(data.serviceType), data.incoterm].filter(Boolean).join(" · "))}</div>
       </div>
       <div class="right">
         <div class="svc">Issued ${esc(formatDate(issueDate))}</div>

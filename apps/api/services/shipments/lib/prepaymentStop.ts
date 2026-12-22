@@ -32,7 +32,12 @@ export interface PaymentCheck {
    * amounts per currency. The stop holds the release before any invoice too (prepaymentUnpaid is then true).
    */
   prepaymentUninvoiced?: readonly { currency: string; amount: number }[];
+  /** The job has no priced selling and no invoice: the gate holds it for a customer on prepayment (NOTHING_PRICED_HELD). */
+  nothingPriced?: boolean;
 }
+
+/** Why the gate's WH release of a prepayment customer's job with nothing priced waits for a manager (warehouse services/releasePayment gateReleaseVerdict). */
+export const NOTHING_PRICED_HELD = "The job is on prepayment and not priced yet - nothing is invoiced or paid. A manager can release it with a reason";
 
 /** How the work not yet invoiced is named in the stop's words and recorded with an override, as one invoice line is. */
 export const NOT_INVOICED = "Not invoiced yet";

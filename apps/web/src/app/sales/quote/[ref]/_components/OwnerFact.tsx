@@ -20,8 +20,9 @@ interface OwnerFactProps {
 // them; the quote stores the user). How far the signed-in user may change that is
 // the server's answer (permissions.canChangeOwner) - a manager reassigns freely, the owner may
 // hand the quote over or give it up, anybody may take a quote that belongs to no user, and a
-// colleague's quote can only be looked at. A closed quote's owner can only be looked at too: it
-// keeps its owner (the server's reason, ownerChangeBlockedReason, is not shown). A change is
+// colleague's quote can only be looked at. A quote that was sent or decided is handed over by a
+// manager only; for everybody else it keeps its owner (the server's reason, ownerChangeBlockedReason,
+// is not shown). A change is
 // asked of the server at once; the fact shows what the server stored. It is the last fact of the
 // summary at the top of the quote (QuoteFacts); only an owner no user was matched to gets small
 // print under it. Like the customer's Sales Owner, it is locked against a stray click: it reads as
@@ -39,12 +40,9 @@ export function OwnerFact({
   const unlinked = !quote.ownerUserId && quote.ownerLabel ? `${quote.ownerLabel} (not linked to a user)` : "";
 
   if (right === "any" || right === "own") {
-    const options: UserIdOption[] = userIdOptions(users);
     // The owner stays selectable as the server names them (ownerName) while the users load, and when
-    // they are no longer among them.
-    if (quote.ownerUserId && !users.some((u) => u.id === quote.ownerUserId)) {
-      options.unshift({ value: quote.ownerUserId, label: quote.ownerName });
-    }
+    // they are not among the ones offered.
+    const options: UserIdOption[] = userIdOptions(users, { id: quote.ownerUserId, label: quote.ownerName });
     const ownerEmail = options.find((o) => o.value === quote.ownerUserId)?.label ?? "";
     const unlock = () => !changing && setEditing(true);
     const handleUnlockKey = (e: KeyboardEvent<HTMLDivElement>) => {

@@ -10,7 +10,7 @@ interface HandoverKeepRequest {
   /** true: keep the hand-over for a claim; false: it is no longer needed. */
   keep: boolean;
   /** Which claim it is kept for, or why it is no longer needed; kept in the record's History. */
-  reason: string & MaxLen<300>;
+  reason: string & MaxLen<1200>; // bytes; the service counts the characters
 }
 
 // "Keep for a claim" on a record's hand-over (Review 5, M3): 12 months after the WH release the driver's

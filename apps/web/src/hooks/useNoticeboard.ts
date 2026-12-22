@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiErrorMessage } from "@/lib/api";
 import { bellRead } from "@/lib/bellRead";
 import { useBellBeat } from "@/hooks/useBellBeat";
 import type { controllers, services } from "@/lib/api";
@@ -53,6 +53,9 @@ export const useNoticeboard = () => {
     hasLoaded: query.data !== undefined,
     // Nothing to show because the request failed (a failed refresh keeps the old list).
     isError: query.isError && query.data === undefined,
+    /** Why, in words (LoadFailed). */
+    loadError: query.isLoadingError ? apiErrorMessage(query.error) : null,
+    reload: () => void query.refetch(),
     createAnnouncement: create.mutateAsync,
     updateAnnouncement: update.mutateAsync,
     deleteAnnouncement: remove.mutateAsync,

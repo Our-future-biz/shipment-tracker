@@ -30,6 +30,8 @@ interface Props {
   // Why the quote may not be sent or marked Ready to send now (its margin waits for a manager's
   // approval); null when nothing stops it. The server refuses those moves with the same words.
   sendBlocked: string | null;
+  // Who may change the quote, when the signed-in user may not: no status is offered then.
+  editBlocked: string | null;
   // What to know before the quote is made Ready to Send or Quoted with a validity, which stops
   // nothing (a Valid until later than a tariff its buying was priced from holds); null when there
   // is nothing. Absent: never asked.
@@ -54,7 +56,7 @@ const anyOf = new Intl.ListFormat("en", { type: "disjunction" });
 // The moves the margin floor stops until a manager approves the margin.
 const SENDING_STATUSES: readonly string[] = ["ready_to_send", "quoted"];
 
-export function LifecycleBar({ quote, sendBlocked, validityWarning, onChange, hrefOf, price }: Props) {
+export function LifecycleBar({ quote, sendBlocked, editBlocked, validityWarning, onChange, hrefOf, price }: Props) {
   const data = asData(quote.data);
   // The status that counts: Expired for a Quoted or Feedback quote whose validity has passed.
   const current = quote.effectiveStatus;
@@ -152,7 +154,7 @@ export function LifecycleBar({ quote, sendBlocked, validityWarning, onChange, hr
   // The status the quote already has is not offered: there is nothing to say anew about it.
   // A move the margin floor stops is still offered - the server has the last word - with the reason beside it.
   const nextItems = targets.flatMap((key, i) => {
-    if (key === current) return [];
+    if (key === current || editBlocked) return [];
     const blocked = sendBlocked && SENDING_STATUSES.includes(key);
     const label = blocked ? (
       <Tooltip title={sendBlocked} placement="left">
@@ -197,8 +199,12 @@ export function LifecycleBar({ quote, sendBlocked, validityWarning, onChange, hr
               // The ways out of Expired, as the server allows them.
               <span className="text-slate-500">
                 — {expiredByDate && `its validity ended on ${formatDate(quote.validUntil)}. `}
-                Change its status to {anyOf.format(targetLabels)}
-                {revisable && ", or revise it with Revise above - a later Valid until is set on the revision"}.
+                {editBlocked ?? (
+                  <>
+                    Change its status to {anyOf.format(targetLabels)}
+                    {revisable && ", or revise it with Revise above - a later Valid until is set on the revision"}.
+                  </>
+                )}
               </span>
             ) : (
               <span className="text-slate-500">— quote is closed</span>
@@ -217,7 +223,7 @@ export function LifecycleBar({ quote, sendBlocked, validityWarning, onChange, hr
                   : "bg-white border-2 border-slate-200 text-slate-400";
               const label = isCurrent ? "font-semibold text-slate-900" : done ? "font-medium text-slate-700" : "text-slate-500";
               return (
-                <li key={key} aria-current={isCurrent ? "step" : undefined} className={`flex items-center min-w-0 ${last ? "shrink-0" : "flex-auto"}`}>
+                <li key={key} aria-current={isCurrent ? "step" : undefined} className={`flex items-center ${last ? "shrink-0" : "flex-[1_0_auto]"}`}>
                   <span className={`shrink-0 flex items-center justify-center w-6 h-6 rounded-full text-[11px] font-semibold ${circle}`}>
                     {done ? <CheckOutlined /> : i + 1}
                   </span>
@@ -229,11 +235,15 @@ export function LifecycleBar({ quote, sendBlocked, validityWarning, onChange, hr
           </ol>
         )}
 
-        <Dropdown menu={{ items: nextItems }} disabled={nextItems.length === 0} trigger={["click"]}>
-          <button type="button" disabled={nextItems.length === 0} className={toolbarButtonClass()}>
-            Change status <DownOutlined className="text-[10px]" />
-          </button>
-        </Dropdown>
+        <Tooltip title={editBlocked}>
+          <span>
+            <Dropdown menu={{ items: nextItems }} disabled={nextItems.length === 0} trigger={["click"]}>
+              <button type="button" disabled={nextItems.length === 0} className={toolbarButtonClass()}>
+                Change status <DownOutlined className="text-[10px]" />
+              </button>
+            </Dropdown>
+          </span>
+        </Tooltip>
       </div>
 
       {/* The figures are set off from the lifecycle by a line across the whole band. */}

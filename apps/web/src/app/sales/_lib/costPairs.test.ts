@@ -30,6 +30,31 @@ describe("counterpartIndex", () => {
   });
 });
 
+// SA30-1510, 1511: a road line was removed without asking for the line on the other side.
+describe("counterpartIndex of lines priced from the trucking tariffs", () => {
+  const road = (chargeCode: string, description: string, over: Partial<CostLine> = {}) => line({ type: "Road freight", chargeCode, description, tariffRef: "trucking:v1:D1", ...over });
+  const buying = [road("road_freight", "Freight D1, zone 6, 301–500 kg"), road("road_toll", "Toll"), road("road_freight", "Non-stackable")];
+  const selling = [road("road_toll", "Mýtné / Road toll"), road("road_freight", "Silniční doprava (následující pracovní den) / Road transport (next working day)")];
+
+  it("finds the same charge on quotes priced before the pairs, whatever its text", () => {
+    expect(buying.map((l) => counterpartIndex(l, selling))).toEqual([1, 0, -1]);
+    expect(selling.map((l) => counterpartIndex(l, buying))).toEqual([1, 0]);
+    // The haulier's lines priced again overnight have a pair, the customer's lines not yet.
+    expect(counterpartIndex({ ...buying[0]!, pairId: "road:FREIGHT" }, selling)).toBe(1);
+  });
+
+  it("goes by the pair once both sides have one, and takes no line that is not a road line", () => {
+    const paired = [road("road_freight", "Nestohovatelné zboží / Non-stackable goods", { pairId: "road:NON_STACKABLE" })];
+    expect(counterpartIndex({ ...buying[2]!, pairId: "road:NON_STACKABLE" }, paired)).toBe(0);
+    expect(counterpartIndex({ ...buying[0]!, pairId: "road:FREIGHT" }, paired)).toBe(-1);
+    expect(counterpartIndex(buying[1]!, [line({ chargeCode: "road_toll", description: "Road toll" })])).toBe(-1);
+  });
+
+  it("does not take the buying line's basis or quantity: each side keeps its own", () => {
+    expect(withBuyingTerms([{ ...buying[0]!, value: 3 }], [{ ...selling[1]!, basis: "wm" }])).toBeNull();
+  });
+});
+
 describe("offerToSelling", () => {
   it("offers a buying line that has no selling counterpart yet", () => {
     expect(offerToSelling(line(), [])).toBe(true);
@@ -39,6 +64,11 @@ describe("offerToSelling", () => {
   it("does not offer one whose selling counterpart is already there", () => {
     expect(offerToSelling(line({ pairId: "p1" }), [line({ pairId: "p1", amount: 0 })])).toBe(false);
     expect(offerToSelling(line(), [line()])).toBe(false);
+  });
+
+  it("does not offer an amount that is 0.00 once rounded (SA30-2176)", () => {
+    for (const amount of [0, 0.004, -0.004]) expect(offerToSelling(line({ amount }), [])).toBe(false);
+    for (const amount of [0.005, 0.01, -50]) expect(offerToSelling(line({ amount }), [])).toBe(true);
   });
 });
 

@@ -137,6 +137,7 @@ export const unusedLine = (what: ReleaseRequestWhat): string => `${RELEASE_WORDS
 export const WITHDRAW_NOT_YOURS = "Only whoever asked can withdraw a request still waiting: a manager rejects it instead";
 export const WITHDRAW_ONLY_MANAGERS = "Only a manager can withdraw an approval";
 export const WITHDRAW_USED = "This approval was used for the release already: it can no longer be withdrawn";
+export const WITHDRAW_MEANWHILE = "This request was answered, used or closed meanwhile: nothing was withdrawn";
 export const WITHDRAW_DONE = "This request is answered or closed already: nothing to withdraw";
 
 /** What a withdrawal takes back: the asker's request still waiting, or a manager's approval nobody used. */
@@ -147,6 +148,7 @@ export type WithdrawKind = "request" | "approval";
  * withdrawn by whoever asked; a manager who did not ask rejects it instead, with a reason the asker
  * hears of. An approval nobody used is withdrawn by any manager - also the one who asked, being a
  * manager: taking a pass away needs no second pair of eyes - and one that ran out unused as well.
+ * Whoever asked and is no manager withdrew a request they still saw waiting: it was approved meanwhile.
  */
 export function withdrawOf(
   request: { status: string; usedAt: Date | null; requestedById: string },
@@ -155,7 +157,8 @@ export function withdrawOf(
   if (request.status === "pending") return request.requestedById === actor.userID ? { kind: "request" } : { refusal: WITHDRAW_NOT_YOURS };
   if (request.status === "approved") {
     if (request.usedAt) return { refusal: WITHDRAW_USED };
-    return canDecideRelease(actor.role) ? { kind: "approval" } : { refusal: WITHDRAW_ONLY_MANAGERS };
+    if (canDecideRelease(actor.role)) return { kind: "approval" };
+    return { refusal: request.requestedById === actor.userID ? WITHDRAW_MEANWHILE : WITHDRAW_ONLY_MANAGERS };
   }
   return { refusal: WITHDRAW_DONE };
 }

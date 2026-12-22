@@ -25,6 +25,7 @@ import {
   WITHDRAW_NOT_YOURS,
   WITHDRAW_ONLY_MANAGERS,
   WITHDRAW_USED,
+  WITHDRAW_MEANWHILE,
   withdrawOf,
   withdrawnLine,
 } from "../lib/releaseRequest";
@@ -215,7 +216,9 @@ describe("withdrawing (K20)", () => {
     expect(withdrawOf(request({ status: "approved" }), manager)).toEqual({ kind: "approval" });
     expect(withdrawOf(request({ status: "approved", requestedById: "u-eva" }), manager)).toEqual({ kind: "approval" });
     expect(withdrawOf(request({ status: "approved" }), { userID: "u-x", role: "admin" })).toEqual({ kind: "approval" });
-    expect(withdrawOf(request({ status: "approved" }), asker)).toEqual({ refusal: WITHDRAW_ONLY_MANAGERS });
+    expect(withdrawOf(request({ status: "approved" }), { userID: "u-x", role: "user" })).toEqual({ refusal: WITHDRAW_ONLY_MANAGERS });
+    // Whoever asked had it before them as waiting: it was approved meanwhile (mock test 2131).
+    expect(withdrawOf(request({ status: "approved" }), asker)).toEqual({ refusal: WITHDRAW_MEANWHILE });
   });
 
   it("refuses an approval that was used, and anything answered or closed", () => {

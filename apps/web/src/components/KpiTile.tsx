@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { LABEL_TEXT } from "@/styles/ui";
+import { figureSizeClass } from "./figureSize";
 
 export type KpiTone = "red" | "green" | "amber";
 
@@ -14,7 +15,7 @@ export const KPI_TILE_CLASS = "bg-white border border-slate-200 rounded-xl shado
 
 interface KpiTileProps {
   label: ReactNode;
-  /** A long label takes a second line where it doesn't fit, instead of being cut off. */
+  /** A long label takes a second line where it doesn't fit, instead of being cut off - on a phone every label, figure and hint does. */
   wrapLabel?: boolean;
   value: ReactNode;
   tone?: KpiTone;
@@ -36,14 +37,18 @@ interface KpiTileProps {
 
 // The app's one KPI tile. Lay tiles out with KPI_GRID_CLASS so every row wraps the same way.
 export function KpiTile({ label, wrapLabel = false, value, tone, hint, hintTone, size = "figure", onClick, action, centered = false }: KpiTileProps) {
+  // A figure is as large as its own tile has room for (six in a row, or the side menu open), so the number stays
+  // whole and at most its currency takes a second line: cut off, or broken inside, it read as another amount.
   const valueClass =
-    (size === "figure" ? "text-[20px] leading-7 font-bold tabular-nums truncate" : "flex items-center gap-1.5 min-h-6 text-[14px] font-semibold") +
+    (size === "figure" ? `${figureSizeClass(value)} leading-7 font-bold tabular-nums break-words` : "flex items-center gap-1.5 min-h-6 text-[14px] font-semibold") +
     (centered ? " flex-1 flex items-center justify-center text-center" : "");
   const content = (
     <>
-      <div className={`${LABEL_TEXT}${wrapLabel ? "" : " truncate"}${centered ? " text-center" : ""}`}>{label}</div>
-      <div className={`mt-0.5 ${valueClass} ${tone ? KPI_TONE_CLASS[tone] : "text-slate-900"}`}>{value}</div>
-      {hint && <div className={`text-[12px] truncate${centered ? " text-center" : ""} ${hintTone ? KPI_TONE_CLASS[hintTone] : "text-slate-500"}`}>{hint}</div>}
+      <div className={`${LABEL_TEXT}${wrapLabel ? "" : " truncate max-md:whitespace-normal"}${centered ? " text-center" : ""}`}>{label}</div>
+      <div className={`mt-0.5${size === "figure" ? " @container" : ""}${centered ? " flex-1 flex flex-col" : ""}`}>
+        <div className={`${valueClass} ${tone ? KPI_TONE_CLASS[tone] : "text-slate-900"}`}>{value}</div>
+      </div>
+      {hint && <div className={`text-[12px] truncate max-md:whitespace-normal${centered ? " text-center" : ""} ${hintTone ? KPI_TONE_CLASS[hintTone] : "text-slate-500"}`}>{hint}</div>}
     </>
   );
 

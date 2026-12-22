@@ -91,7 +91,7 @@ interface BatchPaymentItem {
 interface BatchPaymentRequest {
   /** The day it was paid (yyyy-mm-dd) */
   paidOn: string & MaxLen<20>;
-  note?: string & MaxLen<1000>;
+  note?: string & MaxLen<4000>; // bytes; the service counts the characters
   /** The bank's reference: the same on every line */
   bankRef?: string & MaxLen<200>;
   /** The same key twice (a double click, a retry) notes the payment once */
@@ -143,7 +143,7 @@ interface PaymentRequest {
   paidOn: string & MaxLen<20>;
   /** In the invoice's currency, at most 2 decimals */
   amount: number;
-  note?: string & MaxLen<1000>;
+  note?: string & MaxLen<4000>; // bytes; the service counts the characters
   /** The bank's reference, as the dialog for several invoices takes it (user council A11) */
   bankRef?: string & MaxLen<200>;
   /** The same key twice (a double click, a retry) notes one payment */
@@ -159,7 +159,7 @@ interface TakeBackRequest {
   invoiceId: string;
   paymentId: string;
   version: number;
-  reason: string & MaxLen<1000>;
+  reason: string & MaxLen<4000>; // bytes; the service counts the characters
   /**
    * How it is taken back (mock test council P8): noted by mistake (the default: it never counted), or reversed - a bank
    * return or a refund, on `reversedOn` (it counted as paid until then). A write-off or bank charge is always a mistake.
@@ -178,7 +178,7 @@ export const receivableTakeBackPayment = api(
 interface NoteRequest {
   invoiceId: string;
   kind: "note" | "promise" | "dispute" | "dispute_closed" | "reminder";
-  text: string & MaxLen<2000>;
+  text: string & MaxLen<8000>; // bytes; the service counts the characters
   /** A promise: the day it is promised by (yyyy-mm-dd) */
   promisedOn?: string & MaxLen<20>;
   /** A reminder: 1, 2 or 3 (the final notice, managers only) */
@@ -205,7 +205,7 @@ interface WriteOffRequest {
   kind: "write_off" | "bank_charge";
   /** In the invoice's currency, at most 2 decimals; at most what is left to pay */
   amount: number;
-  reason: string & MaxLen<1000>;
+  reason: string & MaxLen<4000>; // bytes; the service counts the characters
 }
 
 /** A manager closes what is left as a write-off or a bank charge; it counts once a second manager confirms it. */

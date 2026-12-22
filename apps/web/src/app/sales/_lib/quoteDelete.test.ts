@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { quoteDeleteOffer } from "./quoteDelete";
 
-const base = { canChangeOwner: "own" as const, canApproveMargin: false };
+const base = { canEdit: true, canChangeOwner: "own" as const, canApproveMargin: false };
 
 describe("quoteDeleteOffer", () => {
   it("offers Delete quote when the server would delete the quote", () => {

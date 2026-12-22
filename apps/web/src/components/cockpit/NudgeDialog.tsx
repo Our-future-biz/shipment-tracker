@@ -93,7 +93,7 @@ function Dialog({ job, onClose, onDone }: { job: NudgeJob; onClose(): void; onDo
           <div className="text-[13px] font-semibold text-slate-900">
             The to-do is on the job, due {formatDate(result.note.dueDate ?? dueDate)}.
           </div>
-          <div className="text-[13px] text-slate-700 whitespace-pre-wrap">{result.note.text}</div>
+          <div className="text-[13px] text-slate-700 whitespace-pre-wrap break-words">{result.note.text}</div>
           <div className="text-[13px] text-slate-700">{nudgeToldText(result.told)}.</div>
         </div>
       </Modal>

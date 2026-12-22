@@ -24,6 +24,7 @@ import {
   type JobSellingPick,
 } from "./chargesToBill";
 import { userName } from "./users";
+import { assertMaxChars } from "../../../lib/textLength";
 
 const BAD_IDS = "The shipment or gate record id is not valid";
 const NO_SUCH_CHARGE = "The warehouse bills no such charge — storage, stripping, stuffing, re-weigh, labels or survey";
@@ -99,6 +100,7 @@ class ChargesToBillService {
     input: { how?: string; reason?: string; again?: boolean },
     role = "user",
   ): Promise<{ positions: PositionCharges[]; invoicingRead: boolean; selling: JobSellingPick[] }> {
+    assertMaxChars(input.reason, 500, "The reason");
     if (!UUID.test(shipmentId) || !UUID.test(movementId)) throw APIError.invalidArgument(BAD_IDS);
     if (!isChargeKey(key)) throw APIError.invalidArgument(NO_SUCH_CHARGE);
     // Live or archived: an archived record is refused in its own words below, not as one of another shipment (WHC-1905).

@@ -2,6 +2,7 @@ import log from "encore.dev/log";
 import { customers, invoicing, shipments } from "~encore/clients";
 import type { GateEvent } from "../interfaces/gate.interfaces";
 import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
+import { isPrepaymentTerms } from "../../../lib/paymentTerms";
 import { isManager } from "./users";
 
 // The prepayment stop at the gate (mock test council L4, 19 Nov 2026): the WH release of a job on prepayment
@@ -101,6 +102,8 @@ const stopInvoices = (check: GatePaymentCheck | null): GateOverrideInvoice[] => 
 ];
 // Nothing invoiced on prepayment yet (L3): the job is not invoiced, rather than not paid.
 const onlyUninvoiced = (invoices: readonly GateOverrideInvoice[]) => invoices.length > 0 && invoices.every((i) => i.number === NOT_INVOICED);
+// Nothing priced (F8): there is no invoice or amount to name.
+const noPrice = (check: GatePaymentCheck | null, invoices: readonly GateOverrideInvoice[]) => !!check?.nothingPriced && invoices.length === 0;
 
 /** Why the stop holds a job Invoicing could not check: it can't be asked now (try again), or the job has no customer. */
 export type UncheckedWhy = "notAsked" | "noCustomer";
@@ -130,9 +133,9 @@ export function gateReleaseStop(check: GatePaymentCheck | null, role: string, re
   if (role === WAREHOUSE_ROLE) return { refusal: check ? HELD_FOR_PAYMENT : HELD_UNCHECKED };
   const given = (reason ?? "").trim();
   const invoices = stopInvoices(check);
-  // Nothing priced (F8): there is no invoice or amount to name, so the stop says that, and the storage run up so far.
+  // Nothing priced (F8): the stop says that, and the storage run up so far.
   // It begins as the other stops do ("…on prepayment and not …"): the screens offer a manager the reason field by those words.
-  const nothingPriced = !!check?.nothingPriced && invoices.length === 0;
+  const nothingPriced = noPrice(check, invoices);
   const why = !check
     ? UNCHECKED_WORDS[unchecked]
     : nothingPriced
@@ -147,7 +150,14 @@ export function gateReleaseStop(check: GatePaymentCheck | null, role: string, re
 
 /** The override an approved request stands for: as a manager's own, with the invoices as they are now. */
 export function gatePassOverride(check: GatePaymentCheck | null, pass: { requestId: string; reason: string; usedAt: string }): GateReleaseOverride {
-  return { reason: pass.reason, invoices: stopInvoices(check), checked: !!check, pass: { requestId: pass.requestId, usedAt: pass.usedAt } };
+  const invoices = stopInvoices(check);
+  return {
+    reason: pass.reason,
+    invoices,
+    checked: !!check,
+    pass: { requestId: pass.requestId, usedAt: pass.usedAt },
+    ...(noPrice(check, invoices) ? { nothingPriced: true } : {}),
+  };
 }
 
 /** The line the release leaves in the gate record's history: as the shipment's own override line reads. */
@@ -171,9 +181,6 @@ export async function gatePaymentCheck(shipmentId: string): Promise<GatePaymentC
     return null;
   }
 }
-
-/** Payment terms that are prepayment: a copy of invoicing lib/receivables isPrepayment (services share code through apps/api/lib only). */
-export const isPrepaymentTerms = (paymentTerms: string | null | undefined): boolean => /prepay/i.test(paymentTerms ?? "");
 
 /**
  * When Invoicing can't be asked (mock test council P17): whether the job's customer is on prepayment, by its payment

@@ -23,6 +23,7 @@ vi.mock("../../storage/masterJobDocumentBucket", () => ({ masterJobDocumentBucke
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: shipments }));
 vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: attachments }));
 vi.mock("../../storage/attachmentBucket", () => ({ attachmentBucket }));
+vi.mock("../../../../lib/superadminNames", () => ({ withSuperadminNames: async (names: Map<string, string>) => names }));
 vi.mock("../../../../lib/userNames", () => ({ userNames: async () => new Map([["u1", "Petr Svoboda"]]) }));
 vi.mock("../../lib/contentToken", () => ({
   masterJobDocumentContentUrl: (mj: string, id: string, company: string) => `/master-jobs/${mj}/documents/${id}/content?t=${company}`,

@@ -35,3 +35,27 @@ export function rememberedAfter(
 ): RememberedFilters | null {
   return enteredByLink ? null : { ...current, ...change };
 }
+
+/**
+ * The addresses the list's own controls wrote, each kept until the list is seen at it: so a change of
+ * the address is told apart from one made elsewhere (the menu's Shipments, Back, a link). Clearing a
+ * tile by hand and clicking Shipments both lead to the bare /shipments; only the second is an arrival.
+ */
+export function addressesByHand() {
+  let pending: string[] = [];
+  return {
+    /** A control of the list is taking it to `href`. */
+    wrote(href: string) {
+      pending.push(href.split("?")[1] ?? "");
+    },
+    /** Whether a control of the list led to `query`, where the list is now. Changes made fast may be seen only at the last. */
+    ledTo(query: string): boolean {
+      const at = pending.indexOf(query);
+      pending = at < 0 ? [] : pending.slice(at + 1);
+      return at >= 0;
+    },
+  };
+}
+
+/** Those of the Shipments list on screen: its table and the chips over it write to one address. */
+export const listAddresses = addressesByHand();

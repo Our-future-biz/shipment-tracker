@@ -6,6 +6,8 @@ import { MODAL_TITLE } from "@/styles/ui";
 interface ConfirmModalProps {
   open: boolean;
   onClose: () => void;
+  /** Esc and a click beside it, where they are not the same as the second button; onClose otherwise. */
+  onDismiss?: () => void;
   onConfirm: () => void;
   /** Text, or text with a part marked out (a bold reference). */
   title: React.ReactNode;
@@ -14,6 +16,8 @@ interface ConfirmModalProps {
   cancelLabel?: string;
   danger?: boolean;
   loading?: boolean;
+  /** Asked for with the confirmation (a date), under the description. */
+  children?: React.ReactNode;
   /** Wider than the usual 380px, for a title that should stay on one line. */
   width?: number;
 }
@@ -21,6 +25,7 @@ interface ConfirmModalProps {
 export function ConfirmModal({
   open,
   onClose,
+  onDismiss = onClose,
   onConfirm,
   title,
   description,
@@ -29,11 +34,12 @@ export function ConfirmModal({
   danger = false,
   loading = false,
   width = 380,
+  children,
 }: ConfirmModalProps) {
   return (
     <Modal
       open={open}
-      onCancel={onClose}
+      onCancel={onDismiss}
       footer={null}
       width={width}
       closable={false}
@@ -52,6 +58,7 @@ export function ConfirmModal({
             {title}
           </div>
           <div className="text-[13px] text-slate-700 leading-relaxed">{description}</div>
+          {children}
         </div>
       </div>
       <div className="flex justify-end gap-2 mt-5">

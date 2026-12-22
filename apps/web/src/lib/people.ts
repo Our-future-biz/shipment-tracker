@@ -26,6 +26,26 @@ export function userByEmail<U extends PickableUser>(value: string | null | undef
   return (wanted && users.find((u) => u.email.toLowerCase() === wanted)) || null;
 }
 
+/** The e-mail of the user `value` names, by e-mail or (an old record) by the full name only they have; "" for anybody else. */
+export function companyPersonEmail(value: string | null | undefined, users: readonly PickableUser[]): string {
+  const byEmail = userByEmail(value, users);
+  if (byEmail) return byEmail.email;
+  const wanted = fold((value ?? "").trim());
+  const named = wanted ? users.filter((u) => fold(u.displayName.trim()) === wanted) : [];
+  return named.length === 1 ? named[0]!.email : "";
+}
+
+/**
+ * The owner of the quote a shipment's costs came from, as the shipment's page shows them: whoever the shipment names as
+ * its own Sales Person, though they have left since (or are a superadmin, no user of the company); anybody else only
+ * while they are a user of the company, "" once they have left.
+ */
+export function quoteOwnerShown(owner: string | null | undefined, salesPerson: string | null | undefined, users: readonly PickableUser[]): string {
+  const named = (owner ?? "").trim();
+  if (named && named.toLowerCase() === (salesPerson ?? "").trim().toLowerCase()) return named;
+  return companyPersonEmail(named, users);
+}
+
 /** A stored value that is not empty and is no user's e-mail: an old name or free text to be picked again. */
 export function isUnlinkedPerson(value: string | null | undefined, users: readonly PickableUser[]): boolean {
   return !!(value ?? "").trim() && !userByEmail(value, users);

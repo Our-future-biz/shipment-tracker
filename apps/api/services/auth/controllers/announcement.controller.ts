@@ -64,8 +64,8 @@ interface AnnouncementCreateRequest {
   departmentIds?: string[] & MaxLen<500>;
   severity?: string; // info | warning | critical
   // The same limits the post dialog enforces; the whole list is polled, so text stays bounded.
-  title: string & MinLen<1> & MaxLen<200>;
-  body?: string & MaxLen<20000>;
+  title: string & MinLen<1> & MaxLen<800>; // bytes; the service counts the characters
+  body?: string & MaxLen<80000>; // bytes; the service counts the characters
 }
 
 interface AnnouncementCreateResponse {
@@ -85,8 +85,8 @@ export const announcementCreate = api(
 interface AnnouncementUpdateRequest {
   id: string;
   severity?: string;
-  title?: string & MinLen<1> & MaxLen<200>;
-  body?: string & MaxLen<20000>;
+  title?: string & MinLen<1> & MaxLen<800>; // bytes; the service counts the characters
+  body?: string & MaxLen<80000>; // bytes; the service counts the characters
 }
 
 interface OkResponse {

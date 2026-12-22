@@ -21,6 +21,7 @@ import { useLatestRates, type Rates } from "@/lib/fx";
 import { summarizeInvoices, type CustomerLedger } from "../../_lib/customerInvoices";
 import { fmtMoney } from "../../_lib/customerMoney";
 import { EMPTY_CELL } from "../../_lib/customerTable";
+import { figureSizeClass } from "@/components/figureSize";
 import { KPI_TONE_CLASS } from "@/components/KpiTile";
 import { CARD, LABEL_TEXT } from "@/styles/ui";
 import type { KpiTone } from "./CustomerKpiTile";
@@ -49,7 +50,7 @@ export function SnapshotTile({ label, icon, value, tone, onClick }: SnapshotTile
       type={onClick ? "button" : undefined}
       onClick={onClick}
       className={[
-        "flex flex-col items-center justify-center min-w-0 h-[116px] px-3",
+        "flex flex-col items-center justify-center min-w-0 h-full min-h-[116px] px-3 py-2",
         `${CARD} text-center`,
         onClick ? "cursor-pointer transition-colors hover:border-indigo-300 hover:bg-indigo-50/40" : "",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500",
@@ -68,10 +69,13 @@ export function SnapshotTile({ label, icon, value, tone, onClick }: SnapshotTile
       >
         {label}
       </span>
-      <span
-        className={`mt-2 max-w-full truncate text-[20px] font-bold tabular-nums leading-none ${tone ? KPI_TONE_CLASS[tone] : "text-slate-900"}`}
-      >
-        {value}
+      {/* As large as the tile has room for, so an amount is never cut off: at most its currency takes a second line. */}
+      <span className="mt-2 block w-full @container">
+        <span
+          className={`block break-words ${figureSizeClass(value)} font-bold tabular-nums leading-tight ${tone ? KPI_TONE_CLASS[tone] : "text-slate-900"}`}
+        >
+          {value}
+        </span>
       </span>
     </Tag>
   );

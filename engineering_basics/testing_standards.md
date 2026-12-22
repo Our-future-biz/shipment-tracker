@@ -125,9 +125,10 @@ Do not set an address by hand (`QUOTES_DB_URL=$(encore db conn-uri …) npx vite
 | `TRUCKING_DB_TESTS=1` | `services/trucking/tests/db/` |
 | `INVOICING_DB_TESTS=1` | `services/invoicing/tests/db/` |
 | `QUOTES_DB_TESTS=1` | `services/quotes/tests/db/`: `quoteRename`, `quoteNumberIndexes`, `quoteDuplicateDelete`, `quoteFollowUps` |
+| `CUSTOMERS_DB_TESTS=1` | `services/customers/tests/db/`: `customerEventOutbox` |
 | `QUOTES_DB_URL`, `SALES_DB_URL` (set by `test:db:urls`) | `services/quotes/tests/db/quoteCustomerLinks*.db.test.ts`, `services/sales/tests/db/` |
 
-With any of the first four flags set, the files run one after another (`fileParallelism` in `vitest.config.ts`), because they share tables, the outboxes above all. `QUOTES_DB_TESTS` alone does not turn that on.
+With any of the first four flags set, the files run one after another (`fileParallelism` in `vitest.config.ts`), because they share tables, the outboxes above all. `QUOTES_DB_TESTS` or `CUSTOMERS_DB_TESTS` alone does not turn that on.
 
 To run one suite while you work on it:
 

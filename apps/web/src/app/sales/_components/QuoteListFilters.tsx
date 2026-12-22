@@ -7,7 +7,7 @@ import dayjs from "dayjs";
 import { ColumnFilterRows } from "@/components/ColumnFilterRows";
 import { withFilterId, type GridFilter } from "@/components/gridFilters";
 import { MAX_COLUMN_FILTERS, MAX_COLUMN_FILTER_VALUE, NO_OWNER, QUOTE_FILTER_COLUMNS, activeColumnFilters, type Filters } from "../_lib/quoteListState";
-import { DIRECTIONS, QUOTE_STATUSES, SERVICE_TYPES } from "../_lib/types";
+import { DIRECTIONS, QUOTE_STATUSES, SERVICE_TYPES, serviceTypeLabel } from "../_lib/types";
 import { toolbarButtonClass } from "./ToolbarButton";
 import { matchesUserOption, UserOptionLabel, type UserIdOption } from "../_lib/userOptions";
 import { LABEL_TEXT } from "@/styles/ui";
@@ -196,7 +196,7 @@ export function QuoteListFilters({ filters, onChange, onClear, userOptions }: Qu
             placeholder="All freight modes"
             value={filters.serviceType}
             onChange={(serviceType?: string) => onChange({ serviceType })}
-            options={SERVICE_TYPES.map((s) => ({ value: s, label: s }))}
+            options={SERVICE_TYPES.map((s) => ({ value: s, label: serviceTypeLabel(s) }))}
           />
         </Field>
         <Field label="Trade direction">

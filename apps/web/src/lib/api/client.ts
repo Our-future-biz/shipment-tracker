@@ -1232,6 +1232,7 @@ export namespace customers {
 
         /**
          * Sales → Managers → Company approval, and the bell: a manager is told what waits, the one who asked the answer.
+         * Everyone else gets of a colleague's request only where the company stands, as a quote's supplier fields need it.
          */
         public async supplierApprovalList(): Promise<controllers.SupplierApprovalListResponse> {
             // Now make the actual call to the API
@@ -2268,7 +2269,8 @@ export namespace invoicing {
         }
 
         /**
-         * Job revenue, cost and profit in CZK at each month's fixed ČNB average (Shipment Reports).
+         * Job revenue, cost and profit in CZK at each month's fixed ČNB average (Shipment Reports): every job
+         * for a manager, their own for Sales, refused to anybody else (lib/salesPolicy jobProfitScope).
          */
         public async jobProfitReportGet(params: controllers.JobProfitReportRequest): Promise<interfaces.JobProfitReport> {
             // Convert our params into the objects we need for the request
@@ -11950,6 +11952,16 @@ export namespace controllers {
          * Changed from the starting floor of the council (a stored row).
          */
         changed: boolean
+
+        /**
+         * The version of the row, sent back with a save so a colleague's change is not written over unseen; "" for the starting floor.
+         */
+        version: string
+
+        /**
+         * Road only: Trucking's floor could not be read, so the figures are a stand-in - nothing is judged by them.
+         */
+        floorUnavailable: boolean
     }
 
     export interface GuardrailsResponse {
@@ -11958,10 +11970,14 @@ export namespace controllers {
     }
 
     export interface GuardrailsSetRequest {
+        /**
+         * `expectedVersion`: the row's `version` as it was loaded; a row changed since is refused (aborted). Left out, it is written over.
+         */
         guardrails: {
             serviceType: string
             percent: number
             minAmountCzk: number
+            expectedVersion?: string
         }[]
     }
 
@@ -13663,6 +13679,10 @@ export namespace controllers {
 
     export interface ResolvePlacesRequest {
         items: services.GeoItem[]
+        /**
+         * The places are a sea quote's or job's: a carrier code is named as its port (CNSHA "Shanghai"), not the airport.
+         */
+        sea?: boolean
     }
 
     export interface ResolvePlacesResponse {
@@ -13915,6 +13935,10 @@ export namespace controllers {
             offset: number
             limit: number
         }
+        /**
+         * true: a job number was looked for and the shipments service did not answer - only quotes that keep the number themselves were found.
+         */
+        shipmentsUnavailable: boolean
         data: interfaces.SalesQuoteItem[]
     }
 
@@ -14716,6 +14740,11 @@ export namespace controllers {
          * create. Taken only for a shipment the server created from that quote, or from a sales manager.
          */
         markWon?: boolean
+
+        /**
+         * Nobody asked for this: the shipment's page repairs a missing link by itself, and the quote's history says "System".
+         */
+        automatic?: boolean
     }
 
     export interface ShipmentQuoteLinksSyncRequest {
@@ -15006,6 +15035,11 @@ export namespace controllers {
         expectedCargoDimensions?: interfaces.CargoDimensionLine[]
 
         /**
+         * The same for cargoItems: the cargo description lines the page started from. Not stored.
+         */
+        expectedCargoItems?: interfaces.CargoItemLine[]
+
+        /**
          * The containers the page started from when it sends containers (Container Details): they are
          * saved only while the shipment still has these, else the write is refused ("Container Details
          * changed meanwhile", code aborted) and the page reads them again. Not stored.
@@ -15023,6 +15057,12 @@ export namespace controllers {
          * Replaces the shipment's commercial invoices when present.
          */
         commercialInvoices?: interfaces.CommercialInvoiceLine[]
+
+        /**
+         * The commercial invoices their window was opened with when it sends commercialInvoices: they are
+         * saved only while the shipment still has these, else the write is refused (code aborted). Not stored.
+         */
+        expectedCommercialInvoices?: interfaces.CommercialInvoiceLine[]
 
         /**
          * Quote
@@ -25133,6 +25173,11 @@ export namespace interfaces {
     export interface JobProfitReport {
         from: string
         to: string
+        /**
+         * Whose jobs these are: every job (a manager), or only those the caller is the Sales Person of
+         */
+        scope: "all" | "own"
+
         rows: JobProfitRow[]
         months: MonthSummary[]
         /**
@@ -25155,6 +25200,7 @@ export namespace interfaces {
         date: string
         month: string
         provisional: boolean
+        cancelled: boolean
         revenueCzk: number
         costCzk: number
         profitCzk: number
@@ -26090,6 +26136,9 @@ export namespace interfaces {
      */
     export interface MonthSummary {
         month: string
+        /**
+         * The month's jobs, the cancelled ones not counted
+         */
         jobs: number
         revenueCzk: number
         costCzk: number
@@ -30181,6 +30230,11 @@ export namespace interfaces {
 
         floorPercent: number
         floorMinCzk: number
+        /**
+         * Trucking's floor could not be read (Road): the two figures above are a stand-in, and the quote waits.
+         */
+        floorUnavailable: boolean
+
         belowFloor: boolean
         approval: QuoteMarginApproval | null
         /**
@@ -30337,7 +30391,7 @@ export namespace interfaces {
         hitRatePercent: number | null
 
         /**
-         * Quotes first sent in the days.
+         * Quotes first sent in the days, a revision not counted again.
          */
         sent: number
 
@@ -30497,6 +30551,11 @@ export namespace interfaces {
          * Change the company details printed on quotations.
          */
         canEditCompanyDetails: boolean
+
+        /**
+         * Whose jobs Job Profit shows them: every job, their own (the Sales Person), or none. "none" also while it can't be told.
+         */
+        jobProfit: "all" | "own" | "none"
     }
 
     /**
@@ -30585,6 +30644,17 @@ export namespace interfaces {
          * What the signed-in user may do with this quote.
          */
         permissions: {
+            /**
+             * Whether the user may change the quote - its data, prices, status, validity, follow-ups, or
+             * revise it: the person in Quoted by, or a manager. Everybody else reads it.
+             */
+            canEdit: boolean
+
+            /**
+             * Why not, when they may not - the sentence to show, finishing "QCZ… - …", which says who can.
+             */
+            editBlockedReason?: string
+
             /**
              * any: reassign freely. own: hand over or give up. claim: take for themselves. none: nothing.
              */

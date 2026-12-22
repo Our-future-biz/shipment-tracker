@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fittingTemplate, templateTerms, termsDifferFromTemplate, withTemplateTerms } from "./shippingTerms";
+import { deletedTermsGateMessage } from "../../../../../api/services/quotes/utils/shippingTerms.utils";
+import { deletedTermsBlock, fittingTemplate, templateTerms, termsDifferFromTemplate, withTemplateTerms } from "./shippingTerms";
 
 const TEMPLATES = [
   { name: "Standard", includes: "Ocean freight", excludes: "Duties", subjectTo: "Space" },
@@ -58,5 +59,15 @@ describe("fittingTemplate (User Council S19)", () => {
     expect(fittingTemplate({ serviceType: "Sea FCL" }, named("FCL EXPORT", "FCL IMPORT"))).toBeNull();
     expect(fittingTemplate({ serviceType: "Air", direction: "Import" }, templates)).toBeNull();
     expect(fittingTemplate({ direction: "Export" }, templates)).toBeNull();
+  });
+});
+
+describe("deletedTermsBlock", () => {
+  it("holds a quote whose template was deleted, in the server's words (SA30-4265)", () => {
+    for (const shippingTerms of ["Standard", " standard ", "Gone", "", undefined]) {
+      expect(deletedTermsBlock({ shippingTerms }, TEMPLATES), String(shippingTerms)).toBe(deletedTermsGateMessage({ shippingTerms }, TEMPLATES.map((t) => t.name)));
+    }
+    expect(deletedTermsBlock({ shippingTerms: "Gone" }, TEMPLATES)).toContain("template Gone is no longer");
+    expect(deletedTermsBlock({ shippingTerms: "Standard" }, TEMPLATES)).toBeNull();
   });
 });

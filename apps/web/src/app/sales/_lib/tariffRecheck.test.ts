@@ -5,6 +5,7 @@ import {
   cargoWeightKey,
   earliestTariffValidity,
   endsBeforeQuote,
+  legsForOtherDirection,
   linesForOtherDirection,
   linesToRecheck,
   noValidityWarning,
@@ -80,6 +81,33 @@ describe("a rate priced in another Trade Direction", () => {
     // A line priced before the direction was remembered is not known.
     expect(linesForOtherDirection({ ...nowImport, buyingLines: [rail] })).toEqual([]);
   });
+
+  it("marks a delivery left on what is now an export, without holding the quote (SA30-1949)", () => {
+    const delivery: CostLine = { type: "Inland collection / delivery", description: "Delivery Dobrovíz → Brno", currency: "CZK", amount: 2100, tariffRef: "collection:v1" };
+    const lcl: SalesQuoteData = { serviceType: "Sea LCL", direction: "Import", weight: 500 };
+    const buyingLines = stampDirection([delivery, typed], [0, 1], lcl);
+    expect(legsForOtherDirection({ ...lcl, buyingLines })).toEqual([]);
+    const nowExport = { ...lcl, direction: "Export", buyingLines };
+    expect(legsForOtherDirection(nowExport)).toEqual([0]);
+    expect(otherDirectionBlock(nowExport)).toBeNull();
+    // Without a Trade Direction the drawer prices a delivery, as on an import.
+    expect(legsForOtherDirection({ ...nowExport, direction: undefined })).toEqual([]);
+    // A line from before the direction was remembered is taken as the quote's as the quote opens.
+    const opened = withPricedForNow({ ...lcl, buyingLines: [delivery] }, {});
+    expect(legsForOtherDirection({ ...lcl, ...opened, direction: "Export" })).toEqual([0]);
+  });
+
+  it("knows a leg from before its direction was remembered by its description, changed before that too", () => {
+    const leg = (description: string): CostLine => ({ type: "Inland collection / delivery", description, currency: "CZK", amount: 2100, tariffRef: "collection:v1" });
+    const openedOn = (direction: string, description: string) => {
+      const data: SalesQuoteData = { serviceType: "Sea LCL", direction, weight: 500, buyingLines: [leg(description)] };
+      return legsForOtherDirection({ ...data, ...withPricedForNow(data, {}) });
+    };
+    expect(openedOn("Export", "Delivery Dobrovíz → Brno · 206 km")).toEqual([0]);
+    expect(openedOn("Import", "Collection Brno → Dobrovíz · 206 km")).toEqual([0]);
+    expect(openedOn("Import", "Delivery Dobrovíz → Brno · 206 km")).toEqual([]);
+    expect(openedOn("Export", "Our own words")).toEqual([]);
+  });
 });
 
 describe("a quote valid longer than its tariffs (Q12)", () => {
@@ -112,14 +140,16 @@ describe("a quote valid longer than its tariffs (Q12)", () => {
     const quotes = [
       { quoteNumber: "Q1", status: "draft", validUntil: "2026-12-15", data: { buyingLines: lines } },
       { quoteNumber: "Q2", status: "draft", validUntil: "2026-11-30", data: { buyingLines: lines } },
-      // No Valid until: to Quoted it goes out with none, past its tariff; Ready to Send asks for one later.
+      // No Valid until: to Quoted it goes with the date chosen in the confirmation (it used to go with none, SA30-3151); Ready to Send asks for none.
       { quoteNumber: "Q3", status: "ready_to_send", validUntil: null, data: { buyingLines: lines } },
       { quoteNumber: "Q4", status: "won", validUntil: "2026-12-15", data: { buyingLines: lines } },
       { quoteNumber: "Q5", status: "draft", validUntil: "2027-01-31", data: { buyingLines: [ocean, typed] } },
     ];
-    expect(bulkValidityWarnings("quoted", quotes)).toEqual(["Q1", "Q3"]);
-    expect(bulkValidityWarnings("ready_to_send", quotes)).toEqual(["Q1"]);
-    expect(bulkValidityWarnings("lost", quotes)).toEqual([]);
+    const chosen = { validUntil: "2026-12-10", today: "2026-11-25" };
+    expect(bulkValidityWarnings("quoted", quotes, chosen)).toEqual(["Q1", "Q3"]);
+    expect(bulkValidityWarnings("quoted", quotes, { ...chosen, validUntil: "2026-11-30" })).toEqual(["Q1"]);
+    expect(bulkValidityWarnings("ready_to_send", quotes, chosen)).toEqual(["Q1"]);
+    expect(bulkValidityWarnings("lost", quotes, chosen)).toEqual([]);
     expect(bulkValidityText(["Q1", "Q3"])).toBe(
       "Valid longer than a tariff their buying was priced from: Q1, Q3. Open the quote to set an earlier Valid until or pick a tariff valid longer. They can still be sent.",
     );

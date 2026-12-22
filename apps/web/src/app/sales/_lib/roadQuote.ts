@@ -4,7 +4,7 @@ import { formatPostcode as formatPsc } from "@/lib/postcode";
 import { NO_EXTRAS, emptyRateForm, rateFormProblems, type RateForm } from "@/app/trucking/_lib/rateCalculator";
 import { isPriced } from "@/app/trucking/_lib/tariffs";
 import { formatAmount as formatMoney } from "@/lib/money";
-import { formatPercent } from "@/lib/number";
+import { formatQty } from "@/lib/number";
 import { cargoReadyDay, computeCargo } from "./salesQuote";
 import type { CostLine, QuoteRoadInput, QuoteRoadPricing, SalesQuoteData } from "./types";
 
@@ -180,14 +180,18 @@ export function lineTariffTag(line: CostLine, pricing: QuoteRoadPricing | undefi
 
 // ── Margin ──
 
+// Two decimals at most: the server sends a margin just below its floor as 9.96 %, which must not read 10 %.
+const formatPercent = (p: number) => `${p < 0 ? "−" : ""}${formatQty(Math.abs(p))} %`;
+
 /** "380 CZK (4.2 %)"; "unknown" when it could not be worked out. */
 export function marginText(marginCzk: number | null, marginPercent: number | null): string {
   if (marginCzk == null) return "unknown";
   return marginPercent == null ? formatMoney(marginCzk, "CZK") : `${formatMoney(marginCzk, "CZK")} (${formatPercent(marginPercent)})`;
 }
 
-/** "8 % / 300 CZK". */
-export function floorText(m: Pick<RoadMargin, "floorPercent" | "floorMinCzk">): string {
+/** "8 % / 300 CZK"; "could not be read" while Trucking does not answer - its stand-in is nobody's floor. */
+export function floorText(m: Pick<RoadMargin, "floorPercent" | "floorMinCzk"> & Partial<Pick<RoadMargin, "floorUnavailable">>): string {
+  if (m.floorUnavailable) return "could not be read";
   return `${formatPercent(m.floorPercent)} / ${formatMoney(m.floorMinCzk, "CZK")}`;
 }
 

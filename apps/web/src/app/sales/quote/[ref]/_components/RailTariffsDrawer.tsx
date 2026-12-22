@@ -69,7 +69,7 @@ export const RailTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency,
   // The terminals the user wants; none chosen shows them all.
   const [terminals, setTerminals] = useState<string[]>([]);
   const chosen = useMemo(() => route.containers.flatMap((c, i) => (leftOut.includes(i) ? [] : [c])), [route.containers, leftOut]);
-  const requested = useMemo<RailRoute>(() => ({ ...route, containers: chosen }), [route, chosen]);
+  const requested = useMemo<RailRoute>(() => ({ ...route, containers: chosen, cargoLines: route.cargoLines?.filter((_, i) => !leftOut.includes(i)) }), [route, chosen, leftOut]);
   const asked = useDebounced(requested, 350);
   const nothingTicked = route.containers.length > 0 && chosen.length === 0;
   const problem = nothingTicked ? "Tick at least one container to price" : railRouteProblem(requested);
@@ -190,7 +190,7 @@ export const RailTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency,
       filter={ranked.length > 0 && <TariffViaFilter label="Terminal" placeholder="All terminals" noneLabel="—" offers={ranked} chosen={terminals} onChange={setTerminals} />}
       summary={summary}
     >
-      {offers.length > 0 && <Table<RailOffer> size="small" rowKey="rateId" columns={columns} dataSource={offers} pagination={false} />}
+      {offers.length > 0 && <Table<RailOffer> size="small" rowKey="rateId" columns={columns} dataSource={offers} pagination={false} scroll={{ x: 900 }} />}
     </TariffOffersDrawer>
   );
 };

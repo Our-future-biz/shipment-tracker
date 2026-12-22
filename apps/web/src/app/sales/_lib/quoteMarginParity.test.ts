@@ -99,6 +99,13 @@ describe("the server's quote margin and the editor's totals", () => {
     });
   }
 
+  it("both give no percent of a selling below 0: a loss is no profit of 300 % (SA30-2175)", () => {
+    const data = quote({ serviceType: "Sea LCL", currency: "EUR", quoteStatus: "draft", sellingLines: [line(-500, "EUR")], buyingLines: [line(1000, "EUR")] });
+    const { editor, server } = both(data);
+    expect([editor.margin, server.marginPercent]).toEqual([null, null]);
+    expect(server.profit).toBe(-1500);
+  });
+
   // TRC-1867: taken there and back through EUR the percent was a tenth off the CZK figures beside it.
   it("both take the percent of a EUR quote whose lines are all in CZK from the CZK amounts", () => {
     const data = quote({ serviceType: "Road", currency: "EUR", quoteStatus: "draft", sellingLines: [line(1500, "CZK"), line(75, "CZK"), line(150, "CZK")], buyingLines: [line(1260, "CZK")] });

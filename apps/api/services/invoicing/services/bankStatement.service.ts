@@ -7,6 +7,7 @@ import { userEmailOf } from "../../../lib/companyUsers";
 import type { Actor } from "../../../lib/rbac";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import { isUuid } from "../../../lib/uuid";
+import { assertMaxChars } from "../../../lib/textLength";
 import {
   allocationProblem,
   bankKeyPrefix,
@@ -564,6 +565,7 @@ class BankStatementService {
    * claim check that fails) nothing is noted and the refusal carries the reasons (payReasons). Again: no harm done.
    */
   async payHauliers(actor: Actor, statementId: string, entryId: string, input: { items: { id: string; version: number }[]; reason?: string }): Promise<BankStatementDetailResponse> {
+    assertMaxChars(input.reason, 500, "The reason");
     this.requireManager(actor);
     const items = (input.items ?? []).map((i) => ({ id: String(i.id ?? "").trim(), version: Number(i.version) }));
     if (!items.length) throw APIError.invalidArgument("Choose at least one haulier invoice this payment pays");
@@ -589,6 +591,7 @@ class BankStatementService {
    * that only looks like a haulier's payment, which then no longer waits.
    */
   async ignore(actor: Actor, statementId: string, entryId: string, input: { version: number; reason: string }): Promise<BankStatementDetailResponse> {
+    assertMaxChars(input.reason, 1000, "The reason");
     this.requireManager(actor);
     const reason = String(input.reason ?? "").trim();
     const bad = ignoreProblem(reason);

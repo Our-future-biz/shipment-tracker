@@ -1046,7 +1046,7 @@ export interface QuoteLinksSyncResult {
   remaining: number;
 }
 
-/** What the company's shipments say about one customer, for the pipeline of the sales service. */
+/** What the company's shipments say about one customer, for the pipeline of the sales service; cancelled ones are left out. */
 export interface CustomerShipmentFacts {
   customerId: string;
   /** When the customer's first shipment was created in the app - the oldest live one - and which it is. */

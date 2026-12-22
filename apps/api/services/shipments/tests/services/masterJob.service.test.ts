@@ -477,6 +477,61 @@ describe("attaching a shipment to a master job", () => {
   const shipments = shipmentRepository as unknown as Record<string, ReturnType<typeof vi.fn>>;
   const service = shipmentService as unknown as Record<string, ReturnType<typeof vi.fn>>;
 
+  // The master job left holds no container of the house unless a test says so.
+  const containers = masterJobContainerRepository as unknown as Record<string, ReturnType<typeof vi.fn> | undefined>;
+  beforeEach(() => {
+    containers.listByMasterJobId = vi.fn(async () => []);
+  });
+  afterEach(() => {
+    delete containers.listByMasterJobId;
+  });
+
+  it("takes the old master job's container off a house moved to another one, its cargo kept (mock test 4765)", async () => {
+    const box = (containerNumber: string, shipmentIds: string[]) => ({ containerNumber, sealNumber: "", type: "40' HC", shipmentIds });
+    let masterJobId = OLD;
+    shipments.getByIdForCompany = vi.fn(async () => ({ id: S, masterJobId }));
+    service.linkMasterJob = vi.fn(async () => {
+      masterJobId = NEW;
+      return { id: S, masterJobId };
+    });
+    repository.getByIdForCompany.mockImplementation((async (id: string) => record({ id, loadType: "Consolidation" })) as never);
+    containers.listByMasterJobId = vi.fn(async (id: string) =>
+      id === OLD ? [box("MSKU1234565", [S, "other"]), box("OOLU1111110", ["other"])] : [box("TGHU7654329", [S])],
+    );
+    const row = (id: string, containerNumber: string) => ({ id, containerNumber, sealNumber: "", type: "40' HC", teu: "2", packages: "", packageType: "", grossWeight: "", volume: "" });
+    // The house's own container, which no master job gave it, stays.
+    (containerRepository as unknown as Record<string, unknown>).listByShipmentId = vi.fn(async () => [row("a", "MSKU1234565"), row("b", "CMAU2222220")]);
+    service.update = vi.fn();
+    const unassign = vi.spyOn(masterJobService as never, "unassignFromContainers" as never).mockResolvedValue(undefined as never);
+    await masterJobService.attachShipment(S, "c1", "MCZ00000010", "u1");
+    const call = service.update.mock.calls[0]!;
+    expect((call[2] as { containers: { containerNumber: string }[] }).containers.map((c) => c.containerNumber)).toEqual(["TGHU7654329", "CMAU2222220"]);
+    expect(call[7]).toEqual({ keepCargoOfRemovedContainers: true });
+    unassign.mockRestore();
+  });
+
+  it("leaves a Full Load house its container, whatever master job it comes from: it is the house's own", async () => {
+    let masterJobId = OLD;
+    shipments.getByIdForCompany = vi.fn(async () => ({ id: S, masterJobId, loadType: "Full Load" }));
+    service.linkMasterJob = vi.fn(async () => {
+      masterJobId = NEW;
+      return { id: S, masterJobId };
+    });
+    // From a plain MCZ, with the container on its list, onto an MCZFULL one, which takes its containers from the houses.
+    repository.getByIdForCompany.mockImplementation((async (id: string) => record({ id, loadType: id === OLD ? "" : "Full Load" })) as never);
+    containers.listByMasterJobId = vi.fn(async (id: string) => (id === OLD ? [{ containerNumber: "MSKU1234565", sealNumber: "S1", type: "40' HC", shipmentIds: [S] }] : []));
+    (containerRepository as unknown as Record<string, unknown>).listByShipmentId = vi.fn(async () => [
+      { id: "a", containerNumber: "MSKU1234565", sealNumber: "S1", type: "40' HC", teu: "2", packages: "12", packageType: "", grossWeight: "3400", volume: "18.5" },
+    ]);
+    service.update = vi.fn();
+    const unassign = vi.spyOn(masterJobService as never, "unassignFromContainers" as never).mockResolvedValue(undefined as never);
+    await masterJobService.attachShipment(S, "c1", "MCZFULL00000010", "u1");
+    // The master job's values reach it, its containers are not part of the write.
+    expect(service.update).toHaveBeenCalledTimes(1);
+    expect(service.update.mock.calls[0]![2]).not.toHaveProperty("containers");
+    unassign.mockRestore();
+  });
+
   it("goes back to where it was when the house refuses the master job's values, and the refusal is the answer", async () => {
     shipments.getByIdForCompany = vi.fn(async () => ({ id: S, masterJobId: OLD }));
     shipments.updateForCompany = vi.fn(async () => ({ id: S }));
@@ -548,6 +603,7 @@ describe("linking several shipments to a master job at once", () => {
     shipments.updateForCompany = vi.fn(async (id: string) => rows[id]);
     service.linkMasterJob = vi.fn(async (id: string) => ({ ...rows[id], masterJobId: JOB }));
     service.isInvoiced = vi.fn(async (id: string) => id === "s2");
+    vi.spyOn(masterJobService as never, "containersGivenTo" as never).mockResolvedValue([] as never);
     vi.spyOn(masterJobService as never, "syncShipment" as never).mockResolvedValue(undefined as never);
     vi.spyOn(masterJobService as never, "unassignFromContainers" as never).mockResolvedValue(undefined as never);
     vi.spyOn(masterJobService, "get").mockResolvedValue({} as never);

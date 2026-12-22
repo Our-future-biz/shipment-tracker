@@ -19,3 +19,19 @@ export async function userNameOf(userId: string): Promise<string> {
     throw APIError.unavailable(USER_LOOKUP_UNAVAILABLE);
   }
 }
+
+/**
+ * The names of these users, by id, to show who did something: the company's users and a superadmin who
+ * worked as this company (their account is in their own). One not found, or the look-up failing, is left out.
+ */
+export async function userNamesOf(ids: readonly (string | null | undefined)[]): Promise<Map<string, string>> {
+  const wanted = [...new Set(ids.filter((id): id is string => !!id))];
+  if (wanted.length === 0) return new Map();
+  try {
+    const { users } = await auth.userLookup({ ids: wanted, orSuperadmin: true });
+    return new Map(users.map((u) => [u.id, u.name]));
+  } catch (err) {
+    log.warn(err, "user names could not be looked up");
+    return new Map();
+  }
+}

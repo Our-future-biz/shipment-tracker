@@ -11,7 +11,7 @@ import {
   FileTextOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useMutationState } from "@tanstack/react-query";
 import { useShipmentAttachments, type AttachmentItem } from "@/hooks/useShipmentAttachments";
 import { api, apiErrorMessage, apiFileUrl } from "@/lib/api";
 import { useFilePreview } from "@/hooks/useFilePreview";
@@ -35,6 +35,7 @@ import {
 import { CARD } from "../_components/detailStyles";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { CountChip } from "@/components/SectionCard";
 import {
@@ -92,6 +93,13 @@ interface PendingFile {
 /** The box's lines, none at all once every one of them is added. */
 const clearedWhenDone = (list: PendingFile[]) => (list.every((p) => p.status === "added") ? [] : list);
 
+/** Giving a file its document type. */
+interface ClassifyInput {
+  id: string;
+  documentType: string;
+}
+const CLASSIFY = ["attachment-classify"];
+
 export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
   const toast = useToast();
   const filePreview = useFilePreview();
@@ -103,7 +111,9 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
   const [changing, setChanging] = useState<AttachmentFile | null>(null);
   // A document added, removed or classified also changes the shipment itself: its customs
   // status follows the invoice and the packing list, and so do the "received" ticks.
-  const { attachments, isLoading, refresh: refreshDocuments, previewSource } = useShipmentAttachments(shipment.id);
+  const { attachments, isLoading, isLoadingError, error: loadError, refetch, refresh: refreshDocuments, previewSource } = useShipmentAttachments(shipment.id);
+  // Until the list is read nobody knows how many files there are: no "0 files" then, nor beside "Could not load".
+  const listRead = !isLoading && !isLoadingError;
   const [search, setSearch] = useState("");
 
   // Files are classified BEFORE they are uploaded — nothing reaches the list
@@ -182,11 +192,18 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
   // Assign a business document type. Separate from upload so a file can be
   // re-classified later without re-uploading it.
   const classify = useMutation({
-    mutationFn: ({ id, documentType }: { id: string; documentType: string }) =>
+    mutationKey: CLASSIFY,
+    mutationFn: ({ id, documentType }: ClassifyInput) =>
       api.shipments.attachmentClassify(shipment.id, id, { documentType }),
     onSuccess: refreshDocuments,
     onError: () => toast.error("Could not save the document type"),
   });
+  // Every type still being saved, not only the one picked last: two files may be typed one right after the other.
+  const classifying = useMutationState({
+    filters: { mutationKey: CLASSIFY, status: "pending" },
+    select: (m) => m.state.variables as ClassifyInput,
+  });
+  const typeBeingSaved = (id: string) => classifying.find((c) => c.id === id)?.documentType ?? null;
 
 
   const filtered = useMemo(() => {
@@ -403,7 +420,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
 
       {/* The required documents as milestones, in a card of their own (as the shipment's progress bar). */}
       <section aria-labelledby="req-docs-title" className={`${CARD} px-4 pt-3.5 pb-3`} {...dropProps}>
-        <RequiredMilestones byType={byType} onPick={openPicker} loading={isLoading} dangerous={dangerous} />
+        <RequiredMilestones byType={byType} onPick={openPicker} loading={!listRead} dangerous={dangerous} />
       </section>
 
       {/* Documents: how many, the search, and one table for all the groups, so their columns line
@@ -415,7 +432,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
           title="Documents"
           right={
             <>
-              <CountChip count={docPlural(attachments.length)} />
+              {listRead && <CountChip count={docPlural(attachments.length)} />}
               {/* One search for all the groups below, in the card's bar. */}
               <label className={`${INPUT} flex items-center gap-2 w-[200px] sm:w-[240px] focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100`}>
                 <SearchOutlined aria-hidden className="text-slate-400" />
@@ -431,7 +448,13 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
           }
         />
         <div className="p-4">
-          <div className="overflow-x-auto">
+          {isLoadingError && (
+            <p className="m-0 pb-4 text-center">
+              <LoadFailed what="the documents" error={apiErrorMessage(loadError)} onRetry={() => void refetch()} />
+            </p>
+          )}
+          {/* relative: the box holds the sr-only heads of its table, which otherwise widen the page on a narrow screen. */}
+          <div className="relative overflow-x-auto">
             <table className="w-full table-fixed border-separate border-spacing-0 min-w-[720px]">
               <thead>
                 <tr>
@@ -467,7 +490,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
                       >
                         <span className="inline-flex items-center gap-2">
                           {group.title}
-                          <CountChip count={all.length} />
+                          {listRead && <CountChip count={all.length} />}
                         </span>
                       </th>
                     </tr>
@@ -502,14 +525,16 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
                               </span>
                             ) : (
                               // No value: the stored type is unknown, so it shows as the placeholder until one is picked.
+                              // null, not undefined: undefined lets the Select keep a pick of its own, so a refused
+                              // save went on showing the type that was not saved.
                               <Select<string>
                                 size="small"
-                                value={undefined}
+                                value={typeBeingSaved(file.id)}
                                 placeholder={file.documentType || "Select type"}
                                 options={DOCUMENT_TYPES.map((t) => ({ value: t, label: documentTypeLabel(t) }))}
                                 onChange={(v) => classify.mutate({ id: file.id, documentType: v })}
-                                disabled={classify.isPending && classify.variables?.id === file.id}
-                                loading={classify.isPending && classify.variables?.id === file.id}
+                                disabled={typeBeingSaved(file.id) !== null}
+                                loading={typeBeingSaved(file.id) !== null}
                                 className="w-full max-w-[180px]"
                                 status="warning"
                               />

@@ -55,6 +55,16 @@ export function termsDifferFromTemplate(data: SalesQuoteData, templates: readonl
   );
 }
 
+/**
+ * Why a quote not sent yet can't go out: its template is no longer among the company's (`templates`) -
+ * deleted or renamed. The server's deletedTermsGateMessage says the same.
+ */
+export function deletedTermsBlock(data: Pick<SalesQuoteData, "shippingTerms">, templates: readonly Pick<TermsTemplate, "name">[]): string | null {
+  const name = data.shippingTerms?.trim();
+  if (!name || templates.some((t) => t.name.trim().toLowerCase() === name.toLowerCase())) return null;
+  return `The Shipping terms template ${name} is no longer in Sales Settings (deleted or renamed) — choose another one in the Shipping terms step before the quote goes out`;
+}
+
 // The words a template's name gives its freight mode by ("FCL EXPORT", "Air import"). Templates
 // have a name and their texts only, so the name is all that says which quotes one is for.
 const MODE_WORDS: Record<string, RegExp> = {

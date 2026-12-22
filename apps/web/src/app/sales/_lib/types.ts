@@ -27,6 +27,9 @@ export interface QuoteContainerLine {
   qty: number;
   type: string;
   weight?: number;
+  // Names the line for the charges priced for its boxes only (CostLine.containerLines). Given when a
+  // tariff is picked for some of the boxes of a type; absent otherwise.
+  id?: string;
 }
 
 // What a reefer box of a quote has to be run at, and the papers and power the cold chain needs -
@@ -120,7 +123,8 @@ export interface CostLine {
   pricedFor?: string;
   // A line priced from a tariff for one direction (rail, ocean): the quote's Trade Direction it was
   // priced in (tariffRecheck.ts). A tariff prices only the directions it is for, so a later change of
-  // the Trade Direction asks for the tariff to be picked again.
+  // the Trade Direction asks for the tariff to be picked again. A collections line keeps it too: its leg
+  // (collection from the pickup, delivery to the consignee) follows the direction, which is only warned of.
   pricedDirection?: "import" | "export";
   // A line priced from a tariff (ocean, rail, collections): the tariff's last valid day, YYYY-MM-DD;
   // absent when it has no end. A quote valid longer than this is warned of (tariffRecheck.ts).
@@ -128,6 +132,10 @@ export interface CostLine {
   // A line charged per container of one type only ("40' HC"): those containers are its quantity.
   // Without it a line charged per container counts all of the quote's containers.
   containerType?: string;
+  // The container lines of Cargo details (their ids) a tariff priced this line for, when they are not
+  // all of the quote's lines of its container type: only their boxes are its quantity. Without it the
+  // line counts every box of its type.
+  containerLines?: string[];
   // FCL pricing (fclPricing.ts), on a buying line: whether the charge is part of the all-in price
   // (true when absent), whether profit was put on it in a breakdown offer sent before each charge
   // had its own profit (absent: by its charge), and the profit set for it alone in "Profit per charge". A selling line made from it keeps inAllIn,
@@ -465,9 +473,7 @@ export const LOST_REASONS: Record<string, string[]> = {
 export const PACKING_TYPES = ["Pallets", "Colli", "Cartons", "Boxes", "Wooden boxes", "Crates", "Drums"] as const;
 export { INCOTERMS } from "@/lib/incoterms";
 export const SERVICE_TYPES = ["Air", "Sea FCL", "Sea LCL", "Sea Break Bulk", "Rail", "Road"] as const;
-// How a freight mode reads on screen: Air, Rail and Road are saved short but shown as Shipments name them.
-const SERVICE_TYPE_LABELS: Record<string, string> = { Air: "Air Freight", Rail: "Rail Freight", Road: "Road Freight" };
-export const serviceTypeLabel = (s: string) => SERVICE_TYPE_LABELS[s] ?? s;
+export { serviceTypeLabel } from "@/lib/quoteFreightMode";
 export const DIRECTIONS = ["Export", "Import"] as const;
 
 /** Background class of the win-probability bar. */

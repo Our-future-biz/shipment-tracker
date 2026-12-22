@@ -24,7 +24,7 @@ import { COMBINING_MARKS, FINAL_SIGMA, FOLD_FROM, FOLD_TO, SIGMA } from "../util
 import { foldSql } from "../../../lib/db/textSearch";
 import { plainSalesReference } from "../../../lib/salesReference";
 import { plainSalesReferenceSql as plainNumber } from "../../../lib/db/salesReferenceSql";
-import { plainQuoteNumberSql, startsWithSql } from "../lib/quoteNumberSql";
+import { REVISION_SUFFIX, plainQuoteNumberSql, startsWithSql } from "../lib/quoteNumberSql";
 import type { QuoteColumnFilter, QuoteFilterColumn } from "../utils/quoteColumnFilters.utils";
 
 // A quote's reference without the letters of its Freight Mode (lib/salesReference): what a reference
@@ -147,16 +147,17 @@ const shownOwner = (owners: ListOwner[]) =>
 // are looked for. A document that is no object has no fields instead of failing the whole list.
 // The owner is found by the stored label and - for a quote of a user - by that user's name and
 // e-mail as the users have them now: a person is shown by e-mail, and typing their name still
-// finds them. The columns are written out with their table, as in needsAdoption.
+// finds them. Air, Rail and Road are shown as "Air Freight" (the web's lib/quoteFreightMode.ts), so
+// that is found too. The columns are written out with their table, as in needsAdoption.
 const searchedText = (today: string, owners: ListOwner[]) => {
   const ownerUser = owners.length
     ? sql`, ${byOwnerUser(owners, (owner) => `${owner.displayName} ${owner.email}`)} ->> quote.owner_user_id::text`
     : sql``;
   return sql<string>`(SELECT replace(lower(translate(regexp_replace(normalize(concat_ws(' ',
-      quote.quote_number, ${plainNumber(sql`quote.quote_number`)}, d."customerName", d."serviceType", d.direction, d.origin, d.destination, d.commodity, d.incoterm,
+      quote.quote_number, ${plainNumber(sql`quote.quote_number`)}, d."customerName", d."serviceType", CASE WHEN d."serviceType" IN ('Air', 'Rail', 'Road') THEN 'Freight' END, d.direction, d.origin, d.destination, d.pol, d.pod, d.commodity, d.incoterm,
       quote.owner_label${ownerUser}, quote.shipment_job_number, ${shownStatus(today)}), NFD), ${COMBINING_MARKS}, '', 'g'), ${FOLD_FROM}, ${FOLD_TO})), ${FINAL_SIGMA}, ${SIGMA})
     FROM jsonb_to_record(CASE WHEN jsonb_typeof(quote.data) = 'object' THEN quote.data ELSE '{}'::jsonb END)
-      AS d("customerName" text, "serviceType" text, direction text, origin text, destination text, commodity text, incoterm text))`;
+      AS d("customerName" text, "serviceType" text, direction text, origin text, destination text, pol text, pod text, commodity text, incoterm text))`;
 };
 
 // A search as SQL: every word occurs in the quote's searched text, or - for a word some shipments'
@@ -176,8 +177,9 @@ const searchMatches = (words: string[], references: string[][], today: string, o
 const COLUMN_TEXT: Record<QuoteFilterColumn, SQL> = {
   reference: sql`${quoteTable.quoteNumber}`,
   customer: sql`${quoteTable.data}->>'customerName'`,
-  origin: sql`${quoteTable.data}->>'origin'`,
-  destination: sql`${quoteTable.data}->>'destination'`,
+  // Port of Loading and Port of Discharge as the list shows them: the port, else the quote's Origin or Destination.
+  origin: sql`btrim(coalesce(nullif(${quoteTable.data}->>'pol', ''), ${quoteTable.data}->>'origin'))`,
+  destination: sql`btrim(coalesce(nullif(${quoteTable.data}->>'pod', ''), ${quoteTable.data}->>'destination'))`,
   validity: sql`to_char(${quoteTable.validUntil}, 'DD.MM.YYYY')`,
   shipment: sql`${quoteTable.shipmentJobNumber}`,
   incoterm: sql`${quoteTable.data}->>'incoterm'`,
@@ -790,19 +792,21 @@ class SalesQuoteRepository extends TenantRepository<typeof quoteTable> {
   /**
    * The team's figures since `since`, for the Sales managers' cockpit: quotes Won and Lost (decided
    * since), quotes first sent since and the median hours from creation to that first sending, and
-   * the Lost ones by reason. The revision of a Won quote keeps the deal's first sending, so it is
-   * not a sending of its own.
+   * the Lost ones by reason. A quote and its revisions are one business case (mock test SA30-3750): a
+   * revision (-R1) is only made of a quote that went out, or is the deal's own of a Won one, so its
+   * sending is not a first one.
    */
   async teamFacts(companyId: string, since: Date): Promise<{ won: number; lost: number; sent: number; medianHoursToFirstSent: number | null; lostReasons: { reason: string; count: number }[] }> {
     const live = and(eq(quoteTable.companyId, companyId), isNull(quoteTable.deletedAt), isSalesQuote);
     const at = since.toISOString();
+    const isRevision = sql`${quoteTable.quoteNumber} ~ ${REVISION_SUFFIX}`;
     const [[totals], reasons] = await Promise.all([
       db
         .select({
           won: sql<number>`count(*) FILTER (WHERE ${quoteTable.status} = 'won' AND ${quoteTable.decidedAt} >= ${at}::timestamptz)::int`,
           lost: sql<number>`count(*) FILTER (WHERE ${quoteTable.status} = 'lost' AND ${quoteTable.decidedAt} >= ${at}::timestamptz)::int`,
-          sent: sql<number>`count(*) FILTER (WHERE ${quoteTable.firstSentAt} >= ${at}::timestamptz AND ${quoteTable.data}->>'wonRevisionOf' IS NULL)::int`,
-          median: sql<number | null>`percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ${quoteTable.firstSentAt} - ${quoteTable.createdAt}) / 3600) FILTER (WHERE ${quoteTable.firstSentAt} >= ${at}::timestamptz AND ${quoteTable.data}->>'wonRevisionOf' IS NULL AND ${quoteTable.firstSentAt} >= ${quoteTable.createdAt})`,
+          sent: sql<number>`count(*) FILTER (WHERE ${quoteTable.firstSentAt} >= ${at}::timestamptz AND NOT ${isRevision})::int`,
+          median: sql<number | null>`percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ${quoteTable.firstSentAt} - ${quoteTable.createdAt}) / 3600) FILTER (WHERE ${quoteTable.firstSentAt} >= ${at}::timestamptz AND NOT ${isRevision} AND ${quoteTable.firstSentAt} >= ${quoteTable.createdAt})`,
         })
         .from(quoteTable)
         .where(live),
@@ -820,6 +824,22 @@ class SalesQuoteRepository extends TenantRepository<typeof quoteTable> {
       medianHoursToFirstSent: median === null || median === undefined ? null : Math.round(Number(median) * 10) / 10,
       lostReasons: reasons.map((r) => ({ reason: r.reason, count: Number(r.count) })),
     };
+  }
+
+  /** The histories of the live quotes changed since `since` that tell of a margin approval (managersFacts.utils directApprovals reads them). */
+  async marginApprovalHistories(companyId: string, since: Date): Promise<{ id: string; timeline: unknown }[]> {
+    return db
+      .select({ id: quoteTable.id, timeline: sql<unknown>`${quoteTable.data}->'timeline'` })
+      .from(quoteTable)
+      .where(
+        and(
+          eq(quoteTable.companyId, companyId),
+          isNull(quoteTable.deletedAt),
+          isSalesQuote,
+          gte(quoteTable.updatedAt, since),
+          sql`${quoteTable.data} @> '{"timeline":[{"kind":"margin_approval"}]}'::jsonb`,
+        ),
+      );
   }
 
   /** The owner texts of the company's sales quotes that nobody compared with the users yet. */

@@ -162,8 +162,8 @@ export function ApprovalsCard<T extends ApprovalRequest>({
                       </Link>
                       <div className={HINT}>{r.customer || "—"}</div>
                     </td>
-                    <td className={`${CELL} max-w-[340px]`}>{what(r)}</td>
-                    <td className={`${CELL} max-w-[260px] whitespace-pre-wrap`}>{r.reason}</td>
+                    <td className={`${CELL} max-w-[340px] break-words`}>{what(r)}</td>
+                    <td className={`${CELL} max-w-[260px] whitespace-pre-wrap break-words`}>{r.reason}</td>
                     <td className={`${CELL} whitespace-nowrap`}>
                       {r.requestedByName || "—"}
                       <div className={`${HINT} tabular-nums`}>{formatDateTime(r.requestedAt)}</div>
@@ -192,7 +192,7 @@ export function ApprovalsCard<T extends ApprovalRequest>({
                               {r.answerSeenAt ? " · seen" : ""}
                             </div>
                           )}
-                          {r.comment && r.status !== "closed" && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap">{r.comment}</div>}
+                          {r.comment && r.status !== "closed" && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap break-words">{r.comment}</div>}
                           {note && <div className={`${HINT} mt-1 max-w-[280px] tabular-nums`}>{note}</div>}
                         </div>
                       )}

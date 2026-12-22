@@ -20,6 +20,8 @@ export interface PricedCostLine {
   unit: string;
   unitPrice: number;
   tariffRef: string;
+  /** The same on the haulier's line and the customer's line of one charge, worded differently (web sales/_lib/costPairs). */
+  pairId: string;
 }
 
 const ROAD_FREIGHT = { type: "Road freight", chargeCode: "road_freight" };
@@ -75,18 +77,24 @@ export function truckingLines(side: PricedSide, serviceLevel: ServiceLevelCode, 
   // (Owl Council 3, S3). Each line under its own charge code (F8).
   // The trucking tariffs price CZ postcodes only, so a quote's road lines are domestic: Czech and English (Test Council S12-Q4).
   const shown = supplier ? side.lines : customerLines(side.lines, serviceLevel, true);
-  return shown.map((line) => ({
-    ...ROAD_FREIGHT,
-    chargeCode: chargeCodeOf(line.code),
-    description: line.label,
-    ...(supplier ? { supplier: supplier.name, supplierCustomerId: supplier.customerId } : {}),
-    currency: side.currency,
-    amount: line.amount,
-    qty: line.qty,
-    unit: line.unit,
-    unitPrice: line.unitPrice,
-    tariffRef,
-  }));
+  const seen = new Map<string, number>();
+  return shown.map((line) => {
+    const nth = (seen.get(line.code) ?? 0) + 1;
+    seen.set(line.code, nth);
+    return {
+      ...ROAD_FREIGHT,
+      chargeCode: chargeCodeOf(line.code),
+      description: line.label,
+      ...(supplier ? { supplier: supplier.name, supplierCustomerId: supplier.customerId } : {}),
+      currency: side.currency,
+      amount: line.amount,
+      qty: line.qty,
+      unit: line.unit,
+      unitPrice: line.unitPrice,
+      tariffRef,
+      pairId: `road:${line.code}${nth > 1 ? `:${nth}` : ""}`,
+    };
+  });
 }
 
 /**

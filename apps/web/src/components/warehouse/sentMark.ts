@@ -14,10 +14,10 @@ export type SentMarkSave = { via: "position"; taskId: string; what: SentMark["wh
 /**
  * How a "Mark as sent" from the shipment's Warehouse tab is saved. A job in the warehouse records it on its
  * position, as Warehouse does: who sent it, every send kept in its history and, for the VGM, the re-weighed kg.
- * A job with no position keeps it in its own field, refused if someone marked it since this page read it
- * (`shown`, what the page shows).
+ * A job with no position keeps it in its own field, with who sent it (`by`) under the key the position's mark
+ * has, refused if someone marked it since this page read it (`shown`, what the page shows).
  */
-export function sentMarkSave(positionId: string | null, mark: SentMark, note: string, shown: string | undefined, now: string): SentMarkSave {
+export function sentMarkSave(positionId: string | null, mark: SentMark, note: string, shown: string | undefined, now: string, by: string): SentMarkSave {
   if (positionId) return { via: "position", taskId: positionId, what: mark.what, note };
-  return { via: "section", change: { key: mark.key, value: JSON.stringify({ timestamp: now, note }), expected: shown ?? "" } };
+  return { via: "section", change: { key: mark.key, value: JSON.stringify({ timestamp: now, note, by }), expected: shown ?? "" } };
 }

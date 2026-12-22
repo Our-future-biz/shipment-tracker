@@ -22,8 +22,18 @@ function quoteTypes(data: Record<string, unknown>): string[] {
   return [...new Set(types)];
 }
 
-// A line's price per container, as the Pricing step counts it.
-const perContainer = (line: Record<string, unknown>) => Number(line.unitPrice ?? lineAmount(line)) || 0;
+// A line's price per container of its type, as the Pricing step counts it: a tariff picked for some of the
+// type's container lines only (containerLines) counts for the part of the type's boxes they are.
+function perContainer(line: Record<string, unknown>, data: Record<string, unknown>): number {
+  const price = Number(line.unitPrice ?? lineAmount(line)) || 0;
+  const only = line.containerLines;
+  if (!Array.isArray(only)) return price;
+  const type = containerType(text(line.containerType));
+  const boxes = linesOf(data.containers).filter((c) => containerType(text(c.type)) === type);
+  const count = (some: Record<string, unknown>[]) => some.reduce((n, c) => n + (Number(c.qty) || 0), 0);
+  const all = count(boxes);
+  return all > 0 ? (price * count(boxes.filter((c) => only.includes(c.id)))) / all : price;
+}
 
 // Selling less buying per container of each block, currency by currency.
 function profitsByBlock(data: Record<string, unknown>, types: readonly string[]): Map<string, Map<string, number>> {
@@ -35,7 +45,7 @@ function profitsByBlock(data: Record<string, unknown>, types: readonly string[])
       const key = containerType(text(line.containerType)) || (types.length === 1 ? types[0]! : ALL_CONTAINERS);
       const block = blocks.get(key) ?? new Map<string, number>();
       const currency = text(line.currency) || quoteCurrency;
-      block.set(currency, (block.get(currency) ?? 0) + sign * perContainer(line));
+      block.set(currency, (block.get(currency) ?? 0) + sign * perContainer(line, data));
       blocks.set(key, block);
     }
   };

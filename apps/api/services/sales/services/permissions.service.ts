@@ -3,10 +3,13 @@ import type { Actor } from "../../../lib/rbac";
 import { canEditSalesSettings, canManageSales } from "../../../lib/salesPolicy";
 import type { SalesPermissions } from "../interfaces/interfaces";
 
+/** The flags the role alone tells; whose jobs Job Profit shows goes by the department too (salesPermissions.service). */
+export type RolePermissions = Omit<SalesPermissions, "jobProfit">;
+
 class PermissionsService {
   // What the signed-in user may do in Sales, as the flags the screens show and hide by. The
   // answers are the policy's (salesPolicy) - the ones the endpoints themselves refuse by.
-  get(actor: Actor): SalesPermissions {
+  get(actor: Actor): RolePermissions {
     const settings = canEditSalesSettings(actor.role);
     return { canManageSales: canManageSales(actor.role), canEditTerms: settings, canEditCompanyDetails: settings };
   }

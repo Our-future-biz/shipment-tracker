@@ -574,7 +574,8 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
                 )
               }
             >
-              {p?.issuer ? <span className="font-semibold min-w-0">{p.issuer.companyName}</span> : p ? <span className="font-medium text-warn">Not filled in (Settings → Organization)</span> : EMPTY_CELL}
+              {/* Details saved and then cleared come back with an empty name: not filled in either. */}
+              {p?.issuer?.companyName.trim() ? <span className="font-semibold min-w-0">{p.issuer.companyName}</span> : p ? <span className="font-medium text-warn">Not filled in (Settings → Organization)</span> : EMPTY_CELL}
             </Fact>
             <Fact label="Issue date">{p ? czDate(p.issueDate) : EMPTY_CELL}</Fact>
             <Fact label="DUZP">
@@ -928,7 +929,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
 
           {/* ── Invoiced: the job's issued invoices, each folding out to its lines ── */}
           {linesView === "invoiced" && (
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full min-w-[640px] border-collapse">
                 <thead>
                   <tr>

@@ -1,4 +1,4 @@
-import type { SalesQuoteData } from "./types";
+import type { CostLine, SalesQuoteData } from "./types";
 
 // The sections of a quote's form as "Copy from" and "Duplicate" offer them: what a quote can
 // take over from another quote or a shipment, one tick box each.
@@ -50,6 +50,8 @@ export function hasSection(source: SalesQuoteData, section: SectionKey): boolean
 // The ticked sections of another quote, each taken whole: every field of a section is set, to
 // nothing where the source has none. A copied section so leaves none of what stood there before -
 // not the old customer's link under the new name, nor the old pickup address under a new route.
+// Pricing copied without the cargo leaves its container lines behind: a charge priced for some of them
+// (containerLines) then counts every box of its type, as its rate per container is all that came over.
 export function pickSections(source: SalesQuoteData, checked: SectionKey[]): Partial<SalesQuoteData> {
   const patch: Partial<SalesQuoteData> = {};
   for (const section of checked) {
@@ -58,7 +60,18 @@ export function pickSections(source: SalesQuoteData, checked: SectionKey[]): Par
       (patch as Record<string, unknown>)[field] = source[field];
     }
   }
+  if (checked.includes("pricing") && !checked.includes("cargo")) {
+    if (patch.buyingLines) patch.buyingLines = patch.buyingLines.map(withoutContainerLines);
+    if (patch.sellingLines) patch.sellingLines = patch.sellingLines.map(withoutContainerLines);
+  }
   return patch;
+}
+
+function withoutContainerLines(line: CostLine): CostLine {
+  if (!line.containerLines) return line;
+  const next = { ...line };
+  delete next.containerLines;
+  return next;
 }
 
 // The ticked sections of a source that knows only part of a section, as a shipment does: only

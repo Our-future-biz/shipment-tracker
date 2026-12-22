@@ -10,6 +10,8 @@ const fake = vi.hoisted(() => {
     inTx: false,
     updates: [] as { table: unknown; values: Record<string, unknown>; where: unknown; inTx: boolean }[],
     selects: [] as { where: unknown }[],
+    /** The change events written with it (customer_event_outbox). */
+    owed: [] as unknown[],
     /** What each `.returning()` answers, in turn. */
     returning: [] as unknown[][],
     /** What each select answers, in turn. */
@@ -32,13 +34,18 @@ const fake = vi.hoisted(() => {
       },
     }),
   });
+  const insert = () => ({
+    values: async (values: Record<string, unknown> | Record<string, unknown>[]) => {
+      state.owed.push(...[values].flat().map((v) => v.event));
+    },
+  });
   const db = {
     update,
     select,
     transaction: async <T>(work: (tx: unknown) => Promise<T>): Promise<T> => {
       state.inTx = true;
       try {
-        return await work({ update, select });
+        return await work({ update, select, insert });
       } finally {
         state.inTx = false;
       }
@@ -52,6 +59,7 @@ vi.mock("../../db/db", () => ({ db: fake.db }));
 import { customerRepository } from "../../repositories/customer.repository";
 import { supplierApprovalRepository } from "../../repositories/supplierApproval.repository";
 import { customerTable } from "../../schemas/customer.schema";
+import { customerEventOutboxTable } from "../../schemas/customerEventOutbox.schema";
 
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const ID = "6f1c2b9e-1d3a-4c5b-8e7f-0a1b2c3d4e5f";
@@ -64,19 +72,23 @@ beforeEach(() => {
   fake.state.selects = [];
   fake.state.returning = [];
   fake.state.found = [];
+  fake.state.owed = [];
 });
 
 describe("decide", () => {
   it("declines and deletes the company with what is filed under it in one transaction, with one stamp", async () => {
     fake.state.returning = [[{ id: ID, approvalStatus: "declined" }]];
     await expect(supplierApprovalRepository.decide(COMPANY, ID, { decision: "declined", ...ANSWER })).resolves.toEqual({ id: ID, approvalStatus: "declined" });
-    const [customer, ...children] = fake.state.updates;
+    const [customer, ...written] = fake.state.updates;
+    const children = written.filter((u) => u.table !== customerEventOutboxTable);
     expect(customer!.table).toBe(customerTable);
     expect(customer!.values).toMatchObject({ approvalStatus: "declined", approvalDecision: "declined", approvalComment: "Unknown company" });
     const stamp = customer!.values.deletedAt;
     expect(stamp).toBeInstanceOf(Date);
     // Its addresses, contacts, notes, documents, invoices and sites.
     expect(children).toHaveLength(6);
+    // The services that copy its name are told, by an event written with the decline.
+    expect(fake.state.owed).toEqual([expect.objectContaining({ customerId: ID, deleted: true })]);
     for (const child of children) expect(child.values).toEqual({ deletedAt: stamp, updatedAt: stamp });
     expect(fake.state.updates.every((u) => u.inTx)).toBe(true);
     // Only one that still waits, and is live.
@@ -91,6 +103,7 @@ describe("decide", () => {
     expect(fake.state.updates).toHaveLength(1);
     expect(fake.state.updates[0]!.values).toMatchObject({ approvalStatus: "", approvalDecision: "approved" });
     expect(fake.state.updates[0]!.values).not.toHaveProperty("deletedAt");
+    expect(fake.state.owed).toEqual([]);
   });
 
   it("writes nothing more for a supplier that no longer waits", async () => {
@@ -108,7 +121,8 @@ describe("restoreWithChildren", () => {
     fake.state.returning = [[{ id: ID }]];
     await expect(customerRepository.restoreWithChildren(ID, COMPANY, "undoDecline")).resolves.toEqual({ id: ID });
     expect(sqlOf(fake.state.selects[0]!.where).sql).toContain('"customer"."approval_decision" = $');
-    const [customer, ...children] = fake.state.updates;
+    const [customer, ...written] = fake.state.updates;
+    const children = written.filter((u) => u.table !== customerEventOutboxTable);
     expect(customer!.values).toMatchObject({
       deletedAt: null,
       approvalStatus: "pending",

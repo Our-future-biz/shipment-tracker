@@ -44,7 +44,7 @@ interface SaveProfileRequest {
   logoData: string & MaxLen<400000>;
   bankAccounts: BankAccountInput[] & MaxLen<10>;
   defaultDueDays: number & Min<0> & Max<365>;
-  footerNote: string & MaxLen<1000>;
+  footerNote: string & MaxLen<4000>; // bytes; the service counts the characters
 }
 
 export const invoiceProfileSave = api(

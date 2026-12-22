@@ -1,5 +1,6 @@
 import { isUuid } from "../../../lib/uuid";
 import { userNames } from "../../../lib/userNames";
+import { withSuperadminNames } from "../../../lib/superadminNames";
 import type { CustomsClearedBy } from "../interfaces/interfaces";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 
@@ -17,5 +18,5 @@ export async function customsClearedBy(companyId: string, shipmentId: string): P
   if (!isUuid(shipmentId)) return NOBODY;
   const [last] = await shipmentAuditRepository.latestByShipmentIds(companyId, [{ fields: ["customsStatus"], shipmentIds: [shipmentId] }]);
   if (!last || last.newValue !== CUSTOMS_CLEARED) return NOBODY;
-  return { name: (await userNames()).get(last.userId) ?? "", at: last.changedAt.toISOString() };
+  return { name: (await withSuperadminNames(await userNames(), [last.userId])).get(last.userId) ?? "", at: last.changedAt.toISOString() };
 }

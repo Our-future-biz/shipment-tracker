@@ -29,7 +29,7 @@ export const TariffViaFilter = ({ label, placeholder, noneLabel, offers, chosen,
         value={chosen.filter((v) => options.some((o) => o.value === v))}
         options={options}
         onChange={onChange}
-        className="min-w-[260px] max-w-full"
+        className="min-w-[min(260px,100%)] max-w-full"
       />
     </div>
   );

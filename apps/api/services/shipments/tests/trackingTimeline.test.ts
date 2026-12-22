@@ -282,6 +282,13 @@ describe("late, as attention", () => {
 });
 
 describe("the changes", () => {
+  it("names an air job's routing as its page does, a sea job's by vessel and port", () => {
+    const rows = [audit("vessel", "", "LH8400"), audit("pol", "", "PRG"), audit("pod", "", "ORD")];
+    const labels = (freightMode: string) => build({ shipment: shipment({ freightMode }), audit: rows }).changes.map((c) => c.label);
+    expect(labels("Air Freight")).toEqual(["Flight", "Airport of Departure", "Airport of Destination"]);
+    expect(labels("Sea Freight")).toEqual(["Vessel", "Port of Loading", "Port of Discharge"]);
+  });
+
   it("lists dates and routing, newest first, and leaves customs out", () => {
     const t = build({
       audit: [

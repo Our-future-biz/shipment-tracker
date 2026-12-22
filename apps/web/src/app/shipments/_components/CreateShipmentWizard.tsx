@@ -320,7 +320,7 @@ export const CreateShipmentWizard = ({
 
     const request: controllers.ShipmentCreateRequest = {
       ...baseRequest(),
-      ...quoteToCreateRequest(selectedQuote.quoteNumber, selectedQuote.data, exchange.rates),
+      ...quoteToCreateRequest(selectedQuote.quoteNumber, selectedQuote.data, exchange.rates, exchange),
       allowSecondShipment: (existing && another) || undefined,
     };
 
@@ -487,7 +487,7 @@ export const CreateShipmentWizard = ({
                     <QuoteStatusPill status={selectedQuote.status} />
                   </div>
                   <div className="grid grid-cols-2 gap-x-6 gap-y-2">
-                    {quotePreview(selectedQuote.data, exchange.rates).map((item) => (
+                    {quotePreview(selectedQuote.data, exchange.rates, exchange).map((item) => (
                       <div key={item.label}>
                         <div className={LABEL_TEXT}>{item.label}</div>
                         <div className="text-[13px] font-semibold text-slate-900">{item.value}</div>
