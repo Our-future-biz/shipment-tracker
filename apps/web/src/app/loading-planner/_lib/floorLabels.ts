@@ -31,6 +31,15 @@ interface Box {
   halfH: number;
 }
 
+/** The least height a number is read at, in px on the screen. */
+const LEAST_PX = 9;
+
+/** `least` for a drawing of `drawn` mm shown in a box `box` px wide and at most `highest` px high: the drawing is as large as the box takes whole. */
+export const leastLabelMm = (drawn: { width: number; height: number }, box: number, highest: number): number => LEAST_PX * Math.max(drawn.width / Math.max(box, 1), drawn.height / highest);
+
+// A number that does not find room at the least size is tried at these shares of it.
+const SMALLER = [1, 0.85, 0.7];
+
 // The width of one letter of the bold face, as a share of its size.
 const LETTER = 0.62;
 const overlap = (a: Box, b: Box) => Math.abs(a.x - b.x) < a.halfW + b.halfW && Math.abs(a.y - b.y) < a.halfH + b.halfH;
@@ -42,7 +51,8 @@ PLACES.sort((a, b) => Math.hypot(a.along, a.across) - Math.hypot(b.along, b.acro
 /**
  * The numbers of the pieces on a floor. Each is as large as its piece allows and moves off a mark
  * that would cover it. One too small to read (a pipe, a beam on its edge) is drawn `least` high over
- * its piece, where no other number and no mark is in its way; else it stays small.
+ * its piece, where no other number and no mark is in its way; where there is no room for that, a
+ * little smaller; else it stays as its piece allows.
  */
 export function floorLabels(pieces: readonly LabelPiece[], floorWidth: number, least: number, marks: readonly LabelMark[]): FloorLabel[] {
   const blocked: Box[] = marks.map((m) => ({ x: m.x, y: m.y, halfW: m.r, halfH: m.r }));
@@ -62,12 +72,19 @@ export function floorLabels(pieces: readonly LabelPiece[], floorWidth: number, l
     return { box, label: { x: box.x, y: box.y, size, over: false } };
   });
   // The enlarged ones after the others, so that none covers a number that is readable where it stands.
-  const taken = [...blocked, ...labels.filter((l) => l.label.size >= least).map((l) => l.box)];
+  // Nor one that is nearly so, which may find no room to grow.
+  const readable = labels.map((l) => (l.label.size >= least * SMALLER[SMALLER.length - 1]! ? l.box : null));
+  const enlarged: Box[] = [];
   return labels.map(({ label }, index) => {
     if (label.size >= least) return label;
-    const box = PLACES.map((place) => boxAt(pieces[index]!, least, place)).find((b) => !taken.some((t) => overlap(b, t)));
-    if (!box) return label;
-    taken.push(box);
-    return { x: box.x, y: box.y, size: least, over: true };
+    const taken = [...blocked, ...readable.filter((box, other) => box !== null && other !== index), ...enlarged] as Box[];
+    for (const size of SMALLER.map((share) => share * least).filter((s) => s > label.size)) {
+      const box = PLACES.map((place) => boxAt(pieces[index]!, size, place)).find((b) => !taken.some((t) => overlap(b, t)));
+      if (!box) continue;
+      enlarged.push(box);
+      readable[index] = null;
+      return { x: box.x, y: box.y, size, over: true };
+    }
+    return label;
   });
 }

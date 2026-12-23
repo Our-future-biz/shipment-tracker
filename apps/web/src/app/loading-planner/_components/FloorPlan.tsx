@@ -1,5 +1,6 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import { balanceOf } from "../_lib/balance";
-import { floorLabels } from "../_lib/floorLabels";
+import { floorLabels, leastLabelMm } from "../_lib/floorLabels";
 import { hasDoors } from "../_lib/loadStats";
 import type { ContainerLoad } from "../_lib/plan";
 import { placeLabel, placesOf, placeTitle } from "../_lib/stuffing";
@@ -12,12 +13,32 @@ interface FloorPlanProps {
   numberOf: (lineId: string) => number;
 }
 
+// The highest the drawing is shown, in px: max-h-[280px] below.
+const HIGHEST_PX = 280;
+
+/** How wide an element is on the screen, in px, as it changes; `before` until it is drawn. */
+function useWidth(before: number) {
+  const ref = useRef<SVGSVGElement>(null);
+  const [width, setWidth] = useState(before);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const measure = () => setWidth(element.getBoundingClientRect().width || before);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, [before]);
+  return { ref, width };
+}
+
 // The floor of one container seen from above, to scale: the front wall on the left, the doors on
 // the right. Every piece standing on the floor carries the number of its cargo line (colour only
 // helps) and of what stands on it, bottom up, as the PDF has it (placeLabel): "3 ×2" for two of
 // line 3, "1/2" for a piece of line 2 on one of line 1. Cargo overhanging a flat rack is drawn
 // beyond the frame. The cross marks the middle of the floor, the dot the centre of gravity.
 export function FloorPlan({ load, fillOf, numberOf }: FloorPlanProps) {
+  const { ref, width } = useWidth(600);
   const { container, pieces } = load;
   const onFloor = pieces.filter((piece) => piece.y === 0);
   const places = placesOf(load);
@@ -37,11 +58,11 @@ export function FloorPlan({ load, fillOf, numberOf }: FloorPlanProps) {
     const layers = places.get(`${piece.x}|${piece.z}`) ?? [];
     return { piece, text: placeLabel(layers, numberOf), title: placeTitle(layers, numberOf) };
   });
-  // The least size of a number is about 7 px where the drawing is 600 px wide.
+  // The least size of a number is one that can be read on the screen it is on: larger in the drawing on a phone.
   const labels = floorLabels(
     drawn.map(({ piece, text }) => ({ x: piece.z, y: piece.x, length: piece.length, width: piece.width, text })),
     container.internalW,
-    container.internalL * 0.012,
+    leastLabelMm({ width: maxZ - minZ, height: maxX - minX }, width, HIGHEST_PX),
     [
       { x: container.internalL / 2, y: container.internalW / 2, r: mark },
       { x: balance.cogZ, y: balance.cogX, r: mark * 0.45 },
@@ -50,6 +71,7 @@ export function FloorPlan({ load, fillOf, numberOf }: FloorPlanProps) {
 
   return (
     <svg
+      ref={ref}
       viewBox={`${minZ} ${minX} ${maxZ - minZ} ${maxX - minX}`}
       className="block w-full h-auto max-h-[280px]"
       role="img"

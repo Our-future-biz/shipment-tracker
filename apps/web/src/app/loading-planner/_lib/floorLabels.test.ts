@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { floorLabels, type LabelPiece } from "./floorLabels";
+import { floorLabels, leastLabelMm, type LabelPiece } from "./floorLabels";
 
 const piece = (x: number, y: number, length: number, width: number, text = "1"): LabelPiece => ({ x, y, length, width, text });
 
@@ -17,6 +17,25 @@ describe("floorLabels", () => {
 
   it("draws the number of a thin piece large enough to read", () => {
     expect(floorLabels([piece(0, 0, 5000, 50, "3")], 2352, 145, [])).toEqual([{ x: 2500, y: 25, size: 145, over: true }]);
+  });
+
+  it("makes the number of a thin piece 9 px high on a phone and on a computer (LP30-1790)", () => {
+    const drawn = { width: 6300, height: 2470 };
+    for (const box of [300, 600, 1200]) {
+      const mmPerPx = Math.max(drawn.width / box, drawn.height / 280);
+      const [rod] = floorLabels([piece(0, 0, 5000, 50), piece(0, 50, 1200, 800, "2")], 2352, leastLabelMm(drawn, box, 280), []);
+      expect(rod!.size / mmPerPx).toBeCloseTo(9);
+    }
+  });
+
+  it("draws a number a little smaller where the least size finds no room, and never over a readable one", () => {
+    const beside = Array.from({ length: 4 }, (_, i) => piece(i * 1200, 50, 1200, 800, "2"));
+    const labels = floorLabels([piece(0, 0, 5000, 50), ...beside], 2352, 400, []);
+    expect(labels[0]!.size).toBeGreaterThanOrEqual(0.7 * 400);
+    for (const other of labels.slice(1)) {
+      const apart = Math.abs(labels[0]!.x - other.x) >= 0.31 * (labels[0]!.size + other.size) - 1e-6 || Math.abs(labels[0]!.y - other.y) >= (labels[0]!.size + other.size) / 2 - 1e-6;
+      expect(apart).toBe(true);
+    }
   });
 
   it("keeps the enlarged numbers of thin pieces side by side apart", () => {

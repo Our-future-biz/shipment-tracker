@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { balanceOf } from "./balance";
 import { DEFAULT_RULES } from "./containers";
 import { findSpot, newFloor, occupy } from "./floor";
-import type { CargoLine } from "./gauge";
+import { gaugeCheckOf, isOog, type CargoLine } from "./gauge";
 import { pinnedWords, pinPlaceWords } from "./dangerous";
 import { pinsNotKept, planLoad, type ContainerLoad } from "./plan";
 
@@ -153,6 +153,78 @@ describe("pins (Council Outlay 14, P8)", () => {
     const two = planLoad([pallets("b", 3, { pinBox: 5 }), pallets("a", 3, { pinBox: 2 })], ["20dc"], DEFAULT_RULES);
     expect(two.loads.map((load) => load.pinBox)).toEqual([2, 5]);
     expect(pinPlaceWords(two, 5)).toBe(" (#2 of the plan)");
+  });
+});
+
+describe("a load with pinned cargo is balanced where its pins allow it (system-30 mock tests)", () => {
+  const cabinet = line("cabinet", 3000, 1000, 2000, 2000, 1, { pinEnd: "doors" });
+  const cubes = (colli: number) => line("cube", 2000, 1200, 1000, 6000, colli, { pinEnd: "front" });
+  const apart = (load: ContainerLoad) =>
+    load.pieces.every((a, i) => load.pieces.slice(i + 1).every((b) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.z + a.length <= b.z || b.z + b.length <= a.z));
+
+  it.each([2, 3])("keeps both pins on a flat rack and balances it: a cabinet at the right end, %i cubes at the left (LP30-1630)", (colli) => {
+    const plan = planLoad([cabinet, cubes(colli)], ["20fr"], DEFAULT_RULES);
+    expect(plan.notLoaded).toEqual([]);
+    expect(plan.pinNotes).toBeUndefined();
+    expect(plan.loads).toHaveLength(1);
+    const [rack] = plan.loads;
+    expect(balanceOf(rack!.pieces, rack!.container).ok).toBe(true);
+    expect(apart(rack!)).toBe(true);
+    for (const p of rack!.pieces) {
+      expect(p.x >= 0 && p.z >= 0 && p.x + p.width <= rack!.container.internalW && p.z + p.length <= rack!.container.internalL).toBe(true);
+    }
+  });
+
+  it("gives the same plan for the same cargo every time", () => {
+    const cargo = [cubes(3), cabinet, pallets("pallet", 4)];
+    expect(planLoad(cargo, ["40fr"], DEFAULT_RULES)).toEqual(planLoad(cargo, ["40fr"], DEFAULT_RULES));
+  });
+
+  it("keeps the pin where no balanced layout keeps it, and stays as near the middle as the pin allows (LP30-1627)", () => {
+    // Six crates before a machine at the doors take 7,200 mm at least; beside it a crate would push the machine to a side wall.
+    const plan = planLoad([line("crate", 2000, 1200, 1000, 100, 6), line("machine", 2000, 1000, 1000, 6000, 1, { pinEnd: "doors" })], undefined, DEFAULT_RULES);
+    expect(plan.pinNotes).toBeUndefined();
+    const [load] = plan.loads;
+    expect(load!.container.id).toBe("40dc");
+    expect(Math.round(balanceOf(load!.pieces, load!.container).cogZ - load!.container.internalL / 2)).toBe(1311);
+  });
+});
+
+describe("a load without pins that came out of balance is looked at once more", () => {
+  const rods = line("rod", 11000, 50, 50, 20, 5);
+
+  it("balances pallets beside long rods, with every piece on the floor and none in another's place", () => {
+    const plan = planLoad([rods, pallets("pallet", 14)], ["40dc"], DEFAULT_RULES);
+    expect(plan.notLoaded).toEqual([]);
+    expect(plan.loads).toHaveLength(1);
+    const { pieces, container } = plan.loads[0]!;
+    expect(pieces).toHaveLength(19);
+    expect(balanceOf(pieces, container).ok).toBe(true);
+    pieces.forEach((a, i) => {
+      expect(a.x >= 0 && a.z >= 0 && a.x + a.width <= container.internalW && a.z + a.length <= container.internalL).toBe(true);
+      for (const b of pieces.slice(i + 1)) expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.z + a.length <= b.z || b.z + b.length <= a.z).toBe(true);
+    });
+  });
+
+  it("does so for a load of more than 60 places on the floor too", () => {
+    const plan = planLoad([rods, line("carton", 600, 400, 400, 60, 60)], ["40dc"], DEFAULT_RULES);
+    expect(plan.loads.map((load) => load.pieces.length)).toEqual([65]);
+    expect(balanceOf(plan.loads[0]!.pieces, plan.loads[0]!.container).ok).toBe(true);
+  });
+
+  it("never puts a load in gauge out of gauge to balance it", () => {
+    // Balanced soonest with a machine turned the other way, which stands out over the flat rack.
+    const plan = planLoad([line("crate", 900, 830, 1170, 76, 7, { stackable: true, pinEnd: "front" }), line("machine", 3640, 2340, 1700, 10145, 2, { pinEnd: "front" })], ["40fr"], DEFAULT_RULES);
+    expect(plan.notLoaded).toEqual([]);
+    expect(plan.loads).toHaveLength(1);
+    expect(isOog(gaugeCheckOf(plan.loads[0]!)!)).toBe(false);
+    expect(balanceOf(plan.loads[0]!.pieces, plan.loads[0]!.container).ok).toBe(true);
+  });
+
+  it("leaves a load as it is where no layout balances it: two short heavy blocks beside a long one (LP30-1585)", () => {
+    const plan = planLoad([line("long", 5000, 1100, 2000, 7000, 1), line("short", 1200, 1100, 1000, 9000, 2)], ["20dc"], DEFAULT_RULES);
+    const { pieces, container } = plan.loads[0]!;
+    expect(Math.abs(Math.round(balanceOf(pieces, container).cogX - container.internalW / 2))).toBe(166);
   });
 });
 

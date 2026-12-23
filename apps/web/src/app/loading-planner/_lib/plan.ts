@@ -1,6 +1,7 @@
 import { balanceOf, beddingNeeded, centreLoad, floorOverloads, loadBedding, notBeddable, stackCorner, type Rest } from "./balance";
 import { addKg, BEDDING_END_MM, BEDDING_FACTOR, containersWith, GROUP_LABEL, GROUP_ORDER, maxCargoKg, maxPieceKg, maxWeightOn, maxWeightWithBedding, tonnesPerMetre, usableLength, type ContainerGroup, type ContainerSpec, type PlanRules } from "./containers";
 import { comesFirst, findSpot, freeSpots, isFree, mirroredSlots, newFloor, occupy, PLACE_RULES, twoColumns, type ColumnKind, type ColumnSlot, type Floor, type PlaceRule, type PlaceSpot, type Slot, type Spot } from "./floor";
+import { rearranged } from "./rearrange";
 import { fitIn, gaugeCheckOf, isOog, type CargoLine, type Footprint } from "./gauge";
 import { checkOog, hasGauge, openTopTakes } from "@/lib/oogGauge";
 
@@ -1307,9 +1308,47 @@ export function planLoad(lines: CargoLine[], nominated?: string[], rules?: PlanR
   const special = byTable.loads.some((load) => load.container.group !== "standard");
   const byMm = special ? beddedLess(planned, { byTable: false, wider: false }) : byTable;
   const first = isBetter(byTable, byMm) ? byTable : byMm;
-  if (lines.length * sum(lines.map((line) => line.colli)) > MOST_TO_WIDEN || !mayBeBetter(first)) return first;
+  if (lines.length * sum(lines.map((line) => line.colli)) > MOST_TO_WIDEN || !mayBeBetter(first)) return withLoadsRearranged(first, lines);
   const more = beddedLess(planned, { byTable: true, wider: true });
-  return isBetter(more, first) ? more : first;
+  return withLoadsRearranged(isBetter(more, first) ? more : first, lines);
+}
+
+/** The most loads of a plan that are looked at once more in full (withLoadsRearranged). */
+const LOADS_LOOKED_AT_IN_FULL = 3;
+
+/**
+ * The plan with a second look at each load that is out of balance or lost a pin to an end
+ * (rearranged), never more out of gauge for it. Every other load, and what is in which container,
+ * stays as planned.
+ */
+function withLoadsRearranged(plan: LoadPlan, lines: readonly CargoLine[]): LoadPlan {
+  const lineOf = new Map(lines.map((line) => [line.id, line]));
+  // Containers loaded alike are looked at once: a large cargo fills many so.
+  const keyOf = (load: ContainerLoad) => `${load.container.id}|${load.pieces.map((p) => `${p.lineId},${p.x},${p.y},${p.z},${p.length}`).join("|")}`;
+  const toLookAt = new Map<string, ContainerLoad>();
+  for (const load of plan.loads) {
+    if (!balanceOf(load.pieces, load.container).ok || piecesNotKept(load.pieces, lineOf).length > 0) toLookAt.set(keyOf(load), load);
+  }
+  if (toLookAt.size === 0) return plan;
+  // With many to look at, each gets a smaller share of the time: a plan is made while the cargo is typed.
+  const share = Math.min(1, LOADS_LOOKED_AT_IN_FULL / toLookAt.size);
+  const lookAt = (load: ContainerLoad): PlacedPiece[] | null => {
+    // A piece turned the other way may stand out where it did not: no layout is worth more out of gauge.
+    const out = gaugeOf([load]);
+    const noMoreOut = (pieces: PlacedPiece[]) => gaugeOf([{ container: load.container, pieces }]).every((value, index) => value <= out[index]!);
+    return rearranged(load.pieces, load.container, (id) => endRank(lineOf.get(id)!), (id) => waysOf(load.container, lineOf.get(id)!), noMoreOut, share);
+  };
+  const found = new Map([...toLookAt].map(([key, load]) => [key, lookAt(load)]));
+  let changed = false;
+  const loads = plan.loads.map((load) => {
+    const pieces = found.get(keyOf(load));
+    if (!pieces) return load;
+    changed = true;
+    return { ...load, pieces: pieces.map((piece) => ({ ...piece })) };
+  });
+  if (!changed) return plan;
+  const pinNotes = pinsNotKept(loads, lines);
+  return { loads, notLoaded: plan.notLoaded, ...(pinNotes.length > 0 ? { pinNotes } : {}) };
 }
 
 /** The plan `planned` makes, looked for `as` said, and where it asks for bedding the one that asks for less at no cost (see planLoad). */

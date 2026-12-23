@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { floorHolds, floorOverloads, stackCorner } from "./balance";
 import { CONTAINERS, DEFAULT_RULES, maxCargoKg, maxWeightWithBedding, passHeight, passWidth, usableLength, type PlanRules } from "./containers";
 import type { CargoLine } from "./gauge";
@@ -166,6 +166,9 @@ function* seededPlans(extras: Extras): Generator<{ cargo: CargoLine[]; nominated
   }
 }
 
+// Thousands of plans in a row: a pause after each test lets the runner hear from this file, or it gives up on it after a minute.
+afterEach(() => new Promise<void>((done) => setTimeout(done, 0)));
+
 describe("every plan", () => {
   it.each(VARIANTS)("keeps every piece, in its own space, within the container's limits: %s", (_, extras) => {
     const problems: string[] = [];
@@ -210,7 +213,8 @@ describe("cargo that needs no bedding", () => {
   // a few of those light plans were off-centre and are now balanced. And once more when the planner
   // began to try more ways of loading and kept one only where it needs fewer or shorter containers,
   // loads more, keeps more pins or is less out of gauge or balance, and to stand a stacked piece in
-  // the middle of the one under it (mock run LP30, faults 35 to 39, 42 to 44, 47, 55, 56 and 58).
+  // the middle of the one under it (mock run LP30, faults 35 to 39, 42 to 44, 47, 55, 56 and 58). And once more
+  // when a load still out of balance began to be looked at again (rearrange.ts): loads in balance stay as they were.
   it("is planned exactly as the recorded plans: bedding moves none of its pieces", () => {
     const fingerprints = VARIANTS.map(([, extras]) => {
       const figures: unknown[] = [];
@@ -222,10 +226,10 @@ describe("cargo that needs no bedding", () => {
       return [figures.length, fingerprint(figures)];
     });
     expect(fingerprints).toEqual([
-      [400, "e919b793"],
-      [400, "44b9e331"],
-      [400, "551b515e"],
-      [400, "108ad681"],
+      [400, "7be4cabf"],
+      [400, "fd85d4a6"],
+      [400, "44f8df71"],
+      [400, "18f3e005"],
     ]);
   });
 });
