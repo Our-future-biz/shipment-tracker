@@ -1,10 +1,92 @@
+import log from "encore.dev/log";
+import { fx } from "~encore/clients";
 import { billingSettingsRepository } from "../repositories/billingSettings.repository";
+import { invoiceRepository } from "../repositories/invoice.repository";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import { sellingCostRepository } from "../repositories/sellingCost.repository";
-import { jobCostTotals } from "../lib/jobCostTotals";
-import type { JobCostInput, ShipmentCostTotals } from "../interfaces/interfaces";
+import { jobCostTotals, type CzkRates } from "../lib/jobCostTotals";
+import type { CustomerJobInput, JobCostInput, ShipmentCostTotals } from "../interfaces/interfaces";
+
+/** The rows of each shipment. */
+function byShipment<T extends { shipmentId: string }>(rows: T[]): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const r of rows) {
+    const of = out.get(r.shipmentId);
+    if (of) of.push(r);
+    else out.set(r.shipmentId, [r]);
+  }
+  return out;
+}
 
 class JobCostTotalsService {
+  /**
+   * Many customers' jobs at once, each in its customer's currency, for the Customer Database list: the same totals
+   * as forJobs. READ ONLY: the rates are asked of fx's read that fixes none (looking at the list must not fix the
+   * rates of every job), and only of the jobs that need one. A job fx cannot value has no totals; so has every job
+   * that needs a rate when fx does not answer.
+   */
+  async forCustomerJobs(companyId: string, jobs: CustomerJobInput[]): Promise<ShipmentCostTotals[]> {
+    const ids = [...new Set(jobs.map((j) => j.shipmentId))];
+    const [buys, sells, billing] = await Promise.all([
+      invoiceCostRepository.listByShipmentIds(companyId, ids),
+      sellingCostRepository.listByShipmentIds(companyId, ids),
+      billingSettingsRepository.currenciesOf(companyId, ids),
+    ]);
+    const buysOf = byShipment(buys);
+    const sellsOf = byShipment(sells);
+    const billingOf = new Map(billing.map((b) => [b.shipmentId, b.billingCurrency]));
+    const currencies = new Set<string>();
+    const foreign = jobs.filter((job) => {
+      const used = [
+        job.currency,
+        billingOf.get(job.shipmentId),
+        ...(buysOf.get(job.shipmentId) ?? []).flatMap((r) => [r.estCurrency, r.realCurrency]),
+        ...(sellsOf.get(job.shipmentId) ?? []).map((r) => r.currency),
+      ].filter((c): c is string => !!c && c !== "CZK");
+      for (const c of used) currencies.add(c);
+      return used.length > 0;
+    });
+    const rates = await this.readRates(companyId, foreign, [...currencies]);
+    return jobs.map((job) => ({
+      shipmentId: job.shipmentId,
+      ...jobCostTotals(
+        buysOf.get(job.shipmentId) ?? [],
+        sellsOf.get(job.shipmentId) ?? [],
+        billingOf.get(job.shipmentId) || "CZK",
+        rates.get(job.shipmentId) ?? {},
+        job.currency,
+      ),
+    }));
+  }
+
+  /** The rates of these jobs as their Costs Breakdown shows them, fixing none; a job that could not be read is left out. */
+  private async readRates(companyId: string, jobs: CustomerJobInput[], currencies: string[]): Promise<Map<string, CzkRates>> {
+    if (!jobs.length) return new Map();
+    // An open invoice holds the job's fixed rates where they are.
+    const billed = await invoiceRepository.billedShipmentIds(jobs.map((j) => j.shipmentId), companyId);
+    try {
+      const read = await fx._internalFxJobRatesRead({
+        jobs: jobs.map((j) => ({
+          shipmentId: j.shipmentId,
+          dates: {
+            tradeDirection: j.tradeDirection,
+            estimatedArrival: j.estimatedArrival,
+            estimatedDeparture: j.estimatedDeparture,
+            actualArrival: j.actualArrival,
+            actualDeparture: j.actualDeparture,
+          },
+          invoiced: billed.has(j.shipmentId),
+        })),
+        currencies,
+      });
+      if (read.unreadable.length) log.warn("customer list money: job rates not readable", { count: read.unreadable.length });
+      return new Map(read.jobs.map((j) => [j.shipmentId, Object.fromEntries(j.rates.map((r) => [r.currency, r.rate]))]));
+    } catch (err) {
+      log.warn(err, "customer list money: job rates not readable", { count: jobs.length });
+      return new Map();
+    }
+  }
+
   /** Each job's revenue, cost and profit (see lib/jobCostTotals), read in three queries for all of them. */
   async forJobs(companyId: string, jobs: JobCostInput[], currency: string): Promise<ShipmentCostTotals[]> {
     const ids = [...new Set(jobs.map((j) => j.shipmentId))];

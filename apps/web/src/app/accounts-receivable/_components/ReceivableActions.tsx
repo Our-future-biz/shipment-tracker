@@ -7,7 +7,7 @@ import { BankOutlined, CalendarOutlined, CheckCircleOutlined, DollarOutlined, Ed
 import type { useReceivableActions, ReceivableDetail } from "@/hooks/useReceivables";
 import { REMINDER_LEVEL_LABEL } from "@/lib/accountsReceivable";
 import { apiErrorMessage, type interfaces } from "@/lib/api";
-import { addDays, formatDate } from "@/lib/date";
+import { addDays, formatDate, SHORT_DATE_FORMATS } from "@/lib/date";
 import { MAILTO_LINK_TARGET, mailtoLink } from "@/lib/mailto";
 import { parseMoney, round2 } from "@/lib/money";
 import { useToast } from "@/lib/toast";
@@ -366,7 +366,7 @@ function PromiseForm({ today, canAct, saving, onSave, onCancel }: { today: strin
       <label className="flex flex-col">
         <span className={`${LABEL_TEXT} mb-1`}>Promised to pay by</span>
         <DatePicker
-          format="D.M.YYYY"
+          format={SHORT_DATE_FORMATS}
           value={promisedOn ? dayjs(promisedOn) : null}
           onChange={(d) => setPromisedOn(d ? d.format("YYYY-MM-DD") : "")}
           minDate={dayjs(today)}

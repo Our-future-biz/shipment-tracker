@@ -32,7 +32,7 @@ export function PartyContactField({ label, value, contactId, customerId, onChang
   const justSelected = useRef(false);
 
   // Loaded only once the field is being edited ("" keeps the query off).
-  const { contacts } = useCustomerContacts(editing && customerId ? customerId : "");
+  const { contacts, loadError } = useCustomerContacts(editing && customerId ? customerId : "");
 
   // Main contact first, then the rest in the order the CRM returns them.
   const options = [...contacts]
@@ -90,7 +90,7 @@ export function PartyContactField({ label, value, contactId, customerId, onChang
             }
             placeholder={customerId ? "Pick a saved contact or type one…" : "Type a contact…"}
             notFoundContent={
-              customerId ? "No contacts saved for this customer" : "Link this party to a customer to see its contacts"
+              loadError ? `Could not load the contacts - ${loadError}.` : customerId ? "No contacts saved for this customer" : "Link this party to a customer to see its contacts"
             }
             onChange={(v) => setDraft(v ?? "")}
             onSelect={(v, option) => {

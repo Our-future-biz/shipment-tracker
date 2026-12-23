@@ -142,6 +142,8 @@ describe("VAT-register block", () => {
       "The invoice's bank account is not one of the haulier's published accounts",
     ]);
     expect(all[3]!.fix).toMatch(/Published bank accounts/);
+    // The VAT details and accounts are read-only on the haulier page: each points to where they can be changed.
+    for (const b of all.slice(1)) expect(b.fix).toMatch(/Finance tab in the Customer Database/);
   });
 
   it("pays a Czech VAT payer only into a Czech account, and leaves the account rules out for a haulier abroad (Owl Council 3, C6)", () => {
@@ -164,7 +166,7 @@ describe("VAT-register block", () => {
     for (const party of [german, { dic: "", country: "CZ" }]) {
       const redirected = vatBlockers({ ...ok, bankAccounts: [] }, "DE89370400440532013000", party);
       expect(redirected.map((b) => b.problem)).toEqual(["The invoice's bank account is not one of the haulier's bank accounts on file"]);
-      expect(redirected[0]!.fix).toMatch(/a manager then adds it/);
+      expect(redirected[0]!.fix).toMatch(/a manager then adds it on the haulier's Finance tab in the Customer Database/);
     }
     // A Czech company that is no VAT payer (no VAT id), paid into its account on file: "published" is not asked of it.
     // (Changed for S7-01: with no account on file this used to pass.)
@@ -194,7 +196,7 @@ describe("approve / reject", () => {
 
 describe("paymentState (Council Outlay 7, step 6b)", () => {
   it("lets a manager note an approved invoice as paid, and take a payment back; nobody pays an invoice not approved", () => {
-    const paid = { paidOn: "2026-10-20", byName: "Jana", at: "2026-10-20T09:00:00Z", bank: null };
+    const paid = { paidOn: "2026-10-20", byName: "Jana", at: "2026-10-20T09:00:00Z", bank: null, reason: null };
     expect(paymentState({ status: "APPROVED", payment: null }, true)).toEqual({ pay: null, unpay: "Not paid" });
     expect(paymentState({ status: "APPROVED", payment: null }, false).pay).toMatch(/Only a manager/);
     expect(paymentState({ status: "APPROVED", payment: paid }, true)).toEqual({ pay: "Already paid", unpay: null });

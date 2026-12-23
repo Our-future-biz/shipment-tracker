@@ -55,6 +55,7 @@ import type {
   AdrPackingGroup,
   SearchShipmentsResponse,
   SearchContainersResponse,
+  CustomerJob,
 } from "../interfaces/interfaces";
 import { mainSearchNumber } from "../../../lib/mainSearch";
 import { iso } from "../../../lib/db/serialize";
@@ -2471,6 +2472,11 @@ class ShipmentService {
     const line = overrideLine(kind, override);
     await shipmentAuditRepository.create({ companyId, shipmentId, userId, field: "paymentOverride", oldValue: null, newValue: line }, tx);
     await shipmentTrackingEventRepository.add({ companyId, shipmentId, kind: "note", occurredOn: businessDay(new Date()), source: "user", recordedById: userId, note: line }, tx);
+  }
+
+  /** The company's live jobs linked to a customer, not Cancelled, with the dates that choose their rates. */
+  async customerJobs(companyId: string): Promise<CustomerJob[]> {
+    return shipmentRepository.customerJobs(companyId);
   }
 
   /** The customer's open jobs - live, not Cancelled - newest first, at most MAX_OPEN_JOBS (`capped` when there are more). */

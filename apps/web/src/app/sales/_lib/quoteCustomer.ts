@@ -199,6 +199,24 @@ export function followStoredCustomer<T extends Partial<SalesQuoteData>>(draft: T
   return next as T;
 }
 
+/** Why a contact picked from a list read before it was deleted is not put on the quote (the server's own words). */
+export const CONTACT_GONE = "The contact person is not a contact of this customer";
+
+/**
+ * What becomes of the draft's contact person whose record is gone. The person the quote was stored
+ * with stays as typed text; one the user picked since is not taken (`refused`): the person stored
+ * comes back - or nobody, when the customer was changed with it.
+ */
+export function withoutGoneContact(draft: Partial<SalesQuoteData>, stored: Partial<SalesQuoteData>): { patch: Partial<SalesQuoteData>; refused: boolean } {
+  const sameCustomer = unitValue(draft, "customerId") === unitValue(stored, "customerId");
+  if (sameCustomer && unitValue(draft, "customerContactId") === unitValue(stored, "customerContactId")) return { patch: { customerContactId: null }, refused: false };
+  const from = sameCustomer ? stored : NO_CUSTOMER;
+  return {
+    patch: { customerContactId: from.customerContactId || null, customerContact: from.customerContact, customerEmail: from.customerEmail, customerPhone: from.customerPhone },
+    refused: true,
+  };
+}
+
 /**
  * What a quote's copies of its customer and contact person lack of the Customer Database as it is
  * now: the linked customer's name and account type, and the linked contact's name, e-mail and

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiErrorMessage } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { customerContactsKey } from "@/hooks/useQuoteCustomerFields";
 import { refreshShipmentCopies } from "@/hooks/useShipments";
@@ -51,7 +51,11 @@ export const useCustomerContacts = (customerId: string) => {
   const updateMutation = useMutation({
     mutationFn: ({ id, params }: { id: string; params: Omit<controllers.ContactUpdateRequest, "customerId"> }) =>
       api.customers.contactUpdate(id, { ...params, customerId }),
-    onSuccess: () => {
+    onSuccess: ({ contact }) => {
+      // Shown as saved at once: the next edit is compared with what the server has. One main contact only.
+      queryClient.setQueryData<controllers.ContactListResponse>(key, (old) =>
+        old && { ...old, data: old.data.map((c) => (c.id === contact.id ? contact : contact.isMain ? { ...c, isMain: false } : c)) },
+      );
       refreshShipmentCopies(queryClient);
       refreshQuoteCopies(queryClient);
       return invalidate();
@@ -67,6 +71,9 @@ export const useCustomerContacts = (customerId: string) => {
     contacts: query.data?.data ?? [],
     isLoading: query.isLoading,
     isError: query.isError,
+    /** Why the contacts could not be read, while none are known. */
+    loadError: query.isLoadingError ? apiErrorMessage(query.error) : null,
+    reload: () => void query.refetch(),
     createContact: createMutation.mutateAsync,
     updateContact: updateMutation.mutateAsync,
     deleteContact: deleteMutation.mutateAsync,

@@ -166,7 +166,7 @@ describe("customer addresses", () => {
   it("makes an address the billing address through the write that moves Billing, and reports one that is gone", async () => {
     addresses.moveBilling.mockResolvedValueOnce(row({ types: ["Billing", "Pickup"] }));
     const item = await customerAddressService.makeBilling("a1", COMPANY);
-    expect(addresses.moveBilling).toHaveBeenCalledWith("a1", COMPANY);
+    expect(addresses.moveBilling).toHaveBeenCalledWith("a1", COMPANY, undefined);
     expect(item.types).toEqual(["Billing", "Pickup"]);
     addresses.moveBilling.mockResolvedValueOnce(null);
     await expect(customerAddressService.makeBilling("gone", COMPANY)).rejects.toThrow("Address not found");
@@ -174,6 +174,34 @@ describe("customer addresses", () => {
 
   // Review of system-23: "Add to the Registered address" sent the whole list as the page last read it, so a
   // Billing moved to the address meanwhile ("Use for invoices" in another tab) was taken off it again.
+  it("is not made the billing address over a colleague's choice", async () => {
+    const asks = (billingId: string) =>
+      addresses.moveBilling.mockImplementationOnce(async (_id: string, _company: string, check?: (id: string) => void) => {
+        check?.(billingId);
+        return row({ types: ["Billing"] });
+      });
+    asks("a3");
+    await expect(customerAddressService.makeBilling("a1", COMPANY, "a2")).rejects.toThrow("Someone else changed the billing address meanwhile: reload the page and make your change again");
+    asks("a2");
+    await expect(customerAddressService.makeBilling("a1", COMPANY, "a2")).resolves.toMatchObject({ types: ["Billing"] });
+  });
+
+  it("is not saved over a colleague's change, judged on the row as it is locked", async () => {
+    const shown = { types: ["Pickup" as const], label: "", street: "Průmyslová 5", city: "Kolín", postalCode: "280 02", country: "CZ" };
+    const locks = (over: Record<string, unknown>) =>
+      addresses.updateWithSeat.mockImplementationOnce(async (_id: string, _company: string, change: (locked: unknown) => unknown) => row({ ...over, ...(change(row(over)) as object) }));
+    const sent = { ...shown, street: "Nová 1" };
+    locks({ city: "Kutná Hora" });
+    await expect(customerAddressService.update("a1", COMPANY, sent, "manager", shown)).rejects.toThrow("Someone else changed this address meanwhile: reload the page and make your change again");
+    locks({ types: ["Pickup", "Billing"] });
+    await expect(customerAddressService.update("a1", COMPANY, sent, "manager", shown)).rejects.toThrow("Someone else changed this address");
+    // Only its site or its time of change moved, or it is stored already as sent.
+    locks({ updatedAt: new Date() });
+    await expect(customerAddressService.update("a1", COMPANY, sent, "manager", shown)).resolves.toMatchObject({ street: "Nová 1" });
+    locks({ street: "Nová 1" });
+    await expect(customerAddressService.update("a1", COMPANY, sent, "manager", shown)).resolves.toMatchObject({ street: "Nová 1" });
+  });
+
   it("add types to the address as the write finds it, not as the page last read it", async () => {
     // The write hands the change the row it locked: meanwhile made [Registered, Billing].
     addresses.updateWithSeat.mockImplementationOnce(async (_id: string, _c: string, change: unknown) =>

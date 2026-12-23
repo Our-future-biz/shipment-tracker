@@ -4,8 +4,7 @@ import { Button, Form, Input, Modal, Select, Switch } from "antd";
 import type { ContactItem } from "@/hooks/useCustomerContacts";
 import type { interfaces } from "@/lib/api/client";
 import { CONTACT_ROLES } from "../../_lib/constants";
-import { czechPhoneRule } from "@/lib/phone";
-import { ContactPhoneInput, isPossiblePhone } from "./ContactPhoneInput";
+import { ContactPhoneInput, phoneRules } from "./ContactPhoneInput";
 import { HINT, MODAL_TITLE } from "@/styles/ui";
 
 export interface CustomerContactFormValues {
@@ -116,7 +115,7 @@ export function CustomerContactDialog({ open, contact, saving, onCancel, onSubmi
         <Form.Item
           name="phone"
           label="Phone"
-          rules={[czechPhoneRule, { validator: (_, value?: string) => (!value || isPossiblePhone(value) ? Promise.resolve() : Promise.reject(new Error("Enter a valid phone number"))) }]}
+          rules={phoneRules(initialValues.phone)}
         >
           <ContactPhoneInput onPressEnter={handleSubmit} defaultCountry={country} />
         </Form.Item>

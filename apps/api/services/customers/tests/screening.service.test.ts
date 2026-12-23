@@ -86,21 +86,26 @@ describe("a company's screening", () => {
   it("is read by another service by id, the unknown and the not-an-id left out", async () => {
     repo.lastOf.mockResolvedValue([{ id: "a0000000-0000-4000-8000-000000000001", companyName: "Acme", screeningResult: "clear", screenedAt: now }]);
     const parties = await screeningService.lastOf("co", ["A0000000-0000-4000-8000-000000000001", "a0000000-0000-4000-8000-000000000001", "nonsense"]);
-    expect(repo.lastOf).toHaveBeenCalledWith("co", ["a0000000-0000-4000-8000-000000000001"]);
+    expect(repo.lastOf).toHaveBeenCalledWith("co", ["a0000000-0000-4000-8000-000000000001"], false);
     expect(parties).toEqual([{ id: "a0000000-0000-4000-8000-000000000001", companyName: "Acme", result: "clear", screenedAt: now.toISOString() }]);
   });
 });
 
 describe("the companies that matched, read by a name typed by hand (Review money M2)", () => {
   const matched = [
-    { id: "c-ningbo", companyName: "  Ningbo   Tools Co ", screeningResult: "match", screenedAt: now },
-    { id: "c-other", companyName: "Other Matched Ltd", screeningResult: "possible_match", screenedAt: now },
+    { id: "c-ningbo", companyName: "  Ningbo   Tools Co ", formerNames: ["Shenzhen  Tools"], screeningResult: "match", screenedAt: now },
+    { id: "c-other", companyName: "Other Matched Ltd", formerNames: [], screeningResult: "possible_match", screenedAt: now },
   ];
 
   it("are those whose name reads as one of the names asked for - spaces and capitals aside, as a typed name is read", async () => {
     repo.matchedOf.mockResolvedValue(matched);
-    expect(await screeningService.matchedNamed("co", ["ningbo tools co", "nobody matched"])).toEqual([{ id: "c-ningbo", companyName: "  Ningbo   Tools Co ", result: "match", screenedAt: now.toISOString() }]);
+    expect(await screeningService.matchedNamed("co", ["ningbo tools co", "nobody matched"])).toEqual([{ id: "c-ningbo", companyName: "  Ningbo   Tools Co ", result: "match", screenedAt: now.toISOString(), nameKeys: ["ningbo tools co"] }]);
     expect(repo.matchedOf).toHaveBeenCalledWith("co");
+  });
+
+  it("are found by a name they had before they were renamed", async () => {
+    repo.matchedOf.mockResolvedValue(matched);
+    expect(await screeningService.matchedNamed("co", ["shenzhen tools"])).toMatchObject([{ id: "c-ningbo", nameKeys: ["shenzhen tools"] }]);
   });
 
   it("read nothing when no name is asked, and refuse more names than a call takes", async () => {

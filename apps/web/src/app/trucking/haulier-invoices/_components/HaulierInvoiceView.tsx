@@ -397,6 +397,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
             type="success"
             showIcon
             message={`${credit ? "Settled" : "Paid"} on ${formatDate(inv.payment.paidOn)}${inv.payment.byName ? `, noted by ${inv.payment.byName}` : ""}${inv.payment.at ? ` on ${businessDateTime(inv.payment.at)}` : ""}${inv.payment.bank ? ` · ${inv.payment.bank}` : ""}`}
+            description={inv.payment.reason ? `${credit ? "Settled" : "Paid"} all the same: “${inv.payment.reason}”` : undefined}
           />
         )}
 

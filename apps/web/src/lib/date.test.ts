@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { addDays, businessDateTime, businessDay, businessDayOf, businessMoment, businessTime } from "./date";
+import dayjs from "dayjs";
+import customParseFormat from "dayjs/plugin/customParseFormat";
+import { addDays, businessDateTime, businessDay, businessDayOf, businessMoment, businessTime, SHORT_DATE_FORMATS } from "./date";
+
+describe("SHORT_DATE_FORMATS", () => {
+  // antd's picker reads a typed day strictly, one format after the other.
+  const read = (typed: string) => SHORT_DATE_FORMATS.map((f) => dayjs(typed, f, true)).find((d) => d.isValid())?.format("YYYY-MM-DD");
+  it("reads a typed day with and without the zeros, and shows it without", () => {
+    dayjs.extend(customParseFormat);
+    expect(read("4.1.2027")).toBe("2027-01-04");
+    expect(read("04.01.2027")).toBe("2027-01-04");
+    expect(read("20.01.2027")).toBe("2027-01-20");
+    expect(SHORT_DATE_FORMATS[0]).toBe("D.M.YYYY");
+  });
+});
 
 describe("company-calendar dates and times (Prague)", () => {
   it("gives the Prague day of a moment, also just after midnight there", () => {

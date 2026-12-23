@@ -1,8 +1,10 @@
-import { and, asc, eq, inArray, isNotNull, isNull, like, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull, like, ne, notInArray, or, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import { invoiceCostTable, type InvoiceCostRecord, type NewInvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import { invoiceSellingCostTable } from "../schemas/invoiceSellingCost.schema";
 import { masterJobCostTable as t, type MasterJobCostRecord, type NewMasterJobCostRecord } from "../schemas/masterJobCost.schema";
+import { supplierInvoiceTable as si } from "../schemas/supplierInvoice.schema";
+import type { MasterJobOwedRow } from "../lib/supplierCosts";
 import {
   billedOutOfSync,
   masterJobRefPrefix,
@@ -33,6 +35,10 @@ type Reader = typeof db | Tx;
 
 const lineOf = (id: string, companyId: string, masterJobId: string) =>
   and(eq(t.id, id), eq(t.companyId, companyId), eq(t.masterJobId, masterJobId), isNull(t.deletedAt));
+
+/** Master job lines on a live supplier invoice still open, as Accounts Payable has it: neither refused nor paid. */
+const onOpenInvoice = (companyId: string) =>
+  and(eq(t.companyId, companyId), isNull(t.deletedAt), eq(si.companyId, companyId), isNull(si.deletedAt), ne(si.status, "refused"), isNull(si.paidOn));
 
 /** The live rows of a master job's shares in its shipments' Costs Breakdowns. */
 const liveSplitRows = (companyId: string, masterJobId: string) =>
@@ -102,6 +108,37 @@ class MasterJobCostRepository {
       .from(t)
       .where(and(eq(t.companyId, companyId), eq(t.masterJobId, masterJobId), isNull(t.deletedAt)))
       .orderBy(asc(t.sortOrder), asc(t.createdAt));
+  }
+
+  /** What we owe a supplier on master jobs: their lines on its open invoices (picked, or its haulier id). */
+  async openOfSupplier(companyId: string, supplierId: string): Promise<MasterJobOwedRow[]> {
+    return db
+      .select({
+        id: t.id,
+        masterJobId: t.masterJobId,
+        category: t.category,
+        description: t.description,
+        invoiceNumber: t.invoiceNumber,
+        realQty: t.realQty,
+        realAmount: t.realAmount,
+        realCurrency: t.realCurrency,
+        kind: si.kind,
+        dueDate: si.dueDate,
+        bookedAt: sql<Date>`coalesce(${si.receivedAt}, ${si.createdAt})`.mapWith(si.createdAt),
+      })
+      .from(t)
+      .innerJoin(si, eq(si.id, t.supplierInvoiceId))
+      .where(and(onOpenInvoice(companyId), or(eq(si.supplierCustomerId, supplierId), eq(si.haulierId, supplierId))));
+  }
+
+  /** The vendor texts of master job lines on an open invoice linked to no company, each with its line count. */
+  async openTypedVendors(companyId: string): Promise<{ vendor: string; lines: number }[]> {
+    return db
+      .select({ vendor: t.vendor, lines: count() })
+      .from(t)
+      .innerJoin(si, eq(si.id, t.supplierInvoiceId))
+      .where(and(onOpenInvoice(companyId), isNull(si.supplierCustomerId), isNull(si.haulierId), sql`btrim(${t.vendor}) <> ''`))
+      .groupBy(t.vendor);
   }
 
   async create(companyId: string, masterJobId: string, values: Partial<NewMasterJobCostRecord>): Promise<MasterJobCostRecord> {

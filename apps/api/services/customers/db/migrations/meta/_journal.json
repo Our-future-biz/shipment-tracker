@@ -15,6 +15,20 @@
       "when": 1797951620213,
       "tag": "0001_modern_luminals",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798012366336,
+      "tag": "0002_lazy_thor",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798012448015,
+      "tag": "0003_friendly_adam_destine",
+      "breakpoints": true
     }
   ]
 }

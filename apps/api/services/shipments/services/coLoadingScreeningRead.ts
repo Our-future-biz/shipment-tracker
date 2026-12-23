@@ -7,8 +7,8 @@ const SCREENING_AT_ONCE = 2000;
 
 /**
  * What the Customer Database says of these shipments' parties: the last screening of each company
- * they name, by id; and its companies that matched whose name reads as a name typed by hand on them,
- * by name key - a match of the name too (Review money M2, lib/coLoadingScreening typedNameScreening).
+ * they name, by id; and its companies that matched whose name, now or before a rename, reads as a name
+ * typed by hand on them, by name key - a match of the name too (Review money M2, lib/coLoadingScreening typedNameScreening). Deleted companies are read too.
  */
 export interface PartiesScreening {
   byId: Map<string, LastScreening>;
@@ -41,11 +41,11 @@ async function screeningsOf(ids: readonly string[], names: readonly string[], co
   try {
     for (let i = 0; i < Math.max(ids.length, names.length); i += SCREENING_AT_ONCE) {
       const nameKeys = names.slice(i, i + SCREENING_AT_ONCE);
-      const { parties: found, named } = await customers._internalScreeningOf({ customerIds: ids.slice(i, i + SCREENING_AT_ONCE), ...(nameKeys.length > 0 ? { nameKeys } : {}) });
+      const { parties: found, named } = await customers._internalScreeningOf({ customerIds: ids.slice(i, i + SCREENING_AT_ONCE), ...(nameKeys.length > 0 ? { nameKeys } : {}), withDeleted: true });
       for (const p of found) out.byId.set(p.id.toLowerCase(), p);
       for (const p of named ?? []) {
-        const key = nameKeyOf(p.companyName);
-        out.matchedByName.set(key, [...(out.matchedByName.get(key) ?? []), p]);
+        // By the name it has now, or one it had before it was renamed.
+        for (const key of p.nameKeys ?? [nameKeyOf(p.companyName)]) out.matchedByName.set(key, [...(out.matchedByName.get(key) ?? []), p]);
       }
     }
     return out;

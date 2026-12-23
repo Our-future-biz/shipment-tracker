@@ -1,8 +1,9 @@
 import { APIError } from "encore.dev/api";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
-import { customerAddressRepository } from "../repositories/customerAddress.repository";
+import { customerAddressRepository, type LockedAddress } from "../repositories/customerAddress.repository";
 import type { NewCustomerAddressRecord } from "../schemas/customerAddress.schema";
-import { ADDRESS_TYPES, type AddressItem, type AddressType } from "../interfaces/interfaces";
+import { ADDRESS_TYPES, type AddressItem, type AddressShown, type AddressType } from "../interfaces/interfaces";
+import { changedMeanwhile, overwritesChange } from "../lib/changedMeanwhile";
 import { toAddressItem } from "../lib/mappers";
 import { SITE_RACE, isSiteRace } from "../lib/addressSite";
 import { CUSTOMER_ICO_UNIQUE } from "../lib/registerNumber";
@@ -137,7 +138,8 @@ class CustomerAddressService {
   // `addTypes` instead of `types`: added to the types the address has when the write runs, under its row
   // lock. "Add to the Registered address" sent the whole list as the page had read it, so a Billing moved
   // to the address meanwhile ("Use for invoices") was taken off it again (review of system-23).
-  async update(id: string, companyId: string, input: AddressPatch, role?: string): Promise<AddressItem> {
+  // `expected`: the address as the Edit dialog showed it; changed by someone else since, the edit is refused.
+  async update(id: string, companyId: string, input: AddressPatch, role?: string, expected?: AddressShown): Promise<AddressItem> {
     const { addTypes, ...fields } = input;
     if (addTypes !== undefined && fields.types !== undefined) throw APIError.invalidArgument("Send the types or the types to add, not both");
     const values = addressValues(fields);
@@ -148,7 +150,15 @@ class CustomerAddressService {
       const before = await customerAddressRepository.findLive(id, companyId);
       if (before) await assertSeatCountryKept(companyId, before, { country: values.country, types: values.types ?? (added ? [...before.types, ...added] : undefined) }, role);
     }
-    const change = added ? (locked: { types: AddressType[] }) => ({ ...values, types: addressTypes([...locked.types, ...added]) }) : values;
+    const change =
+      added || expected
+        ? (locked: LockedAddress) => {
+            const next = added ? { ...values, types: addressTypes([...locked.types, ...added]) } : values;
+            const { types, label, street, city, postalCode, country } = next;
+            if (expected && overwritesChange({ ...expected }, { ...locked }, { types, label, street, city, postalCode, country })) throw APIError.aborted(changedMeanwhile("this address"));
+            return next;
+          }
+        : values;
     const row = await oneRegistered(() => customerAddressRepository.updateWithSeat(id, companyId, change), "update");
     if (!row) throw APIError.notFound("Address not found");
     return toAddressItem(row);
@@ -156,8 +166,12 @@ class CustomerAddressService {
 
   // The address made the customer's billing address: Billing moves here from the one that had it
   // (which keeps its other types, or becomes Paperwork when Billing was all it was).
-  async makeBilling(id: string, companyId: string): Promise<AddressItem> {
-    const row = await oneRegistered(() => customerAddressRepository.moveBilling(id, companyId), "makeBilling");
+  // `expectedBillingId`: the one the page showed as the billing address ("" for none); another one by now, it is refused.
+  async makeBilling(id: string, companyId: string, expectedBillingId?: string): Promise<AddressItem> {
+    const check = (billingId: string) => {
+      if (billingId !== expectedBillingId) throw APIError.aborted(changedMeanwhile("the billing address"));
+    };
+    const row = await oneRegistered(() => customerAddressRepository.moveBilling(id, companyId, expectedBillingId === undefined ? undefined : check), "makeBilling");
     if (!row) throw APIError.notFound("Address not found");
     return toAddressItem(row);
   }

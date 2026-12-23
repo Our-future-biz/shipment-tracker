@@ -107,6 +107,17 @@ async function syncSite(tx: Tx, companyId: string, address: CustomerAddressRecor
   await tx.insert(customerSiteTable).values({ ...fields, ...details, companyId, customerId: address.customerId, addressId: address.id });
 }
 
+// What a change is worked out from, and held against, under the lock.
+const lockedColumns = {
+  types: customerAddressTable.types,
+  label: customerAddressTable.label,
+  street: customerAddressTable.street,
+  city: customerAddressTable.city,
+  postalCode: customerAddressTable.postalCode,
+  country: customerAddressTable.country,
+};
+export type LockedAddress = Pick<CustomerAddressRecord, keyof typeof lockedColumns>;
+
 class CustomerAddressRepository extends TenantRepository<typeof customerAddressTable> {
   constructor() {
     super(db, customerAddressTable, "customer_address");
@@ -146,12 +157,12 @@ class CustomerAddressRepository extends TenantRepository<typeof customerAddressT
   async updateWithSeat(
     id: string,
     companyId: string,
-    data: AddressChange | ((locked: { types: AddressType[] }) => AddressChange),
+    data: AddressChange | ((locked: LockedAddress) => AddressChange),
     site?: SiteDetails,
   ): Promise<CustomerAddressRecord | null> {
     return this.db.transaction(async (tx) => {
       const live = and(eq(customerAddressTable.id, id), eq(customerAddressTable.companyId, companyId), isNull(customerAddressTable.deletedAt));
-      const [before] = await tx.select({ types: customerAddressTable.types }).from(customerAddressTable).where(live).limit(1).for("update");
+      const [before] = await tx.select(lockedColumns).from(customerAddressTable).where(live).limit(1).for("update");
       if (!before) return null;
       const change = typeof data === "function" ? data(before) : data;
       const [row] = await tx.update(customerAddressTable).set({ ...change, updatedAt: new Date() }).where(live).returning();
@@ -166,8 +177,9 @@ class CustomerAddressRepository extends TenantRepository<typeof customerAddressT
   // addresses (one that was only Billing becomes Paperwork), then added here, so the one-billing
   // index never sees two. Billing touches neither the seat nor a site. The rows are locked before
   // their types are read, so an edit or a delete at the same moment waits instead of being
-  // overwritten from what was read.
-  async moveBilling(id: string, companyId: string): Promise<CustomerAddressRecord | null> {
+  // overwritten from what was read. `check` is asked which address has Billing now ("" for none),
+  // under the lock: a throw refuses the move.
+  async moveBilling(id: string, companyId: string, check?: (billingId: string) => void): Promise<CustomerAddressRecord | null> {
     return this.db.transaction(async (tx) => {
       const live = and(eq(customerAddressTable.id, id), eq(customerAddressTable.companyId, companyId), isNull(customerAddressTable.deletedAt));
       const [row] = await tx.select().from(customerAddressTable).where(live).limit(1).for("update");
@@ -185,6 +197,7 @@ class CustomerAddressRepository extends TenantRepository<typeof customerAddressT
           ne(customerAddressTable.id, id),
         ))
         .for("update");
+      check?.(others[0]?.id ?? "");
       for (const other of others) {
         const rest = other.types.filter((t) => t !== "Billing");
         await tx

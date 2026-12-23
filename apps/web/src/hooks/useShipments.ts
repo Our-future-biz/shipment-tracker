@@ -6,6 +6,7 @@ import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tansta
 import { invalidateQuoteLists } from "./useSalesQuotes";
 import { NEEDS_ATTENTION_KEY } from "./useShipmentsNeedingAttention";
 import { INVOICE_KEYS } from "./useInvoiceQueue";
+import { customerShipmentFinancialsKeys } from "./useCustomerShipmentFinancials";
 import { CO_LOADING_KEY } from "./useCoLoadingServices";
 import { api } from "@/lib/api";
 import { atdEditWarning } from "@/app/shipments/[jobNumber]/tabs/tracking/milestoneFollowUp";
@@ -161,6 +162,8 @@ export function invalidateShipmentCustomerViews(queryClient: QueryClient) {
   // Only marked stale: the shipment page keeps the customers list mounted (CustomerLinkField)
   // and it must not be downloaded again on every cell edit.
   queryClient.invalidateQueries({ queryKey: ["customers"], refetchType: "none" });
+  // The list's money and a customer's own figures follow the shipment's customer, status and dates.
+  queryClient.invalidateQueries({ queryKey: customerShipmentFinancialsKeys.all, refetchType: "none" });
 }
 
 /** The master jobs' views: the list with each one's shipment count, a master job and its houses, where they stand. */

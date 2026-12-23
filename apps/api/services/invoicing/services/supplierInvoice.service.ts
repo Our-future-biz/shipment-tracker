@@ -932,6 +932,12 @@ class SupplierInvoiceService {
     return (await this.invoicesOfShipment(companyId, shipmentId)).filter((h) => !!h.paidOn).map((h) => h.invoiceNumber);
   }
 
+  /** How many supplier invoices of this company are still to be approved or paid: it is not deleted from the Customer Database while one is. */
+  async openCountOfSupplier(companyId: string, customerId: string): Promise<number> {
+    if (!isUuid(customerId)) return 0;
+    return repo.openCountOfSupplier(companyId, customerId);
+  }
+
   /** Of these ids, those of the company's live supplier invoices (lower case): a claim on costs names one of them (SHP-2375). */
   async liveInvoiceIds(companyId: string, ids: string[]): Promise<string[]> {
     const wanted = [...new Set(ids.filter(isUuid).map((id) => id.toLowerCase()))];

@@ -50,11 +50,25 @@ export function termsUrlOf(text: string): string | null {
   }
 }
 
+type AcceptedTerms = { contactFirstName: string; contactLastName: string; termsName: string; termsUrl: string };
+
+// Who accepted which terms: the words that tie the note to its registration (isTermsNote). Notes already filed are
+// found by them, so a change of the wording must keep finding the old one.
+const termsNoteStart = (r: AcceptedTerms) => `Registered through a registration link. ${r.contactFirstName} ${r.contactLastName} accepted "${r.termsName}" (${r.termsUrl}) on `;
+
 /** The note filed under the company once it is approved. */
-export function termsNote(r: { contactFirstName: string; contactLastName: string; termsName: string; termsUrl: string; termsAcceptedAt: Date }): string {
+export function termsNote(r: AcceptedTerms & { termsAcceptedAt: Date }): string {
   // The day is Prague's, not UTC's: terms accepted at 00:30 on 14 December read "on 2026-12-14" (CDB#13).
-  return `Registered through a registration link. ${r.contactFirstName} ${r.contactLastName} accepted "${r.termsName}" (${r.termsUrl}) on ${businessDay(r.termsAcceptedAt)}.`;
+  return `${termsNoteStart(r)}${businessDay(r.termsAcceptedAt)}.`;
 }
+
+/**
+ * Whether this note is the record of the terms one of the company's registrations accepted: evidence nobody deletes.
+ * Told by the registration kept in the database, not by the wording alone; the day is left out, as older notes have
+ * it by UTC.
+ */
+export const isTermsNote = (note: { type: string; content: string }, registrations: readonly AcceptedTerms[]): boolean =>
+  note.type === "Note" && registrations.some((r) => note.content.startsWith(termsNoteStart(r)));
 
 // How many registry look-ups one link may make in a rolling hour: a form needs a few, and the link is public.
 export const LOOKUPS_PER_LINK_HOUR = 60;

@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const clients = vi.hoisted(() => ({
-  shipments: { _internalCustomerShipmentIds: vi.fn() },
+  shipments: { _internalCustomerShipmentIds: vi.fn(), _internalCustomerJobs: vi.fn() },
   fx: { _internalFxJobRatesBatch: vi.fn() },
-  invoicing: { _internalShipmentCostTotals: vi.fn() },
+  invoicing: { _internalShipmentCostTotals: vi.fn(), _internalCustomerJobTotals: vi.fn() },
 }));
 const requireLive = vi.hoisted(() => vi.fn());
+const currencies = vi.hoisted(() => vi.fn());
+vi.mock("../repositories/customer.repository", () => ({ customerRepository: { currencies } }));
 vi.mock("~encore/clients", () => clients);
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => ({ APIError: { invalidArgument: (m: string) => new Error(m) } }));
@@ -68,5 +70,55 @@ describe("shipment financials of a customer", () => {
     expect(currencyOf(undefined)).toBe("CZK");
     expect(currencyOf(" eur ")).toBe("EUR");
     expect(() => currencyOf("euro")).toThrow("3-letter");
+  });
+});
+
+describe("the money of the Customer Database list", () => {
+  const job = (shipmentId: string, customerId: string) => ({
+    shipmentId, customerId, tradeDirection: "Import", estimatedArrival: "2026-12-01", estimatedDeparture: null, actualArrival: null, actualDeparture: null,
+  });
+
+  it("sums each company's jobs, valued in its own currency; one without shipments has 0", async () => {
+    currencies.mockResolvedValue([{ id: "c1", currency: "EUR" }, { id: "c2", currency: "CZK" }, { id: "c3", currency: "" }]);
+    clients.shipments._internalCustomerJobs.mockResolvedValue({ jobs: [job("s1", "c1"), job("s2", "c1"), job("s3", "c2"), job("s4", "someone-elses")] });
+    clients.invoicing._internalCustomerJobTotals.mockResolvedValue({
+      items: [{ ...totals("s1", 2500), revenue: 100.1, profit: 10.2 }, { ...totals("s2", 5000), revenue: 200.2, profit: -20 }, totals("s3", 70)],
+    });
+    const items = await shipmentFinancialsService.forList(COMPANY);
+    expect(currencies).toHaveBeenCalledWith(COMPANY);
+    // One call for every company's jobs, each with its company's currency.
+    expect(clients.invoicing._internalCustomerJobTotals).toHaveBeenCalledTimes(1);
+    expect(clients.invoicing._internalCustomerJobTotals.mock.calls[0]![0].jobs.map((j: { shipmentId: string; currency: string }) => [j.shipmentId, j.currency])).toEqual([["s1", "EUR"], ["s2", "EUR"], ["s3", "CZK"]]);
+    expect(items).toEqual([
+      { customerId: "c1", currency: "EUR", revenue: 300.3, profit: -9.8, unvalued: 0, missingCurrencies: [] },
+      { customerId: "c2", currency: "CZK", revenue: 70, profit: 70, unvalued: 0, missingCurrencies: [] },
+      { customerId: "c3", currency: "CZK", revenue: 0, profit: 0, unvalued: 0, missingCurrencies: [] },
+    ]);
+  });
+
+  it("shows no total of a company with a job that could not be valued, and names the currencies with no rate", async () => {
+    currencies.mockResolvedValue([{ id: "c1", currency: "EUR" }, { id: "c2", currency: "CHF" }]);
+    clients.shipments._internalCustomerJobs.mockResolvedValue({ jobs: [job("s1", "c1"), job("s2", "c1"), job("s3", "c2")] });
+    clients.invoicing._internalCustomerJobTotals.mockResolvedValue({
+      items: [
+        totals("s1", 100),
+        { shipmentId: "s2", revenueCzk: null, costCzk: null, profitCzk: null, revenue: null, cost: null, profit: null, missingCurrencies: ["USD"] },
+        { ...totals("s3", 100), revenue: null, cost: null, profit: null },
+      ],
+    });
+    expect(await shipmentFinancialsService.forList(COMPANY)).toEqual([
+      { customerId: "c1", currency: "EUR", revenue: null, profit: null, unvalued: 1, missingCurrencies: ["USD"] },
+      { customerId: "c2", currency: "CHF", revenue: null, profit: null, unvalued: 1, missingCurrencies: ["CHF"] },
+    ]);
+  });
+
+  it("asks two thousand jobs at a time, and fails rather than answer a 0 when they cannot be read", async () => {
+    currencies.mockResolvedValue([{ id: "c1", currency: "CZK" }]);
+    clients.shipments._internalCustomerJobs.mockResolvedValue({ jobs: Array.from({ length: 2001 }, (_, i) => job(`s${i}`, "c1")) });
+    clients.invoicing._internalCustomerJobTotals.mockImplementation(async ({ jobs }: { jobs: { shipmentId: string }[] }) => ({ items: jobs.map((j) => totals(j.shipmentId, 1)) }));
+    expect((await shipmentFinancialsService.forList(COMPANY))[0]).toMatchObject({ revenue: 2001 });
+    expect(clients.invoicing._internalCustomerJobTotals.mock.calls.map(([r]) => r.jobs.length)).toEqual([2000, 1]);
+    clients.invoicing._internalCustomerJobTotals.mockRejectedValue(new Error("down"));
+    await expect(shipmentFinancialsService.forList(COMPANY)).rejects.toThrow("down");
   });
 });

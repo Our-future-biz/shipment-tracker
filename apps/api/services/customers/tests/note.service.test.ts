@@ -6,10 +6,13 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 const userLookup = vi.hoisted(() => vi.fn());
 const usersList = vi.hoisted(() => vi.fn());
 vi.mock("~encore/clients", () => ({ auth: { userLookup, usersList } }));
-const notes = vi.hoisted(() => ({ createForCompany: vi.fn() }));
+const notes = vi.hoisted(() => ({ createForCompany: vi.fn(), getByIdForCompany: vi.fn(), findByCustomer: vi.fn(), softDeleteForCompany: vi.fn() }));
+const acceptedTermsOf = vi.hoisted(() => vi.fn());
+vi.mock("../repositories/companyRegistration.repository", () => ({ companyRegistrationRepository: { acceptedTermsOf } }));
 vi.mock("../repositories/customerNote.repository", () => ({ customerNoteRepository: notes }));
 vi.mock("../services/customer.service", () => ({ customerService: { requireLive: vi.fn(async () => ({ id: "c1" })) } }));
 
+import { termsNote } from "../lib/registrationLink";
 import { noteService } from "../services/note.service";
 
 const now = new Date("2026-10-26T08:00:00Z");
@@ -75,5 +78,34 @@ describe("a communication entry", () => {
     userLookup.mockResolvedValue({ users: [{ id: "u1", email: "martin@ourfuture.biz" }] });
     await noteService.create("co", "c1", "u1", { content: "x", colleagues: [] });
     expect(usersList).not.toHaveBeenCalled();
+  });
+});
+
+describe("the record of the registration terms a company accepted", () => {
+  const registration = { contactFirstName: "Jan", contactLastName: "Novák", termsName: "Terms", termsUrl: "https://firm.cz/terms", termsAcceptedAt: new Date("2026-11-09T23:30:00Z") };
+  const stored = (over: Record<string, unknown> = {}) => ({
+    id: "n1", companyId: "co", customerId: "c1", type: "Note", content: termsNote(registration), author: "boss@firm.cz", colleagues: [], createdAt: now, updatedAt: now, deletedAt: null, ...over,
+  });
+  beforeEach(() => acceptedTermsOf.mockResolvedValue([registration]));
+
+  it("can't be deleted, whatever day an older one was filed with; another entry can", async () => {
+    notes.softDeleteForCompany.mockResolvedValue(stored());
+    for (const content of [termsNote(registration), termsNote(registration).replace(/on [^ ]+$/, "on 2026-11-09.")]) {
+      notes.getByIdForCompany.mockResolvedValue(stored({ content }));
+      await expect(noteService.softDelete("n1", "co")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("can't be deleted") });
+    }
+    expect(acceptedTermsOf).toHaveBeenCalledWith("co", "c1");
+    expect(notes.softDeleteForCompany).not.toHaveBeenCalled();
+    // Typed by hand to look like one: no registration of the company says so.
+    for (const content of ["Called them", termsNote({ ...registration, contactLastName: "Dvořák" })]) {
+      notes.getByIdForCompany.mockResolvedValue(stored({ content }));
+      await noteService.softDelete("n1", "co");
+    }
+    expect(notes.softDeleteForCompany).toHaveBeenCalledTimes(2);
+  });
+
+  it("is marked in the list, so the page offers no delete", async () => {
+    notes.findByCustomer.mockResolvedValue([stored(), stored({ id: "n2", content: "Called them" })]);
+    expect((await noteService.listByCustomer("c1", "co")).map((n) => [n.id, n.evidence])).toEqual([["n1", true], ["n2", false]]);
   });
 });

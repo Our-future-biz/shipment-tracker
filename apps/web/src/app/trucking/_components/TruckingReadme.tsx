@@ -379,7 +379,7 @@ export const TruckingReadme = () => (
           with VAT; any difference
           waits for a manager&apos;s <b>Approve</b> (with a reason) or <b>Reject</b>. The <b>{TERMS.vatBankAccountCheck}</b> blocks an invoice for everyone while the
           haulier is an unreliable VAT payer, its account is not published in the VAT register, or the invoice&apos;s account is not one of the{" "}
-          <b>Published bank accounts</b> on the haulier page; the invoice says which and how to fix it. An approved invoice past our due date and not paid is
+          <b>Published bank accounts</b> kept on the haulier&apos;s Finance tab in the Customer Database; the invoice says which and how to fix it. An approved invoice past our due date and not paid is
           marked <b>overdue</b>; the chips <b>To pay</b>, <b>Overdue</b> and <b>Not in Pohoda</b> list the approved ones still open.
         </li>
         <li>

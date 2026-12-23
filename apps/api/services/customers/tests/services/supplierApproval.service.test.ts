@@ -8,7 +8,7 @@ vi.mock("../../repositories/supplierApproval.repository", () => ({
 vi.mock("../../repositories/companyRegistration.repository", () => ({
   companyRegistrationRepository: { forApprovals: vi.fn(), duplicateById: vi.fn(), ofCustomer: vi.fn(), answer: vi.fn(), reopen: vi.fn(), markSeen: vi.fn() },
 }));
-vi.mock("../../services/customer.service", () => ({ customerService: { undoDecline: vi.fn(), addRoles: vi.fn() } }));
+vi.mock("../../services/customer.service", () => ({ customerService: { undoDecline: vi.fn(), addRoles: vi.fn(), assertMayDecline: vi.fn() } }));
 vi.mock("../../services/customerEvents.service", () => ({ deliverCustomerEvents: vi.fn() }));
 vi.mock("../../services/contact.service", () => ({ contactService: { create: vi.fn() } }));
 vi.mock("../../services/note.service", () => ({ noteService: { create: vi.fn() } }));
@@ -124,7 +124,7 @@ describe("a company registered through a link", () => {
   });
 
   it("adds the link's roles, the terms and the contact to the existing company when approved, and creates no second one", async () => {
-    registrations.duplicateById.mockResolvedValue(registration({ roles: ["haulier"] }));
+    registrations.duplicateById.mockResolvedValue(registration({ roles: ["haulier"], contactPhone: "+421 090512345" }));
     registrations.answer.mockResolvedValue(registration({ status: "approved" }));
     registrations.forApprovals.mockResolvedValue([registration({ status: "approved" })]);
     repository.list.mockResolvedValue([]);
@@ -132,7 +132,8 @@ describe("a company registered through a link", () => {
     expect(repository.decide).not.toHaveBeenCalled();
     expect(registrations.answer).toHaveBeenCalledWith(COMPANY, REG, expect.objectContaining({ status: "approved" }), expect.any(Date));
     expect(customerService.addRoles).toHaveBeenCalledWith(EXISTING, COMPANY, "manager", ["haulier"], MANAGER.userID);
-    expect(contactService.create).toHaveBeenCalledWith(COMPANY, EXISTING, expect.objectContaining({ firstName: "Jan", email: "jan@dango.cz" }));
+    // Its phone was judged as the form was sent: judged again by a newer rule, no answer could ever be given.
+    expect(contactService.create).toHaveBeenCalledWith(COMPANY, EXISTING, expect.objectContaining({ firstName: "Jan", email: "jan@dango.cz", phone: "+421 090512345" }), "+421 090512345");
     expect(noteService.create).toHaveBeenCalledWith(COMPANY, EXISTING, MANAGER.userID, expect.anything());
     // The contact last: an answer given again after a failure never adds it twice.
     const order = (fn: unknown) => vi.mocked(fn as () => void).mock.invocationCallOrder[0]!;
@@ -197,6 +198,17 @@ describe("decide", () => {
     await supplierApprovalService.decide(MANAGER, ID, "decline", " Unknown company ");
     expect(repository.decide).toHaveBeenCalledWith(COMPANY, ID, expect.objectContaining({ decision: "declined", comment: "Unknown company" }));
     expect(deliverCustomerEvents).toHaveBeenCalledWith(ID);
+  });
+
+  it("declines nothing that shipments, quotes or invoices hold, as a delete does not; an approval is not held", async () => {
+    vi.mocked(customerService.assertMayDecline).mockRejectedValueOnce(Object.assign(new Error("it has 1 shipment"), { code: "failed_precondition" }));
+    await expect(supplierApprovalService.decide(MANAGER, ID, "decline", "Unknown company")).rejects.toMatchObject({ code: "failed_precondition", message: "it has 1 shipment" });
+    expect(customerService.assertMayDecline).toHaveBeenCalledWith(ID, COMPANY);
+    expect(repository.decide).not.toHaveBeenCalled();
+    repository.decide.mockResolvedValue(row({ approvalStatus: "", approvalDecision: "approved" }));
+    repository.list.mockResolvedValue([row({ approvalStatus: "", approvalDecision: "approved" })]);
+    await supplierApprovalService.decide(MANAGER, ID, "approve");
+    expect(customerService.assertMayDecline).toHaveBeenCalledTimes(1);
   });
 
   it("refuses a supplier that no longer waits", async () => {

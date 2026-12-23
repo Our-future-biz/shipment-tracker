@@ -1,4 +1,4 @@
-import type { CargoDimensionLine } from "../interfaces/interfaces";
+import type { CargoDimensionLine, CustomerJob } from "../interfaces/interfaces";
 import { and, eq, ne, or, ilike, inArray, isNotNull, isNull, notInArray, desc, asc, count, sql, getTableColumns, type SQL } from "drizzle-orm";
 import { unionAll, type PgColumn } from "drizzle-orm/pg-core";
 import { TenantRepository } from "../../../lib/db/repository";
@@ -1059,6 +1059,26 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
     return rows.map((r) => r.id);
   }
 
+  /**
+   * Every live job of the company linked to a customer, not Cancelled, with the dates that choose its ČNB rates: one
+   * statement for the whole Customer Database list, whose Revenue, Profit and Margin are worked out from them.
+   */
+  async customerJobs(companyId: string): Promise<CustomerJob[]> {
+    const rows = await this.db
+      .select({
+        shipmentId: shipmentTable.id,
+        customerId: shipmentTable.customerId,
+        tradeDirection: shipmentTable.tradeDirection,
+        estimatedArrival: shipmentTable.estimatedArrival,
+        estimatedDeparture: shipmentTable.estimatedDeparture,
+        actualArrival: shipmentTable.actualArrival,
+        actualDeparture: shipmentTable.actualDeparture,
+      })
+      .from(shipmentTable)
+      .where(and(eq(shipmentTable.companyId, companyId), isNotNull(shipmentTable.customerId), isNull(shipmentTable.deletedAt), NOT_CANCELLED));
+    return rows.map((r) => ({ ...r, customerId: r.customerId! }));
+  }
+
   /** How many live shipments of the company are for the customer (the Customer Database asks before a delete). */
   async countOfCustomer(companyId: string, customerId: string): Promise<number> {
     const [{ value }] = await this.db
@@ -1080,7 +1100,8 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
   }
 
   // Customer rollups as a single SQL aggregate — selling/buying are numeric, so Postgres
-  // sums them exactly instead of loading every shipment row into JS.
+  // sums them exactly instead of loading every shipment row into JS. The Customer Database list shows the count and
+  // the last activity of these; its money comes from the jobs' Costs (customerJobs above).
   async customerRollups(customerId: string, companyId: string) {
     const [row] = await this.db
       .select({

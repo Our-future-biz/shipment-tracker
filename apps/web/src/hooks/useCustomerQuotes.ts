@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiErrorMessage } from "@/lib/api";
 import { fetchAllPages } from "@/lib/fetchAllPages";
 import { newestFirst, toSalesQuote, type SalesQuote } from "@/app/sales/_lib/salesQuote";
 import { customerQuotesKeys } from "@/hooks/salesQueryKeys";
@@ -29,5 +29,8 @@ export const useCustomerQuotes = (customerId: string) => {
     isLoading: query.isLoading,
     // True only when the request failed and there is nothing to show.
     isError: query.isLoadingError,
+    /** Why, in words, while there is nothing to show. */
+    loadError: query.isLoadingError ? apiErrorMessage(query.error) : null,
+    reload: () => void query.refetch(),
   };
 };

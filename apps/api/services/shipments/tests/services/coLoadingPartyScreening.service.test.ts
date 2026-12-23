@@ -50,7 +50,7 @@ describe("the screening of shipments, beside Link shipments and on a shipment's 
     const answer = await service.ofShipments([SHIP, SHIP.toUpperCase(), "not-an-id"], COMPANY);
     expect(repo.partiesOfShipments).toHaveBeenCalledWith([SHIP], COMPANY);
     expect(customers._internalScreeningOf).toHaveBeenCalledTimes(1);
-    expect(customers._internalScreeningOf).toHaveBeenCalledWith({ customerIds: [ACME], nameKeys: ["ningbo tools"] });
+    expect(customers._internalScreeningOf).toHaveBeenCalledWith({ customerIds: [ACME], nameKeys: ["ningbo tools"], withDeleted: true });
     expect(answer.read).toBe(true);
     expect(answer.shipments).toMatchObject([{ shipmentId: SHIP, hits: 1, unscreened: 1 }]);
   });
@@ -111,7 +111,7 @@ describe("a screening recorded for a party typed by hand (S2-Q3)", () => {
       expect.any(Function),
     );
     // A clear is judged on the Customer Database's companies of the name too: asked for by the name alone.
-    expect(customers._internalScreeningOf).toHaveBeenCalledWith({ customerIds: [], nameKeys: ["ningbo tools"] });
+    expect(customers._internalScreeningOf).toHaveBeenCalledWith({ customerIds: [], nameKeys: ["ningbo tools"], withDeleted: true });
   });
 
   it("refuses what says too little before anything is read", async () => {

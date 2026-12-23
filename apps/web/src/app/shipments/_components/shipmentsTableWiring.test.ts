@@ -27,6 +27,14 @@ describe("the Shipments list's columns", () => {
     expect(readFileSync(join(__dirname, "CommercialInvoicesModal.tsx"), "utf8")).toContain("onSave(shipment, toSave.lines, openedWith.current)");
   });
 
+  it("asks before Credit Check goes Green, with the shipment page's own question", () => {
+    const page = readFileSync(join(__dirname, "../[jobNumber]/ShipmentDetailContent.tsx"), "utf8");
+    // Added to those that wait: a second job's Green, chosen while the first one's credit is read, does not replace it.
+    expect(table).toMatch(/checksCreditOnGreen\(fieldKey, value, record\.customerId\)\s*\? setGreens\(\(waiting\) => \[\.\.\.waiting\.filter/);
+    expect(table).toContain("<GreenCreditCheck");
+    expect(page).toContain("<GreenCreditConfirm");
+  });
+
   it("keeps a view's read-only columns from being edited: parties, received ticks and invoices too", () => {
     expect(table).toMatch(/locked=\{!!viewReadonly\?\.includes\(col\.key\) \|\| !canChangeShipmentField/);
     expect(table).toMatch(/disabled=\{!!viewReadonly\?\.includes\(field\)\}/);

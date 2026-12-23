@@ -101,6 +101,8 @@ export interface HaulierInvoice {
     at: string;
     /** The bank statement it was read back from, in words (Owl Council 4, step 8); null = noted by hand */
     bank: string | null;
+    /** Why a manager noted it although something was against paying it; null when nothing was, and in the list of invoices (one invoice's own answer reads it) */
+    reason: string | null;
   } | null;
   /**
    * Days past our due date today, of an approved invoice we still owe; 0 = not overdue. A credit note has nothing to
@@ -187,6 +189,8 @@ export interface UnpaidHaulierInvoice {
   paymentTracked: boolean;
   /** A credit note not settled yet: what it gives back (totalGross is then below 0) */
   creditNote: boolean;
+  /** The invoice a credit note gives part of back; null on an invoice */
+  creditsInvoiceId: string | null;
 }
 
 /**

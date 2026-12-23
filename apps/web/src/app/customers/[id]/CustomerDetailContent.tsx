@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { Button, Spin } from "antd";
 import { RecordTabs } from "@/components/RecordTabs";
 import { useCustomer } from "@/hooks/useCustomers";
@@ -19,7 +19,9 @@ import { FinanceTab } from "./_tabs/FinanceTab";
 import { DocumentsTab } from "./_tabs/DocumentsTab";
 import { CommunicationTab } from "./_tabs/CommunicationTab";
 import { useCustomerInvoices } from "@/hooks/useCustomerInvoices";
+import { useSupplierCosts } from "@/hooks/useSupplierCosts";
 import { isSupplierOnly } from "@/lib/supplierStatus";
+import { replaceQuery } from "@/lib/urlParams";
 import { CustomerHaulierInvoicesCard } from "./_components/CustomerHaulierInvoicesCard";
 import { SupplierTermsCard } from "./_components/SupplierTermsCard";
 import { SupplierOwedCard } from "./_components/SupplierOwedCard";
@@ -31,7 +33,6 @@ const DEFAULT_TAB = "overview";
 // The single page about a customer: one header, one tab strip, and every list exactly once.
 export function CustomerDetailContent() {
   const { id } = useParams<{ id: string }>();
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { customer, isLoading, isLoadError, refetch } = useCustomer(id);
@@ -43,12 +44,15 @@ export function CustomerDetailContent() {
   // A supplier only: what it owes us (sales invoices) still shows; what we owe a haulier is Trucking's.
   const { invoices } = useCustomerInvoices(id);
   const supplierOnly = !!customer && isSupplierOnly(customer.roles);
-  // A haulier's Trucking invoices, also for a company that is a customer too (K9).
-  const owedByHaulier = !!customer?.roles.includes("haulier");
   const hasSalesInvoices = invoices.length > 0;
   // A supplier only is nobody's customer: no Shipments or Quotes of its own. Finance stays: every supplier has its terms and checks there.
   const detailTabs = CUSTOMER_DETAIL_TABS.filter((t) => !supplierOnly || (t.key !== "shipments" && t.key !== "quotes"));
   const activeTab = detailTabs.some((t) => t.key === tabKey) ? tabKey : DEFAULT_TAB;
+  // A haulier's Trucking invoices, also for a company that is a customer too (K9) - and after the Haulier role was
+  // taken off, as long as any is unpaid: what we owe must not leave the page with the role.
+  const { costs } = useSupplierCosts(id, { enabled: activeTab === "finance" });
+  const unpaidHaulierInvoices = costs.haulierInvoices.counts.owed + costs.haulierInvoices.counts.untracked > 0;
+  const owedByHaulier = !!customer?.roles.includes("haulier") || unpaidHaulierInvoices;
 
   const handleSelectTab = (key: string) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -56,8 +60,7 @@ export function CustomerDetailContent() {
     params.delete("view");
     if (key === DEFAULT_TAB) params.delete("tab");
     else params.set("tab", key);
-    const qs = params.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    replaceQuery(pathname, params);
   };
 
   if (isLoading) {
@@ -109,7 +112,7 @@ export function CustomerDetailContent() {
         {activeTab === "finance" && (
           <div className="space-y-5">
             {hasSupplierRole(customer.roles) && <SupplierTermsCard key={customer.id} customer={customer} />}
-            {hasSupplierRole(customer.roles) && <SupplierOwedCard customer={customer} />}
+            {(hasSupplierRole(customer.roles) || unpaidHaulierInvoices) && <SupplierOwedCard customer={customer} />}
             {owedByHaulier && <CustomerHaulierInvoicesCard customerId={id} />}
             {(!supplierOnly || hasSalesInvoices) && <FinanceTab customerId={id} onSelectTab={handleSelectTab} />}
           </div>

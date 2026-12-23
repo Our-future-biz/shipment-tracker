@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Table } from "@/components/Table";
 import type { ColumnsType } from "antd/es/table";
 import { PillTabs, SectionCard } from "@/components/SectionCard";
@@ -22,6 +23,7 @@ import { computeTotals } from "@/app/sales/_lib/salesQuote";
 import type { SalesQuote } from "@/app/sales/_lib/salesQuote";
 import { CustomerCountChip } from "../_components/CustomerCountChip";
 import { CustomerKpiTile, KPI_GRID_CLASS } from "../_components/CustomerKpiTile";
+import { placeholderTile } from "../_components/CustomerSnapshotTiles";
 import { quoteBucket, sellingByCurrency } from "../../_lib/customerQuotes";
 import { EMPTY_CELL, TABLE_PAGINATION } from "../../_lib/customerTable";
 
@@ -43,13 +45,15 @@ export function QuotesTab({ customerId }: QuotesTabProps) {
   const router = useRouter();
   const { customer } = useCustomer(customerId);
   const { customerQuoteFields } = useQuoteCustomerFields();
-  const { quotes: rows, isLoading, isError } = useCustomerQuotes(customerId);
+  const { quotes: rows, isLoading, isError, loadError, reload } = useCustomerQuotes(customerId);
   // A quote opened or created here knows it, so its back link returns to this customer.
   const origin: QuoteOrigin = { from: "customer", customerId };
   // Sales converts a quote's lines into the quote's currency at today's ČNB rates unless it stores its own.
   const exchange = useCurrentExchangeRates();
   const [filter, setFilter] = useState("all");
   const [page, setPage] = useState(1);
+  // In place of a figure while the list is on its way or could not be read: never a 0.
+  const notCounted = placeholderTile(isLoading, isError)?.value;
 
   const filtered = useMemo(() => (filter === "all" ? rows : rows.filter((q) => quoteBucket(q) === filter)), [rows, filter]);
 
@@ -77,8 +81,8 @@ export function QuotesTab({ customerId }: QuotesTabProps) {
   if (!stats.wonRevenue) wonRevenueValue = "…";
   else if (stats.wonRevenue.text) wonRevenueValue = <span title={stats.wonRevenue.text}>{stats.wonRevenue.text}</span>;
 
-  let emptyText = filter === "all" ? "No quotes for this customer yet" : `No ${filter} quotes`;
-  if (isError) emptyText = "Could not load quotes.";
+  let emptyText: React.ReactNode = filter === "all" ? "No quotes for this customer yet" : `No ${filter} quotes`;
+  if (isError) emptyText = <LoadFailed what="the quotes" error={loadError} onRetry={reload} />;
 
   // antd keeps the current page when the rows change, so another bucket would open on a later
   // page with its first quotes hidden. Switching the filter therefore returns to page 1.
@@ -140,16 +144,16 @@ export function QuotesTab({ customerId }: QuotesTabProps) {
 
       <div className={KPI_GRID_CLASS}>
         {/* Expired quotes are in none of the next three tiles; the hint keeps the row adding up. */}
-        <CustomerKpiTile label="Total" value={rows.length} hint={stats.expired > 0 ? `${stats.expired} expired` : undefined} />
-        <CustomerKpiTile label="Open" value={stats.open} />
-        <CustomerKpiTile label="Won" value={stats.won} tone={stats.won > 0 ? "green" : undefined} />
-        <CustomerKpiTile label="Lost" value={stats.lost} tone={stats.lost > 0 ? "red" : undefined} />
-        <CustomerKpiTile label="Conversion" value={stats.conversion ?? EMPTY_CELL} />
+        <CustomerKpiTile label="Total" value={notCounted ?? rows.length} hint={stats.expired > 0 ? `${stats.expired} expired` : undefined} />
+        <CustomerKpiTile label="Open" value={notCounted ?? stats.open} />
+        <CustomerKpiTile label="Won" value={notCounted ?? stats.won} tone={stats.won > 0 ? "green" : undefined} />
+        <CustomerKpiTile label="Lost" value={notCounted ?? stats.lost} tone={stats.lost > 0 ? "red" : undefined} />
+        <CustomerKpiTile label="Conversion" value={notCounted ?? stats.conversion ?? EMPTY_CELL} />
         {/* Several currencies can outgrow the tile, so the full figure is also the tooltip. A sum
             short of the lines that cannot be converted says so under the figure. */}
         <CustomerKpiTile
           label="Won revenue"
-          value={wonRevenueValue}
+          value={notCounted ?? wonRevenueValue}
           tone={stats.wonRevenue?.incomplete ? "amber" : undefined}
           hint={stats.wonRevenue?.incomplete ? "Unconverted lines left out" : undefined}
           hintTone="amber"
@@ -161,7 +165,7 @@ export function QuotesTab({ customerId }: QuotesTabProps) {
         bodyClassName="p-2"
         extra={
           <>
-            <CustomerCountChip count={rows.length} />
+            {notCounted === undefined && <CustomerCountChip count={rows.length} />}
             {/* The new quote starts with this customer and its main contact filled in. */}
             {customer && <NewQuoteButton start={() => customerQuoteFields(customer)} origin={origin} />}
           </>
@@ -170,7 +174,7 @@ export function QuotesTab({ customerId }: QuotesTabProps) {
         <div className="flex flex-wrap items-center gap-3 px-2 pb-3">
           <PillTabs tabs={FILTER_TABS} active={filter} onChange={handleFilterChange} />
           <span className="ml-auto text-xs text-slate-500 tabular-nums">
-            {filtered.length} of {rows.length}
+            {notCounted ?? `${filtered.length} of ${rows.length}`}
           </span>
         </div>
 

@@ -13,12 +13,13 @@ const repo = vi.hoisted(() => ({
   partiesOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
   comingOfServices: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
   onTheWaterOfServices: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
+  listByService: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
   slippedBeforeOfServices: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
   waitingByKind: vi.fn(async (): Promise<object[]> => []),
   boxShipmentsOf: vi.fn(async () => new Map()),
 }));
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn() }));
-const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn() }));
+const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn(), _internalCustomerRefs: vi.fn() }));
 const warehouse = vi.hoisted(() => ({ _internalWarehouseStates: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
@@ -187,10 +188,36 @@ describe("a screening match aboard (Test Council S2-Q2 (b))", () => {
     expect(seen.change?.newNote).toBe("Closed for cargo · screening match aboard, confirmed: Cleared by compliance, ref 42");
   });
 
-  it("holds back nothing when the Customer Database cannot be read: no match is known then", async () => {
+  it("asks for the deleted companies too, whose match still counts", async () => {
+    underLock(sailing({ stage: "open" }));
+    await expect(service.setStage(SAILING, "closed", USER)).rejects.toMatchObject({ code: "permission_denied" });
+    expect(customers._internalScreeningOf).toHaveBeenCalledWith({ customerIds: [ACME], withDeleted: true });
+  });
+
+  it("counts the match of a company for a party typed by the name it had before it was renamed", async () => {
+    repo.partiesOf.mockResolvedValue([{ sailingId: SAILING, shipmentId: "s1", jobNumber: "CZLCL1", status: "Booked [IMP]", customerId: null, customer: "", shipperId: null, shipper: "Old  Name s.r.o.", consigneeId: null, consignee: "" }]);
+    customers._internalScreeningOf.mockResolvedValue({ parties: [], named: [{ id: ACME, companyName: "New Name s.r.o.", result: "match", screenedAt: new Date().toISOString(), nameKeys: ["old name s.r.o."] }] });
+    underLock(sailing({ stage: "open" }));
+    await expect(service.setStage(SAILING, "closed", USER)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("matched in sanctions screening") });
+  });
+
+  it("is a manager's step while the Customer Database cannot be read: a match could be aboard", async () => {
     customers._internalScreeningOf.mockRejectedValue(new Error("customers down"));
     underLock(sailing({ stage: "open" }));
-    expect((await service.setStage(SAILING, "closed", USER)).stage).toBe("closed");
+    await expect(service.setStage(SAILING, "closed", USER)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("could not be read from the Customer Database: try again in a moment") });
+    const seen = underLock(sailing({ stage: "open" }));
+    expect((await service.setStage(SAILING, "closed", MANAGER)).stage).toBe("closed");
+    expect(seen.change?.newNote).toBe("Closed for cargo · the parties' sanctions screening could not be read");
+  });
+
+  it("notes nothing of an unread screening on a change it does not hold back: a sailing that has left, or is set back", async () => {
+    customers._internalScreeningOf.mockRejectedValue(new Error("customers down"));
+    const arrived = underLock(sailing({ stage: "departed" }));
+    await service.setStage(SAILING, "arrived", USER);
+    expect(arrived.change?.newNote).toBe("Arrived");
+    const setBack = underLock(sailing({ stage: "departed" }));
+    await service.setStage(SAILING, "closed", MANAGER, { clearAtd: false });
+    expect(setBack.change?.newNote).toBe("Closed for cargo");
   });
 
   it("still counts a match recorded for a name typed by hand while the Customer Database cannot be read (Review R1-m4)", async () => {
@@ -285,6 +312,27 @@ describe("the board (Test Council S1-09, S1-13)", () => {
 });
 
 // The Warehouse column of Linked shipments read with the box (Owl Council 2, T14), not by a second request of the page.
+describe("who fills the box, after a customer was renamed", () => {
+  const cargo = (id: string, customer: string) => ({ id, jobNumber: id, customer, customerId: ACME, status: "Booked [IMP]", dangerous: "", outOfGauge: "", temperatureControlled: "", pcs: "1", totalWeightTons: "1", totalVolumeCbm: "2", cargoDimensions: [], freightMode: "Sea Freight", loadType: "LCL" });
+
+  beforeEach(() => {
+    services.planningVolumePct.mockResolvedValue(85);
+    repo.listByService.mockResolvedValue([sailing({ stage: "departed", departureDate: "2026-01-10" })]);
+    repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, [cargo("s1", "Acme Old s.r.o."), cargo("s2", "Acme s.r.o.")]]]));
+  });
+
+  it("is one customer, by the name the Customer Database has now", async () => {
+    customers._internalCustomerRefs.mockResolvedValue({ customers: [{ id: ACME, companyName: "Acme Holding a.s." }], contacts: [] });
+    expect((await service.fillers(SERVICE, COMPANY)).customers).toMatchObject([{ customerId: ACME, customer: "Acme Holding a.s.", shipments: 2 }]);
+    expect(customers._internalCustomerRefs).toHaveBeenCalledWith({ customerIds: [ACME] });
+  });
+
+  it("is still one customer while the Customer Database cannot be read", async () => {
+    customers._internalCustomerRefs.mockRejectedValue(new Error("down"));
+    expect((await service.fillers(SERVICE, COMPANY)).customers).toMatchObject([{ customerId: ACME, customer: "Acme Old s.r.o.", shipments: 2 }]);
+  });
+});
+
 describe("the box's utilization with where each shipment stands in the warehouse", () => {
   const [A, B] = ["00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b2"];
   const cargo = (id: string, jobNumber: string) => ({ id, jobNumber, customer: "Alfa", status: "Booked [IMP]", dangerous: "", outOfGauge: "", temperatureControlled: "", pcs: "1", totalWeightTons: "1", totalVolumeCbm: "2", cargoDimensions: [], freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Import", estimatedArrival: null, estimatedDeparture: null, actualArrival: null, actualDeparture: null, masterJobId: null });

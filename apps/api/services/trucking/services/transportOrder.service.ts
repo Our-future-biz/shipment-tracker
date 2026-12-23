@@ -1,7 +1,7 @@
 import log from "encore.dev/log";
 import { consignmentWithoutContacts, contactsShown } from "../lib/retention";
 import { createHash, randomUUID } from "node:crypto";
-import { APIError } from "encore.dev/api";
+import { APIError, ErrCode } from "encore.dev/api";
 import { customers, invoicing, sales } from "~encore/clients";
 import { inTx } from "../db/db";
 import { consignmentRepository } from "../repositories/consignment.repository";
@@ -224,6 +224,8 @@ export async function withDispatcher(our: DocParty, companyId: string, userId: s
   return { ...our, contact: [ref.name, mobiles.get(userId) ?? "", ref.email].filter(Boolean).join(" · ") };
 }
 
+const HAULIER_UNREAD = "The haulier's address or contact could not be read from the Customer Database - try again in a moment";
+
 /**
  * The haulier as printed, with its payment days; the address and contact from the Customer
  * Database. `strict` (an order about to go out): a Customer Database that can't be read stops the
@@ -231,14 +233,19 @@ export async function withDispatcher(our: DocParty, companyId: string, userId: s
  * the failure is logged and the document prints what is known.
  */
 export async function haulierOf(companyId: string, haulierId: string, as?: CallAs, opts: { strict?: boolean } = {}) {
-  const detail = await haulierService.get(companyId, haulierId, as);
+  // A haulier that is not there keeps its own message; a Customer Database that does not answer says so when strict.
+  const detail = await haulierService.get(companyId, haulierId, as).catch((err: unknown) => {
+    if (!opts.strict || (err instanceof APIError && err.code === ErrCode.NotFound)) throw err;
+    log.warn(err, "trucking: haulier not read", { haulierId });
+    throw APIError.unavailable(HAULIER_UNREAD);
+  });
   // What the Customer Database answers; null when it can't be read (logged), or unavailable when strict.
   const read = async <T>(what: string, load: () => Promise<T>): Promise<T | null> => {
     try {
       return await load();
     } catch (err) {
       log.warn(err, `trucking: haulier ${what} not read`, { haulierId });
-      if (opts.strict) throw APIError.unavailable("The haulier's address or contact could not be read from the Customer Database - try again in a moment");
+      if (opts.strict) throw APIError.unavailable(HAULIER_UNREAD);
       return null;
     }
   };

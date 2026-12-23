@@ -70,7 +70,7 @@ export function ServiceFillersCard({ serviceId, serviceName }: { serviceId: stri
               </thead>
               <tbody>
                 {fillers.customers.map((c) => (
-                  <tr key={c.customer}>
+                  <tr key={c.customerId ?? `typed:${c.customer}`}>
                     <td className={TD}>
                       {c.customer}
                       {c.notSeen && (

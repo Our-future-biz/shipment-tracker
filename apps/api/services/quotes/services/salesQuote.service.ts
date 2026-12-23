@@ -395,7 +395,10 @@ async function linkedDocument(data: Record<string, unknown>, stored: Record<stri
   const ids = [...(customerId ? [customerId] : []), ...linkedSupplierIds(data)];
   const refs = ids.length ? await tryCustomerRefs(ids) : null;
   const linked = linkForSave(data, stored, refs);
-  if (!linked.ok) throw linked.code === "invalid" ? APIError.invalidArgument(linked.message) : APIError.unavailable(linked.message);
+  if (!linked.ok) {
+    if (linked.contactGone) throw APIError.invalidArgument(linked.message).withDetails({ contactGone: true });
+    throw linked.code === "invalid" ? APIError.invalidArgument(linked.message) : APIError.unavailable(linked.message);
+  }
   return refs ? withSupplierNames(linked.data, refs).data : linked.data;
 }
 

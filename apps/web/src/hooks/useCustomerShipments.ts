@@ -1,8 +1,9 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
+import { customerShipmentFinancialsKeys } from "@/hooks/useCustomerShipmentFinancials";
 import { invalidateQuoteLists } from "@/hooks/useSalesQuotes";
 import { NEEDS_ATTENTION_KEY } from "@/hooks/useShipmentsNeedingAttention";
 
@@ -17,6 +18,10 @@ export const CUSTOMER_SHIPMENTS_LIMIT = 1000;
 
 // One shared empty list, so consumers memoising on `shipments` do not recompute while loading.
 const NO_SHIPMENTS: ShipmentItem[] = [];
+
+/** Beside a number counted over a cut list: "of the newest 1,000 of 1,234 shipments"; null when all are loaded. */
+export const cappedShipmentsNote = (loaded: number, total: number): string | null =>
+  total > loaded ? `of the newest ${loaded.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} shipments` : null;
 
 async function fetchCustomerShipments(customerId: string) {
   const shipments: ShipmentItem[] = [];
@@ -60,6 +65,7 @@ export const useCustomerShipments = (customerId: string) => {
       queryClient.invalidateQueries({ queryKey: key });
       queryClient.invalidateQueries({ queryKey: ["customer", customerId] });
       queryClient.invalidateQueries({ queryKey: ["customers"] });
+      queryClient.invalidateQueries({ queryKey: customerShipmentFinancialsKeys.all });
       // The delete is company-wide, so the Shipments module must drop the row as well.
       queryClient.invalidateQueries({ queryKey: ["shipments"] });
       queryClient.invalidateQueries({ queryKey: NEEDS_ATTENTION_KEY });
@@ -73,11 +79,16 @@ export const useCustomerShipments = (customerId: string) => {
 
   return {
     shipments,
+    /** How many it has in all, as the server counts them; the list holds the newest CUSTOMER_SHIPMENTS_LIMIT at most. */
+    total: query.data?.total ?? 0,
     // True when the customer has more shipments than were loaded.
     isCapped: (query.data?.total ?? 0) > shipments.length,
     isLoading: query.isLoading,
     // True only when the request failed and there is nothing to show.
     isError: query.isLoadingError,
+    /** Why, in words, while there is nothing to show. */
+    loadError: query.isLoadingError ? apiErrorMessage(query.error) : null,
+    reload: () => void query.refetch(),
     deleteShipment: deleteMutation.mutateAsync,
     isDeleting: deleteMutation.isPending,
   };

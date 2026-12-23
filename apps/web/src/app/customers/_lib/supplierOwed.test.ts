@@ -27,6 +27,8 @@ describe("what we owe a supplier", () => {
     expect(res.counts).toEqual({ owed: 12, expected: 1, untracked: 0 });
     expect(res.owed[0]).toMatchObject({ key: "cost:c1", href: "/shipments/s1?tab=costs", vat: "without", overdueDays: 4 });
     expect(res.expected.map((i) => i.key)).toEqual(["cost:e1"]);
+    // A line of a master job opens the master job's Costs Breakdown.
+    expect(supplierOwed(costs({ owed: [line({ shipmentId: "", masterJobId: "mj1", jobNumber: "MCZ00000006" })] })).owed[0]).toMatchObject({ href: "/master-jobs?open=mj1&tab=costs", ref: "MCZ00000006" });
     expect(res.haulierInvoices).toBe("none");
   });
 
@@ -105,8 +107,8 @@ describe("a haulier's credit note not settled yet (Owl Council 3, F4 · H4)", ()
           ...NO_INVOICES,
           status: "included",
           owed: [invoice(), invoice({ id: "cn", invoiceNumber: "DOB-7", dueOn: "", overdueDays: 0, amount: -1210, creditNote: true })],
-          totals: [{ currency: "CZK", owed: 3790, overdue: 5000, untracked: 0 }],
-          counts: { owed: 2, untracked: 0, dueUnknown: 1 },
+          totals: [{ currency: "CZK", owed: 3790, overdue: 3790, untracked: 0 }],
+          counts: { owed: 2, untracked: 0, dueUnknown: 0 },
         },
       }),
     );

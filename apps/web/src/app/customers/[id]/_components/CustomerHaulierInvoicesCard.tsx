@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Table } from "@/components/Table";
 import type { ColumnsType } from "antd/es/table";
+import { ListCapNotice } from "@/components/ListCapNotice";
 import { SectionCard } from "@/components/SectionCard";
 import type { interfaces } from "@/lib/api/client";
 import { useHaulierInvoices } from "@/hooks/useTruckingMoney";
@@ -20,7 +21,7 @@ interface CustomerHaulierInvoicesCardProps {
 // A haulier's invoices to us as Trucking has them (entered, matched, approved, blocked),
 // with the day each approved one was paid once Trucking notes it (Council Outlay 7, step 6b).
 export function CustomerHaulierInvoicesCard({ customerId }: CustomerHaulierInvoicesCardProps) {
-  const { invoices, isLoading, isError } = useHaulierInvoices({ haulierCustomerId: customerId });
+  const { invoices, cap, isLoading, isError } = useHaulierInvoices({ haulierCustomerId: customerId });
 
   const columns: ColumnsType<interfaces.HaulierInvoice> = [
     {
@@ -62,6 +63,8 @@ export function CustomerHaulierInvoicesCard({ customerId }: CustomerHaulierInvoi
 
   return (
     <SectionCard title="Haulier invoices · Trucking" extra={<span className="hidden text-xs text-slate-400 sm:inline">Approved and not yet paid ones are in What we owe</span>}>
+      {/* The oldest ones past the server's limit are not in the table: said, with how many there are. */}
+      {cap && <ListCapNotice shown={cap.listed} total={cap.total} noun="haulier invoices" hint="older ones are not listed here" />}
       {isError ? (
         <span className="text-xs text-red-600">The haulier invoices could not be read.</span>
       ) : (

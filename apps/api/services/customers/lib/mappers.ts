@@ -142,13 +142,14 @@ export const toContactItem = (r: ContactRecord): ContactItem => ({
   updatedAt: iso(r.updatedAt),
 });
 
-export const toNoteItem = (r: CustomerNoteRecord): NoteItem => ({
+export const toNoteItem = (r: CustomerNoteRecord, evidence = false): NoteItem => ({
   id: r.id,
   customerId: r.customerId,
   type: r.type,
   content: r.content,
   author: r.author,
   colleagues: r.colleagues,
+  evidence,
   createdAt: iso(r.createdAt),
   updatedAt: iso(r.updatedAt),
 });

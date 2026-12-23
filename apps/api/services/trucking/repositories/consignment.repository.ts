@@ -27,6 +27,7 @@ const MAX_LIST = 1000;
 export interface WorklistFilter {
   status?: ConsignmentStatus;
   shipmentId?: string;
+  customerId?: string;
   scope?: ConsignmentScope;
   search?: string;
 }
@@ -70,11 +71,12 @@ function worklistClauses(companyId: string, filter: WorklistFilter): SQL[] {
   return clauses;
 }
 
-/** What the worklist is narrowed by in SQL: the company, the status, the job. */
-function listClauses(companyId: string, filter: { status?: ConsignmentStatus; shipmentId?: string; scope?: ConsignmentScope }): SQL[] {
+/** What the worklist is narrowed by in SQL: the company, the status, the job, the customer. */
+function listClauses(companyId: string, filter: { status?: ConsignmentStatus; shipmentId?: string; customerId?: string; scope?: ConsignmentScope }): SQL[] {
   const clauses: SQL[] = [eq(c.companyId, companyId), isNull(c.deletedAt)];
   if (filter.status) clauses.push(eq(c.status, filter.status));
   if (filter.shipmentId) clauses.push(eq(c.shipmentId, filter.shipmentId));
+  if (filter.customerId) clauses.push(eq(c.customerId, filter.customerId));
   if (filter.scope) clauses.push(eq(c.scope, filter.scope));
   return clauses;
 }

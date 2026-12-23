@@ -2,6 +2,7 @@ import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { auth, invoicing, quotes, shipments, trucking } from "~encore/clients";
 import { customerRepository } from "../repositories/customer.repository";
+import { customerInvoiceRepository } from "../repositories/customerInvoice.repository";
 import type { CustomerListFilters } from "../repositories/customer.repository";
 import type { CustomerRecord, NewCustomerRecord } from "../schemas/customer.schema";
 import type {
@@ -26,7 +27,7 @@ import { isCustomerLanguage, isSupplier, SUPPLIER_ROLES } from "../interfaces/in
 import type { NewContactRecord } from "../schemas/contact.schema";
 import { iso } from "../../../lib/db/serialize";
 import { canManageSales, canManageSupplierTerms, canRateSupplier, isSalesDepartment } from "../../../lib/salesPolicy";
-import { screeningLapses } from "../../../lib/screening";
+import { formerNamesAfter, screeningLapses } from "../../../lib/screening";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
 import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
@@ -38,10 +39,11 @@ import { toCustomerItem } from "../lib/mappers";
 import { companyOfLogoToken } from "../lib/logoUrl";
 import { aresService } from "./ares.service";
 import { contactNames } from "./contact.service";
-import { assertCzechPhone } from "../../../lib/phone";
+import { assertContactPhone } from "../../../lib/phone";
 import { deliverCustomerEvents } from "./customerEvents.service";
 import { seatText } from "../lib/seat";
 import { CUSTOMER_ICO_UNIQUE, deletedTwinRefusal, registerCountry } from "../lib/registerNumber";
+import { changedMeanwhile, sameMoney, sameSet } from "../lib/changedMeanwhile";
 import { customerDeleteRefusal, type CustomerUses } from "../lib/customerInUse";
 import { billingCurrencies } from "../lib/billingCurrencies";
 import { supplierTermsService } from "./supplierTerms.service";
@@ -86,7 +88,7 @@ export function firstContact(contact: NewCustomerContact): Omit<NewContactRecord
   const email = (contact.email ?? "").trim();
   const phone = (contact.phone ?? "").trim();
   if (!email && !phone) throw APIError.invalidArgument("The contact person needs an email or a phone number");
-  assertCzechPhone(phone);
+  assertContactPhone(phone);
   return { ...names, email, phone, role: contact.role ?? "Logistics Manager", isMain: true };
 }
 
@@ -112,6 +114,12 @@ export interface CustomerPatch {
   typicalCargo?: string;
   stability?: string;
   riskLevel?: RiskLevelOverride;
+}
+
+/** What the page showed of the fields being saved, so a save over a colleague's change is refused; absent: not checked. */
+export interface ExpectedCustomer {
+  roles?: CustomerRole[];
+  creditLimit?: number;
 }
 
 // Must match the "PREPAYMENT" option of the web app's payment-terms selects (customers/_lib/constants.ts).
@@ -357,32 +365,34 @@ async function assertNotInDatabase(companyId: string, number: string, country: s
 }
 
 /**
- * What still names the customer, counted by the services that own it. Shipments, Sales or Invoicing not
- * answering refuses the delete: a customer is never deleted on a guess. Trucking not
- * answering does not: it counts as having nothing of it.
+ * What still names the customer, counted by the services that own it. Any of them not answering refuses the
+ * delete (or the decline, which deletes too): a customer is never deleted on a guess.
  */
-async function usesOf(customer: CustomerRecord): Promise<CustomerUses> {
+async function usesOf(customer: CustomerRecord, action: "deleted" | "declined"): Promise<CustomerUses> {
   const counts = Promise.all([
     shipments._internalCustomerShipmentCount({ customerId: customer.id }),
     quotes._internalCustomerOpenQuoteCount({ customerId: customer.id }),
     invoicing._internalCustomerUnpaidCount({ customerId: customer.id }),
+    invoicing._internalSupplierOpenInvoiceCount({ customerId: customer.id }),
   ]).catch((err: unknown) => {
-    log.warn(err, "a customer's shipments, open quotes and unpaid invoices could not be counted; it is not deleted", { customerId: customer.id });
-    throw APIError.unavailable(`Could not check whether ${customer.companyName} still has shipments, open quotes or unpaid invoices, so it was not deleted: try again in a moment`);
+    log.warn(err, `a customer's shipments, open quotes and unpaid invoices could not be counted; it is not ${action}`, { customerId: customer.id });
+    throw APIError.unavailable(`Could not check whether ${customer.companyName} still has shipments, open quotes or unpaid invoices, so it was not ${action}: try again in a moment`);
   });
   // Its trips, partner deliveries, haulier invoices and work not invoiced yet in Trucking (mock test TRC-1496): asked of every company, as one
-  // whose haulier role was taken away may still have them. All 0 when Trucking has nothing of it. Trucking being down must
-  // not block the Customer Database: when it cannot be reached the delete goes on as if it had nothing
-  // (logged) - a soft delete, restored if it was wrong.
+  // whose haulier role was taken away may still have them. All 0 when Trucking has nothing of it.
   const road = trucking._internalHaulierOpenWork({ customerId: customer.id }).catch((err: unknown) => {
-    log.warn(err, "a company's open trips and haulier invoices in Trucking could not be counted; deleted without that check", { customerId: customer.id });
-    return { openTrips: 0, openLegs: 0, unpaidInvoices: 0, notInvoiced: 0 };
+    log.warn(err, `a company's open trips and haulier invoices in Trucking could not be counted; it is not ${action}`, { customerId: customer.id });
+    throw APIError.unavailable(`Could not check whether ${customer.companyName} still has open trips or haulier invoices in Trucking, so it was not ${action}: try again in a moment`);
   });
-  const [[held, open, unpaid], work] = await Promise.all([counts, road]);
+  const [[held, open, unpaid, payable], work] = await Promise.all([counts, road]);
+  // After Invoicing answered: counting there marks the entries of invoices it issued as its own, so none is counted twice.
+  const typedDebts = await customerInvoiceRepository.typedOwedCount(customer.companyId, customer.id);
   return {
     shipments: held.count,
     openQuotes: open.count,
     unpaidInvoices: unpaid.count,
+    typedDebts,
+    supplierInvoices: payable.count,
     truckingTrips: work.openTrips + work.openLegs,
     haulierInvoices: work.unpaidInvoices,
     haulierNotInvoiced: work.notInvoiced,
@@ -598,8 +608,9 @@ class CustomerService {
   /**
    * `options.addRoles`: roles added to those the company has when the row is locked (a manager's approval of a
    * registration of a company already in the database) - a change of roles like any other, a manager's.
+   * `options.expected`: the roles and the credit limit as the page showed them; changed meanwhile, a save of them is refused.
    */
-  async update(id: string, companyId: string, role: string, patch: CustomerPatch, actorUserId = "", options: { addRoles?: CustomerRole[] } = {}): Promise<CustomerItem> {
+  async update(id: string, companyId: string, role: string, patch: CustomerPatch, actorUserId = "", options: { addRoles?: CustomerRole[]; expected?: ExpectedCustomer } = {}): Promise<CustomerItem> {
     const addRoles = options.addRoles ?? [];
     const restricted = managerFieldsIn(patch);
     if (addRoles.length && !restricted.includes("roles")) restricted.push("roles");
@@ -628,8 +639,9 @@ class CustomerService {
     // of roles may write to Trucking first (K3), and it then runs one after the other with a save of the terms.
     // A new name or VAT number too: it is judged against the name and VAT number the last screening was of (Test
     // Council S2-14), under the lock a screening being recorded waits for.
+    const expected = options.expected ?? {};
     const fromCurrent =
-      values.roles !== undefined || addRoles.length > 0 || values.currency !== undefined || values.secondaryCurrencies !== undefined || values.companyName !== undefined || values.dic !== undefined;
+      (values.creditLimit !== undefined && expected.creditLimit !== undefined) || values.roles !== undefined || addRoles.length > 0 || values.currency !== undefined || values.secondaryCurrencies !== undefined || values.companyName !== undefined || values.dic !== undefined;
     // Who changes the roles, for a supplier made a haulier (its terms go to Trucking with the e-mail): read
     // before the row is locked, so no other service is asked while the lock is held but Trucking itself.
     const makesHaulier = !!values.roles?.includes("haulier") || addRoles.includes("haulier");
@@ -637,6 +649,10 @@ class CustomerService {
     const row = fromCurrent
       ? await customerRepository.updateLocked(id, companyId, async (current) => {
           const locked = { ...values };
+          if (values.roles && expected.roles && !sameSet(expected.roles, current.roles) && !sameSet(values.roles, current.roles)) throw APIError.aborted(changedMeanwhile("the roles"));
+          if (values.creditLimit !== undefined && expected.creditLimit !== undefined && ![expected.creditLimit, values.creditLimit].some((limit) => sameMoney(limit, current.creditLimit))) {
+            throw APIError.aborted(changedMeanwhile("the credit limit"));
+          }
           // A supplier's VAT number decides whether the VAT register's rules apply to what we pay it: cleared or changed, a
           // Czech haulier's invoices were no longer checked against the register (Test Council S7-03). A manager's, like its
           // bank accounts; judged on the row as it is now, under its lock.
@@ -657,6 +673,14 @@ class CustomerService {
           // the old details, so its result comes off and the company is due to be screened again. Who screened it,
           // when and against which lists stay on the company, and the screening stays in its history.
           if (screeningLapses(current, locked)) locked.screeningResult = "";
+          // The name it leaves is kept: a match of the company stays a match of that name.
+          const formerNames = locked.companyName === undefined ? undefined : formerNamesAfter(current.formerNames, current.companyName, locked.companyName);
+          if (formerNames) locked.formerNames = formerNames;
+          // A VAT number taken off is remembered: another one typed in later is judged against it, the same one is not.
+          if (locked.dic !== undefined) {
+            const screenedDic = locked.dic.trim() ? "" : current.dic.trim() || current.screenedDic;
+            if (screenedDic !== current.screenedDic) locked.screenedDic = screenedDic;
+          }
           if (locked.roles) {
             const wasCustomer = current.roles.includes("customer");
             const isCustomer = locked.roles.includes("customer");
@@ -712,14 +736,26 @@ class CustomerService {
 
   // Its contacts go with it, each with its own delete event. Refused while live
   // shipments or open quotes name it - they would be left with a deleted company - while it still
-  // owes an invoice (Council Outlay 10 D24), and while Trucking has open trips or unpaid invoices of it as a haulier.
+  // owes an invoice (Council Outlay 10 D24) or we owe it one (Accounts Payable), and while Trucking has open
+  // trips or unpaid invoices of it as a haulier.
   async softDelete(id: string, companyId: string): Promise<void> {
     const customer = await this.requireLive(id, companyId);
-    const refusal = customerDeleteRefusal(customer.companyName, await usesOf(customer));
+    const refusal = customerDeleteRefusal(customer.companyName, await usesOf(customer, "deleted"));
     if (refusal) throw APIError.failedPrecondition(refusal);
     const row = await customerRepository.softDeleteWithChildren(id, companyId);
     if (!row) throw APIError.notFound("Customer not found");
     await deliverCustomerEvents(id);
+  }
+
+  /**
+   * Refuses the decline of a new company that waits for approval while something holds it: declining deletes it, so
+   * what holds a delete holds this too. One that no longer waits is left to the answer itself to refuse.
+   */
+  async assertMayDecline(id: string, companyId: string): Promise<void> {
+    const customer = await customerRepository.getByIdForCompany(id, companyId);
+    if (!customer || customer.approvalStatus !== "pending") return;
+    const refusal = customerDeleteRefusal(customer.companyName, await usesOf(customer, "declined"), "declined");
+    if (refusal) throw APIError.failedPrecondition(refusal);
   }
 
   /** The company's deleted customers, the most recently deleted first. */

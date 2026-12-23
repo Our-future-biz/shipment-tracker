@@ -13,6 +13,7 @@ import {
   type GridFilter,
   type GridFilterColumn,
 } from "@/components/gridFilters";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { HINT } from "@/styles/ui";
 
 /** A filter as stored in a template and in the URL: column and value (rows on screen add an id). */
@@ -51,6 +52,7 @@ export function ColumnFiltersPopover({
   defaultColumn,
 }: ColumnFiltersPopoverProps) {
   const toast = useToast();
+  const narrow = useNarrowWindow();
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const [nameOpen, setNameOpen] = useState(false);
@@ -90,7 +92,8 @@ export function ColumnFiltersPopover({
     <>
       <Popover
         trigger="click"
-        placement="bottomRight"
+        // Only a centred popover is moved back into the window when it does not fit beside its button (antd).
+        placement={narrow ? "bottom" : "bottomRight"}
         open={open}
         // The row's own autoFocus runs while the panel is still hidden, and only the first time: focus once it shows (CDB-0081).
         afterOpenChange={(shown) => {
@@ -101,7 +104,7 @@ export function ColumnFiltersPopover({
           if (!nameOpen && !toDelete) setOpen(next);
         }}
         content={
-          <div ref={panelRef} className="w-[430px] -m-1">
+          <div ref={panelRef} className="w-[430px] max-w-[calc(100vw-32px)] -m-1">
             <div className="flex items-center gap-3 px-1 pb-2.5 mb-2.5 border-b border-slate-100">
               <span className="text-[13px] font-semibold text-slate-900 shrink-0">
                 Filter by column

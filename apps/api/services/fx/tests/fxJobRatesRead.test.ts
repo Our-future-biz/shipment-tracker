@@ -200,28 +200,40 @@ describe("many jobs' rates, read only", () => {
     expect(locks.getMany).toHaveBeenCalledWith(COMPANY, [id(2)]);
   });
 
-  it("reads a date older than its window on its own, as the fixing read reads every date", async () => {
+  it("reads dates older than two years a stretch at a time, each in one statement", async () => {
     const old = { validDate: "2023-03-01", currency: "EUR", amount: 1, rate: "23.500" };
-    cnb.latestOnOrBefore.mockResolvedValue([old]);
+    cnb.between.mockImplementation(async (from: string, to: string) => [old, ...FIXINGS].filter((r) => r.validDate >= from && r.validDate <= to));
     const out = await fxJobRatesReadService.forJobs(COMPANY, [
       { shipmentId: id(1), dates: job({ actualArrival: "2023-03-01" }), invoiced: false },
       { shipmentId: id(2), dates: job(), invoiced: false },
     ]);
-    expect(cnb.between).toHaveBeenCalledTimes(1);
-    expect(cnb.currencies).toHaveBeenCalledTimes(1);
-    expect(cnb.latestOnOrBefore).toHaveBeenCalledTimes(1);
-    expect(cnb.latestOnOrBefore).toHaveBeenCalledWith("2023-03-01", ALL);
+    expect(cnb.between.mock.calls).toEqual([["2026-09-13", "2026-10-20"], ["2023-01-29", "2023-03-01"]]);
+    expect(cnb.latestOnOrBefore).not.toHaveBeenCalled();
     expect(out.jobs[0]).toMatchObject({ shipmentId: id(1), rateDate: "2023-03-01", rates: [{ currency: "EUR", rate: 23.5, fixingDate: "2023-03-01" }] });
     expect(locks.lock).not.toHaveBeenCalled();
 
-    // Asked for some currencies only, the old date is read for those (no list of all of them is needed).
+    // Asked for some currencies only, the old dates are read for those.
     vi.clearAllMocks();
     locks.getMany.mockResolvedValue(new Map());
-    cnb.latestOnOrBefore.mockResolvedValue([old]);
     await fxJobRatesReadService.forJobs(COMPANY, [{ shipmentId: id(1), dates: job({ actualArrival: "2023-03-01" }), invoiced: false }], ["USD"]);
-    expect(cnb.latestOnOrBefore).toHaveBeenCalledWith("2023-03-01", ["EUR", "USD"]);
-    expect(cnb.currencies).not.toHaveBeenCalled();
-    expect(cnb.between).not.toHaveBeenCalled();
+    expect(cnb.between.mock.calls).toEqual([["2023-01-29", "2023-03-01", ["EUR", "USD"]]]);
+  });
+
+  it("values every job however many old dates there are, as the fixing read does: the Customer Database list left a company without figures for one of them", async () => {
+    // Thirty jobs that arrived in March 2023 and thirty in March 2020, each on its own day, none fixed.
+    const days = ["2023", "2020"].flatMap((year) => Array.from({ length: 30 }, (_, i) => `${year}-03-${String(i + 1).padStart(2, "0")}`));
+    const jobs = days.map((day, i) => ({ shipmentId: `7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1d${String(i).padStart(2, "0")}`, day }));
+    const fixings = days.map((validDate, i) => ({ validDate, currency: "EUR", amount: 1, rate: (23 + i / 100).toFixed(3) }));
+    cnb.currencies.mockResolvedValue(["EUR"]);
+    cnb.between.mockImplementation(async (from: string, to: string) => fixings.filter((r) => r.validDate >= from && r.validDate <= to));
+    cnb.latestOnOrBefore.mockImplementation(async (date: string) => fixings.filter((r) => r.validDate <= date).sort((a, b) => a.validDate.localeCompare(b.validDate)).slice(-1));
+    const read = await fxJobRatesReadService.forJobs(COMPANY, jobs.map((j) => ({ shipmentId: j.shipmentId, dates: job({ actualArrival: j.day }), invoiced: false })), ["EUR"]);
+    expect(read.unreadable).toEqual([]);
+    expect(cnb.between).toHaveBeenCalledTimes(2);
+
+    clients.shipmentGet.mockImplementation(async ({ shipmentId }: { shipmentId: string }) => ({ shipment: job({ actualArrival: jobs.find((j) => j.shipmentId === shipmentId)!.day }) }));
+    const fixing = await fxJobRatesService.forShipments(COMPANY, jobs.map((j) => j.shipmentId));
+    expect(read.jobs.map((j) => [j.shipmentId, j.rates])).toEqual(fixing.jobs.map((j) => [j.shipmentId, j.rates]));
   });
 
   it("reads the fixings from a month before the earliest date - or before today, for a job still ahead - to the latest", async () => {

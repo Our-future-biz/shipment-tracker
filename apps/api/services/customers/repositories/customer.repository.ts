@@ -577,6 +577,11 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
       .where(and(eq(customerTable.companyId, companyId), inArray(customerTable.id, ids), isNull(customerTable.deletedAt)));
   }
 
+  /** The currency of every company in the tenant's Customer Database, deleted ones included. */
+  async currencies(companyId: string): Promise<{ id: string; currency: string }[]> {
+    return this.db.select({ id: customerTable.id, currency: customerTable.currency }).from(customerTable).where(eq(customerTable.companyId, companyId));
+  }
+
   /** The credit limit and its currency of the company's live customers among `ids` (the Sales managers' cockpit). */
   async creditLimitsOf(companyId: string, ids: string[]): Promise<{ id: string; creditLimit: number; currency: string }[]> {
     if (!ids.length) return [];

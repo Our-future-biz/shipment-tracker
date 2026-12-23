@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { InvoiceItem } from "@/hooks/useCustomerInvoices";
 import type { ReceivableItem } from "@/hooks/useReceivables";
 import { convert } from "@/lib/fx";
@@ -235,6 +235,20 @@ describe("summarizeInvoices: invoices issued in Invoicing (Accounts Receivable)"
     );
     expect(s.outstanding).toBe(0);
     expect(s.byCurrency).toEqual([]);
+  });
+
+  it("lists the currencies the customer's own first, then by code, in any browser's language (CD30-1892)", () => {
+    // As a Czech browser compares them: "CH" is a letter after "H".
+    const compare = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (this: string, other: string) {
+      return new Intl.Collator("cs").compare(String(this), other);
+    });
+    const s = summarizeInvoices(
+      typedOnly(["USD", "GBP", "CZK", "CHF", "EUR"].map((currency) => inv({ id: currency, amount: 100, currency }))),
+      { currency: "EUR", rates },
+      TODAY,
+    );
+    compare.mockRestore();
+    expect(s.byCurrency.map((c) => c.currency)).toEqual(["EUR", "CHF", "CZK", "GBP", "USD"]);
   });
 
   it("adds issued invoices and typed rows up per currency, converted for the limit", () => {

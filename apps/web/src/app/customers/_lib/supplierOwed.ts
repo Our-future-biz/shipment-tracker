@@ -1,5 +1,5 @@
 // "What we owe" a supplier (Council Outlay 7, step 6b; Council Review 5): the server's view of its cost lines
-// in the shipments' Costs Breakdown and, for a haulier, of its approved Trucking invoices not yet paid (totals
+// in the shipments' and master jobs' Costs Breakdown and, for a haulier, of its approved Trucking invoices not yet paid (totals
 // over every open line and invoice, lib/supplierCosts in invoicing), put together for the card:
 //  - owed = received and not paid: a cost line's real cost (as typed, without VAT), an approved haulier
 //    invoice's total (with VAT, K4); due = a line's received day + the payment days, an invoice's own due day
@@ -12,6 +12,8 @@
 export interface OwedCostLine {
   id: string;
   shipmentId: string;
+  /** a master job's line: its master job, the shipmentId "" */
+  masterJobId?: string | null;
   jobNumber: string;
   description: string;
   category: string;
@@ -73,10 +75,10 @@ export interface OwedCosts {
 
 export interface OwedItem {
   key: string;
-  /** a shipment's cost line, or a Trucking haulier invoice */
+  /** a shipment's or a master job's cost line, or a Trucking haulier invoice */
   source: "cost" | "haulier-invoice";
   href: string;
-  /** the job number, or "Haulier invoice" */
+  /** the job number, the master job's own, or "Haulier invoice" */
   ref: string;
   /** the charge, as a code; "" for a haulier invoice */
   category: string;
@@ -127,7 +129,7 @@ export interface SupplierOwed {
 const costItem = (l: OwedCostLine): OwedItem => ({
   key: `cost:${l.id}`,
   source: "cost",
-  href: `/shipments/${l.shipmentId}?tab=costs`,
+  href: l.masterJobId ? `/master-jobs?open=${l.masterJobId}&tab=costs` : `/shipments/${l.shipmentId}?tab=costs`,
   ref: l.jobNumber,
   category: l.category,
   description: l.description,

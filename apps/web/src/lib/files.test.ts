@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { base64ToBlob, dataUrlToBlob, downloadDataUrl, withoutEmptyFiles } from "./files";
+import { base64ToBlob, dataUrlToBlob, downloadDataUrl, saveBlob, withoutEmptyFiles } from "./files";
 
 describe("a base64 data URL as a Blob", () => {
   it("has the file's bytes and the type asked for, whatever the URL claims", async () => {
@@ -26,16 +26,28 @@ describe("saving a data URL", () => {
     vi.restoreAllMocks();
   });
 
-  const saved = (dataUrl: string) => {
+  const handedOver = (save: () => void) => {
     const link = { href: "", download: "", click: vi.fn(), remove: vi.fn() };
     vi.stubGlobal("document", { createElement: () => link, body: { appendChild: vi.fn() } });
     vi.stubGlobal("window", { setTimeout: vi.fn() });
     const make = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
-    downloadDataUrl(dataUrl, "report.xlsx");
-    expect(link).toMatchObject({ href: "blob:x", download: "report.xlsx" });
+    save();
+    expect(link).toMatchObject({ href: "blob:x" });
     expect(link.click).toHaveBeenCalledTimes(1);
-    return make.mock.calls[0]![0] as Blob;
+    return { blob: make.mock.calls[0]![0] as Blob, name: link.download };
   };
+  const saved = (dataUrl: string) => {
+    const { blob, name } = handedOver(() => downloadDataUrl(dataUrl, "report.xlsx"));
+    expect(name).toBe("report.xlsx");
+    return blob;
+  };
+
+  it("gives a file of no known type one, so the browser adds no .txt to its name (CD30-2837)", async () => {
+    const { blob, name } = handedOver(() => saveBlob(new Blob(["abc"]), "TESTBEZPRIPONY"));
+    expect(name).toBe("TESTBEZPRIPONY");
+    expect(blob.type).toBe("application/octet-stream");
+    expect(await blob.text()).toBe("abc");
+  });
 
   it("hands the browser the file's bytes, not a link to a data: address", async () => {
     const xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";

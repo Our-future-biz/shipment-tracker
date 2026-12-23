@@ -793,6 +793,11 @@ export interface JobCostInput {
   rates: { currency: string; rate: number }[];
 }
 
+/** A customer's job to value in `currency` (the customer's), with the dates that choose its rates while they are not fixed. */
+export interface CustomerJobInput extends OperationsMoneyJobDates {
+  currency: string;
+}
+
 /** A job's revenue, cost and profit as Costs Breakdown works them out (lib/jobCostTotals). */
 export interface ShipmentCostTotals {
   shipmentId: string;
@@ -914,13 +919,18 @@ export interface MasterJobCostUpdate extends MasterJobCostInput {
 }
 
 /**
- * A buying cost line of a shipment's Costs Breakdown owed to a supplier and not yet paid (Council Outlay 7,
- * step 6b "What we owe"): linked to the supplier's company, entered here (Trucking's and a master job's rows
- * are left out: Trucking's money is in its haulier invoices). Amounts are as typed in Costs Breakdown.
+ * A buying cost line owed to a supplier and not yet paid (Council Outlay 7, step 6b "What we owe"): of a
+ * shipment's Costs Breakdown, linked to the supplier's company and entered here, or of a master job's, on an invoice
+ * of the supplier (the shares its split puts on the shipments are left out, so it counts once; Trucking's money is in
+ * its haulier invoices). Amounts are as typed in Costs Breakdown.
  */
 export interface SupplierCostLine {
   id: string;
+  /** "" on a master job's line */
   shipmentId: string;
+  /** the master job it is a line of; null on a shipment's */
+  masterJobId: string | null;
+  /** the shipment's job number, or the master job's own ("MCZ00000006") */
   jobNumber: string;
   category: string;
   description: string;
@@ -930,9 +940,9 @@ export interface SupplierCostLine {
    * that day was kept (before payments were noted here), so it may have been paid already: listed, not counted (K2).
    */
   kind: "owed" | "expected" | "untracked";
-  /** when Received was ticked (ISO); null when not received, or received before it was kept */
+  /** when Received was ticked, a master job's invoice booked (ISO); null when not received, or received before it was kept */
   receivedAt: string | null;
-  /** its due day (received day + the supplier's payment days), yyyy-mm-dd; "" when not known */
+  /** its due day (received day + the supplier's payment days; a master job's: its invoice's), yyyy-mm-dd; "" when not known */
   dueOn: string;
   /** days past the due day; 0 when not overdue or not known */
   overdueDays: number;
@@ -995,7 +1005,7 @@ export interface SupplierHaulierInvoiceTotal {
 
 /**
  * Whether a haulier's Trucking invoices are in What we owe. included: they are; unavailable: Trucking could not be read;
- * none: the supplier is no haulier.
+ * none: the supplier is no haulier and has none (they stay after the Haulier role is taken off).
  */
 export type SupplierHaulierInvoicesStatus = "included" | "unavailable" | "none";
 
@@ -1458,6 +1468,8 @@ export interface ReceivableItem {
   customerId: string;
   /** The customer's name as on the invoice */
   customer: string;
+  /** Its name in the Customer Database now, when that is another one (renamed since): the search finds it by both. Left out otherwise */
+  customerNow?: string;
   shipmentId: string;
   jobNumber: string;
   issueDate: string;
@@ -1514,6 +1526,8 @@ export interface ReceivableItem {
 export interface ReceivableCustomerRow {
   customerId: string;
   customer: string;
+  /** Its name in the Customer Database now, when that is another one. Left out otherwise */
+  customerNow?: string;
   salesOwner: string;
   currency: string;
   unpaid: number;

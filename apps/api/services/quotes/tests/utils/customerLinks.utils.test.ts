@@ -133,6 +133,27 @@ describe("linkForSave", () => {
     }
   });
 
+  it("saves an editor that still names a contact deleted meanwhile, whose stored link has ended: the person stays as text", () => {
+    const stored = { customerId: ACME, customerContactId: "", customerContact: "Petr Masák", customerEmail: "petr@acme.cz" };
+    const refs = { ...REFS, contacts: REFS.contacts.filter((c) => c.id !== PETR) };
+    expect(linkForSave({ customerId: ACME, customerContactId: PETR, customerContact: "Petr Masák", customerEmail: "petr@acme.cz" }, stored, refs)).toEqual({
+      ok: true,
+      data: expect.objectContaining({ customerContactId: "", customerContact: "Petr Masák", customerEmail: "petr@acme.cz" }),
+    });
+  });
+
+  it("refuses a contact picked just after it was deleted, while the quote names somebody else", () => {
+    const refs = { ...REFS, contacts: REFS.contacts.filter((c) => c.id !== JANA) };
+    for (const stored of [{ customerId: ACME, customerContactId: PETR, customerContact: "Petr Masák" }, { customerId: ACME, customerContactId: "", customerContact: "Typed Person" }]) {
+      expect(linkForSave({ customerId: ACME, customerContactId: JANA, customerContact: "Jana" }, stored, refs)).toEqual({
+        ok: false,
+        code: "invalid",
+        message: "The contact person is not a contact of this customer",
+        contactGone: true,
+      });
+    }
+  });
+
   it("keeps the contact link of a customer that is deleted: its contacts are not known", () => {
     const stored = { customerId: OTHER, customerContactId: KAREL, customerContact: "Karel" };
     const refs = { customers: [], contacts: [] };

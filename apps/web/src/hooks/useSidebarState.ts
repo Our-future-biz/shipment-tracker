@@ -5,7 +5,7 @@ import { readStored, writeStored } from "@/lib/browserStorage";
 
 const STORAGE_KEY = "sidebar-collapsed";
 /** Narrower than a tablet. */
-const NARROW = "(max-width: 767px)";
+export const NARROW = "(max-width: 767px)";
 
 /**
  * Whether the menu is folded when a page opens or the window crosses the narrow width: a narrow

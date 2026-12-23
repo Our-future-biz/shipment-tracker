@@ -35,6 +35,22 @@ const eventsOf = async (id: string) => (await db.select().from(ev).where(eq(ev.i
 /** An invoice of the company decided as given (approved, paid), as a manager would. */
 const decided = (id: string, values: Partial<typeof t.$inferInsert>) => db.update(t).set(values).where(eq(t.id, id));
 
+describe("the open invoices of a supplier", () => {
+  it("are those neither paid nor refused, of this company only", async () => {
+    const [a, supplier] = [randomUUID(), randomUUID()];
+    for (const invoiceNumber of ["O-1", "O-2", "O-3", "O-4"]) await costLine(a, { invoiceNumber });
+    await repo.sync(a, { all: true }, ORIGIN);
+    const [waiting, approved, refused, paid] = await invoicesOf(a);
+    expect(await repo.openCountOfSupplier(a, supplier)).toBe(0);
+    await decided(waiting!.id, { supplierCustomerId: supplier });
+    await decided(approved!.id, { supplierCustomerId: supplier, status: "approved" });
+    await decided(refused!.id, { supplierCustomerId: supplier, status: "refused", decisionReason: "not ours" });
+    await decided(paid!.id, { supplierCustomerId: supplier, status: "approved", paidOn: "2026-11-10" });
+    expect(await repo.openCountOfSupplier(a, supplier)).toBe(2);
+    expect(await repo.openCountOfSupplier(randomUUID(), supplier)).toBe(0);
+  });
+});
+
 describe("matching lines to supplier invoices (sync)", () => {
   it("books one invoice for a supplier's number on two jobs, and keeps another company's lines apart", async () => {
     const a = randomUUID();

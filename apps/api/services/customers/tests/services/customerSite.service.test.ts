@@ -272,3 +272,18 @@ describe("deleting a site", () => {
     expect(addresses.updateWithSeat).toHaveBeenCalledWith("a1", COMPANY, { types: ["Billing"] });
   });
 });
+
+describe("a site's delivery notice phone", () => {
+  it("saved before the check stays through another edit; a new one is checked, with or without a linked address", async () => {
+    for (const addressId of [null, "a1"]) {
+      const row = siteRow({ addressId, avizacePhone: "+421 090512345" });
+      sites.getByIdForCompany.mockResolvedValue(row);
+      sites.updateInCustomer.mockResolvedValue(row);
+      sites.findByAddress.mockResolvedValue(row);
+      addresses.findLive.mockResolvedValue(addressId ? addressRow() : null);
+      addresses.updateWithSeat.mockResolvedValue(addressRow());
+      await expect(customerSiteService.update("s1", COMPANY, { avizacePhone: "+421 090512345" })).resolves.toMatchObject({ id: "s1" });
+      await expect(customerSiteService.update("s1", COMPANY, { avizacePhone: "+421 0905123" })).rejects.toThrow("Delivery notice phone: A Slovak");
+    }
+  });
+});

@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
+import { savesInTurn } from "@/lib/savesInTurn";
 import { customerAddressesKey, customerSitesKey } from "./customerKeys";
 import { invalidateInvoicingDerived } from "./useInvoiceQueue";
 
@@ -29,6 +31,10 @@ export const useCustomerAddresses = (customerId: string) => {
     return queryClient.invalidateQueries({ queryKey: key });
   };
 
+  // Shown as saved at once: the next edit is compared with what the server has.
+  const showSaved = (address: AddressItem) =>
+    queryClient.setQueryData<controllers.AddressListResponse>(key, (old) => old && { ...old, data: old.data.map((a) => (a.id === address.id ? address : a)) });
+
   const createMutation = useMutation({
     mutationFn: (params: Omit<controllers.AddressCreateRequest, "customerId">) => api.customers.addressCreate(customerId, params),
     onSuccess: invalidate,
@@ -36,7 +42,10 @@ export const useCustomerAddresses = (customerId: string) => {
 
   const updateMutation = useMutation({
     mutationFn: ({ id, params }: { id: string; params: Omit<controllers.AddressUpdateRequest, "id"> }) => api.customers.addressUpdate(id, params),
-    onSuccess: invalidate,
+    onSuccess: ({ address }) => {
+      showSaved(address);
+      return invalidate();
+    },
   });
 
   const deleteMutation = useMutation({
@@ -44,10 +53,24 @@ export const useCustomerAddresses = (customerId: string) => {
     onSuccess: invalidate,
   });
 
-  // Billing moves to this address from the one that had it (invoices are addressed to it).
+  // Billing moves to this address from the one that had it (invoices are addressed to it) - the one this page shows:
+  // a colleague's move of it since is not overwritten.
+  const [billingInTurn] = useState(() => savesInTurn<string>());
   const makeBillingMutation = useMutation({
-    mutationFn: (id: string) => api.customers.addressMakeBilling(id),
-    onSuccess: invalidate,
+    mutationFn: (id: string) =>
+      billingInTurn(
+        query.data?.data.find((a) => a.types.includes("Billing"))?.id ?? "",
+        (expectedBillingId) => api.customers.addressMakeBilling(id, { expectedBillingId }),
+        () => id,
+      ),
+    onSuccess: ({ address }) => {
+      // One that was only Billing becomes Paperwork, as the server makes it.
+      const withoutBilling = (types: AddressItem["types"]): AddressItem["types"] => (types.length > 1 ? types.filter((t) => t !== "Billing") : ["Paperwork"]);
+      queryClient.setQueryData<controllers.AddressListResponse>(key, (old) =>
+        old && { ...old, data: old.data.map((a) => (a.id === address.id ? address : a.types.includes("Billing") ? { ...a, types: withoutBilling(a.types) } : a)) },
+      );
+      return invalidate();
+    },
   });
 
   return {

@@ -9,6 +9,8 @@ describe("refreshCustomerLists", () => {
 
     refreshCustomerLists(queryClient);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["customers"] });
+    // The list's money too, or the new company's row says "Not worked out yet" instead of 0.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["customer-shipment-financials"] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["rail-tariffs"] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["collection-tariffs"] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["ocean-tariffs"] });

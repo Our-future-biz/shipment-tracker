@@ -117,7 +117,7 @@ function tripMatches(t: TruckingTripRecord, g: TripGuard): boolean {
   return true;
 }
 
-type WorklistFake = { status?: string; shipmentId?: string; search?: string };
+type WorklistFake = { status?: string; shipmentId?: string; customerId?: string; search?: string };
 
 const byNewestPickup = (rows: TruckingConsignmentRecord[]) =>
   [...rows].sort((a, b) => b.pickupDate.localeCompare(a.pickupDate) || b.createdAt.getTime() - a.createdAt.getTime());
@@ -127,6 +127,7 @@ function matchesWorklist(c: TruckingConsignmentRecord, companyId: string, f: Wor
   if (c.companyId !== companyId || c.deletedAt) return false;
   if (f.status && c.status !== f.status) return false;
   if (f.shipmentId && c.shipmentId !== f.shipmentId) return false;
+  if (f.customerId && c.customerId !== f.customerId) return false;
   // As the repository's SQL (the shared search of lib/db/textSearch): every word typed, without accents or case.
   const words = foldDiacritics(f.search ?? "").split(/\s+/).filter(Boolean);
   if (!words.length) return true;

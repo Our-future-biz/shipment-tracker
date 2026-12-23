@@ -19,6 +19,7 @@ import { CustomerContactDialog } from "../_components/CustomerContactDialog";
 import type { CustomerContactFormValues } from "../_components/CustomerContactDialog";
 import { CustomerCountChip } from "../_components/CustomerCountChip";
 import { EMPTY_CELL, TABLE_PAGINATION } from "../../_lib/customerTable";
+import { apiErrorMessage } from "@/lib/api";
 
 interface ContactDialogState {
   // Counts the openings; used as the dialog's React key (see where the dialog is rendered).
@@ -57,12 +58,16 @@ export function ContactsTab({ customerId, country }: { customerId: string; count
     const { contact } = dialog;
     setSaving(true);
     try {
-      if (contact) await updateContact({ id: contact.id, params: values });
+      if (contact) {
+        // With what the dialog was opened with: a colleague's change since is not overwritten.
+        const { firstName, lastName, email, phone, role, isMain } = contact;
+        await updateContact({ id: contact.id, params: { ...values, expected: { firstName, lastName, email, phone, role, isMain } } });
+      }
       else await createContact(values);
       toast.success(contact ? "Contact updated" : "Contact added");
       handleCloseDialog();
-    } catch {
-      toast.error(contact ? "Failed to update contact" : "Failed to add contact");
+    } catch (err) {
+      toast.error(`${contact ? "Failed to update contact" : "Failed to add contact"}: ${apiErrorMessage(err)}`);
     } finally {
       setSaving(false);
     }
@@ -155,8 +160,8 @@ export function ContactsTab({ customerId, country }: { customerId: string; count
   ];
 
   const deleteDescription = deleteTarget?.isMain
-    ? `Delete ${deleteTarget.name}? This is the main contact used on shipments and quotes; mark another one as main afterwards. The contact is hidden from everyone but kept in the database, so it can be restored.`
-    : `Delete ${deleteTarget?.name ?? "this contact"}? It is hidden from everyone but kept in the database, so it can be restored.`;
+    ? `Delete ${deleteTarget.name}? This is the main contact used on shipments and quotes; mark another one as main afterwards. This cannot be undone: to have the contact again, add it again.`
+    : `Delete ${deleteTarget?.name ?? "this contact"}? This cannot be undone: to have it again, add it again.`;
 
   return (
     <div className="space-y-5">

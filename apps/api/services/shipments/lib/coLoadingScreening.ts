@@ -232,7 +232,7 @@ export function sailingScreening(
       name: known?.companyName || typed,
       roles: [],
       jobNumbers: [],
-      // A company not found (deleted since), or one whose screening was not read: no screening to read.
+      // A company not found, or one whose screening was not read: no screening to read.
       state: known ? screeningState({ result: known.result, screenedAt: known.screenedAt }, today) : "none",
       screenedAt: known?.screenedAt ?? null,
       ...(known && screeningChangedSince(known) ? { changedSince: true } : {}),

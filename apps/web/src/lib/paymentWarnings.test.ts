@@ -14,6 +14,7 @@ import {
   releaseCheckState,
   releaseReason,
   unpaidInvoiceDetail,
+  checksCreditOnGreen,
   warnsOnGreen,
   askedBefore,
   canAskForRelease,
@@ -166,6 +167,13 @@ describe("the credit warning's lines", () => {
     expect(warnsOnGreen("Green", ["x"])).toBe(true);
     expect(warnsOnGreen("Yellow", ["x"])).toBe(false);
     expect(warnsOnGreen("Green", [])).toBe(false);
+  });
+
+  it("the Shipments list reads the credit first only for Credit Check set to Green on a linked customer", () => {
+    expect(checksCreditOnGreen("creditCheck", "Green", "cust-1")).toBe(true);
+    expect(checksCreditOnGreen("creditCheck", "Red", "cust-1")).toBe(false);
+    expect(checksCreditOnGreen("creditCheck", "Green", null)).toBe(false);
+    expect(checksCreditOnGreen("warehouseStatus", "Green", "cust-1")).toBe(false);
   });
 });
 

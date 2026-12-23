@@ -114,7 +114,7 @@ describe("the VAT register", () => {
     expect(invoiceBlockReasons(ok, IBAN_DE, { dic: "SK2020123456", country: "SK" })).toEqual(notOnFile);
     // A Czech haulier that is no VAT payer, or whose VAT id was never typed.
     expect(invoiceBlockReasons(ok, IBAN_DE, { dic: "", country: "CZ" })).toEqual(notOnFile);
-    expect(notOnFile[0]).toBe(`Bank account ${IBAN_DE} is not one of the haulier's bank accounts on file: confirm it with the haulier on a phone number we already have, then a manager adds it to the haulier's accounts`);
+    expect(notOnFile[0]).toBe(`Bank account ${IBAN_DE} is not one of the haulier's bank accounts on file: confirm it with the haulier on a phone number we already have, then a manager adds it on the haulier's Finance tab in the Customer Database`);
     // And at the payment: the account taken off the list since the approval.
     expect(paymentReasons({ ...ok, bankAccounts: [] }, IBAN_DE, DE, "2026-11-27")).toEqual(notOnFile);
   });

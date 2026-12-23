@@ -1,12 +1,13 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { Alert, Button, Spin } from "antd";
 import { PillTabs } from "@/components/SectionCard";
 import { useCustomerOwed } from "@/hooks/useCustomerInvoices";
 import { useCustomer } from "@/hooks/useCustomers";
 import { summarizeInvoices, unconvertedReason } from "../../_lib/customerInvoices";
 import { useLatestRates } from "@/lib/fx";
+import { replaceQuery } from "@/lib/urlParams";
 import { fmtMoney, roundCents } from "../../_lib/customerMoney";
 import { CustomerAgingCard, invoiceCountLabel } from "../_components/CustomerAgingCard";
 import { CustomerCreditCard, utilizationTone } from "../_components/CustomerCreditCard";
@@ -33,7 +34,6 @@ interface FinanceTabProps {
 // Everything about the customer's money that the header totals do not already say:
 // invoices and credit in one view, profitability over time in the other.
 export function FinanceTab({ customerId, onSelectTab }: FinanceTabProps) {
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { customer } = useCustomer(customerId);
@@ -48,8 +48,7 @@ export function FinanceTab({ customerId, onSelectTab }: FinanceTabProps) {
     const params = new URLSearchParams(searchParams.toString());
     if (key === DEFAULT_VIEW) params.delete("view");
     else params.set("view", key);
-    const qs = params.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    replaceQuery(pathname, params);
   };
 
   if (!customer) return null;

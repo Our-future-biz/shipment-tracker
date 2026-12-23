@@ -10,11 +10,11 @@ import { addressTypes, assertSeatCountryKept } from "./customerAddress.service";
 import { customerService } from "./customer.service";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { CUSTOMER_ICO_UNIQUE } from "../lib/registerNumber";
-import { assertCzechPhone } from "../../../lib/phone";
+import { assertContactPhone } from "../../../lib/phone";
 import { assertMaxChars } from "../../../lib/textLength";
 
-const checkedAvizacePhone = (phone: string): string => {
-  assertCzechPhone(phone, "Delivery notice phone");
+const checkedAvizacePhone = (phone: string, stored?: string): string => {
+  assertContactPhone(phone.trim(), "Delivery notice phone", stored?.trim());
   return phone;
 };
 
@@ -74,13 +74,14 @@ const requireCoordinate = (value: number | null | undefined, limit: number, name
 };
 
 // What the Sites tab sets on a site besides its address: the fields sent, checked.
-function siteDetails(input: Partial<CustomerSiteInput>): SiteDetails {
+// `existing`: the site as stored, whose phone number passes as it is.
+function siteDetails(input: Partial<CustomerSiteInput>, existing?: { avizacePhone: string }): SiteDetails {
   const details: SiteDetails = {};
   if (input.lat !== undefined) details.lat = input.lat;
   if (input.lng !== undefined) details.lng = input.lng;
   if (input.openingHours !== undefined) details.openingHours = input.openingHours;
   if (input.avizaceName !== undefined) details.avizaceName = input.avizaceName;
-  if (input.avizacePhone !== undefined) details.avizacePhone = checkedAvizacePhone(input.avizacePhone);
+  if (input.avizacePhone !== undefined) details.avizacePhone = checkedAvizacePhone(input.avizacePhone, existing?.avizacePhone);
   if (input.avizaceEmail !== undefined) details.avizaceEmail = input.avizaceEmail;
   if (input.loadingNotes !== undefined) details.loadingNotes = input.loadingNotes;
   if (input.tailLiftNeeded !== undefined) details.tailLiftNeeded = input.tailLiftNeeded;
@@ -148,7 +149,7 @@ class CustomerSiteService {
     requireCoordinate(input.lng, 180, "Longitude");
     const address = existing.addressId ? await customerAddressRepository.findLive(existing.addressId, companyId) : null;
     if (address) {
-      const details = siteDetails(input);
+      const details = siteDetails(input, existing);
       const change: Partial<Omit<NewCustomerAddressRecord, "companyId">> = {};
       if (input.country !== undefined || input.postcode !== undefined) {
         const country = normaliseCountry(input.country ?? existing.country);
@@ -181,7 +182,7 @@ class CustomerSiteService {
     if (input.lng !== undefined) patch.lng = input.lng;
     if (input.openingHours !== undefined) patch.openingHours = input.openingHours;
     if (input.avizaceName !== undefined) patch.avizaceName = input.avizaceName;
-    if (input.avizacePhone !== undefined) patch.avizacePhone = checkedAvizacePhone(input.avizacePhone);
+    if (input.avizacePhone !== undefined) patch.avizacePhone = checkedAvizacePhone(input.avizacePhone, existing.avizacePhone);
     if (input.avizaceEmail !== undefined) patch.avizaceEmail = input.avizaceEmail;
     if (input.loadingNotes !== undefined) patch.loadingNotes = input.loadingNotes;
     if (input.tailLiftNeeded !== undefined) patch.tailLiftNeeded = input.tailLiftNeeded;

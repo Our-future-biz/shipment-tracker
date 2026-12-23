@@ -350,6 +350,15 @@ class SupplierInvoiceRepository {
     return row?.n ?? 0;
   }
 
+  /** How many live invoices and credit notes of this supplier (or haulier) are neither paid nor refused: waiting for approval, or approved. */
+  async openCountOfSupplier(companyId: string, customerId: string): Promise<number> {
+    const [row] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(t)
+      .where(and(LIVE(companyId), ne(t.status, "refused"), isNull(t.paidOn), or(eq(t.supplierCustomerId, customerId), eq(t.haulierId, customerId))));
+    return row?.n ?? 0;
+  }
+
   /** The job lines of these invoices. */
   async costLinesOf(companyId: string, invoiceIds: string[]): Promise<InvoiceCostRecord[]> {
     if (!invoiceIds.length) return [];

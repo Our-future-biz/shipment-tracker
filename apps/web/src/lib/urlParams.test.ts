@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { replaceSearchParams } from "./urlParams";
+import { replaceQuery, replaceSearchParams } from "./urlParams";
 
 function fakeWindow(search: string) {
   const replaceState = vi.fn();
@@ -22,5 +22,15 @@ describe("replaceSearchParams", () => {
     const replaceState = fakeWindow("?invoice=abc");
     replaceSearchParams("/accounts-payable", { invoice: null, tab: "" });
     expect(replaceState).toHaveBeenCalledWith(null, "", "/accounts-payable");
+  });
+});
+
+describe("replaceQuery", () => {
+  it("writes the query as given, repeated parameters included", () => {
+    const replaceState = fakeWindow("?old=1");
+    replaceQuery("/customers", new URLSearchParams("q=alfa&f.city=a&f.city=b"));
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/customers?q=alfa&f.city=a&f.city=b");
+    replaceQuery("/customers", new URLSearchParams());
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", "/customers");
   });
 });

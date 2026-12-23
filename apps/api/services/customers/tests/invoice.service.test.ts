@@ -102,16 +102,27 @@ describe("the open doors closed (D9): editing and deleting an entry of the custo
     issuedNumbers.mockResolvedValue({ numbers: ["2026-117"] });
     await expect(change(manager)).rejects.toMatchObject({ code: "failed_precondition", message: POSTED_INVOICE_REFUSAL });
     await expect(remove(manager)).rejects.toMatchObject({ code: "failed_precondition", message: POSTED_INVOICE_REFUSAL });
-    expect(issuedNumbers).toHaveBeenCalledWith({ numbers: ["2026-117"] });
+    expect(issuedNumbers).toHaveBeenCalledWith({ numbers: ["2026-117"], customerId: entryRow().customerId });
     expect(repo.updateTyped).not.toHaveBeenCalled();
     expect(repo.softDeleteTyped).not.toHaveBeenCalled();
   });
 
   it("asks about the new number too when a typed entry is renumbered", async () => {
     repo.getByIdForCompany.mockResolvedValue(entryRow());
-    issuedNumbers.mockResolvedValue({ numbers: ["INV2026CZ00000028-001"] });
+    issuedNumbers.mockImplementation(async ({ numbers }: { numbers: string[] }) => ({ numbers: numbers.filter((n) => n === "INV2026CZ00000028-001") }));
     await expect(invoiceService.update(ENTRY, manager, { invoiceNumber: "INV2026CZ00000028-001" })).rejects.toMatchObject({ message: POSTED_INVOICE_REFUSAL });
-    expect(issuedNumbers).toHaveBeenCalledWith({ numbers: ["2026-117", "INV2026CZ00000028-001"] });
+    expect(issuedNumbers).toHaveBeenCalledWith({ numbers: ["INV2026CZ00000028-001"] });
+  });
+
+  it("lets a typed entry be marked paid and deleted when its number was issued to another customer only", async () => {
+    repo.getByIdForCompany.mockResolvedValue(entryRow());
+    repo.updateTyped.mockResolvedValue(entryRow({ status: "Paid" }));
+    repo.softDeleteTyped.mockResolvedValue(entryRow());
+    // Issued to somebody: only the question without a customer finds it.
+    issuedNumbers.mockImplementation(async ({ numbers, customerId }: { numbers: string[]; customerId?: string }) => ({ numbers: customerId ? [] : numbers }));
+    await expect(change(manager)).resolves.toBeDefined();
+    await expect(remove(manager)).resolves.toBeUndefined();
+    expect(repo.softDeleteTyped).toHaveBeenCalled();
   });
 
   it("refuses a typed entry to a user", async () => {

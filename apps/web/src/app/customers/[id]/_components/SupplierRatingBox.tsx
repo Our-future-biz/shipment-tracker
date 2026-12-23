@@ -5,6 +5,7 @@ import { Popover, Tooltip } from "antd";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { useCustomer } from "@/hooks/useCustomers";
 import { useSupplierRating } from "@/hooks/useSupplierRating";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { useUsers } from "@/hooks/useUsers";
 import { apiErrorMessage } from "@/lib/api";
 import { businessDayOf, formatDate } from "@/lib/date";
@@ -23,6 +24,7 @@ interface SupplierRatingBoxProps {
 // may: canRateSupplier); everyone else sees it read-only.
 export function SupplierRatingBox({ customer }: SupplierRatingBoxProps) {
   const toast = useToast();
+  const narrow = useNarrowWindow();
   const { canRateSupplier } = useCustomer(customer.id);
   const { setRating, saving } = useSupplierRating(customer.id, { historyEnabled: false });
   const [open, setOpen] = useState(false);
@@ -89,7 +91,8 @@ export function SupplierRatingBox({ customer }: SupplierRatingBoxProps) {
       open={open}
       onOpenChange={(next) => !saving && setOpen(next)}
       trigger="click"
-      placement="bottomRight"
+      // Only a centred popover is moved back into the window when it does not fit beside its box (antd).
+      placement={narrow ? "bottom" : "bottomRight"}
       // A long company name wraps within the editor's width instead of stretching the popover (CDB#9).
       title={<span className="block w-[340px] max-w-full whitespace-normal break-words">{`Supplier rating · ${customer.companyName}`}</span>}
       destroyOnHidden

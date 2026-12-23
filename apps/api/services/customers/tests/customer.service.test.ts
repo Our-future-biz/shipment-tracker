@@ -19,6 +19,9 @@ const contacts = vi.hoisted(() => ({
   getByIdForCompany: vi.fn(),
   updateInCustomer: vi.fn(),
 }));
+// The debts typed by hand on its Finance tab.
+const typedOwedCount = vi.hoisted(() => vi.fn(async () => 0));
+vi.mock("../repositories/customerInvoice.repository", () => ({ customerInvoiceRepository: { typedOwedCount } }));
 // Logo links are signed with a secret, which needs the Encore runtime.
 vi.mock("encore.dev/config", () => ({ secret: () => () => "test-secret" }));
 vi.mock("../repositories/customer.repository", () => ({ customerRepository: customers }));
@@ -37,6 +40,8 @@ const uses = vi.hoisted(() => ({
   shipments: vi.fn(async () => ({ count: 0 })),
   openQuotes: vi.fn(async () => ({ count: 0 })),
   unpaidInvoices: vi.fn(async () => ({ count: 0 })),
+  // Accounts Payable: its supplier invoices not paid and not refused
+  supplierInvoices: vi.fn(async () => ({ count: 0 })),
   // Trucking: its trips, partner deliveries and haulier invoices still open (mock test TRC-1496)
   trucking: vi.fn(async () => ({ openTrips: 0, openLegs: 0, unpaidInvoices: 0, notInvoiced: 0 })),
 }));
@@ -44,7 +49,7 @@ vi.mock("~encore/clients", () => ({
   auth: { userLookup, usersList, departmentList },
   shipments: { _internalCustomerShipmentCount: uses.shipments },
   quotes: { _internalCustomerOpenQuoteCount: uses.openQuotes },
-  invoicing: { _internalCustomerUnpaidCount: uses.unpaidInvoices },
+  invoicing: { _internalCustomerUnpaidCount: uses.unpaidInvoices, _internalSupplierOpenInvoiceCount: uses.supplierInvoices },
   trucking: { _internalHaulierOpenWork: uses.trucking },
 }));
 const logger = vi.hoisted(() => ({ warn: vi.fn(), error: vi.fn() }));
@@ -63,7 +68,7 @@ vi.mock("encore.dev/api", () => ({
 }));
 
 import { getTableColumns } from "drizzle-orm";
-import { OWNER_NOT_YOURS, assertCustomerCurrencies, customerService, isSalesDepartment } from "../services/customer.service";
+import { OWNER_NOT_YOURS, assertCustomerCurrencies, customerService, isSalesDepartment, type ExpectedCustomer } from "../services/customer.service";
 import { customerTable } from "../schemas/customer.schema";
 import { CUSTOMER_LANGUAGES, isCustomerLanguage } from "../interfaces/interfaces";
 import { contactService } from "../services/contact.service";
@@ -85,7 +90,7 @@ const lockedWrite = (stored: Record<string, unknown>, saved: unknown) =>
     written = await work(stored);
     return saved;
   });
-const STORED = { companyName: "Alfa s.r.o.", dic: "CZ12345678", screeningResult: "", roles: ["customer"], currency: "CZK", secondaryCurrencies: [] };
+const STORED = { companyName: "Alfa s.r.o.", dic: "CZ12345678", screeningResult: "", screenedDic: "", roles: ["customer"], currency: "CZK", secondaryCurrencies: [], formerNames: [] };
 
 describe("customerService.updateRollups", () => {
   // Not an edit of the company: written so its updatedAt stays, or a supplier terms editor opened before a
@@ -282,7 +287,8 @@ describe("manager-only fields", () => {
       await customerService.update("c1", COMPANY, role, { companyName: "Alfa Group s.r.o." });
     }
     expect(customers.updateLocked).toHaveBeenCalledTimes(3);
-    expect(written).toEqual({ companyName: "Alfa Group s.r.o." });
+    // The name it leaves is kept, for a screening that matched it (fault 4 of the system-30 run).
+    expect(written).toEqual({ companyName: "Alfa Group s.r.o.", formerNames: ["Alfa s.r.o."] });
     expect(customers.updateForCompany).not.toHaveBeenCalled();
   });
 });
@@ -295,7 +301,7 @@ describe("a rename or another VAT number after a clear screening (Test Council S
     lockedWrite(screened, saved);
     await customerService.update("c1", COMPANY, "manager", { companyName: "ABC Holding s.r.o." });
     expect(customers.updateLocked).toHaveBeenCalledWith("c1", COMPANY, expect.any(Function), { announce: true });
-    expect(written).toEqual({ companyName: "ABC Holding s.r.o.", screeningResult: "" });
+    expect(written).toEqual({ companyName: "ABC Holding s.r.o.", screeningResult: "", formerNames: ["Alfa s.r.o."] });
     await customerService.update("c1", COMPANY, "user", { dic: "CZ87654321" });
     expect(written).toEqual({ dic: "CZ87654321", screeningResult: "" });
   });
@@ -303,19 +309,67 @@ describe("a rename or another VAT number after a clear screening (Test Council S
   it("leaves the screening as it is for the same name written another way, a VAT number added, or a company that matched", async () => {
     lockedWrite(screened, saved);
     await customerService.update("c1", COMPANY, "manager", { companyName: "ALFA s. r. o." });
-    expect(written).toEqual({ companyName: "ALFA s. r. o." });
+    expect(written).toEqual({ companyName: "ALFA s. r. o.", formerNames: ["Alfa s.r.o."] });
     lockedWrite({ ...screened, dic: "" }, saved);
     await customerService.update("c1", COMPANY, "user", { dic: "CZ12345678" });
     expect(written).toEqual({ dic: "CZ12345678" });
     lockedWrite({ ...screened, screeningResult: "match" }, saved);
     await customerService.update("c1", COMPANY, "manager", { companyName: "ABC Holding s.r.o." });
-    expect(written).toEqual({ companyName: "ABC Holding s.r.o." });
+    expect(written).toEqual({ companyName: "ABC Holding s.r.o.", formerNames: ["Alfa s.r.o."] });
+  });
+
+  it("remembers a VAT number taken off: another one typed in later takes the clear result off, the same one does not", async () => {
+    lockedWrite(screened, saved);
+    await customerService.update("c1", COMPANY, "user", { dic: "" });
+    expect(written).toEqual({ dic: "", screenedDic: STORED.dic });
+    const cleared = { ...screened, dic: "", screenedDic: STORED.dic };
+    lockedWrite(cleared, saved);
+    await customerService.update("c1", COMPANY, "user", { dic: "CZ87654321" });
+    expect(written).toEqual({ dic: "CZ87654321", screeningResult: "", screenedDic: "" });
+    await customerService.update("c1", COMPANY, "user", { dic: STORED.dic });
+    expect(written).toEqual({ dic: STORED.dic, screenedDic: "" });
+    // Cleared again while there is none: what was remembered stays.
+    await customerService.update("c1", COMPANY, "user", { dic: "" });
+    expect(written).toEqual({ dic: "" });
   });
 
   it("does not lock the row for an edit that is neither the name nor the VAT number", async () => {
     customers.updateForCompany.mockResolvedValue({ id: "c1", createdAt: now, updatedAt: now });
     await customerService.update("c1", COMPANY, "user", { companyWebsite: "https://alfa.cz" });
     expect(customers.updateLocked).not.toHaveBeenCalled();
+  });
+});
+
+describe("a save over a colleague's change", () => {
+  const saved = { id: "c1", companyName: "Alfa s.r.o.", createdAt: now, updatedAt: now };
+  const save = (patch: Parameters<typeof customerService.update>[3], expected?: ExpectedCustomer) =>
+    customerService.update("c1", COMPANY, "manager", patch, "", { expected });
+
+  it("of the roles is refused, whatever their order; without the roles the page showed it is saved as before", async () => {
+    lockedWrite({ ...STORED, roles: ["customer", "haulier"] }, saved);
+    await expect(save({ roles: ["haulier"] }, { roles: ["customer"] })).rejects.toMatchObject({
+      code: "aborted",
+      message: "Someone else changed the roles meanwhile: reload the page and make your change again",
+    });
+    await save({ roles: ["customer"] }, { roles: ["haulier", "customer"] });
+    expect(written).toMatchObject({ roles: ["customer"] });
+    // Stored already as sent: nothing of a colleague's is overwritten.
+    await save({ roles: ["haulier", "customer"] }, { roles: ["customer"] });
+    await save({ roles: ["customer"] });
+    expect(customers.updateLocked).toHaveBeenCalledTimes(4);
+  });
+
+  it("of the credit limit is refused under the lock; another field saved meanwhile is not", async () => {
+    lockedWrite({ ...STORED, creditLimit: 500000 }, saved);
+    await expect(save({ creditLimit: 200000 }, { creditLimit: 100000 })).rejects.toMatchObject({
+      code: "aborted",
+      message: "Someone else changed the credit limit meanwhile: reload the page and make your change again",
+    });
+    await save({ creditLimit: 200000 }, { creditLimit: 500000 });
+    expect(written).toEqual({ creditLimit: 200000 });
+    customers.updateForCompany.mockResolvedValue(saved);
+    await save({ companyWebsite: "https://alfa.cz" }, { creditLimit: 100000 });
+    expect(customers.updateForCompany).toHaveBeenCalledWith("c1", COMPANY, { companyWebsite: "https://alfa.cz" });
   });
 });
 
@@ -560,13 +614,44 @@ describe("deleting a customer that shipments or quotes still name", () => {
     expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
   });
 
-  it("goes ahead, logged, when Trucking can't be asked: an unreachable Trucking never blocks the Customer Database (a soft delete can be restored)", async () => {
+  it("is refused, not done on a guess, when Trucking can't be asked", async () => {
     customers.getByIdForCompany.mockResolvedValue(live({ roles: ["haulier"] }));
-    customers.softDeleteWithChildren.mockResolvedValue(live({ deletedAt: now }));
     uses.trucking.mockRejectedValueOnce(new Error("trucking down"));
-    await customerService.softDelete("c1", COMPANY);
-    expect(customers.softDeleteWithChildren).toHaveBeenCalledWith("c1", COMPANY);
-    expect(logger.warn).toHaveBeenCalledWith(expect.any(Error), expect.stringContaining("deleted without that check"), { customerId: "c1" });
+    await expect(customerService.softDelete("c1", COMPANY)).rejects.toMatchObject({
+      code: "unavailable",
+      message: "Could not check whether Alfa s.r.o. still has open trips or haulier invoices in Trucking, so it was not deleted: try again in a moment",
+    });
+    expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalled();
+  });
+
+  it("is refused while a supplier invoice of it waits in Accounts Payable, or a debt typed by hand is unpaid", async () => {
+    customers.getByIdForCompany.mockResolvedValue(live({ roles: ["supplier"] }));
+    uses.supplierInvoices.mockResolvedValueOnce({ count: 1 });
+    await expect(customerService.softDelete("c1", COMPANY)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("1 supplier invoice not paid or refused in Accounts Payable") });
+    expect(uses.supplierInvoices).toHaveBeenCalledWith({ customerId: "c1" });
+    typedOwedCount.mockResolvedValueOnce(1);
+    await expect(customerService.softDelete("c1", COMPANY)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("1 unpaid invoice entered by hand") });
+    expect(typedOwedCount).toHaveBeenCalledWith(COMPANY, "c1");
+    expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
+  });
+
+  it("holds the decline of a new company too, while it waits for approval; an answered one is not asked about", async () => {
+    customers.getByIdForCompany.mockResolvedValue(live({ approvalStatus: "pending" }));
+    await expect(customerService.assertMayDecline("c1", COMPANY)).resolves.toBeUndefined();
+    uses.shipments.mockResolvedValueOnce({ count: 1 });
+    await expect(customerService.assertMayDecline("c1", COMPANY)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Alfa s.r.o. can't be declined while it has 1 shipment: approve it instead, or first give the shipment another customer",
+    });
+    uses.trucking.mockRejectedValueOnce(new Error("trucking down"));
+    await expect(customerService.assertMayDecline("c1", COMPANY)).rejects.toMatchObject({ code: "unavailable", message: expect.stringContaining("so it was not declined") });
+    uses.shipments.mockClear();
+    for (const over of [{ approvalStatus: "" }, { approvalStatus: "declined", deletedAt: now }]) {
+      customers.getByIdForCompany.mockResolvedValue(live(over));
+      await expect(customerService.assertMayDecline("c1", COMPANY)).resolves.toBeUndefined();
+    }
+    expect(uses.shipments).not.toHaveBeenCalled();
   });
 
   it("goes ahead when nothing names it any more", async () => {

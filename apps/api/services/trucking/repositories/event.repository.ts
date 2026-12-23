@@ -61,6 +61,17 @@ export async function listEvents(companyId: string, about: { consignmentId?: str
     .limit(MAX_EVENTS);
 }
 
+/** The last payment noted on a haulier invoice (or settlement of a credit note): its event carries the manager's reason when something was against it. */
+export async function lastInvoicePaidEvent(companyId: string, haulierCustomerId: string, invoiceId: string) {
+  const [row] = await db
+    .select({ payload: e.payload })
+    .from(e)
+    .where(and(eq(e.companyId, companyId), eq(e.customerId, haulierCustomerId), eq(e.kind, "haulier_invoice_paid"), sql`${e.payload} -> 'facts' ->> 'invoiceId' = ${invoiceId}`))
+    .orderBy(desc(e.at), desc(e.id))
+    .limit(1);
+  return row ?? null;
+}
+
 /** The changes of the consignments' prices, newest first: whose margin it is (lib/consignmentRules lastPricedBy). */
 export async function priceEvents(companyId: string, consignmentIds: string[]) {
   if (!consignmentIds.length) return [];

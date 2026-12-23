@@ -268,6 +268,8 @@ describe("for the customers service and the bell", () => {
     const theirs = await issue(randomUUID());
     expect((await repo.issuedNumbers(a, [inv.number, ` ${cn.number} `, theirs.number, "typed-1"])).sort()).toEqual([inv.number, cn.number].sort());
     expect(await repo.issuedNumbers(a, [])).toEqual([]);
+    // Asked of one customer: nothing issued to another counts.
+    expect(await repo.issuedNumbers(a, [inv.number], randomUUID())).toEqual([]);
   });
 
   it("keeps seen keys per user, invoice and milestone, only for the company's invoices", async () => {

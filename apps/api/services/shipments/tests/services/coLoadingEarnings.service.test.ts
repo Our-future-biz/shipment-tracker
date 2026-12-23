@@ -1626,7 +1626,7 @@ describe("the month view, the accrual list and the screening mark: what is read 
     expect(repo.partiesOf).toHaveBeenCalledWith([SAILING], COMPANY);
     expect(customers._internalScreeningOf).toHaveBeenCalledTimes(1);
     // The names typed by hand go with the ids (Review money M2): a company of the same name that matched is a match of the name.
-    expect(customers._internalScreeningOf).toHaveBeenCalledWith({ customerIds: [ACME, NINGBO], nameKeys: ["typed shipper"] });
+    expect(customers._internalScreeningOf).toHaveBeenCalledWith({ customerIds: [ACME, NINGBO], nameKeys: ["typed shipper"], withDeleted: true });
     // Acme matched; the shipper typed by hand has no screening recorded yet.
     expect(board.sailings[0]!.screening).toEqual({ unscreened: 1, hits: 1 });
     // The Customer Database did not answer (Test Council S2-15): the board says it could not be read - it no

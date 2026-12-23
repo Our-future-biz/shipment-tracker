@@ -125,7 +125,8 @@ export function DashboardView() {
               value={filters.search}
               onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))}
               allowClear
-              className="!w-80 !ml-112"
+              // Below 1024 px the header has no room for the set-off: the search takes what is left of the bar.
+              className="!w-80 !ml-112 max-lg:!ml-0 max-lg:!w-full max-lg:max-w-80"
             />
           }
           toolbar={<NoticeFiltersBar value={filters} onChange={setFilters} shown={shownNotices.length} total={announcements.length} />}

@@ -6,6 +6,7 @@ import type { SelectProps } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { contactNamed, findContact, useCustomerContacts } from "@/hooks/useCustomerContacts";
 import { useCustomer } from "@/hooks/useCustomers";
+import { LoadFailed } from "@/components/LoadFailed";
 import { fold } from "@/lib/fold";
 import { useToast } from "@/lib/toast";
 import { apiErrorMessage } from "@/lib/api";
@@ -39,7 +40,7 @@ export function splitTypedName(typed: string): Pick<CustomerContactFormValues, "
 
 export function CustomerContactPicker({ customerId, value, contactId, onChange, "aria-label": ariaLabel, onAddingChange, ...rest }: CustomerContactPickerProps) {
   const toast = useToast();
-  const { contacts, isLoading, createContact } = useCustomerContacts(customerId ?? "");
+  const { contacts, isLoading, isError, loadError, reload, createContact } = useCustomerContacts(customerId ?? "");
   const [search, setSearch] = useState("");
   // The Add contact dialog: open, its React key (a fresh form per opening) and the name it starts with.
   const [adding, setAdding] = useState<{ key: number; open: boolean; typed: string }>({ key: 0, open: false, typed: "" });
@@ -47,7 +48,8 @@ export function CustomerContactPicker({ customerId, value, contactId, onChange, 
   const { customer } = useCustomer(adding.open && customerId ? customerId : null);
   const current = (value ?? "").trim();
   const known = current ? findContact(contacts, contactId, current) : undefined;
-  const unlinked = !!current && !isLoading && !!customerId && !known;
+  // Contacts that could not be read say nothing about whether the stored one is among them.
+  const unlinked = !!current && !isLoading && !isError && !!customerId && !known;
 
   // Main contact first, then the rest in the order the Customer Database returns them.
   const options = [...contacts]
@@ -117,7 +119,9 @@ export function CustomerContactPicker({ customerId, value, contactId, onChange, 
           ? "Link the shipment to a customer first"
           : isLoading
             ? "Loading contacts…"
-            : "No contact matches"
+            : loadError
+              ? <LoadFailed what="the contacts" error={loadError} onRetry={reload} />
+              : "No contact matches"
       }
       searchValue={search}
       onSearch={setSearch}

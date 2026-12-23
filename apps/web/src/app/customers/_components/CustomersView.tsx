@@ -19,11 +19,14 @@ import { SortableContext, arrayMove, horizontalListSortingStrategy } from "@dnd-
 import type { ColumnsType } from "antd/es/table";
 import { DataTable } from "@/components/DataTable";
 import { ListCapNotice } from "@/components/ListCapNotice";
+import { LoadFailed } from "@/components/LoadFailed";
 import { DraggableHeaderCell } from "@/components/DraggableHeaderCell";
 import { PillTabs } from "@/components/SectionCard";
 import { useCustomerViewCounts, useCustomers, type CustomerItem } from "@/hooks/useCustomers";
+import { useCustomerListMoney } from "@/hooks/useCustomerShipmentFinancials";
 import { useCustomerListPref } from "@/hooks/useCustomerListPref";
 import { useDebounced } from "@/hooks/useDebounced";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { CUSTOMER_LABELS, CUSTOMER_ROLE_LABELS, CUSTOMER_STATUSES } from "../_lib/constants";
 import {
   LIST_VIEWS,
@@ -45,7 +48,7 @@ import {
 } from "../_lib/customerListViews";
 import { shownStatus } from "@/lib/supplierStatus";
 import { rememberCustomerListQuery } from "../_lib/customerListHref";
-import { marginPct } from "../_lib/customerMoney";
+import { MONEY_COLUMN_KEYS, compareMargin, compareRevenue, missingLast, rowMoney, type CustomerListRow } from "../_lib/customerListMoney";
 import {
   CUSTOMER_COLUMN_MAP,
   CUSTOMER_LIST_COLUMNS,
@@ -71,6 +74,7 @@ import { apiErrorMessage, apiFileUrl } from "@/lib/api";
 import { downloadCsv } from "@/lib/csv";
 import { businessToday } from "@/lib/date";
 import { useToast } from "@/lib/toast";
+import { replaceQuery } from "@/lib/urlParams";
 import { BTN_PRIMARY, CARD, LINK, PAGE_TITLE } from "@/styles/ui";
 
 // Superadmins also get the deleted companies, to restore one (?view=deleted).
@@ -101,13 +105,11 @@ const VIEW_FILTER_PARAMS: Partial<Record<ListParam, string>> = { status: "", typ
 
 type SortDirection = "ascend" | "descend";
 
-const COMPARE: Record<SortKey, (a: CustomerItem, b: CustomerItem) => number> = {
+const COMPARE: Record<SortKey, (a: CustomerListRow, b: CustomerListRow) => number> = {
   // Names come from the Czech registry, so they are ordered the Czech way (Č after C, CH after H).
   name: (a, b) => a.companyName.localeCompare(b.companyName, "cs", { sensitivity: "base" }),
-  // Rollup amounts are not converted, so they are only compared within a currency: grouped by it first.
-  revenue: (a, b) => a.currency.localeCompare(b.currency) || a.totalRevenue - b.totalRevenue,
-  margin: (a, b) =>
-    marginPct(a.totalRevenue, a.totalProfit) - marginPct(b.totalRevenue, b.totalProfit),
+  revenue: compareRevenue,
+  margin: compareMargin,
   activity: (a, b) => (a.lastActivityDate || "").localeCompare(b.lastActivityDate || ""),
   status: (a, b) => statusRank(shownStatus(a)) - statusRank(shownStatus(b)),
   owner: (a, b) => a.salesOwner.localeCompare(b.salesOwner, "cs", { sensitivity: "base" }),
@@ -277,18 +279,34 @@ export function CustomersView() {
     [filterTemplates.value],
   );
 
+  // Revenue, Profit and Margin as each company's own page has them, read only while the list shows or uses them.
+  const sortsByMoney = sortKey === "revenue" || sortKey === "margin";
+  const picksByMoney = sortsByMoney || activeFilters.some((f) => MONEY_COLUMN_KEYS.includes(f.key));
+  const usesMoney = picksByMoney || visibleColumns.some((key) => MONEY_COLUMN_KEYS.includes(key));
+  const { byCustomer, isLoading: moneyLoading, isError: moneyFailed, loadError: moneyError, reload: reloadMoney } = useCustomerListMoney({ enabled: usesMoney && !showDeleted });
+  const withMoney = useMemo(
+    () => (list: readonly CustomerItem[]): CustomerListRow[] =>
+      list.map((c) => ({ ...c, money: rowMoney(byCustomer.get(c.id), { isLoading: moneyLoading, isError: moneyFailed }) })),
+    [byCustomer, moneyLoading, moneyFailed],
+  );
+  // Rows are found, sorted and exported by the money only once it is here.
+  const waitsForMoney = usesMoney && moneyLoading;
+
   // The table shows one page at a time, so sorting has to happen here, over all rows, and
   // not in the table's own column sorters (they would only reorder the visible page).
   const rows = useMemo(() => {
     // After a failed request the rows still in memory may be out of date; the error is shown instead.
     if (isError) return [];
     // The column filters narrow what the server returned.
-    const kept = activeFilters.length ? customers.filter((c) => matchesGridFilters(c, activeFilters, customerCellText)) : customers;
+    const all = withMoney(customers);
+    const kept = activeFilters.length ? all.filter((c) => matchesGridFilters(c, activeFilters, customerCellText)) : all;
     if (!sortKey) return kept;
     const direction = sortDirection === "ascend" ? 1 : -1;
     // Equal ones by name, whichever way the column is sorted.
-    return [...kept].sort((a, b) => direction * COMPARE[sortKey](a, b) || COMPARE.name(a, b));
-  }, [customers, isError, sortKey, sortDirection, activeFilters]);
+    return [...kept].sort(
+      (a, b) => (sortKey === "revenue" || sortKey === "margin" ? missingLast(sortKey, a, b) : 0) || direction * COMPARE[sortKey](a, b) || COMPARE.name(a, b),
+    );
+  }, [customers, withMoney, isError, sortKey, sortDirection, activeFilters]);
 
   const hasFilters =
     !!debouncedSearch || !!status || !!accountType || !!owner || supplierTypes.length > 0 || !!ratingFilter || !!role || activeFilters.length > 0;
@@ -297,7 +315,9 @@ export function CustomersView() {
       ? "No suppliers yet. Add one, or give a company a supplier role in its CRM card."
       : `No ${words.many} yet — add one from the Czech ARES registry`;
   if (hasFilters) emptyText = `No ${words.many} match these filters.`;
-  if (isFetching) emptyText = `Loading ${words.many}…`;
+  if (isFetching || (picksByMoney && waitsForMoney)) emptyText = `Loading ${words.many}…`;
+  // Filtered by figures that could not be read: which rows match is not known.
+  if (activeFilters.some((f) => MONEY_COLUMN_KEYS.includes(f.key)) && moneyFailed) emptyText = `Could not filter the ${words.many}: the revenue and profit are not loaded.`;
   if (isError) emptyText = `Could not load ${words.many}.`;
 
   const replaceParams = (patch: Partial<Record<ListParam, string>>, { dropColumnFilters = false }: { dropColumnFilters?: boolean } = {}) => {
@@ -329,8 +349,7 @@ export function CustomersView() {
       if (value) params.set(key, value);
       else params.delete(key);
     }
-    const qs = params.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    replaceQuery(pathname, params);
   };
 
   const handleSearchChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -374,8 +393,7 @@ export function CustomersView() {
     const active = storedGridFilters(next);
     writtenFilters.current = JSON.stringify(active);
     const params = writeFiltersToSearchParams(new URLSearchParams(searchParams.toString()), active);
-    const qs = params.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    replaceQuery(pathname, params);
   };
 
   // Templates are changed on the list as stored now (read again first), so one saved in another tab is kept.
@@ -433,7 +451,7 @@ export function CustomersView() {
     const shownIds = new Set(shown.map((c) => c.id));
     const latest = new Map(customers.map((c) => [c.id, c]));
     const hidden = selectedRows.filter((c) => !shownIds.has(c.id)).map((c) => latest.get(c.id) ?? c);
-    downloadCsv(`${words.many}-${businessToday()}.csv`, customerCsvRows([...shown, ...hidden], visibleColumns, words.one));
+    downloadCsv(`${words.many}-${businessToday()}.csv`, customerCsvRows([...shown, ...withMoney(hidden)], visibleColumns, words.one));
   };
 
   const handleAddOpen = () => setAddOpen(true);
@@ -445,6 +463,8 @@ export function CustomersView() {
     router.push(`/customers/${customerId}`);
   };
 
+  const narrow = useNarrowWindow();
+
   // Sorting is done above, so the column only shows the arrows and reports the click.
   const sortColumn = (key: SortKey, firstClick: SortDirection) => {
     const sortDirections: SortDirection[] =
@@ -453,19 +473,20 @@ export function CustomersView() {
   };
 
   // The name column keeps its logo and link; the others come from the column list, in the order the user chose.
+  // On a phone the pinned name is kept narrow (no logo, a shorter cut), so the other columns show beside it.
   const nameColumn: ColumnsType<CustomerItem>[number] = {
     title: words.one,
     dataIndex: "companyName",
     fixed: "left",
-    width: 230,
+    width: narrow ? 112 : 230,
     // While reordering it stays first, but catches a column dropped on it, which handleDragEnd sends back.
     ...(reordering
       ? { onHeaderCell: () => ({ id: NAME_COLUMN_KEY, pinned: true }) as React.HTMLAttributes<HTMLTableCellElement> }
       : {}),
     ...sortColumn("name", "ascend"),
     render: (name: string, record) => (
-      <div className="flex items-center gap-2.5">
-        <div className="w-7 h-7 rounded-md bg-slate-100 border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
+      <div className="flex items-center gap-2.5 max-md:flex-col max-md:items-start max-md:gap-0.5">
+        <div className="max-md:hidden w-7 h-7 rounded-md bg-slate-100 border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
           {record.logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={apiFileUrl(record.logoUrl)} alt="" className="w-full h-full object-contain" />
@@ -483,7 +504,7 @@ export function CustomersView() {
           href={`/customers/${record.id}`}
           onClick={(e) => e.stopPropagation()}
           title={name || record.ico}
-          className={`min-w-0 max-w-[320px] truncate font-medium ${LINK}`}
+          className={`min-w-0 max-w-[320px] max-md:max-w-[96px] truncate font-medium ${LINK}`}
         >
           {name || record.ico}
         </Link>
@@ -716,7 +737,7 @@ export function CustomersView() {
                 className="flex items-center gap-2 bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-2.5"
               >
                 <span className="text-[13px] text-indigo-700 font-medium">{selectedRows.length} selected</span>
-                <Button size="small" icon={<DownloadOutlined />} onClick={handleExportSelected}>
+                <Button size="small" icon={<DownloadOutlined />} onClick={handleExportSelected} loading={waitsForMoney}>
                   Export CSV
                 </Button>
                 <Button size="small" type="text" onClick={() => setSelectedRows([])}>
@@ -726,6 +747,7 @@ export function CustomersView() {
             )}
 
             <ListCapNotice shown={customers.length} total={total} noun={words.many} />
+            {usesMoney && moneyFailed && <LoadFailed what="the revenue and profit" error={moneyError} onRetry={reloadMoney} />}
 
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
               <SortableContext items={visibleColumns} strategy={horizontalListSortingStrategy}>
@@ -733,12 +755,13 @@ export function CustomersView() {
                   // Heads and cells stay on one line, as in Shipments: a column is always as wide as its
                   // widest head or cell (long free text is cut in customerListColumns).
                   className="[&_.ant-table-cell]:!whitespace-nowrap"
-                  resizeKey="customers"
+                  // A width dragged in a wide window is not used on a phone: a wide pinned name would hide the rest.
+                  resizeKey={narrow ? undefined : "customers"}
                   components={reordering ? { header: { cell: DraggableHeaderCell } } : undefined}
                   dataSource={rows}
                   columns={columns}
                   rowKey="id"
-                  loading={isFetching}
+                  loading={isFetching || (picksByMoney && waitsForMoney)}
                   rowSelection={{
                     selectedRowKeys: selectedRows.map((c) => c.id),
                     // Ticked rows on other pages come back from antd's own store of them.

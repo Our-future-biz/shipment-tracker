@@ -273,6 +273,7 @@ export interface ConsignmentListQuery {
   view?: ConsignmentView;
   search?: string;
   shipmentId?: string;
+  customerId?: string;
   /** FTL or LTL only (Trucking → Managers' switch); both when left out */
   scope?: ConsignmentScope;
   /** 1-based; the worklist is listed a page at a time (Owl Council 3, T4) */
@@ -688,9 +689,9 @@ class ConsignmentService {
     const page = Math.max(Math.trunc(Number(q.page)) || 1, 1);
     // How far ahead the ADR and Express views look, as the list's hint says it (lib/managersLimits).
     const soonDays = SOON_WORKING_DAYS;
-    if (q.shipmentId && !isUuid(q.shipmentId)) return { consignments: [], counts: emptyCounts(), total: 0, page, pageSize, stopDaysKnown: true, soonDays };
+    if ((q.shipmentId && !isUuid(q.shipmentId)) || (q.customerId && !isUuid(q.customerId))) return { consignments: [], counts: emptyCounts(), total: 0, page, pageSize, stopDaysKnown: true, soonDays };
     const companyId = actor.companyID;
-    const filter: WorklistFilter = { status: q.status, shipmentId: q.shipmentId, scope: q.scope, search: (q.search ?? "").trim().slice(0, 100) };
+    const filter: WorklistFilter = { status: q.status, shipmentId: q.shipmentId, customerId: q.customerId, scope: q.scope, search: (q.search ?? "").trim().slice(0, 100) };
     const found = await consignmentRepository.inWork(companyId, filter, STALE_PENDING_MINUTES);
     // Before the POD a consignment follows its job's department as Shipments has it now (C7).
     const inWork = (await this.refreshDepartments(actor, found, { warn: false })) ? await consignmentRepository.inWork(companyId, filter, STALE_PENDING_MINUTES) : found;

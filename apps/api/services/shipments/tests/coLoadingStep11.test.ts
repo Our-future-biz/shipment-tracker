@@ -69,9 +69,26 @@ describe("who fills the box (S12)", () => {
     const got = serviceFillers(sailings, today);
     expect(got).toMatchObject({ sailings: 3, from: "2026-10-02", to: "2026-11-20", totalWm: 20 });
     expect(got.customers).toEqual([
-      { customer: "Alfa s.r.o.", wm: 10, sharePct: 50, shipments: 2, sailings: 2, lastDeparture: "2026-11-20", notSeen: false },
-      { customer: "Beta GmbH", wm: 10, sharePct: 50, shipments: 2, sailings: 2, lastDeparture: "2026-11-20", notSeen: false },
+      { customerId: null, customer: "Alfa s.r.o.", wm: 10, sharePct: 50, shipments: 2, sailings: 2, lastDeparture: "2026-11-20", notSeen: false },
+      { customerId: null, customer: "Beta GmbH", wm: 10, sharePct: 50, shipments: 2, sailings: 2, lastDeparture: "2026-11-20", notSeen: false },
     ]);
+  });
+
+  it("counts a renamed company once, under its name now, its invoiced shipments keeping the old one", () => {
+    const linked = (customerId: string, customer: string, freightTons: number) => ({ ...row(customer, freightTons), customerId });
+    const sailings = [
+      { departureDate: "2026-11-20", rows: [linked("c1", "New Alfa s.r.o.", 6), row("new alfa s.r.o.", 1)] },
+      { departureDate: "2026-11-13", rows: [linked("c1", "Alfa s.r.o.", 3)] },
+    ];
+    const one = { customerId: "c1", customer: "New Alfa s.r.o.", wm: 10, shipments: 3, sailings: 2 };
+    expect(serviceFillers(sailings, today, new Map([["c1", "New Alfa s.r.o."]])).customers).toMatchObject([one]);
+    // Its name now not read, or the company deleted: the newest its shipments hold.
+    expect(serviceFillers(sailings, today).customers).toMatchObject([one]);
+  });
+
+  it("keeps two companies of the same name apart", () => {
+    const rows = ["c1", "c2"].map((customerId) => ({ ...row("Alfa", 2), customerId }));
+    expect(serviceFillers([{ departureDate: "2026-11-20", rows }], today).customers.map((c) => c.customerId)).toEqual(["c1", "c2"]);
   });
 
   it("names those whose last sailing left more than four weeks ago", () => {

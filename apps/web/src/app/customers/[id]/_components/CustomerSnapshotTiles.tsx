@@ -10,7 +10,7 @@ import {
 import { useCustomerOwed } from "@/hooks/useCustomerInvoices";
 import { useCustomerNotes } from "@/hooks/useCustomerNotes";
 import type { NoteItem } from "@/hooks/useCustomerNotes";
-import { useCustomerShipments } from "@/hooks/useCustomerShipments";
+import { cappedShipmentsNote, useCustomerShipments } from "@/hooks/useCustomerShipments";
 import type { ShipmentItem } from "@/hooks/useCustomerShipments";
 import { useCustomer } from "@/hooks/useCustomers";
 import { isActiveStatus } from "@/lib/enums";
@@ -30,6 +30,8 @@ import type { KpiTone } from "./CustomerKpiTile";
 export interface TileContent {
   value: ReactNode;
   tone?: KpiTone;
+  /** Small print under the figure, when it does not cover everything. */
+  note?: string | null;
 }
 
 interface SnapshotTileProps extends TileContent {
@@ -43,7 +45,7 @@ interface SnapshotTileProps extends TileContent {
 // sits above rather than beside it, so the name has the whole width of the tile), then the figure large. All four
 // share one height, so the row stays even whatever the figures are; the whole tile opens the tab the figure
 // comes from.
-export function SnapshotTile({ label, icon, value, tone, onClick }: SnapshotTileProps) {
+export function SnapshotTile({ label, icon, value, tone, note, onClick }: SnapshotTileProps) {
   const Tag = onClick ? "button" : "div";
   return (
     <Tag
@@ -77,6 +79,7 @@ export function SnapshotTile({ label, icon, value, tone, onClick }: SnapshotTile
           {value}
         </span>
       </span>
+      {note && <span className="mt-0.5 text-[11px] leading-tight text-slate-500">{note}</span>}
     </Tag>
   );
 }
@@ -90,9 +93,9 @@ export function placeholderTile(isLoading: boolean, isError: boolean): TileConte
 }
 
 // Green while the customer has shipments under way, red when it has none.
-function activeShipmentsTile(shipments: ShipmentItem[]): TileContent {
+export function activeShipmentsTile(shipments: ShipmentItem[], total: number): TileContent {
   const active = shipments.filter((shipment) => isActiveStatus(shipment.status)).length;
-  return { value: active, tone: active > 0 ? "green" : "red" };
+  return { value: active, tone: active > 0 ? "green" : "red", note: cappedShipmentsNote(shipments.length, total) };
 }
 
 // The general payment terms; prepayment (no credit at all) in red, as in the Payment terms card on Finance.
@@ -140,6 +143,7 @@ export function CustomerSnapshotTiles({ customerId, onSelectTab }: CustomerSnaps
   const { customer, isLoading: customerLoading } = useCustomer(customerId);
   const {
     shipments,
+    total: shipmentsTotal,
     isLoading: shipmentsLoading,
     isError: shipmentsError,
   } = useCustomerShipments(customerId);
@@ -154,7 +158,7 @@ export function CustomerSnapshotTiles({ customerId, onSelectTab }: CustomerSnaps
   const { rates, isLoading: ratesLoading } = useLatestRates();
 
   const shipmentsTile =
-    placeholderTile(shipmentsLoading, shipmentsError) ?? activeShipmentsTile(shipments);
+    placeholderTile(shipmentsLoading, shipmentsError) ?? activeShipmentsTile(shipments, shipmentsTotal);
   const termsTile = placeholderTile(customerLoading, !customer) ?? paymentTermsTile(customer!);
   // The amounts are in the customer's currency, so this tile needs the customer as well as the invoices.
   const financeTile =

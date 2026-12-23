@@ -31,7 +31,7 @@ export function ContactHoverCard({ name, contactId, customerId, emailSubject, ch
   const [opened, setOpened] = useState(false);
   const [cardOpen, setCardOpen] = useState(false);
   const [choosingCopies, setChoosingCopies] = useState(false);
-  const { contacts, isLoading } = useCustomerContacts(opened ? customerId : "");
+  const { contacts, isLoading, isError } = useCustomerContacts(opened ? customerId : "");
   const contact = findContact(contacts, contactId, name);
   const fullName = contact ? [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.name : name;
   const others = contact ? otherContacts(contacts, contact) : [];
@@ -62,6 +62,8 @@ export function ContactHoverCard({ name, contactId, customerId, emailSubject, ch
           />
           <ContactLine icon={<PhoneOutlined />} value={contact.phone} href={contact.phone ? `tel:${contact.phone.replace(/\s+/g, "")}` : undefined} />
         </div>
+      ) : isError ? (
+        <div className="mt-2 text-[11px] text-red-600">The customer&apos;s contacts could not be loaded.</div>
       ) : (
         <div className="mt-2 text-[11px] text-amber-700">Not saved among the customer&apos;s contacts.</div>
       )}

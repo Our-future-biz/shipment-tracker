@@ -1981,6 +1981,15 @@ describe("list", () => {
     expect(countsOf(items, "2026-10-16", flags)).toMatchObject({ pickupNext: 2, notConfirmed: 1, late: 1, deliveryToday: 2 });
   });
 
+  it("lists and counts only one customer's consignments for its page, and nothing for what is no customer id", async () => {
+    const own = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
+    const { c } = await seed({ customerId: own });
+    await seed({ customerId: "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c02" });
+    const res = await consignmentService.list(user, { customerId: own });
+    expect([res.consignments.map((x) => x.id), res.total]).toEqual([[c.id], 1]);
+    expect((await consignmentService.list(user, { customerId: "nobody" })).total).toBe(0);
+  });
+
   it("gives each row its stamp times and the trip's truck and driver, so the job's Trucking tab needs no call per card", async () => {
     const { c, trip } = await seed({ status: "PICKED_UP", pickedUpAt: new Date("2026-10-15T06:00:00Z") }, { trip: true, sent: true });
     await tripRepository.update(TX as never, COMPANY, trip!.id, { tractorPlate: "1AB2345", driverName: "Petr Novák" } as never);

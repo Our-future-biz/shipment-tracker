@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Tooltip } from "antd";
 import { PercentageOutlined, PlusOutlined } from "@ant-design/icons";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { SectionCard } from "@/components/SectionCard";
 import { useCustomer } from "@/hooks/useCustomers";
@@ -49,7 +50,7 @@ export function TruckingTab({ customerId }: { customerId: string }) {
   const router = useRouter();
   const { user } = useAuth();
   const { customer } = useCustomer(customerId);
-  const { tariffs, endsSoonDays, isLoading, isError, create, isCreating } = useTariffs();
+  const { tariffs, endsSoonDays, isLoading, isError, loadError, reload, create, isCreating } = useTariffs();
   const [preset, setPreset] = useState<TariffCreatePreset | null>(null);
 
   const canManage = isTruckingManager(user);
@@ -108,7 +109,11 @@ export function TruckingTab({ customerId }: { customerId: string }) {
             </Link>
           }
         >
-          {buy.length ? (
+          {isLoading ? (
+            <div className="text-[13px] text-slate-400">Loading…</div>
+          ) : loadError ? (
+            <LoadFailed what="the buy tariffs" error={loadError} onRetry={reload} />
+          ) : buy.length ? (
             <div>{buy.map((t) => <TariffLine key={t.id} tariff={t} endsSoonDays={endsSoonDays} />)}</div>
           ) : (
             <div className="text-[13px] text-slate-500">
@@ -118,7 +123,7 @@ export function TruckingTab({ customerId }: { customerId: string }) {
         </SectionCard>
       )}
 
-      <CustomerConsignmentsCard customerId={customerId} companyName={customer?.companyName ?? ""} />
+      <CustomerConsignmentsCard customerId={customerId} />
 
       {preset && (
         <TariffCreateModal

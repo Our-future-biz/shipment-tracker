@@ -73,6 +73,16 @@ export const screeningChangedSince = (last: { result: string; screenedAt: string
 export const screeningNameKey = (name: string): string => name.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
+ * The names a company had before, after this change of its name: the one it leaves joins them, each once
+ * (screeningNameKey). A screening that matched it is of those names too. Undefined when nothing is added.
+ */
+export function formerNamesAfter(former: readonly string[], from: string, to: string): string[] | undefined {
+  const left = screeningNameKey(from);
+  if (!left || left === screeningNameKey(to) || former.some((name) => screeningNameKey(name) === left)) return undefined;
+  return [...former, from.trim()];
+}
+
+/**
  * A company's country as a screening reads it: the code, upper case; a blank one is CZ, as the
  * Customer Database reads it (customers lib/registerNumber registerCountry).
  */
@@ -91,15 +101,16 @@ const screenedVat = (vat: string) => vat.replace(/[\s.\-]+/g, "").toUpperCase();
  * Whether this change of a company makes its clear screening due again (Test Council S2-14): a
  * screening is of the company's name and VAT number as they were then, so a new name, or another VAT
  * number in place of the one it had, is a company nobody has screened. A VAT number added where there
- * was none is the same company. A match or a possible match stays as it is: nobody has cleared it.
+ * was none is the same company - unless one was there before and was taken off after the screening
+ * (`screenedDic`): the new one is then compared with that. A match or a possible match stays as it is: nobody has cleared it.
  * A new country comes with the Registered address, and is judged where that is written, by the same
  * rule (customers customerAddress.repository writeSeat, Review money minor 11). The IČO is never
  * changed once a company is in the Customer Database.
  */
-export function screeningLapses(current: { screeningResult: string; companyName: string; dic: string }, change: { companyName?: string; dic?: string }): boolean {
+export function screeningLapses(current: { screeningResult: string; companyName: string; dic: string; screenedDic?: string }, change: { companyName?: string; dic?: string }): boolean {
   if (current.screeningResult !== "clear") return false;
   const renamed = change.companyName !== undefined && screenedName(change.companyName) !== screenedName(current.companyName);
-  const was = screenedVat(current.dic);
+  const was = screenedVat(current.dic) || screenedVat(current.screenedDic ?? "");
   const vatChanged = change.dic !== undefined && was !== "" && screenedVat(change.dic) !== "" && screenedVat(change.dic) !== was;
   return renamed || vatChanged;
 }

@@ -35,9 +35,12 @@ export function downloadDataUrl(dataUrl: string, fileName: string) {
 /** The kinds of file kept under their own type. A blob: address is of our own origin, so nothing a browser could run (HTML, SVG, XML) is. */
 const SAVED_AS_IS = /^(application\/(pdf|zip|vnd\.(?![\w.+-]*\+xml$)[\w.+-]+)|image\/(png|jpeg|webp|gif)|text\/csv)$/;
 
-/** Hands bytes to the browser as a download under the given name; the page stays where it is. */
+/**
+ * Hands bytes to the browser as a download under the given name; the page stays where it is. Bytes of no known
+ * kind are said to be just that: given no type, the browser guesses one and adds its extension ("NAME.txt").
+ */
 export function saveBlob(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: "application/octet-stream" }));
   const link = document.createElement("a");
   link.href = url;
   link.download = fileName;

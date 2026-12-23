@@ -25,8 +25,8 @@ const VAT_LABEL = { without: "without VAT", with: "with VAT" } as const;
 const dayOf = (r: OwedItem) => formatDate(r.source === "cost" ? businessDayOf(r.receivedAt) : r.receivedAt);
 
 // What we owe a supplier (Council Outlay 7, step 6b; Council Review 5): the invoices received and not paid,
-// per currency, with what is overdue, from the shipments' Costs Breakdown lines linked to it and, for a
-// haulier, its approved Trucking invoices (read by the server); what
+// per currency, with what is overdue, from the Costs Breakdown lines of shipments and master jobs linked to it and,
+// for a haulier, its approved Trucking invoices (read by the server); what
 // is expected (no invoice yet) and what came before payments were noted here, each apart and not counted.
 // Lines that only name it as typed text are named, not counted. Everyone who sees the supplier's page sees
 // it; nothing is netted or converted, and figures without VAT are never added to those with it.
@@ -100,11 +100,11 @@ export function SupplierOwedCard({ customer }: SupplierOwedCardProps) {
   return (
     <SectionCard title="What we owe">
       {isError ? (
-        <span className="text-xs text-red-600">The shipment costs could not be read.</span>
+        <span className="text-xs text-red-600">The costs could not be read.</span>
       ) : (
         <div className="space-y-4">
           <p className="m-0 text-xs text-slate-500">
-            Received and not paid, per currency and never converted. Shipment costs are as typed in Costs Breakdown (without VAT){withInvoices ? ", haulier invoices with VAT" : ""}.
+            Received and not paid, per currency and never converted. Costs of shipments and Master Jobs are as typed in Costs Breakdown (without VAT){withInvoices ? ", haulier invoices with VAT" : ""}.
           </p>
 
           {nothing && <span className="text-sm text-slate-500">Nothing owed and nothing expected.</span>}
@@ -119,7 +119,7 @@ export function SupplierOwedCard({ customer }: SupplierOwedCardProps) {
           {(owed.withoutAmount > 0 || owed.costsDueUnknown > 0 || owed.invoicesDueUnknown > 0 || owed.haulierInvoices === "unavailable") && (
             <ul className="m-0 space-y-0.5 pl-4 text-xs text-amber-700">
               {owed.withoutAmount > 0 && <li>{plural(owed.withoutAmount, "received cost line has", "received cost lines have")} no real cost typed: not in the total.</li>}
-              {owed.costsDueUnknown > 0 && <li>The payment days are not set (Terms and checks): due days of the shipment costs are not known.</li>}
+              {owed.costsDueUnknown > 0 && <li>The payment days are not set (Terms and checks): due days of the costs are not known.</li>}
               {owed.invoicesDueUnknown > 0 && <li>{plural(owed.invoicesDueUnknown, "haulier invoice has", "haulier invoices have")} no due day in Trucking.</li>}
               {owed.haulierInvoices === "unavailable" && <li>The Trucking haulier invoices could not be read: they are not in the total.</li>}
             </ul>
@@ -174,7 +174,7 @@ export function SupplierOwedCard({ customer }: SupplierOwedCardProps) {
                   {plural(n.lines, "cost line names", "cost lines name")} “{n.vendor}” as text
                 </span>
               ))}
-              , not linked to this company. Pick it as the vendor on those lines in Costs Breakdown to count them here.
+              , not linked to this company. Pick it as the vendor on those lines in Costs Breakdown to count them here; for a Master Job&apos;s invoice, link the supplier in Accounts Payable.
             </div>
           )}
           {owed.invoicesTruncated && <div className="text-xs text-slate-500">This haulier has more than 10,000 unpaid Trucking invoices: the latest due are left out of the totals.</div>}
@@ -192,7 +192,7 @@ function OwedTile({ total: t }: { total: OwedTotal }) {
   return (
     <div className={`${KPI_TILE_CLASS} !min-w-[200px] space-y-1.5`}>
       <div className={LABEL_TEXT}>Owed · {t.currency}</div>
-      {t.costs && <OwedFigure figures={t.costs} currency={t.currency} label="Shipment costs, without VAT" />}
+      {t.costs && <OwedFigure figures={t.costs} currency={t.currency} label="Costs, without VAT" />}
       {t.invoices && <OwedFigure figures={t.invoices} currency={t.currency} label="Haulier invoices, with VAT" />}
       {t.costs && t.costs.expected > 0 && <div className="text-xs text-slate-500 tabular-nums">{fmtMoney(t.costs.expected, t.currency)} expected, without VAT</div>}
     </div>

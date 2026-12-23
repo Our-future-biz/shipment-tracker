@@ -177,6 +177,7 @@ export interface CustomerItem {
   logoUrl: string;
   logoSource: string;
   logoUpdatedAt: string;
+  /** Of the figures typed on the shipments, not converted: the list and the page work the money out from Costs (CustomerListMoney). */
   totalRevenue: number;
   totalProfit: number;
   totalShipments: number;
@@ -311,6 +312,8 @@ export interface PartyScreening {
   companyName: string;
   result: string;
   screenedAt: string | null;
+  /** Of a company that matched, asked for by name: which of the names asked for it reads as, by its name now or one it had before. */
+  nameKeys?: string[];
 }
 
 /** A screening that set a company back to clear after a match or a possible match: who, when, and why. */
@@ -457,6 +460,26 @@ export interface CustomerSiteItem {
   updatedAt: string;
 }
 
+/** A contact's fields as its dialog showed them, sent back with a save. */
+export interface ContactShown {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  role: ContactRole;
+  isMain: boolean;
+}
+
+/** An address's fields as its dialog showed them, sent back with a save. */
+export interface AddressShown {
+  types: AddressType[];
+  label: string;
+  street: string;
+  city: string;
+  postalCode: string;
+  country: string;
+}
+
 export interface NoteItem {
   id: string;
   customerId: string;
@@ -466,6 +489,8 @@ export interface NoteItem {
   author: string;
   /** The colleagues who went on a visit with the author, by e-mail; empty for every other type. */
   colleagues: string[];
+  /** The record of the registration terms the company accepted: it can't be deleted. */
+  evidence: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -555,13 +580,32 @@ export interface AresResult {
   registerEntry: string;
 }
 
-/** What the shipments service recomputes for a customer from its shipments. */
+/**
+ * What the shipments service recomputes for a customer from its shipments. The revenue and profit are of the selling
+ * and buying figures typed on the shipments, not converted: kept, but shown nowhere (the list shows CustomerListMoney).
+ */
 export interface CustomerRollups {
   totalRevenue: number;
   totalProfit: number;
   totalShipments: number;
   /** yyyy-mm-dd, or "" when the customer has no shipments */
   lastActivityDate: string;
+}
+
+/**
+ * A company's revenue and profit in the Customer Database list: its live shipments that are not cancelled, each as its
+ * Costs Breakdown works it out - the same figures as the company's own page.
+ */
+export interface CustomerListMoney {
+  customerId: string;
+  /** The company's own currency, which the amounts are converted to at each job's ČNB rates. */
+  currency: string;
+  /** null when one of its shipments has no figures (`unvalued`): a total that leaves something out is not shown. */
+  revenue: number | null;
+  profit: number | null;
+  /** How many of its shipments could not be valued, and the currencies with no rate for them. */
+  unvalued: number;
+  missingCurrencies: string[];
 }
 
 /** A shipment's revenue, cost and profit as its Costs Breakdown works them out. */

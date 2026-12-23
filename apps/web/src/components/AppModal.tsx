@@ -53,7 +53,8 @@ export function AppModal({
       keyboard={closable}
       title={
         <div>
-          <div className={MODAL_TITLE}>{title}</div>
+          {/* Room for the close button: a long title wraps before it, not under it. */}
+          <div className={`${MODAL_TITLE} pr-6`}>{title}</div>
           {subtitle && (
             <div className={`${HINT} font-normal mt-0.5`}>
               {subtitle}

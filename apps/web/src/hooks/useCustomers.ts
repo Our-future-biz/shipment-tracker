@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { customerQuotesKeys } from "@/hooks/salesQueryKeys";
 import { customerAddressesKey } from "@/hooks/customerKeys";
+import { customerShipmentFinancialsKeys } from "@/hooks/useCustomerShipmentFinancials";
 import { refreshShipmentCopies } from "@/hooks/useShipments";
 import { refreshQuoteCopies } from "@/hooks/useSalesQuotes";
 import { invalidateInvoicingDerived } from "@/hooks/useInvoiceQueue";
@@ -58,11 +59,12 @@ export const refreshTariffSuppliers = (queryClient: QueryClient) => {
   for (const key of [railTariffKeys.all, collectionTariffKeys.all, oceanTariffKeys.all]) queryClient.invalidateQueries({ queryKey: key });
 };
 
-// After a company is added: the Customer Database lists, and the Tariffs list of each supplier
-// role it was given. Not awaited: creating a customer must not wait for the whole list to
+// After a company is added: the Customer Database lists with their money, and the Tariffs list of
+// each supplier role it was given. Not awaited: creating a customer must not wait for the whole list to
 // download again.
 export const refreshCustomerLists = (queryClient: QueryClient) => {
   queryClient.invalidateQueries({ queryKey: ["customers"] });
+  queryClient.invalidateQueries({ queryKey: customerShipmentFinancialsKeys.all });
   refreshTariffSuppliers(queryClient);
 };
 

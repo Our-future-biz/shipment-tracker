@@ -130,6 +130,22 @@ class CustomerInvoiceRepository extends TenantRepository<typeof customerInvoiceT
     }));
   }
 
+  /** How many entries typed by hand into the customer's list are still owed (Open / Overdue, more than nothing left to pay). */
+  async typedOwedCount(companyId: string, customerId: string): Promise<number> {
+    const [row] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(customerInvoiceTable)
+      .where(and(
+        eq(customerInvoiceTable.companyId, companyId),
+        eq(customerInvoiceTable.customerId, customerId),
+        eq(customerInvoiceTable.source, "typed"),
+        inArray(customerInvoiceTable.status, [...OWED_STATUSES]),
+        sql`coalesce(${customerInvoiceTable.leftToPay}, ${customerInvoiceTable.amount}) > 0`,
+        isNull(customerInvoiceTable.deletedAt),
+      ));
+    return Number(row?.n ?? 0);
+  }
+
   /**
    * Accounts Receivable's word on an issued invoice, on its entry (found by the invoice's id, else by its customer and
    * number): left to pay, the last payment day, Paid or back to Open (lib/receivable receivablePatch), and its partial

@@ -6,8 +6,8 @@ import { SectionCard } from "@/components/SectionCard";
 import { useCustomer } from "@/hooks/useCustomers";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { useToast } from "@/lib/toast";
-import { fmtMoney, moneyInputParser } from "../../_lib/customerMoney";
-import { creditLimitProblem } from "../../_lib/creditLimit";
+import { fmtMoney } from "../../_lib/customerMoney";
+import { creditLimitAmbiguity, creditLimitNotANumber, creditLimitParser, creditLimitProblem } from "../../_lib/creditLimit";
 import type { KpiTone } from "./CustomerKpiTile";
 import { useCanManageCustomers } from "@/lib/auth/AuthContext";
 import { apiErrorMessage } from "@/lib/api";
@@ -64,6 +64,9 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
   // What is typed in the field. Text that reads as no number ("abc") must not count as an emptied
   // field, which means "no limit" (CDB-1288).
   const [typed, setTyped] = useState("");
+  // A figure that reads two ways ("12.500"), once the field was left: it shows the saved limit again, and the
+  // reason stays under it until something else is typed, or the figure would vanish without a word.
+  const [refused, setRefused] = useState<string | null>(null);
 
   // The stored limit changed underneath the editor (our own save landing, or an edit elsewhere): start again from it.
   if (storedLimit !== creditLimit) {
@@ -71,21 +74,30 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
     setSavedLimit(creditLimit);
     setDraft(creditLimit || null);
     setTyped("");
+    setRefused(null);
   }
 
   // An emptied field means "no limit", which is stored as 0.
   const nextLimit = draft ?? 0;
-  const notANumber = /[^\d\s.,-]/.test(typed) || (typed.trim() !== "" && !/\d/.test(typed));
+  const notANumber = creditLimitNotANumber(typed);
+  const ambiguity = creditLimitAmbiguity(typed);
   // A figure below 0 or above the most the server stores is said under the field and Save waits.
-  const limitProblem = notANumber ? null : creditLimitProblem(draft);
-  const dirty = !notANumber && !limitProblem && nextLimit !== savedLimit;
+  const limitProblem = notANumber || ambiguity ? null : creditLimitProblem(draft);
+  const dirty = !notANumber && !ambiguity && !limitProblem && nextLimit !== savedLimit;
   const fillPct = Math.max(0, Math.min(100, utilization ?? 0));
+
+  // Drops text the limit cannot be read from: the field shows the saved one again.
+  const dropTyped = () => {
+    if (notANumber || ambiguity) setDraft(savedLimit || null);
+    if (ambiguity) setRefused(ambiguity);
+    setTyped("");
+  };
 
   const handleSave = async () => {
     if (!dirty || saving) return;
     setSaving(true);
     try {
-      const { customer: updated } = await updateCustomer({ creditLimit: nextLimit });
+      const { customer: updated } = await updateCustomer({ creditLimit: nextLimit, expectedCreditLimit: savedLimit });
       setSavedLimit(updated.creditLimit);
       setDraft(updated.creditLimit || null);
       setTyped("");
@@ -141,28 +153,29 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
               // No min or max: antd's field clamps a figure out of range only on Enter, after the save
               // has taken the figure from before, so one out of range is refused in words instead (limitProblem).
               controls={false}
-              parser={moneyInputParser}
+              parser={creditLimitParser}
               placeholder="0"
               suffix={currency}
               value={draft}
               disabled={saving || !canManage}
               title={canManage ? undefined : "Only a manager can change the credit limit"}
-              status={notANumber || limitProblem ? "error" : undefined}
-              onInput={setTyped}
+              status={notANumber || ambiguity || limitProblem ? "error" : undefined}
+              onInput={(text) => {
+                setTyped(text);
+                setRefused(null);
+              }}
               // Leaving the field drops text that was no number: the field shows the saved limit again, and
               // the error goes with the text it was about (it stayed, with Save off, over an empty field).
-              onBlur={() => {
-                if (notANumber) setDraft(savedLimit || null);
-                setTyped("");
-              }}
+              onBlur={dropTyped}
               onChange={setDraft}
-              onPressEnter={handleSave}
+              onPressEnter={ambiguity ? dropTyped : handleSave}
             />
             <Button type="primary" size="small" loading={saving} disabled={!dirty} onClick={handleSave}>
               Save
             </Button>
           </div>
           {notANumber && <div className="mt-1 text-xs text-red-600">Type the limit as a number, or empty the field for no limit.</div>}
+          {(ambiguity ?? refused) && <div className="mt-1 max-w-[260px] text-xs text-red-600">{ambiguity ?? refused}</div>}
           {limitProblem && <div className="mt-1 text-xs text-red-600">{limitProblem}</div>}
         </div>
       </div>

@@ -147,8 +147,8 @@ const hasWords = (haystack: string, search: string) => {
   return words.every((w) => text.includes(w));
 };
 
-/** What the search reads of an invoice: the customer, its number, the job, and the numbers of its credit notes (D1). */
-export const searchText = (r: ReceivableRow): string => [r.customer, r.number, r.jobNumber, ...r.creditNoteNumbers].join(" ");
+/** What the search reads of an invoice: the customer (by its name now too, when renamed since), its number, the job, and the numbers of its credit notes (D1). */
+export const searchText = (r: ReceivableRow): string => [r.customer, r.customerNow ?? "", r.number, r.jobNumber, ...r.creditNoteNumbers].join(" ");
 
 /** Search, My jobs, My customers and the customer. */
 export function matchesFilters(r: ReceivableRow, f: ReceivableFilters): boolean {
@@ -165,7 +165,7 @@ export function matchesFilters(r: ReceivableRow, f: ReceivableFilters): boolean 
 export function customerMatches(c: ReceivableCustomer, f: ReceivableFilters, myCustomerIds: ReadonlySet<string>): boolean {
   if (f.customerId && c.customerId !== f.customerId) return false;
   if (f.myCustomers && !myCustomerIds.has(c.customerId)) return false;
-  return !f.search.trim() || hasWords(`${c.customer} ${c.salesOwner}`, f.search);
+  return !f.search.trim() || hasWords(`${c.customer} ${c.customerNow ?? ""} ${c.salesOwner}`, f.search);
 }
 
 /** The customers the user is the Sales Owner of, as the invoices say it. */

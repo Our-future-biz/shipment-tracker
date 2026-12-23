@@ -1,6 +1,6 @@
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
-import { fx, invoicing } from "~encore/clients";
+import { customers, fx, invoicing } from "~encore/clients";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
@@ -22,7 +22,7 @@ import type { BoxBookingLine, BoxCostBooking, BoxCostKind } from "../interfaces/
 import { boxFillOf, boxUtilization } from "../lib/boxUtilization";
 import { planCargoOf, sailingReference } from "../lib/coLoadingPlanCargo";
 import { boxOverNotice, dangerousSinceLinkedNotice } from "../lib/coLoadingBoxOverNotice";
-import { isLeaving, isLoadState, linkMarkRefusal, LOAD_STATE_LABEL, loadMarkRefusal, marksLoadedOnLeaving, removalReasonRefusal, screeningGoAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
+import { goesAhead, isLeaving, isLoadState, linkMarkRefusal, LOAD_STATE_LABEL, loadMarkRefusal, marksLoadedOnLeaving, removalReasonRefusal, SCREENING_UNREAD_NOTE, screeningGoAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
 import { moneyOfRow, serviceTrend, trendSailings, withFloor } from "../lib/coLoadingServiceMoney";
 import { boxIsOver, overStep } from "../lib/coLoadingCargoChange";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -70,6 +70,9 @@ const toItem = (r: CoLoadingSailingRecord, transit?: Transit): CoLoadingSailingI
 
 /** How many shipments' money Invoicing answers in one call. */
 const MONEY_AT_ONCE = 500;
+
+/** How many customers' names the Customer Database is asked for in one call. */
+const NAMES_AT_ONCE = 2000;
 
 /** How many Master Jobs' cost lines Invoicing answers in one call. */
 const MASTER_JOBS_AT_ONCE = 500;
@@ -358,10 +361,26 @@ class CoLoadingSailingService {
     const service = await coLoadingServiceService.get(serviceId, companyId);
     const rows = (await repo.listByService(serviceId, companyId)).filter((r) => r.departureDate && r.departureDate <= today());
     const [cargo, planningPct] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId)]);
+    const customerOf = new Map([...cargo.values()].flat().map((s) => [s.id, s.customerId]));
     return serviceFillers(
-      rows.map((r) => ({ departureDate: r.departureDate!, stage: r.stage, rows: fillOf(r, service, planningPct, cargo.get(r.id) ?? []).rows })),
+      rows.map((r) => ({ departureDate: r.departureDate!, stage: r.stage, rows: fillOf(r, service, planningPct, cargo.get(r.id) ?? []).rows.map((row) => ({ ...row, customerId: customerOf.get(row.shipmentId) ?? null })) })),
       today(),
+      await this.namesNow([...customerOf.values()], companyId),
     );
+  }
+
+  /** The names these companies have now, by id; none while the Customer Database cannot be read (logged) - the shipments' own names stand then. */
+  private async namesNow(customerIds: readonly (string | null)[], companyId: string): Promise<Map<string, string>> {
+    const ids = [...new Set(customerIds.filter((id): id is string => !!id))];
+    const names = new Map<string, string>();
+    try {
+      for (let i = 0; i < ids.length; i += NAMES_AT_ONCE) {
+        for (const c of (await customers._internalCustomerRefs({ customerIds: ids.slice(i, i + NAMES_AT_ONCE) })).customers) names.set(c.id, c.companyName);
+      }
+    } catch (err) {
+      log.warn(err, "Co-Loading: the customers' names now could not be read", { companyId, customers: ids.length });
+    }
+    return names;
   }
 
   /**
@@ -803,6 +822,7 @@ class CoLoadingSailingService {
     // matches recorded for names typed by hand (Review R1-m4).
     const screened = stage === "closed" || stageHasLeft(stage) ? await this.screening(sailing.id, actor.companyID) : null;
     const screeningHits = screened?.hits ?? 0;
+    const screeningUnread = screened?.read === false;
     const reason = (opts.screeningReason ?? "").trim();
     const row = await repo.setStageRecorded(
       sailing.id,
@@ -810,7 +830,7 @@ class CoLoadingSailingService {
       stage,
       by,
       (now, unmarked, nowRow) => {
-        const judged = stageChange(now, stage, screeningHits > 0 && reason ? screeningGoAheadNote(reason) : "");
+        const judged = stageChange(now, stage, screeningHits > 0 && reason ? screeningGoAheadNote(reason) : screeningUnread && goesAhead(now, stage) ? SCREENING_UNREAD_NOTE : "");
         if ("error" in judged) throw APIError.invalidArgument(judged.error);
         // The stage is already this one - a colleague's change won, or the call was sent again: nothing is recorded,
         // so the day it left and the clearing of the ATD, which follow the change, are refused rather than done anyway
@@ -818,7 +838,7 @@ class CoLoadingSailingService {
         if (!judged.change && opts.departureDate) throw APIError.failedPrecondition(`This sailing is set to ${isSailingStage(now) ? SAILING_STAGE_LABEL[now] : now} already: no actual departure was written. Read the sailing again.`);
         if (!judged.change && opts.clearAtd) throw APIError.invalidArgument("The actual departure is cleared only when a sailing that has left is set back.");
         if (!judged.change || !isSailingStage(stage)) return judged.change;
-        const refusal = stageMoveRefusal(now, stage, { unmarked, markLoaded, isManager, unmarkedSeen: opts.unmarkedSeen, screeningHits, screeningReason: reason });
+        const refusal = stageMoveRefusal(now, stage, { unmarked, markLoaded, isManager, unmarkedSeen: opts.unmarkedSeen, screeningHits, screeningReason: reason, screeningUnread });
         if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
         if (refusal) throw APIError.failedPrecondition(refusal.refused);
         // A set-back of a sailing that has left asks whether its ATD is cleared (S1-08): a call that says nothing

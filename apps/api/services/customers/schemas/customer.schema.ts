@@ -111,6 +111,13 @@ export const customerTable = pgTable(
     screenedBy: text("screened_by").notNull().default(""),
     screenedByUserId: uuid("screened_by_user_id"),
     screenedAt: timestamp("screened_at", { withTimezone: true }),
+    // The VAT number (DIČ) taken off the company since it was screened, while it has none: another one typed in
+    // later is a company nobody screened, the same one is not. "" otherwise.
+    screenedDic: text("screened_dic").notNull().default(""),
+
+    // The names the company had before it was renamed: a match found for it is a match of those names too, where one
+    // is typed by hand on a Co-Loading shipment (lib/screening formerNamesAfter).
+    formerNames: text("former_names").array().notNull().default(sql`'{}'::text[]`),
 
     // — Logo + website (logo stored as base64 data URL in Postgres) —
     companyWebsite: text("company_website").notNull().default(""),

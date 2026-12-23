@@ -107,7 +107,7 @@ export const isCzechAccount = (account: string): boolean => /\/\d{4}$/.test(norm
 
 /** The invoice names an account we do not have for the haulier (Test Council S7-01): not paid until a manager has put it on the haulier's list. */
 export const accountNotOnFile = (bankAccount: string) =>
-  `Bank account ${bankAccount} is not one of the haulier's bank accounts on file: confirm it with the haulier on a phone number we already have, then a manager adds it to the haulier's accounts`;
+  `Bank account ${bankAccount} is not one of the haulier's bank accounts on file: confirm it with the haulier on a phone number we already have, then a manager adds it on the haulier's Finance tab in the Customer Database`;
 
 /**
  * Why payment of an invoice to this haulier into `bankAccount` may not be approved; empty = it may.

@@ -672,6 +672,7 @@ export namespace customers {
             this.customerList = this.customerList.bind(this)
             this.customerListPrefGet = this.customerListPrefGet.bind(this)
             this.customerListPrefSet = this.customerListPrefSet.bind(this)
+            this.customerListMoney = this.customerListMoney.bind(this)
             this.customerPeopleNormalize = this.customerPeopleNormalize.bind(this)
             this.customerRestore = this.customerRestore.bind(this)
             this.customerSeatNormalize = this.customerSeatNormalize.bind(this)
@@ -744,9 +745,14 @@ export namespace customers {
          * Billing moves here from the address that had it, which keeps its other types (or becomes
          * Paperwork when Billing was all it was).
          */
-        public async addressMakeBilling(id: string): Promise<controllers.AddressMakeBillingResponse> {
+        public async addressMakeBilling(id: string, params: controllers.AddressMakeBillingRequest = {}): Promise<controllers.AddressMakeBillingResponse> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                expectedBillingId: params.expectedBillingId,
+            })
+
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/customer-addresses/${encodeURIComponent(id)}/billing`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/customer-addresses/${encodeURIComponent(id)}/billing`, undefined, {query})
             return await resp.json() as controllers.AddressMakeBillingResponse
         }
 
@@ -1013,6 +1019,15 @@ export namespace customers {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PATCH", `/customers/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as controllers.CustomerUpdateResponse
+        }
+
+        /**
+         * Revenue and profit of every company of the Customer Database list, as each one's own page works them out.
+         */
+        public async customerListMoney(): Promise<controllers.CustomerListMoneyResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/customers/list-money`)
+            return await resp.json() as controllers.CustomerListMoneyResponse
         }
 
         /**
@@ -6590,6 +6605,7 @@ export namespace trucking {
         public async truckingConsignmentList(params: controllers.TruckingConsignmentListRequest): Promise<controllers.TruckingConsignmentListResponse> {
             // Convert our params into the objects we need for the request
             const query = makeRecord<string, string | string[]>({
+                customerId: params.customerId,
                 page:       params.page === undefined ? undefined : String(params.page),
                 pageSize:   params.pageSize === undefined ? undefined : String(params.pageSize),
                 scope:      params.scope === undefined ? undefined : String(params.scope),
@@ -9392,6 +9408,13 @@ export namespace controllers {
         data: interfaces.AddressItem[]
     }
 
+    export interface AddressMakeBillingRequest {
+        /**
+         * The billing address the page showed ("" for none): another one by now, the move is refused (aborted)
+         */
+        expectedBillingId?: string
+    }
+
     export interface AddressMakeBillingResponse {
         address: interfaces.AddressItem
     }
@@ -9416,6 +9439,10 @@ export namespace controllers {
          * ISO 3166-1 alpha-2
          */
         country?: string
+        /**
+         * The address as the dialog showed it: changed by someone else since, the edit is refused (aborted)
+         */
+        expected?: interfaces.AddressShown
     }
 
     export interface AddressUpdateResponse {
@@ -10297,6 +10324,10 @@ export namespace controllers {
         phone?: string
         role?: interfaces.ContactRole
         isMain?: boolean
+        /**
+         * The contact as the dialog showed it: changed by someone else since, the edit is refused (aborted).
+         */
+        expected?: interfaces.ContactShown
     }
 
     export interface ContactUpdateResponse {
@@ -10698,6 +10729,13 @@ export namespace controllers {
         customer: interfaces.CustomerItem
     }
 
+    export interface CustomerListMoneyResponse {
+        /**
+         * One per company of the Customer Database.
+         */
+        items: interfaces.CustomerListMoney[]
+    }
+
     export interface CustomerShipmentFinancialsRequest {
         /**
          * The shipments shown (a page of the customer's Shipments tab).
@@ -10839,6 +10877,15 @@ export namespace controllers {
         typicalCargo?: string
         stability?: string
         riskLevel?: interfaces.RiskLevelOverride
+        /**
+         * The roles as the page showed them: changed by someone else since, a change of the roles is refused (aborted).
+         */
+        expectedRoles?: interfaces.CustomerRole[]
+
+        /**
+         * The credit limit as the page showed it: changed by someone else since, a new one is refused (aborted).
+         */
+        expectedCreditLimit?: number
     }
 
     export interface CustomerUpdateResponse {
@@ -15569,6 +15616,11 @@ export namespace controllers {
         search?: string
 
         shipmentId?: string
+        /**
+         * Only this customer's (its page in the Customer Database)
+         */
+        customerId?: string
+
         /**
          * FTL or LTL only; both when left out
          */
@@ -23843,6 +23895,11 @@ export namespace interfaces {
              * The bank statement it was read back from, in words; null = noted by hand
              */
             bank: string | null
+
+            /**
+             * Why a manager noted it although something was against paying it; null when nothing was, and in the list of invoices
+             */
+            reason: string | null
         } | null
 
         /**
@@ -26175,6 +26232,30 @@ export namespace interfaces {
         yardContainerDays: number
     }
 
+    /**
+     * A contact's fields as its dialog showed them, sent back with a save.
+     */
+    export interface ContactShown {
+        firstName: string
+        lastName: string
+        email: string
+        phone: string
+        role: ContactRole
+        isMain: boolean
+    }
+
+    /**
+     * An address's fields as its dialog showed them, sent back with a save.
+     */
+    export interface AddressShown {
+        types: AddressType[]
+        label: string
+        street: string
+        city: string
+        postalCode: string
+        country: string
+    }
+
     export interface NoteItem {
         id: string
         customerId: string
@@ -26189,6 +26270,11 @@ export namespace interfaces {
          * The colleagues who went on a visit with the author, by e-mail; empty for every other type.
          */
         colleagues: string[]
+
+        /**
+         * The record of the registration terms the company accepted: it can't be deleted.
+         */
+        evidence: boolean
 
         createdAt: string
         updatedAt: string
@@ -29274,6 +29360,10 @@ export namespace interfaces {
     export interface ReceivableCustomerRow {
         customerId: string
         customer: string
+        /**
+         * Its name in the Customer Database now, when that is another one. Left out otherwise
+         */
+        customerNow?: string
         salesOwner: string
         currency: string
         unpaid: number
@@ -29356,6 +29446,10 @@ export namespace interfaces {
          */
         customer: string
 
+        /**
+         * Its name in the Customer Database now, when that is another one (renamed since): the search finds it by both. Left out otherwise
+         */
+        customerNow?: string
         shipmentId: string
         jobNumber: string
         issueDate: string
@@ -31503,6 +31597,31 @@ export namespace interfaces {
     }
 
     /**
+     * A company's revenue and profit in the Customer Database list: its live shipments that are not cancelled, each as its
+     * Costs Breakdown works it out - the same figures as the company's own page.
+     */
+    export interface CustomerListMoney {
+        customerId: string
+        /**
+         * The company's own currency, which the amounts are converted to at each job's ČNB rates.
+         */
+        currency: string
+
+        /**
+         * null when one of its shipments has no figures (`unvalued`): a total that leaves something out is not shown.
+         */
+        revenue: number | null
+
+        profit: number | null
+        /**
+         * How many of its shipments could not be valued, and the currencies with no rate for them.
+         */
+        unvalued: number
+
+        missingCurrencies: string[]
+    }
+
+    /**
      * A shipment's revenue, cost and profit as its Costs Breakdown works them out.
      */
     export interface ShipmentFinancials {
@@ -32488,8 +32607,21 @@ export namespace interfaces {
      */
     export interface SupplierCostLine {
         id: string
+        /**
+         * "" on a master job's line
+         */
         shipmentId: string
+
+        /**
+         * the master job it is a line of; null on a shipment's
+         */
+        masterJobId: string | null
+
+        /**
+         * the shipment's job number, or the master job's own ("MCZ00000006")
+         */
         jobNumber: string
+
         category: string
         description: string
         invoiceNumber: string
@@ -32709,7 +32841,7 @@ export namespace interfaces {
 
     /**
      * Whether a haulier's Trucking invoices are in What we owe. included: they are; unavailable: Trucking could not be
-     * read; none: the supplier is no haulier.
+     * read; none: the supplier is no haulier and has none (they stay after the Haulier role is taken off).
      */
     export type SupplierHaulierInvoicesStatus = "included" | "unavailable" | "none"
 
@@ -35193,6 +35325,8 @@ export namespace interfaces {
         to: string
         totalWm: number
         customers: {
+            /** The company in the Customer Database; null for a name typed by hand. */
+            customerId: string | null
             customer: string
             wm: number
             sharePct: number

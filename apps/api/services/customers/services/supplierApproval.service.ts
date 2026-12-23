@@ -161,7 +161,7 @@ class SupplierApprovalService {
     return [...items, ...duplicateItems].sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
   }
 
-  /** A manager approves or declines a supplier that waits; a decline says why, and deletes the company. */
+  /** A manager approves or declines a supplier that waits; a decline says why, and deletes the company - refused while shipments, quotes, invoices or trips hold it, as a delete is. */
   async decide(actor: Actor, id: string, decision: "approve" | "decline", comment = ""): Promise<SupplierApprovalItem> {
     if (!canManageSales(actor.role)) throw APIError.permissionDenied("Only a manager can approve or decline a new supplier");
     if (!isUuid(id)) throw APIError.invalidArgument("Not a company of the Customer Database");
@@ -176,6 +176,8 @@ class SupplierApprovalService {
     const answer: RegistrationAnswer = { status: decision === "approve" ? "approved" : "declined", by, byUserId: actor.userID, comment: reason };
     const duplicate = await companyRegistrationRepository.duplicateById(actor.companyID, id);
     if (duplicate) return this.decideDuplicate(actor, duplicate, answer);
+    // Declined, it is deleted: whatever holds a delete holds the decline.
+    if (decision === "decline") await customerService.assertMayDecline(id, actor.companyID);
     const row = await supplierApprovalRepository.decide(actor.companyID, id, {
       decision: decision === "approve" ? "approved" : "declined",
       by,
@@ -214,7 +216,7 @@ class SupplierApprovalService {
           email: duplicate.contactEmail,
           phone: duplicate.contactPhone,
           role: duplicate.contactRole ?? undefined,
-        });
+        }, duplicate.contactPhone);
       } catch (err) {
         await companyRegistrationRepository.reopen(actor.companyID, duplicate.id);
         throw err;

@@ -65,6 +65,8 @@ import { CancelReasonDialog } from "./CancelReasonDialog";
 import { asksCancelReason, cancelOffered, cancelUpdate } from "./cancelReason";
 import { asksBillingRelease } from "./billingRelease";
 import { BillingReleaseDialog } from "./BillingReleaseDialog";
+import { GreenCreditCheck } from "@/components/finance/GreenCreditConfirm";
+import { checksCreditOnGreen } from "@/lib/paymentWarnings";
 import { statusLabel } from "@/lib/shipmentStatus";
 import { CANCELLED_STATUS, loadTypeLabel } from "@/lib/enums";
 import { downloadCsv } from "@/lib/csv";
@@ -372,6 +374,11 @@ export const ShipmentsTable = ({
   const [cancelling, setCancelling] = useState<ShipmentItem | null>(null);
   // A job being set to Billing, and the Billing status picked: what it still lacks is shown first (O11 / Q9 b).
   const [releasing, setReleasing] = useState<{ shipment: ShipmentItem; status: string } | null>(null);
+  // Credit Checks being set to Green: asked first when the customer has a credit warning, as on the shipment. One after
+  // the other: Green chosen on a second job while the first one's credit is read waits its turn.
+  const [greens, setGreens] = useState<{ shipment: ShipmentItem; value: string }[]>([]);
+  const greening = greens[0];
+  const greenAnswered = (id: string) => setGreens((waiting) => waiting.filter((g) => g.shipment.id !== id));
   // ?chat=<shipmentId> (from a mention notification) opens that shipment's chat, then
   // drops out of the URL so the drawer can be closed and the same link used again. A job that is not
   // among the loaded rows is read on its own; one that can't be read (another company's, a deleted
@@ -817,6 +824,8 @@ export const ShipmentsTable = ({
                   ? setCancelling(record)
                   : asksBillingRelease(fieldKey, value, record.status)
                     ? setReleasing({ shipment: record, status: value })
+                    : checksCreditOnGreen(fieldKey, value, record.customerId)
+                    ? setGreens((waiting) => [...waiting.filter((g) => g.shipment.id !== record.id), { shipment: record, value }])
                     : updateField(record.id, fieldKey, value, record, links)
               }
               placeholder={"\u2014"}
@@ -1397,6 +1406,19 @@ export const ShipmentsTable = ({
           onConfirm={() => {
             updateField(releasing.shipment.id, "status", releasing.status, releasing.shipment);
             setReleasing(null);
+          }}
+        />
+      )}
+
+      {greening?.shipment.customerId && (
+        <GreenCreditCheck
+          key={greening.shipment.id}
+          customerId={greening.shipment.customerId}
+          onClose={() => greenAnswered(greening.shipment.id)}
+          onConfirm={(unread) => {
+            if (unread) message.warning("Credit could not be checked.");
+            updateField(greening.shipment.id, "creditCheck", greening.value, greening.shipment);
+            greenAnswered(greening.shipment.id);
           }}
         />
       )}

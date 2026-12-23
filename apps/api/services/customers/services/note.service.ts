@@ -1,4 +1,6 @@
 import { APIError } from "encore.dev/api";
+import { isTermsNote } from "../lib/registrationLink";
+import { companyRegistrationRepository } from "../repositories/companyRegistration.repository";
 import { customerNoteRepository } from "../repositories/customerNote.repository";
 import type { NewCustomerNoteRecord } from "../schemas/customerNote.schema";
 import type { NoteItem, NoteType } from "../interfaces/interfaces";
@@ -6,6 +8,8 @@ import { toNoteItem } from "../lib/mappers";
 import { customerService } from "./customer.service";
 import { companyUsers, requireUserEmail, userEmailOf } from "../../../lib/companyUsers";
 import { assertMaxChars } from "../../../lib/textLength";
+
+export const TERMS_NOTE_KEPT = "This entry is the record of the registration terms the company accepted: it can't be deleted";
 
 export interface NoteInput {
   type?: NoteType;
@@ -16,7 +20,11 @@ export interface NoteInput {
 
 class NoteService {
   async listByCustomer(customerId: string, companyId: string): Promise<NoteItem[]> {
-    return (await customerNoteRepository.findByCustomer(customerId, companyId)).map(toNoteItem);
+    const [notes, terms] = await Promise.all([
+      customerNoteRepository.findByCustomer(customerId, companyId),
+      companyRegistrationRepository.acceptedTermsOf(companyId, customerId),
+    ]);
+    return notes.map((note) => toNoteItem(note, isTermsNote(note, terms)));
   }
 
   /**
@@ -42,7 +50,11 @@ class NoteService {
     return toNoteItem(row);
   }
 
+  /** Any entry but the record of the registration terms a company accepted: that one is evidence, and goes only with the company. */
   async softDelete(id: string, companyId: string): Promise<void> {
+    const note = await customerNoteRepository.getByIdForCompany(id, companyId);
+    if (!note) throw APIError.notFound("Note not found");
+    if (isTermsNote(note, await companyRegistrationRepository.acceptedTermsOf(companyId, note.customerId))) throw APIError.failedPrecondition(TERMS_NOTE_KEPT);
     if (!(await customerNoteRepository.softDeleteForCompany(id, companyId))) throw APIError.notFound("Note not found");
   }
 }

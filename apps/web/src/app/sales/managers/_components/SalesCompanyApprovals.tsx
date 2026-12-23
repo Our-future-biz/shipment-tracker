@@ -292,7 +292,7 @@ function EditSupplierModal({ item, onClose }: { item: SupplierApprovalItem; onCl
   const save = async () => {
     setSaving(true);
     try {
-      await api.customers.customerUpdate(item.customerId, { companyName: companyName.trim(), dic: dic.trim(), roles });
+      await api.customers.customerUpdate(item.customerId, { companyName: companyName.trim(), dic: dic.trim(), roles, expectedRoles: item.roles });
       toast.success(`${companyName.trim()} saved`);
       await queryClient.invalidateQueries({ queryKey: supplierApprovalKeys.all });
       refreshCustomerLists(queryClient);

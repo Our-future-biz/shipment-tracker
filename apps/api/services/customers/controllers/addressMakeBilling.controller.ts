@@ -1,10 +1,12 @@
-import { api } from "encore.dev/api";
+import { api, type Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { customerAddressService } from "../services/customerAddress.service";
 import type { AddressItem } from "../interfaces/interfaces";
 
 interface AddressMakeBillingRequest {
   id: string;
+  /** The billing address the page showed ("" for none): another one by now, the move is refused (aborted) */
+  expectedBillingId?: Query<string>;
 }
 
 interface AddressMakeBillingResponse {
@@ -18,7 +20,7 @@ interface AddressMakeBillingResponse {
  */
 export const addressMakeBilling = api(
   { expose: true, auth: true, method: "POST", path: "/customer-addresses/:id/billing" },
-  async ({ id }: AddressMakeBillingRequest): Promise<AddressMakeBillingResponse> => {
-    return { address: await customerAddressService.makeBilling(id, getAuthData()!.companyID) };
+  async ({ id, expectedBillingId }: AddressMakeBillingRequest): Promise<AddressMakeBillingResponse> => {
+    return { address: await customerAddressService.makeBilling(id, getAuthData()!.companyID, expectedBillingId) };
   },
 );

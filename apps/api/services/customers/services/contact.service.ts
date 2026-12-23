@@ -2,10 +2,11 @@ import { APIError } from "encore.dev/api";
 import { contactRepository, type ContactPatch } from "../repositories/contact.repository";
 import type { NewContactRecord } from "../schemas/contact.schema";
 import { isUniqueViolation } from "../../../lib/db/errors";
-import type { ContactItem, ContactRole } from "../interfaces/interfaces";
+import type { ContactItem, ContactRole, ContactShown } from "../interfaces/interfaces";
+import { changedMeanwhile, overwritesChange } from "../lib/changedMeanwhile";
 import { toContactItem } from "../lib/mappers";
 import { customerService } from "./customer.service";
-import { assertCzechPhone } from "../../../lib/phone";
+import { assertContactPhone } from "../../../lib/phone";
 import { deliverCustomerEvents } from "./customerEvents.service";
 
 export interface ContactInput {
@@ -44,9 +45,10 @@ class ContactService {
     return (await contactRepository.findByCustomer(customerId, companyId)).map(toContactItem);
   }
 
-  async create(companyId: string, customerId: string, input: ContactInput): Promise<ContactItem> {
+  // `takenPhone`: a number taken in already (a registration's, judged as its form was sent): not judged again.
+  async create(companyId: string, customerId: string, input: ContactInput, takenPhone?: string): Promise<ContactItem> {
     const names = contactNames(input.firstName, input.lastName);
-    assertCzechPhone(input.phone);
+    assertContactPhone(input.phone, "Phone", takenPhone);
     await customerService.requireLive(customerId, companyId);
     const values: Omit<NewContactRecord, "companyId"> = {
       customerId,
@@ -63,7 +65,8 @@ class ContactService {
 
   // The contact's own customer is used (not one sent by the client), so making it the main
   // contact can only clear the flag on that customer's other contacts.
-  async update(id: string, companyId: string, input: Partial<ContactInput>): Promise<ContactItem> {
+  // `expected`: the contact as the dialog showed it; changed by someone else since, the edit is refused.
+  async update(id: string, companyId: string, input: Partial<ContactInput>, expected?: ContactShown): Promise<ContactItem> {
     const existing = await contactRepository.getByIdForCompany(id, companyId);
     if (!existing) throw APIError.notFound("Contact not found");
     const patch: ContactPatch = {};
@@ -73,14 +76,22 @@ class ContactService {
     }
     if (input.email !== undefined) patch.email = input.email;
     if (input.phone !== undefined) {
-      assertCzechPhone(input.phone);
+      // The dialog sends its number trimmed.
+      assertContactPhone(input.phone.trim(), "Phone", existing.phone.trim());
       patch.phone = input.phone;
     }
     if (input.role !== undefined) patch.role = input.role;
     if (input.isMain !== undefined) patch.isMain = input.isMain;
     // Made the main contact, the customer's other main one stops being it in the same transaction,
     // so a refused or failed edit changes nothing.
-    const row = await oneMain(() => contactRepository.updateInCustomer(id, companyId, existing.customerId, patch));
+    const row = await oneMain(() =>
+      expected
+        ? contactRepository.updateInCustomer(id, companyId, existing.customerId, patch, (stored) => {
+            const { firstName, lastName, email, phone, role, isMain } = stored;
+            if (overwritesChange({ ...expected }, { firstName, lastName, email, phone, role, isMain }, { ...patch })) throw APIError.aborted(changedMeanwhile("this contact"));
+          })
+        : contactRepository.updateInCustomer(id, companyId, existing.customerId, patch),
+    );
     if (!row) throw APIError.notFound("Contact not found");
     // The services that copy the contact's name, e-mail or phone (a shipment's Customer's PIC, open quotes, …)
     // are told by the event the edit owes (contactRepository), published now or by its outbox.

@@ -1,0 +1,1 @@
+ALTER TABLE "customer" ADD COLUMN "former_names" text[] DEFAULT '{}'::text[] NOT NULL;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isScreeningHit, isUnscreened, screeningChangedSince, screeningCountry, screeningLapses, screeningNameKey, screeningRefusal, screeningState, SCREENING_STATE_ORDER } from "../screening";
+import { formerNamesAfter, isScreeningHit, isUnscreened, screeningChangedSince, screeningCountry, screeningLapses, screeningNameKey, screeningRefusal, screeningState, SCREENING_STATE_ORDER } from "../screening";
 
 // Sanctions screening of a party (Owl Council 2, C9): the app keeps the word of who checked.
 
@@ -63,6 +63,13 @@ describe("a change of a company that makes its clear screening due again (Test C
     expect(screeningLapses(clear, {})).toBe(false);
   });
 
+  it("is another VAT number typed in after the one it had was taken off, not the same one", () => {
+    const cleared = { ...clear, dic: "", screenedDic: "CZ12345678" };
+    expect(screeningLapses(cleared, { dic: "CZ87654321" })).toBe(true);
+    expect(screeningLapses(cleared, { dic: "cz 12345678" })).toBe(false);
+    expect(screeningLapses(cleared, {})).toBe(false);
+  });
+
   it("leaves a match, a possible match and a company never screened as they are", () => {
     for (const screeningResult of ["match", "possible_match", ""]) expect(screeningLapses({ ...clear, screeningResult }, { companyName: "XYZ Holding Ltd" })).toBe(false);
   });
@@ -92,6 +99,15 @@ describe("a name typed by hand, as a screening finds it again (Test Council S2-Q
     expect(isScreeningHit("changed")).toBe(false);
     expect(isScreeningHit("unread")).toBe(false);
     expect(isScreeningHit("match")).toBe(true);
+  });
+});
+
+describe("the names a company had before", () => {
+  it("keeps the name it leaves, each once, and adds nothing for the same name", () => {
+    expect(formerNamesAfter([], "Alfa s.r.o.", "Beta s.r.o.")).toEqual(["Alfa s.r.o."]);
+    expect(formerNamesAfter(["Alfa s.r.o."], "Beta s.r.o.", "Gama s.r.o.")).toEqual(["Alfa s.r.o.", "Beta s.r.o."]);
+    expect(formerNamesAfter(["Alfa s.r.o."], "ALFA  s.r.o.", "Gama s.r.o.")).toBeUndefined();
+    expect(formerNamesAfter([], "Alfa s.r.o.", " alfa   S.R.O.")).toBeUndefined();
   });
 });
 

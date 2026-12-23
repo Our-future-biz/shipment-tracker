@@ -503,6 +503,17 @@ export interface MasterJobInvoiceHouseItem extends MasterJobHouseItem {
   cancelled: boolean;
 }
 
+/** A job of a customer and the dates that choose its ČNB rates (YYYY-MM-DD or null). */
+export interface CustomerJob {
+  shipmentId: string;
+  customerId: string;
+  tradeDirection: string;
+  estimatedArrival: string | null;
+  estimatedDeparture: string | null;
+  actualArrival: string | null;
+  actualDeparture: string | null;
+}
+
 /** What Accounts Payable shows of a master job a supplier invoice is booked to. */
 export interface MasterJobBasics {
   id: string;

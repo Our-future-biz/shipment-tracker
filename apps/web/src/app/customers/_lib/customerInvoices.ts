@@ -226,10 +226,11 @@ export function summarizeInvoices(ledger: CustomerLedger, fx: InvoiceFx, today: 
     }
   }
 
+  // The customer's own currency, then by code letter by letter: a Czech browser sorts "CH" after "H" (CHF after GBP).
   const ordered = (map: typeof byCurrency) =>
     [...map.entries()]
       .map(([currency, v]) => ({ currency, ...v }))
-      .sort((a, b) => (a.currency === fx.currency ? -1 : b.currency === fx.currency ? 1 : a.currency.localeCompare(b.currency)));
+      .sort((a, b) => (a.currency === fx.currency ? -1 : b.currency === fx.currency ? 1 : a.currency < b.currency ? -1 : 1));
   summary.byCurrency = ordered(byCurrency);
   summary.unconverted = ordered(unconverted);
   return summary;

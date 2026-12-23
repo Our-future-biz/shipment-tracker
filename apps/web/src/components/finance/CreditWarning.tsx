@@ -22,19 +22,22 @@ export interface CreditWarningView {
   unbilled: string | null;
   /** The customer's credit could not be read. */
   isError: boolean;
+  /** The credit, or today's rates it is compared with, is still being read (also again: an older answer may have changed). */
+  isLoading: boolean;
 }
 
 /** The credit warning of a customer, as lines. Nothing while it is read or when there is no customer. */
 export function useCreditWarningView(customerId: string | null | undefined): CreditWarningView {
   const q = useCreditWarning(customerId);
   const { rates, isLoading: ratesLoading } = useLatestRates();
-  if (!customerId || !q.data) return { lines: [], prepayment: null, unbilled: null, isError: !!customerId && q.isError };
+  if (!customerId || !q.data) return { lines: [], prepayment: null, unbilled: null, isError: !!customerId && q.isError, isLoading: !!customerId && q.isFetching };
   // Until today's rates are in, only the limit's own currency can be compared: the rest waits rather than guess.
   return {
     lines: creditWarningLines(q.data, ratesLoading ? null : rates),
     prepayment: prepaymentLine(q.data),
     unbilled: creditUnbilledLine(q.data),
     isError: false,
+    isLoading: q.isFetching || ratesLoading,
   };
 }
 

@@ -59,16 +59,17 @@ class ScreeningService {
     return (await repo.listForCustomer(companyId, customerId)).map(toScreeningEntry);
   }
 
-  /** The last screening of each of the company's live customers among `ids`, for another service; an unknown or deleted id is left out. */
-  async lastOf(companyId: string, ids: string[]): Promise<PartyScreening[]> {
+  /** The last screening of each of the company's customers among `ids`, for another service; an unknown id is left out, and a deleted one unless `withDeleted`. */
+  async lastOf(companyId: string, ids: string[], withDeleted = false): Promise<PartyScreening[]> {
     const wanted = [...new Set(ids.filter(isUuid).map((id) => id.toLowerCase()))];
     if (wanted.length > SCREENING_AT_ONCE_MAX) throw APIError.invalidArgument(`At most ${SCREENING_AT_ONCE_MAX} companies at once.`);
-    return (await repo.lastOf(companyId, wanted)).map(toPartyScreening);
+    return (await repo.lastOf(companyId, wanted, withDeleted)).map(toPartyScreening);
   }
 
   /**
-   * The company's live customers whose last screening found a match or a possible match and whose
-   * name reads as one of `nameKeys` (lib/screening screeningNameKey): a name typed by hand on a
+   * The company's customers whose last screening found a match or a possible match and whose name,
+   * now or before a rename, reads as one of `nameKeys` (lib/screening screeningNameKey), deleted
+   * ones too: a name typed by hand on a
    * Co-Loading shipment that reads as a company that matched is a match too (Review money M2). The
    * companies that matched are few, so they are read whole and their names compared here, the way
    * the typed names are made.
@@ -77,7 +78,10 @@ class ScreeningService {
     const wanted = new Set(nameKeys.filter((k) => typeof k === "string" && k !== ""));
     if (wanted.size > SCREENING_AT_ONCE_MAX) throw APIError.invalidArgument(`At most ${SCREENING_AT_ONCE_MAX} names at once.`);
     if (wanted.size === 0) return [];
-    return (await repo.matchedOf(companyId)).filter((r) => wanted.has(screeningNameKey(r.companyName))).map(toPartyScreening);
+    return (await repo.matchedOf(companyId)).flatMap((r) => {
+      const read = [...new Set([r.companyName, ...r.formerNames].map(screeningNameKey))].filter((key) => wanted.has(key));
+      return read.length > 0 ? [{ ...toPartyScreening(r), nameKeys: read }] : [];
+    });
   }
 
   /** The matches a manager set back to clear in the period (Owl Council 4, m8). */

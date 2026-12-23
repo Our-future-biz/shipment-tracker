@@ -23,6 +23,12 @@ export function lookupStepOf(query: string): LookupStep {
   return { kind: "names" };
 }
 
+/** The field's line and whether it is an error: a look-up or a name search that failed is, "no company found" is not. */
+export function lookupFieldOf(failed: { lookup: string; nameSearch: string }, help: string | undefined): { validateStatus?: "error"; help?: string } {
+  const error = failed.lookup || failed.nameSearch;
+  return error ? { validateStatus: "error", help: error } : { help };
+}
+
 interface NameSearch {
   /** "Look up" was pressed for the name as it stands. */
   asked: boolean;

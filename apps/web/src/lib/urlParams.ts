@@ -11,6 +11,14 @@ export function replaceSearchParams(pathname: string, patch: Record<string, stri
     if (v) p.set(k, v);
     else p.delete(k);
   }
-  const qs = p.toString();
+  replaceQuery(pathname, p);
+}
+
+/**
+ * Writes the whole query of the page's own address. No request goes out, as router.replace would make: with the network
+ * off that one fails and the browser loads the address itself, so its error page takes the app's place.
+ */
+export function replaceQuery(pathname: string, params: URLSearchParams): void {
+  const qs = params.toString();
   window.history.replaceState(null, "", qs ? `${pathname}?${qs}` : pathname);
 }

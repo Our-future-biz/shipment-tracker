@@ -32,6 +32,6 @@ export interface JobRatesReadResponse {
   jobs: JobRates[];
   /** Jobs with no rates fixed whose dates were not given: what they would be shown at is not known here. */
   notFixed: string[];
-  /** Jobs that could not be valued: no id, a date that is no date, a fixing too old to read here, or fixed rates that may move while it is not known whether the job is invoiced. */
+  /** Jobs that could not be valued: no id, a date that is no date, or fixed rates that may move while it is not known whether the job is invoiced. */
   unreadable: string[];
 }

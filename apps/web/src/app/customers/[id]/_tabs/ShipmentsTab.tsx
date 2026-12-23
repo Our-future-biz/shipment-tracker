@@ -1,20 +1,23 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 import Link from "next/link";
 import { Button, Input, Select, Tooltip } from "antd";
 import { Table } from "@/components/Table";
 import { DeleteOutlined, SearchOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { LoadFailed } from "@/components/LoadFailed";
 import { SectionCard } from "@/components/SectionCard";
-import { CUSTOMER_SHIPMENTS_LIMIT, useCustomerShipments } from "@/hooks/useCustomerShipments";
+import { cappedShipmentsNote, useCustomerShipments } from "@/hooks/useCustomerShipments";
 import type { ShipmentItem } from "@/hooks/useCustomerShipments";
 import { useCustomer } from "@/hooks/useCustomers";
 import { useCustomerShipmentFinancials } from "@/hooks/useCustomerShipmentFinancials";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { useCanDeleteShipments } from "@/lib/auth/AuthContext";
 import type { ShipmentFinancials } from "@/hooks/useCustomerShipmentFinancials";
+import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import { isActiveStatus, isCompletedStatus } from "@/lib/enums";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -23,6 +26,7 @@ import { useToast } from "@/lib/toast";
 import { fmtMoney, marginPct } from "../../_lib/customerMoney";
 import { CustomerCountChip } from "../_components/CustomerCountChip";
 import { CustomerKpiTile, KPI_GRID_CLASS } from "../_components/CustomerKpiTile";
+import { placeholderTile } from "../_components/CustomerSnapshotTiles";
 import { EMPTY_CELL, pageInRange, TABLE_PAGINATION } from "../../_lib/customerTable";
 import { LINK } from "@/styles/ui";
 
@@ -44,18 +48,23 @@ function profitClassName(profit: number): string | undefined {
   return undefined;
 }
 
-// The one list of a customer's shipments. The tiles here only count the rows that are loaded.
+// The one list of a customer's shipments. The tiles here only count the rows that are loaded, and say so when there are more.
 export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
-  const { shipments, isCapped, isLoading, isError, deleteShipment, isDeleting } = useCustomerShipments(customerId);
+  const { shipments, total, isLoading, isError, loadError, reload, deleteShipment, isDeleting } = useCustomerShipments(customerId);
   const { customer } = useCustomer(customerId);
   const toast = useToast();
+  const narrow = useNarrowWindow();
   const canDelete = useCanDeleteShipments();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<string>();
   const [mode, setMode] = useState<string>();
   const [direction, setDirection] = useState<string>();
   const [page, setPage] = useState(1);
+  // In place of a count while the list is on its way or could not be read: never a 0.
+  const notCounted = placeholderTile(isLoading, isError)?.value;
   const [deleteTarget, setDeleteTarget] = useState<ShipmentItem | null>(null);
+
+  const cappedNote = cappedShipmentsNote(shipments.length, total);
 
   const currency = customer?.currency || undefined;
   const completedCount = useMemo(() => shipments.filter((s) => isCompletedStatus(s.status)).length, [shipments]);
@@ -129,17 +138,19 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
       await deleteShipment(deleteTarget.id);
       toast.success("Order deleted");
       setDeleteTarget(null);
-    } catch {
-      toast.error("Failed to delete order");
+    } catch (e) {
+      toast.error(`Failed to delete order: ${apiErrorMessage(e)}`);
     }
   };
 
-  let emptyText = "No shipments for this customer yet";
+  let emptyText: ReactNode = "No shipments for this customer yet";
   if (shipments.length > 0) emptyText = "No shipments match the filters";
-  if (isError) emptyText = "Could not load shipments.";
+  if (isError) emptyText = <LoadFailed what="the shipments" error={loadError} onRetry={reload} />;
 
   // Statuses are long, so on a narrow screen the table scrolls sideways; the money columns
-  // are pinned to the right so they stay in view while it does.
+  // are pinned to the right so they stay in view while it does. On a phone they are wider together than
+  // the table and would cover every other column, so there they scroll with the rest.
+  const moneyFixed = narrow ? undefined : "right";
   const columns: ColumnsType<ShipmentItem> = [
     {
       title: "Job #",
@@ -185,7 +196,7 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
       title: "Revenue",
       key: "revenue",
       width: 110,
-      fixed: "right",
+      fixed: moneyFixed,
       align: "right",
       className: "tabular-nums",
       render: (_: unknown, r) => money(r.id, (t) => t.revenue),
@@ -194,7 +205,7 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
       title: "Cost",
       key: "cost",
       width: 110,
-      fixed: "right",
+      fixed: moneyFixed,
       align: "right",
       className: "tabular-nums",
       render: (_: unknown, r) => money(r.id, (t) => t.cost),
@@ -203,7 +214,7 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
       title: "Profit",
       key: "profit",
       width: 110,
-      fixed: "right",
+      fixed: moneyFixed,
       align: "right",
       className: "tabular-nums",
       render: (_: unknown, r) => {
@@ -216,7 +227,7 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
       title: "Margin %",
       key: "margin",
       width: 90,
-      fixed: "right",
+      fixed: moneyFixed,
       align: "right",
       className: "tabular-nums",
       render: (_: unknown, r) => {
@@ -252,11 +263,11 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
   return (
     <div className="space-y-5">
       <div className={KPI_GRID_CLASS}>
-        <CustomerKpiTile label="Active" value={activeCount} />
-        <CustomerKpiTile label="Completed" value={completedCount} />
+        <CustomerKpiTile label="Active" value={notCounted ?? activeCount} hint={cappedNote} />
+        <CustomerKpiTile label="Completed" value={notCounted ?? completedCount} hint={cappedNote} />
       </div>
 
-      <SectionCard title="Shipments" bodyClassName="p-2" extra={<CustomerCountChip count={shipments.length} />}>
+      <SectionCard title="Shipments" bodyClassName="p-2" extra={notCounted === undefined && <CustomerCountChip count={Math.max(total, shipments.length).toLocaleString("en-US")} />}>
         <div className="flex flex-wrap items-center gap-3 px-2 pb-3">
           <Input
             allowClear
@@ -299,7 +310,7 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
             className="w-44"
           />
           <span className="ml-auto text-xs text-slate-500 tabular-nums">
-            {filtered.length} of {shipments.length}
+            {notCounted ?? `${filtered.length} of ${cappedNote ? `the newest ${shipments.length.toLocaleString("en-US")}` : shipments.length}`}
           </span>
         </div>
 
@@ -314,7 +325,11 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
           locale={{ emptyText }}
         />
 
-        {isCapped && <div className="px-2 pt-2 text-xs text-slate-400">Showing the newest {CUSTOMER_SHIPMENTS_LIMIT} shipments.</div>}
+        {cappedNote && (
+          <div className="px-2 pt-2 text-xs text-slate-500">
+            Showing the newest {shipments.length.toLocaleString("en-US")} of {total.toLocaleString("en-US")} shipments. The filters and the tiles cover only these.
+          </div>
+        )}
       </SectionCard>
 
       <ConfirmModal

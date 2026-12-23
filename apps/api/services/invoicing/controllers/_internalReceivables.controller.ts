@@ -9,6 +9,8 @@ import type { ReceivableCustomerOwedResponse, ReceivableUnbilledResponse, Releas
 
 interface IssuedNumbersRequest {
   numbers: (string & MaxLen<100>)[] & MaxLen<5000>;
+  /** Only documents billed to this customer; every customer's when left out */
+  customerId?: string & MaxLen<64>;
 }
 
 interface IssuedNumbersResponse {
@@ -19,8 +21,8 @@ interface IssuedNumbersResponse {
 /** A row of the customer's list Invoicing posted is changed only by a credit note there: which numbers are Invoicing's. */
 export const _internalIssuedInvoiceNumbers = api(
   { expose: false, auth: true, method: "POST", path: "/internal/invoicing/issued-invoice-numbers" },
-  async ({ numbers }: IssuedNumbersRequest): Promise<IssuedNumbersResponse> => ({
-    numbers: await receivableService.issuedNumbers(getAuthData()!.companyID, numbers),
+  async ({ numbers, customerId }: IssuedNumbersRequest): Promise<IssuedNumbersResponse> => ({
+    numbers: await receivableService.issuedNumbers(getAuthData()!.companyID, numbers, customerId),
   }),
 );
 

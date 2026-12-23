@@ -28,11 +28,17 @@ const shipments = (n: number) => (n === 1 ? "1 shipment is" : `${n} shipments ar
 /** The sailing leaves with this change: from Open or Closed for cargo to Departed or a later stage. */
 export const isLeaving = (now: string, next: string): boolean => stageHasLeft(next) && !stageHasLeft(now);
 
+/** Whether a change of stage sends the box on - closed for cargo, or leaving: what a screening match aboard holds back. */
+export const goesAhead = (now: string, next: string): boolean => isLeaving(now, next) || (now === "open" && next === "closed");
+
 /** The most a manager's reason to go ahead with a screening match aboard may hold. */
 export const SCREENING_REASON_MAX = 300;
 
 /** What the sailing's record keeps of a manager's go-ahead with a screening match aboard (Test Council S2-Q2). */
 export const screeningGoAheadNote = (reason: string): string => `screening match aboard, confirmed: ${reason.trim()}`;
+
+/** What the record keeps when a manager went ahead while the screening could not be read. */
+export const SCREENING_UNREAD_NOTE = "the parties' sanctions screening could not be read";
 
 /**
  * Why a sailing's stage cannot be set to `next` by this person now, or null when it can.
@@ -46,12 +52,13 @@ export const screeningGoAheadNote = (reason: string): string => `screening match
  * - Closed for cargo, or leaving, while a party aboard matched in sanctions screening
  *   (`screeningHits`, as the sailing's screening card counts them): a manager's step, with the
  *   reason (`screeningReason`) kept in the sailing's record (Test Council S2-Q2 (b)).
+ *   While the screening could not be read (`screeningUnread`) a match may be aboard: a manager's step too.
  * `unmarked`: its counted shipments still Booked or In hub.
  */
 export function stageMoveRefusal(
   now: string,
   next: SailingStage,
-  context: { unmarked: number; markLoaded: boolean; isManager: boolean; unmarkedSeen?: number; screeningHits?: number; screeningReason?: string },
+  context: { unmarked: number; markLoaded: boolean; isManager: boolean; unmarkedSeen?: number; screeningHits?: number; screeningReason?: string; screeningUnread?: boolean },
 ): { denied: string } | { refused: string } | null {
   if (next === now) return null;
   const back = isSailingStage(now) && SAILING_STAGES.indexOf(next) < SAILING_STAGES.indexOf(now);
@@ -61,13 +68,15 @@ export function stageMoveRefusal(
     return { refused: `${shipments(context.unmarked)} not marked Loaded or Short-shipped yet. Mark what was left behind as Short-shipped, then set the stage and confirm that the rest was loaded.` };
   if (leaving && context.markLoaded && context.unmarkedSeen !== undefined && context.unmarkedSeen !== context.unmarked)
     return { refused: `${shipments(context.unmarked)} not marked Loaded or Short-shipped now, not ${context.unmarkedSeen} as the dialog showed: a shipment was linked or marked meanwhile. Nothing was set: read the list again.` };
-  const goesAhead = leaving || (now === "open" && next === "closed");
-  if (goesAhead && (context.screeningHits ?? 0) > 0) {
+  const ahead = goesAhead(now, next);
+  if (ahead && (context.screeningHits ?? 0) > 0) {
     const party = context.screeningHits === 1 ? "A party on this sailing matched" : `${context.screeningHits} parties on this sailing matched`;
     if (!context.isManager) return { denied: `${party} in sanctions screening: only a manager sets it to ${stageWords(next)}, with the reason.` };
     const reason = (context.screeningReason ?? "").trim();
     if (!reason) return { refused: `${party} in sanctions screening: say why it goes ahead to ${stageWords(next)}.` };
     if (reason.length > SCREENING_REASON_MAX) return { refused: `Keep the reason to ${SCREENING_REASON_MAX} characters.` };
+  } else if (ahead && context.screeningUnread && !context.isManager) {
+    return { denied: `The parties' sanctions screening could not be read from the Customer Database: try again in a moment. Until then only a manager sets the sailing to ${stageWords(next)}.` };
   }
   return null;
 }

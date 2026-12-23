@@ -7,7 +7,7 @@ import { CheckOutlined, CloseOutlined, DollarOutlined, EditOutlined, LinkOutline
 import { CurrencyPicker } from "@/components/CurrencyPicker";
 import { SupplierPicker, type SupplierValue } from "@/components/SupplierPicker";
 import { apiErrorMessage } from "@/lib/api";
-import { businessToday, formatDate } from "@/lib/date";
+import { businessToday, formatDate, SHORT_DATE_FORMATS } from "@/lib/date";
 import { normalizeMoneyInput } from "@/lib/money";
 import { useToast } from "@/lib/toast";
 import { useSupplierInvoiceActions, type SupplierInvoiceDetails } from "@/hooks/useSupplierInvoices";
@@ -170,7 +170,7 @@ function DetailsForm({ invoice, saving, onSave, onCancel }: { invoice: PayableIn
   const dateField = (label: string, value: string, set: (v: string) => void) => (
     <label className="flex flex-col">
       <span className={`${LABEL_TEXT} mb-1`}>{label}</span>
-      <DatePicker format="D.M.YYYY" value={value ? dayjs(value) : null} onChange={(d) => set(d ? d.format("YYYY-MM-DD") : "")} className="w-[150px]" aria-label={label} />
+      <DatePicker format={SHORT_DATE_FORMATS} value={value ? dayjs(value) : null} onChange={(d) => set(d ? d.format("YYYY-MM-DD") : "")} className="w-[150px]" aria-label={label} />
     </label>
   );
   const moneyField = (label: string, value: string, set: (v: string) => void) => (

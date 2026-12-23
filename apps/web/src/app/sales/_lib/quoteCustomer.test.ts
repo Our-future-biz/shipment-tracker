@@ -14,6 +14,7 @@ import {
   sameCustomerUnit,
   withContactChecked,
   withCustomerUnit,
+  withoutGoneContact,
 } from "./quoteCustomer";
 import { SECTION_FIELDS, hasSection, pickSections } from "./quoteSections";
 import type { SalesQuoteData } from "./types";
@@ -185,6 +186,25 @@ describe("followStoredCustomer", () => {
     const next = followStoredCustomer(linked, linked, withoutLink);
     expect(next).not.toHaveProperty("customerContactId");
     expect(next.customerContact).toBe("Petr Masák");
+  });
+});
+
+describe("withoutGoneContact", () => {
+  it("keeps the person the quote was stored with as text", () => {
+    expect(withoutGoneContact({ ...linked, reference: "changed" } as SalesQuoteData, linked)).toEqual({ patch: { customerContactId: null }, refused: false });
+  });
+
+  it("does not take one picked just after it was deleted: the stored person comes back", () => {
+    const picked = { ...linked, customerContactId: "k-zita", customerContact: "Zita Mizející", customerEmail: "zita@example.com", customerPhone: "" };
+    const { patch, refused } = withoutGoneContact(picked, linked);
+    expect(refused).toBe(true);
+    expect(sameCustomerUnit({ ...picked, ...patch }, linked)).toBe(true);
+  });
+
+  it("leaves nobody of another customer behind when the customer was changed with it", () => {
+    const { patch, refused } = withoutGoneContact({ ...linked, customerId: "c-other", customerContactId: "k-zita", customerContact: "Zita" }, linked);
+    expect(refused).toBe(true);
+    expect(patch).toEqual({ customerContactId: null, customerContact: undefined, customerEmail: undefined, customerPhone: undefined });
   });
 });
 

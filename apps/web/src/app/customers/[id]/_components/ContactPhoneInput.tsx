@@ -5,7 +5,7 @@ import { Input, Select, Space } from "antd";
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString } from "libphonenumber-js";
 import type { CountryCode } from "libphonenumber-js";
 import { COUNTRIES, flagOf } from "@/lib/countries";
-import { limitCzechDigits, limitCzechPhone } from "@/lib/phone";
+import { contactPhoneProblem } from "@/lib/phone";
 
 // Numbers saved without a country code are Czech; a new number starts there too.
 export const DEFAULT_PHONE_COUNTRY: CountryCode = "CZ";
@@ -45,10 +45,10 @@ export function splitPhone(value: string): PhoneParts {
 
 // The number as it is stored: in international format ("+420 774 237 000") when it can be read, otherwise the
 // country code and the digits as typed. No digits give "".
-// A number typed with its own code ("+44 20 …") is taken as typed, whatever country is picked,
-// so it never becomes "+420 +44 …".
+// A number typed with its own code ("+44 20 …", "0044 20 …") is taken as typed, whatever country is
+// picked, so it never becomes "+420 +44 …".
 export function joinPhone({ country, national }: PhoneParts): string {
-  const digits = national.trim();
+  const digits = national.trim().replace(/^00\s*(?=[1-9])/, "+");
   if (!digits) return "";
   if (digits.startsWith("+")) {
     const own = parsePhoneNumberFromString(digits);
@@ -58,16 +58,25 @@ export function joinPhone({ country, national }: PhoneParts): string {
   return parsed?.isPossible() ? parsed.formatInternational() : `+${getCountryCallingCode(country)} ${digits}`;
 }
 
-// Whether a stored number has a plausible length for its country (the form's check).
-export function isPossiblePhone(value: string): boolean {
-  return !!parsePhoneNumberFromString(value, DEFAULT_PHONE_COUNTRY)?.isPossible();
+// Why a number cannot be saved ("" when it can): the rules shared with the API, then a plausible length for its
+// country. Nothing typed is cut to fit - a digit too many or an extension is for the user to correct.
+export function phoneProblem(value: string): string {
+  if (!value) return "";
+  const problem = contactPhoneProblem(value);
+  if (problem) return problem;
+  const parsed = parsePhoneNumberFromString(value, DEFAULT_PHONE_COUNTRY);
+  return parsed?.isPossible() && /[1-9]/.test(parsed.nationalNumber) ? "" : "Enter a valid phone number";
 }
 
-// What may be typed: a Czech number stops at 9 digits (a 10th is not taken), so does one typed with +420.
-export function limitNational({ country, national }: PhoneParts): PhoneParts {
-  if (national.trim().startsWith("+")) return { country, national: limitCzechPhone(national) };
-  return { country, national: country === "CZ" ? limitCzechDigits(national) : national };
-}
+// The form's rule. A number still as it was stored passes, so a contact with an old one can be saved.
+export const phoneRules = (stored = "") => [
+  {
+    validator: (_: unknown, value?: string) => {
+      const problem = value === stored ? "" : phoneProblem(value ?? "");
+      return problem ? Promise.reject(new Error(problem)) : Promise.resolve();
+    },
+  },
+];
 
 interface ContactPhoneInputProps {
   // Set by Form.Item: the number as stored.
@@ -97,8 +106,7 @@ export function ContactPhoneInput({ value = "", onChange, onPressEnter, id, defa
     if (!parts.national.trim()) setParts({ ...parts, country: startCountry });
   }
 
-  const update = (typed: PhoneParts) => {
-    const next = limitNational(typed);
+  const update = (next: PhoneParts) => {
     const joined = joinPhone(next);
     setParts(next);
     setKnown(joined);

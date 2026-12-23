@@ -1,10 +1,14 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import type { AresResult, AresSearchHit } from "../interfaces/interfaces";
+import { seatText } from "../lib/seat";
 
 const ARES_BASE = "https://ares.gov.cz/ekonomicke-subjekty-v-be/rest/ekonomicke-subjekty";
 // Commercial register (veřejný rejstřík) - holds the file number printed on invoices.
 const ARES_VR = "https://ares.gov.cz/ekonomicke-subjekty-v-be/rest/ekonomicke-subjekty-vr";
+
+/** An error, or an answer that cannot be read. Not "internal": Encore keeps such a message from the user. */
+const NOT_ANSWERING = "ARES registry is not answering, try again later";
 
 interface AresAddress {
   nazevUlice?: string;
@@ -48,6 +52,13 @@ const COURTS: Record<string, string> = {
   KSCB: "Krajského soudu v Českých Budějovicích",
 };
 
+/** The answer read as the object it must be; anything else (HTML, "null", a list) throws. */
+function readObject<T extends object>(body: string): T {
+  const json: unknown = JSON.parse(body);
+  if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("Not a JSON object");
+  return json as T;
+}
+
 /** 17000 -> "170 00" */
 function formatPostalCode(psc: number | string | undefined): string {
   const digits = String(psc ?? "").replace(/\D/g, "");
@@ -65,25 +76,25 @@ export function parseAres(json: AresResponse, ico: string): AresResult {
   // villages without street names are addressed by the part of the municipality
   const partName = adresa.nazevCastiObce !== adresa.nazevObce ? adresa.nazevCastiObce : undefined;
   const streetName = adresa.nazevUlice ?? partName ?? adresa.nazevObce;
+  const street = [streetName, houseNumber].filter(Boolean).join(" ");
+  // "Praha 7" rather than "Praha" - the district is part of a Prague postal address
+  const postalCity = adresa.nazevMestskehoObvodu ?? adresa.nazevObce ?? "";
+  const postalCode = formatPostalCode(adresa.psc);
 
   return {
     ico: json.ico ?? ico,
     dic: json.dic ?? "",
     companyName: clean(json.obchodniJmeno ?? json.nazev),
     legalForm: json.pravniForma ?? "",
-    // The part of the municipality stands in for the street there too: "Ostroh, 18, Poustka, 35002", not
-    // "18, Poustka, 35002" (CDB#17). Where it is the municipality itself it is not written twice.
-    registeredAddress: [adresa.nazevUlice ?? partName, houseNumber, adresa.nazevObce, adresa.psc]
-      .filter(Boolean)
-      .join(", "),
-    city: adresa.nazevObce ?? "",
+    // The address and city as Look up and the Addresses tab show them, in the form every other seat is kept in.
+    registeredAddress: seatText(street, postalCode, postalCity),
+    city: postalCity,
     country: adresa.kodStatu || "CZ",
     registrationDate: json.datumVzniku ? String(json.datumVzniku).split("T")[0] : "",
     nace: json.czNace ? json.czNace.join(", ") : "",
-    street: [streetName, houseNumber].filter(Boolean).join(" "),
-    // "Praha 7" rather than "Praha" - the district is part of a Prague postal address
-    postalCity: adresa.nazevMestskehoObvodu ?? adresa.nazevObce ?? "",
-    postalCode: formatPostalCode(adresa.psc),
+    street,
+    postalCity,
+    postalCode,
     vatPayer: json.seznamRegistraci?.stavZdrojeDph === "AKTIVNI",
     registerEntry: "",
   };
@@ -217,14 +228,14 @@ class AresService {
     }
     if (!res.ok) {
       log.warn("ARES search returned an error", { name: text, status: res.status });
-      throw APIError.unavailable("ARES registry is not answering, try again later");
+      throw APIError.unavailable(NOT_ANSWERING);
     }
     let json: AresSearchResponse;
     try {
-      json = JSON.parse(res.body) as AresSearchResponse;
+      json = readObject<AresSearchResponse>(res.body);
     } catch (err) {
-      log.error(err, "ARES search response is not JSON", { name: text });
-      throw APIError.internal("Failed to parse ARES response");
+      log.error(err, "ARES search response cannot be read", { name: text });
+      throw APIError.unavailable(NOT_ANSWERING);
     }
     return { companies: parseAresSearch(json), tooMany: false };
   }
@@ -257,15 +268,16 @@ class AresService {
     }
     if (!res.ok) {
       log.warn("ARES returned an error", { ico, status: res.status });
-      throw APIError.unavailable("ARES registry is not answering, try again later");
+      throw APIError.unavailable(NOT_ANSWERING);
     }
 
     let json: AresResponse;
     try {
-      json = JSON.parse(res.body) as AresResponse;
+      json = readObject<AresResponse>(res.body);
+      if (!clean(json.obchodniJmeno ?? json.nazev)) throw new Error("No company name");
     } catch (err) {
-      log.error(err, "ARES response is not JSON", { ico });
-      throw APIError.internal("Failed to parse ARES response");
+      log.error(err, "ARES response cannot be read", { ico });
+      throw APIError.unavailable(NOT_ANSWERING);
     }
 
     return { ...parseAres(json, ico), registerEntry: await registerEntry };

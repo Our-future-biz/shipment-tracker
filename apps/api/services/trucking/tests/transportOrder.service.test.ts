@@ -53,6 +53,7 @@ vi.mock("../lib/transportOrderPdf", () => ({ buildTransportOrderPdf: vi.fn(async
 vi.mock("../lib/cmrPdf", () => ({ buildCmrPdf: vi.fn(async () => new Uint8Array([37, 80, 68, 70])) }));
 vi.mock("../../../lib/email", () => ({ emailConfigured: vi.fn(() => false), sendMail: vi.fn(async () => ({ sent: false, error: "E-mail sending is disabled", providerId: "" })) }));
 
+import { APIError } from "encore.dev/api";
 import { auth, customers, invoicing, sales } from "~encore/clients";
 import { truckingBellRepository } from "../repositories/truckingBell.repository";
 import { transportOrderService } from "../services/transportOrder.service";
@@ -389,6 +390,15 @@ describe("transport order: the document", () => {
 });
 
 describe("transport order: the gates", () => {
+  it("says the Customer Database could not be read when the haulier itself was not, and keeps a not-found's own words", async () => {
+    const { trip } = await planned();
+    const send = () => transportOrderService.send(user, trip.id, { pickupPin: null, language: "cs", to: [], note: "" });
+    vi.mocked(haulierService.get).mockRejectedValueOnce(new Error("customers down"));
+    await expect(send()).rejects.toMatchObject({ code: "unavailable", message: "The haulier's address or contact could not be read from the Customer Database - try again in a moment" });
+    vi.mocked(haulierService.get).mockRejectedValueOnce(APIError.notFound("Haulier not found"));
+    await expect(send()).rejects.toMatchObject({ code: "not_found", message: "Haulier not found" });
+  });
+
   it("is refused while the margin is below the floor without a manager's approval", async () => {
     const { trip, c } = await planned({ sellCzk: 9300 });
     await expect(transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "cs" })).rejects.toMatchObject({

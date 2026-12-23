@@ -43,7 +43,8 @@ export function SectionCard({ title, extra, middle, dense, children, bodyClassNa
           <h3 className={`min-w-0 truncate ${TITLE_CLASS}`} title={title}>
             {title}
           </h3>
-          {middle && <div className="flex-1 min-w-0 flex justify-center">{middle}</div>}
+          {/* On a phone it takes a line of its own, under the title and `extra`. */}
+          {middle && <div className="flex-1 min-w-0 flex justify-center max-md:order-last max-md:basis-full">{middle}</div>}
           {extra && <div className="ml-auto shrink-0 max-md:max-w-full flex max-md:flex-wrap items-center gap-2">{extra}</div>}
         </div>
         <div className={bodyClassName}>{children}</div>

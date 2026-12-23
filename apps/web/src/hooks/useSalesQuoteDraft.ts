@@ -7,10 +7,11 @@ import { api, clientForBody } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import type { SalesQuoteData } from "@/app/sales/_lib/types";
 import { asData, followStored, rebaseChanges, unsavedChanges } from "@/app/sales/_lib/salesQuote";
-import { quoteProblem, type QuoteProblem } from "@/app/sales/_lib/quoteProblem";
-import { customerCopiesUnsaved, followStoredCustomer } from "@/app/sales/_lib/quoteCustomer";
+import { isContactGone, quoteProblem, type QuoteProblem } from "@/app/sales/_lib/quoteProblem";
+import { CONTACT_GONE, customerCopiesUnsaved, followStoredCustomer, withoutGoneContact } from "@/app/sales/_lib/quoteCustomer";
 import { invalidateQuoteLists } from "./useSalesQuotes";
 import { salesQuoteKeys } from "@/hooks/salesQueryKeys";
+import { customerContactsKey } from "@/hooks/useQuoteCustomerFields";
 
 // A change is sent once the user has stopped editing for this long.
 const AUTOSAVE_DELAY_MS = 700;
@@ -19,6 +20,8 @@ const AUTOSAVE_DELAY_MS = 700;
 // One key for the toast about a refused save: a refusal repeated with every change refreshes that
 // toast instead of stacking a new one each time.
 const SAVE_TOAST_KEY = "quote-save";
+// Its own box: the save that follows a contact that was not taken goes through, and must not take the message down.
+const CONTACT_TOAST_KEY = "quote-contact";
 
 type QuoteLoadState =
   | { status: "loading" | "ready" | "notFound" }
@@ -190,6 +193,18 @@ export function useSalesQuoteDraft(ref: string) {
     [ref, queryClient],
   );
 
+  // The draft's contact person has no record any more: the one the quote was stored with stays as text,
+  // one just picked from an older list is not taken and the stored one comes back, which is said.
+  const dropGoneContact = useCallback(() => {
+    const s = session.current;
+    const { patch, refused } = withoutGoneContact(s.draft, s.stored);
+    s.draft = { ...s.draft, ...patch };
+    setDraft(s.draft);
+    if (!refused) return;
+    if (s.draft.customerId) void queryClient.invalidateQueries({ queryKey: customerContactsKey(s.draft.customerId) });
+    message.error({ key: CONTACT_TOAST_KEY, content: `${s.mounted ? "" : `${ref}: `}Not saved - ${CONTACT_GONE}` });
+  }, [ref, message, queryClient]);
+
   // Sends the draft until the server has the latest change or refuses one.
   const send = useCallback(async () => {
     const s = session.current;
@@ -197,8 +212,8 @@ export function useSalesQuoteDraft(ref: string) {
     while (s.version !== null && !s.discarding && s.revision !== s.savedRevision && s.save.problem?.kind !== "conflict") {
       const revision = s.revision;
       show({ ...s.save, status: "saving" });
+      const body = { data: s.draft, expectedDataVersion: s.version };
       try {
-        const body = { data: s.draft, expectedDataVersion: s.version };
         // Sent so it outlives the page (keepalive) whenever the quote fits that request's limit.
         const res = await clientForBody(body).quotes.salesQuoteSave(ref, body);
         s.version = res.quote.dataVersion;
@@ -206,6 +221,12 @@ export function useSalesQuoteDraft(ref: string) {
         adopt(res.quote, { sent: body.data });
         show({ status: s.revision === revision ? "saved" : "unsaved", problem: null });
       } catch (err) {
+        // Only the contact person was refused: everything else that was changed is still to be saved, at once.
+        // Never refused twice: the next request names the stored contact, or none.
+        if (isContactGone(err) && body.data.customerContactId) {
+          if (s.draft.customerContactId === body.data.customerContactId) dropGoneContact();
+          continue;
+        }
         const problem = quoteProblem(err);
         // The remembered copy is now known to be older than the stored quote.
         if (problem.kind === "conflict") queryClient.removeQueries({ queryKey: salesQuoteKeys.one(ref) });
@@ -217,7 +238,7 @@ export function useSalesQuoteDraft(ref: string) {
       if (s.timer) break;
     }
     return s.save;
-  }, [ref, queryClient, show, adopt]);
+  }, [ref, queryClient, show, adopt, dropGoneContact]);
 
   // Saves what is waiting. Only one save waits or runs: a call made meanwhile joins it, and it
   // then sends whatever changed since.
@@ -281,12 +302,17 @@ export function useSalesQuoteDraft(ref: string) {
     (patch: Partial<SalesQuoteData>) => {
       const s = session.current;
       if (s.version === null || !Object.keys(patch).length) return;
+      // The link ends of a contact the user picked since the quote was stored: not taken, never kept as text.
+      if (patch.customerContactId === null && s.draft.customerContactId && withoutGoneContact(s.draft, s.stored).refused) {
+        dropGoneContact();
+        return;
+      }
       s.draft = { ...s.draft, ...patch };
       s.base = { ...s.base, ...patch };
       setDraft(s.draft);
       if (s.save.problem?.kind === "failed" && s.revision !== s.savedRevision) flush().then(announce);
     },
-    [flush, announce],
+    [flush, announce, dropGoneContact],
   );
 
   // The one way the page changes what the server owns of the quote: `run` asks the endpoint for

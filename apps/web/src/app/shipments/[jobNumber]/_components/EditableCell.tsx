@@ -201,6 +201,8 @@ export const CancelOfferedContext = createContext(true);
  * The B/L dates that say when something happened (council finding m24): their picker offers no day
  * after today on the company's calendar, as the server refuses one (mock test council n34).
  */
+// On a phone a picker is as wide as its field: 200 px would stretch the shipment page sideways.
+const PICKER_CLASS = "w-full min-w-[200px] max-md:min-w-0";
 // Fits the longest status ("Pre-Alert Received - Further Transport To Be Booked") on one line.
 const STATUS_POPUP_WIDTH = 360;
 const PAST_DAY_FIELDS = new Set(["originalsReceivedDate", "telexReleaseReceivedDate", "deliveryOrderDate"]);
@@ -470,7 +472,7 @@ function EditableCellBody({
           size="small"
           autoFocus
           defaultOpen
-          className="w-full min-w-[200px]"
+          className={PICKER_CLASS}
           popupMatchSelectWidth={false}
           aria-label={col?.title}
           value={person}
@@ -497,7 +499,7 @@ function EditableCellBody({
           size="small"
           autoFocus
           defaultOpen
-          className="w-full min-w-[200px]"
+          className={PICKER_CLASS}
           popupMatchSelectWidth={false}
           aria-label={col?.title}
           customerId={customerId}
@@ -528,7 +530,7 @@ function EditableCellBody({
           size="small"
           autoFocus
           defaultOpen
-          className="w-full min-w-[200px]"
+          className={PICKER_CLASS}
           value={original}
           onChange={(v) => commit(v)}
           onBlur={() => setEditing(false)}

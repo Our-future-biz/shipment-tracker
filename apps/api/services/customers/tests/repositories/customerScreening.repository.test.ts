@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The screening write (Owl Council 2, C9), run against a stand-in for the database that records what each statement sets.
 const fake = vi.hoisted(() => {
-  const state = { sets: [] as Record<string, unknown>[], inserts: [] as Record<string, unknown>[], returning: [] as unknown[], locked: [] as unknown[], order: [] as string[], executed: [] as unknown[] };
+  const state = { sets: [] as Record<string, unknown>[], inserts: [] as Record<string, unknown>[], returning: [] as unknown[], locked: [] as unknown[], order: [] as string[], executed: [] as unknown[], wheres: [] as unknown[] };
   const tx = {
     select: () => ({ from: () => ({ where: () => ({ for: async (mode: string) => { state.order.push(`lock:${mode}`); return state.locked; } }) }) }),
     update: () => ({ set: (values: Record<string, unknown>) => { state.order.push("update"); state.sets.push(values); return { where: () => ({ returning: async () => state.returning }) }; } }),
     insert: () => ({ values: async (values: Record<string, unknown>) => { state.inserts.push(values); } }),
   };
   const db = {
+    select: () => ({ from: () => ({ where: async (where: unknown) => { state.wheres.push(where); return []; } }) }),
     transaction: async (fn: (t: typeof tx) => unknown) => fn(tx),
     execute: async (query: unknown) => {
       state.executed.push(query);
@@ -33,6 +34,7 @@ beforeEach(() => {
   fake.state.locked = [{ id: "c1", screeningResult: "match" }];
   fake.state.order = [];
   fake.state.executed = [];
+  fake.state.wheres = [];
 });
 
 describe("recording a screening", () => {
@@ -46,7 +48,7 @@ describe("recording a screening", () => {
     expect(judged).toEqual(["match"]);
     expect(fake.state.order).toEqual(["lock:update", "judge", "update"]);
     const [set] = fake.state.sets;
-    expect(set).toMatchObject({ screeningResult: "clear", screeningLists: "EU, UN, OFAC", screeningNote: "", screenedBy: "petra@ourfuture.biz", screenedByUserId: "u1" });
+    expect(set).toMatchObject({ screeningResult: "clear", screeningLists: "EU, UN, OFAC", screeningNote: "", screenedBy: "petra@ourfuture.biz", screenedByUserId: "u1", screenedDic: "" });
     expect(set!.screenedAt).toBeInstanceOf(Date);
     expect(fake.state.inserts).toEqual([{ companyId: "co", customerId: "c1", ...WRITE, createdAt: set!.screenedAt, updatedAt: set!.screenedAt }]);
   });
@@ -65,6 +67,24 @@ describe("recording a screening", () => {
     fake.state.locked = [];
     expect(await customerScreeningRepository.record("co", "gone", WRITE, () => undefined)).toBeNull();
     expect(fake.state.inserts).toEqual([]);
+  });
+});
+
+describe("the companies whose last screening is read", () => {
+  const where = () => new PgDialect().sqlToQuery(fake.state.wheres.at(-1) as SQL).sql;
+
+  it("leaves deleted ones out unless asked for, and always reads the caller's company only", async () => {
+    await customerScreeningRepository.lastOf("co", ["c1"]);
+    expect(where()).toContain('"deleted_at" is null');
+    await customerScreeningRepository.lastOf("co", ["c1"], true);
+    expect(where()).not.toContain("deleted_at");
+    expect(where()).toContain('"company_id" = $1');
+  });
+
+  it("counts a deleted company that matched by its name too", async () => {
+    await customerScreeningRepository.matchedOf("co");
+    expect(where()).not.toContain("deleted_at");
+    expect(where()).toContain('"company_id" = $1');
   });
 });
 

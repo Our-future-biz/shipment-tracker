@@ -1031,8 +1031,8 @@ class ReceivableRepository {
     return Number(row?.n ?? 0);
   }
 
-  /** Of these numbers, those of the company's issued documents (invoices or credit notes, any status). */
-  async issuedNumbers(companyId: string, numbers: string[]): Promise<string[]> {
+  /** Of these numbers, those of the company's issued documents (invoices or credit notes, any status); of one customer's when given. */
+  async issuedNumbers(companyId: string, numbers: string[], customerId?: string): Promise<string[]> {
     const wanted = [...new Set(numbers.map((x) => x.trim()).filter(Boolean))];
     if (!wanted.length) return [];
     const parts = await Promise.all(
@@ -1040,7 +1040,7 @@ class ReceivableRepository {
         db
           .select({ number: t.number })
           .from(t)
-          .where(and(eq(t.companyId, companyId), isNull(t.deletedAt), inArray(t.number, batch))),
+          .where(and(eq(t.companyId, companyId), isNull(t.deletedAt), inArray(t.number, batch), customerId ? eq(t.customerId, customerId) : undefined)),
       ),
     );
     return [...new Set(parts.flat().map((x) => x.number))];

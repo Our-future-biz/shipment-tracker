@@ -18,15 +18,15 @@ const NONE: SupplierCosts = {
   haulierInvoices: { status: "none", owed: [], untracked: [], totals: [], counts: { owed: 0, untracked: 0, dueUnknown: 0 }, truncated: false },
 };
 
-// A supplier's buying lines not yet paid in the shipments' Costs Breakdown, with the totals over all of
+// A supplier's buying lines not yet paid in the shipments' and master jobs' Costs Breakdown, with the totals over all of
 // them, and the typed vendor names that name it without a link (What we owe, Council Outlay 7 step 6b);
 // for a haulier, its approved Trucking invoices not yet paid, when the server says the user sees them.
 // Read again on each visit, after a cost line is changed and after a haulier invoice is approved or paid.
-export function useSupplierCosts(customerId: string) {
+export function useSupplierCosts(customerId: string, { enabled = true }: { enabled?: boolean } = {}) {
   const query = useQuery({
     queryKey: ["supplier-costs", customerId],
     queryFn: () => api.invoicing.invoicingSupplierCosts(customerId),
-    enabled: !!customerId,
+    enabled: enabled && !!customerId,
   });
   return { costs: query.data ?? NONE, isLoading: query.isLoading, isError: query.isError };
 }

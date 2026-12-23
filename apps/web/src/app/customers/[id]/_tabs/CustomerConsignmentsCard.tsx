@@ -13,17 +13,17 @@ const SHOWN = 20;
 
 interface CustomerConsignmentsCardProps {
   customerId: string;
-  companyName: string;
 }
 
-// The customer's consignments in Trucking, newest first (the server searches by the company's name;
-// only this company's are kept). Each opens its consignment page.
-export const CustomerConsignmentsCard = ({ customerId, companyName }: CustomerConsignmentsCardProps) => {
-  const { consignments, isLoading, isError } = useConsignments({ search: companyName }, { enabled: !!companyName });
-  const own = consignments.filter((c) => c.customerId === customerId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+// The customer's consignments in Trucking, newest first (a page of them), and how many it has in all as the
+// server counts them. Each opens its consignment page.
+export const CustomerConsignmentsCard = ({ customerId }: CustomerConsignmentsCardProps) => {
+  const { consignments, paging, isLoading, isError } = useConsignments({ customerId });
+  const own = [...consignments].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const total = Math.max(paging?.total ?? 0, own.length);
 
   return (
-    <SectionCard title="Consignments" extra={own.length ? <CountChip count={own.length} /> : undefined}>
+    <SectionCard title="Consignments" extra={own.length ? <CountChip count={total.toLocaleString("en-US")} /> : undefined}>
       {isLoading ? (
         <Spin size="small" />
       ) : isError ? (
@@ -45,7 +45,7 @@ export const CustomerConsignmentsCard = ({ customerId, companyName }: CustomerCo
               <span className="tabular-nums text-slate-500">{c.jobNumber}</span>
             </div>
           ))}
-          {own.length > SHOWN && <div className="pt-2 text-[12px] text-slate-500">The newest {SHOWN} of {own.length} — the rest are in Trucking → Consignments.</div>}
+          {total > SHOWN && <div className="pt-2 text-[12px] text-slate-500">The newest {SHOWN} of {total.toLocaleString("en-US")} — the rest are in Trucking → Consignments.</div>}
         </div>
       )}
     </SectionCard>

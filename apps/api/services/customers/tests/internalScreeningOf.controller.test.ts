@@ -25,8 +25,13 @@ describe("the parties' screening another service asks for", () => {
 
   it("answers the companies that matched by the names typed by hand, in the caller's company", async () => {
     expect(await call({ customerIds: ["c-acme"], nameKeys: ["ningbo tools"] })).toEqual({ parties: [acme], named: [ningbo] });
-    expect(screening.lastOf).toHaveBeenCalledWith("co", ["c-acme"]);
+    expect(screening.lastOf).toHaveBeenCalledWith("co", ["c-acme"], false);
     expect(screening.matchedNamed).toHaveBeenCalledWith("co", ["ningbo tools"]);
+  });
+
+  it("reads deleted companies only when asked to, as Co-Loading does", async () => {
+    await (call as unknown as (req: object) => Promise<unknown>)({ customerIds: ["c-acme"], withDeleted: true });
+    expect(screening.lastOf).toHaveBeenCalledWith("co", ["c-acme"], true);
   });
 
   it("answers as before when no names are asked: Trucking asks by id only", async () => {

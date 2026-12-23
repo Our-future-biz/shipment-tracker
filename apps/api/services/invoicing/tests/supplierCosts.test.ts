@@ -4,10 +4,11 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 const customerGet = vi.hoisted(() => vi.fn());
 const basics = vi.hoisted(() => vi.fn());
+const masterBasics = vi.hoisted(() => vi.fn());
 const unpaidInvoices = vi.hoisted(() => vi.fn());
 vi.mock("~encore/clients", () => ({
   customers: { customerGet },
-  shipments: { _internalShipmentBasics: basics },
+  shipments: { _internalShipmentBasics: basics, _internalMasterJobBasics: masterBasics },
   trucking: { _internalHaulierInvoicesUnpaid: unpaidInvoices },
 }));
 const repo = vi.hoisted(() => ({
@@ -20,15 +21,19 @@ const repo = vi.hoisted(() => ({
   linkedShipments: vi.fn(),
 }));
 vi.mock("../repositories/invoiceCost.repository", () => ({ invoiceCostRepository: repo }));
+const masterRepo = vi.hoisted(() => ({ openOfSupplier: vi.fn(), openTypedVendors: vi.fn() }));
+vi.mock("../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: masterRepo }));
 
 import {
   haulierInvoiceLine,
+  masterJobOwedLine,
   nameKey,
   summarizeHaulierInvoices,
   supplierCostLine,
   supplierCostLists,
   supplierCostTotals,
   typedNamesOf,
+  type MasterJobOwedRow,
   type ReceivedTotalsRow,
   type SupplierCostRow,
   type UnpaidHaulierInvoiceRow,
@@ -50,7 +55,7 @@ describe("a supplier's cost line in What we owe", () => {
     // 23:30 UTC on 1 Oct is 2 Oct in Prague: due 1 Nov, 3 days overdue on 4 Nov.
     const at = new Date("2026-10-01T23:30:00Z");
     expect(line({ received: true, receivedAt: at, realQty: "2", realAmount: "150.50", realCurrency: "USD", invoiceNumber: "INV-7" })).toEqual({
-      id: "c1", shipmentId: "s1", jobNumber: "CZ00000021", category: "ocean_freight", description: "Ocean freight", invoiceNumber: "INV-7",
+      id: "c1", shipmentId: "s1", masterJobId: null, jobNumber: "CZ00000021", category: "ocean_freight", description: "Ocean freight", invoiceNumber: "INV-7",
       kind: "owed", receivedAt: at.toISOString(), dueOn: "2026-11-01", overdueDays: 3, amount: 301, currency: "USD",
     });
   });
@@ -156,6 +161,30 @@ describe("a haulier's Trucking invoices in What we owe (C-1)", () => {
     expect(res.totals).toEqual([expect.objectContaining({ currency: "CZK", owed: 968 })]);
   });
 
+  it("take a credit note off what is overdue too, and never call it an invoice with no due day", () => {
+    const shown = { owed: 5, untracked: 5 };
+    const credit = unpaid({ id: "cn", dueDate: null, totalGross: -1210, creditNote: true, creditsInvoiceId: "h1" });
+    const res = summarizeHaulierInvoices([unpaid({ totalGross: 12100 }), credit], TODAY, shown);
+    expect(res.totals).toEqual([{ currency: "CZK", owed: 10890, overdue: 10890, untracked: 0 }]);
+    expect(res.counts.dueUnknown).toBe(0);
+    // Never below 0, and never more than is owed.
+    expect(summarizeHaulierInvoices([unpaid({ totalGross: 500 }), unpaid({ id: "later", dueDate: "2026-12-24", totalGross: 5000 }), credit], TODAY, shown).totals[0]).toMatchObject({ owed: 4290, overdue: 0 });
+    expect(summarizeHaulierInvoices([credit], TODAY, shown).totals[0]).toMatchObject({ owed: -1210, overdue: 0 });
+  });
+
+  it("leave another invoice overdue when the credited one is not due yet", () => {
+    const later = unpaid({ id: "later", dueDate: "2026-12-24", totalGross: 12100 });
+    const credit = unpaid({ id: "cn", dueDate: null, totalGross: -2420, creditNote: true, creditsInvoiceId: "later" });
+    expect(summarizeHaulierInvoices([unpaid({ totalGross: 1210 }), later, credit], TODAY, { owed: 5, untracked: 5 }).totals).toEqual([
+      { currency: "CZK", owed: 10890, overdue: 1210, untracked: 0 },
+    ]);
+  });
+
+  it("cap what is overdue at what is owed when the credited invoice is already paid", () => {
+    const credit = unpaid({ id: "cn", dueDate: null, totalGross: -1000, creditNote: true, creditsInvoiceId: "paid" });
+    expect(summarizeHaulierInvoices([unpaid({ totalGross: 1210 }), credit], TODAY, { owed: 5, untracked: 5 }).totals[0]).toMatchObject({ owed: 210, overdue: 210 });
+  });
+
   it("are totalled per currency over all of them, the most urgent listed first, and counted", () => {
     const res = summarizeHaulierInvoices(
       [
@@ -175,6 +204,27 @@ describe("a haulier's Trucking invoices in What we owe (C-1)", () => {
       { currency: "EUR", owed: 50, overdue: 0, untracked: 0 },
     ]);
     expect(res.counts).toEqual({ owed: 3, untracked: 2, dueUnknown: 1 });
+  });
+});
+
+const masterRow = (over: Partial<MasterJobOwedRow> = {}): MasterJobOwedRow => ({
+  id: "m1", masterJobId: "mj1", category: "ocean_freight", description: "Box", invoiceNumber: "MF-1", realQty: "2", realAmount: "250", realCurrency: "EUR",
+  kind: "invoice", dueDate: null, bookedAt: new Date("2026-10-01T08:00:00Z"), ...over,
+});
+
+describe("a master job's invoice in What we owe", () => {
+  it("counts its lines with the shipments': owed, overdue, without an amount, with no known due day", () => {
+    const lines = [
+      masterJobOwedLine(masterRow(), "MCZ00000006", "2026-10-31", TODAY),
+      masterJobOwedLine(masterRow({ id: "m2", realAmount: null }), "", "", TODAY),
+      masterJobOwedLine(masterRow({ id: "m3", realQty: null, realAmount: "-100", kind: "credit_note" }), "MCZ00000006", "", TODAY),
+    ];
+    expect(lines[0]!.line).toMatchObject({ shipmentId: "", masterJobId: "mj1", jobNumber: "MCZ00000006", kind: "owed", amount: 500, overdueDays: 4 });
+    const res = supplierCostTotals([received({ owed: "1000", overdue: "200", owedLines: 2 })], [], new Map(), 30, lines);
+    expect(res.totals).toEqual([{ currency: "EUR", owed: 1400, overdue: 700, expected: 0, untracked: 0 }]);
+    expect(res.counts).toMatchObject({ owed: 5, withoutAmount: 1, dueUnknown: 1 });
+    // Its invoice is not known: what is overdue is only never more than is owed.
+    expect(supplierCostTotals([], [], new Map(), 30, [lines[0]!, lines[2]!]).totals).toEqual([{ currency: "EUR", owed: 400, overdue: 400, expected: 0, untracked: 0 }]);
   });
 });
 
@@ -215,6 +265,10 @@ describe("reading What we owe", () => {
     repo.openOwed.mockResolvedValue([]);
     repo.openUntracked.mockResolvedValue([]);
     repo.openExpected.mockResolvedValue([]);
+    masterRepo.openOfSupplier.mockResolvedValue([]);
+    masterRepo.openTypedVendors.mockResolvedValue([]);
+    masterBasics.mockImplementation(async ({ ids }: { ids: string[] }) => ({ masterJobs: ids.map((id) => ({ id, mczNumber: `MCZ-${id}`, personInCharge: "" })) }));
+    unpaidInvoices.mockResolvedValue({ invoices: [], truncated: false });
     basics.mockImplementation(async ({ ids }: { ids: string[] }) => ({
       shipments: ids.filter((id) => id !== "gone").map((id) => ({ id, jobNumber: `CZ-${id}`, status: id === "cancelled" ? "Cancelled Shipment" : "In Transit" })),
     }));
@@ -245,10 +299,33 @@ describe("reading What we owe", () => {
     expect(res.counts).toEqual({ owed: 800, expected: 1, untracked: 1, withoutAmount: 0, dueUnknown: 0 });
     expect(res.paymentDays).toBe(30);
     expect(res.typedNames).toEqual([{ vendor: "Maersk", lines: 2 }]);
-    // No haulier: Trucking is not asked.
+    // No haulier, and Trucking has no unpaid invoice of it.
     expect(res.haulierInvoices).toMatchObject({ status: "none", owed: [], totals: [] });
-    expect(unpaidInvoices).not.toHaveBeenCalled();
     expect(customerGet).toHaveBeenCalledWith({ id: SUPPLIER });
+  });
+
+  it("owes the invoices booked on a master job, due as Accounts Payable has them, and names the unlinked ones", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-04T09:00:00Z"));
+    repo.openReceivedTotals.mockResolvedValue([received({ owed: "100", owedLines: 1 })]);
+    masterRepo.openOfSupplier.mockResolvedValue([masterRow(), masterRow({ id: "m2", dueDate: "2026-12-01", realQty: null, realAmount: "40" })]);
+    masterRepo.openTypedVendors.mockResolvedValue([{ vendor: "Maersk", lines: 1 }]);
+    const res = await supplierCostsService.forSupplier("company", SUPPLIER);
+    expect(masterRepo.openOfSupplier).toHaveBeenCalledWith("company", SUPPLIER);
+    // Its own due day, else the day it was booked + 30 days.
+    expect(res.owed.map((l) => [l.id, l.jobNumber, l.masterJobId, l.dueOn, l.overdueDays])).toEqual([
+      ["m1", "MCZ-mj1", "mj1", "2026-10-31", 4],
+      ["m2", "MCZ-mj1", "mj1", "2026-12-01", 0],
+    ]);
+    expect(res.totals).toEqual([{ currency: "EUR", owed: 640, overdue: 500, expected: 0, untracked: 0 }]);
+    expect(res.counts.owed).toBe(3);
+    expect(res.typedNames).toEqual([{ vendor: "Maersk", lines: 3 }]);
+  });
+
+  it("keeps the unpaid haulier invoices of a company whose Haulier role was taken off", async () => {
+    unpaidInvoices.mockResolvedValue({ invoices: [unpaid()], truncated: false });
+    const res = await supplierCostsService.forSupplier("company", SUPPLIER);
+    expect(res.haulierInvoices).toMatchObject({ status: "included", totals: [{ currency: "CZK", owed: 1210 }] });
   });
 
   it("names the jobs 500 at a time, the calls at once", async () => {

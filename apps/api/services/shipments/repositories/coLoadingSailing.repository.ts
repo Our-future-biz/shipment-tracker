@@ -29,6 +29,8 @@ export interface SailingChange {
 
 /** A linked shipment as stored: what the box's fill reads, and what kind of shipment it is. */
 export type LinkedCargo = Omit<BoxShipment, "cancelled" | "odd"> & {
+  /** The customer in the Customer Database; null for a name typed by hand. */
+  customerId: string | null;
   freightMode: string;
   loadType: string;
   tradeDirection: string;
@@ -711,6 +713,7 @@ class CoLoadingSailingRepository {
         id: shipmentTable.id,
         jobNumber: shipmentTable.jobNumber,
         customer: shipmentTable.customer,
+        customerId: shipmentTable.customerId,
         status: shipmentTable.status,
         freightMode: shipmentTable.freightMode,
         loadType: shipmentTable.loadType,

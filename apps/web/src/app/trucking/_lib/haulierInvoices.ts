@@ -223,14 +223,14 @@ export function vatBlockers(profile: ProfileChecks, bankAccount: string, party?:
   if (profile.vatUnreliable) {
     out.push({
       problem: "The haulier is an unreliable VAT payer",
-      fix: "Check the VAT register; switch “Unreliable VAT payer” off in the haulier's VAT register card only when it is no longer listed",
+      fix: "Check the VAT register; a manager switches “Unreliable VAT payer” off on the haulier's Finance tab in the Customer Database only when it is no longer listed",
     });
   }
   if (!czechVatPayer(party)) {
     if (bankAccount.trim() && !isPublishedAccount(bankAccount, profile.bankAccounts)) {
       out.push({
         problem: "The invoice's bank account is not one of the haulier's bank accounts on file",
-        fix: "Confirm the account with the haulier on a phone number we already have; a manager then adds it to the bank accounts on the haulier page",
+        fix: "Confirm the account with the haulier on a phone number we already have; a manager then adds it on the haulier's Finance tab in the Customer Database (Terms and checks)",
       });
     }
     return out;
@@ -245,13 +245,13 @@ export function vatBlockers(profile: ProfileChecks, bankAccount: string, party?:
   if (!profile.bankAccountPublished) {
     out.push({
       problem: "The haulier's bank account is not published in the VAT register",
-      fix: "Check the VAT register; switch on “Bank account published” in the VAT register card when it is",
+      fix: "Check the VAT register; a manager switches on “Bank account published” on the haulier's Finance tab in the Customer Database when it is",
     });
   }
   if (bankAccount.trim() && !isPublishedAccount(bankAccount, profile.bankAccounts)) {
     out.push({
       problem: "The invoice's bank account is not one of the haulier's published accounts",
-      fix: "If the VAT register lists it, add it to “Published bank accounts” on the haulier page; otherwise ask the haulier for an invoice to a published account",
+      fix: "If the VAT register lists it, a manager adds it to “Published bank accounts” on the haulier's Finance tab in the Customer Database (Terms and checks); otherwise ask the haulier for an invoice to a published account",
     });
   }
   return out;

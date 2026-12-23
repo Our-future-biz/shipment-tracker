@@ -193,6 +193,12 @@ describe("the bar's filters", () => {
     expect(matchesFilters(row(), { ...NO_FILTERS, search: "CN2026" })).toBe(false);
   });
 
+  it("finds a renamed customer's older invoice by the name it has now and by the one printed on it", () => {
+    const r = row({ customerNow: "Omega Holding a.s." });
+    expect(matchesFilters(r, { ...NO_FILTERS, search: "omega" })).toBe(true);
+    expect(matchesFilters(r, { ...NO_FILTERS, search: "beta" })).toBe(true);
+  });
+
   it("keeps My jobs, My customers and the customer", () => {
     expect(matchesFilters(row({ mine: true }), { ...NO_FILTERS, mine: true })).toBe(true);
     expect(matchesFilters(row(), { ...NO_FILTERS, mine: true })).toBe(false);

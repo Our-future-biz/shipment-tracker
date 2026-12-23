@@ -63,7 +63,11 @@ export function AddressesTab({ customerId }: AddressesTabProps) {
     const { address } = dialog;
     setSaving(true);
     try {
-      if (address) await updateAddress({ id: address.id, params: values });
+      if (address) {
+        // With what the dialog was opened with: a colleague's change since is not overwritten.
+        const { types, label, street, city, postalCode, country } = address;
+        await updateAddress({ id: address.id, params: { ...values, expected: { types, label, street, city, postalCode, country } } });
+      }
       else await createAddress(values);
       toast.success(address ? "Address updated" : "Address added");
       handleCloseDialog();
@@ -239,7 +243,7 @@ export function AddressesTab({ customerId }: AddressesTabProps) {
         onClose={handleCloseDelete}
         onConfirm={handleDelete}
         title="Delete address"
-        description={`Delete the ${deleteTarget?.types.join(", ") ?? ""} address${deleteTarget?.label ? ` “${deleteTarget.label}”` : ""}? It is hidden from everyone but kept in the database, so it can be restored.`}
+        description={`Delete the ${deleteTarget?.types.join(", ") ?? ""} address${deleteTarget?.label ? ` “${deleteTarget.label}”` : ""}? This cannot be undone: to have it again, add it again.`}
         confirmLabel="Delete"
         danger
         loading={deleting}

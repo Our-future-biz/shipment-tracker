@@ -143,6 +143,19 @@ class CompanyRegistrationRepository {
     return row ?? null;
   }
 
+  /** The terms accepted for this company of the database, by every registration of it: of a new company and of one already there. */
+  async acceptedTermsOf(companyId: string, customerId: string) {
+    return db
+      .select({
+        contactFirstName: companyRegistrationTable.contactFirstName,
+        contactLastName: companyRegistrationTable.contactLastName,
+        termsName: companyRegistrationTable.termsName,
+        termsUrl: companyRegistrationTable.termsUrl,
+      })
+      .from(companyRegistrationTable)
+      .where(and(eq(companyRegistrationTable.companyId, companyId), eq(companyRegistrationTable.customerId, customerId)));
+  }
+
   /** The answer to a registration that still waits; null when somebody answered first. */
   async answer(companyId: string, id: string, answer: RegistrationAnswer, now: Date): Promise<CompanyRegistrationRecord | null> {
     const [row] = await db

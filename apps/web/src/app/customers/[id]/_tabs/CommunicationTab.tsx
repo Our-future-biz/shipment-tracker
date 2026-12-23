@@ -109,14 +109,17 @@ export function CommunicationTab({ customerId }: { customerId: string }) {
                   </span>
                 )}
                 <span className="ml-auto shrink-0 text-xs text-slate-400 tabular-nums">{createdAt}</span>
-                <Button
-                  type="text"
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  aria-label={`Delete ${note.type} entry from ${createdAt}`}
-                  onClick={() => setDeleteTarget(note)}
-                />
+                {/* The registration terms the company accepted are evidence: the server refuses to delete them. */}
+                {!note.evidence && (
+                  <Button
+                    type="text"
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined />}
+                    aria-label={`Delete ${note.type} entry from ${createdAt}`}
+                    onClick={() => setDeleteTarget(note)}
+                  />
+                )}
               </div>
               <div className="mt-1 text-[13px] text-slate-700 whitespace-pre-wrap [overflow-wrap:anywhere]">{note.content}</div>
             </li>

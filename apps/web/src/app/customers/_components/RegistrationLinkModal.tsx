@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Input, Popconfirm } from "antd";
+import type { InputRef } from "antd";
 import { CopyOutlined } from "@ant-design/icons";
 import { AppModal } from "@/components/AppModal";
 import { apiErrorMessage } from "@/lib/api";
@@ -32,6 +33,16 @@ export function RegistrationLinkModal({ open, onClose }: RegistrationLinkModalPr
   // The address is known only now: it can't be read back later.
   const [url, setUrl] = useState("");
 
+  // A pressed button that goes away (Create link, Create another, the last Cancel) drops the focus out of the
+  // dialog, and Esc is then not heard: it goes to the new address, or else to the dialog's content.
+  const content = useRef<HTMLDivElement>(null);
+  const address = useRef<InputRef>(null);
+  useEffect(() => {
+    if (!open || document.activeElement !== document.body) return;
+    if (url) address.current?.focus();
+    else content.current?.focus();
+  }, [open, url, links.length]);
+
   const handleCreate = () =>
     create.mutate(
       { roles, label: label.trim() || undefined },
@@ -60,11 +71,12 @@ export function RegistrationLinkModal({ open, onClose }: RegistrationLinkModalPr
 
   return (
     <AppModal open={open} onClose={close} title="Registration link" subtitle="The company fills in its own details and accepts the terms. A manager then approves it." footer={<Button onClick={close}>Close</Button>}>
+      <div ref={content} tabIndex={-1} className="outline-none">
       {url ? (
         <div className="flex flex-col gap-2">
           <Alert type="success" showIcon message="The link is ready. Copy it now and send it to the company: it can't be shown again." />
           <div className="flex gap-2">
-            <Input readOnly aria-label="Registration link" value={url} onFocus={(e) => e.target.select()} />
+            <Input ref={address} readOnly aria-label="Registration link" value={url} onFocus={(e) => e.target.select()} />
             <Button type="primary" icon={<CopyOutlined />} onClick={copy}>
               Copy
             </Button>
@@ -123,6 +135,7 @@ export function RegistrationLinkModal({ open, onClose }: RegistrationLinkModalPr
           </ul>
         </div>
       )}
+      </div>
     </AppModal>
   );
 }

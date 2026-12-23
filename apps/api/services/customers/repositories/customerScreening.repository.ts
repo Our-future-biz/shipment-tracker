@@ -43,6 +43,8 @@ class CustomerScreeningRepository extends TenantRepository<typeof customerScreen
           screenedBy: write.screenedBy,
           screenedByUserId: write.screenedByUserId,
           screenedAt: now,
+          // Of the company as it is now: a VAT number it had before no longer counts.
+          screenedDic: "",
           updatedAt: now,
         })
         .where(live)
@@ -62,13 +64,13 @@ class CustomerScreeningRepository extends TenantRepository<typeof customerScreen
       .orderBy(desc(customerScreeningTable.createdAt), desc(customerScreeningTable.id));
   }
 
-  /** The last screening of the company's live customers among `ids`: one read whatever their number. */
-  async lastOf(companyId: string, ids: string[]): Promise<{ id: string; companyName: string; screeningResult: string; screenedAt: Date | null }[]> {
+  /** The last screening of the company's customers among `ids`, the deleted ones only `withDeleted`: one read whatever their number. */
+  async lastOf(companyId: string, ids: string[], withDeleted = false): Promise<{ id: string; companyName: string; screeningResult: string; screenedAt: Date | null }[]> {
     if (!ids.length) return [];
     return this.db
       .select({ id: customerTable.id, companyName: customerTable.companyName, screeningResult: customerTable.screeningResult, screenedAt: customerTable.screenedAt })
       .from(customerTable)
-      .where(and(eq(customerTable.companyId, companyId), inArray(customerTable.id, ids), isNull(customerTable.deletedAt)));
+      .where(and(eq(customerTable.companyId, companyId), inArray(customerTable.id, ids), withDeleted ? undefined : isNull(customerTable.deletedAt)));
   }
 
   /**
@@ -97,13 +99,16 @@ class CustomerScreeningRepository extends TenantRepository<typeof customerScreen
     };
   }
 
-  /** The company's live customers whose last screening found a match or a possible match (Review money M2): few, read in one go. */
-  async matchedOf(companyId: string): Promise<{ id: string; companyName: string; screeningResult: string; screenedAt: Date | null }[]> {
+  /**
+   * The company's customers whose last screening found a match or a possible match (Review money M2), with the names
+   * they had before: few, read in one go. The deleted ones too: deleting a company clears nobody.
+   */
+  async matchedOf(companyId: string): Promise<{ id: string; companyName: string; formerNames: string[]; screeningResult: string; screenedAt: Date | null }[]> {
     const hits: ScreeningResult[] = ["match", "possible_match"];
     return this.db
-      .select({ id: customerTable.id, companyName: customerTable.companyName, screeningResult: customerTable.screeningResult, screenedAt: customerTable.screenedAt })
+      .select({ id: customerTable.id, companyName: customerTable.companyName, formerNames: customerTable.formerNames, screeningResult: customerTable.screeningResult, screenedAt: customerTable.screenedAt })
       .from(customerTable)
-      .where(and(eq(customerTable.companyId, companyId), inArray(customerTable.screeningResult, hits), isNull(customerTable.deletedAt)));
+      .where(and(eq(customerTable.companyId, companyId), inArray(customerTable.screeningResult, hits)));
   }
 }
 

@@ -27,6 +27,9 @@ export function formatDate(value?: string | null): string {
   return d.isValid() ? d.format("DD.MM.YYYY") : value;
 }
 
+/** The formats of a date picker that shows D.M.YYYY (the first): a day typed with the zeros (04.01.2027) is read too. */
+export const SHORT_DATE_FORMATS = ["D.M.YYYY", "DD.MM.YYYY"];
+
 // Timestamp → "DD.MM.YYYY HH:mm" in local time.
 export function formatDateTime(value?: string | null): string {
   if (!value) return "";

@@ -7,6 +7,9 @@ export interface QuoteProblem {
   reason: string;
 }
 
+/** Whether a save was refused because the picked contact person is no longer one of the customer's contacts. */
+export const isContactGone = (err: unknown): boolean => isAPIError(err) && (err.details as { contactGone?: unknown } | null | undefined)?.contactGone === true;
+
 export function quoteProblem(err: unknown): QuoteProblem {
   if (isAPIError(err)) {
     // The request named the version of the document it was based on (expectedDataVersion) and the stored quote is already a newer one.

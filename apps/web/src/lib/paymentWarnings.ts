@@ -137,6 +137,10 @@ export function prepaymentLine(c: Pick<CreditFacts, "companyName" | "prepayment"
   return c.prepayment ? `${nameOf(c.companyName)} is on prepayment: its invoices are due the day they are issued.` : null;
 }
 
+/** Whether a cell's new value is Credit Check set to Green on a shipment with a linked customer: its credit is then read first (the Shipments list). */
+export const checksCreditOnGreen = (fieldKey: string, value: string, customerId: string | null | undefined): boolean =>
+  fieldKey === "creditCheck" && value.trim().toLowerCase() === "green" && !!customerId;
+
 /** Credit Check set to Green while the customer has a credit warning: the warning is shown in that edit. */
 export const warnsOnGreen = (value: string, lines: readonly string[]): boolean => value.trim().toLowerCase() === "green" && lines.length > 0;
 

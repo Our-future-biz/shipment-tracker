@@ -7,8 +7,8 @@ import type { CustomerSiteItem } from "@/hooks/useCustomerSites";
 import type { interfaces } from "@/lib/api/client";
 import { CUSTOMER_SITE_KIND_LABELS, CUSTOMER_SITE_KINDS } from "../../_lib/constants";
 import { formatPostcode } from "../../_lib/customerSites";
-import { czechPhoneRule, limitCzechPhone } from "@/lib/phone";
 import { LABEL_TEXT } from "@/styles/ui";
+import { ContactPhoneInput, phoneRules } from "./ContactPhoneInput";
 
 export interface CustomerSiteFormValues {
   label: string;
@@ -78,6 +78,7 @@ const postcodeRule = (form: FormInstance<CustomerSiteFormValues>) => ({
 // mount the dialog anew (a new React key) for every opening.
 export function CustomerSiteDialog({ open, site, saving, onCancel, onSubmit }: CustomerSiteDialogProps) {
   const [form] = Form.useForm<CustomerSiteFormValues>();
+  const country = Form.useWatch("country", form) ?? site?.country ?? NEW_SITE.country;
 
   const initialValues: CustomerSiteFormValues = site
     ? {
@@ -178,12 +179,12 @@ export function CustomerSiteDialog({ open, site, saving, onCancel, onSubmit }: C
         </Form.Item>
 
         <div className={`${LABEL_TEXT} mb-2`}>Delivery notice (call before arrival)</div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
           <Form.Item name="avizaceName" label="Name">
             <Input onPressEnter={handleSubmit} />
           </Form.Item>
-          <Form.Item name="avizacePhone" label="Phone" normalize={(v?: string) => limitCzechPhone(v ?? "")} rules={[czechPhoneRule]}>
-            <Input onPressEnter={handleSubmit} />
+          <Form.Item name="avizacePhone" label="Phone" rules={phoneRules(initialValues.avizacePhone)}>
+            <ContactPhoneInput defaultCountry={country} onPressEnter={handleSubmit} />
           </Form.Item>
           <Form.Item
             name="avizaceEmail"

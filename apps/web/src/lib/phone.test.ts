@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CZECH_PHONE_MESSAGE, czechPhoneProblem, limitCzechDigits, limitCzechPhone } from "./phone";
+import { CZECH_PHONE_MESSAGE, SLOVAK_PHONE_MESSAGE, ZERO_PHONE_MESSAGE, contactPhoneProblem, czechPhoneProblem, limitCzechDigits, limitCzechPhone } from "./phone";
 
 describe("czechPhoneProblem", () => {
   it("accepts a +420 number with exactly 9 digits, however it is spaced", () => {
@@ -36,5 +36,22 @@ describe("limitCzechPhone", () => {
   it("cuts a national part to 9 digits", () => {
     expect(limitCzechDigits("12345678900")).toBe("123456789");
     expect(limitCzechDigits("774 237 000 1")).toBe("774 237 000 ");
+  });
+});
+
+describe("contactPhoneProblem", () => {
+  it("counts a Slovak number without its leading 0", () => {
+    for (const ok of ["+421 905 123 456", "+421 0905 123 456", "00421 905 123 456", "+421 905 123 456 ext. 12"]) expect(contactPhoneProblem(ok)).toBe("");
+    for (const bad of ["+421 090512345", "+421 905 123 45", "+421 905 123 456 7", "+421"]) expect(contactPhoneProblem(bad)).toBe(SLOVAK_PHONE_MESSAGE);
+  });
+
+  it("refuses a number of zeros only", () => {
+    for (const bad of ["+420 000000000", "00420 000 000 000", "+421 000 000 000", "000 000 000"]) expect(contactPhoneProblem(bad)).toBe(ZERO_PHONE_MESSAGE);
+  });
+
+  it("keeps the Czech rule and leaves other numbers alone", () => {
+    expect(contactPhoneProblem("00420 774 237 000")).toBe("");
+    expect(contactPhoneProblem("+420 774 237 000 ext. 12")).toBe(CZECH_PHONE_MESSAGE);
+    for (const other of ["", undefined, null, "774 237 000", "+44 20 7946 0958", "+49 30 000000"]) expect(contactPhoneProblem(other)).toBe("");
   });
 });

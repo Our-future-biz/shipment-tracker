@@ -59,12 +59,14 @@ class ContactRepository extends TenantRepository<typeof contactTable> {
    * An edit of a live contact of the customer; null when there is none. Made the main one, the
    * customer's other main contact stops being it in the same transaction. The contact is locked
    * first, so one deleted meanwhile changes nobody else. The edit's contact-changed event is owed with it.
+   * `check` is asked about the contact as it is under the lock: a throw refuses the edit.
    */
-  async updateInCustomer(id: string, companyId: string, customerId: string, patch: ContactPatch): Promise<ContactRecord | null> {
+  async updateInCustomer(id: string, companyId: string, customerId: string, patch: ContactPatch, check?: (stored: ContactRecord) => void): Promise<ContactRecord | null> {
     return this.db.transaction(async (tx) => {
       const live = and(eq(contactTable.id, id), eq(contactTable.companyId, companyId), eq(contactTable.customerId, customerId), isNull(contactTable.deletedAt));
-      const [found] = await tx.select({ id: contactTable.id }).from(contactTable).where(live).limit(1).for("update");
+      const [found] = await tx.select().from(contactTable).where(live).limit(1).for("update");
       if (!found) return null;
+      check?.(found);
       if (patch.isMain) await clearMain(tx, customerId, companyId, id);
       const [row] = await tx.update(contactTable).set({ ...patch, updatedAt: new Date() }).where(live).returning();
       if (row) await oweContactsChanged(tx, [row], false);

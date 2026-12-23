@@ -188,6 +188,10 @@ interface CustomerFacts {
   language?: unknown;
 }
 
+/** The customer's name now, when the invoice names it otherwise: what is printed stays, the search finds both. */
+const nameNow = (printed: string | undefined, facts: CustomerFacts | undefined): { customerNow?: string } =>
+  printed && facts?.companyName && facts.companyName.trim() !== printed.trim() ? { customerNow: facts.companyName } : {};
+
 /** What the rows need from the other services and the outbox, read for a set of invoices at once. */
 interface Context {
   jobs: Map<string, JobFacts>;
@@ -355,6 +359,7 @@ class ReceivableService {
         number: inv.number,
         customerId: inv.customerId,
         customer: inv.customer?.companyName || facts?.companyName || "",
+        ...nameNow(inv.customer?.companyName, facts),
         shipmentId: inv.shipmentId,
         jobNumber: job?.jobNumber || inv.shipment?.jobNumber || "",
         issueDate: inv.issueDate,
@@ -420,7 +425,7 @@ class ReceivableService {
     const weekEnd = addDays(today, 7);
     const byCustomer: ReceivableCustomerRow[] = agingByCustomer(rows).map((a) => {
       const facts = ctx.facts.get(a.customerId);
-      return { ...a, salesOwner: facts?.salesOwner ?? "", creditLimit: Number(facts?.creditLimit ?? 0), creditCurrency: facts?.currency ?? "" };
+      return { ...a, ...nameNow(a.customer, facts), salesOwner: facts?.salesOwner ?? "", creditLimit: Number(facts?.creditLimit ?? 0), creditCurrency: facts?.currency ?? "" };
     });
     const money = (list: ReceivableItem[]) => sumByCurrency(list.map((r) => ({ amount: r.leftToPay, currency: r.currency })));
     return {
@@ -705,6 +710,7 @@ class ReceivableService {
     const bad = amountProblem(input.amount);
     if (bad) throw APIError.invalidArgument(bad);
     if (!isUuid(invoiceId)) throw notThere();
+    const bankRef = String(input.bankRef ?? "").trim();
     const key = input.idempotencyKey?.trim() || null;
     const replay = async () => {
       const earlier = key ? await repo.paymentByKey(actor.companyID, key) : null;
@@ -744,7 +750,7 @@ class ReceivableService {
         actor.companyID,
         f.receivable,
         {},
-        { action: "payment_noted", fromStatus: before.status, byUserId: actor.userID, by, payload: { paidOn, amount } },
+        { action: "payment_noted", fromStatus: before.status, byUserId: actor.userID, by, payload: { paidOn, amount, ...(bankRef ? { bankRef } : {}) } },
         async (tx) => {
           // Read again under the invoice's credit lock and the company's lock: a credit note or a same-day cancellation
           // issued meanwhile is committed by now and counts.
@@ -759,7 +765,7 @@ class ReceivableService {
             amount: amount.toFixed(2),
             note: (input.note ?? "").trim(),
             // as a payment over several invoices keeps it (user council A11)
-            bankRef: String(input.bankRef ?? "").trim(),
+            bankRef,
             byUserId: actor.userID,
             by,
             idempotencyKey: key,
@@ -1656,9 +1662,13 @@ class ReceivableService {
 
   // ── For the customers service ──
 
-  /** Of these numbers, those of the company's issued invoices or credit notes (D9: a posted row is not edited there). */
-  async issuedNumbers(companyId: string, numbers: string[]): Promise<string[]> {
-    return repo.issuedNumbers(companyId, numbers);
+  /**
+   * Of these numbers, those of the company's issued invoices or credit notes (D9: a posted row is not edited there);
+   * with `customerId` only of the documents billed to that customer.
+   */
+  async issuedNumbers(companyId: string, numbers: string[], customerId?: string): Promise<string[]> {
+    if (customerId !== undefined && !isUuid(customerId)) return [];
+    return repo.issuedNumbers(companyId, numbers, customerId);
   }
 
   /**

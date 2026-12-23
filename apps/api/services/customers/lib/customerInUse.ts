@@ -6,6 +6,10 @@ export interface CustomerUses {
   openQuotes: number;
   /** Issued invoices billed to it with something left to pay (Finance → Accounts Receivable). */
   unpaidInvoices: number;
+  /** Unpaid invoices typed by hand into its list (its Finance tab), which Invoicing knows nothing of. */
+  typedDebts: number;
+  /** As a supplier: its invoices and credit notes in Accounts Payable not paid and not refused. */
+  supplierInvoices: number;
   /** As a haulier in Trucking: its trips and partner deliveries not done and not cancelled. */
   truckingTrips: number;
   /** As a haulier in Trucking: its invoices and credit notes not rejected and not paid or settled. */
@@ -18,11 +22,12 @@ const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one 
 
 /**
  * Why the customer can't be deleted yet - its live shipments, open quotes and open trips in Trucking would
- * name a deleted company, an unpaid invoice is still to be collected from it, a haulier invoice of it is
- * still to be paid or rejected, and its work done in Trucking is still to be invoiced (its invoice could not
- * be entered for a deleted haulier) - with what to do instead; null when nothing holds it.
+ * name a deleted company, an unpaid invoice (issued, or typed by hand) is still to be collected from it, a
+ * supplier or haulier invoice of it is still to be paid or turned down, and its work done in Trucking is still to be invoiced (its invoice could not
+ * be entered for a deleted haulier) - with what to do instead; null when nothing holds it. Declining a new
+ * company deletes it too, and is held by the same (`action`).
  */
-export function customerDeleteRefusal(companyName: string, uses: CustomerUses): string | null {
+export function customerDeleteRefusal(companyName: string, uses: CustomerUses, action: "deleted" | "declined" = "deleted"): string | null {
   const held: string[] = [];
   const todo: string[] = [];
   if (uses.shipments > 0) {
@@ -37,12 +42,16 @@ export function customerDeleteRefusal(companyName: string, uses: CustomerUses): 
     held.push(`${counted(uses.truckingTrips, "open trip", "open trips")} in Trucking`);
     todo.push(`finish or cancel ${uses.truckingTrips === 1 ? "the trip" : "the trips"} in Trucking`);
   }
+  if (uses.typedDebts > 0) todo.push(`mark ${uses.typedDebts === 1 ? "the invoice" : "the invoices"} entered by hand paid or delete ${uses.typedDebts === 1 ? "it" : "them"} on its Finance tab`);
   const owes = uses.unpaidInvoices > 0 ? `still owes ${counted(uses.unpaidInvoices, "invoice", "invoices")}` : "";
+  const owesTyped = uses.typedDebts > 0 ? `has ${counted(uses.typedDebts, "unpaid invoice", "unpaid invoices")} entered by hand` : "";
+  const payable = uses.supplierInvoices > 0 ? `has ${counted(uses.supplierInvoices, "supplier invoice", "supplier invoices")} not paid or refused in Accounts Payable` : "";
   const owed = uses.haulierInvoices > 0 ? `has ${counted(uses.haulierInvoices, "haulier invoice", "haulier invoices")} not paid or rejected in Trucking` : "";
   const toInvoice =
     uses.haulierNotInvoiced > 0 ? `has ${counted(uses.haulierNotInvoiced, "trip", "trips")} done in Trucking whose haulier invoice is not entered yet` : "";
-  if (!held.length && !owes && !owed && !toInvoice) return null;
-  const why = [held.length ? `has ${held.join(" and ")}` : "", owes, owed, toInvoice].filter(Boolean).join(" and ");
-  const instead = todo.length ? `set it Inactive instead, or first ${todo.join(" and ")}` : "set it Inactive instead";
-  return `${companyName} can't be deleted while it ${why}: ${instead}`;
+  if (!held.length && !owes && !owesTyped && !payable && !owed && !toInvoice) return null;
+  const why = [held.length ? `has ${held.join(" and ")}` : "", owes, owesTyped, payable, owed, toInvoice].filter(Boolean).join(" and ");
+  const other = action === "declined" ? "approve it instead" : "set it Inactive instead";
+  const instead = todo.length ? `${other}, or first ${todo.join(" and ")}` : other;
+  return `${companyName} can't be ${action} while it ${why}: ${instead}`;
 }

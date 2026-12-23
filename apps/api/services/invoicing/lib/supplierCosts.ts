@@ -9,6 +9,9 @@
 // added up by the database over every open line (invoiceCostRepository.openReceivedTotals /
 // openExpectedByShipment); here they are put together, and the lines listed are classified and sorted. A
 // haulier's approved Trucking invoices not yet paid are summed apart: they are with VAT (C-1, C-9). Pure.
+// The supplier's invoices booked on a master job count too, once, on the master job's own lines: the shares its
+// split puts on the shipments are never read here. They are owed as Accounts Payable has them: neither refused nor
+// paid, due the invoice's own due day, else the day it was booked + the payment days.
 
 import { round2, qtyOrOne, toNumber } from "./invoiceCalc";
 import { addDays, businessDay } from "../../../lib/businessDate";
@@ -64,6 +67,7 @@ export function supplierCostLine(row: SupplierCostRow, job: SupplierCostJob | un
   const base = {
     id: row.id,
     shipmentId: row.shipmentId,
+    masterJobId: null,
     jobNumber: job.jobNumber,
     category: row.category,
     description: row.description,
@@ -88,6 +92,47 @@ export function supplierCostLine(row: SupplierCostRow, job: SupplierCostJob | un
   if (!amount) return null;
   return { ...base, kind: "expected", receivedAt: null, dueOn: "", overdueDays: 0, amount, currency: real !== null ? row.realCurrency : row.estCurrency };
 }
+
+/** A master job's cost line on a supplier invoice neither refused nor paid, with what the invoice says of it. */
+export interface MasterJobOwedRow {
+  id: string;
+  masterJobId: string;
+  category: string;
+  description: string;
+  invoiceNumber: string;
+  realQty: string | null;
+  realAmount: string | null;
+  realCurrency: string;
+  kind: string;
+  dueDate: string | null;
+  /** when the invoice was booked, as Accounts Payable counts it */
+  bookedAt: Date;
+}
+
+/** The master job's line as "What we owe" shows it, due `dueOn` ("" not known; the invoice's, lib/supplierInvoices dueDayOf), and whether its invoice is a credit note (never due). */
+export function masterJobOwedLine(row: MasterJobOwedRow, mczNumber: string, dueOn: string, today: string): { line: SupplierCostLine; creditNote: boolean } {
+  return {
+    creditNote: row.kind === "credit_note",
+    line: {
+      id: row.id,
+      shipmentId: "",
+      masterJobId: row.masterJobId,
+      jobNumber: mczNumber || "Master Job",
+      category: row.category,
+      description: row.description,
+      invoiceNumber: row.invoiceNumber,
+      kind: "owed",
+      receivedAt: row.bookedAt.toISOString(),
+      dueOn,
+      overdueDays: dueOn && dueOn < today ? daysBetween(dueOn, today) : 0,
+      amount: row.realAmount === null ? null : amountOf(row.realAmount, row.realQty),
+      currency: row.realCurrency,
+    },
+  };
+}
+
+/** What is overdue: never more than is owed once the credit notes are off it, never below 0. */
+const overdueWithinOwed = (overdue: number, owed: number): number => Math.max(0, Math.min(overdue, owed));
 
 /** A supplier's received open lines in one currency, as the database adds them over all of them. */
 export interface ReceivedTotalsRow {
@@ -120,13 +165,16 @@ const byCurrency = <T extends { currency: string }>(totals: Map<string, T>, curr
 
 /**
  * Each currency's totals over every open line, and the counts: what is expected on a cancelled job, or on one
- * gone, is left out. Without payment days no owed line has a due day.
+ * gone, is left out. Without payment days no owed shipment line has a due day. `masterLines` are the owed lines
+ * of master jobs, all of them; which invoice a credit note there belongs to is not known, so it lowers what is
+ * overdue only where that would be more than is owed.
  */
 export function supplierCostTotals(
   received: ReceivedTotalsRow[],
   expected: ExpectedGroupRow[],
   jobOf: ReadonlyMap<string, SupplierCostJob>,
   paymentDays: number | null,
+  masterLines: { line: SupplierCostLine; creditNote: boolean }[] = [],
 ): { totals: SupplierCostTotal[]; counts: SupplierCostsResponse["counts"] } {
   const totals = new Map<string, SupplierCostTotal>();
   const blank = (currency: string) => () => ({ currency, owed: 0, overdue: 0, expected: 0, untracked: 0 });
@@ -147,6 +195,18 @@ export function supplierCostTotals(
     byCurrency(totals, g.currency, blank(g.currency)).expected += toNumber(g.amount);
   }
   if (paymentDays === null) counts.dueUnknown = counts.owed;
+  for (const { line, creditNote } of masterLines) {
+    counts.owed += 1;
+    if (!line.dueOn && !creditNote) counts.dueUnknown += 1;
+    if (line.amount === null) {
+      counts.withoutAmount += 1;
+      continue;
+    }
+    const t = byCurrency(totals, line.currency, blank(line.currency));
+    t.owed += line.amount;
+    if (line.overdueDays > 0) t.overdue += line.amount;
+  }
+  if (masterLines.some((m) => m.creditNote)) for (const t of totals.values()) t.overdue = overdueWithinOwed(t.overdue, t.owed);
   return {
     totals: [...totals.values()]
       .map((t) => ({ currency: t.currency, owed: round2(t.owed), overdue: round2(t.overdue), expected: round2(t.expected), untracked: round2(t.untracked) }))
@@ -186,6 +246,8 @@ export interface UnpaidHaulierInvoiceRow {
   paymentTracked: boolean;
   /** A credit note not settled yet (Owl Council 3, F4 · H4): what it gives back is owed the other way */
   creditNote?: boolean;
+  /** the invoice a credit note gives part of back */
+  creditsInvoiceId?: string | null;
 }
 
 /** The invoice as What we owe shows it: owed by its own due day, or, approved before payments were noted here, untracked (K2). */
@@ -207,7 +269,9 @@ export function haulierInvoiceLine(i: UnpaidHaulierInvoiceRow, today: string): S
 
 /**
  * A haulier's unpaid invoices in What we owe: the most urgent owed and the newest untracked listed (at most
- * `shown` of each), the totals of each currency and the counts over all of them, with VAT.
+ * `shown` of each), the totals of each currency and the counts over all of them, with VAT. A credit note not
+ * settled has no due day and is not counted as an invoice without one: it comes off what is overdue only as far as
+ * the invoice it credits is overdue, and overdue is never more than is owed.
  */
 export function summarizeHaulierInvoices(
   invoices: UnpaidHaulierInvoiceRow[],
@@ -220,21 +284,26 @@ export function summarizeHaulierInvoices(
     .sort((a, b) => b.overdueDays - a.overdueDays || (a.dueOn || "9999").localeCompare(b.dueOn || "9999") || a.issueDate.localeCompare(b.issueDate) || a.invoiceNumber.localeCompare(b.invoiceNumber));
   const untracked = lines.filter((l) => l.kind === "untracked").sort((a, b) => b.issueDate.localeCompare(a.issueDate) || a.invoiceNumber.localeCompare(b.invoiceNumber));
   const totals = new Map<string, SupplierHaulierInvoiceTotal>();
+  // What is left overdue of each invoice once its own credit notes are off it.
+  const overdueOf = new Map(owed.filter((l) => !l.creditNote && l.overdueDays > 0).map((l) => [l.id, { currency: l.currency, left: l.amount }]));
+  for (const i of invoices) {
+    const credited = i.creditNote && i.paymentTracked && i.creditsInvoiceId ? overdueOf.get(i.creditsInvoiceId) : undefined;
+    if (credited && credited.currency === i.currency) credited.left = Math.max(0, credited.left + i.totalGross);
+  }
   for (const l of lines) {
     const t = byCurrency(totals, l.currency, () => ({ currency: l.currency, owed: 0, overdue: 0, untracked: 0 }));
     if (l.kind === "untracked") t.untracked += l.amount;
-    else {
-      t.owed += l.amount;
-      if (l.overdueDays > 0) t.overdue += l.amount;
-    }
+    else t.owed += l.amount;
   }
+  for (const { currency, left } of overdueOf.values()) totals.get(currency)!.overdue += left;
+  if (owed.some((l) => l.creditNote)) for (const t of totals.values()) t.overdue = overdueWithinOwed(t.overdue, t.owed);
   return {
     owed: owed.slice(0, shown.owed),
     untracked: untracked.slice(0, shown.untracked),
     totals: [...totals.values()]
       .map((t) => ({ currency: t.currency, owed: round2(t.owed), overdue: round2(t.overdue), untracked: round2(t.untracked) }))
       .sort((a, b) => b.owed - a.owed || a.currency.localeCompare(b.currency)),
-    counts: { owed: owed.length, untracked: untracked.length, dueUnknown: owed.filter((l) => !l.dueOn).length },
+    counts: { owed: owed.length, untracked: untracked.length, dueUnknown: owed.filter((l) => !l.dueOn && !l.creditNote).length },
   };
 }
 

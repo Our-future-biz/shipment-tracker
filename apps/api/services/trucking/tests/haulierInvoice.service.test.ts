@@ -141,7 +141,9 @@ vi.mock("../repositories/truckingDocument.repository", () => ({
 vi.mock("../repositories/truckingOutbox.repository", () => ({
   truckingOutboxRepository: { enqueue: vi.fn(async (_tx: unknown, _c: string, rows: unknown[]) => void mem.outbox.push(...(rows as OutboxRow[]))) },
 }));
-vi.mock("../repositories/event.repository", () => ({ appendEvent: vi.fn(async (_tx: unknown, _c: string, e: Record<string, unknown>) => void mem.events.push(e)) }));
+vi.mock("../repositories/event.repository", () => ({ appendEvent: vi.fn(async (_tx: unknown, _c: string, e: Record<string, unknown>) => void mem.events.push(e)),
+  lastInvoicePaidEvent: vi.fn(async (_c: string, _h: string, id: string) => [...mem.events].reverse().find((e: Record<string, unknown>) => e.kind === "haulier_invoice_paid" && (e.payload as { facts: { invoiceId: string } }).facts.invoiceId === id) ?? null),
+}));
 
 // The invoice repository as the database would behave, unique indexes included.
 vi.mock("../repositories/haulierInvoice.repository", () => {
@@ -624,7 +626,7 @@ describe("approve and reject", () => {
     // Not before the invoice was issued (10 Oct).
     await expect(haulierInvoiceService.markPaid(manager, inv.id, "2026-10-09")).rejects.toMatchObject({ code: "invalid_argument", message: "The day it was paid cannot be before the invoice was issued (2026-10-10)" });
     const paid = await haulierInvoiceService.markPaid(manager, inv.id, "2026-10-20");
-    expect(paid.payment).toMatchObject({ paidOn: "2026-10-20", byName: "Jana Nováková" });
+    expect(paid.payment).toMatchObject({ paidOn: "2026-10-20", byName: "Jana Nováková", reason: null });
     expect(mem.events.at(-1)).toMatchObject({ kind: "haulier_invoice_paid", customerId: H });
     await expect(haulierInvoiceService.markPaid(manager, inv.id, undefined)).rejects.toMatchObject({ code: "failed_precondition" });
 
@@ -662,6 +664,8 @@ describe("approve and reject", () => {
     const now = await haulierInvoiceService.get(user, inv.id);
     expect(await haulierInvoiceService.paidFromBank(manager, { ...entry, amount: entry.amount - 100 }, [{ id: inv.id, version: now.version }], "The bank kept its fee")).toMatchObject({ noted: true });
     expect(mem.events.at(-1)).toMatchObject({ payload: { reason: "The bank kept its fee", summary: expect.stringContaining("although: The bank paid") } });
+    // The reason stands on the invoice, for whoever may see it.
+    expect((await haulierInvoiceService.get(user, inv.id)).payment).toMatchObject({ reason: "The bank kept its fee" });
   });
 
   it("one bank payment pays one haulier: another haulier's invoice or credit note in it is refused, and nothing is noted (review of step 8)", async () => {

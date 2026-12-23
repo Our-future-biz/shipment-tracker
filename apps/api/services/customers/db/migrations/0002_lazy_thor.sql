@@ -1,0 +1,1 @@
+ALTER TABLE "customer" ADD COLUMN "screened_dic" text DEFAULT '' NOT NULL;

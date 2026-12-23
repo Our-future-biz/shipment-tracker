@@ -92,7 +92,8 @@ const customerFields = (customer: CustomerRef): Record<string, string> => ({
 
 export type SaveLinks =
   | { ok: true; data: Record<string, unknown> }
-  | { ok: false; code: "invalid" | "unavailable"; message: string };
+  /** `contactGone`: the picked contact is no longer (or never was) one of the customer's - the editor puts back the one the quote has. */
+  | { ok: false; code: "invalid" | "unavailable"; message: string; contactGone?: true };
 
 /** The value of data.customerContactId for a contact typed by hand (or none). */
 export const HAND_TYPED_CONTACT = "";
@@ -160,7 +161,11 @@ export function linkForSave(incoming: Record<string, unknown>, stored: Record<st
     // contacts are not known: the link stays as it was.
     return { ok: true, data: customer ? unlinked(data) : linkedTo(data, contactId) };
   }
-  return { ok: false, code: "invalid", message: "The contact person is not a contact of this customer" };
+  // Deleted while the quote was open: the stored link has ended already (refreshCopies), and the editor still
+  // names the person the quote holds as typed text. Nobody was picked: the name stays.
+  const heldAsText = sameCustomer && !storedContactId && !!text(before, CUSTOMER_KEYS.customerContact) && text(incoming, CUSTOMER_KEYS.customerContact) === text(before, CUSTOMER_KEYS.customerContact);
+  if (customer && heldAsText) return { ok: true, data: unlinked(data) };
+  return { ok: false, code: "invalid", message: "The contact person is not a contact of this customer", contactGone: true };
 }
 
 /** What bringing a document's copies up to date changes. */

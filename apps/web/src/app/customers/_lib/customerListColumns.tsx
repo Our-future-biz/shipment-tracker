@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Tooltip } from "antd";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { businessDayOf, formatDate } from "@/lib/date";
 import { CustomerAccountTypeBadge } from "../_components/CustomerAccountTypeBadge";
@@ -10,7 +11,8 @@ import { SalesOwnerText } from "../_components/SalesOwnerText";
 import { UserNameText } from "../_components/UserNameText";
 import { CUSTOMER_LABELS, CUSTOMER_ROLE_LABELS, CUSTOMER_STATUSES, PAYMENT_TERMS } from "./constants";
 import { hasSupplierRole, type ListView } from "./customerListViews";
-import { fmtMoney, marginPct } from "./customerMoney";
+import { marginText, moneyText, rowMargin, type CustomerListRow, type RowMoney } from "./customerListMoney";
+import { fmtMoney } from "./customerMoney";
 import { EMPTY_CELL } from "./customerTable";
 
 // The columns of the Customer Database list, in their order. Each says how its cell looks (`render`) and
@@ -28,14 +30,27 @@ export interface CustomerListColumn {
   align?: "right";
   /** Sortable by this key; the first click sorts this way. */
   sort?: { key: SortKey; firstClick: "ascend" | "descend" };
-  render: (customer: CustomerItem) => ReactNode;
-  text: (customer: CustomerItem) => string;
+  render: (customer: CustomerListRow) => ReactNode;
+  text: (customer: CustomerListRow) => string;
   options?: readonly string[];
 }
 
 const money = (value: number, currency: string) => (
   <span className="text-slate-700 tabular-nums">{fmtMoney(value, currency)}</span>
 );
+// A figure worked out from Costs: "…" on its way, "!" when it could not be read, a dash with the reason when it is not known.
+const costsFigure = (m: RowMoney | undefined, known: (m: Extract<RowMoney, { state: "known" }>) => ReactNode): ReactNode => {
+  if (m?.state === "known") return known(m);
+  if (m?.state === "failed") {
+    return (
+      <Tooltip title="Could not load the figures">
+        <span className="text-red-500">!</span>
+      </Tooltip>
+    );
+  }
+  if (m?.state === "unknown") return <Tooltip title={m.why}>{EMPTY_CELL}</Tooltip>;
+  return "…";
+};
 const plain = (value: string) => value || EMPTY_CELL;
 // Rows are one line, and each column as wide as its widest cell. Free text that may run long is
 // cut at this width with "…" and shown whole on hover, so one long note does not stretch the list.
@@ -178,25 +193,24 @@ export const CUSTOMER_LIST_COLUMNS: CustomerListColumn[] = [
     // Filters match the text as shown ("12,500 EUR"), so what the user reads is what they can type.
     text: (c) => (c.creditLimit > 0 ? fmtMoney(c.creditLimit, c.currency) : ""),
   },
-  // Revenue / Profit here are the stored rollups (summed from the shipments' selling and buying figures as
-  // entered, not converted). They are labelled as such and sorted per currency; the per-job figures worked
-  // out from Costs at ČNB rates are on the customer's Shipments tab.
+  // Revenue, Profit and Margin are rolled up from the company's shipments' Costs at ČNB rates, in its own currency,
+  // the same figures as on its page (customerListMoney): cancelled shipments left out, sorted per currency.
   {
     key: "totalRevenue",
     title: "Revenue (rollup)",
     width: 116,
     align: "right",
     sort: { key: "revenue", firstClick: "descend" },
-    render: (c) => money(c.totalRevenue, c.currency),
-    text: (c) => fmtMoney(c.totalRevenue, c.currency),
+    render: (c) => costsFigure(c.money, (m) => money(m.revenue, m.currency)),
+    text: (c) => moneyText(c.money, "revenue"),
   },
   {
     key: "totalProfit",
     title: "Profit (rollup)",
     width: 116,
     align: "right",
-    render: (c) => money(c.totalProfit, c.currency),
-    text: (c) => fmtMoney(c.totalProfit, c.currency),
+    render: (c) => costsFigure(c.money, (m) => money(m.profit, m.currency)),
+    text: (c) => moneyText(c.money, "profit"),
   },
   {
     key: "margin",
@@ -204,12 +218,12 @@ export const CUSTOMER_LIST_COLUMNS: CustomerListColumn[] = [
     width: 90,
     align: "right",
     sort: { key: "margin", firstClick: "descend" },
-    render: (c) => (
-      <span className="text-slate-700 tabular-nums">
-        {marginPct(c.totalRevenue, c.totalProfit)}%
-      </span>
-    ),
-    text: (c) => String(marginPct(c.totalRevenue, c.totalProfit)),
+    render: (c) =>
+      costsFigure(c.money, (m) => {
+        const margin = rowMargin(m);
+        return margin === null ? EMPTY_CELL : <span className="text-slate-700 tabular-nums">{margin}%</span>;
+      }),
+    text: (c) => marginText(c.money),
   },
   {
     key: "totalShipments",
@@ -289,14 +303,14 @@ export function normalizeCustomerColumns(keys: readonly string[]): string[] {
 }
 
 /** The text of a customer's cell in a column, for the filters (and, through `text`, the CSV export). */
-export const customerCellText = (customer: CustomerItem, key: string): string =>
+export const customerCellText = (customer: CustomerListRow, key: string): string =>
   CUSTOMER_COLUMN_MAP.get(key)?.text(customer) ?? "";
 
 /**
  * A CSV file of these customers in the columns shown, in their order: the headings, then a line per
  * customer with the text the filters match. The name column is headed as the view calls it.
  */
-export function customerCsvRows(customers: readonly CustomerItem[], keys: readonly string[], nameTitle: string): string[][] {
+export function customerCsvRows(customers: readonly CustomerListRow[], keys: readonly string[], nameTitle: string): string[][] {
   const columns = keys.flatMap((key) => CUSTOMER_COLUMN_MAP.get(key) ?? []);
   return [
     columns.map((c) => (c.key === NAME_COLUMN_KEY ? nameTitle : c.title)),

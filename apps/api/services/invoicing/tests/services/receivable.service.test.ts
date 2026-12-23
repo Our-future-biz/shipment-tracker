@@ -329,6 +329,16 @@ describe("the list", () => {
     ]);
   });
 
+  it("says the name a renamed customer has now beside the one on the invoice", async () => {
+    repo.figures.mockResolvedValue([figures()]);
+    clients.receivableFacts.mockResolvedValue({ customers: [{ ...facts(), companyName: "Gama Holding a.s." }] });
+    const answer = await service.list(manager);
+    expect(answer.rows[0]).toMatchObject({ customer: "Gama Elektro a.s.", customerNow: "Gama Holding a.s." });
+    expect(answer.byCustomer[0]).toMatchObject({ customer: "Gama Elektro a.s.", customerNow: "Gama Holding a.s." });
+    clients.receivableFacts.mockResolvedValue({ customers: [{ ...facts(), companyName: "Gama Elektro a.s." }] });
+    expect((await service.list(manager)).rows[0]).not.toHaveProperty("customerNow");
+  });
+
   it("counts per currency, never one total, and tells mine and my customer", async () => {
     repo.figures.mockResolvedValue([
       figures({ invoice: { dueDate: "2026-08-01" } }),
@@ -471,7 +481,7 @@ describe("noting a payment (D11, D12)", () => {
   it("notes it under the version read, with its follow-up in the same transaction, then sends it", async () => {
     const answer = await service.notePayment(manager, INV, { ...pay, note: " bank 14.11. ", bankRef: " VS 31 / 2611 ", idempotencyKey: " k-1 " });
     expect(lastDecision().current).toMatchObject({ invoiceId: INV, version: 3 });
-    expect(lastDecision().event).toMatchObject({ action: "payment_noted", fromStatus: "unpaid", byUserId: "u-boss", by: "u-boss@test.cz", payload: { paidOn: "2026-11-14", amount: 100 } });
+    expect(lastDecision().event).toMatchObject({ action: "payment_noted", fromStatus: "unpaid", byUserId: "u-boss", by: "u-boss@test.cz", payload: { paidOn: "2026-11-14", amount: 100, bankRef: "VS 31 / 2611" } });
     expect(repo.insertPayment).toHaveBeenCalledWith(TX, {
       companyId: COMPANY,
       invoiceId: INV,

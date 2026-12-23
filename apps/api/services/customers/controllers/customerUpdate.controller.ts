@@ -37,6 +37,10 @@ interface CustomerUpdateRequest {
   typicalCargo?: string & MaxLen<200>;
   stability?: string & MaxLen<100>;
   riskLevel?: RiskLevelOverride;
+  /** The roles as the page showed them: changed by someone else since, a change of the roles is refused (aborted). */
+  expectedRoles?: CustomerRole[];
+  /** The credit limit as the page showed it: changed by someone else since, a new one is refused (aborted). */
+  expectedCreditLimit?: number;
 }
 
 interface CustomerUpdateResponse {
@@ -45,8 +49,9 @@ interface CustomerUpdateResponse {
 
 export const customerUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/customers/:id" },
-  async ({ id, ...patch }: CustomerUpdateRequest): Promise<CustomerUpdateResponse> => {
+  async ({ id, expectedRoles, expectedCreditLimit, ...patch }: CustomerUpdateRequest): Promise<CustomerUpdateResponse> => {
     const actor = getAuthData()!;
-    return { customer: await customerService.update(id, actor.companyID, actor.role, patch, actor.userID) };
+    const expected = { roles: expectedRoles, creditLimit: expectedCreditLimit };
+    return { customer: await customerService.update(id, actor.companyID, actor.role, patch, actor.userID, { expected }) };
   },
 );

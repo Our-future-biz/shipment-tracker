@@ -154,7 +154,7 @@ class InvoiceService {
 
   /**
    * The live entry, if this user may change or delete it (D9): never one Invoicing posted - marked so, or its number
-   * (or the new one) issued there - and a typed one only by a manager. When Invoicing can't be asked, nothing is
+   * issued there to the same customer (or the new number issued to anyone) - and a typed one only by a manager. When Invoicing can't be asked, nothing is
    * changed on a guess.
    */
   private async requireChangeable(id: string, actor: Actor, what: "changed" | "deleted", newNumber?: string): Promise<CustomerInvoiceRecord> {
@@ -162,20 +162,24 @@ class InvoiceService {
     if (!entry) throw APIError.notFound("Invoice not found");
     if (entry.source === "invoicing") throw APIError.failedPrecondition(POSTED_INVOICE_REFUSAL);
     if (!canDecideQuoteInquiry(actor.role)) throw APIError.permissionDenied(TYPED_ONLY_MANAGERS);
-    await this.refuseIssued([entry.invoiceNumber, newNumber], entry.invoiceNumber, what);
+    // Its own number: only an invoice issued to this very customer makes it Invoicing's. A number typed for one
+    // customer may be issued to another later, and the typed debt must still be marked paid or deleted.
+    await this.refuseIssued([entry.invoiceNumber], entry.invoiceNumber, what, entry.customerId);
+    if (newNumber !== undefined && newNumber !== entry.invoiceNumber) await this.refuseIssued([newNumber], entry.invoiceNumber, what);
     return entry;
   }
 
   /**
    * Refused (D9) when one of these numbers is an invoice or credit note issued in Invoicing: such an entry is posted by
-   * Invoicing, never typed or changed here. When Invoicing can't be asked, nothing is done on a guess.
+   * Invoicing, never typed or changed here. With `customerId` only one issued to that customer counts. When Invoicing
+   * can't be asked, nothing is done on a guess.
    */
-  private async refuseIssued(candidates: (string | undefined)[], label: string, what: "added" | "changed" | "deleted"): Promise<void> {
+  private async refuseIssued(candidates: (string | undefined)[], label: string, what: "added" | "changed" | "deleted", customerId?: string): Promise<void> {
     const numbers = [...new Set(candidates.filter((n): n is string => !!n && n.trim() !== ""))];
     if (!numbers.length) return;
     let issued: string[];
     try {
-      issued = (await invoicing._internalIssuedInvoiceNumbers({ numbers })).numbers;
+      issued = (await invoicing._internalIssuedInvoiceNumbers({ numbers, ...(customerId ? { customerId } : {}) })).numbers;
     } catch (err) {
       log.warn(err, `whether a customer's invoice was issued in Invoicing could not be checked; it is not ${what}`, { invoiceNumber: label });
       throw APIError.unavailable(`Could not check whether invoice ${label} was issued in Invoicing, so it was not ${what}: try again in a moment`);

@@ -25,7 +25,7 @@ describe("parseAres", () => {
       dic: "CZ27074358",
       companyName: "Example s.r.o.",
       legalForm: "112",
-      registeredAddress: "Na Příkopě, 390/3, Praha, 11000",
+      registeredAddress: "Na Příkopě 390/3, 110 00 Praha",
       city: "Praha",
       country: "CZ",
       registrationDate: "2003-05-12",
@@ -40,11 +40,11 @@ describe("parseAres", () => {
 
   it("addresses a village without streets by its part, in the registered address too (CDB#17)", () => {
     const parsed = parseAres({ sidlo: { cisloDomovni: 18, nazevObce: "Poustka", nazevCastiObce: "Ostroh", psc: 35002 } }, "26519046");
-    expect(parsed.registeredAddress).toBe("Ostroh, 18, Poustka, 35002");
+    expect(parsed.registeredAddress).toBe("Ostroh 18, 350 02 Poustka");
     expect(parsed.street).toBe("Ostroh 18");
-    // A part named as the municipality itself is not written twice.
+    // Its part named as the municipality itself: the same street as Look up shows.
     const same = parseAres({ sidlo: { cisloDomovni: 5, nazevObce: "Poustka", nazevCastiObce: "Poustka", psc: 35002 } }, "26519046");
-    expect(same.registeredAddress).toBe("5, Poustka, 35002");
+    expect(same.registeredAddress).toBe("Poustka 5, 350 02 Poustka");
     expect(same.street).toBe("Poustka 5");
   });
 

@@ -36,9 +36,9 @@ describe("parseAres", () => {
       postalCode: "170 00",
       country: "CZ",
       vatPayer: true,
-      // unchanged fields the Customer Database relies on
-      registeredAddress: "Jankovcova, 1522/53, Praha, 17000",
-      city: "Praha",
+      // the Registry card's, the same as Look up and the Addresses tab show (CD30-1061)
+      registeredAddress: "Jankovcova 1522/53, 170 00 Praha 7",
+      city: "Praha 7",
     });
   });
 
@@ -145,6 +145,30 @@ describe("calls to ARES", () => {
     const failed = expect(lookup).rejects.toMatchObject({ code: "unavailable" });
     await vi.advanceTimersByTimeAsync(8000);
     await failed;
+  });
+});
+
+describe("an ARES answer that cannot be read", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is said in words the user gets, by IČO and by name (CD30-0358)", async () => {
+    vi.stubGlobal("fetch", stalledFetch({ body: "<html>not JSON</html>" }));
+    const { aresService } = await import("../services/ares.service");
+    const said = { code: "unavailable", message: "ARES registry is not answering, try again later" };
+    await expect(aresService.lookup("27082440")).rejects.toMatchObject(said);
+    await expect(aresService.search("company-unreadable", "Alza")).rejects.toMatchObject(said);
+  });
+
+  it("is also one that is JSON but no company", async () => {
+    const { aresService } = await import("../services/ares.service");
+    const said = { code: "unavailable", message: "ARES registry is not answering, try again later" };
+    for (const body of ["null", "[]"]) {
+      vi.stubGlobal("fetch", stalledFetch({ body }));
+      await expect(aresService.lookup("27082440")).rejects.toMatchObject(said);
+      await expect(aresService.search("company-no-company", "Alza")).rejects.toMatchObject(said);
+    }
+    vi.stubGlobal("fetch", stalledFetch({ body: "{}" }));
+    await expect(aresService.lookup("27082440")).rejects.toMatchObject(said);
   });
 });
 

@@ -15,7 +15,7 @@ import { consignmentRepository } from "../repositories/consignment.repository";
 import { exceptionRepository } from "../repositories/exception.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
 import { truckingOutboxRepository, type TruckingOutboxInput } from "../repositories/truckingOutbox.repository";
-import { appendEvent } from "../repositories/event.repository";
+import { appendEvent, lastInvoicePaidEvent } from "../repositories/event.repository";
 import { truckingDocumentBucket } from "../storage/documentBucket";
 import type { TruckingHaulierInvoiceRecord, TruckingHaulierInvoiceLineRecord } from "../schemas/haulierInvoice.schema";
 import type { ClaimTargetKind } from "../schemas/avizace.schema";
@@ -454,7 +454,7 @@ function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile
     pohodaExportedAt: r.pohodaExportedAt ? r.pohodaExportedAt.toISOString() : null,
     pohodaByHand: r.pohodaExportedAt && r.pohodaByHandBy ? { by: r.pohodaByHandBy, reason: r.pohodaByHandReason ?? "" } : null,
     rejection: r.rejectedAt ? { byName: r.rejectedBy ?? "", at: r.rejectedAt.toISOString(), reason: r.rejectReason ?? "" } : null,
-    payment: r.paidOn ? { paidOn: r.paidOn, byName: r.paidBy ?? "", at: r.paidAt ? r.paidAt.toISOString() : "", bank: r.paidBankText || null } : null,
+    payment: r.paidOn ? { paidOn: r.paidOn, byName: r.paidBy ?? "", at: r.paidAt ? r.paidAt.toISOString() : "", bank: r.paidBankText || null, reason: null } : null,
     paymentTracked: paymentTracked(r, trackingSince),
     // Overdue only once approved (Council Outlay 16, F7); the day sum is the one of lib/businessDate, as in Accounts Payable.
     // ON PURPOSE not Accounts Payable's rule for its own supplier invoices (invoicing supplierInvoice.service), which
@@ -659,12 +659,15 @@ class HaulierInvoiceService {
   /** One stored invoice as `actor` is shown it now, with its haulier's profile, its claims and its credit notes. */
   private async shownOne(actor: Actor, stored: StoredInvoice): Promise<HaulierInvoice> {
     const companyId = actor.companyID;
-    const [profile, since, extras] = await Promise.all([
+    const [profile, since, extras, paidEvent] = await Promise.all([
       this.profile(companyId, stored.invoice.haulierCustomerId),
       haulierInvoiceRepository.paymentTrackingSince(),
       this.readExtras(companyId, [stored]),
+      stored.invoice.paidOn ? lastInvoicePaidEvent(companyId, stored.invoice.haulierCustomerId, stored.invoice.id) : null,
     ]);
-    return toInvoice(stored, profile, since, extras, actor);
+    const shown = toInvoice(stored, profile, since, extras, actor);
+    // The Mark paid dialog promises that the invoice keeps the reason it was paid all the same.
+    return shown.payment ? { ...shown, payment: { ...shown.payment, reason: paidEvent?.payload.reason || null } } : shown;
   }
 
   async load(companyId: string, id: string): Promise<StoredInvoice> {
@@ -2052,6 +2055,7 @@ class HaulierInvoiceService {
       currency: r.currency,
       paymentTracked: paymentTracked({ paidOn: null, approvedAt: r.approvedAt }, since),
       creditNote: r.kind === "CREDIT_NOTE",
+      creditsInvoiceId: r.creditsInvoiceId,
     }));
     return { invoices, truncated: rows.length > MAX_UNPAID };
   }

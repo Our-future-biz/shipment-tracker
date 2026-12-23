@@ -1,4 +1,3 @@
-import log from "encore.dev/log";
 import { isUuid } from "../../../lib/uuid";
 import { cnbRateRepository } from "../repositories/cnbRate.repository";
 import { jobRateRepository } from "../repositories/jobRate.repository";
@@ -18,12 +17,10 @@ import type { JobRatesReadJob, JobRatesReadResponse } from "../interfaces/jobRat
 // ČNB's fixings over the dates asked for. A job answered its stored rates needs no date's rates, so
 // its date is not read at all.
 
-/** How far back ČNB's fixings are read in one statement; a date older than that is read on its own. */
+/** How many days of ČNB's fixings are read in one statement; older dates are read in statements of their own. */
 const WINDOW_DAYS = 800;
 /** A fixing is carried over weekends and public holidays: the fixings this many days before a date hold its rate. */
 const CARRY_DAYS = 31;
-/** Dates older than the window read one by one, at most; the jobs of any more are not valued. */
-const OLD_DATES_AT_MOST = 20;
 /**
  * A currency ČNB publishes on every fixing day. Read beside the currencies asked for, so the newest fixing of
  * all is known: by it a currency ČNB stopped publishing (BGN) is told from one that is only carried over.
@@ -43,27 +40,24 @@ function dateRates(latest: Fixing[], date: string, expected: string): DateRates 
 }
 
 /**
- * ČNB's rates for each date: one read for the dates of the last two years, a read each for the few older ones.
+ * ČNB's rates for each date, however old: one read for the dates of the last two years, and one for each such stretch before.
  * With `currencies`, only theirs are read (and the one that tells a currency no longer published).
  */
 async function ratesOnDates(dates: string[], today: string, currencies: ReadonlySet<string> | null): Promise<Map<string, DateRates>> {
   const out = new Map<string, DateRates>();
   if (!dates.length) return out;
   const expected = expectedLatestFixing();
-  const floor = addDays(today, -WINDOW_DAYS);
-  const recent = dates.filter((d) => d >= floor).sort();
-  const old = dates.filter((d) => d < floor).sort().reverse();
   const only = currencies ? [...new Set([...currencies, ALWAYS_PUBLISHED])].sort() : null;
-  if (recent.length) {
+  let left = [...dates].sort();
+  while (left.length) {
+    const newest = left.at(-1)!;
+    const floor = addDays(newest < today ? newest : today, -WINDOW_DAYS);
+    const stretch = left.filter((d) => d >= floor);
+    left = left.slice(0, left.length - stretch.length);
     // From before the earliest date - and before today, whose fixing a date still ahead is valued at.
-    const from = addDays(recent[0]! < today ? recent[0]! : today, -CARRY_DAYS);
-    const rows = await (only ? cnbRateRepository.between(from, recent.at(-1)!, only) : cnbRateRepository.between(from, recent.at(-1)!));
-    for (const [date, latest] of latestFixingsOn(rows, recent)) out.set(date, dateRates(latest, date, expected));
-  }
-  if (old.length) {
-    const read = only ?? (await cnbRateRepository.currencies());
-    for (const date of old.slice(0, OLD_DATES_AT_MOST)) out.set(date, dateRates(await cnbRateRepository.latestOnOrBefore(date, read), date, expected));
-    if (old.length > OLD_DATES_AT_MOST) log.warn("job rates read: dates too old to read at once", { count: old.length - OLD_DATES_AT_MOST });
+    const from = addDays(stretch[0]! < today ? stretch[0]! : today, -CARRY_DAYS);
+    const rows = await (only ? cnbRateRepository.between(from, newest, only) : cnbRateRepository.between(from, newest));
+    for (const [date, latest] of latestFixingsOn(rows, stretch)) out.set(date, dateRates(latest, date, expected));
   }
   return out;
 }

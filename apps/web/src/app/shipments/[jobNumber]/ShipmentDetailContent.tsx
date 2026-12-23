@@ -121,6 +121,7 @@ import {
   WarningConfirm,
 } from "@/components/finance/ReleasePaymentWarning";
 import { CreditWarningLines, useCreditWarningView } from "@/components/finance/CreditWarning";
+import { GreenCreditConfirm } from "@/components/finance/GreenCreditConfirm";
 import { JobDismissedCutoffs } from "@/app/shipments/managers/_components/JobDismissedCutoffs";
 import {
   overrideReasonOk,
@@ -1102,22 +1103,15 @@ function CreditCheckRow({ label, shipment, onCommit, styleFor }: { label: string
           {credit.unbilled && <div className={HINT}>{credit.unbilled}</div>}
         </div>
       </div>
-      <WarningConfirm
+      <GreenCreditConfirm
         open={green !== null}
-        width={480}
-        title="Set Credit Check to Green?"
-        description="The customer has a credit warning."
-        confirmLabel="Set Green"
-        warnedLabel="Set Green anyway"
-        warned
+        lines={credit.lines}
         onConfirm={() => {
           if (green !== null) onCommit("creditCheck", green);
           setGreen(null);
         }}
         onClose={() => setGreen(null)}
-      >
-        <CreditWarningLines lines={credit.lines} />
-      </WarningConfirm>
+      />
     </>
   );
 }

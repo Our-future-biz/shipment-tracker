@@ -10,11 +10,10 @@ import { api, ErrCode, isAPIError } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { COUNTRY_OPTIONS } from "@/components/countryOptions";
 import { useToast } from "@/lib/toast";
-import { czechPhoneRule } from "@/lib/phone";
-import { ContactPhoneInput, isPossiblePhone } from "../[id]/_components/ContactPhoneInput";
+import { ContactPhoneInput, phoneRules } from "../[id]/_components/ContactPhoneInput";
 import { CustomerInfoRow } from "../[id]/_components/CustomerInfoRow";
 import { CONTACT_ROLES, customerRoleOptions } from "../_lib/constants";
-import { ICO_LENGTH, lookupStepOf, MIN_NAME_LENGTH, nameSearchHelpOf } from "../_lib/companyLookup";
+import { ICO_LENGTH, lookupFieldOf, lookupStepOf, MIN_NAME_LENGTH, nameSearchHelpOf } from "../_lib/companyLookup";
 import { useCanManageCustomers } from "@/lib/auth/AuthContext";
 import { NewCustomerSalesOwner } from "./NewCustomerSalesOwner";
 import { LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
@@ -298,18 +297,19 @@ export function AddCustomerModal({
       </div>
     ),
   }));
-  let nameSearchHelp: string | undefined;
+  let nameSearchError = "";
   if (nameSearch.isError && !isIco) {
     const err = nameSearch.error;
     // The server limits searches per company and refuses names ARES can't take.
     if (isAPIError(err) && err.code === ErrCode.ResourceExhausted)
-      nameSearchHelp = "Too many ARES searches just now — wait a minute and try again.";
+      nameSearchError = "Too many ARES searches just now — wait a minute and try again.";
     else if (isAPIError(err) && err.code === ErrCode.InvalidArgument)
-      nameSearchHelp = errorMessage(err, "ARES can't search for this name. Try other words or the IČO.");
-    else nameSearchHelp = errorMessage(err, "Could not search ARES. Please try again.");
+      nameSearchError = errorMessage(err, "ARES can't search for this name. Try other words or the IČO.");
+    else nameSearchError = errorMessage(err, "Could not search ARES. Please try again.");
   }
-  else if (!isIco)
-    nameSearchHelp = nameSearchHelpOf({ asked: nameAsked, name: query.trim(), searchedName: searchName, fetching: nameSearch.isFetching, results: nameResults });
+  const nameSearchHelp = isIco
+    ? undefined
+    : nameSearchHelpOf({ asked: nameAsked, name: query.trim(), searchedName: searchName, fetching: nameSearch.isFetching, results: nameResults });
 
   return (
     <Modal
@@ -387,8 +387,7 @@ export function AddCustomerModal({
             <Form.Item
               label={<RequiredLabel>Company name or IČO</RequiredLabel>}
               htmlFor={ICO_INPUT_ID}
-              validateStatus={error ? "error" : undefined}
-              help={error || nameSearchHelp}
+              {...lookupFieldOf({ lookup: error, nameSearch: nameSearchError }, nameSearchHelp)}
             >
               <div className="flex gap-2">
                 <AutoComplete
@@ -546,15 +545,7 @@ export function AddCustomerModal({
             <Form.Item
               name="phone"
               label="Phone"
-              rules={[
-                czechPhoneRule,
-                {
-                  validator: (_, value?: string) =>
-                    !value || isPossiblePhone(value)
-                      ? Promise.resolve()
-                      : Promise.reject(new Error("Enter a valid phone number")),
-                },
-              ]}
+              rules={phoneRules()}
             >
               <ContactPhoneInput defaultCountry={country} />
             </Form.Item>

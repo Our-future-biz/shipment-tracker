@@ -10,10 +10,9 @@ import { apiErrorMessage, isNotFound, publicApi } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { COUNTRY_OPTIONS } from "@/components/countryOptions";
 import { CONTACT_ROLES } from "@/app/customers/_lib/constants";
-import { ICO_LENGTH, lookupStepOf, MIN_NAME_LENGTH, nameSearchHelpOf } from "@/app/customers/_lib/companyLookup";
-import { ContactPhoneInput, isPossiblePhone } from "@/app/customers/[id]/_components/ContactPhoneInput";
+import { ICO_LENGTH, lookupFieldOf, lookupStepOf, MIN_NAME_LENGTH, nameSearchHelpOf } from "@/app/customers/_lib/companyLookup";
+import { ContactPhoneInput, phoneRules } from "@/app/customers/[id]/_components/ContactPhoneInput";
 import { CustomerInfoRow } from "@/app/customers/[id]/_components/CustomerInfoRow";
-import { czechPhoneRule } from "@/lib/phone";
 import { CARD, LABEL_TEXT, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 
 // The form a company fills in through its registration link: as Add Customer / Supplier, without what is
@@ -223,9 +222,8 @@ function Filling({ token, terms, onDone }: { token: string; terms: interfaces.Pu
   }));
   const nameHelp = isIco
     ? undefined
-    : nameSearch.isError
-      ? apiErrorMessage(nameSearch.error)
-      : nameSearchHelpOf({ asked: nameAsked, name: query.trim(), searchedName: searchName, fetching: nameSearch.isFetching, results: nameResults });
+    : nameSearchHelpOf({ asked: nameAsked, name: query.trim(), searchedName: searchName, fetching: nameSearch.isFetching, results: nameResults });
+  const nameSearchError = !isIco && nameSearch.isError ? apiErrorMessage(nameSearch.error) : "";
 
   const canConfirm = accepted && (!fromRegistry || !!preview);
 
@@ -256,7 +254,7 @@ function Filling({ token, terms, onDone }: { token: string; terms: interfaces.Pu
         {fromRegistry ? (
           <>
             <Form layout="vertical" requiredMark={false}>
-              <Form.Item label={<Label>Company name or IČO</Label>} htmlFor="registration-ico" validateStatus={lookupError ? "error" : undefined} help={lookupError || nameHelp}>
+              <Form.Item label={<Label>Company name or IČO</Label>} htmlFor="registration-ico" {...lookupFieldOf({ lookup: lookupError, nameSearch: nameSearchError }, nameHelp)}>
                 <div className="flex gap-2">
                   <AutoComplete
                     ref={queryInputRef}
@@ -367,10 +365,7 @@ function Filling({ token, terms, onDone }: { token: string; terms: interfaces.Pu
               <Form.Item
                 name="phone"
                 label="Phone"
-                rules={[
-                  czechPhoneRule,
-                  { validator: (_, value?: string) => (!value || isPossiblePhone(value) ? Promise.resolve() : Promise.reject(new Error("Enter a valid phone number"))) },
-                ]}
+                rules={phoneRules()}
               >
                 <ContactPhoneInput defaultCountry={country} />
               </Form.Item>
