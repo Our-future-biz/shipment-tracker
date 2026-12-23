@@ -47,6 +47,26 @@ describe("classifying a pre-alert's pages", () => {
     ]);
   });
 
+  it("takes the House B/L numbers a manifest lists, from a manifest page only", () => {
+    const answer = [{ page: 1, type: "MANIFEST", refs: ["H1", " H2 ", 3, "", null] }, { page: 2, type: "HBL", ref: "H1", refs: ["H9"] }, { page: 3, type: "MANIFEST", refs: "H1" }];
+    expect(classesByPage(chunk, answer).map((c) => c.houseBols)).toEqual([["H1", "H2", "3"], undefined, undefined]);
+  });
+
+  it("knows the six kinds of page however they are worded; any other is a House B/L, to be looked over", () => {
+    const kinds = ["HOUSE_BL", "Master B/L", "PACKING LIST", "Commercial Invoice", "Cargo Manifest", "cover page", "AWB"];
+    const pages = kinds.map((_, i) => ({ pageNum: i + 1, base64: "", mediaType: "application/pdf" }));
+    expect(classesByPage(pages, kinds.map((type, i) => ({ page: i + 1, type }))).map((c) => c.type)).toEqual(["HBL", "MBL", "PACKING_LIST", "INVOICE", "MANIFEST", "SKIP", "HBL"]);
+  });
+
+  it("fails a reply cut off or naming no page, instead of making a House B/L of every page", async () => {
+    create.mockResolvedValueOnce({ ...reply([{ page: 1, type: "MBL" }]), stop_reason: "max_tokens" });
+    await expect(classifyPages(chunk)).rejects.toMatchObject({ code: "unavailable" });
+    for (const answer of ["I can't sort these pages.", [], [{ type: "MBL" }]]) {
+      create.mockResolvedValueOnce(reply(answer));
+      await expect(classifyPages(chunk)).rejects.toMatchObject({ code: "unavailable" });
+    }
+  });
+
   it("reads every page as a House B/L when the reply names none of them", () => {
     const allHbl = chunk.map((p) => ({ page: p.pageNum, type: "HBL", ref: "" }));
     expect(classesByPage(chunk, null)).toEqual(allHbl);

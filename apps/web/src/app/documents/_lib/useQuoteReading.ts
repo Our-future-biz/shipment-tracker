@@ -9,6 +9,7 @@ import { invalidateQuoteLists, useSalesQuotes } from "@/hooks/useSalesQuotes";
 import { quoteProblem } from "@/app/sales/_lib/quoteProblem";
 import { asData, closedQuoteText, toSalesQuote, type SalesQuote } from "@/app/sales/_lib/salesQuote";
 import type { TargetMode } from "./extraction";
+import { readingNotes } from "./readingNotes";
 import { EMPTY_QUOTE_REVIEW, quoteAfterReading, quoteReadingPatch, quoteReviewRows, type QuoteReview } from "./quoteReading";
 import { salesQuoteKeys } from "@/hooks/salesQueryKeys";
 
@@ -33,6 +34,8 @@ export function useQuoteReading() {
   // The stored quote the review compares with and the write is based on; null for a new quote.
   const [base, setBase] = useState<interfaces.SalesQuoteItem | null>(null);
   const [review, setReview] = useState<QuoteReview>(EMPTY_QUOTE_REVIEW);
+  // What the reader left out as unclear, in words.
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
   const [written, setWritten] = useState<{ quoteNumber: string; created: boolean; count: number } | null>(null);
@@ -63,7 +66,7 @@ export function useQuoteReading() {
     }
     const next = quoteReviewRows(result.extracted, stored ? asData(stored.data) : null);
     if (next.fields.length === 0) {
-      if (!stored || (next.alreadyThere === 0 && next.notes.length === 0)) throw new Error("No request details were found in this document.");
+      if (!stored || (next.alreadyThere === 0 && next.notes.length === 0)) throw new Error(["No request details were found in this document.", ...readingNotes(result)].join(" "));
       throw new Error(
         next.notes.length > 0
           ? `Nothing to add to ${stored.quoteNumber}. ${next.notes.join(" ")}`
@@ -71,6 +74,7 @@ export function useQuoteReading() {
       );
     }
     setExtracted(result.extracted);
+    setWarnings(readingNotes(result));
     setBase(stored);
     setReview(next);
   };
@@ -153,6 +157,7 @@ export function useQuoteReading() {
     setExtracted({});
     setBase(null);
     setReview(EMPTY_QUOTE_REVIEW);
+    setWarnings([]);
     setProblem(null);
     setWritten(null);
   };
@@ -168,6 +173,7 @@ export function useQuoteReading() {
     ready: mode === "new" || (picked !== null && !closed),
     base,
     review,
+    warnings,
     problem,
     writing,
     written,

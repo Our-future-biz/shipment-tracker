@@ -26,21 +26,41 @@ class MasterJobContainerRepository extends TenantRepository<typeof masterJobCont
   }
 
   // The master job's row, locked for the transaction: its container list is rewritten by one
-  // writer at a time (two saves at once never leave every container twice).
-  private async lockMasterJob(tx: Tx, masterJobId: string, companyId: string): Promise<void> {
-    await tx
+  // writer at a time (two saves at once never leave every container twice). False when it was
+  // deleted meanwhile.
+  private async lockMasterJob(tx: Tx, masterJobId: string, companyId: string): Promise<boolean> {
+    const rows = await tx
       .select({ id: masterJobTable.id })
       .from(masterJobTable)
-      .where(and(eq(masterJobTable.id, masterJobId), eq(masterJobTable.companyId, companyId)))
+      .where(and(eq(masterJobTable.id, masterJobId), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
       .for("update");
+    return rows.length > 0;
   }
 
   // Replace-all: nothing points at these rows (the houses hold their own copies), so the list is
   // simply rewritten in the given order - in one transaction, under the master job's lock.
-  async replaceForMasterJob(masterJobId: string, companyId: string, lines: MasterJobContainerLine[]): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      await this.lockMasterJob(tx, masterJobId, companyId);
+  // `judge` sees the list as it is now, under that lock; it throws to refuse the save. False, and
+  // nothing written, when the master job was deleted meanwhile. Its containers are a change of the
+  // master job (its updatedAt): one being deleted as nobody changed it stays (deleteEmpty).
+  async replaceForMasterJob(
+    masterJobId: string,
+    companyId: string,
+    lines: MasterJobContainerLine[],
+    judge?: (now: MasterJobContainerRecord[]) => void,
+  ): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      if (!(await this.lockMasterJob(tx, masterJobId, companyId))) return false;
+      if (judge) {
+        judge(
+          await tx
+            .select()
+            .from(masterJobContainerTable)
+            .where(and(eq(masterJobContainerTable.companyId, companyId), eq(masterJobContainerTable.masterJobId, masterJobId), isNull(masterJobContainerTable.deletedAt))),
+        );
+      }
       await this.writeList(tx, masterJobId, companyId, lines);
+      await tx.update(masterJobTable).set({ updatedAt: new Date() }).where(and(eq(masterJobTable.id, masterJobId), eq(masterJobTable.companyId, companyId)));
+      return true;
     });
   }
 
@@ -50,7 +70,7 @@ class MasterJobContainerRepository extends TenantRepository<typeof masterJobCont
    */
   async unassignShipment(masterJobId: string, companyId: string, shipmentId: string, toLine: (c: MasterJobContainerRecord) => MasterJobContainerLine): Promise<void> {
     await this.db.transaction(async (tx) => {
-      await this.lockMasterJob(tx, masterJobId, companyId);
+      if (!(await this.lockMasterJob(tx, masterJobId, companyId))) return;
       const containers = await tx
         .select()
         .from(masterJobContainerTable)

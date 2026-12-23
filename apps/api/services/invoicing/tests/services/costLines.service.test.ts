@@ -8,7 +8,12 @@ vi.mock("../../services/supplierInvoice.service", () => ({ supplierInvoiceServic
 const apInvoices = vi.hoisted(() => new Map<string, { createdAt: Date; status: string; paidOn: string | null }>());
 vi.mock("../../repositories/supplierInvoice.repository", () => ({
   supplierInvoiceRepository: {
-    bookedOnOtherJobs: vi.fn(async () => []),
+    // As the database reads them: the live lines of the number, from the stand-in's own rows.
+    linesOfNumber: vi.fn(async (companyId: string, invoiceNumber: string) => {
+      const { invoiceNumberKey } = await import("../../lib/invoiceLines");
+      const { rows } = (await import("../../repositories/invoiceCost.repository")) as unknown as { rows: Record<string, unknown>[] };
+      return rows.filter((r) => r.companyId === companyId && !r.deletedAt && invoiceNumberKey(String(r.invoiceNumber)) === invoiceNumberKey(invoiceNumber)).map((r) => ({ supplierCustomerId: null, masterJobId: null, ...r }));
+    }),
     idOf: vi.fn(async () => null),
     fillFromReading: vi.fn(async () => undefined),
     sharesFollowPaid: vi.fn(async () => undefined),
@@ -38,11 +43,22 @@ vi.mock("../../repositories/invoice.repository", () => ({
 }));
 vi.mock("../../repositories/sellingCost.repository", () => ({ sellingCostRepository: {} }));
 vi.mock("../../repositories/quoteCostImport.repository", () => ({ quoteCostImportRepository: {} }));
+const TX = vi.hoisted(() => ({ tx: true }));
 const trucking = vi.hoisted(() => ({ kept: new Set<string>() }));
 vi.mock("../../repositories/truckingLines.repository", () => ({
   truckingLinesRepository: {
     hasBuyingOfCategories: async (_c: string, shipmentId: string, categories: string[]) => categories.some((c) => trucking.kept.has(`${shipmentId}|${c}`)),
-    withShipmentLock: async <T>(_c: string, _s: string, work: () => Promise<T>) => work(),
+    // One transaction: what was written in it goes when the work fails.
+    withShipmentLock: async <T>(_c: string, _s: string | string[], work: (tx: unknown) => Promise<T>) => {
+      const { rows } = (await import("../../repositories/invoiceCost.repository")) as unknown as { rows: Record<string, unknown>[] };
+      const before = rows.map((r) => ({ ...r }));
+      try {
+        return await work(TX);
+      } catch (err) {
+        rows.splice(0, rows.length, ...before);
+        throw err;
+      }
+    },
   },
 }));
 vi.mock("../../repositories/invoiceCost.repository", async () => {
@@ -106,6 +122,9 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
       async findByCategory(shipmentId: string, companyId: string, category: string) {
         return rows.find((r) => r.shipmentId === shipmentId && r.companyId === companyId && r.category === category) ?? null;
       },
+      async realCostsOfCategory(shipmentId: string, companyId: string, category: string) {
+        return rows.filter((r) => !r.deletedAt && r.shipmentId === shipmentId && r.companyId === companyId && r.category === category && r.realAmount);
+      },
       async hasQuoteRows(companyId: string, shipmentId: string) {
         return rows.some((r) => r.shipmentId === shipmentId && r.companyId === companyId && r.sourceQuoteNumber !== "");
       },
@@ -160,8 +179,9 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
 import * as costRepo from "../../repositories/invoiceCost.repository";
 import { invoicingService } from "../../services/invoicing.service";
 import { supplierInvoiceService } from "../../services/supplierInvoice.service";
+import { supplierInvoiceRepository } from "../../repositories/supplierInvoice.repository";
 
-const rows = (costRepo as unknown as { rows: { shipmentId: string; category: string; estAmount: string | null; realAmount: string | null; vendor: string; realCostAt?: Date | null }[] }).rows;
+const rows = (costRepo as unknown as { rows: { shipmentId: string; category: string; estAmount: string | null; realAmount: string | null; vendor: string; invoiceNumber: string; realCostAt?: Date | null }[] }).rows;
 
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const SHIP_A = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
@@ -286,13 +306,85 @@ describe("splitCost", () => {
     expect(rows.map((r) => r.shipmentId)).toEqual([SHIP_B]);
   });
 
-  it("keeps a real cost a shipment already has, unless told to overwrite it", async () => {
+  it("adds the part beside another invoice's cost, unless told to overwrite it", async () => {
     await invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "10.00", realCurrency: "USD", invoiceNumber: "OLD" });
     await invoicingService.upsertCost(SHIP_B, COMPANY, "ocean_freight", { realAmount: "20.00", realCurrency: "USD", invoiceNumber: "OLD" });
     const result = await split({ overwriteShipmentIds: [SHIP_B] });
-    expect(result[0]).toMatchObject({ amount: "33.34", written: false, existing: { realAmount: "10.00", realCurrency: "USD", invoiceNumber: "OLD" } });
+    expect(result[0]).toMatchObject({ amount: "33.34", written: true, beside: true, existing: { realAmount: "10.00", realCurrency: "USD", invoiceNumber: "OLD" } });
     expect(result[1]).toMatchObject({ amount: "33.33", written: true });
-    expect(rows.map((r) => r.realAmount)).toEqual(["10.00", "33.33", "33.33"]);
+    expect(rows.map((r) => [r.shipmentId, r.realAmount, r.invoiceNumber])).toEqual([[SHIP_A, "10.00", "OLD"], [SHIP_B, "33.33", "F-7"], [SHIP_A, "33.34", "F-7"], [SHIP_C, "33.33", "F-7"]]);
+  });
+
+  it("leaves out a shipment whose cost has no invoice number, as it may be the same cost, unless told to overwrite it", async () => {
+    await invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "10.00", realCurrency: "USD" });
+    expect((await split())[0]).toMatchObject({ written: false, beside: false, existing: { realAmount: "10.00" } });
+    expect(rows.filter((r) => r.shipmentId === SHIP_A).map((r) => r.realAmount)).toEqual(["10.00"]);
+  });
+
+  // The same estimate priced by 640 kg, and a real cost typed with its own quantity before (fault 2).
+  it("counts the amount posted once, whatever quantity the line was priced by, and leaves the estimate alone", async () => {
+    await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "ocean_freight", estQty: "640", estAmount: "1.80", estCurrency: "EUR", realQty: "640" });
+    await invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "1350.00", realCurrency: "EUR", invoiceNumber: "F-1" });
+    expect(rows).toEqual([expect.objectContaining({ estQty: "640", estAmount: "1.80", realQty: null, realAmount: "1350.00" })]);
+    await invoicingService.addBuyingCost(SHIP_B, COMPANY, { category: "ocean_freight", estQty: "2", estAmount: "450.00", realQty: "2" });
+    await split({ lines: [{ shipmentId: SHIP_B, weight: 1 }], total: "900.00" });
+    expect(rows[1]).toMatchObject({ estQty: "2", estAmount: "450.00", realQty: null, realAmount: "900.00" });
+  });
+
+  it("posts every part or none: a part refused or failing takes the others with it", async () => {
+    // Refused by Accounts Payable for the third shipment (its invoice is paid): nothing is written, no approval taken back.
+    const asked = vi.mocked(supplierInvoiceService.beforeLineChange);
+    asked.mockClear();
+    asked.mockImplementation(async (_actor, line) => {
+      if (line.shipmentId === SHIP_C) throw Object.assign(new Error("marked paid already"), { code: "failed_precondition" });
+    });
+    await expect(split()).rejects.toThrow(/marked paid already/);
+    asked.mockImplementation(async () => undefined);
+    expect(rows).toEqual([]);
+    expect(asked.mock.calls.every(([, , , opts]) => opts?.checkOnly === true)).toBe(true);
+    // The write itself fails for the third: the two before it, written in the same transaction, go too.
+    const repo = costRepo.invoiceCostRepository;
+    const create = repo.createForCompany.bind(repo);
+    const writers: unknown[] = [];
+    const spy = vi.spyOn(repo, "createForCompany").mockImplementation(async (companyId, values, writer) => {
+      writers.push(writer);
+      if (writers.length === 3) throw new Error("connection lost");
+      return create(companyId, values, writer);
+    });
+    await expect(split()).rejects.toThrow("connection lost");
+    spy.mockRestore();
+    expect(writers).toEqual([TX, TX, TX]);
+    expect(rows).toEqual([]);
+    // Tried again, each part is there once.
+    await split();
+    expect(rows.map((r) => r.realAmount)).toEqual(["33.34", "33.33", "33.33"]);
+  });
+
+  it("says an invoice booked already by another way, and posts it only when allowed", async () => {
+    // Read line by line first: its row is on the split's own shipment and charge.
+    await costRepo.invoiceCostRepository.createForCompany(COMPANY, { shipmentId: SHIP_A, category: "ocean_freight", realAmount: "100.00", realCurrency: "EUR", invoiceNumber: "f-7", vendor: "MSC", postedFromLines: true });
+    vi.spyOn(costRepo.invoiceCostRepository, "findByCategory").mockImplementation(async (shipmentId, _c, category) =>
+      (rows as unknown as Awaited<ReturnType<typeof costRepo.invoiceCostRepository.findByCategory>>[]).find((r) => r!.shipmentId === shipmentId && r!.category === category && !r!.postedFromLines) ?? null,
+    );
+    const asked = await split({ vendor: "MSC", dryRun: true });
+    expect(asked.map((l) => [l.existing, l.bookedElsewhere])).toEqual([[null, true], [null, true], [null, true]]);
+    await expect(split({ vendor: "MSC" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("Invoice F-7 of this supplier is booked already on one of these jobs") });
+    expect(rows).toHaveLength(1);
+    // Another supplier's invoice of the number is another invoice.
+    expect((await split({ vendor: "Maersk", dryRun: true })).every((l) => !l.bookedElsewhere)).toBe(true);
+    await split({ vendor: "MSC", allowRepeat: true });
+    expect(rows).toHaveLength(4);
+    vi.mocked(costRepo.invoiceCostRepository.findByCategory).mockRestore();
+  });
+
+  it("does not take its own parts for a second booking: posted again, they are kept or replaced", async () => {
+    await split({ vendor: "MSC" });
+    expect((await split({ vendor: "MSC", dryRun: true })).every((l) => !l.bookedElsewhere)).toBe(true);
+    await split({ vendor: "MSC", overwriteShipmentIds: [SHIP_A] });
+    expect(rows).toHaveLength(3);
+    // On another job it is one.
+    const other = await split({ vendor: "MSC", dryRun: true, lines: [{ shipmentId: SHIP_A, weight: 1 }] });
+    expect(other).toEqual([expect.objectContaining({ bookedElsewhere: true })]);
   });
 
   it("refuses what it cannot split", async () => {
@@ -300,6 +392,15 @@ describe("splitCost", () => {
     await expect(split({ total: "0" })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(split({ lines: [{ shipmentId: SHIP_A, weight: 1 }, { shipmentId: SHIP_A, weight: 1 }] })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(split({ lines: [{ shipmentId: "x", weight: 1 }] })).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+});
+
+describe("bookedSplit (the Accounts Payable record of a split invoice)", () => {
+  it("keeps the document's totals: without VAT, the VAT, and the full amount to pay", async () => {
+    vi.mocked(supplierInvoiceRepository.idOf).mockResolvedValueOnce("inv-1");
+    vi.mocked(supplierInvoiceRepository.fillFromReading).mockClear();
+    await invoicingService.bookedSplit(COMPANY, { category: "ocean_freight", total: "1000.00", currency: "EUR", invoiceNumber: "F-7", lines: [], totalNet: "1000.00", vatAmount: "210.00", totalGross: "1210.00" });
+    expect(supplierInvoiceRepository.fillFromReading).toHaveBeenCalledWith(COMPANY, "inv-1", expect.objectContaining({ totalNet: "1000.00", vatAmount: "210.00", totalGross: "1210.00", currency: "EUR" }));
   });
 });
 
@@ -538,9 +639,17 @@ describe("a billed shipment", () => {
     expect(rows.map((r) => r.realAmount)).toEqual([null, "12.00"]);
   });
 
+  it("gets another invoice's part beside its real cost, a Replace ticked before it was billed or not", async () => {
+    await invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "10.00", invoiceNumber: "OLD" });
+    billing.billed.add(SHIP_A);
+    const [line] = await invoicingService.splitCost(COMPANY, { category: "ocean_freight", total: "50.00", currency: "EUR", invoiceNumber: "F-7", lines: [{ shipmentId: SHIP_A, weight: 1 }], overwriteShipmentIds: [SHIP_A] });
+    expect(line).toMatchObject({ written: true, beside: true, billed: true });
+    expect(rows.map((r) => [r.invoiceNumber, r.realAmount])).toEqual([["OLD", "10.00"], ["F-7", "50.00"]]);
+  });
+
   it("keeps its real cost in a split, Replace or not, and says it is billed", async () => {
     await invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "10.00", invoiceNumber: "OLD" });
-    await invoicingService.upsertCost(SHIP_B, COMPANY, "ocean_freight", { realAmount: "20.00", invoiceNumber: "OLD" });
+    await invoicingService.upsertCost(SHIP_B, COMPANY, "ocean_freight", { realAmount: "20.00" });
     billing.billed.add(SHIP_B);
     billing.billed.add(SHIP_C);
     const result = await invoicingService.splitCost(COMPANY, {

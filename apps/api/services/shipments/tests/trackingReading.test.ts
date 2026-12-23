@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { containersIn, documentEffect, lastFreeDayChangeOf, readingExternalId, readingPreview } from "../lib/trackingReading";
+import { containersIn, documentEffect, lastFreeDayChangesOf, readingExternalId, readingPreview } from "../lib/trackingReading";
+import { clockOf } from "../lib/detentionClock";
 import type { ShipmentRecord } from "../schemas/shipment.schema";
 
 const shipment = {
@@ -89,11 +90,45 @@ describe("readingPreview", () => {
   });
 });
 
+describe("boxes discharged or returned on different days (DR fault 15)", () => {
+  const A = "MSCU4839205";
+  const B = "TGHU7712046";
+  const clock = (box: string, facts: { kind: string; occurredOn: string; containerNumber: string }[]) =>
+    clockOf({ containerNumber: box, freeTimeDays: 7, freeTimeFrom: "discharge", lastFreeDay: null }, facts.map((f) => ({ ...f, effect: "none" })), "2026-12-31");
+
+  it("tells what happened to the boxes a notice names of each of them, so each return stops its own clock", () => {
+    const first = preview({ Discharged: "2026-11-01", "Container Numbers": `${A}, ${B}` }, shipment, [A, B]).facts;
+    expect(first.map((f) => [f.kind, f.occurredOn, f.containerNumber])).toEqual([["discharged", "2026-11-01", A], ["discharged", "2026-11-01", B]]);
+    const back = [preview({ "Empty Returned": "2026-11-05", "Container Numbers": A }, shipment, [A, B]).facts, preview({ "Empty Returned": "2026-11-06", "Container Numbers": B }, shipment, [A, B]).facts];
+    const all = [...first, ...back.flat()];
+    expect(clock(A, all).stopDay).toBe("2026-11-05");
+    expect(clock(B, all).stopDay).toBe("2026-11-06");
+    // The box not named is still out.
+    expect(clock(B, [...first, ...back[0]!]).stopDay).toBeNull();
+  });
+
+  it("takes each box's own day where the notice gives them one by one, the shared day for the others", () => {
+    const { facts } = preview({ "Empty Returned": "2026-11-04", "Container Numbers": `${A}, ${B}`, "Container Dates": `${B} | Empty Returned | 2026-11-06` }, shipment, [A, B]);
+    expect(facts.map((f) => [f.containerNumber, f.occurredOn])).toEqual([[B, "2026-11-06"], [A, "2026-11-04"]]);
+    const boxes = [{ id: "a", containerNumber: A }, { id: "b", containerNumber: B }];
+    expect(lastFreeDayChangesOf({ "Container Dates": `${A} | Last Free Day | 2026-12-29; ${B} | Last Free Day | 2026-12-31` }, boxes)).toEqual([
+      { day: "2026-12-29", containerIds: ["a"], containerNumbers: [A], replaces: "" },
+      { day: "2026-12-31", containerIds: ["b"], containerNumbers: [B], replaces: "" },
+    ]);
+  });
+
+  it("stays a fact of the whole shipment when no box is named, under the id it always had", () => {
+    expect(preview({ Discharged: "2026-11-01" }, shipment, [A, B]).facts.map((f) => f.containerNumber)).toEqual([""]);
+    expect(readingExternalId({ kind: "discharged", occurredOn: "2026-11-01", note: "", containerNumber: "" })).toBe("document:discharged:2026-11-01:");
+    expect(readingExternalId({ kind: "discharged", occurredOn: "2026-11-01", note: "", containerNumber: A })).toBe(`document:discharged:2026-11-01::${A}`);
+  });
+});
+
 describe("the vessel a notice names", () => {
   const held = { ...shipment, vessel: "EVER GIVEN", voyage: "123E" } as ShipmentRecord;
   it("is a change while nothing has sailed", () => {
-    expect(preview({ Vessel: "EVER TEST" }, held).vesselChange).toEqual({ vessel: "EVER TEST", voyage: "123E" });
-    expect(preview({ Voyage: "9W" }, held).vesselChange).toEqual({ vessel: "EVER GIVEN", voyage: "9W" });
+    expect(preview({ Vessel: "EVER TEST" }, held).vesselChange).toEqual({ vessel: "EVER TEST", voyage: "123E", replaces: { vessel: "EVER GIVEN", voyage: "123E" } });
+    expect(preview({ Voyage: "9W" }, held).vesselChange).toEqual({ vessel: "EVER GIVEN", voyage: "9W", replaces: { vessel: "EVER GIVEN", voyage: "123E" } });
   });
   it("is no change when it is the same, or gone", () => {
     expect(preview({ Vessel: "ever given", Voyage: "123e" }, held).vesselChange).toBeNull();
@@ -118,18 +153,21 @@ describe("documentEffect", () => {
 describe("the last free day a notice states", () => {
   const boxes = [{ id: "a", containerNumber: "CSQU3054383" }, { id: "b", containerNumber: "MSKU1234565" }];
   it("goes on the boxes it names", () => {
-    expect(lastFreeDayChangeOf({ "Last Free Day": "2026-11-12", "Container Numbers": "csqu 305438-3" }, boxes)).toEqual({ day: "2026-11-12", containerIds: ["a"], containerNumbers: ["CSQU3054383"] });
+    expect(lastFreeDayChangesOf({ "Last Free Day": "2026-11-12", "Container Numbers": "csqu 305438-3" }, boxes)).toEqual([{ day: "2026-11-12", containerIds: ["a"], containerNumbers: ["CSQU3054383"], replaces: "" }]);
   });
   it("goes on all of them when it names no container at all", () => {
-    expect(lastFreeDayChangeOf({ "Last Free Day": "2026-11-12" }, boxes)?.containerIds).toEqual(["a", "b"]);
+    expect(lastFreeDayChangesOf({ "Last Free Day": "2026-11-12" }, boxes)[0]?.containerIds).toEqual(["a", "b"]);
   });
   it("is nothing for this job when it names only other boxes", () => {
-    expect(lastFreeDayChangeOf({ "Last Free Day": "2026-11-12", "Container Numbers": "ZZZU1234567" }, boxes)).toBeNull();
+    expect(lastFreeDayChangesOf({ "Last Free Day": "2026-11-12", "Container Numbers": "ZZZU1234567" }, boxes)).toEqual([]);
   });
   it("is nothing without a day or a box, or when it is the day they have", () => {
-    expect(lastFreeDayChangeOf({}, boxes)).toBeNull();
-    expect(lastFreeDayChangeOf({ "Last Free Day": "soon" }, boxes)).toBeNull();
-    expect(lastFreeDayChangeOf({ "Last Free Day": "2026-11-12" }, [])).toBeNull();
-    expect(lastFreeDayChangeOf({ "Last Free Day": "2026-11-12" }, [{ id: "a", containerNumber: "CSQU3054383", lastFreeDay: "2026-11-12" }])).toBeNull();
+    expect(lastFreeDayChangesOf({}, boxes)).toEqual([]);
+    expect(lastFreeDayChangesOf({ "Last Free Day": "soon" }, boxes)).toEqual([]);
+    // Boxes that had different days are told apart, each with the day it replaces.
+    const held = [{ ...boxes[0]!, lastFreeDay: "2026-11-10" }, boxes[1]!];
+    expect(lastFreeDayChangesOf({ "Last Free Day": "2026-11-12" }, held).map((c) => [c.replaces, c.containerIds])).toEqual([["2026-11-10", ["a"]], ["", ["b"]]]);
+    expect(lastFreeDayChangesOf({ "Last Free Day": "2026-11-12" }, [])).toEqual([]);
+    expect(lastFreeDayChangesOf({ "Last Free Day": "2026-11-12" }, [{ id: "a", containerNumber: "CSQU3054383", lastFreeDay: "2026-11-12" }])).toEqual([]);
   });
 });

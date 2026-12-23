@@ -8,7 +8,7 @@ export const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6";
 
 // One attempt of a request waits for the model to read what it is sent (a minute) and then to
 // write as much as its reply may hold at a slow 40 tokens a second (25 ms a token): about 4.5
-// minutes for an 8,192-token reading, 2 for a page classification of 2,048. It is tried once more,
+// minutes for a reading or a page classification of 8,192 tokens. It is tried once more,
 // not the SDK's default of 10 minutes tried three times - a pre-alert's classification alone is up
 // to 25 requests in a row, and the person who uploaded it is waiting.
 const READ_MS = 60_000;

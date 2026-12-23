@@ -19,6 +19,7 @@ const invoice = (over: Partial<PayableInvoice> = {}): PayableInvoice => ({
   bookedOn: "2026-11-03",
   paidNotBefore: "2026-11-03",
   amounts: [{ currency: "EUR", amount: 12500 }],
+  payable: (over.amounts ?? [{ currency: "EUR", amount: 12500 }]).map((a) => ({ ...a, withVat: false })),
   totalNet: null,
   vatAmount: null,
   totalGross: null,

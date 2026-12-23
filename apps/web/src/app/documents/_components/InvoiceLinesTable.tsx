@@ -25,20 +25,22 @@ interface Props {
   matches: LineMatch[];
   shipments: BlShipment[];
   currency: string;
-  /** the invoice's total as read */
+  /** the invoice's total without VAT */
   total: number;
+  /** lines still have VAT in them (linesIncludeVat): nothing is posted until they are corrected */
+  withVat?: boolean;
   /** a credit note deducts: a line that would add buying is marked (see creditLinesAbove0) */
   creditNote?: boolean;
   onLine: (index: number, patch: Partial<InvoiceLineDraft>) => void;
 }
 
 // An invoice's lines, each with the shipment it goes to. A line whose B/L is a shipment's goes there;
-// any other goes to the split, marked amber, and a person may send it to one shipment instead. Only a
-// shipment that isn't cancelled is offered: the server posts nothing to a cancelled one.
-export function InvoiceLinesTable({ lines, matches, shipments, currency, total, creditNote = false, onLine }: Props) {
+// any other goes to the split, marked amber, and a person may send it to one shipment instead,
+// a cancelled one too (it may have late costs), named as cancelled.
+export function InvoiceLinesTable({ lines, matches, shipments, currency, total, withVat = false, creditNote = false, onLine }: Props) {
   const targets = [
     { value: SPLIT_TARGET, label: "Split over the ticked shipments" },
-    ...shipments.filter((s) => !s.cancelled).map((s) => ({ value: s.shipmentId, label: s.jobNumber })),
+    ...shipments.map((s) => ({ value: s.shipmentId, label: s.cancelled ? `${s.jobNumber} (cancelled)` : s.jobNumber })),
   ];
   const totals = linesTotals(lines, currency);
   const lineCents = totals.get(currency) ?? 0;
@@ -152,7 +154,18 @@ export function InvoiceLinesTable({ lines, matches, shipments, currency, total, 
           </tfoot>
         </table>
       </div>
-      {off && <Alert className="mt-2" type="warning" showIcon message={`The lines come to ${money(lineCents, currency)}, the invoice says ${money(Math.round(total * 100), currency)}. Check the amounts before posting.`} />}
+      {off && (
+        <Alert
+          className="mt-2"
+          type={withVat ? "error" : "warning"}
+          showIcon
+          message={
+            withVat
+              ? `Some lines include VAT: they come to ${money(lineCents, currency)}, the invoice without VAT is ${money(Math.round(total * 100), currency)}. Write each line's amount without VAT.`
+              : `The lines come to ${money(lineCents, currency)}, the invoice says ${money(Math.round(total * 100), currency)}. Check the amounts before posting.`
+          }
+        />
+      )}
     </div>
   );
 }

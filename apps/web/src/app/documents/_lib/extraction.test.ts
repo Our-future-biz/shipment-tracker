@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseCreatePayload, containerNumbersOnFile, containersAfterReading, currencyOptions, currencyProblem, customerNamed, fieldName, keepsPartyLink, keptPartyDetails, mblContainers, mblDefaultTicks, mblToMasterJobUpdate, normalizeExtracted, partyLinks, readCurrency, sealNote, sealsOf, sealsOnFileThatDiffer, withMblSeals, type ShipmentPartyDetails } from "./extraction";
+import { baseCreatePayload, bookingToMasterJobUpdate, containerNumbersOnFile, containersAfterReading, currencyOptions, currencyProblem, customerNamed, fieldName, keepsPartyLink, keptPartyDetails, mblContainers, mblDefaultTicks, mblToMasterJobUpdate, normalizeExtracted, partyLinks, readCurrency, sealNote, sealsOf, sealsOnFileThatDiffer, withMblSeals, type ShipmentPartyDetails } from "./extraction";
 
 const acme = { id: "k1", companyName: "Acme Logistics s.r.o." };
 const zelezny = { id: "k2", companyName: "Železný a syn" };
@@ -260,7 +260,23 @@ describe("an invoice's currency", () => {
 
 describe("the shipment a reading creates", () => {
   it("has whoever creates it as its Handled By, by e-mail in lower case (mock test 6008)", () => {
-    expect(baseCreatePayload(" Jan.Novak@Firma.cz ").personInCharge).toBe("jan.novak@firma.cz");
-    expect(baseCreatePayload(undefined).personInCharge).toBe("");
+    expect(baseCreatePayload(" Jan.Novak@Firma.cz ", "").personInCharge).toBe("jan.novak@firma.cz");
+    expect(baseCreatePayload(undefined, "").personInCharge).toBe("");
+  });
+
+  it("travels as the document says, and is no sea freight by default (DR30, fault 24)", () => {
+    expect(baseCreatePayload("a@b.cz", "Air Freight").freightMode).toBe("Air Freight");
+    expect(baseCreatePayload("a@b.cz", "").freightMode).toBe("");
+  });
+});
+
+describe("a booking's closing with its hour (DR30, fault 27)", () => {
+  it("is written as a day and an hour, and an old hour never stays beside a new day", () => {
+    expect(bookingToMasterJobUpdate({ "VGM Closing": "2026-11-20 12:00", "SI Closing": "2026-11-19" })).toEqual({
+      vgmClosing: "2026-11-20",
+      vgmClosingTime: "12:00",
+      siClosing: "2026-11-19",
+      siClosingTime: "",
+    });
   });
 });

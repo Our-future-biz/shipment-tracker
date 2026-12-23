@@ -64,3 +64,10 @@ describe("a reading's containers and packages on a quote", () => {
     ]);
   });
 });
+
+describe("a weight whose dot may group thousands", () => {
+  it("is not guessed (DR30, fault 12)", () => {
+    expect(packagesFromText("4 x Pallets, 12.500 kg each")).toBeUndefined();
+    expect(packagesFromText("4 x Pallets, 12.5 kg each")).toBeDefined();
+  });
+});

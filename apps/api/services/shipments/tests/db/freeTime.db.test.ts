@@ -69,8 +69,11 @@ describe("free time", () => {
   it("takes a notice's last free day", async () => {
     const s = await newJob();
     const preview = await trackingService.previewReading(s.id, s.companyId, { "Last Free Day": "2026-11-15", "Container Numbers": "CSQU3054383" }, NOW);
-    expect(preview.lastFreeDayChange).toEqual({ day: "2026-11-15", containerIds: [s.box.id], containerNumbers: ["CSQU3054383"] });
-    await trackingService.keepReading(s.id, s.actor, { facts: [], lastFreeDay: { day: "2026-11-15", containerIds: [s.box.id] } }, NOW);
+    expect(preview.lastFreeDayChanges).toEqual([{ day: "2026-11-15", containerIds: [s.box.id], containerNumbers: ["CSQU3054383"], replaces: "" }]);
+    const keep = (day: string, replaces: string) => trackingService.keepReading(s.id, s.actor, { facts: [], lastFreeDays: [{ day, containerIds: [s.box.id], replaces }] }, NOW);
+    await keep("2026-11-15", "");
+    // Another notice, shown before that one was kept: it does not take its place unseen.
+    await expect(keep("2026-11-18", "")).rejects.toMatchObject({ code: "aborted" });
     const tracking = await trackingService.get(s.id, s.actor, NOW);
     expect(tracking.containerClocks).toMatchObject([{ lastFreeDayStated: "2026-11-15", lastFreeDay: "2026-11-15", state: "running", daysLeft: 5 }]);
   });

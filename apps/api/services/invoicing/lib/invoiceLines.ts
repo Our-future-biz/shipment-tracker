@@ -75,9 +75,10 @@ export function invoiceLineProblem(line: InvoicePostLine): string | null {
 
 /**
  * The lines of an invoice for a master job, placed on its shipments as the server has them, or why
- * one can't be. Each shipment a line goes to must be a live, not cancelled, shipment of the master
+ * one can't be. Each shipment a line goes to must be a live shipment of the master
  * job. A line placed by its B/L must name that shipment's House B/L; one a person sent to a shipment
- * only has to stay within the master job. A shared line is weighed here, by the master job's own
+ * only has to stay within the master job. A cancelled shipment still takes its costs (owner's decision,
+ * 23 Dec 2026: the page warns, nothing is refused). A shared line is weighed here, by the master job's own
  * W/M or equally, whatever weights the browser sent.
  */
 export function onMasterJob(
@@ -90,7 +91,6 @@ export function onMasterJob(
   const houseFor = (label: string, shipmentId: string): InvoiceHouse | string => {
     const house = byId.get(shipmentId);
     if (!house) return `${label}: that shipment is not on this master job`;
-    if (house.cancelled) return `${label}: ${house.jobNumber} is cancelled, so nothing is posted to it`;
     return house;
   };
   const placed: InvoicePostLine[] = [];
@@ -125,12 +125,31 @@ export function onMasterJob(
   return { lines: placed };
 }
 
+const CREDIT_NOTE_TEXT = /^\s*credit note/i;
+
 /** A buying row's description on a credit note, which the row must say as well as its minus. */
 function creditDescription(items: string[]): string {
   const text = items.join(", ");
   if (!text) return "Credit note";
-  return /^credit note/i.test(text) ? text : `Credit note: ${text}`;
+  return CREDIT_NOTE_TEXT.test(text) ? text : `Credit note: ${text}`;
 }
+
+/** An invoice's row: a deduction the invoice prints as "Credit note …" is worded so it is not taken for a credit note's row. */
+function invoiceDescription(items: string[], cents: number): string {
+  const text = items.join(", ");
+  return cents < 0 && CREDIT_NOTE_TEXT.test(text) ? `Deduction: ${text}` : text;
+}
+
+/** Whether a buying row was posted from a credit note read line by line: a minus that says so (creditDescription). */
+export const isCreditNoteRow = (row: { postedFromLines: boolean; realAmount: string | null; description: string }): boolean =>
+  row.postedFromLines && Number(row.realAmount ?? 0) < 0 && CREDIT_NOTE_TEXT.test(row.description);
+
+/**
+ * Whether a row of the same number is one the document now read would repeat: a credit note may carry its invoice's
+ * number, and the two are different documents. A credit note repeats a minus; an invoice anything but a credit note's row.
+ */
+export const isSameDocument = (row: { postedFromLines: boolean; realAmount: string | null; description: string }, creditNote: boolean): boolean =>
+  creditNote ? Number(row.realAmount ?? 0) < 0 : !isCreditNoteRow(row);
 
 /**
  * The rows the lines come to, in the order the shipments and charges first appear. A shared line
@@ -161,13 +180,14 @@ export function invoiceRows(lines: InvoicePostLine[], opts: { creditNote?: boole
   }
   return [...rows.values()]
     .filter((r) => r.cents !== 0)
-    .map((r) => ({ shipmentId: r.shipmentId, category: r.category, amount: (r.cents / 100).toFixed(2), currency: r.currency, description: opts.creditNote ? creditDescription(r.items) : r.items.join(", ") }));
+    .map((r) => ({ shipmentId: r.shipmentId, category: r.category, amount: (r.cents / 100).toFixed(2), currency: r.currency, description: opts.creditNote ? creditDescription(r.items) : invoiceDescription(r.items, r.cents) }));
 }
 
 /**
  * Why these rows can't be posted, or null: there are none (the lines cancel out), one is more than an
  * amount can hold, or - on a credit note, which deducts - one comes to more than 0. A charge printed
- * among a credit note's credits is fine while its row stays a deduction.
+ * among a credit note's credits is fine while its row stays a deduction. An invoice that comes to a minus
+ * in all is a credit note read as an invoice: it is posted as one, never as a negative invoice.
  */
 export function invoiceRowsProblem(rows: readonly InvoicePostRow[], opts: { creditNote?: boolean } = {}): string | null {
   if (!rows.length) return "The lines come to nothing: there is no buying row to post";
@@ -175,6 +195,14 @@ export function invoiceRowsProblem(rows: readonly InvoicePostRow[], opts: { cred
   if (big) return `${chargeLabel(big.category)}: ${big.amount} ${big.currency} is more than an amount can hold`;
   const plus = opts.creditNote ? rows.find((r) => centsOf(r.amount) > 0) : undefined;
   if (plus) return `A credit note deducts: ${chargeLabel(plus.category)} would come to +${plus.amount} ${plus.currency} on a shipment`;
+  if (!opts.creditNote) {
+    const totals = new Map<string, number>();
+    for (const r of rows) totals.set(r.currency, (totals.get(r.currency) ?? 0) + centsOf(r.amount));
+    const minus = [...totals].find(([, cents]) => cents < 0);
+    if (minus && ![...totals.values()].some((cents) => cents > 0)) {
+      return `This comes to ${(minus[1] / 100).toFixed(2)} ${minus[0]}, so it is a credit note: turn Credit Note on to post it`;
+    }
+  }
   return null;
 }
 

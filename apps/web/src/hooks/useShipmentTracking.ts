@@ -109,11 +109,23 @@ export function useMasterJobTracking(masterJobId: string, enabled = true) {
   });
 }
 
+/** A notice as read (`extracted`), in the shipment's terms, and what in it a person must look at. */
+export type ReadNotice = TrackingReadingPreview & { extracted: Record<string, string>; warnings: string[] };
+
 /** What was read from a notice, in the shipment's terms. Nothing is kept yet. */
-export const readTrackingNotice = async (shipmentId: string, source: { text: string } | { fileBase64: string; fileName: string }): Promise<TrackingReadingPreview> => {
-  const read = "text" in source ? await api.extraction.extractText({ text: source.text, destination: "tracking" }) : await api.extraction.extractTracking(source);
-  return api.shipments.trackingReadingPreview(shipmentId, { extracted: read.extracted });
+export const readTrackingNotice = async (shipmentId: string, source: { text: string } | { fileBase64: string; fileName: string }): Promise<ReadNotice> => {
+  const { extracted, warnings } = "text" in source ? await api.extraction.extractText({ text: source.text, destination: "tracking" }) : await api.extraction.extractTracking(source);
+  return { ...(await api.shipments.trackingReadingPreview(shipmentId, { extracted })), extracted, warnings: (warnings ?? []).map((w) => w.text) };
 };
+
+/** The same notice beside the shipment as it is now, without reading it again (each reading is a paid AI call). */
+export const noticeAsNow = async (shipmentId: string, read: ReadNotice): Promise<ReadNotice> => ({
+  ...read,
+  ...(await api.shipments.trackingReadingPreview(shipmentId, { extracted: read.extracted })),
+});
+
+/** A fact as it is kept, with the day the person was shown it replaces: another one by now refuses the keeping. */
+export const factToKeep = ({ kind, occurredOn, place, vessel, note, containerNumber, replaces }: TrackingReadFact) => ({ kind, occurredOn, place, vessel, note, containerNumber, replaces });
 
 /**
  * What people do with the shipment's events. An event can set a date and tick a task, so those are
@@ -148,17 +160,22 @@ export function useTrackingActions(shipmentId: string) {
     }),
     /** Says nothing on failure: the dialog that records stays open and shows why. */
     record: useMutation({ mutationFn: (input: RecordEventInput) => api.shipments.trackingEventRecord(shipmentId, input), onSettled }),
-    confirm: useMutation({ mutationFn: (eventId: string) => api.shipments.trackingEventConfirm(shipmentId, eventId), onSettled, onError }),
+    /** `replaces`: the other day the shipment has now, once the person agreed to replace it. */
+    confirm: useMutation({
+      mutationFn: ({ eventId, replaces }: { eventId: string; replaces?: string }) => api.shipments.trackingEventConfirm(shipmentId, eventId, { replaces }),
+      onSettled,
+      onError,
+    }),
     dismiss: useMutation({ mutationFn: (eventId: string) => api.shipments.trackingEventDismiss(shipmentId, eventId), onSettled, onError }),
     resolve: useMutation({ mutationFn: (eventId: string) => api.shipments.trackingEventResolve(shipmentId, eventId), onSettled, onError }),
     /** Says nothing on failure: the dialog stays open and shows why. */
     keepReading: useMutation({
-      mutationFn: (input: { facts: TrackingReadFact[]; file?: { fileName: string; fileType: string; contentBase64: string }; vesselChange?: interfaces.TrackingVesselChange; lastFreeDay?: { day: string; containerIds: string[] } }) =>
+      mutationFn: (input: { facts: TrackingReadFact[]; file?: { fileName: string; fileType: string; contentBase64: string }; vesselChange?: interfaces.TrackingVesselChange; lastFreeDays?: { day: string; containerIds: string[]; replaces: string }[] }) =>
         api.shipments.trackingReadingKeep(shipmentId, {
-          facts: input.facts.map((f) => ({ kind: f.kind, occurredOn: f.occurredOn, place: f.place, vessel: f.vessel, note: f.note })),
+          facts: input.facts.map(factToKeep),
           file: input.file,
           vesselChange: input.vesselChange,
-          lastFreeDay: input.lastFreeDay,
+          lastFreeDays: input.lastFreeDays,
         }),
       // The notice's file goes into Documents as a Carrier notice.
       onSettled: () => {

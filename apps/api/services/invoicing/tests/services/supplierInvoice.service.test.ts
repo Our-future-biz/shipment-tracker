@@ -537,13 +537,21 @@ describe("setDetails", () => {
   it("lets anyone change the details of an invoice waiting for approval, as on the document", async () => {
     await service.setDetails(clerk, INV, 3, { issueDate: "2026-11-01", dueDate: " ", totalNet: "1000.50", currency: " eur ", kind: "credit_note" });
     const { values, event } = lastDecision();
-    expect(values).toEqual({ issueDate: "2026-11-01", dueDate: null, totalNet: "1000.50", currency: "EUR", kind: "credit_note" });
+    expect(values).toEqual({ issueDate: "2026-11-01", dueDate: null, totalNet: "1000.50", currency: "EUR", kind: "credit_note", numberKey: "FV-1 CREDIT" });
     expect(event).toMatchObject({
       action: "details_changed",
       fromStatus: "booked",
       byUserId: "u-clerk",
       payload: { issueDate: { from: null, to: "2026-11-01" }, dueDate: { from: null, to: null }, totalNet: { from: null, to: "1000.50" }, currency: { from: "EUR", to: "EUR" }, kind: { from: "invoice", to: "credit_note" } },
     });
+  });
+
+  it("keeps a credit note turned back into an invoice under the invoice's number, unless there is one already", async () => {
+    repo.byId.mockResolvedValue(header({ kind: "credit_note", numberKey: "FV-1 CREDIT" }));
+    await service.setDetails(clerk, INV, 3, { kind: "invoice" });
+    expect(lastDecision().values).toEqual({ kind: "invoice", numberKey: "FV-1" });
+    repo.decide.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }));
+    await expect(service.setDetails(clerk, INV, 3, { kind: "invoice" })).rejects.toMatchObject({ code: "failed_precondition", message: "This supplier has an invoice with the number FV-1 already" });
   });
 
   it("lets only a manager change an approved invoice; nobody a paid or refused one", async () => {
@@ -556,6 +564,17 @@ describe("setDetails", () => {
     repo.byId.mockResolvedValue(header({ status: "refused" }));
     await expect(service.setDetails(manager, INV, 3, { dueDate: "2026-12-01" })).rejects.toMatchObject({ code: "failed_precondition" });
     expect(repo.decide).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends an approved invoice back to be approved when what is owed changes, not for a date or the same figures", async () => {
+    repo.byId.mockResolvedValue(header({ status: "approved", totalNet: "1000.00", vatAmount: "210.00", totalGross: "1210.00", currency: "EUR" }));
+    await service.setDetails(manager, INV, 3, { totalGross: "12100" });
+    expect(lastDecision()).toMatchObject({ values: { totalGross: "12100", status: "booked", decidedByUserId: null, decidedBy: "", decidedAt: null }, event: { action: "details_changed", fromStatus: "approved", toStatus: "booked" } });
+    await service.setDetails(manager, INV, 3, { kind: "credit_note" });
+    expect(lastDecision().values).toMatchObject({ kind: "credit_note", status: "booked" });
+    await service.setDetails(manager, INV, 3, { totalNet: "1000", totalGross: "1210.0", currency: "eur", dueDate: "2026-12-01" });
+    expect(lastDecision().values).not.toHaveProperty("status");
+    expect(lastDecision().event).toMatchObject({ toStatus: "approved" });
   });
 
   it("refuses a day that is no date, an amount that is no number, and a currency that is not 3 letters", async () => {
@@ -737,6 +756,23 @@ describe("beforeLineChange", () => {
     expect(repo.decide).not.toHaveBeenCalled();
   });
 
+  it("asks about the credit note of the number for a credit note's row, never the invoice beside it", async () => {
+    repo.idOf.mockImplementation((async (_c: string, _k: string, _n: string, kind: string) => (kind === "invoice" ? INV : null)) as never);
+    repo.byId.mockResolvedValue(header({ status: "approved", paidOn: "2026-11-10" }));
+    const fresh = { supplierInvoiceId: null, shipmentId: SHIP_A } as Parameters<typeof service.beforeLineChange>[1];
+    await service.beforeLineChange(actor, fresh, { invoiceNumber: "FV-1", vendor: "MSC" }, { creditNote: true });
+    expect(repo.byId).not.toHaveBeenCalled();
+    await expect(service.beforeLineChange(actor, fresh, { invoiceNumber: "FV-1", vendor: "MSC" })).rejects.toMatchObject({ message: expect.stringMatching(/marked paid already/) });
+  });
+
+  it("only checks when asked to: an approval is not taken back", async () => {
+    repo.byId.mockResolvedValue(header({ status: "approved" }));
+    await service.beforeLineChange(actor, line(), { realAmount: "1200" }, { checkOnly: true });
+    expect(repo.decide).not.toHaveBeenCalled();
+    await service.beforeLineChange(actor, line(), { realAmount: "1200" });
+    expect(repo.decide).toHaveBeenCalledTimes(1);
+  });
+
   // A master job's line names its supplier by text: once its invoice is linked, a new line of it joins it there.
   describe("a new line of a master job whose invoice is linked to a supplier", () => {
     const masterLine = { supplierInvoiceId: null, masterJobId: "mj1" } as Parameters<typeof service.beforeLineChange>[1];
@@ -746,7 +782,7 @@ describe("beforeLineChange", () => {
       repo.idOfMasterSibling.mockResolvedValue(INV);
       repo.byId.mockResolvedValue(header({ status: "approved", paidOn: "2026-11-10" }));
       await expect(service.beforeLineChange(actor, masterLine, values)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/marked paid already/) });
-      expect(repo.idOfMasterSibling).toHaveBeenCalledWith(COMPANY, "mj1", "MSC", "FV1");
+      expect(repo.idOfMasterSibling).toHaveBeenCalledWith(COMPANY, "mj1", "MSC", "FV1", "invoice");
       expect(repo.idOf).not.toHaveBeenCalled();
     });
 
@@ -759,7 +795,7 @@ describe("beforeLineChange", () => {
 
     it("goes by its supplier text when no sibling's invoice is linked", async () => {
       await service.beforeLineChange(actor, masterLine, values);
-      expect(repo.idOf).toHaveBeenCalledWith(COMPANY, "n:msc", "FV1");
+      expect(repo.idOf).toHaveBeenCalledWith(COMPANY, "n:msc", "FV1", "invoice");
     });
   });
 });
@@ -837,6 +873,14 @@ describe("payables (the page)", () => {
     expect(row(H(2)).arrivedAfterBilling).toBe(true);
     // A refused invoice has no lines on the job any more.
     expect(row(H(3)).arrivedAfterBilling).toBe(false);
+  });
+
+  it("owes and totals the document's full amount, while the jobs keep their cost without VAT", async () => {
+    repo.list.mockResolvedValue([header({ id: H(1), status: "approved", dueDate: "2026-11-10", totalNet: "1000.00", vatAmount: "210.00", totalGross: "1210.00" })]);
+    const page = await service.payables(manager);
+    expect(page.invoices[0]).toMatchObject({ amounts: [{ currency: "EUR", amount: 1000 }], payable: [{ currency: "EUR", amount: 1210, withVat: true }], totalNet: "1000.00", totalGross: "1210.00" });
+    expect(page.totals.toPay).toEqual([{ currency: "EUR", amount: 1210 }]);
+    expect(page.totals.overdue).toEqual([{ currency: "EUR", amount: 1210 }]);
   });
 
   it("gathers older lines first, then counts and totals per currency what is to pay, overdue and expected", async () => {

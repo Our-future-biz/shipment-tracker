@@ -13,6 +13,7 @@ import {
   TICK_EVENTS,
   TRACKING_KINDS,
   TRUCKING_STAMP_KINDS,
+  czDay,
   effectChanges,
   effectOf,
   isDepartmentKind,
@@ -21,14 +22,17 @@ import {
   isTruckingJob,
   lastEventOf,
   recordRefusal,
+  replacedBy,
+  setsWord,
   type TrackingKind,
   type TrackingSource,
 } from "../lib/trackingEvents";
 import { buildTracking, TRACKING_AUDIT_FIELDS } from "../lib/trackingTimeline";
 import { CLOCK_EVENT_KINDS, FREE_TIME_FROM, clockApplies, clockOf } from "../lib/detentionClock";
-import { documentEffect, lastFreeDayChangeOf, readingExternalId, readingPreview } from "../lib/trackingReading";
+import { documentEffect, heldBy, lastFreeDayChangesOf, readingExternalId, readingPreview } from "../lib/trackingReading";
 import type { ContainerRecord } from "../schemas/container.schema";
 import { DETAILS_REFUSAL } from "../lib/shipmentEditRule";
+import { changedRefusal } from "../lib/writtenValues";
 import { userNames } from "../../../lib/userNames";
 import { withSuperadminNames } from "../../../lib/superadminNames";
 import { containerRepository } from "../repositories/container.repository";
@@ -68,6 +72,10 @@ export interface KeptFact {
   place?: string;
   vessel?: string;
   note?: string;
+  /** The box it is about; "" or left out for the shipment as a whole. */
+  containerNumber?: string;
+  /** The day on the shipment it takes the place of, as the person was shown it ("" for none): another one by now refuses the keeping. */
+  replaces?: string;
 }
 
 /** The document itself, to file on the shipment. */
@@ -81,8 +89,8 @@ export interface KeptReading {
   facts: KeptFact[];
   file?: KeptFile;
   vesselChange?: TrackingVesselChange;
-  /** The last free day a notice states, for the boxes chosen. */
-  lastFreeDay?: { day: string; containerIds: string[] };
+  /** The last free days a notice states, each for the boxes chosen; `replaces`: the day they had, as the person was shown it. */
+  lastFreeDays?: { day: string; containerIds: string[]; replaces?: string }[];
 }
 
 export interface FreeTimeInput {
@@ -251,16 +259,17 @@ class TrackingService {
     const [containers, events] = await Promise.all([containerRepository.listByShipmentId(shipmentId, companyId), shipmentTrackingEventRepository.listByShipmentId(shipmentId, companyId, TRACKING_EVENTS_LIMIT)]);
     const keptIds = new Set(events.filter((e) => e.source === "document").map((e) => e.externalId));
     const preview = readingPreview(extracted, shipment, containers.map((c) => c.containerNumber).filter(Boolean), keptIds, businessDay(now));
-    return { ...preview, lastFreeDayChange: clockApplies(shipment) ? lastFreeDayChangeOf(extracted, containers.filter((c) => c.containerNumber)) : null };
+    return { ...preview, lastFreeDayChanges: clockApplies(shipment) ? lastFreeDayChangesOf(extracted, containers.filter((c) => c.containerNumber)) : [] };
   }
 
   /**
    * Keeps what a person chose of a read document: a source like any other, so ATA and ATD wait as
    * proposals and the rest goes by the rule. Reading the same document again adds nothing. All of
    * it is checked before anything is written (the writes go through the normal updates, each in
-   * its own turn, so they can't share one transaction).
+   * its own turn, so they can't share one transaction). What it would replace is what the person was
+   * shown: a value a colleague saved meanwhile refuses it all.
    */
-  async keepReading(shipmentId: string, actor: TrackingActor, { facts, file, vesselChange, lastFreeDay }: KeptReading, now = new Date()): Promise<void> {
+  async keepReading(shipmentId: string, actor: TrackingActor, { facts, file, vesselChange, lastFreeDays = [] }: KeptReading, now = new Date()): Promise<void> {
     const companyId = actor.companyID;
     const shipment = await this.requireShipment(shipmentId, companyId);
     if (!(await shipmentService.mayChangeDetails(shipment, actor.userID, actor.role))) throw APIError.permissionDenied(DETAILS_REFUSAL);
@@ -270,12 +279,20 @@ class TrackingService {
       const refusal = recordRefusal({ kind: fact.kind, occurredOn: fact.occurredOn, note: fact.note ?? "" }, shipment, today);
       if (refusal) throw APIError.invalidArgument(refusal);
     }
-    if (lastFreeDay) {
-      if (!isRealYmd(lastFreeDay.day)) throw APIError.invalidArgument("The last free day must be a day as YYYY-MM-DD");
-      if (!clockApplies(shipment)) throw APIError.failedPrecondition("Only an import by sea or rail runs a free time clock");
-    }
-    const freeTimeBoxes = lastFreeDay ? await this.chosenBoxes(shipmentId, companyId, lastFreeDay.containerIds) : [];
+    if (lastFreeDays.some((l) => !isRealYmd(l.day))) throw APIError.invalidArgument("The last free day must be a day as YYYY-MM-DD");
+    if (lastFreeDays.length > 0 && !clockApplies(shipment)) throw APIError.failedPrecondition("Only an import by sea or rail runs a free time clock");
+    const freeTimeBoxes: { day: string; boxes: ContainerRecord[] }[] = [];
+    for (const l of lastFreeDays) freeTimeBoxes.push({ day: l.day, boxes: await this.chosenBoxes(shipmentId, companyId, l.containerIds) });
     const effects = facts.map((fact) => documentEffect(fact.kind as TrackingKind, shipment, fact.occurredOn));
+    const other = (saw: string | undefined, now: string | null | undefined) => saw !== undefined && saw.trim() !== (now ?? "").trim();
+    if (
+      facts.some((fact, i) => effects[i]!.mode === "apply" && other(fact.replaces, heldBy(shipment, effects[i]!.field))) ||
+      other(vesselChange?.replaces?.vessel, shipment.vessel) ||
+      other(vesselChange?.replaces?.voyage, shipment.voyage) ||
+      lastFreeDays.some((l, i) => freeTimeBoxes[i]!.boxes.some((box) => other(l.replaces, box.lastFreeDay)))
+    ) {
+      throw APIError.aborted(changedRefusal(shipment.jobNumber));
+    }
     // Vessel and voyage are a source's to set only while the actual departure is empty (D3).
     const setsVessel = !!vesselChange && !shipment.actualDeparture;
     // What goes on the master job goes on every house: held to all of their rules before anything is written.
@@ -283,25 +300,28 @@ class TrackingService {
     if (shipment.masterJobId && onMaster) await masterJobService.assertMayChangeEveryHouse(shipment.masterJobId, companyId, this.editorOf(actor));
 
     if (setsVessel) {
-      if (shipment.masterJobId) await masterJobService.update(shipment.masterJobId, companyId, { ...vesselChange }, actor.userID, this.editorOf(actor));
-      else await shipmentService.update(shipmentId, companyId, { ...vesselChange }, actor.userID, actor.role);
+      const { vessel, voyage } = vesselChange;
+      if (shipment.masterJobId) await masterJobService.update(shipment.masterJobId, companyId, { vessel, voyage }, actor.userID, this.editorOf(actor));
+      else await shipmentService.update(shipmentId, companyId, { vessel, voyage }, actor.userID, actor.role, undefined, undefined, { expected: { vessel: shipment.vessel, voyage: shipment.voyage } });
     }
-    if (lastFreeDay) await this.writeFreeTime(shipmentId, actor, freeTimeBoxes, { lastFreeDay: lastFreeDay.day });
+    for (const l of freeTimeBoxes) await this.writeFreeTime(shipmentId, actor, l.boxes, { lastFreeDay: l.day });
     for (const [i, fact] of facts.entries()) {
       const kind = fact.kind as TrackingKind;
       const note = (fact.note ?? "").trim();
+      const containerNumber = normalizeContainerNumber(fact.containerNumber ?? "");
       const effect = effects[i]!;
-      if (effect.mode === "apply" && effectChanges(effect, shipment)) await this.applyField(shipment, effect.field, effect.value, actor);
+      if (effect.mode === "apply" && effectChanges(effect, shipment)) await this.applyField(shipment, effect.field, effect.value, actor, heldBy(shipment, effect.field));
       const details = {
         place: (fact.place ?? "").trim(),
         vessel: (fact.vessel ?? "").trim(),
+        containerNumber,
         note,
         source: "document" as TrackingSource,
         recordedById: actor.userID,
         effect: effect.mode === "apply" ? ("applied" as const) : effect.mode === "propose" ? ("proposed" as const) : ("none" as const),
         effectField: effect.field,
         effectValue: effect.value,
-        externalId: readingExternalId({ kind, occurredOn: fact.occurredOn, note }),
+        externalId: readingExternalId({ kind, occurredOn: fact.occurredOn, note, containerNumber }),
       };
       const same = effect.mode === "apply" ? await shipmentTrackingEventRepository.findSameDay(shipmentId, companyId, kind, fact.occurredOn) : null;
       if (same && isBareFact(same)) await shipmentTrackingEventRepository.change(same.id, companyId, details);
@@ -427,14 +447,21 @@ class TrackingService {
    * is taken first, only while the date still waits, so of a confirm and a dismiss (or two confirms)
    * at the same moment one wins and the other is told it was already decided; it is given back when
    * the shipment can't take the date (the edit rule, the invoice lock, the master job's houses).
+   * A day the shipment has already is never replaced unseen (two notices with different days): it is
+   * replaced only when the person was shown it, and `replaces` is that day.
    */
-  async confirm(shipmentId: string, eventId: string, actor: TrackingActor): Promise<void> {
+  async confirm(shipmentId: string, eventId: string, actor: TrackingActor, replaces?: string): Promise<void> {
     const { shipment, event } = await this.proposal(shipmentId, eventId, actor);
     const kind = event.kind as TrackingKind;
     const day = event.effectValue ?? event.occurredOn;
+    const held = replacedBy(event, shipment);
+    if (held && held !== replaces) {
+      const what = setsWord(event.effectField);
+      throw APIError.failedPrecondition(`The ${what} is already ${czDay(held)}. Confirming would put ${czDay(day)} in its place: look at both days and confirm again`);
+    }
     await this.decide(event.id, actor, "applied");
     try {
-      if (shipment[event.effectField as keyof ShipmentRecord] !== day) await this.applyField(shipment, event.effectField, day, actor);
+      if (shipment[event.effectField as keyof ShipmentRecord] !== day) await this.applyField(shipment, event.effectField, day, actor, held ?? "");
     } catch (err) {
       await shipmentTrackingEventRepository
         .reopenProposal(event.id, actor.companyID, actor.userID)
@@ -527,13 +554,17 @@ class TrackingService {
   // Never Warehouse Released: gate out is not a fact a person records here (lib/trackingEvents: no group, no field),
   // so the prepayment stop and its manager's reason stay with the shipment's Warehouse Released field and Stock →
   // release to truck, where the reason can be given. A strike only clears a date, which the stop never holds up.
-  private async applyField(shipment: ShipmentRecord, field: string, day: string | null, actor: TrackingActor): Promise<void> {
+  // `replaces`: the day it takes the place of ("" for none), as the person saw it - another one by now refuses the
+  // write on the shipment. On a master job it was compared with the house's day just before.
+  private async applyField(shipment: ShipmentRecord, field: string, day: string | null, actor: TrackingActor, replaces?: string): Promise<void> {
     const value = field === "customsStatus" ? CUSTOMS_CLEARED : (day ?? "");
     if (shipment.masterJobId && SYNCED_WITH_MASTER.has(field)) {
       await masterJobService.update(shipment.masterJobId, actor.companyID, { [field]: value }, actor.userID, this.editorOf(actor));
       return;
     }
-    await shipmentService.update(shipment.id, actor.companyID, { [field]: value } as ShipmentUpdateData, actor.userID, actor.role);
+    const data = { [field]: value } as ShipmentUpdateData;
+    if (replaces !== undefined) await shipmentService.update(shipment.id, actor.companyID, data, actor.userID, actor.role, undefined, undefined, { expected: { [field]: replaces } });
+    else await shipmentService.update(shipment.id, actor.companyID, data, actor.userID, actor.role);
   }
 
   private editorOf(actor: TrackingActor): MasterJobEditor {

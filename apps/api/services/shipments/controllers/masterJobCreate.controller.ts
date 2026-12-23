@@ -3,8 +3,14 @@ import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { masterJobService } from "../services/masterJob.service";
 import type { MasterJobItem } from "../interfaces/interfaces";
+import type { MasterJobFields } from "./masterJobUpdate.controller";
 
-interface MasterJobCreateRequest {
+/**
+ * The fields the new master job starts with may be sent along, checked as a save's before it is made: a
+ * refused one leaves no master job behind. When the Master B/L's own master job is answered (reused: true)
+ * none of them is written: save them onto it with masterJobUpdate.
+ */
+interface MasterJobCreateRequest extends MasterJobFields {
   /**
    * The Master B/L the master job is for (a pre-alert's reading): when a live master job of the
    * company has it already (letters and digits compared, any case), that one is answered instead of
@@ -18,6 +24,8 @@ interface MasterJobCreateRequest {
    * read with a Master B/L.
    */
   fromShipmentIds?: string[] & MaxLen<500>;
+  /** The values were read off a document: a blank one is left out. */
+  fromReading?: boolean;
 }
 
 interface MasterJobCreateResponse {
@@ -32,6 +40,7 @@ export const masterJobCreate = api(
   { expose: true, auth: true, method: "POST", path: "/master-jobs" },
   async (req: MasterJobCreateRequest): Promise<MasterJobCreateResponse> => {
     const auth = getAuthData()!;
-    return masterJobService.createForMasterBol(auth.companyID, req.masterBolNumber ?? "", auth.userID, req.fromShipmentIds ?? []);
+    const { masterBolNumber, fromShipmentIds, fromReading, ...fields } = req;
+    return masterJobService.createForMasterBol(auth.companyID, masterBolNumber ?? "", auth.userID, fromShipmentIds ?? [], { fields, fromReading });
   },
 );

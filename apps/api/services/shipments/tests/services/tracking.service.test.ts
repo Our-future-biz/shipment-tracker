@@ -305,7 +305,7 @@ describe("a proposed date", () => {
   it("reaches the shipment only when confirmed, through the normal update - the decision taken first, while it waits", async () => {
     events.getLive.mockResolvedValue(proposal);
     await trackingService.confirm("s1", "e1", ACTOR);
-    expect(service.update).toHaveBeenCalledWith("s1", "c1", { actualArrival: "2026-11-05" }, "u1", "user");
+    expect(service.update).toHaveBeenCalledWith("s1", "c1", { actualArrival: "2026-11-05" }, "u1", "user", undefined, undefined, { expected: { actualArrival: "" } });
     expect(events.decideProposal).toHaveBeenCalledWith("e1", "c1", expect.objectContaining({ effect: "applied", decidedById: "u1" }));
     expect(events.decideProposal.mock.invocationCallOrder[0]).toBeLessThan(service.update.mock.invocationCallOrder[0]!);
     expect(events.reopenProposal).not.toHaveBeenCalled();
@@ -317,6 +317,19 @@ describe("a proposed date", () => {
     await expect(trackingService.confirm("s1", "e1", ACTOR)).rejects.toThrow("credit the invoice first");
     expect(events.reopenProposal).toHaveBeenCalledWith("e1", "c1", "u1");
     expect(events.resolveOpen).not.toHaveBeenCalled();
+  });
+
+  it("never replaces another day unseen: refused, and still waiting, until the day it replaces is confirmed too (DR fault 29)", async () => {
+    shipments.getByIdForCompany.mockResolvedValue({ ...shipment, actualArrival: "2026-11-04" });
+    events.getLive.mockResolvedValue(proposal);
+    for (const seen of [undefined, "2026-11-03"]) {
+      await expect(trackingService.confirm("s1", "e1", ACTOR, seen)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("The ATA is already 04.11.2026. Confirming would put 05.11.2026 in its place") });
+    }
+    expect(events.decideProposal).not.toHaveBeenCalled();
+    expect(service.update).not.toHaveBeenCalled();
+    await trackingService.confirm("s1", "e1", ACTOR, "2026-11-04");
+    // Held to the day the person saw, in the write itself too.
+    expect(service.update).toHaveBeenCalledWith("s1", "c1", { actualArrival: "2026-11-05" }, "u1", "user", undefined, undefined, { expected: { actualArrival: "2026-11-04" } });
   });
 
   it("is refused as already decided when another confirm or dismiss got there first, and writes nothing", async () => {
@@ -461,7 +474,7 @@ describe("a read document", () => {
   it("moves the ETA while there is no ATA, and writes down where the move came from", async () => {
     events.findSameDay.mockResolvedValue({ id: "bare", note: "", place: "", containerNumber: "", occurredAt: null });
     await keep([{ kind: "eta_changed", occurredOn: "2026-12-20", note: "From a document" }]);
-    expect(service.update).toHaveBeenCalledWith("s1", "c1", { estimatedArrival: "2026-12-20" }, "u1", "user");
+    expect(service.update).toHaveBeenCalledWith("s1", "c1", { estimatedArrival: "2026-12-20" }, "u1", "user", undefined, undefined, { expected: { estimatedArrival: "2026-12-09" } });
     expect(events.change).toHaveBeenCalledWith("bare", "c1", expect.objectContaining({ source: "document", note: "From a document", effect: "applied" }));
     expect(events.addOnce).not.toHaveBeenCalled();
   });
@@ -481,7 +494,7 @@ describe("a read document", () => {
   it("sets the vessel while nothing has sailed, on the master job when there is one", async () => {
     const vesselChange = { vessel: "EVER TEST", voyage: "123E" };
     await keep([], { vesselChange });
-    expect(service.update).toHaveBeenCalledWith("s1", "c1", vesselChange, "u1", "user");
+    expect(service.update).toHaveBeenCalledWith("s1", "c1", vesselChange, "u1", "user", undefined, undefined, { expected: { vessel: undefined, voyage: undefined } });
     expect(masterJobs.assertMayChangeEveryHouse).not.toHaveBeenCalled();
     service.update.mockClear();
     shipments.getByIdForCompany.mockResolvedValue({ ...shipment, masterJobId: "m1" });
@@ -490,11 +503,28 @@ describe("a read document", () => {
     expect(service.update).not.toHaveBeenCalled();
   });
 
+  it("writes nothing over a day, a vessel or a last free day a colleague saved since the person was shown it", async () => {
+    shipments.getByIdForCompany.mockResolvedValue({ ...shipment, vessel: "EVER GIVEN", voyage: "9W", estimatedArrival: "2026-12-30" });
+    containers.listByShipmentId.mockResolvedValue([{ id: "a", containerNumber: "CSQU3054383", freeTimeDays: null, freeTimeFrom: "discharge", lastFreeDay: "2026-11-25" }]);
+    const eta = (replaces: string) => ({ kind: "eta_changed", occurredOn: "2026-12-28", note: "From a document", replaces });
+    const vessel = (was: string) => ({ vesselChange: { vessel: "EVER TEST", voyage: "9W", replaces: { vessel: was, voyage: "9W" } } });
+    const lastFree = (replaces: string) => ({ lastFreeDays: [{ day: "2026-11-20", containerIds: ["a"], replaces }] });
+    for (const seenBefore of [() => keep([eta("2026-12-20")]), () => keep([eta("")]), () => keep([], vessel("")), () => keep([], lastFree(""))]) {
+      await expect(seenBefore()).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("was changed meanwhile, so nothing was saved") });
+    }
+    expect(service.update).not.toHaveBeenCalled();
+    expect(containers.setFreeTime).not.toHaveBeenCalled();
+    dbTx.transaction.mockImplementation(async (run: (tx: object) => unknown) => run({}));
+    await keep([eta("2026-12-30")], { ...vessel("EVER GIVEN"), ...lastFree("2026-11-25") });
+    expect(service.update).toHaveBeenCalledTimes(2);
+    expect(containers.setFreeTime).toHaveBeenCalledTimes(1);
+  });
+
   it("writes nothing when the master job's houses aren't all the person's, checked before the first write", async () => {
     shipments.getByIdForCompany.mockResolvedValue({ ...shipment, masterJobId: "m1" });
     containers.listByShipmentId.mockResolvedValue([{ id: "a", containerNumber: "CSQU3054383", freeTimeDays: null, freeTimeFrom: "discharge", lastFreeDay: null }]);
     masterJobs.assertMayChangeEveryHouse.mockRejectedValueOnce(APIError.permissionDenied("CZ2"));
-    await expect(keep([{ kind: "note", occurredOn: "2026-11-05", note: "Fine" }, { kind: "eta_changed", occurredOn: "2026-12-20", note: "From a document" }], { lastFreeDay: { day: "2026-11-20", containerIds: ["a"] } })).rejects.toThrow("CZ2");
+    await expect(keep([{ kind: "note", occurredOn: "2026-11-05", note: "Fine" }, { kind: "eta_changed", occurredOn: "2026-12-20", note: "From a document" }], { lastFreeDays: [{ day: "2026-11-20", containerIds: ["a"] }] })).rejects.toThrow("CZ2");
     expect(masterJobs.assertMayChangeEveryHouse).toHaveBeenCalledWith("m1", "c1", EDITOR);
     expect(containers.setFreeTime).not.toHaveBeenCalled();
     expect(events.addOnce).not.toHaveBeenCalled();
@@ -504,10 +534,10 @@ describe("a read document", () => {
   it("refuses a last free day that is no day, on a job with no clock or on another job's box, before writing the vessel", async () => {
     const vesselChange = { vessel: "EVER TEST", voyage: "123E" };
     containers.listByShipmentId.mockResolvedValue([{ id: "a", containerNumber: "CSQU3054383", freeTimeDays: null, freeTimeFrom: "discharge", lastFreeDay: null }]);
-    await expect(keep([], { vesselChange, lastFreeDay: { day: "2026-02-31", containerIds: ["a"] } })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("last free day") });
-    await expect(keep([], { vesselChange, lastFreeDay: { day: "2026-11-20", containerIds: ["x"] } })).rejects.toThrow("own containers");
+    await expect(keep([], { vesselChange, lastFreeDays: [{ day: "2026-02-31", containerIds: ["a"] }] })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("last free day") });
+    await expect(keep([], { vesselChange, lastFreeDays: [{ day: "2026-11-20", containerIds: ["x"] }] })).rejects.toThrow("own containers");
     shipments.getByIdForCompany.mockResolvedValue({ ...shipment, freightMode: "Air Freight" });
-    await expect(keep([], { vesselChange, lastFreeDay: { day: "2026-11-20", containerIds: ["a"] } })).rejects.toThrow("sea or rail");
+    await expect(keep([], { vesselChange, lastFreeDays: [{ day: "2026-11-20", containerIds: ["a"] }] })).rejects.toThrow("sea or rail");
     expect(service.update).not.toHaveBeenCalled();
     expect(containers.setFreeTime).not.toHaveBeenCalled();
   });

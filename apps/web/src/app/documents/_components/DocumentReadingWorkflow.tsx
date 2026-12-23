@@ -31,18 +31,22 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { useShipments, getFieldValue, type ShipmentItem } from "@/hooks/useShipments";
 import { ShipmentPicker } from "@/app/sales/quote/[ref]/_components/CopyFromModal";
 import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
+import { masterJobDocumentsKey } from "@/hooks/useMasterJobDocuments";
 import { invoicingKey } from "@/hooks/useInvoicing";
 import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
 import type { SupplierValue } from "@/components/SupplierPicker";
 import { DOCUMENT_TYPES, isReviewedDocumentType, supplierInvoiceType } from "@/lib/documentTypes";
 import { chargeLabel, chargeOptions, toChargeCode } from "@/lib/chargeCodes";
-import { useCreateMasterJob, useMasterJobs, useUpdateMasterJob } from "@/hooks/useMasterJobs";
+import { useShipment } from "@/hooks/useShipment";
+import { useCreateMasterJob, useDeleteMasterJob, useMasterJobs, useUpdateMasterJob, type MasterJobItem } from "@/hooks/useMasterJobs";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { AppCard } from "@/components/AppCard";
 import { Pill } from "@/components/Pill";
 import { PreviewButton } from "@/components/PreviewButton";
 import { SectionCard } from "@/components/SectionCard";
 import { BTN, BTN_PRIMARY, CARD, CARD_BAR, CARD_ICON, CARD_TITLE, HINT, LABEL_TEXT, LINK, REF } from "@/styles/ui";
+import { ReviewCheckAlerts } from "./ReviewCheckAlerts";
+import { ReadingNotes } from "./ReadingNotes";
 import { FieldReviewTable } from "./FieldReviewTable";
 import { HouseBolMatchCard } from "./HouseBolMatchCard";
 import { readHouseBlFigures } from "@/components/warehouse/houseBlFigures";
@@ -70,7 +74,6 @@ import {
   baseCreatePayload,
   bookingExistingValue,
   bookingToMasterJobUpdate,
-  invalidBookingDates,
   buildFields,
   withBookingEquipment,
   containerNumbersOnFile,
@@ -114,10 +117,13 @@ import {
 import { useQuoteReading } from "../_lib/useQuoteReading";
 import { documentNumber, numberedFileName, savedDocumentName, suggestedDocumentType } from "../_lib/savedDocument";
 import { mergeReads } from "../_lib/mergeReads";
+import { readingNotes } from "../_lib/readingNotes";
+import { changedSinceReview, checkReview, isWritten, listsSeen, mblDoubts, valuesSeen } from "../_lib/reviewCheck";
 import { readEachFile, readFileProblem } from "../_lib/fileReads";
-import { createAndWrite, type ShipmentProgress } from "../_lib/resumeShipment";
 import {
   houseRefusedAsMade,
+  changedMblLabels,
+  masterJobGone,
   housesMadeAlready,
   housesMasterBolShown,
   housesMblFiled,
@@ -127,11 +133,11 @@ import {
   otherHousesMbls,
   type MadeAlready,
 } from "../_lib/preAlertMadeAlready";
-import { missingWm, splitLines, type SplitMethod } from "../_lib/masterInvoice";
+import { missingWm, splitAddsToOwnPart, splitLines, splitPosts, type SplitMethod } from "../_lib/masterInvoice";
 import { MasterInvoiceShipments, type MasterInvoiceShipment } from "./MasterInvoiceShipments";
 import { InvoiceLinesPreview, InvoiceLinesTable } from "./InvoiceLinesTable";
 import { InvoiceHeaderFields } from "./InvoiceHeaderFields";
-import { anyToSplit, creditAmount, creditLines, invoiceDocumentDetails, invoiceLinesInvalid, invoicePostLines, lineAmount, matchLine, namesBls, type BlShipment, type InvoiceLineDraft } from "../_lib/invoiceLines";
+import { anyToSplit, blsOfOthers, creditAmount, creditLines, invoiceDocumentDetails, invoiceLinesInvalid, invoicePostLines, lineAmount, linesIncludeVat, looksLikeCreditNote, matchLine, netProblem, namesBls, type BlShipment, type InvoiceLineDraft } from "../_lib/invoiceLines";
 import { shipmentFreight } from "@/lib/freightTons";
 import { apInvoiceHref } from "@/lib/accountsPayable";
 import { masterJobModeOf } from "@/app/master-jobs/_lib/masterJobWords";
@@ -162,12 +168,6 @@ const DESTINATION_HINT: Record<Destination, string> = {
   customs: "Read the MRN Number, Shipper, Consignee, Total Weight and Container Numbers from a customs declaration into one shipment.",
 };
 
-function fieldsToLabelValues(fields: ExtractedField[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const f of fields) if (f.approved && f.extractedValue) out[f.column] = f.extractedValue;
-  return out;
-}
-
 function recordToFields(record: Record<string, string>): ExtractedField[] {
   return Object.entries(record).map(([column, extractedValue]) => ({
     column,
@@ -194,6 +194,29 @@ function shipmentValueFor(target: ShipmentItem, label: string, values: Record<st
   const apiField = SHIPMENT_FIELD_MAP[label];
   return apiField ? existingShipmentValue(target, apiField) : "";
 }
+
+// What a shipment holds for a field of a customs document.
+function customsValueFor(target: ShipmentItem, label: string): string {
+  if (label === "MRN Number") return target.mrn || "";
+  if (label === "Container Number") return containerNumbersOnFile(target.containers ?? []).join(", ");
+  return existingShipmentValue(target, SHIPMENT_FIELD_MAP[label] ?? "");
+}
+
+// A record picked earlier, as it is now; as it was picked when it can't be asked for (the write asks again).
+const shipmentNow = async (picked: ShipmentItem): Promise<ShipmentItem> => {
+  try {
+    return (await api.shipments.shipmentGet(picked.id)).shipment;
+  } catch {
+    return picked;
+  }
+};
+const masterJobNow = async (picked: interfaces.MasterJobItem): Promise<interfaces.MasterJobItem> => {
+  try {
+    return (await api.shipments.masterJobGet(picked.id)).masterJob;
+  } catch {
+    return picked;
+  }
+};
 
 // The company's live shipment that has this House B/L already (null: none), or why it could not be asked: the
 // read only says so, Write holds (houseBolOnWrite; review of system-23).
@@ -283,8 +306,6 @@ export function DocumentReadingWorkflow() {
   // The shipments picked as targets, as the server search found them: any of the company's, not
   // only the newest the cached list holds.
   const [targetShipment, setTargetShipment] = useState<ShipmentItem | null>(null);
-  // The shipment "Create new shipment" made: a retry after a failed write writes to it, not to another new one.
-  const createdShipment = useRef<ShipmentProgress<ShipmentItem> | null>(null);
   // "Create new shipment": the live shipment that has the House B/L read already, with the House B/L it was
   // found for. Shown until the user approves it (the read is written into it) or creates a new job anyway, and
   // only while the review holds that House B/L (review of system-23); nothing is written before.
@@ -319,13 +340,19 @@ export function DocumentReadingWorkflow() {
   const [invoiceTarget, setInvoiceTarget] = useState<"shipment" | "masterjob">("shipment");
   // A credit note is read and placed like an invoice, but always as new rows with a minus: chosen before it is read.
   const [invoiceCreditNote, setInvoiceCreditNote] = useState(false);
+  // The document on screen, read as an invoice, was said to be a credit note: it alone, not the ones read after it.
+  const [switchedToCreditNote, setSwitchedToCreditNote] = useState(false);
+  const creditNote = destination === "invoicing" && (invoiceCreditNote || switchedToCreditNote);
   const [invoiceMcz, setInvoiceMcz] = useState("");
-  const [invoiceUnticked, setInvoiceUnticked] = useState<Set<string>>(new Set());
+  // The shipments whose tick is not the one they start with: all start ticked but the cancelled ones.
+  const [invoiceFlipped, setInvoiceFlipped] = useState<Set<string>>(new Set());
   const [splitMethod, setSplitMethod] = useState<SplitMethod | null>(null);
   const [splitOverwrite, setSplitOverwrite] = useState<Set<string>>(new Set());
   const [splitPreview, setSplitPreview] = useState<interfaces.CostSplitResultLine[] | null>(null);
   const [splitError, setSplitError] = useState("");
   const [splitSaving, setSplitSaving] = useState(false);
+  // Counts the refused posts: what each shipment gets is asked again after one, as it may have changed.
+  const [refusedPosts, setRefusedPosts] = useState(0);
   // What a post came to; supplierInvoiceId is its Accounts Payable record, docFiled whether the PDF is kept there.
   const [splitDone, setSplitDone] = useState<{
     written: string[];
@@ -337,7 +364,8 @@ export function DocumentReadingWorkflow() {
   // The invoice's charge rows, when it lists them: naming a B/L, it is sorted by them (invoiceLines).
   const [invoiceLines, setInvoiceLines] = useState<InvoiceLineDraft[]>([]);
   const [linesPreview, setLinesPreview] = useState<interfaces.InvoiceLinesRow[] | null>(null);
-  const [allowRepeat, setAllowRepeat] = useState(false);
+  // What the user said to post although it is booked already (repeatKey); "" for nothing.
+  const [allowedRepeat, setAllowedRepeat] = useState("");
   // The supplier the invoice is booked for, picked from the Customer Database (Council Outlay 9, D13); its
   // name is invoiceData.vendor. null until picked: each new read starts without one.
   const [invoiceSupplierId, setInvoiceSupplierId] = useState<string | null>(null);
@@ -354,12 +382,6 @@ export function DocumentReadingWorkflow() {
   // taken from the houses it was made with or found by, kept for the summary (review of system-22: worked out
   // again at the end from every house loaded, a later batch naming another B/L dropped it).
   const [batchJob, setBatchJob] = useState<{ id: string; mczNumber: string; housesMbl?: string } | null>(null);
-  // The shipment made from each House B/L of the batch (by its place in the batch) until it is
-  // linked: a retry after a failed write or link carries on with it instead of creating another
-  // shipment, which would be left behind with a job number used.
-  const houseShipments = useRef(new Map<number, { current: ShipmentProgress<ShipmentItem> | null }>());
-  // The master job a booking save created, so a retry after a failed save reuses it.
-  const [bookingCreated, setBookingCreated] = useState<{ id: string; mczNumber: string } | null>(null);
   const [bookingSaving, setBookingSaving] = useState(false);
   const [pipelineSessionId, setPipelineSessionId] = useState("");
   const [pipelineStep, setPipelineStep] = useState<PipelineStep>("idle");
@@ -373,6 +395,17 @@ export function DocumentReadingWorkflow() {
   // with the batch's first shipment.
   const [mblTicked, setMblTicked] = useState<Record<string, boolean>>({});
   const [mblFiled, setMblFiled] = useState(false);
+  // Its details somebody changed on the master job meanwhile: unticked, and said on the summary while they stay so.
+  const [mblChanged, setMblChanged] = useState<string[]>([]);
+  // What of the pre-alert was not read: files left out, House B/Ls that gave nothing or are only on the manifest.
+  const [skippedFiles, setSkippedFiles] = useState<interfaces.SkippedFile[]>([]);
+  const [missingHouses, setMissingHouses] = useState<string[]>([]);
+  const [unreadHouses, setUnreadHouses] = useState<string[]>([]);
+  const [mblNotes, setMblNotes] = useState<string[]>([]);
+  // What each House B/L's reading left out, in the order of the shipments.
+  const [houseNotes, setHouseNotes] = useState<string[][]>([]);
+  // Containers of a Master B/L filed alone that a Full Load master job does not take: said on the summary.
+  const [mblContainersLeft, setMblContainersLeft] = useState("");
   // No Master B/L number read: the one the houses agree on is shown ticked, and filed only while it stays so (mock test run F3, m1).
   const [housesMblTicked, setHousesMblTicked] = useState(true);
   const [masterShipments, setMasterShipments] = useState<Record<string, string>[]>([]);
@@ -393,6 +426,8 @@ export function DocumentReadingWorkflow() {
   const [hblBatchIndex, setHblBatchIndex] = useState(0);
   const [hblTotalBatches, setHblTotalBatches] = useState(0);
   const [hblLoading, setHblLoading] = useState(false);
+  // Why the next batch could not be loaded: it is asked for again only when the user says so (each try may be paid AI reading).
+  const [batchError, setBatchError] = useState<string | null>(null);
   const [waitingForBatch, setWaitingForBatch] = useState(false);
   // The Master B/L could not be read (not: the pre-alert has none): said, with a retry.
   const [mblReadError, setMblReadError] = useState<string | null>(null);
@@ -406,6 +441,7 @@ export function DocumentReadingWorkflow() {
   const invoiceTargetShipmentId = invoiceShipment?.id ?? "";
   const { masterJobs } = useMasterJobs();
   const createMasterJob = useCreateMasterJob();
+  const deleteMasterJob = useDeleteMasterJob();
   const updateMasterJob = useUpdateMasterJob();
   const masterJobMczs = useMemo(() => masterJobs.map((m) => m.mczNumber), [masterJobs]);
   const newMcz = useMemo(() => nextMczNumber(shipments, masterJobMczs), [shipments, masterJobMczs]);
@@ -417,6 +453,7 @@ export function DocumentReadingWorkflow() {
       : batchJob
         ? masterJobs.find((m) => m.id === batchJob.id)
         : undefined;
+  const batchJobShown = masterMode === "existing" ? currentMasterJob : batchJob;
   const activeMcz = masterMode === "existing" ? masterMczExisting : (currentMasterJob?.mczNumber ?? batchJob?.mczNumber ?? newMcz);
   // A new master job's number is only a preview until the server has created it.
   const mczShown = masterMode === "new" && !batchJob ? `${newMcz} (will be assigned)` : activeMcz;
@@ -438,9 +475,12 @@ export function DocumentReadingWorkflow() {
   const laterHousesMbls = otherHousesMbls(housesMblInUse, masterShipments);
   // A new master job, by its Master B/L: the master job that has it already is the one filed to. One taken
   // from the houses is kept with it, for the summary.
+  // The master job made here with nothing on it yet (dropEmptyJob).
+  const madeEmpty = useRef<{ id: string; unchangedSince: string } | null>(null);
   const newBatchJob = async () => {
     const masterBolNumber = masterBolToFile(mblInfo, mblTicked, firstHouses, housesMblTicked);
-    const { masterJob } = await createMasterJob.mutateAsync({ masterBolNumber: masterBolNumber || undefined });
+    const { masterJob, reused } = await createMasterJob.mutateAsync({ masterBolNumber: masterBolNumber || undefined });
+    madeEmpty.current = reused ? null : { id: masterJob.id, unchangedSince: masterJob.updatedAt };
     const job = { id: masterJob.id, mczNumber: masterJob.mczNumber, housesMbl: housesMblFiled(mblInfo, masterBolNumber) || undefined };
     setBatchJob(job);
     return job;
@@ -456,7 +496,19 @@ export function DocumentReadingWorkflow() {
   // fields keeping the shipment's values (review of system-23).
   const targetHouseBol = destination === "shipment" && shipmentMode === "existing" ? targetShipment?.houseBolNumber : undefined;
   const shownFields = useMemo(() => reviewedFields(fields, targetHouseBol), [fields, targetHouseBol]);
-  const approvedCount = fields.filter((f) => f.approved).length;
+  const approvedCount = fields.filter(isWritten).length;
+  // What the reading on screen left out or could not read.
+  const [notes, setNotes] = useState<string[]>([]);
+  // A Master B/L detail that can't be filed as read is said and not filed; one asked about is filed once ticked.
+  const doubts = useMemo(() => (mblInfo ? mblDoubts(mblInfo) : {}), [mblInfo]);
+  // The approved values as they are written, checked before anything is created: what must be corrected is said on the review.
+  const review = useMemo(() => checkReview(destination === "masterjob" ? masterFields : fields), [destination, masterFields, fields]);
+  const [confirmedValues, setConfirmedValues] = useState("");
+  const toConfirm = review.toConfirm.join(" ");
+  const reviewHolds = review.problems.length > 0 || (!!toConfirm && confirmedValues !== toConfirm);
+  const reviewAlerts = (
+    <ReviewCheckAlerts review={review} confirmed={confirmedValues === toConfirm} onConfirm={(on) => setConfirmedValues(on ? toConfirm : "")} />
+  );
   const conflictCount = shownFields.filter((f) => f.hasConflict).length;
   const differCount = fields.filter((f) => f.choices).length;
 
@@ -465,35 +517,40 @@ export function DocumentReadingWorkflow() {
   const { shipments: mczShipments } = useShipments({ masterJobMcz: invoiceMcz, enabled: invoiceToMaster && !!invoiceMcz });
   const invoiceRows = useMemo<MasterInvoiceShipment[]>(
     () =>
-      mczShipments
+      // Without a master job picked there are none: the shipments with no master job are not "its" shipments.
+      (invoiceMcz ? mczShipments : [])
         .filter((s) => String(s.masterJobMczNumber ?? "").trim() === invoiceMcz)
         .map((s) => ({
           shipmentId: s.id,
           jobNumber: s.jobNumber || s.id,
           party: s.shipper || s.consignee || "",
+          cancelled: s.status === CANCELLED_STATUS,
           ...shipmentFreight(s),
         })),
     [mczShipments, invoiceMcz],
   );
   const invoiceTicked = useMemo(
-    () => new Set(invoiceRows.filter((r) => !invoiceUnticked.has(r.shipmentId)).map((r) => r.shipmentId)),
-    [invoiceRows, invoiceUnticked],
+    () => new Set(invoiceRows.filter((r) => r.cancelled === invoiceFlipped.has(r.shipmentId)).map((r) => r.shipmentId)),
+    [invoiceRows, invoiceFlipped],
   );
   const invoiceMissingWm = splitMethod ? missingWm(invoiceRows, invoiceTicked, splitMethod) : [];
+  // What the jobs bear: the total without VAT (owner's answer 23 Dec); the supplier is owed the total with it.
   // Typed or read with thousands or a decimal comma ("1,177.20"); 0 when it is no amount.
-  const invoiceTotal = lineAmount(invoiceData.total_amount) ?? 0;
+  const invoiceTotal = lineAmount(invoiceData.total_net) ?? 0;
+  const invoiceNetProblem = netProblem(invoiceData.total_net, invoiceData.total_amount, creditNote);
   // As read, or as the user chose it: "" while there is none to post.
   const invoiceCurrency = readCurrency(invoiceData.currency);
   // The split as the server will post it; asked as a dry run while the user reviews. Booked on Accounts
   // Payable like an invoice posted line by line: for the supplier picked (D13), with what was read of the
   // document as a whole (D6; its currency is the split's own). A split is never a credit note.
   const splitRequest = useMemo((): controllers.SplitCostRequest | null => {
-    if (!(splitMethod && invoiceCategory && invoiceTotal > 0 && invoiceCurrency && invoiceData.invoice_number?.trim() && invoiceTicked.size > 0)) return null;
-    const { issueDate, dueDate, totalGross } = invoiceDocumentDetails(
-      { invoice_date: invoiceData.invoice_date, due_date: invoiceData.due_date, total_amount: invoiceData.total_amount },
+    if (invoiceNetProblem || !(splitMethod && invoiceCategory && invoiceTotal > 0 && invoiceCurrency && invoiceData.invoice_number?.trim() && invoiceTicked.size > 0)) return null;
+    const read = invoiceDocumentDetails(
+      { invoice_date: invoiceData.invoice_date, due_date: invoiceData.due_date, total_amount: invoiceData.total_amount, total_net: invoiceData.total_net },
       false,
     );
     return {
+      ...read,
       category: invoiceCategory,
       total: invoiceTotal.toFixed(2),
       currency: invoiceCurrency,
@@ -501,15 +558,11 @@ export function DocumentReadingWorkflow() {
       vendor: invoiceData.vendor?.trim() || undefined,
       lines: splitLines(invoiceRows, invoiceTicked, splitMethod),
       ...(invoiceSupplierId ? { supplierCustomerId: invoiceSupplierId } : {}),
-      ...(issueDate ? { issueDate } : {}),
-      ...(dueDate ? { dueDate } : {}),
-      ...(totalGross ? { totalGross } : {}),
     };
-  }, [splitMethod, invoiceCategory, invoiceTotal, invoiceCurrency, invoiceData.invoice_number, invoiceData.vendor, invoiceData.invoice_date, invoiceData.due_date, invoiceData.total_amount, invoiceSupplierId, invoiceRows, invoiceTicked]);
+  }, [splitMethod, invoiceCategory, invoiceTotal, invoiceCurrency, invoiceData.invoice_number, invoiceData.vendor, invoiceData.invoice_date, invoiceData.due_date, invoiceData.total_amount, invoiceData.total_net, invoiceNetProblem, invoiceSupplierId, invoiceRows, invoiceTicked]);
   const splitReady = !!splitRequest && invoiceMissingWm.length === 0;
   // An invoice whose lines name a B/L goes line by line; W/M or per shipment is only for what can't be placed.
   const invoiceByBl = invoiceToMaster && namesBls(invoiceLines);
-  const creditNote = destination === "invoicing" && invoiceCreditNote;
   const invoiceToShipment = destination === "invoicing" && !invoiceToMaster;
   // What goes line by line, each a new buying row (or onto the shipment's open estimate of the charge),
   // so a second invoice never overwrites the first: one sorted by its B/Ls, any credit note, and an
@@ -518,16 +571,13 @@ export function DocumentReadingWorkflow() {
   const docWord = creditNote ? "Credit note" : "Invoice";
   const blShipments = useMemo<BlShipment[]>(
     () =>
-      mczShipments
+      (invoiceMcz ? mczShipments : [])
         .filter((s) => String(s.masterJobMczNumber ?? "").trim() === invoiceMcz)
         .map((s) => ({ shipmentId: s.id, jobNumber: s.jobNumber || s.id, houseBol: s.houseBolNumber ?? "", cancelled: s.status === CANCELLED_STATUS })),
     [mczShipments, invoiceMcz],
   );
-  // What goes line by line reaches no cancelled shipment (the server refuses it), so its split leaves them out.
+  // A cancelled shipment still takes its costs (owner's answer 23 Dec): said, never left out.
   const cancelledJobs = useMemo(() => blShipments.filter((s) => s.cancelled), [blShipments]);
-  const lineRows = useMemo(() => invoiceRows.filter((r) => !cancelledJobs.some((s) => s.shipmentId === r.shipmentId)), [invoiceRows, cancelledJobs]);
-  const lineTicked = useMemo(() => new Set(lineRows.filter((r) => invoiceTicked.has(r.shipmentId)).map((r) => r.shipmentId)), [lineRows, invoiceTicked]);
-  const lineMissingWm = splitMethod ? missingWm(lineRows, lineTicked, splitMethod) : [];
   // The server checks every line against this master job's own shipments, B/Ls and W/M.
   const invoiceMasterJobId = masterJobs.find((m) => m.mczNumber === invoiceMcz)?.id ?? mczShipments.find((s) => s.masterJobId)?.masterJobId ?? "";
   const lineMatches = useMemo(() => {
@@ -539,63 +589,88 @@ export function DocumentReadingWorkflow() {
   const linesInvalid = invoiceByBl && invoiceLinesInvalid(invoiceLines, lineMatches, invoiceCurrency, creditNote);
   const linesRequest = useMemo((): interfaces.InvoiceLinesInput | null => {
     const invoiceNumber = invoiceData.invoice_number?.trim();
-    if (!invoiceNumber) return null;
+    if (!invoiceNumber || invoiceNetProblem) return null;
     const vendor = invoiceData.vendor?.trim() || undefined;
     // Booked on Accounts Payable for the supplier picked (D13), with what was read of the document as a whole (D6).
     const booking = {
       ...(invoiceSupplierId ? { supplierCustomerId: invoiceSupplierId } : {}),
       ...invoiceDocumentDetails(
-        { invoice_date: invoiceData.invoice_date, due_date: invoiceData.due_date, total_amount: invoiceData.total_amount, currency: invoiceCurrency },
+        { invoice_date: invoiceData.invoice_date, due_date: invoiceData.due_date, total_amount: invoiceData.total_amount, total_net: invoiceData.total_net, currency: invoiceCurrency },
         creditNote,
       ),
     };
     const onMaster = invoiceToMaster ? { masterJobId: invoiceMasterJobId, splitMethod: splitMethod ?? undefined } : {};
     if (invoiceToMaster && !invoiceMasterJobId) return null;
     if (invoiceByBl) {
-      const lines = invoicePostLines(invoiceLines, lineMatches, lineRows, lineTicked, splitMethod, invoiceCurrency);
+      const lines = invoicePostLines(invoiceLines, lineMatches, invoiceRows, invoiceTicked, splitMethod, invoiceCurrency);
       return lines ? { invoiceNumber, vendor, lines, creditNote, ...onMaster, ...booking } : null;
     }
     // An invoice for one shipment, or a credit note without B/Ls, is one line: on its shipment, or a
     // credit note's shared out as an invoice would be. Its amount goes as the plain decimal the server
     // takes ("1,177.20" as 1177.20).
-    const amount = creditNote ? creditAmount(invoiceData.total_amount) : invoiceTotal > 0 ? invoiceTotal.toFixed(2) : "";
+    const amount = creditNote ? creditAmount(invoiceData.total_net) : invoiceTotal > 0 ? invoiceTotal.toFixed(2) : "";
     if (!invoiceCategory || !invoiceCurrency || !(creditNote ? Number(amount) < 0 : Number(amount) > 0)) return null;
     const line = { category: invoiceCategory, amount, currency: invoiceCurrency, item: invoiceData.description?.trim().slice(0, 300) || undefined };
     if (!invoiceToMaster) return invoiceTargetShipmentId ? { invoiceNumber, vendor, creditNote, lines: [{ ...line, shipmentId: invoiceTargetShipmentId }], ...booking } : null;
     // A master job's invoice without B/Ls is split by splitRequest.
     if (!creditNote) return null;
-    const split = splitMethod ? splitLines(lineRows, lineTicked, splitMethod) : [];
+    const split = splitMethod ? splitLines(invoiceRows, invoiceTicked, splitMethod) : [];
     return split.some((l) => l.weight > 0) ? { invoiceNumber, vendor, creditNote, lines: [{ ...line, split }], ...onMaster, ...booking } : null;
-  }, [invoiceByBl, creditNote, invoiceToMaster, invoiceMasterJobId, invoiceTargetShipmentId, invoiceCategory, invoiceTotal, invoiceData.total_amount, invoiceData.description, invoiceData.invoice_number, invoiceData.vendor, invoiceData.invoice_date, invoiceData.due_date, invoiceSupplierId, invoiceLines, lineMatches, lineRows, lineTicked, splitMethod, invoiceCurrency]);
+  }, [invoiceByBl, creditNote, invoiceToMaster, invoiceMasterJobId, invoiceTargetShipmentId, invoiceCategory, invoiceTotal, invoiceData.total_amount, invoiceData.total_net, invoiceNetProblem, invoiceData.description, invoiceData.invoice_number, invoiceData.vendor, invoiceData.invoice_date, invoiceData.due_date, invoiceSupplierId, invoiceLines, lineMatches, invoiceRows, invoiceTicked, splitMethod, invoiceCurrency]);
   const editInvoiceData = (patch: Partial<InvoiceExtracted>) => setInvoiceData((d) => ({ ...d, ...patch }));
-  const linesReady = !!linesRequest && !linesInvalid && (!linesToSplit || lineMissingWm.length === 0);
+  // The jobs bear the amounts without VAT (owner's answer 23 Dec): lines read with it are corrected first.
+  const linesWithVat = invoiceByBl && linesIncludeVat(invoiceLines, invoiceCurrency, invoiceTotal, lineAmount(invoiceData.total_amount) ?? 0);
+  const linesReady = !!linesRequest && !linesInvalid && !linesWithVat && (!linesToSplit || invoiceMissingWm.length === 0);
   const linesRepeated = !!linesPreview?.some((r) => r.repeated);
-  // The same supplier's invoice of this number is booked already on other jobs: maybe the same invoice read
+  // The same supplier's invoice of this number is booked already elsewhere: maybe the same invoice read
   // twice. Like a repeat, it is posted only once the user says so (allowRepeat).
-  const linesBookedElsewhere = !!linesPreview?.some((r) => r.bookedElsewhere);
-  const linesNeedAllow = linesRepeated || linesBookedElsewhere;
+  const linesBookedElsewhere = !!(postsLines ? linesPreview : splitPreview)?.some((r) => r.bookedElsewhere);
+  // The shipments the split really posts to, once the server has answered; one keeping its cost is not counted.
+  const splitCount = splitPreview?.filter((l) => splitPosts(l, splitOverwrite)).length;
+  // Its part stays on one shipment while another gets one: together they no longer come to the invoice's total.
+  const partStays = !postsLines && !!splitPreview && splitAddsToOwnPart(splitPreview, splitOverwrite);
+  const linesNeedAllow = linesRepeated || linesBookedElsewhere || partStays;
+  // The "post anyway" is for what it was given for: another number, supplier, charge or shipment is asked again.
+  const repeatKey = JSON.stringify([
+    invoiceData.invoice_number?.trim(),
+    invoiceSupplierId,
+    postsLines ? linesPreview?.map((r) => [r.shipmentId, r.category, r.repeated, r.bookedElsewhere]) : [invoiceCategory, splitPreview?.map((l) => [l.shipmentId, l.bookedElsewhere]), partStays],
+  ]);
+  const allowRepeat = linesNeedAllow && allowedRepeat === repeatKey;
+  // A document that deducts, read as an invoice: posted only once it is said to be a credit note.
+  const readAsInvoice = destination === "invoicing" && !creditNote && looksLikeCreditNote(invoiceData.total_amount, invoiceByBl ? invoiceLines : []);
+  const switchToCreditNote = () => {
+    setSwitchedToCreditNote(true);
+    setInvoiceData(asCreditNote);
+    setInvoiceLines((all) => creditLines(all));
+  };
+  // One shipment, but the document's rows name other House B/Ls: the whole amount goes onto it only once the user says so.
+  const otherBls = invoiceToShipment ? blsOfOthers(invoiceLines, invoiceShipment ?? {}) : [];
+  const [wholeAmountFor, setWholeAmountFor] = useState("");
+  const otherBlsKey = otherBls.length > 0 ? `${invoiceTargetShipmentId} ${otherBls.join(",")}` : "";
+  const invoiceGross = lineAmount(invoiceData.total_amount) ?? 0;
+  const invoiceTotalValid = creditNote ? invoiceGross !== 0 : invoiceGross > 0;
+  const invoiceHolds = readAsInvoice || !invoiceTotalValid || (!!otherBlsKey && wholeAmountFor !== otherBlsKey);
   // Every supplier invoice, posted line by line or split, is booked on Accounts Payable for a supplier of
   // the Customer Database only (D13).
   const supplierMissing = destination === "invoicing" && !invoiceSupplierId;
   const pickSupplier = (next: SupplierValue) => {
     editInvoiceData({ vendor: next.name });
-    // Another supplier is another check of where its invoice is booked: a "post anyway" given before is asked again.
-    if (next.supplierCustomerId !== invoiceSupplierId) setAllowRepeat(false);
     setInvoiceSupplierId(next.supplierCustomerId);
   };
   const postShipments = new Set(linesPreview?.map((r) => r.shipmentId)).size;
-  const invoiceTotalValid = creditNote ? invoiceTotal !== 0 : invoiceTotal > 0;
   // What one shipment's review shows of the reading beside the fields the user corrects.
   const invoiceReadOnly = Object.entries(invoiceData)
     .filter(([key, value]) => value && !INVOICE_EDITED_FIELDS.has(key))
     .map(([key, value]) => ({ key, label: INVOICE_FIELD_LABELS[key] || key, children: key === "service_type" ? chargeLabel(String(value)) : String(value) }));
   const tickInvoiceShipment = (shipmentId: string, ticked: boolean) =>
-    setInvoiceUnticked((prev) => {
+    setInvoiceFlipped((prev) => {
       const next = new Set(prev);
-      if (ticked) next.delete(shipmentId);
+      if (ticked === !invoiceRows.find((r) => r.shipmentId === shipmentId)?.cancelled) next.delete(shipmentId);
       else next.add(shipmentId);
       return next;
     });
+  const tickAllInvoiceShipments = (on: boolean) => setInvoiceFlipped(new Set(invoiceRows.filter((r) => r.cancelled === on).map((r) => r.shipmentId)));
 
   // The file Review offers to save to the shipment: the uploaded invoice (of one shipment or a master
   // job: its PDF is also kept with the invoice on Accounts Payable, D18), or the current House B/L's own
@@ -603,8 +678,9 @@ export function DocumentReadingWorkflow() {
   const masterDoc = destination === "masterjob" ? masterDocs[masterIdx] ?? null : null;
   // The house on screen had its shipment from an earlier reading: nothing to create.
   const existingHouse = destination === "masterjob" && pipelineStep === "ready" ? masterExisting[masterIdx] ?? null : null;
+  const { shipment: madeHouse } = useShipment(existingHouse?.id);
   const docToSave =
-    destination === "invoicing" && inputMode === "file" && fileBase64
+    (destination === "invoicing" || destination === "customs" || destination === "booking") && inputMode === "file" && fileBase64
       ? { base64: fileBase64, type: fileMeta.type, size: fileMeta.size, name: fileName }
       : masterDoc
         ? { base64: masterDoc.fileBase64, type: masterDoc.fileType, size: masterDoc.fileSize, name: masterDoc.fileName }
@@ -620,15 +696,25 @@ export function DocumentReadingWorkflow() {
       ? ""
       : destination === "invoicing"
         ? numberedFileName(invoiceData.invoice_number ?? "", docToSave.name)
+        : destination === "customs"
+          ? numberedFileName(fields.find((f) => f.column === "MRN Number")?.extractedValue ?? "", docToSave.name)
         : savedDocumentName(docFields, docToSave.name));
   const docType =
     docTypeEdit ??
-    (destination === "invoicing" ? supplierInvoiceType(invoiceCategory) || "Other" : suggestedDocumentType(docFields, docToSave?.name ?? ""));
+    (destination === "invoicing"
+      ? supplierInvoiceType(invoiceCategory) || "Other"
+      : destination === "customs"
+        ? "Customs document"
+        : destination === "booking"
+          ? "Booking confirmation"
+          : suggestedDocumentType(docFields, docToSave?.name ?? ""));
   const docNumberLabel = documentNumber(docFields).label;
   const docHint = invoiceToMaster
     ? `Saved to each ticked shipment the ${docWord.toLowerCase()} is posted to, named after the invoice number. The first copy is kept with it on Accounts Payable. Original file: ${fileName}`
     : invoiceToShipment
     ? `Saved to ${invoiceShipment?.jobNumber || "the shipment"}'s documents, named after the invoice number, and kept with the ${docWord.toLowerCase()} on Accounts Payable. Original file: ${fileName}`
+    : destination === "customs"
+    ? `Named after the MRN when one was read. Original file: ${fileName}`
     : masterDoc
     ? `${masterDoc.pages.length === 1 ? "Page" : "Pages"} ${masterDoc.pages.join(", ")} of ${masterDoc.sourceFileName}, named after the House B/L number.`
     : docNumberLabel
@@ -691,6 +777,7 @@ export function DocumentReadingWorkflow() {
               ? `Master Job ${activeMcz}`
               : "",
           housesMblLine,
+          mblContainersLeft,
           madeBefore.length > 0 ? `Created before, not created again: ${madeBefore.join(", ")}` : "",
         ]
           .filter(Boolean)
@@ -707,7 +794,7 @@ export function DocumentReadingWorkflow() {
             .filter(Boolean)
             .join(" ")
       : savedDocNames.length > 0
-        ? `The extracted data has been saved, and ${savedDocNames.join(", ")} ${savedDocNames.length === 1 ? "is" : "are"} in the shipment's documents.`
+        ? `The extracted data has been saved, and ${savedDocNames.join(", ")} ${savedDocNames.length === 1 ? "is" : "are"} in the ${destination === "booking" ? "master job" : "shipment"}'s documents.`
         : "The extracted data has been saved.";
 
   // ─── Input handling ──────────────────────────────────────────────
@@ -764,7 +851,7 @@ export function DocumentReadingWorkflow() {
     const textLength = textInput.trim().length;
     const hasInput = inputMode === "file" ? !!fileBase64 : textLength >= 10 && textLength <= textMaxLength;
     const hasInvoiceInput = inputMode === "file" ? invoiceQueue.length > 0 : hasInput;
-    if (destination === "invoicing") return hasInvoiceInput && (invoiceToMaster ? invoiceTicked.size > 0 : !!invoiceTargetShipmentId);
+    if (destination === "invoicing") return hasInvoiceInput && (invoiceToMaster ? !!invoiceMcz && invoiceTicked.size > 0 : !!invoiceTargetShipmentId);
     if (destination === "quote") return hasInput && quoteReading.ready;
     if (destination === "booking") return hasInput && (bookingMode === "new" || !!bookingMasterJob);
     if (destination === "customs") return hasInput && !!customsShipmentId;
@@ -782,11 +869,18 @@ export function DocumentReadingWorkflow() {
     setClassification({});
     setPreparedFiles([]);
     setBatchJob(null);
-    houseShipments.current.clear();
+    setHouseDocSaved(new Set());
     setMblInfo(null);
     setMblTicked({});
     setHousesMblTicked(true);
     setMblFiled(false);
+    setMblChanged([]);
+    setMblContainersLeft("");
+    setSkippedFiles([]);
+    setMissingHouses([]);
+    setUnreadHouses([]);
+    setMblNotes([]);
+    setHouseNotes([]);
     setMblReadError(null);
     setMasterShipments([]);
     setFirstHouses([]);
@@ -800,7 +894,9 @@ export function DocumentReadingWorkflow() {
     setHblBatchIndex(0);
     setHblTotalBatches(0);
     setHblLoading(false);
+    setBatchError(null);
     setWaitingForBatch(false);
+    madeEmpty.current = null;
   };
 
   // ─── Extraction ──────────────────────────────────────────────────
@@ -809,6 +905,7 @@ export function DocumentReadingWorkflow() {
   const handleExtract = async ({ invoiceFile, retryFailed = false }: { invoiceFile?: UploadedFile; retryFailed?: boolean } = {}) => {
     setStep("extracting");
     setError(null);
+    setNotes([]);
     setRefusedFiles([]);
     // A new read starts from its own name and type, not ones edited for an earlier file.
     setSaveDocument(true);
@@ -821,17 +918,22 @@ export function DocumentReadingWorkflow() {
     setHouseBolMatch(null);
     setNewJobForHouseBol("");
     setHouseBolUnchecked(null);
+    // What was said to be right of an earlier document says nothing of this one.
+    setSwitchedToCreditNote(false);
+    setWholeAmountFor("");
+    setConfirmedValues("");
+    setAllowedRepeat("");
     try {
       if (destination === "shipment") {
         // Each file is read on its own, then all of them are merged into one review. A file that can't
         // be read leaves the others to review (each read is a paid call), and is named with a retry.
-        const reads: { file?: UploadedFile; values: Record<string, string>; method: string }[] = [];
+        const reads: { file?: UploadedFile; values: Record<string, string>; method: string; notes: string[] }[] = [];
         if (inputMode === "file") {
           const { reads: byFile, failed } = await readEachFile(
             shipmentFiles,
             async (file): Promise<ShipmentRead> => {
               const result = await api.extraction.extractDocument({ fileBase64: file.base64, fileName: file.name });
-              return { values: normalizeExtracted(result.extracted), method: result.method };
+              return { values: normalizeExtracted(result.extracted), method: result.method, notes: readingNotes(result) };
             },
             retryFailed ? shipmentReads.current : undefined,
           );
@@ -847,10 +949,12 @@ export function DocumentReadingWorkflow() {
         } else {
           setShipmentReadFailures([]);
           const result = await api.extraction.extractText({ text: textInput.trim(), destination: "shipment" });
-          reads.push({ values: normalizeExtracted(result.extracted), method: result.method });
+          reads.push({ values: normalizeExtracted(result.extracted), method: result.method, notes: readingNotes(result) });
         }
         const merged = mergeReads(reads.map((r) => ({ source: r.file?.name ?? "text", values: r.values })));
-        const target = shipmentMode === "existing" ? (targetShipment ?? undefined) : undefined;
+        // As it is now: a colleague may have changed it since it was picked.
+        const target = shipmentMode === "existing" && targetShipment ? await shipmentNow(targetShipment) : undefined;
+        if (target) setTargetShipment(target);
         // A new job's House B/L may be on a shipment already: it is shown on the review to approve or not. A lookup
         // that fails only says so here: Write asks again, and holds while it can't be asked (review of system-23).
         const houseBol = (merged.values[HOUSE_BOL] ?? "").trim();
@@ -872,6 +976,7 @@ export function DocumentReadingWorkflow() {
             r.file ? [{ file: r.file, fields: recordToFields(r.values), save: true, nameEdit: null, typeEdit: null }] : [],
           ),
         );
+        setNotes(reads.flatMap((r) => r.notes.map((note) => (r.file && reads.length > 1 ? `${r.file.name}: ${note}` : note))));
         setExtractionMethod([...new Set(reads.map((r) => r.method))].join(", "));
         setStep("review");
       } else if (destination === "invoicing") {
@@ -892,7 +997,8 @@ export function DocumentReadingWorkflow() {
             })
           : await api.extraction.extractText({ text: textInput.trim(), destination: "invoicing" });
         const extracted = result.extracted as InvoiceExtracted;
-        setInvoiceData(creditNote ? { ...extracted, total_amount: creditAmount(extracted.total_amount) } : extracted);
+        setNotes(readingNotes(result));
+        setInvoiceData(invoiceCreditNote ? asCreditNote(extracted) : extracted);
         // The reader suggests a charge code; one the picker does not offer is not taken.
         const suggested = toChargeCode(extracted.service_type || "");
         setInvoiceCategory(chargeOptions().some((c) => c.value === suggested) ? suggested : "");
@@ -902,9 +1008,8 @@ export function DocumentReadingWorkflow() {
             // A line's currency that is no code goes by the invoice's.
             return { bl: l.bl, item: l.item, amount: l.amount, currency: readCurrency(l.currency), category: chargeOptions().some((c) => c.value === code) ? code : "" };
           });
-        setInvoiceLines(creditNote ? creditLines(readLines) : readLines);
+        setInvoiceLines(invoiceCreditNote ? creditLines(readLines) : readLines);
         setInvoiceLinesSkipped(!!result.invoiceLinesSkipped);
-        setAllowRepeat(false);
         // Picked for this invoice only: the next one's vendor may be another company.
         setInvoiceSupplierId(null);
         setStep("review");
@@ -914,15 +1019,10 @@ export function DocumentReadingWorkflow() {
             ? await api.extraction.extractCustoms({ fileBase64, fileName })
             : await api.extraction.extractText({ text: textInput.trim(), destination: "customs" });
         if (Object.keys(result.extracted).length === 0) throw new Error("No customs data found in this document.");
-        const target = customsShipment;
-        const targetContainers = (target?.containers ?? []).map((c) => c.containerNumber).filter(Boolean);
+        const target = customsShipment && (await shipmentNow(customsShipment));
+        setCustomsShipment(target);
         setFields(
-          buildFields(result.extracted, (label) => {
-            if (!target) return "";
-            if (label === "MRN Number") return target.mrn || "";
-            if (label === "Container Number") return targetContainers.join(", ");
-            return existingShipmentValue(target, SHIPMENT_FIELD_MAP[label] ?? "");
-          }).map((f) => {
+          buildFields(result.extracted, (label) => (target ? customsValueFor(target, label) : "")).map((f) => {
             // Container numbers are only ever added, so they never clash with the ones on file;
             // a weight differing only in decimals (12.5 vs 12.500) is the same weight.
             const sameWeight =
@@ -932,6 +1032,7 @@ export function DocumentReadingWorkflow() {
             return { ...f, hasConflict, approved: f.column === "MRN Number" && !hasConflict };
           }),
         );
+        setNotes(readingNotes(result));
         setExtractionMethod(result.method);
         setStep("review");
       } else if (destination === "booking") {
@@ -942,7 +1043,9 @@ export function DocumentReadingWorkflow() {
         const normalized = withBookingEquipment(normalizeExtracted(result.extracted));
         // Freight Mode is derived for shipments; a booking leaves the master job's own.
         delete normalized["Freight Mode"];
-        setFields(buildFields(normalized, (label) => bookingExistingValue(bookingMasterJob, label)));
+        const target = bookingMasterJob && (await masterJobNow(bookingMasterJob));
+        setFields(buildFields(normalized, (label) => bookingExistingValue(target, label)));
+        setNotes(readingNotes(result));
         setExtractionMethod(result.method);
         setStep("review");
       } else if (destination === "quote") {
@@ -956,6 +1059,8 @@ export function DocumentReadingWorkflow() {
         });
         pipelineRun.current = { sessionId: prep.sessionId, batchIndex: 0 };
         setPreparedFiles(prep.files);
+        setSkippedFiles(prep.skippedFiles ?? []);
+        setMissingHouses(prep.missingHouseBols ?? []);
         setPipelineSessionId(prep.sessionId);
         setClassification(prep.classification);
         setHblCount(prep.hblCount);
@@ -1012,7 +1117,6 @@ export function DocumentReadingWorkflow() {
     const values = Object.fromEntries(fields.map((f) => [f.column, f.extractedValue]));
     setShipmentMode("existing");
     setTargetShipment(match.shipment);
-    createdShipment.current = null;
     // Its House B/L is the one read: the B/L's Colli, weight and volume go to its Warehouse as its Bill Of Lading
     // Details, ticked as the user left them (review of system-23).
     setFields((prev) => besideShipment(prev, (label) => shipmentValueFor(match.shipment, label, values), sameHouseBol(match.shipment.houseBolNumber, match.houseBol)));
@@ -1036,12 +1140,12 @@ export function DocumentReadingWorkflow() {
   // the warehouse's remeasured figures, never one of them: a B/L read again replaces the figures it gives, one it
   // does not give is kept from the same B/L read before (review of system-23). Said, never failing the write: the
   // shipment's fields are written already. Whether they were written.
-  const writeBlDetails = async (shipmentId: string, jobNumber: string, approved: Record<string, string>): Promise<boolean> => {
-    if (!BL_FIGURES.some((label) => approved[label])) return false;
+  const writeBlDetails = async (shipmentId: string, jobNumber: string, approved: Record<string, string>, fieldsWritten: boolean): Promise<BlDetailsWrite> => {
+    if (!BL_FIGURES.some((label) => approved[label])) return "none";
     const houseBol = houseBolOf(fields);
     if (!blFigures(approved)) {
       toast.warning(`The House B/L gives no Colli, weight or volume: nothing was written to ${jobNumber}'s Warehouse tab.`);
-      return false;
+      return "none";
     }
     try {
       const { shipment: current } = await api.shipments.shipmentGet(shipmentId);
@@ -1051,17 +1155,48 @@ export function DocumentReadingWorkflow() {
       await api.shipments.shipmentHouseBlFiguresSet(shipmentId, { value, expected: savedText });
       queryClient.invalidateQueries({ queryKey: ["shipments"] });
       toast.success(`The House B/L's Colli, weight and volume are ${jobNumber}'s Bill Of Lading Details in its Warehouse tab.`);
-      return true;
+      return "written";
     } catch (err) {
+      if (!fieldsWritten) {
+        toast.error(`Nothing was written to ${jobNumber}, and the document was not saved to it: ${apiErrorMessage(err)}`);
+        return "refused";
+      }
       toast.warning(`The fields were written, but the House B/L's Colli, weight and volume could not be put in ${jobNumber}'s Warehouse tab: ${apiErrorMessage(err)}`);
-      return false;
+      return "refused";
     }
+  };
+
+  // Someone changed the record since the review was shown: the review takes its values as they are now, and nothing is written.
+  const heldAsChanged = (existingNow: (label: string) => string): boolean => {
+    const answer = changedSinceReview(fields, existingNow);
+    if (!answer) return false;
+    setFields(answer.fields);
+    toast.warning(`Nothing was written: ${answer.changed.join(", ")} changed meanwhile. The review shows the value on file now; tick the fields to write and write again.`);
+    return true;
+  };
+
+  // A new shipment with everything approved, for one create. `rows`: the review, whose numbers pair the seals, ticked or not.
+  const newShipmentOf = async (rows: readonly ExtractedField[], approved: Record<string, string>, modeWhenUnread: string): Promise<controllers.ShipmentCreateRequest> => {
+    let data = await withPartyLinks(toShipmentUpdate(approved), async (): Promise<ShipmentItem | undefined> => undefined, keptPartyDetails);
+    const containers = containersAfterReading([], {
+      numbers: rows.find((f) => f.column === "Container Number")?.extractedValue,
+      addNumbers: !!approved["Container Number"],
+      seals: approved[SEAL_LABEL],
+    });
+    if ((approved["Container Number"] || approved[SEAL_LABEL]) && containers.length > 0) data.containers = containers;
+    data = withContainerType(data, approved);
+    data = withCargoLine(data, approved);
+    data = withPackageType(data, approved["Type Of Packages"]);
+    // A new shipment has no link to take off: one that is null is simply not sent.
+    const sent = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== null)) as Partial<controllers.ShipmentCreateRequest>;
+    return { ...baseCreatePayload(user?.email, approved["Freight Mode"] ?? modeWhenUnread), ...sent, fromReading: true };
   };
 
   // ─── Commit: shipment ────────────────────────────────────────────
   const commitShipment = async () => {
-    const approved = fieldsToLabelValues(fields);
+    const approved = review.values;
     if (Object.keys(approved).length === 0) return toast.warning("No fields approved.");
+    if (reviewHolds) return;
     if (docNameMissing) return toast.warning("Enter a file name for the document, or untick saving it.");
     // Containers ticked are added, seals ticked go on their containers (the numbers read pair them, ticked or not).
     const containersFrom = (existing: interfaces.ContainerLine[]) =>
@@ -1083,6 +1218,13 @@ export function DocumentReadingWorkflow() {
         // Read as it is now: its containers and cargo lines are sent back whole, so a copy from
         // before would drop the rows added since.
         const { shipment: target } = await api.shipments.shipmentGet(targetShipmentId);
+        const values = Object.fromEntries(fields.map((f) => [f.column, f.extractedValue]));
+        const seen = targetShipment ?? target;
+        const shown = (label: string) => fields.find((f) => f.column === label)?.existingValue ?? "";
+        // The seals on file are shown against the ones read, so an edited reading is no change on file.
+        const valueNow = (label: string) =>
+          label === SEAL_LABEL && shipmentValueFor(target, label, values) === shipmentValueFor(seen, label, values) ? shown(label) : shipmentValueFor(target, label, values);
+        if (heldAsChanged(valueNow)) return setTargetShipment(target);
         // The shipment's own House B/L, as the review holds it now: its Colli, Total Weight and Total Volume stay;
         // the B/L's go to the Warehouse.
         const bl = blDetailsOf(target.houseBolNumber, houseBolOf(fields), approved);
@@ -1103,14 +1245,15 @@ export function DocumentReadingWorkflow() {
         data = withPackageType(data, forShipment["Type Of Packages"], target.cargoItems ?? []);
         // The job number as the write left it: its letters follow a Load Type the read wrote. Only the B/L's
         // figures ticked: nothing goes onto the shipment itself.
-        jobNumber = Object.keys(data).length > 0 ? (await updateShipment({ id: targetShipmentId, data })).shipment.jobNumber : target.jobNumber;
+        jobNumber = Object.keys(data).length > 0 ? (await updateShipment({ id: targetShipmentId, data: { ...data, ...listsSeen(data, target), expected: valuesSeen(data, target), fromReading: true } })).shipment.jobNumber : target.jobNumber;
       } else {
         // Asked again as the review has it now (edited, or a shipment made since the read): a House B/L on a
         // shipment is shown to approve or not, and no new job is created until the user answers. One that could
         // not be asked holds the write too, said with a "Create new job anyway" (review of system-23): a second
         // shipment with the same House B/L is never made behind a "could not check".
         const houseBol = houseBolOf(fields);
-        if (!createdShipment.current && asksHouseBol(houseBol, newJobForHouseBol)) {
+        const asked = asksHouseBol(houseBol, newJobForHouseBol);
+        if (asked) {
           const answer = houseBolOnWrite(houseBol, await shipmentOfHouseBol(houseBol));
           setHouseBolUnchecked(answer.kind === "hold" ? { houseBol, error: answer.error } : null);
           if (answer.kind === "match") {
@@ -1119,38 +1262,26 @@ export function DocumentReadingWorkflow() {
           }
           if (answer.kind === "hold") return toast.error(`Nothing was written: could not check whether House B/L ${houseBol} is on a shipment already.`);
         }
-        let written = "";
-        const created = await createAndWrite(
-          createdShipment,
-          async () => (await createShipment(baseCreatePayload(user?.email))).shipment,
-          async (shipment) => {
-            let data = await withPartyLinks(toShipmentUpdate(approved), async () => shipment, keptPartyDetails);
-            const after = containersRead ? containersFrom([]) : [];
-            if (after.length > 0) data.containers = after;
-            data = withContainerType(data, approved);
-            data = withCargoLine(data, approved);
-            data = withPackageType(data, approved["Type Of Packages"]);
-            written = (await updateShipment({ id: shipment.id, data })).shipment.jobNumber;
-          },
-        );
-        createdShipment.current = null;
+        // Created with everything read in one write: a refused value leaves no half-made shipment behind. Named by its
+        // House B/L, the server refuses a second shipment of it (409), also for two people at once.
+        const { shipment: created } = await createShipment({
+          ...(await newShipmentOf(fields, approved, "")),
+          fromHouseBol: (asked && approved["House BoL Number"]) || undefined,
+        });
         shipmentId = created.id;
-        // The number the server gave the shipment (a parallel create may have taken the preview), with
-        // the letters the written Load Type gave it (CZ… → CZLCL…).
-        jobNumber = written || created.jobNumber;
+        jobNumber = created.jobNumber;
         // The new job's House B/L is the one read: its figures are on the job and its Bill Of Lading Details too.
         if (blDetailsOf(undefined, houseBol, approved).details) blFor = approved;
         onShipment = Object.keys(approved).length;
       }
       setCommittedJobNumber(jobNumber);
-      const blDetails = blFor ? await writeBlDetails(shipmentId, jobNumber, blFor) : false;
-      setShipmentWritten({ fields: onShipment, blDetails });
+      const blDetails = blFor ? await writeBlDetails(shipmentId, jobNumber, blFor, onShipment > 0) : "none";
+      // The only thing to write was refused (a colleague's shipment): its document is not saved there either.
+      if (blDetails === "refused" && onShipment === 0) return;
+      setShipmentWritten({ fields: onShipment, blDetails: blDetails === "written" });
     } catch (err) {
-      const made = shipmentMode === "new" ? createdShipment.current?.shipment : null;
       return toast.error(
-        made
-          ? `${made.jobNumber} was created, but its fields could not be written: ${apiErrorMessage(err)}. Write them again to finish it.`
-          : `Failed to write shipment data: ${apiErrorMessage(err)}`,
+        shipmentMode === "new" ? `The shipment was not created: ${apiErrorMessage(err)}` : `Nothing was written to the shipment, and no document was saved to it: ${apiErrorMessage(err)}`,
       );
     }
     const saved: string[] = [];
@@ -1170,6 +1301,7 @@ export function DocumentReadingWorkflow() {
     shipmentId: string,
     jobNumber: string,
     doc = docToSave && saveDocument ? { ...docToSave, name: docName.trim(), documentType: docType } : null,
+    fieldsWritten = true,
   ): Promise<string | null> => {
     if (!doc) return null;
     const name = doc.name;
@@ -1185,8 +1317,27 @@ export function DocumentReadingWorkflow() {
       queryClient.invalidateQueries({ queryKey: shipmentAttachmentsKey(shipmentId) });
       return attachment.id;
     } catch {
-      toast.error(`The fields were written, but ${name} could not be saved to ${jobNumber || "the shipment"}. Add it on its Documents tab.`);
+      toast.error(`${fieldsWritten ? "The fields were written, but " : ""}${name} could not be saved to ${jobNumber || "the shipment"}. Add it on its Documents tab.`);
       return null;
+    }
+  };
+
+  // The booking confirmation, saved to its master job's documents when the user left it ticked. A failure doesn't undo the fields written.
+  const saveToMasterJob = async (masterJobId: string, mczNumber: string): Promise<boolean> => {
+    if (!docToSave || !saveDocument) return false;
+    const name = docName.trim();
+    try {
+      await api.shipments.masterJobDocumentCreate(masterJobId, {
+        fileName: name,
+        fileType: docToSave.type || "application/octet-stream",
+        contentBase64: docToSave.base64,
+        documentType: docType,
+      });
+      queryClient.invalidateQueries({ queryKey: masterJobDocumentsKey(masterJobId) });
+      return true;
+    } catch (err) {
+      toast.error(`The fields were written, but ${name} could not be saved to ${mczNumber}: ${apiErrorMessage(err)}. Add it on its Documents tab.`);
+      return false;
     }
   };
 
@@ -1223,7 +1374,7 @@ export function DocumentReadingWorkflow() {
     return () => {
       cancelled = true;
     };
-  }, [step, invoiceToMaster, postsLines, splitReady, splitRequest]);
+  }, [step, invoiceToMaster, postsLines, splitReady, splitRequest, refusedPosts]);
 
   // What each shipment gets from the lines (asked of the server without writing anything). Asked before a
   // supplier is picked too (without requireSupplier), so the review shows it; the post itself requires one.
@@ -1244,7 +1395,7 @@ export function DocumentReadingWorkflow() {
     return () => {
       cancelled = true;
     };
-  }, [step, postsLines, linesReady, linesRequest]);
+  }, [step, postsLines, linesReady, linesRequest, refusedPosts]);
 
   // The job number of a shipment a credit note or sorted invoice goes to.
   const jobOf = (id: string) =>
@@ -1281,6 +1432,7 @@ export function DocumentReadingWorkflow() {
       setStep("committed");
     } catch (err) {
       toast.error(`Failed to post the ${docWord.toLowerCase()}: ${apiErrorMessage(err)}`);
+      setRefusedPosts((n) => n + 1);
     } finally {
       setSplitSaving(false);
     }
@@ -1296,6 +1448,7 @@ export function DocumentReadingWorkflow() {
       const { lines, supplierInvoiceId } = await api.invoicing.invoicingSplitCost({
         ...splitRequest,
         overwriteShipmentIds: [...splitOverwrite],
+        allowRepeat,
         requireSupplier: true,
       });
       const jobOf = (id: string) => invoiceRows.find((r) => r.shipmentId === id)?.jobNumber ?? id;
@@ -1324,6 +1477,7 @@ export function DocumentReadingWorkflow() {
       setStep("committed");
     } catch (err) {
       toast.error(`Failed to split the invoice: ${apiErrorMessage(err)}`);
+      setRefusedPosts((n) => n + 1);
     } finally {
       setSplitSaving(false);
     }
@@ -1331,11 +1485,14 @@ export function DocumentReadingWorkflow() {
 
   // ─── Commit: customs ─────────────────────────────────────────────
   const commitCustoms = async () => {
-    const approved = fieldsToLabelValues(fields);
+    const approved = review.values;
     if (Object.keys(approved).length === 0) return toast.warning("No fields approved.");
+    if (reviewHolds) return;
+    if (docNameMissing) return toast.warning("Enter a file name for the document, or untick saving it.");
     try {
       // Read as it is now: its containers are sent back whole, so a copy from before would drop the rows added since.
       const { shipment: target } = await api.shipments.shipmentGet(customsShipmentId);
+      if (heldAsChanged((label) => customsValueFor(target, label))) return setCustomsShipment(target);
       const data = await withPartyLinks(toShipmentUpdate(approved), async () => target, keptPartyDetails);
       if (approved["MRN Number"]) data.mrn = approved["MRN Number"];
       // Add only the containers the shipment doesn't have yet (never replace).
@@ -1345,36 +1502,50 @@ export function DocumentReadingWorkflow() {
         parseContainerNumbers(approved["Container Number"]).filter((n) => !known.has(n)),
       );
       if (added.length > 0) data.containers = [...existing, ...added];
-      await updateShipment({ id: customsShipmentId, data });
+      await updateShipment({ id: customsShipmentId, data: { ...data, ...listsSeen(data, target), expected: valuesSeen(data, target), fromReading: true } });
       setCommittedJobNumber(target.jobNumber);
+      setSavedDocNames((await saveReadDocument(customsShipmentId, target.jobNumber)) ? [docName.trim()] : []);
       setStep("committed");
     } catch (err) {
-      toast.error(`Failed to write the customs data to the shipment: ${apiErrorMessage(err)}`);
+      toast.error(`Nothing was written to the shipment, and the document was not saved to it: ${apiErrorMessage(err)}`);
     }
   };
 
   // ─── Commit: booking confirmation ────────────────────────────────
   const handleCommitBooking = async () => {
     if (bookingSaving) return;
-    const approved = fieldsToLabelValues(fields);
+    const approved = review.values;
     if (Object.keys(approved).length === 0) return toast.warning("No fields approved.");
     // Checked before anything is created, so a bad date never leaves an empty master job behind.
-    const badDates = invalidBookingDates(approved);
-    if (badDates.length > 0) {
-      return toast.error(`Not a full date (DD.MM.YYYY): ${badDates.join(", ")}. Correct it or untick it.`);
-    }
+    if (reviewHolds) return;
+    if (docNameMissing) return toast.warning("Enter a file name for the document, or untick saving it.");
     setBookingSaving(true);
     try {
-      const target = bookingMasterJob ?? bookingCreated ?? (await createMasterJob.mutateAsync()).masterJob;
-      if (!bookingMasterJob) setBookingCreated({ id: target.id, mczNumber: target.mczNumber });
-      // The master job saves its details onto its shipments too (masterJobSync).
-      const data = bookingToMasterJobUpdate(approved);
-      // A Load Type read off the booking gives the reference its letters: the saved one is the one to show.
-      const saved = Object.keys(data).length > 0 ? await updateMasterJob.mutateAsync({ id: target.id, data }) : null;
-      setCommittedJobNumber(saved?.masterJob.mczNumber ?? target.mczNumber);
+      const data = { ...bookingToMasterJobUpdate(approved), fromReading: true };
+      let target: MasterJobItem;
+      if (bookingMasterJob) {
+        const { masterJob: now } = await api.shipments.masterJobGet(bookingMasterJob.id);
+        if (heldAsChanged((label) => bookingExistingValue(now, label))) return;
+        // The master job saves its details onto its shipments too (masterJobSync).
+        target = (await updateMasterJob.mutateAsync({ id: now.id, data: { ...data, expected: valuesSeen(data, now) } })).masterJob;
+      } else {
+        // Made with everything read in one write, so a refused value leaves no empty master job behind.
+        const made = await createMasterJob.mutateAsync(data);
+        target = made.masterJob;
+        if (made.reused) {
+          // Its Master B/L has a master job already: that one is reviewed, beside the values it has.
+          setBookingMode("existing");
+          setBookingMcz(target.mczNumber);
+          setFields((prev) => besideShipment(prev, (label) => bookingExistingValue(target, label)));
+          return toast.warning(`Nothing was written: Master B/L ${target.masterBolNumber} is on ${target.mczNumber} already. The review shows the values it has; tick the fields to write and write again.`);
+        }
+      }
+      const mczNumber = target.mczNumber;
+      setCommittedJobNumber(mczNumber);
+      setSavedDocNames((await saveToMasterJob(target.id, mczNumber)) ? [docName.trim()] : []);
       setStep("committed");
     } catch (err) {
-      toast.error(`Failed to save the booking: ${err instanceof Error ? err.message : "unknown error"}`);
+      toast.error(`The booking was not written, and its document was not saved: ${apiErrorMessage(err)}`);
     } finally {
       setBookingSaving(false);
     }
@@ -1384,6 +1555,7 @@ export function DocumentReadingWorkflow() {
   // Each shipment of a pre-alert starts from its own document name and type.
   const loadMasterFields = (record: Record<string, string> | undefined) => {
     setMasterFields(record ? recordToFields(record) : []);
+    setConfirmedValues("");
     setSaveDocument(true);
     setDocNameEdit(null);
     setDocTypeEdit(null);
@@ -1391,6 +1563,9 @@ export function DocumentReadingWorkflow() {
 
   // A batch's House B/L documents, one per shipment (none from a server that sends none).
   const batchDocs = (res: interfaces.ExtractHblResult) => (res.shipments ?? []).map((_, i) => res.documents?.[i] ?? null);
+
+  const batchNotes = (res: interfaces.ExtractHblResult) =>
+    (res.shipments ?? []).map((extracted, i) => readingNotes({ extracted, warnings: res.notes?.[i]?.warnings }));
 
   // `withoutMbl`: the user goes on to the House B/Ls after the Master B/L could not be read.
   const startMasterExtraction = async (withoutMbl = false) => {
@@ -1409,6 +1584,10 @@ export function DocumentReadingWorkflow() {
           const mbl = await api.extraction.pipelineExtractMbl({ sessionId });
           info = mbl.mblInfo ? normalizeExtracted(mbl.mblInfo) : null;
           mblJob = mbl.existingMasterJob ?? null;
+          setMblNotes([
+            ...(mbl.unreadPages ? [`The Master B/L has ${mbl.unreadPages} more page${mbl.unreadPages === 1 ? "" : "s"} than one reading takes: check its totals and containers.`] : []),
+            ...readingNotes({ extracted: mbl.mblInfo ?? {}, warnings: mbl.warnings }),
+          ]);
         } catch (err) {
           if (pipelineRun.current.sessionId !== sessionId) return;
           setMblReadError(`The Master B/L could not be read: ${apiErrorMessage(err)}`);
@@ -1421,21 +1600,26 @@ export function DocumentReadingWorkflow() {
       if (pipelineRun.current.sessionId !== sessionId) return;
       const extracted = (hbl.shipments || []).map((house) => withMblSeals(normalizeExtracted(house), info));
       if (extracted.length === 0 && (hbl.totalBatches || 1) <= 1 && !info) {
-        throw new Error("Nothing could be read from this pre-alert's Bills of Lading.");
+        throw new Error(`Nothing could be read from this pre-alert's Bills of Lading${hbl.unreadHouseBols?.length ? ` (${hbl.unreadHouseBols.join(", ")})` : ""}.`);
       }
       pipelineRun.current.batchIndex = 1;
       setMblInfo(info);
-      setMblTicked(info ? mblDefaultTicks(info) : {});
+      setMblTicked(info ? untickedDoubts(info) : {});
       setHousesMblTicked(true);
       setMblFiled(false);
       setMasterShipments(extracted);
       setFirstHouses(extracted);
       setMasterDocs(batchDocs(hbl));
       setMasterExisting(housesMadeAlready(hbl));
+      setHouseNotes(batchNotes(hbl));
+      setUnreadHouses(hbl.unreadHouseBols ?? []);
+      if (hblCount > 0) setMissingHouses(hbl.missingHouseBols ?? []);
       // No Master B/L number read: the server looked for the master job of the houses' common one
       // (mock test run F3), so a pre-alert read again goes under it too.
       mblJob = mblJob ?? hbl.existingMasterJob ?? null;
       setMblMasterJob(mblJob);
+      // Made since the list was loaded: its values are shown beside the Master B/L's.
+      if (mblJob && !masterJobs.some((m) => m.id === mblJob?.id)) queryClient.invalidateQueries({ queryKey: ["master-jobs"] });
       // The Master B/L has its master job already (read before): a new batch goes under it, not a new one.
       // Found by the houses' one (none read): kept with it for the summary.
       if (mblJob && masterMode === "new") {
@@ -1462,7 +1646,7 @@ export function DocumentReadingWorkflow() {
     const asked = { sessionId: pipelineSessionId, batchIndex: hblBatchIndex };
     const current = () => pipelineRun.current.sessionId === asked.sessionId && pipelineRun.current.batchIndex === asked.batchIndex;
     setHblLoading(true);
-    setError(null);
+    setBatchError(null);
     try {
       const res = await api.extraction.pipelineExtractHbl(asked);
       if (!current()) return;
@@ -1470,10 +1654,13 @@ export function DocumentReadingWorkflow() {
       setMasterShipments((prev) => [...prev, ...(res.shipments || []).map((house) => withMblSeals(normalizeExtracted(house), mblInfo))]);
       setMasterDocs((prev) => [...prev, ...batchDocs(res)]);
       setMasterExisting((prev) => [...prev, ...housesMadeAlready(res)]);
+      setHouseNotes((prev) => [...prev, ...batchNotes(res)]);
+      setUnreadHouses((prev) => [...prev, ...(res.unreadHouseBols ?? [])]);
+      setMissingHouses(res.missingHouseBols ?? []);
       setHblBatchIndex(asked.batchIndex + 1);
     } catch (err) {
       if (!current()) return;
-      setError(err instanceof Error ? err.message : "Failed to load next batch.");
+      setBatchError(apiErrorMessage(err));
     }
     setHblLoading(false);
   }, [hblLoading, hblBatchIndex, hblTotalBatches, pipelineSessionId, mblInfo]);
@@ -1497,11 +1684,12 @@ export function DocumentReadingWorkflow() {
   // Auto-prefetch the next batch in the background, keeping ~one batch buffered
   // ahead of the reviewer so the next three load while they work on the current.
   useEffect(() => {
-    if (pipelineStep !== "ready" || hblLoading || hblBatchIndex >= hblTotalBatches) return;
+    // Not after a failure (only the user's Retry asks again), nor once the review is left.
+    if (step !== "review" || pipelineStep !== "ready" || hblLoading || batchError || hblBatchIndex >= hblTotalBatches) return;
     if (masterShipments.length - masterIdx <= HBL_PREFETCH_AHEAD) {
       void loadNextBatch();
     }
-  }, [pipelineStep, hblLoading, hblBatchIndex, hblTotalBatches, masterShipments.length, masterIdx, loadNextBatch]);
+  }, [step, pipelineStep, hblLoading, batchError, hblBatchIndex, hblTotalBatches, masterShipments.length, masterIdx, loadNextBatch]);
 
   // Resolve a "waiting for next batch" pause once more shipments arrive (or finish).
   useEffect(() => {
@@ -1531,20 +1719,26 @@ export function DocumentReadingWorkflow() {
         sealed += 1;
         return { ...c, sealNumber: seal };
       });
-      if (sealed > 0) await api.shipments.shipmentUpdate(house.id, { containers });
+      if (sealed > 0) await api.shipments.shipmentUpdate(house.id, { containers, expectedContainers: shipment.containers ?? [] });
     }
   };
 
   // Files the ticked MBL details onto the master job — once per batch, right after its first
   // shipment is linked, so the master job exists and its synced fields reach that shipment too.
   // A failure here doesn't undo the shipment; the user is told and can fill in MBL Details by hand.
-  const fileMblToMasterJob = async (masterJobId: string): Promise<boolean> => {
+  // `alone`: with no House B/L to bring them, a Full Load's containers are not saved, which is said.
+  const fileMblToMasterJob = async ({ id: masterJobId, mczNumber }: { id: string; mczNumber: string }, alone = false): Promise<boolean> => {
     if (!mblInfo) return false;
     try {
-      let data = mblToMasterJobUpdate(mblInfo, mblTicked);
+      const { values } = checkReview(Object.entries(mblInfo).map(([column, extractedValue]) => ({ column, extractedValue, approved: !!mblTicked[column] })));
+      let data = mblToMasterJobUpdate(values, mblTicked);
       if (mblLoadTypeLocked) delete data.loadType;
       data = await withPartyLinks(data, async () => (await api.shipments.masterJobGet(masterJobId)).masterJob);
-      if (Object.keys(data).length > 0) await api.shipments.masterJobUpdate(masterJobId, data);
+      if (Object.keys(data).length > 0) {
+        // Beside the values the card showed (none for a master job not in the list yet): another one is not written over.
+        const shown = currentMasterJob ?? Object.fromEntries(Object.keys(data).map((key) => [key, null]));
+        await api.shipments.masterJobUpdate(masterJobId, { ...data, expected: valuesSeen(data, shown), fromReading: true });
+      }
 
       const added = mblTicked[MBL_CONTAINERS_LABEL] ? mblContainers(mblInfo) : [];
       if (added.length > 0) {
@@ -1555,6 +1749,16 @@ export function DocumentReadingWorkflow() {
           // would write one house's seal and type over every house carrying the container, so the MBL's
           // seal goes onto each house's own row of the container instead, only where that row has none.
           await sealHousesFromMbl(current.shipments, read);
+          const onHouses = new Set(current.shipments.flatMap((h) => parseContainerNumbers(h.containerNumber)));
+          const left = added.map((c) => c.containerNumber).filter((n) => !onHouses.has(n));
+          if (alone && left.length > 0) {
+            const note = `${left.join(", ")} ${left.length === 1 ? "was" : "were"} not saved: a Full Load takes its containers from its shipments.`;
+            if (Object.keys(data).length === 0 && left.length === added.length) {
+              toast.warning(`Nothing was filed. ${note}`);
+              return false;
+            }
+            setMblContainersLeft(note);
+          }
         } else {
           const known = new Set(current.containers.map((c) => c.containerNumber));
           const fresh = added.filter((c) => !known.has(c.containerNumber));
@@ -1567,7 +1771,7 @@ export function DocumentReadingWorkflow() {
             return { ...c, sealNumber: seal };
           });
           if (fresh.length > 0 || sealed > 0) {
-            await api.shipments.masterJobContainersUpdate(masterJobId, { containers: [...containers, ...fresh] });
+            await api.shipments.masterJobContainersUpdate(masterJobId, { containers: [...containers, ...fresh], expectedContainers: current.containers });
           }
         }
       }
@@ -1576,7 +1780,20 @@ export function DocumentReadingWorkflow() {
       queryClient.invalidateQueries({ queryKey: ["shipments"] });
       return true;
     } catch (err) {
-      toast.error(`MBL details could not be filed to the master job: ${err instanceof Error ? err.message : "unknown error"}`);
+      // The card shows the master job's values as they are now.
+      queryClient.invalidateQueries({ queryKey: ["master-jobs"] });
+      if (letGoOfDeletedJob(err, mczNumber)) return false;
+      const changed = changedMblLabels(err, mblInfo);
+      // Unticked: the next shipment files the rest and leaves the colleague's values, unless one is ticked again.
+      if (changed.length > 0) {
+        setMblTicked((prev) => ({ ...prev, ...Object.fromEntries(changed.map((label) => [label, false])) }));
+        setMblChanged((prev) => [...new Set([...prev, ...changed])]);
+      }
+      toast.error(
+        changed.length > 0
+          ? `MBL details were not filed: ${changed.join(", ")} changed on the master job meanwhile and ${changed.length === 1 ? "is" : "are"} unticked now. Tick what should be written over.`
+          : `MBL details could not be filed to the master job: ${apiErrorMessage(err)}`,
+      );
       return false;
     }
   };
@@ -1588,72 +1805,139 @@ export function DocumentReadingWorkflow() {
     if (masterMode === "existing" && !currentMasterJob) return toast.warning(`Master job ${activeMcz || ""} was not found.`);
     setFilingMblOnly(true);
     try {
-      let id = masterMode === "existing" ? currentMasterJob!.id : batchJob?.id;
       // By its Master B/L: the master job that has it already is the one filed to.
-      if (!id) id = (await newBatchJob()).id;
-      if (await fileMblToMasterJob(id)) setStep("committed");
+      const job = masterMode === "existing" ? currentMasterJob! : (batchJob ?? (await newBatchJob()));
+      if (await fileMblToMasterJob(job, true)) {
+        madeEmpty.current = null;
+        setStep("committed");
+      }
     } catch (err) {
-      toast.error(`The master job could not be created: ${err instanceof Error ? err.message : "unknown error"}`);
+      toast.error(`The master job could not be created: ${apiErrorMessage(err)}`);
     } finally {
       setFilingMblOnly(false);
     }
   };
+  // Every House B/L was made before, skipped, or the filing failed: the Master B/L's ticked details went nowhere.
+  const mblNotFiled = destination === "masterjob" && !!mblInfo && !mblFiled && Object.values(mblTicked).some(Boolean);
+  const mblLeftOut = destination === "masterjob" ? mblChanged.filter((label) => !mblTicked[label]) : [];
+  // Said from the analysis to the summary: a House B/L no shipment is made of must not go unnoticed.
+  const pipelineNotes = [
+    ...skippedFiles.map((f) => `${f.fileName} was not read: ${f.reason}.`),
+    ...(unreadHouses.length > 0 ? [`Nothing could be read from House B/L ${unreadHouses.join(", ")}: no shipment is made of ${unreadHouses.length === 1 ? "it" : "them"}.`] : []),
+    ...(missingHouses.length > 0 ? [`The manifest lists House B/L ${missingHouses.join(", ")}, which ${missingHouses.length === 1 ? "is" : "are"} not among the pages: no shipment is made of ${missingHouses.length === 1 ? "it" : "them"}.`] : []),
+    ...mblNotes,
+    ...(step === "committed" && hblBatchIndex < hblTotalBatches ? ["The last House B/Ls of this pre-alert were not loaded: read it again to make their shipments."] : []),
+  ];
   const mblOnly =
     destination === "masterjob" && pipelineStep === "ready" && masterShipments.length === 0 && hblBatchIndex >= hblTotalBatches && !!mblInfo;
 
+  const refreshMasterJobs = () => {
+    queryClient.invalidateQueries({ queryKey: ["master-jobs"] });
+    queryClient.invalidateQueries({ queryKey: ["master-job-tracking"] });
+  };
+
+  // A House B/L whose shipment was made before and is on no master job: put on this one, on the user's word.
+  const [linkingHouse, setLinkingHouse] = useState(false);
+  const linkMadeHouse = async () => {
+    if (!existingHouse) return;
+    if (masterMode === "existing" && !currentMasterJob) return toast.warning(`Master job ${activeMcz || ""} was not found.`);
+    setLinkingHouse(true);
+    let mczNumber = "";
+    try {
+      const job = masterMode === "existing" ? currentMasterJob! : (batchJob ?? (await newBatchJob()));
+      mczNumber = job.mczNumber;
+      await linkMasterJob({ shipmentId: existingHouse.id, mczNumber });
+      if (!mblFiled) await fileMblToMasterJob(job);
+      madeEmpty.current = null;
+      toast.success(`${existingHouse.number} was added to ${job.mczNumber}.`);
+    } catch (err) {
+      await dropEmptyJob();
+      if (letGoOfDeletedJob(err, mczNumber)) return;
+      toast.error(`${existingHouse.number} was not added to the master job: ${apiErrorMessage(err)}`);
+    } finally {
+      setLinkingHouse(false);
+    }
+  };
+
+  // The House B/L read, saved to its shipment made before: only on the user's word, as it may be there already.
+  const [houseDocSaved, setHouseDocSaved] = useState<ReadonlySet<string>>(new Set());
+  const [savingHouseDoc, setSavingHouseDoc] = useState(false);
+  const saveHouseDoc = async () => {
+    if (!existingHouse || !docToSave) return;
+    setSavingHouseDoc(true);
+    if (await saveReadDocument(existingHouse.id, existingHouse.number, { ...docToSave, name: docName.trim() || docToSave.name, documentType: docType }, false)) {
+      setHouseDocSaved((prev) => new Set(prev).add(existingHouse.id));
+      setMasterDocsSaved((n) => n + 1);
+      toast.success(`Saved to ${existingHouse.number}.`);
+    }
+    setSavingHouseDoc(false);
+  };
+
+  // A master job made for a shipment that was then refused is taken back. The server deletes only an empty one
+  // nobody changed since: a shipment made after all, its answer lost, or a colleague's values keep it.
+  const dropEmptyJob = async () => {
+    const made = madeEmpty.current;
+    madeEmpty.current = null;
+    if (!made) return;
+    try {
+      await deleteMasterJob.mutateAsync(made);
+      setBatchJob(null);
+    } catch {
+      // It has something on it: it stays, and the next shipment goes under it.
+    }
+  };
+
+  // The master job this reading made or found was deleted by somebody since: let go, so the next try makes or finds another.
+  const letGoOfDeletedJob = (err: unknown, mczNumber: string): boolean => {
+    if (!mczNumber || !masterJobGone(err)) return false;
+    const gone = `${mczNumber} was deleted meanwhile, so nothing was written.`;
+    if (masterMode === "existing") {
+      toast.warning(`${gone} Go back and choose another master job.`);
+      return true;
+    }
+    setBatchJob(null);
+    setMblFiled(false);
+    toast.warning(`${gone} Click again: another master job is used.`);
+    return true;
+  };
+
   const validateAndCreate = async () => {
-    if (masterMode === "existing" && !masterMczExisting) return toast.warning("No MCZ number available.");
-    const approved = fieldsToLabelValues(masterFields);
+    if (masterMode === "existing" && !currentMasterJob) return toast.warning(`Master job ${activeMcz || ""} was not found.`);
+    const approved = review.values;
     if (Object.keys(approved).length === 0) return toast.warning("No fields approved.");
+    if (reviewHolds) return;
     if (docNameMissing) return toast.warning("Enter a file name for the document, or untick saving it.");
     const house = masterIdx;
     if (masterExisting[house]) return advanceMaster();
+    let mczNumber = "";
     try {
-      let job: { mczNumber: string } | null = masterMode === "existing" ? { mczNumber: masterMczExisting } : batchJob;
       // By its Master B/L: a pre-alert read again goes under the master job that has it already.
-      if (!job) job = await newBatchJob();
-      const progress = houseShipments.current.get(house) ?? { current: null };
-      houseShipments.current.set(house, progress);
-      // Named by its House B/L: the server refuses a second shipment of it (409), also for two clicks at once.
-      const fromHouseBol = approved["House BoL Number"]?.trim() || undefined;
-      const shipment = await createAndWrite(
-        progress,
-        async () => (await createShipment({ ...baseCreatePayload(user?.email), fromHouseBol })).shipment,
-        async (created) => {
-          let data = await withPartyLinks(toShipmentUpdate(approved), async () => created, keptPartyDetails);
-          const newContainers = approved["Container Number"]
-            ? containersAfterReading([], { numbers: approved["Container Number"], addNumbers: true, seals: approved[SEAL_LABEL] })
-            : [];
-          if (newContainers.length > 0) data.containers = newContainers;
-          data = withContainerType(data, approved);
-          data = withCargoLine(data, approved);
-          data = withPackageType(data, approved["Type Of Packages"]);
-          await updateShipment({ id: created.id, data });
-        },
-      );
-      // By the number the server gave the master job: its digits are only ever its own.
-      const linked = await linkMasterJob({ shipmentId: shipment.id, mczNumber: job.mczNumber });
-      houseShipments.current.delete(house);
-      if (!mblFiled && linked.shipment.masterJobId) await fileMblToMasterJob(linked.shipment.masterJobId);
-      // The job number as it is now: its letters follow the Load Type the fields wrote (CZ… → CZLCL…).
-      const jobNumber = linked.shipment.jobNumber;
+      const job = masterMode === "existing" ? currentMasterJob! : (batchJob ?? (await newBatchJob()));
+      mczNumber = job.mczNumber;
+      // Created on its master job with everything read, in one write: refused, nothing half-made is left. Named by
+      // its House B/L, the server refuses a second shipment of it (409), also for two clicks at once.
+      const { shipment } = await createShipment({
+        ...(await newShipmentOf(masterFields, approved, "Sea Freight")),
+        fromHouseBol: approved["House BoL Number"] || undefined,
+        masterJobId: job.id,
+      });
+      madeEmpty.current = null;
+      refreshMasterJobs();
+      if (!mblFiled) await fileMblToMasterJob(job);
+      const jobNumber = shipment.jobNumber;
       if (await saveReadDocument(shipment.id, jobNumber)) setMasterDocsSaved((n) => n + 1);
       setMasterCreatedJobs((prev) => [...prev, jobNumber]);
       advanceMaster();
     } catch (err) {
+      await dropEmptyJob();
       const refusedAsMade = houseRefusedAsMade(err);
       if (refusedAsMade) {
         // Created meanwhile (another reading, another tab): shown as created, nothing made here.
-        houseShipments.current.delete(house);
         setMasterExisting((prev) => Object.assign([...prev], { [house]: refusedAsMade }));
         return toast.warning(apiErrorMessage(err));
       }
-      const made = houseShipments.current.get(house)?.current?.shipment;
-      toast.error(
-        made
-          ? `${made.jobNumber} was created, but could not be finished: ${apiErrorMessage(err)}. Validate & Create again finishes it.`
-          : `The shipment could not be created: ${apiErrorMessage(err)}`,
-      );
+      if (letGoOfDeletedJob(err, mczNumber)) return;
+      toast.error(`The shipment was not created: ${apiErrorMessage(err)}`);
     }
   };
 
@@ -1688,7 +1972,6 @@ export function DocumentReadingWorkflow() {
     setExtractionMethod("");
     setShipmentMode("existing");
     setTargetShipment(null);
-    createdShipment.current = null;
     setHouseBolMatch(null);
     setNewJobForHouseBol("");
     setHouseBolUnchecked(null);
@@ -1698,18 +1981,17 @@ export function DocumentReadingWorkflow() {
     setCustomsShipment(null);
     setBookingMode("new");
     setBookingMcz("");
-    setBookingCreated(null);
     setInvoiceData({});
     setInvoiceLines([]);
     setInvoiceLinesSkipped(false);
     setLinesPreview(null);
-    setAllowRepeat(false);
+    setAllowedRepeat("");
     setInvoiceSupplierId(null);
     setInvoiceCategory("");
     setInvoiceShipment(null);
     setInvoiceTarget("shipment");
     setInvoiceMcz("");
-    setInvoiceUnticked(new Set());
+    setInvoiceFlipped(new Set());
     setSplitMethod(null);
     setSplitOverwrite(new Set());
     setSplitPreview(null);
@@ -1718,6 +2000,9 @@ export function DocumentReadingWorkflow() {
     setMasterMode("new");
     setMasterMczExisting("");
     setInvoiceCreditNote(false);
+    setSwitchedToCreditNote(false);
+    setWholeAmountFor("");
+    setConfirmedValues("");
     resetPipeline();
   };
 
@@ -1732,12 +2017,6 @@ export function DocumentReadingWorkflow() {
       description="Only its total, number and vendor were read, so it is posted by its total. Check them before posting."
     />
   );
-  // The houses a line-by-line post leaves out of its split.
-  const cancelledNote = cancelledJobs.length > 0 && (
-    <p className={`mt-1.5 mb-0 ${HINT}`}>
-      {cancelledJobs.map((s) => s.jobNumber).join(", ")} {cancelledJobs.length === 1 ? "is" : "are"} cancelled: nothing is posted to {cancelledJobs.length === 1 ? "it" : "them"}.
-    </p>
-  );
 
   // A repeat on these shipments, or the same supplier's invoice booked on another job (Accounts Payable):
   // either is posted only once the user ticks it.
@@ -1749,15 +2028,51 @@ export function DocumentReadingWorkflow() {
       message={
         <>
           {linesRepeated && <div>{`${docWord} ${invoiceData.invoice_number ?? ""} is already on these shipments under the same charge`}</div>}
-          {linesBookedElsewhere && <div>{`This supplier's ${docWord.toLowerCase()} ${invoiceData.invoice_number ?? ""} is booked already on another job`}</div>}
+          {linesBookedElsewhere && <div>{`This supplier's ${docWord.toLowerCase()} ${invoiceData.invoice_number ?? ""} is booked already: on another job, on a Master Job or under another charge`}</div>}
+          {partStays && <div>{`${docWord} ${invoiceData.invoice_number ?? ""} is booked on one of these jobs already and that part stays: with the new parts it comes to more than its total`}</div>}
         </>
       }
       description={
-        <Checkbox checked={allowRepeat} onChange={(e) => setAllowRepeat(e.target.checked)}>
+        <Checkbox checked={allowRepeat} onChange={(e) => setAllowedRepeat(e.target.checked ? repeatKey : "")}>
           {linesRepeated ? "Post it again anyway (it would count twice)" : "Post it anyway (it is another invoice, or it is shared by the jobs)"}
         </Checkbox>
       }
     />
+  );
+
+  // The shipments the master job's invoice goes to: by its lines once they are placed, else the ticked ones.
+  const postedTo = new Set(postsLines ? (linesPreview ?? []).map((l) => l.shipmentId) : invoiceTicked);
+  const invoiceHoldAlerts = (
+    <>
+      <ReadingNotes notes={notes} />
+      {readAsInvoice && (
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          message="This looks like a credit note: its amount is a minus"
+          description="As an invoice it is not posted. Correct the amount if it was read wrong."
+          action={
+            <Button size="small" onClick={switchToCreditNote}>
+              Treat as a Credit Note
+            </Button>
+          }
+        />
+      )}
+      {!!otherBlsKey && (
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          message={`This ${docWord.toLowerCase()} names other House B/Ls: ${otherBls.join(", ")}`}
+          description={
+            <Checkbox checked={wholeAmountFor === otherBlsKey} onChange={(e) => setWholeAmountFor(e.target.checked ? otherBlsKey : "")}>
+              Put the whole amount on {invoiceShipment?.jobNumber} anyway. To share it out, go Back and choose Master Job.
+            </Checkbox>
+          }
+        />
+      )}
+    </>
   );
 
   return (
@@ -1776,15 +2091,15 @@ export function DocumentReadingWorkflow() {
           <div className="mb-4">
             <div className={`${LABEL_TEXT} mb-2`}>Extract to</div>
             <Segmented
+              // On a phone the destinations go onto further lines: all of them stay in reach.
+              className="[&_.ant-segmented-group]:flex-wrap"
               value={destination}
               onChange={(v) => {
                 setDestination(v as Destination);
                 setError(null);
                 setRefusedFiles([]);
                 setBatchJob(null);
-                createdShipment.current = null;
-                setBookingCreated(null);
-              }}
+                          }}
               options={DESTINATION_OPTIONS as unknown as { value: string; label: string }[]}
             />
             <p className={`mt-2 mb-0 ${HINT}`}>{DESTINATION_HINT[destination]}</p>
@@ -1802,7 +2117,10 @@ export function DocumentReadingWorkflow() {
                 <Radio value="new">Create new shipment</Radio>
               </Radio.Group>
               {shipmentMode === "existing" ? (
-                <ShipmentPicker value={targetShipment} onChange={setTargetShipment} />
+                <>
+                  <ShipmentPicker value={targetShipment} onChange={setTargetShipment} />
+                  <CancelledNote jobs={cancelledOf(targetShipment)} />
+                </>
               ) : (
                 // No number shown: the server gives it when the job is stored, and it can still change with
                 // the mode / load type until a booking or an invoice freezes it (owner's answer Q33).
@@ -1829,6 +2147,7 @@ export function DocumentReadingWorkflow() {
                 <>
                   <div className={`${LABEL_TEXT} mb-1.5`}>Target shipment for invoice costs</div>
                   <ShipmentPicker value={invoiceShipment} onChange={setInvoiceShipment} />
+                  <CancelledNote jobs={cancelledOf(invoiceShipment)} />
                 </>
               ) : (
                 <>
@@ -1843,7 +2162,7 @@ export function DocumentReadingWorkflow() {
                       value={invoiceMcz || undefined}
                       onChange={(v) => {
                         setInvoiceMcz(v || "");
-                        setInvoiceUnticked(new Set());
+                        setInvoiceFlipped(new Set());
                       }}
                       options={existingMcz.map((m) => ({ value: m, label: m }))}
                     />
@@ -1853,7 +2172,7 @@ export function DocumentReadingWorkflow() {
                       rows={invoiceRows}
                       ticked={invoiceTicked}
                       onTick={tickInvoiceShipment}
-                      onTickAll={(on) => setInvoiceUnticked(on ? new Set() : new Set(invoiceRows.map((r) => r.shipmentId)))}
+                      onTickAll={tickAllInvoiceShipments}
                       method={splitMethod}
                       onMethod={setSplitMethod}
                     />
@@ -1867,6 +2186,7 @@ export function DocumentReadingWorkflow() {
             <div className="mb-4">
               <div className={`${LABEL_TEXT} mb-1.5`}>Internal Reference (required)</div>
               <ShipmentPicker value={customsShipment} onChange={setCustomsShipment} />
+              <CancelledNote jobs={cancelledOf(customsShipment)} />
             </div>
           )}
 
@@ -1879,8 +2199,7 @@ export function DocumentReadingWorkflow() {
                 value={bookingMode}
                 onChange={(e) => {
                   setBookingMode(e.target.value);
-                  setBookingCreated(null);
-                }}
+                              }}
                 className="mb-2"
               >
                 <Radio value="new">Create new Master Job</Radio>
@@ -2107,6 +2426,8 @@ export function DocumentReadingWorkflow() {
               }
             />
           )}
+          <ReadingNotes notes={notes} />
+          <CancelledNote jobs={destination === "customs" ? cancelledOf(customsShipment) : destination === "shipment" && shipmentMode === "existing" ? cancelledOf(targetShipment) : []} />
           {blOfTarget && (
             <Alert
               className="mb-3"
@@ -2167,6 +2488,7 @@ export function DocumentReadingWorkflow() {
           ))}
           {docToSave && (
             <SaveDocumentBox
+              title={destination === "booking" ? "Save the document to the master job's documents" : undefined}
               checked={saveDocument}
               onCheck={setSaveDocument}
               name={docName}
@@ -2176,17 +2498,18 @@ export function DocumentReadingWorkflow() {
               onType={setDocTypeEdit}
             />
           )}
-          <div className="flex gap-2 mt-4">
-            <Button disabled={writing} onClick={() => setStep("upload")}>Back</Button>
+          {reviewAlerts}
+          <div className="flex flex-wrap gap-2 mt-4">
+            <Button disabled={writing || bookingSaving} onClick={() => setStep("upload")}>Back</Button>
             <Button
               type="primary"
-              disabled={approvedCount === 0 || docNameMissing || !!houseBolMatchShown}
+              disabled={approvedCount === 0 || docNameMissing || !!houseBolMatchShown || reviewHolds}
               onClick={destination === "customs" ? whileWriting(commitCustoms) : destination === "booking" ? handleCommitBooking : whileWriting(commitShipment)}
               loading={destination === "booking" ? bookingSaving : writing}
             >
               Write {approvedCount} field{approvedCount !== 1 ? "s" : ""} to{" "}
               {destination === "booking"
-                ? bookingMasterJob?.mczNumber ?? bookingCreated?.mczNumber ?? `${newMcz} (new master job)`
+                ? bookingMasterJob?.mczNumber ?? `${newMcz} (new master job)`
                 : destination === "customs"
                   ? customsShipment?.jobNumber || "shipment"
                   : shipmentMode === "new"
@@ -2212,7 +2535,7 @@ export function DocumentReadingWorkflow() {
           description={nextInvoice ? `Next: ${nextInvoice.name}, read once this one is posted or skipped.` : "The last one of this upload."}
           action={
             nextInvoice && (
-              <Button size="small" onClick={() => readNextInvoice(nextInvoice)}>
+              <Button size="small" disabled={splitSaving} onClick={() => readNextInvoice(nextInvoice)}>
                 Skip to the next
               </Button>
             )
@@ -2223,11 +2546,14 @@ export function DocumentReadingWorkflow() {
         <SectionCard title={`${docWord} for master job ${invoiceMcz}`}>
           {error && <Alert className="mb-3" type="error" showIcon message={error} />}
           {linesSkippedAlert}
+          {invoiceHoldAlerts}
+          <CancelledNote jobs={cancelledJobs.filter((s) => postedTo.has(s.shipmentId)).map((s) => s.jobNumber)} />
           <InvoiceHeaderFields
             docWord={docWord}
             data={invoiceData}
             onChange={editInvoiceData}
             totalValid={invoiceTotalValid}
+            netProblem={invoiceNetProblem}
             className="mb-4"
             supplier={{ supplierCustomerId: invoiceSupplierId, onChange: pickSupplier }}
           />
@@ -2239,21 +2565,21 @@ export function DocumentReadingWorkflow() {
                 shipments={blShipments}
                 currency={invoiceCurrency}
                 total={creditNote ? -Math.abs(invoiceTotal) : invoiceTotal}
+                withVat={linesWithVat}
                 creditNote={creditNote}
                 onLine={(index, patch) => setInvoiceLines((all) => all.map((l, i) => (i === index ? { ...l, ...patch } : l)))}
               />
               {linesToSplit && (
                 <div className="mb-4">
                   <MasterInvoiceShipments
-                    rows={lineRows}
-                    ticked={lineTicked}
+                    rows={invoiceRows}
+                    ticked={invoiceTicked}
                     onTick={tickInvoiceShipment}
-                    onTickAll={(on) => setInvoiceUnticked(on ? new Set() : new Set(invoiceRows.map((r) => r.shipmentId)))}
+                    onTickAll={tickAllInvoiceShipments}
                     method={splitMethod}
                     onMethod={setSplitMethod}
                   />
                   <p className={`mt-1.5 mb-0 ${HINT}`}>This is only for the lines going to the split. A line matched by its B/L goes to its shipment, ticked or not.</p>
-                  {cancelledNote}
                 </div>
               )}
               {linesPreview && <InvoiceLinesPreview rows={linesPreview} jobOf={jobOf} />}
@@ -2266,7 +2592,7 @@ export function DocumentReadingWorkflow() {
               Cost Category <span className="text-red-500">*</span>
             </div>
             <Select
-              className="w-72"
+              className="w-full max-w-72"
               placeholder="Select category…"
               // Every mode's charges: typing finds one.
               showSearch
@@ -2280,10 +2606,10 @@ export function DocumentReadingWorkflow() {
             />
           </div>
           <MasterInvoiceShipments
-            rows={creditNote ? lineRows : invoiceRows}
-            ticked={creditNote ? lineTicked : invoiceTicked}
+            rows={invoiceRows}
+            ticked={invoiceTicked}
             onTick={tickInvoiceShipment}
-            onTickAll={(on) => setInvoiceUnticked(on ? new Set() : new Set(invoiceRows.map((r) => r.shipmentId)))}
+            onTickAll={tickAllInvoiceShipments}
             method={splitMethod}
             onMethod={setSplitMethod}
             parts={
@@ -2292,6 +2618,8 @@ export function DocumentReadingWorkflow() {
                 : Object.fromEntries((splitPreview ?? []).map((l) => [l.shipmentId, l.amount]))
             }
             existing={creditNote ? undefined : Object.fromEntries((splitPreview ?? []).map((l) => [l.shipmentId, l.existing ?? null]))}
+            beside={creditNote ? undefined : new Set((splitPreview ?? []).filter((l) => l.beside).map((l) => l.shipmentId))}
+            others={creditNote ? undefined : Object.fromEntries((splitPreview ?? []).map((l) => [l.shipmentId, l.others]))}
             billed={creditNote ? undefined : new Set((splitPreview ?? []).filter((l) => l.billed).map((l) => l.shipmentId))}
             overwrite={splitOverwrite}
             onOverwrite={(id, on) =>
@@ -2304,8 +2632,7 @@ export function DocumentReadingWorkflow() {
             }
             currency={invoiceCurrency}
           />
-          {creditNote && cancelledNote}
-          {creditNote && <div className="mt-3">{repeatedAlert}</div>}
+          {repeatedAlert && <div className="mt-3">{repeatedAlert}</div>}
             </>
           )}
           {splitError && <Alert className="mt-3" type="error" showIcon message={splitError} />}
@@ -2320,12 +2647,12 @@ export function DocumentReadingWorkflow() {
               onType={setDocTypeEdit}
             />
           )}
-          <div className="flex gap-2 mt-4">
-            <Button onClick={() => setStep("upload")}>Back</Button>
+          <div className="flex flex-wrap gap-2 mt-4">
+            <Button disabled={splitSaving} onClick={() => setStep("upload")}>Back</Button>
             {postsLines ? (
               <Button
                 type="primary"
-                disabled={!linesReady || !linesPreview?.length || !!splitError || docNameMissing || supplierMissing || (linesNeedAllow && !allowRepeat)}
+                disabled={!linesReady || !linesPreview?.length || !!splitError || docNameMissing || supplierMissing || (linesNeedAllow && !allowRepeat) || invoiceHolds}
                 loading={splitSaving}
                 onClick={commitInvoiceLines}
               >
@@ -2338,11 +2665,11 @@ export function DocumentReadingWorkflow() {
             ) : (
               <Button
                 type="primary"
-                disabled={!splitReady || !splitPreview || !!splitError || docNameMissing || supplierMissing}
+                disabled={!splitReady || !splitCount || !!splitError || docNameMissing || supplierMissing || (linesNeedAllow && !allowRepeat) || invoiceHolds}
                 loading={splitSaving}
                 onClick={commitMasterInvoice}
               >
-                Split to {invoiceTicked.size} shipment{invoiceTicked.size !== 1 ? "s" : ""} (Real Cost)
+                Split to {splitCount ?? invoiceTicked.size} shipment{(splitCount ?? invoiceTicked.size) !== 1 ? "s" : ""} (Real Cost)
               </Button>
             )}
           </div>
@@ -2353,12 +2680,15 @@ export function DocumentReadingWorkflow() {
         <SectionCard title={creditNote ? "Credit note data extracted" : "Invoice data extracted"}>
           {error && <Alert className="mb-3" type="error" showIcon message={error} />}
           {linesSkippedAlert}
+          {invoiceHoldAlerts}
+          <CancelledNote jobs={cancelledOf(invoiceShipment)} />
           {invoiceReadOnly.length > 0 && <Descriptions bordered size="small" column={2} className="mb-4" items={invoiceReadOnly} />}
           <InvoiceHeaderFields
             docWord={docWord}
             data={invoiceData}
             onChange={editInvoiceData}
             totalValid={invoiceTotalValid}
+            netProblem={invoiceNetProblem}
             supplier={{ supplierCustomerId: invoiceSupplierId, onChange: pickSupplier }}
           />
           {creditNote && <p className={`mt-1.5 mb-0 ${HINT}`}>Deducted from buying as a minus, however it is printed.</p>}
@@ -2367,7 +2697,7 @@ export function DocumentReadingWorkflow() {
               Cost Category <span className="text-red-500">*</span>
             </div>
             <Select
-              className="w-72"
+              className="w-full max-w-72"
               placeholder="Select category…"
               // Every mode's charges: typing finds one.
               showSearch
@@ -2396,11 +2726,11 @@ export function DocumentReadingWorkflow() {
               onType={setDocTypeEdit}
             />
           )}
-          <div className="flex gap-2 mt-4">
-            <Button onClick={() => setStep("upload")}>Back</Button>
+          <div className="flex flex-wrap gap-2 mt-4">
+            <Button disabled={splitSaving} onClick={() => setStep("upload")}>Back</Button>
             <Button
               type="primary"
-              disabled={!linesReady || !linesPreview?.length || !!splitError || docNameMissing || supplierMissing || (linesNeedAllow && !allowRepeat)}
+              disabled={!linesReady || !linesPreview?.length || !!splitError || docNameMissing || supplierMissing || (linesNeedAllow && !allowRepeat) || invoiceHolds}
               loading={splitSaving}
               onClick={commitInvoiceLines}
             >
@@ -2424,6 +2754,7 @@ export function DocumentReadingWorkflow() {
                   {Object.values(classification).reduce((sum, n) => sum + (n || 0), 0)}{" "}
                   pages scanned from {preparedFiles.length} file{preparedFiles.length === 1 ? "" : "s"}:
                 </p>
+                <ReadingNotes notes={pipelineNotes} />
                 {preparedFiles.length > 0 && (
                   <ul className="mb-3 pl-0 list-none flex flex-col gap-1">
                     {preparedFiles.map((f) => (
@@ -2483,7 +2814,7 @@ export function DocumentReadingWorkflow() {
                     }
                   />
                 )}
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Button onClick={() => setStep("upload")}>Back</Button>
                   <Button type="primary" onClick={() => startMasterExtraction()}>
                     {hblCount === 0 && (classification.MBL || 0) > 0 ? "Read the Master Bill of Lading" : "Extract Shipments from Bills of Lading"}
@@ -2508,6 +2839,7 @@ export function DocumentReadingWorkflow() {
                 <span className={HINT}>No House B/Ls in this upload — the MBL alone is filed</span>
               </div>
               <div className="p-4">
+                <ReadingNotes notes={pipelineNotes} />
                 <MblDetailsBox
                   info={mblInfo!}
                   ticked={mblTicked}
@@ -2516,12 +2848,13 @@ export function DocumentReadingWorkflow() {
                   mcz={mczShown}
                   masterJob={currentMasterJob}
                   loadTypeLocked={mblLoadTypeLocked}
+                  doubts={doubts}
                   alone
                   onSealChange={setMblSeals}
                 />
                 {error && <Alert className="mb-3" type="error" showIcon message={error} />}
-                <div className="flex gap-2 mt-4">
-                  <Button onClick={() => setStep("upload")}>Back</Button>
+                <div className="flex flex-wrap gap-2 mt-4">
+                  <Button disabled={filingMblOnly} onClick={() => setStep("upload")}>Back</Button>
                   <Button type="primary" loading={filingMblOnly} disabled={!Object.values(mblTicked).some(Boolean)} onClick={fileMblOnly}>
                     File to {masterMode === "existing" ? activeMcz : "a new master job"}
                   </Button>
@@ -2541,7 +2874,7 @@ export function DocumentReadingWorkflow() {
                 <span className={HINT}>{masterCreatedJobs.length} created</span>
               </div>
               <div className="p-4">
-
+                <ReadingNotes notes={pipelineNotes} />
                 {mblInfo && Object.keys(mblInfo).length > 0 && (
                   <MblDetailsBox
                     info={mblInfo}
@@ -2551,6 +2884,7 @@ export function DocumentReadingWorkflow() {
                     mcz={mczShown}
                     masterJob={currentMasterJob}
                     loadTypeLocked={mblLoadTypeLocked}
+                    doubts={doubts}
                     onSealChange={setMblSeals}
                   />
                 )}
@@ -2587,7 +2921,34 @@ export function DocumentReadingWorkflow() {
 
                 {error && <Alert className="mb-3" type="error" showIcon message={error} />}
 
-                {waitingForBatch ? (
+                {batchError && (
+                  <Alert
+                    className="mb-3"
+                    type="error"
+                    showIcon
+                    message={`The next House B/Ls could not be loaded: ${batchError}`}
+                    description={`${masterShipments.length} loaded so far; they can be created meanwhile.`}
+                    action={
+                      <Button size="small" onClick={() => void loadNextBatch()}>
+                        Retry
+                      </Button>
+                    }
+                  />
+                )}
+
+                {waitingForBatch && batchError ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button onClick={() => setStep("upload")}>Back</Button>
+                    <Button
+                      onClick={() => {
+                        setWaitingForBatch(false);
+                        setStep("committed");
+                      }}
+                    >
+                      Finish without them
+                    </Button>
+                  </div>
+                ) : waitingForBatch ? (
                   <div className="text-center py-10">
                     <Spin />
                     <p className="mt-3 mb-0 text-sm text-slate-500">Loading the next shipments…</p>
@@ -2606,18 +2967,30 @@ export function DocumentReadingWorkflow() {
                             {existingHouse.number}
                           </Link>
                           , so it is not created again.
+                          {madeHouse && !madeHouse.masterJobId && " It is on no master job."} This reading writes nothing to it: check its values, containers and documents.
                         </>
                       }
                     />
-                    <div className="flex gap-2 mt-4">
-                      <Button onClick={() => setStep("upload")}>Back</Button>
-                      <Button type="primary" onClick={advanceMaster}>
+                    <div className="flex flex-wrap gap-2 mt-4">
+                      <Button disabled={linkingHouse || savingHouseDoc} onClick={() => setStep("upload")}>Back</Button>
+                      {madeHouse && !madeHouse.masterJobId && (
+                        <Button loading={linkingHouse} onClick={linkMadeHouse}>
+                          Add it to {batchJob || masterMode === "existing" ? activeMcz : "the new master job"}
+                        </Button>
+                      )}
+                      {docToSave && !houseDocSaved.has(existingHouse.id) && (
+                        <Button loading={savingHouseDoc} onClick={saveHouseDoc}>
+                          Save this House B/L to its documents
+                        </Button>
+                      )}
+                      <Button type="primary" disabled={linkingHouse || savingHouseDoc} onClick={advanceMaster}>
                         {masterIdx < masterShipments.length - 1 || hblBatchIndex < hblTotalBatches ? "Next" : "Finish"}
                       </Button>
                     </div>
                   </>
                 ) : (
                   <>
+                    <ReadingNotes notes={houseNotes[masterIdx] ?? []} />
                     <FieldReviewTable
                       fields={masterFields}
                       onToggle={toggleMasterField}
@@ -2638,13 +3011,13 @@ export function DocumentReadingWorkflow() {
                         onType={setDocTypeEdit}
                       />
                     )}
-
-                    <div className="flex gap-2 mt-4">
+                    {reviewAlerts}
+                    <div className="flex flex-wrap gap-2 mt-4">
                       <Button disabled={writing} onClick={() => setStep("upload")}>Back</Button>
                       <Button disabled={writing} onClick={advanceMaster}>Skip</Button>
                       <Button
                         type="primary"
-                        disabled={masterFields.filter((f) => f.approved).length === 0 || docNameMissing}
+                        disabled={!masterFields.some(isWritten) || docNameMissing || reviewHolds}
                         loading={writing}
                         onClick={whileWriting(validateAndCreate)}
                       >
@@ -2667,7 +3040,7 @@ export function DocumentReadingWorkflow() {
                         </span>
                       )}
                     </span>
-                    {hblBatchIndex < hblTotalBatches && (
+                    {hblBatchIndex < hblTotalBatches && !batchError && (
                       <span className="flex items-center gap-1.5 text-slate-400">
                         <Spin size="small" /> loading next batch…
                       </span>
@@ -2686,7 +3059,38 @@ export function DocumentReadingWorkflow() {
           <Result
             status="success"
             title={successTitle}
-            subTitle={successSubtitle}
+            subTitle={
+              <>
+                {successSubtitle}
+                {destination === "masterjob" && <ReadingNotes notes={pipelineNotes} />}
+                {mblLeftOut.length > 0 && batchJobShown && (
+                  <Alert
+                    className="mt-3 text-left"
+                    type="warning"
+                    showIcon
+                    message={`Not filed, as somebody changed it on the master job meanwhile: ${mblLeftOut.map(fieldName).join(", ")}`}
+                    description={
+                      <Link href={`/master-jobs?open=${batchJobShown.id}`} className={LINK}>
+                        Open {activeMcz}
+                      </Link>
+                    }
+                  />
+                )}
+                {mblNotFiled && (
+                  <Alert
+                    className="mt-3 text-left"
+                    type="warning"
+                    showIcon
+                    message="The ticked Master B/L details were not filed to the master job"
+                    action={
+                      <Button size="small" loading={filingMblOnly} onClick={fileMblOnly}>
+                        File them to {masterJobNamed ? activeMcz : "a new master job"}
+                      </Button>
+                    }
+                  />
+                )}
+              </>
+            }
             extra={
               <Space wrap>
                 {destination === "invoicing" && nextInvoice && (
@@ -2697,6 +3101,7 @@ export function DocumentReadingWorkflow() {
                 <Button
                   type={destination === "invoicing" && nextInvoice ? "default" : "primary"}
                   icon={<ReloadOutlined />}
+                  disabled={filingMblOnly}
                   onClick={reset}
                 >
                   New Extraction
@@ -2717,16 +3122,20 @@ export function DocumentReadingWorkflow() {
 }
 
 // The fields of an invoice its review lets the user correct (InvoiceHeaderFields).
-const INVOICE_EDITED_FIELDS = new Set(["total_amount", "currency", "invoice_number", "vendor"]);
+const INVOICE_EDITED_FIELDS = new Set(["total_amount", "total_net", "currency", "invoice_number", "vendor", "invoice_date", "due_date"]);
 
 // The server accepts 100 MB per request and the files travel base64-encoded
 // (a third larger), so this is the most one batch can carry.
 const MASTER_FILES_MAX_BYTES = 70 * 1024 * 1024;
 
+// What became of a House B/L's figures going to the Warehouse tab: written, none to write, or refused (or failed).
+type BlDetailsWrite = "written" | "none" | "refused";
+
 // What one file of a Shipments read gave.
 interface ShipmentRead {
   values: Record<string, string>;
   method: string;
+  notes: string[];
 }
 
 interface UploadedFile {
@@ -2797,6 +3206,35 @@ function UploadedFileList({ files, onRemove, done }: UploadedFileListProps) {
   );
 }
 
+// An invoice's reading as a credit note's: its totals as a minus.
+const asCreditNote = (d: InvoiceExtracted): InvoiceExtracted => ({
+  ...d,
+  total_amount: creditAmount(d.total_amount),
+  ...(d.total_net?.trim() ? { total_net: creditAmount(d.total_net) } : {}),
+});
+
+// The Master B/L details ticked to start with: none that needs a person first.
+function untickedDoubts(info: Record<string, string>): Record<string, boolean> {
+  const ticks = mblDefaultTicks(info);
+  for (const label of Object.keys(mblDoubts(info))) if (label in ticks) ticks[label] = false;
+  return ticks;
+}
+
+const cancelledOf = (shipment: ShipmentItem | null): string[] => (shipment?.status === CANCELLED_STATUS ? [shipment.jobNumber] : []);
+
+// A cancelled shipment can still be written to and take late costs (owner's answer 23 Dec), but never unnoticed.
+function CancelledNote({ jobs }: { jobs: string[] }) {
+  if (jobs.length === 0) return null;
+  return (
+    <Alert
+      className="my-3"
+      type="warning"
+      showIcon
+      message={`${jobs.join(", ")} ${jobs.length === 1 ? "is" : "are"} cancelled. You can still go on; check that this is the right shipment.`}
+    />
+  );
+}
+
 interface SaveDocumentBoxProps {
   checked: boolean;
   onCheck: (checked: boolean) => void;
@@ -2854,6 +3292,8 @@ interface MblDetailsBoxProps {
   mcz: string;
   masterJob?: interfaces.MasterJobItem;
   loadTypeLocked: boolean;
+  /** What needs a person before it is filed, by label. */
+  doubts: Record<string, string>;
   /** The MBL is filed on its own (no House B/Ls), not with the first shipment. */
   alone?: boolean;
   /** The seals typed or corrected by the user, in place of what was read. */
@@ -2863,7 +3303,7 @@ interface MblDetailsBoxProps {
 // The MBL details read from the pre-alert, each with a tick: ticked ones are filed to the
 // master job (once, with the batch's first shipment). When the master job already holds a
 // different value, it is shown so the overwrite is visible before saving.
-function MblDetailsBox({ info, ticked, onToggle, filed, mcz, masterJob, loadTypeLocked, alone = false, onSealChange }: MblDetailsBoxProps) {
+function MblDetailsBox({ info, ticked, onToggle, filed, mcz, masterJob, loadTypeLocked, doubts, alone = false, onSealChange }: MblDetailsBoxProps) {
   // The seals sit next to the container numbers and show even when none was read, so a seal the
   // reading missed can be typed in; they are filed with the containers.
   // A seal read without container numbers still shows, with the warning that it has none to go on.
@@ -2900,13 +3340,15 @@ function MblDetailsBox({ info, ticked, onToggle, filed, mcz, masterJob, loadType
           const fileable = !cntrDetail && (label in MBL_TO_MASTER_JOB || label === MBL_CONTAINERS_LABEL);
           const locked = label === "Load Type" && loadTypeLocked;
           const existing = current(label);
+          // A date that can be read two ways, a weight that is no clear number: not filed as it is.
+          const unfileable = !!doubts[label] && !checkReview([{ column: label, extractedValue: value, approved: true }]).values[label];
           return (
             <div key={label} className="flex items-start gap-2 px-3 py-2 border-b border-slate-100 text-[13px]">
               <span className="w-5 shrink-0 pt-0.5">
                 {fileable && !locked && (
                   <Checkbox
                     checked={!!ticked[label]}
-                    disabled={filed}
+                    disabled={filed || unfileable}
                     onChange={() => onToggle(label)}
                     aria-label={`File ${fieldName(label)} to the master job`}
                   />
@@ -2924,6 +3366,11 @@ function MblDetailsBox({ info, ticked, onToggle, filed, mcz, masterJob, loadType
                   />
                 ) : (
                   <span className="text-slate-900 font-medium break-words">{value}</span>
+                )}
+                {doubts[label] && (
+                  <span className="block text-[12px] text-amber-600">
+                    {doubts[label]} {unfileable ? "Not filed: write it on the master job." : "Tick it if it is right."}
+                  </span>
                 )}
                 {cntrDetail && <span className={`block ${HINT}`}>Used for the container type</span>}
                 {label === MBL_SEALS_LABEL &&

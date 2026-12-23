@@ -53,6 +53,8 @@ export function FieldReviewTable({
   freightMode: recordFreightMode = "",
 }: FieldReviewTableProps) {
   const valueClass = accent === "amber" ? "text-amber-600" : "text-indigo-600";
+  // The same colour for a place in its picker (antd colours the chosen item itself).
+  const geoClass = accent === "amber" ? "[&_.ant-select-selection-item]:text-amber-600" : "[&_.ant-select-selection-item]:text-indigo-600";
   const rows = fields.map((f, index) => ({ ...f, index, key: `${f.column}-${index}` }));
   const containerRow = fields.find((f) => f.column === "Container Number");
   const sealTargets = sealContainers(containerRow?.extractedValue, containersOnFile);
@@ -92,7 +94,7 @@ export function FieldReviewTable({
                 kind={geoKind}
                 seaports={seaportsFirst(row.column, freightMode)}
                 size="small"
-                className="w-full max-w-[320px]"
+                className={`w-full max-w-[320px] ${geoClass}`}
                 value={v}
                 onChange={(next) => onEdit?.(row.index, next)}
               />
@@ -184,6 +186,8 @@ export function FieldReviewTable({
       size="small"
       pagination={false}
       dataSource={rows}
+      // On a phone the table scrolls inside its card instead of running out of it.
+      scroll={{ x: showExisting ? 680 : 480 }}
       columns={columns}
       onRow={(row) => ({
         onClick: () => {

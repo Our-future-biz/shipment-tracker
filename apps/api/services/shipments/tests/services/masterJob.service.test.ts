@@ -24,6 +24,7 @@ vi.mock("../../repositories/container.repository", () => ({ containerRepository:
 vi.mock("../../services/shipment.service", () => ({ shipmentService: { update: vi.fn(), isInvoiced: vi.fn(), mayChangeDetails: vi.fn() } }));
 // The company's users and the signed-in one's e-mail, which the auth service answers.
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn(), userEmailOf: vi.fn() }));
+vi.mock("../../lib/userName", () => ({ userNameOf: vi.fn(async () => "Jan Novák") }));
 
 import { customers, invoicing } from "~encore/clients";
 import { shipmentCommentRepository } from "../../repositories/shipmentComment.repository";
@@ -160,6 +161,13 @@ describe("only shipments of the master job's filling (Load Type)", () => {
       code: "failed_precondition",
       message: "MCZ00000001 can't become Single Shipment: CZ00000019 on it is Consolidation - take it off the master job first.",
     });
+  });
+
+  it("refuses a negative weight or volume", async () => {
+    repository.getByIdForCompany.mockResolvedValue(record() as never);
+    await expect(update({ totalWeightTons: "-5" })).rejects.toMatchObject({ code: "invalid_argument", message: "Total Weight can't be negative" });
+    await expect(update({ totalVolumeCbm: "-7" })).rejects.toMatchObject({ code: "invalid_argument", message: "Total Volume can't be negative" });
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
   });
 
   it("refuses a Freight Mode off the list before anything is read or written, and stores one in the list's spelling", async () => {
@@ -470,6 +478,85 @@ describe("creating a master job for chosen shipments", () => {
   });
 });
 
+describe("a master job made or written from a document reading (DR faults 10, 11, 21)", () => {
+  const repo = masterJobRepository as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  const box = (over: Record<string, unknown> = {}) => ({ containerNumber: "MSKU1234565", sealNumber: "S1", type: "40HC", shipmentIds: [], ...over }) as never;
+
+  beforeEach(() => {
+    repo.findOrCreateForMasterBol = vi.fn(async (_c: string, masterBolNumber: string, createdBy: string, values: Record<string, unknown>) => ({ row: record({ masterBolNumber, createdBy, ...values }), reused: false }));
+    repo.updateJudged = vi.fn(async (_id: string, _c: string, data: Record<string, unknown>, judge: (now: unknown) => void) => {
+      judge(record({ vessel: "MSC BELLA" }));
+      return record(data);
+    });
+    vi.mocked(userEmailOf).mockResolvedValue("anna@cto.cz");
+  });
+
+  it("starts with the fields read, checked and trimmed, blanks left out", async () => {
+    await masterJobService.createForMasterBol(COMPANY, "MEDU1", USER, [], { fields: { vessel: " MSC ANNA ", voyage: "  ", freightMode: "sea" }, fromReading: true });
+    expect(repo.findOrCreateForMasterBol!.mock.calls[0]![3]).toEqual({ vessel: "MSC ANNA", freightMode: "Sea Freight" });
+  });
+
+  it("leaves no master job behind when a field is refused", async () => {
+    await expect(masterJobService.createForMasterBol(COMPANY, "MEDU1", USER, [], { fields: { freightMode: "Teleport" } })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(masterJobService.createForMasterBol(COMPANY, "MEDU1", USER, [], { fields: { closingDate: "2026-02-30" } })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("closingDate must be a date") });
+    expect(repo.findOrCreateForMasterBol).not.toHaveBeenCalled();
+  });
+
+  it("refuses a save over a value changed since the user saw it, naming it", async () => {
+    repository.getByIdForCompany.mockResolvedValue(record() as never);
+    const save = (vessel: string) => masterJobService.update(JOB, COMPANY, { vessel: "MSC ANNA" }, USER, undefined, { expected: { vessel } });
+    await expect(save("")).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("MCZ00000001 was changed meanwhile"), details: { changed: [{ field: "vessel", now: "MSC BELLA" }] } });
+    await expect(save("MSC BELLA")).resolves.toMatchObject({ vessel: "MSC ANNA" });
+  });
+
+  it("refuses containers over a list changed since the page read it, writing nothing", async () => {
+    const boxes = masterJobContainerRepository as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    boxes.listByMasterJobId = vi.fn(async () => [box()]);
+    boxes.replaceForMasterJob = vi.fn();
+    await expect(masterJobService.setContainers(JOB, COMPANY, [box({ sealNumber: "S2" })], USER, undefined, [])).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("containers changed meanwhile") });
+    expect(boxes.replaceForMasterJob).not.toHaveBeenCalled();
+  });
+});
+
+describe("deleting an empty master job (owner's decision 5)", () => {
+  const repo = masterJobRepository as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  const costs = vi.mocked(invoicing.invoicingMasterJobCosts);
+  beforeEach(() => {
+    costs.mockResolvedValue({ lines: [] } as never);
+    repo.deleteEmpty = vi.fn(async () => ({ deleted: true, shipments: 0, documents: 0 }));
+  });
+
+  it("deletes one nothing hangs on, in the caller's company", async () => {
+    await masterJobService.deleteEmpty(JOB, COMPANY, USER);
+    expect(repo.deleteEmpty).toHaveBeenCalledWith(JOB, COMPANY, { id: USER, name: "Jan Novák" }, undefined);
+  });
+
+  it("refuses one changed since the caller saw it", async () => {
+    repo.deleteEmpty!.mockResolvedValue({ deleted: false, changed: true, shipments: 0, documents: 0 });
+    await expect(masterJobService.deleteEmpty(JOB, COMPANY, USER, "2026-12-23T08:00:00.000Z")).rejects.toMatchObject({ code: "aborted", message: "MCZ00000001 was changed meanwhile, so it was not deleted" });
+  });
+
+  it("refuses one with costs before anything else, and one with shipments or documents, saying what it has", async () => {
+    repo.deleteEmpty!.mockResolvedValue({ deleted: false, shipments: 2, documents: 1 });
+    await expect(masterJobService.deleteEmpty(JOB, COMPANY, USER)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "MCZ00000001 is not empty: it has 2 shipments and 1 document. Only a master job with no shipments, costs or documents can be deleted",
+    });
+    repo.deleteEmpty!.mockClear();
+    costs.mockResolvedValue({ lines: [{}] } as never);
+    await expect(masterJobService.deleteEmpty(JOB, COMPANY, USER)).rejects.toThrow("it has 1 cost.");
+    expect(repo.deleteEmpty).not.toHaveBeenCalled();
+  });
+
+  it("deletes nothing when Invoicing can't say, or the master job is not the company's", async () => {
+    costs.mockRejectedValue(new Error("down"));
+    await expect(masterJobService.deleteEmpty(JOB, COMPANY, USER)).rejects.toThrow("down");
+    repository.getByIdForCompany.mockResolvedValue(null as never);
+    await expect(masterJobService.deleteEmpty(JOB, COMPANY, USER)).rejects.toMatchObject({ code: "not_found" });
+    expect(repo.deleteEmpty).not.toHaveBeenCalled();
+  });
+});
+
 describe("attaching a shipment to a master job", () => {
   const S = "00000000-0000-0000-0000-0000000000s1";
   const OLD = "00000000-0000-0000-0000-0000000000m0";
@@ -534,6 +621,7 @@ describe("attaching a shipment to a master job", () => {
 
   it("goes back to where it was when the house refuses the master job's values, and the refusal is the answer", async () => {
     shipments.getByIdForCompany = vi.fn(async () => ({ id: S, masterJobId: OLD }));
+    shipments.putOnMasterJob = vi.fn(async (): Promise<unknown> => ({ id: S }));
     shipments.updateForCompany = vi.fn(async () => ({ id: S }));
     service.linkMasterJob = vi.fn(async () => ({ id: S, masterJobId: NEW }));
     const refused = Object.assign(new Error("tax date can't change"), { code: "failed_precondition" });
@@ -541,8 +629,13 @@ describe("attaching a shipment to a master job", () => {
     const unassign = vi.spyOn(masterJobService as never, "unassignFromContainers" as never).mockResolvedValue(undefined as never);
     await expect(masterJobService.attachShipment(S, "c1", "MCZ00000010", "u1")).rejects.toBe(refused);
     // Not left on the new master job without its values; still on the old one's containers.
-    expect(shipments.updateForCompany).toHaveBeenCalledWith(S, "c1", { masterJobId: OLD });
+    expect(shipments.putOnMasterJob).toHaveBeenCalledWith(S, "c1", OLD);
+    expect(shipments.updateForCompany).not.toHaveBeenCalled();
     expect(unassign).not.toHaveBeenCalled();
+    // Never back onto one deleted meanwhile: it is on none then.
+    shipments.putOnMasterJob.mockResolvedValue("gone");
+    await expect(masterJobService.attachShipment(S, "c1", "MCZ00000010", "u1")).rejects.toBe(refused);
+    expect(shipments.updateForCompany).toHaveBeenCalledWith(S, "c1", { masterJobId: null });
     sync.mockRestore();
     unassign.mockRestore();
   });
@@ -567,10 +660,18 @@ describe("attaching a shipment to a master job", () => {
     const before = containers.listByMasterJobId;
     containers.listByMasterJobId = vi.fn(async () => [
       { containerNumber: "MSKU1234565", sealNumber: "", type: "40' HC", shipmentIds: [S] },
-      { containerNumber: "TGHU7654329", sealNumber: "", type: "40' HC", shipmentIds: [] },
+      { containerNumber: "TGHU7654329", sealNumber: "", type: "40' HC", shipmentIds: [S] },
     ]);
+    containers.replaceForMasterJob = vi.fn(async () => true);
+    shipments.findByMasterJobId = vi.fn(async () => [{ id: S, jobNumber: "CZ00000001" }]);
     service.update = vi.fn();
-    await (masterJobService as unknown as { syncShipment: (id: string, c: string, u: string) => Promise<void> }).syncShipment(S, COMPANY, USER);
+    const get = vi.spyOn(masterJobService, "get").mockResolvedValue({} as never);
+    await masterJobService.setContainers(NEW, COMPANY, [
+      { containerNumber: "MSKU1234565", sealNumber: "", type: "40' HC", shipmentIds: [S] },
+      { containerNumber: "TGHU7654329", sealNumber: "", type: "40' HC", shipmentIds: [] },
+    ], USER);
+    get.mockRestore();
+    delete containers.replaceForMasterJob;
     containers.listByMasterJobId = before;
     const call = service.update.mock.calls[0]!;
     expect((call[2] as { containers: { containerNumber: string }[] }).containers.map((c) => c.containerNumber)).toEqual(["MSKU1234565"]);

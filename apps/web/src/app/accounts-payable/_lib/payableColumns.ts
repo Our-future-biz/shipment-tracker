@@ -70,7 +70,7 @@ export function invoiceCellText(r: PayableRow, key: string): string {
     case "due":
       return day(i.due);
     case "amount":
-      return amountsText(i.amounts);
+      return amountsText(i.payable);
     case "status":
       return statusChip(i).label;
     case "marks":

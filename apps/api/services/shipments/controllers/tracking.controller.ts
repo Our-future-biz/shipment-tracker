@@ -47,11 +47,19 @@ interface TrackingEventRequest {
   eventId: string;
 }
 
+interface TrackingEventConfirmRequest extends TrackingEventRequest {
+  /**
+   * The day the shipment has now, when the person was shown it and wants it replaced (the event's
+   * `replaces`). Without it a date that would replace another day is refused (failed_precondition).
+   */
+  replaces?: string;
+}
+
 // A person confirms a date a source proposed: only now does it reach the shipment.
 export const trackingEventConfirm = api(
   { expose: true, auth: true, method: "POST", path: "/shipments/:shipmentId/tracking/events/:eventId/confirm" },
-  async ({ shipmentId, eventId }: TrackingEventRequest): Promise<{ ok: boolean }> => {
-    await trackingService.confirm(shipmentId, eventId, actor());
+  async ({ shipmentId, eventId, replaces }: TrackingEventConfirmRequest): Promise<{ ok: boolean }> => {
+    await trackingService.confirm(shipmentId, eventId, actor(), replaces);
     return { ok: true };
   },
 );
@@ -102,21 +110,29 @@ export const trackingReadingPreview = api(
   },
 );
 
+interface LastFreeDayOfBoxes {
+  day: string;
+  containerIds: string[];
+  /** The carrier's day the boxes had, as the person was shown it ("" for none): another one by now refuses the keeping. */
+  replaces?: string;
+}
+
 interface TrackingReadingKeepRequest {
   shipmentId: string;
-  facts: KeptFact[] & MaxLen<50>;
+  /** One per container for what happened to the containers, so as many as a shipment may have. */
+  facts: KeptFact[] & MaxLen<500>;
   /** The document itself, when it was a file: filed on the shipment as a Carrier notice. */
   file?: KeptFile;
   vesselChange?: TrackingVesselChange;
-  /** The last free day it states, for the boxes chosen. */
-  lastFreeDay?: { day: string; containerIds: string[] };
+  /** The last free days it states, each for the boxes chosen. */
+  lastFreeDays?: LastFreeDayOfBoxes[] & MaxLen<50>;
 }
 
 // Keeps what a person chose of a read document: ATA and ATD wait to be confirmed, the rest goes by the rule.
 export const trackingReadingKeep = api(
   { expose: true, auth: true, method: "POST", path: "/shipments/:shipmentId/tracking/reading/keep", bodyLimit: 50 * 1024 * 1024 },
-  async ({ shipmentId, facts, file, vesselChange, lastFreeDay }: TrackingReadingKeepRequest): Promise<{ ok: boolean }> => {
-    await trackingService.keepReading(shipmentId, actor(), { facts, file, vesselChange, lastFreeDay });
+  async ({ shipmentId, facts, file, vesselChange, lastFreeDays }: TrackingReadingKeepRequest): Promise<{ ok: boolean }> => {
+    await trackingService.keepReading(shipmentId, actor(), { facts, file, vesselChange, lastFreeDays });
     return { ok: true };
   },
 );

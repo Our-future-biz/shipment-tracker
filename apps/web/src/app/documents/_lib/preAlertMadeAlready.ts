@@ -1,5 +1,6 @@
 import { ErrCode, isAPIError } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
+import { mblToMasterJobUpdate } from "./extraction";
 
 // A pre-alert read again: what the company made from it already. The server says which houses have
 // a live shipment and which master job has the Master B/L (extraction asks Shipments on every
@@ -20,6 +21,18 @@ export function houseRefusedAsMade(err: unknown): MadeAlready | null {
   if (!isAPIError(err) || err.code !== ErrCode.AlreadyExists) return null;
   const { shipmentId, jobNumber } = (err.details ?? {}) as { shipmentId?: unknown; jobNumber?: unknown };
   return typeof shipmentId === "string" && typeof jobNumber === "string" ? { id: shipmentId, number: jobNumber } : null;
+}
+
+/** Whether a shipment was refused because the master job it was to go on has been deleted. */
+export const masterJobGone = (err: unknown): boolean =>
+  isAPIError(err) && ((err.code === ErrCode.NotFound && /master job|master-job|MCZ/i.test(err.message)) || (err.code === ErrCode.Aborted && err.message.includes("deleted meanwhile")));
+
+/** The Master B/L labels whose field a refused save names as changed by somebody meanwhile; none for any other refusal. */
+export function changedMblLabels(err: unknown, mblInfo: Record<string, string>): string[] {
+  if (!isAPIError(err) || err.code !== ErrCode.Aborted) return [];
+  const { changed } = (err.details ?? {}) as { changed?: { field: string }[] };
+  const fields = new Set((Array.isArray(changed) ? changed : []).map((c) => c.field));
+  return Object.keys(mblInfo).filter((label) => Object.keys(mblToMasterJobUpdate(mblInfo, { [label]: true })).some((field) => fields.has(field)));
 }
 
 /** The job numbers of the houses made before, each once, in the order met. */

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   approvalProblem,
+  baseNumberKey,
+  bookedWhere,
   claimsOf,
   daysOverdue,
   dueDayOf,
@@ -8,12 +10,18 @@ import {
   holdsPayment,
   invoiceKeyOf,
   invoiceNumberKey,
+  joinsCreditNote,
+  payableAmounts,
+  recordNumberKey,
+  sameInvoiceLines,
   isCzechVatPayer,
   lineAmount,
+  linesAboveTotal,
   linkedMasterSiblings,
   masterSiblingKey,
   marksOf,
   missingAmountProblem,
+  onOtherInvoice,
   paymentProblem,
   sumByCurrency,
   supplierKeyOf,
@@ -37,6 +45,115 @@ const facts = (over: Partial<SupplierFactsLike> = {}): SupplierFactsLike => ({
   approvalStatus: "approved",
   rating: null,
   ...over,
+});
+
+describe("an invoice and a credit note of one number", () => {
+  it("are kept under two keys, matched by one number", () => {
+    expect(recordNumberKey("FV1", "invoice")).toBe("FV1");
+    expect(recordNumberKey("FV1", "credit_note")).toBe("FV1 CREDIT");
+    expect(recordNumberKey("FV1 CREDIT", "credit_note")).toBe("FV1 CREDIT");
+    expect(recordNumberKey("FV1 CREDIT", "invoice")).toBe("FV1");
+    expect(baseNumberKey("FV1 CREDIT")).toBe("FV1");
+    // No invoice number can come to a credit note's key.
+    expect(invoiceNumberKey("FV1 CREDIT")).toBe("FV1CREDIT");
+    expect(claimsOf({ id: "i", numberKey: "FV1 CREDIT", shipmentIds: ["s"] }, [{ id: "c", shipmentId: "s", supplierInvoiceId: null, invoiceNumber: "fv 1", status: "open" }])).toHaveLength(1);
+  });
+
+  it("take the lines that are theirs", () => {
+    const posted = { invoiceNumber: "FV1", realAmount: "-200.00", description: "Credit note: THC", postedFromLines: true };
+    const typed = { invoiceNumber: "FV1", realAmount: "-200.00", description: "", postedFromLines: false };
+    expect(joinsCreditNote(posted, false, false)).toBe(true);
+    // A minus typed by hand: with the credit note of the number when there is one, else a line of the invoice.
+    expect(joinsCreditNote(typed, true, false)).toBe(true);
+    expect(joinsCreditNote(typed, false, true)).toBe(true);
+    expect(joinsCreditNote(typed, false, false)).toBe(false);
+    expect(joinsCreditNote({ ...typed, realAmount: "200.00" }, true, true)).toBe(false);
+    // A discount posted from an invoice read line by line is the invoice's own.
+    expect(joinsCreditNote({ ...posted, description: "Discount" }, true, false)).toBe(false);
+  });
+});
+
+describe("payableAmounts (what the supplier is paid)", () => {
+  const doc = (over: Partial<Parameters<typeof payableAmounts>[0]> = {}) => ({ kind: "invoice", currency: "EUR", totalNet: "1000.00", vatAmount: "210.00", totalGross: "1210.00", ...over });
+  const jobs = [{ currency: "EUR", amount: 1000 }];
+
+  it("is the document's total with VAT, however the jobs' lines stand", () => {
+    expect(payableAmounts(doc(), jobs)).toEqual([{ currency: "EUR", amount: 1210, withVat: true }]);
+    expect(payableAmounts(doc({ totalGross: null }), jobs)).toEqual([{ currency: "EUR", amount: 1210, withVat: true }]);
+    expect(payableAmounts(doc(), [{ currency: "EUR", amount: 900 }])).toEqual([{ currency: "EUR", amount: 1210, withVat: true }]);
+  });
+
+  it("is what the lines bill while the document's total is not known, and nothing while no line has an amount", () => {
+    expect(payableAmounts(doc({ vatAmount: null, totalGross: null }), jobs)).toEqual([{ currency: "EUR", amount: 1000, withVat: false }]);
+    expect(payableAmounts(doc(), [])).toEqual([]);
+  });
+
+  it("keeps the other currency of a document in two, and takes a total given in another currency than its lines'", () => {
+    const two = [{ currency: "EUR", amount: 1000 }, { currency: "USD", amount: 50 }];
+    expect(payableAmounts(doc(), two)).toEqual([{ currency: "EUR", amount: 1210, withVat: true }, { currency: "USD", amount: 50, withVat: false }]);
+    expect(payableAmounts(doc({ currency: "CZK", totalGross: "30250.00" }), jobs)).toEqual([{ currency: "CZK", amount: 30250, withVat: true }]);
+    // Which of two currencies a CZK total stands for is not known: the lines' amounts stay.
+    expect(payableAmounts(doc({ currency: "CZK", totalGross: "30250.00" }), two).map((a) => a.currency)).toEqual(["EUR", "USD"]);
+  });
+
+  it("is a minus on a credit note, its total written with one or without", () => {
+    for (const totalGross of ["242.00", "-242.00"]) {
+      expect(payableAmounts(doc({ kind: "credit_note", totalGross }), [{ currency: "EUR", amount: -200 }])).toEqual([{ currency: "EUR", amount: -242, withVat: true }]);
+    }
+    // An invoice and its credit once kept as one record: its total is not a credit's.
+    expect(payableAmounts(doc({ kind: "credit_note" }), [{ currency: "EUR", amount: 800 }])).toEqual([{ currency: "EUR", amount: 800, withVat: false }]);
+  });
+});
+
+describe("a total below what the lines bill", () => {
+  const doc = { kind: "invoice", currency: "CZK", totalNet: "1000.00", vatAmount: "210.00", totalGross: "1210.00" };
+  const lines = (amount: number) => [{ currency: "CZK", amount }];
+
+  it("is marked, a rounding aside", () => {
+    expect(linesAboveTotal(doc, lines(1000.4))).toBe(false);
+    expect(linesAboveTotal(doc, lines(900))).toBe(false);
+    expect(linesAboveTotal(doc, lines(1100))).toBe(true);
+    expect(linesAboveTotal({ ...doc, totalNet: null }, lines(1100))).toBe(false);
+    expect(linesAboveTotal({ ...doc, totalNet: "50.00" }, lines(-80))).toBe(true);
+  });
+
+  it("is never all that is paid: a second document of the number posted onto the invoice stays in the amount", () => {
+    expect(payableAmounts(doc, lines(1500))).toEqual([{ currency: "CZK", amount: 1500, withVat: false }]);
+    // No VAT, rounded down to the crown.
+    expect(payableAmounts({ ...doc, vatAmount: "0.00", totalGross: "1000.00" }, lines(1000.4))).toEqual([{ currency: "CZK", amount: 1000, withVat: true }]);
+  });
+});
+
+describe("another invoice than the one on the line (onOtherInvoice)", () => {
+  const posted = { invoiceNumber: "FV 1001", supplierCustomerId: SUPPLIER };
+
+  it("has another number, or the number of another company of the Customer Database", () => {
+    expect(onOtherInvoice({ invoiceNumber: "fv1001", supplierCustomerId: SUPPLIER.toLowerCase() }, posted)).toBe(false);
+    expect(onOtherInvoice({ invoiceNumber: "FV1002", supplierCustomerId: SUPPLIER }, posted)).toBe(true);
+    expect(onOtherInvoice({ invoiceNumber: "FV1001", supplierCustomerId: HAULIER }, posted)).toBe(true);
+    // A supplier typed only may be the same one, and a cost with no number may be the same cost.
+    expect(onOtherInvoice({ invoiceNumber: "FV1001", supplierCustomerId: null }, posted)).toBe(false);
+    expect(onOtherInvoice({ invoiceNumber: " ", supplierCustomerId: HAULIER }, posted)).toBe(false);
+  });
+});
+
+describe("an invoice booked already (sameInvoiceLines, bookedWhere)", () => {
+  const booked = (over: Partial<Parameters<typeof sameInvoiceLines>[0][number]> = {}) => ({ shipmentId: "s1", masterJobId: null, vendor: "MSC", supplierCustomerId: null, realAmount: "10.00", description: "", postedFromLines: false, ...over });
+
+  it("is the same supplier's: by its company when both name one, else by the name", () => {
+    const ask = { supplierCustomerId: SUPPLIER, vendor: "MSC s.r.o.", creditNote: false };
+    expect(sameInvoiceLines([booked()], ask)).toHaveLength(1);
+    expect(sameInvoiceLines([booked({ supplierCustomerId: SUPPLIER.toLowerCase(), vendor: "other" })], ask)).toHaveLength(1);
+    expect(sameInvoiceLines([booked({ supplierCustomerId: HAULIER })], ask)).toHaveLength(0);
+    expect(sameInvoiceLines([booked({ vendor: "Maersk" })], ask)).toHaveLength(0);
+  });
+
+  it("says where", () => {
+    expect(bookedWhere([booked({ shipmentId: "s2" })], ["s1"])).toBe("another job");
+    expect(bookedWhere([booked({ shipmentId: "s2" }), booked({ shipmentId: "s3" })], ["s1"])).toBe("2 other jobs");
+    expect(bookedWhere([booked({ shipmentId: null, masterJobId: "m" })], ["s1"])).toBe("a Master Job");
+    expect(bookedWhere([booked()], ["s1"])).toBe("one of these jobs");
+  });
 });
 
 describe("supplierKeyOf / invoiceKeyOf", () => {

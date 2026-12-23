@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFHexString, StandardFonts } from "pdf-lib";
 
 // The PDF helpers log through Encore, which needs its runtime outside `encore test`: stubbed, as
 // the other extraction tests do.
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
 
-import { mergePagesToPdf, splitPdfToPages, TooManyPagesError } from "../lib/pdf";
+import { extractTextFromPdf, mergePagesToPdf, needsPassword, opensAsPdf, ProtectedPdfError, splitPdfToPages, TooManyPagesError } from "../lib/pdf";
 
 // A PDF of `count` pages, each page `width` points wide so the pages can be told apart.
 async function pdf(widths: number[]): Promise<string> {
@@ -24,6 +24,26 @@ describe("splitPdfToPages", () => {
   });
 });
 
+describe("a PDF locked with a password", () => {
+  // No library here writes one: the entry a locked PDF has, with keys no empty password opens.
+  async function locked(): Promise<string> {
+    const doc = await PDFDocument.load(Buffer.from(await pdf([100, 200]), "base64"));
+    const key = (byte: string) => PDFHexString.of(byte.repeat(32));
+    doc.context.trailerInfo.Encrypt = doc.context.register(doc.context.obj({ Filter: "Standard", V: 1, R: 2, O: key("41"), U: key("42"), P: -4 }));
+    doc.context.trailerInfo.ID = doc.context.obj([key("43"), key("43")]);
+    return Buffer.from(await doc.save({ useObjectStreams: false })).toString("base64");
+  }
+
+  it("is told from a damaged one, and is not split into garbled pages", async () => {
+    const file = await locked();
+    expect(await opensAsPdf(file)).toBe(true);
+    expect(await needsPassword(file)).toBe(true);
+    await expect(splitPdfToPages(file)).rejects.toThrow(ProtectedPdfError);
+    expect(await needsPassword(await pdf([100]))).toBe(false);
+    expect(await needsPassword(Buffer.from("%PDF-1.4 broken").toString("base64"))).toBe(false);
+  });
+});
+
 describe("mergePagesToPdf", () => {
   it("joins the pages of one House B/L into one PDF, in order", async () => {
     const pages = await splitPdfToPages(await pdf([100, 200, 300, 400]));
@@ -33,5 +53,15 @@ describe("mergePagesToPdf", () => {
 
   it("refuses a page it can't put into a PDF", async () => {
     await expect(mergePagesToPdf([{ base64: "AAAA", mediaType: "image/webp" }])).rejects.toThrow();
+  });
+});
+
+describe("extractTextFromPdf", () => {
+  // DR30, fault 30: the page footers the library adds made a scan look as if it had text, and it was read twice.
+  it("returns only the document's own text, without the library's page footers", async () => {
+    expect(await extractTextFromPdf(Buffer.from(await pdf([300, 300]), "base64"))).toBe("");
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 300]).drawText("REF NO. 12", { x: 20, y: 200, font: await doc.embedFont(StandardFonts.Helvetica) });
+    expect(await extractTextFromPdf(Buffer.from(await doc.save()))).toBe("REF NO. 12");
   });
 });

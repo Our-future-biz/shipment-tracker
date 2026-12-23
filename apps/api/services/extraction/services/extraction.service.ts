@@ -1,11 +1,14 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
 import { askAi, MODEL, replyText } from "../lib/anthropic";
-import { extractTextFromPdf, isImageType, isPdfType, detectMediaType } from "../lib/pdf";
+import { fileProblem, isPicture, pdfProblem } from "../lib/fileProblem";
+import { needsPassword, opensAsPdf, extractTextFromPdf, isImageType, isPdfType, detectMediaType } from "../lib/pdf";
 import { textReadingUsable } from "../lib/fields";
-import { filterExtracted, parseFirstObjectFromResponse, parseJsonFromResponse, parseJsonObjectFromResponse, SHIPMENT_FIELDS, BOOKING_FIELDS, INVOICE_FIELDS, INVOICE_HEADER_FIELDS, QUOTE_FIELDS, CUSTOMS_FIELDS, TRACKING_FIELDS } from "../lib/fields";
+import { filterExtracted, parseFirstObjectFromResponse, parseJsonFromResponse, parseJsonObjectFromResponse, SHIPMENT_DOCUMENT_FIELDS, BOOKING_FIELDS, INVOICE_FIELDS, INVOICE_HEADER_FIELDS, QUOTE_FIELDS, CUSTOMS_FIELDS, TRACKING_FIELDS } from "../lib/fields";
 import { SHIPMENT_PROMPT, BOOKING_PROMPT, INVOICE_PROMPT, INVOICE_HEADER_PROMPT, QUOTE_PROMPT, CUSTOMS_PROMPT, TRACKING_PROMPT } from "../lib/prompts";
-import { normalizeQuoteFields } from "../lib/quoteFields";
+import { normalizeQuoteFields, quoteWarnings } from "../lib/quoteFields";
+import { cleanReading, noticeDates, settleFreightMode, settleInvoiceNet } from "../lib/readValues";
 import { withInvoiceLines } from "../lib/invoiceLines";
 import { applyTradeDirection, QUOTE_DESTINATION_LABELS } from "../lib/tradeDirection";
 import type { ExtractionResult } from "../interfaces/interfaces";
@@ -75,6 +78,10 @@ async function extractViaVision(
   return replyFields(response, validFields);
 }
 
+// The most of a document's text one reading takes (about 30 pages, some 30,000 tokens): what is past it is
+// told (textCut), never dropped in silence. At 15,000 characters the total of a long invoice was cut off.
+export const MAX_DOCUMENT_TEXT = 100_000;
+
 async function extractViaText(
   documentText: string,
   systemPrompt: string,
@@ -88,7 +95,7 @@ async function extractViaText(
     system: withFieldList(systemPrompt, validFields),
     messages: [{
       role: "user",
-      content: `${userPrompt}\n\n---\n${documentText.substring(0, 15000)}\n---\n\nReturn ONLY a JSON object with the extracted fields.`,
+      content: `${userPrompt}\n\n---\n${documentText.slice(0, MAX_DOCUMENT_TEXT)}\n---\n\nReturn ONLY a JSON object with the extracted fields.`,
     }],
   }, "text reading");
   return replyFields(response, validFields);
@@ -116,6 +123,8 @@ async function readWithin(
   return { extracted: again.extracted, shortened: true };
 }
 
+const asSentence = (reason: string): string => reason.charAt(0).toUpperCase() + reason.slice(1);
+
 /** A reading of a document, saying whether it was read again the shorter way (see readWithin). */
 async function readDocument(
   fileBase64: string,
@@ -130,6 +139,14 @@ async function readDocument(
   shorter?: ShorterReading,
 ): Promise<ExtractionResult & { shortened: boolean }> {
   const reading = { systemPrompt, validFields, maxTokens };
+  // A picture named otherwise, or a broken one, is said for what it is: the AI would only refuse it.
+  if (isImageType(mediaType)) {
+    const file = fileProblem(fileBase64, mediaType);
+    if ("reason" in file) throw APIError.invalidArgument(asSentence(file.reason));
+    mediaType = file.mediaType;
+  } else if (isPdfType(mediaType) && isPicture(fileBase64)) {
+    throw APIError.invalidArgument(asSentence(pdfProblem(fileBase64)));
+  }
   const viaVision = (prompt: string, fields: string[], tokens: number) => extractViaVision(fileBase64, mediaType, prompt, fields, userPrompt, tokens);
 
   // Image files → go straight to vision
@@ -148,12 +165,16 @@ async function readDocument(
       const { extracted, shortened } = await readWithin(viaText, reading, shorter);
       // A scan may carry only a stamp as text (a recipient's "REF NO."): the document itself is the image.
       if (textReadingUsable(extracted, requiredFields)) {
-        return { extracted, fieldCount: Object.keys(extracted).length, method: "text", fileName, shortened };
+        return { extracted, fieldCount: Object.keys(extracted).length, method: "text", fileName, shortened, ...(pdfText.length > MAX_DOCUMENT_TEXT ? { textCut: true } : {}) };
       }
     }
 
     // Fallback: send PDF as image to vision (Claude can read PDFs directly)
-    const { extracted, shortened } = await readWithin(viaVision, reading, shorter);
+    const { extracted, shortened } = await readWithin(viaVision, reading, shorter).catch(async (err: unknown) => {
+      // The AI refuses a damaged or a locked PDF as it does when it is busy: which of them it is, is told apart here.
+      if (!(await opensAsPdf(fileBase64))) throw APIError.invalidArgument(asSentence(pdfProblem(fileBase64)));
+      throw (await needsPassword(fileBase64)) ? APIError.invalidArgument("The PDF is locked with a password: save it without one and read it again") : err;
+    });
     return { extracted, fieldCount: Object.keys(extracted).length, method: "vision", fileName, shortened };
   }
 
@@ -172,7 +193,8 @@ export async function extractFromDocument(
   requiredFields: string[] = [],
 ): Promise<ExtractionResult> {
   const read = await readDocument(fileBase64, fileName, mediaType, systemPrompt, validFields, userPrompt, maxTokens, requiredFields);
-  return { extracted: read.extracted, fieldCount: read.fieldCount, method: read.method, fileName: read.fileName };
+  const { shortened: _shortened, ...result } = read;
+  return result;
 }
 
 // ─── Public API (called by controllers) ──────────────────────────
@@ -182,6 +204,27 @@ async function withCanonicalPlaces(result: Promise<ExtractionResult>): Promise<E
   const done = await result;
   await canonicalizeRecords([done.extracted]);
   return done;
+}
+
+/** A reading with its dates and figures in one form (lib/readValues), saying which of them to look at. */
+function cleaned(done: ExtractionResult): ExtractionResult {
+  const notes = cleanReading(done.extracted);
+  return { ...done, fieldCount: Object.keys(done.extracted).length, ...notes };
+}
+
+/** A notice's reading: what is no clear day in it is said, as the days are offered one by one and not typed over. */
+function asNotice(done: ExtractionResult): ExtractionResult {
+  const read = cleaned(done);
+  const warnings = [...(read.warnings ?? []), ...noticeDates(read.extracted)];
+  return { ...read, ...(warnings.length ? { warnings } : {}) };
+}
+
+/** A document read into a shipment: how it travels first, as the places are looked up by it. */
+async function asShipment(done: ExtractionResult): Promise<ExtractionResult> {
+  settleFreightMode(done.extracted);
+  await canonicalizeRecords([done.extracted]);
+  applyTradeDirection(done.extracted);
+  return cleaned(done);
 }
 
 // What the places of a quote mean, as the quote page's own inquiry import asks for them: a quote's
@@ -195,6 +238,7 @@ const QUOTE_PLACE_ROLES: Record<string, string> = {
 // in the database's form. What matches no place stays as read; the screens flag it.
 async function asQuoteFields(done: ExtractionResult): Promise<ExtractionResult> {
   const extracted = normalizeQuoteFields(done.extracted);
+  const warnings = quoteWarnings(done.extracted, extracted);
   const labels = Object.keys(QUOTE_PLACE_ROLES).filter((label) => extracted[label]);
   // By sea a carrier code is named as its port; by air or road it is the airport (mock council S4-2).
   const places = await resolveGeo(
@@ -205,16 +249,12 @@ async function asQuoteFields(done: ExtractionResult): Promise<ExtractionResult> 
     if (places[i]) extracted[label] = places[i]!;
   });
   applyTradeDirection(extracted, QUOTE_DESTINATION_LABELS);
-  return { ...done, extracted, fieldCount: Object.keys(extracted).length };
+  return { ...done, extracted, fieldCount: Object.keys(extracted).length, ...(warnings.length ? { warnings } : {}) };
 }
 
 export async function extractShipmentFromFile(fileBase64: string, fileName: string): Promise<ExtractionResult> {
   const mediaType = detectMediaType(fileName);
-  const done = await withCanonicalPlaces(
-    extractFromDocument(fileBase64, fileName, mediaType, SHIPMENT_PROMPT, SHIPMENT_FIELDS, "Extract all shipping data from this document."),
-  );
-  applyTradeDirection(done.extracted);
-  return { ...done, fieldCount: Object.keys(done.extracted).length };
+  return asShipment(await extractFromDocument(fileBase64, fileName, mediaType, SHIPMENT_PROMPT, SHIPMENT_DOCUMENT_FIELDS, "Extract all shipping data from this document."));
 }
 
 // Room for an invoice's charge rows. One that lists more than fit is read again for its header
@@ -224,7 +264,10 @@ const INVOICE_HEADER_READING: ShorterReading = { systemPrompt: INVOICE_HEADER_PR
 
 /** An invoice's reading with its rows apart, saying when they were too many to read. */
 function asInvoice({ shortened, ...result }: ExtractionResult & { shortened: boolean }): ExtractionResult {
-  const read = withInvoiceLines(result);
+  const unsettled = settleInvoiceNet(result.extracted);
+  const done = cleaned(withInvoiceLines(result));
+  const warnings = [...unsettled, ...(done.warnings ?? [])];
+  const read = { ...done, ...(warnings.length ? { warnings } : {}) };
   return shortened ? { ...read, invoiceLinesSkipped: true } : read;
 }
 
@@ -248,20 +291,22 @@ export async function extractQuoteFromFile(fileBase64: string, fileName: string)
 
 export async function extractBookingFromFile(fileBase64: string, fileName: string): Promise<ExtractionResult> {
   const mediaType = detectMediaType(fileName);
-  return withCanonicalPlaces(
-    extractFromDocument(fileBase64, fileName, mediaType, BOOKING_PROMPT, BOOKING_FIELDS, "Extract the booking details from this booking confirmation."),
+  return cleaned(
+    await withCanonicalPlaces(
+      extractFromDocument(fileBase64, fileName, mediaType, BOOKING_PROMPT, BOOKING_FIELDS, "Extract the booking details from this booking confirmation."),
+    ),
   );
 }
 
 export async function extractTrackingFromFile(fileBase64: string, fileName: string): Promise<ExtractionResult> {
   const mediaType = detectMediaType(fileName);
-  return extractFromDocument(fileBase64, fileName, mediaType, TRACKING_PROMPT, TRACKING_FIELDS, "Extract what this notice says about the cargo.");
+  return asNotice(await extractFromDocument(fileBase64, fileName, mediaType, TRACKING_PROMPT, TRACKING_FIELDS, "Extract what this notice says about the cargo."));
 }
 
 export async function extractCustomsFromFile(fileBase64: string, fileName: string): Promise<ExtractionResult> {
   const mediaType = detectMediaType(fileName);
   // The default room: a scan read as an image takes more of it than the few fields suggest.
-  return extractFromDocument(fileBase64, fileName, mediaType, CUSTOMS_PROMPT, CUSTOMS_FIELDS, "Extract the MRN number and shipment data from this customs document.");
+  return cleaned(await extractFromDocument(fileBase64, fileName, mediaType, CUSTOMS_PROMPT, CUSTOMS_FIELDS, "Extract the MRN number and shipment data from this customs document."));
 }
 
 // A customer's e-mail, with its signature and the mail it answers, is longer than a line of shipping data.
@@ -303,7 +348,7 @@ export async function extractFromTextByDestination(text: string, destination: st
       break;
     default:
       systemPrompt = SHIPMENT_PROMPT;
-      fields = SHIPMENT_FIELDS;
+      fields = SHIPMENT_DOCUMENT_FIELDS;
       userPrompt = "Extract shipping data from this text:";
       break;
   }
@@ -314,10 +359,12 @@ export async function extractFromTextByDestination(text: string, destination: st
     return asInvoice({ extracted, fieldCount: 0, method: "text", fileName: "(text input)", shortened });
   }
   const { extracted } = await viaText(systemPrompt, fields, 2048);
-  if (destination === "quote") return asQuoteFields({ extracted, fieldCount: 0, method: "text", fileName: "(text input)" });
-  if (destination !== "invoicing" && destination !== "tracking") await canonicalizeRecords([extracted]);
-  if (fields === SHIPMENT_FIELDS) applyTradeDirection(extracted);
-  return { extracted, fieldCount: Object.keys(extracted).length, method: "text", fileName: "(text input)" };
+  const done: ExtractionResult = { extracted, fieldCount: 0, method: "text", fileName: "(text input)" };
+  if (destination === "quote") return asQuoteFields(done);
+  if (fields === SHIPMENT_DOCUMENT_FIELDS) return asShipment(done);
+  if (destination === "tracking") return asNotice(done);
+  await canonicalizeRecords([extracted]);
+  return cleaned(done);
 }
 
 // For pipeline: classify pages (each page is its own PDF/image document block)
@@ -335,7 +382,28 @@ export interface PageClass {
   page: number;
   type: string;
   ref: string;
+  /** On a manifest page: the House B/L numbers it lists. */
+  houseBols?: string[];
 }
+
+/** The six kinds of page, however the model words them. */
+const PAGE_KINDS: [RegExp, string][] = [
+  [/^(?:HBL|HOUSE)/, "HBL"],
+  [/^(?:MBL|MASTER)|SEA_?WAYBILL/, "MBL"],
+  [/MANIFEST/, "MANIFEST"],
+  [/PACKING/, "PACKING_LIST"],
+  [/INVOICE|PRO_?FORMA/, "INVOICE"],
+  [/^(?:SKIP|OTHER|BLANK|COVER|TERMS|NONE)/, "SKIP"],
+];
+
+// A page of a kind the pre-alert has none of (an "AWB") is read as a House B/L, as one with no kind given:
+// looked over by a person, where a page left out would be a shipment nobody misses.
+function pageKind(value: unknown): string {
+  const word = typeof value === "string" ? value.trim().toUpperCase().replace(/[^A-Z]+/g, "_") : "";
+  return PAGE_KINDS.find(([name]) => name.test(word))?.[1] ?? "HBL";
+}
+
+const textOrNumber = (value: unknown): string => (typeof value === "string" || typeof value === "number" ? String(value).trim() : "");
 
 /** A page number as the model gives it: 3 or "3". Anything else names no page. */
 function pageNumberOf(value: unknown): number | null {
@@ -361,9 +429,9 @@ export function classesByPage(pages: Array<{ pageNum: number }>, reply: unknown)
   }
   return pages.map((p, i) => {
     const entry = named.get(i + 1);
-    const type = typeof entry?.type === "string" && entry.type.trim() ? entry.type.trim().toUpperCase() : "HBL";
-    const ref = typeof entry?.ref === "string" || typeof entry?.ref === "number" ? String(entry.ref).trim() : "";
-    return { page: p.pageNum, type, ref };
+    const type = pageKind(entry?.type);
+    const listed = type === "MANIFEST" && Array.isArray(entry?.refs) ? entry.refs.map(textOrNumber).filter(Boolean) : [];
+    return { page: p.pageNum, type, ref: textOrNumber(entry?.ref), ...(listed.length ? { houseBols: listed } : {}) };
   });
 }
 
@@ -374,20 +442,28 @@ export async function classifyPages(
 
   const response = await askAi({
     model: MODEL,
-    max_tokens: 2048,
+    // Room for the House B/L numbers of several full manifest pages.
+    max_tokens: 8192,
     messages: [{
       role: "user",
       content: [
         ...pageBlocks,
         {
           type: "text",
-          text: `These are ${pages.length} pages from a shipping document, in order. Classify EACH page.\n\n${fileHints(pages)}Types:\n- MANIFEST: Cargo manifest/list showing multiple shipments in blocks\n- HBL: House Bill of Lading for one shipment, issued by a freight forwarder / NVOCC on its own letterhead (often "House Bill of Lading", FIATA FBL), naming the actual exporter as shipper and the actual importer as consignee — including its continuation/rider pages and a rated or unrated copy\n- MBL: Master Bill of Lading, issued by the ocean carrier (the shipping line's name as carrier, a SCAC code, the carrier's B/L number), often a sea waybill, "data freight receipt" or express release; its shipper and consignee are usually forwarders, consolidators or agents, and it may list one cargo line or many (a consolidation) for whole containers — including its continuation pages and copies. A file named as an MBL / master B/L holds MBL pages unless a page plainly is something else\n- INVOICE: Commercial invoice, pro-forma invoice\n- PACKING_LIST: Packing list, packing specification\n- SKIP: Terms & conditions, blank pages, fax/e-mail cover sheets, signatures, anything without shipment data\n\nFor every HBL page also give "ref": the House B/L number printed on it (e.g. "CHI/BRV/V01035"), exactly as printed, or "" if none is visible. A continuation page of the same HBL carries the same ref.\n\nReturn ONLY a JSON array with one object per page, in order: [{"page": 1, "type": "HBL", "ref": "CHI/BRV/V01035"}, ...]\nNo markdown.`,
+          text: `These are ${pages.length} pages from a shipping document, in order. Classify EACH page.\n\n${fileHints(pages)}Types:\n- MANIFEST: Cargo manifest/list showing multiple shipments in blocks\n- HBL: House Bill of Lading for one shipment, issued by a freight forwarder / NVOCC on its own letterhead (often "House Bill of Lading", FIATA FBL), naming the actual exporter as shipper and the actual importer as consignee — including its continuation/rider pages and a rated or unrated copy\n- MBL: Master Bill of Lading, issued by the ocean carrier (the shipping line's name as carrier, a SCAC code, the carrier's B/L number), often a sea waybill, "data freight receipt" or express release; its shipper and consignee are usually forwarders, consolidators or agents, and it may list one cargo line or many (a consolidation) for whole containers — including its continuation pages and copies. A file named as an MBL / master B/L holds MBL pages unless a page plainly is something else\n- INVOICE: Commercial invoice, pro-forma invoice\n- PACKING_LIST: Packing list, packing specification\n- SKIP: Terms & conditions, blank pages, fax/e-mail cover sheets, signatures, anything without shipment data\n\nFor every HBL page also give "ref": the House B/L number printed on it (e.g. "CHI/BRV/V01035"), exactly as printed, or "" if none is visible. A continuation page of the same HBL carries the same ref.\nFor every MANIFEST page also give "refs": the House B/L number of each shipment listed on it, exactly as printed, never the master B/L number; [] if it prints none.\n\nReturn ONLY a JSON array with one object per page, in order: [{"page": 1, "type": "HBL", "ref": "CHI/BRV/V01035"}, ...]\nNo markdown.`,
         },
       ],
     }],
   }, "page classification");
 
-  return classesByPage(pages, parseJsonFromResponse(replyText(response)));
+  // A reply cut off, or naming no page, says nothing of them: every one would be read as a House B/L.
+  const reply = parseJsonFromResponse(replyText(response));
+  const entries: unknown[] = Array.isArray(reply) ? reply : [reply];
+  if (response.stop_reason === "max_tokens" || !entries.some((e) => pageNumberOf((e as { page?: unknown } | null)?.page) !== null)) {
+    log.error("extraction: the pages could not be sorted", { stopReason: response.stop_reason, pages: pages.length });
+    throw APIError.unavailable("The pages of this pre-alert could not be sorted. Please try again, or read it in smaller parts.");
+  }
+  return classesByPage(pages, entries);
 }
 
 /**

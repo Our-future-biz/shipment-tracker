@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button, Spin } from "antd";
 import { useMessages } from "@/lib/toast";
-import { InboxOutlined } from "@ant-design/icons";
-import { CARD } from "@/styles/ui";
+import { DeleteOutlined, InboxOutlined } from "@ant-design/icons";
+import { BTN, CARD } from "@/styles/ui";
 import { BackLink } from "@/components/BackLink";
-import { useCreateMasterJob, useMasterJob, useMasterJobs } from "@/hooks/useMasterJobs";
+import { ConfirmModal } from "@/components/ConfirmModal";
+import { apiErrorMessage } from "@/lib/api";
+import { useCreateMasterJob, useDeleteMasterJob, useMasterJob, useMasterJobs } from "@/hooks/useMasterJobs";
 import { MasterJobsList } from "./MasterJobsList";
 import { MJ_ANCHORS, MJ_DATE_ROWS, MblDetailsTab } from "./MblDetailsTab";
 import { MasterJobShipments } from "./MasterJobShipments";
@@ -65,6 +67,9 @@ export function MasterJobsView() {
 
   const { masterJobs, isLoading, isError } = useMasterJobs();
   const createMasterJob = useCreateMasterJob();
+  const deleteMasterJob = useDeleteMasterJob();
+  // The master job (its id) asked to be deleted, so the question never carries over to another one opened.
+  const [deleting, setDeleting] = useState<string | null>(null);
   const detail = useMasterJob(openId);
   // The tab is in the URL, as on a shipment: a reload or a link opens it. MBL Details, the
   // first, is left out, so a master job opened from the list starts there.
@@ -102,6 +107,19 @@ export function MasterJobsView() {
   };
 
   const mj = detail.masterJob;
+
+  // Only an empty one is deleted: the server says what it still has.
+  const handleDelete = async (id: string, mczNumber: string) => {
+    try {
+      await deleteMasterJob.mutateAsync({ id });
+      message.success(`${mczNumber} deleted`);
+      router.replace(listHref);
+    } catch (err) {
+      message.error(apiErrorMessage(err));
+    } finally {
+      setDeleting(null);
+    }
+  };
   const tabs = masterJobTabs(mj ? masterJobModeOf(mj) : "", detail.containers.length);
   // A tab the master job does not show (an air master job's Container Details with none) opens the first.
   const shownTab: DetailTab = tabs.some((t) => t.key === detailTab) ? detailTab : "mbl";
@@ -142,7 +160,26 @@ export function MasterJobsView() {
               action row, so the summary card sits where it does there. */}
           <div className="flex items-center justify-between gap-x-6 gap-y-2 flex-wrap min-h-8">
             <BackLink href={listHref}>Master Jobs</BackLink>
+            {mj && (
+              <button type="button" className={BTN} onClick={() => setDeleting(mj.id)}>
+                <DeleteOutlined />
+                Delete
+              </button>
+            )}
           </div>
+
+          {mj && (
+            <ConfirmModal
+              open={deleting === mj.id}
+              danger
+              title={`Delete ${mj.mczNumber}?`}
+              description="Only an empty master job can be deleted: one with no shipments, costs or documents. This cannot be undone."
+              confirmLabel="Delete"
+              loading={deleteMasterJob.isPending}
+              onClose={() => setDeleting(null)}
+              onConfirm={() => void handleDelete(mj.id, mj.mczNumber)}
+            />
+          )}
 
           {mj && (
             <>

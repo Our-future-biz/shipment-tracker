@@ -24,6 +24,8 @@ interface ShipmentCreateRequest {
   pol?: string;
   pod?: string;
   destination?: string;
+  countryCode?: string;
+  origin?: string;
   tradeDirection?: string;
   loadType?: string;
   status?: string;
@@ -218,6 +220,18 @@ interface ShipmentCreateRequest {
    * with HTTP 409 and details { shipmentId, jobNumber } of that shipment - also for two at once.
    */
   fromHouseBol?: string & MaxLen<100>;
+  /**
+   * The master job (its id) the shipment is made on, in the same write: held to the rules of linking one
+   * (Load Type, Freight Mode) before anything is created, and it takes the master job's values as a linked
+   * shipment does. Its containers stay its own. Refused with code not_found for an unknown one, and aborted
+   * when the master job is changed or deleted at that moment. Not with fromQuoteNumber.
+   */
+  masterJobId?: string;
+  /**
+   * The values were read off a document: a blank one is left out, and the values read are told in the
+   * shipment's History and Tracking as an edit writing them would be.
+   */
+  fromReading?: boolean;
 
   // No claim: it is derived from the shipment's claims (shipmentClaim.repository), never set here.
   // No createdBy: the server stamps who created the shipment from the signed-in user.

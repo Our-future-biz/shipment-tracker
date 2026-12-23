@@ -4,8 +4,8 @@ import { BUSINESS_TZ } from "../../../lib/businessDate";
 import { db } from "../db/db";
 import { invoiceCostTable as t, type InvoiceCostRecord, type NewInvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import type { ExpectedGroupRow, ReceivedTotalsRow } from "../lib/supplierCosts";
-import { invoiceNumberKey, ontoEstimates, type OpenEstimateRow } from "../lib/invoiceLines";
-import { billingCurrencyLock } from "./billingCurrencyLock.repository";
+import { invoiceNumberKey, isSameDocument, ontoEstimates, type OpenEstimateRow } from "../lib/invoiceLines";
+import { billingCurrencyLock, supplierInvoiceNumberLock } from "./billingCurrencyLock.repository";
 import { truckingLinesLock } from "./truckingLines.repository";
 import type { EstimateCopyRow } from "../utils/estimateCopy.utils";
 
@@ -72,6 +72,15 @@ const expectedOf = (companyId: string, supplierId: string) => and(openOf(company
 class InvoiceCostRepository extends TenantRepository<typeof t> {
   constructor() {
     super(db, t, "invoice_cost");
+  }
+
+  /** A new line; `writer`: the transaction it is written in, for parts written all together or not at all. */
+  async createForCompany(companyId: string, data: InsertForCompany<typeof t>, writer: Reader = db): Promise<InvoiceCostRecord> {
+    const [row] = await writer
+      .insert(t)
+      .values({ ...data, companyId } as NewInvoiceCostRecord)
+      .returning();
+    return row!;
   }
 
   /**
@@ -244,9 +253,10 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
     data: Partial<NewInvoiceCostRecord>,
     receivedStamp?: Date,
     realCostAsRead?: RealCostAsRead,
+    writer: Reader = db,
   ): Promise<InvoiceCostRecord | null> {
     const stamp = receivedStamp ? { receivedAt: sql`CASE WHEN ${t.received} THEN ${t.receivedAt} ELSE ${receivedStamp.toISOString()}::timestamptz END` } : {};
-    const [row] = await this.db
+    const [row] = await writer
       .update(t)
       .set({ ...data, ...stamp, updatedAt: new Date() })
       .where(and(lineOf(id, companyId, shipmentId), ...asReadOf(realCostAsRead)))
@@ -306,10 +316,10 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
    * The live rows of an invoice number on these shipments, the number compared without spaces or case
    * (lib/invoiceLines invoiceNumberKey), so "AS 260707595" is the same invoice as "as260707595".
    */
-  async ofInvoiceNumber(companyId: string, shipmentIds: string[], invoiceNumber: string, reader: Reader = db): Promise<Pick<InvoiceCostRecord, "shipmentId" | "category">[]> {
+  async ofInvoiceNumber(companyId: string, shipmentIds: string[], invoiceNumber: string, reader: Reader = db): Promise<Pick<InvoiceCostRecord, "shipmentId" | "category" | "realAmount" | "description" | "postedFromLines">[]> {
     if (!shipmentIds.length) return [];
     return reader
-      .select({ shipmentId: t.shipmentId, category: t.category })
+      .select({ shipmentId: t.shipmentId, category: t.category, realAmount: t.realAmount, description: t.description, postedFromLines: t.postedFromLines })
       .from(t)
       .where(
         and(
@@ -342,7 +352,7 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
    * twice. With `fillEstimates` a row's real cost goes onto the open estimate row of its shipment and
    * charge (openEstimateRows); any other is a new row after the shipment's own lines. Every row written
    * is marked postedFromLines. Answers, per row, whether it went onto an estimate. The shipments'
-   * billing-currency locks (shared) come first.
+   * billing-currency locks (shared) come before those, and the invoice number's own lock first of all.
    */
   async addInvoiceRows(
     companyId: string,
@@ -357,15 +367,18 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
       supplierCustomerId?: string | null;
       /** The invoice came (D6): every row written is ticked Received, stamped now unless it was already */
       received?: boolean;
+      /** It is a credit note: only another credit of the number repeats it (lib/invoiceLines isSameDocument) */
+      creditNote?: boolean;
     },
   ): Promise<"repeated" | { ontoEstimate: boolean[] }> {
     return this.db.transaction(async (tx) => {
       const shipmentIds = [...new Set(rows.map((r) => r.shipmentId))].sort();
+      await supplierInvoiceNumberLock(tx, companyId, invoiceNumber);
       for (const id of shipmentIds) await billingCurrencyLock(tx, companyId, id, "shared");
       for (const id of shipmentIds) await truckingLinesLock(tx, id);
       await opts.check();
       if (!opts.allowRepeat) {
-        const earlier = new Set((await this.ofInvoiceNumber(companyId, shipmentIds, invoiceNumber, tx)).map((r) => `${r.shipmentId} ${r.category}`));
+        const earlier = new Set((await this.ofInvoiceNumber(companyId, shipmentIds, invoiceNumber, tx)).filter((r) => isSameDocument(r, opts.creditNote === true)).map((r) => `${r.shipmentId} ${r.category}`));
         if (rows.some((r) => earlier.has(`${r.shipmentId} ${r.category}`))) return "repeated";
       }
       const open = opts.fillEstimates ? await this.openEstimateRows(companyId, shipmentIds, [...new Set(rows.map((r) => r.category))], tx) : [];
@@ -382,6 +395,8 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
               .update(t)
               .set({
                 realAmount: row.realAmount,
+                // The amount posted is the whole amount: never times the quantity the estimate was priced by.
+                realQty: null,
                 realCurrency: row.realCurrency,
                 invoiceNumber,
                 postedFromLines: true,
@@ -430,7 +445,7 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
    * rows of an invoice or credit note read line by line (postedFromLines): a later invoice never
    * overwrites them, and a credit is never taken for the real cost a shipment already has.
    */
-  async findByCategory(shipmentId: string, companyId: string, category: string, invoiceNumber?: string): Promise<InvoiceCostRecord | null> {
+  async findByCategory(shipmentId: string, companyId: string, category: string, invoice?: { number: string; supplierCustomerId?: string | null }): Promise<InvoiceCostRecord | null> {
     const [row] = await this.db
       .select()
       .from(t)
@@ -443,13 +458,24 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
           isNull(t.sourceTruckingRef),
           isNull(t.sourceMasterJobRef),
           eq(t.postedFromLines, false),
-          // The line that invoice is on already (Accounts Payable D19: posted again, it goes onto its own line).
-          invoiceNumber === undefined ? undefined : sql`upper(regexp_replace(${t.invoiceNumber}, '[[:space:]]+', '', 'g')) = ${invoiceNumberKey(invoiceNumber)}`,
+          // The line that invoice is on already (Accounts Payable D19: posted again, it goes onto its own line);
+          // another supplier's invoice of the same number is not it (lib/supplierInvoices onOtherInvoice).
+          invoice && sql`upper(regexp_replace(${t.invoiceNumber}, '[[:space:]]+', '', 'g')) = ${invoiceNumberKey(invoice.number)}`,
+          invoice?.supplierCustomerId ? or(isNull(t.supplierCustomerId), eq(t.supplierCustomerId, invoice.supplierCustomerId)) : undefined,
         ),
       )
       .orderBy(asc(t.sortOrder), asc(t.createdAt))
       .limit(1);
     return row ?? null;
+  }
+
+  /** The shipment's live lines of a charge code that have a real cost, wherever they came from, in Costs Breakdown's order. */
+  async realCostsOfCategory(shipmentId: string, companyId: string, category: string): Promise<InvoiceCostRecord[]> {
+    return this.db
+      .select()
+      .from(t)
+      .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), eq(t.category, category), isNull(t.deletedAt), isNotNull(t.realAmount)))
+      .orderBy(asc(t.sortOrder), asc(t.createdAt));
   }
 
   /**

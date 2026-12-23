@@ -4,7 +4,7 @@ import type { PgTable } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
 import { invoiceCostTable, type NewInvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import { invoiceSellingCostTable, type InvoiceSellingCostRecord, type NewInvoiceSellingCostRecord } from "../schemas/invoiceSellingCost.schema";
-import { billingCurrencyLock } from "./billingCurrencyLock.repository";
+import { billingCurrencyLock, supplierInvoiceNumberLock } from "./billingCurrencyLock.repository";
 import { invoiceRepository } from "./invoice.repository";
 import type { AfterSellingSetWrite, SellingLineWrite } from "./sellingCost.repository";
 import {
@@ -663,12 +663,17 @@ class TruckingLinesRepository {
    * their own connection while the lock is still held, so the push that waits sees them. Its
    * billing-currency lock (shared) is held around the work too, so the work's writes take none of their
    * own: one asked for on their connection would queue behind a currency's move waiting for this one.
+   * Several shipments are locked in one order, as addInvoiceRows does. `work` is given the locks' transaction:
+   * what it writes with it is written all together or not at all. `invoiceNumber`: the supplier invoice it books
+   * (supplierInvoiceNumberLock).
    */
-  async withShipmentLock<T>(companyId: string, shipmentId: string, work: () => Promise<T>): Promise<T> {
+  async withShipmentLock<T>(companyId: string, shipmentIds: string | readonly string[], work: (tx: Tx) => Promise<T>, invoiceNumber = ""): Promise<T> {
+    const ids = typeof shipmentIds === "string" ? [shipmentIds] : [...new Set(shipmentIds)].sort();
     return db.transaction(async (tx) => {
-      await billingCurrencyLock(tx, companyId, shipmentId, "shared");
-      await truckingLinesLock(tx, shipmentId);
-      return work();
+      if (invoiceNumber) await supplierInvoiceNumberLock(tx, companyId, invoiceNumber);
+      for (const id of ids) await billingCurrencyLock(tx, companyId, id, "shared");
+      for (const id of ids) await truckingLinesLock(tx, id);
+      return work(tx);
     });
   }
 

@@ -156,6 +156,66 @@ describe("matching lines to supplier invoices (sync)", () => {
   });
 });
 
+describe("an invoice and a credit note of one number", () => {
+  const CREDIT = { postedFromLines: true, description: "Credit note: THC", realAmount: "-200.00" };
+
+  it("are two records, and stay two when matched again", async () => {
+    const a = randomUUID();
+    const shipmentId = randomUUID();
+    const billed = await costLine(a, { shipmentId, invoiceNumber: "FV 9", realAmount: "1250.00" });
+    const credited = await costLine(a, { shipmentId, invoiceNumber: "FV9", ...CREDIT });
+    await repo.sync(a, { shipmentIds: [shipmentId] }, ORIGIN);
+    await repo.sync(a, { all: true }, { source: "backfill" });
+
+    const records = await invoicesOf(a);
+    expect(records.map((h) => [h.kind, h.numberKey]).sort()).toEqual([["credit_note", "FV9 CREDIT"], ["invoice", "FV9"]]);
+    const idOf = (kind: string) => records.find((h) => h.kind === kind)!.id;
+    expect((await line(billed.id)).supplierInvoiceId).toBe(idOf("invoice"));
+    expect((await line(credited.id)).supplierInvoiceId).toBe(idOf("credit_note"));
+    expect(await repo.idOf(a, "n:msc", "FV9")).toBe(idOf("invoice"));
+    expect(await repo.idOf(a, "n:msc", "FV9", "credit_note")).toBe(idOf("credit_note"));
+  });
+
+  it("a credit note kept under its plain number makes room for the invoice", async () => {
+    const a = randomUUID();
+    const credited = await costLine(a, { invoiceNumber: "FV9", ...CREDIT });
+    await repo.sync(a, { all: true }, ORIGIN);
+    const id = (await invoicesOf(a))[0]!.id;
+    await decided(id, { numberKey: "FV9", status: "approved", paidOn: "2026-11-10" });
+    const billed = await costLine(a, { invoiceNumber: "FV9" });
+    await repo.sync(a, { all: true }, ORIGIN);
+    expect((await line(credited.id)).supplierInvoiceId).toBe(id);
+    expect(await invoice(id)).toMatchObject({ numberKey: "FV9 CREDIT", paidOn: "2026-11-10" });
+    expect(await invoice((await line(billed.id)).supplierInvoiceId!)).toMatchObject({ kind: "invoice", numberKey: "FV9", status: "booked" });
+  });
+});
+
+describe("the lines that name an invoice number (linesOfNumber)", () => {
+  it("are those on jobs and master jobs of the company, however the number is written", async () => {
+    const a = randomUUID();
+    const job = await costLine(a, { invoiceNumber: "fv 7" });
+    const mj = await masterLine(a, { invoiceNumber: "FV7" });
+    await costLine(a, { invoiceNumber: "FV7", sourceMasterJobRef: `master:${mj.masterJobId}:${mj.id}` });
+    await costLine(randomUUID(), { invoiceNumber: "FV7" });
+    const found = await repo.linesOfNumber(a, "FV 7");
+    expect(found.map((l) => l.shipmentId ?? l.masterJobId).sort()).toEqual([job.shipmentId, mj.masterJobId].sort());
+  });
+});
+
+describe("the document's totals (fillFromReading)", () => {
+  it("bring the document's currency with the first totals, and neither is changed by matching the lines again", async () => {
+    const a = randomUUID();
+    await costLine(a, { invoiceNumber: "V-1", realCurrency: "EUR" });
+    await repo.sync(a, { all: true }, ORIGIN);
+    const id = (await invoicesOf(a))[0]!.id;
+    await repo.fillFromReading(a, id, { totalNet: "2500.00", vatAmount: "525.00", totalGross: "3025.00", currency: "CZK" });
+    await repo.sync(a, { all: true }, ORIGIN);
+    expect(await invoice(id)).toMatchObject({ totalNet: "2500.00", totalGross: "3025.00", currency: "CZK" });
+    await repo.fillFromReading(a, id, { totalGross: "1.00", currency: "USD" });
+    expect(await invoice(id)).toMatchObject({ totalGross: "3025.00", currency: "CZK" });
+  });
+});
+
 describe("linking a supplier (linkSupplier)", () => {
   it("merges into the supplier's own invoice of that number: the lines move, this one goes, an approved one waits again", async () => {
     const a = randomUUID();
@@ -167,10 +227,12 @@ describe("linking a supplier (linkSupplier)", () => {
     const into = (await line(ofSupplier.id)).supplierInvoiceId!;
     expect(from).not.toBe(into);
     await decided(into, { status: "approved", decidedBy: "boss@test.cz" });
+    // The full amount to pay, typed on the one that goes.
+    await decided(from, { totalNet: "200.00", vatAmount: "42.00", totalGross: "242.00", currency: "EUR" });
 
     const merged = await repo.linkSupplier(a, await invoice(from), { id: supplier, name: "MSC Czech" }, EVENT);
 
-    expect(merged).toMatchObject({ id: into, status: "booked", decidedBy: "" });
+    expect(merged).toMatchObject({ id: into, status: "booked", decidedBy: "", totalNet: "200.00", vatAmount: "42.00", totalGross: "242.00", currency: "EUR" });
     expect(await line(byText.id)).toMatchObject({ supplierInvoiceId: into, supplierCustomerId: supplier });
     expect((await invoice(from)).deletedAt).not.toBeNull();
     expect(await repo.liveIds(a, [from, into])).toEqual(new Set([into]));

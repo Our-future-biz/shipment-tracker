@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { APIError, ErrCode } from "@/lib/api";
 import {
+  changedMblLabels,
   houseRefusedAsMade,
   housesMadeAlready,
   housesMasterBol,
@@ -9,6 +10,7 @@ import {
   housesMblNote,
   madeAlreadyNumbers,
   masterBolToFile,
+  masterJobGone,
   otherHousesMbls,
 } from "./preAlertMadeAlready";
 
@@ -103,5 +105,31 @@ describe("a pre-alert read again", () => {
     expect(otherHousesMbls("MEDU123", houses.slice(0, 2))).toEqual([]);
     // None filed from the houses: nothing to differ from.
     expect(otherHousesMbls("", houses)).toEqual([]);
+  });
+});
+
+describe("a master job deleted while its pre-alert is reviewed", () => {
+  it("is told from any other refusal", () => {
+    const refused = (code: ErrCode, message: string) => new APIError(400, { code, message });
+    expect(masterJobGone(refused(ErrCode.NotFound, "Master job not found"))).toBe(true);
+    expect(masterJobGone(refused(ErrCode.NotFound, "MCZ00000020 was not found, it may have been deleted meanwhile: choose another master job"))).toBe(true);
+    expect(masterJobGone(refused(ErrCode.Aborted, "MCZ00000020 was deleted meanwhile"))).toBe(true);
+    expect(masterJobGone(refused(ErrCode.Aborted, "MCZ00000020 was changed meanwhile"))).toBe(false);
+    expect(masterJobGone(refused(ErrCode.NotFound, "Shipment not found"))).toBe(false);
+    expect(masterJobGone(new Error("Master job not found"))).toBe(false);
+  });
+});
+
+describe("Master B/L details a colleague changed meanwhile", () => {
+  const info = { Vessel: "TEST AURORA", ETS: "2027-01-05", "Master BoL Number": "TSTM1" };
+
+  it("are named by their labels, from the fields the server names", () => {
+    const err = new APIError(409, { code: ErrCode.Aborted, message: "changed", details: { changed: [{ field: "vessel", now: "OTHER" }] } });
+    expect(changedMblLabels(err, info)).toEqual(["Vessel"]);
+  });
+
+  it("are none for any other refusal", () => {
+    expect(changedMblLabels(new APIError(409, { code: ErrCode.Aborted, message: "deleted meanwhile" }), info)).toEqual([]);
+    expect(changedMblLabels(new Error("offline"), info)).toEqual([]);
   });
 });

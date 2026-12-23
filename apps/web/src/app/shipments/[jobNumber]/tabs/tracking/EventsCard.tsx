@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { CountChip, PillTabs, SectionCard } from "@/components/SectionCard";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { Pill } from "@/components/Pill";
 import { useTrackingActions, type TrackingEventItem } from "@/hooks/useShipmentTracking";
 import { apiErrorMessage } from "@/lib/api";
@@ -25,6 +26,7 @@ interface EventsCardProps {
 export function EventsCard({ shipmentId, events, mayChangeDetails, mayRecord, containers = [] }: EventsCardProps) {
   const { confirm, dismiss, strike } = useTrackingActions(shipmentId);
   const [striking, setStriking] = useState<TrackingEventItem | null>(null);
+  const [replacing, setReplacing] = useState<TrackingEventItem | null>(null);
   const [container, setContainer] = useState("");
   // An event about the shipment as a whole is about every box on it.
   const shown = [...events].filter((e) => e.effect !== "dismissed" && (!container || !e.containerNumber || e.containerNumber === container)).sort((a, b) => Number(b.effect === "proposed") - Number(a.effect === "proposed"));
@@ -66,6 +68,7 @@ export function EventsCard({ shipmentId, events, mayChangeDetails, mayRecord, co
                   <td className={TD}>
                     <span className={MAIN_TEXT}>{e.label}</span>
                     {e.effect === "proposed" && <Pill tone="indigo" className="ml-2">Sets the {e.sets} once confirmed</Pill>}
+                    {e.replaces && <div className={HINT}>The {e.sets} is {formatDate(e.replaces)} now</div>}
                     {e.resolvedAt && <Pill tone="slate" className="ml-2">Closed</Pill>}
                   </td>
                   <td className={TD}>
@@ -83,7 +86,7 @@ export function EventsCard({ shipmentId, events, mayChangeDetails, mayRecord, co
                   <td className={`${TD} whitespace-nowrap text-right`}>
                     {e.effect === "proposed" && mayChangeDetails && (
                       <span className="inline-flex gap-1">
-                        <button type="button" disabled={busy} onClick={() => confirm.mutate(e.id)} className={`${BTN_BAR_PRIMARY}`}>Confirm</button>
+                        <button type="button" disabled={busy} onClick={() => (e.replaces ? setReplacing(e) : confirm.mutate({ eventId: e.id }))} className={`${BTN_BAR_PRIMARY}`}>Confirm</button>
                         <button type="button" disabled={busy} onClick={() => dismiss.mutate(e.id)} className={`${BTN_BAR}`}>Dismiss</button>
                       </span>
                     )}
@@ -96,6 +99,17 @@ export function EventsCard({ shipmentId, events, mayChangeDetails, mayRecord, co
             </tbody>
           </table>
         </div>
+      )}
+      {replacing?.replaces && (
+        <ConfirmModal
+          open
+          title={`Replace the ${replacing.sets}?`}
+          description={`The ${replacing.sets} is already ${formatDate(replacing.replaces)}. Confirming puts ${formatDate(replacing.effectValue ?? replacing.occurredOn)} in its place${replacing.source ? ` (${replacing.source})` : ""}.`}
+          confirmLabel="Replace"
+          loading={confirm.isPending}
+          onClose={() => setReplacing(null)}
+          onConfirm={() => confirm.mutate({ eventId: replacing.id, replaces: replacing.replaces ?? undefined }, { onSettled: () => setReplacing(null) })}
+        />
       )}
       {striking && (
         <ReasonModal

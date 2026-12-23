@@ -77,6 +77,9 @@ vi.mock("../../repositories/billingCurrencyLock.repository", () => ({
   billingCurrencyLock: vi.fn(async (tx: unknown, _companyId: string, shipmentId: string, mode: string) => {
     fake.state.steps.push(tx === fake.tx ? `billing ${mode} ${shipmentId}` : "billing lock outside the transaction");
   }),
+  supplierInvoiceNumberLock: vi.fn(async (tx: unknown, _companyId: string, invoiceNumber: string) => {
+    fake.state.steps.push(tx === fake.tx ? `invoice ${invoiceNumber}` : "invoice lock outside the transaction");
+  }),
 }));
 
 import { invoiceCostRepository } from "../../repositories/invoiceCost.repository";
@@ -98,15 +101,16 @@ describe("posting an invoice read line by line", () => {
   it("takes the locks in one order, checks, then reads the repeat and the estimates in the transaction, then writes", async () => {
     fake.state.open = [{ id: "est-b", shipmentId: B, category: "ocean_freight" }];
     await expect(invoiceCostRepository.addInvoiceRows("c1", "AS260707595", [row(B), row(A)], opts())).resolves.toEqual({ ontoEstimate: [true, false] });
-    expect(fake.state.steps).toEqual([`billing shared ${A}`, `billing shared ${B}`, `lock ${A}`, `lock ${B}`, "check", "read invoice number", "read estimates", "update", "read sort order", "insert"]);
+    expect(fake.state.steps).toEqual(["invoice AS260707595", `billing shared ${A}`, `billing shared ${B}`, `lock ${A}`, `lock ${B}`, "check", "read invoice number", "read estimates", "update", "read sort order", "insert"]);
   });
 
   it("puts the real cost on the open estimate, with the invoice number and the mark, and keeps the estimate's words", async () => {
     fake.state.open = [{ id: "est-a", shipmentId: A, category: "ocean_freight" }];
     await invoiceCostRepository.addInvoiceRows("c1", "AS260707595", [row(A)], opts());
     expect(fake.state.updated).toHaveLength(1);
-    expect(fake.state.updated[0]!.values).toMatchObject({ realAmount: "100.00", realCurrency: "USD", invoiceNumber: "AS260707595", postedFromLines: true, vendor: "GLOBELINK" });
+    expect(fake.state.updated[0]!.values).toMatchObject({ realAmount: "100.00", realQty: null, realCurrency: "USD", invoiceNumber: "AS260707595", postedFromLines: true, vendor: "GLOBELINK" });
     expect(fake.state.updated[0]!.values).not.toHaveProperty("description");
+    expect(fake.state.updated[0]!.values).not.toHaveProperty("estQty");
     expect(fake.state.inserted).toEqual([]);
     // Written only while it is still open: an estimate, no real cost, no invoice number, entered here.
     const { sql } = sqlOf("update");
@@ -135,7 +139,7 @@ describe("posting an invoice read line by line", () => {
   it("refuses the same invoice under the same charge, read under the locks, before writing anything", async () => {
     fake.state.earlier = [{ shipmentId: A, category: "ocean_freight" }];
     await expect(invoiceCostRepository.addInvoiceRows("c1", "as 2607 07595", [row(A)], opts())).resolves.toBe("repeated");
-    expect(fake.state.steps).toEqual([`billing shared ${A}`, `lock ${A}`, "check", "read invoice number"]);
+    expect(fake.state.steps).toEqual(["invoice as 2607 07595", `billing shared ${A}`, `lock ${A}`, "check", "read invoice number"]);
     // The number is compared without spaces or case.
     const { sql, params } = sqlOf("invoice number");
     expect(sql).toContain("upper(regexp_replace(\"invoice_cost\".\"invoice_number\", '[[:space:]]+', '', 'g'))");
@@ -154,7 +158,7 @@ describe("posting an invoice read line by line", () => {
       throw new Error("Job CZ00000001 has its road freight cost from Trucking");
     };
     await expect(invoiceCostRepository.addInvoiceRows("c1", "X1", [row(A)], opts({ check: kept }))).rejects.toThrow("Trucking");
-    expect(fake.state.steps).toEqual([`billing shared ${A}`, `lock ${A}`]);
+    expect(fake.state.steps).toEqual(["invoice X1", `billing shared ${A}`, `lock ${A}`]);
   });
 });
 

@@ -154,6 +154,13 @@ const SETS_LABEL: Record<NonNullable<KindDef["field"]>, string> = {
   customsStatus: "customs status",
 };
 
+/** The day the shipment has now that this proposed date would replace once confirmed; null when it has none, or the same. */
+export function replacedBy(event: { effect: string; effectField: string; effectValue: string | null; occurredOn: string }, shipment: object): string | null {
+  if (event.effect !== "proposed" || !event.effectField) return null;
+  const held = (shipment as Record<string, unknown>)[event.effectField];
+  return filled(held) && held !== (event.effectValue ?? event.occurredOn) ? held : null;
+}
+
 /** A shipment field in the words people use; "" for none. */
 export const setsWord = (field: string): string => SETS_LABEL[field as NonNullable<KindDef["field"]>] ?? "";
 
@@ -359,7 +366,7 @@ export function ticksFromChanges(before: Record<string, unknown>, changes: Recor
   return out;
 }
 
-const czDay = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;
+export const czDay = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;
 
 const LAST_FACT_COLUMNS: readonly { field: "actualDeparture" | "actualArrival" | "warehouseReceivedDate" | "warehouseReleasedDate" | "actualDeliveryDate"; kind: TrackingKind }[] = [
   { field: "actualDeparture", kind: "departed" },

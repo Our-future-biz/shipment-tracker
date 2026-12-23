@@ -171,7 +171,7 @@ export function AccountsPayableView() {
           </div>
         </div>
 
-        {/* The tiles are filters too: each opens its tab. Per currency, without VAT, never converted. */}
+        {/* The tiles are filters too: each opens its tab. Per currency, never converted. */}
         <div className={KPI_GRID_CLASS}>
           <KpiTile
             label="To pay"
@@ -232,7 +232,7 @@ export function AccountsPayableView() {
 
         {/* What the list leaves out, said so nobody takes a missing invoice for one that does not exist. */}
         <div className={HINT}>
-          Amounts are without VAT, per currency, as the invoices bill the jobs.
+          Amounts are what the supplier is paid, per currency: with VAT once the invoice&apos;s total is known, else as its lines bill the jobs.
           {data && ` ${haulierBlockHint(data.haulier.status)}`}
         </div>
 

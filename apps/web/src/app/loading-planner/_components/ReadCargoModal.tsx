@@ -89,9 +89,9 @@ export function ReadCargoModal({ open, onClose, unit, existing, onAdd }: ReadCar
       maskClosable={false}
       closable={!isReading}
       footer={
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           {found && (
-            <Button onClick={() => setFound(null)} className="mr-auto">
+            <Button onClick={() => setFound(null)} className="sm:mr-auto">
               Read something else
             </Button>
           )}

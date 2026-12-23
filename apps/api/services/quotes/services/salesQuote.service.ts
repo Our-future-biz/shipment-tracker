@@ -39,6 +39,7 @@ import { fclProfitGateMessage } from "../utils/fclProfit.utils";
 import { containerGateMessage } from "../utils/containerGate.utils";
 import { quotedGateMessage } from "../utils/quotedGate.utils";
 import { lclMinimumGateMessage } from "../utils/lclMinimum.utils";
+import { pricedCargoGateMessage } from "../utils/pricedCargo.utils";
 import { deletedTermsGateMessage, shippingTermsGateMessage } from "../utils/shippingTerms.utils";
 import { keepWaitingTariffUpdates, tariffDirectionGateMessage, tariffUpdateGateMessage, withoutRoadUpdates } from "../utils/tariffDirection.utils";
 import { columnFiltersOf } from "../utils/quoteColumnFilters.utils";
@@ -898,6 +899,9 @@ class SalesQuoteService {
         // Sea LCL priced for the minimum W/M at least: a quote nobody opened since that came is not sent below it.
         const lclGate = lclMinimumGateMessage(data);
         if (lclGate) throw APIError.failedPrecondition(lclGate);
+        // Nor one priced for another cargo than it has now: changed by a document read, not opened since (DR30-2215).
+        const cargoGate = pricedCargoGateMessage(data);
+        if (cargoGate) throw APIError.failedPrecondition(cargoGate);
         // A rail or ocean tariff prices only its Trade Direction: a line priced in the other is priced again first.
         const directionGate = tariffDirectionGateMessage(data);
         if (directionGate) throw APIError.failedPrecondition(directionGate);

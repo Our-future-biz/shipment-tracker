@@ -114,7 +114,7 @@ describe("a write onto the billing takes it shared, in its own transaction, befo
   it("a supplier's invoice read line by line, on each of its shipments", async () => {
     const row = (shipmentId: string) => ({ shipmentId, category: "ocean_freight", description: "", realAmount: "10.00", realCurrency: "EUR" });
     await invoiceCostRepository.addInvoiceRows(C, "AS1", [row(S2), row(S)], { vendor: "MSC", fillEstimates: false, allowRepeat: true, check: async () => undefined });
-    expect(steps()).toEqual(["begin", shared(S), shared(S2), `lock trucking-lines:${S}`, `lock trucking-lines:${S2}`, "insert invoice_cost", "commit"]);
+    expect(steps()).toEqual(["begin", `lock supplier-invoice-number:${C}:AS1`, shared(S), shared(S2), `lock trucking-lines:${S}`, `lock trucking-lines:${S2}`, "insert invoice_cost", "commit"]);
   });
 
   it("a selling line, and a warehouse charge accepted onto Selling", async () => {
@@ -135,6 +135,14 @@ describe("a write onto the billing takes it shared, in its own transaction, befo
       fake.state.steps.push({ did: "work" });
     });
     expect(steps()).toEqual(["begin", shared(), `lock trucking-lines:${S}`, "work", "commit"]);
+  });
+
+  it("a split over shipments: every shipment's, in one order, before the work", async () => {
+    await truckingLinesRepository.withShipmentLock(C, [S2, S, S2], async () => {
+      fake.state.steps.push({ did: "work" });
+    });
+    const [first, second] = [S, S2].sort() as [string, string];
+    expect(steps()).toEqual(["begin", shared(first), shared(second), `lock trucking-lines:${first}`, `lock trucking-lines:${second}`, "work", "commit"]);
   });
 
   it("a Trucking push, before the trucking-lines lock", async () => {

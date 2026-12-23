@@ -9,7 +9,12 @@ import { PACKING_TYPES, type PackageLine, type QuoteContainerLine } from "@/app/
 // Reading text back takes only the quote's own types; anything else makes the whole list unreadable,
 // so a list is written whole or not at all.
 
+/** Whether a dot stands before exactly three digits after 1 to 999, so that it may group thousands. */
+export const dotMayGroup = (text: string): boolean => /^[1-9]\d{0,2}\.\d{3}$/.test(text.trim());
+
 const num = (text: string): number | undefined => {
+  // "12.500" may be 12.5, or 12 500 as a Czech document groups it: not guessed.
+  if (dotMayGroup(text)) return undefined;
   const value = Number(text.replace(/ /g, ""));
   return /^\d[\d ]*(\.\d+)?$/.test(text) && value > 0 ? value : undefined;
 };

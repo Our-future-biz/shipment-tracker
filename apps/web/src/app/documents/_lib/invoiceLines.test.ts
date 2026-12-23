@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anyToSplit, blKey, invoicePostLines, lineAmount, lineFlagged, linesTotals, lineTarget, matchLine, matchNote, namesBls, SPLIT_TARGET, type BlShipment, type InvoiceLineDraft, creditAmount, creditLines, creditLinesAbove0, invoiceLinesInvalid, invoiceDocumentDetails, readDay } from "./invoiceLines";
+import { blsOfOthers, looksLikeCreditNote, netProblem, anyToSplit, blKey, invoicePostLines, lineAmount, lineFlagged, linesTotals, lineTarget, matchLine, matchNote, namesBls, SPLIT_TARGET, type BlShipment, type InvoiceLineDraft, creditAmount, creditLines, creditLinesAbove0, invoiceLinesInvalid, linesIncludeVat, invoiceDocumentDetails, readDay } from "./invoiceLines";
 
 const shipments: BlShipment[] = [
   { shipmentId: "s1", jobNumber: "CZ00000001", houseBol: "GLSL26060771" },
@@ -60,14 +60,9 @@ describe("where a line's B/L says it belongs", () => {
     expect(matchLine(line({ bl: "" }), shipments)).toEqual({ kind: "no-bl" });
   });
 
-  it("is never a cancelled shipment: it is said, and the line asks to be looked at", () => {
+  it("is a cancelled shipment only when no live one has its House B/L", () => {
     const withCancelled = [...shipments, { shipmentId: "s9", jobNumber: "CZ00000009", houseBol: "GLSL26069999", cancelled: true }];
-    const match = matchLine(line({ bl: "GLSL26069999" }), withCancelled);
-    expect(match).toEqual({ kind: "cancelled", jobNumber: "CZ00000009" });
-    expect(lineTarget(line(), match)).toBe(SPLIT_TARGET);
-    expect(lineFlagged(line(), match)).toBe(true);
-    expect(matchNote(match)).toContain("CZ00000009");
-    // A live shipment with the same House B/L takes it.
+    expect(matchLine(line({ bl: "GLSL26069999" }), withCancelled)).toEqual({ kind: "bl", shipmentId: "s9" });
     const copy = [...withCancelled, { shipmentId: "s10", jobNumber: "CZ00000010", houseBol: "GLSL26069999" }];
     expect(matchLine(line({ bl: "GLSL26069999" }), copy)).toEqual({ kind: "bl", shipmentId: "s10" });
   });
@@ -278,7 +273,7 @@ describe("the document as a whole (Accounts Payable D6)", () => {
   });
 
   it("sends the days, the grand total and the currency read", () => {
-    expect(invoiceDocumentDetails({ invoice_date: "17/11/2026", due_date: "01/12/2026", total_amount: "1,177.20", currency: "eur" }, false)).toEqual({
+    expect(invoiceDocumentDetails({ invoice_date: "17/11/2026", due_date: "2026-12-01", total_amount: "1,177.20", currency: "eur" }, false)).toEqual({
       issueDate: "2026-11-17",
       dueDate: "2026-12-01",
       totalGross: "1177.20",
@@ -295,5 +290,64 @@ describe("the document as a whole (Accounts Payable D6)", () => {
   it("sends a credit note's total minus, as its rows are posted", () => {
     expect(invoiceDocumentDetails({ total_amount: "250.00" }, true)).toEqual({ totalGross: "-250.00" });
     expect(invoiceDocumentDetails({ total_amount: "-250" }, true)).toEqual({ totalGross: "-250.00" });
+  });
+});
+
+describe("an invoice that is not what was chosen", () => {
+  const line = (bl: string, amount: string) => ({ bl, item: "", amount, currency: "EUR", category: "" });
+
+  it("knows a credit note read as an invoice (DR30-1567)", () => {
+    expect(looksLikeCreditNote("-170.00", [])).toBe(true);
+    expect(looksLikeCreditNote("170.00", [line("", "-200"), line("", "30")])).toBe(true);
+    expect(looksLikeCreditNote("170.00", [line("", "200"), line("", "-30")])).toBe(false);
+  });
+
+  it("names the other B/Ls of an invoice put on one shipment (DR30-1529)", () => {
+    const lines = [line("TSTH-1", "1"), line("TSTH2", "1"), line("tsth 2", "1"), line("MBL9", "1"), line("", "1")];
+    expect(blsOfOthers(lines, { houseBolNumber: "TSTH1", masterBolNumber: "MBL9" })).toEqual(["TSTH2"]);
+    expect(blsOfOthers([line("TSTH1", "1")], { houseBolNumber: "TSTH1" })).toEqual([]);
+  });
+});
+
+describe("netProblem", () => {
+  it("asks for a net that was not read, and refuses one over the total", () => {
+    expect(netProblem(undefined, "121", false)).toContain("Not read");
+    expect(netProblem("121", "100", false)).toContain("more than");
+    expect(netProblem("-100", "121", false)).not.toBe("");
+    expect(netProblem("100", "121", false)).toBe("");
+    expect(netProblem("-100", "-121", true)).toBe("");
+  });
+
+  it("never swaps the day and month of an invoice date", () => {
+    expect(readDay("05/04/2027")).toBe("");
+    expect(readDay("05.04.2027")).toBe("2027-04-05");
+  });
+
+  it("keeps the totals with and without VAT and what is between them", () => {
+    expect(invoiceDocumentDetails({ total_amount: "121", total_net: "100" }, false)).toEqual({ totalGross: "121.00", totalNet: "100.00", vatAmount: "21.00" });
+    expect(invoiceDocumentDetails({ total_amount: "121", total_net: "100" }, true)).toEqual({ totalGross: "-121.00", totalNet: "-100.00", vatAmount: "-21.00" });
+    expect(invoiceDocumentDetails({ total_amount: "121" }, false)).toEqual({ totalGross: "121.00" });
+  });
+});
+
+describe("lines read with VAT", () => {
+  const of = (...amounts: string[]) => amounts.map((amount) => line({ amount }));
+
+  it("are told from lines without it, a cent a line let go, on a credit note too", () => {
+    expect(linesIncludeVat(of("605.00", "605.01"), "EUR", 1000, 1210)).toBe(true);
+    expect(linesIncludeVat(of("500.00", "500.00"), "EUR", 1000, 1210)).toBe(false);
+    expect(linesIncludeVat(of("-605.00", "-605.00"), "EUR", 1000, 1210)).toBe(true);
+  });
+
+  it("are told also when the total is rounded, or only some of the lines were corrected", () => {
+    expect(linesIncludeVat(of("605.00", "605.00"), "EUR", 1000, 1211)).toBe(true);
+    expect(linesIncludeVat(of("500.00", "605.00"), "EUR", 1000, 1210)).toBe(true);
+  });
+
+  it("are not said of an invoice without VAT, of any other difference, nor of lines in another currency", () => {
+    expect(linesIncludeVat(of("1000.00"), "EUR", 1000, 1000)).toBe(false);
+    expect(linesIncludeVat(of("1000.90"), "EUR", 1000.4, 1001)).toBe(false);
+    expect(linesIncludeVat(of("900.00"), "EUR", 1000, 1210)).toBe(false);
+    expect(linesIncludeVat([line({ amount: "1210.00", currency: "USD" })], "EUR", 1000, 1210)).toBe(false);
   });
 });

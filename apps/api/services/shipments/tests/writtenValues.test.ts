@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import { changedSince, shipmentMrn, tidyText } from "../lib/writtenValues";
+
+describe("the text of a write", () => {
+  it("is trimmed; spaces alone clear a field by hand but are left out of a reading (DR faults 11, 18)", () => {
+    const sent = { houseBolNumber: "  HBL-1 ", vessel: "   ", customerId: null, containers: [1] };
+    expect(tidyText(sent, { vessel: "MSC ANNA" })).toEqual({ houseBolNumber: "HBL-1", vessel: "", customerId: null, containers: [1] });
+    expect(tidyText(sent, { vessel: "MSC ANNA" }, true)).toEqual({ houseBolNumber: "HBL-1", customerId: null, containers: [1] });
+  });
+
+  it("leaves a value sent back as it is stored: no change of its own", () => {
+    expect(tidyText({ cargoDescription: "Parts \n" }, { cargoDescription: "Parts \n" })).toEqual({ cargoDescription: "Parts \n" });
+  });
+});
+
+describe("a shipment's MRN (DR fault 28)", () => {
+  it("is stored clean in the form customs issues, and empty clears it", () => {
+    expect(shipmentMrn(" 26cz 5100 0012 3456 78 ")).toEqual({ value: "26CZ51000012345678" });
+    expect(shipmentMrn("  ", "26CZ51000012345678")).toEqual({ value: "" });
+  });
+
+  it("is refused in any other form, but one kept from before the rule is saved again as it is", () => {
+    expect(shipmentMrn("CZ123")).toEqual({ refusal: expect.stringContaining("MRN has 18 characters") });
+    expect(shipmentMrn("26CZ1", "26CZ1")).toEqual({ value: "26CZ1" });
+  });
+
+  it("is one: several are refused, each named; the same one twice is one", () => {
+    const two = shipmentMrn("26CZ51000012345678, 26CZ51000012345679");
+    expect(two).toEqual({ refusal: expect.stringContaining("names 2 (26CZ51000012345678, 26CZ51000012345679)") });
+  });
+});
+
+describe("what changed since the user saw it (DR fault 10)", () => {
+  const stored = { vessel: "MSC BELLA", voyage: "", pol: "CNNGB", mrn: null };
+
+  it("names each field written that holds another value now, with that value", () => {
+    expect(changedSince({ vessel: "MSC ANNA", voyage: "" }, { vessel: "ONE X", voyage: "12W" }, stored)).toEqual([{ field: "vessel", now: "MSC BELLA" }]);
+  });
+
+  it("asks nothing about a field not written, nor one already holding the value written; empty and null are the same", () => {
+    expect(changedSince({ vessel: "MSC ANNA" }, { voyage: "12W" }, stored)).toEqual([]);
+    expect(changedSince({ vessel: "MSC ANNA" }, { vessel: "MSC BELLA" }, stored)).toEqual([]);
+    expect(changedSince({ mrn: "" }, { mrn: "26CZ51000012345678" }, stored)).toEqual([]);
+  });
+
+  it("takes a value as it is shown too", () => {
+    expect(changedSince({ pol: "Ningbo" }, { pol: "Shanghai" }, stored, (f, v) => (f === "pol" ? "Ningbo" : v))).toEqual([]);
+  });
+});

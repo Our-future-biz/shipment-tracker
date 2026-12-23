@@ -463,3 +463,18 @@ describe("what Trucking hands over", () => {
     expect(keys.indexOf("pod")).toBeGreaterThan(keys.indexOf("delivered"));
   });
 });
+
+describe("the boxes a row names", () => {
+  const box = (containerNumber: string) => ({ containerNumber }) as NonNullable<TrackingInput["containers"]>[number];
+  const day = "2026-11-04";
+  const named = (events: ShipmentTrackingEventRecord[]) =>
+    build({ events, containers: [box("AAAU1234567"), box("BBBU1234567"), box("CCCU1234567")] }).milestones.find((m) => m.label === "Discharged")?.containerNumber;
+  const of = (containerNumber: string) => event("discharged", day, { containerNumber });
+
+  it("is the one, or the several, it happened to that day; none when it was all of them or the shipment", () => {
+    expect(named([of("AAAU1234567")])).toBe("AAAU1234567");
+    expect(named([of("AAAU1234567"), of("BBBU1234567")])).toBe("AAAU1234567, BBBU1234567");
+    expect(named([of("AAAU1234567"), of("BBBU1234567"), of("CCCU1234567")])).toBe("");
+    expect(named([of("")])).toBe("");
+  });
+});

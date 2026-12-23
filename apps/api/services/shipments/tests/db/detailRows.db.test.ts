@@ -194,3 +194,32 @@ describe("the dimension unit", () => {
     });
   });
 });
+
+describe("a document's values written over what the page showed (expected)", () => {
+  const write = (s: Shipment, data: Record<string, unknown>, expected: Record<string, string>) =>
+    shipmentService.update(s.id, s.companyId, data as never, USER, undefined, undefined, undefined, { expected } as never);
+
+  it("compares with the value shown from the cargo lines and containers, not the shipment's own column", async () => {
+    const s = await newShipment();
+    const shown = await update(s, {
+      containers: [container({ id: randomUUID(), containerNumber: "MSKU1234567" })],
+      cargoItems: [item({ hsCode: "640399", pieces: "1200", packageType: "Carton" })],
+    });
+    const seen = { pcs: shown.pcs ?? "", hsCode: shown.hsCode ?? "", cargoDescription: shown.cargoDescription ?? "", typeOfPackages: shown.typeOfPackages ?? "" };
+    expect(seen).toMatchObject({ hsCode: "640399", cargoDescription: "Shoes" });
+
+    await expect(write(s, { vessel: "MSC ANNA", ...seen }, { vessel: "", ...seen })).resolves.toMatchObject({ vessel: "MSC ANNA" });
+    // A colleague changed the line since: refused, and nothing is written.
+    await update(s, { cargoItems: [item({ hsCode: "850440", pieces: "1200", packageType: "Carton" })] });
+    await expect(write(s, { vessel: "ONE X", hsCode: "640411" }, { vessel: "MSC ANNA", hsCode: "640399" })).rejects.toMatchObject({ code: "aborted" });
+  });
+});
+
+describe("a date in another form than YYYY-MM-DD", () => {
+  it("is refused, not stored with day and month swapped", async () => {
+    const s = await newShipment();
+    for (const day of ["05.04.2027", "05/04/2027", "2027-02-30", "2027-04-05abc", "2027-04-05 xyz"])
+      await expect(shipmentService.update(s.id, s.companyId, { estimatedArrival: day } as never, USER)).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(shipmentService.update(s.id, s.companyId, { estimatedArrival: "2027-04-05" } as never, USER)).resolves.toMatchObject({ estimatedArrival: "2027-04-05" });
+  });
+});

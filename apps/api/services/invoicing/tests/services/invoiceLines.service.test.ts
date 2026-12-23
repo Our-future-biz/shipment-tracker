@@ -6,7 +6,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Accounts Payable's record is matched after each cost write (services/supplierInvoice): stood in for here.
 vi.mock("../../services/supplierInvoice.service", () => ({ supplierInvoiceService: { beforeLineChange: vi.fn(async () => undefined), afterLineWrite: vi.fn(async () => []) } }));
 vi.mock("../../repositories/supplierInvoice.repository", () => ({
-  supplierInvoiceRepository: { bookedOnOtherJobs: vi.fn(async () => []), idOf: vi.fn(async () => null), fillFromReading: vi.fn(async () => undefined), sharesFollowPaid: vi.fn(async () => undefined), paidDays: vi.fn(async () => new Map<string, string>()) },
+  supplierInvoiceRepository: {
+    // As the database reads them: the live lines of the number, from the stand-in's own rows.
+    linesOfNumber: vi.fn(async (companyId: string, invoiceNumber: string) => {
+      const { invoiceNumberKey } = await import("../../lib/invoiceLines");
+      const { rows } = (await import("../../repositories/invoiceCost.repository")) as unknown as { rows: Record<string, unknown>[] };
+      return rows.filter((r) => r.companyId === companyId && !r.deletedAt && invoiceNumberKey(String(r.invoiceNumber)) === invoiceNumberKey(invoiceNumber)).map((r) => ({ supplierCustomerId: null, masterJobId: null, ...r }));
+    }),
+    idOf: vi.fn(async () => null), fillFromReading: vi.fn(async () => undefined), sharesFollowPaid: vi.fn(async () => undefined), paidDays: vi.fn(async () => new Map<string, string>()) },
 }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
@@ -32,7 +39,7 @@ vi.mock("../../repositories/truckingLines.repository", () => ({
   },
 }));
 vi.mock("../../repositories/invoiceCost.repository", async () => {
-  const { invoiceNumberKey, ontoEstimates } = await import("../../lib/invoiceLines");
+  const { invoiceNumberKey, isSameDocument, ontoEstimates } = await import("../../lib/invoiceLines");
   interface Row {
     id: string;
     companyId: string;
@@ -89,6 +96,9 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
     async findByCategory(shipmentId: string, companyId: string, category: string) {
       return rows.find((r) => live(r, companyId) && r.shipmentId === shipmentId && r.category === category && !r.sourceTruckingRef && !r.sourceMasterJobRef && !r.postedFromLines) ?? null;
     },
+    async realCostsOfCategory(shipmentId: string, companyId: string, category: string) {
+      return rows.filter((r) => live(r, companyId) && r.shipmentId === shipmentId && r.companyId === companyId && r.category === category && r.realAmount);
+    },
     async hasQuoteRows(companyId: string, shipmentId: string) {
       return rows.some((r) => live(r, companyId) && r.shipmentId === shipmentId && r.sourceQuoteNumber !== "");
     },
@@ -107,12 +117,12 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
       companyId: string,
       invoiceNumber: string,
       written: { shipmentId: string; category: string; description: string; realAmount: string; realCurrency: string }[],
-      opts: { vendor: string; fillEstimates: boolean; allowRepeat: boolean; check: () => Promise<void> },
+      opts: { vendor: string; fillEstimates: boolean; allowRepeat: boolean; check: () => Promise<void>; creditNote?: boolean },
     ) {
       await opts.check();
       const ids = [...new Set(written.map((r) => r.shipmentId))];
       if (!opts.allowRepeat) {
-        const earlier = new Set((await repo.ofInvoiceNumber(companyId, ids, invoiceNumber)).map((r) => `${r.shipmentId} ${r.category}`));
+        const earlier = new Set((await repo.ofInvoiceNumber(companyId, ids, invoiceNumber)).filter((r) => isSameDocument(r, opts.creditNote === true)).map((r) => `${r.shipmentId} ${r.category}`));
         if (written.some((r) => earlier.has(`${r.shipmentId} ${r.category}`))) return "repeated" as const;
       }
       const estimates = opts.fillEstimates ? await repo.openEstimateRows(companyId, ids, [...new Set(written.map((r) => r.category))]) : [];
@@ -134,7 +144,7 @@ import { invoicingService } from "../../services/invoicing.service";
 import { supplierInvoiceService } from "../../services/supplierInvoice.service";
 import { supplierInvoiceRepository } from "../../repositories/supplierInvoice.repository";
 
-type StoredRow = { shipmentId: string; category: string; estAmount: string | null; realAmount: string | null; invoiceNumber: string; description: string; postedFromLines: boolean };
+type StoredRow = { vendor: string; shipmentId: string; category: string; estAmount: string | null; realAmount: string | null; invoiceNumber: string; description: string; postedFromLines: boolean };
 const store = costRepo as unknown as { rows: StoredRow[]; add: (values: Record<string, unknown>) => StoredRow };
 const rows = store.rows;
 
@@ -305,18 +315,27 @@ describe("what a post and its dry run refuse alike", () => {
     await expect(post({ lines: [{ category: "ocean_freight", amount: "10.00", currency: "USD", bl: "GLSL26060963", shipmentId: A, chosen: true }], dryRun: true })).resolves.toHaveLength(1);
   });
 
-  it("a cancelled shipment, by its B/L or in a split", async () => {
-    await expect(post({ lines: [{ category: "ocean_freight", amount: "10.00", currency: "USD", bl: "GLSL26069999", shipmentId: C }] })).rejects.toMatchObject({ message: expect.stringContaining("cancelled") });
-    await expect(
-      post({ splitMethod: "shipment", lines: [{ category: "ocean_freight", amount: "10.00", currency: "USD", split: [{ shipmentId: A, weight: 1 }, { shipmentId: C, weight: 1 }] }] }),
-    ).rejects.toMatchObject({ message: expect.stringContaining("cancelled") });
+  it("an invoice that comes to a minus in all: it is a credit note", async () => {
+    const lines = [{ category: "ocean_freight", amount: "-200.00", currency: "EUR", bl: "GLSL26060771", shipmentId: A }];
+    for (const dryRun of [true, false]) {
+      await expect(post({ lines, dryRun })).rejects.toMatchObject({ code: "invalid_argument", message: "This comes to -200.00 EUR, so it is a credit note: turn Credit Note on to post it" });
+    }
     expect(rows).toEqual([]);
+    await expect(post({ lines, creditNote: true })).resolves.toEqual([expect.objectContaining({ amount: "-200.00" })]);
   });
 
   it("a shared line without a master job to share it over", async () => {
     await expect(
       post({ masterJobId: undefined, splitMethod: "wm", lines: [{ category: "ocean_freight", amount: "10.00", currency: "USD", split: [{ shipmentId: A, weight: 1 }] }], dryRun: true }),
     ).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("master job") });
+  });
+});
+
+describe("a cancelled shipment of the master job (owner's decision, 23 Dec 2026)", () => {
+  it("still takes its costs, by its B/L or in a split: the page warns", async () => {
+    await post({ lines: [{ category: "ocean_freight", amount: "10.00", currency: "USD", bl: "GLSL26069999", shipmentId: C }] });
+    await post({ invoiceNumber: "S-2", splitMethod: "shipment", lines: [{ category: "ocean_freight", amount: "10.00", currency: "USD", split: [{ shipmentId: A, weight: 1 }, { shipmentId: C, weight: 1 }] }] });
+    expect(rows.map((r) => [r.shipmentId, r.realAmount])).toEqual([[C, "10.00"], [A, "5.00"], [C, "5.00"]]);
   });
 });
 
@@ -341,10 +360,54 @@ describe("one shipment's credit note", () => {
 
 describe("the same supplier's invoice booked already on other jobs (Accounts Payable)", () => {
   it("is refused before Accounts Payable is asked, so a post that writes nothing takes no approval back", async () => {
-    vi.mocked(supplierInvoiceRepository.bookedOnOtherJobs).mockResolvedValueOnce([B]);
+    store.add({ companyId: COMPANY, shipmentId: B, category: "customs", realAmount: "10.00", invoiceNumber: "as 260707595", vendor: "Globelink" });
     vi.mocked(supplierInvoiceService.beforeLineChange).mockClear();
     await expect(post()).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("is booked already on another job") });
     expect(supplierInvoiceService.beforeLineChange).not.toHaveBeenCalled();
-    expect(rows).toHaveLength(0);
+    expect(rows).toHaveLength(1);
+  });
+
+  it("is said however it was booked first: typed or split on a job, under another charge, or on a Master Job", async () => {
+    const typed = store.add({ companyId: COMPANY, shipmentId: A, category: "customs", realAmount: "10.00", invoiceNumber: "AS260707595", vendor: "GLOBELINK" });
+    await expect(post({ dryRun: true })).resolves.toEqual([expect.objectContaining({ repeated: false, bookedElsewhere: true })]);
+    await expect(post()).rejects.toMatchObject({ message: expect.stringContaining("booked already on one of these jobs") });
+    // Another supplier's invoice of the same number is not it.
+    typed.vendor = "Maersk";
+    await expect(post({ dryRun: true })).resolves.toEqual([expect.objectContaining({ bookedElsewhere: false })]);
+    vi.mocked(supplierInvoiceRepository.linesOfNumber).mockResolvedValueOnce([
+      { shipmentId: null, masterJobId: MASTER, category: "ocean_freight", vendor: "Globelink", supplierCustomerId: null, realAmount: "2100.00", description: "", postedFromLines: false },
+    ]);
+    await expect(post()).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("booked already on a Master Job") });
+    await post({ allowRepeat: true });
+    expect(rows).toHaveLength(2);
+  });
+
+  it("is checked again under the shipments' locks, where another post's rows are seen", async () => {
+    vi.mocked(supplierInvoiceRepository.linesOfNumber).mockResolvedValueOnce([]);
+    store.add({ companyId: COMPANY, shipmentId: B, category: "ocean_freight", realAmount: "10.00", invoiceNumber: "AS260707595", vendor: "GLOBELINK" });
+    await expect(post()).rejects.toMatchObject({ message: expect.stringContaining("another job") });
+    expect(rows).toHaveLength(1);
+  });
+});
+
+describe("an invoice and a credit note of the same number", () => {
+  const credit = { creditNote: true, lines: [{ category: "ocean_freight", amount: "-200.00", currency: "USD", bl: "GLSL26060771", shipmentId: A }] };
+
+  it("are two documents: neither is the other's repeat, each is its own", async () => {
+    await post();
+    await expect(post(credit)).resolves.toEqual([expect.objectContaining({ repeated: false, bookedElsewhere: false })]);
+    await expect(post(credit)).rejects.toMatchObject({ message: expect.stringContaining("Credit note AS260707595 is already on") });
+    await expect(post()).rejects.toMatchObject({ message: expect.stringContaining("Invoice AS260707595 is already on") });
+    expect(rows.map((r) => r.realAmount)).toEqual(["2100.00", "-200.00"]);
+  });
+
+  it("are asked for on Accounts Payable each by its kind, and the document's totals go to that record", async () => {
+    vi.mocked(supplierInvoiceRepository.idOf).mockClear().mockResolvedValueOnce("credit-1");
+    vi.mocked(supplierInvoiceRepository.fillFromReading).mockClear();
+    vi.mocked(supplierInvoiceService.beforeLineChange).mockClear();
+    await post({ ...credit, totalNet: "200.00", vatAmount: "42.00", totalGross: "242.00", currency: "USD" });
+    expect(vi.mocked(supplierInvoiceService.beforeLineChange).mock.lastCall?.[3]).toEqual({ creditNote: true });
+    expect(supplierInvoiceRepository.idOf).toHaveBeenCalledWith(COMPANY, "n:globelink", "AS260707595", "credit_note");
+    expect(supplierInvoiceRepository.fillFromReading).toHaveBeenCalledWith(COMPANY, "credit-1", expect.objectContaining({ totalNet: "200.00", vatAmount: "42.00", totalGross: "242.00" }));
   });
 });

@@ -14,7 +14,7 @@ interface SplitCostRequest {
   /** who issued the invoice, recorded on each part */
   vendor?: string & MaxLen<200>;
   lines: CostSplitLine[];
-  /** shipments whose real cost of the code is replaced; the others keep theirs */
+  /** shipments whose real cost of the code is replaced; the others keep theirs, another invoice's with the part beside it */
   overwriteShipmentIds?: string[];
   /** only answer the split, write nothing */
   dryRun?: boolean;
@@ -25,7 +25,12 @@ interface SplitCostRequest {
   /** as read from the document (yyyy-mm-dd; a decimal string), kept on its Accounts Payable record */
   issueDate?: string & MaxLen<20>;
   dueDate?: string & MaxLen<20>;
+  /** the document's totals: `total` (without VAT) is what the jobs bear, totalGross what the supplier is paid */
+  totalNet?: string & MaxLen<20>;
+  vatAmount?: string & MaxLen<20>;
   totalGross?: string & MaxLen<20>;
+  /** post it although this supplier's invoice of the number is booked already: elsewhere (a line's bookedElsewhere), or as a part that stays on one of these shipments */
+  allowRepeat?: boolean;
 }
 
 interface SplitCostResponse {
@@ -38,13 +43,14 @@ interface SplitCostResponse {
  * Splits one vendor invoice over shipments by weight - a master job's invoice by each
  * shipment's freight tons - so the parts add up to the total to the cent, and posts each part
  * as the real cost of the shipment's line of the charge code. With `dryRun` it only answers the
- * split and the real cost each shipment already has, for the review before posting.
+ * split and the real cost each shipment already has, for the review before posting. The parts are written all
+ * together or not at all.
  */
 export const invoicingSplitCost = api(
   { expose: true, auth: true, method: "POST", path: "/invoicing/cost-split" },
   async (req: SplitCostRequest): Promise<SplitCostResponse> => {
     const lines = await invoicingService.splitCost(getAuthData()!.companyID, req, getAuthData()!.userID);
-    const supplierInvoiceId = req.dryRun ? null : await invoicingService.bookedSplit(getAuthData()!.companyID, req);
+    const supplierInvoiceId = req.dryRun || !lines.some((l) => l.written) ? null : await invoicingService.bookedSplit(getAuthData()!.companyID, req);
     return { lines, supplierInvoiceId };
   },
 );

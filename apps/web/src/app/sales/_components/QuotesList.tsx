@@ -48,7 +48,7 @@ import { QUOTE_STATUS_MAP, SETTABLE_QUOTE_STATUSES } from "../_lib/types";
 import { printQuote, quoteDocument } from "../_lib/printQuote";
 import { useFetchRouteWhere } from "@/hooks/usePlaceSearch";
 import { matchesUserOption, userIdOptions, UserOptionLabel } from "../_lib/userOptions";
-import { PRINT_WINDOW_BLOCKED, exportClosesQuote, reprintBlock } from "../_lib/exportClose";
+import { PRINT_WINDOW_BLOCKED, exportClosesQuote, pricedCargoBlock, reprintBlock } from "../_lib/exportClose";
 import { ExportCloseDialog } from "./ExportCloseDialog";
 import { ValidUntilField } from "./ValidUntilField";
 import { bulkValidityText, bulkValidityWarnings, TARIFF_VALIDITY_ADVICE, tariffValidityWarning } from "../_lib/tariffRecheck";
@@ -511,7 +511,7 @@ export function QuotesList() {
   const exportQuote = (quote: SalesQuote) => {
     const closes = exportClosesQuote(quote.storedStatus);
     // Nothing is closed for a document that would not print, nor offered where the server would refuse.
-    const problem = (closes ? editBlockedText({ canEdit: quote.canEdit ?? true, editBlockedReason: quote.editBlockedReason }) : reprintBlock(quote)) ?? unprintable(quote);
+    const problem = (closes ? (editBlockedText({ canEdit: quote.canEdit ?? true, editBlockedReason: quote.editBlockedReason }) ?? pricedCargoBlock(quote.data)) : reprintBlock(quote)) ?? unprintable(quote);
     if (problem) toast.error(`${quote.quoteNumber}: ${problem}`);
     else if (closes) setExportTarget(quote);
     else void printNow(quote, window.open("", "_blank"));

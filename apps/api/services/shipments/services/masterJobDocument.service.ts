@@ -84,7 +84,7 @@ class MasterJobDocumentService {
     const storageKey = `${masterJobId}/${randomUUID()}`;
     await masterJobDocumentBucket.upload(storageKey, bytes, { contentType: file.fileType || "application/octet-stream" });
     try {
-      const row = await masterJobDocumentRepository.createForCompany(companyId, {
+      const row = await masterJobDocumentRepository.addToLive(companyId, {
         masterJobId,
         fileName: file.fileName,
         // The size of what was stored, not what the browser said.
@@ -94,6 +94,7 @@ class MasterJobDocumentService {
         documentType,
         uploadedById,
       });
+      if (!row) throw APIError.notFound("Master job not found");
       return toItem(row, await withSuperadminNames(await userNames(), [row.uploadedById]));
     } catch (err) {
       await masterJobDocumentBucket

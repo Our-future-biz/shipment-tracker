@@ -95,7 +95,7 @@ function PaidForm({ invoice, saving, onSave, onCancel }: { invoice: PayableInvoi
         <span className={`${LABEL_TEXT} mb-1`}>Paid on</span>
         <DatePicker
           allowClear={false}
-          format="D.M.YYYY"
+          format={SHORT_DATE_FORMATS}
           value={day ? dayjs(day) : null}
           onChange={(d) => setDay(d ? d.format("YYYY-MM-DD") : "")}
           // Not after today, nor before it was received: the server refuses both. As bounds, not disabledDate,
@@ -184,7 +184,7 @@ function DetailsForm({ invoice, saving, onSave, onCancel }: { invoice: PayableIn
     <FormBox>
       <div className={HINT}>
         The invoice&apos;s own details as on the document. The amounts of its lines stay in each job&apos;s Costs Breakdown.
-        {invoice.status === "approved" && " It is approved: a manager changes it now."}
+        {invoice.status === "approved" && " It is approved: a manager changes it now, and with another total, currency or kind it is approved again."}
       </div>
       <div className="flex flex-wrap gap-3">
         {dateField("Issue date", issueDate, setIssueDate)}

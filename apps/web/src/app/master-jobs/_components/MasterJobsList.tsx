@@ -72,7 +72,9 @@ function textColumn(key: string, get: (m: MasterJobItem) => string, o: ColumnOpt
     sorter: o.number ? (a, b) => (parseFloat(get(a)) || 0) - (parseFloat(get(b)) || 0) : (a, b) => byText(get(a), get(b)),
     render: (_, m) => {
       const v = get(m);
-      return v && (o.code || o.number) ? <span className={o.code ? REF : "tabular-nums"}>{v}</span> : orDash(v);
+      if (!v) return orDash(v);
+      // The table grows with its longest value (scroll max-content): a very long one stops here, whole on hover.
+      return <span title={v} className={`block max-w-[320px] truncate ${o.code ? REF : o.number ? "tabular-nums" : ""}`}>{v}</span>;
     },
   };
 }

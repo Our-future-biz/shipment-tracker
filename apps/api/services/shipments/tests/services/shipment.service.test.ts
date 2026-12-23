@@ -32,6 +32,7 @@ vi.mock("../../repositories/shipment.repository", () => ({
     getByIdForCompany: vi.fn(),
     updateForCompany: vi.fn(),
     findByMasterJobId: vi.fn(async () => []),
+    putOnMasterJob: vi.fn(),
     softDeleteForCompany: vi.fn(),
     softDeleteWithEvent: vi.fn(),
     customerRollups: vi.fn(),
@@ -60,7 +61,7 @@ vi.mock("../../repositories/shipmentTask.repository", () => ({ shipmentTaskRepos
 vi.mock("../../repositories/shipmentTrackingEvent.repository", () => ({
   shipmentTrackingEventRepository: { findSameDay: vi.fn(async () => null), add: vi.fn(), resolveOpen: vi.fn(), supersede: vi.fn(), settle: vi.fn(), latestPerShipment: vi.fn(async () => new Map()), factsOfKinds: vi.fn() },
 }));
-vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { mczNumbersByIds: vi.fn(), getByIdForCompany: vi.fn() } }));
+vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { mczNumbersByIds: vi.fn(), getByIdForCompany: vi.fn(), lockLive: vi.fn() } }));
 vi.mock("../../repositories/shipmentRefCounter.repository", () => ({ shipmentRefCounterRepository: { peek: vi.fn() } }));
 vi.mock("../../repositories/container.repository", () => ({
   containerRepository: { syncForShipment: vi.fn(async () => new Map()), listByShipmentId: vi.fn(), listByShipmentIds: vi.fn(), searchMain: vi.fn() },
@@ -387,6 +388,81 @@ describe("create for a House B/L of a reading", () => {
     await forHouse("   ");
     expect(repository.createForHouseBol).not.toHaveBeenCalled();
     expect(repository.createWithJobNumber).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("create with the values a document reading found, in one call (DR faults 9, 11, 18, 21, 28)", () => {
+  const MJ = "5b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c02";
+  const MRN = "26CZ51000012345678";
+  const masterJob = (over: Record<string, unknown> = {}) =>
+    ({ id: MJ, companyId: COMPANY, mczNumber: "MCZCONSOL00000009", loadType: "Consolidation", freightMode: "Sea Freight", vessel: "MSC ANNA", updatedAt: new Date("2026-12-01T10:00:00Z"), ...over }) as never;
+  const read = (over: Record<string, unknown> = {}) =>
+    shipmentService.create(COMPANY, { fromReading: true, status: "", freightMode: "Sea Freight", tradeDirection: "Import", ...over } as never, USER);
+  const created = () => repository.createWithJobNumber.mock.calls[0]![1] as Record<string, unknown>;
+
+  it("stores them trimmed, a blank one left out, the status the direction's first, each told in the History", async () => {
+    await read({ vessel: "  MSC ANNA ", voyage: "   ", mrn: "26cz 51000012345678" });
+    expect(created()).toMatchObject({ vessel: "MSC ANNA", mrn: MRN, status: "Booking Confirmation Pending [IMP]" });
+    expect(created()).not.toHaveProperty("voyage");
+    const told = vi.mocked(shipmentAuditRepository.create).mock.calls.map(([line]) => [line.field, line.newValue]);
+    expect(told).toEqual(expect.arrayContaining([["vessel", "MSC ANNA"], ["mrn", MRN]]));
+    expect(told.map(([field]) => field)).not.toContain("voyage");
+  });
+
+  it("checks the MRN before a job number is used: a refused one leaves no shipment", async () => {
+    await expect(read({ mrn: "CZ123" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(read({ mrn: `${MRN}, 26CZ51000012345679` })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("A shipment has one MRN") });
+    expect(repository.createWithJobNumber).not.toHaveBeenCalled();
+  });
+
+  it("is made on a master job in the same write, with its values; one that does not fit, or is unknown, refuses it first", async () => {
+    vi.mocked(repository.findByMasterJobId).mockResolvedValue([]);
+    vi.mocked(masterJobRepository.getByIdForCompany).mockResolvedValue(masterJob());
+    vi.mocked(masterJobRepository.lockLive).mockResolvedValue(masterJob());
+    await read({ loadType: "Consolidation", masterJobId: MJ, vessel: "OTHER" });
+    expect(created()).toMatchObject({ masterJobId: MJ, vessel: "MSC ANNA" });
+    repository.createWithJobNumber.mockClear();
+    await expect(read({ loadType: "Full Load", masterJobId: MJ })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("The new shipment is Full Load") });
+    vi.mocked(masterJobRepository.getByIdForCompany).mockResolvedValue(null);
+    await expect(read({ masterJobId: MJ })).rejects.toMatchObject({ code: "not_found" });
+    expect(repository.createWithJobNumber).not.toHaveBeenCalled();
+  });
+
+  it("is not created when its master job is changed or deleted at that moment: the whole create fails", async () => {
+    vi.mocked(repository.findByMasterJobId).mockResolvedValue([]);
+    vi.mocked(masterJobRepository.getByIdForCompany).mockResolvedValue(masterJob());
+    vi.mocked(masterJobRepository.lockLive).mockResolvedValueOnce(null).mockResolvedValueOnce(masterJob({ updatedAt: new Date("2026-12-02T10:00:00Z") }));
+    await expect(read({ loadType: "Consolidation", masterJobId: MJ })).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("was deleted meanwhile") });
+    await expect(read({ loadType: "Consolidation", masterJobId: MJ })).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("was changed meanwhile") });
+  });
+});
+
+describe("an update from a document reading (DR faults 10, 11, 18)", () => {
+  const write = (data: Record<string, unknown>, extras: Record<string, unknown>) => shipmentService.update(SHIPMENT, COMPANY, data as never, USER, undefined, undefined, undefined, extras as never);
+
+  it("is refused, naming what changed, when a colleague saved another value since; then goes with the value seen again", async () => {
+    stored.set(SHIPMENT, row({ vessel: "MSC BELLA", voyage: "" }));
+    await expect(write({ vessel: "MSC ANNA", voyage: "12W" }, { expected: { vessel: "", voyage: "" } })).rejects.toMatchObject({
+      code: "aborted",
+      message: expect.stringContaining("CZ00000101 was changed meanwhile"),
+      details: { changed: [{ field: "vessel", now: "MSC BELLA" }] },
+    });
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
+    await write({ vessel: "MSC ANNA", voyage: "12W" }, { expected: { vessel: "MSC BELLA", voyage: "" } });
+    expect(stored.get(SHIPMENT)).toMatchObject({ vessel: "MSC ANNA", voyage: "12W" });
+  });
+
+  it("holds the MRN to the same", async () => {
+    stored.set(SHIPMENT, row({ mrn: "26CZ51000012345678" }));
+    await expect(write({ mrn: "26CZ51000012345679" }, { expected: { mrn: "" } })).rejects.toMatchObject({ code: "aborted", details: { changed: [{ field: "mrn", now: "26CZ51000012345678" }] } });
+  });
+
+  it("never clears a value with a blank one it read; a person's own save still clears it", async () => {
+    stored.set(SHIPMENT, row({ vessel: "MSC BELLA" }));
+    await write({ vessel: "   ", voyage: " 12W " }, { fromReading: true });
+    expect(stored.get(SHIPMENT)).toMatchObject({ vessel: "MSC BELLA", voyage: "12W" });
+    await write({ vessel: "  " }, {});
+    expect(stored.get(SHIPMENT)).toMatchObject({ vessel: "" });
   });
 });
 
@@ -1979,37 +2055,20 @@ describe("linkMasterJob", () => {
   beforeEach(() => {
     masterJobs.findByMczNumber = vi.fn(async () => null);
     masterJobs.createForCompany = vi.fn(async (_companyId: string, values: { mczNumber: string }) => ({ id: "mj-new", ...values }));
-    repository.updateForCompany.mockResolvedValue({ id: "s-1" } as never);
+    repository.putOnMasterJob.mockResolvedValue({ id: "s-1" } as never);
   });
 
-  it("makes a master job that has no Load Type yet under its plain number, whatever letters were typed", async () => {
-    await shipmentService.linkMasterJob("s-1", COMPANY, "MCZFULL00000020");
-    expect(masterJobs.createForCompany).toHaveBeenCalledWith(COMPANY, { mczNumber: "MCZ00000020", createdBy: "" });
-    expect(repository.updateForCompany).toHaveBeenCalledWith("s-1", COMPANY, { masterJobId: "mj-new" });
+  it("refuses a number no master job has (deleted meanwhile), without making a new one", async () => {
+    await expect(shipmentService.linkMasterJob("s-1", COMPANY, "MCZFULL00000020")).rejects.toMatchObject({ code: "not_found", message: expect.stringContaining("MCZFULL00000020 was not found") });
+    expect(masterJobs.createForCompany).not.toHaveBeenCalled();
+    expect(repository.putOnMasterJob).not.toHaveBeenCalled();
   });
 
   it("links to the master job the number names, letters or not, without making another", async () => {
     masterJobs.findByMczNumber = vi.fn(async () => ({ id: "mj-7", mczNumber: "MCZCONSOL00000007" }));
     await shipmentService.linkMasterJob("s-1", COMPANY, "MCZ00000007");
     expect(masterJobs.createForCompany).not.toHaveBeenCalled();
-    expect(repository.updateForCompany).toHaveBeenCalledWith("s-1", COMPANY, { masterJobId: "mj-7" });
-  });
-
-  it("joins the master job another link to the same new number created a moment before", async () => {
-    masterJobs.findByMczNumber = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "mj-first", mczNumber: "MCZ00000020" });
-    masterJobs.createForCompany = vi.fn(async () => {
-      throw Object.assign(new Error("duplicate key"), { cause: { code: "23505", constraint: "master_job_company_mcz_unique" } });
-    });
-    await shipmentService.linkMasterJob("s-1", COMPANY, "MCZ00000020");
-    expect(repository.updateForCompany).toHaveBeenCalledWith("s-1", COMPANY, { masterJobId: "mj-first" });
-  });
-
-  it("does not take another unique clash for that one", async () => {
-    masterJobs.createForCompany = vi.fn(async () => {
-      throw Object.assign(new Error("duplicate key"), { cause: { code: "23505", constraint: "something_else" } });
-    });
-    await expect(shipmentService.linkMasterJob("s-1", COMPANY, "MCZ00000020")).rejects.toThrow("duplicate key");
-    expect(repository.updateForCompany).not.toHaveBeenCalled();
+    expect(repository.putOnMasterJob).toHaveBeenCalledWith("s-1", COMPANY, "mj-7");
   });
 });
 
@@ -2752,7 +2811,7 @@ describe("who may change a shipment's details", () => {
 
   it("leaves the departments' own fields open to any user", async () => {
     named(MARTIN.email);
-    await expect(asRole({ mrn: "26CZ1" }, "user")).resolves.toBeTruthy();
+    await expect(asRole({ mrn: "26CZ51000012345678" }, "user")).resolves.toBeTruthy();
     await expect(asRole({ etaWarehouse: "2026-11-06" }, "user")).resolves.toBeTruthy();
     await expect(asRole({ invoicingStatus: "Billing" }, "user")).resolves.toBeTruthy();
   });
@@ -2766,7 +2825,7 @@ describe("who may change a shipment's details", () => {
 
   it("refuses an edit that mixes a department's field with a detail", async () => {
     named(MARTIN.email);
-    await expect(asRole({ mrn: "26CZ1", vessel: "SEASPAN" }, "user")).rejects.toThrow(REFUSAL);
+    await expect(asRole({ mrn: "26CZ51000012345678", vessel: "SEASPAN" }, "user")).rejects.toThrow(REFUSAL);
   });
 
   it("does not hold the app's own writes to it", async () => {

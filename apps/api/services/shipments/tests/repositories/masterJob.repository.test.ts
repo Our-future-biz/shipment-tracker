@@ -104,6 +104,18 @@ describe("findOrCreateForMasterBol", () => {
   });
 });
 
+describe("findOrCreateForMasterBol with values to start with", () => {
+  it("writes them in the create's own transaction - onto a new one only", async () => {
+    const make = () => masterJobRepository.findOrCreateForMasterBol(COMPANY, "HLCUX6TEST001", "jan@firma.cz", { vessel: "MSC ANNA" });
+    await make();
+    expect(fake.state.inserted[0]).toMatchObject({ companyId: COMPANY, vessel: "MSC ANNA", masterBolNumber: "HLCUX6TEST001" });
+    expect(fake.state.steps).toEqual(["begin", "tx lock", "tx read", "tx number", "tx insert", "commit"]);
+    fake.state.found = [KEPT];
+    await expect(make()).resolves.toEqual({ row: KEPT, reused: true });
+    expect(fake.state.inserted).toHaveLength(1);
+  });
+});
+
 describe("liveByMasterBol", () => {
   it("finds the company's live master job by the Master B/L's key, and asks nothing for a B/L without letters or digits", async () => {
     fake.state.found = [KEPT];

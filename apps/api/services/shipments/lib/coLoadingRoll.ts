@@ -197,7 +197,7 @@ export function rollWrite(shipment: RolledShipment, old: { sailing: RollSailing;
       if (filled(mine) && filled(theirs) && mine.trim() === theirs.trim()) set(field, blank(field), label, "cleared");
     }
     // The old box's containers (number and seal) leave the shipment; a line of its own stays.
-    const lines = houseContainerLines(shipment.id, shipment.containers, old.masterJob.containers.map((c) => ({ ...c, shipmentIds: [] })));
+    const lines = houseContainerLines(shipment.id, shipment.containers, [], old.masterJob.containers.map((c) => ({ ...c, shipmentIds: [shipment.id] })));
     const off = lines ? shipment.containers.filter((c) => !lines.includes(c)) : [];
     if (lines && off.length > 0) {
       data.containers = lines;

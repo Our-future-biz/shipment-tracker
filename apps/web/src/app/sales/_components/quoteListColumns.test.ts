@@ -29,3 +29,13 @@ describe("Cargo Description in the Quotes list", () => {
     expect(csv("commodity", quote({ commodity: word }))).toBe(word);
   });
 });
+
+describe("weight and volume in the Quotes list", () => {
+  it("group their thousands as the quote's page does, and stay plain in the CSV (DR30-2222)", () => {
+    const heavy = quote({ weight: "12275.5", cbm: "1234.567" } as never);
+    expect(cell("weight", heavy)).toBe("12,275.5 kg");
+    expect(cell("cbm", heavy)).toBe("1,234.567 m³");
+    expect(String(csv("weight", heavy))).not.toContain(",");
+    expect(cell("weight", quote({}))).not.toContain("kg");
+  });
+});

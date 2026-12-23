@@ -46,6 +46,9 @@ beforeEach(() => {
   pdfText.value = "";
 });
 
+/** The first bytes of a PNG picture. */
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ";
+
 describe("reading a customer's request for a quote", () => {
   it("returns pasted text in the forms a quote stores, without prices or other readers' labels", async () => {
     create.mockResolvedValueOnce(
@@ -126,7 +129,7 @@ describe("reading a customer's request for a quote", () => {
   it("reads an image with vision and looks no place up when none was read", async () => {
     create.mockResolvedValueOnce(reply({ "Freight Mode": "air freight", Email: "Jan <jan@acme.cz>" }));
 
-    const result = await extractQuoteFromFile("AAAA", "inquiry.png");
+    const result = await extractQuoteFromFile(PNG, "inquiry.png");
 
     expect(create).toHaveBeenCalledTimes(1);
     expect(create.mock.calls[0]![0].messages[0].content[0].type).toBe("image");
@@ -209,5 +212,29 @@ describe("reading a customer's request for a quote", () => {
     expect(system).toContain(SHIPMENT_PROMPT);
     expect(system).not.toContain(QUOTE_PROMPT);
     expect(result.extracted).toEqual({ "Trade Direction": "IMP", "Load Type": "FCL" });
+  });
+
+  it("sets how a shipment's document travels, and looks an air waybill's places up as airports (DR30, fault 24)", async () => {
+    placeLookup.mockResolvedValue({ byCode: [{ code: "CNSHA", countryCode: "CN", name: "Shanghai Hongqiao International Apt", subdivisionName: null }], candidates: [[]] });
+    create.mockResolvedValueOnce(reply({ "Freight Mode": "AIR", POL: "CNSHA", "Total Weight In Tons": "10800 kg" }));
+    const air = await extractFromTextByDestination(TEXT, "shipment");
+    expect(air.extracted).toMatchObject({ "Freight Mode": "Air Freight", "Total Weight In Tons": "10.8" });
+    expect(placeLookup.mock.calls[0]![0].sea).toBe(false);
+
+    create.mockResolvedValueOnce(reply({ "Freight Mode": "road" })).mockResolvedValueOnce(reply({ "Freight Mode": "courier", Shipper: "X" }));
+    expect((await extractFromTextByDestination(TEXT, "shipment")).extracted).toEqual({ "Freight Mode": "Road Freight" });
+    expect((await extractFromTextByDestination(TEXT, "shipment")).extracted).toEqual({ Shipper: "X" });
+  });
+
+  it("returns a booking's closings with their hours (DR30, fault 27)", async () => {
+    create.mockResolvedValueOnce(reply({ "Cargo Closing": "20.11.2026 12:00", "VGM Closing": "2026-11-19", ETS: "2026-11-22 08:00" }));
+    expect((await extractFromTextByDestination(TEXT, "booking")).extracted).toEqual({ "Cargo Closing": "2026-11-20 12:00", "VGM Closing": "2026-11-19", ETS: "2026-11-22" });
+  });
+
+  it("warns of a request's figure it left out", async () => {
+    create.mockResolvedValueOnce(reply({ "Gross weight (kg)": "12.500 kg" }));
+    const result = await extractFromTextByDestination(TEXT, "quote");
+    expect(result.extracted).toEqual({});
+    expect(result.warnings).toEqual([{ field: "Gross weight (kg)", text: expect.stringContaining("12.500 kg") }]);
   });
 });

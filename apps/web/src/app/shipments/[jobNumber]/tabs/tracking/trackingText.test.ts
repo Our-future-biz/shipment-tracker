@@ -59,6 +59,7 @@ describe("readFactWords", () => {
   const fact = { effect: "none", sets: "", alreadyKept: false, refusal: "" };
   it("says what keeping a fact does", () => {
     expect(readFactWords({ ...fact, effect: "apply", sets: "ETA" })).toBe("Sets the ETA");
+    expect(readFactWords({ ...fact, effect: "apply", sets: "ETA", replaces: "2026-12-20" })).toBe("Sets the ETA, replacing 20.12.2026");
     expect(readFactWords({ ...fact, effect: "propose", sets: "ATA" })).toBe("Proposes the ATA: someone confirms it under Events");
     expect(readFactWords(fact)).toBe("Recorded, no date changes");
   });

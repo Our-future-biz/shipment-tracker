@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { QUOTE_FIELDS } from "../lib/fields";
 import { QUOTE_PROMPT } from "../lib/prompts";
-import { QUOTE_CONTAINER_KINDS, QUOTE_DIRECTIONS, QUOTE_FREIGHT_MODES, QUOTE_INCOTERMS, QUOTE_PACKING_TYPES, containerType, normalizeQuoteFields, packageType } from "../lib/quoteFields";
+import { QUOTE_CONTAINER_KINDS, QUOTE_DIRECTIONS, QUOTE_FREIGHT_MODES, QUOTE_INCOTERMS, QUOTE_PACKING_TYPES, containerType, normalizeQuoteFields, packageType, quoteWarnings } from "../lib/quoteFields";
 
 const webFile = (path: string) => readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../../web/src", path), "utf8");
 const one = (label: string, value: string) => normalizeQuoteFields({ [label]: value })[label];
@@ -104,7 +104,8 @@ describe("normalizeQuoteFields", () => {
     ["2026-03-15", "2026-03-15"],
     ["2026-03-15T00:00:00Z", "2026-03-15"],
     ["2026-02-31", undefined],
-    ["15.03.2026", undefined],
+    ["15.03.2026", "2026-03-15"],
+    ["05/04/2027", undefined],
     ["ASAP", undefined],
     ["next week", undefined],
     ["2026-03", undefined],
@@ -218,8 +219,24 @@ describe("containers and packages", () => {
     expect(one("Packages", "4 x Pallets; 2 x rolls")).toBeUndefined();
     expect(one("Packages", "4 x Pallets, 1.2 x 0.8 x 1.5 m")).toBeUndefined();
     expect(one("Packages", "pallets")).toBeUndefined();
+    // DR30-2213: 1.200 is 1 200 cm here, not 1.2 cm.
+    expect(one("Packages", "1 x Crates, 1.200 x 230 x 240 cm")).toBeUndefined();
     expect(packageType("rolls")).toBeUndefined();
     expect(packageType("pcs")).toBe("");
+  });
+});
+
+describe("quoteWarnings", () => {
+  const warned = (raw: Record<string, string>) => quoteWarnings(raw, normalizeQuoteFields(raw));
+
+  it("tells of a figure or date that was read and left out, with the text as read", () => {
+    expect(warned({ "Gross weight (kg)": "12.500 kg", "Cargo Readiness Date": "05/04/2027", Packages: "2 x Pallets, 1.200 x 80 x 100 cm" }).map((w) => w.field)).toEqual(["Cargo Readiness Date", "Packages", "Gross weight (kg)"]);
+    expect(warned({ "Gross weight (kg)": "12.500 kg" })[0]!.text).toContain('"12.500 kg"');
+    expect(warned({ "Gross weight (kg)": "-450" })[0]!.text).toContain("can't be negative");
+  });
+
+  it("says nothing of what was taken, and of a field with no figure in it", () => {
+    expect(warned({ "Gross weight (kg)": "2400", "Cargo Readiness Date": "ASAP", "Volume (cbm)": "N/A", Customer: "ACME 1" })).toEqual([]);
   });
 });
 

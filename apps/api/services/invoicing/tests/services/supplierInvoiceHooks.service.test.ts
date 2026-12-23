@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const ap = vi.hoisted(() => ({ beforeLineChange: vi.fn(), afterLineWrite: vi.fn() }));
 vi.mock("../../services/supplierInvoice.service", () => ({ supplierInvoiceService: ap }));
 vi.mock("../../repositories/supplierInvoice.repository", () => ({
-  supplierInvoiceRepository: { bookedOnOtherJobs: vi.fn(async () => []), idOf: vi.fn(async () => null), fillFromReading: vi.fn(async () => undefined), sharesFollowPaid: vi.fn(async () => undefined), paidDays: vi.fn(async () => new Map<string, string>()) },
+  supplierInvoiceRepository: { linesOfNumber: vi.fn(async () => []), idOf: vi.fn(async () => null), fillFromReading: vi.fn(async () => undefined), sharesFollowPaid: vi.fn(async () => undefined), paidDays: vi.fn(async () => new Map<string, string>()) },
 }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
@@ -82,14 +82,17 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
         return this.createForCompany(companyId, values);
       },
       // As the database answers it: the first live line of the code entered on the job, by its order.
-      async findByCategory(shipmentId: string, companyId: string, category: string, invoiceNumber?: string) {
+      async findByCategory(shipmentId: string, companyId: string, category: string, invoice?: { number: string; supplierCustomerId?: string | null }) {
         const key = (n: string) => n.replace(/\s+/g, "").toUpperCase();
         return (
           rows
             .filter((r) => r.shipmentId === shipmentId && r.companyId === companyId && r.category === category && !r.deletedAt && !r.postedFromLines && !r.sourceTruckingRef && !r.sourceMasterJobRef)
-            .filter((r) => invoiceNumber === undefined || key(r.invoiceNumber) === key(invoiceNumber))
+            .filter((r) => !invoice || (key(r.invoiceNumber) === key(invoice.number) && (!invoice.supplierCustomerId || !r.supplierCustomerId || r.supplierCustomerId === invoice.supplierCustomerId)))
             .sort((a, b) => a.sortOrder - b.sortOrder)[0] ?? null
         );
+      },
+      async realCostsOfCategory(shipmentId: string, companyId: string, category: string) {
+        return rows.filter((r) => !r.deletedAt && r.shipmentId === shipmentId && r.companyId === companyId && r.category === category && r.realAmount);
       },
       async hasQuoteRows() {
         return false;
@@ -232,7 +235,7 @@ describe("upsertCost (a cost posted by charge code) and the second invoice for a
     expect(lastAsked()).toEqual({ actor, line: expect.objectContaining({ invoiceNumber: "F-1" }), changes: expect.objectContaining({ invoiceNumber: "F-2" }) });
   });
 
-  it("a split over shipments replaces only where Replace is asked for", async () => {
+  it("a split over shipments replaces only where Replace is asked for, else comes as a new line", async () => {
     await invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "10.00", realCurrency: "EUR", invoiceNumber: "OLD" });
     await invoicingService.upsertCost(SHIP_B, COMPANY, "ocean_freight", { realAmount: "20.00", realCurrency: "EUR", invoiceNumber: "OLD" });
     await invoicingService.splitCost(
@@ -243,6 +246,7 @@ describe("upsertCost (a cost posted by charge code) and the second invoice for a
     expect(live().map((r) => [r.shipmentId, r.invoiceNumber, r.realAmount])).toEqual([
       [SHIP_A, "NEW", "50.00"],
       [SHIP_B, "OLD", "20.00"],
+      [SHIP_B, "NEW", "50.00"],
     ]);
   });
 

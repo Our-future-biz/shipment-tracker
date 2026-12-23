@@ -10,11 +10,14 @@ import {
 } from "../_lib/masterInvoice";
 import { EMPTY, HINT, LABEL_TEXT, TD, TD_TOTAL, TH } from "@/styles/ui";
 
+const costText = (c: interfaces.CostSplitExisting) => `${c.realAmount} ${c.realCurrency}${c.invoiceNumber ? ` · ${c.invoiceNumber}` : ""}`;
+
 const DASH = <span className={EMPTY}>—</span>;
 
 export interface MasterInvoiceShipment extends MasterInvoiceRow {
   /** Shipper, else consignee, so the user can tell the shipments apart. */
   party: string;
+  cancelled: boolean;
   /** Weight in tons and volume in cbm; W/M (freightTon) is the greater of the two. */
   tons: number;
   cbm: number;
@@ -30,6 +33,10 @@ interface MasterInvoiceShipmentsProps {
   /** After reading: each ticked shipment's part as the server splits it, and the cost it already has. */
   parts?: Record<string, string | null>;
   existing?: Record<string, interfaces.CostSplitExisting | null>;
+  /** The shipments whose real cost is another invoice's: it stays and the part is added beside it, unless replaced. */
+  beside?: ReadonlySet<string>;
+  /** Each shipment's other real costs under the charge: they stay, and its part is added beside them. */
+  others?: Record<string, interfaces.CostSplitExisting[]>;
   /** The billed shipments (an issued invoice not credited): a real cost they have stays, Replace or not. */
   billed?: ReadonlySet<string>;
   overwrite?: ReadonlySet<string>;
@@ -39,7 +46,8 @@ interface MasterInvoiceShipmentsProps {
 
 // The shipments of the master job an invoice is read for: the user ticks the ones it covers and
 // picks how it is split over them. Once read, each ticked shipment shows its part, and one that
-// already has a real cost under the charge keeps it unless "Replace" is ticked.
+// already has a real cost under the charge keeps it unless "Replace" is ticked: another invoice's with
+// the part beside it, any other (maybe the same cost) without the part.
 export function MasterInvoiceShipments({
   rows,
   ticked,
@@ -49,6 +57,8 @@ export function MasterInvoiceShipments({
   onMethod,
   parts,
   existing,
+  beside,
+  others,
   billed,
   overwrite,
   onOverwrite,
@@ -57,6 +67,7 @@ export function MasterInvoiceShipments({
   const tickedCount = rows.filter((r) => ticked.has(r.shipmentId)).length;
   const noWm = method ? missingWm(rows, ticked, method) : [];
   const showParts = !!parts;
+  const replaced = (id: string) => !!overwrite?.has(id) && !billed?.has(id);
   // A credit note adds a row of its own, so what a shipment has already doesn't come into it.
   const showExisting = showParts && !!existing;
   // Totals of the ticked shipments: what the invoice is split over.
@@ -64,6 +75,12 @@ export function MasterInvoiceShipments({
   const sum = (pick: (r: MasterInvoiceShipment) => number) =>
     tickedRows.reduce((n, r) => n + pick(r), 0);
   const partsTotal = tickedRows.reduce((n, r) => n + (Number(parts?.[r.shipmentId] ?? 0) || 0), 0);
+
+  // The part comes beside a cost that stays: another invoice's, or one on another line.
+  const addedBeside = (id: string) => {
+    const more = (others?.[id]?.length ?? 0) > 0;
+    return beside?.has(id) ? more || !replaced(id) : more && (!existing?.[id] || replaced(id));
+  };
 
   return (
     <div>
@@ -115,6 +132,7 @@ export function MasterInvoiceShipments({
                 {rows.map((r) => {
                   const on = ticked.has(r.shipmentId);
                   const had = existing?.[r.shipmentId];
+                  const more = others?.[r.shipmentId] ?? [];
                   const part = parts?.[r.shipmentId];
                   // An unticked shipment is greyed out ("!": TD's own colour would win otherwise).
                   const td = on ? TD : `${TD} !text-slate-400`;
@@ -127,7 +145,10 @@ export function MasterInvoiceShipments({
                           aria-label={`Tick ${r.jobNumber}`}
                         />
                       </td>
-                      <td className={`${td} tabular-nums`}>{r.jobNumber}</td>
+                      <td className={`${td} tabular-nums`}>
+                        {r.jobNumber}
+                        {r.cancelled && <span className="block text-[12px] text-amber-600">Cancelled</span>}
+                      </td>
                       <td className={`${td} max-w-[220px] truncate`} title={r.party}>
                         {r.party || DASH}
                       </td>
@@ -147,10 +168,7 @@ export function MasterInvoiceShipments({
                         <td className={td}>
                           {on && had ? (
                             <span className="flex items-center gap-2">
-                              <span className="text-amber-600">
-                                {had.realAmount} {had.realCurrency}
-                                {had.invoiceNumber ? ` · ${had.invoiceNumber}` : ""}
-                              </span>
+                              <span className="text-amber-600">{costText(had)}</span>
                               {billed?.has(r.shipmentId) ? (
                                 <span className={HINT}>Billed: it stays</span>
                               ) : (
@@ -163,8 +181,13 @@ export function MasterInvoiceShipments({
                               )}
                             </span>
                           ) : (
-                            on && <span className="text-slate-400">none</span>
+                            on && more.length === 0 && <span className="text-slate-400">none</span>
                           )}
+                          {on && more.map((c, i) => (
+                            <span key={i} className="block text-amber-600">
+                              {costText(c)}
+                            </span>
+                          ))}
                         </td>
                       )}
                     </tr>
@@ -206,13 +229,22 @@ export function MasterInvoiceShipments({
       {showParts &&
         rows.some(
           (r) =>
-            ticked.has(r.shipmentId) && existing?.[r.shipmentId] && !overwrite?.has(r.shipmentId),
+            ticked.has(r.shipmentId) && existing?.[r.shipmentId] && !beside?.has(r.shipmentId) && !replaced(r.shipmentId),
         ) && (
           <p className={`mt-2 mb-0 ${HINT}`}>
-            A shipment that already has a real cost under this charge keeps it and is skipped,
-            unless Replace is ticked. A billed shipment keeps it whatever is ticked.
+            A shipment whose real cost under this charge has this invoice&apos;s number, or none, keeps it and
+            is skipped, unless Replace is ticked. A billed shipment keeps it whatever is ticked.
           </p>
         )}
+      {showExisting && rows.some((r) => ticked.has(r.shipmentId) && addedBeside(r.shipmentId)) && (
+        <Alert
+          className="mt-3"
+          type="warning"
+          showIcon
+          message="A ticked shipment has another real cost under this charge already"
+          description="It stays, and the part is added beside it. If it is the same cost, untick the shipment or tick Replace where it is offered."
+        />
+      )}
     </div>
   );
 }

@@ -1,11 +1,18 @@
 import log from "encore.dev/log";
-import { PDFParse } from "pdf-parse";
+import { PasswordException, PDFParse } from "pdf-parse";
 import { PDFDocument } from "pdf-lib";
 
 /** A PDF with more pages than may be split (splitPdfToPages `maxPages`): nothing was split. */
 export class TooManyPagesError extends Error {
   constructor(readonly pageCount: number) {
     super(`The PDF has ${pageCount} pages`);
+  }
+}
+
+/** A PDF protected against changes, or by a password: its pages, copied out one by one, come out blank or garbled. */
+export class ProtectedPdfError extends Error {
+  constructor() {
+    super("The PDF is protected");
   }
 }
 
@@ -17,6 +24,7 @@ export class TooManyPagesError extends Error {
 export async function splitPdfToPages(fileBase64: string, maxPages = Number.POSITIVE_INFINITY): Promise<string[]> {
   const bytes = Buffer.from(fileBase64, "base64");
   const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  if (src.isEncrypted) throw new ProtectedPdfError();
   const count = src.getPageCount();
   if (count > maxPages) throw new TooManyPagesError(count);
   const pages: string[] = [];
@@ -27,6 +35,32 @@ export async function splitPdfToPages(fileBase64: string, maxPages = Number.POSI
     pages.push(await doc.saveAsBase64());
   }
   return pages;
+}
+
+/** Whether the PDF opens at all. */
+export async function opensAsPdf(fileBase64: string): Promise<boolean> {
+  try {
+    return (await PDFDocument.load(Buffer.from(fileBase64, "base64"), { ignoreEncryption: true })).getPageCount() > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the PDF opens only with a password. */
+export async function needsPassword(fileBase64: string): Promise<boolean> {
+  try {
+    await loadParser(Buffer.from(fileBase64, "base64"));
+    return false;
+  } catch (err) {
+    return err instanceof PasswordException;
+  }
+}
+
+async function loadParser(buffer: Buffer): Promise<PDFParse> {
+  const parser = new PDFParse({ data: new Uint8Array(buffer) });
+  // pdf-parse v2 types mark load() as private but it's the public API
+  await (parser as unknown as { load(): Promise<void> }).load();
+  return parser;
 }
 
 // Join pages (single-page PDFs, or JPG/PNG images) into one PDF (base64), in the given
@@ -50,11 +84,10 @@ export async function mergePagesToPdf(pages: { base64: string; mediaType: string
 
 export async function extractTextFromPdf(buffer: Buffer): Promise<string> {
   try {
-    const parser = new PDFParse({ data: new Uint8Array(buffer) });
-    // pdf-parse v2 types mark load() as private but it's the public API
-    await (parser as unknown as { load(): Promise<void> }).load();
-    const result = await parser.getText();
-    return result.text || "";
+    const parser = await loadParser(buffer);
+    // Without the "-- 1 of 2 --" the library ends each page with: on a scan that would be all its text.
+    const result = await parser.getText({ pageJoiner: "" });
+    return (result.text || "").trim();
   } catch (err) {
     // No text layer to read (scanned or damaged PDF): the caller falls back to reading it as images.
     log.warn("pdf: text extraction failed", { error: err instanceof Error ? err.message : String(err) });

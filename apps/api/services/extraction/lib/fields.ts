@@ -19,6 +19,9 @@ export const SHIPMENT_FIELDS = [
   "Commercial Invoice Value",
 ];
 
+// A single document read into a shipment also says how the cargo travels; a pre-alert's House B/L is by sea.
+export const SHIPMENT_DOCUMENT_FIELDS = [...SHIPMENT_FIELDS, "Freight Mode"];
+
 // A customer's request for a quotation, read into a Sales quote. The labels are the ones the quote
 // page shows; the web maps them to the quote's keys (apps/web/src/app/documents/_lib/quoteReading.ts,
 // a test compares the two). No price, rate or currency is among them, so filterExtracted() drops
@@ -32,7 +35,7 @@ export const QUOTE_FIELDS = [
 
 // An invoice's header fields, read on their own when its charge rows don't fit one reply.
 export const INVOICE_HEADER_FIELDS = [
-  "total_amount", "currency", "vendor", "invoice_number",
+  "total_amount", "total_net", "vat_amount", "currency", "vendor", "invoice_number",
   "invoice_date", "due_date", "description", "service_type",
 ];
 
@@ -70,7 +73,7 @@ export const MBL_FIELDS = [
 export const TRACKING_FIELDS = [
   "Container Numbers", "Vessel", "Voyage",
   "Loaded On Board", "ATD", "Transhipment Port", "Transhipment Arrived", "Transhipment Departed", "ATA", "Discharged", "Gate Out", "Delivered", "Empty Returned",
-  "New ETD", "New ETA", "Customs Hold", "Available From", "Last Free Day",
+  "New ETD", "New ETA", "Customs Hold", "Available From", "Last Free Day", "Container Dates",
 ];
 
 export const CUSTOMS_FIELDS = ["MRN Number", "Shipper", "Consignee", "Total Weight In Tons", "Container Number"];
@@ -83,6 +86,20 @@ export function textReadingUsable(extracted: Record<string, string>, requiredFie
   return Object.keys(extracted).length > 0 && requiredFields.every((f) => !!extracted[f]?.trim());
 }
 
+// What a reader writes into a field the document leaves open ("N/A", "-", "not stated"): no value.
+const NOTHING = /^(?:n\.?\/?a|none|null|nil|undefined|unknown|unspecified|tb[acd]|not (?:stated|specified|given|provided|available|applicable|mentioned|known))$/i;
+export const isNothing = (text: string): boolean => !/[\p{L}\p{N}]/u.test(text) || NOTHING.test(text.replace(/^[\s("'[]+|[\s)"'\].]+$/g, ""));
+
+/** One value of a reply as text: the reader also answers with a number (24), or a list where several stand in one field. */
+function answerText(value: unknown): string {
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
+  return typeof value === "string" && !isNothing(value) ? value.trim() : "";
+}
+
+/** What parts the values of a list in one field: a comma, but for the entries of Container Dates (TRACKING_PROMPT). */
+const listSeparator = (key: string) => (key === "Container Dates" ? "; " : ", ");
+
+/** The fields of a reply that were asked for and hold a value, as text. */
 export function filterExtracted(
   raw: Record<string, unknown>,
   validFields: string[],
@@ -91,12 +108,18 @@ export function filterExtracted(
   const fieldSet = new Set(validFields);
   for (const [key, value] of Object.entries(raw)) {
     if (!fieldSet.has(key) && key !== "__type__" && key !== "Personal Reference") continue;
-    if (typeof value === "string" && value.trim()) {
-      result[key] = value.trim();
-    } else if (key === "lines" && Array.isArray(value)) {
+    if (key === "lines" && Array.isArray(value)) {
       // An invoice's charge rows, kept as JSON until they are read apart (lib/invoiceLines).
       result[key] = JSON.stringify(value);
+      continue;
     }
+    // Namibia's code, not "n/a".
+    if (key === "Country code" && value === "NA") {
+      result[key] = value;
+      continue;
+    }
+    const text = Array.isArray(value) ? value.map(answerText).filter(Boolean).join(listSeparator(key)) : answerText(value);
+    if (text) result[key] = text;
   }
   return result;
 }

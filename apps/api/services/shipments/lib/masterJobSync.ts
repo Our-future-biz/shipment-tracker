@@ -176,32 +176,43 @@ const blankLine = (): ContainerLine => ({
 /**
  * A house's container list after applying the master job's containers, or null
  * when the master job has nothing to say about this house (no container
- * assigned to it and none of its containers came from the master job).
+ * assigned to it and none it gave the house is taken back).
  *
  * Assigned containers come first, taking number, seal and type from the master
  * job; a house row with the same number keeps its id and cargo figures
- * (packages, weight, volume), so its cargo lines stay attached. A house row
- * whose number is on the master job but no longer assigned to this house is
- * dropped. Containers the master job does not know about are kept as they are.
+ * (packages, weight, volume), so its cargo lines stay attached. A seal or type
+ * the master job never had does not blank the house's own.
+ *
+ * `given`: the assignments as they were before (this master job's list before the
+ * save, or the containers of the one the house left). A house row is dropped only
+ * when it was given to this house there and is assigned to it no more. Every other
+ * row is the house's own and stays with its figures, also when its number is on
+ * the master job without an assignment (a house just linked).
  */
 export function houseContainerLines(
   shipmentId: string,
   house: ContainerLine[],
   masterContainers: MasterContainer[],
+  given: MasterContainer[] = [],
 ): ContainerLine[] | null {
-  const masterNumbers = new Set(masterContainers.map((c) => normalizeContainerNumber(c.containerNumber)));
+  const numberOf = (l: { containerNumber: string }) => normalizeContainerNumber(l.containerNumber);
   const assigned = masterContainers.filter((c) => c.shipmentIds.includes(shipmentId));
-  const fromMaster = (l: ContainerLine) => masterNumbers.has(normalizeContainerNumber(l.containerNumber));
+  // The rows the master job writes or takes back; the others are the house's own.
+  const masters = new Set([...assigned, ...given.filter((c) => c.shipmentIds.includes(shipmentId))].map(numberOf));
+  const fromMaster = (l: ContainerLine) => masters.has(numberOf(l));
   if (assigned.length === 0 && !house.some(fromMaster)) return null;
 
-  const byNumber = new Map(house.map((l) => [normalizeContainerNumber(l.containerNumber), l]));
+  const byNumber = new Map(house.map((l) => [numberOf(l), l]));
+  const before = new Map(given.map((c) => [numberOf(c), c]));
   const lines = assigned.map((c) => {
-    const match = byNumber.get(normalizeContainerNumber(c.containerNumber));
+    const match = byNumber.get(numberOf(c));
+    // Blank on the master job: cleared there (it had one before), else simply not known there.
+    const kept = (key: "sealNumber" | "type") => c[key] || (before.get(numberOf(c))?.[key] ? "" : (match?.[key] ?? ""));
     return {
       ...(match ?? blankLine()),
       containerNumber: c.containerNumber,
-      sealNumber: c.sealNumber,
-      type: c.type,
+      sealNumber: kept("sealNumber"),
+      type: kept("type"),
     };
   });
   return [...lines, ...house.filter((l) => !fromMaster(l))];

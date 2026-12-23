@@ -12,10 +12,14 @@ vi.mock("../lib/pdf", () => {
       super(`The PDF has ${pageCount} pages`);
     }
   }
+  class ProtectedPdfError extends Error {}
   return {
-    detectMediaType: () => "application/pdf",
+    ProtectedPdfError,
+    detectMediaType: (name: string) => (name.endsWith(".png") ? "image/png" : name.endsWith(".docx") ? "application/octet-stream" : "application/pdf"),
     TooManyPagesError,
     splitPdfToPages: vi.fn(async (base64: string, maxPages = Number.POSITIVE_INFINITY) => {
+      if (base64 === "protected") throw new ProtectedPdfError();
+      if (!Number.isFinite(Number(base64))) throw new Error("No PDF header found");
       if (Number(base64) > maxPages) throw new TooManyPagesError(Number(base64));
       return Array.from({ length: Number(base64) }, (_, i) => `page-${i}`);
     }),
@@ -30,6 +34,7 @@ import { extractHblBatch, extractMbl, housesMasterBol, MAX_PAGES, ownsSession, p
 import { classifyPages, extractFromPages } from "../services/extraction.service";
 import { APIError } from "../../../lib/tests/encoreApi.stub";
 import { splitPdfToPages } from "../lib/pdf";
+import { PAGES_PER_HOUR } from "../lib/readingBudget";
 
 const alice = { companyId: "c1", userId: "u1" };
 
@@ -41,7 +46,7 @@ describe("pipeline sessions", () => {
   });
 
   it("report an unknown session as not found", async () => {
-    await expect(extractMbl("pipe-missing", alice)).rejects.toThrow("Pipeline session not found or expired");
+    await expect(extractMbl("pipe-missing", alice)).rejects.toThrow("This reading has expired");
   });
 });
 
@@ -79,7 +84,7 @@ describe("what one pre-alert may cost", () => {
     const bob = { companyId: "c1", userId: "bob" };
     const ids: string[] = [];
     for (let i = 0; i < 4; i++) ids.push((await prepare([pdf(1)], bob)).sessionId);
-    await expect(extractMbl(ids[0]!, bob)).rejects.toThrow("Pipeline session not found or expired");
+    await expect(extractMbl(ids[0]!, bob)).rejects.toThrow("This reading has expired");
     await expect(extractMbl(ids[1]!, bob)).resolves.toBeDefined();
   });
 });
@@ -260,5 +265,104 @@ describe("the master job of a pre-alert with no Master B/L page", () => {
     await extractMbl(sessionId, hal);
     expect((await extractHblBatch(sessionId, 0, hal)).existingMasterJob).toBeNull();
     readingMatches.mockReset();
+  });
+});
+
+describe("a pre-alert with something that can't be read (DR30)", () => {
+  const pdf = (pages: number) => ({ fileBase64: String(pages), fileName: `${pages}.pdf` });
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString("base64");
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+  const who = (userId: string) => ({ companyId: "c1", userId });
+
+  it("leaves out a damaged file, a photo named .pdf and another kind of file, names them, and reads the others (fault 23)", async () => {
+    const prep = await prepare(
+      [
+        { fileBase64: JPEG, fileName: "photo.pdf" },
+        pdf(2),
+        { fileBase64: "bm90IGEgcGRm", fileName: "broken.pdf" },
+        { fileBase64: "bm90IGEgcG5n", fileName: "broken.png" },
+        { fileBase64: "AAAA", fileName: "list.docx" },
+        { fileBase64: "protected", fileName: "locked.pdf" },
+        { fileBase64: PNG, fileName: "scan.png" },
+      ],
+      who("ivy"),
+    );
+    expect(prep.files).toEqual([{ fileName: "2.pdf", pageCount: 2 }, { fileName: "scan.png", pageCount: 1 }]);
+    expect(prep.skippedFiles?.map((f) => f.fileName)).toEqual(["photo.pdf", "broken.pdf", "broken.png", "list.docx", "locked.pdf"]);
+    expect(prep.skippedFiles![0]!.reason).toMatch(/picture, not a PDF/);
+    expect(prep.skippedFiles![4]!.reason).toMatch(/protected/);
+  });
+
+  it("is refused by name when no file can be read, before the AI is asked", async () => {
+    vi.mocked(classifyPages).mockClear();
+    await expect(prepare([{ fileBase64: JPEG, fileName: "photo.pdf" }], who("ivy"))).rejects.toThrow(/None of the files could be read: photo\.pdf/);
+    expect(classifyPages).not.toHaveBeenCalled();
+  });
+
+  it("reads again only the House B/L the AI failed on, and charges that one again (fault 3)", async () => {
+    const jan = who("jan");
+    vi.mocked(classifyPages).mockResolvedValueOnce([{ page: 1, type: "HBL", ref: "H1" }, { page: 2, type: "HBL", ref: "H2" }, { page: 3, type: "HBL", ref: "H2" }]);
+    const { sessionId } = await prepare([pdf(3)], jan);
+    vi.mocked(extractFromPages).mockReset();
+    vi.mocked(extractFromPages).mockResolvedValueOnce({ Shipper: "ONE" }).mockRejectedValueOnce(APIError.unavailable("no answer"));
+    await expect(extractHblBatch(sessionId, 0, jan)).rejects.toMatchObject({ code: "unavailable" });
+    vi.mocked(extractFromPages).mockResolvedValueOnce({ Shipper: "TWO" });
+    // Asked twice at once: one reading.
+    const [again, twin] = await Promise.all([extractHblBatch(sessionId, 0, jan), extractHblBatch(sessionId, 0, jan)]);
+    expect(again.shipments.map((s) => s.Shipper)).toEqual(["ONE", "TWO"]);
+    expect(twin.shipments).toEqual(again.shipments);
+    expect(again.totalExtracted).toBe(2);
+    expect(extractFromPages).toHaveBeenCalledTimes(3);
+    // 3 pages prepared and the 2 of H2 again: 5 of the hour's pages are used.
+    await expect(prepare([pdf(200)], jan)).resolves.toBeDefined();
+    await expect(prepare([pdf(PAGES_PER_HOUR - 200 - 4)], jan)).rejects.toMatchObject({ code: "resource_exhausted" });
+    await expect(prepare([pdf(PAGES_PER_HOUR - 200 - 5)], jan)).resolves.toBeDefined();
+  });
+
+  it("stops a page that asks for a failing part without end at the hourly limit", async () => {
+    const kim = who("kim");
+    vi.mocked(classifyPages).mockImplementation(async (pages) => pages.map((p) => ({ page: p.pageNum, type: "MBL", ref: "" })));
+    const { sessionId } = await prepare([pdf(200)], kim);
+    vi.mocked(extractFromPages).mockReset();
+    vi.mocked(extractFromPages).mockRejectedValue(APIError.unavailable("no answer"));
+    const codes: string[] = [];
+    for (let i = 0; i < 13; i++) await extractMbl(sessionId, kim).catch((err: { code: string }) => codes.push(err.code));
+    // The first reading and ten more of 20 pages; the rest are refused without asking the AI.
+    expect(extractFromPages).toHaveBeenCalledTimes(11);
+    expect(codes.slice(-2)).toEqual(["resource_exhausted", "resource_exhausted"]);
+    vi.mocked(extractFromPages).mockReset();
+  });
+
+  it("reads a Master B/L past its page 4 and says how many pages it did not read (fault 20)", async () => {
+    const lea = who("lea");
+    vi.mocked(classifyPages).mockImplementation(async (pages) => pages.map((p) => ({ page: p.pageNum, type: "MBL", ref: "" })));
+    vi.mocked(extractFromPages).mockReset();
+    vi.mocked(extractFromPages).mockImplementation(async () => ({ "Master BoL Number": "M1", "Estimated Arrival": "05/04/2027" }));
+    const seven = await extractMbl((await prepare([pdf(7)], lea)).sessionId, lea);
+    expect(vi.mocked(extractFromPages).mock.calls[0]![0]).toHaveLength(7);
+    expect(seven.unreadPages).toBeUndefined();
+    expect(seven.ambiguousDates).toEqual(["Estimated Arrival"]);
+    expect((await extractMbl((await prepare([pdf(25)], lea)).sessionId, lea)).unreadPages).toBe(5);
+  });
+
+  it("names the House B/Ls nothing was read from and those only a manifest has (fault 25)", async () => {
+    const max = who("max");
+    vi.mocked(classifyPages).mockReset();
+    vi.mocked(classifyPages).mockResolvedValueOnce([
+      { page: 1, type: "MANIFEST", ref: "", houseBols: ["H-1", "H2", "H3", "H4"] },
+      { page: 2, type: "HBL", ref: "H1" },
+      { page: 3, type: "SKIP", ref: "" },
+      { page: 4, type: "HBL", ref: "" },
+      { page: 5, type: "HBL", ref: "H2" },
+    ]);
+    const prep = await prepare([pdf(5)], max);
+    expect(prep.missingHouseBols).toEqual(["H3", "H4"]);
+    vi.mocked(extractFromPages).mockReset();
+    vi.mocked(extractFromPages).mockResolvedValueOnce({ "House BoL Number": "H1" }).mockResolvedValueOnce({ "House BoL Number": "H3" }).mockResolvedValueOnce(null);
+    const batch = await extractHblBatch(prep.sessionId, 0, max);
+    expect(batch.unreadHouseBols).toEqual(["H2"]);
+    // The page without a number turned out to be H3.
+    expect(batch.missingHouseBols).toEqual(["H4"]);
+    expect(batch.notes).toBeUndefined();
   });
 });

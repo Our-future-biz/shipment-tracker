@@ -250,7 +250,12 @@ export interface CostSplitInput {
   /** as read from the document as a whole (yyyy-mm-dd; a decimal string), kept on its Accounts Payable record */
   issueDate?: string;
   dueDate?: string;
+  /** the document's total without VAT, its VAT and its total with VAT: the jobs bear `total`, the supplier is paid totalGross */
+  totalNet?: string;
+  vatAmount?: string;
   totalGross?: string;
+  /** post it although this supplier's invoice of the number is booked already outside the split's own lines */
+  allowRepeat?: boolean;
 }
 
 /** One line of an invoice read line by line. */
@@ -280,8 +285,7 @@ export interface InvoiceLinesInput {
   invoiceNumber: string & MaxLen<100>;
   vendor?: string & MaxLen<200>;
   /**
-   * the master job the invoice is for: every shipment a line goes to must be one of its shipments, not
-   * cancelled. Left out for one shipment's invoice, whose lines all name their shipment
+   * the master job the invoice is for: every shipment a line goes to must be one of its shipments. Left out for one shipment's invoice, whose lines all name their shipment
    */
   masterJobId?: string & MaxLen<64>;
   /** on a master job: a line going to the split is shared by each shipment's W/M as the master job has it, or equally */
@@ -289,7 +293,7 @@ export interface InvoiceLinesInput {
   lines: InvoiceLinePost[] & MaxLen<500>;
   /** it credits money: its amounts are minus, and its rows say so */
   creditNote?: boolean;
-  /** post it although a row of this invoice number and charge is already on the shipment */
+  /** post it although the invoice is booked already: on the shipment under the charge, or anywhere else (bookedElsewhere) */
   allowRepeat?: boolean;
   /** only answer what it comes to, write nothing */
   dryRun?: boolean;
@@ -316,7 +320,7 @@ export interface InvoiceLinesRow {
   repeated: boolean;
   /** the real cost goes onto the shipment's estimate of the charge (one with no real cost or invoice yet), not a new row */
   ontoEstimate: boolean;
-  /** the same supplier's invoice of this number is booked already on other jobs: posting it needs allowRepeat */
+  /** the same supplier's invoice of this number is booked already on other jobs, on a Master Job or under another charge: posting it needs allowRepeat */
   bookedElsewhere: boolean;
 }
 
@@ -327,10 +331,19 @@ export interface CostSplitResultLine {
   amount: string | null;
   /** the real cost the shipment already has under the code */
   existing: CostSplitExisting | null;
+  /** `existing` is another invoice's cost: it stays and the part comes as a new line beside it, unless it is replaced */
+  beside: boolean;
+  /** its other real costs under the code (read line by line, a master job's share, a second line): they stay, a part is added beside them */
+  others: CostSplitExisting[];
   /** the part was posted to the shipment */
   written: boolean;
   /** the shipment is billed: a real cost it has stays, Replace or not (lib/billedLock) */
   billed: boolean;
+  /**
+   * this supplier's invoice of the number is booked already outside the split's own lines - on another job, on a Master
+   * Job, under another charge, or read line by line: posting it needs allowRepeat (the same answer on every line)
+   */
+  bookedElsewhere: boolean;
 }
 
 /** A buying cost posted by its charge code (one line per code of a shipment). */
@@ -1191,7 +1204,8 @@ export type PayableMarkItem =
   | "supplier_declined"
   | "low_rating"
   | "no_terms"
-  | "same_number_other_supplier";
+  | "same_number_other_supplier"
+  | "lines_above_total";
 
 /** One line of a supplier invoice: a cost on a job, or on a master job. */
 export interface PayableLineItem {
@@ -1253,8 +1267,10 @@ export interface PayableInvoiceItem {
    * (gathered from older lines, a master job's): paid before Accounts Payable existed, any past day may be noted.
    */
   paidNotBefore: string | null;
-  /** What its lines bill, per currency, without VAT */
+  /** What its lines bill the jobs, per currency, without VAT */
   amounts: { currency: string; amount: number }[];
+  /** What the supplier is paid, per currency: the document's total with VAT once known (withVat), else as `amounts` */
+  payable: { currency: string; amount: number; withVat: boolean }[];
   /** As read from the document (null: not read) */
   totalNet: string | null;
   vatAmount: string | null;
@@ -1360,7 +1376,7 @@ export interface PayablesResponse {
   truncated: boolean;
   haulier: { status: "included" | "unavailable"; invoices: PayableHaulierItem[]; truncated: boolean };
   counts: PayableCounts;
-  /** Per currency, without VAT: what is still to pay, what of it is overdue, and what is expected */
+  /** Per currency: what is still to pay and what of it is overdue (each invoice's `payable`), and what is expected (without VAT) */
   totals: { toPay: { currency: string; amount: number }[]; overdue: { currency: string; amount: number }[]; expected: { currency: string; amount: number }[] };
   dueThisWeek: number;
   /** Whether the signed-in user may approve, refuse and mark paid (a manager) */

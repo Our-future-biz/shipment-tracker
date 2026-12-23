@@ -90,8 +90,8 @@ const isoDayOf = (at: string | null) => (at ? businessDay(new Date(at)) : "");
 const dayOf = (at: string | null) => formatDate(isoDayOf(at)) || EMPTY_CELL;
 
 // A weight or a volume of the cargo with its unit. A figure nobody entered is a dash, not a
-// stated "0 kg".
-const withUnit = (figure: number, unit: string) => (figure ? `${figure} ${unit}` : EMPTY_CELL);
+// stated "0 kg". Thousands are grouped as on the quote's own page ("2,275 kg", DR30-2222).
+const withUnit = (figure: number, unit: string) => (figure ? `${figure.toLocaleString("en-US", { maximumFractionDigits: 3 })} ${unit}` : EMPTY_CELL);
 
 // A port or place in the list: a long name ("Shanghai Hongqiao International Apt (CNSHA)") is cut
 // with "…", whole on hover, so the columns after it - Status, Valid until, Selling total - stay in

@@ -1,5 +1,6 @@
-import { isRealYmd } from "../../../lib/businessDate";
-import { QUOTE_FIELDS } from "./fields";
+import type { ReadingWarning } from "../interfaces/interfaces";
+import { isNothing, QUOTE_FIELDS } from "./fields";
+import { dotMayGroup, readDate } from "./readValues";
 
 // What the reader of a customer's request returns, brought into the forms a Sales quote stores
 // (apps/web/src/app/sales/_lib/types.ts): exact option names, a real day, plain numbers. A value
@@ -27,10 +28,6 @@ const EMAIL = /(?<![\p{L}\p{N}]'?)[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/iu;
 
 // One line: a line break (in an address) becomes ", ".
 const oneLine = (text: string) => text.trim().replace(/\s*[\r\n]+\s*/g, ", ").replace(/\s+/g, " ");
-
-// What a reader writes into a field the document leaves open ("N/A", "-", "not stated"): no value.
-const NOTHING = /^(?:n\.?\/?a|none|null|nil|undefined|unknown|unspecified|tb[acd]|not (?:stated|specified|given|provided|available|applicable|mentioned|known))$/i;
-const isNothing = (text: string) => !/[\p{L}\p{N}]/u.test(text) || NOTHING.test(text.replace(/^[\s("'[]+|[\s)"'\].]+$/g, ""));
 
 // The one option a text names; nothing when it names none or several.
 function only<T extends string>(found: T[]): T | undefined {
@@ -70,8 +67,7 @@ function incoterm(text: string): string | undefined {
 }
 
 function day(text: string): string | undefined {
-  const ymd = text.slice(0, 10);
-  return isRealYmd(ymd) ? ymd : undefined;
+  return readDate(text).day || undefined;
 }
 
 // A plain number above zero, to three decimals: "12 500 kg" -> "12500". Only the unit asked for and
@@ -89,7 +85,7 @@ function amount(text: string, unit: RegExp): string | undefined {
 // Czech or German request, and the quote page's inquiry import reads it so (parseInquiry.ts). That
 // shape is not guessed at either. "0.500" is half a kilogram and stays.
 const KG = /\s*kgs?\.?$/i;
-const weight = (text: string) => (/^[1-9]\d{0,2}\.\d{3}$/.test(text.replace(KG, "").trim()) ? undefined : amount(text, KG));
+const weight = (text: string) => (dotMayGroup(text.replace(KG, "")) ? undefined : amount(text, KG));
 
 // ─── Containers and packages ────────────────────────────────────────
 // Each is one line of text the review shows and the user may correct: entries joined with "; ", in
@@ -178,7 +174,8 @@ function packages(text: string): string | undefined {
     for (const part of parts) {
       const size = part.match(SIZE);
       if (size) {
-        const [l, w, h] = size.slice(1).map((n) => plain(n!));
+        // "1.200 x 230 x 240 cm" is 1 200 cm long, not 1.2: the dot is not guessed at, as in a weight.
+        const [l, w, h] = size.slice(1).map((n) => (dotMayGroup(n!) ? undefined : plain(n!)));
         if (!l || !w || !h) return undefined;
         line += `, ${l} x ${w} x ${h} cm`;
         continue;
@@ -226,4 +223,18 @@ export function normalizeQuoteFields(raw: Record<string, string>): Record<string
     if (value) out[label] = value;
   }
   return out;
+}
+
+/** The labels whose value is a figure or a date: one left out is told, as the quote would be priced without it. */
+const TOLD_WHEN_LEFT_OUT: readonly string[] = ["Cargo Readiness Date", "Containers", "Packages", "Gross weight (kg)", "Volume (cbm)"];
+
+/** What was read but could not be taken into the quote (`out`, by normalizeQuoteFields), in words with the text as read. */
+export function quoteWarnings(raw: Record<string, string>, out: Record<string, string>): ReadingWarning[] {
+  return TOLD_WHEN_LEFT_OUT.flatMap((field) => {
+    const text = oneLine(typeof raw[field] === "string" ? raw[field] : "");
+    // Without a digit ("ASAP", "N/A") there was no figure or date to lose.
+    if (out[field] || !/\d/.test(text)) return [];
+    const why = /^[-–−]\s*\d/.test(text) ? "It can't be negative" : "It can be read more than one way or is not complete";
+    return [{ field, text: `${field} was read as "${text.slice(0, MAX_TEXT)}". ${why}, so it was left out. Enter it by hand.` }];
+  });
 }

@@ -21,7 +21,11 @@ export interface ExtractedField {
 }
 
 export interface InvoiceExtracted {
+  /** With VAT: what the supplier is paid. */
   total_amount?: string;
+  /** Without VAT: what the jobs bear. */
+  total_net?: string;
+  vat_amount?: string;
   currency?: string;
   vendor?: string;
   invoice_number?: string;
@@ -90,6 +94,7 @@ export const SHIPMENT_FIELD_MAP: Record<string, ShipmentTextField> = {
 
 export const INVOICE_FIELD_LABELS: Record<string, string> = {
   total_amount: "Total Amount",
+  vat_amount: "VAT",
   currency: "Currency",
   vendor: "Vendor",
   invoice_number: "Invoice Number",
@@ -434,11 +439,12 @@ export const currencyOptions = (own: string) => [...new Set([...CURRENCIES, own]
 // the document is written next, and the server then starts the status on that direction's side;
 // with none read both stay blank for a person to set. Handled By is whoever creates it (`email`; a
 // person is kept by e-mail, in lower case), as New Shipment has it.
-export function baseCreatePayload(email: string | undefined): controllers.ShipmentCreateRequest {
+// `freightMode`: as read; "" when the document does not show how the cargo travels, for a person to set.
+export function baseCreatePayload(email: string | undefined, freightMode: string): controllers.ShipmentCreateRequest {
   return {
     personInCharge: (email ?? "").trim().toLowerCase(),
     tradeDirection: "",
-    freightMode: "Sea Freight",
+    freightMode,
     department: "Operation Department",
     status: "",
     customsStatus: "Waiting For Commercial Paperwork",
@@ -526,12 +532,38 @@ export const BOOKING_TO_MASTER_JOB: Record<string, MasterJobTextField & keyof in
   "Redelivery Depot": "redeliveryDepot",
 };
 
+/** The closings, each with its hour in a field of its own on the master job. */
+const CLOSING_TIMES: Record<string, "closingTime" | "vgmClosingTime" | "siClosingTime"> = {
+  "Cargo Closing": "closingTime",
+  "VGM Closing": "vgmClosingTime",
+  "SI Closing": "siClosingTime",
+};
+
+export const isClosing = (label: string): boolean => label in CLOSING_TIMES;
+
+/** The hour written after a closing's date ("2026-11-20 12:00") as "HH:MM"; "" when none is. */
+export function closingHour(value: string): string {
+  const m = /\s(\d{1,2}):(\d{2})(?!\d)/.exec(value);
+  return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? `${m[1]!.padStart(2, "0")}:${m[2]}` : "";
+}
+
+/** Whether something is written after a closing's date that is no clear hour ("14.30", "2:00 pm", "25:00", "noon"). */
+export function closingHourUnclear(value: string): boolean {
+  const after = /^(?:\d{4}-\d{1,2}-\d{1,2}|.*?\d{4}(?!\d))(.*)$/.exec(value.trim())?.[1]?.trim() ?? "";
+  return /\d|noon|midday|midnight/i.test(after) && (!closingHour(` ${after}`) || /\d\s*[ap]\.?m/i.test(after));
+}
+
+/** The date and hour of a closing on the master job as one text, as the review shows it. */
+const closingText = (day: string, hour: string | null | undefined) => [day, day && hour].filter(Boolean).join(" ");
+
 /** The master job's current value for a booking label, to show conflicts in the review. */
 export function bookingExistingValue(masterJob: interfaces.MasterJobItem | undefined, label: string): string {
   const field = BOOKING_TO_MASTER_JOB[label];
   if (!masterJob || !field) return "";
   const value = masterJob[field];
-  return typeof value === "string" ? value : "";
+  if (typeof value !== "string") return "";
+  const time = CLOSING_TIMES[label];
+  return time ? closingText(value, masterJob[time]) : value;
 }
 
 /** Booking labels the master job stores as dates ("YYYY-MM-DD"). */
@@ -539,12 +571,19 @@ const BOOKING_DATE_LABELS = new Set(["ETS", "ETA", "Cargo Closing", "VGM Closing
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
+/** Whether day and month could be swapped ("05/04/2027"): with dots it is day.month, with slashes or dashes it may be either. */
+export function ambiguousDay(value: string): boolean {
+  const m = /^(\d{1,2})[/-](\d{1,2})[/-]\d{4}(?!\d)/.exec(value.trim());
+  return !!m && Number(m[1]) <= 12 && Number(m[2]) <= 12 && Number(m[1]) !== Number(m[2]);
+}
+
 /**
  * A date as read off a document — "2026-11-20", "20.11.2026", "20/11/2026", "20-NOV-2026",
- * "20 Nov 2026" (day first) — as "YYYY-MM-DD"; "" when it isn't a full date (e.g. no year).
+ * "20 Nov 2026" (day first) — as "YYYY-MM-DD"; "" when it isn't a full date (e.g. no year) or could be two (ambiguousDay).
  */
 export function toIsoDate(value: string): string {
   const s = value.trim();
+  if (ambiguousDay(s)) return "";
   const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   // A time after the date ("20.11.2026 12:00", common on closings) is ignored.
   const dmy = s.match(/^(\d{1,2})[./\-\s]+(\d{1,2}|[A-Za-z]{3,})[./\-\s,]+(\d{4})(?:[\sT,].*)?$/);
@@ -556,14 +595,9 @@ export function toIsoDate(value: string): string {
   } else return "";
   const date = new Date(Date.UTC(y, m - 1, d));
   if (m < 1 || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return "";
+  // A year misread or mistyped (0027) is no date of a shipment.
+  if (y < 2000 || y > 2100) return "";
   return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-}
-
-/** Approved booking dates that can't be read as a full date; the master job would refuse them. */
-export function invalidBookingDates(approved: Record<string, string>): string[] {
-  return Object.entries(approved)
-    .filter(([label, value]) => BOOKING_DATE_LABELS.has(label) && value.trim() && !toIsoDate(value))
-    .map(([label]) => label);
 }
 
 /** The master-job update for the approved booking values, dates as "YYYY-MM-DD". */
@@ -571,7 +605,11 @@ export function bookingToMasterJobUpdate(approved: Record<string, string>): cont
   const out: controllers.MasterJobUpdateRequest = {};
   for (const [label, field] of Object.entries(BOOKING_TO_MASTER_JOB)) {
     const value = (approved[label] ?? "").trim();
-    if (value) out[field] = BOOKING_DATE_LABELS.has(label) ? toIsoDate(value) : value;
+    if (!value) continue;
+    out[field] = BOOKING_DATE_LABELS.has(label) ? toIsoDate(value) : value;
+    // An hour of an earlier closing never stays beside a new date.
+    const time = CLOSING_TIMES[label];
+    if (time) out[time] = closingHour(value);
   }
   return out;
 }
@@ -691,7 +729,10 @@ export function mblToMasterJobUpdate(
   const out: controllers.MasterJobUpdateRequest = {};
   for (const [label, field] of Object.entries(MBL_TO_MASTER_JOB)) {
     const value = (info[label] ?? "").trim();
-    if (ticked[label] && value) out[field] = value;
+    if (!ticked[label] || !value) continue;
+    const time = CLOSING_TIMES[label];
+    out[field] = time ? toIsoDate(value) : value;
+    if (time) out[time] = closingHour(value);
   }
   return out;
 }

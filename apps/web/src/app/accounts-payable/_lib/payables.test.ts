@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   HAULIER_UNAVAILABLE,
+  payableHint,
   haulierBlockHint,
   actionsFor,
   apRow,
@@ -53,6 +54,7 @@ const invoice = (over: Partial<PayableInvoice> = {}): PayableInvoice => ({
   bookedOn: "2026-11-03",
   paidNotBefore: "2026-11-03",
   amounts: [{ currency: "EUR", amount: 12500 }],
+  payable: (over.amounts ?? [{ currency: "EUR", amount: 12500 }]).map((a) => ({ ...a, withVat: false })),
   totalNet: null,
   vatAmount: null,
   totalGross: null,
@@ -173,10 +175,10 @@ describe("tabs", () => {
     const counts = { all: 0, toPay: 0, overdue: 0, toApprove: 0, refused: 0, claimed: 0, paid: 0, expected: 0 };
     const late = haulier({ id: "h-2", daysOverdue: 9 });
     const hints = (invoices: PayableHaulier[], over: Partial<typeof counts> = {}, overdue: { currency: string; amount: number }[] = [], status: "included" | "unavailable" = "included") => payableTileHints({ ...counts, ...over }, overdue, { status, invoices });
-    expect(hints([haulier(), late])).toEqual({ toPay: "0 approved + 2 from Trucking · without VAT · Trucking's not in this sum", overdue: "1 from Trucking" });
+    expect(hints([haulier(), late])).toEqual({ toPay: "0 approved + 2 from Trucking · with VAT where known · Trucking's not in this sum", overdue: "1 from Trucking" });
     // One that may have been paid before payments were noted is not to pay, as in Trucking.
-    expect(hints([haulier({ paymentTracked: false })]).toPay).toBe("0 approved · without VAT");
-    expect(hints([])).toEqual({ toPay: "0 approved · without VAT", overdue: "none overdue" });
+    expect(hints([haulier({ paymentTracked: false })]).toPay).toBe("0 approved · with VAT where known");
+    expect(hints([])).toEqual({ toPay: "0 approved · with VAT where known", overdue: "none overdue" });
     expect(hints([late], { overdue: 1 }, [{ currency: "EUR", amount: 100 }]).overdue).toMatch(/EUR · 1 from Trucking$/);
     expect(hints([], {}, [], "unavailable").overdue).toBe("Trucking's not read");
   });
@@ -414,11 +416,32 @@ describe("CSV (D20)", () => {
     expect(rows[3]!.slice(10, 13)).toEqual(["31000.00", "CZK", "with VAT"]);
   });
 
+  it("writes the full amount to pay, marked with VAT, once the invoice's total is known", () => {
+    const rows = invoicesCsv([apRow(invoice({ payable: [{ currency: "EUR", amount: 15125, withVat: true }] }))]);
+    expect(rows[1]!.slice(10, 13)).toEqual(["15125.00", "EUR", "with VAT"]);
+  });
+
   it("writes the expected costs one line each, the charge by its name", () => {
     expect(expectedCsv([expected()])).toEqual([
       ["Job", "Customer", "Charge", "Description", "Vendor", "Estimate", "Currency", "Job status", "Created on"],
       ["CZFCL00000047", "Škoda Auto", "Ocean freight (OF / BAS)", "40HC Hamburg", "Hapag-Lloyd", "1800.00", "USD", "In transit", "2026-11-01"],
     ]);
+  });
+});
+
+describe("the amount to pay (payableHint)", () => {
+  it("says whether it is the invoice's total with VAT or only what the lines bill", () => {
+    const none = { totalNet: null, vatAmount: null, totalGross: null };
+    const of = (...withVat: boolean[]) => payableHint({ ...none, payable: withVat.map((v, i) => ({ currency: `C${i}`, amount: 1, withVat: v })) });
+    expect(of(true)).toBe("The invoice's total with VAT");
+    expect(of(true, false)).toMatch(/where the invoice's total is known/);
+    expect(of(false)).toMatch(/not known/);
+    expect(of()).toBe("No amount yet");
+    // A total below its lines is known, but is not what is paid (server payableAmounts).
+    const lines = [{ currency: "EUR", amount: 600, withVat: false }];
+    expect(payableHint({ ...none, totalGross: "500.00", payable: lines })).toMatch(/total does not fit them/);
+    expect(payableHint({ ...none, totalNet: "500.00", vatAmount: "0.00", payable: lines })).toMatch(/total does not fit them/);
+    expect(payableHint({ ...none, totalNet: "500.00", payable: lines })).toMatch(/not known/);
   });
 });
 

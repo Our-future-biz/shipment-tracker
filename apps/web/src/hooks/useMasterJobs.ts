@@ -117,3 +117,13 @@ export function useCreateMasterJob() {
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
   });
 }
+
+/** Deletes a master job with no shipments, costs or documents; any other is refused, as is one changed since `unchangedSince`. */
+export function useDeleteMasterJob() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, unchangedSince }: { id: string; unchangedSince?: string }) => api.shipments.masterJobDelete(id, { unchangedSince }),
+    // The list only: the page still open on the deleted one would ask for it again and read "not found".
+    onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY, exact: true }),
+  });
+}

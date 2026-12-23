@@ -9,6 +9,7 @@ import { QuotePicker } from "@/app/sales/_components/QuotePicker";
 import { QuoteStatusPill } from "@/app/sales/_components/QuoteStatusPill";
 import { quoteHref } from "@/app/sales/_lib/quoteHref";
 import type { QuoteReading } from "../_lib/useQuoteReading";
+import { ReadingNotes } from "./ReadingNotes";
 import { FieldReviewTable } from "./FieldReviewTable";
 
 const counted = (n: number) => `${n} field${n !== 1 ? "s" : ""}`;
@@ -65,13 +66,14 @@ export function QuoteReview({ reading, onBack, onWritten }: QuoteReviewProps) {
       }
     >
       {problem && <Alert className="mb-3" type="error" showIcon message={problem} />}
+      <ReadingNotes notes={reading.warnings} />
       <FieldReviewTable fields={review.fields} onToggle={reading.toggle} editable onEdit={reading.edit} showExisting={base !== null} />
       {review.notes.map((note) => (
         <p key={note} className={`mt-2 mb-0 ${HINT}`}>
           {note}
         </p>
       ))}
-      <div className="flex gap-2 mt-4">
+      <div className="flex flex-wrap gap-2 mt-4">
         <Button onClick={onBack} disabled={writing}>
           Back
         </Button>

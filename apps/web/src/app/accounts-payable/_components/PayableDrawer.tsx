@@ -19,7 +19,7 @@ import { MarkPills } from "./MarkPills";
 import { PayableActions } from "./PayableActions";
 import { PayableLines } from "./PayableLines";
 import { RaiseClaim } from "./RaiseClaim";
-import { EVENT_LABELS, SOURCE_LABELS, TOTALS_SOURCE_LABELS, statusChip, totalVsLines, totalsSource, type PayableInvoice } from "../_lib/payables";
+import { EVENT_LABELS, SOURCE_LABELS, TOTALS_SOURCE_LABELS, payableHint, statusChip, totalVsLines, totalsSource, type PayableInvoice } from "../_lib/payables";
 
 // One supplier invoice on a row click (or ?invoice=<id> from Costs Breakdown and the bell): its facts, lines,
 // document, claims and history, and what a manager may do to it. Amounts are not edited here (D1). A claim on
@@ -110,6 +110,10 @@ function Facts({ invoice, events, documentFile }: { invoice: PayableInvoice; eve
         {invoice.enteredBy && <span className="text-slate-500"> · by {invoice.enteredBy}</span>}
         <div className={HINT}>{SOURCE_LABELS[invoice.source] ?? invoice.source}</div>
       </Fact>
+      <Fact label={invoice.kind === "credit_note" ? "Amount credited" : "Amount to pay"}>
+        <span className="font-semibold text-slate-900 tabular-nums">{amountsText(invoice.payable)}</span>
+        <div className={HINT}>{payableHint(invoice)}</div>
+      </Fact>
       <Fact label="Amount on the jobs">
         <span className="font-semibold text-slate-900 tabular-nums">{amountsText(invoice.amounts)}</span>
         <div className={HINT}>Without VAT, per currency</div>
@@ -134,7 +138,7 @@ function Facts({ invoice, events, documentFile }: { invoice: PayableInvoice; eve
             type="warning"
             showIcon
             message={`The invoice's total without VAT (${formatAmount(mismatch.total, mismatch.currency)}) is not what its job lines bill (${amountsText(mismatch.lines)})`}
-            description="Check the real cost on the job's buying lines: Accounts Payable owes what the lines bill."
+            description="Check the real cost on the job's buying lines: the jobs bear what their lines bill. The amount to pay is the invoice's total with VAT, once it is known and not below what they bill."
           />
         </div>
       )}

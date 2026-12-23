@@ -1,9 +1,9 @@
 import { withCustomerUnit } from "@/app/sales/_lib/quoteCustomer";
-import { cargoReadyDay, stripProtected } from "@/app/sales/_lib/salesQuote";
+import { cargoReadyDay, stripProtected, withLineBasis } from "@/app/sales/_lib/salesQuote";
 import { DIRECTIONS, INCOTERMS, SERVICE_TYPES } from "@/app/sales/_lib/types";
 import type { PROTECTED_KEYS, SalesQuoteData } from "@/app/sales/_lib/types";
 import { toIsoDate, type ExtractedField } from "./extraction";
-import { containersFromText, containersText, packagesFromText, packagesText } from "./quoteCargoText";
+import { containersFromText, containersText, dotMayGroup, packagesFromText, packagesText } from "./quoteCargoText";
 
 // Reading a customer's request into a Sales quote: which labels of the reader
 // (QUOTE_FIELDS in apps/api/services/extraction/lib/fields.ts) fill which keys of the quote, what
@@ -151,6 +151,7 @@ function readValue(field: QuoteReadingField, text: string): SalesQuoteData[keyof
   if (field.kind === "option") return field.options.find((option) => option.toLowerCase() === value.toLowerCase());
   if (field.kind === "date") return toIsoDate(value) || undefined;
   // Digits with a dot only: a comma could be a decimal mark or group thousands.
+  if (field.key === "weight" && dotMayGroup(value)) return undefined;
   if (field.kind === "number") return /^\d+(\.\d+)?$/.test(value) && Number(value) > 0 ? Number(value) : undefined;
   return value || undefined;
 }
@@ -176,8 +177,10 @@ export function quoteReadingPatch(fields: ExtractedField[]): { patch: Partial<Sa
 /**
  * The quote's document after a reading: the document as stored with the patch applied the way the
  * quote page applies any change (`set` in QuoteWorkflow.tsx) - without the keys only the server
- * writes, and safe for the quote's customer. For a new quote `quote` is {}.
+ * writes, safe for the quote's customer, and with its prices per W/M, kg or container following the cargo
+ * read (DR30-2148: the list showed the old total until the quote was opened). For a new quote `quote` is {}.
  */
 export function quoteAfterReading(quote: SalesQuoteData, patch: Partial<SalesQuoteData>): SalesQuoteData {
-  return { ...quote, ...withCustomerUnit(quote, stripProtected(patch)) };
+  const next = { ...quote, ...withCustomerUnit(quote, stripProtected(patch)) };
+  return { ...next, ...withLineBasis(next) };
 }

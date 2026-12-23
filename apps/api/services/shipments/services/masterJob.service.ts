@@ -5,6 +5,7 @@ import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
 import { resplitNeeded, resplitNotice } from "../lib/masterJobResplit";
 import { isUuid } from "../../../lib/uuid";
+import { isRealYmd } from "../../../lib/businessDate";
 import { masterJobRepository } from "../repositories/masterJob.repository";
 import { masterJobContainerRepository } from "../repositories/masterJobContainer.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
@@ -52,6 +53,8 @@ import { CANCELLED_STATUS, listedChoice } from "../lib/fieldDefaults";
 import { companyUsers, userEmailOf, type CompanyUser } from "../../../lib/companyUsers";
 import { requireUserEmail } from "../../../lib/personPick";
 import { billOfLadingKey } from "../../../lib/billOfLading";
+import { changedRefusal, changedSince, tidyText } from "../lib/writtenValues";
+import { userNameOf } from "../lib/userName";
 import { seaPortText } from "../../../lib/geo/carrierPorts";
 
 /** The person saving a master job, held to who may change each house's details (lib/shipmentEditRule). */
@@ -89,8 +92,6 @@ const DATE_FIELDS = new Set([
   "amsDeadline",
   "isfDeadline",
 ]);
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** A house as the master job's item tells its houses: its Load Type and Freight Mode, and whether it is cancelled. */
 type HouseKind = { loadType: string | null; freightMode: string | null; status: string | null };
@@ -173,6 +174,44 @@ async function resolveParties(data: Record<string, unknown>): Promise<void> {
 
 // A house's cargo under the names the linked-shipments list gives it.
 const cargoItemOf = ({ stackability, ...cargo }: ReturnType<typeof houseCargo>) => ({ ...cargo, cargoStackability: stackability });
+
+/** The containers' numbers as they are stored; refuses one that is no container number, or listed twice. */
+function checkedNumbers(lines: readonly MasterJobContainerLine[]): string[] {
+  const numbers = lines.map((l) => normalizeContainerNumber(l.containerNumber));
+  const bad = lines.find((l, i) => !numbers[i] || !isValidContainerNumber(l.containerNumber));
+  if (bad) {
+    throw APIError.invalidArgument(
+      `Container number "${bad.containerNumber}" must be 4 letters followed by 7 digits (e.g. MSKU1234567)`,
+    );
+  }
+  const duplicate = numbers.find((n, i) => numbers.indexOf(n) !== i);
+  if (duplicate) throw APIError.invalidArgument(`Container ${duplicate} is listed twice`);
+  return numbers;
+}
+
+/** Whether two container lists are the same, in any order: number, seal, type and who has them. */
+function sameMasterContainers(a: readonly MasterContainer[], b: readonly MasterContainer[]): boolean {
+  const keys = (list: readonly MasterContainer[]) =>
+    list.map((c) => JSON.stringify([normalizeContainerNumber(c.containerNumber), c.sealNumber.trim(), c.type.trim(), [...c.shipmentIds].sort()])).sort();
+  return JSON.stringify(keys(a)) === JSON.stringify(keys(b));
+}
+const MASTER_CONTAINERS_CHANGED = "The master job's containers changed meanwhile, so nothing was saved: look at them again and save again";
+
+/** What came with a save that was read off a document (lib/writtenValues): the values the user saw, and that blanks are not written. */
+export interface MasterJobSaveOptions {
+  /** Field to the value the user saw, "" for an empty one: another value by now refuses the save (aborted, details { changed }). */
+  expected?: Record<string, string>;
+  fromReading?: boolean;
+}
+
+/** What a new master job starts with besides its Master B/L: its fields, checked as a save's are. */
+export interface NewMasterJobValues {
+  fields?: MasterJobUpdate;
+  fromReading?: boolean;
+}
+
+// A master job before anything is written on it: what a new one's fields are checked against.
+const BLANK_MASTER_JOB = { mczNumber: "The master job", freightMode: "", loadType: "", personInCharge: "", holidayCover: "" } as MasterJobRecord;
 
 class MasterJobService {
   /** The main search (the top bar): the newest live master jobs these words find, with their house counts, and how many in all. */
@@ -268,38 +307,52 @@ class MasterJobService {
   // so the operator does not type it again, and linking them changes nothing on any of them; its
   // Load Type gives the number its letters at once. Ids that are no live shipment of the company
   // are left out.
-  async create(companyId: string, userId?: string, fromShipmentIds: readonly string[] = []): Promise<MasterJobItem> {
+  async create(companyId: string, userId?: string, fromShipmentIds: readonly string[] = [], start: NewMasterJobValues = {}): Promise<MasterJobItem> {
+    const values = await this.startingValues(start);
     // Who created it, by e-mail as on a shipment ("" when the user can't be looked up).
     const createdBy = userId ? await userEmailOf(userId) : "";
     const ids = [...new Set(fromShipmentIds)].filter(isUuid);
     const houses = await masterJobRepository.liveShipmentsByIds(companyId, ids);
-    const row = await masterJobRepository.createWithMczNumber(companyId, createdBy, agreedHouseValues(houses));
-    return toItem(row, 0);
+    return toItem(await masterJobRepository.createWithMczNumber(companyId, createdBy, { ...agreedHouseValues(houses), ...values }), 0);
   }
 
   /**
    * The master job of a Master B/L (a pre-alert's reading): the live one that has it already -
    * read twice, a pre-alert goes under the same master job - else a new one holding it. Without a
    * Master B/L, a new one, starting with what the houses it is made for agree on (create).
+   * `start`: the fields a new one starts with, checked before it is made. The one found is answered
+   * as it is, none of them written onto it: that is a save of its own (update), held to its houses'
+   * rules and to what the user saw.
    */
   async createForMasterBol(
     companyId: string,
     masterBol: string,
     userId?: string,
     fromShipmentIds: readonly string[] = [],
+    start: NewMasterJobValues = {},
   ): Promise<{ masterJob: MasterJobItem; reused: boolean }> {
-    if (!billOfLadingKey(masterBol)) return { masterJob: await this.create(companyId, userId, fromShipmentIds), reused: false };
+    if (!billOfLadingKey(masterBol)) return { masterJob: await this.create(companyId, userId, fromShipmentIds, start), reused: false };
+    const values = await this.startingValues(start);
     const createdBy = userId ? await userEmailOf(userId) : "";
-    const { row, reused } = await masterJobRepository.findOrCreateForMasterBol(companyId, masterBol, createdBy);
+    const { row, reused } = await masterJobRepository.findOrCreateForMasterBol(companyId, masterBol, createdBy, values);
     return { masterJob: reused ? await this.itemOf(row, companyId) : toItem(row, 0), reused };
   }
 
-  // `editor`: the person saving, when it is their edit (the Master Jobs page, and a date or vessel
-  // from a house's Tracking tab: an event recorded or confirmed, a notice kept). A save that writes
-  // a house's details is held to that house's rule, all houses before any is written. Left out only
-  // by the app's own writes, which aren't held to it.
-  async update(id: string, companyId: string, sent: MasterJobUpdate, userId: string, editor?: MasterJobEditor): Promise<MasterJobItem> {
-    const existing = await this.require(id, companyId);
+  // A new master job's fields, checked by a save's own rules before a number is used.
+  private async startingValues(start: NewMasterJobValues): Promise<MasterJobUpdate> {
+    const { clean } = await this.checkedFields(BLANK_MASTER_JOB, start.fields ?? {}, undefined, start.fromReading);
+    // A date left blank is simply not there.
+    return Object.fromEntries(Object.entries(clean).filter(([, value]) => value != null && value !== "")) as MasterJobUpdate;
+  }
+
+  /** A save's fields as they are stored, checked against the master job as it is: lists, people, parties, dates and times. */
+  private async checkedFields(
+    existing: MasterJobRecord,
+    given: MasterJobUpdate,
+    editor?: MasterJobEditor,
+    fromReading?: boolean,
+  ): Promise<{ data: MasterJobUpdate; clean: Record<string, unknown> }> {
+    const sent = tidyText(given, existing, fromReading);
     // A Freight Mode is one of the list, in its spelling; one kept from before the list is saved again as it is.
     const mode = typeof sent.freightMode === "string" ? listedChoice("freightMode", sent.freightMode, existing.freightMode) : null;
     if (mode && "refusal" in mode) throw APIError.invalidArgument(mode.refusal);
@@ -314,15 +367,28 @@ class MasterJobService {
     await resolveParties(clean);
     await this.checkPeople(existing, clean, editor);
     assertTimes(clean);
+    for (const [key, label] of [["totalWeightTons", "Total Weight"], ["totalVolumeCbm", "Total Volume"]] as const) {
+      if (/^\s*-/.test(String(clean[key] ?? ""))) throw APIError.invalidArgument(`${label} can't be negative`);
+    }
     for (const key of Object.keys(clean)) {
       if (!DATE_FIELDS.has(key)) continue;
       if (clean[key] === "") clean[key] = null;
       // Values read off a document reach here too; refuse a non-date instead of failing in the DB.
-      else if (typeof clean[key] === "string" && !ISO_DATE.test(clean[key])) {
+      else if (typeof clean[key] === "string" && !isRealYmd(clean[key])) {
         throw APIError.invalidArgument(`${key} must be a date as "YYYY-MM-DD"`);
       }
     }
     clearStaleTimes(clean, existing);
+    return { data, clean };
+  }
+
+  // `editor`: the person saving, when it is their edit (the Master Jobs page, and a date or vessel
+  // from a house's Tracking tab: an event recorded or confirmed, a notice kept). A save that writes
+  // a house's details is held to that house's rule, all houses before any is written. Left out only
+  // by the app's own writes, which aren't held to it.
+  async update(id: string, companyId: string, sent: MasterJobUpdate, userId: string, editor?: MasterJobEditor, options: MasterJobSaveOptions = {}): Promise<MasterJobItem> {
+    const existing = await this.require(id, companyId);
+    const { data, clean } = await this.checkedFields(existing, sent, editor, options.fromReading);
     // The master job wins: every synced field in this save is written onto the houses. A
     // house that is invoiced can't take a new ATA / ATD, so all houses are checked before
     // anything is written — the save goes through for all of them or for none.
@@ -352,7 +418,16 @@ class MasterJobService {
     // The Load Type names the reference (lib/masterJobNumber), in the same write. It locks once
     // set, so a master job goes from its plain MCZ to its letters only once.
     if (data.loadType) clean.mczNumber = masterJobNumberFor(existing.mczNumber, data.loadType);
-    const row = await masterJobRepository.updateForCompany(id, companyId, clean as MasterJobUpdate);
+    const { expected } = options;
+    // The values the user saw, checked under the master job's lock: one changed since is not written over.
+    const judge = (now: MasterJobRecord) => {
+      const place = (field: string, value: string) => (field === "pol" || field === "pod" ? seaPortText(value, masterJobMode(now.freightMode, houses)) : value);
+      const changed = changedSince(expected!, { ...data, ...clean }, now, place);
+      if (changed.length > 0) throw APIError.aborted(changedRefusal(existing.mczNumber)).withDetails({ changed });
+    };
+    const row = expected
+      ? await masterJobRepository.updateJudged(id, companyId, clean as MasterJobUpdate, judge)
+      : await masterJobRepository.updateForCompany(id, companyId, clean as MasterJobUpdate);
     if (!row) throw APIError.notFound("Master job not found");
     if (houses.length > 0) {
       for (const house of houses) {
@@ -363,17 +438,17 @@ class MasterJobService {
     return this.itemOf(row, companyId);
   }
 
-  async setContainers(id: string, companyId: string, lines: MasterJobContainerLine[], userId: string, editor?: MasterJobEditor): Promise<MasterJobDetail> {
+  // `expected`: the containers the page started from. Others by now (a colleague's save) refuse this one, nothing stored.
+  async setContainers(
+    id: string,
+    companyId: string,
+    lines: MasterJobContainerLine[],
+    userId: string,
+    editor?: MasterJobEditor,
+    expected?: MasterJobContainerLine[],
+  ): Promise<MasterJobDetail> {
     const row = await this.require(id, companyId);
-    const numbers = lines.map((l) => normalizeContainerNumber(l.containerNumber));
-    const bad = lines.find((l, i) => !numbers[i] || !isValidContainerNumber(l.containerNumber));
-    if (bad) {
-      throw APIError.invalidArgument(
-        `Container number "${bad.containerNumber}" must be 4 letters followed by 7 digits (e.g. MSKU1234567)`,
-      );
-    }
-    const duplicate = numbers.find((n, i) => numbers.indexOf(n) !== i);
-    if (duplicate) throw APIError.invalidArgument(`Container ${duplicate} is listed twice`);
+    checkedNumbers(lines);
 
     // Assignments may only name this master job's own houses.
     const houses = await shipmentRepository.findByMasterJobId(id, companyId);
@@ -386,13 +461,13 @@ class MasterJobService {
       row.loadType === FULL_LOAD
         ? containersFromHouses(await containerRepository.listByShipmentIds([...houseIds], companyId))
         : (await masterJobContainerRepository.listByMasterJobId(id, companyId)).map(toMasterContainerLine);
-    // Containers removed from the master job stay "known" with no assignment, so
-    // the houses that carried them drop them too.
-    const kept = new Set(numbers);
-    const removed: MasterContainer[] = previous
-      .filter((p) => !kept.has(normalizeContainerNumber(p.containerNumber)))
-      .map((p) => ({ ...p, shipmentIds: [] }));
-    const masterContainers = [...cleaned, ...removed];
+
+    // An assignment to a shipment that left meanwhile is not shown, so it is not compared either.
+    const asShown = (list: readonly MasterContainer[]) => list.map((c) => ({ ...c, shipmentIds: c.shipmentIds.filter((h) => houseIds.has(h)) }));
+    const judge = (now: readonly MasterContainer[]) => {
+      if (expected && !sameMasterContainers(asShown(expected), asShown(now))) throw APIError.aborted(MASTER_CONTAINERS_CHANGED);
+    };
+    judge(previous);
 
     // A house whose containers this save changes is held to its rule, all of them before anything is stored.
     if (editor && !isDetailsManager(editor.role)) {
@@ -400,16 +475,18 @@ class MasterJobService {
       const boxes = (ls: readonly ContainerLine[]) => JSON.stringify(ls.map((l) => [normalizeContainerNumber(l.containerNumber), l.sealNumber, l.type]));
       const changed = houses.filter((h) => {
         const now = lists.filter((c) => c.shipmentId === h.id).map(toContainerLine);
-        const next = houseContainerLines(h.id, now, masterContainers);
+        const next = houseContainerLines(h.id, now, cleaned, previous);
         return next !== null && boxes(next) !== boxes(now);
       });
       await this.assertMayChangeHouses(changed, editor);
     }
 
     // A Full Load has no list of its own (it is read from the houses), so nothing is stored.
-    if (row.loadType !== FULL_LOAD) await masterJobContainerRepository.replaceForMasterJob(id, companyId, cleaned);
+    if (row.loadType !== FULL_LOAD && !(await masterJobContainerRepository.replaceForMasterJob(id, companyId, cleaned, expected && judge))) {
+      throw APIError.notFound("Master job not found");
+    }
     for (const house of houses) {
-      await this.applyToHouse(house.id, companyId, userId, {}, masterContainers);
+      await this.applyToHouse(house.id, companyId, userId, {}, cleaned, previous);
     }
     return this.get(id, companyId);
   }
@@ -450,7 +527,7 @@ class MasterJobService {
   }
 
   /**
-   * Puts a shipment on the master job with this MCZ number (created when new) and copies
+   * Puts a shipment on the master job with this MCZ number (refused when there is none) and copies
    * the master job's values onto it. A shipment moved off another master job is taken
    * out of that one's container assignments, and carries its containers no more (mock test 4765):
    * with the new master job's assigned it would name both.
@@ -459,14 +536,16 @@ class MasterJobService {
     const shipment = await shipmentRepository.getByIdForCompany(shipmentId, companyId);
     if (!shipment) throw APIError.notFound(`Shipment ${shipmentId} not found`);
     await this.assertKindFits(mczNumber, companyId, [shipment]);
-    const linked = await shipmentService.linkMasterJob(shipmentId, companyId, mczNumber, userId);
+    const linked = await shipmentService.linkMasterJob(shipmentId, companyId, mczNumber);
     try {
       const left = shipment.masterJobId && shipment.masterJobId !== linked?.masterJobId ? await this.containersGivenTo(shipment.masterJobId, companyId, shipment) : [];
       await this.syncShipment(shipmentId, companyId, userId, left);
     } catch (err) {
       // The house refused the master job's values (an invoiced job's ATA / ATD): it is not left
-      // linked without them - it goes back to where it was, and the refusal is the answer.
-      await shipmentRepository.updateForCompany(shipmentId, companyId, { masterJobId: shipment.masterJobId });
+      // linked without them - it goes back to where it was (to none, when that one was deleted meanwhile), and the
+      // refusal is the answer.
+      const back = shipment.masterJobId ? await shipmentRepository.putOnMasterJob(shipmentId, companyId, shipment.masterJobId) : "gone";
+      if (back === "gone") await shipmentRepository.updateForCompany(shipmentId, companyId, { masterJobId: null });
       throw err;
     }
     if (shipment.masterJobId && shipment.masterJobId !== linked?.masterJobId) {
@@ -482,7 +561,7 @@ class MasterJobService {
   /**
    * Refuses shipments that don't belong on the master job with this MCZ number by their filling
    * (lib/masterJobKind): a CZFCL job on a CZCONSOL master, or a mix on a plain one. A number no
-   * master job has yet is a new, empty master job: anything fits it.
+   * master job has is refused by the link itself.
    */
   private async assertKindFits(mczNumber: string, companyId: string, shipments: readonly ShipmentRecord[]): Promise<void> {
     const masterJob = await masterJobRepository.findByMczNumber(mczNumber, companyId);
@@ -565,8 +644,7 @@ class MasterJobService {
   }
 
   /**
-   * The containers this master job gave the shipment, as ones it has no more (no shipment on them): what
-   * applyToHouse takes off it. None on a Full Load, whose containers are the houses' own - nor off a Full
+   * The containers this master job gave the shipment: what applyToHouse takes off it once it has left. None on a Full Load, whose containers are the houses' own - nor off a Full
    * Load shipment, whatever its master job is (a plain MCZ): its container goes with it.
    */
   private async containersGivenTo(id: string, companyId: string, shipment: Pick<ShipmentRecord, "id" | "loadType">): Promise<MasterContainer[]> {
@@ -574,7 +652,7 @@ class MasterJobService {
     const row = await masterJobRepository.getByIdForCompany(id, companyId);
     if (!row || row.loadType === FULL_LOAD) return [];
     const containers = (await masterJobContainerRepository.listByMasterJobId(id, companyId)).map(toMasterContainerLine);
-    return containers.filter((c) => c.shipmentIds.includes(shipment.id)).map((c) => ({ ...c, shipmentIds: [] }));
+    return containers.filter((c) => c.shipmentIds.includes(shipment.id));
   }
 
   /** Copy the master job's filled-in values onto a shipment that was just linked to it; `left`: the containers of the one it left (containersGivenTo). */
@@ -592,7 +670,10 @@ class MasterJobService {
     // A place the house has by the master job's code keeps its own text (mock council S4-7).
     // A house keeps its own Warehouse Received day: it is set at the house's own gate, never copied from the master job.
     const data = linkedHouseData(syncedShipmentData(row), shipment);
-    await this.applyToHouse(shipmentId, companyId, userId, data, [...containers, ...left], "master_job");
+    // A container both master jobs list is the same box: it stays on the shipment.
+    const here = new Set(containers.map((c) => normalizeContainerNumber(c.containerNumber)));
+    const taken = left.filter((c) => !here.has(normalizeContainerNumber(c.containerNumber)));
+    await this.applyToHouse(shipmentId, companyId, userId, data, containers, taken, "master_job");
   }
 
   /** The job numbers of the shipments that are invoiced and whose tax date (ATA / ATD) `synced` would change. */
@@ -671,10 +752,12 @@ class MasterJobService {
     userId: string,
     fields: Record<string, unknown>,
     masterContainers: MasterContainer[],
+    /** The containers as they were given before (lib/masterJobSync houseContainerLines). */
+    given: MasterContainer[],
     origin?: "master_job",
   ): Promise<void> {
     const house = (await containerRepository.listByShipmentId(shipmentId, companyId)).map(toContainerLine);
-    const containers = houseContainerLines(shipmentId, house, masterContainers);
+    const containers = houseContainerLines(shipmentId, house, masterContainers, given);
     const data: Record<string, unknown> = { ...fields };
     if (containers) {
       data.containers = containers;
@@ -684,6 +767,26 @@ class MasterJobService {
     // A container row the Master Job takes off a house gives its cargo lines to the shipment (container none): the
     // Master Job's page edits containers, never a house's cargo (Review 2, sailings: the R1-M3 harm by this path).
     await shipmentService.update(shipmentId, companyId, data as ShipmentUpdateData, userId, undefined, origin, undefined, { keepCargoOfRemovedContainers: containers !== null });
+  }
+
+  /**
+   * Deletes a master job nothing hangs on (owner's decision, 23 Dec 2026): one left by a save that failed, or made by
+   * mistake. With a shipment, a cost or a document it stays, and the answer says what it has. It is taken off the
+   * Co-Loading sailing it was the Master Job of, as by hand there (coLoadingMasterJob.service unlink).
+   * Its number is never used again. Any user may, as they may change it. `unchangedSince`: refused once anybody changed it.
+   */
+  async deleteEmpty(id: string, companyId: string, userId: string, unchangedSince?: string): Promise<void> {
+    const row = await this.require(id, companyId);
+    const has = (what: string) => APIError.failedPrecondition(`${row.mczNumber} is not empty: it has ${what}. Only a master job with no shipments, costs or documents can be deleted`);
+    // Invoicing keeps the costs. When it can't be asked nothing is deleted: its error is the answer.
+    const { lines } = await invoicing.invoicingMasterJobCosts({ masterJobId: id });
+    if (lines.length > 0) throw has(lines.length === 1 ? "1 cost" : `${lines.length} costs`);
+    const result = await masterJobRepository.deleteEmpty(id, companyId, { id: userId, name: await userNameOf(userId) }, unchangedSince);
+    if (!result) throw APIError.notFound("Master job not found");
+    if (result.deleted) return;
+    if (result.changed) throw APIError.aborted(`${row.mczNumber} was changed meanwhile, so it was not deleted`);
+    const count = (n: number, one: string) => (n === 0 ? "" : n === 1 ? `1 ${one}` : `${n} ${one}s`);
+    throw has([count(result.shipments, "shipment"), count(result.documents, "document")].filter(Boolean).join(" and "));
   }
 
   private async unassignFromContainers(id: string, companyId: string, shipmentId: string): Promise<void> {

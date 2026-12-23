@@ -111,16 +111,23 @@ const columns: ColumnsType<PayableRow> = [
     align: "right",
     render: (_, r) =>
       r.source === "haulier" ? (
-        <Tooltip title="With VAT, as Trucking keeps it: never added to the totals without VAT">
+        <Tooltip title="With VAT, as Trucking keeps it: never added to the totals">
           <div className="tabular-nums whitespace-nowrap font-semibold text-slate-900">
             {formatAmount(r.haulier.gross, r.haulier.currency)}
             <div className="text-[11px] font-normal text-slate-500">with VAT</div>
           </div>
         </Tooltip>
       ) : (
-        // Per currency, without VAT, never converted.
+        // What the supplier is paid, per currency, never converted: with VAT once the invoice's total is known.
         <div className="tabular-nums whitespace-nowrap font-semibold text-slate-900">
-          {r.invoice.amounts.length ? r.invoice.amounts.map((a) => <div key={a.currency}>{formatAmount(a.amount, a.currency)}</div>) : <span className={EMPTY}>—</span>}
+          {r.invoice.payable.length
+            ? r.invoice.payable.map((a) => (
+                <div key={a.currency}>
+                  {formatAmount(a.amount, a.currency)}
+                  {a.withVat && <div className="text-[11px] font-normal text-slate-500">with VAT</div>}
+                </div>
+              ))
+            : <span className={EMPTY}>—</span>}
         </div>
       ),
   },

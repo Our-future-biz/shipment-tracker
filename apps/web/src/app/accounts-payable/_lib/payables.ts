@@ -123,7 +123,7 @@ export function payableTileHints(counts: interfaces.PayableCounts, overdue: Amou
   const join = (...parts: (string | false)[]) => parts.filter(Boolean).join(" · ");
   const notRead = unread && "Trucking's not read";
   return {
-    toPay: join(`${counts.toPay} approved${toPay > 0 ? ` + ${toPay} from Trucking` : ""}`, "without VAT", toPay > 0 && "Trucking's not in this sum", notRead),
+    toPay: join(`${counts.toPay} approved${toPay > 0 ? ` + ${toPay} from Trucking` : ""}`, "with VAT where known", toPay > 0 && "Trucking's not in this sum", notRead),
     overdue: join(...overdue.map((a) => formatAmount(a.amount, a.currency)), late > 0 && `${late} from Trucking`, counts.overdue + late === 0 && !unread && "none overdue", notRead),
   };
 }
@@ -182,6 +182,11 @@ export const MARK_CHIPS: Record<PayableMark, Chip> = {
     label: "Number used twice",
     tone: "amber",
     tip: "Another supplier's invoice has the same number: maybe one invoice booked twice",
+  },
+  lines_above_total: {
+    label: "Total below its lines",
+    tone: "amber",
+    tip: "Its lines bill the jobs more than the invoice's total without VAT: maybe two invoices of the same number, or a line entered twice. Check the total in Edit details… before it is approved or paid",
   },
 };
 
@@ -327,6 +332,15 @@ const NO_AMOUNT = "This invoice has no amount yet: fill in the real cost on its 
 
 /** Whether none of its lines has a real cost: the invoice has no amount (the list's "—", amounts are the lines'). */
 export const hasNoAmount = (i: Pick<PayableInvoice, "amounts">): boolean => i.amounts.length === 0;
+
+/** Under the amount to pay: whether it is the invoice's total with VAT, or only what its lines bill, and why. */
+export function payableHint(i: Pick<PayableInvoice, "payable" | "totalNet" | "vatAmount" | "totalGross">): string {
+  if (!i.payable.length) return "No amount yet";
+  if (i.payable.every((a) => a.withVat)) return "The invoice's total with VAT";
+  if (i.payable.some((a) => a.withVat)) return "With VAT where the invoice's total is known";
+  if (i.totalGross !== null || (i.totalNet !== null && i.vatAmount !== null)) return "As its lines bill the jobs: the invoice's total does not fit them, check it (Edit details…)";
+  return "As its lines bill the jobs: the total with VAT is not known (Edit details…)";
+}
 
 // ── The totals of "Edit details…" or the reading (User Council, Anything new 2) ──
 
@@ -511,7 +525,7 @@ export function invoicesCsv(rows: readonly PayableRow[]): string[][] {
     }
     const i = r.invoice;
     const marks = rowMarks(i).map((m) => m.label).join("; ");
-    const amounts = i.amounts.length ? i.amounts : [{ currency: i.currency, amount: 0 }];
+    const amounts = i.payable.length ? i.payable : [{ currency: i.currency, amount: 0, withVat: false }];
     for (const a of amounts) {
       out.push([
         "Accounts Payable",
@@ -526,7 +540,7 @@ export function invoicesCsv(rows: readonly PayableRow[]): string[][] {
         String(i.daysOverdue || ""),
         plain(a.amount),
         a.currency,
-        "without VAT",
+        a.withVat ? "with VAT" : "without VAT",
         statusChip(i).label,
         marks,
         i.paidOn ?? "",

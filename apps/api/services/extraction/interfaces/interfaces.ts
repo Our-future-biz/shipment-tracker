@@ -13,6 +13,13 @@ export interface InvoiceLineRead {
   serviceType: string;
 }
 
+/** A value read that a person must look at, in words for the screen. */
+export interface ReadingWarning {
+  /** The label the value was read under ("Total Weight In Tons"). */
+  field: string;
+  text: string;
+}
+
 export interface ExtractionResult {
   extracted: Record<string, string>;
   fieldCount: number;
@@ -22,6 +29,19 @@ export interface ExtractionResult {
   invoiceLines?: InvoiceLineRead[];
   /** The invoice's charge rows ran past what one reading holds: only its header fields were read */
   invoiceLinesSkipped?: boolean;
+  /** The document's text was longer than one reading takes: its end was not read */
+  textCut?: boolean;
+  /** The labels in `extracted` whose date could be read two ways ("05/04/2027"): kept as printed. Every other date is YYYY-MM-DD */
+  ambiguousDates?: string[];
+  /** Weights, volumes and the like that were unclear (kept as printed) or refused (left out) */
+  warnings?: ReadingWarning[];
+}
+
+/** A file of a pre-alert that could not be read; the others were. */
+export interface SkippedFile {
+  fileName: string;
+  /** Why, in words for the screen ("it is a picture, not a PDF"). */
+  reason: string;
 }
 
 /** One uploaded file of a pre-alert. */
@@ -41,6 +61,10 @@ export interface PrepareResult {
   hblCount: number;
   /** All file names, comma separated. */
   fileName: string;
+  /** Files left out because they could not be opened; absent when every file was read. */
+  skippedFiles?: SkippedFile[];
+  /** House B/L numbers a manifest names that no House B/L page was found for; absent when none. */
+  missingHouseBols?: string[];
 }
 
 /** A shipment or master job of the company that a reading's B/L is on already. */
@@ -55,6 +79,18 @@ export interface ExtractMblResult {
   message?: string;
   /** The company's live master job that has this Master B/L already: the pre-alert's houses go to it. */
   existingMasterJob?: ReadingMadeAlready | null;
+  /** Master B/L pages past what one reading takes, which were not read; absent when all were. */
+  unreadPages?: number;
+  /** The labels in `mblInfo` whose date could be read two ways: kept as printed. */
+  ambiguousDates?: string[];
+  /** Weights and volumes that were unclear (kept as printed) or refused (left out). */
+  warnings?: ReadingWarning[];
+}
+
+/** What of one House B/L's reading a person must look at (the same as in ExtractionResult). */
+export interface HblReadingNotes {
+  ambiguousDates?: string[];
+  warnings?: ReadingWarning[];
 }
 
 /** The pages of one House B/L, cut out of the pre-alert as its own file. */
@@ -85,6 +121,12 @@ export interface ExtractHblResult {
    * pre-alert's houses go to the one batch 0 names.
    */
   existingMasterJob?: ReadingMadeAlready | null;
+  /** What to look at in each shipment, in the same order; {} when nothing. */
+  notes?: HblReadingNotes[];
+  /** House B/Ls of this batch nothing could be read from: their number, or their file and pages. No shipment is made of them. */
+  unreadHouseBols?: string[];
+  /** House B/L numbers a manifest names that no House B/L was found for among those read so far or still to be read. */
+  missingHouseBols?: string[];
   batchIndex: number;
   totalBatches: number;
   totalExtracted: number;

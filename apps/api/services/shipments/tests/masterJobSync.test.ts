@@ -86,12 +86,29 @@ describe("houseContainerLines", () => {
     ]);
   });
 
-  it("drops a master-job container no longer assigned to the house, keeps the house's own ones", () => {
+  it("drops a container the master job gave the house and assigns to it no more, keeps the house's own ones", () => {
     const house = [line("TGHU7654321", { id: "c2" }), line("ABCU1111111", { id: "own" })];
-    expect(houseContainerLines("a", house, mbl)).toEqual([
+    const before = [{ ...mbl[1]!, shipmentIds: ["a", "b"] }];
+    expect(houseContainerLines("a", house, mbl, before)).toEqual([
       line("MSKU1234567", { sealNumber: "S1", type: "40' HC" }),
       line("ABCU1111111", { id: "own" }),
     ]);
+  });
+
+  it("keeps the house's own container with its seal and figures when the master job lists it unassigned (DR fault 7)", () => {
+    const own = line("TGHU7654321", { id: "c2", sealNumber: "HS9", packages: "12", grossWeight: "3400", volume: "18.5" });
+    expect(houseContainerLines("a", [own], mbl)).toEqual([line("MSKU1234567", { sealNumber: "S1", type: "40' HC" }), own]);
+    // Nothing assigned at all: nothing of the house changes.
+    expect(houseContainerLines("c", [own], mbl)).toBeNull();
+    // The same through a save of the list, where it was unassigned before too.
+    expect(houseContainerLines("c", [own], mbl, mbl)).toBeNull();
+  });
+
+  it("a seal or type the master job never had leaves the house's own; one cleared there is cleared", () => {
+    const house = [line("MSKU1234567", { id: "c1", sealNumber: "HS1", type: "40' HC" })];
+    const blank = [{ containerNumber: "MSKU1234567", sealNumber: "", type: "", shipmentIds: ["a"] }];
+    expect(houseContainerLines("a", house, blank)).toEqual(house);
+    expect(houseContainerLines("a", house, blank, [{ ...blank[0]!, sealNumber: "HS1" }])).toEqual([{ ...house[0], sealNumber: "" }]);
   });
 
   it("leaves a house alone when the master job has nothing for it", () => {

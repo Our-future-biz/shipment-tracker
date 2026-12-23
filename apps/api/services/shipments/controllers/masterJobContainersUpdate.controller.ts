@@ -7,6 +7,11 @@ import type { MasterJobContainerLine, MasterJobItem, MasterJobShipmentItem } fro
 interface MasterJobContainersUpdateRequest {
   masterJobId: string;
   containers: MasterJobContainerLine[] & MaxLen<500>;
+  /**
+   * The containers the page started from: they are saved only while the master job still has these, else the
+   * request is refused with code aborted and nothing is stored. Not stored.
+   */
+  expectedContainers?: MasterJobContainerLine[] & MaxLen<500>;
 }
 
 interface MasterJobContainersUpdateResponse {
@@ -21,6 +26,6 @@ export const masterJobContainersUpdate = api(
   { expose: true, auth: true, method: "PUT", path: "/master-jobs/:masterJobId/containers" },
   async (req: MasterJobContainersUpdateRequest): Promise<MasterJobContainersUpdateResponse> => {
     const auth = getAuthData()!;
-    return masterJobService.setContainers(req.masterJobId, auth.companyID, req.containers, auth.userID, auth);
+    return masterJobService.setContainers(req.masterJobId, auth.companyID, req.containers, auth.userID, auth, req.expectedContainers);
   },
 );

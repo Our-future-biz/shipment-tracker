@@ -1305,6 +1305,8 @@ export interface TrackingEventItem {
   effectValue: string | null;
   /** The shipment field it would set or set, in words ("ATA"); "" when none. */
   sets: string;
+  /** The other day that field has now, which confirming a proposed date replaces; null when there is none. */
+  replaces: string | null;
   /** Only what a person recorded can be struck: the rest is changed where it comes from. */
   strikeable: boolean;
   resolvedAt: string | null;
@@ -1608,8 +1610,12 @@ export interface TrackingReadFact {
   place: string;
   vessel: string;
   note: string;
+  /** The box it is about; "" for the shipment as a whole. */
+  containerNumber: string;
   effect: "apply" | "propose" | "none";
   sets: string;
+  /** The day it takes the place of on the shipment, "" for none: sent back with the fact kept, another one by now refuses it. */
+  replaces: string;
   alreadyKept: boolean;
   refusal: string;
 }
@@ -1617,6 +1623,8 @@ export interface TrackingReadFact {
 export interface TrackingVesselChange {
   vessel: string;
   voyage: string;
+  /** The vessel and voyage it takes the place of, as the person was shown them: others by now refuse the change. */
+  replaces?: { vessel: string; voyage: string };
 }
 
 /** The last free day a notice states, and the boxes it goes on. */
@@ -1624,6 +1632,8 @@ export interface TrackingLastFreeDayChange {
   day: string;
   containerIds: string[];
   containerNumbers: string[];
+  /** The carrier's day these boxes have now, "" for none: sent back with the day kept, another one by now refuses it. */
+  replaces: string;
 }
 
 /** A shipment's customer link as the desk sees it; the URL isn't kept. */
@@ -1716,8 +1726,8 @@ export interface TrackingContainerClock {
 
 export interface TrackingReadingPreview {
   facts: TrackingReadFact[];
-  /** The last free day it states, when the job has boxes that run a clock. */
-  lastFreeDayChange: TrackingLastFreeDayChange | null;
+  /** The last free days it states, one entry per day and the day it replaces, when the job has boxes that run a clock. */
+  lastFreeDayChanges: TrackingLastFreeDayChange[];
   /** The vessel and voyage it names, when they differ and nothing has sailed yet. */
   vesselChange: TrackingVesselChange | null;
   containersFound: string[];

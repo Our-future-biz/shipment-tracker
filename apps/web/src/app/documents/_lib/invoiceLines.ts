@@ -1,3 +1,4 @@
+import { ambiguousDay } from "./extraction";
 import type { MasterInvoiceRow, SplitMethod } from "./masterInvoice";
 import { splitLines } from "./masterInvoice";
 
@@ -23,7 +24,7 @@ export interface BlShipment {
   shipmentId: string;
   jobNumber: string;
   houseBol: string;
-  /** Cancelled Shipment: nothing is posted to it, so its B/L places no line */
+  /** Cancelled Shipment: it still takes its costs, said to the user; a live shipment with the same B/L goes first */
   cancelled?: boolean;
 }
 
@@ -37,9 +38,7 @@ export type LineMatch =
   /** no shipment of the master job has its B/L */
   | { kind: "not-found" }
   /** more than one shipment has its B/L */
-  | { kind: "ambiguous"; jobNumbers: string[] }
-  /** only a cancelled shipment has its B/L */
-  | { kind: "cancelled"; jobNumber: string };
+  | { kind: "ambiguous"; jobNumbers: string[] };
 
 /** A B/L as compared: capitals, without spaces or punctuation. */
 export const blKey = (bl: string | null | undefined): string => (bl ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -52,16 +51,16 @@ export const namesBls = (lines: readonly InvoiceLineDraft[]): boolean => lines.s
 
 /**
  * What a line's B/L says about where it belongs, among the shipments of the chosen master job. A
- * cancelled shipment takes nothing: its B/L only says so, and the line goes to the split.
+ * cancelled shipment takes a line only when no live one has the B/L (owner's answer 23 Dec: warned, not refused).
  */
 export function matchLine(line: Pick<InvoiceLineDraft, "bl">, shipments: readonly BlShipment[], masterBols: readonly string[] = []): LineMatch {
   const key = blKey(line.bl);
   if (!key) return { kind: "no-bl" };
   const found = shipments.filter((s) => blKeysOf(s.houseBol).includes(key));
   const live = found.filter((s) => !s.cancelled);
-  if (live.length === 1) return { kind: "bl", shipmentId: live[0]!.shipmentId };
-  if (live.length > 1) return { kind: "ambiguous", jobNumbers: live.map((s) => s.jobNumber) };
-  if (found.length > 0) return { kind: "cancelled", jobNumber: found[0]!.jobNumber };
+  const own = live.length > 0 ? live : found;
+  if (own.length === 1) return { kind: "bl", shipmentId: own[0]!.shipmentId };
+  if (own.length > 1) return { kind: "ambiguous", jobNumbers: own.map((s) => s.jobNumber) };
   return masterBols.flatMap(blKeysOf).includes(key) ? { kind: "master" } : { kind: "not-found" };
 }
 
@@ -77,7 +76,6 @@ export function matchNote(match: LineMatch): string | null {
   if (match.kind === "no-bl") return "No B/L on this line: goes to the split unless you choose";
   if (match.kind === "not-found") return "This B/L is on no shipment of the master job: goes to the split unless you choose";
   if (match.kind === "ambiguous") return `${match.jobNumbers.join(", ")} have this B/L: goes to the split unless you choose`;
-  if (match.kind === "cancelled") return `This B/L is ${match.jobNumber}'s, which is cancelled: goes to the split unless you choose`;
   return null;
 }
 
@@ -126,6 +124,17 @@ export function linesTotals(lines: readonly InvoiceLineDraft[], fallbackCurrency
     totals.set(currency, (totals.get(currency) ?? 0) + centsOf(l));
   }
   return totals;
+}
+
+/**
+ * Whether lines of an invoice with VAT come to more than its total without VAT: some still have the VAT in them, and
+ * posted as they are the jobs would bear it. A cent a line is let go for rounding; a total only rounded to the whole
+ * crown is no VAT (netProblem).
+ */
+export function linesIncludeVat(lines: readonly InvoiceLineDraft[], currency: string, net: number, gross: number): boolean {
+  const cents = linesTotals(lines, currency);
+  if (cents.size !== 1 || !cents.has(currency)) return false;
+  return Math.abs(gross) - Math.abs(net) > 1 && Math.abs(cents.get(currency)!) - Math.round(Math.abs(net) * 100) > lines.length;
 }
 
 /**
@@ -198,10 +207,12 @@ export function creditLines(lines: readonly InvoiceLineDraft[]): InvoiceLineDraf
 
 /**
  * A day as the reader gives it (DD/MM/YYYY, or printed 17.11.2026, or already 2026-11-17) in the API's
- * yyyy-mm-dd; "" when it is no real day (31/02/2026), so it is left out rather than sent wrong.
+ * yyyy-mm-dd; "" when it is no real day (31/02/2026) or day and
+ * month could be swapped (05/04/2027), so it is left out rather than sent wrong.
  */
 export function readDay(text: string | undefined): string {
   const s = (text ?? "").trim();
+  if (ambiguousDay(s)) return "";
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
   const dmy = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(s);
   const [y, m, d] = iso ? [iso[1], iso[2], iso[3]] : dmy ? [dmy[3], dmy[2], dmy[1]] : [];
@@ -216,28 +227,62 @@ export interface InvoiceDocumentRead {
   invoice_date?: string;
   due_date?: string;
   total_amount?: string;
+  total_net?: string;
   currency?: string;
 }
 
 /**
  * What was read of the document as a whole, kept on its Accounts Payable record (Council Outlay 9, D6): its
- * days, its grand total (with VAT: the reader takes the final total) and its currency - only what was read and
- * makes sense; the reader gives no total without VAT, nor the VAT. A credit note's total goes minus, as its
- * rows are posted.
+ * days, its totals with VAT (owed to the supplier) and without it (borne by the jobs) and its currency - only
+ * what was read and makes sense. A credit note's totals go minus, as its rows are posted.
  */
 export function invoiceDocumentDetails(
   read: InvoiceDocumentRead,
   creditNote: boolean,
-): { issueDate?: string; dueDate?: string; totalGross?: string; currency?: string } {
+): { issueDate?: string; dueDate?: string; totalGross?: string; totalNet?: string; vatAmount?: string; currency?: string } {
   const issueDate = readDay(read.invoice_date);
   const dueDate = readDay(read.due_date);
-  const total = lineAmount(read.total_amount);
-  const totalGross = total === null || total === 0 ? "" : creditNote ? (-Math.abs(total)).toFixed(2) : total > 0 ? total.toFixed(2) : "";
+  const signed = (text: string | undefined) => {
+    const total = lineAmount(text);
+    return total === null || total === 0 ? "" : creditNote ? (-Math.abs(total)).toFixed(2) : total > 0 ? total.toFixed(2) : "";
+  };
+  const totalGross = signed(read.total_amount);
+  const totalNet = signed(read.total_net);
+  // What is between the two, so the record always adds up, also after one was corrected by hand.
+  const vatAmount = totalGross && totalNet ? (Number(totalGross) - Number(totalNet)).toFixed(2) : "";
   const currency = (read.currency ?? "").trim().toUpperCase();
   return {
     ...(issueDate ? { issueDate } : {}),
     ...(dueDate ? { dueDate } : {}),
     ...(totalGross ? { totalGross } : {}),
+    ...(totalNet ? { totalNet } : {}),
+    ...(vatAmount ? { vatAmount } : {}),
     ...(/^[A-Z]{3}$/.test(currency) ? { currency } : {}),
   };
+}
+
+/** Whether a document read as an invoice deducts: its total is a minus, or its lines come to one. */
+export function looksLikeCreditNote(total: string | undefined, lines: readonly InvoiceLineDraft[]): boolean {
+  return (lineAmount(total) ?? 0) < 0 || lines.reduce((sum, l) => sum + centsOf(l), 0) < 0;
+}
+
+/** The B/Ls the lines name that are neither the shipment's House B/L nor its Master B/L, each once, as printed. */
+export function blsOfOthers(lines: readonly Pick<InvoiceLineDraft, "bl">[], shipment: { houseBolNumber?: string | null; masterBolNumber?: string | null }): string[] {
+  const own = new Set([...blKeysOf(shipment.houseBolNumber ?? ""), ...blKeysOf(shipment.masterBolNumber ?? "")]);
+  const others = new Map<string, string>();
+  for (const { bl } of lines) if (blKey(bl) && !own.has(blKey(bl)) && !others.has(blKey(bl))) others.set(blKey(bl), bl.trim());
+  return [...others.values()];
+}
+
+/**
+ * Why an invoice's total without VAT can't be posted; "" when it can. The jobs bear the amount without VAT
+ * (owner's answer 23 Dec), so one the document did not state is asked for, never taken from the total.
+ */
+export function netProblem(net: string | undefined, gross: string | undefined, creditNote: boolean): string {
+  if (!net?.trim()) return "Not read: write the total without VAT.";
+  const n = lineAmount(net);
+  const g = lineAmount(gross);
+  if (n === null || n === 0 || (!creditNote && n < 0)) return "Write the total without VAT as an amount.";
+  // An invoice's total may be rounded to the whole crown.
+  return g !== null && Math.abs(n) > Math.abs(g) + 1 ? "It is more than the total with VAT." : "";
 }

@@ -3,16 +3,18 @@ import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { shipments as shipmentsService } from "~encore/clients";
 import { classifyPages, extractFromPages } from "./extraction.service";
-import { splitPdfToPages, detectMediaType, mergePagesToPdf, TooManyPagesError } from "../lib/pdf";
+import { splitPdfToPages, detectMediaType, mergePagesToPdf, ProtectedPdfError, TooManyPagesError } from "../lib/pdf";
 import { MBL_FIELDS, SHIPMENT_FIELDS } from "../lib/fields";
 import { MASTER_JOB_PROMPT, MBL_PROMPT } from "../lib/prompts";
 import { applyTradeDirection } from "../lib/tradeDirection";
-import { groupHblPages } from "../lib/hblGroups";
+import { groupHblPages, normalizeHblRef } from "../lib/hblGroups";
+import { cleanReading } from "../lib/readValues";
 import { canonicalizeRecords } from "./places.service";
 import { chargeReading } from "../lib/readingBudget";
-import type { PrepareResult, ExtractMblResult, ExtractHblResult, HblDocument, PipelineFile, ReadingMadeAlready } from "../interfaces/interfaces";
+import type { PrepareResult, ExtractMblResult, ExtractHblResult, HblDocument, PipelineFile, ReadingMadeAlready, SkippedFile } from "../interfaces/interfaces";
 import type { ReadingMatches } from "../../shipments/interfaces/interfaces";
 import { billOfLadingKey } from "../../../lib/billOfLading";
+import { fileProblem, pdfProblem } from "../lib/fileProblem";
 
 interface PipelinePage {
   pageNum: number;
@@ -32,14 +34,23 @@ export interface SessionOwner {
   userId: string;
 }
 
+type MblRead = Pick<ExtractMblResult, "mblInfo" | "unreadPages" | "ambiguousDates" | "warnings">;
+
 interface PipelineSession {
   owner: SessionOwner;
   pages: PipelinePage[];
   mblInfo: Record<string, string> | null;
   // The pages were charged once, when the pre-alert was prepared: each part is read once too. Asked
   // again (a retried request, a second click), the part answers what it read, without another call.
-  mblRead: boolean;
-  hblBatches: Map<number, ExtractHblResult>;
+  // A part still being read is shared by whoever asks for it meanwhile. One the AI failed on is read
+  // again, and only then charged again: `failed` holds those parts ("mbl", or a House B/L's index).
+  mbl: Promise<MblRead> | null;
+  hblBatches: Map<number, Promise<ExtractHblResult>>;
+  // What each House B/L of a batch gave, so a batch that failed on one is not read again whole.
+  hblReads: Map<number, Record<string, string> | null>;
+  failed: Set<"mbl" | number>;
+  /** The House B/L numbers the manifest pages list, as printed. */
+  manifestHouseBols: string[];
   shipments: Record<string, string>[];
   fileName: string;
   createdAt: number;
@@ -88,7 +99,7 @@ export const ownsSession = (session: { owner: SessionOwner }, who: SessionOwner)
 function getSessionOrThrow(sessionId: string, who: SessionOwner): PipelineSession {
   cleanup();
   const session = sessions.get(sessionId);
-  if (!session || !ownsSession(session, who)) throw APIError.notFound("Pipeline session not found or expired");
+  if (!session || !ownsSession(session, who)) throw APIError.notFound("This reading has expired. Read the files again.");
   return session;
 }
 
@@ -101,8 +112,15 @@ function getPagesByType(session: PipelineSession, type: string): PipelinePage[] 
 export async function prepare(files: PipelineFile[], owner: SessionOwner): Promise<PrepareResult> {
   const rawPages: { base64: string; mediaType: string; fileName: string; filePageNum: number }[] = [];
   const fileSummary: { fileName: string; pageCount: number }[] = [];
+  const skippedFiles: SkippedFile[] = [];
   for (const { fileBase64, fileName } of files) {
-    const mediaType = detectMediaType(fileName);
+    // A file that can't be read is left out and named: the others are read all the same (DR30, fault 23).
+    const checked = fileProblem(fileBase64, detectMediaType(fileName));
+    if ("reason" in checked) {
+      skippedFiles.push({ fileName, reason: checked.reason });
+      continue;
+    }
+    const { mediaType } = checked;
     // Split a multi-page PDF into one standalone PDF per page. Images stay as a
     // single page. This is what lets the pipeline traverse the WHOLE document.
     let filePages: { base64: string; mediaType: string }[] = [{ base64: fileBase64, mediaType }];
@@ -113,7 +131,9 @@ export async function prepare(files: PipelineFile[], owner: SessionOwner): Promi
         pageB64s = await splitPdfToPages(fileBase64, MAX_PAGES - rawPages.length);
       } catch (err) {
         if (err instanceof TooManyPagesError) throw APIError.invalidArgument(`A pre-alert can have at most ${MAX_PAGES} pages - please read it in smaller batches`);
-        throw err;
+        log.warn("pipeline: a PDF could not be opened", { error: err instanceof Error ? err.message : String(err) });
+        skippedFiles.push({ fileName, reason: err instanceof ProtectedPdfError ? "the PDF is protected - print it to a new PDF and add that one" : pdfProblem(fileBase64) });
+        continue;
       }
       if (pageB64s.length > 0) filePages = pageB64s.map((b) => ({ base64: b, mediaType: "application/pdf" }));
     }
@@ -122,6 +142,9 @@ export async function prepare(files: PipelineFile[], owner: SessionOwner): Promi
     if (rawPages.length > MAX_PAGES) {
       throw APIError.invalidArgument(`A pre-alert can have at most ${MAX_PAGES} pages - please read it in smaller batches`);
     }
+  }
+  if (rawPages.length === 0) {
+    throw APIError.invalidArgument(`None of the files could be read: ${skippedFiles.map((f) => `${f.fileName} (${f.reason})`).join(", ")}`);
   }
   // Every page is read by Claude: counted against the user's hourly reading budget.
   chargeReading(owner.userId, rawPages.length);
@@ -132,6 +155,7 @@ export async function prepare(files: PipelineFile[], owner: SessionOwner): Promi
   // would wait out the same timeout before failing too.
   const types: string[] = [];
   const refs: string[] = [];
+  const manifestHouseBols: string[] = [];
   for (let i = 0; i < rawPages.length; i += CLASSIFY_CHUNK) {
     const chunk = rawPages
       .slice(i, i + CLASSIFY_CHUNK)
@@ -142,6 +166,7 @@ export async function prepare(files: PipelineFile[], owner: SessionOwner): Promi
       const found = classified.get(page.pageNum);
       types.push(found?.type || "HBL");
       refs.push(found?.ref ?? "");
+      manifestHouseBols.push(...(found?.houseBols ?? []));
     }
   }
 
@@ -158,16 +183,20 @@ export async function prepare(files: PipelineFile[], owner: SessionOwner): Promi
   cleanup();
   makeRoom(owner, sessionPages.length);
   const sessionId = `pipe-${randomUUID()}`;
-  sessions.set(sessionId, {
+  const session: PipelineSession = {
     owner,
     pages: sessionPages,
     mblInfo: null,
-    mblRead: false,
+    mbl: null,
     hblBatches: new Map(),
+    hblReads: new Map(),
+    failed: new Set(),
+    manifestHouseBols,
     shipments: [],
     fileName: files.map((f) => f.fileName).join(", "),
     createdAt: Date.now(),
-  });
+  };
+  sessions.set(sessionId, session);
 
   const classification: Record<string, number> = { MANIFEST: 0, HBL: 0, MBL: 0, INVOICE: 0, PACKING_LIST: 0, SKIP: 0 };
   for (const page of sessionPages) {
@@ -183,7 +212,34 @@ export async function prepare(files: PipelineFile[], owner: SessionOwner): Promi
     // Shipments to expect: HBL pages grouped by House B/L number.
     hblCount: groupHblPages(sessionPages).length,
     fileName: files.map((f) => f.fileName).join(", "),
+    ...(skippedFiles.length ? { skippedFiles } : {}),
+    ...missingHouseBols(session),
   };
+}
+
+/**
+ * The House B/L numbers a manifest lists that no House B/L of the pre-alert has, by the number on its pages or
+ * the one read from them: those shipments are not made, so somebody must be told. Fewer as the houses are read.
+ */
+function missingHouseBols(session: PipelineSession): { missingHouseBols?: string[] } {
+  const known = new Set(
+    [
+      ...getPagesByType(session, "HBL").map((p) => p.ref),
+      ...session.shipments.flatMap((s) => [s[HOUSE_BOL], s["Personal Reference"]]),
+      session.mblInfo?.[MASTER_BOL],
+    ].map(normalizeHblRef),
+  );
+  const missing = new Map(session.manifestHouseBols.map((ref) => [normalizeHblRef(ref), ref] as const).filter(([key]) => key && !known.has(key)));
+  return missing.size ? { missingHouseBols: [...missing.values()] } : {};
+}
+
+/**
+ * Before the AI is asked again for a part it failed on, those pages are charged again: the charge made when the
+ * pre-alert was prepared covers each part's first reading only (DR30, fault 3: a page asking without end cost nothing).
+ */
+function chargeAgain(session: PipelineSession, parts: { key: "mbl" | number; pages: number }[]): void {
+  const pages = parts.filter((p) => session.failed.has(p.key)).reduce((n, p) => n + p.pages, 0);
+  if (pages > 0) chargeReading(session.owner.userId, pages);
 }
 
 // What the company made from this pre-alert already (read and created before): asked of Shipments
@@ -247,36 +303,49 @@ export async function existingHouses(shipments: Record<string, string>[]): Promi
 
 export async function extractMbl(sessionId: string, who: SessionOwner): Promise<ExtractMblResult> {
   const session = getSessionOrThrow(sessionId, who);
-  if (session.mblRead) return { mblInfo: session.mblInfo, existingMasterJob: await existingMasterJob(session.mblInfo) };
-  const mblPages = getPagesByType(session, "MBL");
-
-  if (mblPages.length === 0) {
+  if (getPagesByType(session, "MBL").length === 0) {
     return { mblInfo: null, message: "No MBL pages found" };
   }
+  if (!session.mbl) {
+    session.mbl = readMbl(session);
+    // One that failed is read again when it is asked for again.
+    session.mbl.catch(() => (session.mbl = null));
+  }
+  const read = await session.mbl;
+  return { ...read, existingMasterJob: await existingMasterJob(read.mblInfo) };
+}
 
-  // The first pages carry the B/L's head, containers and seals; the rest are mostly its cargo
-  // lines continued and copies of the same B/L.
+async function readMbl(session: PipelineSession): Promise<MblRead> {
+  const mblPages = getPagesByType(session, "MBL");
   const pages = mblPages.slice(0, MBL_PAGES_READ).map((p) => ({ base64: p.base64, mediaType: p.mediaType }));
-  // Null when nothing was read from them: no Master B/L details to share with the House B/Ls.
-  const mblInfo = await extractFromPages(
-    pages,
-    MBL_PROMPT,
-    `These ${pages.length} page(s) are one Master Bill of Lading. Return a single JSON object with the fields that are on it.`,
-    MBL_FIELDS,
-    2048,
-  );
+  chargeAgain(session, [{ key: "mbl", pages: pages.length }]);
+  let mblInfo: Record<string, string> | null;
+  try {
+    // Null when nothing was read from them: no Master B/L details to share with the House B/Ls.
+    mblInfo = await extractFromPages(
+      pages,
+      MBL_PROMPT,
+      `These ${pages.length} page(s) are one Master Bill of Lading. Return a single JSON object with the fields that are on it.`,
+      MBL_FIELDS,
+      4096,
+    );
+  } catch (err) {
+    session.failed.add("mbl");
+    throw err;
+  }
+  const notes = mblInfo ? cleanReading(mblInfo) : {};
   if (mblInfo) {
     // A bill of lading is by sea: a carrier code is its port (mock council S4-2).
     await canonicalizeRecords([mblInfo], { sea: true });
     applyTradeDirection(mblInfo);
   }
   session.mblInfo = mblInfo;
-  session.mblRead = true;
-
-  return { mblInfo, existingMasterJob: await existingMasterJob(mblInfo) };
+  return { mblInfo, ...(mblPages.length > pages.length ? { unreadPages: mblPages.length - pages.length } : {}), ...notes };
 }
 
-const MBL_PAGES_READ = 4;
+// A consolidation's Master B/L runs its containers and cargo lines over many pages, its totals on the last
+// (DR30, fault 20: past page 4 they were not read). More than this is told (unreadPages).
+const MBL_PAGES_READ = 20;
 
 const MBL_SHARED_KEYS = [
   "POL", "POD", "Vessel", "Voyage", "Estimated Departure", "Estimated Arrival",
@@ -300,21 +369,39 @@ export async function extractHblBatch(sessionId: string, batchIndex: number, who
     };
   }
 
-  // Read once: a batch asked for again answers what it read (no second paid call, no shipments twice).
-  const earlier = session.hblBatches.get(batchIndex);
-  if (earlier) {
-    return {
-      ...earlier,
-      totalExtracted: session.shipments.length,
-      existing: await existingHouses(earlier.shipments),
-      existingMasterJob: await housesMasterJob(session, earlier.shipments),
-    };
+  // Read once: a batch asked for again answers what it read (no second paid call, no shipments twice), also
+  // while it is still being read. One that failed is read again when it is asked for again.
+  let reading = session.hblBatches.get(batchIndex);
+  if (!reading) {
+    reading = readHblBatch(session, hbls, batchIndex, totalBatches);
+    session.hblBatches.set(batchIndex, reading);
+    reading.catch(() => session.hblBatches.delete(batchIndex));
   }
+  const read = await reading;
+  return {
+    ...read,
+    totalExtracted: session.shipments.length,
+    ...missingHouseBols(session),
+    existing: await existingHouses(read.shipments),
+    existingMasterJob: await housesMasterJob(session, read.shipments),
+  };
+}
 
-  const batch = hbls.slice(batchIndex * BATCH_SIZE, (batchIndex + 1) * BATCH_SIZE);
-  const perHbl = await Promise.all(
-    batch.map((pages) =>
-      extractFromPages(
+/** What a House B/L is called when nothing could be read from it: its number, or its file and pages. */
+const hblName = (pages: PipelinePage[]): string =>
+  pages.find((p) => p.ref)?.ref || `${pages[0]?.fileName ?? ""} p. ${pages.map((p) => p.filePageNum).join(", ")}`;
+
+async function readHblBatch(session: PipelineSession, hbls: PipelinePage[][], batchIndex: number, totalBatches: number): Promise<ExtractHblResult> {
+  const from = batchIndex * BATCH_SIZE;
+  const batch = hbls.slice(from, from + BATCH_SIZE);
+  chargeAgain(session, batch.map((pages, i) => ({ key: from + i, pages: pages.length })).filter((p) => !session.hblReads.has(p.key)));
+  // Every House B/L is waited for, also when one fails: what the others gave is kept for the next try.
+  const answers = await Promise.allSettled(
+    batch.map(async (pages, i) => {
+      const key = from + i;
+      const earlier = session.hblReads.get(key);
+      if (earlier !== undefined) return earlier;
+      const shipment = await extractFromPages(
         pages.map((p) => ({ base64: p.base64, mediaType: p.mediaType })),
         MASTER_JOB_PROMPT,
         pages.length === 1
@@ -322,16 +409,27 @@ export async function extractHblBatch(sessionId: string, batchIndex: number, who
           : `These ${pages.length} pages are ONE House Bill of Lading (continuation pages or copies of the same B/L) = 1 shipment. Combine them into a single shipment object with fields: ${SHIPMENT_FIELDS.join(", ")}, and 'Personal Reference' (the House B/L number). Return one JSON object.`,
         SHIPMENT_FIELDS,
         4096,
-      ),
-    ),
+      );
+      session.hblReads.set(key, shipment);
+      return shipment;
+    }),
   );
+  answers.forEach((a, i) => {
+    if (a.status === "rejected") session.failed.add(from + i);
+  });
+  const perHbl = answers.map((a) => {
+    if (a.status === "rejected") throw a.reason;
+    return a.value;
+  });
   // At most one shipment per House B/L (extractFromPages reads one object), each with its own pages;
-  // a House B/L nothing was read from makes none.
+  // a House B/L nothing was read from makes none, and is named.
+  const unreadHouseBols = batch.filter((_, i) => perHbl[i] === null).map(hblName);
   const read = await Promise.all(
     perHbl.map(async (shipment, i) => ({ shipment, document: shipment ? await hblDocument(batch[i]) : null })),
   );
   const found = read.filter((r): r is { shipment: Record<string, string>; document: HblDocument | null } => r.shipment !== null);
   const shipments = found.map((r) => r.shipment);
+  const notes = shipments.map(cleanReading);
 
   await canonicalizeRecords(shipments, { sea: true });
 
@@ -352,16 +450,16 @@ export async function extractHblBatch(sessionId: string, batchIndex: number, who
   session.shipments.push(...shipments);
   const done = batchIndex + 1 >= totalBatches;
 
-  const result: ExtractHblResult = {
+  return {
     shipments,
     documents: found.map((r) => r.document),
+    ...(notes.some((n) => n.ambiguousDates || n.warnings) ? { notes } : {}),
+    ...(unreadHouseBols.length ? { unreadHouseBols } : {}),
     batchIndex,
     totalBatches,
     totalExtracted: session.shipments.length,
     done,
   };
-  session.hblBatches.set(batchIndex, result);
-  return { ...result, existing: await existingHouses(shipments), existingMasterJob: await housesMasterJob(session, shipments) };
 }
 
 /**

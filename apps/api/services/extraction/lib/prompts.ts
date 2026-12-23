@@ -9,15 +9,26 @@ export const PLACE_RULES = `Places and countries:
 // Twin of lib/tradeDirection.ts, which settles the direction whenever the place's country is known.
 const TRADE_DIRECTION_RULE = `Work it out from where the cargo ends up, whatever the document calls the shipment: the forwarder operates from the Czech Republic, so cargo whose place of delivery or port or airport of discharge is in the Czech Republic is an import, and cargo whose place of delivery is anywhere else is an export. A port or airport of discharge abroad says nothing on its own, as it may be just where the cargo comes off on its way. Leave it out when the document does not show the final destination`;
 
+// A day and month that could be swapped are not guessed: lib/readValues finds such a date as printed and the screen asks.
+const DATE_RULE = `A month name (APR) settles day and month. Numbers with dots (05.04.2027) are always day.month.year. For numbers with slashes or dashes, a part over 12 is the day, also when it is in another date of the same document written the same way; when nothing settles which is the day (05/04/2027), return that date exactly as printed instead of guessing`;
+
+const CLOSING_TIME_RULE = `For a closing with a time (e.g. "20-NOV 12:00"), return "YYYY-MM-DD HH:MM", 24 hours, the time as printed; without one, the date only`;
+
+// The figures are checked in lib/readValues, which warns of one returned as printed.
+const WEIGHT_RULE = `Total Weight In Tons: the gross weight in metric tons (kg ÷ 1000), as a number string with a dot as the decimal mark, e.g. "12.45". When it is not clear whether a dot or comma groups thousands ("12.500 kg") or which unit it is in, return it exactly as printed with its unit`;
+
 export const SHIPMENT_PROMPT = `You are a shipping document data extractor. You extract structured data from:
 - Bills of Lading (B/L), Sea Waybills (SWB)
+- Air Waybills (AWB, HAWB, MAWB), road consignment notes (CMR)
 - Booking Confirmations
 - Cargo Manifests, Packing Lists
 - Commercial Invoices
 
 Rules:
-- Date format: YYYY-MM-DD (e.g., 2025-03-15). Read day and month as the document means them: a month name (APR) settles it; for numbers only, follow the convention of the country that issued the document
+- Date format: YYYY-MM-DD (e.g., 2025-03-15). ${DATE_RULE}
 - Load Type: return exactly "FCL" or "LCL"
+- Freight Mode: exactly "Air Freight" for an air waybill or a flight, "Road Freight" for a CMR or other truck document, "Rail Freight" for a rail consignment note, "Sea Freight" for a bill of lading or sea waybill. Leave it out when the document does not show how the cargo travels
+- ${WEIGHT_RULE}
 - House/Master BoL Type: "OBL", "SWB", "TLX" (Telex release), or "Express"
 - Trade Direction: "IMP" (import) or "EXP" (export). ${TRADE_DIRECTION_RULE}
 - CNTR length: "20", "40", "40HC", "45"
@@ -35,11 +46,12 @@ const INVOICE_HEADER_RULES = `You are an invoice data extractor. You extract cos
 
 Rules:
 - total_amount: final/grand total as number string, NO currency symbol (e.g., "1234.56")
+- total_net: the total WITHOUT VAT (tax base, "Základ daně", "Net amount"), a number string like total_amount, only when the document prints it, or when it says there is no VAT (then the same as total_amount). Never work it out yourself from a VAT rate; leave it out when the document does not say
+- vat_amount: the total VAT as printed, a number string; "0" when the document says there is none (0 %, reverse charge, "přenesená daňová povinnost", exempt). Leave it out when the document says nothing about VAT
 - currency: ISO 4217 code (CZK, USD, EUR, GBP, CHF, CNY, JPY, etc.)
 - vendor: the entity ISSUING the invoice (not the consignee/recipient, nor the company named after "TO:" / "Bill to")
 - invoice_number: the number the issuer gives the document, labelled e.g. "Invoice No", "Debit Note No", "Číslo faktury". NOT a "Ref No." stamped on by the recipient, nor a B/L, job or order number
-- invoice_date: DD/MM/YYYY format
-- due_date: DD/MM/YYYY format
+- invoice_date, due_date: YYYY-MM-DD. ${DATE_RULE}
 - description: brief summary, max 80 characters
 - service_type: the charge the invoice is for, one of ${OFFERED_CHARGE_CODES.map((c) => `"${c}"`).join(", ")}`;
 
@@ -67,7 +79,7 @@ Rules:
 - If the document shows several MRNs, return them separated by ", ".
 - Shipper: the exporter / consignor (EU declaration box 2), company name only.
 - Consignee: the consignee / importer (EU declaration box 8), company name only.
-- Total Weight In Tons: the total GROSS mass of the declaration, converted to metric tons (kg ÷ 1000), as a number string with a dot, e.g. "12.45". Not the net mass.
+- Total Weight In Tons: the total GROSS mass of the declaration, not the net mass. ${WEIGHT_RULE}.
 - Container Number: container IDs (4 letters + 7 digits, e.g. "MSMU1234567"), separated by ", ".
 - Leave out any field that is not on the document. If nothing is found, return an empty JSON object.
 - Return ONLY a JSON object. No markdown, no explanation, no code fences.`;
@@ -75,7 +87,7 @@ Rules:
 export const BOOKING_PROMPT = `You are a booking confirmation data extractor. You read a shipping line's or coloader's booking confirmation (booking note, booking acknowledgement, release order).
 
 Rules:
-- Date format: YYYY-MM-DD (e.g., 2025-03-15). Read day and month as the document means them: a month name (APR) settles it; for numbers only, follow the convention of the country that issued the document. For a closing with a time (e.g. "20-NOV 12:00"), return the date only
+- Date format: YYYY-MM-DD (e.g., 2025-03-15). ${DATE_RULE}. ${CLOSING_TIME_RULE}
 - ETS: estimated time of sailing (departure) from the POL. ETA: estimated arrival at the POD
 - Cargo Closing: the cargo / CY / FCL closing (cut-off) date. VGM Closing: the VGM cut-off. SI Closing: the shipping instruction / documentation cut-off
 - Release Reference / Release Depot: the reference and depot to pick up the empty equipment. Redelivery Reference / Redelivery Depot: the reference and depot (terminal) to deliver the full container to. Depot names as printed
@@ -90,7 +102,7 @@ ${PLACE_RULES}
 export const TRACKING_PROMPT = `You read a notice about where a cargo is: an arrival notice, a carrier's delay or schedule-change notice, a terminal's availability mail, a rail operator's or airline's status message. It may be a forwarded e-mail with signatures and earlier mails: read only what this notice states about the cargo.
 
 Rules:
-- Date format: YYYY-MM-DD. Read day and month as the document means them: a month name settles it; for numbers only, follow the convention of the country that issued the document. Use the day as printed, local to the place named: do not convert time zones. Return the date only, without a time
+- Date format: YYYY-MM-DD. ${DATE_RULE}. Use the day as printed, local to the place named: do not convert time zones. Return the date only, without a time
 - Only what has HAPPENED goes in Loaded On Board, ATD, Transhipment Arrived, Transhipment Departed, ATA, Discharged, Gate Out, Delivered and Empty Returned. A plan or estimate never does
 - New ETA / New ETD: an estimated arrival / departure the notice announces
 - ATA is the vessel's, train's or flight's arrival at the destination port or terminal. Discharged is the container coming off it; Gate Out is the container leaving the terminal
@@ -98,6 +110,7 @@ Rules:
 - Container Numbers: every container number the notice names, separated by commas
 - Customs Hold: the reason in a few words, only if the notice says the cargo is held by customs
 - Available From: when the cargo can be collected. Last Free Day: the last day without storage or demurrage
+- Container Dates: only when the notice gives its containers different days for Discharged, Gate Out, Empty Returned or Last Free Day. One entry per container and field, "container | field | date", separated by semicolons, e.g. "MSCU4839205 | Empty Returned | 2026-12-29; TGHU7712046 | Empty Returned | 2026-12-31". Leave such a field out of its own key: that one is for a day all the containers share
 - Vessel / Voyage: for a train or a flight, its name or number
 - Leave out anything the notice does not state. If nothing is found, return an empty JSON object
 - Return ONLY a JSON object. No markdown, no explanation, no code fences.`;
@@ -114,12 +127,12 @@ Rules:
 - Load Type, as the receiving forwarder sees the container (a carrier's B/L always covers whole containers, so that alone says nothing): "Consolidation" when the container holds a groupage of many consignments - several cargo lines of different goods, each with its own marks, HS code or export reference (ITN), or a consolidator / NVOCC (e.g. Vanguard, ECU, Shipco, CTL) as shipper; "Full Load" when one shipper's own cargo fills the containers (one consignment, FCL). If unsure, leave it out
 - Trade Direction: "IMP" or "EXP". ${TRADE_DIRECTION_RULE}
 - Estimated Departure: the shipped-on-board date (or the ETD if no on-board date). Estimated Arrival: the ETA at the POD, if printed
-- Cargo Closing, VGM Closing, SI Closing, Release Reference / Release Depot, Redelivery Reference / Redelivery Depot: only if the B/L states them
+- Cargo Closing, VGM Closing, SI Closing, Release Reference / Release Depot, Redelivery Reference / Redelivery Depot: only if the B/L states them. ${CLOSING_TIME_RULE}
 - Container Number: every container number (4 letters + 7 digits), comma-separated in the order printed
 - Seal Number: the seal number of each container, comma-separated in the same order as Container Number ("" for a container without one, so the two lists stay the same length). Several seals on one container are joined with " / ". Seals are printed as "Seal", "Seal #", "Seal No.", "SN" or next to the container number, often as "MSMU1234567 / 40HC / SEAL 351072". A seal is never a container number, a booking number or a B/L number. Leave it out when the document prints no seal
 - Equipment: one CNTR group per container type, e.g. "1 X 40 ft. High Cube" → CNTR count [1] "1", CNTR length [1] "40HC", CNTR type [1] "DRY". CNTR length: "20", "40", "40HC", "45". CNTR type: "DRY", "REEFER", "OT", "FR", "TANK"
-- PCS / Type Of Packages / Total Weight In Tons / Total Volume In CBM: the B/L's totals (sum the cargo lines when no total is printed; weight in metric tons, volume in CBM)
-- Date format: YYYY-MM-DD. Read day and month as the document means them; US documents write MM/DD/YYYY
+- PCS / Type Of Packages / Total Weight In Tons / Total Volume In CBM: the B/L's totals (sum the cargo lines when no total is printed; volume in CBM). ${WEIGHT_RULE}
+- Date format: YYYY-MM-DD. ${DATE_RULE}. A B/L issued in the United States writes MM/DD/YYYY
 - Leave out anything the document does not state
 ${PLACE_RULES}
 - Return ONLY a JSON object. No markdown, no explanation, no code fences.`;
@@ -142,13 +155,13 @@ Rules:
 - Trade Direction: exactly "Export" or "Import". ${TRADE_DIRECTION_RULE}.
 - Freight Mode: exactly one of "Air", "Sea FCL", "Sea LCL", "Sea Break Bulk", "Rail", "Road". When the document says the cargo goes by rail, by truck or by air, the mode is "Rail", "Road" or "Air", containers and groupage included. Otherwise "Sea FCL" when full containers are asked for (FCL, 20'/40' containers, or a bare size as described under Containers); "Sea LCL" when the document says LCL, groupage or less than a container load; "Sea Break Bulk" when the cargo goes by sea not in containers (break bulk, breakbulk). Leave it out when sea freight is asked for and it is not clear which of them, and when several modes are asked for as alternatives.
 - Incoterms: the three-letter Incoterms code only, e.g. "FOB" (not "FOB Shanghai").
-- Cargo Readiness Date: the day the cargo is ready to be collected or shipped, as YYYY-MM-DD (e.g. 2026-03-15). Read day and month as the document means them: a month name (APR) settles it; for numbers only, follow the convention of the country the request comes from. If the year is missing, take the year of the request's own date, or the year after when the day would otherwise lie before that date; if the request shows no date, leave the field out. Leave it out for "ASAP", "next week" and the like. It is never the date the request was written or sent.
+- Cargo Readiness Date: the day the cargo is ready to be collected or shipped, as YYYY-MM-DD (e.g. 2026-03-15). ${DATE_RULE}. If the year is missing, take the year of the request's own date, or the year after when the day would otherwise lie before that date; if the request shows no date, leave the field out. Leave it out for "ASAP", "next week" and the like. It is never the date the request was written or sent.
 - Origin: where the main transport starts - the port or airport of loading when one is named, otherwise the town the cargo leaves from. Destination: where it ends - the port or airport of discharge when one is named, otherwise the town the cargo goes to. Each as the place name, in its usual form, plus its country, e.g. "Hamburg, Germany". Keep a US state or Canadian province when the document gives one, written out between the two: "Aurora, IL" or "Aurora, il, us" is "Aurora, Illinois, United States"; a two-letter state is never a country. If the document prints a UN/LOCODE (e.g. "DEHAM"), return that code instead. For an airport code (e.g. "PRG") return the city and its country.
 - Pickup: the address the cargo is to be collected from (company, street, postcode, town, country) in one line - only when the document gives such an address. Delivery: the same for the address the cargo is to be delivered to.
 - Cargo Description: what the goods are, in a few words, in the document's own words (e.g. "Machine parts"). No quantities, weights or packaging.
 - Containers: the full containers asked for, when the document asks for whole containers (FCL), one entry per container type, joined with "; ". Each entry is "<number> x <type>", followed by ", <kg> kg" when the document states the cargo weight in one such container, e.g. "1 x 40' HC" or "2 x 20' DC, 18000 kg; 1 x 40' HC". The type is one of 20' DC, 20' RF, 20' OT, 20' HOT, 20' FR, 40' DC, 40' HC, 40' HRF, 40' OT, 40' HOT, 40' FR, 40' HFR, 45' HQ (a GP, DV, dry or standard box is a DC; a high cube is an HC; a 40' reefer is an HRF). The weight is a plain number in kilograms, tonnes x 1000, written like Gross weight below (a dot as the decimal mark, no thousands separator: "18000", not "18,000"). A size standing alone is a whole container, however short or informal the request and whatever else it says: "cena na 20", "na 40", "20ft", "40HC", "40 HQ", "dvacitka", "ctyricitka" (with or without accents, in any grammatical case) mean "1 x 20' DC", "1 x 40' DC", "1 x 20' DC", "1 x 40' HC", "1 x 40' HC", "1 x 20' DC" and "1 x 40' DC", and "2x40" is "2 x 40' DC". HQ means high cube: a 40 HQ is a 40' HC, only a 45 is a 45' HQ. A number followed by a unit or by what is counted is no container size: "20 ks", "20 pcs", "20 beden", "20 palet", "40 kartonu", "40 kg", "20 cbm" are not containers, so they give no entry here. Leave Containers out when the cargo is not in full containers.
 - Packages: the pieces of a loose cargo (LCL, groupage, air, road), one entry per kind and size of piece, joined with "; ". Each entry is "<number> x <package type>", then ", <length> x <width> x <height> cm" when the document states the size of one piece, then ", <kg> kg each" when it states the weight of one piece, e.g. "4 x Pallets, 120 x 80 x 150 cm, 450 kg each; 2 x Cartons, 60 x 40 x 40 cm". The package type is one of Pallets, Colli, Cartons, Boxes, Wooden boxes, Crates, Drums, or "pcs" when the document names no package (e.g. "3 pcs, 200 x 100 x 90 cm"). Sizes in centimetres and weights in kilograms, converted when the document uses other units, each a plain number like Gross weight below (a dot as the decimal mark, no thousands separator: "1200 kg each", not "1,200 kg each" - the comma separates the parts of an entry). A weight the document gives only for all the pieces of an entry together is not written there (it belongs in Gross weight). Leave Packages out for full containers and when the document names no pieces.
-- Gross weight (kg): the total gross weight of the whole shipment in kilograms, only when the document states that total. A plain number with a dot as the decimal mark and no thousands separator or unit, e.g. "2400" or "2400.5". Tonnes x 1000. Not a net or chargeable weight and not the weight of one piece.
+- Gross weight (kg): the total gross weight of the whole shipment in kilograms, only when the document states that total. A plain number with a dot as the decimal mark and no thousands separator or unit, e.g. "2400" or "2400.5". Tonnes x 1000. When it is not clear whether a dot or comma groups thousands ("12.500 kg"), return it exactly as printed with its unit; the same for a weight or size under Packages and Containers. Not a net or chargeable weight and not the weight of one piece.
 - Volume (cbm): the total volume of the whole shipment in cubic metres, only when the document states it. A plain number like the weight, e.g. "14.5". Do not calculate it from dimensions.
 - Return ONLY a JSON object. No markdown, no explanation, no code fences.`;
 
@@ -162,8 +175,9 @@ TYPE 3 - MASTER BILL OF LADING (MBL): A single consolidated document with many c
 
 Rules:
 - Return a JSON ARRAY of objects. Each object = one shipment OR one MBL info block.
-- Date format: YYYY-MM-DD (e.g., 2025-03-15). Read day and month as the document means them: a month name (APR) settles it; for numbers only, follow the convention of the country that issued the document
+- Date format: YYYY-MM-DD (e.g., 2025-03-15). ${DATE_RULE}
 - Load Type: "FCL" or "LCL"
+- ${WEIGHT_RULE}
 - H/BL & M/BL type: "OBL", "SWB", "TLX", "Express"
 - Trade Direction: "IMP" or "EXP". ${TRADE_DIRECTION_RULE}
 - CNTR length: "20", "40", "40HC", "45"

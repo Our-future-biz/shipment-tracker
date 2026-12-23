@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { db } from "../db/db";
+import { invoiceNumberKey } from "../lib/invoiceLines";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -22,3 +23,10 @@ export const billingCurrencyLock = (tx: Tx, companyId: string, shipmentId: strin
       ? sql`select pg_advisory_xact_lock_shared(hashtext(${keyOf(companyId, shipmentId)}))`
       : sql`select pg_advisory_xact_lock(hashtext(${keyOf(companyId, shipmentId)}))`,
   );
+
+/**
+ * A supplier invoice number's lock, to the end of the transaction: two posts of one invoice wait for each other
+ * even when they go to different shipments, so the second sees the first. Taken before any shipment's lock.
+ */
+export const supplierInvoiceNumberLock = (tx: Tx, companyId: string, invoiceNumber: string) =>
+  tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`supplier-invoice-number:${companyId}:${invoiceNumberKey(invoiceNumber)}`}))`);

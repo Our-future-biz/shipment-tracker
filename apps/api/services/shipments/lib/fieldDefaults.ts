@@ -236,9 +236,11 @@ const NUMBER_FIELDS: Record<string, { label: string; digits: number }> = {
   commercialInvoiceValue: { label: "Commercial Invoice Value", digits: 12 },
 };
 
+const NEVER_NEGATIVE: ReadonlySet<string> = new Set(["totalWeightTons", "totalVolumeCbm"]);
+
 /**
  * A shipment write's figures as they are stored, set on `data`: blank is none (null), a number is kept trimmed.
- * Anything else ("1,5", "abc", one too large for its column) is refused - the reason is returned - instead of failing
+ * Anything else ("1,5", "abc", one too large for its column, a negative weight or volume) is refused - the reason is returned - instead of failing
  * in the database with an error nobody can read (a 500).
  */
 export function numberFieldsRefusal(data: Record<string, unknown>): string | null {
@@ -253,6 +255,7 @@ export function numberFieldsRefusal(data: Record<string, unknown>): string | nul
     const n = Number(t);
     if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t) || !Number.isFinite(n)) return `${label} must be a number`;
     if (Math.abs(n) >= 10 ** digits) return `${label} is too large`;
+    if (n < 0 && NEVER_NEGATIVE.has(key)) return `${label} can't be negative`;
     data[key] = t;
   }
   return null;

@@ -1,5 +1,5 @@
-import { isWonRevision, type SalesQuote } from "./salesQuote";
-import { PRICING_CLOSED_STATUSES, type QuoteStatus } from "./types";
+import { basisUnits, isWonRevision, perUnitBasis, type SalesQuote } from "./salesQuote";
+import { PRICING_CLOSED_STATUSES, type QuoteStatus, type SalesQuoteData } from "./types";
 
 // Export PDF closes a quote that has not gone out yet: it is marked as sent (Quoted) and its
 // buying and selling can no longer be changed - new prices are a revision of it. A quote that
@@ -18,6 +18,27 @@ export function exportClosesQuote(status: QuoteStatus): boolean {
  */
 export function reprintBlock(quote: Pick<SalesQuote, "storedStatus" | "data" | "sendBlocked">): string | null {
   return isWonRevision(quote.storedStatus, quote.data) ? (quote.sendBlocked ?? null) : null;
+}
+
+const UNIT_NAMES = { wm: "W/M", kg: "chargeable kg", container: "containers" } as const;
+// As close as the server's twin takes two quantities for the same.
+const TOLERANCE = { wm: 0.002, kg: 0.11, container: 0 } as const;
+
+/**
+ * Why an open quote may not be exported from the Quotes list: a line is priced for another cargo than the
+ * quote has now (a document was read into it), which only opening the quote puts right - 14.4 W/M went out
+ * at the price of 7 (DR30-2215). Null when every line is in step. Twin of the server's
+ * pricedCargoGateMessage (quotes/utils/pricedCargo.utils.ts), which refuses the sending from anywhere.
+ */
+export function pricedCargoBlock(data: SalesQuoteData): string | null {
+  for (const line of [...(data.buyingLines ?? []), ...(data.sellingLines ?? [])]) {
+    const { basis, qty } = line;
+    if (!perUnitBasis(basis) || typeof qty !== "number" || !line.unitPrice) continue;
+    const now = basisUnits(data, basis, line.containerType, line.containerLines);
+    if (Math.abs(qty - now) <= TOLERANCE[basis]) continue;
+    return `It is priced for ${qty} ${UNIT_NAMES[basis]}, and its cargo is ${now} ${UNIT_NAMES[basis]} now — open the quote, which puts its prices right, and check them first`;
+  }
+  return null;
 }
 
 export const EXPORT_CLOSE_TITLE = "Export and close the quote";

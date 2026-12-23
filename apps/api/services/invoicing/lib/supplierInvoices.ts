@@ -1,5 +1,5 @@
 import { addDays, businessDay, daysOverdue } from "../../../lib/businessDate";
-import { invoiceNumberKey } from "./invoiceLines";
+import { invoiceNumberKey, isCreditNoteRow, isSameDocument } from "./invoiceLines";
 import { qtyOrOne, round2 } from "./invoiceCalc";
 import { nameKey } from "./supplierCosts";
 
@@ -23,6 +23,81 @@ export function invoiceKeyOf(line: { invoiceNumber: string; supplierCustomerId: 
 
 export { invoiceNumberKey };
 
+// A supplier may give its credit note the number of the invoice it credits. The two are two records, and one live
+// record per supplier and number is what the unique key holds: so a credit note's key says it is one. A space never
+// stands in a number's own key (invoiceNumberKey), so no invoice can have such a number.
+const CREDIT_SUFFIX = " CREDIT";
+
+/** The number key a record of this kind is kept under. */
+export const recordNumberKey = (numberKey: string, kind: "invoice" | "credit_note"): string => {
+  const base = baseNumberKey(numberKey);
+  return kind === "credit_note" && base ? `${base}${CREDIT_SUFFIX}` : base;
+};
+
+/** The number a record is matched by: its key without the credit note's mark. */
+export const baseNumberKey = (numberKey: string): string => (numberKey.endsWith(CREDIT_SUFFIX) ? numberKey.slice(0, -CREDIT_SUFFIX.length) : numberKey);
+
+/** A line as the sync tells whether it belongs to a credit note. */
+export interface KindLine {
+  invoiceNumber: string;
+  realAmount: string | null;
+  description: string;
+  postedFromLines: boolean;
+}
+
+/**
+ * Whether a line not matched yet belongs to its supplier's credit note of the number: it was posted from one, or it
+ * is a minus and there is a credit note of the number, or it was on a credit note before its number changed. A minus
+ * posted from an invoice read line by line (a discount) is the invoice's own.
+ */
+export const joinsCreditNote = (line: KindLine, creditNoteOfNumber: boolean, wasOnCreditNote: boolean): boolean =>
+  isCreditNoteRow(line) || (Number(line.realAmount ?? 0) < 0 && ((creditNoteOfNumber && !line.postedFromLines) || wasOnCreditNote));
+
+/** A line an invoice number is booked on already, as a second post of the invoice is told from it. */
+export interface BookedLine {
+  shipmentId: string | null;
+  masterJobId: string | null;
+  vendor: string;
+  supplierCustomerId: string | null;
+  realAmount: string | null;
+  description: string;
+  postedFromLines: boolean;
+}
+
+/**
+ * Of the lines that name the number, those of the same supplier's same document: linked to the supplier picked, or -
+ * while one of the two names its supplier by text only - of the same name. Whichever way the invoice was booked first.
+ */
+export function sameInvoiceLines<T extends BookedLine>(lines: readonly T[], invoice: { supplierCustomerId: string | null; vendor: string; creditNote: boolean }): T[] {
+  const name = nameKey(invoice.vendor);
+  return lines.filter((l) => {
+    const sameSupplier =
+      l.supplierCustomerId && invoice.supplierCustomerId ? l.supplierCustomerId.toLowerCase() === invoice.supplierCustomerId.toLowerCase() : nameKey(l.vendor) === name;
+    return sameSupplier && isSameDocument(l, invoice.creditNote);
+  });
+}
+
+/**
+ * Whether a line is on another invoice than the one posted: it names another number, or the same number of another
+ * company of the Customer Database. A supplier named by text only may be the same one, so its line is not told apart.
+ */
+export function onOtherInvoice(
+  line: { invoiceNumber: string; supplierCustomerId: string | null },
+  invoice: { invoiceNumber: string; supplierCustomerId?: string | null },
+): boolean {
+  const held = invoiceNumberKey(line.invoiceNumber);
+  const posted = invoiceNumberKey(invoice.invoiceNumber);
+  if (!held || !posted) return false;
+  return held !== posted || (!!line.supplierCustomerId && !!invoice.supplierCustomerId && line.supplierCustomerId.toLowerCase() !== invoice.supplierCustomerId.toLowerCase());
+}
+
+/** Where those lines are, as the refusal of a second post says it. */
+export function bookedWhere(lines: readonly Pick<BookedLine, "shipmentId" | "masterJobId">[], onShipments: readonly string[]): string {
+  const others = new Set(lines.map((l) => l.shipmentId).filter((id): id is string => !!id && !onShipments.includes(id)));
+  if (others.size) return others.size === 1 ? "another job" : `${others.size} other jobs`;
+  return lines.some((l) => l.masterJobId) ? "a Master Job" : "one of these jobs";
+}
+
 /** A master job's line as its siblings are matched: the master job, its supplier text and its number. */
 export const masterSiblingKey = (l: { masterJobId: string; vendor: string; invoiceNumber: string }): string =>
   `${l.masterJobId}|${supplierKeyOf({ supplierCustomerId: null, haulierId: null, vendor: l.vendor })}|${invoiceNumberKey(l.invoiceNumber)}`;
@@ -30,16 +105,18 @@ export const masterSiblingKey = (l: { masterJobId: string; vendor: string; invoi
 /**
  * The invoices a master job's lines are on once linked to a supplier, by masterSiblingKey. A master job's line
  * names its supplier by text only: a new line of the same master job, supplier text and number joins that invoice,
- * instead of being booked as a second record by the text (one supplier bill, one row on Accounts Payable).
+ * instead of being booked as a second record by the text (one supplier bill, one row on Accounts Payable). `kind`:
+ * whether the invoices or the credit notes of the numbers are asked for.
  */
 export function linkedMasterSiblings<T extends { id: string; numberKey: string; supplierKey: string }>(
   lines: readonly { masterJobId: string; vendor: string; invoiceNumber: string; supplierInvoiceId: string | null }[],
   invoices: ReadonlyMap<string, T>,
+  kind: "invoice" | "credit_note" = "invoice",
 ): Map<string, T> {
   const out = new Map<string, T>();
   for (const l of lines) {
     const h = l.supplierInvoiceId ? invoices.get(l.supplierInvoiceId) : undefined;
-    if (!h || h.supplierKey.startsWith("n:") || h.numberKey !== invoiceNumberKey(l.invoiceNumber)) continue;
+    if (!h || h.supplierKey.startsWith("n:") || h.numberKey !== recordNumberKey(invoiceNumberKey(l.invoiceNumber), kind)) continue;
     out.set(masterSiblingKey(l), h);
   }
   return out;
@@ -53,6 +130,52 @@ export function sumByCurrency(items: { amount: number; currency: string }[]): { 
   const sums = new Map<string, number>();
   for (const i of items) sums.set(i.currency || "CZK", round2((sums.get(i.currency || "CZK") ?? 0) + i.amount));
   return [...sums.entries()].map(([currency, amount]) => ({ currency, amount })).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount) || a.currency.localeCompare(b.currency));
+}
+
+/** How much a document's total may be under its lines by rounding alone (a total in whole crowns). */
+const TOTAL_ROUNDING = 1;
+
+/**
+ * Whether the job lines bill more than the document's total without VAT: a second document of the same number was
+ * posted onto the invoice, or a line is there twice. Marked, as the amount to pay may then be too low.
+ */
+export function linesAboveTotal(invoice: { currency: string; totalNet: string | null }, amounts: readonly { currency: string; amount: number }[]): boolean {
+  if (invoice.totalNet === null) return false;
+  const own = amounts.find((a) => a.currency === invoice.currency) ?? (amounts.length === 1 ? amounts[0] : undefined);
+  return !!own && Math.abs(own.amount) > Math.abs(Number(invoice.totalNet)) + TOTAL_ROUNDING;
+}
+
+/** An amount to pay in one currency; `withVat`: it is the document's total with VAT, else what the job lines come to. */
+export interface PayableAmount {
+  currency: string;
+  amount: number;
+  withVat: boolean;
+}
+
+/**
+ * What is owed on an invoice, per currency (owner's decision, 23 Dec 2026): the jobs bear the cost without VAT, the
+ * supplier is paid the full amount. So it is the document's total with VAT in the document's currency once that is
+ * known, else what its lines bill (`amounts`). Lines in more than one currency: the total stands for its own currency
+ * only, and the others stay as their lines bill them. A credit note's total may be written without its minus. An
+ * invoice with no amount on its lines yet owes nothing anyone could pay (NO_AMOUNT). A total below what the lines
+ * bill can't be all that is owed (a second document posted under the same number): the lines stay.
+ */
+export function payableAmounts(
+  invoice: { kind: string; currency: string; totalNet: string | null; vatAmount: string | null; totalGross: string | null },
+  amounts: readonly { currency: string; amount: number }[],
+): PayableAmount[] {
+  const lines = amounts.map((a) => ({ ...a, withVat: false }));
+  const gross =
+    invoice.totalGross !== null ? Number(invoice.totalGross) : invoice.totalNet !== null && invoice.vatAmount !== null ? Number(invoice.totalNet) + Number(invoice.vatAmount) : null;
+  if (!lines.length || gross === null || !Number.isFinite(gross) || gross === 0) return lines;
+  const currency = invoice.currency || lines[0]!.currency;
+  const own = lines.find((a) => a.currency === currency) ?? (lines.length === 1 ? lines[0]! : null);
+  if (!own) return lines;
+  const credit = invoice.kind === "credit_note";
+  const amount = round2(credit ? -Math.abs(gross) : gross);
+  // Lines that go the other way than the document are not that document's total (an invoice and its credit once kept as one).
+  if (Math.sign(own.amount) !== Math.sign(amount) || Math.abs(own.amount) > Math.abs(amount) + TOTAL_ROUNDING) return lines;
+  return lines.map((a) => (a === own ? { currency, amount, withVat: true } : a));
 }
 
 export type DueSource = "invoice" | "terms" | "none";
@@ -99,7 +222,8 @@ export type PayableMark =
   | "supplier_declined"
   | "low_rating"
   | "no_terms"
-  | "same_number_other_supplier";
+  | "same_number_other_supplier"
+  | "lines_above_total";
 
 /** A Czech VAT payer: the one the VAT register checks (ručení za DPH) apply to. */
 export const isCzechVatPayer = (facts: Pick<SupplierFactsLike, "dic">) => /^CZ/i.test(facts.dic.trim());
@@ -215,7 +339,7 @@ export interface CostClaimLike {
  */
 export function claimsOf<T extends CostClaimLike>(invoice: { id: string; numberKey: string; shipmentIds: readonly string[] }, claims: readonly T[]): T[] {
   return claims.filter(
-    (c) => c.supplierInvoiceId === invoice.id || (!c.supplierInvoiceId && invoice.shipmentIds.includes(c.shipmentId) && invoiceNumberKey(c.invoiceNumber) === invoice.numberKey),
+    (c) => c.supplierInvoiceId === invoice.id || (!c.supplierInvoiceId && invoice.shipmentIds.includes(c.shipmentId) && invoiceNumberKey(c.invoiceNumber) === baseNumberKey(invoice.numberKey)),
   );
 }
 

@@ -29,9 +29,10 @@ import { userEmailOf } from "../../../lib/companyUsers";
 import { constraintOf } from "../../../lib/db/errors";
 import { definedOnly, toDecimal } from "../lib/amounts";
 import { splitAmount } from "../lib/costSplit";
-import { invoiceLineProblem, invoiceNumberKey, invoiceRows, invoiceRowsProblem, onMasterJob, ontoEstimates } from "../lib/invoiceLines";
-import { supplierKeyOf } from "../lib/supplierInvoices";
-import { supplierInvoiceRepository } from "../repositories/supplierInvoice.repository";
+import { invoiceLineProblem, invoiceNumberKey, invoiceRows, invoiceRowsProblem, isSameDocument, onMasterJob, ontoEstimates } from "../lib/invoiceLines";
+import { bookedWhere, lineAmount, onOtherInvoice, sameInvoiceLines, supplierKeyOf } from "../lib/supplierInvoices";
+import { qtyOrOne } from "../lib/invoiceCalc";
+import { supplierInvoiceRepository, type NumberedLine } from "../repositories/supplierInvoice.repository";
 import { supplierInvoiceService } from "./supplierInvoice.service";
 import { invoiceCostRepository, type RealCostAsRead } from "../repositories/invoiceCost.repository";
 import { additionalChargeRepository } from "../repositories/additionalCharge.repository";
@@ -278,6 +279,20 @@ function readDetails(input: InvoiceLinesInput) {
     currency: /^[A-Z]{3}$/.test(currency) ? currency : null,
   };
 }
+
+/** A cost posted by its charge code, planned (planCost): the line it goes onto, or the new one it makes. */
+interface CostPlan {
+  shipmentId: string;
+  existingId: string | null;
+  /** The line as it is, and what is written, as Accounts Payable is asked about them */
+  line: Parameters<typeof supplierInvoiceService.beforeLineChange>[1];
+  write: Partial<NewInvoiceCostRecord>;
+  create?: Parameters<typeof invoiceCostRepository.createForCompany>[1];
+}
+type CostWriter = Parameters<typeof invoiceCostRepository.createForCompany>[2];
+
+const bookedAlready = (what: "Invoice" | "Credit note", invoiceNumber: string, where: string) =>
+  APIError.failedPrecondition(`${what} ${invoiceNumber} of this supplier is booked already on ${where}: see it on Finance → Accounts Payable`);
 
 /** Who sets a paid day, looked up only when one is set. */
 async function payer(changes: Partial<NewInvoiceCostRecord>, actorUserId: string) {
@@ -601,35 +616,60 @@ class InvoicingService {
     // same moment can't slip its line in between the check and this write.
     return truckingLinesRepository.withShipmentLock(companyId, shipmentId, async () => {
       await assertNotKeptByTrucking(companyId, [shipmentId], code);
-      // An invoice posted again goes onto the line it is on already, not the charge's first line (D19).
-      const sameInvoice = changes.invoiceNumber && invoiceNumberKey(changes.invoiceNumber) ? await invoiceCostRepository.findByCategory(shipmentId, companyId, code, changes.invoiceNumber) : null;
-      const existing = sameInvoice ?? (await invoiceCostRepository.findByCategory(shipmentId, companyId, code));
-      // On a shipment priced from a quote the real cost lands and the estimate stays the quote's.
-      const quoted = existing?.sourceQuoteNumber || (await invoiceCostRepository.hasQuoteRows(companyId, shipmentId));
-      const kept = quoted ? definedOnly({ ...changes, estAmount: undefined, estCurrency: undefined }) : changes;
-      const posted = !!existing && (existing.realAmount !== null || !!existing.invoiceNumber.trim());
-      const newNumber = kept.invoiceNumber !== undefined ? invoiceNumberKey(kept.invoiceNumber) : "";
-      const otherInvoice = !opts.replace && !!existing && !!newNumber && !!invoiceNumberKey(existing.invoiceNumber) && invoiceNumberKey(existing.invoiceNumber) !== newNumber;
-      if (existing && !(billed && posted) && !otherInvoice) {
-        const renumbered = !!newNumber && invoiceNumberKey(existing.invoiceNumber) !== newNumber;
-        const write = {
+      const plan = await this.planCost(shipmentId, companyId, code, changes, billed, opts.replace === true);
+      await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, plan.line, plan.write);
+      // withShipmentLock holds the billing-currency lock already: a plain insert, which asks for none of its own.
+      return this.writeCost(companyId, plan);
+    }).then((row) => this.matched(row, companyId, actorUserId, "reading"));
+  }
+
+  /** The line a cost of the code goes onto: the one its invoice is on already (posted again, D19), else the charge's first line. */
+  private async lineOfCode(shipmentId: string, companyId: string, code: string, invoiceNumber: string | undefined, supplierCustomerId: string | null | undefined): Promise<InvoiceCostRecord | null> {
+    const sameInvoice = invoiceNumber && invoiceNumberKey(invoiceNumber) ? await invoiceCostRepository.findByCategory(shipmentId, companyId, code, { number: invoiceNumber, supplierCustomerId }) : null;
+    return sameInvoice ?? invoiceCostRepository.findByCategory(shipmentId, companyId, code);
+  }
+
+  /** Where a cost posted by its charge code goes (upsertCost) and what is written, read under the shipment's lock. */
+  private async planCost(shipmentId: string, companyId: string, code: string, changes: Partial<NewInvoiceCostRecord>, billed: boolean, replace: boolean): Promise<CostPlan> {
+    const existing = await this.lineOfCode(shipmentId, companyId, code, changes.invoiceNumber, changes.supplierCustomerId);
+    // On a shipment priced from a quote the real cost lands and the estimate stays the quote's.
+    const quoted = existing?.sourceQuoteNumber || (await invoiceCostRepository.hasQuoteRows(companyId, shipmentId));
+    const kept = quoted ? definedOnly({ ...changes, estAmount: undefined, estCurrency: undefined }) : changes;
+    const posted = !!existing && (existing.realAmount !== null || !!existing.invoiceNumber.trim());
+    const newNumber = kept.invoiceNumber !== undefined ? invoiceNumberKey(kept.invoiceNumber) : "";
+    const otherInvoice = !replace && !!existing && onOtherInvoice(existing, { invoiceNumber: kept.invoiceNumber ?? "", supplierCustomerId: kept.supplierCustomerId });
+    if (existing && !(billed && posted) && !otherInvoice) {
+      const renumbered = !!newNumber && invoiceNumberKey(existing.invoiceNumber) !== newNumber;
+      return {
+        shipmentId,
+        existingId: existing.id,
+        line: existing as unknown as CostPlan["line"],
+        write: {
           ...kept,
           ...unlinkOnVendorChange(existing, kept),
-          // A part replacing another invoice's: its own amount (not times the old quantity), booked when it came.
-          ...(opts.replace && renumbered && kept.realAmount !== undefined ? { realQty: null } : {}),
+          // The amount posted is the whole amount: never times the quantity the line was priced by (none counts as 1).
+          ...(kept.realAmount !== undefined && qtyOrOne(existing.realQty) !== 1 ? { realQty: null } : {}),
           ...(kept.received && (!existing.received || renumbered) ? { receivedAt: new Date() } : {}),
-        };
-        await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, existing as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], write);
-        const row = await invoiceCostRepository.updateLine(existing.id, companyId, shipmentId, write);
-        if (!row) throw APIError.notFound("Buying cost not found");
-        return row;
-      }
-      await assertShipmentExists(shipmentId);
-      const fresh = otherInvoice ? definedOnly({ ...kept, estAmount: undefined, estQty: undefined, estCurrency: undefined }) : kept;
-      await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, shipmentId }, fresh);
-      // withShipmentLock holds the billing-currency lock already: a plain insert, which asks for none of its own.
-      return invoiceCostRepository.createForCompany(companyId, { shipmentId, category: code, ...fresh, ...(fresh.received ? { receivedAt: new Date() } : {}) });
-    }).then((row) => this.matched(row, companyId, actorUserId, "reading"));
+        },
+      };
+    }
+    await assertShipmentExists(shipmentId);
+    const fresh = otherInvoice ? definedOnly({ ...kept, estAmount: undefined, estQty: undefined, estCurrency: undefined }) : kept;
+    return {
+      shipmentId,
+      existingId: null,
+      line: { supplierInvoiceId: null, shipmentId },
+      write: fresh,
+      create: { shipmentId, category: code, ...fresh, ...(fresh.received ? { receivedAt: new Date() } : {}) },
+    };
+  }
+
+  /** Writes a planned cost; `writer`: the transaction it is written in, with the others of its split. */
+  private async writeCost(companyId: string, plan: CostPlan, writer?: CostWriter): Promise<InvoiceCostRecord> {
+    if (plan.create) return invoiceCostRepository.createForCompany(companyId, plan.create, writer);
+    const row = await invoiceCostRepository.updateLine(plan.existingId!, companyId, plan.shipmentId, plan.write, undefined, undefined, writer);
+    if (!row) throw APIError.notFound("Buying cost not found");
+    return row;
   }
 
   /**
@@ -641,7 +681,7 @@ class InvoicingService {
     const key = supplierKeyOf({ supplierCustomerId, haulierId: null, vendor: input.vendor ?? "" });
     const id = await supplierInvoiceRepository.idOf(companyId, key, invoiceNumberKey(input.invoiceNumber));
     if (id) {
-      const read = readDetails({ ...input, lines: [], totalNet: undefined, vatAmount: undefined } as unknown as InvoiceLinesInput);
+      const read = readDetails({ ...input, lines: [] } as unknown as InvoiceLinesInput);
       try {
         await supplierInvoiceRepository.fillFromReading(companyId, id, read);
       } catch (err) {
@@ -656,8 +696,11 @@ class InvoicingService {
    * the parts add up to the total to the cent and are posted as the real cost of each
    * shipment's line of the code. A shipment of weight 0 gets nothing. A shipment that already
    * has a real cost of the code keeps it unless it is in `overwriteShipmentIds` - a billed one
-   * keeps it whatever is asked (lib/billedLock), and says so; its part is not handed to the
-   * others. `dryRun` only answers the split and what each shipment has.
+   * keeps it whatever is asked (lib/billedLock), and says so. Another invoice's cost gets the part
+   * as a new line beside it (Accounts Payable D19); one of this invoice or of no number may be the
+   * same cost, so the part is left out and not handed to the others. `dryRun` only answers the split and what each shipment has. The parts are written in one
+   * transaction under all the shipments' locks: all of them, or none when one is refused or fails, so a
+   * second try never counts a part twice. An invoice booked already elsewhere is said, and refused unless allowed.
    */
   async splitCost(companyId: string, input: CostSplitInput, actorUserId = ""): Promise<CostSplitResultLine[]> {
     const code = toChargeCode(input.category);
@@ -679,26 +722,58 @@ class InvoicingService {
     await assertNotKeptByTrucking(companyId, input.lines.filter((l) => l.weight > 0).map((l) => l.shipmentId), code);
     const parts = splitAmount(total, weights);
     const overwrite = new Set(input.overwriteShipmentIds ?? []);
-    const result: CostSplitResultLine[] = [];
-    for (const [i, line] of input.lines.entries()) {
-      const row = await invoiceCostRepository.findByCategory(line.shipmentId, companyId, code);
-      const existing = row?.realAmount
-        ? { realAmount: row.realAmount, realCurrency: row.realCurrency, invoiceNumber: row.invoiceNumber }
-        : null;
-      const amount = line.weight > 0 ? parts[i]! : null;
-      // A billed shipment's real cost stays: the part is not posted over it.
-      const billed = await isBilled(line.shipmentId, companyId);
-      const write = !input.dryRun && amount !== null && (!existing || (overwrite.has(line.shipmentId) && !billed));
-      if (write) {
-        await this.upsertCost(line.shipmentId, companyId, code, {
-          realAmount: amount,
-          realCurrency: input.currency,
-          invoiceNumber: input.invoiceNumber.trim(),
-          ...(input.vendor?.trim() ? { vendor: input.vendor.trim() } : {}),
-        }, actorUserId, { replace: !!existing, supplierCustomerId, received: !!supplierCustomerId });
+    const vendor = input.vendor?.trim() ?? "";
+    const sharing = input.lines.filter((l) => l.weight > 0).map((l) => l.shipmentId);
+    const decide = async (): Promise<{ lines: CostSplitResultLine[]; elsewhere: NumberedLine[] }> => {
+      // The split's own lines (a part kept, filled or replaced) are no second booking: a part never adds to them.
+      const elsewhere = sameInvoiceLines(await supplierInvoiceRepository.linesOfNumber(companyId, input.invoiceNumber), { supplierCustomerId, vendor, creditNote: false }).filter(
+        (l) => l.postedFromLines || l.category !== code || !l.shipmentId || !sharing.includes(l.shipmentId),
+      );
+      const lines: CostSplitResultLine[] = [];
+      for (const [i, line] of input.lines.entries()) {
+        const row = await this.lineOfCode(line.shipmentId, companyId, code, input.invoiceNumber, supplierCustomerId);
+        // What the job bears by the line, not the price of one of its units.
+        const cost = (r: InvoiceCostRecord) => ({ realAmount: lineAmount(r.realAmount, r.realQty).toFixed(2), realCurrency: r.realCurrency, invoiceNumber: r.invoiceNumber });
+        const existing = row?.realAmount ? cost(row) : null;
+        const others = (await invoiceCostRepository.realCostsOfCategory(line.shipmentId, companyId, code)).filter((r) => r.id !== row?.id).map(cost);
+        const amount = line.weight > 0 ? parts[i]! : null;
+        // A second, different invoice for the charge never stands in for the first (owner's answer 23 Dec).
+        const beside = !!existing && !!row && onOtherInvoice(row, { invoiceNumber: input.invoiceNumber, supplierCustomerId });
+        // A billed shipment's real cost stays: the part never replaces it.
+        const billed = await isBilled(line.shipmentId, companyId);
+        const written = !input.dryRun && amount !== null && (!existing || beside || (overwrite.has(line.shipmentId) && !billed));
+        lines.push({ shipmentId: line.shipmentId, amount, existing, beside, others, written, billed, bookedElsewhere: elsewhere.length > 0 });
       }
-      result.push({ shipmentId: line.shipmentId, amount, existing, written: write, billed });
-    }
+      return { lines, elsewhere };
+    };
+    if (input.dryRun) return (await decide()).lines;
+
+    const actor = { companyID: companyId, userID: actorUserId };
+    const result = await truckingLinesRepository.withShipmentLock(companyId, sharing, async (tx) => {
+      // Under the locks: what a Trucking push or another post wrote meanwhile is seen.
+      await assertNotKeptByTrucking(companyId, sharing, code);
+      const { lines, elsewhere } = await decide();
+      const written = lines.filter((l) => l.written);
+      if (written.length && elsewhere.length && !input.allowRepeat) throw bookedAlready("Invoice", input.invoiceNumber.trim(), bookedWhere(elsewhere, sharing));
+      // One of the invoice's own parts stays while another is added: they would no longer come to the invoice's total.
+      const ownStays = lines.some((l) => !l.written && !l.beside && !!l.existing && !!invoiceNumberKey(l.existing.invoiceNumber));
+      const added = written.some((l) => !l.existing || l.beside);
+      if (ownStays && added && !input.allowRepeat) throw bookedAlready("Invoice", input.invoiceNumber.trim(), "one of these jobs");
+      const plans: CostPlan[] = [];
+      for (const l of written) {
+        const changes = buyingChanges({ realAmount: l.amount!, realCurrency: input.currency, invoiceNumber: input.invoiceNumber.trim(), ...(vendor ? { vendor } : {}) });
+        // Linked to its supplier and booked Received (Accounts Payable D6, D13).
+        if (supplierCustomerId) Object.assign(changes, { supplierCustomerId, received: true });
+        plans.push(await this.planCost(l.shipmentId, companyId, code, changes, l.billed, overwrite.has(l.shipmentId)));
+      }
+      // What Accounts Payable refuses for one part refuses them all, before any approval is taken back.
+      for (const p of plans) await supplierInvoiceService.beforeLineChange(actor, p.line, p.write, { checkOnly: true });
+      for (const p of plans) await supplierInvoiceService.beforeLineChange(actor, p.line, p.write);
+      for (const p of plans) await this.writeCost(companyId, p, tx);
+      return lines;
+    }, input.invoiceNumber);
+    const written = result.filter((l) => l.written).map((l) => l.shipmentId);
+    if (written.length) await supplierInvoiceService.afterLineWrite(actor, { shipmentIds: written }, "reading");
     return result;
   }
 
@@ -755,12 +830,18 @@ class InvoicingService {
     // a Trucking push can't slip in between.
     await kept();
     const key = (r: { shipmentId: string; category: string }) => `${r.shipmentId} ${r.category}`;
-    const earlier = new Set((await invoiceCostRepository.ofInvoiceNumber(companyId, shipmentIds, invoiceNumber)).map(key));
+    const earlier = new Set((await invoiceCostRepository.ofInvoiceNumber(companyId, shipmentIds, invoiceNumber)).filter((r) => isSameDocument(r, creditNote)).map(key));
     const repeatedRefusal = () => APIError.failedPrecondition(`${creditNote ? "Credit note" : "Invoice"} ${invoiceNumber} is already on one of these shipments under the same charge`);
-    // The same supplier's invoice of this number booked already on other jobs (Accounts Payable): maybe the same
-    // invoice read twice. Said like a repeat, and refused unless allowed.
+    // The same supplier's invoice of this number booked already anywhere else - on other jobs, a Master Job or under
+    // another charge, read, split or typed: maybe the same invoice twice. Said like a repeat, and refused unless allowed.
     const supplierKey = supplierKeyOf({ supplierCustomerId, haulierId: null, vendor: input.vendor ?? "" });
-    const bookedElsewhere = await supplierInvoiceRepository.bookedOnOtherJobs(companyId, supplierKey, invoiceNumberKey(invoiceNumber), shipmentIds);
+    const ownKeys = new Set(rows.map(key));
+    const elsewhere = async () =>
+      sameInvoiceLines(await supplierInvoiceRepository.linesOfNumber(companyId, invoiceNumber), { supplierCustomerId, vendor: input.vendor ?? "", creditNote }).filter(
+        (l) => !l.shipmentId || !ownKeys.has(key({ shipmentId: l.shipmentId, category: l.category })),
+      );
+    const bookedElsewhere = await elsewhere();
+    const elsewhereRefusal = (found: NumberedLine[]) => bookedAlready(creditNote ? "Credit note" : "Invoice", invoiceNumber, bookedWhere(found, shipmentIds));
     const answer = (ontoEstimate: boolean[]): InvoiceLinesRow[] =>
       rows.map((r, i) => ({
         shipmentId: r.shipmentId,
@@ -777,30 +858,34 @@ class InvoicingService {
     }
     if (earlier.size && rows.some((r) => earlier.has(key(r))) && !input.allowRepeat) throw repeatedRefusal();
     // Refused before Accounts Payable is touched, so a post that writes nothing takes no approval back.
-    if (bookedElsewhere.length && !input.allowRepeat) {
-      const jobs = bookedElsewhere.length === 1 ? "another job" : `${bookedElsewhere.length} other jobs`;
-      throw APIError.failedPrecondition(`${creditNote ? "Credit note" : "Invoice"} ${invoiceNumber} of this supplier is booked already on ${jobs}: see it on Finance → Accounts Payable`);
-    }
+    if (bookedElsewhere.length && !input.allowRepeat) throw elsewhereRefusal(bookedElsewhere);
     // Not onto a paid invoice, whatever is allowed; an approved one is approved again (D8, D11).
     await supplierInvoiceService.beforeLineChange(
       { companyID: companyId, userID: actorUserId },
       { supplierInvoiceId: null, shipmentId: shipmentIds[0] ?? "" },
       { invoiceNumber, vendor: input.vendor ?? "", supplierCustomerId },
+      { creditNote },
     );
+    // Both checked again under the locks: another post of the invoice may have been written meanwhile.
+    const check = async () => {
+      await kept();
+      const found = input.allowRepeat ? [] : await elsewhere();
+      if (found.length) throw elsewhereRefusal(found);
+    };
     // The repeat is checked again under the locks, where two posts of one invoice wait for each other.
     const written = await invoiceCostRepository.addInvoiceRows(
       companyId,
       invoiceNumber,
       rows.map((r) => ({ shipmentId: r.shipmentId, category: r.category, description: r.description, realAmount: r.amount, realCurrency: r.currency })),
-      { vendor: input.vendor?.trim() ?? "", fillEstimates: !creditNote, allowRepeat: input.allowRepeat === true, check: kept, supplierCustomerId, received: true },
+      { vendor: input.vendor?.trim() ?? "", fillEstimates: !creditNote, allowRepeat: input.allowRepeat === true, check, supplierCustomerId, received: true, creditNote },
     );
     if (written === "repeated") throw repeatedRefusal();
     // Booked on Accounts Payable (D6): the invoice record takes what was read of the document as a whole.
     await supplierInvoiceService.afterLineWrite({ companyID: companyId, userID: actorUserId }, { shipmentIds }, "reading");
-    const supplierInvoiceId = await supplierInvoiceRepository.idOf(companyId, supplierKey, invoiceNumberKey(invoiceNumber));
+    const supplierInvoiceId = await supplierInvoiceRepository.idOf(companyId, supplierKey, invoiceNumberKey(invoiceNumber), creditNote ? "credit_note" : "invoice");
     if (supplierInvoiceId) {
       try {
-        await supplierInvoiceRepository.fillFromReading(companyId, supplierInvoiceId, { ...read, kind: creditNote ? "credit_note" : "invoice" });
+        await supplierInvoiceRepository.fillFromReading(companyId, supplierInvoiceId, read);
       } catch (err) {
         log.warn(err, "the read invoice's details could not be kept on its record");
       }

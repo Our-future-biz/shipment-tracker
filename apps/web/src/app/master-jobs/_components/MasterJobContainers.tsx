@@ -263,6 +263,8 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
                       aria-label="Assigned shipments"
                       onKeyDown={tabOutOfList}
                       options={houseOptions}
+                      // Typed text finds the job number shown, not the id behind it.
+                      optionFilterProp="label"
                       onChange={(shipmentIds) => handleChange(i, { shipmentIds })}
                     />
                   </td>

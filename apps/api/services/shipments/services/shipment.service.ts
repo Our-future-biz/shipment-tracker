@@ -20,6 +20,8 @@ import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { cargoDimensionRepository } from "../repositories/cargoDimension.repository";
 import { commercialInvoiceRepository } from "../repositories/commercialInvoice.repository";
 import { carrierCodeOf } from "../lib/carriers";
+import { changedRefusal, changedSince, shipmentMrn, tidyText } from "../lib/writtenValues";
+import { linkedHouseData, syncedShipmentData } from "../lib/masterJobSync";
 import { EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf, ticksFromChanges, type TrackingSource } from "../lib/trackingEvents";
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
@@ -30,6 +32,7 @@ import { quoteLinksService } from "./quoteLinks.service";
 import { needsAttentionService } from "./needsAttention.service";
 import type { NamingShipment, ShipmentListFilters } from "../repositories/shipment.repository";
 import type { NewShipmentRecord, ShipmentRecord } from "../schemas/shipment.schema";
+import type { MasterJobRecord } from "../schemas/masterJob.schema";
 import type { ContainerRecord } from "../schemas/container.schema";
 import type { CargoItemRecord } from "../schemas/cargoItem.schema";
 import type { CargoDimensionRecord } from "../schemas/cargoDimension.schema";
@@ -59,7 +62,6 @@ import type {
 } from "../interfaces/interfaces";
 import { mainSearchNumber } from "../../../lib/mainSearch";
 import { iso } from "../../../lib/db/serialize";
-import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { billOfLadingKey } from "../../../lib/billOfLading";
 import { deliverShipmentPushes, oweBillingFollow, oweJobNumberPush, owePushes } from "./shipmentPush.service";
 import { assertNoTruckingHold } from "./truckingHold.service";
@@ -69,8 +71,7 @@ import { publicFields } from "../lib/rows";
 import { bookedDimensionsFromQuote } from "../lib/bookedDimensions";
 import { jobPortText } from "../lib/jobPorts";
 import { changesTaxDate } from "../lib/taxDate";
-import { masterJobNumberFor } from "../lib/masterJobNumber";
-import { houseLoadTypeProblem, houseModeProblem, reviveModeProblem } from "../lib/masterJobKind";
+import { houseLoadTypeProblem, houseModeProblem, linkKindProblem, linkModeProblem, reviveModeProblem } from "../lib/masterJobKind";
 import { customsOfficeForProcedure, customsOfficeLockRefusal, customsOfficeRefusal } from "../lib/customsOffice";
 import {
   approvedByLockRefusal,
@@ -184,6 +185,8 @@ interface FromQuote {
   allowSecondShipment?: boolean;
   /** The House B/L a document reading creates the shipment for: each House B/L once (createForHouseBol). */
   fromHouseBol?: string;
+  /** The values were read off a document: a blank one is not written, and each read one gets its line in the history. */
+  fromReading?: boolean;
 }
 
 /**
@@ -274,6 +277,13 @@ export interface ReleaseExtras {
    * controller picks its extras by name.
    */
   keepCargoOfRemovedContainers?: boolean;
+  /**
+   * The values the user saw in the fields the write sends: field to value, "" for an empty one. Checked in the write
+   * turn: one that holds another value by now refuses the write (code aborted, details { changed }), nothing stored.
+   */
+  expected?: Record<string, string>;
+  /** The values were read off a document: a blank one is not written, so it never clears what is stored. */
+  fromReading?: boolean;
 }
 
 // The most open jobs of a customer one answer lists (Accounts Receivable's work not yet invoiced).
@@ -541,7 +551,11 @@ const DATE_FIELDS = new Set([
   "telexReleaseReceivedDate",
   "deliveryOrderDate",
 ]);
+/** "2027-04-05", a time after it or not; " BC" is how the database gives back a year mistyped before Christ, sent on unchanged. */
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?( BC)?$/;
 const MONEY_FIELDS = new Set(["selling", "buying"]);
+// What a new shipment starts with, whatever a document says: no line of a reading's history (recordReading).
+const START_FIELDS = new Set(["personInCharge", "holidayCover", "department", "shipmentsDate", "customsStatus", "carrierCode", "createdBy", "jobNumberFinal", "masterJobId", "cancelReason"]);
 // How many quotes one request may ask the shipments of: a page of the Quotes list at most.
 const MAX_QUOTE_REFERENCES = 200;
 // The most quote references a job number filter finds: a few letters of a job number match many shipments.
@@ -561,6 +575,11 @@ function sanitizeTypedFields<T extends BlankablePriority>(
   // Total Weight, Total Volume and the Commercial Invoice Value: blank is none, any other text a number.
   const badNumber = numberFieldsRefusal(out);
   if (badNumber) throw APIError.invalidArgument(badNumber);
+  for (const key of DATE_FIELDS) {
+    const day = out[key];
+    // Any other form ("05.04.2027") the database would read its own way, day and month swapped.
+    if (typeof day === "string" && day.trim() && !(key in BL_DATES) && !(ISO_DAY.test(day.trim()) && isRealYmd(day.trim().slice(0, 10)))) throw APIError.invalidArgument(`"${day}" is not a date as YYYY-MM-DD`);
+  }
   for (const key of Object.keys(out)) {
     if (out[key] !== "") continue;
     if (DATE_FIELDS.has(key)) out[key] = null;
@@ -626,6 +645,14 @@ function assertCancelReason(data: Record<string, unknown>, existing?: Pick<Shipm
 function cancelLineOfNew(data: { status?: string | null; cancelReason?: string | null }, creatorUserId: string | undefined): { userId: string; reason: string } | null {
   const cancelled = (data.status ?? "").trim() === CANCELLED_STATUS;
   return cancelled && creatorUserId && data.cancelReason ? { userId: creatorUserId, reason: data.cancelReason } : null;
+}
+
+/** The MRN as it is stored, in the form customs issues it (lib/writtenValues shipmentMrn). `existing`: the job as it is. */
+function assertMrn(data: { mrn?: string | null }, existing?: Pick<ShipmentRecord, "mrn">): void {
+  if (typeof data.mrn !== "string") return;
+  const mrn = shipmentMrn(data.mrn, existing?.mrn ?? "");
+  if ("refusal" in mrn) throw APIError.invalidArgument(mrn.refusal);
+  data.mrn = mrn.value;
 }
 
 /** A classified document of a shipment and its customs review ("" | approved | declined). */
@@ -1468,9 +1495,11 @@ class ShipmentService {
     creatorUserId?: string,
     { allowUnfinishedQuote = false, creatorRole }: { allowUnfinishedQuote?: boolean; creatorRole?: string } = {},
   ): Promise<CreatedShipment> {
-    const { containers, cargoItems, cargoDimensions: sentDimensions, commercialInvoices, fromQuoteNumber, allowSecondShipment, fromHouseBol, ...rest } = data;
+    const { containers, cargoItems, cargoDimensions: sentDimensions, commercialInvoices, fromQuoteNumber, allowSecondShipment, fromHouseBol, fromReading = false, masterJobId, ...sent } = data;
+    const rest = tidyText(sent, {}, fromReading);
     const houseBol = (fromHouseBol ?? "").trim();
     if (houseBol && fromQuoteNumber?.trim()) throw APIError.invalidArgument("A shipment is created from a quote or from a House B/L, not from both");
+    if (masterJobId && fromQuoteNumber?.trim()) throw APIError.invalidArgument("A shipment created from a quote is put on a master job afterwards");
     if (houseBol && !billOfLadingKey(houseBol)) throw APIError.invalidArgument("The House B/L number has no letters or digits");
     // The reading's House B/L is the shipment's House BoL Number from the start: the check below finds it.
     if (houseBol) rest.houseBolNumber = houseBol;
@@ -1486,6 +1515,12 @@ class ShipmentService {
     shipmentData.carrierCode = carrierCodeOf(shipmentData.shippingLine);
     assertCancelReason(shipmentData);
     assertBlDates(shipmentData);
+    assertMrn(shipmentData);
+    // Made on a master job: it takes its values, as a shipment linked to it does.
+    const masterJob = masterJobId ? await this.masterJobForNew(masterJobId, companyId, shipmentData) : null;
+    const fromMasterJob = masterJob ? linkedHouseData(syncedShipmentData(masterJob), shipmentData) : {};
+    const read = fromReading ? { ...shipmentData } : null;
+    if (masterJob) Object.assign(shipmentData, fromMasterJob, { masterJobId: masterJob.id, carrierCode: carrierCodeOf(masterJob.shippingLine || shipmentData.shippingLine) });
     const users = creatorRole === "superadmin" && creatorUserId ? withSuperadmin(usersOnce(), creatorUserId) : usersOnce();
     await checkPeople(shipmentData, users);
     await linkUsers(shipmentData, users);
@@ -1501,7 +1536,10 @@ class ShipmentService {
     // Created booked (a copy, a reading), its reference goes out with the booking: final from the start (mock council R13).
     if ((shipmentData.bookingNumber ?? "").trim()) (shipmentData as { jobNumberFinal?: boolean }).jobNumberFinal = true;
     // The starting status belongs to the shipment's Trade Direction.
-    const directionStatus = statusForDirection(shipmentData.status ?? "", shipmentData.tradeDirection ?? "");
+    // One created with none starts where its direction does, as when the direction is set later (update).
+    const directionStatus = (shipmentData.status ?? "").trim()
+      ? statusForDirection(shipmentData.status, shipmentData.tradeDirection)
+      : startingStatusFor(shipmentData.tradeDirection);
     if (directionStatus) shipmentData.status = directionStatus;
     const stored: Record<string, unknown> = shipmentData;
     normalizeCustomsPriority(stored, (key) => stored[key] as string);
@@ -1567,9 +1605,17 @@ class ShipmentService {
     // with its customer, what Invoicing owes it: billing in the customer's default currency (sent after the commit).
     let billingOwed = false;
     const alongside =
-      hasDetailRows(rows) || cancelLine || shipmentData.customerId
+      hasDetailRows(rows) || cancelLine || shipmentData.customerId || masterJob || read
         ? async (tx: Tx, created: ShipmentRecord) => {
+            // The master job as its values were taken: changed or deleted meanwhile, nothing is created.
+            if (masterJob) {
+              const now = await masterJobRepository.lockLive(tx, masterJob.id, companyId);
+              if (!now || now.updatedAt.getTime() !== masterJob.updatedAt.getTime()) {
+                throw APIError.aborted(`${masterJob.mczNumber} was ${now ? "changed" : "deleted"} meanwhile, so the shipment was not created: ${now ? "try again" : "choose another master job"}`);
+              }
+            }
             if (hasDetailRows(rows)) await this.writeDetailRows(tx, created.id, companyId, rows);
+            if (read && creatorUserId) await this.recordReading(tx, created, read, fromMasterJob, creatorUserId, hasDetailRows(rows));
             if (cancelLine) await this.recordCancelLine(companyId, created.id, cancelLine, tx);
             billingOwed = await oweBillingFollow(tx, { companyId, shipmentId: created.id, userId: creatorUserId ?? "", role: creatorRole }, null, created.customerId);
           }
@@ -1592,6 +1638,38 @@ class ShipmentService {
     // A quote number typed as Sales Number links that quote to the shipment, without marking it Won.
     await this.tellQuote(companyId, salesNumber);
     return { shipment: (await this.getById(shipment.id, companyId))! };
+  }
+
+  // The master job a new shipment is made on, held to the rules of linking one (masterJob.service assertKindFits):
+  // its filling and its freight mode. Asked before the shipment exists, so a refusal uses no job number.
+  private async masterJobForNew(masterJobId: string, companyId: string, shipment: Pick<NewShipmentData, "loadType" | "freightMode" | "status">): Promise<MasterJobRecord> {
+    const masterJob = isUuid(masterJobId) ? await masterJobRepository.getByIdForCompany(masterJobId, companyId) : null;
+    if (!masterJob) throw APIError.notFound("Master job not found");
+    const houses = await shipmentRepository.findByMasterJobId(masterJob.id, companyId);
+    const made = [{ jobNumber: "The new shipment", loadType: shipment.loadType ?? "", freightMode: shipment.freightMode ?? "", status: shipment.status ?? "" }];
+    const problem = linkKindProblem(masterJob, houses, made) ?? linkModeProblem(masterJob, houses, made);
+    if (problem) throw APIError.failedPrecondition(problem);
+    return masterJob;
+  }
+
+  // A shipment made from a document has the history and the tracking facts an edit writing the read values
+  // would leave: a line for each value read (and each one its master job gave it), its rows, and an ATD,
+  // ATA or MRN as the fact it is. What every new shipment starts with is not told.
+  private async recordReading(tx: Tx, created: ShipmentRecord, read: Record<string, unknown>, fromMasterJob: Record<string, unknown>, userId: string, withRows: boolean): Promise<void> {
+    const { id: shipmentId, companyId } = created;
+    const audit = (field: string, oldValue: string | null, newValue: string) => shipmentAuditRepository.create({ companyId, shipmentId, userId, field, oldValue, newValue }, tx);
+    const stored = created as unknown as Record<string, unknown>;
+    const told = [...new Set([...Object.keys(read), ...Object.keys(fromMasterJob), "status"])].filter((key) => !START_FIELDS.has(key) && !USER_ID_COLUMNS.has(key) && stored[key] != null && stored[key] !== "");
+    for (const key of told) await audit(key, DATE_FIELDS.has(key) ? null : "", String(stored[key]));
+    if (withRows) {
+      const none: DetailRowLists = { containers: [], cargoItems: [], cargoDimensions: [], commercialInvoices: [] };
+      for (const change of detailRowChanges(none, await this.detailRowLists(tx, shipmentId, companyId))) await audit(change.field, change.oldValue, change.newValue);
+    }
+    // What came from the master job is its fact, the rest the reader's (as the two writes of an edit and a link).
+    const blank = { ...stored, ...Object.fromEntries(told.map((key) => [key, ""])) } as unknown as ShipmentRecord;
+    const of = (keys: string[]) => Object.fromEntries(keys.filter((key) => told.includes(key)).map((key) => [key, stored[key]])) as Partial<NewShipmentRecord>;
+    await this.writeTrackingFacts(tx, blank, of(Object.keys(read).filter((key) => !(key in fromMasterJob))), userId, true);
+    if (Object.keys(fromMasterJob).length > 0) await this.writeTrackingFacts(tx, blank, of(Object.keys(fromMasterJob)), userId, false, "master_job");
   }
 
   // The CZ job number the next shipment of this company would get (a per-company sequence over
@@ -1628,7 +1706,7 @@ class ShipmentService {
   async update(
     id: string,
     companyId: string,
-    data: ShipmentUpdateData,
+    sent: ShipmentUpdateData,
     userId: string,
     role?: string,
     origin?: TrackingSource,
@@ -1637,6 +1715,7 @@ class ShipmentService {
   ): Promise<ShipmentItem> {
     const existing = await shipmentRepository.getByIdForCompany(id, companyId);
     if (!existing) throw APIError.notFound("Shipment not found");
+    const data = tidyText(sent, existing, extras.fromReading);
     const locked = role === undefined ? null : (customsOfficeLockRefusal(existing, data, role) ?? creditCheckLockRefusal(existing, data, role) ?? approvedByLockRefusal(existing, data, role));
     if (locked) throw APIError.permissionDenied(locked);
     const badOffice = customsOfficeRefusal(data.customsOffice, existing.customsOffice);
@@ -1664,6 +1743,7 @@ class ShipmentService {
     // Invoiced while an invoice is open (lib/shipmentEditRule).
     if (role !== undefined && !isDetailsManager(role)) await this.assertInvoicedJobRules(id, role, existing, shipmentData);
     assertBlDates(shipmentData, existing);
+    assertMrn(shipmentData, existing);
     await this.assertLoadTypeFitsMasterJob(existing, shipmentData);
     await this.assertModeFitsMasterJob(existing, shipmentData);
     // Only the warehouse writes the two dates, at its gate (its outbox is an app write, no role): a person's change is refused.
@@ -1819,6 +1899,16 @@ class ShipmentService {
         const current = await shipmentRepository.getInTurn(tx, id, companyId);
         if (!current) throw APIError.notFound("Shipment not found");
         stillHolds(current);
+      }
+      // A value the user saw (a document's review) and somebody changed since: refused, not written over it.
+      if (extras.expected) {
+        const current = await shipmentRepository.getInTurn(tx, id, companyId);
+        if (!current) throw APIError.notFound("Shipment not found");
+        const rows = await this.detailRowLists(tx, id, companyId);
+        const shown: Record<string, unknown> = enrich(current, rows.containers, rows.cargoItems, rows.cargoDimensions, rows.commercialInvoices);
+        const shownAs = (field: string, value: string) => (field === "pol" || field === "pod" ? jobPortText(value, current) : value);
+        const changed = changedSince(extras.expected, { ...data, ...shipmentData }, shown, shownAs);
+        if (changed.length > 0) throw APIError.aborted(changedRefusal(existing.jobNumber)).withDetails({ changed });
       }
       // The gate's day goes only over an empty day or one the gate wrote itself: a person's day set meanwhile stays
       // (the rest of the write - the plate - still goes). Checked here, under the shipment's write lock.
@@ -2589,23 +2679,14 @@ class ShipmentService {
     if (problem) throw APIError.failedPrecondition(problem);
   }
 
-  async linkMasterJob(shipmentId: string, companyId: string, mczNumber: string, userId?: string): Promise<ShipmentRecord | null> {
-    let masterJob = await masterJobRepository.findByMczNumber(mczNumber, companyId);
-    if (!masterJob) {
-      // A master job made by linking to a number typed in records who made it. It has no Load Type
-      // yet, so its reference has no letters (lib/masterJobNumber), whatever was typed. ("Create new"
-      // in the Master Job dialog creates the job first, under the next free number, then links.)
-      const createdBy = userId ? await this.actorOf(userId) : "";
-      try {
-        masterJob = await masterJobRepository.createForCompany(companyId, { mczNumber: masterJobNumberFor(mczNumber, null), createdBy });
-      } catch (err) {
-        // Another link to the same new number at the same moment created it first: this one joins it.
-        if (!(isUniqueViolation(err) && constraintOf(err) === "master_job_company_mcz_unique")) throw err;
-        masterJob = await masterJobRepository.findByMczNumber(mczNumber, companyId);
-        if (!masterJob) throw err;
-      }
-    }
-    return shipmentRepository.updateForCompany(shipmentId, companyId, { masterJobId: masterJob.id });
+  /** Puts the shipment on the master job with this number. One deleted meanwhile is refused, not made anew without its details. */
+  async linkMasterJob(shipmentId: string, companyId: string, mczNumber: string): Promise<ShipmentRecord | null> {
+    const gone = `${mczNumber} was not found, it may have been deleted meanwhile: choose another master job`;
+    const masterJob = await masterJobRepository.findByMczNumber(mczNumber, companyId);
+    if (!masterJob) throw APIError.notFound(gone);
+    const linked = await shipmentRepository.putOnMasterJob(shipmentId, companyId, masterJob.id);
+    if (linked === "gone") throw APIError.aborted(gone);
+    return linked;
   }
 
   async unlinkMasterJob(shipmentId: string, companyId: string): Promise<ShipmentRecord | null> {

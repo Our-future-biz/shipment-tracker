@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { invoiceLineProblem, invoiceNumberKey, invoiceRows, invoiceRowsProblem, onMasterJob, ontoEstimates, type InvoiceHouse, type InvoicePostLine } from "../lib/invoiceLines";
+import { invoiceLineProblem, invoiceNumberKey, invoiceRows, invoiceRowsProblem, isCreditNoteRow, isSameDocument, onMasterJob, ontoEstimates, type InvoiceHouse, type InvoicePostLine } from "../lib/invoiceLines";
 
 const A = "aaaaaaaa-0000-4000-8000-000000000001";
 const B = "aaaaaaaa-0000-4000-8000-000000000002";
@@ -102,8 +102,20 @@ describe("a credit note's rows", () => {
     expect(credit([line({ amount: "-100.00" }), line({ amount: "10.00", shipmentId: B })])).toMatch(/deducts/);
     expect(credit([line({ amount: "-100.00" }), line({ amount: "5.00", currency: "EUR" })])).toMatch(/deducts/);
     expect(credit([line({ amount: "100.00" })])).toMatch(/deducts/);
-    // An invoice may add and take off as it likes.
-    expect(invoiceRowsProblem(invoiceRows([line({ amount: "-100.00" }), line({ amount: "10.00", shipmentId: B })]))).toBeNull();
+    // An invoice may add and take off, while it comes to a cost in all.
+    expect(invoiceRowsProblem(invoiceRows([line({ amount: "-10.00" }), line({ amount: "100.00", shipmentId: B })]))).toBeNull();
+    expect(invoiceRowsProblem(invoiceRows([line({ amount: "-100.00" }), line({ amount: "10.00", shipmentId: B })]))).toMatch(/comes to -90\.00 USD, so it is a credit note/);
+    expect(invoiceRowsProblem(invoiceRows([line({ amount: "-10.00" }), line({ amount: "100.00", currency: "EUR" })]))).toBeNull();
+  });
+
+  it("are told from an invoice's own deduction, and from the invoice of their number", () => {
+    const stored = (lines: InvoicePostLine[], creditNote: boolean) => invoiceRows(lines, { creditNote }).map((r) => ({ realAmount: r.amount, description: r.description, postedFromLines: true }))[0]!;
+    const credit = stored([line({ item: "OCEAN FREIGHT", amount: "-100.00" })], true);
+    const deduction = stored([line({ item: "Credit note for May", amount: "-10.00" })], false);
+    expect(deduction.description).toBe("Deduction: Credit note for May");
+    expect([isCreditNoteRow(credit), isCreditNoteRow(deduction)]).toEqual([true, false]);
+    expect([isSameDocument(credit, true), isSameDocument(credit, false)]).toEqual([true, false]);
+    expect(isSameDocument({ realAmount: "100.00", description: "", postedFromLines: true }, true)).toBe(false);
   });
 });
 
@@ -153,10 +165,10 @@ describe("a master job's invoice", () => {
     expect(placed([line({ shipmentId: OTHER, chosen: true })])).toEqual({ problem: expect.stringContaining("not on this master job") });
   });
 
-  it("posts nothing to a cancelled shipment, by its B/L, by hand or in a split", () => {
-    expect(placed([line({ shipmentId: C, bl: "GLSL26069999" })])).toEqual({ problem: expect.stringContaining("CZ00000003 is cancelled") });
-    expect(placed([line({ shipmentId: C, chosen: true })])).toEqual({ problem: expect.stringContaining("cancelled") });
-    expect(placed([line({ shipmentId: undefined, split: [{ shipmentId: A, weight: 1 }, { shipmentId: C, weight: 1 }] })], "wm")).toEqual({ problem: expect.stringContaining("cancelled") });
+  it("goes to a cancelled shipment too, by its B/L, by hand or in a split: the page warns", () => {
+    expect(placed([line({ shipmentId: C, bl: "GLSL26069999" })])).not.toHaveProperty("problem");
+    expect(placed([line({ shipmentId: C, chosen: true })])).not.toHaveProperty("problem");
+    expect(placed([line({ shipmentId: undefined, split: [{ shipmentId: A, weight: 1 }, { shipmentId: C, weight: 1 }] })], "wm")).not.toHaveProperty("problem");
   });
 
   it("weighs a shared line by the master job's own W/M, not the browser's", () => {

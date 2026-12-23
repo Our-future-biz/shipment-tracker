@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const repo = vi.hoisted(() => ({
   listByMasterJobId: vi.fn(),
   getForMasterJob: vi.fn(),
-  createForCompany: vi.fn(),
+  addToLive: vi.fn(),
   softDeleteForCompany: vi.fn(),
 }));
 const masterJobs = vi.hoisted(() => ({ getByIdForCompany: vi.fn() }));
@@ -56,7 +56,7 @@ beforeEach(() => {
   masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ });
   repo.listByMasterJobId.mockResolvedValue([row(), row({ id: "other", uploadedById: null })]);
   repo.getForMasterJob.mockResolvedValue(row());
-  repo.createForCompany.mockImplementation(async (_c: string, data: Record<string, unknown>) => row(data));
+  repo.addToLive.mockImplementation(async (_c: string, data: Record<string, unknown>) => row(data));
   repo.softDeleteForCompany.mockResolvedValue(row());
   bucket.upload.mockResolvedValue(undefined);
   bucket.remove.mockResolvedValue(undefined);
@@ -103,7 +103,7 @@ describe("adding a document", () => {
     expect(key).toMatch(new RegExp(`^${MJ}/[0-9a-f-]{36}$`));
     expect(Buffer.from(bytes as Buffer).toString()).toBe("%PDF");
     expect(options).toEqual({ contentType: "application/pdf" });
-    expect(repo.createForCompany).toHaveBeenCalledWith("c1", {
+    expect(repo.addToLive).toHaveBeenCalledWith("c1", {
       masterJobId: MJ,
       fileName: "MBL.pdf",
       fileSize: 4,
@@ -125,7 +125,7 @@ describe("adding a document", () => {
   });
 
   it("takes the stored bytes away again when the record can't be written", async () => {
-    repo.createForCompany.mockRejectedValueOnce(new Error("db down"));
+    repo.addToLive.mockRejectedValueOnce(new Error("db down"));
     await expect(
       masterJobDocumentService.create(MJ, "c1", { fileName: "x.pdf", fileType: "", contentBase64: PDF, documentType: "Other" }, "u1"),
     ).rejects.toThrow("db down");

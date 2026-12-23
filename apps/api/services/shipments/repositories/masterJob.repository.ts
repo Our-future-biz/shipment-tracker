@@ -1,8 +1,11 @@
 import { and, asc, between, count, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
-import { TenantRepository } from "../../../lib/db/repository";
-import { db } from "../db/db";
+import { TenantRepository, updatable } from "../../../lib/db/repository";
+import { db, type Tx } from "../db/db";
 import { masterJobTable, type MasterJobRecord, type NewMasterJobRecord } from "../schemas/masterJob.schema";
+import { masterJobDocumentTable } from "../schemas/masterJobDocument.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
+import { coLoadingSailingTable } from "../schemas/coLoadingSailing.schema";
+import { coLoadingBoxCostChangeTable } from "../schemas/coLoadingBoxCost.schema";
 import { MASTER_JOB_LETTERS_PATTERN, masterJobNumberFor, masterJobNumberForms } from "../lib/masterJobNumber";
 import { shipmentRefCounterRepository } from "./shipmentRefCounter.repository";
 import { masterJobContainerTable } from "../schemas/masterJobContainer.schema";
@@ -42,6 +45,9 @@ const sameMczNumber = (word: string): SQL | undefined => {
   return digits === undefined ? undefined : sql`substring(${masterJobTable.mczNumber} from '^MCZ[A-Z]*([0-9]+)$') LIKE ${`${digits}%`}`;
 };
 
+/** What a new master job starts with, its own identity apart. */
+type StartingValues = Omit<Partial<NewMasterJobRecord>, "id" | "companyId" | "mczNumber" | "createdBy">;
+
 class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
   constructor() {
     super(db, masterJobTable, "master_job");
@@ -64,7 +70,7 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
   async createWithMczNumber(
     companyId: string,
     createdBy = "",
-    values: Omit<Partial<NewMasterJobRecord>, "id" | "companyId" | "mczNumber" | "createdBy"> = {},
+    values: StartingValues = {},
   ): Promise<MasterJobRecord> {
     return this.db.transaction(async (tx) => {
       const mczNumber = masterJobNumberFor(await shipmentRefCounterRepository.allocate(tx, companyId, "MCZ"), values.loadType);
@@ -91,9 +97,14 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
    * live master job with that Master B/L (compared by billOfLadingKey; the oldest) when there is
    * one, else a new one under the next MCZ number, holding the Master B/L. Check and insert are one
    * transaction under an advisory lock on the B/L, so two readings of one pre-alert at the same
-   * moment make one master job.
+   * moment make one master job. `values`: what a new one starts with; the one found is left as it is.
    */
-  async findOrCreateForMasterBol(companyId: string, masterBol: string, createdBy = ""): Promise<{ row: MasterJobRecord; reused: boolean }> {
+  async findOrCreateForMasterBol(
+    companyId: string,
+    masterBol: string,
+    createdBy = "",
+    values: StartingValues = {},
+  ): Promise<{ row: MasterJobRecord; reused: boolean }> {
     const key = billOfLadingKey(masterBol);
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`master-job-mbl:${companyId}:${key}`}))`);
@@ -103,9 +114,67 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
         .where(and(eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt), sql`${MASTER_BOL_KEY} = ${key}`))
         .orderBy(asc(masterJobTable.createdAt), asc(masterJobTable.id));
       if (found) return { row: found, reused: true };
-      const mczNumber = await shipmentRefCounterRepository.allocate(tx, companyId, "MCZ");
-      const [created] = await tx.insert(masterJobTable).values({ companyId, mczNumber, createdBy, masterBolNumber: masterBol.trim() }).returning();
+      const mczNumber = masterJobNumberFor(await shipmentRefCounterRepository.allocate(tx, companyId, "MCZ"), values.loadType);
+      const [created] = await tx.insert(masterJobTable).values({ ...values, companyId, mczNumber, createdBy, masterBolNumber: masterBol.trim() }).returning();
       return { row: created!, reused: false };
+    });
+  }
+
+  /** The live master job, held as it is until `tx` ends: neither changed nor deleted meanwhile. Null when there is none. */
+  async lockLive(tx: Tx, id: string, companyId: string): Promise<MasterJobRecord | null> {
+    const [row] = await tx
+      .select()
+      .from(masterJobTable)
+      .where(and(eq(masterJobTable.id, id), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
+      .for("share");
+    return row ?? null;
+  }
+
+  /** Writes the master job after `judge` saw it as it is now, under its lock; it throws to refuse the write. Null when there is none. */
+  async updateJudged(id: string, companyId: string, data: Partial<NewMasterJobRecord>, judge: (now: MasterJobRecord) => void): Promise<MasterJobRecord | null> {
+    return this.db.transaction(async (tx) => {
+      const live = and(eq(masterJobTable.id, id), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt));
+      const [now] = await tx.select().from(masterJobTable).where(live).for("update");
+      if (!now) return null;
+      judge(now);
+      const [row] = await tx.update(masterJobTable).set({ ...updatable(data), updatedAt: new Date() }).where(live).returning();
+      return row ?? null;
+    });
+  }
+
+  /**
+   * Deletes (as everywhere, by its deletedAt) the master job while nothing hangs on it: no live shipment and no
+   * document, counted under its lock - a shipment or a document being put on it (shipmentRepository.putOnMasterJob,
+   * a create on it) waits for the answer. The Co-Loading sailing it was the Master Job of then has none, recorded in
+   * the sailing's changes as `by`'s. What it still has otherwise, or that it was `changed` since `unchangedSince` (its
+   * updatedAt as seen); null when there is no such master job.
+   */
+  async deleteEmpty(id: string, companyId: string, by: { id: string; name: string }, unchangedSince?: string): Promise<{ deleted: boolean; changed?: boolean; shipments: number; documents: number } | null> {
+    return this.db.transaction(async (tx) => {
+      const live = and(eq(masterJobTable.id, id), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt));
+      const [found] = await tx.select({ updatedAt: masterJobTable.updatedAt, mczNumber: masterJobTable.mczNumber }).from(masterJobTable).where(live).for("update");
+      if (!found) return null;
+      if (unchangedSince && found.updatedAt.getTime() !== Date.parse(unchangedSince)) return { deleted: false, changed: true, shipments: 0, documents: 0 };
+      const [ships] = await tx
+        .select({ n: count() })
+        .from(shipmentTable)
+        .where(and(eq(shipmentTable.companyId, companyId), eq(shipmentTable.masterJobId, id), isNull(shipmentTable.deletedAt)));
+      const [docs] = await tx
+        .select({ n: count() })
+        .from(masterJobDocumentTable)
+        .where(and(eq(masterJobDocumentTable.companyId, companyId), eq(masterJobDocumentTable.masterJobId, id), isNull(masterJobDocumentTable.deletedAt)));
+      const held = { shipments: Number(ships!.n), documents: Number(docs!.n) };
+      if (held.shipments > 0 || held.documents > 0) return { deleted: false, ...held };
+      await tx.update(masterJobTable).set({ deletedAt: new Date(), updatedAt: new Date() }).where(live);
+      const sailings = await tx
+        .update(coLoadingSailingTable)
+        .set({ masterJobId: null, updatedAt: new Date() })
+        .where(and(eq(coLoadingSailingTable.companyId, companyId), eq(coLoadingSailingTable.masterJobId, id)))
+        .returning({ id: coLoadingSailingTable.id });
+      for (const s of sailings) {
+        await tx.insert(coLoadingBoxCostChangeTable).values({ companyId, sailingId: s.id, containerNo: 0, kind: "master_job", oldNote: found.mczNumber, newNote: "", changedById: by.id, changedByName: by.name });
+      }
+      return { deleted: true, ...held };
     });
   }
 

@@ -4,8 +4,8 @@ import { useState } from "react";
 import { Alert, Button, Checkbox, Input } from "antd";
 import { AppModal } from "@/components/AppModal";
 import type { ShipmentItem } from "@/hooks/useShipments";
-import { readTrackingNotice, useTrackingActions, type TrackingReadFact, type TrackingReadingPreview } from "@/hooks/useShipmentTracking";
-import { apiErrorMessage } from "@/lib/api";
+import { noticeAsNow, readTrackingNotice, useTrackingActions, type ReadNotice, type TrackingReadFact } from "@/hooks/useShipmentTracking";
+import { apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import { fileToBase64, formatFileSize } from "@/lib/files";
 import { BTN_GHOST, BTN_SM, EMPTY_STATE, HINT, LABEL_TEXT, LINK } from "@/styles/ui";
@@ -16,6 +16,8 @@ const MAX_TEXT = 6000;
 /** The server reads no shorter message (extractText: MinLen<10>). */
 const MIN_TEXT = 10;
 const ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp";
+
+const dayKey = (change: { day: string; replaces: string }) => `${change.day} ${change.replaces}`;
 
 const canKeep = (fact: TrackingReadFact) => !fact.alreadyKept && !fact.refusal;
 
@@ -28,23 +30,26 @@ export function ReadNoticeModal({ shipment, onClose }: { shipment: ShipmentItem;
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [reading, setReading] = useState(false);
-  const [read, setRead] = useState<TrackingReadingPreview | null>(null);
+  const [read, setRead] = useState<ReadNotice | null>(null);
   const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
   const [keepVessel, setKeepVessel] = useState(false);
-  const [keepLastFree, setKeepLastFree] = useState(false);
+  const [keepLastFree, setKeepLastFree] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+
+  const show = (preview: ReadNotice) => {
+    setRead(preview);
+    // The notice of another job is looked at first, not kept by a click.
+    setTicked(preview.otherShipment ? new Set() : new Set(preview.facts.flatMap((f, i) => (canKeep(f) ? [i] : []))));
+    setKeepVessel(!preview.otherShipment && !!preview.vesselChange);
+    setKeepLastFree(new Set(preview.otherShipment ? [] : preview.lastFreeDayChanges.map(dayKey)));
+  };
 
   const startReading = async () => {
     setError(null);
     setReading(true);
     try {
       const source = file ? { fileBase64: await fileToBase64(file), fileName: file.name } : { text: text.trim() };
-      const preview = await readTrackingNotice(shipment.id, source);
-      setRead(preview);
-      // The notice of another job is looked at first, not kept by a click.
-      setTicked(preview.otherShipment ? new Set() : new Set(preview.facts.flatMap((f, i) => (canKeep(f) ? [i] : []))));
-      setKeepVessel(!preview.otherShipment && !!preview.vesselChange);
-      setKeepLastFree(!preview.otherShipment && !!preview.lastFreeDayChange);
+      show(await readTrackingNotice(shipment.id, source));
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {
@@ -60,11 +65,13 @@ export function ReadNoticeModal({ shipment, onClose }: { shipment: ShipmentItem;
         facts: read.facts.filter((_, i) => ticked.has(i)),
         file: file ? { fileName: file.name, fileType: file.type, contentBase64: await fileToBase64(file) } : undefined,
         vesselChange: keepVessel && read.vesselChange ? read.vesselChange : undefined,
-        lastFreeDay: keepLastFree && read.lastFreeDayChange ? { day: read.lastFreeDayChange.day, containerIds: read.lastFreeDayChange.containerIds } : undefined,
+        lastFreeDays: read.lastFreeDayChanges.filter((c) => keepLastFree.has(dayKey(c))).map(({ day, containerIds, replaces }) => ({ day, containerIds, replaces })),
       });
       onClose();
     } catch (err) {
       setError(apiErrorMessage(err));
+      // A colleague changed the job meanwhile: what the notice would replace is shown as it is now.
+      if (isAPIError(err) && err.code === ErrCode.Aborted) await noticeAsNow(shipment.id, read).then(show, () => {});
     }
   };
 
@@ -76,7 +83,7 @@ export function ReadNoticeModal({ shipment, onClose }: { shipment: ShipmentItem;
       return next;
     });
 
-  const kept = ticked.size + (keepVessel ? 1 : 0) + (keepLastFree ? 1 : 0);
+  const kept = ticked.size + (keepVessel ? 1 : 0) + keepLastFree.size;
   const footer = read ? (
     <div className="flex justify-between gap-2">
       <Button onClick={() => setRead(null)}>Read another</Button>
@@ -100,6 +107,7 @@ export function ReadNoticeModal({ shipment, onClose }: { shipment: ShipmentItem;
     <AppModal open onClose={onClose} title="Read a notice" subtitle={shipment.jobNumber ?? undefined} footer={footer}>
       <div className="space-y-3">
         {error && <Alert type="error" showIcon message={error} />}
+        {read?.warnings.map((text) => <Alert key={text} type="warning" showIcon message={text} />)}
         {!read ? (
           <>
             <p className={`${HINT} m-0`}>An arrival notice, a delay or schedule change, a terminal&apos;s or airline&apos;s message. Nothing is kept until you have looked it over.</p>
@@ -131,7 +139,7 @@ export function ReadNoticeModal({ shipment, onClose }: { shipment: ShipmentItem;
               )}
             </div>
           </>
-        ) : read.facts.length === 0 && !read.vesselChange && !read.lastFreeDayChange ? (
+        ) : read.facts.length === 0 && !read.vesselChange && read.lastFreeDayChanges.length === 0 ? (
           <p className={EMPTY_STATE}>No dated facts found in this notice.</p>
         ) : (
           <>
@@ -149,20 +157,20 @@ export function ReadNoticeModal({ shipment, onClose }: { shipment: ShipmentItem;
                     <span className="font-medium text-slate-900">{[read.vesselChange.vessel, read.vesselChange.voyage].filter(Boolean).join(" ")}</span>
                   </Checkbox>
                   <div className={`${HINT} ml-6`}>
-                    {shipment.vessel ? `Replaces ${[shipment.vessel, shipment.voyage].filter(Boolean).join(" ")}` : "Sets the vessel and voyage"}
+                    {read.vesselChange.replaces?.vessel ? `Replaces ${[read.vesselChange.replaces.vessel, read.vesselChange.replaces.voyage].filter(Boolean).join(" ")}` : "Sets the vessel and voyage"}
                   </div>
                 </li>
               )}
-              {read.lastFreeDayChange && (
-                <li className="py-2">
-                  <Checkbox checked={keepLastFree} onChange={(e) => setKeepLastFree(e.target.checked)}>
+              {read.lastFreeDayChanges.map((change) => (
+                <li key={dayKey(change)} className="py-2">
+                  <Checkbox checked={keepLastFree.has(dayKey(change))} onChange={(e) => setKeepLastFree((was) => new Set(e.target.checked ? [...was, dayKey(change)] : [...was].filter((d) => d !== dayKey(change))))}>
                     <span className="font-medium text-slate-900">Last free day</span>
-                    <span className="ml-2 tabular-nums text-slate-700">{formatDate(read.lastFreeDayChange.day)}</span>
+                    <span className="ml-2 tabular-nums text-slate-700">{formatDate(change.day)}</span>
                   </Checkbox>
-                  <div className={`${HINT} ml-6`}>{read.lastFreeDayChange.containerNumbers.join(", ")}</div>
-                  <div className={`${HINT} ml-6`}>Sets the free time clock</div>
+                  <div className={`${HINT} ml-6`}>{change.containerNumbers.join(", ")}</div>
+                  <div className={`${HINT} ml-6`}>Sets the free time clock{change.replaces && `, replacing ${formatDate(change.replaces)}`}</div>
                 </li>
-              )}
+              ))}
               {read.facts.map((fact, i) => (
                 // The facts are the server's list as read, in order: two of them may say the same.
                 <li key={i} className="py-2">
@@ -170,7 +178,7 @@ export function ReadNoticeModal({ shipment, onClose }: { shipment: ShipmentItem;
                     <span className="font-medium text-slate-900">{fact.label}</span>
                     <span className="ml-2 tabular-nums text-slate-700">{formatDate(fact.occurredOn)}</span>
                   </Checkbox>
-                  <div className={`${HINT} ml-6`}>{[fact.place, fact.vessel, fact.note].filter(Boolean).join(" · ")}</div>
+                  <div className={`${HINT} ml-6`}>{[fact.containerNumber, fact.place, fact.vessel, fact.note].filter(Boolean).join(" · ")}</div>
                   <div className={`${HINT} ml-6 ${fact.refusal ? "!text-amber-700" : ""}`}>{readFactWords(fact)}</div>
                   {/* A read ATD is checked as one recorded by hand (mock council S7-4). */}
                   {fact.kind === "departed" && atdWarning(fact.occurredOn.slice(0, 10), shipment) && (

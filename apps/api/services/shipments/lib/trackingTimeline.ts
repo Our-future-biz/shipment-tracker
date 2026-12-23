@@ -28,7 +28,7 @@ import { NOTICE_KINDS, isNoticeKind, toldDifferences } from "./customerNotice";
 import { clockApplies, clockOf } from "./detentionClock";
 import type { ContainerRecord } from "../schemas/container.schema";
 import type { TrackingContainerClock } from "../interfaces/interfaces";
-import { CUSTOMS_CLEARED, SOURCE_LABELS, TRACKING_KINDS, freightKindOf, isExceptionKind, isTrackingKind, isTruckingJob, labelOfKind, recordableKinds, setsWord, type TrackingKind, type TrackingSource } from "./trackingEvents";
+import { CUSTOMS_CLEARED, SOURCE_LABELS, TRACKING_KINDS, freightKindOf, isExceptionKind, isTrackingKind, isTruckingJob, labelOfKind, recordableKinds, replacedBy, setsWord, type TrackingKind, type TrackingSource } from "./trackingEvents";
 import { ARRIVAL_LATE_AFTER_DAYS, DATE_MOVED_WINDOW_DAYS, EXPORT_DEPARTURE_LATE_AFTER_DAYS } from "./trackingThresholds";
 
 type Field = keyof ShipmentRecord & string;
@@ -185,6 +185,13 @@ export interface TrackingInput {
   now: Date;
 }
 
+/** The boxes the events of one row name: none when one tells of the shipment as a whole, or they name every box it has. */
+function boxesOf(events: readonly { containerNumber: string }[], containers: readonly { containerNumber: string }[]): string {
+  const named = [...new Set(events.map((e) => text(e.containerNumber)))];
+  const all = containers.length > 1 && containers.every((c) => named.includes(text(c.containerNumber)));
+  return all || named.includes("") ? "" : named.join(", ");
+}
+
 export function buildTracking({ shipment, customsStatus, audit, events, notices, containers = [], mayChangeDetails, tasks, names, invoiced, changesCapped, now }: TrackingInput): ShipmentTracking {
   const today = businessDay(now);
   const nameOf = (userId: string | null | undefined): string => (userId ? (names.get(userId) ?? "") : "");
@@ -260,7 +267,7 @@ export function buildTracking({ shipment, customsStatus, audit, events, notices,
         actualTime: done && event?.occurredAt ? businessTime(event.occurredAt) : "",
         proposed: proposal ? { eventId: proposal.id, day: proposal.effectValue ?? proposal.occurredOn, source: sourceLabel(proposal.source) } : null,
         detail,
-        containerNumber: text(event?.containerNumber),
+        containerNumber: event ? boxesOf(ofKind.filter((e) => e.occurredOn === event.occurredOn), containers) : "",
         state: done ? "done" : "open",
         lateDays: 0,
         taxDate: spec.key === taxKey,
@@ -378,6 +385,7 @@ const toEventItem = (nameOf: (id: string | null) => string, sourceLabel: (source
   effect: e.effect as TrackingEventItem["effect"],
   effectValue: e.effectValue,
   sets: setsWord(e.effectField),
+  replaces: replacedBy(e, shipment),
   strikeable: e.source === "user" || e.source === "document",
   resolvedAt: e.resolvedAt ? e.resolvedAt.toISOString() : null,
 });

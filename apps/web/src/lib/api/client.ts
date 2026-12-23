@@ -4794,6 +4794,20 @@ export namespace shipments {
         }
 
         /**
+         * Deletes an empty master job only: with a shipment, a cost or a document it is refused.
+         */
+        public async masterJobDelete(masterJobId: string, params: controllers.MasterJobDeleteRequest = {}): Promise<controllers.MasterJobDeleteResponse> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                unchangedSince: params.unchangedSince,
+            })
+
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/master-jobs/${encodeURIComponent(masterJobId)}`, undefined, {query})
+            return await resp.json() as controllers.MasterJobDeleteResponse
+        }
+
+        /**
          * Streams the raw file bytes. Inline (viewable) only for allow-listed safe types; otherwise served
          * as an attachment download. Path: /master-jobs/:masterJobId/documents/:documentId/content?t=<token>[&download=1]
          */
@@ -5535,11 +5549,11 @@ export namespace shipments {
         /**
          * A person confirms a date a source proposed: only now does it reach the shipment.
          */
-        public async trackingEventConfirm(shipmentId: string, eventId: string): Promise<{
+        public async trackingEventConfirm(shipmentId: string, eventId: string, params: controllers.TrackingEventConfirmRequest): Promise<{
     ok: boolean
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/shipments/${encodeURIComponent(shipmentId)}/tracking/events/${encodeURIComponent(eventId)}/confirm`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/shipments/${encodeURIComponent(shipmentId)}/tracking/events/${encodeURIComponent(eventId)}/confirm`, JSON.stringify(params))
             return await resp.json() as {
     ok: boolean
 }
@@ -12624,6 +12638,11 @@ export namespace controllers {
 
     export interface MasterJobContainersUpdateRequest {
         containers: interfaces.MasterJobContainerLine[]
+        /**
+         * The containers the page started from: they are saved only while the master job still has these, else the
+         * request is refused with code aborted and nothing is stored. Not stored.
+         */
+        expectedContainers?: interfaces.MasterJobContainerLine[]
     }
 
     export interface MasterJobContainersUpdateResponse {
@@ -12647,6 +12666,66 @@ export namespace controllers {
          * read with a Master B/L.
          */
         fromShipmentIds?: string[]
+
+        /**
+         * The values were read off a document: a blank one is left out.
+         */
+        fromReading?: boolean
+
+        /**
+         * The fields it starts with, checked as a save's before it is made: a refused one leaves no master job
+         * behind. With reused: true none of them is written.
+         */
+        freightMode?: string
+        tradeDirection?: string
+        incotermOrigin?: string
+        incotermDestination?: string
+        bookingNumber?: string
+        closingDate?: string
+        destination?: string
+        shipper?: string
+        shipperId?: string | null
+        consignee?: string
+        consigneeId?: string | null
+        pcs?: string
+        typeOfPackages?: string
+        totalWeightTons?: string
+        totalVolumeCbm?: string
+        loadType?: string
+        serviceName?: string
+        shippingLine?: string
+        pol?: string
+        pod?: string
+        hub?: string
+        estimatedDeparture?: string
+        estimatedArrival?: string
+        actualDeparture?: string
+        actualArrival?: string
+        etaWarehouse?: string
+        equipment?: string
+        vgmClosing?: string
+        siClosing?: string
+        closingTime?: string
+        vgmClosingTime?: string
+        siClosingTime?: string
+        amsDeadline?: string
+        amsDeadlineTime?: string
+        isfDeadline?: string
+        isfDeadlineTime?: string
+        releaseReference?: string
+        releaseDepot?: string
+        redeliveryReference?: string
+        redeliveryDepot?: string
+        supplierPic?: string
+        masterBolType?: string
+        vessel?: string
+        voyage?: string
+        /**
+         * A user of the company by e-mail, "" for nobody.
+         */
+        personInCharge?: string
+
+        holidayCover?: string
     }
 
     export interface MasterJobCreateResponse {
@@ -12655,6 +12734,17 @@ export namespace controllers {
          * The master job had the Master B/L already: nothing was created.
          */
         reused: boolean
+    }
+
+    export interface MasterJobDeleteRequest {
+        /**
+         * Its updatedAt as the caller saw it: changed by anybody since, it is refused (aborted). Without it that is not asked.
+         */
+        unchangedSince?: string
+    }
+
+    export interface MasterJobDeleteResponse {
+        ok: boolean
     }
 
     export interface MasterJobDocumentCreateRequest {
@@ -12749,6 +12839,18 @@ export namespace controllers {
         personInCharge?: string
 
         holidayCover?: string
+
+        /**
+         * The values the user saw when they chose what to write (a document's review): field name to value, ""
+         * for an empty one. Only fields this request sends are asked about. When one holds another value by now
+         * nothing is saved: code aborted, details { changed: [{ field, now }] }. Not stored.
+         */
+        expected?: { [key: string]: string }
+
+        /**
+         * The values were read off a document: a blank one is left out, so it never clears what is stored. Not stored.
+         */
+        fromReading?: boolean
     }
 
     export interface MasterJobUpdateResponse {
@@ -14511,6 +14613,22 @@ export namespace controllers {
          * with HTTP 409 and details { shipmentId, jobNumber } of that shipment - also for two at once.
          */
         fromHouseBol?: string
+
+        countryCode?: string
+        origin?: string
+        /**
+         * The master job (its id) the shipment is made on, in the same write: held to the rules of linking one
+         * (Load Type, Freight Mode) before anything is created, and it takes the master job's values as a linked
+         * shipment does. Its containers stay its own. Refused with code not_found for an unknown one, and aborted
+         * when the master job is changed or deleted at that moment. Not with fromQuoteNumber.
+         */
+        masterJobId?: string
+
+        /**
+         * The values were read off a document: a blank one is left out, and the values read are told in the
+         * shipment's History and Tracking as an edit writing them would be.
+         */
+        fromReading?: boolean
     }
 
     export interface ShipmentCreateResponse {
@@ -15121,6 +15239,18 @@ export namespace controllers {
         quoteValidity?: string
         validityStatus?: string
         salesPerson?: string
+
+        /**
+         * The values the user saw when they chose what to write (a document's review): field name to value, ""
+         * for an empty one. Only fields this request sends are asked about. When one holds another value by now
+         * nothing is saved: code aborted, details { changed: [{ field, now }] }. Not stored.
+         */
+        expected?: { [key: string]: string }
+
+        /**
+         * The values were read off a document: a blank one is left out, so it never clears what is stored. Not stored.
+         */
+        fromReading?: boolean
     }
 
     export interface ShipmentUpdateResponse {
@@ -15168,7 +15298,7 @@ export namespace controllers {
 
         lines: interfaces.CostSplitLine[]
         /**
-         * shipments whose real cost of the code is replaced; the others keep theirs
+         * shipments whose real cost of the code is replaced; the others keep theirs, another invoice's with the part beside it
          */
         overwriteShipmentIds?: string[]
 
@@ -15193,7 +15323,17 @@ export namespace controllers {
         issueDate?: string
 
         dueDate?: string
+        /**
+         * the document's totals: `total` (without VAT) is what the jobs bear, totalGross what the supplier is paid
+         */
+        totalNet?: string
+
+        vatAmount?: string
         totalGross?: string
+        /**
+         * post it although this supplier's invoice of the number is booked already: elsewhere (a line's bookedElsewhere), or as a part that stays on one of these shipments
+         */
+        allowRepeat?: boolean
     }
 
     export interface SplitCostResponse {
@@ -15480,6 +15620,14 @@ export namespace controllers {
         taskKey?: string
     }
 
+    export interface TrackingEventConfirmRequest {
+        /**
+         * The day the shipment has now, when the person was shown it and wants it replaced (the event's
+         * `replaces`). Without it a date that would replace another day is refused (failed_precondition).
+         */
+        replaces?: string
+    }
+
     export interface TrackingEventStrikeRequest {
         reason: string
     }
@@ -15498,6 +15646,15 @@ export namespace controllers {
         lastFreeDay: string | null
     }
 
+    export interface LastFreeDayOfBoxes {
+        day: string
+        containerIds: string[]
+        /**
+         * The carrier's day the boxes had, as the person was shown it ("" for none): another one by now refuses the keeping.
+         */
+        replaces?: string
+    }
+
     export interface TrackingReadingKeepRequest {
         facts: services.KeptFact[]
         /**
@@ -15507,12 +15664,9 @@ export namespace controllers {
 
         vesselChange?: interfaces.TrackingVesselChange
         /**
-         * The last free day it states, for the boxes chosen.
+         * The last free days it states, each for the boxes chosen.
          */
-        lastFreeDay?: {
-            day: string
-            containerIds: string[]
-        }
+        lastFreeDays?: LastFreeDayOfBoxes[]
     }
 
     export interface TrackingReadingPreviewRequest {
@@ -21440,6 +21594,16 @@ export namespace interfaces {
         existing: CostSplitExisting | null
 
         /**
+         * `existing` is another invoice's cost: it stays and the part comes as a new line beside it, unless it is replaced
+         */
+        beside: boolean
+
+        /**
+         * its other real costs under the code (read line by line, a master job's share, a second line): they stay, a part is added beside them
+         */
+        others: CostSplitExisting[]
+
+        /**
          * the part was posted to the shipment
          */
         written: boolean
@@ -21448,6 +21612,12 @@ export namespace interfaces {
          * the shipment is billed: a real cost it has stays, Replace or not (lib/billedLock)
          */
         billed: boolean
+
+        /**
+         * this supplier's invoice of the number is booked already outside the split's own lines - on another job, on a
+         * Master Job, under another charge, or read line by line: posting it needs allowRepeat (the same answer on every line)
+         */
+        bookedElsewhere: boolean
     }
 
     /**
@@ -22532,6 +22702,14 @@ export namespace interfaces {
 
     export type ExceptionKind = "FAILED_DELIVERY" | "DAMAGE" | "SHORTAGE" | "OVERAGE" | "WAITING_TIME" | "REDELIVERY" | "NO_SHOW" | "OTHER"
 
+    /**
+     * What of one House B/L's reading a person must look at (the same as in ExtractionResult).
+     */
+    export interface HblReadingNotes {
+        ambiguousDates?: string[]
+        warnings?: ReadingWarning[]
+    }
+
     export interface ExtractHblResult {
         shipments: { [key: string]: string }[]
         /**
@@ -22557,6 +22735,21 @@ export namespace interfaces {
         totalBatches: number
         totalExtracted: number
         done: boolean
+
+        /**
+         * What to look at in each shipment, in the same order; {} when nothing.
+         */
+        notes?: HblReadingNotes[]
+
+        /**
+         * House B/Ls of this batch nothing could be read from: their number, or their file and pages. No shipment is made of them.
+         */
+        unreadHouseBols?: string[]
+
+        /**
+         * House B/L numbers a manifest names that no House B/L was found for among those read so far or still to be read.
+         */
+        missingHouseBols?: string[]
     }
 
     export interface ExtractMblResult {
@@ -22566,6 +22759,33 @@ export namespace interfaces {
          * The company's live master job that has this Master B/L already: the pre-alert's houses go to it.
          */
         existingMasterJob?: ReadingMadeAlready | null
+
+        /**
+         * Master B/L pages past what one reading takes, which were not read; absent when all were.
+         */
+        unreadPages?: number
+
+        /**
+         * The labels in `mblInfo` whose date could be read two ways ("05/04/2027"): kept as printed. Every other date is YYYY-MM-DD.
+         */
+        ambiguousDates?: string[]
+
+        /**
+         * Weights, volumes and the like that were unclear (kept as printed) or refused (left out).
+         */
+        warnings?: ReadingWarning[]
+    }
+
+    /**
+     * A value read that a person must look at, in words for the screen.
+     */
+    export interface ReadingWarning {
+        /**
+         * The label the value was read under ("Total Weight In Tons").
+         */
+        field: string
+
+        text: string
     }
 
     export interface ExtractionResult {
@@ -22582,6 +22802,21 @@ export namespace interfaces {
          * The invoice's charge rows ran past what one reading holds: only its header fields were read
          */
         invoiceLinesSkipped?: boolean
+
+        /**
+         * The document's text was longer than one reading takes: its end was not read
+         */
+        textCut?: boolean
+
+        /**
+         * The labels in `extracted` whose date could be read two ways ("05/04/2027"): kept as printed. Every other date is YYYY-MM-DD.
+         */
+        ambiguousDates?: string[]
+
+        /**
+         * Weights, volumes and the like that were unclear (kept as printed) or refused (left out).
+         */
+        warnings?: ReadingWarning[]
     }
 
     export type FailedReason = "CLOSED" | "ABSENT" | "REFUSED" | "WRONG_ADDRESS" | "REFUSED_DAMAGED" | "NO_AVIZACE" | "OTHER"
@@ -24980,8 +25215,7 @@ export namespace interfaces {
         invoiceNumber: string
         vendor?: string
         /**
-         * the master job the invoice is for: every shipment a line goes to must be one of its shipments, not
-         * cancelled. Left out for one shipment's invoice, whose lines all name their shipment
+         * the master job the invoice is for: every shipment a line goes to must be one of its shipments. Left out for one shipment's invoice, whose lines all name their shipment
          */
         masterJobId?: string
 
@@ -24997,7 +25231,7 @@ export namespace interfaces {
         creditNote?: boolean
 
         /**
-         * post it although a row of this invoice number and charge is already on the shipment
+         * post it although the invoice is booked already: on the shipment under the charge, or anywhere else (bookedElsewhere)
          */
         allowRepeat?: boolean
 
@@ -25047,7 +25281,7 @@ export namespace interfaces {
         ontoEstimate: boolean
 
         /**
-         * the same supplier's invoice of this number is booked already on other jobs: posting it needs allowRepeat
+         * the same supplier's invoice of this number is booked already on other jobs, on a Master Job or under another charge: posting it needs allowRepeat
          */
         bookedElsewhere: boolean
     }
@@ -27186,11 +27420,20 @@ export namespace interfaces {
         paidNotBefore: string | null
 
         /**
-         * What its lines bill, per currency, without VAT
+         * What its lines bill the jobs, per currency, without VAT
          */
         amounts: {
             currency: string
             amount: number
+        }[]
+
+        /**
+         * What the supplier is paid, per currency: the document's total with VAT once known (withVat), else as `amounts`
+         */
+        payable: {
+            currency: string
+            amount: number
+            withVat: boolean
         }[]
 
         /**
@@ -27300,7 +27543,7 @@ export namespace interfaces {
         jobInvoicingStatus: string
     }
 
-    export type PayableMarkItem = "not_linked" | "vat_unreliable" | "account_not_published" | "bank_changed" | "supplier_pending" | "supplier_declined" | "low_rating" | "no_terms" | "same_number_other_supplier"
+    export type PayableMarkItem = "not_linked" | "vat_unreliable" | "account_not_published" | "bank_changed" | "supplier_pending" | "supplier_declined" | "low_rating" | "no_terms" | "same_number_other_supplier" | "lines_above_total"
 
     /**
      * What the bell shows of Accounts Payable.
@@ -27348,7 +27591,7 @@ export namespace interfaces {
         }
         counts: PayableCounts
         /**
-         * Per currency, without VAT: what is still to pay, what of it is overdue, and what is expected
+         * Per currency: what is still to pay and what of it is overdue (each invoice's `payable`), and what is expected (without VAT)
          */
         totals: {
             toPay: {
@@ -27927,6 +28170,18 @@ export namespace interfaces {
         note: string
     }
 
+    /**
+     * A file of a pre-alert that could not be read; the others were.
+     */
+    export interface SkippedFile {
+        fileName: string
+
+        /**
+         * Why, in words for the screen ("it is a picture, not a PDF").
+         */
+        reason: string
+    }
+
     export interface PrepareResult {
         sessionId: string
         pageCount: number
@@ -27953,6 +28208,16 @@ export namespace interfaces {
          * All file names, comma separated.
          */
         fileName: string
+
+        /**
+         * Files left out because they could not be opened; absent when every file was read.
+         */
+        skippedFiles?: SkippedFile[]
+
+        /**
+         * House B/L numbers a manifest names that no House B/L page was found for; absent when none.
+         */
+        missingHouseBols?: string[]
     }
 
     export interface PriceLine {
@@ -33802,6 +34067,11 @@ export namespace interfaces {
         sets: string
 
         /**
+         * The other day that field has now, which confirming a proposed date replaces; null when there is none.
+         */
+        replaces: string | null
+
+        /**
          * Only what a person recorded can be struck: the rest is changed where it comes from.
          */
         strikeable: boolean
@@ -33816,6 +34086,10 @@ export namespace interfaces {
         day: string
         containerIds: string[]
         containerNumbers: string[]
+        /**
+         * The carrier's day these boxes have now, "" for none: sent back with the day kept, another one by now refuses it.
+         */
+        replaces: string
     }
 
     export type TrackingLeg = "origin" | "main" | "destination"
@@ -33906,8 +34180,18 @@ export namespace interfaces {
         place: string
         vessel: string
         note: string
+        /**
+         * The box it is about; "" for the shipment as a whole.
+         */
+        containerNumber: string
+
         effect: "apply" | "propose" | "none"
         sets: string
+        /**
+         * The day it takes the place of on the shipment, "" for none: sent back with the fact kept, another one by now refuses it.
+         */
+        replaces: string
+
         alreadyKept: boolean
         refusal: string
     }
@@ -33915,9 +34199,9 @@ export namespace interfaces {
     export interface TrackingReadingPreview {
         facts: TrackingReadFact[]
         /**
-         * The last free day it states, when the job has boxes that run a clock.
+         * The last free days it states, one entry per day and the day it replaces, when the job has boxes that run a clock.
          */
-        lastFreeDayChange: TrackingLastFreeDayChange | null
+        lastFreeDayChanges: TrackingLastFreeDayChange[]
 
         /**
          * The vessel and voyage it names, when they differ and nothing has sailed yet.
@@ -33979,6 +34263,13 @@ export namespace interfaces {
     export interface TrackingVesselChange {
         vessel: string
         voyage: string
+        /**
+         * The vessel and voyage it takes the place of, as the person was shown them: others by now refuse the change.
+         */
+        replaces?: {
+            vessel: string
+            voyage: string
+        }
     }
 
     export interface TransportOrderState {
@@ -36424,6 +36715,15 @@ export namespace services {
         place?: string
         vessel?: string
         note?: string
+        /**
+         * The box it is about; "" or left out for the shipment as a whole.
+         */
+        containerNumber?: string
+
+        /**
+         * The day on the shipment it takes the place of, as the person was shown it ("" for none): another one by now refuses the keeping.
+         */
+        replaces?: string
     }
 
     /**

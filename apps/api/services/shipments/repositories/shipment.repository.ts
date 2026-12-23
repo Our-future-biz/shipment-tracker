@@ -874,6 +874,22 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
   }
 
   /**
+   * Puts the shipment on the master job, the two checked together: "gone" when the master job was deleted
+   * meanwhile (masterJobRepository.deleteEmpty holds the same lock), and then nothing is written.
+   */
+  async putOnMasterJob(id: string, companyId: string, masterJobId: string): Promise<ShipmentRecord | null | "gone"> {
+    return db.transaction(async (tx) => {
+      const [masterJob] = await tx
+        .select({ id: masterJobTable.id })
+        .from(masterJobTable)
+        .where(and(eq(masterJobTable.id, masterJobId), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
+        .for("share");
+      if (!masterJob) return "gone";
+      return this.updateForCompany(id, companyId, { masterJobId }, tx);
+    });
+  }
+
+  /**
    * Booked Dimensions of a shipment that has none stored yet (null): written once, never over lines set
    * meanwhile, and without touching updatedAt - nobody changed the shipment.
    */

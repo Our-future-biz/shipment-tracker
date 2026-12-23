@@ -21,6 +21,7 @@ import { offeredStatuses } from "@/app/shipments/_components/cancelReason";
 import { statusLabel } from "@/lib/shipmentStatus";
 import { BILLING_HINT, isBillingStatus } from "../../_components/billingRelease";
 import { loadTypeLabel } from "@/lib/enums";
+import { cleanMrn, mrnProblem } from "@/lib/mrn";
 import { personChange, splitPersonStamp } from "@/lib/personFields";
 import { personShown } from "@/lib/personNames";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
@@ -367,14 +368,24 @@ function EditableCellBody({
   const optionLabel = (o: string) =>
     statusLabels ? statusLabel(o) : fieldKey === "loadType" ? loadTypeLabel(o, freightMode) : o;
 
+  // Why what was typed is not saved ("" when nothing is wrong).
+  const [problem, setProblem] = useState("");
+
   const startEditing = () => {
     if (locked) return;
     cancelledRef.current = false;
+    setProblem("");
     setDraft(original);
     setEditing(true);
   };
 
-  const commit = (next: string) => {
+  const commit = (typed: string) => {
+    // An MRN in another form is not sent: the field stays open and says what is wrong (Esc leaves it as it was).
+    if (fieldKey === "mrn" && typed !== original && mrnProblem(typed)) {
+      setProblem(mrnProblem(typed));
+      return;
+    }
+    const next = fieldKey === "mrn" && typed !== original ? cleanMrn(typed) : typed;
     setEditing(false);
     if (next !== original) onCommit(fieldKey, next);
   };
@@ -616,7 +627,12 @@ function EditableCellBody({
         maxLength={col?.maxLength}
         value={digitsOnly ? draft : undefined}
         defaultValue={digitsOnly ? undefined : original}
-        onChange={(e) => setDraft(clean(e.target.value))}
+        status={problem ? "error" : undefined}
+        aria-invalid={problem ? true : undefined}
+        onChange={(e) => {
+          setProblem("");
+          setDraft(clean(e.target.value));
+        }}
         onPressEnter={() => commit(draft)}
         onBlur={() => {
           if (cancelledRef.current) return;
@@ -626,6 +642,7 @@ function EditableCellBody({
           if (e.key === "Escape") cancel();
         }}
       />
+      {problem && <div role="alert" className="mt-1 text-[11px] leading-snug text-red-600 whitespace-normal">{problem}</div>}
     </div>
   );
 }

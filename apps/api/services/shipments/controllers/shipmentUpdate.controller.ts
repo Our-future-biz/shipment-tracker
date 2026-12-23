@@ -239,6 +239,15 @@ interface ShipmentUpdateRequest {
    */
   expectedCommercialInvoices?: CommercialInvoiceLine[] & MaxLen<500>;
 
+  /**
+   * The values the user saw when they chose what to write (a document's review): field name to value, ""
+   * for an empty one. Only fields this request sends are asked about. When one holds another value by now
+   * nothing is saved: code aborted, details { changed: [{ field, now }] }. Not stored.
+   */
+  expected?: Record<string, string>;
+  /** The values were read off a document: a blank one is left out, so it never clears what is stored. Not stored. */
+  fromReading?: boolean;
+
   // Quote
   salesNumber?: string;
   selling?: string;
@@ -256,7 +265,7 @@ interface ShipmentUpdateResponse {
 export const shipmentUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/shipments/:shipmentId" },
   async (req: ShipmentUpdateRequest): Promise<ShipmentUpdateResponse> => {
-    const { shipmentId, expectedCargoDimensions, expectedCargoItems, expectedCommercialInvoices, expectedContainers, warehouseReleasedReplaces, ...data } = req;
+    const { shipmentId, expectedCargoDimensions, expectedCargoItems, expectedCommercialInvoices, expectedContainers, warehouseReleasedReplaces, expected, fromReading, ...data } = req;
     const auth = getAuthData()!;
     // A person's edit is held to what their role may change; the app's own updates are not (see AuthData.appWrite).
     const role = auth.appWrite ? undefined : auth.role;
@@ -266,6 +275,8 @@ export const shipmentUpdate = api(
         expectedCargoItems,
         expectedCommercialInvoices,
         expectedContainers,
+        expected,
+        fromReading,
         warehouseReleasedReplaces: auth.appWrite ? warehouseReleasedReplaces : undefined,
       }),
     };

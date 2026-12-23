@@ -225,5 +225,7 @@ describe("numberFieldsRefusal", () => {
     expect(numberFieldsRefusal({ totalVolumeCbm: "abc" })).toBe("Total Volume must be a number");
     expect(numberFieldsRefusal({ totalWeightTons: "10000000000" })).toBe("Total Weight is too large");
     expect(numberFieldsRefusal({ totalWeightTons: null })).toBeNull();
+    expect(numberFieldsRefusal({ totalWeightTons: "-8.45" })).toBe("Total Weight can't be negative");
+    expect(numberFieldsRefusal({ totalVolumeCbm: "0" })).toBeNull();
   });
 });
