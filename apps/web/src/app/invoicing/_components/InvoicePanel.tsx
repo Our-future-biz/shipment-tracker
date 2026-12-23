@@ -31,7 +31,7 @@ import { PreviewButton } from "@/components/PreviewButton";
 import { mailtoLink, openMailto } from "@/lib/mailto";
 import { invoiceEmailTo, shipmentEmailSubject } from "@/app/shipments/_lib/shipmentEmail";
 import { useToast } from "@/lib/toast";
-import { businessToday, formatDate } from "@/lib/date";
+import { businessToday, formatDate, SHORT_DATE_FORMATS } from "@/lib/date";
 import { CURRENCIES } from "@/lib/enums";
 import { invoicingKey } from "@/hooks/useInvoicing";
 import { INVOICE_KEYS } from "@/hooks/useInvoiceQueue";
@@ -582,7 +582,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
               <DatePicker
                 size="small"
                 allowClear={false}
-                format="D.M.YYYY"
+                format={SHORT_DATE_FORMATS}
                 value={p ? dayjs(duzp ?? p.duzp) : null}
                 onChange={(d) => d && setDuzp(d.format("YYYY-MM-DD"))}
                 className="w-[140px] max-w-full"

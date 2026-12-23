@@ -10,7 +10,7 @@ import { DataTable } from "@/components/DataTable";
 import { Section } from "@/components/finance/DrawerParts";
 import { useAccountingExportFile, useAccountingExports, usePohodaExport, type AccountingExports, type PohodaExport } from "@/hooks/useReceivableTools";
 import { apiErrorMessage, isAPIError } from "@/lib/api";
-import { businessDateTime, businessToday, formatDate } from "@/lib/date";
+import { businessDateTime, businessToday, formatDate, SHORT_DATE_FORMATS } from "@/lib/date";
 import { saveBlob } from "@/lib/files";
 import { useToast } from "@/lib/toast";
 import { BTN, BTN_PRIMARY, CARD, EMPTY, HINT, LABEL_TEXT, PAGE_TITLE, REF, TD, TH } from "@/styles/ui";
@@ -193,7 +193,7 @@ export function PohodaExportView() {
               <span className={LABEL_TEXT}>Issued from</span>
               <DatePicker
                 allowClear={false}
-                format="D.M.YYYY"
+                format={SHORT_DATE_FORMATS}
                 value={dayjs(period.from)}
                 disabledDate={(d) => d.format("YYYY-MM-DD") > today}
                 onChange={(d) => d && setPeriod((p) => ({ ...p, from: d.format("YYYY-MM-DD") }))}
@@ -204,7 +204,7 @@ export function PohodaExportView() {
               <span className={LABEL_TEXT}>to</span>
               <DatePicker
                 allowClear={false}
-                format="D.M.YYYY"
+                format={SHORT_DATE_FORMATS}
                 value={dayjs(period.to)}
                 onChange={(d) => d && setPeriod((p) => ({ ...p, to: d.format("YYYY-MM-DD") }))}
                 aria-label="Issued to"

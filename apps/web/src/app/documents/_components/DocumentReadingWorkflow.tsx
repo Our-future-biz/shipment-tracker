@@ -454,7 +454,8 @@ export function DocumentReadingWorkflow() {
         ? masterJobs.find((m) => m.id === batchJob.id)
         : undefined;
   const batchJobShown = masterMode === "existing" ? currentMasterJob : batchJob;
-  const activeMcz = masterMode === "existing" ? masterMczExisting : (currentMasterJob?.mczNumber ?? batchJob?.mczNumber ?? newMcz);
+  // By the master job itself: its Load Type may have given its number other letters since it was picked.
+  const activeMcz = masterMode === "existing" ? (currentMasterJob?.mczNumber ?? masterMczExisting) : (currentMasterJob?.mczNumber ?? batchJob?.mczNumber ?? newMcz);
   // A new master job's number is only a preview until the server has created it.
   const mczShown = masterMode === "new" && !batchJob ? `${newMcz} (will be assigned)` : activeMcz;
   // No Master B/L number read: the one the houses agree on, shown in the review like a read one before anything is

@@ -84,7 +84,6 @@ const FIGURE_FIELDS: ReadonlySet<string> = new Set([
   "volume",
   "weightKg",
   "volumeCbm",
-  "totalWeightTons",
   "totalVolumeCbm",
 ]);
 
@@ -179,11 +178,13 @@ function recordValue(v: string): string | null {
 /**
  * A value as the row shows it: a day as DD.MM.YYYY, a moment on Prague's clock, a list (cargo lines,
  * containers…) a line per row, a computed weight or volume of `field` rounded, anything else as stored;
- * "" for none. A Load Type reads as the job's page names it (`job`): by air a Full Load is a Single Shipment.
+ * "" for none. The total weight, kept in tons, reads in kg as its label says. A Load Type reads as the job's
+ * page names it (`job`): by air a Full Load is a Single Shipment.
  */
 export function historyValue(value: string | null | undefined, field?: string, job?: JobMode): string {
   const v = (value ?? "").trim();
   if (field === "loadType") return loadTypeLabel(v, job?.freightMode);
+  if (field === "totalWeightTons" && v && Number.isFinite(Number(v))) return String(Number((Number(v) * 1000).toFixed(3)));
   if (DAY.test(v)) return formatDate(v);
   if (MOMENT.test(v)) return businessDateTime(v) || v;
   return recordValue(v) ?? (field && FIGURE_FIELDS.has(field) && DECIMALS.test(v) ? figure(v) : (value ?? ""));

@@ -4,7 +4,7 @@ import { useId, useRef, useState } from "react";
 import dayjs from "dayjs";
 import { Alert, DatePicker, Input, Modal } from "antd";
 import { useReceivableBatchPayment } from "@/hooks/useReceivables";
-import { formatDate } from "@/lib/date";
+import { formatDate, SHORT_DATE_FORMATS } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { HINT, LABEL_TEXT, REF, TD, TEXTAREA, TH } from "@/styles/ui";
 import { amountText, batchCheck, batchFailureText, batchIdempotencyKey, batchItems, frozenBatchRows, fullAmountText, MAX_REASON, type ReceivableRow } from "../_lib/receivables";
@@ -92,7 +92,7 @@ export function BatchPaymentDialog({ rows: given, today, onClose, onDone }: {
             <span className={`${LABEL_TEXT} mb-1`}>Paid on</span>
             <DatePicker
               allowClear={false}
-              format="D.M.YYYY"
+              format={SHORT_DATE_FORMATS}
               value={day ? dayjs(day) : null}
               onChange={(d) => setDay(d ? d.format("YYYY-MM-DD") : "")}
               maxDate={dayjs(today)}

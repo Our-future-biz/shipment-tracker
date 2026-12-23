@@ -72,7 +72,11 @@ describe("a job's history", () => {
 
   it("rounds a figure nobody typed to three decimals, in a list and alone (x5)", () => {
     expect(historyValue('[{"pieces":"11","lengthCm":"","weightPerPcKg":"745.454545455"}]')).toBe("11 colli, 745.455 kg/pc");
-    expect(historyValue("745.454545455", "totalWeightTons")).toBe("745.455");
+    expect(historyValue("745.454545455", "weightKg")).toBe("745.455");
+    // Kept in tons, named "Total Weight In KG".
+    expect(historyValue("1.2505", "totalWeightTons")).toBe("1250.5");
+    expect(historyValue("10.8000", "totalWeightTons")).toBe("10800");
+    expect(historyValue("", "totalWeightTons")).toBe("");
     expect(historyValue("12.5000", "totalVolumeCbm")).toBe("12.5");
     expect(historyValue("24.335", "totalVolumeCbm")).toBe("24.335");
     expect(historyValue("CZ00000053")).toBe("CZ00000053");

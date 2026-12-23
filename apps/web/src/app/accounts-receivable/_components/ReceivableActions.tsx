@@ -228,7 +228,7 @@ function PaymentForm({ row, today, saving, onSave, onCancel }: {
           <span className={`${LABEL_TEXT} mb-1`}>Paid on</span>
           <DatePicker
             allowClear={false}
-            format="D.M.YYYY"
+            format={SHORT_DATE_FORMATS}
             value={paidOn ? dayjs(paidOn) : null}
             onChange={(d) => setPaidOn(d ? d.format("YYYY-MM-DD") : "")}
             // Not after today, nor before the invoice was issued - unless it is on prepayment, paid before it is
@@ -700,7 +700,7 @@ export function TakeBackPayment({
             <label className="flex flex-col">
               <span className={`${LABEL_TEXT} mb-1`}>Reversed on</span>
               <DatePicker
-                format="D.M.YYYY"
+                format={SHORT_DATE_FORMATS}
                 value={reversedOn ? dayjs(reversedOn) : null}
                 onChange={(d) => setReversedOn(d ? d.format("YYYY-MM-DD") : "")}
                 minDate={line.paidOn ? dayjs(line.paidOn) : undefined}

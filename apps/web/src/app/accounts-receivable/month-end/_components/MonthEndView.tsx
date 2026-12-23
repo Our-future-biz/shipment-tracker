@@ -15,7 +15,7 @@ import { useReceivablesAsAt, type ReceivableAsAtRow } from "@/hooks/useReceivabl
 import { arInvoiceHref } from "@/lib/accountsReceivable";
 import { apiErrorMessage } from "@/lib/api";
 import { downloadCsv } from "@/lib/csv";
-import { businessToday, formatDate } from "@/lib/date";
+import { businessToday, formatDate, SHORT_DATE_FORMATS } from "@/lib/date";
 import { replaceSearchParams } from "@/lib/urlParams";
 import { BTN, CARD, EMPTY, HINT, LABEL_TEXT, LINK, PAGE_TITLE, REF } from "@/styles/ui";
 import { amountText } from "../../_lib/receivables";
@@ -138,7 +138,7 @@ export function MonthEndView() {
               <span className={LABEL_TEXT}>Owed at the end of</span>
               <DatePicker
                 allowClear={false}
-                format="D.M.YYYY"
+                format={SHORT_DATE_FORMATS}
                 value={dayjs(day)}
                 disabledDate={(d) => d.format("YYYY-MM-DD") > today}
                 onChange={(d) => d && setDay(d.format("YYYY-MM-DD"))}
