@@ -217,6 +217,22 @@ export function tooHeavyToStuff(c: ContainerSpec, weightKg: number, longSideMm: 
   return needed === null || needed > BEDDING_FACTOR * longSideMm;
 }
 
+/**
+ * The heaviest piece of this length the planner puts into the container, in kg: what its floor
+ * carries with beams, less where the company's rule for a heavy piece (tooHeavyToStuff) stops it earlier.
+ */
+export function maxPieceKg(c: ContainerSpec, longSideMm: number): number {
+  const carried = maxWeightWithBedding(c, longSideMm);
+  if (!c.heavy) return carried;
+  const { warnKg, moveKg } = c.heavy;
+  // Above the warning weight a piece's bedding is no longer than BEDDING_FACTOR times the piece.
+  const bedded = Math.max(Math.min(carried, warnKg), Math.min(carried, maxWeightOn(c, BEDDING_FACTOR * longSideMm)));
+  return Math.min(bedded, moveKg);
+}
+
+/** Two weights together, free of the rounding residue of decimal figures: 75 pieces of 376.4 kg are 28,230 kg, not a hair more. */
+export const addKg = (a: number, b: number): number => Math.round((a + b) * 1e6) / 1e6;
+
 /** The widest and the highest piece that passes into the container, and the length of floor cargo may take. */
 export const passWidth = (c: ContainerSpec): number => Math.min(c.internalW, (c.doorW ?? c.internalW) - (c.clear?.doorWidthMm ?? 0));
 export const passHeight = (c: ContainerSpec): number => Math.min(c.internalH, (c.doorH ?? c.internalH) - (c.clear?.doorHeightMm ?? 0));

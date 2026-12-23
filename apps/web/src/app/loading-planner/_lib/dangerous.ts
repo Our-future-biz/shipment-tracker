@@ -77,9 +77,12 @@ export function lashingNotes(lines: readonly { id: string; name: string; lashing
 /** The highest container number a line is pinned to. The server holds the same. */
 export const PIN_BOX_MAX = 9;
 
-/** A line's pins in a few words: "at the doors · container no. 2"; "" for none (Council Outlay 14, P8). */
-export function pinWords(line: { pinEnd?: "front" | "doors"; pinBox?: number }): string {
-  return [line.pinEnd === "front" ? "at the front wall" : line.pinEnd === "doors" ? "at the doors" : "", line.pinBox ? `container no. ${line.pinBox}` : ""].filter(Boolean).join(" · ");
+/** The two ends of a container as a pin names them; a flat rack has no front wall and no doors. */
+const PIN_ENDS = { box: { front: "at the front wall", doors: "at the doors" }, rack: { front: "at the left end", doors: "at the right end" } } as const;
+
+/** A line's pins in a few words: "at the doors · container no. 2"; "" for none (Council Outlay 14, P8). `ends`: how its end is called, where that is not a box's. */
+export function pinWords(line: { pinEnd?: "front" | "doors"; pinBox?: number }, ends: { front: string; doors: string } = PIN_ENDS.box): string {
+  return [line.pinEnd ? ends[line.pinEnd] : "", line.pinBox ? `container no. ${line.pinBox}` : ""].filter(Boolean).join(" · ");
 }
 
 /**
@@ -93,8 +96,19 @@ export function pinPlaceWords(plan: { loads: readonly ContainerLoad[] }, box: nu
   return index < 0 ? " (not loaded)" : ` (#${index + 1} of the plan)`;
 }
 
-/** A line's pins with the plan's container its number stands for, as the screen and the PDF say them: "at the doors · container no. 2 (#1 of the plan)"; "" for none. */
-export function pinnedWords(line: { pinEnd?: "front" | "doors"; pinBox?: number }, plan: { loads: readonly ContainerLoad[] }): string {
-  const words = pinWords(line);
+/** How a line's pinned end is called in the containers it is loaded in: a box's front wall and doors, a flat rack's left and right end, or both where it is in both. */
+function endsOf(lineId: string | undefined, loads: readonly ContainerLoad[]): { front: string; doors: string } {
+  const racks = new Set(loads.filter((load) => load.pieces.some((piece) => piece.lineId === lineId)).map((load) => load.container.group === "flat-rack"));
+  if (!racks.has(true)) return PIN_ENDS.box;
+  if (!racks.has(false)) return PIN_ENDS.rack;
+  return { front: `${PIN_ENDS.box.front} (the left end of a flat rack)`, doors: `${PIN_ENDS.box.doors} (the right end of a flat rack)` };
+}
+
+/**
+ * A line's pins with the plan's container its number stands for, as the screen and the PDF say them:
+ * "at the doors · container no. 2 (#1 of the plan)", on a flat rack "at the right end"; "" for none.
+ */
+export function pinnedWords(line: { id?: string; pinEnd?: "front" | "doors"; pinBox?: number }, plan: { loads: readonly ContainerLoad[] }): string {
+  const words = pinWords(line, endsOf(line.id, plan.loads));
   return words && `${words}${pinPlaceWords(plan, line.pinBox)}`;
 }

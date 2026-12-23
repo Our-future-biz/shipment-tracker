@@ -1,6 +1,7 @@
 import type { QuotePackageLine } from "../interfaces/interfaces";
 import { salesQuoteRepository } from "../repositories/salesQuote.repository";
-import { isPlainObject } from "../utils/quoteDocument.utils";
+import { isPlainObject, isWonRevision } from "../utils/quoteDocument.utils";
+import { PRICING_CLOSED } from "../utils/quoteLifecycle.utils";
 
 /** What the Loading Planner is told about a quote a plan links to. */
 export interface QuoteLink {
@@ -8,6 +9,8 @@ export interface QuoteLink {
   quoteNumber: string | null;
   /** Asked with the cargo, of a live quote: its package lines, as its document holds them. */
   packages?: QuotePackageLine[];
+  /** Asked with the cargo, of a live quote: whether a loading plan's containers can be put on it: a Sea FCL quote still open to change. */
+  takesContainers?: boolean;
 }
 
 // A figure of a package line as the document may hold it: a number, or a number typed as text.
@@ -43,5 +46,9 @@ export async function quoteLinkRef(companyId: string, quoteId: string, reference
   if (!ref) return { quoteNumber: null };
   const quote = await salesQuoteRepository.loadLive(companyId, ref);
   if (!quote || quote.id !== quoteId) return { quoteNumber: null };
-  return withCargo ? { quoteNumber: quote.quoteNumber, packages: packageLinesOf(quote.data) } : { quoteNumber: quote.quoteNumber };
+  if (!withCargo) return { quoteNumber: quote.quoteNumber };
+  const isFcl = isPlainObject(quote.data) && quote.data.serviceType === "Sea FCL";
+  const status = quote.status ?? "draft";
+  const isOpen = !PRICING_CLOSED.includes(status) || isWonRevision(status, quote.data);
+  return { quoteNumber: quote.quoteNumber, packages: packageLinesOf(quote.data), takesContainers: isFcl && isOpen };
 }

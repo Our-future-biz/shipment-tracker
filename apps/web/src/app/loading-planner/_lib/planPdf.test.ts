@@ -136,7 +136,74 @@ describe("the PDF's words", () => {
   });
 });
 
+describe("nothing the gang needs is cut off the paper", () => {
+  const longName = "Hydraulic excavator arm with counterweight and all of its hoses";
+
+  it("prints a line's dangerous goods whole, on the summary and on its container's page", () => {
+    const cargo = [{ ...line("a", longName, 1200, 800, 1000, 400, 1), dg: true, un: "1263", dgClass: "3" }, { ...line("b", "Drums", 1200, 800, 1000, 400, 1), dg: true }];
+    const text = textOf(buildPlanPdf(input(cargo)));
+    expect(text.match(/DG · UN 1263 · class 3/g)).toHaveLength(2);
+    expect(text).toContain("Drums DG ");
+    expect(text).not.toContain("...");
+  });
+
+  it("lists every container type, on a line of its own when they do not fit in the figure", () => {
+    const cargo = [line("a", "Crate", 1200, 800, 1000, 400, 4)];
+    const [load] = planLoad(cargo, ["40hc"], DEFAULT_RULES).loads;
+    const types = ["40' HC", "20' DC", "40' OT", "20' FR"];
+    const plan = { loads: types.map((name) => ({ ...load!, container: { ...load!.container, name } })), notLoaded: [] };
+    const text = textOf(buildPlanPdf(input(cargo, { plan })));
+    for (const name of types) expect(text.split("BALANCED")[1]).toContain(`1 x ${name}`);
+    expect(text).toContain("Containers: 1 x ");
+  });
+
+  it("keeps the job in the head of every page beside a long name, and says a name once", () => {
+    const head = (name: string, job: string) => textOf(buildPlanPdf(input([LINES[0]!], { name, job })));
+    const long = head(`${longName} and a second one to Nhava Sheva`, "Quote QCZFCL20261121003");
+    expect(long.match(/Quote QCZFCL20261121003/g)!.length).toBeGreaterThan(1);
+    expect(long).toContain(`${longName} and a second one to Nhava Sheva`);
+    expect(head("Shipment CZ00000053", "Shipment CZ00000053").match(/CZ00000053/g)).toHaveLength(buildPlanPdf(input([LINES[0]!])).getNumberOfPages());
+    expect(head("Loading plan", "").match(/Loading plan/g)).toHaveLength(1);
+  });
+
+  it("names every line of a mixed stack with long names, and keeps the line breaks of notes", () => {
+    const cargo = [
+      { ...line("crate", longName, 1400, 1150, 1000, 600, 8), topLoadKg: 300 },
+      { ...line("carton", "Cartons of spare parts for the second machine", 1000, 800, 800, 150, 8), lashing: "Two belts\nCorner boards" },
+    ];
+    const doc = buildPlanPdf(input(cargo, { plan: planLoad(cargo, ["20dc"], DEFAULT_RULES), note: "First point\nSecond point" }));
+    const text = textOf(doc);
+    expect(text).toContain("second machine");
+    expect(text).not.toContain("...");
+    const operators = (doc.internal as unknown as { pages: (string[] | undefined)[] }).pages.flatMap((page) => page ?? []).join("\n");
+    expect(operators).toContain("(Second point) Tj");
+    expect(operators).toContain("(Corner boards) Tj");
+  });
+
+  it("explains the drawing only on the pages that have one", () => {
+    const many = Array.from({ length: 60 }, (_, i) => line(`m${i}`, `Case ${i + 1}`, 900 + i, 700, 600, 100, 1));
+    const data = input(many);
+    const doc = buildPlanPdf(data);
+    expect(doc.getNumberOfPages()).toBeGreaterThan(1 + data.plan.loads.length);
+    expect(textOf(doc).match(/Seen from above, to scale/g)).toHaveLength(data.plan.loads.length);
+  });
+
+  it("writes counts with a thousands separator", () => {
+    const cargo = [line("p", "Box", 300, 300, 300, 2, 1500, true)];
+    const plan = { loads: [], notLoaded: [{ lineId: "p", name: "Box", colli: 1500, reason: "Too much" }] };
+    const text = textOf(buildPlanPdf(input(cargo, { plan })));
+    expect(text).toContain("(1,500 not loaded)");
+    expect(text).toContain("1,500 x Box");
+    expect(text).not.toContain("1500");
+  });
+});
+
 describe("planPdfFileName", () => {
+  it("writes letters without an accent to take off plainly", () => {
+    expect(planPdfFileName("Łódź ß Ø")).toBe("Lodz ss O.pdf");
+    expect(planPdfFileName("Smørrebrød Đakovo")).toBe("Smorrebrod Dakovo.pdf");
+  });
+
   it("keeps a name a file can have", () => {
     expect(planPdfFileName("Stroje do Nhava Sheva / 2026: část 1")).toBe("Stroje do Nhava Sheva 2026 cast 1.pdf");
     expect(planPdfFileName("  ")).toBe("Loading plan.pdf");

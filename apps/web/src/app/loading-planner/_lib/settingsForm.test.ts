@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_RULES } from "./containers";
-import { draftOf, heavyOrderWrong, OPTIONAL_FIELDS, rulesOf, sameAsStored, SETTINGS_FIELDS } from "./settingsForm";
+import { clearanceOf, draftOf, emptyFields, heavyOrderWrong, OPTIONAL_FIELDS, rulesOf, sameAsStored, SETTINGS_FIELDS } from "./settingsForm";
 
 describe("the Loading Planner Settings form", () => {
   it("shows every figure of the rules and gives the same rules back", () => {
@@ -21,12 +21,22 @@ describe("the Loading Planner Settings form", () => {
   });
 
   it("refuses a heavy piece moved before it is warned about", () => {
-    const rules = (warnKg: number, moveKg: number) => rulesOf({ ...draftOf(DEFAULT_RULES), warnKg, moveKg });
-    expect(heavyOrderWrong(rules(5000, 4000))).toBe(true);
-    expect(heavyOrderWrong(rules(5000, 5000))).toBe(false);
-    expect(heavyOrderWrong(rules(5000, 10000))).toBe(false);
-    // An unfinished form is not judged.
-    expect(heavyOrderWrong(null)).toBe(false);
+    expect(heavyOrderWrong({ warnKg: 5000, moveKg: 4000 })).toBe(true);
+    expect(heavyOrderWrong({ warnKg: 5000, moveKg: 5000 })).toBe(false);
+    expect(heavyOrderWrong({ warnKg: 5000, moveKg: 10000 })).toBe(false);
+    // Not judged while one of the two is empty.
+    expect(heavyOrderWrong({ warnKg: null, moveKg: 4000 })).toBe(false);
+    expect(heavyOrderWrong({ warnKg: 5000, moveKg: null })).toBe(false);
+  });
+
+  it("names the figures that keep it from being saved, road weight not among them", () => {
+    expect(emptyFields(draftOf(DEFAULT_RULES))).toEqual([]);
+    expect(emptyFields({ ...draftOf(DEFAULT_RULES), doorHeightMm: null, moveKg: null, gross20Kg: null })).toEqual(["doorHeightMm", "moveKg"]);
+  });
+
+  it("keeps the clearance example while a figure of another group is empty", () => {
+    expect(clearanceOf({ ...draftOf(DEFAULT_RULES), warnKg: null })).toEqual(DEFAULT_RULES.clearance);
+    expect(clearanceOf({ ...draftOf(DEFAULT_RULES), lengthMm: null })).toBeNull();
   });
 });
 

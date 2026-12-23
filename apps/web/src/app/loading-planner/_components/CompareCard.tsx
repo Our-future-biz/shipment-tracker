@@ -5,7 +5,7 @@ import { Select } from "antd";
 import { CloseOutlined, PlusOutlined } from "@ant-design/icons";
 import { SectionCard } from "@/components/SectionCard";
 import { BTN_BAR, HINT, TD, TH } from "@/styles/ui";
-import { compareFigures, equipmentWords, FIRST_ALTERNATIVES, MAX_ALTERNATIVES, sameEquipment, type CompareFigures } from "../_lib/compare";
+import { compareFigures, equipmentWords, findsType, FIRST_ALTERNATIVES, MAX_ALTERNATIVES, sameEquipment, type CompareFigures } from "../_lib/compare";
 import { CONTAINERS, GROUP_ORDER, type PlanRules } from "../_lib/containers";
 import type { CargoLine } from "../_lib/gauge";
 import { planLoad, type LoadPlan } from "../_lib/plan";
@@ -15,7 +15,7 @@ const TYPE_OPTIONS = GROUP_ORDER.map((group) => ({ label: GROUP_TITLE[group], op
 const pct = (value: number) => `${Math.round(value)}%`;
 
 interface CompareCardProps {
-  /** The planned cargo lines, and the plan they make with the equipment on screen. */
+  /** The planned cargo lines (none hides the card, with its choices kept), and the plan they make with the equipment on screen. */
   cargo: CargoLine[];
   plan: LoadPlan;
   nominated: string[] | null;
@@ -29,7 +29,7 @@ function Figures({ figures }: { figures: CompareFigures }) {
   return (
     <>
       <td className={`${TD} font-medium text-slate-900`}>{figures.containers || "None"}</td>
-      <td className={`${TD} text-right tabular-nums ${figures.notLoaded > 0 ? "font-semibold text-red-600" : ""}`}>{figures.notLoaded}</td>
+      <td className={`${TD} text-right tabular-nums ${figures.notLoaded > 0 ? "font-semibold text-red-600" : ""}`}>{figures.notLoaded.toLocaleString("en-US")}</td>
       <td className={`${TD} text-right tabular-nums`}>{figures.count > 0 ? pct(figures.floorPct) : "—"}</td>
       <td className={`${TD} text-right tabular-nums`}>{figures.count > 0 ? pct(figures.payloadPct) : "—"}</td>
       <td className={`${TD} ${gauge ? "text-amber-700" : "text-slate-500"}`}>{figures.count === 0 ? "—" : gauge || "In gauge"}</td>
@@ -47,10 +47,13 @@ export function CompareCard({ cargo, plan, nominated, rules, onUse }: CompareCar
   const [alternatives, setAlternatives] = useState<string[][]>(FIRST_ALTERNATIVES);
   const planned = useDeferredValue(cargo);
   const rows = useMemo(
-    () => (open ? alternatives.map((ids) => (ids.length > 0 ? compareFigures(planLoad(planned, ids, rules)) : null)) : []),
+    () => (open && planned.length > 0 ? alternatives.map((ids) => (ids.length > 0 ? compareFigures(planLoad(planned, ids, rules)) : null)) : []),
     [open, alternatives, planned, rules],
   );
   const setAt = (index: number, ids: string[]) => setAlternatives((all) => all.map((a, i) => (i === index ? ids : a)));
+
+  // A cargo line being typed anew leaves no cargo for a moment: the card is not shown then, but what was chosen in it stays.
+  if (cargo.length === 0) return null;
 
   return (
     <SectionCard
@@ -99,6 +102,7 @@ export function CompareCard({ cargo, plan, nominated, rules, onUse }: CompareCar
                           placeholder="Choose the container types"
                           value={ids}
                           options={TYPE_OPTIONS}
+                          filterOption={(typed, option) => !!option && "value" in option && findsType(typed, String(option.label))}
                           onChange={(next: string[]) => setAt(index, next)}
                           maxTagCount="responsive"
                         />

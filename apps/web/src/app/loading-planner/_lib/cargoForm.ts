@@ -30,6 +30,9 @@ export interface DraftLine {
 /** The most a plan holds; the server refuses more. */
 export const MAX_LINES = 200;
 export const MAX_COLLI = 2000;
+/** The largest size and weight of one piece, as the server has them: 100 m and 1,000 t. */
+export const MAX_SIZE_MM = 100_000;
+export const MAX_WEIGHT_KG = 1_000_000;
 
 export const newDraftLine = (id: string): DraftLine => ({
   id,
@@ -63,6 +66,19 @@ export function missingFigures(line: DraftLine): string[] {
   return figures.filter(([, value]) => !positive(value)).map(([label]) => label);
 }
 
+/**
+ * What is wrong with a line's figures that are larger than a plan takes, in a sentence as the server
+ * words it ("the length must be between 1 mm and 100 m"); null when none is. A figure not typed yet
+ * is missingFigures' matter.
+ */
+export function figureLimitProblem(line: Pick<DraftLine, "lengthMm" | "widthMm" | "heightMm" | "weightKg">): string | null {
+  const sizes: [string, number | null][] = [["length", line.lengthMm], ["width", line.widthMm], ["height", line.heightMm]];
+  const tooLong = sizes.find(([, value]) => value !== null && value > MAX_SIZE_MM);
+  if (tooLong) return `the ${tooLong[0]} must be between 1 mm and 100 m`;
+  if (line.weightKg !== null && line.weightKg > MAX_WEIGHT_KG) return "the weight must be more than 0 and at most 1,000 t";
+  return null;
+}
+
 /** How many typed lines are not planned yet, because a figure is missing. */
 export const unplannedCount = (drafts: DraftLine[]): number => drafts.filter((draft) => missingFigures(draft).length > 0).length;
 
@@ -87,13 +103,14 @@ export interface JobLink {
  * What of a plan is saved, as one string: two of them differ exactly when there is something to
  * save. The fields are written out in a fixed order with trimmed names, because the server returns
  * a line's fields in its own order and trims its name. A line's id is left out: the same cargo
- * taken from the job again is no change.
+ * taken from the job again is no change. So is the order the equipment was nominated in: the plan
+ * is the same.
  */
 export function planFingerprint(name: string, drafts: DraftLine[], nominated: string[] | null, link: JobLink | null, note = ""): string {
   const lines = drafts
     .filter((line) => !isBlank(line))
     .map((l) => [l.name.trim(), l.lengthMm, l.widthMm, l.heightMm, l.weightKg, l.colli, l.canTurn, l.stackable, l.dg === true, l.group ?? "", l.un ?? "", l.dgClass ?? "", (l.lashing ?? "").trim(), l.pinEnd ?? "", l.pinBox ?? 0, l.topLoadKg ?? 0]);
-  return JSON.stringify([name.trim(), lines, nominated, link?.kind ?? null, link?.id ?? null, note.trim()]);
+  return JSON.stringify([name.trim(), lines, nominated && [...nominated].sort(), link?.kind ?? null, link?.id ?? null, note.trim()]);
 }
 
 /** The lines the plan is worked out from: the complete ones. */
@@ -102,13 +119,20 @@ export const cargoLinesOf = (drafts: DraftLine[]): CargoLine[] => drafts.flatMap
 /** The name a line goes by on screen: its own, or its number in the list. */
 export const lineLabel = (line: { name: string }, index: number): string => line.name.trim() || `Line ${index + 1}`;
 
-/** Why the plan cannot be saved as it stands, or null. Blank lines are simply left out. */
+/**
+ * Why the plan cannot be saved as it stands, or null. Blank lines are simply left out, but counted:
+ * a line without a name is called by its number in the cargo table.
+ */
 export function saveProblem(name: string, drafts: DraftLine[]): string | null {
   if (!name.trim()) return "Give the plan a name before saving.";
-  const typed = drafts.filter((draft) => !isBlank(draft));
-  const unfinished = typed.findIndex((draft) => completeLine(draft) === null);
-  if (unfinished >= 0) return `"${lineLabel(typed[unfinished] ?? { name: "" }, unfinished)}" is not complete: fill in its length, width, height, weight and colli.`;
-  return null;
+  for (const [index, draft] of drafts.entries()) {
+    if (isBlank(draft)) continue;
+    const label = `"${lineLabel(draft, index)}"`;
+    const tooLarge = figureLimitProblem(draft);
+    if (tooLarge) return `${label}: ${tooLarge}.`;
+    if (completeLine(draft) === null) return `${label} is not complete: fill in its length, width, height, weight and colli.`;
+  }
+  return limitProblem(cargoLinesOf(drafts));
 }
 
 export const draftsOf = (lines: interfaces.PlanCargoLine[]): DraftLine[] => lines.map((line) => ({ ...line }));

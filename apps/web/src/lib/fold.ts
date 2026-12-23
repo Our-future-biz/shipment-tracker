@@ -13,3 +13,9 @@ export function fold(text: string): string {
 
 /** Whether `text` contains `query`, ignoring diacritics and case (and the spaces around the query). */
 export const foldIncludes = (text: string, query: string): boolean => fold(text).includes(fold(query.trim()));
+
+/** Whether `text` has every word of `query`, in any order, ignoring diacritics and case; an empty query is in every text. */
+export function foldIncludesWords(text: string, query: string): boolean {
+  const folded = fold(text);
+  return fold(query).split(/\s+/).every((word) => folded.includes(word));
+}

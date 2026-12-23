@@ -79,8 +79,8 @@ export function cargoFileKind(fileName: string): "pdf" | "image" | "xlsx" | "tex
 export function cargoFileProblem(fileName: string, fileBase64: string): string | null {
   const kind = cargoFileKind(fileName);
   if (kind === "unknown") return UNREADABLE_CARGO_FILE;
-  // Base64 writes three bytes as four characters.
-  const bytes = Math.floor((fileBase64.length * 3) / 4);
+  // The file's own size: the "=" at the end of its base64 is no part of it.
+  const bytes = Buffer.byteLength(fileBase64, "base64");
   if (bytes > MAX_CARGO_FILE_BYTES) return "The file is larger than 20 MB. Send a smaller file, or paste the cargo list as text.";
   if (kind === "image" && bytes > MAX_CARGO_PICTURE_BYTES) return "The picture is larger than 5 MB. Save it smaller (a lower resolution or a JPG) and try again.";
   return null;
@@ -149,7 +149,8 @@ const parsed = (text: string, opens: string, closes: string): unknown => {
 /**
  * The line entries of the AI's reply, unchecked. The reply is {"lines":[…]} as asked, or a bare
  * list of lines. One that is neither - cut off at the reply's length limit, as a long list is -
- * still gives every line it holds complete; `whole` is then false, for lines may be missing.
+ * still gives every line it holds complete; `whole` is then false, for lines may be missing. A
+ * reply in words only ("I found no cargo") lists nothing: whole, and with no line.
  */
 export function cargoEntriesOfReply(text: string): { entries: unknown[]; whole: boolean } {
   const object = parsed(text, "{", "}");
@@ -159,7 +160,9 @@ export function cargoEntriesOfReply(text: string): { entries: unknown[]; whole: 
   if (Array.isArray(list)) return { entries: list, whole: true };
   // A whole object without lines says there are none.
   if (isObject) return { entries: [], whole: true };
-  return { entries: completeObjects(text), whole: false };
+  // A list that was cut off has the start of a line in it; "no cargo lines [none] found" has not.
+  const wordsOnly = text.trim() !== "" && !text.includes("{");
+  return { entries: completeObjects(text), whole: wordsOnly };
 }
 
 const numberOf = (value: unknown): number => (typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN);
@@ -243,12 +246,15 @@ function cellText(v: ExcelJS.CellValue): string {
   return String(v);
 }
 
+/** What an .xlsx locked with a password holds instead of a workbook, by its name in the file. */
+const LOCKED_WORKBOOK = Buffer.from("EncryptedPackage", "utf16le");
 const NOT_A_WORKBOOK = "The Excel file could not be opened. Save it as .xlsx and try again.";
 
 // Refuses a file that is no .xlsx, or one that would unpack to far more than a cargo list does -
 // before the workbook reader unpacks it (lib/zipSize: the guard against a zip bomb).
 function checkWorkbookSize(buffer: Buffer): void {
   if (buffer.length >= 4 && buffer.readUInt32BE(0) === 0xd0cf11e0) {
+    if (buffer.includes(LOCKED_WORKBOOK)) throw APIError.invalidArgument("The Excel file is locked with a password. Save it without one and try again.");
     throw APIError.invalidArgument("This is an old Excel 97–2003 (.xls) file. Open it in Excel, save it as Excel Workbook (.xlsx) and try again.");
   }
   const unpacked = buffer.length >= 4 && buffer.readUInt32BE(0) === 0x504b0304 ? zipUnpackedBytes(buffer, { maxEntries: MAX_ZIP_ENTRIES, maxBytes: MAX_UNPACKED_BYTES }) : null;

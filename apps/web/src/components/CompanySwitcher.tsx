@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { setActingCompanyId } from "@/lib/actingCompany";
+import { confirmLeaveApp } from "@/lib/confirmLeave";
 import { platformCompaniesKey } from "@/hooks/useUserAdmin";
 
 // A superadmin's company switcher: superadmins see and change every company, one at a time. The
@@ -33,6 +34,8 @@ export function CompanySwitcher() {
 
   const choose = (id: string) => {
     if (id === current) return;
+    // Asked before the choice is stored: "stay" keeps the company this page works as (LP30-0215).
+    if (!confirmLeaveApp()) return;
     // Stored for the page loaded next; this one keeps sending the company it shows until it is gone.
     setActingCompanyId(id === user.companyId ? null : id);
     window.location.href = "/dashboard";

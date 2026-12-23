@@ -995,7 +995,7 @@ export function CargoDetailsTab({
       <RemeasuredCard shipment={shipment} readOnly={readOnly} />
 
       {/* The loading plans made from these lines (Loading Planner). Air freight is not loaded into containers. */}
-      {!air && <LoadingPlansCard kind="shipment" id={shipment.id} newPlanKey={shipment.id} beforeNewPlan={dimsSavedForPlan} />}
+      {!air && <LoadingPlansCard kind="shipment" id={shipment.id} newPlanKey={shipment.id} startsEmpty={dims.every(dimIsEmpty) && booked.every(dimIsEmpty)} beforeNewPlan={dimsSavedForPlan} />}
 
       <SectionCard title="Description">
         <div className="relative">

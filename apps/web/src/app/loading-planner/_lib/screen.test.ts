@@ -1,11 +1,13 @@
+import { PerspectiveCamera, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import type { interfaces, lib } from "@/lib/api/client";
 import { cargoLinesOf, completeLine, isBlank, limitProblem, lineLabel, missingFigures, newDraftLine, planFingerprint, saveProblem, unplannedCount, type DraftLine } from "./cargoForm";
 import { jobHref, linesFromQuote, linesFromShipment, quotePackages, sameJobNumber } from "./jobCargo";
 import { lineColour, loadStats, planTotals } from "./loadStats";
+import { CONTAINERS } from "./containers";
 import { planLoad } from "./plan";
 import { draftsFromReading, isReadLineComplete, readFileProblem } from "./readCargo";
-import { cameraFor, sceneBalance, sceneBounds, sceneBoxes, sceneFloor } from "./scene";
+import { cameraFor, positionText, sceneBalance, sceneBounds, sceneBoxes, sceneFloor } from "./scene";
 import { formatDim, formatKg, formatSize, fromMm, toMm } from "./units";
 
 const draft = (more: Partial<DraftLine> = {}): DraftLine => ({ ...newDraftLine("a"), name: "Pallet", lengthMm: 1200, widthMm: 800, heightMm: 1000, weightKg: 400, colli: 4, ...more });
@@ -133,6 +135,34 @@ describe("3D scene", () => {
     expect(top.position[1]).toBeGreaterThan(max[1]);
     expect(cameraFor("side", rack).position[2]).toBeGreaterThan(max[2]);
     expect(cameraFor("front", rack).position[0]).toBeLessThan(min[0]);
+  });
+
+  it("shows the whole container in the 3D view, however wide the picture is", () => {
+    for (const { id } of CONTAINERS) {
+      const load = planLoad(cargoLinesOf([draft({ colli: 1 })]), [id]).loads[0];
+      if (!load) throw new Error(`Nothing loads into ${id}`);
+      const { min, max } = sceneBounds(load);
+      for (const aspect of [0.7, 1, 2, 3, 4]) {
+        const { position, target } = cameraFor("perspective", load, aspect);
+        const camera = new PerspectiveCamera(45, aspect, 0.1, 500);
+        camera.position.set(...position);
+        camera.lookAt(...target);
+        camera.updateMatrixWorld();
+        const seen = [min[0], max[0]].flatMap((x) => [min[1], max[1]].flatMap((y) => [min[2], max[2]].map((z) => new Vector3(x, y, z).project(camera))));
+        const reach = Math.max(...seen.map((at) => Math.max(Math.abs(at.x), Math.abs(at.y))));
+        expect(reach, `${id} at ${aspect}`).toBeLessThan(1);
+        // And no farther away than it has to be.
+        expect(reach, `${id} at ${aspect}`).toBeGreaterThan(0.85);
+      }
+    }
+  });
+
+  it("says where a picked piece stands as the drawings are measured", () => {
+    const piece = { ...rack.pieces[0]!, z: 500, y: 0, crosswise: false };
+    expect(positionText(piece, rack, "mm")).toBe("500 mm from the left end wall, on the floor");
+    expect(positionText({ ...piece, z: -150 }, rack, "mm")).toBe("150 mm over the left end wall, on the floor");
+    const box = planLoad(cargoLinesOf([draft()]), ["20dc"]).loads[0]!;
+    expect(positionText({ ...piece, y: 1000, crosswise: true }, box, "cm")).toBe("50 cm from the front wall, stacked at 100 cm, crosswise");
   });
 
   it("marks the centre of gravity and its tolerance", () => {

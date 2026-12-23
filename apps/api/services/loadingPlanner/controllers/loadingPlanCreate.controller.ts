@@ -5,13 +5,14 @@ import type { LoadingPlanItem, PlanCargoLine, PlanLinkKind, PlanResult } from ".
 import { loadingPlanService } from "../services/loadingPlan.service";
 
 interface LoadingPlanCreateRequest {
-  name: string & MaxLen<200>;
+  name: string & MaxLen<2000>; // bytes, and a wide outer limit: the service counts the characters and says so
   /** What the plan is linked to; null for a what-if plan. */
   linkKind: PlanLinkKind | null;
   linkId: string | null;
   /** The job number or quote reference, as shown to the user. */
   linkRef: string & MaxLen<200>;
-  lines: PlanCargoLine[] & MaxLen<200>;
+  /** A wide outer limit: the service says how many lines a plan holds. */
+  lines: PlanCargoLine[] & MaxLen<2000>;
   /** Ids of the nominated container types; null lets the planner choose. */
   nominated: string[] | null;
   /** What the plan came to, as the browser worked it out: for the lists. Left out by a screen from before it was kept. */

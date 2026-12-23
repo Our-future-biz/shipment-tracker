@@ -3,12 +3,25 @@ export function withoutEmptyFiles<T extends { size: number }>(picked: readonly T
   return { files: picked.filter((f) => f.size > 0), empty: picked.filter((f) => f.size === 0) };
 }
 
+/** The browser could not read a chosen file: it was moved, deleted or changed on the disk since. */
+export class FileUnreadableError extends Error {
+  constructor() {
+    super("The file could not be read: it was moved, deleted or changed since you chose it. Choose it again.");
+    this.name = "FileUnreadableError";
+  }
+}
+
 // Read a File's (or any Blob's) bytes as base64 (without the `data:...;base64,` prefix).
 export function fileToBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
-    reader.onerror = () => reject(reader.error);
+    reader.onload = () => {
+      const base64 = String(reader.result).split(",")[1] ?? "";
+      // Some browsers give a deleted file's bytes as none, without an error.
+      if (!base64 && file.size > 0) reject(new FileUnreadableError());
+      else resolve(base64);
+    };
+    reader.onerror = () => reject(new FileUnreadableError());
     reader.readAsDataURL(file);
   });
 }

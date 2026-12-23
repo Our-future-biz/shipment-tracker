@@ -6,7 +6,14 @@
 // Across the floor it goes from the left side to the right; a piece that stands on another comes
 // right after the one under it, before the floor in front of them is taken.
 
+import { stackCorner } from "./balance";
 import type { ContainerLoad, PlacedPiece } from "./plan";
+
+/** The place on the floor a piece belongs to, "x|z": the corner of the piece on the floor under it. */
+const placeKey = (piece: PlacedPiece): string => {
+  const { x, z } = stackCorner(piece);
+  return `${x}|${z}`;
+};
 
 /** One piece in its turn. */
 export interface LoadingStep {
@@ -18,11 +25,11 @@ export interface LoadingStep {
 
 /** The pieces of a load in the order they are loaded. */
 export function loadingSteps(load: ContainerLoad): LoadingStep[] {
-  const ordered = [...load.pieces].sort((a, b) => a.z - b.z || a.x - b.x || a.y - b.y);
+  const ordered = [...load.pieces].sort((a, b) => stackCorner(a).z - stackCorner(b).z || stackCorner(a).x - stackCorner(b).x || a.y - b.y);
   const steps: LoadingStep[] = [];
   for (const piece of ordered) {
     // What it stands on: the highest piece placed already at the same spot of the floor, below it.
-    const under = piece.y > 0 ? [...steps].reverse().find((s) => s.piece.x === piece.x && s.piece.z === piece.z && s.piece.y < piece.y) : undefined;
+    const under = piece.y > 0 ? [...steps].reverse().find((s) => placeKey(s.piece) === placeKey(piece) && s.piece.y < piece.y) : undefined;
     steps.push({ no: steps.length + 1, piece, onStep: under?.no ?? null });
   }
   return steps;
@@ -50,11 +57,11 @@ function layersOf(pieces: readonly PlacedPiece[]): Layer[] {
   return layers;
 }
 
-/** The layers of each place on the floor of a load, by the place ("x|z"): a stacked piece stands on its base's own corner. */
+/** The layers of each place on the floor of a load, by the place: "x|z" of the piece on the floor there. */
 export function placesOf(load: ContainerLoad): Map<string, Layer[]> {
   const stacks = new Map<string, PlacedPiece[]>();
   for (const piece of load.pieces) {
-    const key = `${piece.x}|${piece.z}`;
+    const key = placeKey(piece);
     stacks.set(key, [...(stacks.get(key) ?? []), piece]);
   }
   return new Map([...stacks].map(([key, pieces]) => [key, layersOf(pieces)]));
@@ -99,7 +106,7 @@ export interface LoadingRun {
   high: number;
   /** How many of its places hold a piece lying crosswise. */
   crosswise: number;
-  /** From where to where its places reach, measured from the far end, in mm. */
+  /** From where to where its places reach, measured from the far end, in mm; below 0 for a piece hanging over that end of a flat rack. */
   fromMm: number;
   toMm: number;
 }
@@ -115,7 +122,7 @@ export function loadingRuns(load: ContainerLoad): LoadingRun[] {
   const units: { from: number; to: number; base: PlacedPiece; pieces: PlacedPiece[] }[] = [];
   for (const step of loadingSteps(load)) {
     const last = units[units.length - 1];
-    if (step.piece.y > 0 && last && last.base.x === step.piece.x && last.base.z === step.piece.z) {
+    if (step.piece.y > 0 && last && placeKey(last.base) === placeKey(step.piece)) {
       last.to = step.no;
       last.pieces.push(step.piece);
     } else units.push({ from: step.no, to: step.no, base: step.piece, pieces: [step.piece] });
@@ -132,10 +139,10 @@ export function loadingRuns(load: ContainerLoad): LoadingRun[] {
       last.count += high;
       last.places += 1;
       last.crosswise += base.crosswise ? 1 : 0;
-      last.fromMm = Math.min(last.fromMm, Math.max(0, base.z));
+      last.fromMm = Math.min(last.fromMm, base.z);
       last.toMm = Math.max(last.toMm, base.z + base.length);
     } else {
-      runs.push({ fromStep: unit.from, toStep: unit.to, lineId: base.lineId, name: base.name, layers, count: high, places: 1, high, crosswise: base.crosswise ? 1 : 0, fromMm: Math.max(0, base.z), toMm: base.z + base.length });
+      runs.push({ fromStep: unit.from, toStep: unit.to, lineId: base.lineId, name: base.name, layers, count: high, places: 1, high, crosswise: base.crosswise ? 1 : 0, fromMm: base.z, toMm: base.z + base.length });
     }
   }
   return runs;
@@ -158,8 +165,9 @@ export function runCargo(run: LoadingRun, numberOf: (lineId: string) => number):
 /** "3" or "1-12": the steps a run covers. */
 export const stepsText = (run: Pick<LoadingRun, "fromStep" | "toStep">): string => (run.fromStep === run.toStep ? String(run.fromStep) : `${run.fromStep}-${run.toStep}`);
 
-/** Where a run stands: the stretch of floor it takes, measured from the far end. */
-export const whereText = (run: LoadingRun, farEnd: string, size: (mm: number) => string): string => `${size(run.fromMm)} to ${size(run.toMm)} from the ${farEnd}`;
+/** Where a run stands: the stretch it takes, measured from the far end; a piece hanging over that end says by how much. */
+export const whereText = (run: LoadingRun, farEnd: string, size: (mm: number) => string): string =>
+  run.fromMm < 0 ? `${size(-run.fromMm)} over the ${farEnd} to ${size(run.toMm)} from it` : `${size(run.fromMm)} to ${size(run.toMm)} from the ${farEnd}`;
 
 /** How a run is loaded: how many places, how many high, and how many of them crosswise. */
 export function howText(run: LoadingRun): string {

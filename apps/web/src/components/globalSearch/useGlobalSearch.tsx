@@ -18,6 +18,7 @@ import { containerDetailsHref } from "@/app/shipments/_lib/containerLink";
 import type { QuoteStatus } from "@/app/sales/_lib/types";
 import { searchKindAllowed } from "./searchAccess";
 import { matchPages, menuPages } from "./searchPages";
+import { cutSearchText } from "./searchText";
 import type { SearchGroup, SearchHit, SearchKind } from "./searchTypes";
 
 /** The fewest characters the main search looks for. */
@@ -225,12 +226,14 @@ function useSourceGroup<T>(source: Source<T>, q: string, limit: number, allowed 
 }
 
 /**
- * Everything the main search finds for `q`, by kind and in a fixed order: the app's pages the
+ * Everything the main search finds for `text`, by kind and in a fixed order: the app's pages the
  * user's menu lists, then shipments, master jobs, Co-Loading services and sailings, containers, Warehouse records,
  * companies, quotes, loading plans and invoices - at most
  * `limit` of each. Each kind is asked on its own, so one that answers first shows first.
  */
-export function useGlobalSearch(q: string, limit: number): SearchGroup[] {
+export function useGlobalSearch(text: string, limit: number): SearchGroup[] {
+  // The results page takes its text from the address, which may be longer than the server takes.
+  const q = cutSearchText(text);
   const { user } = useAuth();
   const navUser = useNavUser();
   const { canManageSales, seesJobProfit } = useSalesPermissions();

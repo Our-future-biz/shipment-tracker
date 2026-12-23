@@ -82,7 +82,11 @@ describe("cargoEntriesOfReply", () => {
   it("finds no line in a reply that says there are none, or says nothing usable", () => {
     expect(cargoEntriesOfReply('{"lines":[]}')).toEqual({ entries: [], whole: true });
     expect(cargoEntriesOfReply("{}")).toEqual({ entries: [], whole: true });
-    expect(cargoEntriesOfReply("I could not read the document.")).toEqual({ entries: [], whole: false });
+    // Words alone list nothing: no part of a list is missing.
+    expect(cargoEntriesOfReply("I found no cargo in the document.")).toEqual({ entries: [], whole: true });
+    expect(cargoEntriesOfReply("No cargo lines [none] were found.")).toEqual({ entries: [], whole: true });
+    expect(cargoEntriesOfReply("")).toEqual({ entries: [], whole: false });
+    expect(cargoEntriesOfReply('{"lines":[{"name":"Pall')).toEqual({ entries: [], whole: false });
   });
 });
 
@@ -101,6 +105,12 @@ describe("files", () => {
     expect(cargoFileProblem("archive.zip", "AAAA")).toContain("This kind of file cannot be read");
     expect(cargoFileProblem("photo.jpg", base64OfBytes(6 * 1024 * 1024))).toBe("The picture is larger than 5 MB. Save it smaller (a lower resolution or a JPG) and try again.");
     expect(cargoFileProblem("photo.jpg", base64OfBytes(4 * 1024 * 1024))).toBeNull();
+    // Exactly the limit is still taken, a byte more is not.
+    const file = (bytes: number) => Buffer.alloc(bytes).toString("base64");
+    expect(cargoFileProblem("photo.jpg", file(5 * 1024 * 1024))).toBeNull();
+    expect(cargoFileProblem("photo.jpg", file(5 * 1024 * 1024 + 1))).toContain("larger than 5 MB");
+    expect(cargoFileProblem("list.pdf", file(20 * 1024 * 1024))).toBeNull();
+    expect(cargoFileProblem("list.pdf", file(20 * 1024 * 1024 + 1))).toContain("larger than 20 MB");
     // A PDF may be larger than a picture, up to the file limit.
     expect(cargoFileProblem("list.pdf", base64OfBytes(6 * 1024 * 1024))).toBeNull();
     expect(cargoFileProblem("list.pdf", base64OfBytes(21 * 1024 * 1024))).toBe("The file is larger than 20 MB. Send a smaller file, or paste the cargo list as text.");
@@ -122,6 +132,12 @@ describe("files", () => {
 });
 
 describe("workbookText", () => {
+  it("tells a workbook locked with a password from an old .xls", async () => {
+    const ole = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+    await expect(workbookText(Buffer.concat([ole, Buffer.from("EncryptedPackage", "utf16le")]))).rejects.toThrow("The Excel file is locked with a password. Save it without one and try again.");
+    await expect(workbookText(ole)).rejects.toThrow("old Excel 97–2003 (.xls) file");
+  });
+
   const bufferOf = async (wb: ExcelJS.Workbook) => Buffer.from(await wb.xlsx.writeBuffer());
 
   it("turns a workbook into text, a row per line, formulas as their results", async () => {

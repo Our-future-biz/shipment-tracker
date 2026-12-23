@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import { CONTAINERS } from "./containers";
-import { jobHref, linesFromSailing, plannerTypeOf } from "./jobCargo";
+import { jobHref, linesFromQuote, linesFromSailing, linesFromShipment, plannerTypeOf } from "./jobCargo";
 
 const line = (over: Partial<interfaces.SailingPlanLine> = {}): interfaces.SailingPlanLine => ({
   packageType: "Pallet",
@@ -51,5 +51,24 @@ describe("a sailing's box as planner cargo (Council Outlay 14, C1)", () => {
 
   it("opens a linked sailing on its own page", () => {
     expect(jobHref("sailing", "s1", "WEEK 51")).toBe("/co-loading/-/sailings/s1");
+  });
+});
+
+describe("a shipment's and a quote's cargo as planner lines", () => {
+  const row = (over: Partial<interfaces.CargoDimensionLine> = {}) => ({ containerId: null, pieces: "2", lengthCm: "120", widthCm: "80", heightCm: "100", weightPerPcKg: "300", packageType: "Pallet", stackable: "", ...over }) as interfaces.CargoDimensionLine;
+  const marks = (rows: interfaces.CargoDimensionLine[], dangerous?: boolean) => linesFromShipment(rows, () => "id", dangerous).map((l) => l.dg === true);
+
+  it("marks a row with any ADR detail as dangerous goods, and every row of a shipment marked so", () => {
+    expect(marks([row({ adrPackingGroup: "II" }), row({ adrLimitedQuantity: true }), row({ adrUn: "1263" }), row()])).toEqual([true, true, true, false]);
+    expect(marks([row(), row()], true)).toEqual([true, true]);
+  });
+
+  it("takes a quote's line that says nothing of stacking as its quote shows it: stackable", () => {
+    expect(linesFromQuote([{ qty: 1, type: "Pallet" }, { qty: 1, type: "Crate", stackable: false }], () => "id").map((l) => l.stackable)).toEqual([true, false]);
+  });
+
+  it("leaves the colli of a box's line empty where the shipment gives none", () => {
+    const box = { shipments: [{ shipmentId: "a", jobNumber: "CZLCL1", totalsOnly: false, lines: [line({ pieces: 0 })] }] } as unknown as interfaces.SailingPlanCargo;
+    expect(linesFromSailing(box, () => "id")[0]!.colli).toBeNull();
   });
 });

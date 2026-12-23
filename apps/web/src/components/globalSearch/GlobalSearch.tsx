@@ -9,6 +9,7 @@ import { useDebounced } from "@/hooks/useDebounced";
 import { HINT } from "@/styles/ui";
 import { SearchHitRow } from "./SearchHitRow";
 import { hitToOpen } from "./searchPick";
+import { cutSearchText } from "./searchText";
 import { MIN_QUERY, searchHref, useGlobalSearch } from "./useGlobalSearch";
 
 // Results per group in the dropdown; the results page shows more.
@@ -118,7 +119,9 @@ export function GlobalSearch() {
   let index = 0;
 
   return (
-    <div ref={boxRef} className="relative">
+    // On a narrow screen the list is as wide as the top bar it then hangs from (the bar is its nearest
+    // positioned parent): from the box's own left edge it reached past the screen.
+    <div ref={boxRef} className="relative max-lg:static">
       <Input
         ref={inputRef}
         prefix={<SearchOutlined className="text-slate-400" />}
@@ -128,10 +131,12 @@ export function GlobalSearch() {
         allowClear
         value={text}
         onChange={(e) => {
-          setText(e.target.value);
+          setText(cutSearchText(e.target.value));
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
+        // After Esc the cursor is still in the box, so a click there brings no new focus.
+        onClick={() => setOpen(true)}
         onKeyDown={onKeyDown}
         role="combobox"
         aria-expanded={showPanel}
@@ -145,7 +150,7 @@ export function GlobalSearch() {
           id="global-search-results"
           role="listbox"
           aria-label="Search results"
-          className="absolute left-0 top-[calc(100%+6px)] w-[min(640px,calc(100vw-2rem))] max-h-[min(70vh,620px)] overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg p-2 z-[200]"
+          className="absolute left-0 top-[calc(100%+6px)] w-[640px] max-lg:inset-x-4 max-lg:top-[calc(100%-9px)] max-lg:w-auto max-h-[min(70vh,620px)] overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg p-2 z-[200]"
         >
           {text.trim().length < MIN_QUERY ? (
             <div className={`${HINT} px-3 py-3`}>Type at least {MIN_QUERY} characters.</div>

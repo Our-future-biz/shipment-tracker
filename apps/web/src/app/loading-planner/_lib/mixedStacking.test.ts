@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { stackCorner } from "./balance";
 import { DEFAULT_RULES } from "./containers";
 import type { CargoLine } from "./gauge";
 import { loadingSteps } from "./stuffing";
-import { planLoad, type ContainerLoad } from "./plan";
+import { planLoad, type ContainerLoad, type PlacedPiece } from "./plan";
 
 const line = (id: string, l: number, w: number, h: number, kg: number, colli: number, more: Partial<CargoLine> = {}): CargoLine => ({ id, name: id, lengthMm: l, widthMm: w, heightMm: h, weightKg: kg, colli, canTurn: true, stackable: false, ...more });
 const of = (load: ContainerLoad, id: string) => load.pieces.filter((p) => p.lineId === id);
 const total = (plan: { loads: ContainerLoad[] }, id: string) => plan.loads.reduce((n, load) => n + of(load, id).length, 0);
+
+/** The piece on the floor a stacked piece stands over. */
+const baseOf = (pieces: PlacedPiece[], piece: PlacedPiece) => pieces.find((b) => b.y === 0 && b.x === stackCorner(piece).x && b.z === stackCorner(piece).z);
 
 describe("mixed stacking with a top-load limit (Council Outlay 14, P9)", () => {
   // Eight crates of 1,400 × 1,150 fill the floor of a 20' DC (two across, four rows): anything more goes on top, or into another container.
@@ -29,12 +33,14 @@ describe("mixed stacking with a top-load limit (Council Outlay 14, P9)", () => {
     const stacked = withLimit.loads.flatMap((load) => of(load, "carton").filter((p) => p.y > 0).map((p) => ({ load, p })));
     expect(stacked.length).toBeGreaterThan(0);
     for (const { load, p } of stacked) {
-      // Each stands on a crate's own corner, at the crate's height, and rests on it whole.
-      const base = load.pieces.find((b) => b.y === 0 && b.x === p.x && b.z === p.z)!;
+      // Each stands in the middle of a crate, at the crate's height, and rests on it whole.
+      const base = baseOf(load.pieces, p)!;
       expect(base.lineId).toBe("crate");
       expect(p.y).toBe(1000);
       expect(p.length).toBeLessThanOrEqual(base.length);
       expect(p.width).toBeLessThanOrEqual(base.width);
+      expect(Math.abs(p.x + p.width / 2 - (base.x + base.width / 2))).toBeLessThan(1);
+      expect(Math.abs(p.z + p.length / 2 - (base.z + base.length / 2))).toBeLessThan(1);
     }
   });
 
@@ -42,7 +48,7 @@ describe("mixed stacking with a top-load limit (Council Outlay 14, P9)", () => {
     // 150 kg cartons on a crate that carries 200 kg: one each, never two.
     const light = planLoad([crates({ topLoadKg: 200 }), line("carton", 1000, 800, 300, 150, 8)], ["20dc"], DEFAULT_RULES);
     for (const load of light.loads) {
-      for (const base of of(load, "crate")) expect(load.pieces.filter((p) => p.y > 0 && p.x === base.x && p.z === base.z).length).toBeLessThanOrEqual(1);
+      for (const base of of(load, "crate")) expect(load.pieces.filter((p) => p.y > 0 && baseOf(load.pieces, p) === base).length).toBeLessThanOrEqual(1);
     }
     // A piece longer than the crate is not stood on it.
     const long = planLoad([crates({ topLoadKg: 5000 }), line("beam", 2000, 500, 300, 100, 4)], ["20dc"], DEFAULT_RULES);
@@ -75,10 +81,10 @@ describe("mixed stacking with a top-load limit (Council Outlay 14, P9)", () => {
   it("keeps a piece on its base through the centring, and loads it right after its base", () => {
     const plan = planLoad([crates({ colli: 3, topLoadKg: 300 }), line("carton", 1000, 800, 800, 150, 3), line("heavy", 1200, 1000, 1000, 3000, 1)], ["20dc"], DEFAULT_RULES);
     for (const load of plan.loads) {
-      for (const p of load.pieces.filter((q) => q.y > 0)) expect(load.pieces.some((b) => b.y === 0 && b.x === p.x && b.z === p.z && b.height === p.y)).toBe(true);
+      for (const p of load.pieces.filter((q) => q.y > 0)) expect(baseOf(load.pieces, p)?.height).toBe(p.y);
       const steps = loadingSteps(load);
       for (const [index, step] of steps.entries()) {
-        if (step.piece.y > 0) expect(steps[index - 1]!.piece.x === step.piece.x && steps[index - 1]!.piece.z === step.piece.z).toBe(true);
+        if (step.piece.y > 0) expect(baseOf(load.pieces, step.piece)).toBe(steps[index - 1]!.piece);
       }
     }
   });

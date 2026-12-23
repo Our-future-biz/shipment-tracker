@@ -47,6 +47,12 @@ const expectSoundFloors = (plan: LoadPlan) => {
   }
 };
 
+/** The time this process has worked since `started`, in ms: other programs keeping the machine busy do not count. */
+function workedMs(started: NodeJS.CpuUsage): number {
+  const { user, system } = process.cpuUsage(started);
+  return (user + system) / 1000;
+}
+
 describe("footprints and fit", () => {
   it("puts the long side along the container whichever side was typed as length", () => {
     expect(footprints(line("beam", 2000, 6000, 1000, 5000, { canTurn: false }))).toEqual([{ length: 6000, width: 2000, crosswise: false }]);
@@ -296,12 +302,12 @@ describe("planLoad", () => {
   });
 
   it("plans the most a plan may hold in well under a second", () => {
-    const started = performance.now();
+    const started = process.cpuUsage();
     const cartons = planLoad([line("carton", 400, 300, 300, 12, { colli: 2000, stackable: true })]);
     const mixed = planLoad(Array.from({ length: 200 }, (_, i) => line(`item ${i}`, 400, 400, 400, 10 + i, { colli: 10 })));
     expect(loadedCount(cartons)).toBe(2000);
     expect(loadedCount(mixed)).toBe(2000);
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(workedMs(started)).toBeLessThan(2000);
   });
 
   it("plans the most a plan may hold quickly also when it must choose among flat racks and open tops", () => {
@@ -309,10 +315,10 @@ describe("planLoad", () => {
     // filled with the rest of the 2,000 colli: about half a second on a developer's machine.
     const boxes = Array.from({ length: 198 }, (_, i) => line(`box ${i}`, 300 + 7 * i, 200 + 3 * i, 300 + (i % 7) * 100, 10 + i, { colli: 10 }));
     const cargo = [line("wide", 5000, 3000, 2000, 9000), line("tall", 3000, 2000, 3000, 3000), ...boxes];
-    const started = performance.now();
+    const started = process.cpuUsage();
     const plan = planLoad(cargo, CONTAINERS.map((c) => c.id), DEFAULT_RULES);
     expect(loadedCount(plan)).toBe(1982);
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(workedMs(started)).toBeLessThan(3000);
   });
 
   describe("nominated equipment", () => {

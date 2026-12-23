@@ -40,8 +40,21 @@ export interface OogRequest {
 }
 
 const cm = (mm: number) => Math.round(mm / 10);
-// To the nearest cm: the plan centres a piece to the millimetre, and 1 mm off is no centimetre more on one side.
-const over = (mm: number) => Math.max(0, Math.round(mm / 10));
+
+/**
+ * How far cargo reaching `before` and `after` mm from the middle stands out of a measure of `gaugeCm`
+ * on each side, in whole cm. Cargo in the middle stands out alike on both sides, by the figure of the
+ * table's verdict (checkOog): the plan centres to the millimetre, so 2 mm of difference are none.
+ * Other cargo is measured on each side by itself, a part of a cm counted whole.
+ */
+function overSides(before: number, after: number, gaugeCm: number): [number, number] {
+  if (Math.abs(before - after) <= 2) {
+    const each = Math.max(0, Math.round((Math.ceil((before + after) / 10) - gaugeCm) / 2));
+    return [each, each];
+  }
+  const over = (mm: number) => Math.max(0, Math.ceil(mm / 10 - gaugeCm / 2));
+  return [over(before), over(after)];
+}
 
 /**
  * The request of a load, or null: for a standard container, an empty one, a type the table does not
@@ -65,6 +78,8 @@ export function oogRequestOf(load: ContainerLoad, number: number): OogRequest | 
   // verdict does not count as out (within the liner's limit) stands out by nothing here either.
   const sides = gauge.flatRack;
   const out = { width: sides && check.overWidthPerSide > 0, height: check.overHeight > 0, length: sides && check.overLengthPerEnd > 0 };
+  const [left, right] = out.width ? overSides(midX - minX, maxX - midX, gauge.width) : [0, 0];
+  const [front, back] = out.length ? overSides(midZ - minZ, maxZ - midZ, gauge.length) : [0, 0];
   return {
     number,
     type: container.name,
@@ -73,9 +88,9 @@ export function oogRequestOf(load: ContainerLoad, number: number): OogRequest | 
     cargo: [...new Set(pieces.map((p) => p.name || "Cargo"))],
     overall: { length: Math.ceil((maxZ - minZ) / 10), width: Math.ceil((maxX - minX) / 10), height: Math.ceil(top / 10) },
     inGauge: { length: gauge.length, width: gauge.width, height: gauge.height },
-    overWidth: out.width ? { left: over(midX - minX - gauge.width * 5), right: over(maxX - midX - gauge.width * 5) } : { left: 0, right: 0 },
-    overHeight: out.height ? over(top - gauge.height * 10) : 0,
-    overLength: out.length ? { front: over(midZ - minZ - gauge.length * 5), back: over(maxZ - midZ - gauge.length * 5) } : { front: 0, back: 0 },
+    overWidth: { left, right },
+    overHeight: out.height ? check.overHeight : 0,
+    overLength: { front, back },
     liner: check.liner,
     weightKg: Math.round(weight),
     grossKg: Math.round(weight + container.tareKg),

@@ -7,8 +7,9 @@ import { usePlannerSettings } from "@/hooks/usePlannerSettings";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
+import { SIZE_PARSER, weightParser } from "../_lib/cargoNumber";
 import { CONTAINERS, DEFAULT_RULES, MAX_CLEARANCE_MM, passHeight, passWidth, usableLength } from "../_lib/containers";
-import { draftOf, heavyOrderWrong, rulesOf, sameAsStored, type OptionalField, type SettingsDraft, type SettingsField } from "../_lib/settingsForm";
+import { clearanceOf, draftOf, emptyFields, heavyOrderWrong, rulesOf, sameAsStored, type OptionalField, type SettingsDraft, type SettingsField } from "../_lib/settingsForm";
 
 interface PlannerSettingsModalProps {
   open: boolean;
@@ -62,31 +63,49 @@ const GROUPS: { title: string; about: string; fields: Field[] }[] = [
     ],
   },
 ];
+const LABEL_OF = new Map(GROUPS.flatMap((group) => group.fields.map((field) => [field.key, `${group.title}: ${field.label}`] as const)));
 const mm = (value: number) => `${value.toLocaleString("en-US")} mm`;
 const EXAMPLE = CONTAINERS.find((c) => c.id === "40hc");
 
 // Loading Planner → Settings: what every plan of the company is worked out with, and the road weight it warns from. Everyone sees the
 // figures; managers and admins change them. Sizes are always in mm here, weights in kg.
 export function PlannerSettingsModal({ open, onClose }: PlannerSettingsModalProps) {
-  const { rules, changed, canEdit, isLoading, isError, saveRules, isSaving } = usePlannerSettings();
+  const { rules, updatedAt, changed, canEdit, isLoading, isFetching, isError, refetch, saveRules, isSaving } = usePlannerSettings();
   const message = useMessages();
+  // The settings the form was filled from: what a change is judged by, and the version its save is based on.
+  const [stored, setStored] = useState({ rules, updatedAt });
   const [draft, setDraft] = useState<SettingsDraft>(() => draftOf(rules));
-  // The stored figures fill the form each time it opens.
+  const fill = () => {
+    setStored({ rules, updatedAt });
+    setDraft(draftOf(rules));
+  };
+  // The stored figures fill the form each time it opens, and are read again: another manager may have
+  // changed them since (LP30-0285).
   useEffect(() => {
-    if (open) setDraft(draftOf(rules));
-    // Only opening sets this off; the figures do not change under an open form.
+    if (!open) return;
+    fill();
+    void refetch();
+    // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, isLoading]);
+  }, [open]);
+  // Newer figures come into an open form while nothing is typed in it. Once something is, they stay out
+  // and the save is refused, which says so.
+  useEffect(() => {
+    if (open && updatedAt !== stored.updatedAt && sameAsStored(draft, stored.rules)) fill();
+    // Only a new version of the settings sets this off.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [updatedAt]);
 
   const filled = rulesOf(draft);
-  const same = sameAsStored(draft, rules);
-  const wrongOrder = heavyOrderWrong(filled);
+  const empty = emptyFields(draft);
+  const same = sameAsStored(draft, stored.rules);
+  const wrongOrder = heavyOrderWrong(draft);
 
   const handleSave = async () => {
     if (!filled) return;
     try {
-      await saveRules(filled);
-      message.success("Settings saved. Open plans are worked out again with them.");
+      await saveRules({ settings: filled, updatedAt: stored.updatedAt ?? null });
+      message.success("Settings saved. Plans open here are worked out again with them now, plans open elsewhere within a minute or so.");
       onClose();
     } catch (err) {
       message.error(apiErrorMessage(err));
@@ -94,7 +113,8 @@ export function PlannerSettingsModal({ open, onClose }: PlannerSettingsModalProp
   };
 
   // What the clearance means on a 40' HC, so the numbers are not abstract.
-  const example = filled && EXAMPLE ? { ...EXAMPLE, clear: filled.clearance } : null;
+  const clearance = clearanceOf(draft);
+  const example = clearance && EXAMPLE ? { ...EXAMPLE, clear: clearance } : null;
 
   return (
     <AppModal
@@ -104,11 +124,16 @@ export function PlannerSettingsModal({ open, onClose }: PlannerSettingsModalProp
       subtitle="What every plan of the company is worked out with."
       size="large"
       footer={
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {canEdit && (
             <Button className="mr-auto" disabled={isSaving} onClick={() => setDraft(draftOf(DEFAULT_RULES))}>
               Starting figures
             </Button>
+          )}
+          {canEdit && empty.length > 0 && (
+            <span className="text-[13px] text-amber-700" role="status">
+              To save, fill in {empty.map((key) => LABEL_OF.get(key)).join(", ")}.
+            </span>
           )}
           <Button onClick={onClose} disabled={isSaving}>
             {canEdit ? "Cancel" : "Close"}
@@ -124,7 +149,10 @@ export function PlannerSettingsModal({ open, onClose }: PlannerSettingsModalProp
       <div className="flex flex-col gap-5">
         {isError && (
           <p className="m-0 text-[13px] text-red-600" role="alert">
-            The settings could not be read. The planner works with the starting figures until they can.
+            The company&apos;s settings could not be read. The planner works with the starting figures shown here until they can.{" "}
+            <Button size="small" loading={isFetching} onClick={() => void refetch()}>
+              Retry
+            </Button>
           </p>
         )}
         {GROUPS.map((group, index) => (
@@ -143,6 +171,8 @@ export function PlannerSettingsModal({ open, onClose }: PlannerSettingsModalProp
                     max={max}
                     precision={0}
                     controls={false}
+                    // Read as the cargo table reads them: "12,5" and "28.000" alike (LP30-2238, LP30-2240).
+                    parser={unit === "mm" ? SIZE_PARSER.mm : weightParser}
                     placeholder={optional ? "No warning" : undefined}
                     disabled={!canEdit || isLoading}
                     value={draft[key]}
@@ -167,8 +197,8 @@ export function PlannerSettingsModal({ open, onClose }: PlannerSettingsModalProp
           </section>
         ))}
         <p className={`${HINT} m-0`}>
-          {canEdit ? "" : "Managers and admins change these figures. "}
-          {changed ? "" : "These are the starting figures; nobody has changed them yet. "}
+          {canEdit || isError || isLoading ? "" : "Managers and admins change these figures. "}
+          {changed || isError || isLoading ? "" : "These are the starting figures; nobody has changed them yet. "}
           Saved plans are not changed, but they are worked out with the figures of the day they are opened.
         </p>
       </div>

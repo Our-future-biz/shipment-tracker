@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decimalMark, figureText, sheetColli, sheetNumber, sizeReading, weightReading } from "./cargoNumber";
+import { decimalMark, figureText, sheetColli, sheetNumber, sizeReading, weightFormatter, weightParser, weightReading } from "./cargoNumber";
 import { shownSize } from "./units";
 
 describe("a figure of the cargo, typed", () => {
@@ -34,6 +34,10 @@ describe("a figure of the cargo, typed", () => {
   });
   it("reads a figure as far as it is typed", () => {
     expect(["1", "1.", "1.2", "1.20", "1.200", "1.200,", "1.200,5"].map((t) => Number(figureText(t)))).toEqual([1, 1, 1.2, 1.2, 1200, 1200, 1200.5]);
+  });
+  it("glues no two figures together", () => {
+    for (const text of ["1200 x 800", "1200x800", "1200 800", "400 2", "400\t2", "1200-800", "120 cm 80"]) expect(figureText(text)).toBe("NaN");
+    expect(["1 200", "1 200 000", "1 200,5", "1'200", " 1200 ", "1200 x"].map((t) => Number(figureText(t)))).toEqual([1200, 1200000, 1200.5, 1200, 1200, 1200]);
   });
   it("is empty for nothing and for words", () => {
     expect(figureText(undefined)).toBe("");
@@ -74,5 +78,17 @@ describe("the figure a size field holds", () => {
     expect(shownSize(1200, 1.8, "mm")).toBe(1200);
     expect(shownSize(1200, 1200, "m")).toBe(1.2);
     expect(shownSize(null, 1.8, "mm")).toBeNull();
+  });
+});
+
+describe("the weight field", () => {
+  const shown = (kg: number | undefined) => weightFormatter(kg, { userTyping: false, input: "" });
+  it("shows a weight in full, and reads back the very same one when it is only left", () => {
+    expect([333.333, 12.345, 1234.5, 0.5, 400, undefined].map(shown)).toEqual(["333.333", "12.3450", "1234.5", "0.5", "400", ""]);
+    for (const kg of [333.333, 12.345, 1.25, 0.125, 1234.567, 176.28571428571428, 12345, 999999]) expect(Number(weightParser(shown(kg)))).toBe(kg);
+  });
+  it("leaves the text alone while it is typed, but shows a weight put in from elsewhere", () => {
+    expect(weightFormatter(1200, { userTyping: true, input: "1.200" })).toBe("1.200");
+    expect(weightFormatter(400, { userTyping: true, input: "" })).toBe("400");
   });
 });

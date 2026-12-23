@@ -50,13 +50,13 @@ describe("settingsOfRow", () => {
 describe("get", () => {
   it("gives the starting figures while nobody has set any, and says so", async () => {
     repository.get.mockResolvedValue(null);
-    await expect(plannerSettingsService.get(COMPANY, "user")).resolves.toEqual({ settings: DEFAULT_SETTINGS, changed: false, canEdit: false });
+    await expect(plannerSettingsService.get(COMPANY, "user")).resolves.toEqual({ settings: DEFAULT_SETTINGS, changed: false, canEdit: false, updatedAt: null });
     expect(repository.get).toHaveBeenCalledWith(COMPANY);
   });
 
   it("gives the company's own figures, and lets a manager change them", async () => {
     repository.get.mockResolvedValue(row);
-    await expect(plannerSettingsService.get(COMPANY, "manager")).resolves.toEqual({ settings: fromRow, changed: true, canEdit: true });
+    await expect(plannerSettingsService.get(COMPANY, "manager")).resolves.toEqual({ settings: fromRow, changed: true, canEdit: true, updatedAt: "2026-11-23T09:00:00.000Z" });
   });
 });
 
@@ -76,15 +76,28 @@ describe("set", () => {
   });
 
   it("stores a manager's figures for the company and answers with what was stored", async () => {
-    await expect(plannerSettingsService.set(actor("manager"), fromRow)).resolves.toEqual({ settings: fromRow, changed: true, canEdit: true });
-    expect(repository.save).toHaveBeenCalledWith(COMPANY, fromRow, USER);
+    await expect(plannerSettingsService.set(actor("manager"), fromRow, null)).resolves.toEqual({ settings: fromRow, changed: true, canEdit: true, updatedAt: "2026-11-23T09:00:00.000Z" });
+    expect(repository.save).toHaveBeenCalledWith(COMPANY, fromRow, USER, null);
+  });
+
+  it("hands on the version they were opened with, and checks nothing for a screen that does not say", async () => {
+    await plannerSettingsService.set(actor("manager"), fromRow, "2026-11-23T08:00:00.000Z");
+    expect(repository.save).toHaveBeenLastCalledWith(COMPANY, fromRow, USER, new Date("2026-11-23T08:00:00.000Z"));
+    await plannerSettingsService.set(actor("manager"), fromRow);
+    expect(repository.save).toHaveBeenLastCalledWith(COMPANY, fromRow, USER, undefined);
+  });
+
+  it("refuses a save over what somebody else changed since, and says so (LP30-2314)", async () => {
+    repository.save.mockResolvedValue(null);
+    repository.get.mockResolvedValue(row);
+    await expect(plannerSettingsService.set(actor("manager"), fromRow, "2026-11-23T08:00:00.000Z")).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("23 Nov 2026") });
   });
 });
 
 describe("the road-weight warning (Council Outlay 14, P2)", () => {
   it("is saved with the rest, and may be left empty for no warning", async () => {
     await plannerSettingsService.set(actor("manager"), { ...fromRow, roadWeight: { gross20Kg: null, gross40Kg: 30000 } });
-    expect(repository.save).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ roadWeight: { gross20Kg: null, gross40Kg: 30000 } }), USER);
+    expect(repository.save).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ roadWeight: { gross20Kg: null, gross40Kg: 30000 } }), USER, undefined);
   });
 
   it("refuses a weight out of its range", async () => {

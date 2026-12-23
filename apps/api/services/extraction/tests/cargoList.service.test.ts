@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // The reader is run for real against a stand-in for the AI: what it is sent, and what it makes of the reply.
 const create = vi.hoisted(() => vi.fn());
 const pdfText = vi.hoisted(() => ({ value: "" }));
+// What the PDF is found to be when it has no text.
+const pdfState = vi.hoisted(() => ({ locked: false, opens: true }));
 // The reading budget: a stand-in that records what is counted, and can refuse like the real one.
 const chargeReading = vi.hoisted(() => vi.fn());
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
@@ -15,6 +17,8 @@ vi.mock("../lib/anthropic", () => ({
 vi.mock("../lib/pdf", () => ({
   detectMediaType: (name: string) => (name.endsWith(".png") ? "image/png" : "application/pdf"),
   extractTextFromPdf: async () => pdfText.value,
+  needsPassword: async () => pdfState.locked,
+  opensAsPdf: async () => pdfState.opens,
 }));
 
 import { CARGO_LIST_PROMPT, MAX_CARGO_LINES, MAX_CARGO_TEXT } from "../lib/cargoList";
@@ -39,6 +43,7 @@ beforeEach(() => {
   charge.mockReset();
   chargeReading.mockReset();
   pdfText.value = "";
+  Object.assign(pdfState, { locked: false, opens: true });
 });
 
 describe("readCargoText", () => {
@@ -116,6 +121,31 @@ describe("readCargoFile, a PDF", () => {
     await readCargoFile("QUJD", "scan.pdf", charge);
     expect(create).toHaveBeenCalledTimes(1);
     expect(contentOf()).toMatchObject([{ type: "document" }, { type: "text" }]);
+  });
+});
+
+describe("readCargoFile, a file no reading can help", () => {
+  const HEADER = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const PNG = Buffer.concat([Buffer.from(HEADER), Buffer.from("IEND")]).toString("base64");
+
+  it("is told for what it is, before the reading is counted", async () => {
+    const refused = async (base64: string, name: string, message: string) =>
+      expect(readCargoFile(base64, name, charge)).rejects.toMatchObject({ code: "invalid_argument", message });
+    pdfState.locked = true;
+    await refused("QUJD", "locked.pdf", "The file cannot be read: the PDF is locked with a password - save it without one.");
+    Object.assign(pdfState, { locked: false, opens: false });
+    await refused("QUJD", "broken.pdf", "The file cannot be read: the PDF is damaged and can't be opened.");
+    await refused(PNG, "photo.pdf", "The file cannot be read: it is a picture, not a PDF - rename it to .jpg or .png.");
+    await refused("QUJD", "broken.png", "The file cannot be read: the file is damaged and can't be opened.");
+    await refused(Buffer.from(HEADER).toString("base64"), "half.png", "The file cannot be read: the picture is damaged, a part of it is missing.");
+    expect(create).not.toHaveBeenCalled();
+    expect(charge).not.toHaveBeenCalled();
+  });
+
+  it("still reads a good picture", async () => {
+    create.mockResolvedValue(reply(JSON.stringify({ lines: [pallet] })));
+    await expect(readCargoFile(PNG, "photo.png", charge)).resolves.toMatchObject({ lines: [pallet] });
+    expect(contentOf()).toMatchObject([{ type: "image", source: { media_type: "image/png" } }, { type: "text" }]);
   });
 });
 

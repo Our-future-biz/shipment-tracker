@@ -71,21 +71,25 @@ const UNICODE_FACE = "DejaVuSans";
 // this is set once at its start.
 let face = "helvetica";
 
+// Letters no accent can be taken off: each is written with the plain letters it is read as.
+const PLAIN_LETTERS: Record<string, string> = { ł: "l", Ł: "L", đ: "d", Đ: "D", ı: "i", œ: "oe", Œ: "OE" };
+// These too, but Helvetica has them: only a file name writes them plain.
+const PLAIN_IN_FILES: Record<string, string> = { ...PLAIN_LETTERS, ß: "ss", ẞ: "SS", ø: "o", Ø: "O", æ: "ae", Æ: "AE", ð: "d", Ð: "D", þ: "th", Þ: "Th" };
+const plainLetters = (v: string, letters: Record<string, string>) => v.replace(/[^ -~]/g, (letter) => letters[letter] ?? letter);
+
 // What the embedded face prints: Latin with its extensions, Greek, Cyrillic, punctuation, arrows and
 // maths signs. Anything else (Chinese, Arabic, emoji) prints as "?" rather than as garbage.
 const outsideFace = /[^ -ɏͰ-ԯḀ-ỿ -⁯₠-₿←-⇿∀-⋿]/gu;
 // Helvetica as jsPDF carries it has Western European letters only: other accents lose their mark,
 // dashes and quotes become plain ones, the rest prints as "?".
 const toHelvetica = (v: string) =>
-  v
+  plainLetters(v, PLAIN_LETTERS)
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .replace(/[–—]/g, "-")
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/×/g, "x")
-    .replace(/ł/g, "l")
-    .replace(/Ł/g, "L")
     .replace(/[^ -~ -ÿ]/g, "?");
 const clean = (v: string) => (face === UNICODE_FACE ? v.replace(/\s/g, " ").replace(outsideFace, "?") : toHelvetica(v.replace(/\s/g, " ")));
 
@@ -104,6 +108,8 @@ function fit(doc: jsPDF, text: string, maxWidth: number): string {
   return `${t.trimEnd()}...`;
 }
 
+/** A count as the screen writes it: "1,500". */
+const countText = (n: number) => n.toLocaleString("en-US");
 const pctText = (value: number) => `${Math.round(value)}%`;
 /** "5,000 × 3,000 × 2,000": the unit stands in the column's head. */
 const sizeText = (l: number, w: number, h: number, unit: DimUnit) => formatSize(l, w, h, unit).replace(` ${unit}`, "");
@@ -118,10 +124,10 @@ function value(doc: jsPDF, text: string, x: number, y: number, maxWidth: number,
   doc.text(fit(doc, text, maxWidth), x, y);
 }
 
-/** A text over as many lines as it needs, carried to a new page when the page is full; returns the y below it. */
+/** A text over as many lines as it needs, its own line breaks kept, carried to a new page when the page is full; returns the y below it. */
 function paragraph(doc: jsPDF, text: string, y: number, style: "normal" | "bold", colour: string, newPage: () => number): number {
   setFont(doc, style, 9, colour);
-  for (const row of doc.splitTextToSize(clean(text), WIDTH) as string[]) {
+  for (const row of text.split(/\r?\n/).flatMap((part) => doc.splitTextToSize(clean(part), WIDTH) as string[])) {
     if (y > BOTTOM) {
       y = newPage();
       setFont(doc, style, 9, colour);
@@ -152,34 +158,84 @@ function tableHead(doc: jsPDF, columns: Column[], y: number): number {
   return y + 6;
 }
 
-/** One body row. A cell is its text, or a colour swatch followed by its text. */
-function tableRow(doc: jsPDF, columns: Column[], cells: (string | { swatch: string; text: string })[], y: number) {
-  let x = MARGIN;
-  setFont(doc, "normal", 9, BODY);
-  columns.forEach((column, index) => {
-    const cell = cells[index] ?? "";
-    if (typeof cell === "string") {
-      doc.text(fit(doc, cell, column.width - 2), column.right ? x + column.width - 2 : x, y, { align: column.right ? "right" : "left" });
-    } else {
-      doc.setFillColor(cell.swatch);
-      doc.setDrawColor(BODY);
-      doc.setLineWidth(0.15);
-      doc.rect(x, y - 2.6, 3, 3, "FD");
-      doc.text(fit(doc, cell.text, column.width - 7), x + 5, y);
-    }
-    x += column.width;
-  });
+/** A cell is its text, or a colour swatch followed by its text; `below` starts on a line of its own. */
+type Cell = string | { swatch: string; text: string; below?: string };
+
+const LINE_H = 4;
+// More lines than these would not fit on a page: the rest of such a cell is cut.
+const MAX_CELL_LINES = 35;
+
+/** A cell's text over the lines it needs: a loader has only the paper, so nothing of it is cut off. */
+function cellRows(doc: jsPDF, cell: Cell, column: Column): string[] {
+  const parts = typeof cell === "string" ? [cell] : [cell.text, cell.below ?? ""].filter(Boolean);
+  const width = column.width - (typeof cell === "string" ? 2 : 7);
+  const rows = parts.flatMap((part) => doc.splitTextToSize(clean(part), width) as string[]);
+  return rows.length > MAX_CELL_LINES ? [...rows.slice(0, MAX_CELL_LINES - 1), "..."] : rows;
 }
+
+/** A table's body rows, each as high as its longest cell; a row that does not fit goes to a new page under the head again. Returns the y below. */
+function tableRows(doc: jsPDF, columns: Column[], rows: Cell[][], y: number, newPage: () => number): number {
+  for (const cells of rows) {
+    setFont(doc, "normal", 9, BODY);
+    const texts = columns.map((column, index) => cellRows(doc, cells[index] ?? "", column));
+    const extra = (Math.max(1, ...texts.map((t) => t.length)) - 1) * LINE_H;
+    if (y + extra > BOTTOM) {
+      y = tableHead(doc, columns, newPage());
+      setFont(doc, "normal", 9, BODY);
+    }
+    let x = MARGIN;
+    columns.forEach((column, index) => {
+      const cell = cells[index] ?? "";
+      if (typeof cell !== "string") {
+        doc.setFillColor(cell.swatch);
+        doc.setDrawColor(BODY);
+        doc.setLineWidth(0.15);
+        doc.rect(x, y - 2.6, 3, 3, "FD");
+      }
+      const at = column.right ? x + column.width - 2 : typeof cell === "string" ? x : x + 5;
+      texts[index]!.forEach((text, row) => doc.text(text, at, y + row * LINE_H, { align: column.right ? "right" : "left" }));
+      x += column.width;
+    });
+    y += extra + 5.5;
+  }
+  return y;
+}
+
+/**
+ * What the head of a page says at its right: the job, and under it the plan's name. The name is left
+ * out where it adds nothing (a plan named after its job, or "Loading plan"), the job where the name says it.
+ */
+function headWords(doc: jsPDF, input: PlanPdfInput): string[] {
+  const [name, job] = [input.name.trim(), input.job.trim()];
+  if (!name || name.toLowerCase() === "loading plan" || job.includes(name)) return [job].filter(Boolean);
+  if (job && name.includes(job) && fitsHead(doc, name)) return [name];
+  return [job, name].filter(Boolean);
+}
+
+const HEAD_RIGHT = WIDTH * 0.38;
+/** Whether a text is whole at the right of a page's head. */
+const fitsHead = (doc: jsPDF, text: string): boolean => {
+  setFont(doc, "normal", 9, MUTED);
+  return doc.getTextWidth(clean(text)) <= HEAD_RIGHT;
+};
 
 function pageHead(doc: jsPDF, title: string, input: PlanPdfInput) {
   setFont(doc, "bold", 16, INK);
   doc.text(fit(doc, title, WIDTH * 0.6), MARGIN, MARGIN + 6);
+  const words = headWords(doc, input);
   setFont(doc, "normal", 9, MUTED);
-  const right = [input.name, input.job].filter(Boolean).join(" · ");
-  doc.text(fit(doc, right, WIDTH * 0.38), MARGIN + WIDTH, MARGIN + 6, { align: "right" });
+  // The last line stands level with the title, one before it above.
+  words.forEach((text, index) => doc.text(fit(doc, text, HEAD_RIGHT), MARGIN + WIDTH, MARGIN + 6 - (words.length - 1 - index) * 4.5, { align: "right" }));
   doc.setDrawColor(RULE);
   doc.setLineWidth(0.4);
   doc.line(MARGIN, MARGIN + 9, MARGIN + WIDTH, MARGIN + 9);
+}
+
+/** A line's dangerous goods for the line under its name: "DG · UN 1263 · class 3"; none for other cargo. */
+function dgBelow(line: CargoLine | undefined): string | undefined {
+  if (!line || !isDangerous(line)) return undefined;
+  const words = dgWords(line);
+  return words === "DG" ? words : `DG · ${words}`;
 }
 
 /** "653 mm over the sides" for a row whose pieces stick out. */
@@ -345,11 +401,22 @@ function summaryPage(doc: jsPDF, input: PlanPdfInput, colourOf: (lineId: string)
   setFont(doc, "normal", 9, MUTED);
   doc.text(fit(doc, "A calculated proposal. Check the lashing, the real sizes and weights, and the carrier's limits before loading.", WIDTH), MARGIN, y);
   y += 8;
+  const newPage = () => {
+    doc.addPage();
+    pageHead(doc, "Loading plan (continued)", input);
+    return MARGIN + 17;
+  };
+  // A long name or job is cut in the head of the pages: here it stands whole.
+  for (const text of headWords(doc, input).filter((words) => !fitsHead(doc, words))) y = paragraph(doc, text, y, "bold", INK, newPage) + 1;
 
   const quarter = WIDTH / 4;
+  const equipmentList = totals.equipment.map((e) => `${e.count} × ${e.name}`).join(", ");
+  const containersText = `${plan.loads.length}${equipmentList ? `  (${equipmentList})` : ""}`;
+  setFont(doc, "bold", 10, INK);
+  const containersFit = doc.getTextWidth(clean(containersText)) <= quarter - 4;
   const figures: [string, string, string?][] = [
-    ["Containers", `${plan.loads.length}${totals.equipment.length > 0 ? `  (${totals.equipment.map((e) => `${e.count} × ${e.name}`).join(", ")})` : ""}`],
-    ["Colli loaded", `${totals.pieces}${totals.notLoaded > 0 ? `  (${totals.notLoaded} not loaded)` : ""}`, totals.notLoaded > 0 ? RED : undefined],
+    ["Containers", containersFit ? containersText : String(plan.loads.length)],
+    ["Colli loaded", `${countText(totals.pieces)}${totals.notLoaded > 0 ? `  (${countText(totals.notLoaded)} not loaded)` : ""}`, totals.notLoaded > 0 ? RED : undefined],
     ["Weight loaded", formatKg(totals.weightKg)],
     ["Balanced", `${totals.balanced} of ${plan.loads.length} containers`, totals.balanced < plan.loads.length ? RED : undefined],
   ];
@@ -358,12 +425,9 @@ function summaryPage(doc: jsPDF, input: PlanPdfInput, colourOf: (lineId: string)
     value(doc, text, MARGIN + quarter * index, y + 5, quarter - 4, colour);
   });
   y += 12;
+  // Three or more types do not fit in the figure's quarter of the page: they take a line of their own.
+  if (!containersFit) y = paragraph(doc, `Containers: ${equipmentList}.`, y, "bold", INK, newPage);
 
-  const newPage = () => {
-    doc.addPage();
-    pageHead(doc, "Loading plan (continued)", input);
-    return MARGIN + 17;
-  };
   const equipment = input.nominated
     ? `Equipment nominated: ${input.nominated.join(", ") || "none"}.`
     : "Equipment chosen by the planner: standard containers first, open tops for over-height, flat racks last; a 45' or a hard-top only when nominated.";
@@ -390,7 +454,7 @@ function summaryPage(doc: jsPDF, input: PlanPdfInput, colourOf: (lineId: string)
     doc.text("NOT LOADED", MARGIN, y);
     y += 5;
     for (const entry of plan.notLoaded) {
-      y = paragraph(doc, `${numberOf(entry.lineId)} · ${entry.colli} × ${entry.name || "Cargo"}: ${entry.reason}`, y, "normal", RED, newPage);
+      y = paragraph(doc, `${numberOf(entry.lineId)} · ${countText(entry.colli)} × ${entry.name || "Cargo"}: ${entry.reason}`, y, "normal", RED, newPage);
     }
     y += 3;
   }
@@ -407,36 +471,35 @@ function summaryPage(doc: jsPDF, input: PlanPdfInput, colourOf: (lineId: string)
   ];
   if (y > BOTTOM - 12) y = newPage();
   y = tableHead(doc, columns, y);
-  for (const line of input.lines) {
-    if (y > BOTTOM) {
+  y = tableRows(
+    doc,
+    columns,
+    input.lines.map((line) => [
+      String(numberOf(line.id)),
+      { swatch: colourOf(line.id), text: line.name || "Cargo", below: dgBelow(line) },
+      sizeText(line.lengthMm, line.widthMm, line.heightMm, unit),
+      formatKg(line.weightKg),
+      countText(line.colli),
+      formatKg(line.weightKg * line.colli),
+      // A line with a top-load limit carries other cargo too, up to it.
+      line.topLoadKg ? `${formatKg(line.topLoadKg)} on top` : line.stackable ? "Yes" : "No",
+      standardLabel(line, input.rules, input.with45),
+    ]),
+    y,
+    () => {
       doc.addPage();
       pageHead(doc, "Loading plan: cargo", input);
-      y = tableHead(doc, columns, MARGIN + 17);
-    }
-    tableRow(
-      doc,
-      columns,
-      [
-        String(numberOf(line.id)),
-        { swatch: colourOf(line.id), text: `${line.name || "Cargo"}${isDangerous(line) ? ` (${dgWords(line)})` : ""}` },
-        sizeText(line.lengthMm, line.widthMm, line.heightMm, unit),
-        formatKg(line.weightKg),
-        String(line.colli),
-        formatKg(line.weightKg * line.colli),
-        // A line with a top-load limit carries other cargo too, up to it.
-        line.topLoadKg ? `${formatKg(line.topLoadKg)} on top` : line.stackable ? "Yes" : "No",
-        standardLabel(line, input.rules, input.with45),
-      ],
-      y,
-    );
-    y += 5.5;
-  }
+      return MARGIN + 17;
+    },
+  );
 
   // What no figure says: the plan's note for the stuffing gang, and each line's lashing note (Council Outlay 14, P11).
   const lashing = lashingNotes(input.lines, numberOf);
   if (input.note?.trim() || lashing.length > 0) {
     y += 5;
-    if (input.note?.trim()) y = paragraph(doc, `Note for the stuffing gang: ${input.note.trim()}`, y, "bold", INK, newPage);
+    const note = input.note?.trim();
+    // A note of several points starts under its heading.
+    if (note) y = paragraph(doc, `Note for the stuffing gang:${note.includes("\n") ? "\n" : " "}${note}`, y, "bold", INK, newPage);
     for (const text of lashing) y = paragraph(doc, `Lashing, line ${text}`, y, "normal", BODY, newPage);
   }
 }
@@ -458,7 +521,7 @@ function loadPage(doc: jsPDF, input: PlanPdfInput, load: ContainerLoad, number: 
   const widths = [18, 52, 60, 26, 36, 81];
   const { balance } = stats;
   const figures: [string, string, string?][] = [
-    ["Colli", String(stats.pieceCount)],
+    ["Colli", countText(stats.pieceCount)],
     ["Weight (of payload)", `${formatKg(load.totalWeightKg)}  (${pctText(stats.payloadPct)})`],
     // Cargo with the empty container: an estimate for the VGM, the weighed figure decides.
     ["Gross, estimated (tare)", `${formatKg(stats.grossKg)}  (${formatKg(stats.tareKg)})`],
@@ -492,23 +555,21 @@ function loadPage(doc: jsPDF, input: PlanPdfInput, load: ContainerLoad, number: 
     return MARGIN + 17;
   };
   y = tableHead(doc, columns, y);
-  for (const group of stats.groups) {
-    if (y > BOTTOM) y = tableHead(doc, columns, newPage());
-    tableRow(
-      doc,
-      columns,
-      [
-        String(numberOf(group.lineId)),
-        { swatch: colourOf(group.lineId), text: group.name || "Cargo" },
-        String(group.count),
-        sizeText(group.length, group.width, group.height, unit),
-        formatKg(group.weightKg),
-        notesOf(group, container, unit),
-      ],
-      y,
-    );
-    y += 5.5;
-  }
+  const lineOf = (lineId: string) => input.lines.find((line) => line.id === lineId);
+  y = tableRows(
+    doc,
+    columns,
+    stats.groups.map((group) => [
+      String(numberOf(group.lineId)),
+      { swatch: colourOf(group.lineId), text: group.name || "Cargo", below: dgBelow(lineOf(group.lineId)) },
+      countText(group.count),
+      sizeText(group.length, group.width, group.height, unit),
+      formatKg(group.weightKg),
+      notesOf(group, container, unit),
+    ]),
+    y,
+    newPage,
+  );
 
   // The stuffing sheet: the order to load in, from the far end to the doors. Steps that repeat are one row.
   const farEnd = hasDoors(container) ? "front wall" : "left end wall";
@@ -525,32 +586,31 @@ function loadPage(doc: jsPDF, input: PlanPdfInput, load: ContainerLoad, number: 
   setFont(doc, "bold", 9, INK);
   doc.text(clean(`Loading order: from the ${farEnd} ${hasDoors(container) ? "to the doors" : "to the other end"}, left to right`), MARGIN, y);
   y = tableHead(doc, order, y + 6);
-  for (const run of loadingRuns(load)) {
-    if (y > BOTTOM) y = tableHead(doc, order, newPage());
-    // A place holding more than one cargo line names them all, bottom up, each with its own colli; the swatch is the line on the floor.
-    const cargo = runCargo(run, numberOf);
-    tableRow(
-      doc,
-      order,
-      [
+  y = tableRows(
+    doc,
+    order,
+    loadingRuns(load).map((run) => {
+      // A place holding more than one cargo line names them all, bottom up, each with its own colli; the swatch is the line on the floor.
+      const cargo = runCargo(run, numberOf);
+      return [
         stepsText(run),
         cargo.numbers,
         { swatch: colourOf(run.lineId), text: cargo.names },
-        cargo.colli,
+        cargo.colli.replace(/\d+/g, (n) => countText(Number(n))),
         // The unit stands once, after the second figure: "77 to 3,277 mm from the left end wall".
         whereText(run, farEnd, (mm) => `${formatDim(mm, unit)} ${unit}`).replace(` ${unit} to `, " to "),
         howText(run),
-      ],
-      y,
-    );
-    y += 5.5;
-  }
+      ];
+    }),
+    y,
+    newPage,
+  );
 
   // Every warning in full, over as many lines and pages as it needs.
   y += 2;
   if (stats.endWallsFolded) y = paragraph(doc, END_WALLS_NOTE, y, "bold", AMBER, newPage);
   // Two classes of dangerous goods in the container: said first, in red (Council Outlay 14, P11).
-  const dg = dgWarning(load, (lineId) => input.lines.find((line) => line.id === lineId));
+  const dg = dgWarning(load, lineOf);
   if (dg) y = paragraph(doc, dg, y, "bold", RED, newPage);
   for (const warning of ruleWarnings(load, unit)) y = paragraph(doc, warning, y, "bold", AMBER, newPage);
   for (const overload of stats.floorOverloads) y = paragraph(doc, floorOverloadText(overload, container, unit), y, "bold", AMBER, newPage);
@@ -580,9 +640,11 @@ export function buildPlanPdf(input: PlanPdfInput, fonts?: PdfFonts): jsPDF {
   doc.setProperties({ title: toHelvetica(`Loading plan - ${input.name}`) });
 
   summaryPage(doc, input, colourOf, numberOf);
-  const summaryPages = doc.getNumberOfPages();
+  // The pages with a drawing: the first of each container.
+  const drawn = new Set<number>();
   input.plan.loads.forEach((load, index) => {
     doc.addPage();
+    drawn.add(doc.getNumberOfPages());
     loadPage(doc, input, load, index + 1, colourOf, numberOf);
   });
 
@@ -591,7 +653,7 @@ export function buildPlanPdf(input: PlanPdfInput, fonts?: PdfFonts): jsPDF {
   for (let page = 1; page <= pages; page++) {
     doc.setPage(page);
     setFont(doc, "normal", 7.5, MUTED);
-    if (page > summaryPages) {
+    if (drawn.has(page)) {
       // Over two lines, the last level with the page number, which keeps its room at the right.
       const key = doc.splitTextToSize(
         clean("Seen from above, to scale. A piece carries the number of its cargo line and of what stands on it, bottom up: “×2” means two high, “1/2” a piece of line 2 on one of line 1; “s3” is its loading step. The cross is the middle of the floor, the dot the centre of gravity."),
@@ -604,9 +666,9 @@ export function buildPlanPdf(input: PlanPdfInput, fonts?: PdfFonts): jsPDF {
   return doc;
 }
 
-/** The file name of a plan's PDF: its name with only letters, digits, spaces, dashes and underscores kept. */
+/** The file name of a plan's PDF: its name in plain letters, with only those, digits, spaces, dashes and underscores kept. */
 export const planPdfFileName = (name: string): string =>
-  `${name
+  `${plainLetters(name, PLAIN_IN_FILES)
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .replace(/[^A-Za-z0-9 _-]+/g, " ")

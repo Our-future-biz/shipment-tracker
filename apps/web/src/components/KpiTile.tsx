@@ -21,6 +21,8 @@ interface KpiTileProps {
   tone?: KpiTone;
   // Small print under the value, e.g. a count behind an amount.
   hint?: ReactNode;
+  /** A long hint takes the lines it needs on every screen, instead of being cut off. */
+  wrapHint?: boolean;
   hintTone?: KpiTone;
   // "text" is for a fact in words or a small control instead of a figure: the value is drawn at
   // 14px and is a row, so a dot or a button can stand beside the words.
@@ -36,7 +38,7 @@ interface KpiTileProps {
 }
 
 // The app's one KPI tile. Lay tiles out with KPI_GRID_CLASS so every row wraps the same way.
-export function KpiTile({ label, wrapLabel = false, value, tone, hint, hintTone, size = "figure", onClick, action, centered = false }: KpiTileProps) {
+export function KpiTile({ label, wrapLabel = false, value, tone, hint, wrapHint, hintTone, size = "figure", onClick, action, centered = false }: KpiTileProps) {
   // A figure is as large as its own tile has room for (six in a row, or the side menu open), so the number stays
   // whole and at most its currency takes a second line: cut off, or broken inside, it read as another amount.
   const valueClass =
@@ -48,7 +50,7 @@ export function KpiTile({ label, wrapLabel = false, value, tone, hint, hintTone,
       <div className={`mt-0.5${size === "figure" ? " @container" : ""}${centered ? " flex-1 flex flex-col" : ""}`}>
         <div className={`${valueClass} ${tone ? KPI_TONE_CLASS[tone] : "text-slate-900"}`}>{value}</div>
       </div>
-      {hint && <div className={`text-[12px] truncate max-md:whitespace-normal${centered ? " text-center" : ""} ${hintTone ? KPI_TONE_CLASS[hintTone] : "text-slate-500"}`}>{hint}</div>}
+      {hint && <div className={`text-[12px]${wrapHint ? "" : " truncate max-md:whitespace-normal"}${centered ? " text-center" : ""} ${hintTone ? KPI_TONE_CLASS[hintTone] : "text-slate-500"}`}>{hint}</div>}
     </>
   );
 

@@ -1,5 +1,7 @@
 import { balanceLimits, balanceOf } from "./balance";
+import { hasDoors } from "./loadStats";
 import type { ContainerLoad, PlacedPiece } from "./plan";
+import { formatDim, type DimUnit } from "./units";
 
 // The 3D picture of a load, in metres. The axes of the picture: X runs along the container, Y up,
 // Z across it; the corner the planner measures from is the origin.
@@ -34,6 +36,17 @@ const m = (mm: number) => mm / 1000;
  */
 export const pieceKey = (piece: PlacedPiece): string => `${piece.lineId}|${piece.x}|${piece.y}|${piece.z}`;
 
+/**
+ * Where a picked piece stands, measured as the drawings are: from the front wall, or on a flat rack
+ * from the left end wall; a piece hanging over that end says by how much, as the loading order does.
+ */
+export function positionText(piece: PlacedPiece, load: ContainerLoad, unit: DimUnit): string {
+  const wall = hasDoors(load.container) ? "front wall" : "left end wall";
+  const size = (mm: number) => `${formatDim(mm, unit)} ${unit}`;
+  const along = piece.z < 0 ? `${size(-piece.z)} over the ${wall}` : `${size(piece.z)} from the ${wall}`;
+  return `${along}, ${piece.y > 0 ? `stacked at ${size(piece.y)}` : "on the floor"}${piece.crosswise ? ", crosswise" : ""}`;
+}
+
 export const sceneFloor = (load: ContainerLoad): SceneFloor => ({
   length: m(load.container.internalL),
   width: m(load.container.internalW),
@@ -66,6 +79,13 @@ export function sceneBounds(load: ContainerLoad): { min: [number, number, number
   return { min: [low(0), 0, low(2)], max: [high(0, floor.length), high(1, floor.height), high(2, floor.width)] };
 }
 
+/** The direction the "3D" view is seen from: the front-left corner, from above; one long. */
+const PERSPECTIVE = ((): readonly [number, number, number] => {
+  const [dx, dy, dz] = [-0.45, 0.5, 0.75];
+  const long = Math.hypot(dx, dy, dz);
+  return [dx / long, dy / long, dz / long];
+})();
+
 export type CameraView = "perspective" | "top" | "side" | "front";
 
 /**
@@ -91,10 +111,20 @@ export function cameraFor(view: CameraView, load: ContainerLoad, aspect = 2): { 
     case "front":
       return { position: [x - back(width, height, length), y, z], target };
     default: {
-      // Seen from a corner, the picture is about as wide as the length and half the width together,
-      // and its near end comes much closer than its middle: stand well back.
-      const reach = back(length * 0.9 + width * 0.5, height + width * 0.6, 0) * 1.9;
-      return { position: [x - reach * 0.45, y + reach * 0.5, z + reach * 0.75], target };
+      // Seen from a corner, the near end comes much closer than the middle. So each corner of
+      // everything drawn says how far back it needs the camera, and the farthest decides.
+      const [dx, dy, dz] = PERSPECTIVE;
+      const flat = Math.hypot(dx, dz);
+      let reach = 0;
+      for (const cx of [-length / 2, length / 2])
+        for (const cy of [-height / 2, height / 2])
+          for (const cz of [-width / 2, width / 2]) {
+            const near = cx * dx + cy * dy + cz * dz;
+            const across = Math.abs((cx * dz - cz * dx) / flat);
+            const up = Math.abs(cy * flat - (dy * (cx * dx + cz * dz)) / flat);
+            reach = Math.max(reach, near + back(across * 2, up * 2, 0));
+          }
+      return { position: [x + reach * dx, y + reach * dy, z + reach * dz], target };
     }
   }
 }

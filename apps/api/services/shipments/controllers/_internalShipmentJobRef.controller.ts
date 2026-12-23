@@ -12,8 +12,8 @@ interface ShipmentJobRefRequest {
 interface ShipmentJobRefResponse {
   /** The shipment's Internal Reference as it is now; null when the caller's company has no such live shipment. */
   jobNumber: string | null;
-  /** Asked withCargo, for a live shipment: its Dimensions rows (Cargo Details) and the dimensions booked with its quote. */
-  cargo?: { cargoDimensions: CargoDimensionLine[]; bookedDimensions: CargoDimensionLine[] };
+  /** Asked withCargo, for a live shipment: its Dimensions rows (Cargo Details), the dimensions booked with its quote, and its "Dangerous" field as stored. */
+  cargo?: { cargoDimensions: CargoDimensionLine[]; bookedDimensions: CargoDimensionLine[]; dangerous?: string };
 }
 
 // Internal only (the Loading Planner, before it saves a plan linked to a shipment and when it opens

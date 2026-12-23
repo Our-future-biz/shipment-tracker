@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanCargoLine, PlanInput } from "../interfaces/interfaces";
-import { changedSinceMessage, cleanPlan, cleanResult, linkNeedsCheck } from "../lib/planInput";
+import { changedSinceMessage, cleanPlan, cleanResult, EQUIPMENT_IDS, linkNeedsCheck } from "../lib/planInput";
 
 const line = (more: Partial<PlanCargoLine> = {}): PlanCargoLine => ({
   id: "line-1",
@@ -47,12 +47,16 @@ describe("cleanPlan", () => {
     expect(problemOf({ lines: [line({ heightMm: 12.5 })] })).toBe('Cargo "Pallet": the height must be between 1 mm and 100 m');
     expect(problemOf({ lines: [line({ weightKg: 0 })] })).toBe('Cargo "Pallet": the weight must be more than 0 and at most 1,000 t');
     expect(problemOf({ lines: [line({ colli: 1.5 })] })).toBe('Cargo "Pallet": the colli must be a whole number from 1 to 2,000');
-    expect(problemOf({ lines: [line({ name: "", widthMm: -1 })] })).toBe('Cargo "line 1": the width must be between 1 mm and 100 m');
+    expect(problemOf({ lines: [line({ name: "", widthMm: -1 })] })).toBe("Cargo line 1 (blank lines not counted): the width must be between 1 mm and 100 m");
     expect(problemOf({ lines: [line({ weightKg: Number.NaN })] })).toContain("the weight");
   });
 
   it("refuses two lines with one id and more colli than a plan holds", () => {
     expect(problemOf({ lines: [line(), line()] })).toBe("Two cargo lines have the same id");
+    expect(problemOf({ lines: [line({ id: "r1" }), line({ id: "r1 " })] })).toBe("Two cargo lines have the same id");
+    expect(problemOf({ lines: [line({ id: "x".repeat(61) })] })).toBe("Cargo line 1: its id is longer than 60 characters");
+    expect(problemOf({ lines: [line({ id: " " })] })).toBe("Cargo line 1: its id is missing");
+    expect(problemOf({ lines: Array.from({ length: 201 }, (_, i) => line({ id: `l${i}`, colli: 1 })) })).toBe("A plan holds at most 200 cargo lines");
     expect(problemOf({ lines: [line({ colli: 1500 }), line({ id: "line-2", colli: 1500 })] })).toBe("A plan holds at most 2,000 colli; this one has 3,000");
   });
 
@@ -71,7 +75,8 @@ describe("cleanPlan", () => {
   it("checks the nominated equipment and drops repeats", () => {
     expect(cleanPlan(input({ nominated: ["40hc", "40hc", "20dc"] }))).toMatchObject({ plan: { nominated: ["40hc", "20dc"] } });
     expect(cleanPlan(input({ nominated: [] }))).toMatchObject({ plan: { nominated: [] } });
-    expect(problemOf({ nominated: ["40' HC; DROP"] })).toBe("The nominated equipment is not valid");
+    for (const id of ["40' HC; DROP", "zz99"]) expect(problemOf({ nominated: [id] })).toBe("The nominated equipment is not valid");
+    expect(problemOf({ nominated: [...EQUIPMENT_IDS] })).toBeNull();
   });
 });
 

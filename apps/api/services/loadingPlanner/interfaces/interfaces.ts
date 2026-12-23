@@ -85,10 +85,10 @@ export interface LoadingPlanItem extends PlanInput {
  * job answers it (Council Outlay 14, P3). One of the three, by the kind of the link.
  */
 export interface PlanJobCargo {
-  /** A shipment's Dimensions rows (Cargo Details), and the dimensions booked with its quote. */
-  shipment?: { cargoDimensions: CargoDimensionLine[]; bookedDimensions: CargoDimensionLine[] };
-  /** A quote's package lines. */
-  quote?: { packages: QuotePackageLine[] };
+  /** A shipment's Dimensions rows (Cargo Details), the dimensions booked with its quote, and its "Dangerous" field as stored. */
+  shipment?: { cargoDimensions: CargoDimensionLine[]; bookedDimensions: CargoDimensionLine[]; dangerous?: string };
+  /** A quote's package lines, and whether the plan's containers can be put on it. */
+  quote?: { packages: QuotePackageLine[]; takesContainers?: boolean };
   /** A sailing's box: its counted shipments' cargo lines by job number, and its containers. */
   sailing?: SailingPlanCargo;
 }

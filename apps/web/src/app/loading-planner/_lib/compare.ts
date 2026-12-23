@@ -49,3 +49,7 @@ export const equipmentWords = (nominated: readonly string[] | null): string =>
 /** Whether two nominations allow the same equipment, in any order. */
 export const sameEquipment = (a: readonly string[] | null, b: readonly string[] | null): boolean =>
   a === null || b === null ? a === b : a.length === b.length && a.every((id) => b.includes(id));
+
+/** A container type is found by the name on screen, however its foot mark and space are typed: "40' HC", "40’ hc", "40hc". */
+const bareType = (text: string) => text.toLowerCase().replace(/[\s'’‘′`]/g, "");
+export const findsType = (typed: string, name: string) => bareType(name).includes(bareType(typed));

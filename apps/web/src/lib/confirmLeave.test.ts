@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { confirmLeave, dirtyScreens } from "./confirmLeave";
+import { confirmLeave, confirmLeaveApp, dirtyScreens, isLeavingApp } from "./confirmLeave";
 
 describe("leaving a screen with unsaved changes", () => {
   const confirm = vi.fn<(text: string) => boolean>();
@@ -37,5 +37,16 @@ describe("leaving a screen with unsaved changes", () => {
     expect(confirmLeave("/loading-planner/1?tab=a")).toBe(true);
     expect(confirm).not.toHaveBeenCalled();
     expect(dirtyScreens.size).toBe(1);
+  });
+
+  it("asks before the whole app is left, and leaves nothing done on a no (LP30-0213)", () => {
+    dirtyScreens.add("plan");
+    confirm.mockReturnValue(false);
+    expect(confirmLeaveApp()).toBe(false);
+    expect(isLeavingApp()).toBe(false);
+    expect(dirtyScreens.size).toBe(1);
+    confirm.mockReturnValue(true);
+    expect(confirmLeaveApp()).toBe(true);
+    expect(isLeavingApp()).toBe(true);
   });
 });

@@ -30,16 +30,24 @@ export function getClient(): Anthropic {
 /**
  * The AI's reply to a reading. One it does not give - unreachable, timed out, overloaded, or the
  * request refused - is answered as unavailable with a message the screens show, not as an internal
- * error: nothing is wrong with what the user sent, and trying again later may work.
+ * error: nothing is wrong with what the user sent, and trying again later may work. A caller that sends
+ * a file may say in `badFile` what to answer when the AI refuses the file itself: trying again never helps then.
  */
-export async function askAi(params: Anthropic.MessageCreateParamsNonStreaming, what: string): Promise<Anthropic.Message> {
+export async function askAi(params: Anthropic.MessageCreateParamsNonStreaming, what: string, badFile?: string): Promise<Anthropic.Message> {
   try {
     return await getClient().messages.create(params, { timeout: replyTimeoutMs(params.max_tokens) });
   } catch (err) {
     log.error(err, `extraction: the AI did not answer (${what})`, { model: params.model });
+    if (badFile && refusesTheFile(err)) throw APIError.invalidArgument(badFile);
     throw APIError.unavailable("The AI could not read the document just now. Please try again in a moment.");
   }
 }
+
+/**
+ * Whether the AI refused the picture or PDF it was sent ("Could not process image"). Every refusal is a
+ * 400, a spent credit too, so the message must name the file.
+ */
+const refusesTheFile = (err: unknown): boolean => err instanceof Error && (err as { status?: unknown }).status === 400 && /\b(image|pdf)\b/i.test(err.message);
 
 /** The text of a reply, its blocks joined. */
 export function replyText(response: Anthropic.Message): string {

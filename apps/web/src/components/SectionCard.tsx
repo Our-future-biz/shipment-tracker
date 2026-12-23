@@ -18,6 +18,8 @@ interface SectionCardProps {
   middle?: ReactNode;
   // A slimmer header bar.
   dense?: boolean;
+  /** `extra` takes a line of its own on every screen where the title would not fit beside it, and the title is never cut. Not for a folding card. */
+  wrapHeader?: boolean;
   children: ReactNode;
   bodyClassName?: string;
   // Makes the card fold. Its header is then one button, so the card opens and closes with one
@@ -33,19 +35,19 @@ interface SectionCardProps {
 }
 
 // White card with the app's indigo section header, as used on the shipment detail tabs.
-export function SectionCard({ title, extra, middle, dense, children, bodyClassName = "p-4", fold }: SectionCardProps) {
+export function SectionCard({ title, extra, middle, dense, wrapHeader, children, bodyClassName = "p-4", fold }: SectionCardProps) {
   const bodyId = useId();
 
   if (!fold) {
     return (
       <section className={CARD_CLASS}>
-        <div className={`${HEADER_CLASS} ${dense ? "py-2" : "py-2.5"} border-b border-indigo-100 rounded-t-xl`}>
-          <h3 className={`min-w-0 truncate ${TITLE_CLASS}`} title={title}>
+        <div className={`${HEADER_CLASS} ${dense ? "py-2" : "py-2.5"} ${wrapHeader ? "flex-wrap" : ""} border-b border-indigo-100 rounded-t-xl`}>
+          <h3 className={`min-w-0 ${wrapHeader ? "" : "truncate"} ${TITLE_CLASS}`} title={title}>
             {title}
           </h3>
           {/* On a phone it takes a line of its own, under the title and `extra`. */}
           {middle && <div className="flex-1 min-w-0 flex justify-center max-md:order-last max-md:basis-full">{middle}</div>}
-          {extra && <div className="ml-auto shrink-0 max-md:max-w-full flex max-md:flex-wrap items-center gap-2">{extra}</div>}
+          {extra && <div className={`ml-auto shrink-0 max-md:max-w-full flex max-md:flex-wrap items-center gap-2 ${wrapHeader ? "max-w-full flex-wrap" : ""}`}>{extra}</div>}
         </div>
         <div className={bodyClassName}>{children}</div>
       </section>

@@ -753,6 +753,9 @@ class CoLoadingSailingRepository {
         // The dangerous goods a line names, for the box's dangerous-cargo card.
         adrUn: dimensions.adrUn,
         adrClass: dimensions.adrClass,
+        // Either marks the line as dangerous in a plan of the box.
+        adrPackingGroup: dimensions.adrPackingGroup,
+        adrLimitedQuantity: dimensions.adrLimitedQuantity,
         // What the line is called in a plan of the box.
         packageType: dimensions.packageType,
       })

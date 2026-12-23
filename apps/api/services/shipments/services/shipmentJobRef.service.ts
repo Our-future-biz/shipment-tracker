@@ -8,8 +8,8 @@ import type { CargoDimensionRecord } from "../schemas/cargoDimension.schema";
 export interface ShipmentJobRef {
   /** The shipment's Internal Reference as it is now; null when the company has no such live shipment. */
   jobNumber: string | null;
-  /** Asked with the cargo, of a live shipment: its Dimensions rows (Cargo Details) and the dimensions booked with its quote. */
-  cargo?: { cargoDimensions: CargoDimensionLine[]; bookedDimensions: CargoDimensionLine[] };
+  /** Asked with the cargo, of a live shipment: its Dimensions rows (Cargo Details), the dimensions booked with its quote, and its "Dangerous" field as stored. */
+  cargo?: { cargoDimensions: CargoDimensionLine[]; bookedDimensions: CargoDimensionLine[]; dangerous?: string };
 }
 
 // A Dimensions row as the shipment's page has it (Cargo Details).
@@ -45,5 +45,5 @@ export async function shipmentJobRefOf(shipmentId: string, companyId: string, wi
   if (!shipment) return { jobNumber: null };
   if (!withCargo) return { jobNumber: shipment.jobNumber };
   const rows = await cargoDimensionRepository.listByShipmentId(shipment.id, companyId);
-  return { jobNumber: shipment.jobNumber, cargo: { cargoDimensions: rows.map(dimensionLineOf), bookedDimensions: shipment.bookedDimensions ?? [] } };
+  return { jobNumber: shipment.jobNumber, cargo: { cargoDimensions: rows.map(dimensionLineOf), bookedDimensions: shipment.bookedDimensions ?? [], dangerous: shipment.dangerous } };
 }

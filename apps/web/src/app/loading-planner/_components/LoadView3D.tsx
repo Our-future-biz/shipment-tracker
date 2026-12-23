@@ -7,8 +7,8 @@ import { PillTabs, SectionCard } from "@/components/SectionCard";
 import { HINT, ICON_BTN, LABEL_TEXT } from "@/styles/ui";
 import { hasDoors } from "../_lib/loadStats";
 import type { LoadPlan, PlacedPiece } from "../_lib/plan";
-import { pieceKey, type CameraView } from "../_lib/scene";
-import { formatDim, formatKg, formatSize, type DimUnit } from "../_lib/units";
+import { pieceKey, positionText, type CameraView } from "../_lib/scene";
+import { formatKg, formatSize, type DimUnit } from "../_lib/units";
 
 const Unavailable = () => (
   <p className={`${HINT} m-0 rounded-lg bg-slate-50 px-4 py-6 text-center`}>The 3D view could not be loaded. Reload the page to try again; the floor plans below show the same loads.</p>
@@ -52,32 +52,41 @@ export function LoadView3D({ plan, unit, hexOf, numberOf, shown, onShow }: LoadV
   const [view, setView] = useState<CameraView>("perspective");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
+  // Another container shown, by the arrows or by "Show in 3D", starts with nothing picked: the same
+  // place in it may hold a piece nobody clicked.
+  const [pickedIn, setPickedIn] = useState(shown);
+  if (pickedIn !== shown) {
+    setPickedIn(shown);
+    setSelectedKey(null);
+  }
+
   const load = plan.loads[shown];
   if (!load) return null;
   // The picked piece is known by its line and place, so it stays picked while other cargo changes.
   const picked: PlacedPiece | null = load.pieces.find((piece) => pieceKey(piece) === selectedKey) ?? null;
 
-  const step = (by: number) => {
-    onShow((shown + by + plan.loads.length) % plan.loads.length);
-    setSelectedKey(null);
-  };
+  const step = (by: number) => onShow((shown + by + plan.loads.length) % plan.loads.length);
 
   return (
     <SectionCard
       title={`3D view · #${shown + 1} ${load.container.name}`}
+      wrapHeader
       bodyClassName="p-4 flex flex-col gap-3"
       extra={
         <>
           <PillTabs tabs={VIEW_TABS} active={view} onChange={setView} />
-          <button type="button" className={ICON_BTN} aria-label="Previous container" disabled={plan.loads.length < 2} onClick={() => step(-1)}>
-            <LeftOutlined />
-          </button>
-          <span className="text-[13px] tabular-nums text-slate-700">
-            {shown + 1} / {plan.loads.length}
+          {/* Kept together where the header takes two lines. */}
+          <span className="flex items-center gap-2">
+            <button type="button" className={ICON_BTN} aria-label="Previous container" disabled={plan.loads.length < 2} onClick={() => step(-1)}>
+              <LeftOutlined />
+            </button>
+            <span className="text-[13px] tabular-nums text-slate-700">
+              {shown + 1} / {plan.loads.length}
+            </span>
+            <button type="button" className={ICON_BTN} aria-label="Next container" disabled={plan.loads.length < 2} onClick={() => step(1)}>
+              <RightOutlined />
+            </button>
           </span>
-          <button type="button" className={ICON_BTN} aria-label="Next container" disabled={plan.loads.length < 2} onClick={() => step(1)}>
-            <RightOutlined />
-          </button>
         </>
       }
     >
@@ -92,7 +101,7 @@ export function LoadView3D({ plan, unit, hexOf, numberOf, shown, onShow }: LoadV
       />
       {picked ? (
         <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-[13px] text-slate-700 sm:grid-cols-4">
-          <span>
+          <span className="[overflow-wrap:anywhere]">
             <span className={`${LABEL_TEXT} block`}>Cargo</span>
             {numberOf(picked.lineId)} · {picked.name || "Cargo"}
           </span>
@@ -106,15 +115,14 @@ export function LoadView3D({ plan, unit, hexOf, numberOf, shown, onShow }: LoadV
           </span>
           <span>
             <span className={`${LABEL_TEXT} block`}>Position</span>
-            {formatDim(Math.max(0, picked.z), unit)} {unit} from the front wall, {picked.y > 0 ? `stacked at ${formatDim(picked.y, unit)} ${unit}` : "on the floor"}
-            {picked.crosswise ? ", crosswise" : ""}
+            {positionText(picked, load, unit)}
           </span>
         </div>
       ) : (
         <p className={`${HINT} m-0`}>
           Drag to turn, hold Ctrl or ⌘ and scroll to zoom, click a piece to see what it is.{" "}
-          {hasDoors(load.container) ? "The blue frame is the door end. " : ""}The green frame on the floor is the area the centre of gravity must stay in; the post marks where it
-          is.
+          {hasDoors(load.container) ? "The blue frame is the door end. " : ""}The green frame on the floor is the area the centre of gravity must stay in, seen through the
+          cargo; the post marks where it is.
         </p>
       )}
     </SectionCard>

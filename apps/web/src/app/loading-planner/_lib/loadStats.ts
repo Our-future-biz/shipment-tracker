@@ -1,8 +1,11 @@
 import { balanceLimits, balanceOf, floorOverloads, type Balance, type FloorOverload } from "./balance";
 import { BEDDING_END_MM, tonnesPerMetre, type ContainerSpec } from "./containers";
-import { checkOog, type OogCheck } from "@/lib/oogGauge";
+import { gaugeMeasures, type OogCheck } from "@/lib/oogGauge";
+import { gaugeCheckOf, gaugeJudgementOf, isOog, type CargoMeasures } from "./gauge";
 import { isOutOfGauge, overhang, type ContainerLoad, type LoadPlan, type PlacedPiece } from "./plan";
 import { formatDim, type DimUnit } from "./units";
+
+export { cargoMeasures, gaugeCheckOf, gaugeJudgementOf, isOog, worstJudgement, type CargoMeasures, type GaugeJudgement } from "./gauge";
 
 /** The pieces of one cargo line in a load that sit the same way: one row of the load's table. */
 export interface PieceGroup {
@@ -83,81 +86,19 @@ export function pieceGroups(load: ContainerLoad): PieceGroup[] {
   return [...groups.values()];
 }
 
-/** Cargo measures in whole cm, as the out-of-gauge table and a quote's block take them. */
-export interface CargoMeasures {
-  length: number;
-  width: number;
-  height: number;
-}
-
-/** A load's verdict by the one table, and the cargo it was given: what a quote's block must carry to get the same verdict. */
-export interface GaugeJudgement {
-  check: OogCheck;
-  measures: CargoMeasures;
+/** What of cargo loaded through the doors of an open top is too much for its roof opening: "long", "wide" or both. */
+function tooMuchForRoof(type: string, measures: CargoMeasures | undefined): string {
+  const roof = gaugeMeasures(type);
+  if (!roof || !measures) return "big";
+  const over = [measures.length > roof.length && "long", measures.width > roof.width && "wide"].filter(Boolean);
+  return over.join(" and ") || "big";
 }
 
 /**
- * Which of two verdicts costs more, the first or not: cargo that does not go at all, then the more
- * lost slots, the more over-height, loading through the doors, and at last the longer and the higher
- * cargo. Every key is compared, so the worst piece of a load does not depend on the order of its pieces.
+ * The table's verdict on a load in a sentence, in cm as the quote says it; null when the cargo is in
+ * gauge with nothing to add. `measures`: the cargo the verdict is of (gaugeJudgementOf), to say what of it is over.
  */
-function costsMore(a: GaugeJudgement, b: GaugeJudgement): boolean {
-  const keys = (j: GaugeJudgement) => [j.check.doesNotFit ? 1 : 0, j.check.lost.total, j.check.overHeight, j.check.loading === "doors" ? 1 : 0, j.measures.length, j.measures.height];
-  const [ka, kb] = [keys(a), keys(b)];
-  const at = ka.findIndex((value, index) => value !== kb[index]);
-  return at >= 0 && ka[at]! > kb[at]!;
-}
-
-/** The verdict that costs the most of several (see costsMore); null for none. */
-export const worstJudgement = (judgements: readonly GaugeJudgement[]): GaugeJudgement | null =>
-  judgements.reduce<GaugeJudgement | null>((worst, j) => (!worst || costsMore(j, worst) ? j : worst), null);
-
-/**
- * A load on an open top or a flat rack against the app's one out-of-gauge table (@/lib/oogGauge,
- * Council Outlay 14, P12), with the cargo the verdict is of. Null for a standard container, an empty
- * one, and a type the table does not hold (the hard-tops).
- *
- * A flat rack is judged as the quote asks: the cargo's overall length on the deck, its widest and
- * its highest point. An open top is loaded piece by piece through its roof or its doors, so each
- * piece is judged by itself - at its top above the floor - and the one that costs the most stands
- * for the load.
- */
-export function gaugeJudgementOf(load: ContainerLoad): GaugeJudgement | null {
-  const { container, pieces } = load;
-  if (container.group === "standard" || pieces.length === 0) return null;
-  const judged = (measures: CargoMeasures): GaugeJudgement | null => {
-    const check = checkOog(container.name, measures);
-    return check && { check, measures };
-  };
-  if (container.group === "flat-rack") return judged(cargoMeasures(load));
-  const each = pieces.map((p) => judged({ length: cm(p.length), width: cm(p.width), height: cm(p.y + p.height) }));
-  return each.every((j) => j !== null) ? worstJudgement(each as GaugeJudgement[]) : null;
-}
-
-/** The table's verdict on a load, the same a quote with the same cargo on the same box gets (see gaugeJudgementOf). */
-export const gaugeCheckOf = (load: ContainerLoad): OogCheck | null => gaugeJudgementOf(load)?.check ?? null;
-
-const cm = (mm: number) => Math.ceil(mm / 10);
-
-/**
- * A load's cargo as a quote's out-of-gauge block asks it of a flat rack, in whole cm: its overall
- * length along the container (all pieces together), its widest and its highest point above the floor.
- */
-export function cargoMeasures(load: ContainerLoad): CargoMeasures {
-  const { pieces } = load;
-  if (pieces.length === 0) return { length: 0, width: 0, height: 0 };
-  return {
-    length: cm(Math.max(...pieces.map((p) => p.z + p.length)) - Math.min(...pieces.map((p) => p.z))),
-    width: cm(Math.max(...pieces.map((p) => p.width))),
-    height: cm(Math.max(...pieces.map((p) => p.y + p.height))),
-  };
-}
-
-/** Whether the table calls the cargo out of gauge: it stands out of the box, or does not go on it at all. */
-export const isOog = (check: OogCheck): boolean => check.overWidthPerSide > 0 || check.overHeight > 0 || check.overLengthPerEnd > 0 || check.doesNotFit !== null;
-
-/** The table's verdict on a load in a sentence, in cm as the quote says it; null when the cargo is in gauge with nothing to add. */
-export function gaugeText(check: OogCheck | null): string | null {
+export function gaugeText(check: OogCheck | null, measures?: CargoMeasures): string | null {
   if (!check) return null;
   if (check.doesNotFit) return `${check.doesNotFit}.`;
   const cm = (v: number) => `${v.toLocaleString("en-US")} cm`;
@@ -174,7 +115,7 @@ export function gaugeText(check: OogCheck | null): string | null {
     const what = check.liner.map((l) => `${l.measure} ${cm(l.value)} (in gauge up to ${cm(l.inGauge)}, with the liner up to ${cm(l.limit)})`).join(", ");
     return `In gauge only with the liner's confirmation: ${what}.`;
   }
-  if (check.loading === "doors") return "Too long for the roof opening: loaded through the doors.";
+  if (check.loading === "doors") return `Too ${tooMuchForRoof(check.type, measures)} for the roof opening: loaded through the doors.`;
   return null;
 }
 
@@ -230,16 +171,18 @@ export function ruleWarnings(load: ContainerLoad, unit: DimUnit): string[] {
   }
 
   // The out-of-gauge table's verdict, the same the quote gives this cargo on this box (Council Outlay 14, P12).
-  const verdict = gaugeText(gaugeCheckOf(load));
+  const judged = gaugeJudgementOf(load);
+  const verdict = gaugeText(judged?.check ?? null, judged?.measures);
   if (verdict) warnings.push(verdict);
 
   const { heavy, oog } = container;
   if (heavy) {
     const heavyOnes = pieces.filter((p) => p.weightKg > heavy.warnKg);
     if (heavyOnes.length > 0) {
-      const most = Math.max(...heavyOnes.map((p) => p.weightKg));
+      // Each line with its own weight; lines of one name and weight are said once.
+      const each = [...new Set(heavyOnes.map((p) => `${p.name || "Cargo"}: ${kg(p.weightKg)} a piece`))].join(", ");
       warnings.push(
-        `${names(heavyOnes)}: ${kg(most)} a piece, over the ${kg(heavy.warnKg)} set for a heavy piece in a standard container. Check how it is stuffed: the forklift, the floor under its wheels, and the lashing.`,
+        `${each}, over the ${kg(heavy.warnKg)} set for a heavy piece in a standard container. Check how it is stuffed: the forklift, the floor under its wheels, and the lashing.`,
       );
     }
   }
@@ -255,14 +198,21 @@ export function ruleWarnings(load: ContainerLoad, unit: DimUnit): string[] {
   return warnings;
 }
 
+/** A load per metre beside the floor's limit, in tonnes: with one decimal, or as many (up to three) as it takes to tell the two apart. */
+function perMetreText(load: number, limit: number): [string, string] {
+  const decimals = [1, 2, 3].find((d) => load.toFixed(d) !== limit.toFixed(d));
+  return decimals ? [load.toFixed(decimals), limit.toFixed(decimals)] : [`just over ${limit.toFixed(1)}`, limit.toFixed(1)];
+}
+
 /** One overloaded stretch of floor as a sentence, the same on the screen and in the PDF. */
 export function floorOverloadText(overload: FloorOverload, container: ContainerSpec, unit: DimUnit): string {
   const size = (mm: number) => `${formatDim(mm, unit)} ${unit}`;
   const kg = (value: number) => `${value.toLocaleString("en-US")} kg`;
+  const [perMetre, limit] = perMetreText(overload.tonnesPerMetre, tonnesPerMetre(container));
   const what =
     overload.allowedKg !== undefined
       ? `${kg(overload.weightKg)} resting on ${size(overload.lengthMm)} (${container.group === "flat-rack" ? "this flat rack" : "this floor"} carries ${kg(overload.allowedKg)} on that length)`
-      : `${overload.tonnesPerMetre.toFixed(1)} t per metre on ${size(overload.lengthMm)} of floor (the floor's limit is ${tonnesPerMetre(container).toFixed(1)} t per metre)`;
+      : `${perMetre} t per metre on ${size(overload.lengthMm)} of floor (the floor's limit is ${limit} t per metre)`;
   // Beams reach no further than 1 m beyond each end: a longer spread cannot be laid under this cargo.
   const reach = overload.lengthMm + 2 * BEDDING_END_MM;
   const cure =
@@ -275,7 +225,7 @@ export function floorOverloadText(overload: FloorOverload, container: ContainerS
 }
 
 /** What a load with a piece longer than its flat rack needs, said the same on the screen and in the PDF. */
-export const END_WALLS_NOTE = "A piece is longer than the flat rack's deck: the end walls must be folded down (platform), which needs the carrier's approval. Nothing else is loaded on it.";
+export const END_WALLS_NOTE = "A piece is longer than the flat rack's deck: the end walls must be folded down (platform), which needs the carrier's approval. Only pieces longer than the deck are loaded on it.";
 
 /**
  * Standard containers and open tops have their doors at the far end of the drawings: positions are

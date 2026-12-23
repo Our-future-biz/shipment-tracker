@@ -103,7 +103,7 @@ import { FclPricingEditor } from "./_components/FclPricingEditor";
 import { FclTruckingBlock } from "./_components/FclTruckingBlock";
 import { fclChanges, fclProfitBlock, openingPatch, usesFclPricing, withContainerTypes, withFclPricing } from "../../_lib/fclPricing";
 import { deletedTermsBlock, fittingTemplate, templateTerms, termsDifferFromTemplate } from "../../_lib/shippingTerms";
-import { containerSendBlock } from "../../_lib/containerGate";
+import { containerSendBlock, leftPriceBlock } from "../../_lib/containerGate";
 import { incompleteBlock } from "../../_lib/quotedGate";
 import { editBlockedText } from "../../_lib/quoteEdit";
 import {
@@ -1876,7 +1876,10 @@ export function QuoteWorkflow() {
                   {coverage.map((text) => (
                     <div key={text}>{text}.</div>
                   ))}
-                  <div>Pick the tariff again under Tariffs available with only its containers ticked, or remove the line that is not meant. The quote can still be sent.</div>
+                  <div>
+                    Pick the tariff again under Tariffs available with only its containers ticked, or remove the line that is not meant.{" "}
+                    {!wonRevision && leftPriceBlock(draft) ? "Until then the quote cannot be sent." : "The quote can still be sent."}
+                  </div>
                 </>
               }
             />
@@ -2520,8 +2523,10 @@ export function QuoteWorkflow() {
           onClose={() => setPlanToUse(null)}
           containers={containers}
           oog={draft.oog}
+          charges={draft.buyingLines ?? []}
           containerQuote={containerQuote}
-          closed={locked}
+          closed={quoteClosed}
+          editBlocked={editBlocked}
           onConfirm={(lines, gauge) => {
             updateContainers(lines, gauge ? { oog: gauge } : {});
             setActiveSection("cargo");

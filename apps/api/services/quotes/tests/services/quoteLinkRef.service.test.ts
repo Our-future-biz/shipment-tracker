@@ -41,7 +41,19 @@ describe("quoteLinkRef", () => {
     await expect(quoteLinkRef(COMPANY, QUOTE, "QCZ20261109001", true)).resolves.toEqual({
       quoteNumber: "QCZLCL20261109001",
       packages: [{ qty: 4, type: "Pallets", length: 120, width: 80, height: 150, weight: 450, stackable: true }],
+      takesContainers: false,
     });
+  });
+
+  it("says whether a plan's containers can be put on the quote: a Sea FCL one open to change", async () => {
+    const takes = async (status: string, data: object) => {
+      repository.loadLive.mockResolvedValue({ id: QUOTE, quoteNumber: "Q", status, data });
+      return (await quoteLinkRef(COMPANY, QUOTE, "Q", true)).takesContainers;
+    };
+    expect(await takes("draft", { serviceType: "Sea FCL" })).toBe(true);
+    expect(await takes("quoted", { serviceType: "Sea FCL" })).toBe(false);
+    expect(await takes("won", { serviceType: "Sea FCL", wonRevisionOf: "Q1" })).toBe(true);
+    expect(await takes("draft", { serviceType: "Air" })).toBe(false);
   });
 
   it("gives each package line only the fields a package line has, a figure typed as text as a number, and no lines for a container quote", async () => {
@@ -53,6 +65,6 @@ describe("quoteLinkRef", () => {
     expect(packages![0].length).toBeUndefined();
     expect(packages![0].weight).toBeUndefined();
     repository.loadLive.mockResolvedValue({ id: QUOTE, quoteNumber: "QCZFCL20261109001", data: { containers: [{ type: "40' HC", qty: 2 }] } });
-    await expect(quoteLinkRef(COMPANY, QUOTE, "QCZFCL20261109001", true)).resolves.toEqual({ quoteNumber: "QCZFCL20261109001", packages: [] });
+    await expect(quoteLinkRef(COMPANY, QUOTE, "QCZFCL20261109001", true)).resolves.toEqual({ quoteNumber: "QCZFCL20261109001", packages: [], takesContainers: false });
   });
 });

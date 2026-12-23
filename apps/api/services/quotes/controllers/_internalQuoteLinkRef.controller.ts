@@ -17,6 +17,8 @@ interface QuoteLinkRefResponse {
   quoteNumber: string | null;
   /** Asked withCargo, for a live quote: its package lines, as its document holds them. */
   packages?: QuotePackageLine[];
+  /** Asked withCargo, for a live quote: whether a plan's containers can be put on it (Sea FCL, still open to change). */
+  takesContainers?: boolean;
 }
 
 // Internal only (the Loading Planner, before it saves a plan linked to a quote and when it opens

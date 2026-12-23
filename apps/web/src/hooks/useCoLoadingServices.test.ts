@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import type { interfaces } from "@/lib/api/client";
-import { afterInvoicesIn, afterMark, invalidateCoLoadingScreening, afterSailingLogWrite, afterSailingNotices, afterShipmentSailingWrite, afterStageRefused, CO_LOADING_KEY, invalidateAfterSailingLinks, sailingKey, shipmentSailingKind } from "./useCoLoadingServices";
+import { afterInvoicesIn, afterMark, invalidateCoLoadingScreening, afterSailingLogWrite, afterSailingNotices, afterSailingRemoved, afterShipmentSailingWrite, afterStageRefused, CO_LOADING_KEY, invalidateAfterSailingLinks, sailingKey, shipmentSailingKind } from "./useCoLoadingServices";
 import { afterCustomerNotice } from "./useShipmentTracking";
 import { invalidateAfterMasterJobLink } from "./useShipments";
 
@@ -30,6 +30,15 @@ describe("what is read of a sailing (Council Outlay 14)", () => {
     expect(stale(["shipments", "list"])).toBe(true);
     // Another sailing's views are not this sailing's.
     expect(stale(sailingKey("s2", "master-job"))).toBe(false);
+  });
+
+  it("a sailing removed is dropped with every view of it, and the lists are read again (LP30-2622)", () => {
+    const { qc, stale } = holding([sailingKey("s1"), sailingKey("s1", "utilization"), sailingKey("s2"), [...CO_LOADING_KEY, "board"]]);
+    void afterSailingRemoved(qc, "s1");
+    expect(qc.getQueryData(sailingKey("s1"))).toBeUndefined();
+    expect(qc.getQueryData(sailingKey("s1", "utilization"))).toBeUndefined();
+    expect(qc.getQueryData(sailingKey("s2"))).toBeDefined();
+    expect(stale([...CO_LOADING_KEY, "board"])).toBe(true);
   });
 
   it("a tick or a note keeps the log as saved, and reads again the Earnings record of changes that words them", () => {

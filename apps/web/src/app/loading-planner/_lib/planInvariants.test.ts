@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { floorHolds, floorOverloads } from "./balance";
+import { describe, expect, it, vi } from "vitest";
+import { floorHolds, floorOverloads, stackCorner } from "./balance";
 import { CONTAINERS, DEFAULT_RULES, maxCargoKg, maxWeightWithBedding, passHeight, passWidth, usableLength, type PlanRules } from "./containers";
 import type { CargoLine } from "./gauge";
 import { gaugeCheckOf } from "./loadStats";
@@ -16,6 +16,10 @@ function generator(seed: number) {
     return state / 2147483648;
   };
 }
+
+// Hundreds of plans a test, about three seconds alone: on a machine busy with other tests more than the
+// usual five. How fast a plan is made is measured in plan.test.ts.
+vi.setConfig({ testTimeout: 30_000 });
 
 /** What the cargo may carry besides its sizes: a top-load limit (P9), pins to an end or a container number (P8). */
 interface Extras {
@@ -92,18 +96,22 @@ function faults(cargo: CargoLine[], plan: LoadPlan, rules?: PlanRules): string[]
       }
     });
 
-    // A stack: the pieces on one place of the floor, an upper one on its base's corner (P9). Each rests
+    // A stack: the pieces on one place of the floor, an upper one in the middle of its base (P9). Each rests
     // whole on the one under it, and carries what stands above it within its top-load limit - or,
     // without one, only its own kind, no more than its own weight.
     const stacks = new Map<string, PlacedPiece[]>();
-    for (const piece of pieces) stacks.set(`${piece.x}|${piece.z}`, [...(stacks.get(`${piece.x}|${piece.z}`) ?? []), piece]);
+    for (const piece of pieces) {
+      const { x, z } = stackCorner(piece);
+      stacks.set(`${x}|${z}`, [...(stacks.get(`${x}|${z}`) ?? []), piece]);
+    }
     for (const stack of stacks.values()) {
       const sorted = [...stack].sort((a, b) => a.y - b.y);
       const base = sorted[0]!;
       if (base.y !== 0) found.push(`${at}: ${base.name} floats`);
       sorted.forEach((piece, index) => {
         const under = sorted[index - 1];
-        if (under && (under.y + under.height !== piece.y || piece.length > under.length || piece.width > under.width)) found.push(`${at}: ${piece.name} does not rest whole on ${under.name}`);
+        const inside = under && piece.x >= under.x && piece.z >= under.z && piece.x + piece.width <= under.x + under.width && piece.z + piece.length <= under.z + under.length;
+        if (under && (under.y + under.height !== piece.y || !inside)) found.push(`${at}: ${piece.name} does not rest whole on ${under.name}`);
         const above = sorted.slice(index + 1);
         if (above.length === 0) return;
         const carried = above.reduce((total, p) => total + p.weightKg, 0);
@@ -199,7 +207,10 @@ describe("cargo that needs no bedding", () => {
   // a piece for bedding only in a plan that asks for some, so these are the very plans it made before it did
   // (8b3d6905): the fingerprints were taken then. They were taken again when a load still out of
   // balance got packed once more with its heaviest line in a row down the middle (group recheck S25-329):
-  // a few of those light plans were off-centre and are now balanced.
+  // a few of those light plans were off-centre and are now balanced. And once more when the planner
+  // began to try more ways of loading and kept one only where it needs fewer or shorter containers,
+  // loads more, keeps more pins or is less out of gauge or balance, and to stand a stacked piece in
+  // the middle of the one under it (mock run LP30, faults 35 to 39, 42 to 44, 47, 55, 56 and 58).
   it("is planned exactly as the recorded plans: bedding moves none of its pieces", () => {
     const fingerprints = VARIANTS.map(([, extras]) => {
       const figures: unknown[] = [];
@@ -211,10 +222,10 @@ describe("cargo that needs no bedding", () => {
       return [figures.length, fingerprint(figures)];
     });
     expect(fingerprints).toEqual([
-      [400, "75463d38"],
-      [400, "57af4de5"],
-      [400, "78c4e976"],
-      [400, "1b2ed038"],
+      [400, "e919b793"],
+      [400, "44b9e331"],
+      [400, "551b515e"],
+      [400, "108ad681"],
     ]);
   });
 });

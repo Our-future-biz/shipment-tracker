@@ -4,6 +4,7 @@ import { createContext, useContext, useState, useCallback, useEffect } from "rea
 import type { ReactNode } from "react";
 import { API_BASE } from "@/lib/api";
 import { actingCompanyId, clearActingCompany, withActingCompany } from "@/lib/actingCompany";
+import { confirmLeaveApp } from "@/lib/confirmLeave";
 import { dropSessionToken, sessionCheckOutcome, sessionToken, startSession } from "@/lib/auth/pageSession";
 
 
@@ -154,6 +155,14 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       setCompany(null);
       setUser(data.user);
       setToken(data.token);
+      // The sign-in answers without the company; its name is read as on a restore. Not waited for: a
+      // failure here leaves the user signed in, and the name comes with the next reload.
+      void fetch(`${API_BASE}/auth/me`, { headers: { Authorization: `Bearer ${data.token}` } })
+        .then(async (me) => {
+          // Signed out, or in again, meanwhile: the answer is no longer this session's.
+          if (me.ok && sessionToken() === data.token) setCompany((await me.json()).company ?? null);
+        })
+        .catch(() => undefined);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Login failed";
       setLoginError(msg);
@@ -164,6 +173,8 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   }, []);
 
   const logout = useCallback(() => {
+    // Unsaved changes are asked about while the session still stands: "stay" changes nothing (LP30-0213).
+    if (!confirmLeaveApp()) return;
     setUser(null);
     setCompany(null);
     setToken(null);

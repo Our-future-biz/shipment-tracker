@@ -240,7 +240,7 @@ describe("get", () => {
 
     it("gives a shipment's cargo as the shipments service answers it", async () => {
       repository.getByIdForCompany.mockResolvedValue(stored(linked()));
-      const cargo = { cargoDimensions: [dimension], bookedDimensions: [] };
+      const cargo = { cargoDimensions: [dimension], bookedDimensions: [], dangerous: "Yes" };
       clients.shipments._internalShipmentJobRef.mockResolvedValue({ jobNumber: "CZ00000053", cargo });
       await expect(loadingPlanService.get(PLAN, COMPANY)).resolves.toMatchObject({ linkGone: false, jobCargo: { shipment: cargo } });
       expect(clients.shipments._internalShipmentJobRef).toHaveBeenCalledWith({ shipmentId: SHIPMENT, withCargo: true });

@@ -8,7 +8,7 @@ export const LEAVE_TEXT = "You have unsaved changes. Leave without saving them?"
 export const dirtyScreens = new Set<string>();
 
 /** Whether `href` is the page already open, its tab and filters included. */
-function isOpenPage(href: string): boolean {
+export function isOpenPage(href: string): boolean {
   const { origin, pathname, search } = window.location;
   const to = new URL(href, origin);
   const path = (p: string) => p.replace(/\/$/, "");
@@ -27,3 +27,19 @@ export function confirmLeave(href?: string): boolean {
   dirtyScreens.clear();
   return true;
 }
+
+// The app itself is being left, and the user agreed to it: the page is about to be loaded anew.
+let leavingApp = false;
+
+/**
+ * As confirmLeave, for what loads the whole app again (signing out, working as another company): asked
+ * before anything is changed, so "stay" leaves everything as it was. Once agreed, the guards neither let
+ * the browser ask a second time nor touch its history, which would stop the page from being loaded.
+ */
+export function confirmLeaveApp(): boolean {
+  if (!confirmLeave()) return false;
+  leavingApp = true;
+  return true;
+}
+
+export const isLeavingApp = (): boolean => leavingApp;

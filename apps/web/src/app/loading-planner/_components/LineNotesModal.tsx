@@ -102,7 +102,8 @@ export function LineNotesModal({ line, label, onClose, onSave }: LineNotesModalP
           <div className="grid grid-cols-2 gap-4">
             <label className="flex flex-col gap-1.5">
               <span className={LABEL_TEXT}>UN number</span>
-              <Input aria-label="UN number" placeholder="e.g. 1263" maxLength={4} value={un} onChange={(e) => setUn(e.target.value.replace(/\D/g, ""))} />
+              {/* Four digits taken from what is pasted ("UN 1263"): a maxLength would cut the text before its digits are picked out. */}
+              <Input aria-label="UN number" placeholder="e.g. 1263" value={un} onChange={(e) => setUn(e.target.value.replace(/\D/g, "").slice(0, 4))} />
             </label>
             <label className="flex flex-col gap-1.5">
               <span className={LABEL_TEXT}>Class</span>

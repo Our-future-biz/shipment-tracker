@@ -34,10 +34,16 @@ export function EquipmentCard({ nominated, unit, onChange, rules, onSettings }: 
     onChange(now.includes(id) ? now.filter((n) => n !== id) : [...now, id]);
   };
 
+  const mode = nominated === null ? "auto" : "nominated";
+  // The mode already on is no change: clicked again, it keeps the types chosen (LP30-1032).
+  const handleMode = (key: typeof mode) => {
+    if (key !== mode) onChange(key === "auto" ? null : []);
+  };
+
   return (
     <SectionCard
       title="Equipment"
-      extra={<PillTabs tabs={MODE_TABS} active={nominated === null ? "auto" : "nominated"} onChange={(key) => onChange(key === "auto" ? null : [])} />}
+      extra={<PillTabs tabs={MODE_TABS} active={mode} onChange={handleMode} />}
     >
       {nominated === null ? (
         <p className={`${HINT} m-0`}>
@@ -58,7 +64,7 @@ export function EquipmentCard({ nominated, unit, onChange, rules, onSettings }: 
                       type="button"
                       aria-pressed={on}
                       onClick={() => toggle(c.id)}
-                      className={`${CHIP} !h-auto flex-col !items-start !gap-0 py-1 ${on ? CHIP_ON : ""}`}
+                      className={`${CHIP} !h-auto flex-col !items-start !gap-0 py-1 text-left ${on ? CHIP_ON : ""}`}
                     >
                       <span>{c.name}</span>
                       {/* What the type takes, readable without a mouse: inside size, payload and floor strength. */}

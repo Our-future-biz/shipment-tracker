@@ -35,6 +35,14 @@ export function rulesOf(draft: SettingsDraft): PlanRules | null {
   };
 }
 
+/** The required figures left empty: they are what keeps the form from being saved. */
+export const emptyFields = (draft: SettingsDraft): SettingsField[] => SETTINGS_FIELDS.filter((key) => draft[key] === null);
+
+/** The clearance alone, for the example under its group; null while one of its three figures is empty. */
+export function clearanceOf({ doorWidthMm, doorHeightMm, lengthMm }: SettingsDraft): PlanRules["clearance"] | null {
+  return doorWidthMm === null || doorHeightMm === null || lengthMm === null ? null : { doorWidthMm, doorHeightMm, lengthMm };
+}
+
 /** The form holds the stored figures: there is nothing to save. */
 export const sameAsStored = (draft: SettingsDraft, rules: PlanRules): boolean => {
   const stored = draftOf(rules);
@@ -42,4 +50,4 @@ export const sameAsStored = (draft: SettingsDraft, rules: PlanRules): boolean =>
 };
 
 /** "Move from" is below "Warn from": a piece would leave standard containers before it is warned about. */
-export const heavyOrderWrong = (rules: PlanRules | null): boolean => rules !== null && rules.heavyPiece.moveKg < rules.heavyPiece.warnKg;
+export const heavyOrderWrong = ({ warnKg, moveKg }: Pick<SettingsDraft, "warnKg" | "moveKg">): boolean => warnKg !== null && moveKg !== null && moveKg < warnKg;

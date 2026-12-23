@@ -94,10 +94,18 @@ function buildScene(load: ContainerLoad, hexOf: (lineId: string) => string): { s
   // a ball where it is. Green inside, red outside.
   const balance = sceneBalance(load);
   const [tolX, tolZ] = balance.tolerance;
-  const zone = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(tolX * 2, tolZ * 2)), new THREE.LineBasicMaterial({ color: OK }));
+  const zone = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(tolX * 2, tolZ * 2)), new THREE.LineBasicMaterial({ color: OK, depthTest: false }));
+  // Drawn last and through the cargo: in a full container the pieces stand all over it.
+  zone.renderOrder = 1;
   zone.rotation.x = -Math.PI / 2;
   zone.position.set(floor.length / 2, 0.01, floor.width / 2);
   scene.add(zone);
+  // A pale ground under the frame, or it would not be seen on cargo of its own green.
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(tolX * 2, tolZ * 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthTest: false }));
+  ground.renderOrder = 0.5;
+  ground.rotation.copy(zone.rotation);
+  ground.position.copy(zone.position);
+  scene.add(ground);
 
   const mark = new THREE.MeshBasicMaterial({ color: balance.ok ? OK : OFF });
   const top = Math.max(floor.height, ...boxes.map((b) => b.centre[1] + b.size[1] / 2)) + 0.4;
@@ -117,6 +125,9 @@ interface Stage {
   controls: OrbitControls;
   scene: THREE.Scene;
   pieces: THREE.Mesh[];
+  /** How far the camera stands for the chosen view in a picture this wide, and how wide the picture was when it was put there. */
+  reach: (aspect: number) => number;
+  aspect: number | null;
   render: () => void;
 }
 
@@ -155,7 +166,9 @@ export function Viewer3D({ load, view, containerKey, hexOf, selectedKey, onSelec
     };
     renderer.domElement.addEventListener("wheel", handleWheel);
     const controls = new OrbitControls(camera, renderer.domElement);
-    const stage: Stage = { renderer, camera, controls, scene: new THREE.Scene(), pieces: [], render: () => renderer.render(stage.scene, camera) };
+    // The controls take every touch for themselves. A finger moving up or down scrolls the page instead, as beside the picture.
+    renderer.domElement.style.touchAction = "pan-y";
+    const stage: Stage = { renderer, camera, controls, scene: new THREE.Scene(), pieces: [], reach: () => 1, aspect: null, render: () => renderer.render(stage.scene, camera) };
     controls.addEventListener("change", stage.render);
 
     const fit = () => {
@@ -164,6 +177,13 @@ export function Viewer3D({ load, view, containerKey, hexOf, selectedKey, onSelec
       renderer.setSize(clientWidth, clientHeight);
       camera.aspect = clientWidth / clientHeight;
       camera.updateProjectionMatrix();
+      // A narrower picture needs the camera farther back. It keeps the turn and the zoom the user gave it.
+      if (stage.aspect !== null && stage.aspect !== camera.aspect) {
+        const by = stage.reach(camera.aspect) / stage.reach(stage.aspect);
+        camera.position.sub(controls.target).multiplyScalar(by).add(controls.target);
+        stage.aspect = camera.aspect;
+        controls.update();
+      }
       stage.render();
     };
     const resize = new ResizeObserver(fit);
@@ -171,8 +191,10 @@ export function Viewer3D({ load, view, containerKey, hexOf, selectedKey, onSelec
 
     // A click picks the piece under the pointer; a drag (turning the picture) picks nothing.
     let downAt: [number, number] | null = null;
+    let before: THREE.Vector3 | null = null;
     const handleDown = (e: PointerEvent) => {
       downAt = [e.clientX, e.clientY];
+      before = e.isPrimary ? camera.position.clone() : null;
     };
     const handleUp = (e: PointerEvent) => {
       if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) return;
@@ -183,7 +205,15 @@ export function Viewer3D({ load, view, containerKey, hexOf, selectedKey, onSelec
       const hit = ray.intersectObjects(stage.pieces, false)[0];
       onSelectRef.current((hit?.object.userData.piece as PlacedPiece | undefined) ?? null);
     };
+    // A finger that turns out to scroll the page has moved the picture a little by then: put it back.
+    const handleCancel = () => {
+      if (!before) return;
+      camera.position.copy(before);
+      controls.update();
+      stage.render();
+    };
     renderer.domElement.addEventListener("pointerdown", handleDown);
+    renderer.domElement.addEventListener("pointercancel", handleCancel);
     renderer.domElement.addEventListener("pointerup", handleUp);
 
     stageRef.current = stage;
@@ -199,7 +229,8 @@ export function Viewer3D({ load, view, containerKey, hexOf, selectedKey, onSelec
     };
   }, []);
 
-  // The cargo: drawn again whenever the plan is worked out again.
+  // The cargo: drawn again whenever the plan is worked out again or its lines take other colours.
+  const colours = [...new Set(load.pieces.map((piece) => piece.lineId))].map((lineId) => `${lineId} ${hexOf(lineId)}`).join("|");
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
@@ -208,9 +239,9 @@ export function Viewer3D({ load, view, containerKey, hexOf, selectedKey, onSelec
     stage.scene = built.scene;
     stage.pieces = built.pieces;
     stage.render();
-    // hexOf follows the cargo list, which `load` already follows.
+    // hexOf is a new function on every render; `colours` says when what it gives has changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load]);
+  }, [load, colours]);
 
   // The camera stands where the chosen view puts it, for this container; it does not move while
   // the same container's cargo changes.
@@ -222,8 +253,14 @@ export function Viewer3D({ load, view, containerKey, hexOf, selectedKey, onSelec
     const stage = stageRef.current;
     const host = hostRef.current;
     if (!stage) return;
-    const aspect = host && host.clientHeight > 0 ? host.clientWidth / host.clientHeight : undefined;
-    const { position, target } = cameraFor(view, loadRef.current, aspect);
+    const aspect = host && host.clientWidth > 0 && host.clientHeight > 0 ? host.clientWidth / host.clientHeight : 2;
+    const shown = loadRef.current;
+    const { position, target } = cameraFor(view, shown, aspect);
+    stage.aspect = aspect;
+    stage.reach = (width) => {
+      const camera = cameraFor(view, shown, width);
+      return Math.hypot(...camera.position.map((at, axis) => at - camera.target[axis]!));
+    };
     stage.camera.position.set(...position);
     stage.controls.target.set(...target);
     stage.controls.update();
@@ -249,7 +286,7 @@ export function Viewer3D({ load, view, containerKey, hexOf, selectedKey, onSelec
       (frame.material as THREE.Material).dispose();
       stageRef.current?.render();
     };
-  }, [selectedKey, load]);
+  }, [selectedKey, load, colours]);
 
   if (unavailable) {
     return <p className={`${HINT} m-0 rounded-lg bg-slate-50 px-4 py-6 text-center`}>The 3D view is not available on this computer. The floor plans below show the same loads.</p>;

@@ -17,3 +17,9 @@ export const isPicture = (fileBase64: string): boolean => !!sniffFileType(Buffer
 /** Why a file named .pdf could not be opened. */
 export const pdfProblem = (fileBase64: string): string =>
   isPicture(fileBase64) ? "it is a picture, not a PDF - rename it to .jpg or .png" : "the PDF is damaged and can't be opened";
+
+/** Whether a PNG was cut off on the way: a whole one ends with a chunk of its own. */
+export const isCutOffPng = (fileBase64: string): boolean => {
+  const bytes = Buffer.from(fileBase64, "base64");
+  return sniffFileType(bytes) === "image/png" && !bytes.includes("IEND", 0, "latin1");
+};

@@ -1,4 +1,4 @@
-import { maxWeightOn, maxWeightWithBedding, restingNeeded, tonnesPerMetre, usableLength, type ContainerSpec } from "./containers";
+import { addKg, BEDDING_END_MM, maxWeightOn, maxWeightWithBedding, restingNeeded, tonnesPerMetre, usableLength, type ContainerSpec } from "./containers";
 import type { ContainerLoad, PlacedPiece } from "./plan";
 
 /** Across the container the centre of gravity must lie within this share of the half-width of the floor. */
@@ -42,11 +42,15 @@ export function balanceOf(pieces: PlacedPiece[], container: ContainerSpec): Bala
   return { cogX, cogZ, alongPct, acrossPct, ok };
 }
 
+/** Where the stack a piece belongs to stands: the corner of its bottom piece (a smaller piece stands on the middle of a larger one). */
+export const stackCorner = (piece: PlacedPiece): { x: number; z: number } => ({ x: piece.x - (piece.onBase?.x ?? 0), z: piece.z - (piece.onBase?.z ?? 0) });
+
 /** The pieces standing on one spot of the floor: the bottom piece and what is stacked on it. */
 const stacksOf = (pieces: PlacedPiece[]): PlacedPiece[][] => {
   const stacks = new Map<string, PlacedPiece[]>();
   for (const piece of pieces) {
-    const key = `${piece.x}|${piece.z}`;
+    const { x, z } = stackCorner(piece);
+    const key = `${x}|${z}`;
     const stack = stacks.get(key);
     if (stack) stack.push(piece);
     else stacks.set(key, [piece]);
@@ -54,7 +58,7 @@ const stacksOf = (pieces: PlacedPiece[]): PlacedPiece[][] => {
   return [...stacks.values()];
 };
 
-const weightOf = (stack: PlacedPiece[]) => stack.reduce((total, p) => total + p.weightKg, 0);
+const weightOf = (stack: PlacedPiece[]) => stack.reduce((total, p) => addKg(total, p.weightKg), 0);
 
 interface Band {
   start: number;
@@ -137,7 +141,7 @@ function heavyStacksToMiddle(pieces: PlacedPiece[], container: ContainerSpec, of
     const heaviestFirst = [...group].sort((a, b) => weightOf(b) - weightOf(a));
     heaviestFirst.forEach((stack, index) => {
       const [x, z] = places[index]!;
-      for (const piece of stack) [piece.x, piece.z] = [x, z];
+      for (const piece of stack) [piece.x, piece.z] = [x + (piece.onBase?.x ?? 0), z + (piece.onBase?.z ?? 0)];
     });
   }
   if (offCentre() < before - 0.01 && floorHolds(pieces, container)) return;
@@ -146,9 +150,9 @@ function heavyStacksToMiddle(pieces: PlacedPiece[], container: ContainerSpec, of
 
 const clamp = (value: number, least: number, most: number) => (least > most ? 0 : Math.round(Math.min(most, Math.max(least, value))));
 
-/** Moves each band across the container towards the middle, as far as its own free margin allows. */
-function bandsToMiddleAcross(pieces: PlacedPiece[], container: ContainerSpec): void {
-  for (const band of bandsOf(pieces)) {
+/** Moves each band across the container towards the middle, as far as its own free margin allows; `asOne`: the whole load as one band. */
+function bandsToMiddleAcross(pieces: PlacedPiece[], container: ContainerSpec, asOne = false): void {
+  for (const band of asOne ? [{ pieces }] : bandsOf(pieces)) {
     const weight = weightOf(band.pieces);
     if (weight === 0) continue;
     const cogX = band.pieces.reduce((total, p) => total + (p.x + p.width / 2) * p.weightKg, 0) / weight;
@@ -178,8 +182,11 @@ function slideToMiddleAlong(pieces: PlacedPiece[], container: ContainerSpec): vo
  * stacks change places so the heavier ones stand nearer the middle, and each band of the load
  * moves to the middle of the width. Moving the heavy part closes the gaps between the bands, so
  * that way is taken only when the floor still carries the cargo that then stands end to end.
+ *
+ * `keepOrder`: nothing changes places along the container (pieces pinned to an end). `asOne`: the
+ * load moves across as one too, so nothing standing beside a pinned piece ends up in its way.
  */
-export function centreLoad(pieces: PlacedPiece[], container: ContainerSpec, keepOrder = false): void {
+export function centreLoad(pieces: PlacedPiece[], container: ContainerSpec, keepOrder = false, asOne = false): void {
   if (pieces.length === 0) return;
   const settle = (reorder: boolean) => {
     const copy = pieces.map((piece) => ({ ...piece }));
@@ -190,11 +197,11 @@ export function centreLoad(pieces: PlacedPiece[], container: ContainerSpec, keep
     if (reorder) heavyBandsToMiddle(copy, container);
     // Slide first, so a change of places is judged on the load where it will stand.
     slideToMiddleAlong(copy, container);
-    bandsToMiddleAcross(copy, container);
+    bandsToMiddleAcross(copy, container, asOne);
     // With pieces pinned to an end of the container, nothing changes places along it: the load only slides as a whole.
     if (!keepOrder) heavyStacksToMiddle(copy, container, offCentre);
     slideToMiddleAlong(copy, container);
-    bandsToMiddleAcross(copy, container);
+    bandsToMiddleAcross(copy, container, asOne);
     return { copy, off: offCentre() };
   };
   const [asPacked, reordered] = [settle(false), keepOrder ? null : settle(true)];
@@ -207,7 +214,7 @@ export function centreLoad(pieces: PlacedPiece[], container: ContainerSpec, keep
 
 /** A stretch of floor that carries more than the container's floor is rated for. */
 export interface FloorOverload {
-  /** The cargo lines standing on the stretch, by name. */
+  /** The cargo lines standing on the stretch, by name: those on the floor and those on top of them. */
   names: string[];
   /** Where the stretch starts and how long it is, in mm from the front wall. */
   fromMm: number;
@@ -229,14 +236,14 @@ export interface Rest {
   weightKg: number;
 }
 
-/** Each stack as the stretch of floor it rests on (the part on the floor), with its weight and the name of its cargo, from the front wall on. */
-const restsOf = (pieces: PlacedPiece[], container: ContainerSpec): (Rest & { name: string })[] =>
+/** Each stack as the stretch of floor it rests on (the part on the floor), with its weight and the names of its cargo from the bottom up, from the front wall on. */
+const restsOf = (pieces: PlacedPiece[], container: ContainerSpec): (Rest & { names: string[] })[] =>
   stacksOf(pieces)
     .flatMap((stack) => {
       const base = stack.find((p) => p.y === 0);
       if (!base) return [];
       const [from, to] = [Math.max(0, base.z), Math.min(container.internalL, base.z + base.length)];
-      return to > from ? [{ from, to, weightKg: weightOf(stack), name: base.name || "Cargo" }] : [];
+      return to > from ? [{ from, to, weightKg: weightOf(stack), names: [...stack].sort((a, b) => a.y - b.y).map((p) => p.name || "Cargo") }] : [];
     })
     .sort((a, b) => a.from - b.from);
 
@@ -247,7 +254,7 @@ function stretchesOf(rests: readonly Rest[]): Rest[] {
     const last = stretches[stretches.length - 1];
     if (last && rest.from <= last.to) {
       last.to = Math.max(last.to, rest.to);
-      last.weightKg += rest.weightKg;
+      last.weightKg = addKg(last.weightKg, rest.weightKg);
     } else stretches.push({ from: rest.from, to: rest.to, weightKg: rest.weightKg });
   }
   return stretches;
@@ -334,7 +341,7 @@ export function floorOverloads(load: ContainerLoad): FloorOverload[] {
   const { container } = load;
   const rests = restsOf(load.pieces, container);
   // A stretch is the cargo resting on it; a point load, its own stack.
-  const namesOn = (o: Overloaded<(typeof rests)[number]>) => (o.alone ? [o.alone.name] : [...new Set(rests.filter((r) => r.from < o.to && r.to > o.from).map((r) => r.name))]);
+  const namesOn = (o: Overloaded<(typeof rests)[number]>) => [...new Set(o.alone ? o.alone.names : rests.filter((r) => r.from < o.to && r.to > o.from).flatMap((r) => r.names))];
   return overloadedBy(rests, container).map((o) => ({
     names: namesOn(o),
     fromMm: o.from,
@@ -346,8 +353,19 @@ export function floorOverloads(load: ContainerLoad): FloorOverload[] {
   }));
 }
 
-/** How much more floor than an overloaded stretch its weight must be spread over, in mm: the bedding it needs. */
-const beddingFor = (container: ContainerSpec, o: Rest): number => Math.max(0, (restingNeeded(container, o.weightKg) ?? 0) - (o.to - o.from));
+/** What a stretch counts for that no beams save, in mm of bedding: more than all the bedding of any other load. */
+const NOT_BEDDABLE = 1_000_000;
+
+/**
+ * How much more floor than an overloaded stretch its weight must be spread over, in mm: the bedding
+ * it needs. `strict`: a stretch needing more than beams give beyond its two ends cannot be bedded at
+ * all (the plan then says to take a piece off), and counts for more than any that can.
+ */
+function beddingFor(container: ContainerSpec, o: Rest, strict: boolean): number {
+  const needed = restingNeeded(container, o.weightKg);
+  const bedding = needed === null ? 0 : Math.max(0, needed - (o.to - o.from));
+  return strict && (needed === null || bedding > 2 * BEDDING_END_MM) ? NOT_BEDDABLE + bedding : bedding;
+}
 
 /** The bedding an overloaded stretch needs: how much more floor than the stretch its weight must be spread over, in mm. */
 export const beddingOf = (overload: FloorOverload): number => Math.max(0, overload.spreadMm - overload.lengthMm);
@@ -355,7 +373,13 @@ export const beddingOf = (overload: FloorOverload): number => Math.max(0, overlo
 /**
  * The bedding cargo resting on the floor so needs, in mm in all: the bedding of every stretch of
  * floor the plan would warn about (floorOverloads). The planner weighs a place for a heavy piece by it.
- * `rests`: the stacks, from the front wall on.
+ * `rests`: the stacks, from the front wall on. `strict` as for beddingFor.
  */
-export const beddingNeeded = (rests: readonly Rest[], container: ContainerSpec): number =>
-  overloadedBy(rests, container).reduce((total, o) => total + beddingFor(container, o), 0);
+export const beddingNeeded = (rests: readonly Rest[], container: ContainerSpec, strict = false): number =>
+  overloadedBy(rests, container).reduce((total, o) => total + beddingFor(container, o, strict), 0);
+
+/** The same for a load as planned. */
+export const loadBedding = (load: Pick<ContainerLoad, "container" | "pieces">, strict = false): number => beddingNeeded(restsOf(load.pieces, load.container), load.container, strict);
+
+/** How many stretches of floor of a load no beams save. */
+export const notBeddable = (load: Pick<ContainerLoad, "container" | "pieces">): number => Math.floor(loadBedding(load, true) / NOT_BEDDABLE);

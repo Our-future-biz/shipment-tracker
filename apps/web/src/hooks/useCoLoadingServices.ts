@@ -210,7 +210,9 @@ export function useCoLoadingSailing(id: string) {
     enabled: isId,
     retry: (failures, err) => !isNotFound(err) && failures < 1,
   });
-  return { sailing: query.data ?? null, isLoading: isId && query.isLoading, notFound: !isId || isNotFound(query.error) };
+  // A sailing removed since is not shown from the copy the browser kept of it (LP30-2622).
+  const notFound = !isId || isNotFound(query.error);
+  return { sailing: notFound ? null : (query.data ?? null), isLoading: isId && query.isLoading, notFound };
 }
 
 /**
@@ -369,8 +371,20 @@ export function useSailingRemove(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api.shipments.coLoadingSailingRemove(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: [...LIST_KEY, "sailings"] }),
+    onSuccess: () => afterSailingRemoved(qc, id),
   });
+}
+
+/**
+ * A sailing removed: the lists of sailings are read again and everything kept of the sailing itself is
+ * dropped. What its page still shows is only marked out of date: read again now, it would be an error on
+ * a page about to be left.
+ */
+export function afterSailingRemoved(qc: QueryClient, id: string) {
+  qc.removeQueries({ queryKey: sailingKey(id), type: "inactive" });
+  void qc.invalidateQueries({ queryKey: sailingKey(id), refetchType: "none" });
+  void qc.invalidateQueries({ queryKey: BOARD_KEY });
+  return qc.invalidateQueries({ queryKey: [...LIST_KEY, "sailings"] });
 }
 
 /** A shipment's place in Co-Loading, as its own page shows it: the sailing it is on and the ones it could go on. */
@@ -560,11 +574,13 @@ export function useSailingCandidates(serviceName: string, search: string, enable
  * The board of all services (Council Outlay 14, A6): their sailings still to come, and each
  * service's shipments waiting for a box. Boxes fill from other people's work, so it is read again
  * on opening and on coming back to the window. Under the Co-Loading key: every link, move and edit reads it again.
+ * `enabled`: a dialog that offers its sailings asks for it only while open.
  */
-export function useCoLoadingBoard() {
+export function useCoLoadingBoard(enabled = true) {
   const query = useQuery({
     queryKey: BOARD_KEY,
     queryFn: () => api.shipments.coLoadingBoard(),
+    enabled,
     staleTime: 0,
     refetchOnWindowFocus: true,
   });

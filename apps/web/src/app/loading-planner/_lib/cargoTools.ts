@@ -2,10 +2,11 @@
 // rows pasted straight from a spreadsheet, a line copied or moved, and whether a plan's cargo still
 // is the linked job's. Pure, so they are tested without React.
 
-import { isBlank, newDraftLine, type DraftLine } from "./cargoForm";
-import { decimalMark, sheetColli, sheetNumber, sizeReading, weightReading } from "./cargoNumber";
+import { isBlank, missingFigures, newDraftLine, type DraftLine } from "./cargoForm";
+import { colliCell, decimalMark, figureText, sheetNumber, sizeCell, sizeReading, splitUnit, weightCell, weightReading } from "./cargoNumber";
 import { CONTAINERS } from "./containers";
-import { toMm, type DimUnit } from "./units";
+import { sameJobNumber } from "./jobCargo";
+import type { DimUnit } from "./units";
 
 /** A unit load of a usual size: picking it fills a line's name and sizes; the weight and the colli stay the user's. */
 export interface StandardUnit {
@@ -50,6 +51,43 @@ export function moveLine(lines: DraftLine[], id: string, by: -1 | 1): DraftLine[
   return next;
 }
 
+/**
+ * The rows of a table as text, blank ones left out. A cell in quotes is one cell even with a line break
+ * inside, as spreadsheets write it; a quote in it is doubled.
+ */
+function splitCells(text: string, mark: "\t" | ";"): string[][] {
+  const rows: string[][] = [[]];
+  // A cell in quotes that ends where a cell may end, or else everything up to the next mark or line break.
+  const cell = mark === "\t" ? /(?:"((?:[^"]|"")*)"(?=[\t\n]|$)|([^\t\n]*))([\t\n]|$)/y : /(?:"((?:[^"]|"")*)"(?=[;\n]|$)|([^;\n]*))([;\n]|$)/y;
+  for (let end = false; !end; ) {
+    const [, quoted, plain, after] = cell.exec(text)!;
+    rows.at(-1)!.push(quoted === undefined ? plain! : quoted.replace(/""/g, '"').replace(/\s+/g, " "));
+    if (after === "\n") rows.push([]);
+    end = after === "";
+  }
+  return rows.filter((cells) => cells.some((c) => c.trim()));
+}
+
+/** Whether a cell holds a figure, with its unit or without. */
+const holdsFigure = (cell: string) => sheetNumber(splitUnit(cell).figure) !== null;
+
+/** Pasted text as rows of cells: a spreadsheet's, or a list parted by semicolons (a .csv open in an editor). */
+function tableRows(pasted: string): string[][] {
+  const text = pasted.replace(/\r\n?/g, "\n");
+  if (!text.includes("\t") && text.includes(";")) {
+    const list = splitCells(text, ";");
+    // Every row in cells, and one at least with a piece's sizes: else it is a text with semicolons in it.
+    if (list.every((cells) => cells.length >= 3) && list.some((cells) => cells.filter(holdsFigure).length >= 3)) return list;
+  }
+  return splitCells(text, "\t");
+}
+
+/** A row that sums the others up. */
+const TOTAL_ROW = /^(?:grand total|totals?|sum|suma|summe|gesamt|insgesamt|celkem|celkov[ýáé]|součet)(?!\p{L})/iu;
+
+/** The most characters of a line's name. */
+export const NAME_MAX = 120;
+
 /** Words, so a name: not a figure with its unit or a size ("1200 mm", "1200x800"), nor a formula's error ("#REF!"). */
 const isWords = (cell: string) =>
   /\p{L}/u.test(cell) && !/^-?\d[\d.,\sx×*]*(?:mm|cm|m|kg|t|ks|pcs)?$/i.test(cell.trim()) && !/^#(?:.*[!?]|N\/?A|NENÍ_K_DISPOZICI)$/iu.test(cell.trim());
@@ -77,8 +115,10 @@ function holdsColli(rows: readonly string[][], i: number): boolean {
 function figuresStart(table: readonly string[][], unit: DimUnit): (cells: string[]) => number {
   const isFigure = (cell: string | undefined) => sheetNumber(cell ?? "") !== null;
   const plain = (cell: string | undefined) => /^\d+$/.test((cell ?? "").trim());
+  // "1200 mm" in front is a length only where a size with its unit follows; else it may be a name ("6 m | 1200 | 800").
+  const firstOf = (cells: string[]) => (["mm", "cm", "m"].includes(splitUnit(cells[1] ?? "").unit) ? splitUnit(cells[0]!).figure : cells[0]!).trim();
   // Headings and empty rows tell nothing; "1." counts as 1.
-  const rows = table.filter((cells) => cells.some(isFigure)).map((cells) => [cells[0]!.trim().replace(NUMBERED, "$1"), ...cells.slice(1)]);
+  const rows = table.filter((cells) => cells.some(holdsFigure)).map((cells) => [firstOf(cells).replace(NUMBERED, "$1"), ...cells.slice(1).map((cell) => splitUnit(cell).figure)]);
   const numbered = rows.filter((cells) => isFigure(cells[0]));
   const counted = countsRows(numbered);
   // "1 | Pallet | 1200 | …": most rows without a name in front have it in the second cell. One cell of words among sizes is no name.
@@ -93,7 +133,7 @@ function figuresStart(table: readonly string[][], unit: DimUnit): (cells: string
   const sixFigures = numbered.every((cells) => plain(cells[0])) && holdsColli(numbered, 5);
   const firstIsName = namedFirst || sixFigures || (counted && unit !== "m");
   return (cells) => {
-    const first = cells[0]!.trim();
+    const first = firstOf(cells);
     const isNumber = isFigure(first) || NUMBERED.test(first);
     if (first && !isNumber) return 1;
     if (namedSecond || (first && numberedSecond)) return 2;
@@ -101,51 +141,103 @@ function figuresStart(table: readonly string[][], unit: DimUnit): (cells: string
   };
 }
 
+/** What a paste brought in, and what of it was left out: said under the table. */
+export interface PastedRows {
+  lines: DraftLine[];
+  /** Rows that sum the others up ("Celkem"): no cargo. */
+  totals: number;
+  /** Names cut to the most a line holds. */
+  cutNames: number;
+}
+
 /**
  * Rows copied from a spreadsheet as cargo lines, or null when the text is no table (so a plain
  * paste into a cell stays a plain paste). The columns are read in the table's own order: an
- * optional name first, then length, width, height (in `unit`), weight per piece (kg) and colli. A
- * row with fewer figures keeps what it has and shows as a line to finish; a heading row and empty
- * rows are left out. Colli missing means 1. A column of row numbers before
- * the name is left out.
+ * optional name first, then length, width, height (in `unit`, or the unit a cell names), weight per
+ * piece (kg) and colli. A row with fewer figures keeps what it has and shows as a line to finish; a
+ * heading row, a row of totals and empty rows are left out. An empty colli means 1; one that cannot be
+ * read is left to be filled in. A column of row numbers before the name is left out.
  */
-export function pastedLines(text: string, unit: DimUnit, newId: () => string): DraftLine[] | null {
-  const rows = text
-    .replace(/\r/g, "")
-    .split("\n")
-    .map((row) => row.split("\t"))
-    .filter((cells) => cells.some((c) => c.trim()));
+export function pastedLines(text: string, unit: DimUnit, newId: () => string): PastedRows | null {
+  const rows = tableRows(text);
   // A table: more than one row, or one row of several cells.
   if (rows.length === 0 || (rows.length === 1 && rows[0]!.length < 3)) return null;
   const startOf = figuresStart(rows, unit);
   const read = rows.map((cells) => {
     const start = startOf(cells);
-    return { name: start > 0 ? cells[start - 1]!.trim() : "", figures: cells.slice(start, start + 5), rest: cells.slice(start) };
+    return { name: start > 0 ? (cells[start - 1] ?? "").trim() : "", figures: cells.slice(start, start + 5), rest: cells.slice(start) };
   });
   // A list written to three decimals ("1200.000 | 25.000 | 2.000") says so in one of its figures. Sizes in metres always have them, and say nothing of the weights.
-  const sizeDecimals = decimalMark(read.flatMap((row) => row.figures.slice(0, 3)), sizeReading(unit));
-  const decimals = decimalMark(read.map((row) => row.figures[3] ?? ""), weightReading()) || (unit === "m" ? "" : sizeDecimals);
-  const lines: DraftLine[] = [];
+  const inUnits = (cells: string[], units: string[]) => cells.map(splitUnit).flatMap((cell) => (cell.unit === "" || units.includes(cell.unit) ? cell.figure : []));
+  const sizeDecimals = decimalMark(inUnits(read.flatMap((row) => row.figures.slice(0, 3)), [unit]), sizeReading(unit));
+  const decimals = decimalMark(inUnits(read.map((row) => row.figures[3] ?? ""), ["kg", "kgs"]), weightReading()) || (unit === "m" ? "" : sizeDecimals);
+  const pasted: PastedRows = { lines: [], totals: 0, cutNames: 0 };
   for (const { name, figures, rest } of read) {
     // A heading row, or a row of words: no figure in it.
-    if (rest.every((cell) => sheetNumber(cell) === null)) continue;
-    const size = (cell: string | undefined) => {
-      const v = sheetNumber(cell ?? "", sizeReading(unit, sizeDecimals));
-      return v !== null && v > 0 ? toMm(v, unit) : null;
-    };
-    const kg = sheetNumber(figures[3] ?? "", weightReading(decimals));
-    const colli = sheetColli(figures[4] ?? "", decimals);
-    lines.push({
+    if (!rest.some(holdsFigure)) continue;
+    const [length = "", width = "", height = "", weight = "", colli = ""] = figures;
+    const line: DraftLine = {
       ...newDraftLine(newId()),
-      name: name.slice(0, 120),
-      lengthMm: size(figures[0]),
-      widthMm: size(figures[1]),
-      heightMm: size(figures[2]),
-      weightKg: kg !== null && kg > 0 ? kg : null,
-      colli: colli !== null && colli >= 1 ? Math.floor(colli) : 1,
-    });
+      name: name.slice(0, NAME_MAX),
+      lengthMm: sizeCell(length, unit, sizeDecimals),
+      widthMm: sizeCell(width, unit, sizeDecimals),
+      heightMm: sizeCell(height, unit, sizeDecimals),
+      weightKg: weightCell(weight, decimals),
+      colli: colli.trim() ? colliCell(colli, decimals) : 1,
+    };
+    // A piece named "Total ..." has its sizes; a sum has none.
+    if (TOTAL_ROW.test(name) && line.lengthMm === null && line.widthMm === null && line.heightMm === null) {
+      pasted.totals++;
+      continue;
+    }
+    if (name.length > NAME_MAX) pasted.cutNames++;
+    pasted.lines.push(line);
   }
-  return lines.length > 0 ? lines : null;
+  return pasted.lines.length > 0 ? pasted : null;
+}
+
+/** What a paste brought in, in a sentence, judged by the lines as they are now: a figure filled in since is no longer missed. */
+export function pastedWords(pasted: PastedRows, unit: DimUnit, lines: readonly DraftLine[]): string {
+  const ids = new Set(pasted.lines.map((line) => line.id));
+  const unfinished = lines.filter((line) => ids.has(line.id) && missingFigures(line).length > 0).length;
+  const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+  return `${[
+    `${count(pasted.lines.length, "line", "lines")} pasted, sizes without a unit read in ${unit}`,
+    unfinished > 0 ? `${unfinished} still ${unfinished === 1 ? "lacks" : "lack"} a figure` : "",
+    pasted.totals > 0 ? `${count(pasted.totals, "row", "rows")} of totals left out` : "",
+    pasted.cutNames > 0 ? `${count(pasted.cutNames, "name", "names")} cut to ${NAME_MAX} characters` : "",
+  ].filter(Boolean).join("; ")}.`;
+}
+
+/** The figure columns of the cargo table, in their order. */
+export const FIGURE_FIELDS = ["lengthMm", "widthMm", "heightMm", "weightKg", "colli"] as const;
+export type FigureField = (typeof FIGURE_FIELDS)[number];
+
+const readCell = (field: FigureField, cell: string, unit: DimUnit) => (field === "colli" ? colliCell(cell) : field === "weightKg" ? weightCell(cell) : sizeCell(cell, unit));
+
+/**
+ * What a paste into the figure `field` of a line fills in: two cells side by side go into it and the
+ * figure right of it, and a figure with its unit is read in that unit. Null for anything else.
+ */
+export function pastedFigures(text: string, field: FigureField, unit: DimUnit): Partial<DraftLine> | null {
+  const [cells = [], ...more] = tableRows(text);
+  const fields = FIGURE_FIELDS.slice(FIGURE_FIELDS.indexOf(field)).slice(0, cells.length);
+  if (more.length > 0 || cells.length > 2 || fields.length < cells.length) return null;
+  if (cells.length === 1 && splitUnit(cells[0]!).unit === "") return null;
+  const figures = cells.map((cell, i) => [fields[i]!, readCell(fields[i]!, cell, unit)] as const);
+  return figures.length > 0 && figures.every(([, value]) => value !== null) ? Object.fromEntries(figures) : null;
+}
+
+/**
+ * Why a text that is neither rows nor figures cannot be pasted into a cell of the table, or null when
+ * it can, as it stands: one figure into a figure's field, one line of words into the name.
+ */
+export function pasteProblem(text: string, field: FigureField | "name"): string | null {
+  const said = text.trim().replace(/\s+/g, " ");
+  if (!said) return null;
+  const quoted = `“${said.length > 40 ? `${said.slice(0, 40)}…` : said}”`;
+  if (field === "name") return /[\t\r\n]/.test(text.trim()) ? `${quoted} was not pasted: it is several cells, and they do not read as cargo lines (name, length, width, height, weight per piece, colli).` : null;
+  return /^-?[\d.,]+$/.test(figureText(text)) ? null : `${quoted} was not pasted: it does not read as one figure.`;
 }
 
 /** A line as it is compared: its figures only. A name, an id and "may turn" are the plan's own. */
@@ -181,7 +273,7 @@ export const shipmentsOf = (lines: readonly { group?: string }[]): string[] => [
 /** What a plan came to, for the lists: "2 × 40' HC · 3 colli not loaded"; "" when nothing is loaded and nothing left out. */
 export function resultWords(result: { equipment: { name: string; count: number }[]; notLoaded: number } | null | undefined): string {
   if (!result) return "";
-  return [result.equipment.map((e) => `${e.count} × ${e.name}`).join(" + "), result.notLoaded > 0 ? `${result.notLoaded} colli not loaded` : ""].filter(Boolean).join(" · ");
+  return [result.equipment.map((e) => `${e.count} × ${e.name}`).join(" + "), result.notLoaded > 0 ? `${result.notLoaded.toLocaleString("en-US")} colli not loaded` : ""].filter(Boolean).join(" · ");
 }
 
 /**
@@ -213,10 +305,11 @@ export function boxCargoDiffers(planLines: readonly DraftLine[], jobLines: reado
   const plan = planLines.filter((l) => !isBlank(l));
   const jobs = shipmentsOf(jobLines);
   const inPlan = shipmentsOf(plan);
-  if (jobs.length !== inPlan.length || jobs.some((job) => !inPlan.includes(job))) return true;
+  // A job number changes its letters with the Freight Mode: it is the same shipment.
+  if (jobs.length !== inPlan.length || jobs.some((job) => !inPlan.some((have) => sameJobNumber(have, job)))) return true;
   return jobs.some((job) => {
     const ofJob = jobLines.filter((l) => l.group === job);
     const sized = ofJob.every((l) => l.lengthMm !== null && l.widthMm !== null && l.heightMm !== null && l.weightKg !== null && l.colli !== null);
-    return sized && cargoDiffers(plan.filter((l) => l.group === job), ofJob);
+    return sized && cargoDiffers(plan.filter((l) => l.group && sameJobNumber(l.group, job)), ofJob);
   });
 }

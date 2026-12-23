@@ -6,10 +6,10 @@ import { ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, Ellip
 import { Pill } from "@/components/Pill";
 import { PillTabs, SectionCard } from "@/components/SectionCard";
 import { BTN, HINT, ICON_BTN_DANGER, LINK, TD, TH } from "@/styles/ui";
-import { completeLine, isBlank, lineLabel, MAX_COLLI, missingFigures, type DraftLine } from "../_lib/cargoForm";
-import { duplicateLine, moveLine, pastedLines, STANDARD_UNITS, withStandardUnit } from "../_lib/cargoTools";
+import { completeLine, figureLimitProblem, isBlank, lineLabel, MAX_COLLI, missingFigures, type DraftLine } from "../_lib/cargoForm";
+import { duplicateLine, moveLine, pastedFigures, pastedLines, pastedWords, pasteProblem, STANDARD_UNITS, withStandardUnit, type FigureField, type PastedRows } from "../_lib/cargoTools";
 import { stillTheList } from "../_lib/cargoUndo";
-import { colliParser, weightParser } from "../_lib/cargoNumber";
+import { colliParser, weightFormatter, weightParser } from "../_lib/cargoNumber";
 import type { PlanRules } from "../_lib/containers";
 import { standardLabel } from "../_lib/gauge";
 import { dgWords, isDangerous, pinnedWords, pinWords } from "../_lib/dangerous";
@@ -56,9 +56,12 @@ export function CargoCard({ lines, unit, onUnitChange, onChange, onAdd, newId, o
   // paste brought in, said under the table. Each is kept with the list as it left it, and forgotten once
   // the list changes otherwise - here, or replaced from outside (stillTheList).
   const [removed, setRemoved] = useState<{ line: DraftLine; at: number; label: string; after: DraftLine[] } | null>(null);
-  const [pasted, setPasted] = useState<{ text: string; after: DraftLine[] } | null>(null);
+  const [pasted, setPasted] = useState<{ rows: PastedRows; unit: DimUnit; after: DraftLine[] } | null>(null);
+  // Why the last paste brought nothing in, said until the list changes.
+  const [refused, setRefused] = useState<{ why: string; over: DraftLine[] } | null>(null);
   const undoable = removed && stillTheList(removed.after, lines) ? removed : null;
-  const pastedNote = pasted && stillTheList(pasted.after, lines) ? pasted.text : null;
+  const pastedNote = pasted && stillTheList(pasted.after, lines) ? pastedWords(pasted.rows, pasted.unit, lines) : null;
+  const refusedNote = refused?.over === lines ? refused.why : null;
   const change = (next: DraftLine[]) => {
     setRemoved(null);
     setPasted(null);
@@ -76,19 +79,37 @@ export function CargoCard({ lines, unit, onUnitChange, onChange, onAdd, newId, o
     onChange([...lines.slice(0, undoable.at), undoable.line, ...lines.slice(undoable.at)]);
     setRemoved(null);
   };
-  // Rows copied from a spreadsheet become cargo lines; anything else is a plain paste into the cell under the cursor.
+  // Rows copied from a spreadsheet become cargo lines; two cells pasted into a figure fill it and the next one.
+  // Anything else is a plain paste into the cell under the cursor, unless it would only garble it.
   const handlePaste = (e: ClipboardEvent<HTMLDivElement>) => {
-    const read = pastedLines(e.clipboardData.getData("text/plain"), unit, newId);
-    if (!read) return;
+    const text = e.clipboardData.getData("text/plain");
+    const cell = (e.target as Element).closest<HTMLElement>("td[data-field]");
+    const field = cell?.dataset.field as FigureField | "name" | undefined;
+    const lineId = cell?.closest("tr")?.dataset.line;
+    setRefused(null);
+    const figures = field && field !== "name" ? pastedFigures(text, field, unit) : null;
+    if (figures && lineId) {
+      e.preventDefault();
+      patch(lineId, figures);
+      return;
+    }
+    const read = pastedLines(text, unit, newId);
+    if (!read) {
+      const why = field ? pasteProblem(text, field) : null;
+      if (why) {
+        e.preventDefault();
+        setRefused({ why, over: lines });
+      }
+      return;
+    }
     e.preventDefault();
-    const next = [...lines.filter((line) => !isBlank(line)), ...read];
+    const next = [...lines.filter((line) => !isBlank(line)), ...read.lines];
     change(next);
-    const unfinished = read.filter((line) => missingFigures(line).length > 0).length;
-    setPasted({ text: `${read.length === 1 ? "1 line" : `${read.length} lines`} pasted, sizes read in ${unit}${unfinished > 0 ? `; ${unfinished} still ${unfinished === 1 ? "lacks" : "lack"} a figure` : ""}.`, after: next });
+    setPasted({ rows: read, unit, after: next });
   };
 
   const sizeCell = (line: DraftLine, field: "lengthMm" | "widthMm" | "heightMm", label: string) => (
-    <td className={TD}>
+    <td className={TD} data-field={field}>
       <SizeInput label={`${label} of ${line.name || "the line"} in ${unit}`} mm={line[field]} unit={unit} onChange={(mm) => patch(line.id, { [field]: mm })} />
     </td>
   );
@@ -131,15 +152,16 @@ export function CargoCard({ lines, unit, onUnitChange, onChange, onAdd, newId, o
               const complete = completeLine(line);
               const standard = complete ? standardLabel(complete, rules, with45) : null;
               const missing = missingFigures(line);
+              const tooLarge = figureLimitProblem(line) ?? ((line.colli ?? 0) > MAX_COLLI ? `a plan holds at most ${MAX_COLLI.toLocaleString("en-US")} colli` : null);
               return (
-                <tr key={line.id}>
+                <tr key={line.id} data-line={line.id}>
                   <td className={`${TD} !pl-4`}>
                     <span className="flex items-center gap-2 font-semibold tabular-nums text-slate-900">
                       <span className={`h-3 w-3 shrink-0 rounded-sm border border-slate-700 ${(colourOf ? colourOf(line.id) : lineColour(index)).dot}`} aria-hidden />
                       {index + 1}
                     </span>
                   </td>
-                  <td className={TD}>
+                  <td className={TD} data-field="name">
                     <span className="flex items-center gap-2">
                       <Input
                         aria-label={`Name of cargo line ${index + 1}`}
@@ -160,31 +182,31 @@ export function CargoCard({ lines, unit, onUnitChange, onChange, onAdd, newId, o
                     {pinWords(line) && <span className="mt-0.5 block text-[11px] font-medium text-indigo-600">Pinned: {plan ? pinnedWords(line, plan) : pinWords(line)}</span>}
                     {/* What a piece of the line bears on top: other cargo may stand on it (Council Outlay 14, P9). */}
                     {line.topLoadKg ? <span className="mt-0.5 block text-[11px] font-medium text-indigo-600">Carries {line.topLoadKg.toLocaleString("en-US")} kg on top</span> : null}
-                    {/* How the line is to be lashed, as typed in its "Dangerous goods and lashing" dialog (Council Outlay 14, P11). */}
-                    {line.lashing?.trim() && <span className="mt-0.5 block max-w-[320px] truncate text-[11px] text-slate-500" title={line.lashing}>Lashing: {line.lashing}</span>}
+                    {/* No wider than the name's field, or a long note would stretch the table. How the line is to be lashed, as typed in its "Dangerous goods and lashing" dialog (Council Outlay 14, P11). */}
+                    {line.lashing?.trim() && <span className="mt-0.5 block max-w-[200px] truncate text-[11px] text-slate-500" title={line.lashing}>Lashing: {line.lashing}</span>}
                   </td>
                   {sizeCell(line, "lengthMm", "Length")}
                   {sizeCell(line, "widthMm", "Width")}
                   {sizeCell(line, "heightMm", "Height")}
-                  <td className={TD}>
+                  <td className={TD} data-field="weightKg">
                     <InputNumber<number>
                       aria-label={`Weight per piece of ${line.name || "the line"} in kg`}
                       size="small"
                       controls={false}
                       min={0}
-                      precision={1}
+                      formatter={weightFormatter}
                       parser={weightParser}
                       value={line.weightKg}
                       onChange={(value) => patch(line.id, { weightKg: value })}
                       className="!w-[96px]"
                     />
                   </td>
-                  <td className={TD}>
+                  {/* No upper limit here: the field would quietly cut the count down to it. */}
+                  <td className={TD} data-field="colli">
                     <InputNumber<number>
                       aria-label={`Colli of ${line.name || "the line"}`}
                       size="small"
                       min={1}
-                      max={MAX_COLLI}
                       precision={0}
                       parser={colliParser}
                       value={line.colli}
@@ -201,6 +223,7 @@ export function CargoCard({ lines, unit, onUnitChange, onChange, onAdd, newId, o
                   <td className={TD}>
                     {standard && <Pill tone={standard === "Fits" ? "green" : "amber"}>{standard}</Pill>}
                     {missing.length > 0 && <span className="text-[12px] font-medium text-amber-700">Not planned: fill in {missing.join(", ")}</span>}
+                    {tooLarge && <span className="block text-[12px] font-medium text-red-600">Too much: {tooLarge}</span>}
                   </td>
                   <td className={TD}>
                     <span className="flex items-center gap-1">
@@ -243,7 +266,7 @@ export function CargoCard({ lines, unit, onUnitChange, onChange, onAdd, newId, o
           </tbody>
         </table>
       </div>
-      {(undoable || pastedNote) && (
+      {(undoable || pastedNote || refusedNote) && (
         <p className="m-0 flex flex-wrap items-center gap-x-3 border-t border-slate-100 px-4 py-2 text-[13px] text-slate-700" role="status">
           {undoable && (
             <span>
@@ -254,6 +277,7 @@ export function CargoCard({ lines, unit, onUnitChange, onChange, onAdd, newId, o
             </span>
           )}
           {pastedNote && <span>{pastedNote}</span>}
+          {refusedNote && <span className="text-amber-700">{refusedNote}</span>}
         </p>
       )}
       <p className={`${HINT} m-0 px-4 py-2.5`}>

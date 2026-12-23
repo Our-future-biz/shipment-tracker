@@ -16,6 +16,8 @@ export const PLAN_REFERENCE_MAX = 60;
 
 // "Stackable" was the wording before "Stackable / Overstowable"; rows written then still carry it.
 const STACKABLE_WORDS = [STACKABLE, "Stackable", "Overstowable"];
+/** Whole pieces; 0 where the job gives none: the plan then leaves the colli to be filled in, never a guessed 1. */
+const piecesOf = (v: string) => Math.max(0, Math.floor(cargoNum(v)));
 const yes = (v: string) => v.trim().toLowerCase() === "yes";
 
 /** What a plan linked to the sailing shows: "WEEK 51 · Import from Shanghai", cut to the planner's limit. */
@@ -24,33 +26,37 @@ export function sailingReference(sailing: { vessel: string; voyage: string }, se
   return [name, serviceName.trim()].filter(Boolean).join(" · ").slice(0, PLAN_REFERENCE_MAX);
 }
 
+/** What the plan needs of a shipment of the box. */
+type PlanShipment = Pick<BoxShipment, "dangerous" | "pcs" | "totalWeightTons" | "cargoDimensions">;
+
 /** One shipment's cargo lines for the planner. */
-export function planLinesOf(s: Pick<BoxShipment, "dangerous" | "pcs" | "totalWeightTons" | "cargoDimensions">): { lines: SailingPlanLine[]; totalsOnly: boolean } {
+export function planLinesOf(s: PlanShipment): { lines: SailingPlanLine[]; totalsOnly: boolean } {
   const rows = s.cargoDimensions.filter((d) => cargoNum(d.pieces) > 0 || cargoNum(d.lengthCm) > 0 || cargoNum(d.widthCm) > 0 || cargoNum(d.heightCm) > 0 || cargoNum(d.weightPerPcKg) > 0);
   if (rows.length > 0) {
     return {
       totalsOnly: false,
       lines: rows.map((d) => ({
         packageType: (d.packageType ?? "").trim(),
-        pieces: Math.max(1, Math.floor(cargoNum(d.pieces))),
+        pieces: piecesOf(d.pieces),
         lengthCm: cargoNum(d.lengthCm),
         widthCm: cargoNum(d.widthCm),
         heightCm: cargoNum(d.heightCm),
         weightPerPcKg: cargoNum(d.weightPerPcKg),
         stackable: STACKABLE_WORDS.includes(d.stackable),
-        dangerous: yes(s.dangerous) || !!d.adrUn?.trim() || !!d.adrClass?.trim(),
+        // As the shipment's own page has it (web lib/cargo hasAdr): any ADR detail of the row marks it.
+        dangerous: yes(s.dangerous) || !!d.adrUn?.trim() || !!d.adrClass?.trim() || !!d.adrPackingGroup || !!d.adrLimitedQuantity,
         // The line's own UN number and class, as its Dimensions row names them: the plan prints them (P11).
         adrUn: (d.adrUn ?? "").trim(),
         adrClass: (d.adrClass ?? "").trim(),
       })),
     };
   }
-  // Totals only: its colli and its weight are known, its sizes are not.
-  const pieces = Math.max(1, Math.floor(cargoNum(s.pcs ?? "")));
+  // Totals only: its colli and its weight are known, its sizes are not. With no colli, the weight of one piece is not known either.
+  const pieces = piecesOf(s.pcs ?? "");
   const kg = cargoNum(s.totalWeightTons ?? "") * 1000;
   return {
     totalsOnly: true,
-    lines: [{ packageType: "", pieces, lengthCm: 0, widthCm: 0, heightCm: 0, weightPerPcKg: kg > 0 ? Math.round((kg / pieces) * 10) / 10 : 0, stackable: false, dangerous: yes(s.dangerous), adrUn: "", adrClass: "" }],
+    lines: [{ packageType: "", pieces, lengthCm: 0, widthCm: 0, heightCm: 0, weightPerPcKg: kg > 0 && pieces > 0 ? Math.round((kg / pieces) * 10) / 10 : 0, stackable: false, dangerous: yes(s.dangerous), adrUn: "", adrClass: "" }],
   };
 }
 
@@ -58,7 +64,7 @@ export function planLinesOf(s: Pick<BoxShipment, "dangerous" | "pcs" | "totalWei
 export function planCargoOf(
   sailing: { id: string; serviceId: string; vessel: string; voyage: string; containerType: string; containerCount: number },
   serviceName: string,
-  shipments: readonly (Pick<BoxShipment, "id" | "jobNumber" | "dangerous" | "pcs" | "totalWeightTons" | "cargoDimensions"> & { cancelled: boolean })[],
+  shipments: readonly (Pick<BoxShipment, "id" | "jobNumber"> & PlanShipment & { cancelled: boolean })[],
 ): SailingPlanCargo {
   const counted: SailingPlanShipment[] = shipments
     .filter((s) => !s.cancelled)

@@ -1,15 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Input } from "antd";
 import { DeleteOutlined, PlusOutlined, SearchOutlined, SettingOutlined } from "@ant-design/icons";
 import { ShippingContainerIcon } from "@phosphor-icons/react";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { LoadFailed } from "@/components/LoadFailed";
 import { useLoadingPlans, useLoadingPlanWrites } from "@/hooks/useLoadingPlans";
-import { apiErrorMessage } from "@/lib/api";
+import { apiErrorMessage, isNotFound } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/date";
+import { foldIncludesWords } from "@/lib/fold";
 import { useMessages } from "@/lib/toast";
 import { BTN, BTN_PRIMARY, CARD, EMPTY, EMPTY_STATE, HINT, ICON_BTN_DANGER, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF, TD, TH } from "@/styles/ui";
 import { resultWords } from "../_lib/cargoTools";
@@ -21,21 +23,19 @@ const LINK_KIND_LABEL: Record<interfaces.PlanLinkKind, string> = { shipment: "Sh
 // The Loading Planner's own page: every saved plan of the company, last saved first, a search over
 // their names and linked jobs, and New plan. Every user sees and may change all plans.
 export function LoadingPlannerOverview() {
-  const { plans, capped, isLoading, isError } = useLoadingPlans();
+  const { plans, capped, isLoading, isError, error, refetch } = useLoadingPlans();
   const { deletePlan, isDeleting } = useLoadingPlanWrites();
   const message = useMessages();
   const [query, setQuery] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [deleting, setDeleting] = useState<interfaces.LoadingPlanSummary | null>(null);
 
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return q ? plans.filter((plan) => `${plan.name} ${plan.linkRef}`.toLowerCase().includes(q)) : plans;
-  }, [plans, query]);
+  // Found as the main search finds them: every word, in any order, without diacritics.
+  const shown = useMemo(() => plans.filter((plan) => foldIncludesWords(`${plan.name} ${plan.linkRef}`, query)), [plans, query]);
 
-  let empty: string | null = null;
+  let empty: ReactNode = null;
   if (isLoading) empty = "Loading plans…";
-  else if (isError) empty = "Could not load the plans.";
+  else if (isError) empty = <LoadFailed what="the plans" error={apiErrorMessage(error)} onRetry={() => void refetch()} />;
   else if (plans.length === 0) empty = "No plans saved yet. Start one with New plan.";
   else if (shown.length === 0) empty = "No plan matches this search.";
 
@@ -46,7 +46,10 @@ export function LoadingPlannerOverview() {
       message.success(`Plan "${deleting.name}" deleted`);
       setDeleting(null);
     } catch (err) {
-      message.error(apiErrorMessage(err));
+      if (!isNotFound(err)) return message.error(apiErrorMessage(err));
+      // A colleague deleted it first: it is gone as asked, and the list is read again (afterPlanDeleted).
+      void message.info(`Plan "${deleting.name}" was already deleted`);
+      setDeleting(null);
     }
   };
 
@@ -87,7 +90,7 @@ export function LoadingPlannerOverview() {
 
         {capped && (
           <p className={`${HINT} m-0`} role="status">
-            Only the 500 plans saved last are listed. An older plan still opens from its shipment or quote.
+            Only the 500 plans saved last are listed. An older plan still opens from its shipment, quote or sailing.
           </p>
         )}
 
@@ -152,7 +155,7 @@ export function LoadingPlannerOverview() {
         onClose={() => setDeleting(null)}
         onConfirm={handleDelete}
         title={`Delete "${deleting?.name ?? ""}"?`}
-        description="The plan disappears from this list for everyone. A shipment or quote it is linked to is not changed."
+        description="The plan disappears from this list for everyone. A shipment, quote or sailing it is linked to is not changed."
         confirmLabel="Delete plan"
         danger
         loading={isDeleting}

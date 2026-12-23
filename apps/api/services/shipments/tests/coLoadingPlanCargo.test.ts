@@ -23,6 +23,7 @@ describe("a sailing's box for the Loading Planner (Council Outlay 14, C1)", () =
   it("marks a line dangerous when it names a UN number or a class, or the shipment is ticked so", () => {
     expect(planLinesOf(job(1, { cargoDimensions: [row({ adrUn: "1263" }), row()] })).lines.map((l) => l.dangerous)).toEqual([true, false]);
     expect(planLinesOf(job(1, { dangerous: "Yes" })).lines[0]!.dangerous).toBe(true);
+    expect(planLinesOf(job(1, { cargoDimensions: [row({ adrPackingGroup: "II" }), row({ adrLimitedQuantity: true }), row()] })).lines.map((l) => l.dangerous)).toEqual([true, true, false]);
     // The line's own UN number and class go with it (P11).
     expect(planLinesOf(job(1, { cargoDimensions: [row({ adrUn: " 1263 ", adrClass: "3" })] })).lines[0]).toMatchObject({ dangerous: true, adrUn: "1263", adrClass: "3" });
   });
@@ -37,7 +38,13 @@ describe("a sailing's box for the Loading Planner (Council Outlay 14, C1)", () =
       totalsOnly: true,
       lines: [{ packageType: "", pieces: 8, lengthCm: 0, widthCm: 0, heightCm: 0, weightPerPcKg: 243.8, stackable: false, dangerous: false, adrUn: "", adrClass: "" }],
     });
-    expect(planLinesOf(job(1, { cargoDimensions: [], pcs: "", totalWeightTons: null })).lines[0]).toMatchObject({ pieces: 1, weightPerPcKg: 0 });
+    expect(planLinesOf(job(1, { cargoDimensions: [], pcs: "", totalWeightTons: null })).lines[0]).toMatchObject({ pieces: 0, weightPerPcKg: 0 });
+    // No colli: neither they nor the weight of one are made up.
+    expect(planLinesOf(job(1, { cargoDimensions: [], pcs: "", totalWeightTons: "1.95" })).lines[0]).toMatchObject({ pieces: 0, weightPerPcKg: 0 });
+  });
+
+  it("gives a row with no pieces as none, not as one", () => {
+    expect(planLinesOf(job(1, { cargoDimensions: [row({ pieces: "" })] })).lines[0]).toMatchObject({ pieces: 0, lengthCm: 120 });
   });
 
   it("holds the counted shipments by job number, with the sailing's containers; a cancelled one is not in the box", () => {

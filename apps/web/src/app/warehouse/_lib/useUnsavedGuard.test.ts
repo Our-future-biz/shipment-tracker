@@ -26,6 +26,9 @@ function standInBrowser() {
         entries.push({ state, url });
         at += 1;
       },
+      replaceState(state: Record<string, unknown>, _title: string, url: string) {
+        entries[at] = { state, url };
+      },
       back() {
         setTimeout(() => {
           if (at === 0) return;
@@ -38,14 +41,21 @@ function standInBrowser() {
       get href() {
         return entries[at]!.url;
       },
+      origin: "https://app.test",
+      search: "",
+      get pathname() {
+        return entries[at]!.url;
+      },
     },
     addEventListener: events.addEventListener.bind(events),
     removeEventListener: events.removeEventListener.bind(events),
+    dispatch: events.dispatchEvent.bind(events),
     confirm,
   };
   return {
     window,
     confirm,
+    addresses: () => entries.map((entry) => entry.url),
     /** The entry the browser shows: its address, and whether it is a guard's marker. */
     current: () => ({ url: entries[at]!.url, marked: !!entries[at]!.state?.__whUnsaved }),
   };
@@ -58,16 +68,27 @@ const settle = () => vi.runAllTimersAsync();
 describe("the unsaved-changes guard and the Back button", () => {
   let browser: ReturnType<typeof standInBrowser>;
   let guardScreen: (screen: string) => () => void;
+  let leave: typeof import("@/lib/confirmLeave");
+  let page: EventTarget;
 
   beforeEach(async () => {
     vi.useFakeTimers();
     browser = standInBrowser();
     vi.stubGlobal("window", browser.window);
-    vi.stubGlobal("document", new EventTarget());
+    page = new EventTarget();
+    vi.stubGlobal("document", page);
     // The guard keeps its flags in the module: a fresh one for every test.
     vi.resetModules();
     ({ guardScreen } = await import("./useUnsavedGuard"));
+    leave = await import("@/lib/confirmLeave");
   });
+  /** A plain click on a link to `href`; says whether the link may go on. */
+  const click = (href: string): boolean => {
+    const link = { getAttribute: (name: string) => (name === "href" ? href : null), hasAttribute: () => false };
+    const event = Object.assign(new Event("click", { cancelable: true }), { button: 0 });
+    Object.defineProperty(event, "target", { value: { closest: () => link } });
+    return page.dispatchEvent(event);
+  };
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -104,6 +125,39 @@ describe("the unsaved-changes guard and the Back button", () => {
     browser.window.history.back();
     await settle();
     expect(browser.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("is in the history once after it was left by a link or by the menu (LP30-0204)", async () => {
+    for (const goes of [() => click("/list"), () => leave.confirmLeave("/list")]) {
+      const before = browser.addresses().length;
+      const left = guardScreen("plan");
+      expect(goes()).toBe(true);
+      // The next page is pushed while this one is still guarded, and then this one goes.
+      browser.window.history.pushState({}, "", "/next");
+      left();
+      await settle();
+      expect(browser.current()).toEqual({ url: "/next", marked: false });
+      expect(browser.addresses()).toHaveLength(before + 1);
+    }
+  });
+
+  it("asks nothing for a link to the page already open, and goes on guarding it", () => {
+    guardScreen("plan");
+    expect(click("/plan")).toBe(true);
+    expect(browser.confirm).not.toHaveBeenCalled();
+    browser.confirm.mockReturnValueOnce(false);
+    expect(click("/list")).toBe(false);
+  });
+
+  it("lets the browser ask nothing more once the user agreed to sign out, and leaves the history alone", async () => {
+    const left = guardScreen("plan");
+    const unload = () => browser.window.dispatch(new Event("beforeunload", { cancelable: true }));
+    expect(unload()).toBe(false);
+    expect(leave.confirmLeaveApp()).toBe(true);
+    expect(unload()).toBe(true);
+    left();
+    await settle();
+    expect(browser.current()).toEqual({ url: "/plan", marked: true });
   });
 
   it("leaves on Back when the user agrees to lose the changes", async () => {

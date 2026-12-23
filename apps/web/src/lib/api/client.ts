@@ -12562,10 +12562,19 @@ export namespace controllers {
          */
         changed: boolean
         canEdit: boolean
+        /**
+         * When they were last changed: their version, sent back with the next save. Null while nobody has.
+         */
+        updatedAt: string | null
     }
 
     export interface PlannerSettingsSetRequest {
         settings: interfaces.PlannerSettings
+        /**
+         * The settings' `updatedAt` as they were opened (null: nobody had changed them). When someone
+         * else changed them since, the save is refused (aborted). Left out by an older screen: not checked.
+         */
+        updatedAt?: string | null
     }
 
     export interface LoadingPlanUpdateRequest extends LoadingPlanCreateRequest {
@@ -25763,14 +25772,14 @@ export namespace interfaces {
      */
     export interface PlanJobCargo {
         /**
-         * A shipment's Dimensions rows (Cargo Details), and the dimensions booked with its quote.
+         * A shipment's Dimensions rows (Cargo Details), the dimensions booked with its quote, and its "Dangerous" field as stored.
          */
-        shipment?: { cargoDimensions: CargoDimensionLine[]; bookedDimensions: CargoDimensionLine[] }
+        shipment?: { cargoDimensions: CargoDimensionLine[]; bookedDimensions: CargoDimensionLine[]; dangerous?: string }
 
         /**
-         * A quote's package lines.
+         * A quote's package lines, and whether it takes a plan's containers now (an open Sea FCL quote); left out by an API that does not say.
          */
-        quote?: { packages: QuotePackageLine[] }
+        quote?: { packages: QuotePackageLine[]; takesContainers?: boolean }
 
         /**
          * A sailing's box: its counted shipments' cargo lines by job number, and its containers.

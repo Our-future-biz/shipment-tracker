@@ -7,6 +7,7 @@ import { AppModal } from "@/components/AppModal";
 import { PillTabs } from "@/components/SectionCard";
 import { useCargoReading } from "@/hooks/useCargoReading";
 import { apiErrorMessage } from "@/lib/api";
+import { FileUnreadableError } from "@/lib/files";
 import type { lib } from "@/lib/api/client";
 import { uuid } from "@/lib/uuid";
 import { BTN, EMPTY, HINT, TD, TH } from "@/styles/ui";
@@ -38,6 +39,8 @@ export function ReadCargoModal({ open, onClose, unit, existing, onAdd }: ReadCar
   const fileInput = useRef<HTMLInputElement>(null);
   const [source, setSource] = useState<"file" | "text">("file");
   const [file, setFile] = useState<File | null>(null);
+  // Its size when it was chosen: some browsers say 0 of a file deleted since.
+  const [chosenSize, setChosenSize] = useState(0);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [found, setFound] = useState<{ lines: lib.CargoLineRead[]; partial: boolean } | null>(null);
@@ -54,6 +57,7 @@ export function ReadCargoModal({ open, onClose, unit, existing, onAdd }: ReadCar
   const handleRead = async () => {
     setError(null);
     if (source === "file") {
+      if (file && file.size !== chosenSize) return setError(new FileUnreadableError().message);
       const problem = file ? readFileProblem(file) : "Choose a file to read.";
       if (problem) return setError(problem);
     } else if (text.trim().length < 10) {
@@ -64,7 +68,7 @@ export function ReadCargoModal({ open, onClose, unit, existing, onAdd }: ReadCar
       setFound(result);
       setKept(result.lines.map(() => true));
     } catch (err) {
-      setError(apiErrorMessage(err));
+      setError(err instanceof FileUnreadableError ? err.message : apiErrorMessage(err));
     }
   };
 
@@ -128,7 +132,12 @@ export function ReadCargoModal({ open, onClose, unit, existing, onAdd }: ReadCar
                 accept={READ_FILE_TYPES.join(",")}
                 className="hidden"
                 onChange={(e) => {
-                  setFile(e.target.files?.[0] ?? null);
+                  const chosen = e.target.files?.[0];
+                  // Emptied, so that choosing the same file again - corrected meanwhile - is a change too.
+                  e.target.value = "";
+                  if (!chosen) return;
+                  setFile(chosen);
+                  setChosenSize(chosen.size);
                   setError(null);
                 }}
               />
@@ -212,7 +221,7 @@ export function ReadCargoModal({ open, onClose, unit, existing, onAdd }: ReadCar
                     <td className={`${TD} text-right tabular-nums`}>{dim(line.widthMm)}</td>
                     <td className={`${TD} text-right tabular-nums`}>{dim(line.heightMm)}</td>
                     <td className={`${TD} text-right tabular-nums`}>
-                      {line.weightKg === null ? <span className="font-medium text-amber-700">missing</span> : line.weightKg.toLocaleString("en-US", { maximumFractionDigits: 1 })}
+                      {line.weightKg === null ? <span className="font-medium text-amber-700">missing</span> : line.weightKg.toLocaleString("en-US", { maximumFractionDigits: 3 })}
                     </td>
                     <td className={`${TD} text-right tabular-nums`}>{line.colli === null ? <span className="font-medium text-amber-700">missing</span> : line.colli}</td>
                     <td className={TD}>{line.stackable === null ? <span className="text-slate-500">not said</span> : line.stackable ? "Yes" : "No"}</td>

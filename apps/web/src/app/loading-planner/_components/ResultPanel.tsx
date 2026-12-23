@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { WarningOutlined } from "@ant-design/icons";
 import { KpiTile } from "@/components/KpiTile";
 import { Pill } from "@/components/Pill";
@@ -61,6 +61,8 @@ function notesOf(group: PieceGroup, container: ContainerSpec, unit: DimUnit): st
     .join(" · ");
 }
 
+const countText = (n: number) => n.toLocaleString("en-US");
+
 interface LoadCardProps {
   load: ContainerLoad;
   number: number;
@@ -85,6 +87,7 @@ function LoadCard({ load, number, unit, colourOf, numberOf, onShow3D, planName, 
     <SectionCard
       // A pinned number is the user's name for a container (Council Outlay 14, P8): the card of the plan's container it stands for says it.
       title={`#${number} · ${container.name}${load.pinBox ? ` · pinned container no. ${load.pinBox}` : ""}`}
+      wrapHeader
       bodyClassName="p-4 flex flex-col gap-3"
       extra={
         <>
@@ -107,7 +110,7 @@ function LoadCard({ load, number, unit, colourOf, numberOf, onShow3D, planName, 
       <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-[13px] text-slate-700 sm:grid-cols-5">
         <span>
           <span className={`${LABEL_TEXT} block`}>Colli</span>
-          {stats.pieceCount}
+          {countText(stats.pieceCount)}
         </span>
         <span>
           <span className={`${LABEL_TEXT} block`}>Weight</span>
@@ -154,10 +157,10 @@ function LoadCard({ load, number, unit, colourOf, numberOf, onShow3D, planName, 
                 <td className={TD}>
                   <span className="flex items-center gap-2">
                     <span className={`h-3 w-3 shrink-0 rounded-sm border border-slate-700 ${colourOf(group.lineId).dot}`} aria-hidden />
-                    {group.name || "Cargo"}
+                    <span className="min-w-[120px] max-w-[260px] [overflow-wrap:anywhere]">{group.name || "Cargo"}</span>
                   </span>
                 </td>
-                <td className={`${TD} text-right tabular-nums`}>{group.count}</td>
+                <td className={`${TD} text-right tabular-nums`}>{countText(group.count)}</td>
                 <td className={`${TD} tabular-nums`}>{formatSize(group.length, group.width, group.height, unit)}</td>
                 <td className={`${TD} text-right tabular-nums`}>{formatKg(group.weightKg)}</td>
                 <td className={TD}>{notesOf(group, container, unit)}</td>
@@ -207,8 +210,12 @@ function LoadCard({ load, number, unit, colourOf, numberOf, onShow3D, planName, 
 // containers in 3D, and every container with its floor drawn from above, its figures and its pieces.
 export function ResultPanel({ plan, unit, colourOf, numberOf, unplanned, tooMuch, nothingNominated, planName = "", dgWarningOf }: ResultPanelProps) {
   const [shown, setShown] = useState(0);
+  // The last plan with a container. A figure being typed anew leaves no plan for a moment: the 3D view
+  // then stays in the page out of sight, with its camera as the user turned it.
+  const [drawn, setDrawn] = useState(plan);
+  if (plan.loads.length > 0 && plan !== drawn) setDrawn(plan);
   // A plan worked out again may have fewer containers than the one being looked at.
-  const inView = Math.min(shown, Math.max(0, plan.loads.length - 1));
+  const inView = Math.min(shown, Math.max(0, drawn.loads.length - 1));
 
   const unplannedNote = unplanned > 0 && (
     <p className="m-0 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-800" role="status">
@@ -219,38 +226,43 @@ export function ResultPanel({ plan, unit, colourOf, numberOf, unplanned, tooMuch
     </p>
   );
 
+  let empty: ReactNode = null;
   if (tooMuch) {
-    return (
+    empty = (
       <p className="m-0 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-800" role="status">
         <WarningOutlined className="mt-0.5" />
         <span>{tooMuch}</span>
       </p>
     );
-  }
-  if (nothingNominated) return <div className={`${CARD} ${EMPTY_STATE}`}>Choose the container types to load into.</div>;
-  if (plan.loads.length === 0 && plan.notLoaded.length === 0) {
-    return (
-      <div className="flex flex-col gap-4">
+  } else if (nothingNominated) {
+    empty = <div className={`${CARD} ${EMPTY_STATE}`}>Choose the container types to load into.</div>;
+  } else if (plan.loads.length === 0 && plan.notLoaded.length === 0) {
+    empty = (
+      <>
         {unplannedNote}
         <div className={`${CARD} ${EMPTY_STATE}`}>Fill in a cargo line (length, width, height, weight, colli) to see the loading plan.</div>
-      </div>
+      </>
     );
   }
+  const show3D = !empty && plan.loads.length > 0;
+  const doors = plan.loads.some((load) => hasDoors(load.container));
+  const racks = plan.loads.some((load) => !hasDoors(load.container));
   const totals = planTotals(plan);
-  const colliHint = totals.notLoaded > 0 ? `${totals.notLoaded} not loaded` : unplanned > 0 ? `${unplanned} ${unplanned === 1 ? "line" : "lines"} not planned` : "all of the cargo";
+  const colliHint = totals.notLoaded > 0 ? `${countText(totals.notLoaded)} not loaded` : unplanned > 0 ? `${unplanned} ${unplanned === 1 ? "line" : "lines"} not planned` : "all of the cargo";
 
-  return (
-    <div className="flex flex-col gap-4">
+  const summary = (
+    <>
       {unplannedNote}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <KpiTile label="Containers" value={plan.loads.length} hint={totals.equipment.map((e) => `${e.count} × ${e.name}`).join(", ") || "none"} />
-        <KpiTile label="Colli loaded" value={totals.pieces} hint={colliHint} hintTone={totals.notLoaded > 0 ? "red" : unplanned > 0 ? "amber" : undefined} />
+        <KpiTile label="Containers" value={plan.loads.length} hint={totals.equipment.map((e) => `${e.count} × ${e.name}`).join(", ") || "none"} wrapHint />
+        <KpiTile label="Colli loaded" value={countText(totals.pieces)} hint={colliHint} hintTone={totals.notLoaded > 0 ? "red" : unplanned > 0 ? "amber" : undefined} />
         <KpiTile label="Weight loaded" value={formatKg(totals.weightKg)} />
         <KpiTile
           label="Balanced containers"
           value={`${totals.balanced} of ${plan.loads.length}`}
           tone={totals.balanced < plan.loads.length ? "red" : undefined}
           hint={BALANCE_RULE}
+          wrapHint
         />
       </div>
 
@@ -278,8 +290,8 @@ export function ResultPanel({ plan, unit, colourOf, numberOf, unplanned, tooMuch
           <ul className="m-0 mt-1.5 list-none p-0 text-[13px] text-red-700">
             {plan.notLoaded.map((entry) => (
               <li key={entry.lineId}>
-                <span className="font-medium">
-                  {entry.colli} × {entry.name || "Cargo"}
+                <span className="font-medium [overflow-wrap:anywhere]">
+                  {countText(entry.colli)} × {entry.name || "Cargo"}
                 </span>{" "}
                 — {entry.reason}
               </li>
@@ -290,18 +302,26 @@ export function ResultPanel({ plan, unit, colourOf, numberOf, unplanned, tooMuch
 
       {plan.loads.length > 0 && (
         <p className={`${HINT} m-0`}>
-          Each drawing shows a container from above, to scale, with the front wall on the left and the doors on the right. A piece carries the number of its cargo line and of
+          Each drawing shows a container from above, to scale{doors ? ", with the front wall on the left and the doors on the right" : ""}
+          {racks ? (doors ? "; a flat rack has an end wall at each end and no doors" : ", with an end wall at each end: a flat rack has no doors") : ""}. A piece carries the number of its cargo line and of
           what stands on it, bottom up: “×2” means two high, “1/2” a piece of line 2 on one of line 1. The cross is the middle of the floor, the dot the centre of gravity. Floor
           used is the share of the floor under cargo.
         </p>
       )}
 
-      <div id="loading-plan-3d">
-        <LoadView3D plan={plan} unit={unit} hexOf={(lineId) => colourOf(lineId).hex} numberOf={numberOf} shown={inView} onShow={setShown} />
+    </>
+  );
+
+  return (
+    <div className="flex flex-col gap-4">
+      {empty ?? summary}
+
+      <div id="loading-plan-3d" className={show3D ? undefined : "hidden"}>
+        <LoadView3D plan={drawn} unit={unit} hexOf={(lineId) => colourOf(lineId).hex} numberOf={numberOf} shown={inView} onShow={setShown} />
       </div>
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
-        {plan.loads.map((load, index) => (
+      <div className={`grid grid-cols-1 items-start gap-4 xl:grid-cols-2 ${show3D ? "" : "hidden"}`}>
+        {(show3D ? plan.loads : []).map((load, index) => (
           <LoadCard
             key={index}
             load={load}

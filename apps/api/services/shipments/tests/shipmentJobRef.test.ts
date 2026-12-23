@@ -55,8 +55,8 @@ describe("shipmentJobRefOf", () => {
     expect(repository.getByIdForCompany).not.toHaveBeenCalled();
   });
 
-  it("asked with the cargo, gives the shipment's Dimensions rows of the company as its page has them, and its booked dimensions", async () => {
-    repository.getByIdForCompany.mockResolvedValue({ id: SHIPMENT, jobNumber: "CZLCL00000053", bookedDimensions: [BOOKED] });
+  it("asked with the cargo, gives the shipment's Dimensions rows of the company as its page has them, its booked dimensions and whether it is dangerous", async () => {
+    repository.getByIdForCompany.mockResolvedValue({ id: SHIPMENT, jobNumber: "CZLCL00000053", bookedDimensions: [BOOKED], dangerous: "Yes" });
     dimensions.listByShipmentId.mockResolvedValue([row]);
     const answer = await shipmentJobRefOf(SHIPMENT, COMPANY, true);
     expect(dimensions.listByShipmentId).toHaveBeenCalledWith(SHIPMENT, COMPANY);
@@ -83,13 +83,14 @@ describe("shipmentJobRefOf", () => {
           },
         ],
         bookedDimensions: [BOOKED],
+        dangerous: "Yes",
       },
     });
   });
 
   it("gives no booked dimensions for a shipment whose booked dimensions were never copied from its quote", async () => {
-    repository.getByIdForCompany.mockResolvedValue({ id: SHIPMENT, jobNumber: "CZ00000053", bookedDimensions: null });
+    repository.getByIdForCompany.mockResolvedValue({ id: SHIPMENT, jobNumber: "CZ00000053", bookedDimensions: null, dangerous: "" });
     dimensions.listByShipmentId.mockResolvedValue([]);
-    await expect(shipmentJobRefOf(SHIPMENT, COMPANY, true)).resolves.toEqual({ jobNumber: "CZ00000053", cargo: { cargoDimensions: [], bookedDimensions: [] } });
+    await expect(shipmentJobRefOf(SHIPMENT, COMPANY, true)).resolves.toEqual({ jobNumber: "CZ00000053", cargo: { cargoDimensions: [], bookedDimensions: [], dangerous: "" } });
   });
 });

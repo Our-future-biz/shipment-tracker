@@ -299,7 +299,7 @@ export function BoxUtilizationTab({ sailingId, onOpenShipments }: BoxUtilization
       </SectionCard>
 
       {/* "Plan this box" (Council Outlay 14, C1): the sum above is no stowage check; the Loading Planner is, with every shipment's cargo lines. */}
-      <LoadingPlansCard kind="sailing" id={sailingId} newPlanKey={sailingId} title="Loading plans of this box" newLabel="Plan this box" jobWord="sailing's shipments" />
+      <LoadingPlansCard kind="sailing" id={sailingId} newPlanKey={sailingId} title="Loading plans of this box" newLabel="Plan this box" jobWord={linked > 0 ? "sailing's shipments" : "sailing"} startsEmpty={linked === 0} />
 
       <p className={`${HINT} m-0`}>
         The figures are each shipment&apos;s own: its cargo lines, or its typed totals where it has none. This is a sum, not a stowage check: cargo that cannot be stacked or is long

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, isNotFound } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 
 /** Every query of loading plans starts with this: the lists (all, or one job's) and the opened plans. */
@@ -13,6 +13,19 @@ export const LOADING_PLANS_KEY = ["loading-plans"];
  * next shown, the revision's own card among them.
  */
 export const markLoadingPlansStale = (queryClient: QueryClient) => queryClient.invalidateQueries({ queryKey: LOADING_PLANS_KEY, refetchType: "none" });
+
+export const planKey = (id: string | null) => [...LOADING_PLANS_KEY, "plan", id];
+
+/**
+ * A plan deleted, here or by a colleague before (the server did not find it): the lists are read again,
+ * and the copy the browser keeps of the plan is dropped, so it does not open once more as if it were
+ * there. A copy its own page still shows is only marked out of date; that page is being left.
+ */
+export function afterPlanDeleted(queryClient: QueryClient, id: string) {
+  queryClient.removeQueries({ queryKey: planKey(id), type: "inactive" });
+  void queryClient.invalidateQueries({ queryKey: planKey(id), refetchType: "none" });
+  return queryClient.invalidateQueries({ queryKey: [...LOADING_PLANS_KEY, "list"] });
+}
 
 /** A shipment or quote whose plans are wanted; leave out for all plans of the company. */
 export interface PlanLink {
@@ -30,7 +43,11 @@ export const useLoadingPlanWrites = () => {
 
   const createMutation = useMutation({
     mutationFn: (params: controllers.LoadingPlanCreateRequest) => api.loadingPlanner.loadingPlanCreate(params),
-    onSuccess: invalidate,
+    onSuccess: ({ plan }) => {
+      // Its own page opens next, and shows it at once.
+      queryClient.setQueryData(planKey(plan.id), plan);
+      invalidate();
+    },
   });
   const updateMutation = useMutation({
     mutationFn: ({ id, ...params }: controllers.LoadingPlanUpdateRequest & { id: string }) => api.loadingPlanner.loadingPlanUpdate(id, params),
@@ -39,7 +56,10 @@ export const useLoadingPlanWrites = () => {
   });
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.loadingPlanner.loadingPlanDelete(id),
-    onSuccess: invalidate,
+    onSuccess: (_, id) => void afterPlanDeleted(queryClient, id),
+    onError: (err, id) => {
+      if (isNotFound(err)) void afterPlanDeleted(queryClient, id);
+    },
   });
 
   return {
@@ -63,6 +83,8 @@ export const useLoadingPlans = (link?: PlanLink) => {
     capped: query.data?.capped ?? false,
     isLoading: query.isLoading,
     isError: query.isLoadingError,
+    error: query.error,
+    refetch: query.refetch,
   };
 };
 
@@ -72,12 +94,15 @@ export const useLoadingPlans = (link?: PlanLink) => {
  */
 export const useLoadingPlan = (id: string | null) => {
   const query = useQuery({
-    queryKey: [...LOADING_PLANS_KEY, "plan", id],
+    queryKey: planKey(id),
     queryFn: async () => (await api.loadingPlanner.loadingPlanGet(id ?? "")).plan,
     enabled: !!id,
     refetchOnMount: "always",
     staleTime: 0,
+    // A plan that is not there is not asked for a second time: its page says so at once.
+    retry: (failures, err) => !isNotFound(err) && failures < 1,
   });
-  // isFetching: the plan is being read, also while an older copy is shown.
+  // isFetching: the plan is being read, also while an older copy is shown. `error` may come with a
+  // `plan` kept from before: not found then means it was deleted since.
   return { plan: query.data ?? null, isLoading: query.isLoading, isFetching: query.isFetching, error: query.error };
 };

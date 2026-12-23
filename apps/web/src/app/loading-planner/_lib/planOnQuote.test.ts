@@ -4,7 +4,7 @@ import { DEFAULT_RULES } from "./containers";
 import type { CargoLine } from "./gauge";
 import { gaugeCheckOf, isOog } from "./loadStats";
 import { planLoad, type LoadPlan } from "./plan";
-import { boxesWords, canPutOnQuote, droppedTypes, gaugeWords, planForQuote, putOnQuoteRefusal } from "./planOnQuote";
+import { boxesWords, canPutOnQuote, droppedTypes, gaugeWords, linesForQuote, planForQuote, putOnQuoteRefusal, unpricedCharges } from "./planOnQuote";
 
 const line = (id: string, l: number, w: number, h: number, kg: number, colli = 1, more: Partial<CargoLine> = {}): CargoLine => ({ id, name: id, lengthMm: l, widthMm: w, heightMm: h, weightKg: kg, colli, canTurn: true, stackable: false, ...more });
 const open = { containerQuote: true, closed: false };
@@ -75,6 +75,32 @@ describe("Put the plan on the quote (Council Outlay 14, P7)", () => {
     expect(droppedTypes([], [{ qty: 1, type: "40' HFR" }])).toEqual([]);
   });
 
+  it("reads an old GP box as the DC it is today", () => {
+    expect(droppedTypes([{ qty: 1, type: "40' GP" }], [{ qty: 2, type: "40' DC" }])).toEqual([]);
+    expect(boxesWords([{ qty: 1, type: "40' GP" }])).toBe("1 × 40' DC");
+  });
+
+  it("gives containers whose weights add up to the plan's", () => {
+    const load = planLoad([line("pallet", 1200, 800, 1500, 400, 1)], ["20dc"], DEFAULT_RULES).loads[0]!;
+    const { containers } = planForQuote({ loads: [3000, 3100, 3100].map((totalWeightKg) => ({ ...load, totalWeightKg })), notLoaded: [] });
+    expect(Math.round(containers[0]!.qty * containers[0]!.weight! * 100) / 100).toBe(9200);
+  });
+
+  it("keeps a picked tariff price where the type is the same line as before, and tells of one it loses", () => {
+    const freight = { type: "Ocean Freight", basis: "container", containerType: "40' HC", containerLines: ["a"], unitPrice: 1200 };
+    const next = [{ qty: 3, type: "40' HC", weight: 9000 }];
+    const one = [{ qty: 1, type: "40' HC", id: "a" }];
+    expect(linesForQuote(one, next)).toEqual([{ ...next[0], id: "a" }]);
+    expect(unpricedCharges([freight], one, linesForQuote(one, next))).toEqual([]);
+    // Two lines of the type become one: which of them it is nobody can say.
+    const two = [...one, { qty: 1, type: "40' HC", id: "b" }];
+    expect(linesForQuote(two, next)).toEqual(next);
+    expect(unpricedCharges([freight, { ...freight, containerLines: ["b"] }, { ...freight, containerLines: undefined }], two, next)).toEqual(["Ocean Freight (40' HC)"]);
+    // A type that leaves is told of by droppedTypes; a price that counts 0 already is nothing new.
+    expect(unpricedCharges([freight], two, [{ qty: 1, type: "20' DC" }])).toEqual([]);
+    expect(unpricedCharges([{ ...freight, containerLines: ["gone"] }], two, next)).toEqual([]);
+  });
+
   it("refuses what a quote cannot take", () => {
     const found = planForQuote(planLoad([line("pallet", 1200, 800, 1500, 400, 4)], ["20hc"], DEFAULT_RULES));
     expect(found.unknown).toEqual(["20' HC"]);
@@ -82,6 +108,9 @@ describe("Put the plan on the quote (Council Outlay 14, P7)", () => {
     const fine = planForQuote(planLoad([line("pallet", 1200, 800, 1500, 400, 4)], ["40hc"], DEFAULT_RULES));
     expect(putOnQuoteRefusal(fine, { containerQuote: false, closed: false })).toContain("Only a Sea FCL quote");
     expect(putOnQuoteRefusal(fine, { containerQuote: true, closed: true })).toContain("closed");
+    // An open quote this user may not change is not called closed.
+    const mine = "Only the person in Quoted by or a manager can change this quote.";
+    expect(putOnQuoteRefusal(fine, { ...open, editBlocked: mine })).toBe(mine);
     expect(putOnQuoteRefusal(planForQuote({ loads: [], notLoaded: [] }), open)).toContain("loads no container");
   });
 });

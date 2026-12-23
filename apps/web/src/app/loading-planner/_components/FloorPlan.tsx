@@ -1,4 +1,5 @@
 import { balanceOf } from "../_lib/balance";
+import { floorLabels } from "../_lib/floorLabels";
 import { hasDoors } from "../_lib/loadStats";
 import type { ContainerLoad } from "../_lib/plan";
 import { placeLabel, placesOf, placeTitle } from "../_lib/stuffing";
@@ -32,13 +33,27 @@ export function FloorPlan({ load, fillOf, numberOf }: FloorPlanProps) {
   const balance = balanceOf(pieces, container);
   const mark = container.internalW * 0.06;
   const line = container.internalL * 0.0015;
+  const drawn = onFloor.map((piece) => {
+    const layers = places.get(`${piece.x}|${piece.z}`) ?? [];
+    return { piece, text: placeLabel(layers, numberOf), title: placeTitle(layers, numberOf) };
+  });
+  // The least size of a number is about 7 px where the drawing is 600 px wide.
+  const labels = floorLabels(
+    drawn.map(({ piece, text }) => ({ x: piece.z, y: piece.x, length: piece.length, width: piece.width, text })),
+    container.internalW,
+    container.internalL * 0.012,
+    [
+      { x: container.internalL / 2, y: container.internalW / 2, r: mark },
+      { x: balance.cogZ, y: balance.cogX, r: mark * 0.45 },
+    ],
+  );
 
   return (
     <svg
       viewBox={`${minZ} ${minX} ${maxZ - minZ} ${maxX - minX}`}
       className="block w-full h-auto max-h-[280px]"
       role="img"
-      aria-label={`Floor plan of the ${container.name}: ${onFloor.length} places on the floor, ${pieces.length} colli in all${doors ? ", doors on the right" : ""}`}
+      aria-label={`Floor plan of the ${container.name}: ${onFloor.length === 1 ? "1 place" : `${onFloor.length} places`} on the floor, ${pieces.length} colli in all${doors ? ", doors on the right" : ""}`}
     >
       <rect x={0} y={0} width={container.internalL} height={container.internalW} strokeWidth={line * 2} className="fill-slate-50 stroke-slate-500" />
       {doors && (
@@ -58,27 +73,26 @@ export function FloorPlan({ load, fillOf, numberOf }: FloorPlanProps) {
           </text>
         </>
       )}
-      {onFloor.map((piece, index) => {
-        const layers = places.get(`${piece.x}|${piece.z}`) ?? [];
-        const label = placeLabel(layers, numberOf);
-        return (
-          <g key={index}>
-            <rect x={piece.z} y={piece.x} width={piece.length} height={piece.width} strokeWidth={line} className={`${fillOf(piece.lineId)} stroke-slate-700`}>
-              <title>{placeTitle(layers, numberOf)}</title>
-            </rect>
-            <text
-              x={piece.z + piece.length / 2}
-              y={piece.x + piece.width / 2}
-              fontSize={Math.min(piece.width * 0.45, piece.length / (label.length * 0.75), container.internalW * 0.16)}
-              textAnchor="middle"
-              dominantBaseline="central"
-              className="fill-slate-900 font-bold pointer-events-none"
-            >
-              {label}
-            </text>
-          </g>
-        );
-      })}
+      {drawn.map(({ piece, title }, index) => (
+        <rect key={index} x={piece.z} y={piece.x} width={piece.length} height={piece.width} strokeWidth={line} className={`${fillOf(piece.lineId)} stroke-slate-700`}>
+          <title>{title}</title>
+        </rect>
+      ))}
+      {/* The numbers over all the pieces: one larger than its thin piece reaches over the pieces beside it, in a white outline. */}
+      {labels.map((label, index) => (
+        <text
+          key={index}
+          x={label.x}
+          y={label.y}
+          fontSize={label.size}
+          strokeWidth={label.over ? label.size * 0.2 : 0}
+          textAnchor="middle"
+          dominantBaseline="central"
+          className="fill-slate-900 stroke-white font-bold pointer-events-none [paint-order:stroke]"
+        >
+          {drawn[index]!.text}
+        </text>
+      ))}
       <path
         d={`M ${container.internalL / 2 - mark} ${container.internalW / 2} h ${mark * 2} M ${container.internalL / 2} ${container.internalW / 2 - mark} v ${mark * 2}`}
         strokeWidth={line * 2}

@@ -21,6 +21,12 @@ export function containerSendBlock(data: Pick<SalesQuoteData, "serviceType" | "c
   }
   const missing = reeferMissing(data);
   if (missing) return `${missing} in Cargo details before the quote goes out`;
+  return leftPriceBlock(data);
+}
+
+/** Why a charge priced for containers since taken off a Sea FCL quote holds it back; null when there is none. */
+export function leftPriceBlock(data: Pick<SalesQuoteData, "serviceType" | "containers" | "buyingLines">): string | null {
+  if (data.serviceType !== "Sea FCL") return null;
   const left = (data.buyingLines ?? []).find(
     (l) =>
       l.basis === "container" && l.containerLines && Number(l.unitPrice) && !(data.containers ?? []).some((c) => c.id && l.containerLines!.includes(c.id) && containerType(c.type) === containerType(l.containerType ?? "") && Number(c.qty) > 0),

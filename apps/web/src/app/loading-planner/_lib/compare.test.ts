@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareFigures, equipmentWords, sameEquipment } from "./compare";
+import { compareFigures, equipmentWords, findsType, sameEquipment } from "./compare";
 import { DEFAULT_RULES } from "./containers";
 import type { CargoLine } from "./gauge";
 import { planLoad } from "./plan";
@@ -29,5 +29,12 @@ describe("Compare alternatives (Council Outlay 14, P6)", () => {
     expect(sameEquipment(["40hc", "20dc"], ["20dc", "40hc"])).toBe(true);
     expect(sameEquipment(["40hc"], null)).toBe(false);
     expect(sameEquipment(null, null)).toBe(true);
+  });
+});
+
+describe("a container type looked up in an alternative", () => {
+  it("is found however its name is typed", () => {
+    for (const typed of ["40' HC", "40hc", "40’ hc", "hc", ""]) expect(findsType(typed, "40' HC")).toBe(true);
+    expect(findsType("20 dc", "40' HC")).toBe(false);
   });
 });

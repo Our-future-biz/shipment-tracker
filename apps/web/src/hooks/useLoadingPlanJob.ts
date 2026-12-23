@@ -6,7 +6,7 @@ import type { interfaces } from "@/lib/api/client";
 import { uuid } from "@/lib/uuid";
 import type { DraftLine } from "@/app/loading-planner/_lib/cargoForm";
 import { linesFromQuote, linesFromSailing, quotePackages } from "@/app/loading-planner/_lib/jobCargo";
-import { shipmentLines, shipmentLookup, shipmentWithJobNumber } from "@/app/loading-planner/_lib/plannerScreen";
+import { quoteReferenceTyped, shipmentLines, shipmentLookup, shipmentWithJobNumber } from "@/app/loading-planner/_lib/plannerScreen";
 
 /** How a job is named when it is looked up: a shipment by its id or its job number, a quote by its reference. */
 export interface JobKey {
@@ -45,7 +45,7 @@ async function readShipment(key: string): Promise<PlanJob> {
 
 async function readQuote(key: string): Promise<PlanJob> {
   try {
-    const { quote } = await api.quotes.salesQuoteGet(key.trim());
+    const { quote } = await api.quotes.salesQuoteGet(quoteReferenceTyped(key));
     return { kind: "quote", id: quote.id, ref: quote.quoteNumber, lines: linesFromQuote(quotePackages(quote.data), newId) };
   } catch (err) {
     if (isNotFound(err)) throw new JobNotFound(`No quote with the reference "${key.trim()}" was found.`);

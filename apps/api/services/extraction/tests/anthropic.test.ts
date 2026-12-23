@@ -42,4 +42,13 @@ describe("the extraction's AI client", () => {
     sdk.create.mockRejectedValue(new Error("Request timed out."));
     await expect(askAi(params(2048), "page classification")).rejects.toMatchObject({ name: "APIError", code: "unavailable" });
   });
+
+  it("says a file the AI refuses is the file's fault, where the caller names it; a spent credit never is", async () => {
+    const refusal = (message: string) => Object.assign(new Error(message), { status: 400 });
+    sdk.create.mockRejectedValue(refusal("400 Could not process image"));
+    await expect(askAi(params(2048), "reading", "The file is bad.")).rejects.toMatchObject({ code: "invalid_argument", message: "The file is bad." });
+    await expect(askAi(params(2048), "reading")).rejects.toMatchObject({ code: "unavailable" });
+    sdk.create.mockRejectedValue(refusal("400 Your credit balance is too low"));
+    await expect(askAi(params(2048), "reading", "The file is bad.")).rejects.toMatchObject({ code: "unavailable" });
+  });
 });

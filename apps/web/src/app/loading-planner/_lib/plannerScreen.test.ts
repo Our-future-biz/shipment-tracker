@@ -1,7 +1,26 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { interfaces, lib } from "@/lib/api/client";
 import { newDraftLine, type DraftLine } from "./cargoForm";
-import { alreadyInPlan, linkAfterSave, newerVersionStep, rememberedUnit, rememberUnit, shipmentLines, shipmentLookup, shipmentWithJobNumber } from "./plannerScreen";
+import { cargoDiffers } from "./cargoTools";
+import {
+  alreadyInPlan,
+  carryDraft,
+  forgetCarriedDraft,
+  linkAfterSave,
+  newerVersionStep,
+  openingDraft,
+  pdfJobName,
+  planDraftOf,
+  quoteReferenceTyped,
+  quoteTakesNoContainers,
+  rememberedUnit,
+  rememberUnit,
+  sailingOptions,
+  shipmentLines,
+  shipmentLookup,
+  shipmentWithJobNumber,
+  unfinishedJobWords,
+} from "./plannerScreen";
 
 const plan = (more: Partial<interfaces.LoadingPlanItem> = {}): interfaces.LoadingPlanItem => ({
   id: "p1",
@@ -83,6 +102,14 @@ describe("a newer version of the plan", () => {
     expect(newerVersionStep(null, opened, false)).toBeNull();
     expect(newerVersionStep(later, null, false)).toBeNull();
   });
+
+  it("the same version still tells that its job was deleted or renamed since (LP30-0440, LP30-0448)", () => {
+    expect(newerVersionStep(plan({ linkGone: true }), opened, false)).toBe("link");
+    expect(newerVersionStep(plan({ linkRef: "CZFCL00000053" }), opened, true)).toBe("link");
+    expect(newerVersionStep(plan(), opened, true)).toBeNull();
+    // An older copy tells nothing.
+    expect(newerVersionStep(plan({ linkGone: true }), later, false)).toBeNull();
+  });
 });
 
 describe("cargo read twice", () => {
@@ -138,5 +165,87 @@ describe("the shipment a plan is linked to", () => {
     // Own rows with nothing in them count as none.
     expect(shipmentLines({ cargoDimensions: [row({ pieces: "", lengthCm: "", widthCm: "", heightCm: "", weightPerPcKg: "", packageType: "" })], bookedDimensions: booked }, newId)).toHaveLength(1);
     expect(shipmentLines({ cargoDimensions: null, bookedDimensions: [] }, newId)).toEqual([]);
+  });
+
+  it("is all dangerous goods when the shipment is marked so, whichever rows it gives", () => {
+    const marks = (dangerous: string | null | undefined, own = [row()]) => shipmentLines({ cargoDimensions: own, bookedDimensions: [row()], dangerous }, newId).map((l) => l.dg ?? false);
+    expect(marks("Yes")).toEqual([true]);
+    expect(marks(" yes ", [])).toEqual([true]);
+    for (const none of ["No", "", null, undefined]) expect(marks(none)).toEqual([false]);
+  });
+
+  it("does not differ from a plan saved before the mark came with it", () => {
+    const rows = { cargoDimensions: [row()], bookedDimensions: [] };
+    expect(cargoDiffers(shipmentLines(rows, newId), shipmentLines({ ...rows, dangerous: "Yes" }, newId))).toBe(false);
+  });
+});
+
+describe("what was typed while a plan was first being saved (LP30-0114, LP30-0186)", () => {
+  afterEach(() => forgetCarriedDraft());
+  const typed = { ...planDraftOf(plan()), note: "typed late" };
+
+  it("opens with the plan's own page, and only once", () => {
+    carryDraft(plan(), typed);
+    expect(openingDraft(plan()).note).toBe("typed late");
+    forgetCarriedDraft();
+    expect(openingDraft(plan()).note).toBe("");
+  });
+
+  it("goes to no other plan, nor to a later version of this one", () => {
+    carryDraft(plan(), typed);
+    expect(openingDraft(plan({ id: "p2" })).note).toBe("");
+    expect(openingDraft(plan({ updatedAt: "2026-11-20T09:30:00.000Z" })).note).toBe("");
+  });
+});
+
+describe("a box plan whose shipment's number changed its letters", () => {
+  it("shows the number of today, and nothing else changes (LP30-2596)", () => {
+    const line = (id: string, name: string, group?: string) => ({ id, name, lengthMm: 1200, widthMm: 800, heightMm: 1000, weightKg: 400, colli: 2, canTurn: true, stackable: true, ...(group ? { group } : {}) });
+    const sailing = { sailingId: "x", serviceId: "y", reference: "WEEK 51", containerType: "40' HC", containerCount: 1, shipments: [{ shipmentId: "s", jobNumber: "CZFCL00000013", lines: [], totalsOnly: false }] };
+    const saved = plan({ linkKind: "sailing", linkId: "x", lines: [line("a", "CZLCL00000013 · Pallet", "CZLCL00000013"), line("b", "My own name", "CZLCL00000013"), line("c", "CZLCL00000014 · Case", "CZLCL00000014"), line("d", "Loose")], jobCargo: { sailing } });
+    expect(planDraftOf(saved).lines.map((l) => [l.name, l.group])).toEqual([["CZFCL00000013 · Pallet", "CZFCL00000013"], ["My own name", "CZFCL00000013"], ["CZLCL00000014 · Case", "CZLCL00000014"], ["Loose", undefined]]);
+  });
+});
+
+describe("the job a plan is made for, in words", () => {
+  it("keeps the letters of its name and speaks of one line as one (LP30-0341, LP30-2633)", () => {
+    const whole = { ...newDraftLine("a"), lengthMm: 1000, widthMm: 1000, heightMm: 1000, weightKg: 100, colli: 1 };
+    const noColli = { ...whole, colli: null };
+    const bare = { ...noColli, lengthMm: null, weightKg: null };
+    // Only what is missing is asked for.
+    expect(unfinishedJobWords([whole, noColli], "shipment", "CZ00000124")).toBe("1 of 2 cargo lines of shipment CZ00000124 has no colli yet. Fill in what is missing to plan it.");
+    expect(unfinishedJobWords([whole, noColli, bare, bare], "quote", "QCZLCL20261109001")).toMatch(/^3 of 4 cargo lines of quote QCZLCL20261109001 have no sizes, weight or colli yet/);
+  });
+
+  it("is named once on the PDF of a plan called after it (LP30-2095)", () => {
+    const link = { kind: "shipment" as const, id: "s1", ref: "CZ00000124" };
+    expect(pdfJobName("Shipment CZ00000124", link)).toBe("");
+    expect(pdfJobName("Machines", link)).toBe("Shipment CZ00000124");
+    expect(pdfJobName("Machines", null)).toBe("");
+  });
+});
+
+describe("a quote", () => {
+  it("is found by its reference in small letters too (LP30-0384)", () => {
+    expect(quoteReferenceTyped(" qczlcl20261109001 ")).toBe("QCZLCL20261109001");
+  });
+
+  it("is offered no containers when its letters or the server say it takes none (LP30-2340)", () => {
+    expect(quoteTakesNoContainers("QCZLCL20261109001")).toBe(true);
+    expect(quoteTakesNoContainers("QCZFCL20261109001")).toBe(false);
+    expect(quoteTakesNoContainers("QCZFCL20261109001", false)).toBe(true);
+    expect(quoteTakesNoContainers("QCZFCL20261109001", true)).toBe(false);
+  });
+});
+
+describe("the sailings a plan can be linked to (LP30-2625)", () => {
+  it("are those still to come and those on the water, by what people know them by", () => {
+    const sailing = (id: string, vessel: string, voyage: string) =>
+      ({ id, vessel, voyage, serviceLabel: "Import from Shanghai", pol: "Shanghai", pod: "Hamburg", containerCount: 1, containerType: "40' HC" }) as interfaces.CoLoadingBoardSailing;
+    expect(sailingOptions({ sailings: [sailing("a", "WEEK 51", "")], onTheWater: [sailing("b", "EVER GIVEN", "012W")] })).toEqual([
+      { value: "a", label: "WEEK 51 · Import from Shanghai · Shanghai → Hamburg · 1 × 40' HC" },
+      { value: "b", label: "EVER GIVEN 012W · Import from Shanghai · Shanghai → Hamburg · 1 × 40' HC" },
+    ]);
+    expect(sailingOptions(null)).toEqual([]);
   });
 });

@@ -4,7 +4,6 @@ import { quotes, shipments } from "~encore/clients";
 import { userEmailOf } from "../../../lib/companyUsers";
 import { iso } from "../../../lib/db/serialize";
 import { isUuid } from "../../../lib/uuid";
-import { assertMaxChars } from "../../../lib/textLength";
 import type { LoadingPlanItem, LoadingPlanSummary, PlanInput, PlanJobCargo, PlanLinkKind } from "../interfaces/interfaces";
 import { changedSinceMessage, cleanPlan, linkNeedsCheck, type CleanPlan } from "../lib/planInput";
 import { loadingPlanRepository, type LoadingPlanListRow } from "../repositories/loadingPlan.repository";
@@ -61,8 +60,8 @@ async function linkNow(kind: PlanLinkKind, id: string, reference: string, withCa
     const { reference: now, cargo } = await shipments._internalSailingRef({ sailingId: id, withCargo });
     return { ref: now, cargo: cargo ? { sailing: cargo } : null };
   }
-  const { quoteNumber, packages } = await quotes._internalQuoteLinkRef({ quoteId: id, reference, withCargo });
-  return { ref: quoteNumber, cargo: packages ? { quote: { packages } } : null };
+  const { quoteNumber, packages, takesContainers } = await quotes._internalQuoteLinkRef({ quoteId: id, reference, withCargo });
+  return { ref: quoteNumber, cargo: packages ? { quote: { packages, takesContainers } } : null };
 }
 
 /**
@@ -139,7 +138,6 @@ class LoadingPlanService {
   }
 
   async create(companyId: string, userId: string, input: PlanInput): Promise<LoadingPlanItem> {
-    assertMaxChars(input.note, 2000, "The note");
     const plan = await withCheckedLink(cleaned(input));
     const author = await userEmailOf(userId);
     return toItem(await loadingPlanRepository.createForCompany(companyId, { ...plan, createdBy: author, updatedBy: author }));
@@ -150,7 +148,6 @@ class LoadingPlanService {
    * when someone else saved the plan since, this save is refused, not laid over theirs.
    */
   async update(id: string, companyId: string, userId: string, input: PlanInput, basedOn: string): Promise<LoadingPlanItem> {
-    assertMaxChars(input.note, 2000, "The note");
     const base = new Date(basedOn);
     if (Number.isNaN(base.getTime())) throw APIError.invalidArgument("The plan's version is missing. Reload the plan and save again.");
     const stored = await this.stored(id, companyId);

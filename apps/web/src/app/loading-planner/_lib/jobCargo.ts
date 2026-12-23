@@ -1,5 +1,5 @@
 import type { interfaces } from "@/lib/api/client";
-import { num, STACKABLE } from "@/lib/cargo";
+import { hasAdr, num, STACKABLE } from "@/lib/cargo";
 import type { DraftLine } from "./cargoForm";
 import { cleanClass, cleanUn } from "./dangerous";
 
@@ -46,9 +46,10 @@ function named(lines: Unnamed[], newId: () => string): DraftLine[] {
 /**
  * The Dimensions rows of a shipment's Cargo Details. A row that has pieces or a package type but
  * no sizes or weight (a volume-only row) comes in as a line to finish, so no cargo goes missing;
- * only a row with nothing in it is left out. A row marked as dangerous goods keeps the mark.
+ * only a row with nothing in it is left out. A row with any ADR detail is dangerous goods, and so is
+ * every row of a shipment marked so (`dangerous`).
  */
-export function linesFromShipment(rows: interfaces.CargoDimensionLine[] | null | undefined, newId: () => string): DraftLine[] {
+export function linesFromShipment(rows: interfaces.CargoDimensionLine[] | null | undefined, newId: () => string, dangerous = false): DraftLine[] {
   const lines = (rows ?? []).flatMap((row) => {
     const line: Unnamed = {
       name: row.packageType.trim(),
@@ -59,7 +60,7 @@ export function linesFromShipment(rows: interfaces.CargoDimensionLine[] | null |
       colli: colliOf(num(row.pieces)),
       canTurn: true,
       stackable: STACKABLE_WORDS.includes(row.stackable),
-      ...(row.adrUn || row.adrClass ? { dg: true } : {}),
+      ...(dangerous || hasAdr(row) ? { dg: true } : {}),
       // Its UN number and class go with it where they read as such; anything else stays on the job.
       ...(cleanUn(row.adrUn) ? { un: cleanUn(row.adrUn) } : {}),
       ...(cleanClass(row.adrClass) ? { dgClass: cleanClass(row.adrClass) } : {}),
@@ -80,7 +81,8 @@ export function linesFromQuote(packages: QuotePackage[] | null | undefined, newI
       weightKg: positive(Number(p.weight) || 0),
       colli: colliOf(Number(p.qty) || 0),
       canTurn: true,
-      stackable: p.stackable === true,
+      // A line from before the field says nothing, and its quote shows it as stackable.
+      stackable: p.stackable !== false,
     };
     return isEmptyRow(line, line.colli !== null) ? [] : [line];
   });

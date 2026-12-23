@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { base64ToBlob, dataUrlToBlob, downloadDataUrl, saveBlob, withoutEmptyFiles } from "./files";
+import { base64ToBlob, dataUrlToBlob, downloadDataUrl, fileToBase64, FileUnreadableError, saveBlob, withoutEmptyFiles } from "./files";
 
 describe("a base64 data URL as a Blob", () => {
   it("has the file's bytes and the type asked for, whatever the URL claims", async () => {
@@ -17,6 +17,34 @@ describe("a base64 data URL as a Blob", () => {
   it("refuses anything else", () => {
     expect(() => dataUrlToBlob("https://example.com/a.pdf", "application/pdf")).toThrow();
     expect(() => dataUrlToBlob("data:text/plain,hello", "application/pdf")).toThrow();
+  });
+});
+
+describe("reading a chosen file", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // The browser's reader, ending as told: with a result, or with an error of its own.
+  const readerGives = (result: string | null) =>
+    vi.stubGlobal("FileReader", class {
+      result = result;
+      onload = () => {};
+      onerror = () => {};
+      readAsDataURL() {
+        if (result === null) this.onerror();
+        else this.onload();
+      }
+    });
+
+  it("gives its bytes as base64", async () => {
+    readerGives("data:text/plain;base64,QUJD");
+    await expect(fileToBase64(new Blob(["ABC"]))).resolves.toBe("QUJD");
+  });
+
+  it("says so when the file was deleted or changed since, whether the browser gives an error or no bytes", async () => {
+    for (const result of [null, "data:"]) {
+      readerGives(result);
+      await expect(fileToBase64(new Blob(["ABC"]))).rejects.toThrow(FileUnreadableError);
+    }
   });
 });
 

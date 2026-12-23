@@ -11,6 +11,8 @@ interface PlannerSettingsResponse {
   /** A manager changed the figures; false while the company plans with the starting ones. */
   changed: boolean;
   canEdit: boolean;
+  /** When they were last changed: their version, sent back with the next save. Null while nobody has. */
+  updatedAt: string | null;
 }
 
 export const plannerSettingsGet = api(
@@ -23,11 +25,16 @@ export const plannerSettingsGet = api(
 
 interface PlannerSettingsSetRequest {
   settings: PlannerSettings;
+  /**
+   * The settings' `updatedAt` as they were opened (null: nobody had changed them). When someone
+   * else changed them since, the save is refused (aborted). Left out by an older screen: not checked.
+   */
+  updatedAt?: string | null;
 }
 
 export const plannerSettingsSet = api(
   { expose: true, auth: true, method: "PUT", path: "/loading-planner/settings" },
-  async ({ settings }: PlannerSettingsSetRequest): Promise<PlannerSettingsResponse> => {
-    return plannerSettingsService.set(getAuthData()!, settings);
+  async ({ settings, updatedAt }: PlannerSettingsSetRequest): Promise<PlannerSettingsResponse> => {
+    return plannerSettingsService.set(getAuthData()!, settings, updatedAt);
   },
 );
