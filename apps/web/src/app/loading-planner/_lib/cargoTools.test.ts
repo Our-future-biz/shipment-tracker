@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newDraftLine, type DraftLine } from "./cargoForm";
-import { boxCargoDiffers, boxVerdict, cargoDiffers, colourIndexes, duplicateLine, moveLine, pastedLines, resultWords, sheetNumber, shipmentsOf, STANDARD_UNITS, withStandardUnit } from "./cargoTools";
+import { boxCargoDiffers, boxVerdict, cargoDiffers, colourIndexes, duplicateLine, moveLine, pastedLines, resultWords, shipmentsOf, STANDARD_UNITS, withStandardUnit } from "./cargoTools";
 
 let n = 0;
 const newId = () => `id${++n}`;
@@ -35,18 +35,6 @@ describe("copying and moving a line", () => {
 });
 
 describe("rows pasted from a spreadsheet", () => {
-  it("reads a number the way a spreadsheet writes it", () => {
-    expect(sheetNumber("1200")).toBe(1200);
-    expect(sheetNumber("1 200")).toBe(1200);
-    expect(sheetNumber("1,200")).toBe(1200);
-    expect(sheetNumber("1200,5")).toBe(1200.5);
-    expect(sheetNumber("1.200,5")).toBe(1200.5);
-    expect(sheetNumber("1,200.5")).toBe(1200.5);
-    expect(sheetNumber("12,5")).toBe(12.5);
-    expect(sheetNumber("Pallet")).toBeNull();
-    expect(sheetNumber("")).toBeNull();
-  });
-
   it("takes name, length, width, height, weight and colli, in the unit of the table", () => {
     const lines = pastedLines("Cargo\tL\tW\tH\tkg\tColli\nPallet\t120\t80\t150\t450\t12\nCrate\t2,5\t1\t1\t1 200\t", "cm", newId)!;
     expect(lines.map((l) => [l.name, l.lengthMm, l.widthMm, l.heightMm, l.weightKg, l.colli])).toEqual([
@@ -61,6 +49,74 @@ describe("rows pasted from a spreadsheet", () => {
       ["", 1200, 800, 1500, 450, 4],
       ["", 1200, 800, null, null, 1],
     ]);
+  });
+
+  const figures = (text: string, unit: "mm" | "cm" | "m" = "mm") =>
+    pastedLines(text, unit, newId)!.map((l) => [l.name, l.lengthMm, l.widthMm, l.heightMm, l.weightKg, l.colli]);
+
+  it("takes a dot before three digits for thousands, as a comma", () => {
+    expect(figures("A\t2.400\t1.200\t1.500\t1.250\t1.200")).toEqual([["A", 2400, 1200, 1500, 1250, 1200]]);
+    expect(figures("A\t2,400\t1,200\t1,500\t1,250\t1,200")).toEqual([["A", 2400, 1200, 1500, 1250, 1200]]);
+  });
+
+  it("takes sizes in metres as metres, whatever the mark", () => {
+    expect(figures("A\t1,200\t0,800\t2,535\t400\t2", "m")).toEqual([["A", 1200, 800, 2535, 400, 2]]);
+    expect(figures("A\t1.200\t0.800\t2.535\t1.250\t2", "m")).toEqual([["A", 1200, 800, 2535, 1250, 2]]);
+  });
+
+  it("takes weights as decimals where their own column plainly writes three of them", () => {
+    expect(figures("A\t1200\t800\t1000\t0,500\t2")).toEqual([["A", 1200, 800, 1000, 0.5, 2]]);
+    expect(figures("A\t1200\t800\t1000\t0,500\t2\nB\t1200\t800\t1000\t1,250\t2").map((l) => l[4])).toEqual([0.5, 1.25]);
+    expect(figures("A\t1200\t800\t1000\t400,5\t2\nB\t1200\t800\t1000\t1,250\t2").map((l) => l[4])).toEqual([400.5, 1250]);
+  });
+
+  it("reads a list written to three decimals throughout", () => {
+    expect(figures("A\t1200.000\t800.000\t1000.000\t450.000\t2.000")).toEqual([["A", 1200, 800, 1000, 450, 2]]);
+    expect(figures("A\t800,000\t600,000\t40,000\t25,000\t2,000")).toEqual([["A", 800, 600, 40, 25, 2]]);
+    expect(figures("A\t120.500\t80.000\t100.000\t450.000\t2.000", "cm")).toEqual([["A", 1205, 800, 1000, 450, 2]]);
+    expect(figures("A\t1.200\t0.800\t1.000\t450.000\t2.000", "m")).toEqual([["A", 1200, 800, 1000, 450, 2]]);
+  });
+
+  it("reads metres pasted into a table in mm", () => {
+    expect(figures("A\t1,200\t0,800\t1,000\t400\t2")).toEqual([["A", 1200, 800, 1000, 400, 2]]);
+  });
+
+  it("takes a number before the figures for the name, not for the length", () => {
+    expect(figures("4711\t1200\t800\t1000\t400\t2")).toEqual([["4711", 1200, 800, 1000, 400, 2]]);
+    expect(figures("1\t1200\t800\t1000\t400\t2")).toEqual([["1", 1200, 800, 1000, 400, 2]]);
+    expect(figures("Crate\t1200\t800\t1000\t400\t2\n4711\t1200\t800\t1000\t400")).toEqual([["Crate", 1200, 800, 1000, 400, 2], ["4711", 1200, 800, 1000, 400, 1]]);
+  });
+
+  it("leaves out a column of row numbers before the name", () => {
+    expect(figures("No.\tCargo\tL\tW\tH\tkg\tColli\n1\tCrate\t1200\t800\t1000\t400\t2\n2\t4711\t1500\t1000\t1200\t650\t3")).toEqual([
+      ["Crate", 1200, 800, 1000, 400, 2],
+      ["4711", 1500, 1000, 1200, 650, 3],
+    ]);
+    expect(figures("1\t4711\t1200\t800\t1000\t400\t2")).toEqual([["4711", 1200, 800, 1000, 400, 2]]);
+  });
+
+  it("leaves the row numbers out when they are written 1. or are missing in a row", () => {
+    const crate = ["Crate", 1200, 800, 1000, 400, 2];
+    const box = ["#2 Box", 1500, 1000, 1200, 650, 3];
+    expect(figures("1.\tCrate\t1200\t800\t1000\t400\t2\n2.\t#2 Box\t1500\t1000\t1200\t650\t3")).toEqual([crate, box]);
+    expect(figures("1\tCrate\t1200\t800\t1000\t400\t2\n\t#2 Box\t1500\t1000\t1200\t650\t3")).toEqual([crate, box]);
+    expect(figures("\tCrate\t1200\t800\t1000\t400\t2")).toEqual([crate]);
+    expect(figures("1.\t4711\t1200\t800\t1000\t400\t2")).toEqual([["4711", 1200, 800, 1000, 400, 2]]);
+    expect(figures("3.\t1200\t800\t1000\t400")).toEqual([["3.", 1200, 800, 1000, 400, 1]]);
+    expect(figures("\t1200\t800\t1000\t400\t2")).toEqual([["", 1200, 800, 1000, 400, 2]]);
+  });
+
+  it("takes an unreadable size for a size to fill in, not for a name", () => {
+    expect(figures("1200\tn/a\t1000\t400\t2\n1200\t800\t1000\t400\t2\n1300\t800\t1000\t400\t2")[0]).toEqual(["", 1200, null, 1000, 400, 2]);
+    expect(figures("1200\t#REF!\t1000\t400\t2")).toEqual([["", 1200, null, 1000, 400, 2]]);
+  });
+
+  it("keeps the first figure as the length where a volume, a total weight or nothing follows the colli", () => {
+    expect(figures("1200\t800\t1000\t400\t2\t0,96")).toEqual([["", 1200, 800, 1000, 400, 2]]);
+    expect(figures("1200\t800\t1000\t400\t2\t800")).toEqual([["", 1200, 800, 1000, 400, 2]]);
+    expect(figures("1200\t800\t1000\t400\t2")).toEqual([["", 1200, 800, 1000, 400, 2]]);
+    expect(figures("1200\t800 mm\t1000\t400\t2")).toEqual([["", 1200, null, 1000, 400, 2]]);
+    expect(figures("1\t2\t1\t400\t2", "m")).toEqual([["", 1000, 2000, 1000, 400, 2]]);
   });
 
   it("is no table for a plain word or a single figure: a paste into a cell stays a paste", () => {

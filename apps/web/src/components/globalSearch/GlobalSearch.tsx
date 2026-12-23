@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Input, type InputRef, Spin } from "antd";
 import { SearchOutlined } from "@ant-design/icons";
+import { confirmLeave } from "@/lib/confirmLeave";
 import { useDebounced } from "@/hooks/useDebounced";
 import { HINT } from "@/styles/ui";
 import { SearchHitRow } from "./SearchHitRow";
@@ -78,12 +79,17 @@ export function GlobalSearch() {
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
-  const goAll = () => {
-    const q = text.trim();
-    if (q.length < MIN_QUERY) return;
+  // A screen with unsaved changes is left only after asking: its own guard catches links, not Enter or a button.
+  const leaveTo = (href: string) => {
+    if (!confirmLeave(href)) return;
     setOpen(false);
     inputRef.current?.blur();
-    router.push(searchHref(q));
+    router.push(href);
+  };
+
+  const goAll = () => {
+    const q = text.trim();
+    if (q.length >= MIN_QUERY) leaveTo(searchHref(q));
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -102,11 +108,8 @@ export function GlobalSearch() {
     if (e.key === "Enter") {
       e.preventDefault();
       const hit = hitToOpen(groups, active, ready);
-      if (hit) {
-        setOpen(false);
-        inputRef.current?.blur();
-        router.push(hit.href);
-      } else goAll();
+      if (hit) leaveTo(hit.href);
+      else goAll();
     }
   };
 

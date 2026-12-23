@@ -5,6 +5,7 @@ import { Button, Checkbox, Input, InputNumber, Select } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import type { DraftLine } from "../_lib/cargoForm";
+import { weightParser } from "../_lib/cargoNumber";
 import { dgProblem, LASHING_MAX, PIN_BOX_MAX } from "../_lib/dangerous";
 
 const END_OPTIONS = [
@@ -88,7 +89,7 @@ export function LineNotesModal({ line, label, onClose, onSave }: LineNotesModalP
         {/* Mixed stacking (Council Outlay 14, P9): what a piece of this line bears on top. */}
         <label className="flex flex-col gap-1.5">
           <span className={LABEL_TEXT}>Carries on top (kg)</span>
-          <InputNumber aria-label="Weight a piece carries on top, in kg" className="!w-[200px]" min={0} max={1000000} precision={0} controls={false} placeholder="None" value={topLoad} onChange={setTopLoad} />
+          <InputNumber<number> aria-label="Weight a piece carries on top, in kg" className="!w-[200px]" min={0} max={1000000} precision={1} parser={weightParser} controls={false} placeholder="None" value={topLoad} onChange={setTopLoad} />
           <span className={HINT}>
             With a weight here, other cargo - of this line or another - may stand on a piece of this line, as long as it rests on it whole and weighs no more. The floor is filled first. Left
             empty, a piece carries only its own kind, when the line is ticked Stackable.

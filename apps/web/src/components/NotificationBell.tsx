@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import { bellRead } from "@/lib/bellRead";
 import { useBellBeat } from "@/hooks/useBellBeat";
 import { useWarehouseHandovers } from "@/hooks/useWarehouseHandovers";
+import { confirmLeave } from "@/lib/confirmLeave";
 import { useToast } from "@/lib/toast";
 import { useNoticeboard } from "@/hooks/useNoticeboard";
 import { useFxAlerts, useInvalidateFx } from "@/hooks/useFx";
@@ -650,7 +651,10 @@ export function NotificationBell() {
   }, [announcements, audience, noticesLoaded, toast]);
 
   // The panel is not an antd menu, so it does not close itself when a row is chosen.
-  const go = (href: string) => {
+  // A screen with unsaved changes is left only after asking; a row is marked as read (`read`) once it is.
+  const go = (href: string, read?: () => void) => {
+    if (!confirmLeave(href)) return;
+    read?.();
     setOpen(false);
     router.push(href);
   };
@@ -661,62 +665,69 @@ export function NotificationBell() {
     approvalChats.length +
     unreadTracking.length + unreadTrucking.length + coverNotices.length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (truckingLine ? 1 : 0) + (truckingNobodyLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
   const openSupplierAnswer = (a: SupplierApprovalItem) => {
-    if (!a.answerSeen) supplierSeen.mutate([a.threadId]);
-    go(a.quoteNumber ? `/sales/quote/${encodeURIComponent(a.quoteNumber)}` : a.decision === "approved" && a.customerId ? `/customers/${a.customerId}` : "/customers");
+    go(a.quoteNumber ? `/sales/quote/${encodeURIComponent(a.quoteNumber)}` : a.decision === "approved" && a.customerId ? `/customers/${a.customerId}` : "/customers", () => {
+      if (!a.answerSeen) supplierSeen.mutate([a.threadId]);
+    });
   };
   const openAnswer = (a: WarehouseInquiryItem) => {
-    if (!a.inquiry.answerSeenAt) answerSeen.mutate({ quoteNumber: a.quoteNumber, inquiryId: a.inquiry.id });
-    go(quoteChatHref(a.quoteNumber));
+    go(quoteChatHref(a.quoteNumber), () => {
+      if (!a.inquiry.answerSeenAt) answerSeen.mutate({ quoteNumber: a.quoteNumber, inquiryId: a.inquiry.id });
+    });
   };
   const openDocumentAnswer = (a: DocumentChangeRequestItem) => {
-    if (!a.answerSeenAt) documentAnswerSeen.mutate(a.id);
-    go(`/customs?open=${a.shipmentId}`);
+    go(`/customs?open=${a.shipmentId}`, () => {
+      if (!a.answerSeenAt) documentAnswerSeen.mutate(a.id);
+    });
   };
   const openVerdict = (v: CustomsVerdictNotice) => {
-    if (v.unread) verdictSeen.mutate(v.shipmentId);
     // A decline is an alert; an approval isn't, so it leads to the document. Seen is per shipment, so
     // an approval opened beside a new decline still leads to the decline it marks as seen.
     const declineWaits = v.status === "declined" || verdicts.some((x) => x.shipmentId === v.shipmentId && x.unread && x.status === "declined");
-    go(`/shipments/${v.shipmentId}?tab=${declineWaits ? "alerts" : "documents"}`);
+    go(`/shipments/${v.shipmentId}?tab=${declineWaits ? "alerts" : "documents"}`, () => {
+      if (v.unread) verdictSeen.mutate(v.shipmentId);
+    });
   };
   const openOfficeAnswer = (a: CustomsOfficeRequestItem) => {
-    if (!a.answerSeenAt) officeAnswerSeen.mutate(a.id);
-    go(`/shipments/${a.shipmentId}?tab=customs`);
+    go(`/shipments/${a.shipmentId}?tab=customs`, () => {
+      if (!a.answerSeenAt) officeAnswerSeen.mutate(a.id);
+    });
   };
   const openReleaseAnswer = (a: ReleaseRequestItem) => {
-    if (!a.answerSeenAt) releaseAnswerSeen.mutate(a.id);
-    // The job's page shows where the request stands: read for the answer just opened, not from an older read.
-    invalidateJobReleaseRequests(queryClient);
-    go(releaseRequestHref(a));
+    go(releaseRequestHref(a), () => {
+      if (!a.answerSeenAt) releaseAnswerSeen.mutate(a.id);
+      // The job's page shows where the request stands: read for the answer just opened, not from an older read.
+      invalidateJobReleaseRequests(queryClient);
+    });
   };
   const openMarginAnswer = (a: MarginInquiryItem) => {
-    if (!a.answerSeenAt) marginSeen.mutate([a.id]);
-    go(`/sales/quote/${encodeURIComponent(a.quoteNumber)}`);
+    go(`/sales/quote/${encodeURIComponent(a.quoteNumber)}`, () => {
+      if (!a.answerSeenAt) marginSeen.mutate([a.id]);
+    });
   };
   const openSellingAnswer = (a: SellingAmountRequest) => {
-    if (!a.answerSeenAt) sellingSeen.mutate([a.id]);
-    go(`/shipments/${a.shipmentId}?tab=costs`);
+    go(`/shipments/${a.shipmentId}?tab=costs`, () => {
+      if (!a.answerSeenAt) sellingSeen.mutate([a.id]);
+    });
   };
   const openCreditAnswer = (a: CreditNoteRequest) => {
-    if (!a.answerSeenAt) creditSeen.mutate([a.id]);
-    go(`/invoicing?shipment=${encodeURIComponent(a.shipmentId)}&tab=documents`);
+    go(`/invoicing?shipment=${encodeURIComponent(a.shipmentId)}&tab=documents`, () => {
+      if (!a.answerSeenAt) creditSeen.mutate([a.id]);
+    });
   };
   const openChangeAnswer = (a: InvoiceChangeRequestItem) => {
-    if (!a.answerSeenAt) changeSeen.mutate([a.id]);
-    go(`/invoicing?shipment=${encodeURIComponent(a.shipmentId)}&tab=documents`);
+    go(`/invoicing?shipment=${encodeURIComponent(a.shipmentId)}&tab=documents`, () => {
+      if (!a.answerSeenAt) changeSeen.mutate([a.id]);
+    });
   };
   const openCover = (n: CoverNotesNotice) => {
     // Seen here, not only once the tab opens: the shipment may open on another tab.
-    markCoverRead(n.shipmentId);
-    go(`/shipments/${n.shipmentId}?tab=notes`);
+    go(`/shipments/${n.shipmentId}?tab=notes`, () => markCoverRead(n.shipmentId));
   };
   const openPayableBooked = (b: PayableNotice) => {
-    payableSeen.mutate([b.invoiceId]);
-    go(apInvoiceHref(b.invoiceId));
+    go(apInvoiceHref(b.invoiceId), () => payableSeen.mutate([b.invoiceId]));
   };
   const openReceivable = (n: ReceivableNotice) => {
-    receivableSeen.mutate([n.key]);
-    go(arInvoiceHref(n.invoiceId));
+    go(arInvoiceHref(n.invoiceId), () => receivableSeen.mutate([n.key]));
   };
   const rowClass = "block w-full text-left px-4 py-2.5 border-b border-slate-100 last:border-b-0 bg-white hover:bg-slate-50 cursor-pointer";
   const headingClass = `px-4 py-2 border-b border-slate-200 bg-slate-50 ${LABEL_TEXT}`;
@@ -1033,8 +1044,9 @@ export function NotificationBell() {
           type="button"
           onClick={() => {
             // Read here, not only once the tab opens: the shipment may open on another tab.
-            if (n.unread) markTrackingRead(n.shipmentId);
-            go(`/shipments/${n.shipmentId}?tab=tracking`);
+            go(`/shipments/${n.shipmentId}?tab=tracking`, () => {
+              if (n.unread) markTrackingRead(n.shipmentId);
+            });
           }}
           className={rowClass}
         >
@@ -1072,9 +1084,10 @@ export function NotificationBell() {
           key={n.id}
           type="button"
           onClick={() => {
-            if (!n.read) markTruckingRead([n.id]);
             // FTL: the consignment, where the haulier is swapped; an LTL run: its trip.
-            go(n.href ?? (n.consignmentId ? consignmentHref(n.consignmentId) : truckingTripHref(n.tripId)));
+            go(n.href ?? (n.consignmentId ? consignmentHref(n.consignmentId) : truckingTripHref(n.tripId)), () => {
+              if (!n.read) markTruckingRead([n.id]);
+            });
           }}
           className={rowClass}
         >

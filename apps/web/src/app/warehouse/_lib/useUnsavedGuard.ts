@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { confirmLeave, dirtyScreens, LEAVE_TEXT } from "@/lib/confirmLeave";
 
 // Unsaved edits are not lost by accident: while a screen has them, closing or reloading the page
 // asks the browser's "leave site?" question, and following a link or switching the Warehouse tab
@@ -9,23 +10,14 @@ import { useEffect } from "react";
 // top, so Back first lands on the real entry of this page; the question is asked there, and
 // "stay" puts the marker back, "leave" goes back once more.
 
-export const LEAVE_TEXT = "You have unsaved changes. Leave without saving them?";
+export { confirmLeave, LEAVE_TEXT };
 
-const dirtyScreens = new Set<string>();
 // Set when this module itself calls history.back(), so that popstate is not asked about.
 let ownBack = false;
 
 type MarkedState = Record<string, unknown> & { __whUnsaved?: string };
 const historyState = (): MarkedState => (window.history.state && typeof window.history.state === "object" ? (window.history.state as MarkedState) : {});
 const pushMarker = (mark: string) => window.history.pushState({ ...historyState(), __whUnsaved: mark }, "", window.location.href);
-
-/** true when there is nothing unsaved, or the user agreed to leave without saving. */
-export function confirmLeave(): boolean {
-  if (!dirtyScreens.size) return true;
-  if (!window.confirm(LEAVE_TEXT)) return false;
-  dirtyScreens.clear();
-  return true;
-}
 
 export function useUnsavedGuard(dirty: boolean, screen = "remeasurement") {
   useEffect(() => (dirty ? guardScreen(screen) : undefined), [dirty, screen]);

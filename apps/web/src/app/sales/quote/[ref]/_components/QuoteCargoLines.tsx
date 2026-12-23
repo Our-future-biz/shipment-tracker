@@ -15,6 +15,7 @@ import { PACKING_TYPES, type PackageLine, type QuoteContainerLine } from "../../
 import { containerLineName, lineFigure, packageLineName, withLineCopied, withoutLine } from "../_lib/cargoLines";
 import { fmtQuantity } from "../_lib/fmtQuantity";
 import { LINE_TD_CLASS, LINE_TH_CLASS, LINE_TH_RIGHT_CLASS, LineBlock, LineBlockEmpty, LineTable } from "./LineBlock";
+import { LineQuantityInput } from "./LineQuantityInput";
 import { MiniButton } from "./QuoteButtons";
 
 // The container and package lines of a quote's Cargo details, as a shipment's Container Details
@@ -188,7 +189,7 @@ export function QuoteContainerLines({ lines, onChange, readOnly }: LinesProps<Qu
               return (
                 <tr key={keys[i]} data-edit-row="quote-containers" onBlur={open.onRowBlur(i)} onKeyDown={open.onRowKeyDown(i)}>
                   <td className={LINE_TD_CLASS}>
-                    <InputNumber size="small" className="!w-full" aria-label="Number of containers" min={1} precision={0} parser={moneyInputParser} value={c.qty} onChange={(v) => patch(i, { qty: v ?? 1 })} />
+                    <LineQuantityInput label="Number of containers" qty={c.qty} onChange={(qty) => patch(i, { qty })} />
                   </td>
                   <td className={LINE_TD_CLASS}>
                     <Select
@@ -301,9 +302,8 @@ export function QuotePackageLines({ lines, onChange, readOnly }: LinesProps<Pack
               }
               return (
                 <tr key={keys[i]} data-edit-row="quote-packages" onBlur={open.onRowBlur(i)} onKeyDown={open.onRowKeyDown(i)}>
-                  {/* Width needs "!": antd's own input-number width is unlayered CSS and would win over a plain utility. */}
                   <td className={LINE_TD_CLASS}>
-                    <InputNumber size="small" className="!w-full" aria-label="Quantity" min={1} precision={0} parser={moneyInputParser} value={p.qty} onChange={(v) => patch(i, { qty: v ?? 1 })} />
+                    <LineQuantityInput label="Quantity" qty={p.qty} onChange={(qty) => patch(i, { qty })} />
                   </td>
                   <td className={LINE_TD_CLASS}>
                     <Select

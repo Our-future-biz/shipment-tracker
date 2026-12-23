@@ -3,6 +3,7 @@
 // is the linked job's. Pure, so they are tested without React.
 
 import { isBlank, newDraftLine, type DraftLine } from "./cargoForm";
+import { decimalMark, sheetColli, sheetNumber, sizeReading, weightReading } from "./cargoNumber";
 import { CONTAINERS } from "./containers";
 import { toMm, type DimUnit } from "./units";
 
@@ -49,18 +50,55 @@ export function moveLine(lines: DraftLine[], id: string, by: -1 | 1): DraftLine[
   return next;
 }
 
-/** A number as a spreadsheet writes it: "1 200", "1,200.5", "1200,5", "1.200,5". Null for anything else. */
-export function sheetNumber(cell: string): number | null {
-  let text = cell.trim().replace(/[\s ]/g, "");
-  if (!text) return null;
-  const [commas, dots] = [(text.match(/,/g) ?? []).length, (text.match(/\./g) ?? []).length];
-  if (commas > 0 && dots > 0) text = text.lastIndexOf(",") > text.lastIndexOf(".") ? text.replace(/\./g, "").replace(",", ".") : text.replace(/,/g, "");
-  // One comma is a decimal comma unless three digits follow it ("1,200"); several are thousands.
-  else if (commas === 1) text = /,\d{3}$/.test(text) ? text.replace(",", "") : text.replace(",", ".");
-  else if (commas > 1) text = text.replace(/,/g, "");
-  else if (dots > 1) text = text.replace(/\./g, "");
-  if (!/^-?\d+(\.\d+)?$/.test(text)) return null;
-  return Number(text);
+/** Words, so a name: not a figure with its unit or a size ("1200 mm", "1200x800"), nor a formula's error ("#REF!"). */
+const isWords = (cell: string) =>
+  /\p{L}/u.test(cell) && !/^-?\d[\d.,\sx×*]*(?:mm|cm|m|kg|t|ks|pcs)?$/i.test(cell.trim()) && !/^#(?:.*[!?]|N\/?A|NENÍ_K_DISPOZICI)$/iu.test(cell.trim());
+
+/** A row number with its mark: "1." or "1)". */
+const NUMBERED = /^(\d+)[.)]$/;
+
+/** Whether the first column counts the rows: 1, 2, 3… */
+const countsRows = (rows: readonly string[][]) => rows.length > 0 && rows.every((cells, i) => sheetNumber(cells[0]!) === i + 1);
+
+/** Whether column `i` holds the colli of these rows: whole numbers, and not the weight of all the colli (weight × colli before it). */
+function holdsColli(rows: readonly string[][], i: number): boolean {
+  const at = (cells: string[], k: number) => sheetNumber(cells[k] ?? "");
+  const filled = rows.filter((cells) => (cells[i] ?? "").trim() !== "");
+  const whole = filled.every((cells) => Number.isInteger(at(cells, i)) && at(cells, i)! >= 1);
+  const totals = filled.every((cells) => Math.abs(at(cells, i)! - (at(cells, i - 2) ?? 0) * (at(cells, i - 1) ?? 0)) < 0.5);
+  return filled.length > 0 && whole && !totals;
+}
+
+/**
+ * In which column the figures of each row start: 0 for a row with no name, 1 after a name, 2 after a
+ * row number and a name. A first cell of words is a name. One that is a number may be a length, an
+ * article number ("4711") or the row's number, and the rest of the table tells which (LP30-0720 to 0722).
+ */
+function figuresStart(table: readonly string[][], unit: DimUnit): (cells: string[]) => number {
+  const isFigure = (cell: string | undefined) => sheetNumber(cell ?? "") !== null;
+  const plain = (cell: string | undefined) => /^\d+$/.test((cell ?? "").trim());
+  // Headings and empty rows tell nothing; "1." counts as 1.
+  const rows = table.filter((cells) => cells.some(isFigure)).map((cells) => [cells[0]!.trim().replace(NUMBERED, "$1"), ...cells.slice(1)]);
+  const numbered = rows.filter((cells) => isFigure(cells[0]));
+  const counted = countsRows(numbered);
+  // "1 | Pallet | 1200 | …": most rows without a name in front have it in the second cell. One cell of words among sizes is no name.
+  const nameless = rows.filter((cells) => !cells[0] || isFigure(cells[0]));
+  const wordsSecond = nameless.filter((cells) => isWords(cells[1] ?? "")).length;
+  const namedSecond = wordsSecond > 0 && wordsSecond * 2 >= nameless.length;
+  // "1 | 4711 | 1200 | 800 | 1000 | 400 | 2": a row number, an article number and five figures.
+  const numberedSecond = counted && numbered.every((cells) => plain(cells[1])) && holdsColli(numbered, 6);
+  // Another row of the table has its name in the first cell.
+  const namedFirst = rows.some((cells) => isWords(cells[0]!) && cells.slice(1, 6).filter(isFigure).length >= 3);
+  // Six figures: the colli stand where they do after a name. A row number is never a size in mm or cm.
+  const sixFigures = numbered.every((cells) => plain(cells[0])) && holdsColli(numbered, 5);
+  const firstIsName = namedFirst || sixFigures || (counted && unit !== "m");
+  return (cells) => {
+    const first = cells[0]!.trim();
+    const isNumber = isFigure(first) || NUMBERED.test(first);
+    if (first && !isNumber) return 1;
+    if (namedSecond || (first && numberedSecond)) return 2;
+    return isFigure(first) && !firstIsName ? 0 : 1;
+  };
 }
 
 /**
@@ -68,7 +106,8 @@ export function sheetNumber(cell: string): number | null {
  * paste into a cell stays a plain paste). The columns are read in the table's own order: an
  * optional name first, then length, width, height (in `unit`), weight per piece (kg) and colli. A
  * row with fewer figures keeps what it has and shows as a line to finish; a heading row and empty
- * rows are left out. Colli missing means 1.
+ * rows are left out. Colli missing means 1. A column of row numbers before
+ * the name is left out.
  */
 export function pastedLines(text: string, unit: DimUnit, newId: () => string): DraftLine[] | null {
   const rows = text
@@ -78,23 +117,32 @@ export function pastedLines(text: string, unit: DimUnit, newId: () => string): D
     .filter((cells) => cells.some((c) => c.trim()));
   // A table: more than one row, or one row of several cells.
   if (rows.length === 0 || (rows.length === 1 && rows[0]!.length < 3)) return null;
+  const startOf = figuresStart(rows, unit);
+  const read = rows.map((cells) => {
+    const start = startOf(cells);
+    return { name: start > 0 ? cells[start - 1]!.trim() : "", figures: cells.slice(start, start + 5), rest: cells.slice(start) };
+  });
+  // A list written to three decimals ("1200.000 | 25.000 | 2.000") says so in one of its figures. Sizes in metres always have them, and say nothing of the weights.
+  const sizeDecimals = decimalMark(read.flatMap((row) => row.figures.slice(0, 3)), sizeReading(unit));
+  const decimals = decimalMark(read.map((row) => row.figures[3] ?? ""), weightReading()) || (unit === "m" ? "" : sizeDecimals);
   const lines: DraftLine[] = [];
-  for (const cells of rows) {
-    const first = cells[0]?.trim() ?? "";
-    const named = sheetNumber(first) === null;
-    const figures = (named ? cells.slice(1) : cells).map(sheetNumber);
+  for (const { name, figures, rest } of read) {
     // A heading row, or a row of words: no figure in it.
-    if (figures.every((f) => f === null)) continue;
-    const [l, w, h, kg, colli] = figures;
-    const size = (v: number | null | undefined) => (v != null && v > 0 ? toMm(v, unit) : null);
+    if (rest.every((cell) => sheetNumber(cell) === null)) continue;
+    const size = (cell: string | undefined) => {
+      const v = sheetNumber(cell ?? "", sizeReading(unit, sizeDecimals));
+      return v !== null && v > 0 ? toMm(v, unit) : null;
+    };
+    const kg = sheetNumber(figures[3] ?? "", weightReading(decimals));
+    const colli = sheetColli(figures[4] ?? "", decimals);
     lines.push({
       ...newDraftLine(newId()),
-      name: named ? first.slice(0, 120) : "",
-      lengthMm: size(l),
-      widthMm: size(w),
-      heightMm: size(h),
-      weightKg: kg != null && kg > 0 ? kg : null,
-      colli: colli != null && colli >= 1 ? Math.floor(colli) : 1,
+      name: name.slice(0, 120),
+      lengthMm: size(figures[0]),
+      widthMm: size(figures[1]),
+      heightMm: size(figures[2]),
+      weightKg: kg !== null && kg > 0 ? kg : null,
+      colli: colli !== null && colli >= 1 ? Math.floor(colli) : 1,
     });
   }
   return lines.length > 0 ? lines : null;

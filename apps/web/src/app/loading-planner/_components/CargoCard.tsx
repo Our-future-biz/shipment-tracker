@@ -3,20 +3,21 @@
 import { useState, type ClipboardEvent } from "react";
 import { Checkbox, Dropdown, Input, InputNumber } from "antd";
 import { ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, EllipsisOutlined, FileSearchOutlined, PlusOutlined, WarningOutlined } from "@ant-design/icons";
-import { DecimalInput } from "@/components/DecimalInput";
 import { Pill } from "@/components/Pill";
 import { PillTabs, SectionCard } from "@/components/SectionCard";
 import { BTN, HINT, ICON_BTN_DANGER, LINK, TD, TH } from "@/styles/ui";
 import { completeLine, isBlank, lineLabel, MAX_COLLI, missingFigures, type DraftLine } from "../_lib/cargoForm";
 import { duplicateLine, moveLine, pastedLines, STANDARD_UNITS, withStandardUnit } from "../_lib/cargoTools";
 import { stillTheList } from "../_lib/cargoUndo";
+import { colliParser, weightParser } from "../_lib/cargoNumber";
 import type { PlanRules } from "../_lib/containers";
 import { standardLabel } from "../_lib/gauge";
 import { dgWords, isDangerous, pinnedWords, pinWords } from "../_lib/dangerous";
 import { lineColour } from "../_lib/loadStats";
 import type { LoadPlan } from "../_lib/plan";
 import { LineNotesModal } from "./LineNotesModal";
-import { DIM_DECIMALS, DIM_UNITS, fromMm, toMm, type DimUnit } from "../_lib/units";
+import { SizeInput } from "./SizeInput";
+import { DIM_UNITS, type DimUnit } from "../_lib/units";
 
 interface CargoCardProps {
   lines: DraftLine[];
@@ -86,23 +87,11 @@ export function CargoCard({ lines, unit, onUnitChange, onChange, onAdd, newId, o
     setPasted({ text: `${read.length === 1 ? "1 line" : `${read.length} lines`} pasted, sizes read in ${unit}${unfinished > 0 ? `; ${unfinished} still ${unfinished === 1 ? "lacks" : "lack"} a figure` : ""}.`, after: next });
   };
 
-  const sizeCell = (line: DraftLine, field: "lengthMm" | "widthMm" | "heightMm", label: string) => {
-    const mm = line[field];
-    return (
-      <td className={TD}>
-        <DecimalInput
-          aria-label={`${label} of ${line.name || "the line"} in ${unit}`}
-          size="small"
-          controls={false}
-          min={0}
-          precision={DIM_DECIMALS[unit]}
-          value={mm === null ? null : fromMm(mm, unit)}
-          onChange={(value) => patch(line.id, { [field]: value === null ? null : toMm(value, unit) })}
-          className="!w-[84px]"
-        />
-      </td>
-    );
-  };
+  const sizeCell = (line: DraftLine, field: "lengthMm" | "widthMm" | "heightMm", label: string) => (
+    <td className={TD}>
+      <SizeInput label={`${label} of ${line.name || "the line"} in ${unit}`} mm={line[field]} unit={unit} onChange={(mm) => patch(line.id, { [field]: mm })} />
+    </td>
+  );
 
   return (
     <SectionCard title="Cargo" bodyClassName="p-0">
@@ -178,12 +167,13 @@ export function CargoCard({ lines, unit, onUnitChange, onChange, onAdd, newId, o
                   {sizeCell(line, "widthMm", "Width")}
                   {sizeCell(line, "heightMm", "Height")}
                   <td className={TD}>
-                    <DecimalInput
+                    <InputNumber<number>
                       aria-label={`Weight per piece of ${line.name || "the line"} in kg`}
                       size="small"
                       controls={false}
                       min={0}
                       precision={1}
+                      parser={weightParser}
                       value={line.weightKg}
                       onChange={(value) => patch(line.id, { weightKg: value })}
                       className="!w-[96px]"
@@ -196,6 +186,7 @@ export function CargoCard({ lines, unit, onUnitChange, onChange, onAdd, newId, o
                       min={1}
                       max={MAX_COLLI}
                       precision={0}
+                      parser={colliParser}
                       value={line.colli}
                       onChange={(value) => patch(line.id, { colli: value })}
                       className="!w-[72px]"

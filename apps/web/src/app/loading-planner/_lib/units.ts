@@ -13,6 +13,12 @@ export const toMm = (value: number, unit: DimUnit): number => Math.round(value *
 
 export const fromMm = (mm: number, unit: DimUnit): number => mm / MM_PER[unit];
 
+/** What a size field holds: the figure being typed for as long as the size is that figure rounded, else the size itself. */
+export const shownSize = (mm: number | null, typed: number | null, unit: DimUnit): number | null => {
+  if (mm === null) return null;
+  return typed !== null && toMm(typed, unit) === mm ? typed : fromMm(mm, unit);
+};
+
 const figure = (value: number, decimals: number) => value.toLocaleString("en-US", { maximumFractionDigits: decimals });
 
 /** A size in the chosen unit, without the unit: "1,200", "120", "1.2". */
