@@ -6,12 +6,14 @@ import { truckingOutboxRepository } from "../repositories/truckingOutbox.reposit
 import { appendEvent } from "../repositories/event.repository";
 import type { FileDownload } from "../interfaces/interfaces";
 import type { InternalCharge, InternalMonth } from "../interfaces/internal.interfaces";
+import type { TruckingInternalChargeRecord } from "../schemas/internal.schema";
 import type { Actor } from "../../../lib/rbac";
 import { chargeItem, cleanMonth, closeRefusal, monthItem, monthOf, monthsBack, statementGroups, statementYear } from "../lib/internalBilling";
 import { buildInternalMonthWorkbook, buildInternalStatementPdf } from "../lib/internalStatementPdf";
 import { requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { internalBillingService } from "./internalBilling.service";
+import { settingsService } from "./settings.service";
 import { ourCompany } from "./transportOrder.service";
 import { deliverDue } from "./truckingOutbox.service";
 
@@ -21,6 +23,12 @@ import { deliverDue } from "./truckingOutbox.service";
 
 const MONTHS_BACK = 12;
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+/** The charges as a statement or an export prints them: the service level by its name in Trucking Settings ("+1 working day"), not its code. */
+async function printedLines(companyId: string, charges: TruckingInternalChargeRecord[]): Promise<InternalCharge[]> {
+  const labels = new Map((await settingsService.get(companyId)).serviceLevels.map((l) => [l.code as string, l.label]));
+  return charges.map((c) => ({ ...chargeItem(c), serviceLevel: c.serviceLevel && (labels.get(c.serviceLevel) || c.serviceLevel) }));
+}
 
 /** A month not closed yet. The amounts are in CZK: the internal tariff's currency. */
 export interface OpenInternalMonth {
@@ -126,7 +134,7 @@ class InternalMonthService {
     const s = /^ICZ\d{8}$/.test(number) ? await internalRepository.statement(actor.companyID, number) : null;
     if (!s) throw APIError.notFound("Statement not found");
     const [charges, our] = await Promise.all([internalRepository.chargesForMonths(actor.companyID, [s.month]), ourCompany()]);
-    const lines = charges.filter((c) => c.department === s.department).map(chargeItem);
+    const lines = await printedLines(actor.companyID, charges.filter((c) => c.department === s.department));
     const bytes = await buildInternalStatementPdf({
       number: s.number,
       month: s.month,
@@ -150,7 +158,7 @@ class InternalMonthService {
     const bytes = await buildInternalMonthWorkbook(
       month,
       closed.length ? "CLOSED" : "OPEN",
-      charges.map(chargeItem),
+      await printedLines(actor.companyID, charges),
       new Map(statements.map((s) => [s.department, s.number])),
     );
     return { fileName: `internal-billing-${month}.xlsx`, fileBase64: bytes.toString("base64"), contentType: XLSX };

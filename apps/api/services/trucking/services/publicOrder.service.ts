@@ -1,3 +1,4 @@
+import log from "encore.dev/log";
 import { APIError } from "encore.dev/api";
 import { contactsShown, withoutContact } from "../lib/retention";
 import { inTx, type Tx } from "../db/db";
@@ -34,6 +35,7 @@ import { lockJob } from "./lockOrder";
 import { assertNoPod, insertDocument, POD_ON_FILE_HAULIER, withStoredFile } from "./truckingDocument.service";
 import { deliverDue } from "./truckingOutbox.service";
 import { transportOrderService } from "./transportOrder.service";
+import { ourNameFor } from "./ourName";
 import { haulierHit } from "./screeningRead";
 import { orderRunning } from "../lib/haulierOpenWork";
 import { confirmationKept } from "../lib/orderCopies";
@@ -74,8 +76,8 @@ export function publicOrder(o: Opened, podUploaded: boolean, conditions: { versi
     // Worded here, in Prague time: a haulier's phone may be set to another time zone. When to load
     // and unload by, as the transport order prints it (Owl Council 3, R5 · S2).
     windowText: {
-      pickup: stopWindowText(c.pickup, loadingText(trip.plannedPickupDate, c.pickupTime)),
-      delivery: stopWindowText(deliveryStopOf(c.delivery, c), unloadByText(c)),
+      pickup: stopWindowText(c.pickup, loadingText(trip.plannedPickupDate, c.pickupTime, "both"), "both"),
+      delivery: stopWindowText(deliveryStopOf(c.delivery, c), unloadByText(c, "both"), "both"),
     },
     // Without what the goods are worth: the link is often passed on to the driver by SMS, and the
     // page never showed it, but the browser received it (Test Council S10-07). The portal sends none either.
@@ -246,7 +248,17 @@ class PublicOrderService {
 
   private async shown(o: Opened): Promise<PublicTransportOrder> {
     const [pod, conditions] = await Promise.all([truckingDocumentRepository.hasPod(o.c.companyId, o.c.id), conditionsOf(o.trip.companyId)]);
-    return publicOrder(o, pod, conditions);
+    return publicOrder(o.trip.ourCompanyName ? o : { ...o, trip: { ...o.trip, ourCompanyName: await this.namedNow(o.trip.companyId) } }, pod, conditions);
+  }
+
+  /** Our name for an order sent without one (no company details at the send, or not read then), as the portal shows it (OR30-1207); "" rather than no page. */
+  private async namedNow(companyId: string): Promise<string> {
+    return serviceActor(companyId)
+      .then(ourNameFor)
+      .catch((err: unknown) => {
+        log.warn(err, "trucking: company name not read for a haulier's link");
+        return "";
+      });
   }
 
   /**

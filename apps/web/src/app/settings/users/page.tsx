@@ -2,15 +2,14 @@
 
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useCompanyUsers } from "@/hooks/useUserAdmin";
-import { useDepartments, useBranches } from "@/hooks/useOrgUnits";
+import { useUserOrgUnits } from "@/hooks/useUserOrgUnits";
 import { UsersManager } from "../_components/UsersManager";
 import { PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 
 export default function CompanyUsersPage() {
   const { user } = useAuth();
   const cu = useCompanyUsers();
-  const { departments } = useDepartments();
-  const { branches } = useBranches();
+  const orgUnits = useUserOrgUnits();
 
   const canManage = user?.role === "admin" || user?.role === "manager";
   if (!canManage) {
@@ -28,10 +27,12 @@ export default function CompanyUsersPage() {
       <UsersManager
         users={cu.users}
         isLoading={cu.isLoading}
+        loadError={cu.error}
+        onReload={cu.reload}
         allowedRoles={allowedRoles}
         currentUserId={user?.id ?? ""}
         currentUserRole={user?.role ?? ""}
-        orgUnits={{ departments, branches }}
+        orgUnits={orgUnits}
         // The users are the signed-in user's own company's, and both roles of this page may read the count.
         handledByWarning
         // The same goes for the absences: read in the signed-in user's company.

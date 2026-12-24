@@ -50,6 +50,19 @@ describe("parseAres", () => {
     expect(r).toMatchObject({ street: "Dolní Lhota 12", postalCity: "Lhota", postalCode: "396 01", vatPayer: false });
   });
 
+  it("reads a member of a VAT group as a payer under the group's DIČ", () => {
+    // Trimmed from the real record of Komerční banka, a.s.: no DIČ of its own.
+    const member = { obchodniJmeno: "Komerční banka, a.s.", dicSkDph: "CZ699001182", seznamRegistraci: { stavZdrojeDph: "NEEXISTUJICI", stavZdrojeSkDph: "AKTIVNI" } };
+    expect(parseAres(member, "45317054")).toMatchObject({ dic: "CZ699001182", vatPayer: true });
+    // No longer a member: the group's DIČ is not its own.
+    expect(parseAres({ ...member, seznamRegistraci: { stavZdrojeSkDph: "ZANIKLY" } }, "45317054")).toMatchObject({ dic: "", vatPayer: false });
+  });
+
+  it("says when the company ceased to exist", () => {
+    expect(parseAres({ obchodniJmeno: "Zaniklá s.r.o.", datumZaniku: "2020-01-31" }, "12345679").dissolvedOn).toBe("2020-01-31");
+    expect(parseAres(alza, "27082440").dissolvedOn).toBe("");
+  });
+
   it("collapses repeated spaces in the name", () => {
     expect(parseAres({ obchodniJmeno: "VIENNA INTERNATIONAL   a.s." }, "12345679").companyName).toBe("VIENNA INTERNATIONAL a.s.");
   });
@@ -145,6 +158,29 @@ describe("calls to ARES", () => {
     const failed = expect(lookup).rejects.toMatchObject({ code: "unavailable" });
     await vi.advanceTimersByTimeAsync(8000);
     await failed;
+  });
+});
+
+describe("the commercial register of a look-up", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const lookupWith = async (register: () => Promise<unknown>) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("-vr/") ? register() : { status: 200, ok: true, text: async () => JSON.stringify(alza) })));
+    const { aresService } = await import("../services/ares.service");
+    return aresService.lookup("27082440");
+  };
+  const answer = (status: number, body: string) => async () => ({ status, ok: status === 200, text: async () => body });
+
+  it("tells a register that did not answer from a company without an entry", async () => {
+    const down = { companyName: "Alza.cz a.s.", registerEntry: "", registerUnavailable: true };
+    expect(await lookupWith(async () => Promise.reject(new Error("timeout")))).toMatchObject(down);
+    expect(await lookupWith(answer(503, ""))).toMatchObject(down);
+    expect(await lookupWith(answer(200, "<html>"))).toMatchObject(down);
+    expect(await lookupWith(answer(404, '{"kod":"NENALEZENO"}'))).toMatchObject({ registerEntry: "", registerUnavailable: false });
+    expect(await lookupWith(answer(200, '{"zaznamy":[{"spisovaZnacka":[{"soud":"MSPH","oddil":"B","vlozka":8573}]}]}'))).toMatchObject({
+      registerEntry: "B 8573 vedená u Městského soudu v Praze",
+      registerUnavailable: false,
+    });
   });
 });
 

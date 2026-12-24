@@ -1,6 +1,7 @@
 import type { InvoiceRecord } from "../schemas/invoice.schema";
 import type { InvoiceProfileRecord } from "../schemas/invoiceProfile.schema";
 import { normaliseProfile } from "./invoiceProfile";
+import { accountErrors } from "./issuerAccount";
 import { czDate, docMoney } from "./invoicePdf";
 import type { StatementLanguage } from "./statement";
 import type { StatementIssuer } from "./statementPdf";
@@ -36,7 +37,7 @@ export interface ReminderFacts {
   paymentReference: string;
   /** The issuer's company name, signed under the mail */
   issuer: string;
-  /** The issuer's account in the invoice's currency; null: the account on the invoice */
+  /** The issuer's account in the invoice's currency; null: neither the profile nor the invoice has one */
   bank: MailBank | null;
   /** The invoice's PDF goes with the mail */
   invoiceAttached: boolean;
@@ -50,7 +51,7 @@ export interface MailText {
 }
 
 /**
- * The issuer as the statement and the mails sign it: the invoice profile (Settings → Organization), else the snapshot
+ * The issuer as the statement and the mails sign it: the invoice profile (Organization page), else the snapshot
  * on the invoice; and the issuer's account in the currency, from the profile, else that invoice's. One rule for the
  * mails the app sends and the reminder a person sends from their own mail program (mock test council m3).
  */
@@ -76,7 +77,9 @@ export function mailIssuerOf(profileRow: InvoiceProfileRecord | null, currency: 
       };
   const own = p?.bankAccounts.find((a) => a.currency === currency);
   const fromInvoice = sup?.bankAccount && sup.bankAccount.currency === currency ? sup.bankAccount : null;
-  const account = own ?? fromInvoice;
+  // One saved before accounts were checked (no number, a wrong IBAN) gives way to the invoice's own good one.
+  const stated = [own, fromInvoice].filter((a) => !!a && !!(a.accountNumber || a.iban));
+  const account = stated.find((a) => !accountErrors(a!).length) ?? stated[0];
   return { issuer, bank: account ? { bankName: account.bankName, accountNumber: account.accountNumber, iban: account.iban, swift: account.swift } : null };
 }
 
@@ -89,7 +92,7 @@ export function daysText(n: number, language: StatementLanguage): string {
   return `${days} dní`;
 }
 
-/** The account to pay to, as a sentence part ("account 19-2000145399/0800 (ČSOB), IBAN CZ65 0800 …, SWIFT/BIC GIBACZPX"). */
+/** The account to pay to, as a sentence part; "" when there is none ("account 19-2000145399/0800 (ČSOB), IBAN CZ65 0800 …, SWIFT/BIC GIBACZPX"). */
 export function bankText(bank: MailBank | null, language: StatementLanguage): string {
   const parts = bank
     ? [
@@ -98,7 +101,7 @@ export function bankText(bank: MailBank | null, language: StatementLanguage): st
         bank.swift ? `SWIFT/BIC ${bank.swift}` : "",
       ].filter(Boolean)
     : [];
-  if (!parts.length) return language === "cs" ? "účet uvedený na faktuře" : "the account stated on the invoice";
+  if (!parts.length) return "";
   // An account known only by its IBAN still reads as an account.
   if (!bank?.accountNumber) parts[0] = `${language === "cs" ? "účet" : "account"} ${parts[0]}`;
   return parts.join(", ");
@@ -108,7 +111,10 @@ const amountOf = (f: { leftToPay: number; currency: string }) => `${docMoney(f.l
 
 function englishReminder(level: ReminderLevel, f: ReminderFacts): MailText {
   const ref = `invoice ${f.invoiceNumber} for job ${f.jobNumber}`;
-  const pay = `${bankText(f.bank, "en")}, with the payment reference ${f.paymentReference || f.jobNumber}`;
+  const account = bankText(f.bank, "en");
+  const pay = `${account ? `to ${account}, ` : ""}with the payment reference ${f.paymentReference || f.jobNumber}`;
+  // No account in the currency, on the invoice either: the customer is told how to get one.
+  const ask = account ? "" : " The invoice states no bank account: please reply to this e-mail and we will send you the one to pay to.";
   const attached = f.invoiceAttached ? "The invoice is attached. " : "";
   const sign = `Kind regards\n${f.issuer}`;
   // Not overdue yet (the due day is today or ahead): no text says "0 days overdue".
@@ -119,7 +125,7 @@ function englishReminder(level: ReminderLevel, f: ReminderFacts): MailText {
       body: [
         "Dear Sir or Madam,",
         `our records show that ${ref}, issued on ${czDate(f.issueDate)} and due on ${czDate(f.dueDate)}, has not been paid in full yet. ${amountOf(f)} is left to pay${late}.`,
-        `If you have paid it in the meantime, thank you, and please disregard this reminder. Otherwise please pay the amount to ${pay}.`,
+        `If you have paid it in the meantime, thank you, and please disregard this reminder. Otherwise please pay the amount ${pay}.${ask}`,
         `${attached}If anything about it is unclear, please reply to this e-mail.`,
         sign,
       ].join("\n\n"),
@@ -131,7 +137,7 @@ function englishReminder(level: ReminderLevel, f: ReminderFacts): MailText {
       body: [
         "Dear Sir or Madam,",
         `${f.remindedBefore === false ? `${ref} is still not paid in full` : `we have reminded you of ${ref} before, and it is still not paid in full`}: ${amountOf(f)} is left to pay, ${f.daysOverdue > 0 ? `${daysText(f.daysOverdue, "en")} after its due day ${czDate(f.dueDate)}` : `due on ${czDate(f.dueDate)}`}.`,
-        `Please pay the amount without further delay to ${pay}. Please note that late-payment interest may be charged on the overdue amount.`,
+        `Please pay the amount without further delay ${pay}.${ask} Please note that late-payment interest may be charged on the overdue amount.`,
         `If you have paid it in the meantime, please disregard this reminder. If there is a reason the invoice cannot be paid, please reply to this e-mail so that we can settle it. ${attached}`.trim(),
         sign,
       ].join("\n\n"),
@@ -142,7 +148,7 @@ function englishReminder(level: ReminderLevel, f: ReminderFacts): MailText {
     body: [
       "Dear Sir or Madam,",
       `${f.remindedBefore === false ? "" : "despite our earlier reminders, "}${ref}, due on ${czDate(f.dueDate)}, is still not paid in full: ${amountOf(f)} is left to pay${late}.`,
-      `This is our final notice. Please pay the amount at once to ${pay}. If it is not paid, the matter may be handed over for collection, and late-payment interest may be charged on the overdue amount.`,
+      `This is our final notice. Please pay the amount at once ${pay}.${ask} If it is not paid, the matter may be handed over for collection, and late-payment interest may be charged on the overdue amount.`,
       `If you have paid it in the meantime, please disregard this notice. ${attached}`.trim(),
       sign,
     ].join("\n\n"),
@@ -151,7 +157,9 @@ function englishReminder(level: ReminderLevel, f: ReminderFacts): MailText {
 
 function czechReminder(level: ReminderLevel, f: ReminderFacts): MailText {
   const ref = `faktura ${f.invoiceNumber} k zakázce ${f.jobNumber}`;
-  const pay = `${bankText(f.bank, "cs")} s variabilním symbolem ${f.paymentReference || f.jobNumber}`;
+  const account = bankText(f.bank, "cs");
+  const pay = `${account ? `na ${account} ` : ""}s variabilním symbolem ${f.paymentReference || f.jobNumber}`;
+  const ask = account ? "" : " Na faktuře není uveden bankovní účet: odpovězte nám prosím na tento e-mail a účet k úhradě Vám sdělíme.";
   const attached = f.invoiceAttached ? "Fakturu přikládáme. " : "";
   const sign = `S pozdravem\n${f.issuer}`;
   const late = f.daysOverdue > 0 ? ` (${daysText(f.daysOverdue, "cs")} po splatnosti)` : "";
@@ -161,7 +169,7 @@ function czechReminder(level: ReminderLevel, f: ReminderFacts): MailText {
       body: [
         "Dobrý den,",
         `podle našich záznamů nebyla ${ref}, vystavená ${czDate(f.issueDate)} se splatností ${czDate(f.dueDate)}, dosud uhrazena v plné výši. Zbývá uhradit ${amountOf(f)}${late}.`,
-        `Pokud jste platbu mezitím odeslali, děkujeme a tuto upomínku prosím považujte za bezpředmětnou. V opačném případě Vás prosíme o úhradu na ${pay}.`,
+        `Pokud jste platbu mezitím odeslali, děkujeme a tuto upomínku prosím považujte za bezpředmětnou. V opačném případě Vás prosíme o úhradu ${pay}.${ask}`,
         `${attached}V případě nejasností nám prosím odpovězte na tento e-mail.`,
         sign,
       ].join("\n\n"),
@@ -173,7 +181,7 @@ function czechReminder(level: ReminderLevel, f: ReminderFacts): MailText {
       body: [
         "Dobrý den,",
         `${f.remindedBefore === false ? `podle našich záznamů ${ref} stále není uhrazena v plné výši` : `již dříve jsme Vás upozornili, že ${ref} není uhrazena v plné výši`}. Dosud zbývá uhradit ${amountOf(f)}, ${f.daysOverdue > 0 ? `${daysText(f.daysOverdue, "cs")} po splatnosti ${czDate(f.dueDate)}` : `splatnost ${czDate(f.dueDate)}`}.`,
-        `Prosíme Vás o úhradu bez dalšího odkladu na ${pay}. Upozorňujeme, že z dlužné částky může být účtován úrok z prodlení.`,
+        `Prosíme Vás o úhradu bez dalšího odkladu ${pay}.${ask} Upozorňujeme, že z dlužné částky může být účtován úrok z prodlení.`,
         `Pokud jste platbu mezitím odeslali, tuto upomínku prosím považujte za bezpředmětnou. Pokud fakturu z nějakého důvodu nelze uhradit, odpovězte nám prosím na tento e-mail, abychom věc mohli vyřešit. ${attached}`.trim(),
         sign,
       ].join("\n\n"),
@@ -184,7 +192,7 @@ function czechReminder(level: ReminderLevel, f: ReminderFacts): MailText {
     body: [
       "Dobrý den,",
       `${f.remindedBefore === false ? "podle našich záznamů" : "přes naše předchozí upomínky"} není ${ref} se splatností ${czDate(f.dueDate)} dosud uhrazena v plné výši: zbývá uhradit ${amountOf(f)}${late}.`,
-      `Toto je naše poslední výzva. Prosíme Vás o okamžitou úhradu na ${pay}. Nebude-li částka uhrazena, může být věc předána k vymáhání a z dlužné částky může být účtován úrok z prodlení.`,
+      `Toto je naše poslední výzva. Prosíme Vás o okamžitou úhradu ${pay}.${ask} Nebude-li částka uhrazena, může být věc předána k vymáhání a z dlužné částky může být účtován úrok z prodlení.`,
       `Pokud jste platbu mezitím odeslali, tuto výzvu prosím považujte za bezpředmětnou. ${attached}`.trim(),
       sign,
     ].join("\n\n"),
@@ -209,6 +217,7 @@ export interface StatementMailFacts {
 /** The mail a statement (attached as a PDF) goes with, in the customer's language. */
 export function statementMailText(language: StatementLanguage, f: StatementMailFacts): MailText {
   const total = amountOf({ leftToPay: f.leftToPay, currency: f.currency });
+  const account = bankText(f.bank, language);
   if (language === "cs") {
     const overdue = f.overdue > 0 ? `, z toho po splatnosti ${amountOf({ leftToPay: f.overdue, currency: f.currency })}` : "";
     return {
@@ -216,7 +225,7 @@ export function statementMailText(language: StatementLanguage, f: StatementMailF
       body: [
         "Dobrý den,",
         `v příloze Vám zasíláme výpis Vašich neuhrazených faktur v ${f.currency} k ${czDate(f.asAt)}: počet faktur ${f.invoices}, zbývá uhradit ${total}${overdue}.`,
-        `Pokud jste některé z nich mezitím uhradili, děkujeme. Ostatní prosím uhraďte na ${bankText(f.bank, "cs")}, vždy s variabilním symbolem uvedeným na faktuře (číslice čísla zakázky).`,
+        `Pokud jste některé z nich mezitím uhradili, děkujeme. Ostatní prosím uhraďte na ${account || "účet uvedený na faktuře"}, vždy s variabilním symbolem uvedeným na faktuře (číslice čísla zakázky).${account ? "" : " Není-li na faktuře účet uveden, napište nám prosím a účet k úhradě Vám sdělíme."}`,
         "V případě nejasností nám prosím odpovězte na tento e-mail.",
         `S pozdravem\n${f.issuer}`,
       ].join("\n\n"),
@@ -228,7 +237,7 @@ export function statementMailText(language: StatementLanguage, f: StatementMailF
     body: [
       "Dear Sir or Madam,",
       `please find attached the statement of your invoices not yet paid in ${f.currency} as at ${czDate(f.asAt)}: ${f.invoices} ${f.invoices === 1 ? "invoice" : "invoices"}, ${total} left to pay${overdue}.`,
-      `If you have paid any of them in the meantime, thank you. Please pay the others to ${bankText(f.bank, "en")}, each with the payment reference on its invoice (the job number's digits).`,
+      `If you have paid any of them in the meantime, thank you. Please pay the others to ${account || "the account stated on the invoice"}, each with the payment reference on its invoice (the job number's digits).${account ? "" : " If an invoice states no account, please ask us for it."}`,
       "If anything is unclear, please reply to this e-mail.",
       `Kind regards\n${f.issuer}`,
     ].join("\n\n"),

@@ -342,7 +342,7 @@ export interface QuoteMarginInquiryItem {
   snapshot: { sellingCzk: number; buyingCzk: number; marginCzk: number | null; marginPercent: number | null; floorPercent: number; floorMinCzk: number };
   /** The owner's manager who is told; "" when nobody is set and the admins are told. */
   notifyName: string;
-  /** Waiting long enough, or close enough to "needs it by", that the admins are told too. */
+  /** Waiting long: 4 office hours without an answer, or "needs it by" close. One the admins were told at once is not, until then. */
   escalated: boolean;
   /** Office minutes (08:00-17:00 on working days) it has waited, or waited until it was answered. */
   waitedOfficeMinutes: number;
@@ -417,7 +417,7 @@ export interface SalesManagersQuoteFact {
   marginInquiry: {
     requestedAt: string;
     needsBy: string | null;
-    /** The admins are told too (no manager set, 4 office hours passed, or "needs it by" close). */
+    /** Waiting long: 4 office hours passed, or "needs it by" close (not merely addressed to the admins). */
     escalated: boolean;
     waitedOfficeMinutes: number;
     /** The margin in CZK the rep asked about. */

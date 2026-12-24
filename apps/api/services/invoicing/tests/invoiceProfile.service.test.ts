@@ -48,6 +48,15 @@ describe("invoiceProfileService", () => {
     await expect(invoiceProfileService.save(COMPANY, "u1", input, VERSION)).rejects.toThrow(PROFILE_CHANGED);
   });
 
+  it("shows the newest changes and says whether older ones exist", async () => {
+    const change = (n: number) => ({ id: `c${n}`, createdAt: new Date(VERSION), changedByName: "admin@test.cz", changes: [] });
+    repo.listChanges.mockResolvedValue([change(3), change(2), change(1)]);
+    const two = await invoiceProfileService.changes(COMPANY, 2);
+    expect(repo.listChanges).toHaveBeenCalledWith(COMPANY, 3);
+    expect([two.changes.map((c) => c.id), two.more]).toEqual([["c3", "c2"], true]);
+    expect((await invoiceProfileService.changes(COMPANY)).more).toBe(false);
+  });
+
   it("saves all the same when the user's e-mail can't be read", async () => {
     users.emailOf.mockRejectedValue(new Error("auth is down"));
     await invoiceProfileService.save(COMPANY, "u1", input, "");

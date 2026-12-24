@@ -61,6 +61,14 @@ export function actingCompanyStoredHere(): string | null | undefined {
   return choiceStoredHere;
 }
 
+/**
+ * This page was left after its own switch and is shown again from the browser's cache (Back): it is no
+ * longer about to go, so a choice it stored counts as any other page's would.
+ */
+export function forgetChoiceStoredHere(): void {
+  choiceStoredHere = undefined;
+}
+
 /** Back to the user's own company, for this page as well: a new sign-in, a sign-out, a choice the server no longer knows. */
 export function clearActingCompany(): void {
   pageChoice = null;

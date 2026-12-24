@@ -139,7 +139,18 @@ describe("ask", () => {
     vi.mocked(auth.usersList).mockResolvedValue({ users: [{ id: REP, companyId: COMPANY, email: "jan@forwarder.cz", displayName: "", role: "user", departmentId: null, branchId: null, reportsToUserId: null }] } as never);
     const item = await marginInquiryService.ask(rep, REF, { reason: "Retention" });
     expect(vi.mocked(quoteInquiryRepository.insert).mock.calls[0]![0]).toMatchObject({ notifyUserId: null });
-    expect(item.escalated).toBe(true);
+    // The admins are told, but a question of this minute does not wait long (OR30-1275).
+    expect(item.escalated).toBe(false);
+    expect(vi.mocked(quoteCommentRepository.createForCompany).mock.calls.at(-1)![1]).toMatchObject({ message: "Asked a manager to approve the margin (Retention) - the admins are told." });
+  });
+
+  it("says in the chat that the users could not be read, so the admins are told instead of the owner's manager (OR30-1284)", async () => {
+    vi.mocked(auth.usersList).mockRejectedValue(new Error("auth is down"));
+    await marginInquiryService.ask({ ...rep, role: "manager" }, REF, { reason: "Retention" });
+    expect(vi.mocked(quoteInquiryRepository.insert).mock.calls[0]![0]).toMatchObject({ notifyUserId: null });
+    expect(vi.mocked(quoteCommentRepository.createForCompany).mock.calls.at(-1)![1]).toMatchObject({
+      message: "Asked a manager to approve the margin (Retention) - the users could not be read, so the admins are told and not the owner's manager.",
+    });
   });
 
   it("tells the admins at once when the owner's manager left or no longer manages Sales", async () => {
@@ -151,7 +162,7 @@ describe("ask", () => {
     } as never);
     const item = await marginInquiryService.ask(rep, REF, { reason: "Retention" });
     expect(vi.mocked(quoteInquiryRepository.insert).mock.calls[0]![0]).toMatchObject({ notifyUserId: null, requestedByName: "jan@forwarder.cz" });
-    expect(item).toMatchObject({ escalated: true, notifyName: "" });
+    expect(item).toMatchObject({ escalated: false, notifyName: "" });
   });
 });
 
@@ -166,7 +177,7 @@ describe("forMe", () => {
     vi.mocked(quoteInquiryRepository.answersFor).mockResolvedValue([]);
     const { waiting } = await marginInquiryService.forMe({ userID: ADMIN, companyID: COMPANY, role: "admin" });
     expect(waiting).toHaveLength(1);
-    expect(waiting[0]!.inquiry).toMatchObject({ escalated: true, notifyName: "" });
+    expect(waiting[0]!.inquiry).toMatchObject({ escalated: false, notifyName: "" });
   });
 });
 

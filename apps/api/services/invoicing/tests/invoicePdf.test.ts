@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { PDFParse } from "pdf-parse";
-import { czDate, czIbanFromAccount, docMoney, docQty, docRate, renderInvoicePdf, spdPayment, variableSymbol, yourReference, type InvoiceForPdf } from "../lib/invoicePdf";
+import { czDate, docMoney, docQty, docRate, renderInvoicePdf, spdPayment, variableSymbol, yourReference, type InvoiceForPdf } from "../lib/invoicePdf";
 import { loadPdfFonts, unprintable } from "../lib/pdfFonts";
 
 async function textOf(bytes: Uint8Array): Promise<string> {
@@ -112,12 +112,6 @@ describe("formatting", () => {
 });
 
 describe("QR Platba", () => {
-  it("turns a Czech account number into its IBAN", () => {
-    expect(czIbanFromAccount("19-2000145399/0800")).toBe("CZ6508000000192000145399");
-    expect(czIbanFromAccount("2000145399/0800")).toBe("CZ7908000000002000145399");
-    expect(czIbanFromAccount("not an account")).toBeNull();
-  });
-
   it("builds the payment string banking apps read", () => {
     expect(spdPayment({ iban: "CZ65 0800 0000 1920 0014 5399", swift: "GIBACZPX", amount: 2200, currency: "CZK", vs: "00000009", message: "INV2026CZ00000009-001" })).toBe(
       "SPD*1.0*ACC:CZ6508000000192000145399+GIBACZPX*AM:2200.00*CC:CZK*X-VS:00000009*MSG:INV2026CZ00000009-001",
@@ -332,6 +326,24 @@ describe("renderInvoicePdf", () => {
     const credit = squash(await textOf(await renderInvoicePdf({ ...creditNote, supplier }, fonts)));
     expect(credit).toContain("DOBROPIS");
     expect(credit).not.toContain(squash("DAŇOVÝ DOKLAD"));
+    // In another currency the ČNB rate names no DUZP either.
+    const lines = [{ ...base.lines[0]!, unitCurrency: "USD" }];
+    const rated = squash(await textOf(await renderInvoicePdf({ ...base, supplier, lines, fxFixingDate: "2026-10-13", roePct: "102.000" }, fonts)));
+    expect(rated).toContain(squash("Kurz ČNB / CNB rate: 1 EUR = 25.123 CZK (fixing 13.10.2026)"));
+    expect(rated).toContain(squash("Items in other currencies converted at the CNB rate + 2 %"));
+    expect(rated).not.toMatch(/DUZP|taxdate/);
+  });
+
+  it("has a QR payment only when it is certain which IBAN the account number has", async () => {
+    const fonts = await loadPdfFonts();
+    const hasQr = async (accountNumber: string, swift: string) => {
+      const supplier = { ...base.supplier, bankAccount: { currency: "EUR", bankName: "", accountNumber, iban: "", swift } };
+      return squash(await textOf(await renderInvoicePdf({ ...base, supplier }, fonts))).includes("QRPlatba");
+    };
+    expect(await hasQr("000019-0002000145399 / 0800", "")).toBe(true);
+    expect(await hasQr("1110000006/0900", "GIBASKBX")).toBe(true);
+    expect(await hasQr("1110000006/0900", "")).toBe(false);
+    expect(await hasQr("19-2000145399/0800", "COBADEFF")).toBe(false);
   });
 
   it("marks a cancelled invoice on every page and asks for no payment", async () => {

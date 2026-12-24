@@ -13,6 +13,9 @@ const LISTS: Record<string, string[]> = {
   "trucking/_components/TruckingHauliersTab.tsx": ["the hauliers"],
   "trucking/_components/TruckingTariffsTab.tsx": ["the tariffs"],
   "trucking/consignments/_components/ConsignmentDocumentsTab.tsx": ["the documents"],
+  "settings/_components/DepartmentsManager.tsx": ["the departments"],
+  "settings/_components/BranchesManager.tsx": ["the branches", "the countries", "the cities"],
+  "settings/_components/CountriesManager.tsx": ["the countries"],
   "dashboard/_components/DashboardView.tsx": ["the notices"],
 };
 

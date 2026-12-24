@@ -1,15 +1,16 @@
 import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import { TenantRepository } from "../../../lib/db/repository";
+import { TenantRepository, type AnyDb } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { departmentTable, branchTable, countryTable } from "../schemas/orgUnit.schema";
+import { UserRepository } from "./user.repository";
 import { locationTable } from "../schemas/location.schema";
 import type { Place } from "../../../lib/geo/place";
 import { CARRIER_PORT_NAMES, carrierCodeWhere, carrierPortsNamed } from "../../../lib/geo/carrierPorts";
 import { placesNamedInEnglish, placesWithEnglishName } from "../../../lib/geo/placeAliases";
 
 class DepartmentRepository extends TenantRepository<typeof departmentTable> {
-  constructor() {
-    super(db, departmentTable, "department");
+  constructor(conn: AnyDb = db) {
+    super(conn, departmentTable, "department");
   }
 
   async listByName(companyId: string) {
@@ -32,8 +33,8 @@ class DepartmentRepository extends TenantRepository<typeof departmentTable> {
 }
 
 class BranchRepository extends TenantRepository<typeof branchTable> {
-  constructor() {
-    super(db, branchTable, "branch");
+  constructor(conn: AnyDb = db) {
+    super(conn, branchTable, "branch");
   }
 
   async listByName(companyId: string) {
@@ -73,8 +74,8 @@ class BranchRepository extends TenantRepository<typeof branchTable> {
 }
 
 class CountryRepository extends TenantRepository<typeof countryTable> {
-  constructor() {
-    super(db, countryTable, "country");
+  constructor(conn: AnyDb = db) {
+    super(conn, countryTable, "country");
   }
 
   async listByName(companyId: string) {
@@ -252,6 +253,31 @@ class LocationRepository {
       .orderBy(locationTable.code, asc(locationTable.id))
       .limit(limit);
   }
+}
+
+/** The org units and the users in them, on the connection of one transaction. */
+export interface OrgUnitTurn {
+  departments: DepartmentRepository;
+  branches: BranchRepository;
+  countries: CountryRepository;
+  users: UserRepository;
+}
+
+/**
+ * Runs `work` in one transaction that holds the company's org units: two changes made at the same moment are
+ * made one after the other, so no branch is added to a country that is just being removed, and a unit is
+ * removed together with its people's assignment to it, or not at all.
+ */
+export async function inOrgUnitTurn<T>(companyId: string, work: (units: OrgUnitTurn) => Promise<T>): Promise<T> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`org-units:${companyId}`}))`);
+    return work({
+      departments: new DepartmentRepository(tx),
+      branches: new BranchRepository(tx),
+      countries: new CountryRepository(tx),
+      users: new UserRepository(tx),
+    });
+  });
 }
 
 export const departmentRepository = new DepartmentRepository();

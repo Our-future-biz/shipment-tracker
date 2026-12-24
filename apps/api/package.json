@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run --passWithNoTests",
-    "test:db": "WAREHOUSE_DB_TESTS=1 SHIPMENTS_DB_TESTS=1 TRUCKING_DB_TESTS=1 INVOICING_DB_TESTS=1 QUOTES_DB_TESTS=1 CUSTOMERS_DB_TESTS=1 HOLIDAYS_DB_TESTS=1 encore test services/warehouse/tests services/warehouse/services services/shipments/tests/db services/trucking/tests/db services/invoicing/tests/db services/quotes/tests/db services/customers/tests/db services/holidays/tests/db && pnpm run test:db:urls",
+    "test:db": "WAREHOUSE_DB_TESTS=1 SHIPMENTS_DB_TESTS=1 TRUCKING_DB_TESTS=1 INVOICING_DB_TESTS=1 QUOTES_DB_TESTS=1 CUSTOMERS_DB_TESTS=1 HOLIDAYS_DB_TESTS=1 AUTH_DB_TESTS=1 encore test services/warehouse/tests services/warehouse/services services/shipments/tests/db services/trucking/tests/db services/invoicing/tests/db services/quotes/tests/db services/customers/tests/db services/holidays/tests/db services/auth/tests/db && pnpm run test:db:urls",
     "test:db:urls": "tsx scripts/test-db-urls.ts services/quotes/tests/db/quoteCustomerLinks.db.test.ts services/quotes/tests/db/quoteCustomerLinksTurns.db.test.ts services/sales/tests/db",
     "db:generate:shipments": "drizzle-kit generate --config=services/shipments/db/drizzle.config.ts",
     "db:generate:auth": "drizzle-kit generate --config=services/auth/db/drizzle.config.ts",

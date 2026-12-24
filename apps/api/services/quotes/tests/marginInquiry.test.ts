@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerProblem, askProblem, isEscalated, isToldAbout, officeMinutesBetween } from "../lib/marginInquiry";
+import { answerProblem, askProblem, isEscalated, isToldAbout, officeMinutesBetween, waitsLong } from "../lib/marginInquiry";
 
 // Prague is UTC+1 in November: 09:00 UTC is 10:00 there.
 const at = (iso: string) => new Date(iso);
@@ -39,6 +39,13 @@ describe("who is told", () => {
     expect(isToldAbout(asked, admin, late)).toBe(true);
     // Another manager is not told; any manager may still answer from the list.
     expect(isToldAbout(asked, other, late)).toBe(false);
+  });
+
+  it("does not call a question long waiting only because it went to the admins at once (OR30-1275, OR30-1277)", () => {
+    const toAdmins = { ...asked, notifyUserId: null };
+    expect(waitsLong(toAdmins, at("2026-11-03T09:01:00Z"))).toBe(false);
+    expect(waitsLong(toAdmins, at("2026-11-03T13:00:00Z"))).toBe(true);
+    expect(waitsLong({ ...toAdmins, needsBy: at("2026-11-03T10:30:00Z") }, at("2026-11-03T09:01:00Z"))).toBe(true);
   });
 
   it("tells the admins at once when no manager is set, or when the customer's moment is 2 hours away", () => {

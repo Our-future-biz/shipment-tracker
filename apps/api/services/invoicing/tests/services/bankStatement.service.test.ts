@@ -161,7 +161,7 @@ beforeEach(() => {
   repo.leaningOn.mockResolvedValue(null);
   repo.returnsBetween.mockResolvedValue([]);
   repo.holding.mockImplementation(async (_c: string, _id: string, work: (e: unknown) => Promise<unknown>) => ({ done: await work(await repo.entryOf()) }));
-  profile.getByCompany.mockResolvedValue(null);
+  profile.getByCompany.mockResolvedValue({ bankAccounts: [{ iban: IBAN, accountNumber: "" }] });
   trucking._internalHaulierBankDocuments.mockResolvedValue({ documents: [], cut: false });
   trucking._internalHaulierBankNamed.mockResolvedValue({ documents: [], cut: false });
   repo.takenBack.mockResolvedValue(new Set());
@@ -739,15 +739,23 @@ describe("a statement of an account not the company's own (210)", () => {
     expect(repo.importStatement).toHaveBeenCalledTimes(1);
   });
 
-  it("never asks about an own account (IBAN or Czech number), one read before, or when none is listed", async () => {
-    for (const p of [account("CZ65 0800 0000 1920 0014 5399"), account("", "19-2000145399/0800"), account(""), null]) {
+  it("never asks about an own account (IBAN or Czech number), or one read before", async () => {
+    for (const p of [account("CZ65 0800 0000 1920 0014 5399"), account("", "19-2000145399/0800")]) {
       profile.getByCompany.mockResolvedValue(p);
       await service.importFile(manager, { fileName: "a.xml", contentBase64: b64(V02) });
     }
     profile.getByCompany.mockResolvedValue(account("CZ5508000000001234567899"));
     repo.accountRead.mockResolvedValue(true);
     await service.importFile(manager, { fileName: "a.xml", contentBase64: b64(V02) });
-    expect(repo.importStatement).toHaveBeenCalledTimes(5);
+    expect(repo.importStatement).toHaveBeenCalledTimes(3);
+  });
+
+  it("asks as well when the company lists no account (118)", async () => {
+    for (const p of [account(""), { bankAccounts: [] }, null]) {
+      profile.getByCompany.mockResolvedValue(p);
+      await expect(service.importFile(manager, { fileName: "a.xml", contentBase64: b64(V02) })).rejects.toMatchObject({ details: { unknownAccount: IBAN } });
+    }
+    expect(repo.importStatement).not.toHaveBeenCalled();
   });
 });
 

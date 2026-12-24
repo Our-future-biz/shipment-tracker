@@ -2033,9 +2033,14 @@ export namespace invoicing {
         /**
          * Who changed the issuer details (the bank accounts above all), when, and what was there before.
          */
-        public async invoiceProfileChanges(): Promise<controllers.ProfileChangesResponse> {
+        public async invoiceProfileChanges(params: controllers.ProfileChangesRequest = {}): Promise<controllers.ProfileChangesResponse> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                limit: params.limit === undefined ? undefined : String(params.limit),
+            })
+
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/invoicing/profile/changes`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/invoicing/profile/changes`, undefined, {query})
             return await resp.json() as controllers.ProfileChangesResponse
         }
 
@@ -9882,6 +9887,10 @@ export namespace controllers {
         name: string
         countryCode: string
         locationId: number
+        /**
+         * The branch as the dialog showed it: only what differs from it is written, refused (aborted) where someone else changed the same since.
+         */
+        expected?: services.BranchShown
     }
 
     export interface BuyingResponse {
@@ -10329,6 +10338,10 @@ export namespace controllers {
         password?: string
         departmentId?: string | null
         branchId?: string | null
+        /**
+         * The manager the user reports to (a manager or admin of that company); null clears it.
+         */
+        reportsToUserId?: string | null
     }
 
     export interface CompanyUserUpdateResponse {
@@ -10575,6 +10588,10 @@ export namespace controllers {
 
     export interface CountryUpdateRequest {
         code: string
+        /**
+         * The country as the dialog showed it: changed by someone else since, the edit is refused (aborted).
+         */
+        expected?: services.CountryShown
     }
 
     export interface CoverNotesForMeResponse {
@@ -11084,6 +11101,10 @@ export namespace controllers {
 
     export interface DepartmentUpdateRequest {
         name: string
+        /**
+         * The department as the dialog showed it: renamed by someone else since, the rename is refused (aborted).
+         */
+        expected?: services.DepartmentShown
     }
 
     export interface DetailsRequest {
@@ -14370,8 +14391,19 @@ export namespace controllers {
         quote: interfaces.SalesQuoteItem
     }
 
+    export interface ProfileChangesRequest {
+        /**
+         * How many changes, the newest first
+         */
+        limit?: number
+    }
+
     export interface ProfileChangesResponse {
         changes: interfaces.InvoiceProfileChangeItem[]
+        /**
+         * Older changes exist than those answered
+         */
+        more: boolean
     }
 
     export interface SaveProfileRequest {
@@ -17788,6 +17820,16 @@ export namespace interfaces {
          * Commercial register entry, e.g. "B 8573 vedená u Městského soudu v Praze"; "" when none
          */
         registerEntry: string
+
+        /**
+         * The commercial register did not answer: whether the company has an entry is not known
+         */
+        registerUnavailable: boolean
+
+        /**
+         * yyyy-mm-dd the company ceased to exist; "" while it exists
+         */
+        dissolvedOn: string
     }
 
     /**
@@ -25863,12 +25905,17 @@ export namespace interfaces {
         version: string
 
         /**
-         * Saved bank accounts whose number is not valid, or not that of the IBAN beside it: a payment may not arrive.
+         * Saved bank accounts that are not valid or are doubtful (one text per account): a payment may not arrive.
          */
         accountProblems: {
             currency: string
             problem: string
         }[]
+
+        /**
+         * What else of the saved details is worth a look (a DIČ of another company than the IČO …); saved all the same.
+         */
+        warnings?: string[]
     }
 
     /**
@@ -29403,7 +29450,7 @@ export namespace interfaces {
         notifyName: string
 
         /**
-         * Waiting long enough, or close enough to "needs it by", that the admins are told too.
+         * Waiting long: 4 office hours without an answer, or "needs it by" close. One the admins were told at once is not, until then.
          */
         escalated: boolean
 
@@ -37317,6 +37364,20 @@ export namespace services {
         city: string | null
     }
 
+    export interface BranchShown {
+        name: string
+        countryCode: string | null
+        locationId: number | null
+    }
+
+    export interface CountryShown {
+        code: string
+    }
+
+    export interface DepartmentShown {
+        name: string
+    }
+
     export interface CollectionHaulierDetail {
         haulier: interfaces.CollectionHaulierItem
         tariffs: interfaces.CollectionTariffItem[]
@@ -37457,6 +37518,7 @@ export namespace services {
         name: string
         nameAscii: string
         subdivisionName: string | null
+        englishNames?: string[]
     }
 
     /**
@@ -37469,6 +37531,7 @@ export namespace services {
         branchName: string | null
         country: string | null
         countryCode: string | null
+        reportsToName: string | null
     }
 
     export interface OceanOffersResult {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isUnmatched, placeCodeOf, tradeDirectionTo } from "./places";
+import { COUNTRIES } from "./countries";
+import { countryMatches, countryRank, isUnmatched, nearestCountry, placeCodeOf, tradeDirectionTo } from "./places";
 
 describe("the Trade Direction of cargo going to a place", () => {
   it("is an import to the Czech Republic and an export anywhere else", () => {
@@ -45,5 +46,35 @@ describe("placeCodeOf", () => {
     expect(placeCodeOf("PORT OF HALIFAX, CANADA")).toBeNull();
     expect(placeCodeOf("")).toBeNull();
     expect(placeCodeOf(null)).toBeNull();
+  });
+});
+
+describe("the search of a country picker", () => {
+  const found = (query: string) =>
+    COUNTRIES.map((c) => c.code)
+      .filter((code) => countryMatches(code, query))
+      .sort((a, b) => countryRank(a, query) - countryRank(b, query));
+
+  it("lists the country of a typed code first, whatever its case", () => {
+    for (const [query, code] of [["de", "DE"], ["DE", "DE"], ["sk", "SK"], ["HR", "HR"], [" cz ", "CZ"], ["ls", "LS"]]) expect(found(query!)[0]).toBe(code);
+  });
+
+  it("finds names without their accents and with the keyboard's apostrophe", () => {
+    for (const [query, code] of [["turkiye", "TR"], ["aland", "AX"], ["reunion", "RE"], ["curacao", "CW"], ["cote d'ivoire", "CI"]]) expect(found(query!)[0]).toBe(code);
+  });
+
+  it("finds everyday names", () => {
+    for (const [query, code] of [["Turkey", "TR"], ["Vietnam", "VN"], ["South Korea", "KR"], ["korea", "KR"], ["USA", "US"], ["uk", "GB"]]) expect(found(query!)[0]).toBe(code);
+  });
+
+  it("knows the one it lists first", () => {
+    const codes = COUNTRIES.map((c) => c.code);
+    for (const query of ["HR", "uk", "de", "c", "korea"]) expect(nearestCountry(codes, query)).toBe(found(query)[0]);
+    expect(nearestCountry(codes, " ")).toBeNull();
+    expect(nearestCountry(codes, "xyzzy")).toBeNull();
+  });
+
+  it("keeps the list's order until something is typed", () => {
+    expect(found(" ")).toEqual(COUNTRIES.map((c) => c.code));
   });
 });

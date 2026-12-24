@@ -11,7 +11,7 @@ import { loginThrottleRepository } from "../repositories/loginThrottle.repositor
 import { userRepository, type UserPatch } from "../repositories/user.repository";
 import { companyRepository } from "../repositories/company.repository";
 import type { AdminContact, UserRef } from "../interfaces/interfaces";
-import { departmentRepository, branchRepository } from "../repositories/orgUnit.repository";
+import { departmentRepository, branchRepository, inOrgUnitTurn, type OrgUnitTurn } from "../repositories/orgUnit.repository";
 import { ownCompanyToLookIn, type LookupCaller } from "../lib/selfLookup";
 
 // The signing key comes from the Encore secret store (set via `encore secret set JWT_SECRET`).
@@ -127,6 +127,9 @@ interface OrgPlacement {
   reportsToUserId?: string | null;
 }
 
+/** What a user's placement is checked and written with. */
+type PlacementUnits = Pick<OrgUnitTurn, "departments" | "branches" | "users">;
+
 class AuthService {
   /**
    * E-mail and password, throttled per e-mail and per client IP (see ACCOUNT_RULE / IP_RULE): a
@@ -177,16 +180,10 @@ class AuthService {
     input: { email: string; password: string; displayName?: string; role?: string } & OrgPlacement,
   ): Promise<AuthUserInfo> {
     const { email, role } = await this.#checkNewUser(actor, input);
-    const placement = await this.#checkPlacement(companyId, input);
     const passwordHash = await hash(input.password);
-    const created = await userRepository.create({
-      ...placement,
-      companyId,
-      email,
-      passwordHash,
-      displayName: input.displayName ?? "",
-      role,
-    } as never);
+    const created = await this.#withPlacement(companyId, input, undefined, (placement, users) =>
+      users.create({ ...placement, companyId, email, passwordHash, displayName: input.displayName ?? "", role } as never),
+    );
     return this.#toInfo(created);
   }
 
@@ -236,7 +233,7 @@ class AuthService {
       throw APIError.permissionDenied("Managers can only modify standard users");
     }
     assertSuperadminTouchedBySuperadmin(target.role, actor.role);
-    const changes: UserPatch = { ...(await this.#checkPlacement(companyId, patch, id)) };
+    const changes: UserPatch = {};
     if (patch.displayName !== undefined) changes.displayName = patch.displayName;
     if (patch.role !== undefined) changes.role = patch.role;
     if (patch.password) {
@@ -244,7 +241,7 @@ class AuthService {
       // A new password also signs the user out everywhere (the repository raises token_version).
       changes.passwordHash = await hash(patch.password);
     }
-    const updated = await userRepository.updateInCompany(id, companyId, changes);
+    const updated = await this.#withPlacement(companyId, patch, id, (placement, users) => users.updateInCompany(id, companyId, { ...changes, ...placement }));
     if (!updated) throw userNotFound();
     // A manager made a standard user is no longer whom anybody reports to.
     if (MANAGES.includes(target.role) && !MANAGES.includes(updated.role)) await userRepository.clearReportsTo(companyId, id);
@@ -395,17 +392,28 @@ class AuthService {
     return state;
   }
 
+  /**
+   * Checks where the user is placed and writes them. Put in a department or a branch, both happen in the company's
+   * org unit turn: a unit removed at that moment is refused, or unassigns this user too - nobody keeps a removed one.
+   */
+  async #withPlacement<T>(companyId: string, input: OrgPlacement, userId: string | undefined, write: (placement: OrgPlacement, users: PlacementUnits["users"]) => Promise<T>): Promise<T> {
+    const checkAndWrite = async (units: PlacementUnits) => write(await this.#checkPlacement(companyId, input, userId, units), units.users);
+    return input.departmentId || input.branchId
+      ? inOrgUnitTurn(companyId, checkAndWrite)
+      : checkAndWrite({ departments: departmentRepository, branches: branchRepository, users: userRepository });
+  }
+
   // A user can only be placed in a department/branch of their own company.
-  async #checkPlacement(companyId: string, input: OrgPlacement, userId?: string): Promise<OrgPlacement> {
+  async #checkPlacement(companyId: string, input: OrgPlacement, userId: string | undefined, { departments, branches, users }: PlacementUnits): Promise<OrgPlacement> {
     const placement: OrgPlacement = {};
     if (input.departmentId !== undefined) {
-      if (input.departmentId && !(await departmentRepository.getByIdForCompany(input.departmentId, companyId))) {
+      if (input.departmentId && !(await departments.getByIdForCompany(input.departmentId, companyId))) {
         throw APIError.invalidArgument("Unknown department");
       }
       placement.departmentId = input.departmentId || null;
     }
     if (input.branchId !== undefined) {
-      if (input.branchId && !(await branchRepository.getByIdForCompany(input.branchId, companyId))) {
+      if (input.branchId && !(await branches.getByIdForCompany(input.branchId, companyId))) {
         throw APIError.invalidArgument("Unknown branch");
       }
       placement.branchId = input.branchId || null;
@@ -414,7 +422,7 @@ class AuthService {
       let reportsTo: string | null = null;
       if (input.reportsToUserId) {
         if (!isUuid(input.reportsToUserId)) throw APIError.invalidArgument("Reports to must be a user id");
-        const manager = await userRepository.getByIdInCompany(input.reportsToUserId, companyId);
+        const manager = await users.getByIdInCompany(input.reportsToUserId, companyId);
         if (!manager || !MANAGES.includes(manager.role)) throw APIError.invalidArgument("Reports to must be a manager or admin of the company");
         // Compared as the database found them: an id in other letters is still the same user.
         if (manager.id === userId) throw APIError.invalidArgument("A user cannot report to themselves");

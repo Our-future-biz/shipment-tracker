@@ -1,4 +1,5 @@
 import { COUNTRIES } from "./countries";
+import { fold, foldIncludesWords } from "./fold";
 
 // How places and countries are written into shipments and quotes (mirrors apps/api/lib/geo/format.ts):
 //   place:        "Hamburg (DEHAM)"  — UN/LOCODE name + code from the location database
@@ -57,20 +58,39 @@ export function isUnmatched(kind: GeoKind, value: string | null | undefined): bo
   return countryCodeOf(v, kind) === null;
 }
 
-// Everyday names the country picker also finds (the ISO names read "United States of America",
+// Everyday names the country pickers also find (the ISO names read "United States of America",
 // "Viet Nam", "Korea, Republic of"…).
-const COUNTRY_ALIASES: Record<string, string> = {
-  US: "usa america", GB: "uk britain england great britain", CZ: "czech republic", RU: "russia",
-  KR: "south korea", KP: "north korea", VN: "vietnam", TW: "taiwan", IR: "iran", SY: "syria",
-  LA: "laos", MD: "moldova", TZ: "tanzania", BO: "bolivia", VE: "venezuela", CI: "ivory coast",
-  NL: "holland", TR: "turkey", AE: "uae emirates", MK: "macedonia",
+const COUNTRY_ALIASES: Record<string, readonly string[]> = {
+  US: ["USA", "America"], GB: ["UK", "Britain", "Great Britain", "England", "Scotland", "Wales"], CZ: ["Czech Republic"], RU: ["Russia"],
+  KR: ["South Korea", "Korea"], KP: ["North Korea"], VN: ["Vietnam"], TW: ["Taiwan"], IR: ["Iran"], SY: ["Syria"],
+  LA: ["Laos"], MD: ["Moldova"], TZ: ["Tanzania"], BO: ["Bolivia"], VE: ["Venezuela"], CI: ["Ivory Coast"],
+  NL: ["Holland"], TR: ["Turkey"], AE: ["UAE", "Emirates"], MK: ["Macedonia"], CV: ["Cape Verde"], SZ: ["Swaziland"],
+  TL: ["East Timor"], MO: ["Macau"], VA: ["Vatican"], CD: ["DR Congo"], SK: ["Slovak Republic"],
 };
 
-/** True when typed text finds a country: by its name, its code or an everyday name. */
+const COUNTRY_NAMES = new Map(COUNTRIES.map((c) => [c.code, [c.name, ...(COUNTRY_ALIASES[c.code] ?? [])].map(fold)]));
+
+/** True when typed text finds a country: by its name, its code or an everyday name, without regard to accents. */
 export function countryMatches(code: string, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return code.toLowerCase() === q || countryLabel(code).toLowerCase().includes(q) || (COUNTRY_ALIASES[code] ?? "").includes(q);
+  const q = fold(query.trim());
+  return !q || code.toLowerCase() === q || foldIncludesWords([countryLabel(code), ...(COUNTRY_NAMES.get(code) ?? [])].join(" "), q);
+}
+
+/** How near a found country is to the text, nearest first: its code, a whole name, a name that starts with it, a word that does, any other. */
+export function countryRank(code: string, query: string): number {
+  const q = fold(query.trim());
+  if (!q || code.toLowerCase() === q) return 0;
+  const names = COUNTRY_NAMES.get(code) ?? [];
+  if (names.includes(q)) return 1;
+  if (names.some((name) => name.startsWith(q))) return 2;
+  return names.some((name) => name.includes(` ${q}`)) ? 3 : 4;
+}
+
+/** The country a search lists first, of those in `codes`; null when nothing is typed or found. */
+export function nearestCountry(codes: readonly string[], query: string): string | null {
+  if (!query.trim()) return null;
+  const found = codes.filter((code) => countryMatches(code, query));
+  return found.reduce<string | null>((best, code) => (best !== null && countryRank(best, query) <= countryRank(code, query) ? best : code), null);
 }
 
 export const UNMATCHED_HINT = "Not from the database yet. Double-click and pick it from the list.";

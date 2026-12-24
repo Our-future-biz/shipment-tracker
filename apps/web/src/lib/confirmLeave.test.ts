@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { confirmLeave, confirmLeaveApp, dirtyScreens, isLeavingApp } from "./confirmLeave";
+import { confirmLeave, confirmLeaveApp, dirtyScreens, isLeavingApp, savingScreens, stayAfterAll, unguardScreen } from "./confirmLeave";
 
 describe("leaving a screen with unsaved changes", () => {
   const confirm = vi.fn<(text: string) => boolean>();
@@ -48,5 +48,37 @@ describe("leaving a screen with unsaved changes", () => {
     confirm.mockReturnValue(true);
     expect(confirmLeaveApp()).toBe(true);
     expect(isLeavingApp()).toBe(true);
+  });
+
+  it("guards the page again when Back brings it back and it stays open", () => {
+    dirtyScreens.add("plan");
+    confirm.mockReturnValue(true);
+    expect(confirmLeaveApp()).toBe(true);
+    expect(dirtyScreens.size).toBe(0);
+    stayAfterAll();
+    expect(isLeavingApp()).toBe(false);
+    expect([...dirtyScreens]).toEqual(["plan"]);
+  });
+
+  it("does not guard again a screen that was gone before the page came back (signed out, then Back)", () => {
+    dirtyScreens.add("invoicing-details");
+    confirm.mockReturnValue(true);
+    expect(confirmLeaveApp()).toBe(true);
+    unguardScreen("invoicing-details");
+    stayAfterAll();
+    expect(dirtyScreens.size).toBe(0);
+  });
+
+  it("asks before the app is left while a save is on its way, but not before another page is opened", () => {
+    savingScreens.add("invoicing-details");
+    try {
+      confirm.mockReturnValue(false);
+      expect(confirmLeave("/dashboard")).toBe(true);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(confirmLeaveApp()).toBe(false);
+      expect(isLeavingApp()).toBe(false);
+    } finally {
+      savingScreens.clear();
+    }
   });
 });

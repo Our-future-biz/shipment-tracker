@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { allOrSome, noticeAudience, noticeTarget } from "./NoticePostModal";
+import { allOrSome, noticeAudience, noticeTarget, noticeUnsaved } from "./NoticePostModal";
 
 const source = readFileSync(join(__dirname, "NoticePostModal.tsx"), "utf8");
 
@@ -58,5 +58,36 @@ describe("whom a new notice is sent to (review of system-23)", () => {
 
   it("is what Post sends", () => {
     expect(source).toMatch(/onCreate\(\{ \.\.\.noticeTarget\(v\), severity/);
+  });
+});
+
+describe("closing the dialog with something written in it (OR30-0883)", () => {
+  const blank = { severity: "info", title: "", body: "" };
+
+  it("asks once a text, a priority, a document or an audience is there, not for spaces alone", () => {
+    expect(noticeUnsaved({ ...blank, title: " " }, blank, false)).toBe(false);
+    expect(noticeUnsaved({ ...blank, countryCodes: [] }, blank, false)).toBe(false);
+    expect(noticeUnsaved({ ...blank, title: "Port closed" }, blank, false)).toBe(true);
+    expect(noticeUnsaved({ ...blank, severity: "critical" }, blank, false)).toBe(true);
+    expect(noticeUnsaved({ ...blank, departmentIds: ["fcl"] }, blank, false)).toBe(true);
+    expect(noticeUnsaved(blank, blank, true)).toBe(true);
+  });
+
+  it("does not ask for a notice opened to edit and left as it is", () => {
+    const stored = { severity: "warning", title: "Port closed", body: "Until Monday" };
+    expect(noticeUnsaved({ ...stored }, stored, false)).toBe(false);
+    expect(noticeUnsaved({ ...stored, body: "" }, stored, false)).toBe(true);
+  });
+
+  it("is what Cancel, Esc and a click beside the dialog go through", () => {
+    expect(source).toMatch(/onCancel=\{handleClose\}/);
+    expect(source).toMatch(/if \(noticeUnsaved\([^\n]*\) setConfirmDiscard\(true\)/);
+  });
+});
+
+describe("a notice that would reach nobody (OR30-0880)", () => {
+  it("is asked about at Post, never refused", () => {
+    expect(source).toMatch(/reachOf\(v\)\?\.nobody\) \{\s*submitting\.current = false;\s*setConfirmNobody\(true\)/);
+    expect(source).toMatch(/confirmLabel="Post anyway"/);
   });
 });

@@ -7,6 +7,9 @@ export const LEAVE_TEXT = "You have unsaved changes. Leave without saving them?"
 /** The screens with unsaved changes; kept by useUnsavedGuard's guardScreen. */
 export const dirtyScreens = new Set<string>();
 
+/** The screens whose save is on its way: another page of the app does not stop it, leaving the app may. */
+export const savingScreens = new Set<string>();
+
 /** Whether `href` is the page already open, its tab and filters included. */
 export function isOpenPage(href: string): boolean {
   const { origin, pathname, search } = window.location;
@@ -30,6 +33,8 @@ export function confirmLeave(href?: string): boolean {
 
 // The app itself is being left, and the user agreed to it: the page is about to be loaded anew.
 let leavingApp = false;
+// The screens that had unsaved changes then, should the page come back after all.
+let dirtyWhenLeft: string[] = [];
 
 /**
  * As confirmLeave, for what loads the whole app again (signing out, working as another company): asked
@@ -37,9 +42,29 @@ let leavingApp = false;
  * the browser ask a second time nor touch its history, which would stop the page from being loaded.
  */
 export function confirmLeaveApp(): boolean {
-  if (!confirmLeave()) return false;
+  const dirty = [...dirtyScreens];
+  const stays = !dirty.length && savingScreens.size ? !window.confirm(LEAVE_TEXT) : !confirmLeave();
+  if (stays) return false;
+  dirtyWhenLeft = dirty;
   leavingApp = true;
   return true;
 }
 
 export const isLeavingApp = (): boolean => leavingApp;
+
+/** A screen saved, discarded or no longer shown: not guarded, nor again should the page come back. */
+export function unguardScreen(screen: string): void {
+  dirtyScreens.delete(screen);
+  dirtyWhenLeft = dirtyWhenLeft.filter((s) => s !== screen);
+}
+
+/**
+ * The page the user agreed to leave was brought back whole by the browser (Back) and stays open: what is
+ * typed in it is still there and still unsaved, so it is guarded as before.
+ */
+export function stayAfterAll(): void {
+  if (!leavingApp) return;
+  leavingApp = false;
+  dirtyWhenLeft.forEach((screen) => dirtyScreens.add(screen));
+  dirtyWhenLeft = [];
+}

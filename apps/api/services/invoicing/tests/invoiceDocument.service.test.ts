@@ -255,7 +255,7 @@ describe("preview", () => {
     expect(p.problems).toEqual([
       "DUZP is not a valid date",
       "Choose the customer to invoice",
-      "Invoicing details are missing: IČO, bank account (Settings → Organization)",
+      "Invoicing details are missing: IČO, bank account – an admin fills them in on the Organization page",
       "ČNB publishes no rate for GBP",
       "Tick at least one selling row for Invoice",
     ]);
@@ -277,7 +277,7 @@ describe("preview", () => {
     expect(p.warnings).toEqual([]);
     profiles.getByCompany.mockResolvedValue({ ...profile, bankAccounts: [{ ...profile.bankAccounts[0]!, currency: "EUR" }] });
     const noCzk = await invoiceDocumentService.preview(SHIPMENT, COMPANY, {});
-    expect(noCzk.warnings).toEqual(["No bank account in CZK (Settings → Organization): the invoice has no payment details or QR payment"]);
+    expect(noCzk.warnings).toEqual(["No bank account in CZK on the Organization page: the invoice has no payment details or QR payment"]);
     expect(noCzk.problems).not.toContainEqual(expect.stringContaining("bank account"));
   });
 
@@ -370,7 +370,7 @@ describe("what the preview says before issuing", () => {
     clients.customerGet.mockResolvedValue({ customer: { ...customer, paymentTerms: "2/10 net 30", currency: "EUR", secondaryCurrencies: [] } });
     profiles.getByCompany.mockResolvedValue({ ...profile, bankAccounts: [{ ...profile.bankAccounts[0]!, accountNumber: "123456789/0800" }] });
     expect((await preview()).warnings).toEqual([
-      expect.stringMatching(/^The bank account in CZK printed for the payment: the account number is not valid/),
+      expect.stringMatching(/^The bank account in CZK printed for the payment: the account number is not valid.*; the invoice has no QR payment then \(an admin/),
       "CZK is not a currency of this customer (EUR in the Customer Database)",
       'The customer\'s payment terms "2/10 net 30" are not a number of days: the due date is counted with our default, 14 days',
     ]);

@@ -96,6 +96,10 @@ describe("who a quote is from", () => {
   it("is not known while the invoicing details load, and is none with neither", () => {
     expect(quoteSender(stored(), { profile: undefined, isLoading: true }).status).toBe("loading");
     expect(quoteSender(stored(), { profile: undefined, isLoading: false })).toEqual(stored());
+    // Not read is not none: the quote is not printed as if nobody sent it (OR30-1197).
+    expect(quoteSender(stored(), { profile: undefined, isLoading: false, failed: true }).status).toBe("error");
+    expect(quoteDocument("Q1", {}, exchange, quoteSender(stored(), { profile: undefined, isLoading: false, failed: true }), usersIn, noWhere).blocked).toMatch(/company details could not be loaded/);
+    expect(quoteSender(stored({ name: "Sales name" }), { profile: undefined, isLoading: false, failed: true })).toEqual(stored({ name: "Sales name" }));
     expect(quoteSender({ status: "error", details: asCompanyDetails({}) }, { profile: issuer, isLoading: false }).status).toBe("error");
   });
 

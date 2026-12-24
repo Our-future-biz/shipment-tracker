@@ -578,6 +578,10 @@ export interface AresResult {
   vatPayer: boolean;
   /** Commercial register entry, e.g. "B 8573 vedená u Městského soudu v Praze"; "" when none */
   registerEntry: string;
+  /** The commercial register did not answer: whether the company has an entry is not known */
+  registerUnavailable: boolean;
+  /** yyyy-mm-dd the company ceased to exist; "" while it exists */
+  dissolvedOn: string;
 }
 
 /**

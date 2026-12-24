@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  accountNumberError,
   accountProblems,
   dicError,
-  ibanError,
   icoError,
   missingForIssue,
   normaliseProfile,
   profileChanges,
-  swiftError,
+  profileWarnings,
   validateProfile,
   type InvoiceProfileInput,
 } from "../lib/invoiceProfile";
@@ -54,22 +52,10 @@ describe("dicError", () => {
 
   it("rejects malformed DIČ", () => {
     expect(dicError("CZ123")).not.toBeNull();
-    expect(dicError("27082440")).not.toBeNull();
-  });
-});
-
-describe("ibanError / swiftError", () => {
-  it("accepts valid IBANs and SWIFT codes", () => {
-    expect(ibanError("CZ65 0800 0000 1920 0014 5399")).toBeNull();
-    expect(ibanError("DE89370400440532013000")).toBeNull();
-    expect(swiftError("GIBACZPX")).toBeNull();
-    expect(swiftError("KOMBCZPPXXX")).toBeNull();
-  });
-
-  it("rejects a wrong check digit or format", () => {
-    expect(ibanError("CZ6608000000192000145399")).toMatch(/check digits/);
-    expect(ibanError("12345")).toMatch(/format/);
-    expect(swiftError("GIBA")).not.toBeNull();
+    expect(dicError("27082440")).toMatch(/2-letter country code/);
+    // With its prefix, but too long or with dots: said as what it is.
+    expect(dicError("SK20203170681234")).toBe("DIČ must have 2 to 13 letters or digits after SK, without dots or other signs");
+    expect(dicError("SK2020.317.068")).toMatch(/without dots/);
   });
 });
 
@@ -118,7 +104,16 @@ describe("validateProfile", () => {
       "Bank account 1: fill in the IBAN or the account number",
       "Bank account 2: there is already an account for CZK",
       "Bank account 2: SWIFT/BIC must have 8 or 11 characters",
+      // Not hidden by the wrong SWIFT beside it any more.
+      "Bank account 2: the account number is not valid; write it like 19-2000145399/0800",
     ]);
+  });
+
+  it("says how many bank accounts there can be", () => {
+    const currencies = ["CZK", "EUR", "USD", "GBP", "PLN", "HUF", "CHF", "SEK", "NOK", "DKK", "JPY"];
+    const bankAccounts = currencies.map((currency) => ({ ...base.bankAccounts[0]!, currency }));
+    expect(validateProfile({ ...base, bankAccounts })).toEqual(["There can be at most 10 bank accounts, one per currency"]);
+    expect(validateProfile({ ...base, bankAccounts: bankAccounts.slice(1) })).toEqual([]);
   });
 
   it("checks the country, the e-mail and the web address", () => {
@@ -135,29 +130,34 @@ describe("validateProfile", () => {
   });
 });
 
-describe("accountNumberError", () => {
-  const account = (accountNumber: string, iban = "", swift = "") => ({ accountNumber, iban, swift });
+describe("accountProblems", () => {
+  const listed = (over: object) => accountProblems({ ...base, bankAccounts: [...base.bankAccounts, { currency: "EUR", bankName: "", accountNumber: "", iban: "", swift: "", ...over }] });
 
-  it("takes a valid Czech account, alone or with its own IBAN", () => {
-    expect(accountNumberError(account("19-2000145399/0800"))).toBeNull();
-    expect(accountNumberError(account("19-2000145399/0800", "CZ6508000000192000145399"))).toBeNull();
-    expect(accountNumberError(account("", "CZ6508000000192000145399"))).toBeNull();
+  it("lists the saved accounts a save would refuse, one text each", () => {
+    expect(listed({ accountNumber: "123456789/0800" })).toEqual([{ currency: "EUR", problem: expect.stringMatching(/not valid/) }]);
+    expect(listed({ iban: "12345", swift: "X" })).toEqual([{ currency: "EUR", problem: "IBAN format is not valid; SWIFT/BIC must have 8 or 11 characters" }]);
+    expect(listed({})).toEqual([{ currency: "EUR", problem: "fill in the IBAN or the account number" }]);
   });
 
-  it("refuses an account that is not valid, or is another one than the IBAN", () => {
-    expect(accountNumberError(account("123456789/0800"))).toMatch(/not valid/);
-    expect(accountNumberError(account("2000145399/0800", "CZ6508000000192000145399"))).toMatch(/two different accounts/);
-    expect(accountNumberError(account("19-2000145399/0800", "DE89370400440532013000"))).toMatch(/two different accounts/);
+  it("and those only worth a look, which are saved all the same", () => {
+    const odd = { iban: "CZ6508000000192000145399", swift: "COBADEFF" };
+    expect(listed(odd)).toEqual([{ currency: "EUR", problem: "the IBAN is of CZ, but the SWIFT/BIC of a bank in DE" }]);
+    expect(validateProfile({ ...base, bankAccounts: [{ ...base.bankAccounts[0]!, ...odd }] })).toEqual([]);
+  });
+});
+
+describe("profileWarnings", () => {
+  it("notes a DIČ of another company than the IČO, but not of a person or a VAT group", () => {
+    expect(profileWarnings({ ico: "27082440", dic: "CZ27082440" })).toEqual([]);
+    expect(profileWarnings({ ico: "27082440", dic: "CZ45274649" })).toEqual([expect.stringMatching(/another company than IČO 27082440/)]);
+    expect(profileWarnings({ ico: "45317054", dic: "CZ699001182" })).toEqual([]);
+    expect(profileWarnings({ ico: "", dic: "CZ45274649" })).toEqual([]);
+    expect(profileWarnings({ ico: "27082440", dic: "" })).toEqual([]);
   });
 
-  it("leaves the way another country writes its accounts alone", () => {
-    expect(accountNumberError(account("0532013000", "DE89370400440532013000"))).toBeNull();
-    expect(accountNumberError(account("12345678", "", "BARCGB22"))).toBeNull();
-  });
-
-  it("lists the saved accounts that fail it", () => {
-    const bad = { currency: "EUR", bankName: "", accountNumber: "123456789/0800", iban: "", swift: "" };
-    expect(accountProblems({ ...base, bankAccounts: [...base.bankAccounts, bad] })).toEqual([{ currency: "EUR", problem: expect.stringMatching(/not valid/) }]);
+  it("notes a foreign DIČ that is not whole", () => {
+    expect(profileWarnings({ ico: "", dic: "SK12" })).toEqual(["DIČ SK12 does not look complete: after SK it usually has 10 digits"]);
+    for (const dic of ["SK2020317068", "ATU12345678", "NL123456789B01", "CHE123456789"]) expect(profileWarnings({ ico: "", dic })).toEqual([]);
   });
 });
 

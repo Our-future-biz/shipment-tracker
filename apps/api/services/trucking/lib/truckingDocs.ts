@@ -19,17 +19,17 @@ const pragueTime = (iso: string) =>
   new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Prague", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso));
 const pragueDay = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Prague" }).format(new Date(iso));
 
-/** A day as a Czech document prints it ("16. 10. 2026"); English and bilingual ones keep "16 Oct 2026". */
+/** A day as a Czech or bilingual document prints it ("16. 10. 2026", as docFormat.formatDate); an English one "16 Oct 2026". */
 const docDay = (ymd: string, language: DocLanguage): string => {
-  if (language !== "cs") return formatDay(ymd);
+  if (language === "en") return formatDay(ymd);
   const [y, m, d] = ymd.split("-");
   return `${Number(d)}. ${Number(m)}. ${y}`;
 };
-/** "from" and "by" in a Czech document's own words; English for the others, as before. */
-const fromWord = (language: DocLanguage) => (language === "cs" ? "od" : "from");
-const byWord = (language: DocLanguage) => (language === "cs" ? "do" : "by");
+/** "from" and "by" in the document's own words; a bilingual one says both ("do / by"). */
+const fromWord = (language: DocLanguage) => say(language, "od", "from");
+const byWord = (language: DocLanguage) => say(language, "do", "by");
 
-/** "16 Oct 2026, 08:00–12:00", "16 Oct 2026, from 08:00", "" when there is no window; in Czech "16. 10. 2026, od 08:00". */
+/** "16 Oct 2026, 08:00–12:00", "16 Oct 2026, from 08:00", "" when there is no window; in Czech "16. 10. 2026, od 08:00", in both "16. 10. 2026, od / from 08:00". */
 export function windowText(from: string | null, to: string | null, language: DocLanguage = "en"): string {
   if (!from && !to) return "";
   const day = (iso: string) => docDay(pragueDay(iso), language);
@@ -159,6 +159,22 @@ export const platesText = (tractor: string, trailer: string) => joinNonEmpty([tr
 export const paymentTermsText = (language: DocLanguage, days: number) =>
   say(language, `${days} dní od doručení faktury s originálem POD (potvrzeného CMR)`, `${days} days after invoice with original POD (signed CMR)`);
 
+/** Conditions that are not today's: named without their text, as only today's is kept. */
+function earlierConditionsText(language: DocLanguage, { version: v, accepted }: NonNullable<OrderTerms["earlierConditions"]>): string {
+  if (v === null) return say(language, "Objednávka se řídí podmínkami vytištěnými na objednávce, která byla dopravci odeslána.", "This order is governed by the terms printed on the order sent to the carrier.");
+  return accepted
+    ? say(
+        language,
+        `Objednávka se řídí našimi přepravními podmínkami pro dopravce (verze ${v}), které dopravce přijal potvrzením objednávky.`,
+        `This order is governed by our carrier conditions (version ${v}), which the carrier accepted by confirming the order.`,
+      )
+    : say(
+        language,
+        `Objednávka se řídí našimi přepravními podmínkami pro dopravce (verze ${v}), které byly vytištěny na objednávce odeslané dopravci.`,
+        `This order is governed by our carrier conditions (version ${v}), which were printed on the order sent to the carrier.`,
+      );
+}
+
 /**
  * The numbered conditions printed at the end of a transport order: the SSL general terms, our
  * liability as a forwarder and the carrier's, the ADR duty when the goods are dangerous, POD and
@@ -171,7 +187,9 @@ export function transportOrderTerms(
   // Our own carrier conditions once a manager has saved the lawyer's text (Owl Council 3, D27); the SSL terms until then.
   const v = o.conditionsVersion ?? 0;
   const terms = [
-    v > 0
+    o.earlierConditions
+      ? earlierConditionsText(language, o.earlierConditions)
+      : v > 0
       ? say(
           language,
           // Test Council S10-03: "shown with the order" was true only on the link's page - the PDF, the
@@ -233,6 +251,8 @@ export interface OrderTerms {
   conditionsVersion?: number;
   /** That version's text, from the same read of the settings: printed as the order's last pages (Test Council S10-03) */
   conditionsText?: string;
+  /** The order carries conditions of ours that are not today's (lib/orderCopies heldConditions) */
+  earlierConditions?: { version: number | null; accepted: boolean };
   /** The haulier works in the portal: no link on the order */
   portal?: boolean;
 }
@@ -336,8 +356,8 @@ export function cmrDoc(i: CmrInput): CmrDoc {
     consignee: stopParty(c.delivery),
     carrier: i.carrier,
     // Box 4 is "place and date of taking over": a pick-up with no window says the loading day (TRC-0657).
-    placeOfTakingOver: docStop(c.pickup, pickupDay ? loadingText(pickupDay, c.pickupTime) : null),
-    placeOfDelivery: docStop(c.delivery),
+    placeOfTakingOver: docStop(c.pickup, pickupDay ? loadingText(pickupDay, c.pickupTime, "both") : null, "both"),
+    placeOfDelivery: docStop(c.delivery, null, "both"),
     load,
     documentsAttached: load.adr ? "Přepravní doklad ADR / ADR transport document" : "",
     instructions,

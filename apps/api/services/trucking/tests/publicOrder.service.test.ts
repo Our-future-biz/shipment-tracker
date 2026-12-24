@@ -9,6 +9,10 @@ vi.mock("~encore/clients", () => ({
   customers: { _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })), },
   shipments: {},
   quotes: {},
+  // Our company: no details saved or read, so its registered name stands in (OR30-1207).
+  invoicing: { invoiceProfileGet: vi.fn(async () => Promise.reject(new Error("not read"))) },
+  sales: { prefGet: vi.fn(async () => ({ value: null })) },
+  auth: { _internalCompanyName: vi.fn(async () => ({ name: "Registered Name s.r.o." })) },
   holidays: {},
 }));
 vi.mock("../db/db", async () => (await import("./truckingFakes")).dbModule);
@@ -36,7 +40,7 @@ vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: haulie
 
 import { publicOrderService, LINK_INVALID } from "../services/publicOrder.service";
 import { consignmentService } from "../services/consignment.service";
-import { customers, shipments } from "~encore/clients";
+import { auth, customers, shipments } from "~encore/clients";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
@@ -207,6 +211,16 @@ describe("the link", () => {
     await expect(publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "", ...truck })).rejects.toMatchObject({ message: ORDER_ON_HOLD_HAULIER });
   });
 
+  it("names our company also on an order that went out without its name, and opens even when no name can be read (OR30-1207)", async () => {
+    const { token } = await ordered();
+    expect((await publicOrderService.get(token)).ourCompany).toBe("SSL Forwarding s.r.o.");
+    expect(auth._internalCompanyName).not.toHaveBeenCalled();
+    Object.assign(store.trips[0]!, { ourCompanyName: "" });
+    expect((await publicOrderService.get(token)).ourCompany).toBe("Registered Name s.r.o.");
+    vi.mocked(auth._internalCompanyName).mockRejectedValueOnce(new Error("auth is down"));
+    expect((await publicOrderService.get(token)).ourCompany).toBe("");
+  });
+
   it("shows the order without the customer's price: the buy price only, no site ids", async () => {
     const { token } = await ordered();
     const order = await publicOrderService.get(token);
@@ -234,7 +248,7 @@ describe("the link", () => {
 
   it("words the windows in Prague time, as the transport order prints them, whatever the haulier's phone is set to", async () => {
     const { token } = await ordered();
-    expect((await publicOrderService.get(token)).windowText).toEqual({ pickup: "16 Oct 2026, 06:00–10:00", delivery: "" });
+    expect((await publicOrderService.get(token)).windowText).toEqual({ pickup: "16. 10. 2026, 06:00–10:00", delivery: "" });
   });
 
   it("answers the same 404 for an unknown, malformed, expired or revoked link and a cancelled trip", async () => {

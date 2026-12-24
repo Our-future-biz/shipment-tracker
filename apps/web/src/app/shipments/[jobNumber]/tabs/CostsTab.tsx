@@ -12,7 +12,8 @@ import { CloseOutlined, DeleteOutlined, FileDoneOutlined, PlusOutlined, Rollback
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
-import type { ShipmentItem } from "@/hooks/useShipments";
+import { useCustomerSaving, type ShipmentItem } from "@/hooks/useShipments";
+import { billingCurrencyNow } from "@/hooks/useInvoicing";
 import { businessDayOf, formatDate, formatDateTime } from "@/lib/date";
 import { amountFilledIn, amountInBox, normaliseAmount } from "@/lib/money";
 import { AmountInput, RealCostInput } from "./RealCostInput";
@@ -368,10 +369,13 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
      from the ones there (a selling row copied from buying is not checked against its source): a second
      click while one runs would add them twice. Their buttons wait meanwhile; the ref is the lock
      itself, so a second click or Enter is turned away even before the screen shows them waiting. */
-  const [adding, setAdding] = useState(false);
+  const [addingRow, setAdding] = useState(false);
+  // Nor while the shipment's customer is being saved: the billing currency of a new row may move with it.
+  const customerSaving = useCustomerSaving(shipment.id);
+  const adding = addingRow || customerSaving;
   const addingNow = useRef(false);
   const oneAtATime = async (run: () => Promise<unknown>) => {
-    if (addingNow.current) return;
+    if (addingNow.current || customerSaving) return;
     addingNow.current = true;
     setAdding(true);
     try {
@@ -405,12 +409,15 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   // a new row: Qty = 1, currencies of the chosen billing currency - on Real only when the
   // shipment's estimate comes from its quote
   const addBuy = useMutation({
-    mutationFn: () => addOnce("buying", buyRows, (lineId) => api.invoicing.invoicingAddBuyingCost(shipment.id, {
-      lineId,
-      ...(quotePriced ? {} : { estQty: "1", estCurrency: billingCur }),
-      realQty: "1", realCurrency: billingCur,
-      sortOrder: buyRows.length,
-    })),
+    mutationFn: () => addOnce("buying", buyRows, async (lineId) => {
+      const currency = await billingCurrencyNow(queryClient, shipment.id);
+      return api.invoicing.invoicingAddBuyingCost(shipment.id, {
+        lineId,
+        ...(quotePriced ? {} : { estQty: "1", estCurrency: currency }),
+        realQty: "1", realCurrency: currency,
+        sortOrder: buyRows.length,
+      });
+    }),
     onSuccess: (res) => { unlock(res.cost.id); return invalidateBuy(); },
     onError: showError("Could not add the buying cost"),
   });
@@ -450,8 +457,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   // a new row: Qty = 1, the billing currency, ticked for Invoice
   const addSell = useMutation({
     mutationFn: async (params: controllers.AddSellingRequest = {}) =>
-      addOnce("selling", sellRows, (lineId) => api.invoicing.invoicingAddSellingCost(shipment.id, cleanAmounts({
-        lineId, qty: "1", currency: billingCur, invoice: true,
+      addOnce("selling", sellRows, async (lineId) => api.invoicing.invoicingAddSellingCost(shipment.id, cleanAmounts({
+        lineId, qty: "1", currency: await billingCurrencyNow(queryClient, shipment.id), invoice: true,
         sortOrder: sellRows.length, ...params,
       }))),
     onSuccess: (res) => { unlock(res.sellingCost.id); return invalidate(); },

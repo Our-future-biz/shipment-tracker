@@ -7,12 +7,13 @@ const posts = vi.hoisted(() => ({
   createForCompany: vi.fn(),
   listForAudience: vi.fn(),
   getByIdForCompany: vi.fn(),
+  listReads: vi.fn(),
 }));
 vi.mock("../repositories/announcement.repository", () => ({ announcementRepository: posts }));
 vi.mock("../repositories/announcementAttachment.repository", () => ({ announcementAttachmentRepository: { listMeta: vi.fn(async () => []) } }));
 const org = vi.hoisted(() => ({
   countries: { listByName: vi.fn(), namesByCodes: vi.fn() },
-  branches: { listByName: vi.fn(), namesByIds: vi.fn(), getByIdForCompany: vi.fn() },
+  branches: { listByName: vi.fn(), namesByIds: vi.fn(), getByIdForCompany: vi.fn(), listForCompany: vi.fn() },
   departments: { listByName: vi.fn(), namesByIds: vi.fn(), getByIdForCompany: vi.fn() },
 }));
 vi.mock("../repositories/orgUnit.repository", () => ({
@@ -20,7 +21,8 @@ vi.mock("../repositories/orgUnit.repository", () => ({
   branchRepository: org.branches,
   departmentRepository: org.departments,
 }));
-vi.mock("../repositories/user.repository", () => ({ userRepository: { getByIdInCompany: vi.fn(async () => ({ departmentId: null, branchId: null })) } }));
+const users = vi.hoisted(() => ({ getByIdInCompany: vi.fn(), listByCompany: vi.fn() }));
+vi.mock("../repositories/user.repository", () => ({ userRepository: users }));
 
 import { announcementService } from "../services/announcement.service";
 
@@ -55,6 +57,7 @@ beforeEach(() => {
   org.branches.listByName.mockResolvedValue(BRANCHES);
   org.departments.listByName.mockResolvedValue(DEPARTMENTS);
   posts.createForCompany.mockImplementation(async () => ({ id: "post-1" }));
+  users.getByIdInCompany.mockResolvedValue({ departmentId: null, branchId: null, reportsToUserId: null });
 });
 
 describe("an audience notice from a page loaded before several could be chosen (review of system-23)", () => {
@@ -168,11 +171,66 @@ describe("the board names an audience notice's countries, branches and departmen
     expect(org.departments.namesByIds).toHaveBeenCalledWith(COMPANY, [FCL, ELSEWHERE]);
   });
 
+  it("by the app's own name of a country edited into another one, which leaves no row under its old code (OR30-0974)", async () => {
+    posts.listForAudience.mockResolvedValue([{ ...audiencePost, countryCodes: ["EE", "XX"], branchIds: [], departmentIds: [] }]);
+    org.countries.namesByCodes.mockResolvedValue([]);
+    org.branches.namesByIds.mockResolvedValue([]);
+    org.departments.namesByIds.mockResolvedValue([]);
+    const { announcements } = await announcementService.list(manager);
+    // A code no country has stays as it is.
+    expect(announcements[0]!.target).toBe("Estonia, XX");
+  });
+
   it("looks nothing up when no notice on the board is an audience one", async () => {
     posts.listForAudience.mockResolvedValue([{ ...audiencePost, scope: "company", countryCodes: [], branchIds: [], departmentIds: [] }]);
     const { announcements } = await announcementService.list(manager);
     expect(announcements[0]!.target).toBe("All");
     expect(org.countries.namesByCodes).not.toHaveBeenCalled();
     expect(org.branches.namesByIds).not.toHaveBeenCalled();
+  });
+});
+
+describe("a notice of the older country kind", () => {
+  it("is for one of the organization's own countries, stored by its name there", async () => {
+    const created = await post({ scope: "country", country: " czechia " });
+    expect(stored()).toMatchObject({ scope: "country", country: "Czechia" });
+    expect(created.target).toBe("Czechia");
+  });
+
+  it("is refused for any other text, which nobody would see (OR30-0996)", async () => {
+    await expect(post({ scope: "country", country: "Atlantis" })).rejects.toThrow("Choose the organization's own countries");
+    await expect(post({ scope: "country", country: " " })).rejects.toThrow("Choose a country");
+    expect(posts.createForCompany).not.toHaveBeenCalled();
+  });
+});
+
+describe("who has read a notice", () => {
+  const user = (id: string, role = "user") => ({ id, displayName: id, email: `${id}@firma.cz`, role, departmentId: null, branchId: null });
+  const readAt = new Date("2026-12-01T10:00:00Z");
+
+  it("leaves out warehouse accounts, which have no noticeboard, unless one read it before (OR30-0926)", async () => {
+    posts.getByIdForCompany.mockResolvedValue({ id: "post-1", scope: "company", authorId: manager.userID, countryCodes: [], branchIds: [], departmentIds: [] });
+    org.branches.listForCompany.mockResolvedValue([]);
+    users.listByCompany.mockResolvedValue([user("jana"), user("hand", "warehouse"), user("moved", "warehouse"), user("petr")]);
+    posts.listReads.mockResolvedValue([
+      { userId: "jana", readAt },
+      { userId: "moved", readAt },
+    ]);
+    const receipts = await announcementService.readReceipts(manager, "post-1");
+    expect(receipts.read.map((r) => r.name)).toEqual(["jana", "moved"]);
+    expect(receipts.unread.map((r) => r.name)).toEqual(["petr"]);
+  });
+});
+
+describe("where the reader sits", () => {
+  it("names the manager they report to, by e-mail without a name", async () => {
+    posts.listForAudience.mockResolvedValue([]);
+    users.getByIdInCompany.mockImplementation(async (id: string) =>
+      id === manager.userID ? { departmentId: null, branchId: null, reportsToUserId: "boss" } : { displayName: "", email: "boss@firma.cz" },
+    );
+    expect((await announcementService.list(manager)).viewer.reportsToName).toBe("boss@firma.cz");
+    expect(users.getByIdInCompany).toHaveBeenCalledWith("boss", COMPANY);
+    users.getByIdInCompany.mockResolvedValue({ departmentId: null, branchId: null, reportsToUserId: null });
+    expect((await announcementService.list(manager)).viewer.reportsToName).toBeNull();
   });
 });

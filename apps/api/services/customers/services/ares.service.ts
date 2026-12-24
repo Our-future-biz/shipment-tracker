@@ -25,13 +25,16 @@ interface AresAddress {
 export interface AresResponse {
   ico?: string;
   dic?: string;
+  /** The DIČ of the VAT group the company is a member of; such a company has no `dic` of its own. */
+  dicSkDph?: string;
   obchodniJmeno?: string;
   nazev?: string;
   pravniForma?: string;
   sidlo?: AresAddress;
   datumVzniku?: string;
+  datumZaniku?: string;
   czNace?: string[];
-  seznamRegistraci?: { stavZdrojeDph?: string };
+  seznamRegistraci?: { stavZdrojeDph?: string; stavZdrojeSkDph?: string };
 }
 
 export interface AresVrResponse {
@@ -80,10 +83,12 @@ export function parseAres(json: AresResponse, ico: string): AresResult {
   // "Praha 7" rather than "Praha" - the district is part of a Prague postal address
   const postalCity = adresa.nazevMestskehoObvodu ?? adresa.nazevObce ?? "";
   const postalCode = formatPostalCode(adresa.psc);
+  // A member of a VAT group is a VAT payer under the group's DIČ: ARES keeps both apart from a company's own.
+  const inVatGroup = json.seznamRegistraci?.stavZdrojeSkDph === "AKTIVNI";
 
   return {
     ico: json.ico ?? ico,
-    dic: json.dic ?? "",
+    dic: json.dic || (inVatGroup && json.dicSkDph) || "",
     companyName: clean(json.obchodniJmeno ?? json.nazev),
     legalForm: json.pravniForma ?? "",
     // The address and city as Look up and the Addresses tab show them, in the form every other seat is kept in.
@@ -95,8 +100,10 @@ export function parseAres(json: AresResponse, ico: string): AresResult {
     street,
     postalCity,
     postalCode,
-    vatPayer: json.seznamRegistraci?.stavZdrojeDph === "AKTIVNI",
+    vatPayer: json.seznamRegistraci?.stavZdrojeDph === "AKTIVNI" || inVatGroup,
     registerEntry: "",
+    registerUnavailable: false,
+    dissolvedOn: json.datumZaniku ? String(json.datumZaniku).split("T")[0]! : "",
   };
 }
 
@@ -159,14 +166,19 @@ export async function fetchAres(url: string, timeoutMs: number, body?: unknown):
   }
 }
 
-/** Register entry, or "" - sole traders have none, and a slow register must not block the lookup. */
-async function lookupRegisterEntry(ico: string): Promise<string> {
+/**
+ * Register entry, or "" - sole traders have none (the register answers 404), and a slow register must not block the
+ * lookup. A register that did not answer is told apart: whether the company has an entry is then not known.
+ */
+async function lookupRegisterEntry(ico: string): Promise<Pick<AresResult, "registerEntry" | "registerUnavailable">> {
   try {
     const answer = await fetchAres(`${ARES_VR}/${ico}`, 5000);
-    return answer.ok ? registerEntryFrom(JSON.parse(answer.body) as AresVrResponse) : "";
+    if (answer.status === 404 || answer.status === 204) return { registerEntry: "", registerUnavailable: false };
+    if (!answer.ok) throw new Error(`status ${answer.status}`);
+    return { registerEntry: registerEntryFrom(readObject<AresVrResponse>(answer.body)), registerUnavailable: false };
   } catch (err) {
     log.warn("ARES register lookup failed", { ico, error: err instanceof Error ? err.message : String(err) });
-    return "";
+    return { registerEntry: "", registerUnavailable: true };
   }
 }
 
@@ -254,7 +266,7 @@ class AresService {
       throw APIError.resourceExhausted("Too many registry look-ups — wait a minute and try again");
     }
 
-    const registerEntry = lookupRegisterEntry(ico);
+    const register = lookupRegisterEntry(ico);
     let res: AresAnswer;
     try {
       res = await fetchAres(`${ARES_BASE}/${ico}`, 8000);
@@ -280,7 +292,7 @@ class AresService {
       throw APIError.unavailable(NOT_ANSWERING);
     }
 
-    return { ...parseAres(json, ico), registerEntry: await registerEntry };
+    return { ...parseAres(json, ico), ...(await register) };
   }
 }
 

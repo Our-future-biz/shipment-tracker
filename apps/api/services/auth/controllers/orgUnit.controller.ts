@@ -5,7 +5,7 @@ import { requireRole } from "../../../lib/rbac";
 import type { Airport } from "../../../lib/geo/airports";
 import type { InlandTerminal, Terminal } from "../../../lib/geo/terminals";
 import { orgUnitService } from "../services/orgUnit.service";
-import type { DepartmentInfo, BranchInfo, CountryInfo, LocationInfo, PlaceInfo, PlaceCandidateQuery, PlaceSearchMode } from "../services/orgUnit.service";
+import type { DepartmentInfo, DepartmentShown, BranchInfo, BranchShown, CountryInfo, CountryShown, LocationInfo, PlaceInfo, PlaceCandidateQuery, PlaceSearchMode } from "../services/orgUnit.service";
 
 // The company's departments, branches and countries. Everyone in the company can read them
 // (the noticeboard and user forms need the names); only admins maintain them.
@@ -43,6 +43,8 @@ export const departmentCreate = api(
 interface DepartmentUpdateRequest {
   id: string;
   name: string;
+  /** The department as the dialog showed it: renamed by someone else since, the rename is refused (aborted). */
+  expected?: DepartmentShown;
 }
 
 export const departmentUpdate = api(
@@ -99,6 +101,8 @@ interface BranchUpdateRequest {
   name: string;
   countryCode: string;
   locationId: number;
+  /** The branch as the dialog showed it: only what differs from it is written, refused (aborted) where someone else changed the same since. */
+  expected?: BranchShown;
 }
 
 export const branchUpdate = api(
@@ -148,6 +152,8 @@ export const countryCreate = api(
 interface CountryUpdateRequest {
   id: string;
   code: string & MinLen<2> & MaxLen<2>;
+  /** The country as the dialog showed it: changed by someone else since, the edit is refused (aborted). */
+  expected?: CountryShown;
 }
 
 export const countryUpdate = api(

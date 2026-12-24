@@ -171,6 +171,20 @@ describe("the session a page works in", () => {
       expect(page.pageSessionChanged()).toBe(false);
     });
 
+    it("holds another session for a page Back brings from the browser's cache after its own switch", async () => {
+      localStorage.setItem("auth_token", "token-of-ann");
+      localStorage.setItem("acting_company", "company-a");
+      const page = await loadPage();
+      page.setActingCompanyId("company-b");
+      // On its way out its last save still goes out as company A.
+      expect(page.pageSessionChanged()).toBe(false);
+      page.forgetChoiceStoredHere();
+      expect(page.pageSessionChanged()).toBe(true);
+      // Switched back since: the page is of the company chosen again.
+      localStorage.setItem("acting_company", "company-a");
+      expect(page.pageSessionChanged()).toBe(false);
+    });
+
     it("tells whoever listens when a request found the session changed", async () => {
       const page = await loadPage();
       const listener = vi.fn();

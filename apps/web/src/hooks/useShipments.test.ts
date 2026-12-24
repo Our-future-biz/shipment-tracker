@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
-import { buildRowData, getFieldValue, heldTo, invalidateAfterMasterJobLink, invalidateAfterShipmentUpdate, refreshShipmentCopies, relinkCargo, type ShipmentItem } from "./useShipments";
+import { buildRowData, changesCustomerOf, getFieldValue, heldTo, invalidateAfterMasterJobLink, invalidateAfterShipmentUpdate, refreshShipmentCopies, relinkCargo, type ShipmentItem } from "./useShipments";
 
 /** The keys a write marked stale, as the query client was asked. */
 function invalidatedBy(write: (queryClient: QueryClient) => unknown): unknown[] {
@@ -36,6 +36,19 @@ describe("what a shipment write leaves stale", () => {
     // the Import Instructions only when the direction changes: only an import has them
     expect(keys).not.toContainEqual(["import-instructions"]);
     expect(invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, { tradeDirection: "Import" }))).toContainEqual(["import-instructions"]);
+  });
+
+  it("a new customer: the costs with their billing currency, and the invoice preview (OR30-1488)", () => {
+    const keys = invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, { customer: "Alfa", customerId: "c1" }));
+    expect(keys).toEqual(expect.arrayContaining([["invoicing"], ["invoice-preview"]]));
+    expect(invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, { status: "Arrived [IMP]" }))).not.toContainEqual(["invoicing"]);
+  });
+
+  it("a pending write moves the customer only of its own shipment", () => {
+    expect(changesCustomerOf("j1", { id: "j1", data: { customerId: "c1" } })).toBe(true);
+    expect(changesCustomerOf("j1", { id: "j2", data: { customerId: "c1" } })).toBe(false);
+    expect(changesCustomerOf("j1", { id: "j1", data: { shipper: "Alfa" } })).toBe(false);
+    expect(changesCustomerOf("j1", undefined)).toBe(false);
   });
 
   it("an edit: Co-Loading marked stale, and read again on screen when it moves a box (cargo, status)", () => {

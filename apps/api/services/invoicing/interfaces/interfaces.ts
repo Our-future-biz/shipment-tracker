@@ -511,8 +511,10 @@ export interface InvoiceProfileItem {
   version: string;
   /** What must still be filled in before an invoice can be issued; empty = ready. */
   missingForIssue: string[];
-  /** Saved bank accounts whose number is not valid, or not that of the IBAN beside it: a payment may not arrive. */
+  /** Saved bank accounts that are not valid or are doubtful (one text per account): a payment may not arrive. */
   accountProblems: { currency: string; problem: string }[];
+  /** What else of the saved details is worth a look (a DIČ of another company than the IČO …); saved all the same. */
+  warnings?: string[];
 }
 
 /** One save of the issuer details: who changed what, with the values before. */

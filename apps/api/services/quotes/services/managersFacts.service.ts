@@ -15,7 +15,7 @@ import { readInquiry } from "../utils/warehouseInquiry.utils";
 import { marginsFor, todaysSheet } from "./marginRates";
 import { quoteInquiryRepository } from "../repositories/quoteInquiry.repository";
 import type { QuoteInquiryRecord } from "../schemas/quoteInquiry.schema";
-import { isEscalated, officeMinutesBetween } from "../lib/marginInquiry";
+import { isEscalated, officeMinutesBetween, waitsLong } from "../lib/marginInquiry";
 import { ownerBackfillService } from "./ownerBackfill.service";
 import type { MarginContext } from "../lib/roadMargin";
 import type { QuoteRates } from "../lib/quoteMargin";
@@ -92,7 +92,7 @@ export function factOf(
       ? {
           requestedAt: pending.requestedAt.toISOString(),
           needsBy: pending.needsBy?.toISOString() ?? null,
-          escalated: isEscalated({ requestedAt: pending.requestedAt, needsBy: pending.needsBy, notifyUserId: pending.notifyUserId }, now),
+          escalated: waitsLong(pending, now),
           waitedOfficeMinutes: officeMinutesBetween(pending.requestedAt, now),
           askedMarginCzk: pending.snapshot?.marginCzk ?? null,
         }

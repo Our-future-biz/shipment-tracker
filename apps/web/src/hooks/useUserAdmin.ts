@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { services } from "@/lib/api/client";
+import { BRANCHES_KEY, DEPARTMENTS_KEY, readAgain } from "./useOrgUnits";
 import { usersKey } from "./useUsers";
 
 export type ManagedUser = services.AuthUserInfo;
@@ -28,29 +29,34 @@ export interface UpdateUserInput {
 }
 
 /**
- * After a change of users: the admin list `key` and the list the pickers and person marks read
- * (useUsers), which would otherwise show the users before for its five minutes.
+ * For a write of a user: the admin list `key` is read again, and the list the pickers and person marks read
+ * (useUsers), which would otherwise show the users before for its five minutes. The departments and branches
+ * too: a colleague may have put somebody in one added since this page read them, or removed the one picked.
  */
-export const invalidateUserLists = (qc: QueryClient, key: QueryKey) =>
-  Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: usersKey })]);
+export const readUserListsAgain = (qc: Pick<QueryClient, "invalidateQueries">, key: QueryKey) => ({
+  onSettled: readAgain(qc, key, [usersKey, DEPARTMENTS_KEY, BRANCHES_KEY]),
+});
 
 // Company admin/manager managing their OWN company's users (company is implicit from token).
 export const useCompanyUsers = () => {
   const qc = useQueryClient();
   const key = ["company-users"];
   const query = useQuery({ queryKey: key, queryFn: () => api.auth.usersList() });
-  const invalidate = () => invalidateUserLists(qc, key);
+  const afterWrite = readUserListsAgain(qc, key);
 
-  const create = useMutation({ mutationFn: (input: NewUserInput) => api.auth.userCreate(input), onSuccess: invalidate });
+  const create = useMutation({ mutationFn: (input: NewUserInput) => api.auth.userCreate(input), ...afterWrite });
   const update = useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateUserInput }) => api.auth.userUpdate(id, input),
-    onSuccess: invalidate,
+    ...afterWrite,
   });
-  const remove = useMutation({ mutationFn: (id: string) => api.auth.userDelete(id), onSuccess: invalidate });
+  const remove = useMutation({ mutationFn: (id: string) => api.auth.userDelete(id), ...afterWrite });
 
   return {
     users: query.data?.users ?? [],
     isLoading: query.isLoading,
+    /** Set when the users could not be read at all: an empty list then says nothing. */
+    error: query.isLoadingError ? query.error : null,
+    reload: () => void query.refetch(),
     createUser: create.mutateAsync,
     updateUser: update.mutateAsync,
     deleteUser: remove.mutateAsync,
@@ -79,6 +85,9 @@ export const usePlatformCompanies = () => {
   return {
     companies: query.data?.companies ?? [],
     isLoading: query.isLoading,
+    /** Set when the companies could not be read at all: an empty list then says nothing. */
+    error: query.isLoadingError ? query.error : null,
+    reload: () => void query.refetch(),
     provisionCompany: provision.mutateAsync,
     isProvisioning: provision.isPending,
   };
@@ -94,25 +103,28 @@ export const usePlatformCompanyUsers = (companyId: string) => {
     enabled: !!companyId,
   });
   // The company may be the one the superadmin works as, whose users the pickers list.
-  const invalidate = () => invalidateUserLists(qc, key);
+  const afterWrite = readUserListsAgain(qc, key);
 
   const create = useMutation({
     mutationFn: (input: NewUserInput) => api.auth.companyUserCreate(companyId, input),
-    onSuccess: invalidate,
+    ...afterWrite,
   });
   const update = useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateUserInput }) =>
       api.auth.companyUserUpdate(companyId, id, input),
-    onSuccess: invalidate,
+    ...afterWrite,
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.auth.companyUserDelete(companyId, id),
-    onSuccess: invalidate,
+    ...afterWrite,
   });
 
   return {
     users: query.data?.users ?? [],
     isLoading: query.isLoading,
+    /** Set when the users could not be read at all: an empty list then says nothing. */
+    error: query.isLoadingError ? query.error : null,
+    reload: () => void query.refetch(),
     createUser: create.mutateAsync,
     updateUser: update.mutateAsync,
     deleteUser: remove.mutateAsync,

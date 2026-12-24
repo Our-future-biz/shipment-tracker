@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { ReturnRecord, TripCharges, TripExtra } from "../lib/tripCharges";
+import type { DocParty } from "../lib/documentTypes";
 import { pgTable, text, integer, numeric, date, boolean, jsonb, uuid, timestamp, index, uniqueIndex, check, primaryKey, foreignKey } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import { LETTERED_SALES_REFERENCE, PLAIN_SALES_REFERENCE_REPLACEMENT } from "../../../lib/salesReference";
@@ -335,6 +336,18 @@ export interface StoredOrderCopy {
   sentSha256?: string;
   /** False when the documents store was down at the send: the order went out without its copy (S9-13) */
   kept?: boolean;
+  /** Our company as this order printed it, with who sent it: the haulier's own copy says the same whatever changed since (OR30-1210) */
+  ourCompany?: DocParty;
+  /** What it said, as fingerprints: the copy is handed to the haulier only while the order still says it (lib/orderCopies OrderSays) */
+  says?: string;
+  truck?: string | null;
+  depots?: string | null;
+  /** The version of our carrier conditions it carried, 0 = the SSL terms */
+  conditions?: number | null;
+  /** The days of payment it printed: made again, it says the same */
+  paymentDays?: number;
+  /** It says that the dispatcher gives the pick-up PIN */
+  pinNoted?: boolean;
   /** What this order said: load on, unload by (and by which hour). The haulier's scorecard measures it by these (S9-02) */
   loadOn?: string;
   unloadBy?: string | null;

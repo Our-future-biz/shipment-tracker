@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { BaseRepository } from "../../../lib/db/repository";
+import { BaseRepository, type AnyDb } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { userTable } from "../schemas/user.schema";
 
@@ -11,9 +11,9 @@ const person = eq(userTable.isSystem, false);
 /** The service identity's name, shown wherever user names are resolved. */
 export const SYSTEM_USER_NAME = "Trucking (system)";
 
-class UserRepository extends BaseRepository<typeof userTable> {
-  constructor() {
-    super(db, userTable, "app_user");
+export class UserRepository extends BaseRepository<typeof userTable> {
+  constructor(conn: AnyDb = db) {
+    super(conn, userTable, "app_user");
   }
 
   // Login is global by email (a user types only their address, not their company),
@@ -27,11 +27,13 @@ class UserRepository extends BaseRepository<typeof userTable> {
     return row ?? null;
   }
 
+  // In a fixed order, by name (by e-mail without one): unordered, a user just edited jumped elsewhere in the list.
   async listByCompany(companyId: string, limit = 500) {
     return this.db
       .select()
       .from(userTable)
       .where(and(eq(userTable.companyId, companyId), isNull(userTable.deletedAt), person))
+      .orderBy(sql`lower(coalesce(nullif(${userTable.displayName}, ''), ${userTable.email}))`, sql`lower(${userTable.email})`, userTable.id)
       .limit(limit);
   }
 

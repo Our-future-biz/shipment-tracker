@@ -23,6 +23,7 @@ import {
   mobileToSave,
   orderFileName,
   orderRecipientsOf,
+  orderSenderWarning,
   parseRecipients,
   pdfNotDownloadedText,
   pinProblem,
@@ -31,6 +32,8 @@ import {
 } from "../../_lib/transportOrder";
 import { useTruckingSettings } from "@/hooks/useTrucking";
 import { useMyTruckingContact } from "@/hooks/useTruckingBell";
+import { useInvoiceProfile } from "@/hooks/useInvoiceProfile";
+import { useCompanyDetails } from "@/hooks/useSalesPrefs";
 import { savePdf } from "../../_lib/pdfFile";
 import { TruckingField } from "../../_components/TruckingField";
 
@@ -84,6 +87,20 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
   // "E-mail sending is off" only when the server really cannot e-mail (the settings say so).
   const { settings } = useTruckingSettings();
   const sendText = sendDialogText(settings ? settings.emailConfigured : null, recipients.length, ftl, trip.haulierUsesPortal);
+
+  // Our own company as the order prints it: what is missing or could not be read is said here, the order may still go.
+  const issuer = useInvoiceProfile();
+  const quoteDetails = useCompanyDetails();
+  const senderUnread = !!issuer.loadError || quoteDetails.status === "error";
+  const senderWarning =
+    issuer.isLoading || quoteDetails.status === "loading"
+      ? null
+      : orderSenderWarning(issuer.profile ?? null, quoteDetails.status === "ready" ? quoteDetails.details : null, senderUnread);
+  const readSenderAgain = () => {
+    // One that fails again keeps the warning.
+    if (issuer.loadError) void issuer.readAgain().catch(() => null);
+    if (quoteDetails.status === "error") void quoteDetails.reload();
+  };
 
   const handleSubmit = async () => {
     setBusy(true);
@@ -172,6 +189,21 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
     <Modal open title={`${title} · ${trip.haulierName}`} width={560} onCancel={busy ? undefined : onClose} maskClosable={false} footer={null} destroyOnHidden>
       <div className="flex flex-col gap-3">
         {mode === "send" && sendText.banner && <Alert type="info" showIcon message={sendText.banner.message} description={sendText.banner.description} />}
+        {senderWarning && (
+          <Alert
+            type="warning"
+            showIcon
+            message={senderWarning.message}
+            description={senderWarning.description}
+            action={
+              senderUnread && (
+                <Button size="small" onClick={readSenderAgain}>
+                  Try again
+                </Button>
+              )
+            }
+          />
+        )}
         <TruckingField label="Pick-up PIN" hint={PIN_EXPLANATION}>
           <Input
             aria-label="Pick-up PIN"

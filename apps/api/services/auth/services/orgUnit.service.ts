@@ -1,11 +1,12 @@
 import { APIError } from "encore.dev/api";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { countryName } from "../../../lib/geo/format";
-import { departmentRepository, branchRepository, countryRepository, locationRepository } from "../repositories/orgUnit.repository";
+import { departmentRepository, branchRepository, countryRepository, inOrgUnitTurn, locationRepository, type OrgUnitTurn } from "../repositories/orgUnit.repository";
 import type { Place } from "../../../lib/geo/place";
 import { isAirportCode, searchAirports, type Airport } from "../../../lib/geo/airports";
 import { isTerminalCode, searchInlandTerminals, searchTerminals, type InlandTerminal, type Terminal } from "../../../lib/geo/terminals";
-import { userRepository } from "../repositories/user.repository";
+import { ENGLISH_PLACE_NAMES } from "../../../lib/geo/placeAliases";
+import { requireUnitName, writesChange } from "../lib/orgUnitChange";
 import { locationPickRepository } from "../repositories/locationPick.repository";
 import { pickCode, type PickCounts } from "../../../lib/geo/picks";
 
@@ -37,6 +38,20 @@ export interface BranchInput {
   locationId: number;
 }
 
+// What the dialog of an edit showed when it opened. With it, a save changes only what its user changed, and is
+// refused where a colleague changed the same thing meanwhile; without it (an older page) it writes all it holds.
+export interface DepartmentShown {
+  name: string;
+}
+export interface BranchShown {
+  name: string;
+  countryCode: string | null;
+  locationId: number | null;
+}
+export interface CountryShown {
+  code: string;
+}
+
 // A UN/LOCODE place as the city pickers list it.
 export interface LocationInfo {
   id: number;
@@ -44,6 +59,8 @@ export interface LocationInfo {
   name: string;
   nameAscii: string;
   subdivisionName: string | null;
+  // Its English names where the release gives another one ("Prague" for Praha).
+  englishNames?: string[];
 }
 
 // A UN/LOCODE place as shipments and quotes use it, written "Name (CODE)".
@@ -105,6 +122,26 @@ function requireText(value: string | undefined, field: string): string {
   return text;
 }
 
+/** Whether a number can be a record's id: a whole one that its integer column holds. */
+const isRecordId = (id: number): boolean => Number.isInteger(id) && id > 0 && id <= 2_147_483_647;
+
+type BranchCity = Awaited<ReturnType<typeof locationRepository.getById>> | null;
+
+/** A branch's country and city as one value, to compare. */
+const placeKey = (b: { countryCode: string | null; locationId: number | null }): string => `${(b.countryCode ?? "").trim().toUpperCase()}:${b.locationId ?? ""}`;
+
+/**
+ * The name an edit writes, or null when it leaves the stored one: the user did not change it (`shown`, what the
+ * dialog showed; for an older page, which does not say, the stored one), so one longer than the limit stays.
+ */
+function nameToWrite(typed: string, stored: string, shown: string | undefined, what: string): string | null {
+  const before = shown ?? stored;
+  // Compared as typed: "Sea  Import" put right to "Sea Import" is a change.
+  if (typed === before) return null;
+  const next = requireUnitName(typed);
+  return writesChange(next, before, stored, what) ? next : null;
+}
+
 // The live rows are unique by (company, lower(name)); surface that as a readable error.
 async function guardDuplicate<T>(what: string, write: () => Promise<T>): Promise<T> {
   try {
@@ -124,22 +161,31 @@ class OrgUnitService {
   }
 
   async createDepartment(companyId: string, input: { name: string }): Promise<DepartmentInfo> {
-    const name = requireText(input.name, "name");
+    const name = requireUnitName(input.name);
     const row = await guardDuplicate("department", () => departmentRepository.createForCompany(companyId, { name }));
     return { id: row.id, name: row.name };
   }
 
-  async updateDepartment(id: string, companyId: string, input: { name: string }): Promise<DepartmentInfo> {
-    const name = requireText(input.name, "name");
-    const row = await guardDuplicate("department", () => departmentRepository.updateForCompany(id, companyId, { name }));
+  async updateDepartment(id: string, companyId: string, input: { name: string; expected?: DepartmentShown }): Promise<DepartmentInfo> {
+    const row = await guardDuplicate("department", () =>
+      inOrgUnitTurn(companyId, async ({ departments }) => {
+        const stored = await departments.getByIdForCompany(id, companyId);
+        if (!stored) throw APIError.notFound("Department not found");
+        const name = nameToWrite(input.name, stored.name, input.expected?.name, "this department");
+        return name === null ? stored : departments.updateForCompany(id, companyId, { name });
+      }),
+    );
     if (!row) throw APIError.notFound("Department not found");
     return { id: row.id, name: row.name };
   }
 
+  // Its people become unassigned with it, or it stays.
   async deleteDepartment(id: string, companyId: string): Promise<void> {
-    const row = await departmentRepository.softDeleteForCompany(id, companyId);
-    if (!row) throw APIError.notFound("Department not found");
-    await userRepository.clearDepartment(companyId, id);
+    await inOrgUnitTurn(companyId, async ({ departments, users }) => {
+      const row = await departments.softDeleteForCompany(id, companyId);
+      if (!row) throw APIError.notFound("Department not found");
+      await users.clearDepartment(companyId, id);
+    });
   }
 
   async listBranches(companyId: string): Promise<BranchInfo[]> {
@@ -147,33 +193,51 @@ class OrgUnitService {
     return rows.map(toBranchInfo);
   }
 
-  // The stored values of a branch: the country's name (the country noticeboard matches on it)
+  // Where a branch is, as it is stored: the country's name (the country noticeboard matches on it)
   // and the city's name are copied from the country and the place picked.
-  private async branchValues(companyId: string, input: BranchInput) {
-    const name = requireText(input.name, "name");
+  // The city is read before the turn, which would else hold one connection while it waits for another.
+  private async branchPlace(companyId: string, input: BranchInput, location: BranchCity, { countries }: OrgUnitTurn) {
     const countryCode = requireText(input.countryCode, "countryCode").toUpperCase();
-    const country = await countryRepository.findByCode(companyId, countryCode);
+    const country = await countries.findByCode(companyId, countryCode);
     if (!country) throw APIError.invalidArgument("Choose one of the organization's countries");
-    const location = Number.isInteger(input.locationId) ? await locationRepository.getById(input.locationId) : null;
     if (!location || location.countryCode !== countryCode) throw APIError.invalidArgument("Choose a city in this country");
-    return { name, country: country.name, countryCode, locationId: location.id, city: location.name };
+    return { country: country.name, countryCode, locationId: location.id, city: location.name };
+  }
+
+  private async cityOf(input: BranchInput): Promise<BranchCity> {
+    return isRecordId(input.locationId) ? locationRepository.getById(input.locationId) : null;
   }
 
   async createBranch(companyId: string, input: BranchInput): Promise<BranchInfo> {
-    const values = await this.branchValues(companyId, input);
-    const row = await guardDuplicate("branch", () => branchRepository.createForCompany(companyId, values));
+    const name = requireUnitName(input.name);
+    const city = await this.cityOf(input);
+    const row = await guardDuplicate("branch", () =>
+      inOrgUnitTurn(companyId, async (units) => units.branches.createForCompany(companyId, { name, ...(await this.branchPlace(companyId, input, city, units)) })),
+    );
     return toBranchInfo(row);
   }
 
-  async updateBranch(id: string, companyId: string, input: BranchInput): Promise<BranchInfo> {
-    const values = await this.branchValues(companyId, input);
-    const row = await guardDuplicate("branch", () => branchRepository.updateForCompany(id, companyId, values));
+  async updateBranch(id: string, companyId: string, input: BranchInput & { expected?: BranchShown }): Promise<BranchInfo> {
+    const { expected } = input;
+    const city = await this.cityOf(input);
+    const row = await guardDuplicate("branch", () =>
+      inOrgUnitTurn(companyId, async (units) => {
+        const stored = await units.branches.getByIdForCompany(id, companyId);
+        if (!stored) throw APIError.notFound("Branch not found");
+        const name = nameToWrite(input.name, stored.name, expected?.name, "this branch");
+        // The city belongs to its country, so the two are changed, or left alone, together.
+        const placeChanged = !expected || writesChange(placeKey(input), placeKey(expected), placeKey(stored), "this branch");
+        const patch = { ...(name !== null && { name }), ...(placeChanged && (await this.branchPlace(companyId, input, city, units))) };
+        return Object.keys(patch).length ? units.branches.updateForCompany(id, companyId, patch) : stored;
+      }),
+    );
     if (!row) throw APIError.notFound("Branch not found");
     return toBranchInfo(row);
   }
 
   async listLocations(countryCode: string): Promise<LocationInfo[]> {
-    return locationRepository.listByCountry(requireText(countryCode, "countryCode").toUpperCase());
+    const places = await locationRepository.listByCountry(requireText(countryCode, "countryCode").toUpperCase());
+    return places.map((p) => (ENGLISH_PLACE_NAMES[p.code] ? { ...p, englishNames: [...ENGLISH_PLACE_NAMES[p.code]!] } : p));
   }
 
   // `pickedBy`: the user searching, whose most picked places are listed first.
@@ -234,9 +298,11 @@ class OrgUnitService {
   }
 
   async deleteBranch(id: string, companyId: string): Promise<void> {
-    const row = await branchRepository.softDeleteForCompany(id, companyId);
-    if (!row) throw APIError.notFound("Branch not found");
-    await userRepository.clearBranch(companyId, id);
+    await inOrgUnitTurn(companyId, async ({ branches, users }) => {
+      const row = await branches.softDeleteForCompany(id, companyId);
+      if (!row) throw APIError.notFound("Branch not found");
+      await users.clearBranch(companyId, id);
+    });
   }
 
   async listCountries(companyId: string): Promise<CountryInfo[]> {
@@ -250,36 +316,41 @@ class OrgUnitService {
     return { id: row.id, code: row.code, name: row.name };
   }
 
-  // The country's branches follow a changed code/name (they keep a copy of both).
-  async updateCountry(id: string, companyId: string, input: CountryInput): Promise<CountryInfo> {
+  async updateCountry(id: string, companyId: string, input: CountryInput & { expected?: CountryShown }): Promise<CountryInfo> {
     const values = requireCountry(input);
-    const before = await countryRepository.getByIdForCompany(id, companyId);
-    if (!before) throw APIError.notFound("Country not found");
-    // Branches carry their country and a city in it, so the country can't change under them.
-    if (values.code !== before.code) {
-      const branches = await branchRepository.countInCountry(companyId, before);
-      if (branches > 0) {
-        throw APIError.failedPrecondition(
-          `${before.name} still has ${branches} branch${branches === 1 ? "" : "es"}. Move or remove them before changing the country.`,
-        );
-      }
-    }
-    const row = await guardDuplicate("country", () => countryRepository.updateForCompany(id, companyId, values));
+    const { expected } = input;
+    const row = await guardDuplicate("country", () =>
+      inOrgUnitTurn(companyId, async ({ branches, countries }) => {
+        const before = await countries.getByIdForCompany(id, companyId);
+        if (!before) throw APIError.notFound("Country not found");
+        if (expected && !writesChange(values.code, expected.code, before.code, "this country")) return before;
+        // Branches carry their country and a city in it, so the country can't change under them.
+        if (values.code !== before.code) {
+          const inside = await branches.countInCountry(companyId, before);
+          if (inside > 0) {
+            throw APIError.failedPrecondition(
+              `${before.name} still has ${inside} branch${inside === 1 ? "" : "es"}. Move or remove them before changing the country.`,
+            );
+          }
+        }
+        return countries.updateForCompany(id, companyId, values);
+      }),
+    );
     if (!row) throw APIError.notFound("Country not found");
     return { id: row.id, code: row.code, name: row.name };
   }
 
   // A country that branches are still in can't be removed: they would point at nothing.
   async deleteCountry(id: string, companyId: string): Promise<void> {
-    const country = await countryRepository.getByIdForCompany(id, companyId);
-    if (!country) throw APIError.notFound("Country not found");
-    const branches = await branchRepository.countInCountry(companyId, country);
-    if (branches > 0) {
-      throw APIError.failedPrecondition(
-        `${country.name} still has ${branches} branch${branches === 1 ? "" : "es"}. Move or remove them first.`,
-      );
-    }
-    await countryRepository.softDeleteForCompany(id, companyId);
+    await inOrgUnitTurn(companyId, async ({ branches, countries }) => {
+      const country = await countries.getByIdForCompany(id, companyId);
+      if (!country) throw APIError.notFound("Country not found");
+      const inside = await branches.countInCountry(companyId, country);
+      if (inside > 0) {
+        throw APIError.failedPrecondition(`${country.name} still has ${inside} branch${inside === 1 ? "" : "es"}. Move or remove them first.`);
+      }
+      await countries.softDeleteForCompany(id, companyId);
+    });
   }
 }
 

@@ -11,6 +11,7 @@ import { truckingLinesLock, truckingLinesRepository } from "../repositories/truc
 import { billingSettingsRepository } from "../repositories/billingSettings.repository";
 import type { CustomerSnapshot, InvoiceLineRecord, InvoiceRecord, ShipmentSnapshot, SupplierSnapshot } from "../schemas/invoice.schema";
 import { accountProblems, missingForIssue, normaliseProfile, type InvoiceProfileInput } from "../lib/invoiceProfile";
+import { paymentIban } from "../lib/issuerAccount";
 import {
   currencyWarning,
   customerIssueWarnings,
@@ -102,6 +103,9 @@ export interface IssueParams {
 
 /** The largest amount an invoice can hold (its columns are numeric(14,2)). */
 const AMOUNT_MAX = 999_999_999_999.99;
+
+/** Said to whoever issues: only an admin has the page in the menu. */
+const ADMIN_FILLS_IN = "an admin fills them in on the Organization page";
 
 /** Today in Prague - the issue date of a Czech invoice. */
 export function pragueToday(now = new Date()): string {
@@ -280,21 +284,26 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
     }
   }
 
-  if (!profile) problems.push("Fill in the invoicing details under Settings → Organization");
+  if (!profile) problems.push(`The invoicing details are not filled in: ${ADMIN_FILLS_IN}`);
   else {
     const missing = missingForIssue(profile);
-    if (missing.length) problems.push(`Invoicing details are missing: ${missing.join(", ")} (Settings → Organization)`);
+    if (missing.length) problems.push(`Invoicing details are missing: ${missing.join(", ")} – ${ADMIN_FILLS_IN}`);
   }
 
   const currency = settings?.billingCurrency || "CZK";
   // Not a block: the invoice is issued all the same, only without payment details in that currency.
   const warnings: string[] = [];
   if (profile && !profile.bankAccounts.some((a) => a.currency === currency)) {
-    warnings.push(`No bank account in ${currency} (Settings → Organization): the invoice has no payment details or QR payment`);
+    warnings.push(`No bank account in ${currency} on the Organization page: the invoice has no payment details or QR payment`);
   }
   // A bank account saved before its number was checked: the money may not arrive.
   const badAccount = profile ? accountProblems(profile).find((a) => a.currency === currency) : undefined;
-  if (badAccount) warnings.push(`The bank account in ${currency} printed for the payment: ${badAccount.problem} (Settings → Organization)`);
+  if (badAccount) {
+    const saved = profile?.bankAccounts.find((a) => a.currency === currency);
+    // Said already where the country of the account is what is not certain.
+    const noQr = saved && !paymentIban(saved) && !badAccount.problem.includes("QR payment") ? "; the invoice has no QR payment then" : "";
+    warnings.push(`The bank account in ${currency} printed for the payment: ${badAccount.problem}${noQr} (an admin corrects it on the Organization page)`);
+  }
   const odd = [currencyWarning(currency, customerCurrencies), termsWarning(customer?.paymentTerms, profile?.defaultDueDays ?? 14)];
   warnings.push(...odd.filter((w) => w !== null));
   // The customer's DIČ and its status: warned of, never a block (user council B6).

@@ -73,7 +73,7 @@ export const STATEMENT_TEXTS: Record<StatementLanguage, Texts> = {
     payment: "Payment details",
     bank: "Bank",
     account: "Account no.",
-    noAccount: "Please pay to the account stated on each invoice.",
+    noAccount: "Please pay to the account stated on the invoice. If an invoice states none, please ask us for the account to pay to.",
     reference: "Payment reference: the job number's digits as on each invoice.",
     page: "Page",
     ico: "Reg. no.",
@@ -92,7 +92,7 @@ export const STATEMENT_TEXTS: Record<StatementLanguage, Texts> = {
     payment: "Platební údaje",
     bank: "Banka",
     account: "Číslo účtu",
-    noAccount: "Prosíme o úhradu na účet uvedený na každé faktuře.",
+    noAccount: "Prosíme o úhradu na účet uvedený na faktuře. Není-li na faktuře účet uveden, vyžádejte si jej prosím u nás.",
     reference: "Variabilní symbol: číslice čísla zakázky, jak je uveden na každé faktuře.",
     page: "Strana",
     ico: "IČO",
@@ -115,6 +115,8 @@ class Writer {
   pages: PDFPage[] = [];
   page!: PDFPage;
   y = 0;
+  /** Where the content ends: above the footer, however many lines it has. */
+  bottom = M + 40;
 
   constructor(
     private doc: PDFDocument,
@@ -207,6 +209,22 @@ export async function renderStatementPdf(input: StatementForPdf, fonts: PdfFonts
   const w = new Writer(doc, regular, bold);
   const right = A4.w - M;
 
+  // ── Footer text: known first, so the content keeps clear of all of it (as lib/invoicePdf) ──
+  const iss = input.issuer;
+  const footerText = (note: string) =>
+    [
+      [iss.companyName, iss.ico && `${t.ico} ${iss.ico}`, iss.dic && `${t.dic} ${iss.dic}`].filter(Boolean).join("  ·  "),
+      [iss.email, iss.phone, iss.web].filter(Boolean).join("  ·  "),
+      note,
+    ]
+      .filter(Boolean)
+      .flatMap((f) => w.wrap(f, 7, right - M - 80));
+  // Printed whole; a note of many short lines runs on, not to take the page.
+  let footer = footerText(iss.footerNote);
+  if (footer.length > 14) footer = footerText(iss.footerNote.replace(/\s*\r?\n\s*/g, "  ·  "));
+  const footerTop = M + 15 + Math.max(0, footer.length - 3) * 9;
+  w.bottom = footerTop + 25;
+
   // ── Header: logo or name, the title, the day ──
   const title = t.title;
   const sub = `${t.asAt} ${czDate(s.asAt)} · ${cur}`;
@@ -218,9 +236,15 @@ export async function renderStatementPdf(input: StatementForPdf, fonts: PdfFonts
     const scale = Math.min(150 / logo.width, 40 / logo.height, nameMax / logo.width, 1);
     w.page.drawImage(logo, { x: M, y: w.y - logo.height * scale, width: logo.width * scale, height: logo.height * scale });
   } else {
-    const lines = w.wrap(input.issuer.companyName, 13, nameMax, true).slice(0, 2);
-    lines.forEach((l, i) => w.text(l, M, w.y - 15 - i * 16, 13, { bold: true }));
-    headerH = Math.max(headerH, 15 + (lines.length - 1) * 16 + 14);
+    // a long name wraps; past two lines it gets smaller
+    let size = 13;
+    let lines = w.wrap(input.issuer.companyName, size, nameMax, true);
+    if (lines.length > 2) {
+      size = 10;
+      lines = w.wrap(input.issuer.companyName, size, nameMax, true);
+    }
+    lines.forEach((l, i) => w.text(l, M, w.y - 15 - i * (size + 3), size, { bold: true }));
+    headerH = Math.max(headerH, 15 + (lines.length - 1) * (size + 3) + 14);
   }
   w.text(title, right, w.y - 13, 13, { bold: true, align: "right" });
   w.text(sub, right, w.y - 28, 9, { color: MUTED, align: "right" });
@@ -289,7 +313,7 @@ export async function renderStatementPdf(input: StatementForPdf, fonts: PdfFonts
   }
   const ROW = 15;
   s.lines.forEach((l, i) => {
-    if (w.y - ROW < M + 50) {
+    if (w.y - ROW < w.bottom + 10) {
       w.newPage();
       header();
     }
@@ -318,7 +342,7 @@ export async function renderStatementPdf(input: StatementForPdf, fonts: PdfFonts
   if (bank?.iban) bankRows.push(["IBAN", bank.iban.replace(/\s+/g, "").replace(/(.{4})/g, "$1 ").trim()]);
   if (bank?.swift) bankRows.push(["SWIFT / BIC", bank.swift]);
   const needed = 60 + Math.max(bankRows.length, 1) * 13 + 30;
-  if (w.y - needed < M + 40) w.newPage();
+  if (w.y - needed < w.bottom) w.newPage();
   const tx = M + colW + 16;
   const totalTop = w.y;
   w.rect(tx - 8, w.y - 30, right - tx + 8, 36, HEAD);
@@ -355,27 +379,18 @@ export async function renderStatementPdf(input: StatementForPdf, fonts: PdfFonts
 
   if (input.issuer.registerEntry) {
     for (const l of w.wrap(input.issuer.registerEntry, 7.5, right - M)) {
-      if (w.y < M + 40) w.newPage();
+      if (w.y < w.bottom) w.newPage();
       w.text(l, M, w.y, 7.5, { color: MUTED });
       w.y -= 10;
     }
   }
 
   // ── Footer on every page ──
-  const iss = input.issuer;
-  const footer = [
-    [iss.companyName, iss.ico && `${t.ico} ${iss.ico}`, iss.dic && `${t.dic} ${iss.dic}`].filter(Boolean).join("  ·  "),
-    [iss.email, iss.phone, iss.web].filter(Boolean).join("  ·  "),
-    iss.footerNote,
-  ]
-    .filter(Boolean)
-    .flatMap((f) => w.wrap(f, 7, right - M - 80))
-    .slice(0, 3);
   w.pages.forEach((p, i) => {
     w.page = p;
-    w.hline(M, right, M + 26);
-    footer.forEach((f, j) => w.text(f, M, M + 15 - j * 9, 7, { color: MUTED }));
-    w.text(`${t.page} ${i + 1}/${w.pages.length}`, right, M + 15, 7, { color: MUTED, align: "right" });
+    w.hline(M, right, footerTop + 11);
+    footer.forEach((f, j) => w.text(f, M, footerTop - j * 9, 7, { color: MUTED }));
+    w.text(`${t.page} ${i + 1}/${w.pages.length}`, right, footerTop, 7, { color: MUTED, align: "right" });
   });
 
   return doc.save();

@@ -5,6 +5,7 @@ import { useBranches, useCountries, useDepartments } from "@/hooks/useOrgUnits";
 import { SEVERITIES } from "../_lib/boards";
 import { branchesInCountries, branchOptions } from "../_lib/branches";
 import { hasFilters } from "../_lib/noticeFilters";
+import { OrgUnitsLoadFailed } from "./OrgUnitsLoadFailed";
 import { HINT } from "@/styles/ui";
 import type { NoticeFilters } from "../_lib/noticeFilters";
 
@@ -83,6 +84,7 @@ export function NoticeFiltersBar({ value, onChange, shown, total }: NoticeFilter
           </Button>
         </>
       )}
+      <OrgUnitsLoadFailed className="basis-full" />
     </div>
   );
 }

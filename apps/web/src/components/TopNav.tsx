@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Dropdown, type MenuProps } from "antd";
 import { CalendarOutlined, LogoutOutlined, UserOutlined } from "@ant-design/icons";
 import { AwayDialog } from "@/app/settings/_components/AwayDialog";
+import { useNoticeboard } from "@/hooks/useNoticeboard";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { GlobalSearch } from "./globalSearch/GlobalSearch";
 import { NotificationBell } from "./NotificationBell";
@@ -16,6 +17,19 @@ export function TopNav() {
   // not be saved: the item is offered only in their own company.
   const [awayOpen, setAwayOpen] = useState(false);
   const mayRecordAway = !company?.switched;
+  // Where the user sits, set in Settings → Users: it decides which notices they get and who gets their
+  // discount inquiries. Read with the noticeboard the bell already polls. As another company a superadmin
+  // sits nowhere.
+  const { viewer } = useNoticeboard();
+  const placement =
+    viewer && !company?.switched
+      ? [
+          { label: "Department", value: viewer.departmentName ?? "Not assigned" },
+          { label: "Branch", value: viewer.branchName ?? "Not assigned" },
+          // Not in the answer of a server older than this page.
+          ...(viewer.reportsToName === undefined ? [] : [{ label: "Reports to", value: viewer.reportsToName ?? "Nobody" }]),
+        ]
+      : [];
   const today = new Date().toLocaleDateString("en-US", {
     weekday: "short",
     day: "numeric",
@@ -27,7 +41,14 @@ export function TopNav() {
     {
       key: "user",
       label: (
-        <span className="text-slate-500 text-xs">{user?.email}</span>
+        <span className="block max-w-[280px] text-slate-500 text-xs [overflow-wrap:anywhere]">
+          {user?.email}
+          {placement.map((p) => (
+            <span key={p.label} className="block mt-1">
+              {p.label}: <span className="text-slate-700">{p.value}</span>
+            </span>
+          ))}
+        </span>
       ),
       disabled: true,
     },

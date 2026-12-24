@@ -314,9 +314,15 @@ export function countsText(c: { toDecide: number; confirmed: number; ignored: nu
   return parts.length ? parts.join(" · ") : "No entries";
 }
 
-/** What is settled on a statement, beside the pills of what waits: money out that waits is not counted twice. */
-export const settledText = (c: Parameters<typeof countsText>[0] & { hauliersToDecide: number; hauliersTwice: number; returned: number }): string =>
-  countsText({ ...c, toDecide: 0, hauliersToDecide: 0, notIncoming: Math.max(0, c.notIncoming - c.hauliersToDecide - c.hauliersTwice - c.returned) });
+/**
+ * What is settled on a statement, beside the pills of what waits: money out that waits is not counted twice. "" when
+ * everything on it waits; "No entries" only when it has none.
+ */
+export function settledText(c: Parameters<typeof countsText>[0] & { hauliersToDecide: number; hauliersTwice: number; returned: number }): string {
+  const settled = { ...c, toDecide: 0, hauliersToDecide: 0, notIncoming: Math.max(0, c.notIncoming - c.hauliersToDecide - c.hauliersTwice - c.returned) };
+  const waits = c.toDecide + c.hauliersToDecide + c.hauliersTwice + c.returned > 0;
+  return waits && !(settled.confirmed + settled.ignored + settled.notIncoming + settled.seenBefore) ? "" : countsText(settled);
+}
 
 // ── What the server asks before it goes on ──
 

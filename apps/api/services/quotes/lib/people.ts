@@ -58,6 +58,8 @@ export interface Directory extends People {
   /** Whom each live user reports to ("Reports to"), by id. */
   reportsTo: Map<string, string | null>;
   roles: Map<string, string>;
+  /** The users could not be read: nobody is known, which is not the same as nobody being set. */
+  unread: boolean;
 }
 
 /**
@@ -73,10 +75,11 @@ export async function companyDirectory(caller?: Caller): Promise<Directory> {
       managers: new Set(users.filter((u) => canDecideQuoteInquiry(u.role)).map((u) => u.id)),
       reportsTo: new Map(users.map((u) => [u.id, u.reportsToUserId ?? null])),
       roles: new Map(users.map((u) => [u.id, u.role])),
+      unread: false,
     };
   } catch (err) {
     log.warn(err, "users could not be loaded");
-    directory = { ...peopleOf([]), managers: new Set(), reportsTo: new Map(), roles: new Map() };
+    directory = { ...peopleOf([]), managers: new Set(), reportsTo: new Map(), roles: new Map(), unread: true };
   }
   return withCaller(directory, caller);
 }

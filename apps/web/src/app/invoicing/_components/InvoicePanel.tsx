@@ -416,7 +416,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   // those rows, so until its own refetch it is a step behind what was just changed. Issuing waits for it
   // (and the server issues no other total than the one confirmed).
   const invoicingFetching = useIsFetching({ queryKey: invoicingKey(shipment.id) }) > 0;
-  const savingChanges = billingCurrency.isPending || lineVat.isPending || lineText.isPending || lineTick.isPending || invoicingFetching;
+  const savingChanges = billingCurrency.isPending || linkCustomer.isPending || lineVat.isPending || lineText.isPending || lineTick.isPending || invoicingFetching;
   // The lines are shown only with the job's invoices (see tableRows): nothing is issued unseen.
   const canIssue = !!p && problems.length === 0 && !previewLoading && !savingChanges && docsLoaded;
   const hasLines = !!p && p.lines.length > 0;
@@ -510,7 +510,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   const customerIds = p?.customer
     ? [p.customer.ico && `IČO ${p.customer.ico}`, p.customer.dic && `DIČ ${p.customer.dic}`].filter(Boolean).join(" · ")
     : "";
-  // Who issues the invoice and where it is paid, as it will be printed (Settings → Organization).
+  // Who issues the invoice and where it is paid, as it will be printed (Organization page).
   const issuerIds = p?.issuer ? [p.issuer.ico && `IČO ${p.issuer.ico}`, p.issuer.dic && `DIČ ${p.issuer.dic}`].filter(Boolean).join(" · ") : "";
   const issuerBank = p?.bankAccount
     ? [p.bankAccount.bankName, p.bankAccount.iban || p.bankAccount.accountNumber].filter(Boolean).join(" · ")
@@ -633,7 +633,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
               }
             >
               {/* Details saved and then cleared come back with an empty name: not filled in either. */}
-              {p?.issuer?.companyName.trim() ? <span className="font-semibold min-w-0">{p.issuer.companyName}</span> : p ? <span className="font-medium text-warn">Not filled in (Settings → Organization)</span> : EMPTY_CELL}
+              {p?.issuer?.companyName.trim() ? <span className="font-semibold min-w-0">{p.issuer.companyName}</span> : p ? <span className="font-medium text-warn">Not filled in: an admin does it on the Organization page</span> : EMPTY_CELL}
             </Fact>
             <Fact label="Issue date">{p ? czDate(p.issueDate) : EMPTY_CELL}</Fact>
             <Fact label="DUZP">
@@ -985,10 +985,11 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
               {/* what blocks issuing, or that nothing does: the whole sentence, on two lines if need be
                   (user council O18: cut at 1440 px, the end only in the button's tooltip) */}
               <span className={`basis-full sm:basis-auto min-w-0 max-w-[560px] text-[13px] leading-[18px] text-left sm:text-right ${problems.length ? "text-slate-500" : "text-ok font-medium"}`}>
-                {problems[0] ?? (canIssue ? "Ready to issue" : "")}
+                {/* every reason, so that curing one does not only bring up the next */}
+                {problems.length ? problems.map((x) => <span key={x} className="block">{x}</span>) : canIssue ? "Ready to issue" : ""}
               </span>
               {p?.retryable && retryPreview}
-              <Tooltip title={canIssue ? "" : problems[0] ?? ""}>
+              <Tooltip title={canIssue ? "" : problems.join(" · ")}>
                 <Button type="primary" icon={<SendOutlined />} disabled={!canIssue} onClick={() => setConfirmKey(newKey())} className="max-w-full !h-auto min-h-[32px] !whitespace-normal sm:shrink-0 tabular-nums">
                   {p && hasLines && amountsKnown ? `Issue invoice · ${money(p.gross)} ${p.currency}` : "Issue invoice…"}
                 </Button>

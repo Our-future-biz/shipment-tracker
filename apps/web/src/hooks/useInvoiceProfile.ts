@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { invalidateInvoicingDerived } from "./useInvoiceQueue";
@@ -37,12 +37,27 @@ export function useInvoiceProfile() {
     loadError: query.isLoadingError ? query.error : null,
     /** Reads the saved details again; throws when they can't be read. */
     readAgain: async () => (await query.refetch({ throwOnError: true })).data!.profile,
+    /** Reads the newest changes again, those on screen too. */
+    readChanges: async () => {
+      void queryClient.invalidateQueries({ queryKey: CHANGES_KEY });
+      return (await api.invoicing.invoiceProfileChanges()).changes;
+    },
     saveProfile: save.mutateAsync,
     isSaving: save.isPending,
   };
 }
 
-/** Who changed the issuer details, when, and what was there before; read once `open`. */
-export function useInvoiceProfileChanges(open: boolean) {
-  return useQuery({ queryKey: CHANGES_KEY, queryFn: () => api.invoicing.invoiceProfileChanges(), enabled: open });
+/**
+ * Who changed the issuer details, when, and what was there before: the newest `limit`, read each time the list is
+ * opened and when its window is returned to, so a colleague's change is there.
+ */
+export function useInvoiceProfileChanges(open: boolean, limit: number) {
+  return useQuery({
+    queryKey: [...CHANGES_KEY, limit],
+    queryFn: () => api.invoicing.invoiceProfileChanges({ limit }),
+    enabled: open,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    placeholderData: keepPreviousData,
+  });
 }

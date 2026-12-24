@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import type { CustomerSnapshot, ShipmentSnapshot, SupplierSnapshot, VatSummarySnapshot } from "../schemas/invoice.schema";
 import { VAT_CODE_INFO, isVatCode, legalTextOf } from "./invoiceCalc";
 import { embedLogo } from "./invoiceLogo";
+import { paymentIban } from "./issuerAccount";
 
 /**
  * The customer-facing PDF of an issued invoice or credit note: bilingual (Czech / English),
@@ -16,9 +17,9 @@ import { embedLogo } from "./invoiceLogo";
  * Bump when the layout changes; stored with every PDF. 3: a credit note says whether it refunds or lowers what is due
  * (B15). 4: part refund, part reduction states both (mock council S8-4). 5: rates of small currencies in full, long
  * amounts and labels fit their columns, the whole footer note, no tax document of a company that pays no VAT, small
- * JPEG logos.
+ * JPEG logos. 6: the QR payment of a Slovak account goes to its Slovak IBAN; no DUZP named by a company that pays no VAT.
  */
-export const PDF_TEMPLATE_VERSION = "5";
+export const PDF_TEMPLATE_VERSION = "6";
 
 export interface InvoicePdfLine {
   description: string;
@@ -126,21 +127,6 @@ export function czDate(iso: string): string {
  */
 export function variableSymbol(jobNumber: string): string {
   return jobNumber.replace(/\D/g, "").slice(-10);
-}
-
-/**
- * Czech IBAN from a domestic account number "[prefix-]number/bank", e.g. 19-2000145399/0800
- * -> CZ6508000000192000145399; null when it is not one.
- */
-export function czIbanFromAccount(account: string): string | null {
-  const m = /^\s*(?:(\d{1,6})-)?(\d{2,10})\s*\/\s*(\d{4})\s*$/.exec(account);
-  if (!m) return null;
-  const bban = `${m[3]}${(m[1] ?? "").padStart(6, "0")}${m[2]!.padStart(10, "0")}`;
-  // ISO 13616 check digits: BBAN + "CZ00" with letters as numbers (C=12, Z=35), mod 97
-  const digits = `${bban}123500`;
-  let rest = 0;
-  for (const ch of digits) rest = (rest * 10 + Number(ch)) % 97;
-  return `CZ${String(98 - rest).padStart(2, "0")}${bban}`;
 }
 
 // The SPD amount field holds at most 10 characters ("9999999.99"): a longer one is refused or misread
@@ -517,8 +503,9 @@ export async function renderInvoicePdf(inv: InvoiceForPdf, fonts: PdfFonts): Pro
   if (foreign) {
     w.y -= 5;
     // ČNB rate valid on the DUZP (§4 odst. 8 ZDPH); older invoices carry their weekly-sheet label.
+    // The document of a company that pays no VAT has no DUZP to name.
     const rateNote = inv.fxFixingDate
-      ? `Kurz ČNB k DUZP / CNB rate at tax date: 1 ${inv.currency} = ${docRate(inv.fxRate)} CZK (fixing ${czDate(inv.fxFixingDate)})`
+      ? `${s.vatPayer ? "Kurz ČNB k DUZP / CNB rate at tax date" : "Kurz ČNB / CNB rate"}: 1 ${inv.currency} = ${docRate(inv.fxRate)} CZK (fixing ${czDate(inv.fxFixingDate)})`
       : `Kurz / Exchange rate: 1 ${inv.currency} = ${docRate(inv.fxRate)} CZK${inv.fxWeek ? ` (${inv.fxWeek})` : ""}`;
     note(rateNote);
   }
@@ -527,7 +514,7 @@ export async function renderInvoicePdf(inv: InvoiceForPdf, fonts: PdfFonts): Pro
     const pct = Number(inv.roePct ?? 100);
     const buffer = pct !== 100 ? ` ${pct > 100 ? "+" : "−"} ${String(Math.round(Math.abs(pct - 100) * 1000) / 1000)} %` : "";
     w.y -= 1;
-    note(`Položky v jiné měně přepočteny kurzem ČNB k DUZP${buffer} / Items in other currencies converted at the CNB rate on the tax date${buffer}`);
+    note(`Položky v jiné měně přepočteny kurzem ČNB${s.vatPayer ? " k DUZP" : ""}${buffer} / Items in other currencies converted at the CNB rate${s.vatPayer ? " on the tax date" : ""}${buffer}`);
   }
   const recapBottom = w.y;
 
@@ -573,7 +560,7 @@ export async function renderInvoicePdf(inv: InvoiceForPdf, fonts: PdfFonts): Pro
   }
 
   // QR Platba under the totals: account, amount, currency and variable symbol for banking apps
-  const iban = bank?.iban || (bank?.accountNumber ? czIbanFromAccount(bank.accountNumber) ?? "" : "");
+  const iban = bank ? paymentIban(bank) : "";
   const spd = isCredit || inv.cancelled
     ? null
     : spdPayment({ iban, swift: bank?.swift, amount: Number(inv.gross), currency: inv.currency, vs: variableSymbol(inv.shipment.jobNumber), message: inv.number });

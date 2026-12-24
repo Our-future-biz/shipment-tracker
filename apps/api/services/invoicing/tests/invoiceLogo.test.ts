@@ -29,6 +29,19 @@ describe("the issuer's logo", () => {
     expect(await embedLogo(await PDFDocument.create(), url("png", whole.toString("base64")))).not.toBeNull();
   });
 
+  it("refuses a JPEG cut short although its thumbnail is whole", async () => {
+    const photo = Buffer.concat([Buffer.from(JPEG, "base64"), Buffer.from([0xff, 0xd9])]);
+    // The thumbnail in an APP1 part: a whole small JPEG, with an end marker of its own.
+    const part = Buffer.concat([Buffer.from([0xff, 0xe1, (photo.length + 2) >> 8, (photo.length + 2) & 0xff]), photo]);
+    const withThumbnail = Buffer.concat([photo.subarray(0, 2), part, photo.subarray(2)]);
+    const whole = url("jpeg", withThumbnail.toString("base64"));
+    expect(await checkedLogo(whole)).toEqual({ logo: whole });
+    // A few bytes after the end are common and do no harm.
+    expect(await checkedLogo(url("jpeg", Buffer.concat([withThumbnail, Buffer.from([0, 0])]).toString("base64")))).toHaveProperty("logo");
+    const cut = url("jpeg", withThumbnail.subarray(0, -3).toString("base64"));
+    expect(await checkedLogo(cut)).toEqual({ problem: expect.stringMatching(/damaged/) });
+  });
+
   it("refuses a file that is no picture, or a damaged one, and keeps none as none", async () => {
     expect(await checkedLogo("")).toEqual({ logo: "" });
     expect(await checkedLogo(url("png", "AAAA"))).toEqual({ problem: "Logo must be a PNG or JPEG image" });

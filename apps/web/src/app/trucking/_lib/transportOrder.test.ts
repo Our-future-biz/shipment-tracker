@@ -18,7 +18,35 @@ import {
   linkViewText,
   pdfNotDownloadedText,
   sendDialogText,
+  orderSenderWarning,
 } from "./transportOrder";
+
+describe("our company on the order (OR30-1207, OR30-1212)", () => {
+  const issuer = { companyName: "SSL s.r.o.", street: "Na Příkopě 1", city: "Praha", ico: "12345678", dic: "CZ12345678", vatPayer: true };
+  const none = { companyName: "", street: "", city: "", ico: "", dic: "", vatPayer: true };
+  const quote = { name: "SSL s.r.o.", address: "Na Příkopě 1\nPraha", companyId: "12345678", vatId: "CZ12345678" };
+  const noQuote = { name: "", address: "", companyId: "", vatId: "" };
+
+  it("says nothing when the order carries it, from either place", () => {
+    expect(orderSenderWarning(issuer, noQuote, false)).toBeNull();
+    expect(orderSenderWarning(none, quote, false)).toBeNull();
+    expect(orderSenderWarning({ ...issuer, dic: "", vatPayer: false }, noQuote, false)).toBeNull();
+    // One source unread, the other complete: nothing is missing.
+    expect(orderSenderWarning(issuer, null, true)).toBeNull();
+  });
+
+  it("names what is missing and where to fill it in", () => {
+    expect(orderSenderWarning(none, noQuote, false)).toMatchObject({ message: "The order goes out without our company's name, address, IČO and DIČ", description: expect.stringContaining("on the Organization page") });
+    expect(orderSenderWarning({ ...issuer, dic: "" }, noQuote, false)?.message).toBe("The order goes out without our company's DIČ");
+    // A name of its own prints its own address, not the quotations' one, as the server does.
+    expect(orderSenderWarning({ ...issuer, street: "", city: "" }, quote, false)?.message).toBe("The order goes out without our company's address");
+  });
+
+  it("says when the details could not be read, not that they are missing", () => {
+    expect(orderSenderWarning(null, null, true)?.message).toBe("Our company's details could not be read");
+    expect(orderSenderWarning(null, noQuote, true)?.message).toBe("Our company's details could not be read");
+  });
+});
 
 describe("pick-up PIN field", () => {
   it("prints no PIN when the field is empty", () => {

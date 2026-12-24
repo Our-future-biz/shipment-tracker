@@ -35,6 +35,8 @@ describe("parseAres", () => {
       postalCode: "110 00",
       vatPayer: false,
       registerEntry: "",
+      registerUnavailable: false,
+      dissolvedOn: "",
     });
   });
 

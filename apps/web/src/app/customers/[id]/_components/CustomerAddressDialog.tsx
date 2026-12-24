@@ -5,7 +5,8 @@ import { Button, Form, Input, Modal, Radio, Select } from "antd";
 import type { AddressItem } from "@/hooks/useCustomerAddresses";
 import { addressOneLine } from "../../_lib/addressLine";
 import type { interfaces } from "@/lib/api/client";
-import { COUNTRY_OPTIONS } from "@/components/countryOptions";
+import { SearchSelect } from "@/components/SearchSelect";
+import { COUNTRY_OPTIONS, COUNTRY_SEARCH } from "@/components/countryOptions";
 import { ADDRESS_TYPES } from "../../_lib/constants";
 import { HINT, MODAL_TITLE } from "@/styles/ui";
 
@@ -186,7 +187,7 @@ export function CustomerAddressDialog({
               </Form.Item>
             </div>
             <Form.Item name="country" label="Country" rules={[{ required: true, message: "Country is required" }]}>
-              <Select showSearch optionFilterProp="search" options={COUNTRY_OPTIONS} />
+              <SearchSelect {...COUNTRY_SEARCH} options={COUNTRY_OPTIONS} />
             </Form.Item>
           </>
         )}

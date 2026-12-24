@@ -116,7 +116,7 @@ Do not set an address by hand (`QUOTES_DB_URL=$(encore db conn-uri …) npx vite
 
 ### What each flag turns on
 
-`apps/api/vitest.config.ts` excludes four folders unless their flag is set. The quotes, customers and holidays suites skip themselves (`describe.skipIf`) instead.
+`apps/api/vitest.config.ts` excludes four folders unless their flag is set. The quotes, customers, holidays and auth suites skip themselves (`describe.skipIf`) instead.
 
 | Flag or address | Tests |
 |---|---|
@@ -127,9 +127,10 @@ Do not set an address by hand (`QUOTES_DB_URL=$(encore db conn-uri …) npx vite
 | `QUOTES_DB_TESTS=1` | `services/quotes/tests/db/`: `quoteRename`, `quoteNumberIndexes`, `quoteDuplicateDelete`, `quoteFollowUps` |
 | `CUSTOMERS_DB_TESTS=1` | `services/customers/tests/db/`: `customerEventOutbox` |
 | `HOLIDAYS_DB_TESTS=1` | `services/holidays/tests/db/`: `publicHoliday` |
+| `AUTH_DB_TESTS=1` | `services/auth/tests/db/`: `orgUnit` |
 | `QUOTES_DB_URL`, `SALES_DB_URL` (set by `test:db:urls`) | `services/quotes/tests/db/quoteCustomerLinks*.db.test.ts`, `services/sales/tests/db/` |
 
-With any of the first four flags set, the files run one after another (`fileParallelism` in `vitest.config.ts`), because they share tables, the outboxes above all. `QUOTES_DB_TESTS`, `CUSTOMERS_DB_TESTS` or `HOLIDAYS_DB_TESTS` alone does not turn that on.
+With any of the first four flags set, the files run one after another (`fileParallelism` in `vitest.config.ts`), because they share tables, the outboxes above all. `QUOTES_DB_TESTS`, `CUSTOMERS_DB_TESTS`, `HOLIDAYS_DB_TESTS` or `AUTH_DB_TESTS` alone does not turn that on.
 
 To run one suite while you work on it:
 

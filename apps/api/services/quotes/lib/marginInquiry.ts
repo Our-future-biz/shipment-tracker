@@ -39,11 +39,15 @@ export function withLiveNotifier<T extends InquiryWaiting>(inquiry: T, managers:
   return { ...inquiry, notifyUserId: null };
 }
 
-/** Whether the admins are told too: nobody to tell first, the manager too long without an answer, or the customer's moment close. */
-export function isEscalated(inquiry: InquiryWaiting, now: Date): boolean {
-  if (!inquiry.notifyUserId) return true;
+/** Whether the question waits long: too long without an answer, or the customer's moment close - whoever it was addressed to. */
+export function waitsLong(inquiry: Pick<InquiryWaiting, "requestedAt" | "needsBy">, now: Date): boolean {
   if (officeMinutesBetween(inquiry.requestedAt, now) >= ESCALATE_AFTER_OFFICE_MINUTES) return true;
   return inquiry.needsBy !== null && inquiry.needsBy.getTime() - now.getTime() <= ESCALATE_BEFORE_NEEDS_BY_MS;
+}
+
+/** Whether the admins are told too: nobody to tell first, or the question waits long. */
+export function isEscalated(inquiry: InquiryWaiting, now: Date): boolean {
+  return !inquiry.notifyUserId || waitsLong(inquiry, now);
 }
 
 /** Whether `user` is told about the waiting inquiry: the owner's manager, or an admin once it is escalated. */

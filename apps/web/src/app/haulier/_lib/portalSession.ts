@@ -67,6 +67,17 @@ export function savePortalLoginHint(hint: PortalLoginHint, store: SessionStore |
   }
 }
 
+/**
+ * The note for the sign-in that opens now. The forwarder's name is the one of the moment the password was set, so it
+ * is told once, right after it: opened again later, the sign-in fills in the e-mail and names nobody rather than a
+ * name the company may no longer have (OR30-1225). The portal itself always shows the name as it is now.
+ */
+export function takePortalLoginHint(store: SessionStore | null = browserStore()): PortalLoginHint | null {
+  const hint = readPortalLoginHint(store);
+  if (hint?.ourCompany) savePortalLoginHint({ ourCompany: "", email: hint.email }, store);
+  return hint;
+}
+
 /** The note kept by the set-password page of this tab, or null (none, unreadable or not one). */
 export function readPortalLoginHint(store: SessionStore | null = browserStore()): PortalLoginHint | null {
   try {

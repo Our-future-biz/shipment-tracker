@@ -9,7 +9,7 @@ import type { interfaces } from "@/lib/api/client";
 import { businessDateTime } from "@/lib/date";
 import { ImportInstructionsFields, REQUIRED_MARK, completeAnswers, type ImportAnswers } from "@/components/ImportInstructionsFields";
 import { CARD, HINT, LABEL_TEXT, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
-import { answerSummary, askForNewLink, questionsText, usedLinkText, type OurContact } from "./summary";
+import { answerSummary, askForNewLink, contactOfDetails, questionsText, usedLinkText, type OurContact } from "./summary";
 
 // The Import Instructions a customer fills in through its link: the paper form, section by section. Only
 // when it is confirmed can it be sent; a colleague then checks it before anything reaches the shipment.
@@ -35,14 +35,7 @@ function Message({ title, text, done }: { title: string; text: string; done?: bo
 }
 
 /** The company a used link names, with its phone and e-mail (the server's not-found answer carries them for a link that once was). */
-const contactOfUsedLink = (err: unknown): OurContact | null => {
-  if (!isAPIError(err)) return null;
-  const text = (key: string): string => {
-    const value: unknown = err.details?.[key];
-    return typeof value === "string" ? value : "";
-  };
-  return text("companyName") ? { companyName: text("companyName"), ourPhone: text("ourPhone"), ourEmail: text("ourEmail") } : null;
-};
+const contactOfUsedLink = (err: unknown): OurContact | null => (isAPIError(err) ? contactOfDetails(err.details) : null);
 
 interface Sent extends OurContact {
   answers: ImportAnswers;

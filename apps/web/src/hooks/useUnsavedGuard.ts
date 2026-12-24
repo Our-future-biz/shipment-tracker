@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { confirmLeave, dirtyScreens, isLeavingApp, isOpenPage, LEAVE_TEXT } from "@/lib/confirmLeave";
+import { confirmLeave, dirtyScreens, isLeavingApp, isOpenPage, LEAVE_TEXT, unguardScreen } from "@/lib/confirmLeave";
 
 // Unsaved edits are not lost by accident: while a screen has them, closing or reloading the page
 // asks the browser's "leave site?" question, and following a link or switching the Warehouse tab
@@ -86,7 +86,7 @@ export function guardScreen(screen: string): () => void {
   window.addEventListener("popstate", onPopState);
   document.addEventListener("click", onClick, true);
   return () => {
-    dirtyScreens.delete(screen);
+    unguardScreen(screen);
     window.removeEventListener("beforeunload", onBeforeUnload);
     window.removeEventListener("popstate", onPopState);
     document.removeEventListener("click", onClick, true);

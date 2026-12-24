@@ -57,6 +57,16 @@ export interface OurContact {
   ourEmail?: string | null;
 }
 
+/** Our contact out of a not-found answer's details (a link that once was); null when it carries none of the name, phone and e-mail. */
+export function contactOfDetails(details: Record<string, unknown> | null | undefined): OurContact | null {
+  const text = (key: string): string => {
+    const value = details?.[key];
+    return typeof value === "string" ? value.trim() : "";
+  };
+  const our = { companyName: text("companyName"), ourPhone: text("ourPhone"), ourEmail: text("ourEmail") };
+  return our.companyName || our.ourPhone || our.ourEmail ? our : null;
+}
+
 // The company's name, then its phone and e-mail in brackets when known: "Austromar s.r.o. (+420 222 333 444, ops@austromar.cz)".
 const whom = (our: OurContact, fallback: string): string => {
   const ways = [our.ourPhone, our.ourEmail].map((v) => v?.trim() ?? "").filter(Boolean);

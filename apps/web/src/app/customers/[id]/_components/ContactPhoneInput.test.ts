@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CZECH_PHONE_MESSAGE, SLOVAK_PHONE_MESSAGE, ZERO_PHONE_MESSAGE } from "@/lib/phone";
-import { joinPhone, phoneCountry, phoneProblem, phoneRules, splitPhone } from "./ContactPhoneInput";
+import { joinPhone, phoneCountry, phoneCountryMatches, phoneCountryRank, phoneProblem, phoneRules, splitPhone } from "./ContactPhoneInput";
 
 describe("contact phone parts", () => {
   it("splits a stored international number into country and national part", () => {
@@ -73,5 +73,33 @@ describe("a number as typed, up to the form's check", () => {
     const [rule] = phoneRules("+421 090512345");
     await expect(rule!.validator(null, "+421 090512345")).resolves.toBeUndefined();
     await expect(rule!.validator(null, "+421 0905123")).rejects.toThrow(SLOVAK_PHONE_MESSAGE);
+  });
+});
+
+describe("the search of the dialling codes", () => {
+  const options = [["BD", "880", "Bangladesh"], ["CZ", "420", "Czechia"], ["DE", "49", "Germany"], ["DK", "45", "Denmark"], ["SK", "421", "Slovakia"], ["TR", "90", "Türkiye"], ["VA", "39", "Vatican City"]].map(
+    ([value, dialCode, name]) => ({ value: value as "CZ", dialCode: dialCode!, name: name! }),
+  );
+  const found = (query: string) =>
+    options
+      .filter((o) => phoneCountryMatches(o, query))
+      .sort((a, b) => phoneCountryRank(a, query) - phoneCountryRank(b, query))
+      .map((o) => o.value);
+
+  it("finds a country as the other pickers do, its code first", () => {
+    expect(found("de")[0]).toBe("DE");
+    expect(found("Turkey")).toEqual(["TR"]);
+  });
+
+  it("finds it by the dialling code, however it is typed", () => {
+    for (const query of ["420", "+420", "00420", "+ 420"]) expect(found(query)).toEqual(["CZ"]);
+    expect(found("42")).toEqual(["CZ", "SK"]);
+    expect(found("9")[0]).toBe("TR");
+  });
+
+  it("lists the country a shared code is known for first", () => {
+    const rank = (value: "US" | "AS" | "GB" | "GG", dialCode: string, query: string) => phoneCountryRank({ value, dialCode, name: value }, query);
+    expect(rank("US", "1", "+1")).toBeLessThan(rank("AS", "1", "+1"));
+    expect(rank("GB", "44", "44")).toBeLessThan(rank("GG", "44", "44"));
   });
 });

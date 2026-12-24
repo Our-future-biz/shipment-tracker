@@ -323,10 +323,10 @@ class PortalOrderService {
         // When to load and unload by, as the transport order prints it (Owl Council 3, R5 · S2).
         const place =
           s.kind === "PICKUP"
-            ? docStop(at, loadingText(s.c.pickupDate, s.c.pickupTime))
+            ? docStop(at, loadingText(s.c.pickupDate, s.c.pickupTime, "both"), "both")
             : s.kind === "DELIVERY" && !lineHaul
-              ? docStop(deliveryStopOf(at, s.c), unloadByText(s.c))
-              : docStop(at);
+              ? docStop(deliveryStopOf(at, s.c), unloadByText(s.c, "both"), "both")
+              : docStop(at, null, "both");
         return {
           consignmentRef: s.c.ref,
           consignmentId: s.c.id,

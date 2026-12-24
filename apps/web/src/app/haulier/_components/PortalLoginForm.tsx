@@ -7,7 +7,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { truckingKeys } from "@/hooks/truckingKeys";
 import { CARD, HINT, PAGE_TITLE } from "@/styles/ui";
 import { portalSignIn } from "../_lib/portalClient";
-import { readPortalLoginHint, type PortalLoginHint } from "../_lib/portalSession";
+import { takePortalLoginHint, type PortalLoginHint } from "../_lib/portalSession";
 import { PORTAL_INPUT, PORTAL_LABEL, PORTAL_PRIMARY } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
 import { PrivacyNotice } from "./PrivacyNotice";
@@ -25,9 +25,10 @@ export const PortalLoginForm = () => {
   const [hint, setHint] = useState<PortalLoginHint | null>(null);
   // Read after the first paint: the tab's storage is the browser's, the server's page has none.
   useEffect(() => {
-    const kept = readPortalLoginHint();
+    const kept = takePortalLoginHint();
     if (!kept) return;
-    setHint(kept);
+    // The first note stands: React's development mode runs this twice, and the name is told only once.
+    setHint((first) => first ?? kept);
     setEmail((typed) => typed || kept.email);
   }, []);
   const [password, setPassword] = useState("");

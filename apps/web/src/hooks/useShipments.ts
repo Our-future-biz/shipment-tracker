@@ -2,10 +2,11 @@
 
 import { useState, useMemo, useCallback } from "react";
 import { useMessages } from "@/lib/toast";
-import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { invalidateQuoteLists } from "./useSalesQuotes";
 import { NEEDS_ATTENTION_KEY } from "./useShipmentsNeedingAttention";
 import { INVOICE_KEYS } from "./useInvoiceQueue";
+import { invoicingKeys } from "./useInvoicing";
 import { customerShipmentFinancialsKeys } from "./useCustomerShipmentFinancials";
 import { CO_LOADING_KEY } from "./useCoLoadingServices";
 import { api } from "@/lib/api";
@@ -130,6 +131,16 @@ export function heldTo(fieldKey: string, value: string, saw: string, shipment?: 
 /** Mutation key of every shipment write, so a reader can wait for writes of shipments only. */
 export const SHIPMENT_WRITE_KEY = ["shipment-write"] as const;
 
+/** Whether a pending shipment write (its variables) gives this shipment its customer or another one. */
+export function changesCustomerOf(shipmentId: string, variables: unknown): boolean {
+  const write = variables as { id?: string; data?: controllers.ShipmentUpdateRequest } | undefined;
+  return write?.id === shipmentId && write.data?.customerId !== undefined;
+}
+
+/** True while the shipment's customer is being saved: its billing currency may move with it. */
+export const useCustomerSaving = (shipmentId: string): boolean =>
+  useIsMutating({ mutationKey: SHIPMENT_WRITE_KEY, predicate: (m) => changesCustomerOf(shipmentId, m.state.variables) }) > 0;
+
 // Writes to one shipment, chained so each starts after the previous one settled.
 const writeQueues = new Map<string, Promise<unknown>>();
 function queuedWrite<T>(id: string, write: () => Promise<T>): Promise<T> {
@@ -214,6 +225,11 @@ export function invalidateAfterShipmentUpdate(queryClient: QueryClient, data: co
   invalidateShipmentCustomerViews(queryClient);
   // The Invoicing queue lists the jobs with their status, invoicing status, customer and dates.
   queryClient.invalidateQueries({ queryKey: INVOICE_KEYS.queueAll });
+  // The billing currency follows the shipment's new customer on the server, and the invoice preview with it.
+  if (data.customerId !== undefined) {
+    queryClient.invalidateQueries({ queryKey: invoicingKeys.all });
+    queryClient.invalidateQueries({ queryKey: INVOICE_KEYS.previewAll });
+  }
   // A sales quote remembers the shipment that carries its number.
   if (data.salesNumber !== undefined) invalidateQuoteLists(queryClient);
   // Only an import has Import Instructions (hooks/useImportInstructions).

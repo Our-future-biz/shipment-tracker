@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { CarOutlined } from "@ant-design/icons";
 import type { GateMovement } from "@/hooks/useGateLog";
+import { useInvoiceProfile } from "@/hooks/useInvoiceProfile";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { businessDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
@@ -18,6 +20,10 @@ export function PickupCard({ m }: { m: GateMovement }) {
   const toast = useToast();
   const [shown, setShown] = useState(false);
   const h = m.handover ?? null;
+  // Who signs the notice: the name on our invoices, else the one the company is registered under in the app.
+  const { company } = useAuth();
+  const { profile } = useInvoiceProfile();
+  const ourCompany = profile?.companyName.trim() || company?.name || "";
 
   if (h)
     return (
@@ -55,7 +61,7 @@ export function PickupCard({ m }: { m: GateMovement }) {
   // With the money as the release would judge it (Test Council S5-01) and who collects (S5-02).
   const ready = pickupReadyWords(m.pickupWaitingFor, m.pickupCollection);
   if (!ready) return null;
-  const notice = pickupNotice(m);
+  const notice = pickupNotice(m, ourCompany);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(`${notice.subject}\n\n${notice.body}`);

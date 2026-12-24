@@ -79,7 +79,7 @@ const columns: ColumnsType<BankStatementSummary> = [
         )}
         {s.counts.overpaid > 0 && <Pill tone="amber">{s.counts.overpaid} with a part on no invoice</Pill>}
         {allDecided(s.counts) && <Pill tone="green">All decided</Pill>}
-        <span className={HINT}>{settledText(s.counts)}</span>
+        {settledText(s.counts) && <span className={HINT}>{settledText(s.counts)}</span>}
       </div>
     ),
   },
@@ -204,7 +204,7 @@ export function BankStatementsView() {
         onConfirm={() => asked && void read(asked.fileName, asked.contentBase64, true)}
         loading={importFile.isPending}
         title="Another account"
-        description={`${asked?.fileName ?? "The file"} is a statement of the account ${asked?.account ?? ""}, which is not among your company's accounts in Settings → Organization. Read it only if the account is yours.`}
+        description={`${asked?.fileName ?? "The file"} is a statement of the account ${asked?.account ?? ""}, which is not among your company's bank accounts on the Organization page. Read it only if the account is yours.`}
         confirmLabel="Read it all the same"
       />
       {refusal && <Alert type="error" showIcon closable onClose={() => setRefusal("")} message={refusal} />}

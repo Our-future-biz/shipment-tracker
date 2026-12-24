@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { completeAnswers } from "@/components/ImportInstructionsFields";
-import { answerSummary, questionsText, usedLinkText } from "./summary";
+import { answerSummary, contactOfDetails, questionsText, usedLinkText } from "./summary";
 
 describe("what the customer sent, to read or print (user council E12)", () => {
   it("lists every answer given, labelled, in the form's order, the procedure in words", () => {
@@ -29,6 +29,14 @@ describe("a link that no longer opens", () => {
     expect(usedLinkText("Austromar s.r.o.")).toBe("It was already used, it has expired or it was cancelled. Please ask Austromar s.r.o. for a new one.");
     expect(usedLinkText(null)).toMatch(/ask your contact/);
     expect(usedLinkText("  ")).toMatch(/ask your contact/);
+  });
+
+  it("gives the phone and e-mail of a company with no name filled in too (OR30-1238)", () => {
+    const our = contactOfDetails({ companyName: "", ourPhone: "+420 222 333 444", ourEmail: "ops@austromar.test" });
+    expect(usedLinkText(our)).toBe("It was already used, it has expired or it was cancelled. Please ask your contact (+420 222 333 444, ops@austromar.test) for a new one.");
+    expect(contactOfDetails({ companyName: "", ourPhone: "", ourEmail: "" })).toBeNull();
+    expect(contactOfDetails({ ourPhone: 5 })).toBeNull();
+    expect(contactOfDetails(undefined)).toBeNull();
   });
 
   it("gives the company's phone and e-mail with its name, as the tracking page does (mock council S3-2)", () => {

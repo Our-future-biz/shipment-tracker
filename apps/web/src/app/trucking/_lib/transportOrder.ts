@@ -12,6 +12,50 @@ import { formatFileSize } from "@/lib/files";
  */
 export const recordAsSentLabel = (alreadySent: boolean) => (alreadySent ? "Record as sent again…" : "Record as sent…");
 
+/** Our company as the order prints it: the Invoicing details of the Organization page, the Sales Settings details where those are empty. */
+interface OrderIssuer {
+  companyName: string;
+  street: string;
+  city: string;
+  ico: string;
+  dic: string;
+  vatPayer: boolean;
+}
+interface OrderQuoteDetails {
+  name: string;
+  address: string;
+  companyId: string;
+  vatId: string;
+}
+
+/**
+ * What the order would go out without of our own company (OR30-1207, OR30-1212), as the server prints it (trucking
+ * ourCompanyParty): said before it is printed or sent, never a reason to hold it. `failed`: one of the two sources
+ * could not be read, so what is missing may only be unread. null when nothing is missing.
+ */
+export function orderSenderWarning(issuer: OrderIssuer | null, quote: OrderQuoteDetails | null, failed: boolean): { message: string; description: string } | null {
+  const has = (v: string | undefined) => !!v?.trim();
+  const missing = [
+    has(issuer?.companyName) || has(quote?.name) ? "" : "name",
+    (has(issuer?.companyName) ? has(issuer?.street) || has(issuer?.city) : has(quote?.address)) ? "" : "address",
+    has(issuer?.ico) || has(quote?.companyId) ? "" : "IČO",
+    // A company that is no VAT payer has none to print.
+    has(issuer?.dic) || has(quote?.vatId) || !issuer?.vatPayer ? "" : "DIČ",
+  ].filter(Boolean);
+  if (!missing.length) return null;
+  if (failed) {
+    return {
+      message: "Our company's details could not be read",
+      description: "The order may go out without our name, address, IČO or DIČ. Read them again first, or check the PDF before the haulier gets it.",
+    };
+  }
+  const list = missing.length > 1 ? `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}` : missing[0];
+  return {
+    message: `The order goes out without our company's ${list}`,
+    description: "An admin fills them in under Invoicing details on the Organization page, so the haulier sees who orders the transport.",
+  };
+}
+
 /** What an order changed after it was sent means for the haulier's confirmation; `send` names the action ("record as sent again"). */
 export const orderChangedText = (confirmed: boolean, send: string): string =>
   confirmed

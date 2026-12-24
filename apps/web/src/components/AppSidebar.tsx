@@ -353,12 +353,12 @@ export function AppSidebar() {
   // The menu leaves a screen with unsaved changes only after asking (the screens' own guard catches
   // links, not these buttons).
   const goTo = (path: string) => {
-    if (!confirmLeave()) return;
+    if (!confirmLeave(path)) return;
     fold({ type: "leaf", path });
     router.push(path);
   };
   const leaveTo = (path: string) => {
-    if (confirmLeave()) router.push(path);
+    if (confirmLeave(path)) router.push(path);
   };
   const looks = navLooks(groups, holding);
 

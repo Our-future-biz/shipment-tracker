@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
@@ -9,9 +10,6 @@ import {
   type InvoiceProfileRecord,
 } from "../schemas/invoiceProfile.schema";
 import type { InvoiceProfileInput } from "../lib/invoiceProfile";
-
-/** The most changes the settings show. */
-const CHANGES_SHOWN = 50;
 
 /** The version of the saved details a form was filled from; "" = none saved yet. */
 export const profileVersion = (row: Pick<InvoiceProfileRecord, "updatedAt"> | null): string => row?.updatedAt.toISOString() ?? "";
@@ -28,7 +26,8 @@ class InvoiceProfileRepository extends TenantRepository<typeof t> {
   /**
    * Saves the company's one row and records what changed, in one transaction; null, and nothing written, when the row
    * is not the version the form was filled from any more. The row is locked for the check, so of two saves at once
-   * the second is refused; two first saves meet at the unique index on company_id.
+   * the second is refused; two first saves meet at the unique index on company_id. A save that changes nothing writes
+   * nothing: a new version would refuse a colleague's save over a change nobody made.
    */
   async save(
     companyId: string,
@@ -40,6 +39,7 @@ class InvoiceProfileRepository extends TenantRepository<typeof t> {
     return this.db.transaction(async (tx) => {
       const [before] = await tx.select().from(t).where(and(eq(t.companyId, companyId), isNull(t.deletedAt))).for("update");
       if (profileVersion(before ?? null) !== version) return null;
+      if (before && (Object.keys(data) as (keyof InvoiceProfileInput)[]).every((k) => isDeepStrictEqual(before[k], data[k]))) return before;
       const [row] = before
         ? await tx.update(t).set({ ...data, updatedAt: new Date() }).where(and(eq(t.id, before.id), eq(t.companyId, companyId))).returning()
         : await tx.insert(t).values({ companyId, ...data }).onConflictDoNothing().returning();
@@ -50,14 +50,14 @@ class InvoiceProfileRepository extends TenantRepository<typeof t> {
     });
   }
 
-  /** The record of changes, the newest first. */
-  async listChanges(companyId: string): Promise<InvoiceProfileChangeRecord[]> {
+  /** The record of changes, the newest first; at most `limit`. */
+  async listChanges(companyId: string, limit: number): Promise<InvoiceProfileChangeRecord[]> {
     return this.db
       .select()
       .from(c)
       .where(and(eq(c.companyId, companyId), isNull(c.deletedAt)))
       .orderBy(desc(c.createdAt))
-      .limit(CHANGES_SHOWN);
+      .limit(limit);
   }
 }
 

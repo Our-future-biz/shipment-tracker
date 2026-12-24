@@ -6,7 +6,7 @@ import { quoteThreadOf } from "../../../lib/salesReference";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import { isUuid } from "../../../lib/uuid";
 import type { QuoteMarginApproval, QuoteMarginInquiryItem, QuoteMarginInquiryRow } from "../interfaces/interfaces";
-import { answerProblem, askProblem, isEscalated, isToldAbout, officeMinutesBetween, withLiveNotifier, type InquiryAnswer } from "../lib/marginInquiry";
+import { answerProblem, askProblem, isToldAbout, officeMinutesBetween, waitsLong, withLiveNotifier, type InquiryAnswer } from "../lib/marginInquiry";
 import { approvalBasisOf, formatMargin, roadMargin } from "../lib/roadMargin";
 import { requireEdit } from "../lib/quoteEdit";
 import { companyDirectory, companyPeople, type People } from "../lib/people";
@@ -86,7 +86,7 @@ export function toInquiryItem(row: QuoteInquiryRecord, people: People, now: Date
     requestedAt: row.requestedAt.toISOString(),
     snapshot: snapshotOf(row),
     notifyName: nameOf(people, waiting.notifyUserId),
-    escalated: row.status === "pending" && isEscalated(waiting, now),
+    escalated: row.status === "pending" && waitsLong(waiting, now),
     waitedOfficeMinutes: officeMinutesBetween(row.requestedAt, row.decidedAt ?? (row.status === "pending" ? now : row.updatedAt)),
     decision: row.decision,
     decidedByName: nameOf(people, row.decidedById, row.decidedByName),
@@ -160,7 +160,9 @@ class MarginInquiryService {
     });
     if (!written || !created) throw notFound();
     const manager = nameOf(people, (created as QuoteInquiryRecord).notifyUserId);
-    await postToChat(actor, ctx, written.quoteNumber, `Asked a manager to approve the margin (${input.reason})${manager ? ` - ${manager} is told` : " - the admins are told"}.`);
+    // Users that could not be read hide the owner's manager: said, so the asker can reach them (OR30-1284).
+    const told = manager ? `${manager} is told` : people.unread ? "the users could not be read, so the admins are told and not the owner's manager" : "the admins are told";
+    await postToChat(actor, ctx, written.quoteNumber, `Asked a manager to approve the margin (${input.reason}) - ${told}.`);
     return toInquiryItem(created, people, at, people.managers);
   }
 

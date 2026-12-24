@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Modal, Form, Input } from "antd";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Table } from "@/components/Table";
 import { PlusOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
@@ -16,7 +17,7 @@ export default function PlatformCompaniesPage() {
   const { user } = useAuth();
   const router = useRouter();
   const toast = useToast();
-  const { companies, isLoading, provisionCompany, isProvisioning } = usePlatformCompanies();
+  const { companies, isLoading, error, reload, provisionCompany, isProvisioning } = usePlatformCompanies();
   const [addOpen, setAddOpen] = useState(false);
   const [form] = Form.useForm();
 
@@ -42,6 +43,14 @@ export default function PlatformCompaniesPage() {
     } catch (err) {
       toast.error(`Failed to create the company: ${apiErrorMessage(err)}`);
     }
+  };
+
+  // Closed without a save, the dialog keeps nothing for the next company - not the password either. It
+  // stays while the save is on its way: a refusal then finds what was typed.
+  const closeAdd = () => {
+    if (isProvisioning) return;
+    form.resetFields();
+    setAddOpen(false);
   };
 
   const columns: ColumnsType<CompanyRow> = [
@@ -73,17 +82,19 @@ export default function PlatformCompaniesPage() {
       <div className={`${CARD} p-2`}>
         <Table<CompanyRow>
           size="small"
+          // On a narrow screen the table scrolls sideways, its titles with it, rather than run out of the card.
+          scroll={{ x: 560 }}
           rowKey="id"
           loading={isLoading}
           dataSource={companies}
           columns={columns}
           pagination={false}
           onRow={(r) => ({ onClick: () => router.push(`/platform/companies/${r.id}`), className: "cursor-pointer" })}
-          locale={{ emptyText: "No companies yet" }}
+          locale={{ emptyText: error ? <LoadFailed what="the companies" error={apiErrorMessage(error)} onRetry={reload} /> : "No companies yet" }}
         />
       </div>
 
-      <Modal open={addOpen} onCancel={() => setAddOpen(false)} onOk={submit} confirmLoading={isProvisioning} title="New Company" okText="Create company" width={520} destroyOnHidden>
+      <Modal open={addOpen} onCancel={closeAdd} onOk={submit} confirmLoading={isProvisioning} title="New Company" okText="Create company" width={520} destroyOnHidden>
         <p className={`${HINT} mb-3 pt-1`}>Creates the company and its first admin. That admin then adds their own users.</p>
         <Form form={form} layout="vertical">
           <div className="grid grid-cols-2 gap-x-4">

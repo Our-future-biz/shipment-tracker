@@ -7,6 +7,7 @@ import { SearchOutlined } from "@ant-design/icons";
 import { LoadFailed } from "@/components/LoadFailed";
 import { PageHeader } from "@/components/PageHeader";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast";
 import { useNoticeboard } from "@/hooks/useNoticeboard";
@@ -43,7 +44,7 @@ export function DashboardView() {
     markRead,
   } = useNoticeboard();
   // The open notice is looked up in the live list, so the dialog follows edits made
-  // elsewhere and closes when the notice is deleted.
+  // elsewhere and closes when the notice leaves the reader's board.
   const [openId, setOpenId] = useState<string | null>(null);
   const openPost = (openId && announcements.find((a) => a.id === openId)) || null;
   // The post dialog gets a new key for every opening, which gives it a fresh form.
@@ -72,11 +73,12 @@ export function DashboardView() {
     router.replace(pathname, { scroll: false });
   }, [noticeParam, hasLoaded, announcements, router, pathname, toast]);
 
-  // Someone deleted the notice the reader has open.
+  // The open notice left the reader's board: someone deleted it, or the reader or the organization
+  // changed and it is no longer addressed to them. The list does not say which.
   useEffect(() => {
     if (!openId || !hasLoaded || openPost) return;
     setOpenId(null);
-    toast.info("This notice has been deleted");
+    toast.info("This notice is no longer on your board: it was deleted, or is no longer addressed to you");
   }, [openId, hasLoaded, openPost, toast]);
 
   // A notice counts as read only once the reader confirms it with the Read button in the detail;
@@ -100,8 +102,8 @@ export function DashboardView() {
     try {
       await deleteAnnouncement(deleteTarget.id);
       toast.success("Notice deleted");
-    } catch {
-      toast.error("Failed to delete the notice");
+    } catch (err) {
+      toast.error(`Failed to delete the notice: ${apiErrorMessage(err)}`);
     } finally {
       deleteRunning.current = false;
       setDeleting(false);

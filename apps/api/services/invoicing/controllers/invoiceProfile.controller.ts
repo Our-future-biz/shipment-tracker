@@ -1,4 +1,4 @@
-import { api } from "encore.dev/api";
+import { api, type Query } from "encore.dev/api";
 import type { Max, MaxLen, Min } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { requireRole } from "../../../lib/rbac";
@@ -48,7 +48,8 @@ interface SaveProfileRequest {
   web: string & MaxLen<800>;
   /** PNG / JPEG data URL (about 300 KB at most) */
   logoData: string & MaxLen<400000>;
-  bankAccounts: BankAccountInput[] & MaxLen<10>;
+  /** The service counts how many there may be (MAX_BANK_ACCOUNTS) and says so. */
+  bankAccounts: BankAccountInput[] & MaxLen<100>;
   defaultDueDays: number & Min<0> & Max<365>;
   footerNote: string & MaxLen<4000>;
 }
@@ -62,15 +63,22 @@ export const invoiceProfileSave = api(
   },
 );
 
+interface ProfileChangesRequest {
+  /** How many changes, the newest first */
+  limit?: Query<number & Min<1> & Max<500>>;
+}
+
 interface ProfileChangesResponse {
   changes: InvoiceProfileChangeItem[];
+  /** Older changes exist than those answered */
+  more: boolean;
 }
 
 /** Who changed the issuer details (the bank accounts above all), when, and what was there before. */
 export const invoiceProfileChanges = api(
   { expose: true, auth: true, method: "GET", path: "/invoicing/profile/changes" },
-  async (): Promise<ProfileChangesResponse> => {
+  async ({ limit }: ProfileChangesRequest): Promise<ProfileChangesResponse> => {
     const actor = requireRole("superadmin", "admin");
-    return { changes: await invoiceProfileService.changes(actor.companyID) };
+    return invoiceProfileService.changes(actor.companyID, limit);
   },
 );

@@ -7,7 +7,6 @@ import { userEmailOf } from "../../../lib/companyUsers";
 import type { Actor } from "../../../lib/rbac";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import { isUuid } from "../../../lib/uuid";
-import { normaliseBankAccount } from "../../../lib/bankAccount";
 import { assertMaxChars } from "../../../lib/textLength";
 import {
   allocationProblem,
@@ -42,7 +41,7 @@ import { amountText } from "../lib/amountText";
 import { bookedEntriesOnce, Camt053Error, parseCamt053, type CamtEntry } from "../lib/camt053";
 import { BY_HAND_DAYS, matchOutgoing, namesIn, prepareDocuments, type HaulierCandidate, type HaulierMatch, type PayableDocument } from "../lib/haulierBankMatch";
 import { round2 } from "../lib/invoiceCalc";
-import { czIbanFromAccount } from "../lib/invoicePdf";
+import { isOwnAccount } from "../lib/issuerAccount";
 import { isOwed, isPrepayment } from "../lib/receivables";
 import { bankStatementRepository as repo, type StatusCount } from "../repositories/bankStatement.repository";
 import { invoiceProfileRepository } from "../repositories/invoiceProfile.repository";
@@ -136,13 +135,6 @@ async function inTurns<T, R>(items: readonly T[], work: (item: T) => R): Promise
     out.push(work(item));
   }
   return out;
-}
-
-/** Whether the statement's account is one of the company's (Settings → Organization); null when it lists none. */
-function ownAccount(account: string, own: readonly { iban: string; accountNumber: string }[]): boolean | null {
-  const plain = (a: string) => normaliseBankAccount(a) ?? a.replace(/\s+/g, "").toUpperCase();
-  const listed = own.flatMap((a) => [a.iban, a.accountNumber, czIbanFromAccount(a.accountNumber) ?? ""]).filter((a) => a.trim());
-  return listed.length ? listed.some((a) => plain(a) === plain(account)) : null;
 }
 
 const returnedEntry = (e: BankStatementEntryRecord) => ({ ...e, amount: Number(e.amount), day: paidDayOf(e) });
@@ -333,7 +325,7 @@ class BankStatementService {
    * A manager reads a CAMT.053 file. Refused: the same file read before ("This statement was read on … by …"), a
    * file that is not a camt.053.001.02–08 statement or not well-formed, a file of several accounts. Only booked
    * entries are kept; money out is kept for the record only; an entry stored before from another file stays as it
-   * is (decided or not). The file itself is not kept. An account that is not the company's own (Settings → Organization)
+   * is (decided or not). The file itself is not kept. An account that is not the company's own (Organization page)
    * is asked about the first time: refused with `unknownAccount` until the manager says it is read all the same.
    */
   async importFile(actor: Actor, input: { fileName: string; contentBase64: string; otherAccount?: boolean }): Promise<BankStatementDetailResponse> {
@@ -428,11 +420,11 @@ class BankStatementService {
     if (earlier) throw APIError.alreadyExists(`This statement was read on ${czDay(businessDay(earlier.createdAt))} by ${earlier.importedBy || "someone"}`);
   }
 
-  /** An account the company does not list, on the first statement of it: the manager says it is read all the same. */
+  /** An account the company does not list (or it lists none), on the first statement of it: the manager says it is read all the same. */
   private async refuseOtherAccount(companyId: string, account: string): Promise<void> {
     const profile = await invoiceProfileRepository.getByCompany(companyId);
-    if (ownAccount(account, profile?.bankAccounts ?? []) !== false || (await repo.accountRead(companyId, account))) return;
-    throw APIError.failedPrecondition(`This statement is of the account ${account}, which is not among your company's accounts in Settings → Organization`).withDetails({ unknownAccount: account });
+    if (isOwnAccount(account, profile?.bankAccounts ?? []) || (await repo.accountRead(companyId, account))) return;
+    throw APIError.failedPrecondition(`This statement is of the account ${account}, which is not among your company's bank accounts on the Organization page`).withDetails({ unknownAccount: account });
   }
 
   // ── Reading ──

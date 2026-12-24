@@ -56,6 +56,7 @@ vi.mock("../../../lib/email", () => ({ emailConfigured: vi.fn(() => false), send
 import { APIError } from "encore.dev/api";
 import { auth, customers, invoicing, sales } from "~encore/clients";
 import { truckingBellRepository } from "../repositories/truckingBell.repository";
+import { consignmentService } from "../services/consignment.service";
 import { transportOrderService } from "../services/transportOrder.service";
 import { publicOrder } from "../services/publicOrder.service";
 import { haulierService } from "../services/haulier.service";
@@ -179,7 +180,7 @@ describe("transport order: the document", () => {
     });
     expect(doc.ourCompany).toEqual({ name: "SSL Forwarding s.r.o.", street: "Na Příkopě 1", postcode: "110 00", city: "Praha 1", country: "CZ", ico: "87654321", dic: "CZ87654321", contact: "+420 222 333 444, ops@ssl.cz" });
     expect(doc.haulier).toMatchObject({ name: "Bravo Trans s.r.o.", ico: "12345678", dic: "CZ12345678", street: "Hlavní 5, Brno, 60200", contact: "Eva Dispečerka, +420 777 1, dispo@bravo.cz" });
-    expect(doc.pickup).toMatchObject({ postcode: "110 00", windowText: "16 Oct 2026, 08:00–12:00", contact: "Jan Novák, +420 777 000 111" });
+    expect(doc.pickup).toMatchObject({ postcode: "110 00", windowText: "16. 10. 2026, 08:00–12:00", contact: "Jan Novák, +420 777 000 111" });
     expect(doc.delivery.avizaceRequired).toBe(true);
     expect(doc.load.adr).toMatchObject({ un: "1203", className: "3", packingGroup: "II" });
     expect(doc.paymentTerms).toContain("45");
@@ -221,18 +222,18 @@ describe("transport order: the document", () => {
     await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
     expect(lastDoc().delivery.windowText).toBe("21 Oct 2026");
     const opened = () => ({ link: store.links.find((l) => !l.revokedAt)!, trip: store.trips[0]!, c: store.consignments[0]! });
-    expect(publicOrder(opened(), false).windowText).toEqual({ pickup: "16 Oct 2026, 08:00–12:00", delivery: "21 Oct 2026" });
+    expect(publicOrder(opened(), false).windowText).toEqual({ pickup: "16. 10. 2026, 08:00–12:00", delivery: "21. 10. 2026" });
     // A "by" time is the delivery window's end, said as the avizace says it.
     store.consignments[0]!.delivery = { ...store.consignments[0]!.delivery, windowTo: "2026-10-21T12:00:00Z" };
     await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
     expect(lastDoc().delivery.windowText).toBe("21 Oct 2026, by 14:00");
-    expect(publicOrder(opened(), false).windowText.delivery).toBe("21 Oct 2026, by 14:00");
+    expect(publicOrder(opened(), false).windowText.delivery).toBe("21. 10. 2026, do / by 14:00");
     // Every level prints its promised day as the unload-by (Owl Council 3, D9: was none but Express fixed date).
     store.consignments[0]!.delivery = { ...store.consignments[0]!.delivery, windowTo: null };
     store.consignments[0]!.serviceLevel = "D2";
     await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
     expect(lastDoc().delivery.windowText).toBe("by 21 Oct 2026");
-    expect(publicOrder(opened(), false).windowText.delivery).toBe("by 21 Oct 2026");
+    expect(publicOrder(opened(), false).windowText.delivery).toBe("do / by 21. 10. 2026");
   });
 
   it("says when to load and unload by on every order: the pick-up day and time, the Express hour, the window agreed with the consignee (R5 · S2)", async () => {
@@ -818,6 +819,309 @@ describe("what an order sent keeps with its copy (Test Council S9)", () => {
     expect(sent.trip.orderCopies[0]).toMatchObject({ kept: false });
     expect((eventsOf("transport_order_sent").at(-1)!.payload as { summary: string }).summary).toContain("its copy could not be kept");
     await expect(transportOrderService.orderCopy(user, trip.id, sent.trip.orderCopies[0]!.id)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  describe("the haulier's own copy (OR30-1210, OR30-1224)", () => {
+    const as = { userID: "", companyID: COMPANY, role: "user" };
+    const FILED = Buffer.from("%PDF as sent");
+    const renamed = () => vi.mocked(invoicing.invoiceProfileGet).mockResolvedValue({ profile: { companyName: "New Name a.s.", street: "Nová 9", city: "Brno", postalCode: "60200", country: "CZ", ico: "11111111", dic: "", email: "", phone: "" } } as never);
+    const copyOf = () => transportOrderService.haulierCopy(store.trips[0]!, as, "the haulier (link)", "LINK");
+
+    it("is the order as it was sent, whatever our company is called since", async () => {
+      const { truckingDocumentBucket } = await import("../storage/documentBucket");
+      const { trip } = await planned();
+      await send(trip.id, { pickupPin: PIN });
+      // Filed without the PIN, saying who gives it.
+      expect(lastDoc()).toMatchObject({ pickupPin: null, pinAsGiven: true, podLink: null });
+      renamed();
+      vi.mocked(buildTransportOrderPdf).mockClear();
+      vi.mocked(truckingDocumentBucket.download).mockResolvedValueOnce(FILED);
+      const file = await copyOf();
+      expect(Buffer.from(file.fileBase64, "base64").toString()).toBe("%PDF as sent");
+      expect(file.fileName).toBe("LCZ2026000007.pdf");
+      expect(truckingDocumentBucket.download).toHaveBeenLastCalledWith(store.trips[0]!.orderCopies![0]!.storageKey);
+      expect(buildTransportOrderPdf).not.toHaveBeenCalled();
+      // Still in the trip's history.
+      expect(eventsOf("transport_order_printed").at(-1)!.payload).toMatchObject({ facts: { via: "LINK", asSent: true } });
+    });
+
+    it("is made again with our company as sent when the filed copy can't be read", async () => {
+      const { truckingDocumentBucket } = await import("../storage/documentBucket");
+      const { trip } = await planned();
+      await send(trip.id);
+      renamed();
+      vi.mocked(truckingDocumentBucket.download).mockRejectedValueOnce(new Error("bucket unavailable"));
+      await copyOf();
+      expect(lastDoc()).toMatchObject({ ourCompany: { name: "SSL Forwarding s.r.o.", ico: "87654321" }, pinAsGiven: true, language: "both" });
+    });
+
+    it("never brings back the stop contacts once they are no longer shown (C9)", async () => {
+      const { truckingDocumentBucket } = await import("../storage/documentBucket");
+      const { trip, c } = await planned();
+      await send(trip.id);
+      renamed();
+      vi.mocked(truckingDocumentBucket.download).mockClear();
+      Object.assign(store.consignments.find((x) => x.id === c.id)!, { deliveredAt: new Date("2026-09-20T10:00:00Z") });
+      await copyOf();
+      expect(truckingDocumentBucket.download).not.toHaveBeenCalled();
+      expect(lastDoc()).toMatchObject({ pickup: { contact: "" }, delivery: { contact: "" }, ourCompany: { name: "SSL Forwarding s.r.o." } });
+    });
+
+    // What the filed copy is read as, when it is read at all.
+    const download = async () => {
+      const { truckingDocumentBucket } = await import("../storage/documentBucket");
+      vi.mocked(truckingDocumentBucket.download).mockResolvedValueOnce(FILED);
+      vi.mocked(buildTransportOrderPdf).mockClear();
+      const file = await copyOf();
+      const asSent = Buffer.from(file.fileBase64, "base64").toString() === "%PDF as sent";
+      // Read or not, the answer waits for no other test.
+      vi.mocked(truckingDocumentBucket.download).mockReset();
+      expect(vi.mocked(buildTransportOrderPdf).mock.calls.length).toBe(asSent ? 0 : 1);
+      return asSent ? "as sent" : "made again";
+    };
+    const cargo = (id: string) => store.consignments.find((x) => x.id === id)!;
+
+    it("is made again once the goods go back to the sender: its page says so, with no word of a change", async () => {
+      const { trip, c } = await planned();
+      await send(trip.id);
+      Object.assign(store.trips[0]!, { confirmedAt: new Date("2026-10-15T09:00:00Z") });
+      Object.assign(cargo(c.id), { pickedUpAt: new Date("2026-10-15T09:30:00Z") });
+      expect(await download()).toBe("as sent");
+      vi.spyOn(consignmentService, "get").mockResolvedValueOnce({} as never);
+      await consignmentService.returnToSender(user, c.id, "refused by the consignee");
+      expect(store.trips[0]).toMatchObject({ orderChangedAt: expect.any(Date), confirmedAt: expect.any(Date) });
+      expect(await download()).toBe("made again");
+      expect(lastDoc().delivery.name).toBe(cargo(c.id).delivery.name);
+      // The same for an order whose copy does not say what it lists.
+      delete store.trips[0]!.orderCopies![0]!.says;
+      expect(await download()).toBe("made again");
+    });
+
+    it("is made again when a stop changed after the pick-up, which marks no change of the order", async () => {
+      const { trip, c } = await planned();
+      await send(trip.id);
+      Object.assign(store.trips[0]!, { confirmedAt: new Date("2026-10-15T09:00:00Z") });
+      Object.assign(cargo(c.id), { pickedUpAt: new Date("2026-10-15T09:30:00Z"), delivery: { ...cargo(c.id).delivery, street: "Jiná 7" } });
+      expect(await download()).toBe("made again");
+      expect(lastDoc().delivery.street).toBe("Jiná 7");
+    });
+
+    it("stays the order it was sent while a change waits to be sent: its page says the order changed", async () => {
+      const { trip, c } = await planned();
+      await send(trip.id);
+      Object.assign(cargo(c.id), { delivery: { ...cargo(c.id).delivery, street: "Jiná 7" } });
+      Object.assign(store.trips[0]!, { orderChangedAt: new Date(), orderChanges: ["unloading place"] });
+      expect(await download()).toBe("as sent");
+    });
+
+    it("is not made again for the truck and driver the haulier gave at its Confirm, nor for a goods value", async () => {
+      const { trip, c } = await planned();
+      // The order names no truck: the haulier gives it.
+      Object.assign(store.trips[0]!, { tractorPlate: "", trailerPlate: "", driverName: "", driverPhone: "" });
+      await send(trip.id);
+      Object.assign(store.trips[0]!, { confirmedAt: new Date(), tractorPlate: "1AB2345", driverName: "Petr Nový" });
+      Object.assign(cargo(c.id), { load: { ...cargo(c.id).load, goodsValue: 999 } });
+      expect(await download()).toBe("as sent");
+    });
+
+    it("is made again when it named a truck or driver, and that is another one now", async () => {
+      const { trip } = await planned();
+      Object.assign(store.trips[0]!, { tractorPlate: "2AA1111", driverName: "Petr Starý" });
+      await send(trip.id);
+      expect(await download()).toBe("as sent");
+      // The haulier confirms with another truck, or we change it: its page shows the new one.
+      Object.assign(store.trips[0]!, { confirmedAt: new Date(), tractorPlate: "1AB2345", driverName: "Petr Nový" });
+      expect(await download()).toBe("made again");
+      expect(lastDoc()).toMatchObject({ plates: "1AB2345", driver: expect.stringContaining("Petr Nový") });
+    });
+
+    it("is made again, saying who gives the PIN, when it was filed before copies said so", async () => {
+      const { trip } = await planned();
+      await send(trip.id, { pickupPin: PIN });
+      const { ourCompany: _printed, says: _says, ...before } = store.trips[0]!.orderCopies![0]!;
+      store.trips[0]!.orderCopies = [before];
+      expect(await download()).toBe("made again");
+      expect(lastDoc()).toMatchObject({ pickupPin: null, pinAsGiven: true });
+      // Without a PIN too: such a copy does not say what it lists, and a stop may have changed since.
+      store.trips[0]!.pinPrinted = false;
+      expect(await download()).toBe("made again");
+    });
+
+    it("carries the carrier conditions its page asks to accept, then those the haulier accepted", async () => {
+      const { settingsService } = await import("../services/settings.service");
+      const base = await settingsService.get(COMPANY);
+      const conditions = (version: number) =>
+        vi.mocked(settingsService.get).mockResolvedValue({ ...base, carrierConditions: { text: `${version}. The carrier…`, version, savedAt: null, savedBy: "" } });
+      try {
+        conditions(1);
+        const { trip } = await planned();
+        await send(trip.id);
+        expect(await download()).toBe("as sent");
+        // Saved anew before the haulier answered: its page asks for version 2.
+        conditions(2);
+        expect(await download()).toBe("made again");
+        expect(lastDoc().conditions).toMatchObject({ version: 2 });
+        // Version 2 accepted on the page, though the copy was filed with version 1.
+        Object.assign(store.trips[0]!, { confirmedAt: new Date(), confirmedVia: "LINK", conditionsAccepted: { version: 2, at: "", by: "Petr" } });
+        expect(await download()).toBe("made again");
+        expect(lastDoc().conditions).toMatchObject({ version: 2 });
+        // Our conditions saved anew since: the order names the version accepted, not one the haulier never saw.
+        conditions(3);
+        expect(await download()).toBe("made again");
+        expect(lastDoc().terms[0]).toContain("(version 2), which the carrier accepted by confirming the order.");
+        expect(lastDoc().conditions).toBeNull();
+        // Version 1 accepted, or the order confirmed to us by phone: the order as it was sent, whatever is saved since.
+        store.trips[0]!.conditionsAccepted = { version: 1, at: "", by: "Petr" };
+        expect(await download()).toBe("as sent");
+        Object.assign(store.trips[0]!, { confirmedVia: "USER", conditionsAccepted: null });
+        expect(await download()).toBe("as sent");
+        // Sent before copies kept what they say, and confirmed on the link when we had no conditions yet: the SSL terms.
+        const { says: _says, conditions: _version, ...before } = store.trips[0]!.orderCopies![0]!;
+        Object.assign(store.trips[0]!, { orderCopies: [before], confirmedVia: "LINK" });
+        expect(await download()).toBe("made again");
+        expect(lastDoc()).toMatchObject({ conditions: null, terms: expect.arrayContaining([expect.stringContaining("Association of Forwarding and Logistics")]) });
+      } finally {
+        vi.mocked(settingsService.get).mockResolvedValue(base);
+      }
+    });
+
+    describe("the conditions of an order the haulier has", () => {
+      const SSL = "Association of Forwarding and Logistics";
+      const firstTerm = () => lastDoc().terms[0]!;
+      const store0 = () => store.trips[0]!;
+      let base: Awaited<ReturnType<(typeof import("../services/settings.service"))["settingsService"]["get"]>>;
+      const settings = async () => (await import("../services/settings.service")).settingsService;
+      /** Our conditions as saved at a time; an empty text takes them away. */
+      const saved = async (version: number, savedAt: string, text = `${version}. The carrier…`) =>
+        vi.mocked((await settings()).get).mockResolvedValue({ ...base, carrierConditions: { text, version, savedAt, savedBy: "" } });
+      beforeEach(async () => {
+        base = await (await settings()).get(COMPANY);
+      });
+      afterEach(async () => {
+        vi.mocked((await settings()).get).mockResolvedValue(base);
+      });
+      const confirmed = (via: "LINK" | "USER", over: object = {}) => Object.assign(store0(), { confirmedAt: new Date(Date.now() + 1000), confirmedVia: via, conditionsAccepted: null, ...over });
+
+      it("are the SSL terms when the Confirm asked to accept none: ours were taken away after the send", async () => {
+        await saved(1, "2026-01-01T00:00:00Z");
+        const { trip } = await planned();
+        await send(trip.id);
+        await saved(2, "2026-02-01T00:00:00Z", "");
+        expect(await download()).toBe("made again");
+        expect(firstTerm()).toContain(SSL);
+        confirmed("LINK");
+        expect(await download()).toBe("made again");
+        expect(firstTerm()).toContain(SSL);
+      });
+
+      it("are never called accepted when a user recorded the Confirm: they were printed on the order", async () => {
+        await saved(1, "2026-01-01T00:00:00Z");
+        const { trip } = await planned();
+        await send(trip.id);
+        confirmed("USER", { tractorPlate: "9ZZ9999" });
+        await saved(2, "2026-02-01T00:00:00Z");
+        expect(await download()).toBe("made again");
+        expect(firstTerm()).toContain("This order is governed by our carrier conditions (version 1), which were printed on the order sent to the carrier.");
+        expect(lastDoc().conditions).toBeNull();
+      });
+
+      it("are those of the order it confirmed by phone, not of the one sent again after", async () => {
+        await saved(1, "2026-01-01T00:00:00Z");
+        const { trip } = await planned();
+        await send(trip.id);
+        const [first] = store0().orderCopies!;
+        await saved(2, "2026-02-01T00:00:00Z");
+        await send(trip.id);
+        const second = store0().orderCopies!.at(-1)!;
+        store0().orderCopies = [{ ...first!, at: "2026-10-01T08:00:00.000Z" }, { ...second, at: "2026-10-03T08:00:00.000Z" }];
+        confirmed("USER", { confirmedAt: new Date("2026-10-02T08:00:00Z") });
+        expect(await download()).toBe("made again");
+        expect(firstTerm()).toContain("(version 1), which were printed");
+        // Confirmed after it was sent again.
+        confirmed("USER", { confirmedAt: new Date("2026-10-04T08:00:00Z") });
+        expect(await download()).toBe("as sent");
+      });
+
+      it("are worked out for an order sent before copies kept the version, or said to be those of the order sent", async () => {
+        const { trip } = await planned();
+        await send(trip.id);
+        const { conditions: _version, ...before } = store0().orderCopies![0]!;
+        store0().orderCopies = [{ ...before, at: "2026-10-01T08:00:00.000Z" }];
+        confirmed("USER", { confirmedAt: new Date("2026-10-02T08:00:00Z") });
+        // Saved before that order: it printed them.
+        await saved(3, "2026-09-01T00:00:00.000Z");
+        expect(await download()).toBe("made again");
+        expect(lastDoc().conditions).toMatchObject({ version: 3 });
+        // Our first ones, saved after it: it printed the SSL terms.
+        await saved(1, "2026-11-01T00:00:00.000Z");
+        expect(await download()).toBe("made again");
+        expect(firstTerm()).toContain(SSL);
+        // Later ones, saved after it: which it printed is not known any more.
+        await saved(4, "2026-11-01T00:00:00.000Z");
+        expect(await download()).toBe("made again");
+        expect(firstTerm()).toContain("This order is governed by the terms printed on the order sent to the carrier.");
+        expect(lastDoc().conditions).toBeNull();
+      });
+    });
+
+    it("is made again once the page says no word of a change not sent: the order rejected, or its goods delivered", async () => {
+      const { trip, c } = await planned();
+      await send(trip.id);
+      Object.assign(cargo(c.id), { delivery: { ...cargo(c.id).delivery, street: "Jiná 7" } });
+      Object.assign(store.trips[0]!, { orderChangedAt: new Date(), orderChanges: ["unloading place"] });
+      expect(await download()).toBe("as sent");
+      Object.assign(store.trips[0]!, { rejectedAt: new Date() });
+      expect(await download()).toBe("made again");
+      expect(lastDoc().delivery.street).toBe("Jiná 7");
+      Object.assign(store.trips[0]!, { rejectedAt: null });
+      Object.assign(cargo(c.id), { deliveredAt: new Date() });
+      expect(await download()).toBe("made again");
+      expect(lastDoc().delivery.street).toBe("Jiná 7");
+    });
+
+    it("keeps the days of payment it was sent with when it is made again", async () => {
+      const withDays = (paymentDays: number) => vi.mocked(haulierService.get).mockResolvedValue(haulier({ profile: { ...haulier().profile, paymentDays } as never }));
+      withDays(45);
+      const { trip } = await planned();
+      await send(trip.id);
+      withDays(90);
+      expect(await download()).toBe("as sent");
+      Object.assign(store.trips[0]!, { confirmedAt: new Date(), tractorPlate: "9ZZ9999" });
+      expect(await download()).toBe("made again");
+      expect(lastDoc().paymentTerms).toContain("45 days");
+      // Sent before copies kept them: as the haulier's profile says now.
+      delete store.trips[0]!.orderCopies![0]!.paymentDays;
+      expect(await download()).toBe("made again");
+      expect(lastDoc().paymentTerms).toContain("90 days");
+    });
+
+    it("is made again, saying who gives the PIN, when one is printed after the order was sent without it", async () => {
+      const { trip } = await planned();
+      await send(trip.id);
+      expect(await download()).toBe("as sent");
+      await transportOrderService.pdf(user, trip.id, { pickupPin: PIN, language: "cs" });
+      expect(await download()).toBe("made again");
+      expect(lastDoc()).toMatchObject({ pickupPin: null, pinAsGiven: true });
+    });
+
+    it("names us once our details can be read, when the order was sent without them", async () => {
+      vi.mocked(invoicing.invoiceProfileGet).mockRejectedValueOnce(new Error("invoicing unavailable"));
+      const { trip } = await planned();
+      await send(trip.id);
+      expect(store.trips[0]!.orderCopies![0]!.ourCompany!.name).toBe("");
+      renamed();
+      expect(await download()).toBe("made again");
+      expect(lastDoc().ourCompany.name).toBe("New Name a.s.");
+    });
+
+    it("of an order sent before copies were kept is made from today's details, as before", async () => {
+      const { trip } = await planned();
+      await send(trip.id);
+      Object.assign(store.trips[0]!, { orderCopies: [] });
+      renamed();
+      await copyOf();
+      expect(lastDoc().ourCompany.name).toBe("New Name a.s.");
+    });
   });
 
   it("Record as sent again keeps the earlier links unless told the earlier one went to the wrong person (S9-Q4)", async () => {

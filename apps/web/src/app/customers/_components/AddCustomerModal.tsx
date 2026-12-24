@@ -8,7 +8,8 @@ import { CheckCircleFilled, InfoCircleOutlined, SearchOutlined } from "@ant-desi
 import { useDebounced } from "@/hooks/useDebounced";
 import { api, ErrCode, isAPIError } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
-import { COUNTRY_OPTIONS } from "@/components/countryOptions";
+import { SearchSelect } from "@/components/SearchSelect";
+import { COUNTRY_OPTIONS, COUNTRY_SEARCH } from "@/components/countryOptions";
 import { useToast } from "@/lib/toast";
 import { ContactPhoneInput, phoneRules } from "../[id]/_components/ContactPhoneInput";
 import { CustomerInfoRow } from "../[id]/_components/CustomerInfoRow";
@@ -342,10 +343,9 @@ export function AddCustomerModal({
           htmlFor="add-customer-country"
           className="!mb-3"
         >
-          <Select
+          <SearchSelect
             id="add-customer-country"
-            showSearch
-            optionFilterProp="search"
+            {...COUNTRY_SEARCH}
             value={country}
             options={COUNTRY_OPTIONS}
             disabled={isCreating}

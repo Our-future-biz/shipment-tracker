@@ -17,9 +17,21 @@ function readLogo(dataUrl: string): { type: "image/png" | "image/jpeg"; bytes: U
   return { type, bytes: new Uint8Array(buffer) };
 }
 
-/** A JPEG ends with its end marker; one cut off on the way does not. */
+/**
+ * A JPEG ends with its end marker; one cut off on the way does not. Read part by part: a photo's own thumbnail, held
+ * in one of the parts, has an end marker too.
+ */
 const jpegIsWhole = (b: Uint8Array): boolean => {
-  for (let i = b.length - 2; i > 1; i--) if (b[i] === 0xff && b[i + 1] === 0xd9) return true;
+  let i = 2;
+  while (i + 1 < b.length) {
+    const marker = b[i + 1]!;
+    // The picture's data between two markers, and fill bytes before one.
+    if (b[i] !== 0xff || marker === 0xff) i += 1;
+    else if (marker === 0xd9) return true;
+    // Markers without content: an escaped 0xff of the picture, TEM, the restarts, the start of the picture.
+    else if (marker <= 0x01 || (marker >= 0xd0 && marker <= 0xd8)) i += 2;
+    else i += 2 + (((b[i + 2] ?? 0) << 8) | (b[i + 3] ?? 0));
+  }
   return false;
 };
 

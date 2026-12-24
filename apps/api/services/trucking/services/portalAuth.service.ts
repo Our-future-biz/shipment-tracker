@@ -1,7 +1,7 @@
 import { hash, verify } from "@node-rs/argon2";
 import log from "encore.dev/log";
 import { APIError } from "encore.dev/api";
-import { auth, customers } from "~encore/clients";
+import { customers } from "~encore/clients";
 import { db, inTx } from "../db/db";
 import { portalRepository } from "../repositories/portal.repository";
 import { haulierRepository } from "../repositories/haulier.repository";
@@ -26,7 +26,7 @@ import { throttleKey,
   slidExpiry,
   TOO_MANY_ATTEMPTS,
 } from "../lib/portalRules";
-import { ourCompany } from "./transportOrder.service";
+import { ourNameFor } from "./ourName";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 
 // The haulier portal's own login, separate from the app's: e-mail + password (argon2id, the
@@ -223,7 +223,7 @@ class PortalAuthService {
   /** The portal user, their haulier and our company as printed (names only; "" when not readable). */
   async me(u: PortalUserRecord): Promise<PortalMe> {
     const authData = await actingFor(u);
-    const [haulierName, our] = await Promise.all([
+    const [haulierName, ourName] = await Promise.all([
       customers
         ._internalHaulierList({ ids: [u.haulierCustomerId] }, { authData })
         .then((r) => r.hauliers.find((h) => h.id === u.haulierCustomerId)?.companyName ?? "")
@@ -231,15 +231,9 @@ class PortalAuthService {
           log.warn(err, "trucking portal: haulier name not read");
           return "";
         }),
-      ourCompany(authData),
+      // A company with no invoicing or quotation details yet still shows its registered name.
+      ourNameFor(authData),
     ]);
-    // A company with no invoicing or quotation details yet still shows its registered name.
-    const ourName =
-      our.name ||
-      (await auth._internalCompanyName({ authData }).then((r) => r.name).catch((err: unknown) => {
-        log.warn(err, "trucking portal: company name not read");
-        return "";
-      }));
     return { userName: u.name, email: u.email, haulierName, ourCompany: ourName };
   }
 

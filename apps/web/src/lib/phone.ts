@@ -38,7 +38,8 @@ export function limitCzechDigits(digits: string): string {
 
 /**
  * A free-typed phone number cut so a +420 / 00420 number has at most 9 digits after the code:
- * typing a 10th digit does nothing. Other numbers are returned as typed.
+ * a 10th digit typed at the end does nothing, one typed into the middle pushes the last one out. Other numbers are
+ * returned as typed.
  */
 export function limitCzechPhone(value: string): string {
   const prefix = /^\s*(?:\+|00)\s*4\s*2\s*0/.exec(value);

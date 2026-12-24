@@ -11,6 +11,7 @@ export interface StatementLine {
   deliveredAt: string;
   consignmentRef: string;
   jobNumber: string;
+  /** By its name in Trucking Settings, not its code. */
   serviceLevel: string | null;
   chargeableKg: number | null;
   kind: string;
@@ -30,7 +31,7 @@ export interface InternalStatementDoc {
 
 const LANG = "both" as const;
 const L = (key: LabelKey) => label(LANG, key);
-const WIDTHS = { delivered: 62, ref: 84, job: 66, level: 44, kg: 50, amount: 76 };
+const WIDTHS = { delivered: 62, ref: 84, job: 66, level: 58, kg: 50, amount: 76 };
 
 export async function buildInternalStatementPdf(doc: InternalStatementDoc): Promise<Uint8Array> {
   const title = titleLines(LANG, "internalStatement");
@@ -120,7 +121,7 @@ export async function buildInternalMonthWorkbook(month: string, status: string, 
       { header: "Delivered", width: 12 },
       { header: "Consignment", width: 16 },
       { header: "Job", width: 14 },
-      { header: "Service level", width: 12 },
+      { header: "Service level", width: 18 },
       { header: "Chargeable kg", width: 14 },
       { header: "Kind", width: 12 },
       { header: "Description", width: 50 },

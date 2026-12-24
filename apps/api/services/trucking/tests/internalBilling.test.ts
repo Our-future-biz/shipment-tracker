@@ -514,6 +514,9 @@ describe("month close", () => {
     await wb.xlsx.load(Buffer.from(file.fileBase64, "base64") as never);
     expect(wb.worksheets.map((w) => w.name)).toEqual(["Summary", "Air Department", "Ocean Department"]);
     expect(wb.getWorksheet("Summary")!.getRow(2).values).toEqual([undefined, "Air Department", 1, 7000, "ICZ20260001"]);
+    // The service level by its name in Trucking Settings, not its code.
+    const head = wb.getWorksheet("Air Department")!.getRow(1).values as string[];
+    expect(wb.getWorksheet("Air Department")!.getRow(2).getCell(head.indexOf("Service level")).value).toBe("+1 working day");
     await expect(internalMonthService.exportMonth(user, "2026-13")).rejects.toMatchObject({ code: "invalid_argument" });
   });
 });

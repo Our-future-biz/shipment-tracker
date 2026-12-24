@@ -17,6 +17,8 @@ interface ConfirmModalProps {
   cancelLabel?: string;
   danger?: boolean;
   loading?: boolean;
+  /** Greys the second button while onClose does nothing: what was confirmed runs and can't be stopped. */
+  cancelDisabled?: boolean;
   /** Asked for with the confirmation (a date), under the description. */
   children?: React.ReactNode;
   /** Wider than the usual 380px, for a title that should stay on one line. */
@@ -34,6 +36,7 @@ export function ConfirmModal({
   cancelLabel = "Cancel",
   danger = false,
   loading = false,
+  cancelDisabled = false,
   width = 380,
   children,
 }: ConfirmModalProps) {
@@ -64,6 +67,7 @@ export function ConfirmModal({
       </div>
       <div className="flex justify-end gap-2 mt-5">
         <Button
+          disabled={cancelDisabled}
           onClick={() => {
             swallowSecondClick();
             onClose();

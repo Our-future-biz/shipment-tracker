@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { BackLink } from "@/components/BackLink";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { usePlatformCompanies, usePlatformCompanyUsers } from "@/hooks/useUserAdmin";
-import { useDepartments, useBranches } from "@/hooks/useOrgUnits";
+import { useUserOrgUnits } from "@/hooks/useUserOrgUnits";
 import { PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { UsersManager } from "../../../settings/_components/UsersManager";
 
@@ -16,8 +16,7 @@ export default function PlatformCompanyUsersPage() {
   // Departments and branches are read for the company the superadmin works as (their own, or the
   // one chosen in the company switcher), so they can be assigned only on that company's users.
   const isOwnCompany = companyId === (workingCompany?.id ?? user?.companyId);
-  const { departments } = useDepartments();
-  const { branches } = useBranches();
+  const orgUnits = useUserOrgUnits();
 
   if (user?.role !== "superadmin") {
     return <div className="p-6 text-sm text-slate-500">This area is restricted to platform administrators.</div>;
@@ -33,10 +32,12 @@ export default function PlatformCompanyUsersPage() {
       <UsersManager
         users={cu.users}
         isLoading={cu.isLoading}
+        loadError={cu.error}
+        onReload={cu.reload}
         allowedRoles={["admin", "manager", "user", "warehouse"]}
         currentUserId={user?.id ?? ""}
         currentUserRole={user?.role ?? ""}
-        orgUnits={isOwnCompany ? { departments, branches } : undefined}
+        orgUnits={isOwnCompany ? orgUnits : undefined}
         createUser={cu.createUser}
         updateUser={cu.updateUser}
         deleteUser={cu.deleteUser}

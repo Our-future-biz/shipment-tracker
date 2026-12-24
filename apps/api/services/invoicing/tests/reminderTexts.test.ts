@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bankText, daysText, reminderText, statementMailText, type ReminderFacts, type ReminderLevel } from "../lib/reminderTexts";
+import { bankText, daysText, mailIssuerOf, reminderText, statementMailText, type ReminderFacts, type ReminderLevel } from "../lib/reminderTexts";
 import { addDays } from "../../../lib/businessDate";
 import { isReminderDay, reminderDue, reminderDueDay, reminderKey, reminderOverdueDays, type ReminderCandidate } from "../lib/reminderRules";
 
@@ -57,13 +57,26 @@ describe("reminderText", () => {
     expect(reminderText(3, "cs", facts).body).toMatch(/předána k vymáhání/);
   });
 
-  it("says the invoice is attached only when it is, and falls back to the account on the invoice", () => {
+  it("says the invoice is attached only when it is", () => {
     const bare = { ...facts, invoiceAttached: false, bank: null };
     expect(reminderText(1, "en", facts).body).toContain("The invoice is attached.");
     expect(reminderText(1, "en", bare).body).not.toContain("attached");
     expect(reminderText(1, "cs", bare).body).not.toContain("přikládáme");
-    expect(reminderText(1, "en", bare).body).toContain("the account stated on the invoice");
-    expect(reminderText(1, "cs", bare).body).toContain("účet uvedený na faktuře");
+  });
+
+  it("of an invoice with no bank account never points to one on it, and says how to get it", () => {
+    for (const level of LEVELS) {
+      const en = reminderText(level, "en", { ...facts, bank: null }).body;
+      expect(en).toContain("with the payment reference 00000028. The invoice states no bank account: please reply");
+      expect(en).not.toMatch(/ to (with|,)|account stated/);
+      const cs = reminderText(level, "cs", { ...facts, bank: null }).body;
+      expect(cs).toContain("s variabilním symbolem 00000028. Na faktuře není uveden bankovní účet");
+      expect(cs).not.toMatch(/ na s /);
+    }
+    const mail = { currency: "USD", asAt: "2026-11-18", invoices: 2, leftToPay: 100, overdue: 0, issuer: "X", bank: null };
+    expect(statementMailText("en", mail).body).toContain("If an invoice states no account, please ask us for it.");
+    expect(statementMailText("cs", mail).body).toContain("Není-li na faktuře účet uveden");
+    expect(statementMailText("en", { ...mail, bank: facts.bank }).body).not.toContain("states no account");
   });
 });
 
@@ -77,6 +90,27 @@ describe("what a reminder never claims (194, 195, 233)", () => {
         expect(reminderText(level, language, { ...facts, remindedBefore: false }).body).not.toMatch(said);
       }
     }
+  });
+});
+
+describe("mailIssuerOf: the account to pay to", () => {
+  const GOOD = { currency: "EUR", bankName: "SLSP", accountNumber: "", iban: "SK9709000000001110000006", swift: "" };
+  const profile = (account: Partial<typeof GOOD>) => ({ companyName: "Our s.r.o.", bankAccounts: [{ currency: "EUR", bankName: "Bank", accountNumber: "", iban: "", swift: "", ...account }] }) as never;
+  const invoice = (bankAccount: typeof GOOD | null) => ({ supplier: { bankAccount } }) as never;
+  const ibanOf = (p: never, i: never) => mailIssuerOf(p, "EUR", i).bank?.iban;
+
+  it("is our account of today, else the invoice's", () => {
+    expect(ibanOf(profile({ iban: "DE89370400440532013000" }), invoice(GOOD))).toBe("DE89370400440532013000");
+    expect(mailIssuerOf(profile({ currency: "CZK" }), "EUR", invoice(GOOD)).bank?.iban).toBe(GOOD.iban);
+  });
+
+  it("is the invoice's good one where ours, saved before it was checked, is empty or wrong", () => {
+    expect(ibanOf(profile({}), invoice(GOOD))).toBe(GOOD.iban);
+    expect(ibanOf(profile({ iban: "DE89370400440532013001" }), invoice(GOOD))).toBe(GOOD.iban);
+  });
+
+  it("is none where neither states one", () => {
+    expect(mailIssuerOf(profile({}), "EUR", invoice(null)).bank).toBeNull();
   });
 });
 

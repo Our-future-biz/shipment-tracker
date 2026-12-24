@@ -125,6 +125,7 @@ export const COUNTRIES: { code: string; name: string }[] = [
   { code: "LA", name: "Lao People’s Democratic Republic" },
   { code: "LV", name: "Latvia" },
   { code: "LB", name: "Lebanon" },
+  { code: "LS", name: "Lesotho" },
   { code: "LR", name: "Liberia" },
   { code: "LY", name: "Libya" },
   { code: "LI", name: "Liechtenstein" },

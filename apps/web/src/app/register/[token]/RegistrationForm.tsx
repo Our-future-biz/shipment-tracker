@@ -8,7 +8,8 @@ import { CheckCircleFilled, SearchOutlined } from "@ant-design/icons";
 import { useDebounced } from "@/hooks/useDebounced";
 import { apiErrorMessage, isNotFound, publicApi } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
-import { COUNTRY_OPTIONS } from "@/components/countryOptions";
+import { SearchSelect } from "@/components/SearchSelect";
+import { COUNTRY_OPTIONS, COUNTRY_SEARCH } from "@/components/countryOptions";
 import { CONTACT_ROLES } from "@/app/customers/_lib/constants";
 import { ICO_LENGTH, lookupFieldOf, lookupStepOf, MIN_NAME_LENGTH, nameSearchHelpOf } from "@/app/customers/_lib/companyLookup";
 import { ContactPhoneInput, phoneRules } from "@/app/customers/[id]/_components/ContactPhoneInput";
@@ -236,10 +237,9 @@ function Filling({ token, terms, onDone }: { token: string; terms: interfaces.Pu
       <section className={`${CARD} px-6 py-5`}>
         <Form layout="vertical" requiredMark={false}>
           <Form.Item label={<Label>Country</Label>} htmlFor="registration-country" className="!mb-3">
-            <Select
+            <SearchSelect
               id="registration-country"
-              showSearch
-              optionFilterProp="search"
+              {...COUNTRY_SEARCH}
               value={country}
               options={COUNTRY_OPTIONS}
               disabled={submitting}

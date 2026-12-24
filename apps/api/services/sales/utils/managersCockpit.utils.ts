@@ -165,7 +165,7 @@ export function quoteSignals(q: SalesManagersQuoteFact, today: string, now: Date
     if (parts.length) out.push(urgent(6, parts.join(" · ")));
   }
 
-  // A rep's question to a manager: urgent once the admins are told too (4 office hours, or the
+  // A rep's question to a manager: urgent once it waits long (4 office hours, or the
   // customer's moment close), and when the quote got worse than what was asked about.
   const mi = q.marginInquiry;
   if (mi) {

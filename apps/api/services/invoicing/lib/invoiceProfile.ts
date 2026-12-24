@@ -1,6 +1,6 @@
-import { normaliseBankAccount } from "../../../lib/bankAccount";
 import { COUNTRIES } from "../../../lib/geo/countries";
 import type { BankAccount, InvoiceProfileChange } from "../schemas/invoiceProfile.schema";
+import { accountErrors, accountWarnings, normaliseAccount } from "./issuerAccount";
 
 /**
  * Validation of the issuer details printed on invoices. Pure functions, so they are
@@ -29,6 +29,8 @@ export interface InvoiceProfileInput {
 /** Logo stored in the database as a data URL - keep it small. */
 export const MAX_LOGO_CHARS = 400_000;
 
+export const MAX_BANK_ACCOUNTS = 10;
+
 /** Czech IČO: 8 digits, the last one is a mod-11 check digit. */
 export function icoError(ico: string): string | null {
   if (!/^\d{8}$/.test(ico)) return "IČO must have 8 digits";
@@ -41,49 +43,50 @@ export function icoError(ico: string): string | null {
 /** DIČ: country prefix + number, e.g. CZ12345678; Czech ones have 8-10 digits. */
 export function dicError(dic: string): string | null {
   if (dic.startsWith("CZ")) return /^CZ\d{8,10}$/.test(dic) ? null : "Czech DIČ is CZ followed by 8-10 digits";
-  return /^[A-Z]{2}[0-9A-Z]{2,13}$/.test(dic) ? null : "DIČ must start with a 2-letter country code";
+  if (!/^[A-Z]{2}/.test(dic)) return "DIČ must start with a 2-letter country code";
+  return /^[A-Z]{2}[0-9A-Z]{2,13}$/.test(dic) ? null : `DIČ must have 2 to 13 letters or digits after ${dic.slice(0, 2)}, without dots or other signs`;
 }
 
-/** IBAN: country code, check digits, mod-97 check (ISO 13616). */
-export function ibanError(iban: string): string | null {
-  const s = iban.replace(/\s/g, "").toUpperCase();
-  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(s)) return "IBAN format is not valid";
-  const rearranged = s.slice(4) + s.slice(0, 4);
-  const numeric = rearranged.replace(/[A-Z]/g, (c) => String(c.charCodeAt(0) - 55));
-  let rest = 0;
-  for (const ch of numeric) rest = (rest * 10 + Number(ch)) % 97;
-  return rest === 1 ? null : "IBAN check digits do not match";
-}
+/** How the numbers after the prefix look in the EU countries' DIČ, and the same in words. */
+const digits = (n: number): [RegExp, string] => [new RegExp(`^\\d{${n}}$`), `${n} digits`];
+const FOREIGN_DIC: Record<string, [RegExp, string]> = {
+  AT: [/^U\d{8}$/, "U and 8 digits"],
+  BE: digits(10),
+  BG: [/^\d{9,10}$/, "9 or 10 digits"],
+  CY: [/^\d{8}[A-Z]$/, "8 digits and a letter"],
+  DE: digits(9),
+  DK: digits(8),
+  EE: digits(9),
+  EL: digits(9),
+  ES: [/^[A-Z0-9]\d{7}[A-Z0-9]$/, "9 characters"],
+  FI: digits(8),
+  FR: [/^[A-Z0-9]{2}\d{9}$/, "11 characters"],
+  HR: digits(11),
+  HU: digits(8),
+  IE: [/^[A-Z0-9]{8,9}$/, "8 or 9 characters"],
+  IT: digits(11),
+  LT: [/^(\d{9}|\d{12})$/, "9 or 12 digits"],
+  LU: digits(8),
+  LV: digits(11),
+  MT: digits(8),
+  NL: [/^\d{9}B\d{2}$/, "9 digits, B and 2 digits"],
+  PL: digits(10),
+  PT: digits(9),
+  RO: [/^\d{2,10}$/, "2 to 10 digits"],
+  SE: digits(12),
+  SI: digits(8),
+  SK: digits(10),
+};
 
-export function swiftError(swift: string): string | null {
-  return /^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(swift) ? null : "SWIFT/BIC must have 8 or 11 characters";
-}
-
-/** "prefix-number/bank" as the part of an IBAN after its check digits: bank, prefix, number. */
-function domesticPart(account: string): string {
-  const m = /^(?:(\d+)-)?(\d+)\/(\d{4})$/.exec(account)!;
-  return `${m[3]}${(m[1] ?? "").padStart(6, "0")}${m[2]!.padStart(10, "0")}`;
-}
-
-// Czech and Slovak accounts are written alike (prefix-number/bank) and their IBANs hold the same digits.
-const DOMESTIC = /^(CZ|SK)$/;
-
-/**
- * What is wrong with the account number of a (normalised) bank account, or null. A Czech or Slovak one must be a
- * number a payment can be sent to, and the same account as the IBAN beside it: both are printed on the invoice, and
- * its QR payment goes to the IBAN. An account at a bank elsewhere (by its IBAN, else its SWIFT) is written the way
- * that country writes it, so it is not checked.
- */
-export function accountNumberError(a: Pick<BankAccount, "accountNumber" | "iban" | "swift">): string | null {
-  if (!a.accountNumber) return null;
-  const MISMATCH = "the account number and the IBAN are of two different accounts";
-  const account = normaliseBankAccount(a.accountNumber);
-  const domestic = account?.includes("/") ? account : null;
-  const iban = a.iban && !ibanError(a.iban) ? a.iban : "";
-  const country = a.iban ? a.iban.slice(0, 2) : a.swift ? a.swift.slice(4, 6) : "CZ";
-  if (!DOMESTIC.test(country)) return iban && domestic ? MISMATCH : null;
-  if (!domestic) return account && account === iban ? null : "the account number is not valid; write it like 19-2000145399/0800";
-  return iban && iban.slice(4) !== domesticPart(domestic) ? MISMATCH : null;
+/** What is worth a look in a (normalised) profile that can be saved, apart from its bank accounts: never a refusal. */
+export function profileWarnings(p: Pick<InvoiceProfileInput, "ico" | "dic">): string[] {
+  if (!p.dic || dicError(p.dic)) return [];
+  const [prefix, number] = [p.dic.slice(0, 2), p.dic.slice(2)];
+  const form = FOREIGN_DIC[prefix];
+  if (form && !form[0].test(number)) return [`DIČ ${p.dic} does not look complete: after ${prefix} it usually has ${form[1]}`];
+  // A person's DIČ and that of a VAT group are longer and rightly differ from the IČO.
+  if (prefix === "CZ" && number.length === 8 && p.ico && number !== p.ico) return [`DIČ ${p.dic} is of another company than IČO ${p.ico}: check both`];
+  return [];
 }
 
 const COUNTRY_CODES = new Set(COUNTRIES.map((c) => c.code));
@@ -105,13 +108,9 @@ export function normaliseProfile(input: InvoiceProfileInput): InvoiceProfileInpu
     phone: t(input.phone),
     web: t(input.web),
     logoData: t(input.logoData),
-    bankAccounts: (input.bankAccounts ?? []).map((a) => ({
-      currency: t(a.currency).toUpperCase(),
-      bankName: t(a.bankName),
-      accountNumber: t(a.accountNumber),
-      iban: t(a.iban).replace(/\s/g, "").toUpperCase(),
-      swift: t(a.swift).replace(/\s/g, "").toUpperCase(),
-    })),
+    bankAccounts: (input.bankAccounts ?? []).map((a) =>
+      normaliseAccount({ currency: t(a.currency).toUpperCase(), bankName: t(a.bankName), accountNumber: t(a.accountNumber), iban: t(a.iban), swift: t(a.swift) }),
+    ),
     // Not cut to a whole number: 1.5 days is refused, never read as 1.
     defaultDueDays: Number(input.defaultDueDays),
     footerNote: t(input.footerNote),
@@ -139,23 +138,14 @@ export function validateProfile(p: InvoiceProfileInput): string[] {
   if (p.logoData && !/^data:image\/(png|jpeg);base64,/.test(p.logoData)) errors.push("Logo must be a PNG or JPEG image");
   if (p.logoData.length > MAX_LOGO_CHARS) errors.push("Logo is too large (max. about 300 KB)");
 
+  if (p.bankAccounts.length > MAX_BANK_ACCOUNTS) errors.push(`There can be at most ${MAX_BANK_ACCOUNTS} bank accounts, one per currency`);
   const seen = new Set<string>();
   p.bankAccounts.forEach((a, i) => {
     const row = `Bank account ${i + 1}`;
     if (!/^[A-Z]{3}$/.test(a.currency)) errors.push(`${row}: currency must be a 3-letter code`);
     else if (seen.has(a.currency)) errors.push(`${row}: there is already an account for ${a.currency}`);
     seen.add(a.currency);
-    if (!a.iban && !a.accountNumber) errors.push(`${row}: fill in the IBAN or the account number`);
-    if (a.iban) {
-      const e = ibanError(a.iban);
-      if (e) errors.push(`${row}: ${e}`);
-    }
-    if (a.swift) {
-      const e = swiftError(a.swift);
-      if (e) errors.push(`${row}: ${e}`);
-    }
-    const account = accountNumberError(a);
-    if (account) errors.push(`${row}: ${account}`);
+    for (const e of accountErrors(a)) errors.push(`${row}: ${e}`);
   });
   return errors;
 }
@@ -175,13 +165,14 @@ export function missingForIssue(p: InvoiceProfileInput): string[] {
 }
 
 /**
- * The saved bank accounts money may not arrive on: saved before their numbers were checked. Shown in the settings and,
- * for the invoice's currency, before issuing.
+ * The saved bank accounts money may not arrive on: saved before they were checked as now, or doubtful. One text per
+ * account, shown in the settings and, for the invoice's currency, before issuing.
  */
 export function accountProblems(p: InvoiceProfileInput): { currency: string; problem: string }[] {
   return p.bankAccounts.flatMap((a) => {
-    const problem = accountNumberError(a);
-    return problem ? [{ currency: a.currency, problem }] : [];
+    const errors = accountErrors(a);
+    const problems = errors.length ? errors : accountWarnings(a);
+    return problems.length ? [{ currency: a.currency, problem: problems.join("; ") }] : [];
   });
 }
 

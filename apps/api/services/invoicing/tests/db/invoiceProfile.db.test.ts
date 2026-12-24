@@ -26,12 +26,26 @@ describe("saving the issuer details", () => {
     // The first form's version again: refused, with nothing written.
     expect(await save(companyId, "Ostrava", profileVersion(first))).toBeNull();
     expect((await invoiceProfileRepository.getByCompany(companyId))?.city).toBe("Brno");
-    const changes = await invoiceProfileRepository.listChanges(companyId);
+    const changes = await invoiceProfileRepository.listChanges(companyId, 50);
     expect(changes.map((c) => [c.changedByName, c.changes])).toEqual([
       ["Brno@test.cz", [{ field: "City", from: "Praha", to: "Brno" }]],
       ["Praha@test.cz", [{ field: "City", from: "", to: "Praha" }]],
     ]);
-    expect(await invoiceProfileRepository.listChanges(randomUUID())).toEqual([]);
+    expect(await invoiceProfileRepository.listChanges(randomUUID(), 50)).toEqual([]);
+    expect((await invoiceProfileRepository.listChanges(companyId, 1)).map((c) => c.changedByName)).toEqual(["Brno@test.cz"]);
+  });
+
+  it("keeps the version when a save changes nothing, so nobody else's form is refused over it", async () => {
+    const companyId = randomUUID();
+    const by = { userId: randomUUID(), userEmail: "a@test.cz" };
+    const data = { ...details("Praha"), bankAccounts: [{ currency: "CZK", bankName: "KB", accountNumber: "19-2000145399/0800", iban: "", swift: "" }] };
+    const first = await invoiceProfileRepository.save(companyId, data, "", by, () => []);
+    const again = await invoiceProfileRepository.save(companyId, data, profileVersion(first), by, () => []);
+    expect(profileVersion(again)).toBe(profileVersion(first));
+    const bankAccounts = [{ ...data.bankAccounts[0]!, bankName: "ČS" }];
+    const changed = await invoiceProfileRepository.save(companyId, { ...data, bankAccounts }, profileVersion(first), by, () => []);
+    expect(changed?.bankAccounts[0]?.bankName).toBe("ČS");
+    expect(profileVersion(changed)).not.toBe(profileVersion(first));
   });
 
   it("lets one of two saves at the same moment through", async () => {

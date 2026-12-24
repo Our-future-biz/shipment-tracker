@@ -20,5 +20,6 @@ export const useUsers = () => {
     // Known once read: until then (and when the read failed) `users` is empty, which says nothing
     // about whether a name is a user's.
     loaded: query.data !== undefined,
+    refetch: query.refetch,
   };
 };

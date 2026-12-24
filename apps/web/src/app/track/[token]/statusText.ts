@@ -119,14 +119,14 @@ export function cargoText(s: Pick<Status, "pieces" | "packageType" | "weightKg">
 
 /**
  * Whom the customer asks about the shipment: our company, with its phone and e-mail when set
- * (never a person). null when the company's name could not be read.
+ * (never a person). A company with no name filled in still gives its phone and e-mail (OR30-1231);
+ * null when nothing of it is known.
  */
 export function contactText(s: Pick<Status, "ourCompany" | "ourPhone" | "ourEmail" | "reference">): { lead: BiText; ways: string[] } | null {
-  if (!s.ourCompany.trim()) return null;
-  return {
-    lead: { cs: `Dotazy k zásilce ${s.reference}: ${s.ourCompany}`, en: `Questions about ${s.reference}: ${s.ourCompany}` },
-    ways: [s.ourPhone, s.ourEmail].map((v) => v.trim()).filter(Boolean),
-  };
+  const name = s.ourCompany.trim();
+  const ways = [s.ourPhone, s.ourEmail].map((v) => v.trim()).filter(Boolean);
+  if (!name && !ways.length) return null;
+  return { lead: { cs: `Dotazy k zásilce ${s.reference}${name && `: ${name}`}`, en: `Questions about ${s.reference}${name && `: ${name}`}` }, ways };
 }
 
 export const TEXT = {

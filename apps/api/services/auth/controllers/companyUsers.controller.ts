@@ -50,8 +50,11 @@ interface CompanyUserUpdateRequest {
   displayName?: string;
   role?: string;
   password?: string;
+  // null unassigns.
   departmentId?: string | null;
   branchId?: string | null;
+  /** The manager the user reports to (a manager or admin of that company); null clears it. */
+  reportsToUserId?: string | null;
 }
 interface CompanyUserUpdateResponse {
   user: AuthUserInfo;

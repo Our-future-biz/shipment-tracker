@@ -1,10 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Input, Select, Space } from "antd";
+import { Input, Space } from "antd";
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString } from "libphonenumber-js";
 import type { CountryCode } from "libphonenumber-js";
 import { COUNTRIES, flagOf } from "@/lib/countries";
+import { SearchSelect } from "@/components/SearchSelect";
+import { foldIncludes } from "@/lib/fold";
+import { countryMatches, countryRank } from "@/lib/places";
 import { contactPhoneProblem } from "@/lib/phone";
 
 // Numbers saved without a country code are Czech; a new number starts there too.
@@ -22,6 +25,28 @@ interface CountryOption {
 const COUNTRY_OPTIONS: CountryOption[] = getCountries()
   .map((country) => ({ value: country, dialCode: getCountryCallingCode(country), name: COUNTRY_NAMES.get(country) ?? country }))
   .sort((a, b) => a.name.localeCompare(b.name));
+
+// The digits of a dialling code typed as "+49", "0049" or "49"; null for any other text.
+const typedDialCode = (query: string) => /^(?:\+|00)?\s*(\d+)$/.exec(query.trim())?.[1] ?? null;
+
+/** Whether typed text finds a country of the dialling-code list: as every country picker does, or by the code. */
+export function phoneCountryMatches({ value, dialCode, name }: CountryOption, query: string): boolean {
+  const digits = typedDialCode(query);
+  return digits ? dialCode.includes(digits) : countryMatches(value, query) || foldIncludes(`${name} +${dialCode} ${value}`, query);
+}
+
+// Of the countries that share a dialling code, the one it is known for: "+1" lists the United States first, not American Samoa.
+const MAIN_COUNTRY: Record<string, CountryCode> = {
+  "1": "US", "7": "RU", "39": "IT", "44": "GB", "47": "NO", "61": "AU", "212": "MA", "262": "RE", "290": "SH", "358": "FI", "590": "GP", "599": "CW",
+};
+
+/** How near a found country is to the text, nearest first. */
+export function phoneCountryRank({ value, dialCode }: CountryOption, query: string): number {
+  const digits = typedDialCode(query);
+  if (!digits) return countryRank(value, query);
+  if (dialCode === digits) return (MAIN_COUNTRY[dialCode] ?? value) === value ? 0 : 1;
+  return dialCode.startsWith(digits) ? 2 : 3;
+}
 
 const CALLING_COUNTRIES = new Set<string>(getCountries());
 
@@ -115,17 +140,16 @@ export function ContactPhoneInput({ value = "", onChange, onPressEnter, id, defa
 
   return (
     <Space.Compact block>
-      <Select<CountryCode>
+      <SearchSelect<CountryCode, CountryOption & { label: React.ReactNode }>
         aria-label="Country code"
         value={parts.country}
         onChange={(country) => update({ ...parts, country })}
-        showSearch
-        optionFilterProp="search"
+        filterOption={(input, option) => !!option && phoneCountryMatches(option as CountryOption, input)}
+        filterSort={(a, b, { searchValue }) => phoneCountryRank(a, searchValue) - phoneCountryRank(b, searchValue)}
         popupMatchSelectWidth={300}
         className="!w-[130px] shrink-0"
         options={COUNTRY_OPTIONS.map((option) => ({
-          value: option.value,
-          search: `${option.name} +${option.dialCode} ${option.value}`,
+          ...option,
           label: (
             <span className="flex items-center gap-2">
               <span aria-hidden>{flagOf(option.value)}</span>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { Form, Select } from "antd";
 import { useAuth, useCanManageCustomers } from "@/lib/auth/AuthContext";
 import { useUsers } from "@/hooks/useUsers";
@@ -22,19 +23,28 @@ interface NewCustomerSalesOwnerProps {
 export function NewCustomerSalesOwner({ picked, onPick, disabled }: NewCustomerSalesOwnerProps) {
   const { user } = useAuth();
   const isManager = useCanManageCustomers();
-  const { users, isLoading } = useUsers();
-  const { departments, isLoading: departmentsLoading } = useDepartments();
+  const { users, isLoading, loaded, refetch: readUsers } = useUsers();
+  const { departments, isLoading: departmentsLoading, error: departmentsError, refetch: readDepartments } = useDepartments();
+  // Read again as the window opens: a department or role changed since decides the owner on the server at once (OR30-1249).
+  useEffect(() => {
+    void readUsers();
+    void readDepartments();
+  }, [readUsers, readDepartments]);
   const loading = isLoading || departmentsLoading;
   // Shown by name, as on the customer's card; the e-mail where there is none.
   const options = userIdOptions(salesOwnerChoices(user?.id, isManager, users)).map((o) => ({ ...o, title: o.name?.trim() || o.label }));
-  const shown = picked !== undefined ? picked : loading ? undefined : defaultSalesOwner(user, users, departments);
+  const shown = picked !== undefined ? picked : loading ? undefined : defaultSalesOwner(user?.id, loaded ? users : null, departmentsError ? null : departments);
+  // Not known is not nobody: the server still gives the customer its owner by the rule (OR30-1252).
+  const unknown = picked === undefined && !loading && shown === undefined;
 
   return (
     <Form.Item
       label="Sales owner"
       htmlFor="add-customer-sales-owner"
       extra={
-        isManager
+        unknown
+          ? "Your department could not be read, so the owner can't be shown here. Left as it is, you become the owner if you are in Sales or a manager, otherwise nobody does."
+          : isManager
           ? "Whoever owns the customer has it in My customers. Afterwards only a manager can change it."
           : "Whoever owns the customer has it in My customers. You can pick yourself or nobody; only a manager can pick someone else or change it later."
       }
@@ -46,7 +56,7 @@ export function NewCustomerSalesOwner({ picked, onPick, disabled }: NewCustomerS
         allowClear
         loading={loading}
         disabled={disabled}
-        placeholder="Nobody"
+        placeholder={unknown ? "Set when the customer is added" : "Nobody"}
         filterOption={matchesUserOption}
         value={shown ?? undefined}
         options={options}

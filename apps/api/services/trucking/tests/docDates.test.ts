@@ -36,12 +36,16 @@ const load = (): LoadInput => ({
 // The days and times a document prints, in its own language (TRC-0858), and the CMR's box 4 date (TRC-0657).
 
 describe("days and times in the document's language", () => {
-  it("a Czech document prints Czech days and words; English and bilingual ones keep the English", () => {
+  it("a Czech document prints Czech days and words, an English one English, a bilingual one both words", () => {
     expect(windowText("2026-12-17T07:00:00Z", "2026-12-17T11:00:00Z", "cs")).toBe("17. 12. 2026, 08:00–12:00");
     expect(windowText("2026-12-17T07:00:00Z", null, "cs")).toBe("17. 12. 2026, od 08:00");
     expect(windowText(null, "2026-12-17T11:00:00Z", "cs")).toBe("17. 12. 2026, do 12:00");
     expect(windowText(null, "2026-12-17T11:00:00Z", "en")).toBe("17 Dec 2026, by 12:00");
-    expect(windowText(null, "2026-12-17T11:00:00Z", "both")).toBe("17 Dec 2026, by 12:00");
+    expect(windowText(null, "2026-12-17T11:00:00Z", "both")).toBe("17. 12. 2026, do / by 12:00");
+    expect(windowText("2026-12-17T07:00:00Z", null, "both")).toBe("17. 12. 2026, od / from 08:00");
+    expect(windowText("2026-12-17T07:00:00Z", "2026-12-17T11:00:00Z", "both")).toBe("17. 12. 2026, 08:00–12:00");
+    expect(unloadByText({ promisedDate: "2026-12-18", serviceLevel: "D2" }, "both")).toBe("do / by 18. 12. 2026");
+    expect(loadingText("2026-12-17", "08:00", "both")).toBe("17. 12. 2026, 08:00");
     expect(unloadByText({ promisedDate: "2026-12-18", serviceLevel: "D2" }, "cs")).toBe("do 18. 12. 2026");
     expect(unloadByText({ promisedDate: "2026-12-18", promisedTime: "10:00", serviceLevel: "EXP_1000" }, "cs")).toBe("18. 12. 2026, do 10:00");
     expect(unloadByText({ promisedDate: "2026-12-18", serviceLevel: "D2" })).toBe("by 18 Dec 2026");
@@ -71,7 +75,7 @@ describe("the CMR's box 4, place and date of taking over", () => {
     cmrDoc({ issuedAt: new Date("2026-12-15T10:00:00Z"), carrier: null, plates: "", plannedPickupDate, consignment: { ref: "TCZ1", jobNumber: "CZ1", pickup: stop(), delivery: stop(), load: load(), pickupDate: "2026-12-16", pickupTime: "08:00" } });
 
   it("a pick-up with no window says the trip's planned day, or the booked day before a trip", () => {
-    expect(cmr("2026-12-17").placeOfTakingOver.windowText).toBe("17 Dec 2026, 08:00");
-    expect(cmr(null).placeOfTakingOver.windowText).toBe("16 Dec 2026, 08:00");
+    expect(cmr("2026-12-17").placeOfTakingOver.windowText).toBe("17. 12. 2026, 08:00");
+    expect(cmr(null).placeOfTakingOver.windowText).toBe("16. 12. 2026, 08:00");
   });
 });

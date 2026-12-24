@@ -71,7 +71,9 @@ import type { PortalUserRecord } from "../schemas/portal.schema";
 import { COMPANY, CUSTOMER, HAULIER, HAULIER2, SERVICE_USER, SHIPMENT, TX, USER, eventsOf, load, outboxOf, resetStore, stop, store } from "./truckingFakes";
 import { consignmentService } from "../services/consignment.service";
 import { ORDER_CHANGED_HAULIER, ORDER_ON_HOLD_HAULIER } from "../lib/consignmentRules";
-import { keepingConfirmation } from "../lib/orderCopies";
+import { EMPTY_PARTY } from "../lib/truckingDocs";
+import { keepingConfirmation, orderSays } from "../lib/orderCopies";
+import { ltlService } from "../services/ltl.service";
 
 // Our team's check of a haulier's POD (Owl Council 3, R9 · C2): Billing waits for it.
 const CHECKER = "00000000-0000-0000-0000-0000000000f1";
@@ -356,7 +358,7 @@ describe("order views", () => {
       stamps: { loaded: null, departed: null, arrived: null },
     });
     expect(order.stops).toEqual([
-      expect.objectContaining({ kind: "PICKUP", consignmentId: c.id, consignmentRef: c.ref, name: "Alfa s.r.o.", postcode: "110 00", windowText: expect.stringContaining("15 Oct 2026"), contact: "Jan Novák, +420 777 000 111" }),
+      expect.objectContaining({ kind: "PICKUP", consignmentId: c.id, consignmentRef: c.ref, name: "Alfa s.r.o.", postcode: "110 00", windowText: expect.stringContaining("15. 10. 2026"), contact: "Jan Novák, +420 777 000 111" }),
       expect.objectContaining({ kind: "DELIVERY", name: "Beta a.s.", city: "Brno", notes: "Ramp 3", deliveredAt: null, podUploaded: false }),
     ]);
     expect(order.stops[0]!.load).toEqual({ pieces: 10, palletPlaces: 10, ldm: 4, weightKg: 5000, adr: "UN 1203 3 II", tailLift: false });
@@ -366,12 +368,12 @@ describe("order views", () => {
     const t = await trip("FTL");
     await consignment({ tripId: t.id, serviceLevel: "EXP_FIXED", promisedDate: "2026-10-21" });
     expect((await portalOrderService.get(eva, t.id)).stops.map((s) => [s.kind, s.windowText])).toEqual([
-      ["PICKUP", "15 Oct 2026, 08:00–12:00"],
-      ["DELIVERY", "21 Oct 2026"],
+      ["PICKUP", "15. 10. 2026, 08:00–12:00"],
+      ["DELIVERY", "21. 10. 2026"],
     ]);
     const a = await ltl({ serviceLevel: "EXP_FIXED", promisedDate: "2026-10-22" });
     const { trip: r } = await run("DELIVERY_RUN", [a]);
-    expect((await portalOrderService.get(eva, r.id)).stops[0]!.windowText).toBe("22 Oct 2026");
+    expect((await portalOrderService.get(eva, r.id)).stops[0]!.windowText).toBe("22. 10. 2026");
   });
 
   it("a pick-up run: one pick-up stop per consignment in stop order, to our warehouse", async () => {
@@ -852,6 +854,99 @@ describe("the transport order PDF", () => {
     const { trip: t } = await run("DELIVERY_RUN", [await ltl()]);
     await portalOrderService.transportOrder(eva, t.id);
     expect(vi.mocked(buildLtlTransportOrderPdf).mock.calls[0]![0]).toMatchObject({ pickupPin: null, pinAsGiven: true });
+  });
+
+  describe("a run's order as it was sent, when its copy was filed (OR30-1224)", () => {
+    const filed = { id: "c1", at: "2026-10-14T08:00:00Z", by: "Jana", fileName: "x.pdf", storageKey: "transport-orders/x.pdf", sha256: "", sizeBytes: 4, pinNoted: true, ourCompany: { ...EMPTY_PARTY, name: "SSL Forwarding s.r.o." } };
+    /** Files a copy that lists the run as it is now, its depot (if any) as read then. */
+    const file = async (tripId: string, depot?: { street: string; postcode: string; city: string }) => {
+      const t = tripOf(tripId);
+      const onRun = await legRepository.forTrips(COMPANY, [tripId]);
+      const legs = t.stopOrder.map((id) => onRun.find((l) => l.id === id)!);
+      t.orderCopies = [{ ...filed, ...orderSays(t, legs.map((leg) => ({ leg, depot, consignment: cOf(leg.consignmentId) })), 0) }];
+      vi.mocked(truckingDocumentBucket.download).mockResolvedValue(Buffer.from("%PDF as sent"));
+    };
+    const download = async (tripId: string) => Buffer.from((await portalOrderService.transportOrder(eva, tripId)).fileBase64, "base64").toString();
+    const printed = () => vi.mocked(buildLtlTransportOrderPdf).mock.calls.at(-1)![0].stops.map((s) => s.consignmentRef);
+    afterEach(() => {
+      vi.mocked(truckingDocumentBucket.download).mockReset();
+    });
+
+    it("while the run is as it was", async () => {
+      const { trip: t } = await run("DELIVERY_RUN", [await ltl(), await ltl()]);
+      await file(t.id);
+      expect(await download(t.id)).toBe("%PDF as sent");
+      expect(buildLtlTransportOrderPdf).not.toHaveBeenCalled();
+    });
+
+    it("not once its legs changed after the send: the PDF lists what the page lists", async () => {
+      const [a, b] = [await ltl(), await ltl()];
+      const { trip: t, legs } = await run("DELIVERY_RUN", [a], { buy: { source: "MANUAL", total: 9000, totalCzk: 9000, currency: "CZK" } as never, buyCzk: 9000 });
+      await file(t.id);
+      const [next] = await legRepository.insertMany(TX as never, [
+        { companyId: COMPANY, consignmentId: b.id, seq: 3, kind: "DELIVERY", status: "OPEN", fromText: "x", toText: "y", fromPostcode: "25001", toPostcode: "60200" },
+      ]);
+      await ltlService.assignLegs({ userID: USER, companyID: COMPANY, role: "manager" }, t.id, { version: tripOf(t.id).version, add: [next!.id], remove: [legs[0]!.id], stopOrder: null });
+      expect(await download(t.id)).toBe("%PDF");
+      expect(printed()).toEqual([b.ref]);
+      expect((await portalOrderService.get(eva, t.id)).stops.map((s) => s.consignmentRef)).toEqual([b.ref]);
+    });
+
+    it("nor once its stops go in another order, or a stop reads otherwise", async () => {
+      const [a, b] = [await ltl(), await ltl()];
+      const { trip: t, legs } = await run("DELIVERY_RUN", [a, b]);
+      await file(t.id);
+      tripOf(t.id).stopOrder = [legs[1]!.id, legs[0]!.id];
+      expect(await download(t.id)).toBe("%PDF");
+      expect(printed()).toEqual([b.ref, a.ref]);
+      await file(t.id);
+      cOf(a.id).delivery = { ...cOf(a.id).delivery, contactName: "Someone Else" };
+      expect(await download(t.id)).toBe("%PDF");
+    });
+
+    it("nor once its price changed: the page shows the new one", async () => {
+      const buy = { source: "MANUAL", total: 2000, totalCzk: 2000, currency: "CZK" };
+      const { trip: t } = await run("DELIVERY_RUN", [await ltl()], { buy: buy as never, buyCzk: 2000 });
+      await file(t.id);
+      expect(await download(t.id)).toBe("%PDF as sent");
+      tripOf(t.id).buy = { ...buy, total: 4100 } as never;
+      expect(await download(t.id)).toBe("%PDF");
+    });
+
+    it("nor once its truck or driver changed: the page shows the new one", async () => {
+      const { trip: t } = await run("DELIVERY_RUN", [await ltl()]);
+      await file(t.id);
+      tripOf(t.id).tractorPlate = "9ZZ9999";
+      expect(await download(t.id)).toBe("%PDF");
+      expect(vi.mocked(buildLtlTransportOrderPdf).mock.calls.at(-1)![0].plates).toContain("9ZZ9999");
+    });
+
+    it("nor once the partner's depot has another address - but one that can't be read now changes nothing", async () => {
+      const depot = { street: "Depotní 7", postcode: "60200", city: "Brno" };
+      const siteId = "00000000-0000-0000-0000-0000000000e7";
+      const { trip: t, legs } = await run("LINEHAUL", [await ltl({ lastMile: "PARTNER", partnerHaulierCustomerId: HAULIER2 })]);
+      store.ltlLegs.find((l) => l.id === legs[0]!.id)!.depotSiteId = siteId;
+      const siteNow = (site: typeof depot) => vi.mocked(customers.customerSiteList).mockResolvedValueOnce({ data: [{ id: siteId, ...site }] } as never);
+      await file(t.id, depot);
+      siteNow(depot);
+      expect(await download(t.id)).toBe("%PDF as sent");
+      vi.mocked(customers.customerSiteList).mockRejectedValueOnce(new Error("customers unavailable"));
+      expect(await download(t.id)).toBe("%PDF as sent");
+      siteNow({ ...depot, street: "Nová 12" });
+      expect(await download(t.id)).toBe("%PDF");
+      expect(vi.mocked(buildLtlTransportOrderPdf).mock.calls.at(-1)![0].stops[0]).toMatchObject({ street: "Nová 12" });
+      // Sent while the depot could not be read, so without its street: made again once it can.
+      await file(t.id);
+      siteNow(depot);
+      expect(await download(t.id)).toBe("%PDF");
+    });
+
+    it("nor one filed before a copy said which legs it lists", async () => {
+      const { trip: t } = await run("DELIVERY_RUN", [await ltl()]);
+      await file(t.id);
+      tripOf(t.id).orderCopies = [filed];
+      expect(await download(t.id)).toBe("%PDF");
+    });
   });
 
   it("the PIN-less PDF really builds", async () => {

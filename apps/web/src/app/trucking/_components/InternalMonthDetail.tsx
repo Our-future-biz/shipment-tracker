@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Alert, Tooltip } from "antd";
 import { ArrowLeftOutlined, FileExcelOutlined, FilePdfOutlined } from "@ant-design/icons";
@@ -12,6 +12,7 @@ import { businessDateTime, businessToday } from "@/lib/date";
 import { compareJobNumbers } from "@/lib/jobNumber";
 import { downloadDataUrl } from "@/lib/files";
 import { useToast } from "@/lib/toast";
+import { useTruckingSettings } from "@/hooks/useTrucking";
 import { fetchInternalMonthExport, fetchInternalStatementPdf, useInternalCharges, type InternalCharge, type InternalMonth } from "@/hooks/useTruckingMoney";
 import { btnDefault, btnPrimary } from "@/components/buttons";
 import { LINK, MODAL_TITLE, REF } from "@/styles/ui";
@@ -28,7 +29,7 @@ import { LOADING_TEXT, byText } from "../_lib/format";
 
 const stop = (e: React.MouseEvent) => e.stopPropagation();
 
-const COLUMNS: AppGridColumn<InternalCharge>[] = [
+const buildColumns = (levelLabel: (code: string) => string): AppGridColumn<InternalCharge>[] => [
   {
     key: "consignment",
     title: "Consignment",
@@ -55,7 +56,7 @@ const COLUMNS: AppGridColumn<InternalCharge>[] = [
   { key: "department", title: "Department", text: (c) => c.department, sorter: (a, b) => byText(a.department, b.department) },
   { key: "delivered", title: "Delivered", text: (c) => businessDateTime(c.deliveredAt), sorter: (a, b) => byText(a.deliveredAt, b.deliveredAt) },
   { key: "kind", title: "Kind", text: (c) => CHARGE_KIND_LABELS[c.kind], filterOptions: Object.values(CHARGE_KIND_LABELS) },
-  { key: "level", title: "Service level", text: (c) => c.serviceLevel ?? "" },
+  { key: "level", title: "Service level", text: (c) => (c.serviceLevel ? levelLabel(c.serviceLevel) : "") },
   { key: "kg", title: "Chargeable kg", text: (c) => (c.chargeableKg == null ? "" : formatQty(c.chargeableKg)), sorter: (a, b) => (a.chargeableKg ?? 0) - (b.chargeableKg ?? 0) },
   {
     key: "description",
@@ -77,6 +78,12 @@ export const InternalMonthDetail = ({ month }: InternalMonthDetailProps) => {
   const toast = useToast();
   const { user } = useAuth();
   const { charges, isLoading, isError, closeMonth, isClosing } = useInternalCharges(month.month);
+  const { settings } = useTruckingSettings();
+  // The service level by its name in Trucking Settings, as on the Consignments tab.
+  const columns = useMemo(() => {
+    const labels = new Map(settings?.serviceLevels.map((l) => [l.code as string, l.label]) ?? []);
+    return buildColumns((code) => labels.get(code) ?? code);
+  }, [settings]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const notPriced = charges.filter((c) => c.notPriced);
   const closeState = closeMonthState(month, charges, isTruckingManager(user), businessToday().slice(0, 7));
@@ -151,7 +158,7 @@ export const InternalMonthDetail = ({ month }: InternalMonthDetailProps) => {
 
       <AppGrid<InternalCharge>
         searchPlaceholder="Search consignment, job, department…"
-        columns={COLUMNS}
+        columns={columns}
         rows={charges}
         rowKey={(c) => c.id}
         loading={isLoading}

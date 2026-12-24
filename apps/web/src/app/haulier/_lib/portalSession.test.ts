@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PORTAL_LOGIN_HINT_KEY, PORTAL_SESSION_KEY, clearPortalSession, readPortalLoginHint, readPortalSession, savePortalLoginHint, savePortalSession } from "./portalSession";
+import { PORTAL_LOGIN_HINT_KEY, PORTAL_SESSION_KEY, clearPortalSession, readPortalLoginHint, readPortalSession, savePortalLoginHint, savePortalSession, takePortalLoginHint } from "./portalSession";
 
 const memoryStore = () => {
   const data = new Map<string, string>();
@@ -56,6 +56,14 @@ describe("the sign-in's note of whose account it is (user council E15)", () => {
     savePortalLoginHint({ ourCompany: "Austromar", email: "radek@hopi.test", ...{ password: "never" } } as never, store);
     expect(JSON.parse(store.data.get(PORTAL_LOGIN_HINT_KEY)!)).toEqual({ ourCompany: "Austromar", email: "radek@hopi.test" });
     expect(readPortalLoginHint(store)).toEqual({ ourCompany: "Austromar", email: "radek@hopi.test" });
+  });
+
+  it("names the forwarder only right after the password was set: a name changed since is not shown (OR30-1225)", () => {
+    const store = memoryStore();
+    savePortalLoginHint({ ourCompany: "Austromar", email: "radek@hopi.test" }, store);
+    expect(takePortalLoginHint(store)).toEqual({ ourCompany: "Austromar", email: "radek@hopi.test" });
+    expect(takePortalLoginHint(store)).toEqual({ ourCompany: "", email: "radek@hopi.test" });
+    expect(takePortalLoginHint(brokenStore)).toBeNull();
   });
 
   it("reads nothing from a broken, missing or foreign note", () => {

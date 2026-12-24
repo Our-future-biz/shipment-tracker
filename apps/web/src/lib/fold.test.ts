@@ -6,6 +6,11 @@ describe("fold", () => {
     expect(fold("Železný Brod, ŠKODA Plzeň — Łódź")).toBe("zelezny brod, skoda plzen — lodz");
   });
 
+  it("takes a typographic apostrophe as the keyboard's", () => {
+    expect(foldIncludes("Côte d’Ivoire", "cote d'ivoire")).toBe(true);
+    expect(foldIncludes("Côte d'Ivoire", "d’iv")).toBe(true);
+  });
+
   it("finds a name typed without its accents, and with them", () => {
     expect(foldIncludes("Železný s.r.o.", "zelezny")).toBe(true);
     expect(foldIncludes("Zelezny s.r.o.", " Železný ")).toBe(true);

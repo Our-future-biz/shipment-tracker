@@ -60,6 +60,13 @@ describe("entry words", () => {
     expect(countsText({ toDecide: 2, confirmed: 1, ignored: 0, notIncoming: 3, seenBefore: 0 })).toBe("2 to decide · 1 confirmed · 3 money out (not customer payments)");
     expect(countsText({ toDecide: 0, confirmed: 0, ignored: 0, notIncoming: 0, seenBefore: 0 })).toBe("No entries");
   });
+  it("says what is settled beside what waits, and No entries only of an empty statement", () => {
+    const none = { toDecide: 0, hauliersToDecide: 0, hauliersTwice: 0, returned: 0, confirmed: 0, ignored: 0, notIncoming: 0, seenBefore: 0 };
+    expect(settledText(none)).toBe("No entries");
+    expect(settledText({ ...none, toDecide: 1 })).toBe("");
+    expect(settledText({ ...none, notIncoming: 2, hauliersToDecide: 1, returned: 1 })).toBe("");
+    expect(settledText({ ...none, toDecide: 1, confirmed: 2 })).toBe("2 confirmed");
+  });
 });
 
 describe("prefill and adding invoices", () => {

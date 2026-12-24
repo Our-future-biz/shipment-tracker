@@ -34,7 +34,7 @@ import { cmrDoc, EMPTY_PARTY, platesText, printedUnloadBy, transportOrderDoc, ty
 import { asQuoteCompanyDetails, haulierParty, ourCompanyParty, type IssuerProfile, type QuoteCompanyDetails } from "../lib/truckingParties";
 import { haulierLinkUrl, linkExpiry, newToken } from "../lib/haulierToken";
 import { orderRunning } from "../lib/haulierOpenWork";
-import { confirmationKept } from "../lib/orderCopies";
+import { conditionsNow, confirmationKept, copyStillHolds, heldConditions, orderSays, type HeldConditions, type OrderCargo, type OrderSays } from "../lib/orderCopies";
 import { formatDay } from "../lib/format";
 import { buildTransportOrderPdf } from "../lib/transportOrderPdf";
 import { buildCmrPdf } from "../lib/cmrPdf";
@@ -131,11 +131,17 @@ export async function ourCompany(as?: CallAs): Promise<DocParty> {
   return profile || quote ? ourCompanyParty(profile, quote) : EMPTY_PARTY;
 }
 
-/** What the order's terms say: our conditions' version once set, and the portal for a haulier that works there (D27). */
-async function orderTermsOf(trip: Pick<TruckingTripRecord, "companyId" | "haulierCustomerId">): Promise<OrderTerms> {
-  const [{ carrierConditions }, portal] = await Promise.all([settingsService.get(trip.companyId), hasPortalUsers(trip.companyId, trip.haulierCustomerId)]);
+/**
+ * What the order's terms say: our conditions' version once set, and the portal for a haulier that works there (D27).
+ * `held`: the conditions an order made again for its haulier carries; left out, today's.
+ */
+async function orderTermsOf(trip: Pick<TruckingTripRecord, "companyId" | "haulierCustomerId">, { carrierConditions: ours }: TruckingSettings, held?: HeldConditions): Promise<OrderTerms> {
+  const portal = await hasPortalUsers(trip.companyId, trip.haulierCustomerId);
+  const now = conditionsNow(ours);
+  if (held?.version === 0) return { portal };
+  if (held && held.version !== now) return { earlierConditions: held, portal };
   // The version and its text from one read, so the pages printed are the version the first term names (Test Council S10-03).
-  return { conditionsVersion: carrierConditions.text ? carrierConditions.version : 0, conditionsText: carrierConditions.text ?? "", portal };
+  return { conditionsVersion: now, conditionsText: ours.text ?? "", portal };
 }
 
 /**
@@ -154,7 +160,7 @@ async function storeOrderCopy(
   bytes: Uint8Array,
   by: string,
   at: Date,
-  said: { sentBytes: Uint8Array; loadOn: string; measuredLoadOn: string; unloadBy?: string | null; unloadByTime?: string | null },
+  said: { sentBytes: Uint8Array; ourCompany: DocParty; says: OrderSays; paymentDays: number; pinNoted: boolean; loadOn: string; measuredLoadOn: string; unloadBy?: string | null; unloadByTime?: string | null },
 ): Promise<StoredOrderCopy> {
   const { truckingDocumentBucket } = await import("../storage/documentBucket");
   const id = randomUUID();
@@ -179,10 +185,27 @@ async function storeOrderCopy(
     sizeBytes: body.length,
     sentSha256: sha(said.sentBytes),
     ...(kept ? {} : { kept: false }),
+    ourCompany: said.ourCompany,
+    ...said.says,
+    paymentDays: said.paymentDays,
+    pinNoted: said.pinNoted,
     loadOn: said.loadOn,
     measuredLoadOn: said.measuredLoadOn,
     ...(said.unloadBy !== undefined ? { unloadBy: said.unloadBy, unloadByTime: said.unloadByTime ?? null } : {}),
   };
+}
+
+/** The PDF of the last order sent, as it was filed; null when that order has none (sent before the copies, or not kept) or the documents store does not answer (logged). */
+async function lastOrderSent(trip: Pick<TruckingTripRecord, "id" | "orderCopies">): Promise<Uint8Array | null> {
+  const copy = (trip.orderCopies ?? []).at(-1);
+  if (!copy || copy.kept === false) return null;
+  const { truckingDocumentBucket } = await import("../storage/documentBucket");
+  try {
+    return await truckingDocumentBucket.download(copy.storageKey);
+  } catch (err) {
+    log.warn(err, "trucking: the stored copy of a transport order could not be read (the haulier's copy is made again)", { tripId: trip.id });
+    return null;
+  }
 }
 
 /** The copies kept so far, the last one marked with the haulier's rejection when it rejected that order (Test Council S9-09: a re-send must not wipe it from the scorecard). */
@@ -331,11 +354,12 @@ class TransportOrderService {
     pin: string | null,
     podLink: string | null,
     haulier: { party: DocParty; paymentDays: number },
-    vehicles: { code: string; label: string; tailLift: boolean }[],
+    settings: TruckingSettings,
     our: DocParty,
     pinAsGiven = false,
+    held?: HeldConditions,
   ): Promise<Uint8Array> {
-    const vehicle = vehicles.find((v) => v.code === trip.vehicleTypeCode) ?? null;
+    const vehicle = settings.vehicleTypes.find((v) => v.code === trip.vehicleTypeCode) ?? null;
     const doc = transportOrderDoc({
       language: lang,
       issuedAt: new Date(),
@@ -348,7 +372,7 @@ class TransportOrderService {
       pickupPin: pin,
       pinAsGiven,
       podLink,
-      terms: await orderTermsOf(trip),
+      terms: await orderTermsOf(trip, settings, held),
     });
     return buildTransportOrderPdf(doc);
   }
@@ -359,7 +383,7 @@ class TransportOrderService {
     const pin = cleanPin(input.pickupPin);
     if ((await tripService.load(actor.companyID, tripId)).kind !== "FTL") return this.pdfLtl(actor, tripId, lang, pin);
     const { trip, c, settings, haulier } = await this.ready(actor, tripId);
-    const bytes = await this.build(trip, c, lang, pin, null, haulier, settings.vehicleTypes, await withDispatcher(await ourCompany(), actor.companyID, actor.userID));
+    const bytes = await this.build(trip, c, lang, pin, null, haulier, settings, await withDispatcher(await ourCompany(), actor.companyID, actor.userID));
     const by = await userName(actor.userID);
     await inTx(async (tx) => {
       if (pin) await tripRepository.update(tx, actor.companyID, trip.id, { pinPrinted: true }, { live: true });
@@ -401,15 +425,19 @@ class TransportOrderService {
     const { token, hash } = newToken();
     const expiresAt = linkExpiry(trip.plannedPickupDate);
     const link = portal ? null : haulierLinkUrl(appUrl(), token);
-    const bytes = await this.build(trip, c, lang, pin, link, haulier, settings.vehicleTypes, our);
+    const bytes = await this.build(trip, c, lang, pin, link, haulier, settings, our);
     const file = pdfFile(`${trip.ref}.pdf`, bytes);
     // While e-mail is off every send is "recorded only"; a mail that fails later is recorded then.
     const mailing = emailConfigured() && to.length > 0;
     const by = await userName(actor.userID);
     const now = new Date();
-    // A copy of the order as sent, without the PIN and the link, kept with its fingerprint (T8).
-    const copy = await storeOrderCopy(trip, await this.build(trip, c, lang, null, null, haulier, settings.vehicleTypes, our), by, now, {
+    // A copy of the order as sent, without the PIN (it says the dispatcher gives it) and the link, kept with its fingerprint (T8).
+    const copy = await storeOrderCopy(trip, await this.build(trip, c, lang, null, null, haulier, settings, our, !!pin), by, now, {
       sentBytes: bytes,
+      ourCompany: our,
+      says: orderSays(trip, [{ consignment: c }], conditionsNow(settings.carrierConditions)),
+      paymentDays: haulier.paymentDays,
+      pinNoted: !!pin,
       loadOn: trip.plannedPickupDate,
       measuredLoadOn: measuredLoadDay((trip.orderCopies ?? []).at(-1), trip.plannedPickupDate, c.promiseChanges),
       // What the order printed at the delivery stop: its window's end when it prints one, else the promise (Review 4, B-1).
@@ -625,7 +653,7 @@ class TransportOrderService {
     const companyId = actor.companyID;
     const trip = await tripService.load(companyId, tripId);
     const [settings, haulier] = await Promise.all([settingsService.get(companyId), haulierOf(companyId, trip.haulierCustomerId, undefined, { strict: true })]);
-    const { docLegs, consignments } = await this.docLegsOf(trip);
+    const { docLegs, consignments, cargo } = await this.docLegsOf(trip);
     const { legs: allLegs, tripOf } = await consignmentService.ltlContext(companyId, consignments.map((c) => c.id));
     // Each booking's margin as its page shows it: the claims accepted against its legs counted.
     const [real, more] = await Promise.all([
@@ -667,11 +695,11 @@ class TransportOrderService {
       const stop = screeningStop(screened.get(c.customerId), c.customerName || "The customer");
       if (stop) throw APIError.failedPrecondition(`${c.ref}: ${stop}`);
     }
-    return { trip, settings, haulier, docLegs, consignments };
+    return { trip, settings, haulier, docLegs, consignments, says: orderSays(trip, cargo, conditionsNow(settings.carrierConditions)) };
   }
 
-  /** An LTL trip's legs in stop order with their consignments, as the transport order prints them. */
-  private async docLegsOf(trip: TruckingTripRecord, as?: CallAs): Promise<{ docLegs: DocLeg[]; consignments: TruckingConsignmentRecord[] }> {
+  /** An LTL trip's legs in stop order with their consignments, as the transport order prints them, and the same as its fingerprint reads them. */
+  private async docLegsOf(trip: TruckingTripRecord, as?: CallAs): Promise<{ docLegs: DocLeg[]; consignments: TruckingConsignmentRecord[]; cargo: OrderCargo[] }> {
     const legs = inStopOrder(await legRepository.forTrips(trip.companyId, [trip.id]), trip.stopOrder);
     const consignments = await consignmentRepository.findMany(trip.companyId, [...new Set(legs.map((l) => l.consignmentId))]);
     const byId = new Map(consignments.map((c) => [c.id, c]));
@@ -681,38 +709,57 @@ class TransportOrderService {
       as,
     );
     const docLegs = legs.map((l): DocLeg => ({ kind: l.kind as LegKind, toText: l.toText, toPostcode: l.toPostcode, depot: l.depotSiteId ? depots.get(l.depotSiteId) : null, consignment: byId.get(l.consignmentId)! }));
-    return { docLegs, consignments };
+    return { docLegs, consignments, cargo: legs.map((l, n) => ({ leg: l, depot: docLegs[n]!.depot, consignment: byId.get(l.consignmentId)! })) };
   }
 
   /**
-   * The haulier's copy of a sent transport order (its link or the haulier portal), in Czech and English:
-   * regenerated without a PIN - it says the PIN is given by the dispatcher - and without the
-   * order link. Internal calls are made `as` the given app identity. The download is logged with
-   * where it was taken (`via`).
+   * The haulier's copy of a sent transport order (its link or the haulier portal): the copy filed when it was
+   * sent, so it holds the document it confirmed - our company's details as they were too (OR30-1210).
+   * Made again, in Czech and English, for an order without that copy, once the order no longer says what the
+   * haulier's page says (copyStillHolds), and once the stop contacts are no longer shown (C9): without a PIN - it
+   * says the PIN is given by the dispatcher - and without the order link, with our company and the days of payment as
+   * the order printed them, where they were kept, and the conditions the haulier's order carries (heldConditions).
+   * Internal calls are made `as` the given app identity. The download is logged with where it was taken (`via`).
    */
   async haulierCopy(trip: TruckingTripRecord, as: CallAs, who: string, via: "LINK" | "PORTAL"): Promise<FileDownload> {
     const companyId = trip.companyId;
     const lang: DocLanguageCode = "both";
-    const [settings, haulier, our] = await Promise.all([
-      settingsService.get(companyId),
-      haulierOf(companyId, trip.haulierCustomerId, as),
-      ourCompany(as).then((x) => withDispatcher(x, companyId, trip.orderSentByUserId, as)),
-    ]);
-    let bytes: Uint8Array;
+    const settings = await settingsService.get(companyId);
+    const held = heldConditions(trip, settings.carrierConditions);
+    const copy = (trip.orderCopies ?? []).at(-1);
+    // What an order made again is printed from: our company and the days of payment as the order printed them, or as they are now when it kept none.
+    const parts = () =>
+      Promise.all([
+        haulierOf(companyId, trip.haulierCustomerId, as).then((h) => ({ ...h, paymentDays: copy?.paymentDays ?? h.paymentDays })),
+        copy?.ourCompany?.name ? copy.ourCompany : ourCompany(as).then((x) => withDispatcher(x, companyId, trip.orderSentByUserId, as)),
+      ]);
+    let bytes: Uint8Array | null;
+    // The language of an order made again; the filed one is in the language it was sent in.
+    let madeIn: DocLanguageCode | null = null;
     let consignmentId: string | null = null;
     if (trip.kind === "FTL") {
       const found = await consignmentRepository.findByTrip(companyId, trip.id);
       if (!found) throw APIError.failedPrecondition("The trip has no consignment");
       consignmentId = found.id;
       // The stop contacts only until 14 days after the delivery (Owl Council 3, C9).
-      const c = contactsShown(found) ? found : consignmentWithoutContacts(found);
-      bytes = await this.build(trip, c, lang, null, null, haulier, settings.vehicleTypes, our, true);
+      const shown = contactsShown(found);
+      bytes = shown && copyStillHolds(trip, orderSays(trip, [{ consignment: found }], held.version), !!found.deliveredAt) ? await lastOrderSent(trip) : null;
+      if (!bytes) {
+        madeIn = lang;
+        const [haulier, our] = await parts();
+        bytes = await this.build(trip, shown ? found : consignmentWithoutContacts(found), lang, null, null, haulier, settings, our, true, held);
+      }
     } else {
-      const { docLegs: legs, consignments } = await this.docLegsOf(trip, as);
+      const { docLegs: legs, consignments, cargo } = await this.docLegsOf(trip, as);
       if (!legs.length) throw APIError.failedPrecondition("The trip has no legs yet");
       const hidden = new Set(consignments.filter((x) => !contactsShown(x)).map((x) => x.ref));
-      const docLegs = legs.map((l) => (hidden.has(l.consignment.ref) ? { ...l, consignment: consignmentWithoutContacts(l.consignment) } : l));
-      bytes = await this.buildLtl(trip, docLegs, lang, null, haulier, settings, our, true);
+      bytes = !hidden.size && copyStillHolds(trip, orderSays(trip, cargo, held.version)) ? await lastOrderSent(trip) : null;
+      if (!bytes) {
+        madeIn = lang;
+        const [haulier, our] = await parts();
+        const docLegs = legs.map((l) => (hidden.has(l.consignment.ref) ? { ...l, consignment: consignmentWithoutContacts(l.consignment) } : l));
+        bytes = await this.buildLtl(trip, docLegs, lang, null, haulier, settings, our, true, held);
+      }
     }
     // One history line an hour per place it is taken from: a haulier downloading again and again does not flood the trip's history (TRC-1012).
     const loggedLately = (await listEvents(companyId, { tripId: trip.id })).some(
@@ -730,7 +777,7 @@ class TransportOrderService {
         payload: {
           changes: {},
           summary: `Transport order ${trip.ref} downloaded ${via === "LINK" ? "on the haulier's link" : "in the haulier portal"}`,
-          facts: { pinPrinted: false, language: lang, via },
+          facts: { pinPrinted: false, ...(madeIn ? { language: madeIn } : { asSent: true }), via },
         },
       }),
     );
@@ -746,6 +793,7 @@ class TransportOrderService {
     settings: TruckingSettings,
     our: DocParty,
     pinAsGiven = false,
+    held?: HeldConditions,
   ): Promise<Uint8Array> {
     if (trip.kind === "FTL") throw new Error("not an LTL trip");
     const vehicle = settings.vehicleTypes.find((v) => v.code === trip.vehicleTypeCode) ?? null;
@@ -762,7 +810,7 @@ class TransportOrderService {
       pickupPin: pin,
       pinAsGiven,
       podLink: null,
-      terms: await orderTermsOf(trip),
+      terms: await orderTermsOf(trip, settings, held),
     });
     return buildLtlTransportOrderPdf(doc);
   }
@@ -798,7 +846,7 @@ class TransportOrderService {
     note: string,
   ): Promise<TransportOrderSent> {
     const companyId = actor.companyID;
-    const { trip, settings, haulier, docLegs, consignments } = await this.readyLtl(actor, tripId);
+    const { trip, settings, haulier, docLegs, consignments, says } = await this.readyLtl(actor, tripId);
     if (trip.arrivedAt) throw APIError.failedPrecondition("The trip is closed");
     if (trip.departedAt) throw APIError.failedPrecondition("The trip is already on its way");
     const our = await withDispatcher(await ourCompany(), companyId, actor.userID);
@@ -810,8 +858,12 @@ class TransportOrderService {
     const now = new Date();
     // A copy of the order as sent, without the PIN, kept with its fingerprint (T8).
     const sentBytes = Buffer.from(file.fileBase64, "base64");
-    const copy = await storeOrderCopy(trip, pin ? await this.buildLtl(trip, docLegs, lang, null, haulier, settings, our) : sentBytes, by, now, {
+    const copy = await storeOrderCopy(trip, pin ? await this.buildLtl(trip, docLegs, lang, null, haulier, settings, our, true) : sentBytes, by, now, {
       sentBytes,
+      ourCompany: our,
+      says,
+      paymentDays: haulier.paymentDays,
+      pinNoted: !!pin,
       loadOn: trip.plannedPickupDate,
       measuredLoadOn: measuredLoadDay((trip.orderCopies ?? []).at(-1), trip.plannedPickupDate, []),
     });

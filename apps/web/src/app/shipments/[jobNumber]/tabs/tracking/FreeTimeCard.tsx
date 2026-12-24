@@ -4,8 +4,8 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { Pill } from "@/components/Pill";
-import { invoicingKey, useInvoicing } from "@/hooks/useInvoicing";
-import type { ShipmentItem } from "@/hooks/useShipments";
+import { billingCurrencyNow, invoicingKey, useInvoicing } from "@/hooks/useInvoicing";
+import { useCustomerSaving, type ShipmentItem } from "@/hooks/useShipments";
 import type { TrackingContainerClock } from "@/hooks/useShipmentTracking";
 import { api, apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
@@ -32,16 +32,18 @@ export function FreeTimeCard({ shipment, clocks, mayChangeDetails, onOpen }: Fre
   const toast = useToast();
   // A line is proposed only against the costs as they stand: before they are read, its currency,
   // its place and whether it is already there are not known.
-  const costsWhy = costs ? "" : costsFailed ? "Could not load the costs: try again later" : "Loading the costs…";
+  // Nor while the shipment's customer is being saved: the billing currency may move with it.
+  const customerSaving = useCustomerSaving(shipment.id);
+  const costsWhy = customerSaving ? "Saving the customer…" : costs ? "" : costsFailed ? "Could not load the costs: try again later" : "Loading the costs…";
 
   const addCost = useMutation({
     mutationFn: async (clock: TrackingContainerClock) => {
-      if (!costs) throw new Error(costsWhy);
+      if (!costs || customerSaving) throw new Error(costsWhy);
       return api.invoicing.invoicingAddBuyingCost(shipment.id, {
         category: DETENTION_CODE,
         description: `Detention ${clock.containerNumber}: ${clock.chargeableDays} days after ${formatDate(clock.lastFreeDay)}`,
         realQty: String(clock.chargeableDays),
-        realCurrency: costs.billingSettings?.billingCurrency || "CZK",
+        realCurrency: await billingCurrencyNow(queryClient, shipment.id),
         unit: "day",
         sortOrder: costs.costs.length,
       });
@@ -93,7 +95,7 @@ export function FreeTimeCard({ shipment, clocks, mayChangeDetails, onOpen }: Fre
                         ) : (
                           <button
                             type="button"
-                            disabled={!costs || addCost.isPending}
+                            disabled={!!costsWhy || addCost.isPending}
                             onClick={() => addCost.mutate(clock)}
                             className={`${BTN_BAR}`}
                             title={costsWhy || "Adds a line to Costs with the days and no price: you fill in the rest"}

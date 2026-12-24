@@ -33,7 +33,15 @@ const companies = vi.hoisted(() => ({
   createWithAdmin: vi.fn(),
 }));
 vi.mock("../repositories/company.repository", () => ({ companyRepository: companies }));
-vi.mock("../repositories/orgUnit.repository", () => ({ departmentRepository: {}, branchRepository: {} }));
+const orgUnits = vi.hoisted(() => ({ departments: { getByIdForCompany: vi.fn() }, branches: { getByIdForCompany: vi.fn() }, users: { updateInCompany: vi.fn() }, turns: vi.fn() }));
+vi.mock("../repositories/orgUnit.repository", () => ({
+  departmentRepository: {},
+  branchRepository: {},
+  inOrgUnitTurn: (companyId: string, work: (units: typeof orgUnits) => unknown) => {
+    orgUnits.turns(companyId);
+    return work(orgUnits);
+  },
+}));
 const throttle = vi.hoisted(() => ({
   byKeys: vi.fn(async () => [] as { key: string; lockedUntil: Date | null }[]),
   fail: vi.fn(async (key: string) => ({ key, lockedUntil: null as Date | null })),
@@ -301,5 +309,31 @@ describe("provisioning a company with its first admin", () => {
     users.findByEmail.mockResolvedValue(null);
     companies.findBySlug.mockResolvedValueOnce({ id: "c-other" });
     await expect(authService.provisionCompany(request)).rejects.toThrow("A company with this slug already exists");
+  });
+});
+
+describe("placing a user in a department", () => {
+  const admin = { userID: "u1", role: "admin" };
+  const row = { id: "u2", companyId: "c1", email: "jan@example.com", displayName: "Jan", role: "user", departmentId: null, branchId: null, reportsToUserId: null };
+
+  it("is checked and written in the company's org unit turn, so a department just removed is refused", async () => {
+    users.getByIdInCompany.mockResolvedValue(row);
+    users.updateInCompany.mockClear();
+    orgUnits.departments.getByIdForCompany.mockResolvedValueOnce({ id: "d1" }).mockResolvedValueOnce(null);
+    orgUnits.users.updateInCompany.mockResolvedValue({ ...row, departmentId: "d1" });
+    await expect(authService.updateUser("u2", "c1", admin, { departmentId: "d1" })).resolves.toMatchObject({ departmentId: "d1" });
+    await expect(authService.updateUser("u2", "c1", admin, { departmentId: "d1" })).rejects.toThrow("Unknown department");
+    expect(orgUnits.turns.mock.calls).toEqual([["c1"], ["c1"]]);
+    expect(orgUnits.users.updateInCompany).toHaveBeenCalledTimes(1);
+    expect(users.updateInCompany).not.toHaveBeenCalled();
+  });
+
+  it("takes no turn for an edit that puts them in none", async () => {
+    orgUnits.turns.mockClear();
+    users.getByIdInCompany.mockResolvedValue(row);
+    users.updateInCompany.mockResolvedValue(row);
+    await authService.updateUser("u2", "c1", admin, { displayName: "Jan N.", departmentId: null });
+    expect(users.updateInCompany).toHaveBeenLastCalledWith("u2", "c1", { displayName: "Jan N.", departmentId: null });
+    expect(orgUnits.turns).not.toHaveBeenCalled();
   });
 });

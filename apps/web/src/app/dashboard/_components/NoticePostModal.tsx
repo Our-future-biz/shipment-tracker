@@ -1,18 +1,24 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal, Form, Input, Select, Button } from "antd";
 import { CloseOutlined, ExclamationCircleFilled, InfoCircleFilled, LockOutlined, PaperClipOutlined, TeamOutlined } from "@ant-design/icons";
 import type { ReactNode } from "react";
 import { formatFileSize } from "@/lib/files";
+import { apiErrorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { useBranches, useCountries, useDepartments } from "@/hooks/useOrgUnits";
+import { useReadAudienceAgain } from "@/hooks/useUserOrgUnits";
+import { useUsers } from "@/hooks/useUsers";
 import type { Announcement, NewAnnouncementInput, UpdateAnnouncementInput } from "@/hooks/useNoticeboard";
 import { SEVERITIES } from "../_lib/boards";
 import { branchesInCountries, branchOptions } from "../_lib/branches";
+import { noticeReach } from "../_lib/noticeReach";
 import { fileIcon } from "./NoticeAttachmentList";
+import { OrgUnitsLoadFailed } from "./OrgUnitsLoadFailed";
 
 // A new post, or an existing post being edited.
 export type NoticePostTarget = "new" | { post: Announcement };
@@ -32,6 +38,8 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024;
 // Each audience field is some of the organization's own entries (several may be picked, owner's answer
 // 22 Nov), or ALL for every one of them.
 const ALL = "all";
+// Picked for a notice, and removed by a colleague since.
+const REMOVED = "(removed)";
 
 interface NoticeFormValues {
   countryCodes?: string[];
@@ -56,6 +64,15 @@ export function noticeAudience(v: Pick<NoticeFormValues, "countryCodes" | "branc
 export function noticeTarget(v: Pick<NoticeFormValues, "countryCodes" | "branchIds" | "departmentIds">) {
   const { forAll, ...audience } = noticeAudience(v);
   return forAll ? { scope: "company" as const } : { scope: "audience" as const, ...audience };
+}
+
+/**
+ * Whether the dialog holds anything that is not stored yet, so closing it would lose it: a text, a priority or
+ * a document other than it was opened with (or last saved), or an audience picked.
+ */
+export function noticeUnsaved(v: Partial<NoticeFormValues>, stored: Partial<NoticeFormValues>, documentsChanged: boolean): boolean {
+  const changed = (key: "title" | "body" | "severity") => (v[key] ?? "").trim() !== (stored[key] ?? "").trim();
+  return documentsChanged || changed("title") || changed("body") || changed("severity") || !!(v.countryCodes?.length || v.branchIds?.length || v.departmentIds?.length);
 }
 
 /** A field's picks after a change: "All" picked clears the others, and one picked after "All" takes its place. */
@@ -158,9 +175,17 @@ function DocumentRow({ fileName, fileType, fileSize, disabled, onRemove }: { fil
 
 export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAttachment, onRemoveAttachment }: NoticePostModalProps) {
   const toast = useToast();
+  const { user } = useAuth();
   const { departments } = useDepartments();
-  const { branches } = useBranches();
+  const { branches, isLoading: branchesLoading, error: branchesError } = useBranches();
   const { countries } = useCountries();
+  const { users, loaded: usersLoaded } = useUsers();
+  const readAudienceAgain = useReadAudienceAgain();
+  // "No colleague is in this audience" is judged by lists that may be minutes old: read again for a new post.
+  const posting = target === "new";
+  useEffect(() => {
+    if (posting) readAudienceAgain();
+  }, [posting, readAudienceAgain]);
   const [form] = Form.useForm<NoticeFormValues>();
   const [saving, setSaving] = useState(false);
   // Blocks a second click that lands before the button has re-rendered as busy.
@@ -185,6 +210,9 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
   // A new post to everyone waits for a yes, asked at Post: asked the moment the last "All" was
   // picked, it came before anything was written (user council M11).
   const [confirmAll, setConfirmAll] = useState(false);
+  // The same for one that would reach no colleague, and before what was written is thrown away.
+  const [confirmNobody, setConfirmNobody] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   // The dialog is mounted anew for every opening (an antd form instance would otherwise
   // carry the previous opening's values over), so what it was opened with is fixed here;
@@ -200,13 +228,20 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
         body: "",
       };
 
+  // What the notice holds on the server, once a save went through without all of its documents.
+  const [saved, setSaved] = useState<Partial<NoticeFormValues> | null>(null);
+
   const keptAttachments = (editing?.attachments ?? []).filter((a) => !removedIds.includes(a.id));
 
   const hasDocuments = keptAttachments.length + newFiles.length > 0;
 
   // Nothing may change under a running save: it works from what was in the dialog when it started.
+  // Cancel, Esc and a click beside the dialog ask first when something written would be lost.
   const handleClose = () => {
-    if (!saving) onClose();
+    if (saving) return;
+    const documentsChanged = newFiles.length > 0 || removedIds.some((id) => !removedDone.current.has(id));
+    if (noticeUnsaved(form.getFieldsValue(), saved ?? initialValues, documentsChanged)) setConfirmDiscard(true);
+    else onClose();
   };
 
   // Picked files wait here; they are uploaded together with the notice.
@@ -216,8 +251,12 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
     setNewFiles((files) => [...files, ...picked.filter((f) => f.size > 0 && f.size <= MAX_FILE_SIZE)]);
   };
 
-  // `toAllConfirmed`: the yes to "Send to all?" is given.
-  const handleSubmit = async (toAllConfirmed = false) => {
+  // Whom the audience reaches; null while the lists it is judged by are not there, when nothing is said.
+  const reachOf = (v: Pick<NoticeFormValues, "countryCodes" | "branchIds" | "departmentIds">) =>
+    usersLoaded && !branchesLoading && !branchesError ? noticeReach(noticeAudience(v), user?.id, users, branches) : null;
+
+  // `audienceConfirmed`: the yes to "Send to all?" or "Post to nobody?" is given.
+  const handleSubmit = async (audienceConfirmed = false) => {
     if (submitting.current) return;
     submitting.current = true;
     let v: NoticeFormValues;
@@ -228,9 +267,14 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
       submitting.current = false;
       return;
     }
-    if (!toAllConfirmed && !(editing?.id ?? createdId) && noticeAudience(v).forAll) {
+    if (!audienceConfirmed && !(editing?.id ?? createdId) && noticeAudience(v).forAll) {
       submitting.current = false;
       setConfirmAll(true);
+      return;
+    }
+    if (!audienceConfirmed && !(editing?.id ?? createdId) && reachOf(v)?.nobody) {
+      submitting.current = false;
+      setConfirmNobody(true);
       return;
     }
     setSaving(true);
@@ -249,6 +293,7 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
         setCreatedFor(created.target);
       }
       noticeSaved = true;
+      setSaved({ severity: v.severity, title: v.title, body: v.body });
       await Promise.all(
         removedIds
           .filter((attachmentId) => !removedDone.current.has(attachmentId))
@@ -270,12 +315,14 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
       }
       toast.success(editing ? "Notice updated" : "Notice posted");
       onClose();
-    } catch {
+    } catch (err) {
       toast.error(
         noticeSaved
-          ? `The notice is ${editing ? "saved" : "posted"}, but not all of its documents — try again or remove the document`
-          : "Failed to save the notice",
+          ? `The notice is ${editing ? "saved" : "posted"}, but not all of its documents — try again or remove the document (${apiErrorMessage(err)})`
+          : `Failed to save the notice: ${apiErrorMessage(err)}`,
       );
+      // It may be refused for a unit a colleague has just removed: no longer offered, and marked where it was picked.
+      if (!noticeSaved) readAudienceAgain();
     } finally {
       submitting.current = false;
       setSaving(false);
@@ -287,8 +334,27 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
   const lockedLabel = editing ? editing.target : createdFor;
 
   // Chosen countries narrow the branches to the ones in them.
-  const countryCodes = (Form.useWatch("countryCodes", form) ?? []).filter((c: string) => c !== ALL);
+  const pickedCountries = Form.useWatch("countryCodes", form);
+  const pickedBranches = Form.useWatch("branchIds", form);
+  const pickedDepartments = Form.useWatch("departmentIds", form);
+  const countryCodes = (pickedCountries ?? []).filter((c: string) => c !== ALL);
   const withAll = (allLabel: string, options: { value: string; label: string }[]) => [{ value: ALL, label: allLabel }, ...options];
+
+  // Said under the fields once all three are chosen, never a stop.
+  const reach =
+    pickedCountries?.length && pickedBranches?.length && pickedDepartments?.length
+      ? reachOf({ countryCodes: pickedCountries, branchIds: pickedBranches, departmentIds: pickedDepartments })
+      : null;
+  const listedName = (key: string) =>
+    countries.find((c) => c.code === key)?.name ?? branches.find((b) => b.id === key)?.name ?? departments.find((d) => d.id === key)?.name;
+  const unitName = (key: string) => listedName(key) ?? REMOVED;
+  const reachWarning = !reach
+    ? null
+    : reach.nobody
+      ? "No colleague is in this audience."
+      : reach.empty.length
+        ? `No colleague in this audience is in ${reach.empty.map(unitName).join(", ")}.`
+        : null;
 
   const handleValuesChange = (changed: Partial<NoticeFormValues>, all: NoticeFormValues) => {
     // A branch in none of the countries no longer fits. Judged on the countries just picked: `countryCodes`
@@ -308,6 +374,8 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
     maxTagCount: "responsive",
     // The fields are a third of the dialog wide; the list may be wider than its field.
     popupMatchSelectWidth: false,
+    // Picked, and no longer in the list: antd itself goes on showing the name it had.
+    labelRender: ({ label, value }: { label?: ReactNode; value?: string | number }) => (value === ALL || listedName(String(value)) ? label : REMOVED),
   } as const;
 
   return (
@@ -372,16 +440,16 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
       <Form form={form} layout="vertical" requiredMark={requiredMark} className="pt-2" preserve={false} initialValues={initialValues} disabled={saving} onValuesChange={handleValuesChange}>
         {locked ? (
           <Form.Item label={fieldLabel("For")} className="!mb-4">
-            <div className="flex items-center gap-2 h-8 px-3 rounded-lg bg-slate-100 text-[13px] text-slate-700">
+            <div className="flex items-center gap-2 min-h-8 px-3 py-1.5 rounded-lg bg-slate-100 text-[13px] text-slate-700">
               <TeamOutlined className="text-slate-500" />
-              <span className="min-w-0 flex-1 truncate">{lockedLabel}</span>
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{lockedLabel}</span>
               <LockOutlined className="!text-slate-400" title="Whom the notice is for cannot be changed" />
             </div>
           </Form.Item>
         ) : (
           // Only the people matching all three see the notice, through any one of the entries picked in each;
-          // "All" leaves that one open.
-          <div className="grid grid-cols-3 gap-3 border-b border-slate-200 mb-4">
+          // "All" leaves that one open. Under each other on a phone, where a third of the width shows nothing.
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-3 border-b border-slate-200 mb-4">
             <Form.Item
               name="countryCodes"
               label={fieldLabel("Country")}
@@ -413,6 +481,12 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
             >
               <Select {...audienceSelect} placeholder="Choose departments" options={withAll("All departments", departments.map((d) => ({ value: d.id, label: d.name })))} />
             </Form.Item>
+            <OrgUnitsLoadFailed className="col-span-full mb-4" />
+            {reachWarning && (
+              <p role="status" className="col-span-full mt-0 mb-4 text-[13px] font-medium text-amber-700">
+                {reachWarning}
+              </p>
+            )}
           </div>
         )}
         <Form.Item name="severity" label={fieldLabel("Priority")} className="!mb-4">
@@ -461,6 +535,30 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
         }}
         // Not confirmed: nothing is posted, and the dialog stays as it was written.
         onClose={() => setConfirmAll(false)}
+      />
+      <ConfirmModal
+        open={confirmNobody}
+        title="Post to nobody?"
+        description="No colleague is in the countries, branches and departments chosen, so nobody will be told of the notice."
+        confirmLabel="Post anyway"
+        onConfirm={() => {
+          setConfirmNobody(false);
+          void handleSubmit(true);
+        }}
+        onClose={() => setConfirmNobody(false)}
+      />
+      <ConfirmModal
+        open={confirmDiscard}
+        title={locked ? "Discard your changes?" : "Discard this notice?"}
+        description={locked ? "What you changed since the last save will be lost." : "It has not been posted. What you wrote and chose will be lost."}
+        confirmLabel="Discard"
+        cancelLabel="Keep writing"
+        danger
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          onClose();
+        }}
+        onClose={() => setConfirmDiscard(false)}
       />
     </Modal>
   );

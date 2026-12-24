@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button, Modal, Progress } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { CheckOutlined } from "@ant-design/icons";
-import { api } from "@/lib/api";
+import { api, apiErrorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/date";
 import { dataUrlToBlob } from "@/lib/files";
 import { useToast } from "@/lib/toast";
@@ -112,8 +112,8 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
                     try {
                       await onConfirmRead(shown);
                       onClose();
-                    } catch {
-                      toast.error("Could not mark the notice as read");
+                    } catch (err) {
+                      toast.error(`Could not mark the notice as read: ${apiErrorMessage(err)}`);
                     } finally {
                       setConfirmingId(null);
                     }
@@ -140,9 +140,10 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
         title={
           shown && (
             <div className="pb-4 border-b border-slate-200 font-normal">
-              <div className="flex items-center gap-2.5">
+              {/* The whole audience, however long: this is where it is read to the end. */}
+              <div className="flex items-start gap-2.5">
                 <NoticeSeverityTag severity={shown.severity} />
-                <span className={`min-w-0 flex-1 truncate border-l border-slate-200 pl-2.5 ${LABEL_TEXT}`}>
+                <span className={`min-w-0 flex-1 self-center [overflow-wrap:anywhere] border-l border-slate-200 pl-2.5 ${LABEL_TEXT}`}>
                   {addressee}
                 </span>
               </div>
@@ -180,6 +181,9 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
                   downloadingKeys={downloading}
                 />
               </section>
+            )}
+            {shown.canEdit && receipts && receipts.read.length + receipts.unread.length === 0 && (
+              <p className={`mt-5 mb-0 pt-4 border-t border-slate-200 ${HINT}`}>No colleague is addressed by this notice.</p>
             )}
             {shown.canEdit && receipts && receipts.read.length + receipts.unread.length > 0 && (
               <section className="mt-5 pt-4 border-t border-slate-200">

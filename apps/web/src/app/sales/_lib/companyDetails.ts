@@ -66,11 +66,13 @@ export function companyDetailsFromIssuer(issuer: InvoiceIssuer): CompanyDetails 
  * Who a quote is from: the details stored in Sales Settings, and where none are stored there the
  * company's invoicing details, which name the same company (User Council S24: a company with its
  * invoicing details filled in was told its quotes say nobody). Not known while the invoicing
- * details are still loading; with neither, none - and the preview says so.
+ * details are still loading, and an "error" when they could not be read - filled in or not, nobody
+ * can say, so no quote is printed as if there were none; with neither, none - and the preview says so.
  */
-export function quoteSender(stored: StoredCompanyDetails, issuer: { profile: InvoiceIssuer | undefined; isLoading: boolean }): StoredCompanyDetails {
+export function quoteSender(stored: StoredCompanyDetails, issuer: { profile: InvoiceIssuer | undefined; isLoading: boolean; failed?: boolean }): StoredCompanyDetails {
   if (stored.status !== "ready" || hasCompanyDetails(stored.details)) return stored;
   if (issuer.isLoading) return { status: "loading", details: stored.details };
+  if (issuer.failed && !issuer.profile) return { status: "error", details: stored.details };
   const fromIssuer = issuer.profile ? companyDetailsFromIssuer(issuer.profile) : null;
   return fromIssuer && hasCompanyDetails(fromIssuer) ? { status: "ready", details: fromIssuer } : stored;
 }

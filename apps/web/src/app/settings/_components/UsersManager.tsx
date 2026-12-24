@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Button, Modal, Form, Input, Select } from "antd";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Table } from "@/components/Table";
 import { PlusOutlined, EditOutlined, StopOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
@@ -12,12 +13,14 @@ import { WarningConfirm } from "@/components/finance/ReleasePaymentWarning";
 import { useHandledByCount } from "@/hooks/useShipmentManagerActions";
 import { useAbsences } from "@/hooks/useAbsences";
 import { businessToday } from "@/lib/date";
+import { sortedUsers, userMatches } from "@/lib/people";
 import { handledByJobsHref, handledByWarning, HANDLED_BY_COUNT_NOT_READ, HANDLES_NO_JOB } from "@/lib/managerActions";
 import { Badge, type Tone } from "@/components/Badge";
 import { SectionCard } from "@/components/SectionCard";
 import { EMPTY, HINT, LINK, LINK_PLAIN } from "@/styles/ui";
 import type { ManagedUser, NewUserInput, UpdateUserInput } from "@/hooks/useUserAdmin";
-import type { Department, Branch } from "@/hooks/useOrgUnits";
+import type { UserOrgUnits } from "@/hooks/useUserOrgUnits";
+import { userChanges } from "../_lib/userEdit";
 import { userActionRefusals } from "../_lib/userRules";
 import { awaySummary } from "../_lib/absences";
 import { AwayDialog } from "./AwayDialog";
@@ -38,9 +41,20 @@ const ROLE_HINT: Record<string, string> = {
 const MANAGES: readonly string[] = ["superadmin", "admin", "manager"];
 const NO_LONGER_MANAGER = "(no longer a manager)";
 
+// How the list of a column or a field stands while the unit a user has is not in it.
+interface UnitOption {
+  value: string;
+  label: string;
+}
+const UNIT_LOADING = "Loading…";
+const UNIT_NOT_READ = "Could not be loaded";
+const UNIT_REMOVED = "(removed)";
+
 export function UsersManager({
   users,
   isLoading,
+  loadError,
+  onReload,
   allowedRoles,
   currentUserId,
   currentUserRole,
@@ -53,6 +67,9 @@ export function UsersManager({
 }: {
   users: ManagedUser[];
   isLoading: boolean;
+  /** Set when the users could not be read at all; `onReload` reads them again. */
+  loadError: unknown;
+  onReload: () => void;
   allowedRoles: string[]; // roles this actor may assign
   currentUserId: string;
   // The actor's role: what the server would refuse them on a row is not offered (userRules).
@@ -60,7 +77,7 @@ export function UsersManager({
   // The company's departments and branches; when given, users can be assigned to them, and to
   // the manager they report to (a manager or admin of the company), who gets the user's discount
   // inquiries in Sales.
-  orgUnits?: { departments: Department[]; branches: Branch[] };
+  orgUnits?: UserOrgUnits;
   // Before a user is deactivated, say how many active jobs still name them in Handled By and Holiday Cover
   // (Council Outlay 11, D13). Only where the users are the signed-in user's own company's: the count is read
   // in that company, so the platform's list of another company's users must not ask for it.
@@ -91,48 +108,102 @@ export function UsersManager({
   const roleRefusal = editTarget ? refusalsFor(editTarget).editRole : null;
   const [addForm] = Form.useForm();
   const [editForm] = Form.useForm();
+  // What the open dialog has picked: a unit a colleague removes meanwhile leaves its list, and is said in words too.
+  const picked = {
+    add: { department: Form.useWatch("departmentId", addForm), branch: Form.useWatch("branchId", addForm) },
+    edit: { department: Form.useWatch("departmentId", editForm), branch: Form.useWatch("branchId", editForm) },
+  };
 
   const roleOptions = allowedRoles.map((r) => ({ value: r, label: r, title: ROLE_HINT[r] }));
   const departmentOptions = (orgUnits?.departments ?? []).map((d) => ({ value: d.id, label: d.name }));
   const branchOptions = (orgUnits?.branches ?? []).map((b) => ({ value: b.id, label: `${b.name} (${b.country})` }));
-  const managerOptions = users.filter((u) => MANAGES.includes(u.role)).map((u) => ({ value: u.id, label: u.displayName || u.email }));
-  const unitName = (options: { value: string; label: string }[], id: string | null) =>
-    options.find((o) => o.value === id)?.label ?? <span className={EMPTY}>—</span>;
+  const departmentState = orgUnits?.departmentsError ? UNIT_NOT_READ : orgUnits?.departmentsLoading ? UNIT_LOADING : UNIT_REMOVED;
+  const branchState = orgUnits?.branchesError ? UNIT_NOT_READ : orgUnits?.branchesLoading ? UNIT_LOADING : UNIT_REMOVED;
+  // Picked like everybody in the app: shown by e-mail, listed with the name above it, so two managers of
+  // one name are told apart.
+  const managers = sortedUsers(users.filter((u) => MANAGES.includes(u.role)));
+  const managerOptions = managers.map((u) => ({ value: u.id, label: u.email, name: u.displayName }));
+  // A unit a user has that is not in its list is never "—": the list may not have been read.
+  const unitName = (options: UnitOption[], id: string | null, state: string) =>
+    options.find((o) => o.value === id)?.label ?? (
+      <span className={EMPTY} title={id && state === UNIT_NOT_READ ? state : undefined}>
+        {!id ? "—" : state === UNIT_NOT_READ ? "–" : state}
+      </span>
+    );
+  // The same for the field: the unit the user has now, said in words instead of its bare id.
+  const withCurrent = (options: UnitOption[], id: string | null | undefined, state: string) =>
+    id && !options.some((o) => o.value === id) ? [{ value: id, label: state, disabled: true }, ...options] : options;
   // A user may still report to somebody who was since demoted or removed: named for what they are
   // now, never by a bare id.
   const formerManager = (id: string) => {
     const u = users.find((x) => x.id === id);
     return u ? `${u.displayName || u.email} ${NO_LONGER_MANAGER}` : NO_LONGER_MANAGER;
   };
-  const reportsToName = (id: string | null) =>
-    !id || managerOptions.some((o) => o.value === id) ? unitName(managerOptions, id) : <span className="text-slate-400">{formerManager(id)}</span>;
+  const managerName = (id: string | null) => {
+    const m = managers.find((u) => u.id === id);
+    return m ? m.displayName || m.email : null;
+  };
+  const reportsToName = (id: string | null) => {
+    if (!id) return <span className={EMPTY}>—</span>;
+    const name = managerName(id);
+    return name ? <span title={managers.find((u) => u.id === id)?.email}>{name}</span> : <span className="text-slate-400">{formerManager(id)}</span>;
+  };
   // The managers to pick from - never the user themselves - and the one they report to now, when
   // that is no longer a manager: shown, but not to be picked again.
   const current = editTarget?.reportsToUserId ?? null;
   const reportsToOptions = [
     ...managerOptions.filter((o) => o.value !== editTarget?.id),
-    ...(current && !managerOptions.some((o) => o.value === current) ? [{ value: current, label: formerManager(current), disabled: true }] : []),
+    ...(current && !managerOptions.some((o) => o.value === current) ? [{ value: current, label: formerManager(current), name: "", disabled: true }] : []),
   ];
 
-  const orgUnitFields = orgUnits && (
-    <>
-      <Form.Item name="departmentId" label="Department">
-        <Select options={departmentOptions} allowClear placeholder="Not assigned" />
-      </Form.Item>
-      <Form.Item name="branchId" label="Branch">
-        <Select options={branchOptions} allowClear placeholder="Not assigned" />
-      </Form.Item>
-    </>
+  const unitsFailed = orgUnits && [orgUnits.departmentsError ? "the departments" : "", orgUnits.branchesError ? "the branches" : ""].filter(Boolean).join(" and ");
+  const unitsLoadFailed = orgUnits && unitsFailed && (
+    <LoadFailed what={unitsFailed} error={apiErrorMessage(orgUnits.departmentsError ?? orgUnits.branchesError)} onRetry={orgUnits.retry} />
   );
+  const orgUnitFields = (user: ManagedUser | null) => {
+    const { department, branch } = user ? picked.edit : picked.add;
+    return orgUnits && (
+      <>
+        {unitsLoadFailed && <div className="mb-3">{unitsLoadFailed}</div>}
+        <Form.Item name="departmentId" label="Department">
+          <Select options={withCurrent(withCurrent(departmentOptions, department, departmentState), user?.departmentId, departmentState)} loading={orgUnits.departmentsLoading} allowClear placeholder="Not assigned" />
+        </Form.Item>
+        <Form.Item name="branchId" label="Branch">
+          <Select options={withCurrent(withCurrent(branchOptions, branch, branchState), user?.branchId, branchState)} loading={orgUnits.branchesLoading} allowClear placeholder="Not assigned" />
+        </Form.Item>
+      </>
+    );
+  };
   // Who the user reports to: never themselves. Asked only when editing (the user exists by then).
   const reportsToField = orgUnits && (
     <Form.Item name="reportsToUserId" label="Reports to" extra="Gets this user's discount inquiries in Sales; the admins are told when nobody is set.">
-      <Select options={reportsToOptions} allowClear showSearch optionFilterProp="label" placeholder="Nobody" />
+      <Select
+        options={reportsToOptions}
+        allowClear
+        showSearch
+        // By name or e-mail, without accents too.
+        filterOption={(input, option) => userMatches({ id: "", email: option?.label ?? "", displayName: option?.name ?? "" }, input)}
+        optionRender={(option) => (
+          <span className="flex flex-col leading-tight py-0.5 min-w-0">
+            <span className="truncate">{option.data.name || option.data.label}</span>
+            {option.data.name && <span className="text-[11px] text-slate-500 truncate">{option.data.label}</span>}
+          </span>
+        )}
+        placeholder="Nobody"
+      />
     </Form.Item>
   );
   // A cleared select yields undefined; the API needs an explicit null to unassign.
   const placement = (v: { departmentId?: string; branchId?: string }) =>
     orgUnits ? { departmentId: v.departmentId ?? null, branchId: v.branchId ?? null } : {};
+
+  // Closed without a save, the dialog keeps nothing for the next account - not the password either. It
+  // stays while the save is on its way: a refusal then finds what was typed.
+  const closeAdd = () => {
+    if (saving) return;
+    addForm.resetFields();
+    setAddOpen(false);
+  };
 
   const submitAdd = async () => {
     const v = await addForm.validateFields();
@@ -154,16 +225,7 @@ export function UsersManager({
     const v = await editForm.validateFields();
     setSaving(true);
     try {
-      const input: UpdateUserInput = { displayName: v.displayName, ...placement(v) };
-      // Reports to is sent only when it changes: the server checks it again, and a manager who was
-      // demoted or removed since would refuse every other edit of the user.
-      const reportsTo: string | null = v.reportsToUserId ?? null;
-      if (orgUnits && reportsTo !== (editTarget.reportsToUserId ?? null)) input.reportsToUserId = reportsTo;
-      // Send the role only when it changes: the API refuses a role "change" on your own
-      // account and on superadmins, even to the same value.
-      if (v.role !== editTarget.role) input.role = v.role;
-      if (v.password) input.password = v.password;
-      await updateUser({ id: editTarget.id, input });
+      await updateUser({ id: editTarget.id, input: userChanges(editTarget, v, !!orgUnits) });
       toast.success("User updated");
       setEditTarget(null);
     } catch (err) {
@@ -189,15 +251,42 @@ export function UsersManager({
     }
   };
 
+  // Every column of words sorts, in Czech order; a user without one stands last (first when turned round).
+  const byText = (get: (u: ManagedUser) => string | null | undefined) => (a: ManagedUser, b: ManagedUser) => {
+    const [x, y] = [get(a) ?? "", get(b) ?? ""];
+    return Number(!x) - Number(!y) || x.localeCompare(y, "cs", { sensitivity: "base" });
+  };
+  const labelOf = (options: UnitOption[], id: string | null) => options.find((o) => o.value === id)?.label;
   const columns: ColumnsType<ManagedUser> = [
-    { title: "Name", dataIndex: "displayName", render: (v: string) => v || <span className={EMPTY}>—</span> },
-    { title: "Email", dataIndex: "email", render: (v: string) => <span className="tabular-nums text-xs">{v}</span> },
-    { title: "Role", dataIndex: "role", width: 130, render: (v: string) => <Badge tone={ROLE_TONE[v] ?? ""}>{v}</Badge> },
+    {
+      title: "Name",
+      dataIndex: "displayName",
+      sorter: byText((u) => u.displayName || u.email),
+      defaultSortOrder: "ascend",
+      render: (v: string) => v || <span className={EMPTY}>—</span>,
+    },
+    { title: "Email", dataIndex: "email", sorter: byText((u) => u.email), render: (v: string) => <span className="tabular-nums text-xs">{v}</span> },
+    { title: "Role", dataIndex: "role", width: 130, sorter: byText((u) => u.role), render: (v: string) => <Badge tone={ROLE_TONE[v] ?? ""}>{v}</Badge> },
     ...(orgUnits
       ? [
-          { title: "Department", dataIndex: "departmentId", render: (v: string | null) => unitName(departmentOptions, v) },
-          { title: "Branch", dataIndex: "branchId", render: (v: string | null) => unitName(branchOptions, v) },
-          { title: "Reports to", dataIndex: "reportsToUserId", render: (v: string | null) => reportsToName(v) },
+          {
+            title: "Department",
+            dataIndex: "departmentId",
+            sorter: byText((u) => labelOf(departmentOptions, u.departmentId)),
+            render: (v: string | null) => unitName(departmentOptions, v, departmentState),
+          },
+          {
+            title: "Branch",
+            dataIndex: "branchId",
+            sorter: byText((u) => labelOf(branchOptions, u.branchId)),
+            render: (v: string | null) => unitName(branchOptions, v, branchState),
+          },
+          {
+            title: "Reports to",
+            dataIndex: "reportsToUserId",
+            sorter: byText((u) => managerName(u.reportsToUserId)),
+            render: (v: string | null) => reportsToName(v),
+          },
         ]
       : []),
     ...(showAway
@@ -282,7 +371,7 @@ export function UsersManager({
   return (
     <>
       <SectionCard
-        title={`Users (${users.length})`}
+        title={isLoading || loadError ? "Users" : `Users (${users.length})`}
         bodyClassName="p-2"
         extra={
           <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => setAddOpen(true)}>
@@ -290,18 +379,21 @@ export function UsersManager({
           </Button>
         }
       >
+        {unitsLoadFailed && <div className="px-2 pt-1 pb-2">{unitsLoadFailed}</div>}
         <Table<ManagedUser>
           size="small"
+          // On a narrow screen the table scrolls sideways, its titles with it, rather than run out of the card.
+          scroll={{ x: 520 + (orgUnits ? 220 : 0) + (showAway ? 200 : 0) }}
           rowKey="id"
           loading={isLoading}
           dataSource={users}
           columns={columns}
           pagination={false}
-          locale={{ emptyText: "No users yet" }}
+          locale={{ emptyText: loadError ? <LoadFailed what="the users" error={apiErrorMessage(loadError)} onRetry={onReload} /> : "No users yet" }}
         />
       </SectionCard>
 
-      <Modal open={addOpen} onCancel={() => setAddOpen(false)} onOk={submitAdd} confirmLoading={saving} title="Add User" okText="Create" destroyOnHidden>
+      <Modal open={addOpen} onCancel={closeAdd} onOk={submitAdd} confirmLoading={saving} title="Add User" okText="Create" destroyOnHidden>
         <Form form={addForm} layout="vertical" initialValues={{ role: "user" }} className="pt-2">
           <Form.Item name="displayName" label="Name">
             <Input />
@@ -315,11 +407,11 @@ export function UsersManager({
           <Form.Item name="role" label="Role">
             <Select options={roleOptions} />
           </Form.Item>
-          {orgUnitFields}
+          {orgUnitFields(null)}
         </Form>
       </Modal>
 
-      <Modal open={!!editTarget} onCancel={() => setEditTarget(null)} onOk={submitEdit} confirmLoading={saving} title={`Edit ${editTarget?.email ?? ""}`} okText="Save" destroyOnHidden>
+      <Modal open={!!editTarget} onCancel={() => !saving && setEditTarget(null)} onOk={submitEdit} confirmLoading={saving} title={`Edit ${editTarget?.email ?? ""}`} okText="Save" destroyOnHidden>
         <Form form={editForm} layout="vertical" className="pt-2">
           <Form.Item name="displayName" label="Name">
             <Input />
@@ -327,7 +419,7 @@ export function UsersManager({
           <Form.Item name="role" label="Role">
             <Select options={roleOptions} disabled={!!roleRefusal} title={roleRefusal ?? undefined} />
           </Form.Item>
-          {orgUnitFields}
+          {orgUnitFields(editTarget)}
           {reportsToField}
           <Form.Item name="password" label="New password (leave blank to keep)" rules={[{ min: 12, message: "At least 12 characters" }]}>
             <Input.Password placeholder="••••••••" />

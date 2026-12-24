@@ -203,6 +203,18 @@ describe("renderStatementPdf", () => {
 
     const none = squash(await textOf(await renderStatementPdf({ ...pdfInput("en", []), bank: null }, await loadPdfFonts())));
     expect(none).toContain(squash("No invoice in EUR is left to pay."));
-    expect(none).toContain(squash("Please pay to the account stated on each invoice."));
+    expect(none).toContain(squash("If an invoice states none, please ask us for the account to pay to."));
+  });
+
+  it("prints a long company name and the whole footer note, clear of the invoices", async () => {
+    const input = pdfInput("en", Array.from({ length: 40 }, (_, i) => row({ id: `inv-${i}`, number: `INV2026CZ000001${String(i).padStart(2, "0")}-001` })));
+    const companyName = `${"Mezinárodní zasilatelství a logistika ".repeat(5)}KONECJMÉNA`;
+    const footerNote = `${"Platby prosíme jen na uvedený účet. ".repeat(25)}KONECPATIČKY`;
+    const fonts = await loadPdfFonts();
+    const text = squash(await textOf(await renderStatementPdf({ ...input, issuer: { ...input.issuer, companyName, footerNote } }, fonts)));
+    // In the header, in the supplier's box and in the footer of every page.
+    expect(text.split("KONECJMÉNA").length - 1).toBeGreaterThanOrEqual(4);
+    expect(text).toContain("KONECPATIČKY");
+    expect(text).toContain("INV2026CZ00000139-001");
   });
 });

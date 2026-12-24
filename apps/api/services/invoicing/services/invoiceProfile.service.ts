@@ -1,7 +1,7 @@
 import { APIError } from "encore.dev/api";
 import { invoiceProfileRepository, profileVersion } from "../repositories/invoiceProfile.repository";
 import type { InvoiceProfileRecord } from "../schemas/invoiceProfile.schema";
-import { accountProblems, missingForIssue, normaliseProfile, profileChanges, validateProfile, type InvoiceProfileInput } from "../lib/invoiceProfile";
+import { accountProblems, missingForIssue, normaliseProfile, profileChanges, profileWarnings, validateProfile, type InvoiceProfileInput } from "../lib/invoiceProfile";
 import { checkedLogo } from "../lib/invoiceLogo";
 import type { InvoiceProfileChangeItem, InvoiceProfileItem } from "../interfaces/interfaces";
 import { userEmailOf } from "../../../lib/companyUsers";
@@ -28,12 +28,15 @@ const MAX_CHARS: [keyof InvoiceProfileInput, number, string][] = [
   ["footerNote", 1000, "The footer note"],
 ];
 
+/** How many changes the settings show at first. */
+const CHANGES_SHOWN = 50;
+
 /** The answer to a save over a colleague's change; the form keeps what was typed. */
 export const PROFILE_CHANGED = "Someone else changed the invoicing details meanwhile, so nothing was saved";
 
 const toItem = (row: InvoiceProfileRecord | null): InvoiceProfileItem => {
   const p = row ? normaliseProfile(row) : EMPTY;
-  return { ...p, version: profileVersion(row), missingForIssue: missingForIssue(p), accountProblems: accountProblems(p) };
+  return { ...p, version: profileVersion(row), missingForIssue: missingForIssue(p), accountProblems: accountProblems(p), warnings: profileWarnings(p) };
 };
 
 class InvoiceProfileService {
@@ -66,10 +69,13 @@ class InvoiceProfileService {
     return toItem(row);
   }
 
-  /** Who changed the issuer details, when, and what was there before; the newest first. */
-  async changes(companyId: string): Promise<InvoiceProfileChangeItem[]> {
-    const rows = await invoiceProfileRepository.listChanges(companyId);
-    return rows.map((r) => ({ id: r.id, at: r.createdAt.toISOString(), by: r.changedByName, changes: r.changes }));
+  /** Who changed the issuer details, when, and what was there before; the newest first. `more`: older ones exist. */
+  async changes(companyId: string, limit = CHANGES_SHOWN): Promise<{ changes: InvoiceProfileChangeItem[]; more: boolean }> {
+    const rows = await invoiceProfileRepository.listChanges(companyId, limit + 1);
+    return {
+      changes: rows.slice(0, limit).map((r) => ({ id: r.id, at: r.createdAt.toISOString(), by: r.changedByName, changes: r.changes })),
+      more: rows.length > limit,
+    };
   }
 }
 

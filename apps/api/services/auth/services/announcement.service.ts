@@ -1,6 +1,8 @@
 import { APIError } from "encore.dev/api";
+import { countryName } from "../../../lib/geo/format";
 import { isAdminLevel } from "../../../lib/rbac";
 import { assertMaxChars } from "../../../lib/textLength";
+import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
 import { announcementRepository } from "../repositories/announcement.repository";
 import { announcementAttachmentRepository } from "../repositories/announcementAttachment.repository";
 import { departmentRepository, branchRepository, countryRepository } from "../repositories/orgUnit.repository";
@@ -72,6 +74,8 @@ export interface NoticeboardViewer {
   branchName: string | null;
   country: string | null;
   countryCode: string | null;
+  // The manager the reader reports to, by name; null for none.
+  reportsToName: string | null;
 }
 
 interface Actor {
@@ -241,7 +245,9 @@ class AnnouncementService {
 
   // For whoever manages the post: which of the people it is addressed to have opened it.
   // The audience is the board's members (everyone for the company board), without the
-  // author; admins who merely moderate another department's board are not counted.
+  // author; admins who merely moderate another department's board are not counted. Neither is a
+  // warehouse account, which has no noticeboard (lib/warehouseRole) and would stay "Not yet" for
+  // good - unless it read the post before it was made one.
   async readReceipts(actor: Actor, id: string): Promise<AnnouncementReadReceipts> {
     const post = await this.#editable(actor, id);
     const [users, branches, reads] = await Promise.all([
@@ -262,7 +268,7 @@ class AnnouncementService {
     };
     const readAt = new Map(reads.map((r) => [r.userId, r.readAt]));
     const audience = users
-      .filter((u) => u.id !== post.authorId && addressed(u))
+      .filter((u) => u.id !== post.authorId && (u.role !== WAREHOUSE_ROLE || readAt.has(u.id)) && addressed(u))
       .map((u) => ({ name: u.displayName || u.email, readAt: readAt.get(u.id) }))
       .sort((a, b) => a.name.localeCompare(b.name));
     return {
@@ -347,9 +353,12 @@ class AnnouncementService {
         return { ...empty, scope: "branch", branchId: branch.id, label: audienceLabel([branch.name]) };
       }
       case "country": {
-        const country = input.country?.trim();
-        if (!country) throw APIError.invalidArgument("Choose a country");
-        return { ...empty, scope: "country", country, label: audienceLabel([country]) };
+        const wanted = input.country?.trim().toLowerCase();
+        if (!wanted) throw APIError.invalidArgument("Choose a country");
+        // One of the company's own, stored by its name there: any other text would be seen by nobody.
+        const country = (await countryRepository.listByName(companyId)).find((c) => c.name.toLowerCase() === wanted);
+        if (!country) throw APIError.invalidArgument("Choose the organization's own countries");
+        return { ...empty, scope: "country", country: country.name, label: audienceLabel([country.name]) };
       }
       default:
         throw APIError.invalidArgument("scope must be company, audience, department, branch or country");
@@ -380,16 +389,19 @@ class AnnouncementService {
       byKey(lists[1], (b) => b.id, (b) => b.name),
       byKey(lists[2], (d) => d.id, (d) => d.name),
     ];
-    // One whose row is not there at all keeps its id or code, so the post still says whom it was for.
+    // One whose row is not there at all keeps its id or code, so the post still says whom it was for. A
+    // country edited into another one leaves no row under its old code: the app's own list names it.
     const named = (map: Map<string, string>) => (keys: readonly string[]) => keys.map((k) => map.get(k) ?? k);
-    return { countries: named(countries), branches: named(branches), departments: named(departments) };
+    const namedCountries = (codes: readonly string[]) => codes.map((code) => countries.get(code) ?? countryName(code) ?? code);
+    return { countries: namedCountries, branches: named(branches), departments: named(departments) };
   }
 
   async #viewer(actor: Actor): Promise<NoticeboardViewer> {
     const user = await userRepository.getByIdInCompany(actor.userID, actor.companyID);
-    const [department, branch] = await Promise.all([
+    const [department, branch, manager] = await Promise.all([
       user?.departmentId ? departmentRepository.getByIdForCompany(user.departmentId, actor.companyID) : null,
       user?.branchId ? branchRepository.getByIdForCompany(user.branchId, actor.companyID) : null,
+      user?.reportsToUserId ? userRepository.getByIdInCompany(user.reportsToUserId, actor.companyID) : null,
     ]);
     return {
       departmentId: department?.id ?? null,
@@ -398,6 +410,7 @@ class AnnouncementService {
       branchName: branch?.name ?? null,
       country: branch?.country ?? null,
       countryCode: branch?.countryCode ?? null,
+      reportsToName: manager ? manager.displayName || manager.email : null,
     };
   }
 }

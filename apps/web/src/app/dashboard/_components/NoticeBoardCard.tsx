@@ -91,7 +91,8 @@ export function NoticeBoardCard({
     ...(showTarget
       ? [
           {
-            title: "Department",
+            // Whom the notice is for: countries, branches and departments, or "All" (worded as in the edit dialog).
+            title: "For",
             dataIndex: "target",
             width: 200,
             sorter: byText((a) => a.target ?? ""),

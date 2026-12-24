@@ -27,7 +27,9 @@ describe("the customer's tracking page (user council E10)", () => {
       ways: ["+420 222 333 444", "ops@austromar.test"],
     });
     expect(contactText({ ourCompany: "Austromar s.r.o.", ourPhone: "", ourEmail: "", reference: "X" })?.ways).toEqual([]);
-    expect(contactText({ ourCompany: "", ourPhone: "+420 1", ourEmail: "", reference: "X" })).toBeNull();
+    // No name filled in: the phone and e-mail still say whom to ask (OR30-1231).
+    expect(contactText({ ourCompany: "", ourPhone: "+420 1", ourEmail: "", reference: "X" })).toEqual({ lead: { cs: "Dotazy k zásilce X", en: "Questions about X" }, ways: ["+420 1"] });
+    expect(contactText({ ourCompany: " ", ourPhone: "", ourEmail: " ", reference: "X" })).toBeNull();
   });
 
   it("speaks Czech and English, the states in the words of the staff's customer preview", () => {
