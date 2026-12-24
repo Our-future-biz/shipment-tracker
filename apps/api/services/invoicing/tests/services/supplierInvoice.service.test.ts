@@ -1272,12 +1272,17 @@ describe("a deleted job (shipment-deleted)", () => {
   const onJob = (...invoiceIds: (string | null)[]) => costs.listByShipmentId.mockResolvedValue(invoiceIds.map((id, i) => costLine({ id: `l${i}`, supplierInvoiceId: id })));
   const headers = (...list: Header[]) => repo.byId.mockImplementation(async (_c: string, id: string) => list.find((h) => h.id === id) ?? null);
 
-  it("names the paid invoices that bill it, so it is not deleted", async () => {
-    onJob(H(1), H(2), H(2), null);
-    headers(header({ id: H(1), status: "approved", paidOn: "2026-11-10", invoiceNumber: "PAID-1" }), header({ id: H(2), status: "approved" }));
-    expect(await service.paidInvoicesOfShipment(COMPANY, SHIP_A)).toEqual(["PAID-1"]);
+  it("names the paid and the approved invoices that bill it, so it is not deleted", async () => {
+    onJob(H(1), H(2), H(2), H(3), H(4), null);
+    headers(
+      header({ id: H(1), status: "approved", paidOn: "2026-11-10", invoiceNumber: "PAID-1" }),
+      header({ id: H(2), status: "approved", invoiceNumber: "APPROVED-1" }),
+      header({ id: H(3), status: "booked", invoiceNumber: "WAITS-1" }),
+      header({ id: H(4), status: "refused", invoiceNumber: "REFUSED-1" }),
+    );
+    expect(await service.decidedInvoicesOfShipment(COMPANY, SHIP_A)).toEqual({ paid: ["PAID-1"], approved: ["APPROVED-1"] });
     expect(costs.listByShipmentId).toHaveBeenCalledWith(SHIP_A, COMPANY);
-    expect(await service.paidInvoicesOfShipment(COMPANY, "not-a-uuid")).toEqual([]);
+    expect(await service.decidedInvoicesOfShipment(COMPANY, "not-a-uuid")).toEqual({ paid: [], approved: [] });
   });
 
   it("sends an approved invoice it was on back to be approved, and leaves booked, refused and paid ones as they are", async () => {

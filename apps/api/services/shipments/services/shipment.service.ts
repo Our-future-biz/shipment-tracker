@@ -2263,10 +2263,16 @@ class ShipmentService {
     const existing = await shipmentRepository.getByIdForCompany(id, companyId);
     if (!existing) throw APIError.notFound("Shipment not found");
     // A supplier invoice marked paid keeps its lines as paid (Finance → Accounts Payable): the job's costs can't go.
-    const { invoiceNumbers: paid } = await invoicing._internalPaidSupplierInvoices({ shipmentId: id });
+    const { invoiceNumbers: paid, approvedNumbers: approved } = await invoicing._internalPaidSupplierInvoices({ shipmentId: id });
     if (paid.length) {
       throw APIError.failedPrecondition(
         `This shipment's costs are on supplier invoices marked paid (${paid.join(", ")}): take the payment back on Finance → Accounts Payable first`,
+      );
+    }
+    // Nor those of one a manager approved: it would be paid for costs that are gone.
+    if (approved.length) {
+      throw APIError.failedPrecondition(
+        `This shipment's costs are on approved supplier invoices (${approved.join(", ")}): take the approval back on Finance → Accounts Payable first`,
       );
     }
 

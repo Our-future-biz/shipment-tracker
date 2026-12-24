@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 vi.mock("~encore/clients", () => ({
   auth: { usersList: async () => ({ users: [] }) },
   customers: {},
-  invoicing: { openInvoiceCount: async () => ({ count: 0 }), _internalPaidSupplierInvoices: async () => ({ invoiceNumbers: [] }), _internalInvoicedShipments: async () => ({ shipmentIds: [] }) },
+  invoicing: { openInvoiceCount: async () => ({ count: 0 }), _internalPaidSupplierInvoices: async () => ({ invoiceNumbers: [], approvedNumbers: [] }), _internalInvoicedShipments: async () => ({ shipmentIds: [] }) },
   quotes: {},
   warehouse: { _internalPickupPlates: async () => ({ jobs: [] }) },
 }));

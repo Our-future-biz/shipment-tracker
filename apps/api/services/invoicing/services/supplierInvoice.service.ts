@@ -1132,12 +1132,16 @@ class SupplierInvoiceService {
   }
 
   /**
-   * The numbers of the supplier invoices marked paid that bill a line of this job. The job can't be deleted while
-   * one does: a paid invoice's lines stay as paid (shipments asks before a delete).
+   * The numbers of the supplier invoices marked paid, and of those approved and not paid yet, that bill a line of this
+   * job. The job can't be deleted while one does (shipments asks before a delete): a paid invoice's lines stay as
+   * paid, and an approved one is about to be paid as it was approved (owner's decision, 24 Dec 2026).
    */
-  async paidInvoicesOfShipment(companyId: string, shipmentId: string): Promise<string[]> {
-    if (!isUuid(shipmentId)) return [];
-    return (await this.invoicesOfShipment(companyId, shipmentId)).filter((h) => !!h.paidOn).map((h) => h.invoiceNumber);
+  async decidedInvoicesOfShipment(companyId: string, shipmentId: string): Promise<{ paid: string[]; approved: string[] }> {
+    const decided = isUuid(shipmentId) ? await this.invoicesOfShipment(companyId, shipmentId) : [];
+    return {
+      paid: decided.filter((h) => !!h.paidOn).map((h) => h.invoiceNumber),
+      approved: decided.filter((h) => !h.paidOn && h.status === "approved").map((h) => h.invoiceNumber),
+    };
   }
 
   /** The approved supplier invoice (paid ones too) whose document is this attachment, or null: the job keeps its file. */
@@ -1162,8 +1166,9 @@ class SupplierInvoiceService {
   /**
    * Before a deleted job's lines go (the shipment-deleted subscription): they leave their invoices as deleted lines
    * do, so an approved invoice that now bills less waits to be approved again. The delete is refused while an
-   * invoice is paid; one paid after the delete but before this ran keeps its state and the job's lines it was paid
-   * for (the lines' delete leaves them, retireShipment). A failure throws, so the subscription tries again.
+   * invoice is approved or paid (decidedInvoicesOfShipment), so this is for one approved at the same moment; one paid
+   * after the delete but before this ran keeps its state and the job's lines it was paid for (the lines' delete
+   * leaves them, retireShipment). A failure throws, so the subscription tries again.
    */
   async beforeShipmentRetired(companyId: string, shipmentId: string): Promise<void> {
     const actor = { companyID: companyId, userID: "" };

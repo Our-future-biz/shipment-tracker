@@ -7,7 +7,7 @@ const releaseCheck = vi.hoisted(() => vi.fn());
 vi.mock("~encore/clients", () => ({
   auth: { userLookup: async ({ ids }: { ids: string[] }) => ({ users: ids.map((id) => ({ id, email: "jan@firma.cz", name: "Jan Novák" })) }) },
   customers: {},
-  invoicing: { openInvoiceCount: async () => ({ count: 0 }), _internalPaidSupplierInvoices: async () => ({ invoiceNumbers: [] }), _internalReleaseCheck: releaseCheck },
+  invoicing: { openInvoiceCount: async () => ({ count: 0 }), _internalPaidSupplierInvoices: async () => ({ invoiceNumbers: [], approvedNumbers: [] }), _internalReleaseCheck: releaseCheck },
   quotes: {},
   warehouse: { _internalPickupPlates: async () => ({ jobs: [] }) },
 }));

@@ -220,7 +220,7 @@ beforeEach(() => {
   });
   vi.mocked(shipmentAttachmentRepository.documentTypesByShipmentIds).mockResolvedValue([]);
   vi.mocked(invoicing.openInvoiceCount).mockResolvedValue({ count: 0 });
-  vi.mocked(invoicing._internalPaidSupplierInvoices).mockResolvedValue({ invoiceNumbers: [] });
+  vi.mocked(invoicing._internalPaidSupplierInvoices).mockResolvedValue({ invoiceNumbers: [], approvedNumbers: [] });
   vi.mocked(invoicing._internalInvoicedShipments).mockResolvedValue({ shipmentIds: [] });
   // Every charge on an open invoice unless a test says otherwise: Invoiced may then be set.
   vi.mocked(invoicing._internalChargeCount).mockResolvedValue({ invoiced: 2, total: 2 });
@@ -1837,9 +1837,20 @@ describe("softDelete", () => {
 
   it("refuses a shipment whose costs are on a supplier invoice marked paid: nothing deleted, no event", async () => {
     stored.set(SHIPMENT, row({ salesNumber: "" }));
-    vi.mocked(invoicing._internalPaidSupplierInvoices).mockResolvedValue({ invoiceNumbers: ["FV-77"] });
+    vi.mocked(invoicing._internalPaidSupplierInvoices).mockResolvedValue({ invoiceNumbers: ["FV-77"], approvedNumbers: [] });
     await expect(shipmentService.softDelete(SHIPMENT, COMPANY, USER)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("supplier invoices marked paid (FV-77)") });
     expect(vi.mocked(invoicing._internalPaidSupplierInvoices)).toHaveBeenCalledWith({ shipmentId: SHIPMENT });
+    expect(repository.softDeleteWithEvent).not.toHaveBeenCalled();
+    expect(deliverShipmentEvents).not.toHaveBeenCalled();
+  });
+
+  it("refuses a shipment whose costs are on an approved supplier invoice (owner's decision, 24 Dec 2026)", async () => {
+    stored.set(SHIPMENT, row({ salesNumber: "" }));
+    vi.mocked(invoicing._internalPaidSupplierInvoices).mockResolvedValue({ invoiceNumbers: [], approvedNumbers: ["FV-78", "FV-79"] });
+    await expect(shipmentService.softDelete(SHIPMENT, COMPANY, USER)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "This shipment's costs are on approved supplier invoices (FV-78, FV-79): take the approval back on Finance → Accounts Payable first",
+    });
     expect(repository.softDeleteWithEvent).not.toHaveBeenCalled();
     expect(deliverShipmentEvents).not.toHaveBeenCalled();
   });

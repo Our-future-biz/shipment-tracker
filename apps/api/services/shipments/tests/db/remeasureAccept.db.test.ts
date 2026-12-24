@@ -11,7 +11,7 @@ const openInvoiceCount = vi.hoisted(() => vi.fn(async () => ({ count: 0 })));
 vi.mock("~encore/clients", () => ({
   auth: { usersList: async () => ({ users: [] }) },
   customers: {},
-  invoicing: { openInvoiceCount, _internalPaidSupplierInvoices: async () => ({ invoiceNumbers: [] }), _internalInvoicedShipments: async () => ({ shipmentIds: [] }) },
+  invoicing: { openInvoiceCount, _internalPaidSupplierInvoices: async () => ({ invoiceNumbers: [], approvedNumbers: [] }), _internalInvoicedShipments: async () => ({ shipmentIds: [] }) },
   quotes: {},
   warehouse: {
     _internalPickupPlates: async () => ({ jobs: [] }),
