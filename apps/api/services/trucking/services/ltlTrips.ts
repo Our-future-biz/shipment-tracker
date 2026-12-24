@@ -1,3 +1,5 @@
+import log from "encore.dev/log";
+import { addDays } from "../../../lib/businessDate";
 import { type Tx } from "../db/db";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
@@ -11,6 +13,7 @@ import type { CostSplitBasis, LtlTripKind, TripCapacity, TruckingSettings } from
 import type { Actor } from "../../../lib/rbac";
 import { splitTripCost } from "../lib/costSplit";
 import { capacityOf, ltlStatus, nextStopOrder, tripFill, tripWarnings, warehouseTimeOf } from "../lib/ltlRules";
+import { czHolidays } from "../lib/czHolidays";
 import { inStopOrder, ltlFactsOf, tripLeg } from "../lib/ltlView";
 import { avizaceWarnings } from "../lib/avizaceRules";
 import { noCosts, tripJobCosts, tripJobSourceRef } from "../lib/truckingLinks";
@@ -40,6 +43,18 @@ const owe = <K extends TruckingOutboxKind>(actor: LtlActor, job: TripJobRef, kin
   actingUserId: actor.userID,
   actingRole: actor.role,
 });
+
+/** The days off the company uploaded around these trips' days; none when they can't be read: the warnings then know the weekends and the statutory holidays only. */
+async function uploadedHolidays(companyId: string, days: string[]): Promise<string[]> {
+  if (!days.length) return [];
+  const sorted = [...days].sort();
+  try {
+    return await czHolidays(companyId, sorted[0]!, addDays(sorted[sorted.length - 1]!, 14));
+  } catch (err) {
+    log.warn(err, "trucking: the company's holidays could not be read for the trips' warnings");
+    return [];
+  }
+}
 
 /** One job on a trip: its consignments and their legs. */
 interface TripJob extends TripJobRef {
@@ -181,6 +196,7 @@ class LtlTrips {
     const byId = new Map(consignments.map((c) => [c.id, c]));
     const profiles = await haulierRepository.findMany(companyId, [...new Set(trips.map((t) => t.haulierCustomerId))]);
     const adrOf = new Map(profiles.map((p) => [p.profile.customerId, vettedProfile(toProfile(p)).adrCapable]));
+    const extraHolidays = await uploadedHolidays(companyId, trips.filter((t) => t.kind !== "FTL" && !t.cancelledAt).map((t) => t.plannedPickupDate));
     for (const t of trips) {
       const mine = inStopOrder(
         legs.filter((l) => l.tripId === t.id && byId.has(l.consignmentId)),
@@ -200,6 +216,7 @@ class LtlTrips {
               haulierName: t.haulierName,
               haulierAdrCapable: adrOf.get(t.haulierCustomerId) ?? false,
               legs: shown,
+              extraHolidays,
             });
       // A delivery run warns (never blocks) while a delivery on it needs an avizace not recorded.
       if (t.kind === "DELIVERY_RUN" && !t.cancelledAt) warnings.push(...avizaceWarnings([...new Set(mine.map((l) => l.consignmentId))].map((id) => byId.get(id)!)));

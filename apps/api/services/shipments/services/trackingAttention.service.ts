@@ -2,11 +2,12 @@ import { businessDay } from "../../../lib/businessDate";
 import type { TrackingAttentionItem } from "../interfaces/interfaces";
 import { CLOCK_EVENT_KINDS, clockApplies, clockOf, type ClockEvent } from "../lib/detentionClock";
 import { unlimited, type Limit } from "../lib/readLimiter";
-import { attentionFlags, type AttentionFacts, type AttentionShipment } from "../lib/trackingAttention";
+import { DEFAULT_ATTENTION_RULES, attentionFlags, type AttentionFacts, type AttentionShipment } from "../lib/trackingAttention";
 import { containerRepository } from "../repositories/container.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
+import { companyHolidays } from "./companyHolidays";
 
 /** How many shipments are looked at, those that happened longest ago first; the answer says when there were more. */
 export const TRACKING_ATTENTION_LIMIT = 1000;
@@ -76,9 +77,11 @@ class TrackingAttentionService {
     const rows = await shipmentRepository.trackingAttentionCandidates(companyId, TRACKING_ATTENTION_LIMIT + 1);
     const shipments = rows.slice(0, TRACKING_ATTENTION_LIMIT);
     const today = businessDay(now);
-    const facts = await attentionFactsOf(shipments, companyId, today);
+    // Working days without the days off the company uploaded, as Shipments → Managers counts them.
+    const [facts, uploaded] = await Promise.all([attentionFactsOf(shipments, companyId, today), companyHolidays(companyId, today)]);
+    const rules = { ...DEFAULT_ATTENTION_RULES, extraHolidays: uploaded ?? [] };
     const items = shipments.flatMap((s): TrackingAttentionItem[] => {
-      const flags = attentionFlags(s, facts.get(s.id)!, today);
+      const flags = attentionFlags(s, facts.get(s.id)!, today, rules);
       if (flags.length === 0) return [];
       const { id, jobNumber, customerId, customer, tradeDirection, status } = s;
       return [{ id, jobNumber, customerId, customer, tradeDirection, status, flags }];

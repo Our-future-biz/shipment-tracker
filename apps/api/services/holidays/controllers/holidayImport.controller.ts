@@ -9,9 +9,11 @@ interface HolidayImportRequest {
 }
 
 export const holidayImport = api(
-  { expose: true, auth: true, method: "POST", path: "/holidays/import" },
+  { expose: true, auth: true, method: "POST", path: "/holidays/import", bodyLimit: 30 * 1024 * 1024 },
+  // 30 MiB, as the file read: every list that could be read can be saved.
   async (req: HolidayImportRequest): Promise<HolidayImportResult> => {
     // Managers only: the company's holidays move every lead time in Trucking.
-    return holidaysService.import(requireRole("superadmin", "admin", "manager").companyID, req.rows, req.source);
+    const actor = requireRole("superadmin", "admin", "manager");
+    return holidaysService.import(actor.companyID, actor.userID, req.rows, req.source);
   },
 );

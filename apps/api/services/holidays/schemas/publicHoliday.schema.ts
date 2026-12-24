@@ -1,4 +1,4 @@
-import { pgTable, text, date, index } from "drizzle-orm/pg-core";
+import { pgTable, text, date, index, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
 // One row of the World Holidays list: a national holiday, a regional one, or both
@@ -19,6 +19,12 @@ export const publicHolidayTable = pgTable(
     regionalEnd: date("regional_end", { mode: "string" }),
     regions: text("regions").notNull().default(""),
     source: text("source").notNull().default(""), // file the row was read from
+    // Who added the row and who deleted it (deletedAt): the list moves the whole company's deadlines.
+    // Their names as they were then. Null and "" on the rows from before this was kept.
+    createdById: uuid("created_by_id"),
+    createdByName: text("created_by_name").notNull().default(""),
+    deletedById: uuid("deleted_by_id"),
+    deletedByName: text("deleted_by_name").notNull().default(""),
   },
   (table) => [
     ...defaultTableIndexes("public_holiday", table),

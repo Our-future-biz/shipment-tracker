@@ -1,4 +1,4 @@
-import { occurrences, rowCountry, type HolidayItem } from "../public-holidays/_lib/holidays";
+import { byName, occurrences, rowCountry, type HolidayItem, type Occurrence } from "../public-holidays/_lib/holidays";
 import { czechHolidays, holidayKey } from "./calendar";
 
 // What the year calendar shows on a day: every country's holiday, so users see where to expect one
@@ -24,9 +24,6 @@ export function flagOf(code: string): string {
   return String.fromCodePoint(...[...c].map((ch) => 0x1f1e6 + ch.charCodeAt(0) - 65));
 }
 
-/** The country a holiday is in, as a filter and the tooltip name it: its name, else its code (as the list page names it). */
-export const countryOf = (h: Pick<DayHoliday, "country" | "countryCode">) => rowCountry(h);
-
 const isCzech = (code: string) => code.trim().toUpperCase() === CZECH.code;
 
 /**
@@ -38,7 +35,9 @@ export function yearHolidays(year: number, items: HolidayItem[]): Map<string, Da
   const days = new Map<string, DayHoliday[]>();
   const add = (k: string, h: DayHoliday) => days.set(k, [...(days.get(k) ?? []), h]);
 
-  for (const [k, name] of czechHolidays(year)) add(k, { countryCode: CZECH.code, country: CZECH.name, name, kind: "National", regions: "" });
+  // By law: a listed Czech day on one of these is not shown twice. Two listed on another day both are.
+  const statutory = czechHolidays(year);
+  for (const [k, name] of statutory) add(k, { countryCode: CZECH.code, country: CZECH.name, name, kind: "National", regions: "" });
 
   for (const o of occurrences(items)) {
     const from = new Date(`${o.start}T00:00:00`);
@@ -51,7 +50,7 @@ export function yearHolidays(year: number, items: HolidayItem[]): Map<string, Da
     for (let d = new Date(from < first ? first : from); d <= end; d.setDate(d.getDate() + 1)) {
       const k = holidayKey(year, d.getMonth(), d.getDate());
       // The Czech calendar names the national holiday already.
-      if (isCzech(o.countryCode) && o.kind === "National" && days.get(k)?.some((h) => isCzech(h.countryCode) && h.kind === "National")) continue;
+      if (isCzech(o.countryCode) && o.kind === "National" && statutory.has(k)) continue;
       add(k, { countryCode: o.countryCode.trim().toUpperCase(), country: o.country, name: o.name, kind: o.kind, regions: o.regions });
     }
   }
@@ -59,7 +58,7 @@ export function yearHolidays(year: number, items: HolidayItem[]): Map<string, Da
   for (const [k, list] of days) {
     days.set(
       k,
-      [...list].sort((a, b) => Number(isCzech(b.countryCode)) - Number(isCzech(a.countryCode)) || countryOf(a).localeCompare(countryOf(b)) || a.name.localeCompare(b.name)),
+      [...list].sort((a, b) => Number(isCzech(b.countryCode)) - Number(isCzech(a.countryCode)) || byName(a.country, b.country) || byName(a.name, b.name)),
     );
   }
   return days;
@@ -75,7 +74,7 @@ export const isCzechHoliday = (list: readonly DayHoliday[] | undefined) => !!lis
 export function shownHolidays(list: readonly DayHoliday[] | undefined, countries: readonly string[] | null): DayHoliday[] {
   if (!list) return [];
   if (countries === null) return [...list];
-  return list.filter((h) => isCzech(h.countryCode) || countries.includes(countryOf(h)));
+  return list.filter((h) => isCzech(h.countryCode) || countries.includes(h.country));
 }
 
 /**
@@ -86,7 +85,7 @@ export function shownHolidays(list: readonly DayHoliday[] | undefined, countries
 export function defaultCountries(companyCodes: readonly string[], items: HolidayItem[]): string[] {
   const named = (codes: readonly string[]) => {
     const wanted = new Set(codes.map((c) => c.trim().toUpperCase()).filter((c) => c && c !== CZECH.code));
-    return [...new Set(items.filter((h) => wanted.has(h.countryCode.trim().toUpperCase())).map(rowCountry).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    return [...new Set(items.filter((h) => wanted.has(h.knownCode)).map(rowCountry).filter(Boolean))].sort(byName);
   };
   const company = named(companyCodes);
   if (company.length) return company;
@@ -95,7 +94,33 @@ export function defaultCountries(companyCodes: readonly string[], items: Holiday
   return germany.length ? germany : ["Germany"];
 }
 
+/** What a screen reader says of a day with holidays: "24 December: Czech Republic, Christmas Eve; …". */
+export const dayLabel = (day: string, list: readonly DayHoliday[]) =>
+  `${day}: ${list.map((h) => `${h.country}, ${h.name}${h.kind === "Regional" ? ` (regional${h.regions ? `: ${h.regions}` : ""})` : ""}`).join("; ")}`;
+
 /** The countries of the list, for the filter (the Czech Republic is always shown, so not offered). */
 export function listCountries(items: HolidayItem[]): string[] {
-  return [...new Set(items.filter((h) => !isCzech(h.countryCode)).map(rowCountry).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(items.filter((h) => !isCzech(h.knownCode)).map(rowCountry).filter(Boolean))].sort(byName);
+}
+
+const isoDay = (key: string) => key.split("-").map((part) => part.padStart(2, "0")).join("-");
+
+/**
+ * The holidays of a period (yyyy-mm-dd) for the Today / This Week cards: those of the countries chosen
+ * (null for every one) and always the Czech ones, the days set by law among them, as on the year
+ * calendar (the owner, 24 Dec 2026).
+ */
+export function periodHolidays(items: HolidayItem[], countries: readonly string[] | null, from: string, to: string): Occurrence[] {
+  const years = [...new Set([from, to].map((day) => Number(day.slice(0, 4))))];
+  const statutory = new Map(years.flatMap((year) => [...czechHolidays(year)].map(([key, name]) => [isoDay(key), name] as const)));
+  const byLaw = [...statutory].map(
+    ([day, name]): Occurrence => ({ key: `cz-${day}`, id: "", country: CZECH.name, countryCode: CZECH.code, kind: "National", name, start: day, end: day, regions: "" }),
+  );
+  const listed = occurrences(items.filter((h) => countries === null || isCzech(h.knownCode) || countries.includes(rowCountry(h)))).filter(
+    // The law's own day, listed again.
+    (o) => !(isCzech(o.countryCode) && o.kind === "National" && o.start === o.end && statutory.has(o.start)),
+  );
+  return [...byLaw, ...listed]
+    .filter((o) => o.start <= to && o.end >= from)
+    .sort((a, b) => a.start.localeCompare(b.start) || Number(isCzech(b.countryCode)) - Number(isCzech(a.countryCode)) || byName(a.country, b.country));
 }

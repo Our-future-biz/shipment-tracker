@@ -429,10 +429,18 @@ export function AppSidebar() {
           open={picking}
           onOpenChange={(isOpen) => setFlyout((f) => (isOpen ? item.path : f === item.path ? null : f))}
           menu={{
-            items: children.flatMap((c) => [
-              ...(c.divided ? [{ type: "divider" as const }] : []),
-              { key: c.path, label: c === current ? <span className="font-semibold">{c.label}</span> : c.label, onClick: () => leaveTo(c.path) },
-            ]),
+            // Under the section's name: the tile itself shows only its icon.
+            items: [
+              {
+                type: "group" as const,
+                key: `${item.path}#name`,
+                label: item.label,
+                children: children.flatMap((c) => [
+                  ...(c.divided ? [{ type: "divider" as const }] : []),
+                  { key: c.path, label: c === current ? <span className="font-semibold">{c.label}</span> : c.label, onClick: () => leaveTo(c.path) },
+                ]),
+              },
+            ],
             selectedKeys: current ? [current.path] : [],
           }}
         >

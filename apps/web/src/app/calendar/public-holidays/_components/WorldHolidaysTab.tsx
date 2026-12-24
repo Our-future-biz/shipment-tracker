@@ -1,88 +1,138 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Button, DatePicker, Input, Popconfirm, Segmented, Select } from "antd";
+import { useMemo, useState, type ReactNode } from "react";
+import { Button, DatePicker, Input, Popconfirm, Segmented, Select, Tooltip } from "antd";
 import { Table } from "@/components/Table";
 import { useToast } from "@/lib/toast";
 import { apiErrorMessage } from "@/lib/api";
 import { DeleteOutlined, SearchOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
-import type { Dayjs } from "dayjs";
+import dayjs from "dayjs";
 import { usePublicHolidays } from "@/hooks/usePublicHolidays";
 import { useMyCountryChoice } from "@/hooks/useMyCountries";
-import { ALL_COUNTRIES_MARK, pickerPlaceholder, pickerValue } from "@/app/calendar/_lib/countryChoice";
-import { CARD, ICON_BTN_GHOST } from "@/styles/ui";
-import { type HolidayItem, listedCountries, occurrences, ofMyCountries, overlaps, rowCountry } from "../_lib/holidays";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
+import { LoadFailed } from "@/components/LoadFailed";
+import { formatDate, formatDateTime } from "@/lib/date";
+import { ALL_COUNTRIES_MARK, offeredCountries, pickerPlaceholder, pickerValue } from "@/app/calendar/_lib/countryChoice";
+import { CARD, HINT, ICON_BTN_GHOST } from "@/styles/ui";
+import { byFirstDate, byName, type HolidayFilters, type HolidayItem, listedCountries, ofMyCountries, passesFilters, plural } from "../_lib/holidays";
 import { HolidayAlerts } from "./HolidayAlerts";
-import { dash, dateCell, textCell } from "./holidayCells";
+import { dateCell, textCell } from "./holidayCells";
 
-const byText = (k: keyof HolidayItem) => (a: HolidayItem, b: HolidayItem) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
+// Blanks last, whichever way the column is sorted: most rows have no regional holiday.
+const byText = (k: keyof HolidayItem) => (a: HolidayItem, b: HolidayItem, order?: "ascend" | "descend" | null) => {
+  const [x, y] = [a[k], b[k]];
+  if (!x || !y) return (x ? -1 : y ? 1 : 0) * (order === "descend" ? -1 : 1);
+  return byName(x, y);
+};
 
-type Kind = "all" | "national" | "regional";
+/** The code as the app knows it; a country it does not know is marked, as no lead time counts its holidays. */
+const codeCell = (_: unknown, h: HolidayItem): ReactNode =>
+  h.knownCode ? (
+    <span className="tabular-nums">{h.knownCode}</span>
+  ) : (
+    <Tooltip title="The app does not know this country, so working days and lead times don't count the holiday.">
+      <span className="text-amber-700 font-semibold">{h.countryCode || "Not known"}</span>
+    </Tooltip>
+  );
+
+/** An end date; one before the start (saved before that was refused) is marked, as it counts as one day. */
+const endCell = (start: string, end: string): ReactNode =>
+  start && end && end < start ? (
+    <Tooltip title="Before the start date, so the holiday counts as one day. Delete the row and upload it corrected.">
+      <span className="text-red-600 font-semibold tabular-nums">{formatDate(end)}</span>
+    </Tooltip>
+  ) : (
+    dateCell(end)
+  );
+
+const nationalPart = (h: HolidayItem) => h.nationalHoliday && `${h.nationalHoliday}${h.nationalStart ? ` (${formatDate(h.nationalStart)})` : ""}`;
+const regionalPart = (h: HolidayItem) => h.regionalHoliday && `${h.regionalHoliday}${h.regionalStart ? ` (${formatDate(h.regionalStart)})` : ""}`;
+
+const NO_FILTERS: HolidayFilters = { search: "", countries: [], kind: "all", from: "", to: "" };
 
 interface WorldHolidaysTabProps {
   items: HolidayItem[];
   loading: boolean;
+  /** Why the list could not be read; null when it was */
+  loadError: string | null;
+  onReload: () => void;
   /** Whether the user may delete holidays (managers; the server refuses anyone else). */
   canManage: boolean;
 }
 
-export function WorldHolidaysTab({ items: allItems, loading, canManage }: WorldHolidaysTabProps) {
+export function WorldHolidaysTab({ items: allItems, loading, loadError, onReload, canManage }: WorldHolidaysTabProps) {
   const toast = useToast();
   const { deleteHoliday } = usePublicHolidays();
+  const narrow = useNarrowWindow();
   // The countries the user cares about (kept on their account and read as the year calendar reads
   // them): the cards and the table show only theirs, until "All countries" is chosen for a look. A
   // user who never picked gets the calendar's default - the company's countries, else Germany - not
   // every country (mock council R21).
-  const { choice, countries: myCountries, pick } = useMyCountryChoice(allItems);
+  const { choice, countries: myCountries, pick, ready, failed, isSaving } = useMyCountryChoice(allItems);
   const [showAll, setShowAll] = useState(false);
-  const allCountries = useMemo(() => listedCountries(allItems), [allItems]);
+  const allCountries = useMemo(() => offeredCountries(listedCountries(allItems), choice), [allItems, choice]);
   const items = useMemo(() => (showAll ? allItems : ofMyCountries(allItems, myCountries)), [allItems, myCountries, showAll]);
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const [paging, setPaging] = useState({ page: 1, size: 50 });
+  // Another choice of rows starts on its first page.
+  const toFirstPage = () => setPaging((p) => ({ ...p, page: 1 }));
+  const filterBy = (change: Partial<HolidayFilters>) => {
+    setFilters((f) => ({ ...f, ...change }));
+    toFirstPage();
+  };
+  const switchShowAll = (all: boolean) => {
+    setShowAll(all);
+    toFirstPage();
+  };
   const pickMyCountries = (next: string[]) => {
-    setShowAll(false);
+    switchShowAll(false);
     void pick(allCountries, next);
   };
-  const [search, setSearch] = useState("");
-  const [countries, setCountries] = useState<string[]>([]);
-  const [kind, setKind] = useState<Kind>("all");
-  const [range, setRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
 
   const handleDelete = (id: string) => deleteHoliday(id).catch((err) => toast.error(`Could not delete the holiday: ${apiErrorMessage(err)}`));
 
   const countryOptions = useMemo(() => listedCountries(items).map((c) => ({ value: c, label: c })), [items]);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const from = range?.[0]?.format("YYYY-MM-DD");
-    const to = range?.[1]?.format("YYYY-MM-DD");
-    return items.filter((h) => {
-      if (countries.length && !countries.includes(rowCountry(h))) return false;
-      if (kind === "national" && !h.nationalHoliday) return false;
-      if (kind === "regional" && !h.regionalHoliday) return false;
-      if (q && ![h.country, h.countryCode, h.nationalHoliday, h.regionalHoliday, h.regions].some((v) => v.toLowerCase().includes(q))) {
-        return false;
-      }
-      if (from && to) {
-        const national = h.nationalStart && overlaps({ start: h.nationalStart, end: h.nationalEnd || h.nationalStart }, from, to);
-        const regional = h.regionalStart && overlaps({ start: h.regionalStart, end: h.regionalEnd || h.regionalStart }, from, to);
-        if (!national && !regional) return false;
-      }
-      return true;
-    });
-  }, [items, search, countries, kind, range]);
+  const filtered = useMemo(() => items.filter((h) => passesFilters(h, filters)).sort(byFirstDate), [items, filters]);
 
-  const filtering = !!(search.trim() || countries.length || kind !== "all" || range);
+  const filtering = !!(filters.search.trim() || filters.countries.length || filters.kind !== "all" || filters.from || filters.to);
+  // Only a list that was read has a count.
+  const known = !loading && !(loadError && !allItems.length);
+  const emptyText = loading
+    ? "Loading…"
+    : loadError
+      ? "The list could not be loaded."
+      : items.length
+        ? "No holiday matches the filters."
+        : allItems.length
+          ? "None of your countries has a holiday in the list."
+          : canManage
+            ? "No holidays yet — add them in the Upload tab."
+            : "No holidays yet — a manager adds them.";
 
   const columns: ColumnsType<HolidayItem> = [
-    { title: "Country", dataIndex: "country", width: 160, fixed: "left", sorter: byText("country"), render: (v: string) => <span className="font-semibold">{textCell(v)}</span> },
-    { title: "Country code", dataIndex: "countryCode", width: 110, sorter: byText("countryCode"), render: (v: string) => (v ? <span className="tabular-nums">{v}</span> : dash) },
+    { title: "Country", dataIndex: "countryName", width: 160, fixed: narrow ? undefined : "left", sorter: byText("countryName"), render: (v: string) => <span className="font-semibold">{textCell(v)}</span> },
+    { title: "Country code", dataIndex: "knownCode", width: 110, sorter: byText("knownCode"), render: codeCell },
     { title: "National holiday", dataIndex: "nationalHoliday", width: 220, sorter: byText("nationalHoliday"), render: textCell },
-    { title: "National start date", dataIndex: "nationalStart", width: 140, sorter: byText("nationalStart"), defaultSortOrder: "ascend", render: dateCell },
-    { title: "National end date", dataIndex: "nationalEnd", width: 140, sorter: byText("nationalEnd"), render: dateCell },
+    { title: "National start date", dataIndex: "nationalStart", width: 140, sorter: byText("nationalStart"), render: dateCell },
+    { title: "National end date", dataIndex: "nationalEnd", width: 140, sorter: byText("nationalEnd"), render: (_: unknown, h) => endCell(h.nationalStart, h.nationalEnd) },
     { title: "Regional holiday", dataIndex: "regionalHoliday", width: 220, sorter: byText("regionalHoliday"), render: textCell },
     { title: "Regional start date", dataIndex: "regionalStart", width: 140, sorter: byText("regionalStart"), render: dateCell },
-    { title: "Regional end date", dataIndex: "regionalEnd", width: 140, sorter: byText("regionalEnd"), render: dateCell },
+    { title: "Regional end date", dataIndex: "regionalEnd", width: 140, sorter: byText("regionalEnd"), render: (_: unknown, h) => endCell(h.regionalStart, h.regionalEnd) },
     { title: "Region(s) / subdivision(s)", dataIndex: "regions", width: 260, sorter: byText("regions"), render: textCell },
+    {
+      title: "Added",
+      dataIndex: "createdAt",
+      width: 260,
+      sorter: byText("createdAt"),
+      render: (_: unknown, h) => (
+        <div className="leading-5">
+          <div className="tabular-nums">{formatDateTime(h.createdAt)}</div>
+          {(h.createdByName || h.source) && <div className={`${HINT} break-words`}>{[h.createdByName, h.source].filter(Boolean).join(" · ")}</div>}
+        </div>
+      ),
+    },
     // Deleting is for managers only, as the upload is.
     ...(canManage
       ? [
@@ -90,9 +140,20 @@ export function WorldHolidaysTab({ items: allItems, loading, canManage }: WorldH
             title: "",
             key: "actions",
             width: 56,
-            fixed: "right" as const,
+            fixed: narrow ? undefined : ("right" as const),
             render: (_: unknown, h: HolidayItem) => (
-              <Popconfirm title="Delete this holiday?" okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => handleDelete(h.id)}>
+              <Popconfirm
+                title={`Delete ${nationalPart(h) || regionalPart(h)}, ${h.countryName}?`}
+                description={
+                  <div className="max-w-[320px]">
+                    {nationalPart(h) && regionalPart(h) && <>The row also holds the regional holiday {regionalPart(h)}: it is deleted with it. </>}
+                    Only uploading it again brings it back.
+                  </div>
+                }
+                okText="Delete"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => handleDelete(h.id)}
+              >
                 <button type="button" aria-label="Delete holiday" className={ICON_BTN_GHOST}>
                   <DeleteOutlined />
                 </button>
@@ -105,6 +166,8 @@ export function WorldHolidaysTab({ items: allItems, loading, canManage }: WorldH
 
   return (
     <div className="flex flex-col gap-5">
+      {loadError && <LoadFailed what="the holidays" error={loadError} onRetry={onReload} />}
+      {failed && <LoadFailed what={failed.what} error={failed.error} onRetry={failed.retry} />}
       <div className={`${CARD} flex flex-wrap items-center gap-3 px-4 py-3`}>
         <span className="text-[13px] font-semibold text-slate-900">My countries</span>
         <Select
@@ -116,13 +179,15 @@ export function WorldHolidaysTab({ items: allItems, loading, canManage }: WorldH
           onChange={pickMyCountries}
           options={[{ value: ALL_COUNTRIES_MARK, label: "All countries" }, ...allCountries.map((c) => ({ value: c, label: c }))]}
           maxTagCount="responsive"
-          className="min-w-[280px] max-w-[560px] flex-1"
+          className="w-full md:w-auto md:min-w-[280px] max-w-[560px] md:flex-1"
+          disabled={!ready}
+          loading={isSaving}
           aria-label="My countries"
         />
-        {myCountries !== null && (
+        {ready && myCountries !== null && (
           <Segmented<"mine" | "all">
             value={showAll ? "all" : "mine"}
-            onChange={(v) => setShowAll(v === "all")}
+            onChange={(v) => switchShowAll(v === "all")}
             options={[
               { value: "mine", label: myCountries.length ? `My countries (${myCountries.length})` : "Czech holidays" },
               { value: "all", label: "All countries" },
@@ -136,7 +201,7 @@ export function WorldHolidaysTab({ items: allItems, loading, canManage }: WorldH
         </span>
       </div>
 
-      <HolidayAlerts items={occurrences(items)} loading={loading} />
+      <HolidayAlerts items={allItems} countries={showAll ? null : myCountries} loading={loading} failed={!known && !loading} />
 
       <div className={`${CARD} overflow-clip`}>
         <div className="flex flex-wrap items-center gap-3 p-4 border-b border-slate-100">
@@ -144,49 +209,59 @@ export function WorldHolidaysTab({ items: allItems, loading, canManage }: WorldH
             allowClear
             prefix={<SearchOutlined className="text-slate-400" />}
             placeholder="Search holiday, country, region…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-[280px]"
+            value={filters.search}
+            onChange={(e) => filterBy({ search: e.target.value })}
+            className="w-full md:w-[280px]"
           />
           <Select
             mode="multiple"
             allowClear
             showSearch
             placeholder="All countries"
-            value={countries}
-            onChange={setCountries}
+            value={[...filters.countries]}
+            onChange={(countries) => filterBy({ countries })}
+            aria-label="Country"
             options={countryOptions}
             maxTagCount="responsive"
-            className="min-w-[220px] max-w-[420px]"
+            className="w-full md:w-auto md:min-w-[220px] max-w-[420px]"
           />
-          <Select<Kind>
-            value={kind}
-            onChange={setKind}
+          <Select<HolidayFilters["kind"]>
+            value={filters.kind}
+            onChange={(kind) => filterBy({ kind })}
             className="w-[170px]"
+            aria-label="National or regional"
             options={[
               { value: "all", label: "National & regional" },
               { value: "national", label: "National only" },
               { value: "regional", label: "Regional only" },
             ]}
           />
-          <DatePicker.RangePicker value={range} onChange={(v) => setRange(v)} format="DD.MM.YYYY" allowEmpty={[false, false]} />
+          {/* Two fields, not antd's period field: typed dates with the end before the start left it with a mix of the old and new ones. */}
+          {(["from", "to"] as const).map((side) => (
+            <DatePicker
+              key={side}
+              value={filters[side] ? dayjs(filters[side]) : null}
+              onChange={(day) => filterBy({ [side]: day?.format("YYYY-MM-DD") ?? "" })}
+              format={["DD.MM.YYYY", "D.M.YYYY"]}
+              placeholder={side === "from" ? "From" : "To"}
+              aria-label={side === "from" ? "Holidays from" : "Holidays to"}
+              status={filters.from && filters.to && filters.from > filters.to ? "error" : undefined}
+              className="w-[140px]"
+            />
+          ))}
+          {filters.from && filters.to && filters.from > filters.to && <span className="text-[12px] text-red-600">The From date is after the To date.</span>}
           {filtering && (
             <Button
               type="link"
-              onClick={() => {
-                setSearch("");
-                setCountries([]);
-                setKind("all");
-                setRange(null);
-              }}
+              onClick={() => filterBy(NO_FILTERS)}
             >
               Clear filters
             </Button>
           )}
           <div className="flex-1" />
           <span className="text-[13px] text-slate-500">
-            {filtering ? `${filtered.length} of ${items.length}` : items.length} holidays
-            {items.length !== allItems.length && <span className="text-slate-400"> (of {allItems.length} in all countries)</span>}
+            {!known ? "" : filtering ? `${filtered.length} of ${plural(items.length, "row")}` : plural(items.length, "row")}
+            {known && items.length !== allItems.length && <span className="text-slate-400"> (of {allItems.length} in all countries)</span>}
           </span>
         </div>
         <Table<HolidayItem>
@@ -195,18 +270,20 @@ export function WorldHolidaysTab({ items: allItems, loading, canManage }: WorldH
           loading={loading}
           dataSource={filtered}
           columns={columns}
-          scroll={{ x: 1600 }}
-          pagination={{ defaultPageSize: 50, showSizeChanger: true, pageSizeOptions: [25, 50, 100, 200] }}
+          scroll={{ x: 1860 }}
+          // antd's own hint covers the titles; only the arrows bring it up.
+          showSorterTooltip={{ target: "sorter-icon" }}
+          onChange={(_page, _filters, _sorter, { action }) => action === "sort" && toFirstPage()}
+          pagination={{
+            current: paging.page,
+            pageSize: paging.size,
+            onChange: (page, size) => setPaging({ page, size }),
+            showSizeChanger: true,
+            pageSizeOptions: [25, 50, 100, 200],
+            className: "!px-4",
+          }}
           locale={{
-            emptyText: (
-              <span className="text-[13px] text-slate-400">
-                {items.length
-                  ? "No holiday matches the filters."
-                  : allItems.length
-                    ? "None of your countries has a holiday in the list."
-                    : "No holidays yet — add them in the Upload tab."}
-              </span>
-            ),
+            emptyText: <span className="text-[13px] text-slate-400">{emptyText}</span>,
           }}
         />
       </div>

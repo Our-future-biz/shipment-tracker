@@ -6,7 +6,7 @@ const role = vi.hoisted(() => ({ is: "manager" }));
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: "c1", role: role.is }) }));
-vi.mock("~encore/clients", () => ({ auth: { absencesList: vi.fn(), usersList: vi.fn() }, shipments: { _internalShipmentBasics: vi.fn() } }));
+vi.mock("~encore/clients", () => ({ auth: { absencesList: vi.fn(), usersList: vi.fn() }, shipments: { _internalShipmentBasics: vi.fn() }, holidays: { _internalHolidaysLastChange: vi.fn(async () => ({ at: "h1" })) } }));
 vi.mock("../services/consignment.service", () => ({ consignmentService: { judgedInWork: vi.fn() }, inView: () => false }));
 vi.mock("../repositories/event.repository", () => ({ lastTouched: vi.fn(), lastEventId: vi.fn(async () => "e1") }));
 

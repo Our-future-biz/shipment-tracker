@@ -64,6 +64,7 @@ vi.mock("../lib/manifestPdf", () => ({ buildManifestPdf: vi.fn(async () => new U
 vi.mock("../lib/labelsPdf", () => ({ buildLabelsPdf: vi.fn(async () => new Uint8Array([37, 80, 68, 70])) }));
 
 import { customers, holidays, shipments, warehouse } from "~encore/clients";
+import { addDays } from "../../../lib/businessDate";
 import { ltlService } from "../services/ltl.service";
 import { ltlDocumentService } from "../services/ltlDocument.service";
 import { consignmentService, newLegs } from "../services/consignment.service";
@@ -516,6 +517,21 @@ describe("pick-up runs: legs, cost split and costs per job", () => {
     const trip = await pickupRun([legOf(a.id, "PICKUP")]);
     const [item] = (await tripService.list(user, {})).trips.filter((t) => t.id === trip.id);
     expect(item).toMatchObject({ kind: "PICKUP_RUN", fill: trip.fill, warnings: trip.warnings });
+  });
+
+  it("counts the company's days off when it says a promise can't be kept (mock test run system-30)", async () => {
+    const a = await ltl({ weightKg: 500 });
+    const trip = await pickupRun([legOf(a.id, "PICKUP")]);
+    const warnings = async () => (await tripService.list(user, {})).trips.find((t) => t.id === trip.id)!.warnings;
+    expect(await warnings()).toEqual([]);
+    // The company closed for the two weeks after the pick-up.
+    const closed = Array.from({ length: 14 }, (_, i) => addDays(trip.plannedPickupDate, i + 1));
+    vi.mocked(holidays._internalHolidaysNational).mockResolvedValue({ dates: closed });
+    expect(await warnings()).toEqual([expect.stringMatching(/is promised for .*, before this trip can get it there/)]);
+    // Unread, only the weekends and the statutory holidays are known: the list still opens.
+    vi.mocked(holidays._internalHolidaysNational).mockRejectedValueOnce(new Error("down"));
+    expect(await warnings()).toEqual([]);
+    vi.mocked(holidays._internalHolidaysNational).mockResolvedValue({ dates: [] });
   });
 });
 

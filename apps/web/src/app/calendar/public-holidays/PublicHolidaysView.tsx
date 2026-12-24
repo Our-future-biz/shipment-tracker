@@ -13,15 +13,16 @@ const TABS = [
 ] as const;
 
 export function PublicHolidaysView() {
-  const { holidays, isLoading } = usePublicHolidays();
+  const { holidays, isLoading, loadError, reload } = usePublicHolidays();
   // Uploading is a manager's (the server refuses anyone else); everyone sees the list.
   const canManage = useCanManageHolidays();
   const [tab, setTab] = useState<string | null>(null);
 
-  // Opens on World Holidays once there is something to show, otherwise on Upload.
+  // Opens on World Holidays once there is something to show, otherwise on Upload. A list that could not
+  // be read is not an empty one: World Holidays says so.
   useEffect(() => {
-    if (tab === null && !isLoading) setTab(holidays.length || !canManage ? "world" : "upload");
-  }, [tab, isLoading, holidays.length, canManage]);
+    if (tab === null && !isLoading) setTab(holidays.length || !canManage || loadError ? "world" : "upload");
+  }, [tab, isLoading, holidays.length, canManage, loadError]);
 
   const active = canManage ? (tab ?? "world") : "world";
   // Both tabs stay mounted, so files read on Upload are still there after a look at the list.
@@ -34,7 +35,7 @@ export function PublicHolidaysView() {
         </div>
       )}
       <div hidden={active !== "world"}>
-        <WorldHolidaysTab items={holidays} loading={isLoading} canManage={canManage} />
+        <WorldHolidaysTab items={holidays} loading={isLoading} loadError={loadError} onReload={reload} canManage={canManage} />
       </div>
     </div>
   );

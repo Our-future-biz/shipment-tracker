@@ -103,6 +103,9 @@ export const useCountries = () => {
   return {
     countries: query.data?.countries ?? [],
     isLoading: query.isLoading,
+    /** The list could not be read: an empty one says nothing. */
+    isError: query.isLoadingError,
+    refetch: query.refetch,
     createCountry: create.mutateAsync,
     updateCountry: update.mutateAsync,
     deleteCountry: remove.mutateAsync,

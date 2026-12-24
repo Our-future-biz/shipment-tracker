@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { defaultCountries, flagOf, isCzechHoliday, listCountries, shownHolidays, yearHolidays } from "./dayHolidays";
+import { dayLabel, defaultCountries, periodHolidays, flagOf, isCzechHoliday, listCountries, shownHolidays, yearHolidays } from "./dayHolidays";
 import { holidayKey } from "./calendar";
 import type { HolidayItem } from "../public-holidays/_lib/holidays";
 
 const row = (over: Partial<HolidayItem>): HolidayItem => ({
+  // As the server sends them: the app's name and code of the country.
+  countryName: over.country || over.countryCode || "",
+  knownCode: (over.countryCode ?? "").trim().toUpperCase(),
+  createdByName: "",
   id: Math.random().toString(36).slice(2),
   source: "test",
   createdAt: "2026-01-01T00:00:00Z",
@@ -54,6 +58,25 @@ describe("yearHolidays", () => {
     expect(yearHolidays(2026, items).get(NOV_17)).toHaveLength(1);
   });
 
+  it("shows two Czech days off listed on one day, neither of them set by law", () => {
+    const items = [
+      row({ countryCode: "CZ", nationalHoliday: "Company day", nationalStart: "2026-11-19", nationalEnd: "2026-11-20" }),
+      row({ countryCode: "CZ", nationalHoliday: "Bridge day", nationalStart: "2026-11-20" }),
+    ];
+    expect(yearHolidays(2026, items).get(holidayKey(2026, 10, 20))?.map((h) => h.name)).toEqual(["Bridge day", "Company day"]);
+  });
+
+  it("shows a national holiday with regions as one of those regions", () => {
+    const day = yearHolidays(2026, [row({ countryCode: "CZ", nationalHoliday: "Local day", nationalStart: "2026-11-20", regions: "Praha" })]).get(holidayKey(2026, 10, 20))!;
+    expect(day).toMatchObject([{ kind: "Regional", regions: "Praha" }]);
+    expect(isCzechHoliday(day)).toBe(false);
+  });
+
+  it("counts a holiday that ends before it starts as one day", () => {
+    const days = yearHolidays(2026, [row({ countryCode: "DE", nationalHoliday: "Typo", nationalStart: "2026-11-20", nationalEnd: "2025-11-20" })]);
+    expect([...days.values()].flat().filter((h) => h.name === "Typo")).toHaveLength(1);
+  });
+
   it("walks only the days of the year, even for an end date years away", () => {
     const items = [row({ country: "Japan", countryCode: "JP", nationalHoliday: "Typo", nationalStart: "2026-12-31", nationalEnd: "9026-01-01" })];
     // Each day walked is a step of the date: a year's worth at most, not the 2.5 million days to 9026.
@@ -94,9 +117,9 @@ describe("filtering and colour", () => {
   });
 
   it("shows a country listed only by a lower-case code once it is picked", () => {
-    const items = [row({ countryCode: " sk", nationalHoliday: "Struggle Day", nationalStart: "2026-11-17" })];
+    const items = [row({ countryName: "Slovakia", countryCode: " sk", nationalHoliday: "Struggle Day", nationalStart: "2026-11-17" })];
     const offered = listCountries(items)[0]!;
-    expect(offered).toBe("SK");
+    expect(offered).toBe("Slovakia");
     expect(shownHolidays(yearHolidays(2026, items).get(NOV_17), [offered]).map((h) => h.countryCode)).toEqual(["CZ", "SK"]);
   });
 });
@@ -119,5 +142,30 @@ describe("the countries shown when none is picked (user council M19)", () => {
     const fallback = defaultCountries([], [row({ country: "Tanzania", countryCode: "TZ" })]);
     expect(fallback).toEqual(["Germany"]);
     expect(shownHolidays([{ countryCode: "TZ", country: "Tanzania", name: "Karume Day", kind: "National", regions: "" }], fallback)).toEqual([]);
+  });
+});
+
+describe("the Today and This Week cards", () => {
+  const list = [
+    row({ country: "Germany", countryCode: "DE", nationalHoliday: "Weihnachten", nationalStart: "2026-12-25", nationalEnd: "2026-12-26" }),
+    row({ country: "Austria", countryCode: "AT", nationalHoliday: "Christtag", nationalStart: "2026-12-25" }),
+    row({ country: "Czech Republic", countryCode: "CZ", nationalHoliday: "Štědrý den", nationalStart: "2026-12-24" }),
+  ];
+  it("always hold the Czech days set by law, once", () => {
+    expect(periodHolidays([], [], "2026-12-24", "2026-12-24").map((o) => o.country)).toEqual(["Czech Republic"]);
+    expect(periodHolidays(list, [], "2026-12-21", "2026-12-27").map((o) => o.start)).toEqual(["2026-12-24", "2026-12-25", "2026-12-26"]);
+  });
+  it("add the countries chosen, or every one", () => {
+    expect(periodHolidays(list, ["Germany"], "2026-12-25", "2026-12-25").map((o) => o.country)).toEqual(["Czech Republic", "Germany"]);
+    expect(periodHolidays(list, null, "2026-12-25", "2026-12-25").map((o) => o.country)).toEqual(["Czech Republic", "Austria", "Germany"]);
+  });
+  it("know both years of the week over New Year", () => {
+    expect(periodHolidays([], [], "2026-12-28", "2027-01-03").map((o) => o.start)).toEqual(["2027-01-01"]);
+  });
+});
+
+describe("dayLabel", () => {
+  it("says the day's holidays to a screen reader", () => {
+    expect(dayLabel("17 November", [{ countryCode: "DE", country: "Germany", name: "Buß- und Bettag", kind: "Regional", regions: "Saxony" }])).toBe("17 November: Germany, Buß- und Bettag (regional: Saxony)");
   });
 });

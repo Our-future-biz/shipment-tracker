@@ -13,16 +13,22 @@ class HolidayCountryPrefRepository {
     return row?.countries ?? [];
   }
 
-  /** Replaces the user's countries. */
-  async set(companyId: string, userId: string, countries: string[]): Promise<void> {
-    await db
-      .insert(t)
-      .values({ companyId, userId, countries })
-      .onConflictDoUpdate({
-        target: [t.companyId, t.userId],
-        targetWhere: sql`deleted_at IS NULL`,
-        set: { countries, updatedAt: new Date() },
-      });
+  /** Writes what `next` makes of the user's countries as they are kept now, one change at a time. */
+  async change(companyId: string, userId: string, next: (kept: string[]) => string[]): Promise<string[]> {
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`holiday-countries:${companyId}:${userId}`}))`);
+      const [row] = await tx.select({ countries: t.countries }).from(t).where(and(eq(t.companyId, companyId), eq(t.userId, userId), isNull(t.deletedAt))).limit(1);
+      const countries = next(row?.countries ?? []);
+      await tx
+        .insert(t)
+        .values({ companyId, userId, countries })
+        .onConflictDoUpdate({
+          target: [t.companyId, t.userId],
+          targetWhere: sql`deleted_at IS NULL`,
+          set: { countries, updatedAt: new Date() },
+        });
+      return countries;
+    });
   }
 }
 

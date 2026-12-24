@@ -75,6 +75,16 @@ export function keptAfterQuickPick(latest: readonly string[], fallback: readonly
   return keptAfterPick(latest, offered, current, picked);
 }
 
+/**
+ * The countries a picker offers: those of the list, and the picks no longer on it (the last holiday of
+ * the country was deleted), so they can be taken out too. `leftOut` is never offered (the Czech
+ * Republic on the year calendar, where it always shows).
+ */
+export function offeredCountries(listed: readonly string[], choice: CountryChoice, leftOut?: string): string[] {
+  const picks = choice.kind === "picked" ? choice.countries : [];
+  return [...new Set([...listed, ...picks])].filter((c) => c !== leftOut).sort((a, b) => a.localeCompare(b, "en"));
+}
+
 /** What a picker says when it holds no country. */
 export function pickerPlaceholder(choice: CountryChoice): string {
   return choice.kind === "none" ? "No other country: Czech holidays only" : "My countries";

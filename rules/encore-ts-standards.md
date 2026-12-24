@@ -639,9 +639,10 @@ vi.mock("../repositories/customerNote.repository", () => ({ customerNoteReposito
 
 ```bash
 cd apps/api
-WAREHOUSE_DB_TESTS=1 SHIPMENTS_DB_TESTS=1 TRUCKING_DB_TESTS=1 INVOICING_DB_TESTS=1 QUOTES_DB_TESTS=1 CUSTOMERS_DB_TESTS=1 \
+WAREHOUSE_DB_TESTS=1 SHIPMENTS_DB_TESTS=1 TRUCKING_DB_TESTS=1 INVOICING_DB_TESTS=1 QUOTES_DB_TESTS=1 CUSTOMERS_DB_TESTS=1 HOLIDAYS_DB_TESTS=1 \
   encore test services/warehouse/tests services/warehouse/services services/shipments/tests/db \
-  services/trucking/tests/db services/invoicing/tests/db services/quotes/tests/db services/customers/tests/db
+  services/trucking/tests/db services/invoicing/tests/db services/quotes/tests/db services/customers/tests/db \
+  services/holidays/tests/db
 pnpm run test:db:urls   # tsx scripts/test-db-urls.ts <the suites that need an address>
 ```
 

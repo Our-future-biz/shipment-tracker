@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALL_COUNTRIES_MARK, NO_OTHER_COUNTRY_MARK, chosenCountries, countryChoice, keptAfterPick, keptAfterQuickPick, pickerPlaceholder, pickerValue } from "./countryChoice";
+import { ALL_COUNTRIES_MARK, NO_OTHER_COUNTRY_MARK, chosenCountries, countryChoice, keptAfterPick, keptAfterQuickPick, pickerPlaceholder, pickerValue, offeredCountries } from "./countryChoice";
 
 const FALLBACK = ["Germany"];
 
@@ -83,5 +83,14 @@ describe("quick picks, made before the page draws the one before", () => {
   it("start from the default countries of a user who never picked, and keep the picks the picker does not offer", () => {
     expect(keptAfterQuickPick([], FALLBACK, OFFERED, SHOWN, ["Germany", "Austria"])).toEqual(["Germany", "Austria"]);
     expect(keptAfterQuickPick(["Czechia", "Germany"], FALLBACK, OFFERED, ["Czechia", "Germany"], ["Germany", "Italy"])).toEqual(["Czechia", "Germany", "Italy"]);
+  });
+});
+
+describe("the countries a picker offers", () => {
+  it("are the list's and the picks no longer on it, so those can be taken out", () => {
+    const choice = { kind: "picked" as const, countries: ["Norway", "Czech Republic"] };
+    expect(offeredCountries(["Hungary", "China"], choice)).toEqual(["China", "Czech Republic", "Hungary", "Norway"]);
+    expect(offeredCountries(["China"], choice, "Czech Republic")).toEqual(["China", "Norway"]);
+    expect(keptAfterQuickPick(["Norway", "China"], [], offeredCountries(["China"], { kind: "picked", countries: ["Norway", "China"] }), ["Norway", "China"], ["China"])).toEqual(["China"]);
   });
 });

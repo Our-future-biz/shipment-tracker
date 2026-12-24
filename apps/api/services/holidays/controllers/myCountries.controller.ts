@@ -20,13 +20,16 @@ export const holidayMyCountriesGet = api(
 );
 
 interface MyCountriesSetRequest {
-  countries: (string & MaxLen<100>)[] & MaxLen<300>;
+  // Counted in bytes here, a letter with a diacritic being two; the service counts the letters.
+  countries: (string & MaxLen<400>)[] & MaxLen<300>;
+  /** The list the page changed: what others of the user's pages picked since stays. Left out, `countries` replaces it. */
+  before?: (string & MaxLen<400>)[] & MaxLen<300>;
 }
 
 export const holidayMyCountriesSet = api(
   { expose: true, auth: true, method: "PUT", path: "/holidays/my-countries" },
-  async ({ countries }: MyCountriesSetRequest): Promise<MyCountriesResponse> => {
+  async ({ countries, before }: MyCountriesSetRequest): Promise<MyCountriesResponse> => {
     const auth = getAuthData()!;
-    return { countries: await myCountriesService.set(auth.companyID, auth.userID, countries) };
+    return { countries: await myCountriesService.set(auth.companyID, auth.userID, countries, before) };
   },
 );

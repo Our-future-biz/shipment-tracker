@@ -8,7 +8,10 @@ import type { ColumnsType } from "antd/es/table";
 import { Pill } from "@/components/Pill";
 import { formatDate } from "@/lib/date";
 import { CARD_TITLE, HINT, LINK } from "@/styles/ui";
-import { type Occurrence, overlaps, thisWeek, todayIso } from "../_lib/holidays";
+import { periodHolidays } from "@/app/calendar/_lib/dayHolidays";
+import { useBusinessToday } from "@/hooks/useBusinessToday";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
+import { type HolidayItem, type Occurrence, weekOf } from "../_lib/holidays";
 import { dash } from "./holidayCells";
 
 // A card lists only the first few; the count shows the total and the link opens them all.
@@ -41,8 +44,8 @@ const countryColumn = {
   width: 190,
   render: (_: unknown, o: Occurrence) => (
     <span className="font-semibold text-slate-900">
-      {o.country || o.countryCode}
-      {o.country && o.countryCode && <span className="ml-1.5 text-[11px] tabular-nums text-slate-400">{o.countryCode}</span>}
+      {o.country}
+      {o.countryCode && o.countryCode !== o.country && <span className="ml-1.5 text-[11px] tabular-nums text-slate-400">{o.countryCode}</span>}
     </span>
   ),
 };
@@ -53,7 +56,8 @@ const holidayColumn = {
   render: (_: unknown, o: Occurrence) => (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="text-slate-900">{o.name}</span>
-      <Pill tone={o.kind === "National" ? "red" : "amber"}>{o.kind === "National" ? "National" : `Regional${o.regions ? `: ${o.regions}` : ""}`}</Pill>
+      {/* Many regions wrap instead of pushing the date off the card. */}
+      <Pill tone={o.kind === "National" ? "red" : "amber"} className="!whitespace-normal">{o.kind === "National" ? "National" : `Regional${o.regions ? `: ${o.regions}` : ""}`}</Pill>
     </div>
   ),
 };
@@ -66,6 +70,20 @@ const dateColumn = {
 };
 
 const COLUMNS: ColumnsType<Occurrence> = [countryColumn, holidayColumn, dateColumn];
+// On a phone there is no room for three: one under another.
+const NARROW_COLUMNS: ColumnsType<Occurrence> = [
+  {
+    title: "Holiday",
+    dataIndex: "name",
+    render: (v: unknown, o: Occurrence) => (
+      <div className="flex flex-col gap-1">
+        {countryColumn.render(v, o)}
+        {holidayColumn.render(v, o)}
+        {dateColumn.render(v, o)}
+      </div>
+    ),
+  },
+];
 const DIALOG_COLUMNS: ColumnsType<Occurrence> = [
   countryColumn,
   holidayColumn,
@@ -73,20 +91,25 @@ const DIALOG_COLUMNS: ColumnsType<Occurrence> = [
   { title: "Region(s)", dataIndex: "regions", render: (v: string) => v || dash },
 ];
 
-// Public holidays today and this week across all countries, above the list so they
-// cannot be missed — the same two-card look as Needs Attention on Shipments.
+// Public holidays today and this week in the user's countries and, always, the Czech ones (those set by
+// law too, as the year calendar works them out), above the list so they cannot be missed — the same two-card look as Needs Attention on Shipments.
 interface HolidayAlertsProps {
-  items: Occurrence[];
+  items: HolidayItem[];
+  /** The countries to show beside the Czech Republic; null for every one */
+  countries: string[] | null;
   loading: boolean;
+  /** The list could not be read: a card then says so instead of "none" */
+  failed: boolean;
 }
 
-export function HolidayAlerts({ items, loading }: HolidayAlertsProps) {
+export function HolidayAlerts({ items, countries, loading, failed }: HolidayAlertsProps) {
   const [openCard, setOpenCard] = useState<CardKey | null>(null);
-  const today = todayIso();
-  const week = thisWeek();
+  const today = useBusinessToday();
+  const narrow = useNarrowWindow();
+  const week = weekOf(today);
   const lists: Record<CardKey, Occurrence[]> = {
-    today: items.filter((o) => overlaps(o, today, today)),
-    week: items.filter((o) => overlaps(o, week.from, week.to)),
+    today: periodHolidays(items, countries, today, today),
+    week: periodHolidays(items, countries, week.from, week.to),
   };
 
   const renderCard = (key: CardKey) => {
@@ -103,7 +126,7 @@ export function HolidayAlerts({ items, loading }: HolidayAlertsProps) {
               any ? tone.count : "text-slate-500"
             }`}
           >
-            {list.length}
+            {loading ? "…" : failed ? "?" : list.length}
           </span>
           <span className={HINT}>
             {key === "today" ? formatDate(today) : `${formatDate(week.from)} – ${formatDate(week.to)}`}
@@ -114,7 +137,7 @@ export function HolidayAlerts({ items, loading }: HolidayAlertsProps) {
           rowKey="key"
           showHeader={false}
           loading={loading}
-          locale={{ emptyText: <span className="text-[13px] text-slate-400">{empty}</span> }}
+          locale={{ emptyText: <span className="text-[13px] text-slate-400">{loading ? "Loading…" : failed ? "The list of holidays could not be loaded." : empty}</span> }}
           footer={
             list.length > VISIBLE_ROWS
               ? () => (
@@ -129,7 +152,7 @@ export function HolidayAlerts({ items, loading }: HolidayAlertsProps) {
               : undefined
           }
           dataSource={list.slice(0, VISIBLE_ROWS)}
-          columns={COLUMNS}
+          columns={narrow ? NARROW_COLUMNS : COLUMNS}
           pagination={false}
         />
       </section>

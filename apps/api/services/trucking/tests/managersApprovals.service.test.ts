@@ -6,7 +6,7 @@ const me = vi.hoisted(() => ({ userID: "m1", companyID: "c1", role: "manager" })
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => me }));
-vi.mock("~encore/clients", () => ({ auth: { absencesList: vi.fn() }, customers: { supplierApprovalList: vi.fn() }, holidays: {} }));
+vi.mock("~encore/clients", () => ({ auth: { absencesList: vi.fn() }, customers: { supplierApprovalList: vi.fn() }, holidays: { _internalHolidaysLastChange: vi.fn(async () => ({ at: "h1" })) } }));
 vi.mock("../../../lib/companyUsers", () => ({ companyUsersWithRoles: vi.fn() }));
 vi.mock("../lib/czHolidays", () => ({ czHolidays: vi.fn(async () => []) }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana") }));

@@ -14,7 +14,8 @@ export const holidayDelete = api(
   { expose: true, auth: true, method: "DELETE", path: "/holidays/:id" },
   async (req: HolidayDeleteRequest): Promise<HolidayDeleteResponse> => {
     // Managers only: the company's holidays move every lead time in Trucking.
-    await holidaysService.remove(req.id, requireRole("superadmin", "admin", "manager").companyID);
+    const actor = requireRole("superadmin", "admin", "manager");
+    await holidaysService.remove(req.id, actor.companyID, actor.userID);
     return { ok: true };
   },
 );

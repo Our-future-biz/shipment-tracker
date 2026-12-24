@@ -6,7 +6,7 @@ const auth = vi.hoisted(() => ({ role: "manager" }));
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: "c1", role: auth.role }) }));
-vi.mock("~encore/clients", () => ({ auth: { absencesList: vi.fn(), usersList: vi.fn() }, shipments: { _internalShipmentBasics: vi.fn() } }));
+vi.mock("~encore/clients", () => ({ auth: { absencesList: vi.fn(), usersList: vi.fn() }, shipments: { _internalShipmentBasics: vi.fn() }, holidays: { _internalHolidaysLastChange: vi.fn(async () => ({ at: "h1" })) } }));
 vi.mock("../repositories/event.repository", () => ({ lastTouched: vi.fn(), lastEventId: vi.fn(async () => "e1") }));
 vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { lastChange: vi.fn(async () => "1 a") } }));
 vi.mock("../services/jobWatch.service", () => ({ readStuckJobs: vi.fn(async () => []) }));
@@ -23,7 +23,7 @@ vi.mock("../services/managersResult.service", () => ({ truckingManagersResultSer
 vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: { openWorkOf: vi.fn() } }));
 vi.mock("../repositories/truckingOutbox.repository", () => ({ truckingOutboxRepository: { unsentByConsignment: vi.fn() } }));
 
-import { auth as authClient, shipments } from "~encore/clients";
+import { auth as authClient, holidays, shipments } from "~encore/clients";
 import { truckingManagersCockpit } from "../controllers/truckingManagersCockpit.controller";
 import { haulierOpenWorkRepository } from "../repositories/haulierOpenWork.repository";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
@@ -187,6 +187,13 @@ describe("the figures shared for 30 seconds (Owl Council 4, K33)", () => {
     expect(consignmentService.judgedInWork).toHaveBeenCalledTimes(1);
     expect(again.asOf).toBe(first.asOf);
     vi.mocked(lastEventId).mockResolvedValueOnce("e2");
+    await read();
+    expect(consignmentService.judgedInWork).toHaveBeenCalledTimes(2);
+  });
+
+  it("are judged again once the company's holidays change, as its working days do", async () => {
+    await read();
+    vi.mocked(holidays._internalHolidaysLastChange).mockResolvedValueOnce({ at: "h2" });
     await read();
     expect(consignmentService.judgedInWork).toHaveBeenCalledTimes(2);
   });
