@@ -119,7 +119,8 @@ export function resizableColumns<T>(columns: ColumnsType<T>, sizing: ColumnSizin
     const key = columnKeyOf(col as { key?: unknown; dataIndex?: unknown });
     if (!key || !col.title || "children" in col) return col;
     const width = sizing.widthOf(key);
-    const held: CSSProperties | undefined = width === undefined ? undefined : { width, minWidth: width, maxWidth: width };
+    // --col-w: a cell that caps its own text (Invoicing's queue) fills the width given, not its default.
+    const held = width === undefined ? undefined : ({ width, minWidth: width, maxWidth: width, "--col-w": `${width}px` } as CSSProperties);
     const ownHeader = col.onHeaderCell;
     const ownCell = col.onCell;
     const ownRender = col.render;

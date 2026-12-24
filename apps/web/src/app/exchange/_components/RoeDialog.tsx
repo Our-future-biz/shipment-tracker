@@ -4,10 +4,11 @@ import { useRef, useState } from "react";
 import { Alert, App, DatePicker, Input, Modal } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import dayjs from "dayjs";
+import { apiErrorMessage } from "@/lib/api";
 import { useSetRoe } from "@/hooks/useFx";
 import { useToast } from "@/lib/toast";
 import { LABEL_TEXT } from "@/styles/ui";
-import { fmtPct, fmtQuoted, type FxOverview } from "./fxShared";
+import { fmtPct, fmtQuoted, ROE_MAX, ROE_MIN, roePctError, type FxOverview } from "./fxShared";
 
 interface Props {
   current: number;
@@ -22,28 +23,38 @@ export function RoeDialog({ current, rates, today, onClose }: Props) {
   const setRoe = useSetRoe();
   // One back-dated confirm at a time, however often Save is clicked.
   const confirming = useRef(false);
+  // Set at once: a second click comes before the save shows as pending.
+  const saving = useRef(false);
   const [pct, setPct] = useState<number | null>(current);
   const [effectiveFrom, setEffectiveFrom] = useState(today);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const backdated = effectiveFrom < today;
 
-  const save = () =>
+  const pctError = roePctError(pct);
+
+  const save = () => {
+    if (pct == null || saving.current) return;
+    saving.current = true;
     setRoe.mutate(
-      { pct: pct ?? 0, effectiveFrom, note: note.trim() },
+      { pct, effectiveFrom, note: note.trim() },
       {
         onSuccess: () => {
           toast.success("ROE % saved");
           onClose();
         },
-        onError: (e: unknown) => setError(e instanceof Error ? e.message : "Could not save"),
+        onError: (e: unknown) => setError(`Could not save: ${apiErrorMessage(e)}`),
+        onSettled: () => {
+          saving.current = false;
+        },
       },
     );
+  };
 
   const handleSubmit = () => {
-    if (confirming.current || setRoe.isPending) return;
+    if (confirming.current || saving.current) return;
     setError("");
-    if (pct == null || pct < 80 || pct > 120) return setError("Enter a % between 80 and 120.");
+    if (pctError) return setError(pctError);
     if (!note.trim()) return setError("Add a note saying why the % changes.");
     if (backdated) {
       confirming.current = true;
@@ -83,13 +94,16 @@ export function RoeDialog({ current, rates, today, onClose }: Props) {
             <DecimalInput
               value={pct}
               onChange={(v) => setPct(v)}
-              min={80}
-              max={120}
+              min={ROE_MIN}
+              max={ROE_MAX}
+              keepOutOfRange
+              status={pctError ? "error" : undefined}
               step={0.5}
               precision={3}
               suffix="%"
               className="!w-full"
             />
+            {pctError && error !== pctError && <span className="text-[12px] text-red-600">{pctError}</span>}
           </label>
           <label className="flex flex-col gap-1">
             <span className={LABEL_TEXT}>Effective from</span>
@@ -107,12 +121,12 @@ export function RoeDialog({ current, rates, today, onClose }: Props) {
           <Input.TextArea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={300} placeholder="e.g. USD volatility, agreed with finance" />
         </label>
         <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[13px]">
-          <div className={`${LABEL_TEXT} mb-1`}>Preview at {fmtPct(pct ?? 100)}</div>
+          <div className={`${LABEL_TEXT} mb-1`}>Preview{pct == null || pctError ? "" : ` at ${fmtPct(pct)}`}</div>
           {rates.map((r) => (
             <div key={r.currency} className="flex justify-between tabular-nums">
               <span>{r.currency}</span>
               <span>
-                ČNB {fmtQuoted(r.rate, r.amount)} → pricing {fmtQuoted(r.rate == null ? null : (r.rate * (pct ?? 100)) / 100, r.amount)}
+                ČNB {fmtQuoted(r.rate, r.amount)} → pricing {fmtQuoted(r.rate == null || pct == null || pctError ? null : (r.rate * pct) / 100, r.amount)}
               </span>
             </div>
           ))}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { directionOf, planJobRates, type JobDates } from "../lib/jobRates";
+import { directionOf, planJobRates, taxDatesOf, type JobDates } from "../lib/jobRates";
 
 const TODAY = "2026-10-14";
 const imp: JobDates = { tradeDirection: "Import", estimatedArrival: "2026-10-20", estimatedDeparture: "2026-09-30", actualArrival: null, actualDeparture: null };
@@ -42,6 +42,35 @@ describe("planJobRates", () => {
 
   it("uses today when the job has no dates at all", () => {
     expect(planJobRates({ ...imp, estimatedArrival: null }, TODAY, null, false, published)).toEqual({ action: "provisional", basis: "today", date: TODAY });
+  });
+
+  describe("a job dated by its delivery", () => {
+    const domestic: JobDates = { ...imp, tradeDirection: "Domestic", actualArrival: "2026-10-05", plannedDeliveryDate: "2026-10-16", actualDeliveryDate: null };
+
+    it("goes by the planned delivery, never by ETA or ATA, until it is delivered", () => {
+      expect(planJobRates(domestic, TODAY, null, false, published)).toEqual({ action: "provisional", basis: "plannedDelivery", date: "2026-10-16" });
+      expect(planJobRates({ ...domestic, plannedDeliveryDate: null }, TODAY, null, false, published)).toEqual({ action: "provisional", basis: "today", date: TODAY });
+    });
+
+    it("locks at the delivery, a Road Department job too whatever its direction", () => {
+      const delivered = { actualDeliveryDate: "2026-10-13" };
+      expect(planJobRates({ ...domestic, ...delivered }, TODAY, null, false, published)).toEqual({ action: "lock", basis: "delivery", date: "2026-10-13" });
+      expect(planJobRates({ ...exp, department: "Road Department", ...delivered }, TODAY, null, false, published)).toEqual({ action: "lock", basis: "delivery", date: "2026-10-13" });
+    });
+
+    it("moves a lock once taken at the ATA to the delivery, unless an invoice holds it", () => {
+      const lock = { rateDate: "2026-10-05", basis: "ata" as const };
+      const delivered = { ...domestic, actualDeliveryDate: "2026-10-13" };
+      expect(planJobRates(delivered, TODAY, lock, false, published)).toEqual({ action: "lock", basis: "delivery", date: "2026-10-13" });
+      expect(planJobRates(delivered, TODAY, lock, true, published)).toEqual({ action: "use_lock", basis: "ata" });
+    });
+
+    it("needs no trade direction, and a job with one never reads as having none", () => {
+      expect(directionOf("Domestic").assumed).toBe(false);
+      expect(directionOf("", "Road Department").assumed).toBe(false);
+      expect(directionOf("Cross Trade").assumed).toBe(false);
+      expect(taxDatesOf(imp).estimateBasis).toBe("eta");
+    });
   });
 
   it("treats a blank trade direction as import, and says so", () => {

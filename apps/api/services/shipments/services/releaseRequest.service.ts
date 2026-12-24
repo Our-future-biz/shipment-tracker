@@ -44,6 +44,7 @@ const toItem = (r: ReleaseRequestRow, now: Date): ReleaseRequestItem => {
     shipmentId: r.shipmentId,
     jobNumber: r.jobNumber ?? "",
     customer: r.customer,
+    freightMode: r.freightMode ?? "",
     what: r.what,
     reason: r.reason,
     status: r.status,
@@ -91,7 +92,7 @@ class ReleaseRequestService {
     if (nothing) throw APIError.failedPrecondition(nothing);
     const pass = await requests.usablePass(actor.companyID, shipmentId, what, passDecidedSince(now));
     if (pass) throw APIError.failedPrecondition(alreadyApproved(validUntil(pass)!));
-    if (!(await shipmentService.prepaymentRefusal(shipmentId, RELEASE_KIND[what], shipment.customerId))) {
+    if (!(await shipmentService.prepaymentRefusal(shipmentId, RELEASE_KIND[what], shipment.customerId, shipment.freightMode))) {
       throw APIError.failedPrecondition("This job is not held for payment: it can be released without a manager");
     }
 
@@ -100,7 +101,7 @@ class ReleaseRequestService {
       { userId: actor.userID, field: RELEASE_REQUEST_FIELD, oldValue: null, newValue: askedLine(what, reason) },
     );
     if (!created) throw APIError.alreadyExists("A request for this release is already waiting for a manager");
-    return toItem({ ...created, jobNumber: shipment.jobNumber, customer: shipment.customer }, now);
+    return toItem({ ...created, jobNumber: shipment.jobNumber, customer: shipment.customer, freightMode: shipment.freightMode }, now);
   }
 
   /** The shipment's newest request of each thing asked, for the place the release is made from. */
@@ -155,7 +156,7 @@ class ReleaseRequestService {
       { userId: actor.userID, field: RELEASE_REQUEST_FIELD, oldValue: null, newValue: answeredLine(request, input.approve, comment) },
     );
     if (!answered) throw APIError.failedPrecondition("This request has already been answered");
-    return toItem({ ...answered, jobNumber: request.jobNumber, customer: request.customer }, now);
+    return toItem({ ...answered, jobNumber: request.jobNumber, customer: request.customer, freightMode: request.freightMode }, now);
   }
 
   /**
@@ -181,7 +182,7 @@ class ReleaseRequestService {
       { userId: actor.userID, field: RELEASE_REQUEST_FIELD, oldValue: null, newValue: withdrawnLine(request, what.kind, reason) },
     );
     if (!withdrawn) throw APIError.failedPrecondition(WITHDRAW_MEANWHILE);
-    return toItem({ ...withdrawn, jobNumber: request.jobNumber, customer: request.customer }, now);
+    return toItem({ ...withdrawn, jobNumber: request.jobNumber, customer: request.customer, freightMode: request.freightMode }, now);
   }
 
   /**

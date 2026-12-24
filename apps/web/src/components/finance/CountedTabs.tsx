@@ -3,7 +3,8 @@
 import { Fragment } from "react";
 
 // The counted tab strip in a Finance page's bar (Accounts Payable, Accounts Receivable): each tab with its count in a
-// pill (none while the counts load), an optional thin divider before a tab.
+// pill (none while the counts load), an optional thin divider before a tab. In a narrow window the tabs wrap: a tab is as
+// high as its own line, never as the whole strip (h-full), which pushed the later lines under the filters below them.
 
 export interface CountedTab<K extends string> {
   key: K;
@@ -27,19 +28,19 @@ export function CountedTabs<K extends string>({
   ariaLabel: string;
 }) {
   return (
-    <div role="tablist" aria-label={ariaLabel} className="flex flex-wrap items-center gap-1 self-stretch">
+    <div role="tablist" aria-label={ariaLabel} className="flex min-w-0 max-w-full flex-wrap items-stretch gap-x-1 self-stretch">
       {tabs.map((t) => {
         const on = active === t.key;
         const n = t.count;
         return (
           <Fragment key={t.key}>
-            {t.dividerBefore && <span aria-hidden className="w-px h-5 bg-slate-200 mx-2" />}
+            {t.dividerBefore && <span aria-hidden className="w-px h-5 self-center bg-slate-200 mx-2" />}
             <button
               type="button"
               role="tab"
               aria-selected={on}
               onClick={() => onChange(t.key)}
-              className={`flex items-center gap-2 h-full px-2 -mb-px bg-transparent border-0 border-b-2 cursor-pointer text-[13px] whitespace-nowrap transition-colors ${
+              className={`flex min-h-8 items-center gap-2 px-2 -mb-px bg-transparent border-0 border-b-2 cursor-pointer text-[13px] whitespace-nowrap transition-colors ${
                 on ? "border-indigo-600 text-indigo-600 font-semibold" : "border-transparent text-slate-500 font-medium hover:text-slate-900"
               }`}
             >

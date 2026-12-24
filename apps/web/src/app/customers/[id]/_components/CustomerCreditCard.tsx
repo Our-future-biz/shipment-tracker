@@ -5,6 +5,7 @@ import { Button, InputNumber, Progress } from "antd";
 import { SectionCard } from "@/components/SectionCard";
 import { useCustomer } from "@/hooks/useCustomers";
 import type { CustomerItem } from "@/hooks/useCustomers";
+import { limitTone } from "@/lib/creditLimit";
 import { useToast } from "@/lib/toast";
 import { fmtMoney } from "../../_lib/customerMoney";
 import { creditLimitAmbiguity, creditLimitNotANumber, creditLimitParser, creditLimitProblem } from "../../_lib/creditLimit";
@@ -14,17 +15,6 @@ import { apiErrorMessage } from "@/lib/api";
 import { LABEL_TEXT } from "@/styles/ui";
 import { UNBILLED_NOT_READ, unbilledLine } from "@/lib/paymentWarnings";
 import { useCustomerUnbilled } from "./useCustomerStatement";
-
-const AMBER_FROM_PCT = 70;
-const RED_FROM_PCT = 90;
-
-// One set of thresholds for the Utilization tile and the bar, so both change colour at the same point.
-export function utilizationTone(pct: number | null): KpiTone | undefined {
-  if (pct === null) return undefined;
-  if (pct >= RED_FROM_PCT) return "red";
-  if (pct >= AMBER_FROM_PCT) return "amber";
-  return undefined;
-}
 
 // Tailwind's red-500 / amber-500 / green-500 as theme tokens (styles/globals.css); antd's Progress
 // takes its colour as a value.
@@ -125,7 +115,7 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
             percent={fillPct}
             showInfo={false}
             size={{ height: 10 }}
-            strokeColor={BAR_COLOR[utilizationTone(utilization) ?? "green"]}
+            strokeColor={BAR_COLOR[limitTone(utilization) ?? "green"]}
             className="m-0"
           />
           <div className="mt-1.5 text-xs text-slate-500">

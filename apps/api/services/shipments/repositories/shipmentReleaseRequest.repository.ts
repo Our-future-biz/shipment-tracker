@@ -13,7 +13,7 @@ import { shipmentTable } from "../schemas/shipment.schema";
 import { shipmentAuditRepository } from "./shipmentAudit.repository";
 
 /** A request with what the lists say about its shipment (as the shipment is now). */
-export type ReleaseRequestRow = ShipmentReleaseRequestRecord & { jobNumber: string | null; customer: string };
+export type ReleaseRequestRow = ShipmentReleaseRequestRecord & { jobNumber: string | null; customer: string; freightMode: string };
 
 /** The line a request, or its answer, leaves in the job's history. */
 type History = { userId: string; field: string; oldValue: string | null; newValue: string | null };
@@ -53,7 +53,7 @@ const live = (companyId: string) => and(eq(requests.companyId, companyId), isNul
 
 const withShipment = () =>
   db
-    .select({ request: requests, jobNumber: shipmentTable.jobNumber, customer: shipmentTable.customer })
+    .select({ request: requests, jobNumber: shipmentTable.jobNumber, customer: shipmentTable.customer, freightMode: shipmentTable.freightMode })
     .from(requests)
     .innerJoin(shipmentTable, and(eq(shipmentTable.id, requests.shipmentId), eq(shipmentTable.companyId, requests.companyId)));
 
@@ -76,8 +76,8 @@ const thatUse = (id: string, companyId: string, used: { usedAt: Date; usedById?:
     isNull(requests.deletedAt),
   );
 
-type Joined = { request: ShipmentReleaseRequestRecord; jobNumber: string | null; customer: string };
-const flat = (r: Joined): ReleaseRequestRow => ({ ...r.request, jobNumber: r.jobNumber, customer: r.customer });
+type Joined = { request: ShipmentReleaseRequestRecord; jobNumber: string | null; customer: string; freightMode: string };
+const flat = (r: Joined): ReleaseRequestRow => ({ ...r.request, jobNumber: r.jobNumber, customer: r.customer, freightMode: r.freightMode });
 
 // The requests to release a job the prepayment stop holds (lib/releaseRequest), kept as the Customs Office
 // requests are (customsOfficeRequest.repository): one waits per shipment and thing asked, an answer is given

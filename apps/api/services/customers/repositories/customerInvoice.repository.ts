@@ -104,7 +104,7 @@ class CustomerInvoiceRepository extends TenantRepository<typeof customerInvoiceT
    * The unpaid (Open / Overdue) entries of the company's customers among `customerIds`, as what is owed is worked
    * out from them (lib/receivable owedByCustomer: left to pay when Accounts Receivable sent it, else the amount).
    */
-  async owedEntriesOf(companyId: string, customerIds: string[]): Promise<OwedEntry[]> {
+  async owedEntriesOf(companyId: string, customerIds: string[], options: { typedOnly?: boolean } = {}): Promise<OwedEntry[]> {
     if (!customerIds.length) return [];
     const rows = await this.db
       .select({
@@ -120,6 +120,7 @@ class CustomerInvoiceRepository extends TenantRepository<typeof customerInvoiceT
         eq(customerInvoiceTable.companyId, companyId),
         inArray(customerInvoiceTable.customerId, customerIds),
         inArray(customerInvoiceTable.status, [...OWED_STATUSES]),
+        options.typedOnly ? eq(customerInvoiceTable.source, "typed") : undefined,
         isNull(customerInvoiceTable.deletedAt),
       ));
     return rows.map((r) => ({

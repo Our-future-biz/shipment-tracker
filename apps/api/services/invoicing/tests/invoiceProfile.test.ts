@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  accountNumberError,
+  accountProblems,
   dicError,
   ibanError,
   icoError,
   missingForIssue,
   normaliseProfile,
+  profileChanges,
   swiftError,
   validateProfile,
   type InvoiceProfileInput,
@@ -116,6 +119,57 @@ describe("validateProfile", () => {
       "Bank account 2: there is already an account for CZK",
       "Bank account 2: SWIFT/BIC must have 8 or 11 characters",
     ]);
+  });
+
+  it("checks the country, the e-mail and the web address", () => {
+    expect(validateProfile({ ...base, country: "XX", email: "info@", web: "our web" })).toEqual([
+      '"XX" is not a country code (use e.g. CZ, SK, DE)',
+      '"info@" is not an e-mail address',
+      '"our web" is not a web address',
+    ]);
+    expect(validateProfile({ ...base, email: "a.b@firma.cz", web: "https://www.firma.cz/cs" })).toEqual([]);
+  });
+
+  it("refuses part of a day instead of cutting it off", () => {
+    expect(validateProfile(normaliseProfile({ ...base, defaultDueDays: 1.5 }))).toEqual(["Default due days must be a whole number between 0 and 365"]);
+  });
+});
+
+describe("accountNumberError", () => {
+  const account = (accountNumber: string, iban = "", swift = "") => ({ accountNumber, iban, swift });
+
+  it("takes a valid Czech account, alone or with its own IBAN", () => {
+    expect(accountNumberError(account("19-2000145399/0800"))).toBeNull();
+    expect(accountNumberError(account("19-2000145399/0800", "CZ6508000000192000145399"))).toBeNull();
+    expect(accountNumberError(account("", "CZ6508000000192000145399"))).toBeNull();
+  });
+
+  it("refuses an account that is not valid, or is another one than the IBAN", () => {
+    expect(accountNumberError(account("123456789/0800"))).toMatch(/not valid/);
+    expect(accountNumberError(account("2000145399/0800", "CZ6508000000192000145399"))).toMatch(/two different accounts/);
+    expect(accountNumberError(account("19-2000145399/0800", "DE89370400440532013000"))).toMatch(/two different accounts/);
+  });
+
+  it("leaves the way another country writes its accounts alone", () => {
+    expect(accountNumberError(account("0532013000", "DE89370400440532013000"))).toBeNull();
+    expect(accountNumberError(account("12345678", "", "BARCGB22"))).toBeNull();
+  });
+
+  it("lists the saved accounts that fail it", () => {
+    const bad = { currency: "EUR", bankName: "", accountNumber: "123456789/0800", iban: "", swift: "" };
+    expect(accountProblems({ ...base, bankAccounts: [...base.bankAccounts, bad] })).toEqual([{ currency: "EUR", problem: expect.stringMatching(/not valid/) }]);
+  });
+});
+
+describe("profileChanges", () => {
+  it("names each field with its values, an account by its currency, and the logo without its picture", () => {
+    const after = { ...base, city: "Brno", logoData: "data:image/png;base64,AAAA", bankAccounts: [{ ...base.bankAccounts[0]!, iban: "CZ7908000000002000145399" }] };
+    expect(profileChanges(base, after)).toEqual([
+      { field: "City", from: "Praha 1", to: "Brno" },
+      { field: "Bank account CZK", from: "Test banka · CZ6508000000192000145399 · GIBACZPX", to: "Test banka · CZ7908000000002000145399 · GIBACZPX" },
+      { field: "Logo", from: "", to: "A picture" },
+    ]);
+    expect(profileChanges(base, base)).toEqual([]);
   });
 });
 

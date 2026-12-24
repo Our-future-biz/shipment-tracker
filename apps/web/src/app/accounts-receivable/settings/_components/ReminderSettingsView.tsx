@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { Alert, Input, Spin, Switch } from "antd";
+import { useRef, useState } from "react";
+import { Alert, Button, Input, Spin, Switch } from "antd";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { BackLink } from "@/components/BackLink";
 import { useReceivableSettings, useSaveReceivableSettings, type ReceivableSettings } from "@/hooks/useReceivableTools";
 import { apiErrorMessage } from "@/lib/api";
@@ -29,33 +30,49 @@ export function ReminderSettingsView() {
         </div>
         {query.isLoading && <Spin />}
         {!data && query.isError && <Alert type="error" showIcon message={`Could not load the reminder settings: ${apiErrorMessage(query.error)}`} />}
-        {/* Keyed by the saved version, so the form starts again from what is saved after each save or change elsewhere. */}
-        {data && <SettingsCard key={`${data.updatedAt ?? ""}|${data.autoReminders}|${data.reminder1Days}|${data.reminder2Days}|${data.replyTo}`} saved={data} />}
+        {data && <SettingsCard saved={data} />}
       </div>
     </div>
   );
 }
 
 function SettingsCard({ saved }: { saved: ReceivableSettings }) {
-  const savedForm = formOf(saved);
-  const [form, setForm] = useState<SettingsForm>(savedForm);
+  // The settings the form was filled from. Changed elsewhere meanwhile: a form with nothing typed follows, one with
+  // changes keeps them and says so; its save is refused by the server until the user has seen the new ones.
+  const [read, setRead] = useState(saved);
+  const [form, setForm] = useState<SettingsForm>(() => formOf(saved));
+  const savedForm = formOf(read);
+  const moved = (saved.updatedAt ?? null) !== (read.updatedAt ?? null);
+  const start = (from: ReceivableSettings) => {
+    setRead(from);
+    setForm(formOf(from));
+  };
+  if (moved && !isChanged(form, savedForm)) start(saved);
+  const sending = useRef(false);
   const save = useSaveReceivableSettings();
   const toast = useToast();
   const edit = saved.canEdit;
   const problem = settingsProblem(form);
   const changed = isChanged(form, savedForm);
+  useUnsavedGuard(edit && changed, "receivable-reminder-settings");
   const set = (patch: Partial<SettingsForm>) => setForm((f) => ({ ...f, ...patch }));
 
   const onSave = () => {
-    if (problem || !changed) return;
+    if (problem || !changed || sending.current) return;
+    sending.current = true;
     save
-      .mutateAsync(settingsInput(form))
-      .then((now) =>
+      .mutateAsync({ ...settingsInput(form), expectedUpdatedAt: read.updatedAt ?? "" })
+      .then((now) => {
+        start(now);
         toast.success(
           now.autoReminders && !now.emailOn ? "Saved: automatic reminders start on the first day e-mail from the app can send, with invoices due from then on" : "Reminder settings saved",
-        ),
-      )
-      .catch((e) => toast.error(apiErrorMessage(e)));
+        );
+      })
+      // Refused (changed meanwhile, or not allowed) or not answered: what is typed stays.
+      .catch((e) => toast.error(apiErrorMessage(e)))
+      .finally(() => {
+        sending.current = false;
+      });
   };
 
   return (
@@ -98,6 +115,24 @@ function SettingsCard({ saved }: { saved: ReceivableSettings }) {
           </label>
         </div>
 
+        {/* Not while an own save runs: the new settings are in before its answer is. */}
+        {moved && !save.isPending && (
+          <Alert
+            type="warning"
+            showIcon
+            message={`${saved.updatedBy || "Someone"} changed the settings meanwhile: reminder 1 after ${saved.reminder1Days} days, reminder 2 after ${saved.reminder2Days}, automatic reminders ${saved.autoReminders ? "on" : "off"}, reply-to ${saved.replyTo || "empty"}. Your changes below are not saved.`}
+            action={
+              <div className="flex gap-2">
+                <Button size="small" onClick={() => start(saved)}>
+                  Take theirs
+                </Button>
+                <Button size="small" onClick={() => setRead(saved)}>
+                  Keep mine to save
+                </Button>
+              </div>
+            }
+          />
+        )}
         {edit && problem && <div className="text-[13px] text-red-600">{problem}</div>}
         <div className="flex flex-wrap items-center gap-3">
           {edit ? (
@@ -105,7 +140,7 @@ function SettingsCard({ saved }: { saved: ReceivableSettings }) {
               <button type="button" disabled={!changed || !!problem || save.isPending} onClick={onSave} className={BTN_PRIMARY}>
                 {save.isPending ? "Saving…" : "Save"}
               </button>
-              <button type="button" disabled={!changed || save.isPending} onClick={() => setForm(savedForm)} className={BTN}>
+              <button type="button" disabled={!changed || save.isPending} onClick={() => start(saved)} className={BTN}>
                 Undo changes
               </button>
             </>

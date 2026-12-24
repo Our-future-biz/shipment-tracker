@@ -5,8 +5,8 @@ export type SyncTrigger = "startup" | "schedule" | "cron" | "manual" | "backfill
 // running → ok (new fixings stored) | no_new_data | failed
 export type ImportRunStatus = "running" | "ok" | "no_new_data" | "failed";
 
-// A job's rates follow its tax date: ATA (import) or ATD (export).
-export type LockBasis = "ata" | "atd";
+// A job's rates follow its tax date: ATA (import), ATD (export) or the delivery (Domestic, Road Department).
+export type LockBasis = "ata" | "atd" | "delivery";
 
 export interface SyncResult {
   skipped: boolean; // another import was running, or one ran in the last few minutes
@@ -53,6 +53,9 @@ export interface SyncStatus {
   lastRunStatus: ImportRunStatus | null;
   lastSuccessAt: string | null;
   lastError: string;
+  /** When the tool asks ČNB next by itself: the day, and the time in Prague ("15:00"). */
+  nextPullDate: string;
+  nextPullTime: string;
 }
 
 export interface AverageItem {
@@ -120,7 +123,8 @@ export interface PeriodAverage {
   key: string;
   from: string;
   to: string;
-  final: boolean; // the period has ended; otherwise the average so far (provisional)
+  final: boolean; // the period has ended and every fixing of it is stored; otherwise the average so far (provisional)
+  missingDays?: number; // days ČNB published a fixing for by now that are not stored: not in the averages
   averages: AverageItem[];
 }
 
@@ -149,16 +153,17 @@ export interface ResolvedRate {
 }
 
 // The rates a job is valued at. locked: fixed at the job's ATA (import) / ATD (export).
+// A Domestic or Road Department job goes by its delivery, the planned one until then.
 // provisional: the job has no ATA/ATD yet, or ČNB has not published that day's fixing —
 // valued by ETA/ETD (or today when that is blank too) and still moving.
 export interface JobRates {
   shipmentId: string;
   direction: "import" | "export";
-  directionAssumed: boolean; // trade direction blank — treated as import
+  directionAssumed: boolean; // trade direction blank — treated as import (never on a job dated by its delivery)
   status: "locked" | "provisional";
   /** The tax-date fixing should be stored but isn't (import failed), so the job can't lock yet */
   ratesMissing: boolean;
-  basis: "ata" | "atd" | "eta" | "etd" | "today";
+  basis: "ata" | "atd" | "delivery" | "eta" | "etd" | "plannedDelivery" | "today";
   rateDate: string; // the date the rates are for
   lockedAt: string | null;
   previousRateDate: string | null; // the date it was locked at before ATA/ATD changed

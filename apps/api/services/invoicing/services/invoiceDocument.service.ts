@@ -10,8 +10,19 @@ import { sellingCostRepository } from "../repositories/sellingCost.repository";
 import { truckingLinesLock, truckingLinesRepository } from "../repositories/truckingLines.repository";
 import { billingSettingsRepository } from "../repositories/billingSettings.repository";
 import type { CustomerSnapshot, InvoiceLineRecord, InvoiceRecord, ShipmentSnapshot, SupplierSnapshot } from "../schemas/invoice.schema";
-import { missingForIssue, normaliseProfile } from "../lib/invoiceProfile";
-import { customerIssueWarnings, customerReferenceHint, dutyVatWarning } from "../lib/issueWarnings";
+import { accountProblems, missingForIssue, normaliseProfile, type InvoiceProfileInput } from "../lib/invoiceProfile";
+import {
+  currencyWarning,
+  customerIssueWarnings,
+  customerReferenceHint,
+  dutyVatWarning,
+  futureDuzpWarning,
+  handVatWarning,
+  termsWarning,
+  unprintableWarning,
+  zeroLinesWarning,
+} from "../lib/issueWarnings";
+import { changedSince, stampOf } from "../lib/invoiceStamp";
 import { invoiceSeriesPrefix, jobYear } from "../lib/invoiceNumber";
 import {
   addDays,
@@ -19,23 +30,21 @@ import {
   creditTotals,
   defaultDuzp,
   dueDays,
+  effectiveVatCode,
+  hasValue,
   isIsoDate,
   type InvoiceCalc,
   type InvoiceLineCalc,
 } from "../lib/invoiceCalc";
 import type {
-  BillingQueueCounts,
-  BillingQueueItem,
   InvoiceDocItem,
   InvoiceDocLineItem,
   InvoicePartyItem,
   InvoicePreviewItem,
-  QueueView,
   SearchInvoicesResponse,
 } from "../interfaces/interfaces";
-import { renderInvoicePdf, type InvoiceForPdf } from "../lib/invoicePdf";
-import { loadPdfFonts } from "../lib/pdfFonts";
-import { buildBillingQueue, countCreditsOwed, countInvoicedLines, countNotTicked, type QueueEntry } from "../lib/billingQueue";
+import { czDate, renderInvoicePdf, type InvoiceForPdf } from "../lib/invoicePdf";
+import { loadPdfFonts, unprintable } from "../lib/pdfFonts";
 import type { ChargeCount } from "../lib/shipmentStatus";
 import { invoiceBucket } from "../storage/invoiceBucket";
 import { BILLING_CURRENCY_UNKNOWN, startBilling } from "./billingStart.service";
@@ -65,7 +74,7 @@ import {
 import { creditNoteRequestRepository } from "../repositories/creditNoteRequest.repository";
 import { invoiceChangeRequestRepository } from "../repositories/invoiceChangeRequest.repository";
 import { receivableRepository } from "../repositories/receivable.repository";
-import { creditNoteEffect } from "../lib/receivables";
+import { creditNoteEffect, paidOf } from "../lib/receivables";
 import { carryOverBeforeTelling, NOT_CHECKED } from "./receivableCarryOver";
 import type { InvoiceChangeRequestRecord } from "../schemas/invoiceChangeRequest.schema";
 import { db } from "../db/db";
@@ -87,7 +96,12 @@ export interface IssueParams {
   idempotencyKey?: string;
   /** The total with VAT the user confirmed (the preview's gross): issuing refuses another one. */
   expectedGross?: number;
+  /** The preview's stamp the user confirmed (lib/invoiceStamp): issuing refuses an invoice that differs in anything they saw. */
+  expectedStamp?: string;
 }
+
+/** The largest amount an invoice can hold (its columns are numeric(14,2)). */
+const AMOUNT_MAX = 999_999_999_999.99;
 
 /** Today in Prague - the issue date of a Czech invoice. */
 export function pragueToday(now = new Date()): string {
@@ -121,7 +135,9 @@ async function ratesForDuzp(duzp: string, today: string) {
   else if (!r.fixingDate) problem = "No ČNB rates are stored — check the Exchange page";
   // currencies ČNB no longer publishes (BGN after 2025-12-31): only a line in one is refused
   const retired = new Map(r.retired.map((x) => [x.currency, x.lastFixingDate]));
-  return { rates, fixingDate: r.fixingDate, roePct: r.roePct, retired, problem };
+  // No fixing of the tax date itself (today's, before 15:00, too): amounts converted at another day's rate would be wrong ones.
+  const rateKnown = duzp <= today && !r.provisional && !r.missing && !!r.fixingDate;
+  return { rates, fixingDate: r.fixingDate, roePct: r.roePct, retired, problem, rateKnown };
 }
 
 const supplierParty = (s: SupplierSnapshot): InvoicePartyItem => ({
@@ -209,6 +225,8 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
   const rows = allRows.filter((r) => !alreadyInvoiced.has(r.id));
 
   const problems: string[] = [];
+  // Whether a problem comes from another service not answering, so trying again can cure it.
+  let retryable = currencyUnknown;
   if (currencyUnknown) problems.push(BILLING_CURRENCY_UNKNOWN);
   const issueDate = pragueToday();
   const duzp = params.duzp?.trim() || defaultDuzp(shipment, issueDate);
@@ -241,9 +259,9 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
       log.warn("invoice customer lookup failed", { customerId, error: err instanceof Error ? err.message : String(err) });
       // Only Customers' own answer says the customer is gone; Customers down or slow is no reason to
       // pick another customer, only to try again.
-      problems.push(err instanceof APIError && err.code === ErrCode.NotFound
-        ? "The chosen customer was not found"
-        : "The customer could not be read — try again");
+      const gone = err instanceof APIError && err.code === ErrCode.NotFound;
+      problems.push(gone ? "The chosen customer was not found" : "The customer could not be read — try again");
+      if (!gone) retryable = true;
     }
     // The customer's Billing address (one at most), printed instead of the seat. Not knowing it
     // blocks issuing: the invoice would go to the seat without anybody noticing.
@@ -257,6 +275,7 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
       } catch (err) {
         log.warn("invoice customer addresses lookup failed", { customerId, error: err instanceof Error ? err.message : String(err) });
         problems.push("The customer's billing address could not be read — try again");
+        retryable = true;
       }
     }
   }
@@ -273,6 +292,11 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
   if (profile && !profile.bankAccounts.some((a) => a.currency === currency)) {
     warnings.push(`No bank account in ${currency} (Settings → Organization): the invoice has no payment details or QR payment`);
   }
+  // A bank account saved before its number was checked: the money may not arrive.
+  const badAccount = profile ? accountProblems(profile).find((a) => a.currency === currency) : undefined;
+  if (badAccount) warnings.push(`The bank account in ${currency} printed for the payment: ${badAccount.problem} (Settings → Organization)`);
+  const odd = [currencyWarning(currency, customerCurrencies), termsWarning(customer?.paymentTerms, profile?.defaultDueDays ?? 14)];
+  warnings.push(...odd.filter((w) => w !== null));
   // The customer's DIČ and its status: warned of, never a block (user council B6).
   warnings.push(...customerIssueWarnings(customer && { dic: customer.dic, country: customer.country, status: customerStatus }));
   // No "Your ref." without a Customer Reference: said before issuing (mock council R2).
@@ -281,8 +305,13 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
   const picked = await ratesForDuzp(isIsoDate(duzp) ? duzp : issueDate, issueDate);
   // The ČNB rate of the tax date only matters when something is converted: a CZK invoice of CZK
   // rows needs none, so it is not held for the 15:00 import or a fixing that is missing.
-  const converts = currency !== "CZK" || rows.some((r) => r.invoice && (r.currency || currency).toUpperCase() !== "CZK");
+  const converts = currency !== "CZK" || rows.some((r) => r.invoice && hasValue(r) && (r.currency || currency).toUpperCase() !== "CZK");
   if (picked.problem && converts) problems.push(picked.problem);
+  // Nothing converted, nothing else to hold a tax date still to come.
+  else if (isIsoDate(duzp)) {
+    const future = futureDuzpWarning(duzp, issueDate);
+    if (future) warnings.push(future);
+  }
   const calc = calculateInvoice({
     rows: rows.map((r) => ({
       // the selling row's "customer" column is the line's own text (Issue invoice); else its Description is printed
@@ -301,16 +330,37 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
       ? `ČNB no longer publishes ${c} (last fixing ${last}) — change the currency of the ${c} selling rows`
       : `ČNB publishes no rate for ${c}`);
   }
-  if (calc.lines.length === 0) {
+  const amountsKnown = !calc.missingCurrencies.length && (picked.rateKnown || !converts);
+  const zero = calc.zeroRows.map((z) => z.description);
+  if (calc.lines.length === 0 && zero.length) {
+    problems.push(`The ticked rows come to 0.00 ${currency}: there is nothing to invoice`);
+  } else if (calc.lines.length === 0) {
     problems.push(alreadyInvoiced.size ? "Every ticked selling row is invoiced already" : "Tick at least one selling row for Invoice");
   }
   // What is left is a credit owed (a Trucking price lowered after the invoice, a discount added late):
   // it is given on a credit note of the invoice, which settles it (Y1 / P1) - any line below nothing on
   // no invoice, not only Trucking's (truckingLinesRepository openCreditDiffs), so the line never comes
   // off the next invoice as well.
-  else if (calc.gross <= 0) problems.push(alreadyInvoiced.size ? "The invoice total must be above zero: what is left is a credit - give it on a credit note of the invoice" : "The invoice total must be above zero");
+  else if (calc.lines.length && calc.gross <= 0) problems.push(alreadyInvoiced.size ? "The invoice total must be above zero: what is left is a credit - give it on a credit note of the invoice" : "The invoice total must be above zero");
+
+  if ([calc.net, calc.gross, calc.netCzk, calc.grossCzk, ...calc.lines.flatMap((l) => [l.net, l.unitPrice])].some((a) => Math.abs(a) > AMOUNT_MAX)) {
+    problems.push("An amount is above 999,999,999,999.99: check the quantities and prices of the selling rows");
+  }
 
   const rowById = new Map(rows.map((r) => [r.id, r]));
+  const chosenVat = (id: string | null) => rowById.get(id ?? "")?.vatCode ?? null;
+  const zeroWarning = zeroLinesWarning(calc.lines.length ? zero : [], currency);
+  if (zeroWarning) warnings.push(zeroWarning);
+  const vatPayer = profile?.vatPayer ?? true;
+  const vatCustomer = customer ? { country: customer.country, dic: customer.dic } : null;
+  const byHand = handVatWarning(calc.lines.map((l) => ({ description: l.description, chosen: chosenVat(l.sourceSellingCostId) })), {
+    tradeDirection: shipment.tradeDirection,
+    vatPayer,
+    customer: vatCustomer,
+  });
+  if (byHand) warnings.push(byHand);
+  // What each line's VAT rate is when none is chosen, for the picker's "Default".
+  const defaultVatCode = effectiveVatCode(null, shipment.tradeDirection, vatPayer, vatCustomer);
   // Duty and VAT we pay, by the approved Import Instructions, with no line for them (mock council R3). Only a
   // warning: not knowing it is logged, never a reason to hold the invoice.
   if (calc.lines.length) {
@@ -333,10 +383,49 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
   const quoteNumber = billedQuotes.join(", ") || settings?.quoteRef?.trim() || shipment.salesNumber?.trim() || "";
   const routeFrom = shipment.pol?.trim() || shipment.origin?.trim() || "";
   const routeTo = shipment.pod?.trim() || shipment.destination?.trim() || "";
-  return { shipment, profile, customer, customerId, customerCurrencies, customerStatus, issueDate, duzp, dueDate, calc, picked, problems, warnings, versions, quoteNumber, routeFrom, routeTo };
+  const issuer = profile ? supplierSnapshot(profile, currency) : null;
+  const { paymentTerms, ...addressed } = customer ?? {};
+  const stamp = stampOf({
+    customer: addressed,
+    terms: paymentTerms,
+    duzp,
+    dueDate,
+    issueDate,
+    currency,
+    rate: converts ? [calc.fxRate, picked.fixingDate, picked.roePct] : null,
+    lines: calc.lines.map((l) => [l.sourceSellingCostId, l.description, l.qty, l.unitPrice, l.unitCurrency, l.net]),
+    vat: [calc.lines.map((l) => [l.sourceSellingCostId, l.vatCode, l.vatRate]), calc.vat, calc.gross],
+    issuer,
+    job: [quoteNumber, routeFrom, routeTo],
+  });
+  return {
+    shipment, profile, issuer, customer, customerId, customerCurrencies, customerStatus, issueDate, duzp, dueDate, calc, picked, problems, retryable, amountsKnown, warnings, versions,
+    quoteNumber, routeFrom, routeTo, defaultVatCode, stamp,
+  };
 }
 
-function supplierSnapshot(profile: NonNullable<Awaited<ReturnType<typeof loadContext>>["profile"]>, currency: string): SupplierSnapshot {
+type IssueContext = Awaited<ReturnType<typeof loadContext>>;
+
+/** The texts of the invoice with characters its font can't print; the invoice is never held for it. */
+async function unprintableTexts(ctx: IssueContext): Promise<string | null> {
+  const c = ctx.customer;
+  const b = c?.billingAddress;
+  const s = ctx.shipment;
+  const texts: { where: string; of: (string | null | undefined)[] }[] = [
+    { where: "the customer", of: c ? [c.companyName, ...(b ? [b.label, b.street, b.city] : [c.address, c.city])] : [] },
+    { where: "the lines", of: ctx.calc.lines.map((l) => l.description) },
+    { where: "the job", of: [ctx.quoteNumber, ctx.routeFrom, ctx.routeTo, s.containerNumber, s.bookingNumber, s.customerReference] },
+    { where: "our invoicing details", of: ctx.issuer ? [ctx.issuer.companyName, ctx.issuer.street, ctx.issuer.city, ctx.issuer.registerEntry, ctx.issuer.footerNote, ctx.issuer.bankAccount?.bankName] : [] },
+  ];
+  try {
+    return unprintableWarning(await Promise.all(texts.map(async (t) => ({ where: t.where, characters: await unprintable(t.of.map((x) => x ?? "")) }))));
+  } catch (err) {
+    log.warn("the invoice's characters could not be checked", { error: err instanceof Error ? err.message : String(err) });
+    return null;
+  }
+}
+
+function supplierSnapshot(profile: InvoiceProfileInput, currency: string): SupplierSnapshot {
   return {
     companyName: profile.companyName,
     street: profile.street,
@@ -560,6 +649,7 @@ async function pdfInput(inv: InvoiceRecord, lines: InvoiceLineRecord[], companyI
   const creditEffect = await creditEffectOf(inv, corrected, companyId);
   return {
     kind: inv.kind,
+    cancelled: inv.status === "cancelled",
     number: inv.number,
     issueDate: inv.issueDate,
     duzp: inv.duzp,
@@ -622,79 +712,18 @@ async function storePdfQuietly(inv: InvoiceRecord, lines: InvoiceLineRecord[], c
   }
 }
 
-/** Queue views and the shipments-list filter behind each. */
-export const QUEUE_VIEWS: Record<QueueView, string> = {
-  all: "all",
-  to_bill: "billing",
-  not_invoiced: "not-invoiced",
-  invoiced: "invoiced",
-  unbilled_arrivals: "unbilled-arrivals",
-  // the invoiced jobs, of which only those with a charge not on an invoice, or a credit owed, are kept
-  invoiced_charges_open: "invoiced",
-};
-
-/** How many shipments one queue view shows at most (shipments are fetched 200 per page). */
-const QUEUE_MAX = 1000;
-/** How many invoiced jobs the check "Marked Invoiced, not every charge on an invoice" looks through, the newest first. */
-const CHECK_SCAN_MAX = 5000;
-/** How many jobs' selling lines and invoices are read in one go by that check. */
-const CHECK_CHUNK = 1000;
-
-type ListedShipment = Awaited<ReturnType<typeof shipments.shipmentList>>["data"][number];
-
-/**
- * The shipments of a shipments-list filter, 200 per page (the list endpoint's maximum), newest first,
- * at most `max`: past it it is the oldest that are left out, never the latest. Also how many match.
- */
-async function listedShipments(filter: string, search: string | undefined, max: number): Promise<{ listed: ListedShipment[]; total: number; lateChargesNotRead: boolean }> {
-  const listed: ListedShipment[] = [];
-  let total = 0;
-  let lateChargesNotRead = false;
-  do {
-    const page = await shipments.shipmentList({ invoicing: filter, search, limit: 200, offset: listed.length, sortDirection: "desc" });
-    total = page.pagination.total;
-    if (page.lateChargesNotRead) lateChargesNotRead = true;
-    listed.push(...page.data);
-    if (page.data.length === 0) break;
-  } while (listed.length < total && listed.length < max);
-  return { listed, total, lateChargesNotRead };
-}
-
-/**
- * The one-time check of P16: of the jobs that read Invoiced (the newest CHECK_SCAN_MAX), those with a
- * charge on no open invoice - the queue's Lines Invoiced below its Selling Lines - or with a credit owed
- * (M3: a price lowered after the invoice, on no credit note yet; it leaves the job Invoiced, so it would
- * show nowhere else once the Money tab no longer reads the job). A job with no charge at all and nothing
- * owed has nothing left to do and is not listed.
- */
-async function invoicedWithChargesOpen(companyId: string, search: string | undefined): Promise<{ listed: ListedShipment[]; scanned: number; total: number }> {
-  const { listed, total } = await listedShipments(QUEUE_VIEWS.invoiced_charges_open, search, CHECK_SCAN_MAX);
-  const open: ListedShipment[] = [];
-  for (let i = 0; i < listed.length; i += CHECK_CHUNK) {
-    const chunk = listed.slice(i, i + CHECK_CHUNK);
-    const ids = chunk.map((s) => s.id);
-    const [rows, openInvoices] = await Promise.all([sellingCostRepository.listLiveByShipments(ids, companyId), invoiceRepository.listOpenInvoicesWithSources(ids, companyId)]);
-    const counts = countInvoicedLines(rows, openInvoices);
-    const owed = countCreditsOwed(rows, openInvoices);
-    open.push(...chunk.filter((s) => {
-      const c = counts.get(s.id);
-      return (!!c && c.invoiced < c.total) || (owed.get(s.id) ?? 0) > 0;
-    }));
-  }
-  return { listed: open, scanned: listed.length, total };
-}
-
 class InvoiceDocumentService {
   async preview(shipmentId: string, companyId: string, params: IssueParams): Promise<InvoicePreviewItem> {
     const ctx = await loadContext(shipmentId, companyId, params);
+    const unprinted = await unprintableTexts(ctx);
     return {
       customerId: ctx.customerId,
       customer: ctx.customer ? customerParty(ctx.customer) : null,
       billingAddress: !!ctx.customer?.billingAddress,
       customerCurrencies: ctx.customerCurrencies,
       // The issuer and the account the invoice is paid to, so a wrong one is seen before issuing.
-      issuer: ctx.profile ? supplierParty(supplierSnapshot(ctx.profile, ctx.calc.currency)) : null,
-      bankAccount: ctx.profile ? supplierSnapshot(ctx.profile, ctx.calc.currency).bankAccount : null,
+      issuer: ctx.issuer ? supplierParty(ctx.issuer) : null,
+      bankAccount: ctx.issuer?.bankAccount ?? null,
       quoteNumber: ctx.quoteNumber,
       routeFrom: ctx.routeFrom,
       routeTo: ctx.routeTo,
@@ -712,19 +741,29 @@ class InvoiceDocumentService {
       vatCzk: ctx.calc.vatCzk,
       grossCzk: ctx.calc.grossCzk,
       vatSummary: ctx.calc.vatSummary,
+      amountsKnown: ctx.amountsKnown,
       lines: ctx.calc.lines.map(lineItem),
+      zeroLineIds: ctx.calc.zeroRows.map((z) => z.id),
+      defaultVatCode: ctx.defaultVatCode,
       problems: ctx.problems,
-      warnings: ctx.warnings,
+      retryable: ctx.retryable,
+      warnings: unprinted ? [...ctx.warnings, unprinted] : ctx.warnings,
+      stamp: ctx.stamp,
     };
   }
 
   async issue(shipmentId: string, companyId: string, userId: string, params: IssueParams): Promise<InvoiceDocItem> {
     assertMaxChars(params.note, 1000, "The note");
+    const unprintedNote = await unprintable([params.note ?? ""]).catch(() => "");
+    if (unprintedNote) throw APIError.invalidArgument(`The invoice can't print these characters of the note: ${unprintedNote}`);
     const key = params.idempotencyKey?.trim() || null;
     const sameRequest = (r: InvoiceRecord) => r.kind === "invoice" && r.shipmentId === shipmentId;
     return issueOnce(companyId, key, sameRequest, async () => {
       const ctx = await loadContext(shipmentId, companyId, params);
       if (ctx.problems.length) throw APIError.failedPrecondition(ctx.problems.join("; "));
+      // Anything the user saw in the preview and that is another one now, by name.
+      const changed = params.expectedStamp ? changedSince(params.expectedStamp, ctx.stamp) : [];
+      if (changed.length) throw APIError.failedPrecondition(`The invoice changed since you checked it (${changed.join(", ")}) — look at it again and issue it then`);
       // The user confirmed the preview's total: a line ticked, a VAT code or the currency changed since
       // (a save still on its way, another tab) makes another invoice than the one they agreed to.
       if (params.expectedGross !== undefined && Math.abs(ctx.calc.gross - params.expectedGross) >= 0.005) {
@@ -769,7 +808,7 @@ class InvoiceDocumentService {
           roePct: String(ctx.picked.roePct),
           ...money(ctx.calc),
           vatSummary: ctx.calc.vatSummary,
-          supplier: supplierSnapshot(ctx.profile!, ctx.calc.currency),
+          supplier: ctx.issuer!,
           customer: ctx.customer!,
           shipment: shipmentSnapshot,
           note: params.note?.trim() ?? "",
@@ -884,10 +923,11 @@ class InvoiceDocumentService {
    * once the issue day is over. In the same transaction the request is approved, a partial credit
    * note asked for the invoice is taken back, and the customer's list and the shipment's statuses
    * are told (the follow-ups).
+   * `paidSeen`: what the manager saw noted as paid on it (0 when left out); refused when it is another sum now.
    */
   async cancelOnIssueDay(
     request: InvoiceChangeRequestRecord,
-    approver: { userId: string; userEmail: string; comment: string },
+    approver: { userId: string; userEmail: string; comment: string; paidSeen?: number },
   ): Promise<InvoiceRecord> {
     const companyId = request.companyId;
     const today = pragueToday();
@@ -898,11 +938,14 @@ class InvoiceDocumentService {
       const now = await invoiceRepository.getInTx(tx, original.id, companyId);
       if (now?.status === "cancelled") throw APIError.failedPrecondition(`Invoice ${original.number} is cancelled already`);
       if (now?.status !== "issued") throw APIError.failedPrecondition(`Invoice ${original.number} has been credited since: reject the request`);
-      if (original.issueDate !== today) throw APIError.failedPrecondition(`Invoice ${original.number} was issued on ${original.issueDate}: it can be cancelled only that day`);
+      if (original.issueDate !== today) throw APIError.failedPrecondition(`Invoice ${original.number} was issued on ${czDate(original.issueDate)}: it can be cancelled only that day`);
       if ((await invoiceRepository.creditNotesOf(original.id, companyId, tx)).length) {
         throw APIError.failedPrecondition(`Invoice ${original.number} has been credited in part since: correct it with a credit note, and reject the request`);
       }
       if (!(await invoiceRepository.markCancelled(tx, original.id, companyId, today))) throw APIError.failedPrecondition(`Invoice ${original.number} can no longer be cancelled`);
+      // A payment takes the same series lock: none is noted from here on.
+      const paid = paidOf(await receivableRepository.paymentsOf(companyId, [original.id], tx));
+      if (Math.abs(paid - (approver.paidSeen ?? 0)) >= 0.005) throw APIError.aborted(`The payment noted on ${original.number} changed meanwhile: look at the request again`);
       // As after a full credit note: a Trucking set that comes to nothing on no invoice goes.
       await truckingLinesLock(tx, original.shipmentId);
       await truckingLinesRepository.retireNettedSets(tx, companyId, original.shipmentId);
@@ -1044,12 +1087,18 @@ class InvoiceDocumentService {
     return [...(await invoiceRepository.billedShipmentIds(shipmentIds.filter(isUuid), companyId))];
   }
 
-  /** The official PDF: the stored copy, or made and stored now if issuing could not store it. */
+  /**
+   * The official PDF: the stored copy, or made and stored now if issuing could not store it. Of a cancelled invoice a
+   * copy marked cancelled on every page, without the QR payment: the stored file stays as it was sent.
+   */
   async pdf(id: string, companyId: string): Promise<InvoicePdfFile> {
     const row = await invoiceRepository.getByIdForCompany(id, companyId);
     if (!row) throw APIError.notFound("Invoice not found");
     let bytes: Buffer | null = null;
-    if (row.pdfKey) {
+    const cancelled = row.status === "cancelled";
+    if (cancelled) {
+      bytes = Buffer.from(await renderInvoicePdf(await pdfInput(row, await invoiceRepository.getLines(row.id, companyId), companyId), await loadPdfFonts()));
+    } else if (row.pdfKey) {
       try {
         bytes = await invoiceBucket.download(row.pdfKey);
       } catch (err) {
@@ -1060,109 +1109,10 @@ class InvoiceDocumentService {
       bytes = await storePdf(row, await invoiceRepository.getLines(row.id, companyId), companyId);
     }
     return {
-      fileName: `${row.number}.pdf`,
+      fileName: `${row.number}${cancelled ? "-CANCELLED" : ""}.pdf`,
       contentBase64: bytes.toString("base64"),
       sha256: createHash("sha256").update(bytes).digest("hex"),
     };
-  }
-
-  /**
-   * The Invoicing queue. Which shipments are listed comes from the shipment itself
-   * (owner's decision): "All shipments" = the jobs released for billing (Shipment Status Billing)
-   * or invoiced, cancelled ones left out - and, as in To bill, every job with an open invoice and a
-   * charge on no invoice (Q9); the unbilled arrivals are not released, so they are their own tab only.
-   * "To bill" = Shipment Status Billing, not invoiced yet, and every job with an open invoice and a
-   * charge on no invoice, whatever its status (User Council B4, owner's answer Q9); "Not invoiced" /
-   * "Invoiced" = Invoicing Status (the shipments list's invoicingPredicate). The selling lines add the
-   * amount still to bill and the invoices issued.
-   */
-  async queue(
-    companyId: string,
-    view: QueueView,
-    search?: string,
-  ): Promise<{ queue: BillingQueueItem[]; counts: BillingQueueCounts; truncated: boolean; lateChargesNotRead: boolean }> {
-    const q = search?.trim() || undefined;
-    // Whether a list or count went without the jobs with a charge added after their invoice (mock council S5-2).
-    let lateChargesNotRead = false;
-    const countOf = async (filter: string) => {
-      const page = await shipments.shipmentList({ invoicing: filter, search: q, limit: 1 });
-      if (page.lateChargesNotRead) lateChargesNotRead = true;
-      return page.pagination.total;
-    };
-
-    // The shipments of this view, newest first: past QUEUE_MAX it is the oldest jobs that are left
-    // out (the client is told), never the latest. The check reads every invoiced job up to its own
-    // maximum and keeps those with a charge not on an invoice.
-    const check = view === "invoiced_charges_open" ? await invoicedWithChargesOpen(companyId, q) : null;
-    const viewed = check ? null : await listedShipments(QUEUE_VIEWS[view], q, QUEUE_MAX);
-    if (viewed?.lateChargesNotRead) lateChargesNotRead = true;
-    const { listed, total } = check ? { listed: check.listed, total: check.listed.length + (check.total - check.scanned) } : viewed!;
-    // Shown oldest first, as before.
-    listed.reverse();
-
-    // Only the listed shipments' rows, invoices and settings are read: the view shows no other.
-    const shipmentIds = listed.map((s) => s.id);
-    const [rows, openInvoices, settings, today, all, toBill, notInvoiced, invoiced, unbilledArrivals] = await Promise.all([
-      sellingCostRepository.listLiveByShipments(shipmentIds, companyId),
-      invoiceRepository.listOpenInvoicesWithSources(shipmentIds, companyId),
-      billingSettingsRepository.listByShipments(shipmentIds, companyId),
-      ratesForDuzp(pragueToday(), pragueToday()),
-      countOf(QUEUE_VIEWS.all),
-      countOf(QUEUE_VIEWS.to_bill),
-      countOf(QUEUE_VIEWS.not_invoiced),
-      countOf(QUEUE_VIEWS.invoiced),
-      countOf(QUEUE_VIEWS.unbilled_arrivals),
-    ]);
-    const settingsById = new Map(settings.map((x) => [x.shipmentId, x.billingCurrency]));
-    // The DUZP of each job's newest open invoice (the highest number).
-    const invoiceDuzp = new Map<string, { number: string; duzp: string }>();
-    for (const i of openInvoices) {
-      const seen = invoiceDuzp.get(i.shipmentId);
-      if (!seen || i.number > seen.number) invoiceDuzp.set(i.shipmentId, { number: i.number, duzp: i.duzp });
-    }
-    const todayIso = pragueToday();
-    const lineCounts = countInvoicedLines(rows, openInvoices);
-    const creditsOwed = countCreditsOwed(rows, openInvoices);
-    const notTicked = countNotTicked(rows, openInvoices);
-    const billing = new Map<string, QueueEntry>(
-      buildBillingQueue({ rows: rows.filter((r) => r.invoice), openInvoices, billingCurrencies: settingsById, rates: today.rates, roePct: today.roePct }).map((e) => [e.shipmentId, e]),
-    );
-
-    const queue: BillingQueueItem[] = listed.map((s) => {
-      const b = billing.get(s.id);
-      return {
-        shipmentId: s.id,
-        jobNumber: s.jobNumber,
-        customer: s.customer,
-        shipper: s.shipper,
-        consignee: s.consignee,
-        customerId: s.customerId ?? null,
-        department: s.department ?? "",
-        houseBolType: s.houseBolType ?? "",
-        masterBolType: s.masterBolType ?? "",
-        originalsReceivedDate: s.originalsReceivedDate ?? null,
-        telexReleaseReceivedDate: s.telexReleaseReceivedDate ?? null,
-        tradeDirection: s.tradeDirection,
-        estimatedDeparture: s.estimatedDeparture,
-        estimatedArrival: s.estimatedArrival,
-        duzp: invoiceDuzp.get(s.id)?.duzp ?? defaultDuzp(s, todayIso),
-        shipmentStatus: s.status ?? "",
-        invoicingStatus: s.invoicingStatus,
-        billingState: b?.status ?? "none",
-        billingCurrency: b?.billingCurrency ?? settingsById.get(s.id) ?? "CZK",
-        amountToBill: b?.amountToBill ?? 0,
-        rowsToBill: b?.rowsToBill ?? 0,
-        missingCurrencies: b?.missingCurrencies ?? [],
-        invoiceNumbers: b?.invoiceNumbers ?? [],
-        invoiced: b?.invoiced ?? [],
-        sellingLines: lineCounts.get(s.id)?.total ?? 0,
-        invoicedLines: lineCounts.get(s.id)?.invoiced ?? 0,
-        creditsOwed: creditsOwed.get(s.id) ?? 0,
-        notTickedLines: notTicked.get(s.id) ?? 0,
-      };
-    });
-    const counts: BillingQueueCounts = { all, toBill, notInvoiced, invoiced, unbilledArrivals, ...(check ? { invoicedChargesOpen: check.listed.length } : {}) };
-    return { queue, counts, truncated: total > listed.length, lateChargesNotRead };
   }
 
   /** The main search (the top bar): the tax documents these words find, newest issue date first, and how many in all. */

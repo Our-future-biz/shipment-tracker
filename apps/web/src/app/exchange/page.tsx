@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import { PAGE_TITLE } from "@/styles/ui";
 import { FxView } from "./FxView";
 import { SectionBackLink } from "@/components/SectionBackLink";
+
+export const metadata: Metadata = { title: "Exchange rates" };
 
 export default function ExchangePage() {
   return (

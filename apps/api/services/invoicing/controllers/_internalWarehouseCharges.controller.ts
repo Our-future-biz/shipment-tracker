@@ -26,6 +26,8 @@ interface WarehouseChargeAcceptRequest {
   /** Per unit, in `currency` */
   unitPrice: number;
   currency: string;
+  /** Storage that grew after it was invoiced: the quantity its invoiced lines bill. What came since is added beside them. */
+  beyondQty?: number;
 }
 
 /**
@@ -34,7 +36,7 @@ interface WarehouseChargeAcceptRequest {
  */
 export const _internalWarehouseChargeAccept = api(
   { expose: false, auth: true, method: "POST", path: "/internal/invoicing/warehouse-charges/:shipmentId" },
-  async ({ shipmentId, ...input }: WarehouseChargeAcceptRequest): Promise<{ line: WarehouseChargeLine; created: boolean }> => {
-    return warehouseChargesService.accept(getAuthData()!.companyID, shipmentId, input);
+  async ({ shipmentId, beyondQty, ...input }: WarehouseChargeAcceptRequest): Promise<{ line: WarehouseChargeLine; created: boolean }> => {
+    return warehouseChargesService.accept(getAuthData()!.companyID, shipmentId, input, beyondQty);
   },
 );

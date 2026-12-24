@@ -11,6 +11,7 @@ import {
   pohodaNotes,
   pohodaProblem,
   pohodaRate,
+  seatParts,
   type PohodaDocument,
 } from "../lib/pohodaXml";
 import type { CustomerSnapshot, SupplierSnapshot } from "../schemas/invoice.schema";
@@ -220,7 +221,8 @@ describe("the CZK invoice at 21 %", () => {
           <typ:address>
             <typ:company>Plzeňská strojírna a.s.</typ:company>
             <typ:city>Plzeň</typ:city>
-            <typ:street>Průmyslová 12, 301 00 Plzeň</typ:street>
+            <typ:street>Průmyslová 12</typ:street>
+            <typ:zip>301 00</typ:zip>
             <typ:ico>87654321</typ:ico>
             <typ:dic>CZ87654321</typ:dic>
             <typ:country>
@@ -450,7 +452,51 @@ describe("helpers", () => {
     expect(inner(home, "typ:priceHighVAT")).toBe("21.00");
   });
 
-  it("names the file by its period", () => {
-    expect(pohodaFileName("2026-11-01", "2026-11-30")).toBe("pohoda-invoices-2026-11-01-2026-11-30.xml");
+  it("names the file by its period and the moment it was exported (Prague)", () => {
+    expect(pohodaFileName("2026-11-01", "2026-11-30", new Date("2026-12-01T07:15:09Z"))).toBe("pohoda-invoices-2026-11-01-2026-11-30-export-2026-12-01-081509.xml");
+    expect(pohodaFileName("2026-07-01", "2026-07-31", new Date("2026-07-31T22:05:00Z"))).toContain("-export-2026-08-01-000500.xml");
+  });
+});
+
+describe("seatParts", () => {
+  it("splits a seat into street, postcode and city only when its last part names the city", () => {
+    expect(seatParts("Průmyslová 12, 301 00 Plzeň", "Plzeň")).toEqual({ street: "Průmyslová 12", zip: "301 00", city: "Plzeň" });
+    expect(seatParts("Na Pankráci 5, Nusle, 14000 Praha 4", "Praha")).toEqual({ street: "Na Pankráci 5, Nusle", zip: "14000", city: "Praha 4" });
+    expect(seatParts("Hafenstr. 3, D-20095 Hamburg", "Hamburg")).toEqual({ street: "Hafenstr. 3", zip: "D-20095", city: "Hamburg" });
+    expect(seatParts("Ulice 1, Brno 602 00", "Brno")).toEqual({ street: "Ulice 1", zip: "602 00", city: "Brno" });
+    expect(seatParts("Ulice 1, Praha 5", "Praha")).toEqual({ street: "Ulice 1", zip: "", city: "Praha 5" });
+    expect(seatParts("1 Fleet Street, London EC4Y 1AA", "London")).toEqual({ street: "1 Fleet Street", zip: "EC4Y 1AA", city: "London" });
+  });
+  it("never takes a district for a postcode", () => {
+    expect(seatParts("Táborská 5, Praha 4 - Nusle", "Praha")).toEqual({ street: "Táborská 5", zip: "", city: "Praha 4 - Nusle" });
+    expect(seatParts("Táborská 5, Praha 4-Nusle", "Praha")).toEqual({ street: "Táborská 5", zip: "", city: "Praha 4-Nusle" });
+    expect(seatParts("Táborská 5, Praha 4 140 00", "Praha")).toEqual({ street: "Táborská 5", zip: "140 00", city: "Praha 4" });
+    expect(seatParts("Táborská 5, Praha 10", "Praha")).toEqual({ street: "Táborská 5", zip: "", city: "Praha 10" });
+  });
+  it("leaves anything else whole", () => {
+    for (const [address, city] of [["Hafenstraße 3", "Hamburg"], ["Ulice 1, 602 00 Brno", ""], ["Ulice 1, 602 00 Brno", "Praha"], ["1 Road, Newtown, UK", "Newton"], [", Brno", "Brno"], ["Ulice 1, u nádraží Brno", "Brno"]] as const) {
+      expect(seatParts(address, city)).toEqual({ street: address, zip: "", city });
+    }
+  });
+});
+
+describe("pohodaNotes: texts cut to Pohoda's length", () => {
+  it("names the lines and the header text that were cut", () => {
+    const base = CZK_INVOICE;
+    expect(pohodaNotes(base)).toEqual([]);
+    const long = { ...base, lines: base.lines.map((l, i) => (i === 0 ? { ...l, description: "x".repeat(91) } : l)) };
+    expect(pohodaNotes(long)).toEqual([`the text of line ${base.lines[0]!.seq} cut to 90 characters`]);
+    const route = { ...base, invoice: { ...base.invoice, shipment: { ...base.invoice.shipment, routeFrom: "y".repeat(240) } } };
+    expect(pohodaNotes(route)).toEqual(["its text cut to 240 characters"]);
+  });
+});
+
+describe("a Greek customer kept as EL", () => {
+  it("is an EU customer in Greece; a file made before keeps it as it was", () => {
+    const greek = { ...EUR_INVOICE, invoice: { ...EUR_INVOICE.invoice, customer: { ...DE_CUSTOMER, country: "EL", billingAddress: undefined } } };
+    const now = pack([greek]);
+    expect(now).toContain("<typ:ids>USregEU</typ:ids>");
+    expect(now).toContain("<typ:ids>GR</typ:ids>");
+    expect(buildPohodaXml({ id: "x", ico: "1", note: "", legacy: true, documents: [greek] })).toContain("<typ:ids>EL</typ:ids>");
   });
 });

@@ -812,14 +812,15 @@ export function customsSignals(job: Pick<OpsCockpitJob, "customsPriority" | "cus
 // ─── Billing: the TS copy of the Invoicing page's "arrived, not released" ────────
 
 /**
- * Whether the date the job is taxed by has been reached and operations have not released it for
+ * Whether the date the job is taxed by has been reached (by `today`: a day typed ahead is not yet) and operations have not released it for
  * billing: repositories/shipment.repository INVOICING_PREDICATES "unbilled-arrivals" (TAX_DATE_REACHED
  * and a status that does not start with "bill"), on an active job. A Domestic job or one of the
  * Road Department by its delivery, an export by its ATD, any other by its ATA. Compared as the
  * list compares - in any case, nothing trimmed - so the tile counts the rows the list opens.
  */
-export function isUnbilledArrival(job: Pick<OpsCockpitJob, "tradeDirection" | "department" | "status" | "actualDeliveryDate" | "actualDeparture" | "actualArrival">): boolean {
-  return !!unbilledTaxDate(job) && !job.status.toLowerCase().startsWith("bill");
+export function isUnbilledArrival(job: Pick<OpsCockpitJob, "tradeDirection" | "department" | "status" | "actualDeliveryDate" | "actualDeparture" | "actualArrival">, today: string): boolean {
+  const taxDate = unbilledTaxDate(job);
+  return !!taxDate && taxDate.slice(0, 10) <= today && !job.status.toLowerCase().startsWith("bill");
 }
 
 /**
@@ -1390,7 +1391,7 @@ export function buildOpsCockpit(input: OpsCockpitInput): ShipmentsManagersCockpi
     freeTime: flagged("free_time"),
     customsUrgent: shown.filter((j) => j.customsUrgent).length,
     // By the list's rule, not by the cards' flags (which wait some working days): the tile opens the list.
-    notReleased: shown.filter((j) => isUnbilledArrival(j.job)).length,
+    notReleased: shown.filter((j) => isUnbilledArrival(j.job, day.today)).length,
     // The active jobs with a claim and those no longer active with an open cargo claim (a claim on costs alone keeps none of them): the rows the list's tile=claims opens.
     openClaims: shown.filter((j) => j.job.claim === "Yes").length + claimOnly.filter((j) => j.job.claim === "Yes").length,
     signals,

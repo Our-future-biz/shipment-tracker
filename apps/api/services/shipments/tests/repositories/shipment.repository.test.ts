@@ -714,7 +714,8 @@ describe("the list's tile filters", () => {
 });
 
 describe("the Invoicing page's lists (User Council B4 / Q9)", () => {
-  const BILLING = `"shipment"."status" IN ('Billing [IMP]', 'Billing [EXP]', 'Billing [DOM]')`;
+  // Billing, and Billed on a job that is not Invoiced (Finance mock test, decision 4).
+  const BILLING = `"shipment"."status" ILIKE 'bill%'`;
   const RELEASED = `(${BILLING} AND "shipment"."invoicing_status" IS DISTINCT FROM 'Invoiced')`;
   const INVOICED = `"shipment"."invoicing_status" = 'Invoiced'`;
   const UNBILLED_ARRIVAL = sent(invoicingPredicate("unbilled-arrivals")).sql;
@@ -724,6 +725,10 @@ describe("the Invoicing page's lists (User Council B4 / Q9)", () => {
   it("To bill: released and not invoiced yet, or a job with a charge added after its invoice, whatever its status", () => {
     expect(sent(invoicingPredicate("billing", [JOB_55]))).toEqual({ sql: `(${RELEASED} OR "shipment"."id" in ($1))`, params: [JOB_55] });
     // No such job named finds none of them - never everything.
+    // A job whose invoice was credited is to bill again whatever its status - not a cancelled or an Invoiced one.
+    expect(sent(invoicingPredicate("billing", [], [JOB_55])).sql).toBe(
+      `(((${BILLING} OR ("shipment"."id" in ($1) AND "shipment"."status" IS DISTINCT FROM $2)) AND "shipment"."invoicing_status" IS DISTINCT FROM 'Invoiced') OR false)`,
+    );
     expect(sent(invoicingPredicate("billing", []))).toEqual({ sql: `(${RELEASED} OR false)`, params: [] });
     expect(sent(invoicingPredicate("billing"))).toEqual({ sql: `(${RELEASED} OR false)`, params: [] });
   });

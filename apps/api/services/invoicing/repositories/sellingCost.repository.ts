@@ -1,8 +1,9 @@
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { billingCurrencyLock } from "./billingCurrencyLock.repository";
 import { invoiceRepository } from "./invoice.repository";
+import { importQuoteLock, replacedByLaterCopy } from "./quoteCopyLock.repository";
 import { truckingLinesLock } from "./truckingLines.repository";
 import {
   invoiceSellingCostTable as t,
@@ -113,17 +114,66 @@ class SellingCostRepository extends TenantRepository<typeof t> {
    * trucking-lines lock, the one an invoice issue takes, so the line and an invoice being issued
    * meanwhile are written one after the other, and their follow-ups are made in that order. Its
    * billing-currency lock (shared) comes first.
+   *
+   * `values.id` is the page's own key of a line it adds: sent again after a lost answer, it answers the line added the
+   * first time (fault 293). Null when the shipment has no live line of that id (it was deleted since).
    */
-  async createLine(companyId: string, values: Omit<NewInvoiceSellingCostRecord, "companyId">, after?: AfterSellingWrite): Promise<InvoiceSellingCostRecord> {
+  async createLine(companyId: string, values: Omit<NewInvoiceSellingCostRecord, "companyId">, after?: AfterSellingWrite): Promise<InvoiceSellingCostRecord | null> {
     return this.db.transaction(async (tx) => {
       await billingCurrencyLock(tx, companyId, values.shipmentId, "shared");
       await truckingLinesLock(tx, values.shipmentId);
-      const [row] = await tx
-        .insert(t)
-        .values({ ...values, companyId })
-        .returning();
+      const insert = tx.insert(t).values({ ...values, companyId });
+      const [row] = await (values.id ? insert.onConflictDoNothing({ target: t.id }).returning() : insert.returning());
+      if (!row && values.id) {
+        const [added] = await tx
+          .select()
+          .from(t)
+          .where(and(eq(t.id, values.id), eq(t.companyId, companyId), eq(t.shipmentId, values.shipmentId), isNull(t.deletedAt)))
+          .limit(1);
+        return added ?? null;
+      }
       await after?.(tx, null, row!);
       return row!;
+    });
+  }
+
+  /**
+   * Undo of a delete: the line comes back as it was - its VAT code, the warehouse charge it was accepted from, when it
+   * was added - at `sortOrder` when given, under the locks a new line takes. Not a line Trucking, a master job or a
+   * credit note keeps. "replaced": its warehouse charge was added again since, or a quote's lines copied since took the
+   * place of its own - bringing it back would bill the customer twice.
+   */
+  async restoreLine(id: string, companyId: string, shipmentId: string, sortOrder: number | undefined, after?: AfterSellingWrite): Promise<InvoiceSellingCostRecord | "replaced" | null> {
+    const deleted = and(
+      eq(t.id, id),
+      eq(t.companyId, companyId),
+      eq(t.shipmentId, shipmentId),
+      isNotNull(t.deletedAt),
+      isNull(t.sourceTruckingRef),
+      isNull(t.sourceMasterJobRef),
+      isNull(t.sourceCreditNoteId),
+      isNull(t.replacedByTruckingRef),
+      isNull(t.waivedAt),
+    );
+    const live = and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), isNull(t.deletedAt));
+    return this.db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, shipmentId, "shared");
+      await importQuoteLock(tx, shipmentId);
+      await truckingLinesLock(tx, shipmentId);
+      const [line] = await tx.select().from(t).where(deleted).limit(1);
+      if (!line) return null;
+      if (line.sourceWarehouseRef && line.deletedAt) {
+        const [other] = await tx.select({ id: t.id }).from(t).where(and(live, eq(t.sourceWarehouseRef, line.sourceWarehouseRef), gt(t.createdAt, line.deletedAt))).limit(1);
+        if (other) return "replaced" as const;
+      }
+      if (await replacedByLaterCopy(tx, t, id, companyId, shipmentId)) return "replaced" as const;
+      const [row] = await tx
+        .update(t)
+        .set({ deletedAt: null, updatedAt: new Date(), ...(sortOrder === undefined ? {} : { sortOrder }) })
+        .where(deleted)
+        .returning();
+      if (row) await after?.(tx, null, row);
+      return row ?? null;
     });
   }
 
@@ -141,21 +191,31 @@ class SellingCostRepository extends TenantRepository<typeof t> {
    * already (then that one is answered, `created` false) - under the shipment's lock, so two clicks
    * at once add one line. What a new line owes (`after`) is written with it. Its billing-currency lock
    * (shared) comes first.
+   *
+   * `beyondQty`: storage that grew after it was invoiced (fault 95). The live lines of the reference are all on an
+   * invoice and bill exactly this quantity: what came since is added beside them. Any other time they are the answer.
    */
   async createWarehouseLine(
     companyId: string,
     values: Omit<NewInvoiceSellingCostRecord, "companyId"> & { sourceWarehouseRef: string },
     after?: AfterSellingWrite,
+    beyondQty?: number,
   ): Promise<{ row: InvoiceSellingCostRecord; created: boolean }> {
     return this.db.transaction(async (tx) => {
       await billingCurrencyLock(tx, companyId, values.shipmentId, "shared");
       await truckingLinesLock(tx, values.shipmentId);
-      const [existing] = await tx
+      const existing = await tx
         .select()
         .from(t)
         .where(and(eq(t.companyId, companyId), eq(t.shipmentId, values.shipmentId), eq(t.sourceWarehouseRef, values.sourceWarehouseRef), isNull(t.deletedAt)))
-        .limit(1);
-      if (existing) return { row: existing, created: false };
+        .orderBy(asc(t.createdAt));
+      if (existing.length) {
+        const latest = { row: existing[existing.length - 1]!, created: false };
+        if (beyondQty === undefined) return latest;
+        const invoiced = await invoiceRepository.invoicedSellingRowIds(values.shipmentId, companyId, tx);
+        const billed = existing.reduce((sum, r) => sum + Number(r.qty ?? 1), 0);
+        if (existing.some((r) => !invoiced.has(r.id)) || Math.abs(billed - beyondQty) >= 0.005) return latest;
+      }
       const [row] = await tx
         .insert(t)
         .values({ ...values, companyId })
@@ -184,20 +244,22 @@ class SellingCostRepository extends TenantRepository<typeof t> {
    * Changes (or, with `delete`, soft-deletes) a row unless it is on an issued, not credited
    * invoice: "invoiced" then, and nothing is written. The check and the write are one transaction
    * under the shipment's trucking-lines lock, the one an invoice issue takes, so a row can't be
-   * changed while an invoice with it is being issued.
+   * changed while an invoice with it is being issued. `asRead` says whether the line still is what the
+   * page showed; if not, "changed" and nothing is written (fault 292).
    */
   async writeUnlessInvoiced(
     id: string,
     companyId: string,
     shipmentId: string,
     change: { delete: true } | { data: Partial<NewInvoiceSellingCostRecord> },
-    { mayUntickSplit = false, after }: { mayUntickSplit?: boolean; after?: AfterSellingWrite } = {},
-  ): Promise<InvoiceSellingCostRecord | "invoiced" | null> {
+    { mayUntickSplit = false, after, asRead }: { mayUntickSplit?: boolean; after?: AfterSellingWrite; asRead?: (row: InvoiceSellingCostRecord) => boolean } = {},
+  ): Promise<InvoiceSellingCostRecord | "invoiced" | "changed" | null> {
     return this.db.transaction(async (tx) => {
       await truckingLinesLock(tx, shipmentId);
       if ((await invoiceRepository.invoicedSellingRowIds(shipmentId, companyId, tx)).has(id)) return "invoiced" as const;
       // The line as it was, for what the write owes: read only when something is owed.
-      const [before] = after ? await tx.select().from(t).where(lineOf(id, companyId, shipmentId, true)).limit(1) : [];
+      const [before] = after || asRead ? await tx.select().from(t).where(lineOf(id, companyId, shipmentId, true)).limit(1) : [];
+      if (before && asRead && !asRead(before)) return "changed" as const;
       const now = new Date();
       const [row] = await tx
         .update(t)

@@ -1,9 +1,9 @@
 import type { interfaces } from "@/lib/api/client";
-import { round2 } from "@/lib/money";
+import { money, parseMoney, round2 } from "@/lib/money";
 
 export type CreditMode = "whole" | "part";
 
-type Line = Pick<interfaces.CreditableLineItem, "lineId" | "remainingAmount" | "remainingNet" | "fxRate" | "vatRate" | "unitCurrency">;
+type Line = Pick<interfaces.CreditableLineItem, "lineId" | "remainingAmount" | "remainingNet" | "fxRate" | "vatCode" | "vatRate" | "unitCurrency">;
 
 const cents = (v: number) => Math.round(v * 100);
 
@@ -27,23 +27,23 @@ export interface PartialCreditDraft {
 /**
  * What the picked lines of a partial credit note come to, as the API works it out
  * (lib/partialCredit): each amount in the line's own currency, at the line's own rate; a line
- * credited to its end takes exactly what is left of its net. VAT is an estimate: the credit note
- * sums it per VAT code.
+ * credited to its end takes exactly what is left of its net. VAT is worked out as the credit note does:
+ * on the sum of each VAT code, not line by line.
  */
 export function partialCreditDraft(lines: readonly Line[], picked: Readonly<Record<string, string>>): PartialCreditDraft {
   const rows: PartialCreditDraft["rows"] = {};
   const out: PartialCreditDraft["lines"] = [];
   let net = 0;
-  let vat = 0;
+  const baseOf = new Map<string, { rate: number; base: number }>();
   let toEnd = 0;
   for (const l of lines) {
     if (!(l.lineId in picked)) continue;
-    const text = (picked[l.lineId] ?? "").trim().replace(",", ".");
-    const amount = Number(text);
+    const typed = parseMoney(picked[l.lineId]);
+    const amount = typed ?? 0;
     let problem: string | null = null;
-    if (!text || !Number.isFinite(amount) || amount <= 0) problem = "Enter an amount";
-    else if (Math.abs(cents(amount) - amount * 100) > 1e-6) problem = "Two decimals at most";
-    else if (cents(amount) > cents(l.remainingAmount)) problem = `${l.remainingAmount.toFixed(2)} ${l.unitCurrency} left`;
+    if (typed === null) problem = "Enter an amount like 1,234.56, two decimals at most";
+    else if (amount <= 0) problem = "Enter an amount above 0";
+    else if (cents(amount) > cents(l.remainingAmount)) problem = `Only ${money(l.remainingAmount)} ${l.unitCurrency} left`;
     const end = !problem && cents(amount) === cents(l.remainingAmount);
     const lineNet = problem ? 0 : end ? l.remainingNet : round2(amount * l.fxRate);
     rows[l.lineId] = { net: lineNet, problem };
@@ -51,12 +51,13 @@ export function partialCreditDraft(lines: readonly Line[], picked: Readonly<Reco
     if (end) toEnd += 1;
     out.push({ lineId: l.lineId, amount: amount.toFixed(2) });
     net += lineNet;
-    vat += round2((lineNet * l.vatRate) / 100);
+    const code = baseOf.get(l.vatCode);
+    baseOf.set(l.vatCode, { rate: l.vatRate, base: round2((code?.base ?? 0) + lineNet) });
   }
   const creditable = lines.filter((l) => cents(l.remainingAmount) > 0).length;
   const problems = Object.values(rows).some((r) => r.problem);
   net = round2(net);
-  vat = round2(vat);
+  const vat = round2([...baseOf.values()].reduce((s, v) => s + round2((v.base * v.rate) / 100), 0));
   // As the API: what is left of the invoice after this credit, all its lines counted (one below zero too).
   const leftCents = lines.reduce((s, l) => s + cents(l.remainingNet), 0);
   const after = leftCents - cents(net);

@@ -5,10 +5,13 @@ import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import { isUuid } from "../../../lib/uuid";
 import { assertMaxChars } from "../../../lib/textLength";
 import { answerProblem } from "../lib/sellingAmount";
-import { waitingRequestProblem } from "../lib/waitingRequest";
+import { paidOf } from "../lib/receivables";
+import { czDayOf, waitingRequestProblem } from "../lib/waitingRequest";
+import { accountingExportRepository } from "../repositories/accountingExport.repository";
 import { creditNoteRequestRepository as creditRequests } from "../repositories/creditNoteRequest.repository";
 import { invoiceRepository } from "../repositories/invoice.repository";
 import { invoiceChangeRequestRepository as requests } from "../repositories/invoiceChangeRequest.repository";
+import { receivableRepository } from "../repositories/receivable.repository";
 import { INVOICE_FIXES, type InvoiceChangeRequestRecord, type InvoiceFix } from "../schemas/invoiceChangeRequest.schema";
 import type { InvoiceChangeRequestItem } from "../interfaces/interfaces";
 import { invoiceDocumentService, pragueToday } from "./invoiceDocument.service";
@@ -30,7 +33,25 @@ const notThere = () => APIError.notFound("This request is not there");
 const notIssued = (number: string, status: string) => APIError.failedPrecondition(`Invoice ${number} is ${status} already`);
 const creditedInPart = (number: string) => APIError.failedPrecondition(`Invoice ${number} has been credited in part: correct it with a credit note`);
 
-export const toChangeRequestItem = (r: InvoiceChangeRequestRecord): InvoiceChangeRequestItem => ({
+/** What cancelling the invoice leaves to do: the payment noted on it, and the Pohoda file it went out in. */
+export interface InvoiceStanding {
+  paid: string;
+  exportedToPohoda: { fileName: string; at: string } | null;
+}
+
+/** Of these invoices, as they stand now (a payment taken back pays nothing). */
+export async function invoiceStandings(companyId: string, invoiceIds: string[]): Promise<(invoiceId: string) => InvoiceStanding> {
+  const [payments, exported] = await Promise.all([receivableRepository.paymentsOf(companyId, invoiceIds), accountingExportRepository.exportedOf(companyId, invoiceIds)]);
+  return (invoiceId) => {
+    const file = exported.get(invoiceId);
+    return {
+      paid: paidOf(payments.filter((p) => p.invoiceId === invoiceId)).toFixed(2),
+      exportedToPohoda: file ? { fileName: file.fileName, at: file.at.toISOString() } : null,
+    };
+  };
+}
+
+const toItem = (r: InvoiceChangeRequestRecord, standing: InvoiceStanding): InvoiceChangeRequestItem => ({
   id: r.id,
   shipmentId: r.shipmentId,
   jobNumber: r.jobNumber,
@@ -51,7 +72,15 @@ export const toChangeRequestItem = (r: InvoiceChangeRequestRecord): InvoiceChang
   comment: r.comment,
   selfDecision: r.selfDecision,
   answerSeenAt: r.answerSeenAt?.toISOString() ?? null,
+  ...standing,
 });
+
+/** The requests as the screens show them, each with how its invoice stands now. */
+async function toChangeRequestItems(companyId: string, rows: InvoiceChangeRequestRecord[]): Promise<InvoiceChangeRequestItem[]> {
+  const standingOf = await invoiceStandings(companyId, rows.map((r) => r.invoiceId));
+  return rows.map((r) => toItem(r, standingOf(r.invoiceId)));
+}
+const toChangeRequestItem = async (r: InvoiceChangeRequestRecord): Promise<InvoiceChangeRequestItem> => (await toChangeRequestItems(r.companyId, [r]))[0]!;
 
 /** The fixes ticked, each once, in the list's order; null when one is not known. */
 function fixesOf(input: readonly string[]): InvoiceFix[] | null {
@@ -65,7 +94,7 @@ class InvoiceChangeRequestService {
   async ask(actor: Actor, invoiceId: string, input: { fixes: string[]; reason: string }): Promise<InvoiceChangeRequestItem> {
     assertMaxChars(input.reason, 1000, "The reason");
     const reason = (input.reason ?? "").trim();
-    if (reason.length < 3) throw APIError.invalidArgument("Say what is wrong with the invoice");
+    if (reason.length < 3) throw APIError.invalidArgument("Say what is wrong with the invoice (at least 3 characters)");
     const fixes = fixesOf(input.fixes ?? []);
     if (!fixes) throw APIError.invalidArgument("Pick what is wrong from the list");
     if (!fixes.length) throw APIError.invalidArgument("Tick what is wrong with the invoice");
@@ -74,7 +103,7 @@ class InvoiceChangeRequestService {
     if (invoice.kind !== "invoice") throw APIError.failedPrecondition("A credit note can't be changed");
     if (invoice.status !== "issued") throw notIssued(invoice.number, invoice.status);
     if (invoice.issueDate !== pragueToday()) {
-      throw APIError.failedPrecondition(`Invoice ${invoice.number} was issued on ${invoice.issueDate}: it can be changed only on its issue day. Correct it with a credit note`);
+      throw APIError.failedPrecondition(`Invoice ${invoice.number} was issued on ${czDayOf(invoice.issueDate)}: it can be changed only on its issue day. Correct it with a credit note`);
     }
     if ((await invoiceRepository.creditNotesOf(invoice.id, actor.companyID)).length) throw creditedInPart(invoice.number);
     // Approving a partial credit note would take this change back unasked (user council B5): one waits at a time.
@@ -110,8 +139,12 @@ class InvoiceChangeRequestService {
     return toChangeRequestItem(created);
   }
 
-  /** A manager's answer, on the invoice's issue day: approving cancels the invoice, rejecting needs a reason. */
-  async answer(actor: Actor, id: string, input: { decision: string; comment?: string }): Promise<InvoiceChangeRequestItem> {
+  /**
+   * A manager's answer, on the invoice's issue day: approving cancels the invoice, rejecting needs a reason. A paid
+   * invoice may be cancelled (owner's decision, 23 Dec 2026): the manager confirms the amount paid (`paidSeen`), which is
+   * checked again as it is cancelled, and it waits in Accounts Receivable to be refunded.
+   */
+  async answer(actor: Actor, id: string, input: { decision: string; comment?: string; paidSeen?: number }): Promise<InvoiceChangeRequestItem> {
     assertMaxChars(input.comment, 1000, "The comment");
     if (!canDecideQuoteInquiry(actor.role)) throw APIError.permissionDenied("Only a manager answers this");
     if (!isUuid(id)) throw notThere();
@@ -123,7 +156,7 @@ class InvoiceChangeRequestService {
     if (request.status !== "pending") throw APIError.failedPrecondition(`This request was already ${request.status}${request.decidedByName ? ` by ${request.decidedByName}` : ""}`);
     if (request.issueDate !== pragueToday()) {
       await requests.expire(actor.companyID, id);
-      throw APIError.failedPrecondition(`This request expired: invoice ${request.invoiceNumber} was issued on ${request.issueDate}, and only a credit note corrects it now`);
+      throw APIError.failedPrecondition(`This request expired: invoice ${request.invoiceNumber} was issued on ${czDayOf(request.issueDate)}, and only a credit note corrects it now`);
     }
     const userEmail = await userEmailOf(actor.userID);
     if (input.decision === "reject") {
@@ -131,7 +164,7 @@ class InvoiceChangeRequestService {
       if (!done) throw APIError.failedPrecondition("This request was answered a moment ago");
       return toChangeRequestItem(done);
     }
-    await invoiceDocumentService.cancelOnIssueDay(request, { userId: actor.userID, userEmail, comment });
+    await invoiceDocumentService.cancelOnIssueDay(request, { userId: actor.userID, userEmail, comment, paidSeen: input.paidSeen ?? 0 });
     const done = await requests.byId(actor.companyID, id);
     if (!done) throw notThere();
     return toChangeRequestItem(done);
@@ -152,7 +185,7 @@ class InvoiceChangeRequestService {
   async list(actor: Actor): Promise<InvoiceChangeRequestItem[]> {
     if (!canDecideQuoteInquiry(actor.role)) throw APIError.permissionDenied("Billing approvals are for managers");
     await requests.expireStale(actor.companyID, pragueToday());
-    return (await requests.list(actor.companyID, new Date(Date.now() - ANSWERED_DAYS * DAY), LIST_LIMIT)).map(toChangeRequestItem);
+    return toChangeRequestItems(actor.companyID, await requests.list(actor.companyID, new Date(Date.now() - ANSWERED_DAYS * DAY), LIST_LIMIT));
   }
 
   /** The bell: requests waiting today, for a manager, and answers (or expiries) of what the user asked. */
@@ -163,7 +196,8 @@ class InvoiceChangeRequestService {
       canDecideQuoteInquiry(actor.role) ? requests.pending(actor.companyID, BELL_LIMIT) : Promise.resolve([] as InvoiceChangeRequestRecord[]),
       requests.answersFor(actor.companyID, actor.userID, new Date(now - ANSWERED_DAYS * DAY), new Date(now - SEEN_KEEP_DAYS * DAY), BELL_LIMIT),
     ]);
-    return { waiting: waiting.filter((r) => r.requestedById !== actor.userID).map(toChangeRequestItem), answers: answers.map(toChangeRequestItem) };
+    const [waitingItems, answerItems] = await Promise.all([toChangeRequestItems(actor.companyID, waiting.filter((r) => r.requestedById !== actor.userID)), toChangeRequestItems(actor.companyID, answers)]);
+    return { waiting: waitingItems, answers: answerItems };
   }
 
   async seen(actor: Actor, ids: string[]): Promise<void> {
@@ -174,7 +208,7 @@ class InvoiceChangeRequestService {
   async ofShipment(actor: Actor, shipmentId: string): Promise<InvoiceChangeRequestItem[]> {
     if (!isUuid(shipmentId)) throw APIError.notFound("Shipment not found");
     await requests.expireStale(actor.companyID, pragueToday());
-    return (await requests.ofShipment(actor.companyID, shipmentId)).map(toChangeRequestItem);
+    return toChangeRequestItems(actor.companyID, await requests.ofShipment(actor.companyID, shipmentId));
   }
 }
 

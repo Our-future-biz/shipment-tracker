@@ -1,13 +1,16 @@
 import { INVOICE_STATUS_CHIP } from "@/app/trucking/_lib/haulierInvoices";
-import { amountsText } from "@/lib/amounts";
+import { amountSearchText, amountsText } from "@/lib/amounts";
 import { chargeLabel } from "@/lib/chargeCodes";
 import { formatDate } from "@/lib/date";
 import { formatAmount } from "@/lib/money";
+import { statusLabel } from "@/lib/shipmentStatus";
 import { tableModel } from "@/lib/tableModel";
 import {
   EXPECTED_CHECKS,
   expectedCheck,
+  expectedMarks,
   haulierChip,
+  haulierMarks,
   INVOICE_CHECKS,
   invoiceCheck,
   rowMarks,
@@ -28,7 +31,7 @@ import {
 const day = (v: string | null | undefined) => (v ? formatDate(v) : "");
 
 // The status as the row shows it: the four of Accounts Payable, then Trucking's for haulier invoices (D3, D17).
-const STATUS_OPTIONS = [...new Set(["Booked", "Approved", "Refused", "Paid", ...Object.values(INVOICE_STATUS_CHIP).map((c) => c.label)])];
+const STATUS_OPTIONS = [...new Set(["Booked", "Approved", "Refused", "Paid", ...Object.values(INVOICE_STATUS_CHIP).map((c) => c.label), "Settled"])];
 
 /** A cell's text in the invoices table, as the row shows it. */
 export function invoiceCellText(r: PayableRow, key: string): string {
@@ -38,7 +41,7 @@ export function invoiceCellText(r: PayableRow, key: string): string {
       case "supplier":
         return h.haulierName;
       case "number":
-        return h.invoiceNumber;
+        return h.kind === "CREDIT_NOTE" ? `${h.invoiceNumber} Credit note` : h.invoiceNumber;
       case "jobs":
         return h.refs.join(" ");
       case "issue":
@@ -46,11 +49,13 @@ export function invoiceCellText(r: PayableRow, key: string): string {
       case "due":
         return day(h.dueDate);
       case "amount":
-        return formatAmount(h.gross, h.currency);
+        return amountSearchText(formatAmount(h.gross, h.currency));
       case "status":
         return haulierChip(h).label;
       case "marks":
-        return [h.daysOverdue > 0 ? `${h.daysOverdue} ${h.daysOverdue === 1 ? "day" : "days"} overdue` : "", h.claimed > 0 ? "Claimed" : ""].filter(Boolean).join(" · ");
+        return haulierMarks(h)
+          .map((m) => m.label)
+          .join(" · ");
       default:
         return "";
     }
@@ -70,7 +75,7 @@ export function invoiceCellText(r: PayableRow, key: string): string {
     case "due":
       return day(i.due);
     case "amount":
-      return amountsText(i.payable);
+      return amountSearchText(amountsText(i.payable));
     case "status":
       return statusChip(i).label;
     case "marks":
@@ -106,7 +111,7 @@ export const INVOICE_TABLE = tableModel<PayableRow, (typeof INVOICE_CHECKS)[numb
 export function expectedCellText(e: PayableExpected, key: string): string {
   switch (key) {
     case "job":
-      return e.jobBilled ? `${e.jobNumber} Job billed` : e.jobNumber;
+      return [e.jobNumber, ...expectedMarks(e).map((m) => m.label)].join(" ");
     case "customer":
       return e.customer;
     case "charge":
@@ -116,9 +121,9 @@ export function expectedCellText(e: PayableExpected, key: string): string {
     case "vendor":
       return e.vendor;
     case "estimate":
-      return formatAmount(e.estimate, e.currency);
+      return amountSearchText(formatAmount(e.estimate, e.currency));
     case "status":
-      return e.jobStatus;
+      return statusLabel(e.jobStatus);
     case "created":
       return day(e.createdOn);
     default:

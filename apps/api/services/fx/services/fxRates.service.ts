@@ -8,17 +8,17 @@ import { cnbRateRepository } from "../repositories/cnbRate.repository";
 import { cnbImportRunRepository } from "../repositories/cnbImportRun.repository";
 import { roeSettingRepository } from "../repositories/roeSetting.repository";
 import type { RoeSettingRecord } from "../schemas/roeSetting.schema";
-import { addDays, expectedLatestFixing, isCzechHoliday, isIsoDate, isWeekend, lastDayOfMonth, pragueToday } from "../lib/dates";
-import { againstBase, averageByCurrency, isRetired, perUnit, periodsOfYear, ratesForDate, resolveFixing, round, type Fixing } from "../lib/rates";
+import { addDays, expectedLatestFixing, fixingDaysBetween, isCzechHoliday, isIsoDate, isWeekend, lastDayOfMonth, nextPull, pragueToday } from "../lib/dates";
+import { shownRun } from "../lib/importRun";
+import { MAIN_CURRENCIES, againstBase, averageByCurrency, isRetired, perUnit, periodsOfYear, ratesForDate, resolveFixing, round, type Fixing } from "../lib/rates";
 import { openAlerts } from "./fxAlert.service";
+import { BACKFILL_FROM } from "./fxImport.service";
 import { FX_CHOICE_PREF_KEY, parseCurrencyChoice, type CurrencyChoice } from "../lib/currencyChoice";
 import type {
   DailyRow, DayKind, FxAlertItem, FxOverview, ImportRunItem, PeriodAverage, RatesOnDate, ResolvedRate, RetiredCurrencyItem, RoeChange, RoeInfo,
   SyncStatus, TodayRate,
 } from "../interfaces/interfaces";
 
-// The currencies the company trades in. Every ČNB currency is stored; these are shown first.
-export const MAIN_CURRENCIES = ["EUR", "USD"];
 // What a user who hasn't picked sees: the first two of these that aren't their base currency.
 const DEFAULT_CURRENCIES = ["EUR", "USD", "CZK"];
 export const DEFAULT_ROE_PCT = 100;
@@ -72,12 +72,16 @@ function todayRate(currency: string, rows: Fixing[]): TodayRate {
 
 function scheduledRoe(history: RoeSettingRecord[], names: Map<string, string>, today: string): RoeChange | null {
   const inForce = history.find((h) => h.effectiveFrom <= today) ?? null;
-  const upcoming = history.filter((h) => h.effectiveFrom > today).at(-1) ?? null;
+  // The next day a change takes effect, and of that day's changes the last one made: the one in force then.
+  const nextDay = history.filter((h) => h.effectiveFrom > today).at(-1)?.effectiveFrom;
+  const upcoming = history.find((h) => h.effectiveFrom === nextDay) ?? null;
   return upcoming ? toChange(upcoming, names, inForce, today) : null;
 }
 
 async function syncStatus(): Promise<SyncStatus> {
-  const [latestFixing, runs] = await Promise.all([cnbRateRepository.latestValidDate(), cnbImportRunRepository.recent(20)]);
+  const [latestFixing, stored] = await Promise.all([cnbRateRepository.latestValidDate(), cnbImportRunRepository.recent(20)]);
+  const runs = stored.map((r) => shownRun(r));
+  const next = nextPull();
   const expectedFixing = expectedLatestFixing();
   const last = runs[0] ?? null;
   const lastSuccess = runs.find((r) => r.status === "ok" || r.status === "no_new_data") ?? null;
@@ -97,6 +101,8 @@ async function syncStatus(): Promise<SyncStatus> {
     lastRunStatus: last?.status ?? null,
     lastSuccessAt: lastSuccess ? (lastSuccess.finishedAt ?? lastSuccess.startedAt).toISOString() : null,
     lastError: last?.status === "failed" ? last.error : "",
+    nextPullDate: next.date,
+    nextPullTime: next.time,
   };
 }
 
@@ -205,10 +211,21 @@ export const fxRatesService = {
   async averages(year: number, all: boolean): Promise<{ year: number; currencies: string[]; periods: PeriodAverage[] }> {
     const today = pragueToday();
     const currencies = all ? await cnbRateRepository.currencies() : MAIN_CURRENCIES;
-    const rows = await cnbRateRepository.between(`${year}-01-01`, `${year}-12-31`, currencies);
+    const [rows, storedDays] = await Promise.all([
+      cnbRateRepository.between(`${year}-01-01`, `${year}-12-31`, currencies),
+      cnbRateRepository.datesWithAll(`${year}-01-01`, `${year}-12-31`, MAIN_CURRENCIES),
+    ]);
+    const stored = new Set(storedDays);
+    const expected = expectedLatestFixing();
+    // Fixings that should be stored by now and are not, so their rates are in no average.
+    const missingIn = (from: string, to: string) =>
+      fixingDaysBetween(from > BACKFILL_FROM ? from : BACKFILL_FROM, to < expected ? to : expected).filter((day) => !stored.has(day)).length;
     const periods = periodsOfYear(year)
       .filter((p) => p.from <= today)
-      .map((p) => ({ ...p, final: p.to < today, averages: averageByCurrency(rows, p.from, p.to) }))
+      .map((p) => {
+        const missingDays = missingIn(p.from, p.to);
+        return { ...p, final: p.to < today && missingDays === 0, missingDays, averages: averageByCurrency(rows, p.from, p.to) };
+      })
       .filter((p) => p.averages.length > 0);
     // All currencies: one ČNB stopped publishing before the year has no average in it.
     const shown = all ? currencies.filter((c) => periods.some((p) => p.averages.some((a) => a.currency === c))) : currencies;
@@ -236,7 +253,7 @@ export const fxRatesService = {
     if (input.effectiveFrom < today) {
       log.warn("fx: ROE % backdated", { companyId, userId, pct, effectiveFrom: input.effectiveFrom, today });
     }
-    await roeSettingRepository.createForCompany(companyId, { pct: pct.toFixed(3), effectiveFrom: input.effectiveFrom, note, changedBy: userId });
+    await roeSettingRepository.addOnce(companyId, { pct: pct.toFixed(3), effectiveFrom: input.effectiveFrom, note, changedBy: userId });
     return this.roeHistory(companyId);
   },
 
@@ -292,7 +309,7 @@ export const fxRatesService = {
 
   async importRuns(limit: number): Promise<ImportRunItem[]> {
     const runs = await cnbImportRunRepository.recent(Math.min(Math.max(limit, 1), 200));
-    return runs.map((r) => ({
+    return runs.map((r) => shownRun(r)).map((r) => ({
       id: r.id,
       startedAt: r.startedAt.toISOString(),
       finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,

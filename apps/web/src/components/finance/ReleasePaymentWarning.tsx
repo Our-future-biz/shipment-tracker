@@ -14,15 +14,16 @@ import {
   askedBefore,
   canAskForRelease,
   MIN_OVERRIDE_REASON,
+  NOTHING_PRICED_LINE,
   overrideReasonOk,
   PASS_CHECKING,
   PASS_NOT_READ,
   PAYMENT_NOT_CHECKED,
-  RELEASE_WHAT_LABEL,
   releaseCheckState,
   releasePassUsable,
   releaseReason,
   releaseRequestState,
+  releaseWhatLabel,
   uninvoicedReleaseLine,
   unpaidInvoiceDetail,
   type ReleaseCheckState,
@@ -104,7 +105,7 @@ export function ReleasePaymentWarning({ check, label, className }: { check: Rele
         </>
       }
       description={
-        check.unpaid.length > 0 || uninvoiced ? (
+        check.unpaid.length > 0 || uninvoiced || check.prepaymentNothingPriced ? (
           <ul className="m-0 pl-0 list-none text-[13px]">
             {check.unpaid.map((i) => (
               <li key={i.invoiceId}>
@@ -116,6 +117,7 @@ export function ReleasePaymentWarning({ check, label, className }: { check: Rele
               </li>
             ))}
             {uninvoiced && <li>{uninvoiced}</li>}
+            {check.prepaymentNothingPriced && <li>{NOTHING_PRICED_LINE}</li>}
           </ul>
         ) : undefined
       }
@@ -206,6 +208,7 @@ const REQUEST_TONE = { amber: "text-amber-700", green: "text-emerald-700", red: 
 export function AskManagerToRelease({
   shipmentId,
   what,
+  freightMode,
   offer = false,
   released = false,
   label,
@@ -214,6 +217,8 @@ export function AskManagerToRelease({
 }: {
   shipmentId: string | null | undefined;
   what: ReleaseWhat;
+  /** The job's Freight Mode: an air job's house document is its air waybill. */
+  freightMode?: string | null;
   /** The stop refused this release (or the check says it will): the button is offered to a user. */
   offer?: boolean;
   /** The thing is released: nothing left to ask for, and only an approval still explains it. */
@@ -325,7 +330,7 @@ export function AskManagerToRelease({
       >
         <div className="flex flex-col gap-2">
           <div className="text-[13px] text-slate-700">
-            {RELEASE_WHAT_LABEL[what]}
+            {releaseWhatLabel(what, freightMode)}
             {label ? <> of {label}</> : null}: a manager decides on Shipments → Managers, and you get the answer under the bell. Approved, you release it yourself, the usual way,
             within 7 days.
           </div>

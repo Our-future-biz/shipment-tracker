@@ -12,6 +12,8 @@ interface CustomerAgingCardProps {
   currency: string;
   /** Beside the title: the customer's statements. */
   extra?: ReactNode;
+  /** Under the buckets: what the statements leave out, and those sent. */
+  children?: ReactNode;
 }
 
 // "1 invoice" / "3 invoices" — the count printed under an invoice amount.
@@ -20,7 +22,7 @@ export function invoiceCountLabel(count: number): string {
 }
 
 // Unpaid invoices grouped by how far past their due date they are.
-export function CustomerAgingCard({ aging, currency, extra }: CustomerAgingCardProps) {
+export function CustomerAgingCard({ aging, currency, extra, children }: CustomerAgingCardProps) {
   return (
     <SectionCard title="Invoice aging" extra={extra}>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
@@ -34,6 +36,7 @@ export function CustomerAgingCard({ aging, currency, extra }: CustomerAgingCardP
           />
         ))}
       </div>
+      {children}
     </SectionCard>
   );
 }

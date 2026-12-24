@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { APIError } from "encore.dev/api";
+import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers, holidays } from "~encore/clients";
 import { addDays, businessDay } from "../../../lib/businessDate";
@@ -9,7 +9,7 @@ import type { Actor } from "../../../lib/rbac";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import { isUuid } from "../../../lib/uuid";
 import { variableSymbol } from "../lib/invoicePdf";
-import { loadPdfFonts } from "../lib/pdfFonts";
+import { loadPdfFonts, unprintable } from "../lib/pdfFonts";
 import { isOwed, type ReceivableState } from "../lib/receivables";
 import { bankStatementsStale, isReminderDay, reminderDue, reminderKey, switchOnDayToSet, type ReminderDecision, type ReminderSettings } from "../lib/reminderRules";
 import { mailIssuerOf as issuerOf, reminderText, statementMailText, type MailBank } from "../lib/reminderTexts";
@@ -118,12 +118,19 @@ async function customerFactsOf(ids: string[], authData?: AuthData): Promise<Map<
 interface RunFacts {
   holidays: readonly string[];
   paymentWaiting: ReadonlySet<string>;
+  /**
+   * Invoices whose automatic reminder 1 may have gone out though the provider never answered (it is never sent again),
+   * with the day it was tried: it counts as reminder 1, so reminder 2 comes in its time instead of never.
+   */
+  maybeReminded: ReadonlyMap<string, string>;
 }
 
 /** The automatic reminder an invoice is due today (lib/reminderRules), with its state. */
 function decisionOf(f: InvoiceFigures, settings: ReminderSettings, today: string, run: RunFacts): { state: ReceivableState; decision: ReminderDecision } {
   // The same figures and rules as the page (write-offs and bank charges counted once confirmed).
   const state = receivableStateOfFigures(f, today);
+  const recorded = f.receivable?.reminderLevel ?? 0;
+  const maybe = recorded < 1 ? run.maybeReminded.get(f.invoice.id) : undefined;
   const decision = reminderDue(
     {
       status: state.status,
@@ -133,8 +140,8 @@ function decisionOf(f: InvoiceFigures, settings: ReminderSettings, today: string
       fxRate: Number(f.invoice.fxRate) || undefined,
       disputed: f.receivable?.disputed ?? false,
       promisedOn: f.receivable?.promisedOn ?? null,
-      reminderLevel: f.receivable?.reminderLevel ?? 0,
-      lastRemindedOn: f.receivable?.lastRemindedOn ?? null,
+      reminderLevel: maybe ? 1 : recorded,
+      lastRemindedOn: maybe ?? f.receivable?.lastRemindedOn ?? null,
       waiting: f.waiting ?? 0,
       paymentWaiting: run.paymentWaiting.has(f.invoice.id),
     },
@@ -157,9 +164,24 @@ async function companyHolidaysOf(companyId: string, today: string): Promise<stri
   }
 }
 
-/** The customer's address lines as the invoice names it: its Billing address, else its seat. */
-function customerLines(invoice: InvoiceRecord | null, language: StatementLanguage): string[] {
-  const c = invoice?.customer;
+/** The letters of the customer's name and address the PDF's font has no picture for; "" when it has them all. */
+const unprintableOf = (c: StatementCustomer): Promise<string> => unprintable([c.companyName, ...c.lines]);
+
+/** The customer's name and address as the Customer Database has them now; throws when it can't be read, or no longer has it. */
+async function customerNow(customerId: string, language: StatementLanguage): Promise<StatementCustomer> {
+  const [{ customer: c }, { data: addresses }] = await Promise.all([customers.customerGet({ id: customerId }), customers.addressList({ customerId })]);
+  const billing = addresses.find((a) => a.types.includes("Billing"));
+  return {
+    companyName: c.companyName,
+    lines: customerLines(
+      { customerId: c.id, companyName: c.companyName, address: c.registeredAddress, city: c.city, country: c.country, ico: c.ico, dic: c.dic, paymentTerms: c.paymentTerms, ...(billing ? { billingAddress: billing } : {}) },
+      language,
+    ),
+  };
+}
+
+/** The customer's address lines: its Billing address, else its seat. */
+function customerLines(c: InvoiceRecord["customer"] | null | undefined, language: StatementLanguage): string[] {
   if (!c) return [];
   const t = STATEMENT_TEXTS[language];
   const lines: string[] = [];
@@ -202,13 +224,20 @@ function mailItem(r: ReceivableMailRecord): ReceivableMailItem {
 const answerOf = (r: ReceivableMailRecord): ReceivableStatementSendResponse =>
   r.status === "sent" ? { status: "sent", message: `The statement was e-mailed to ${r.recipient}` } : { status: "failed", message: r.error || "The e-mail could not be sent" };
 
+interface StatementCustomer {
+  companyName: string;
+  lines: string[];
+}
+
 interface StatementData {
   statement: Statement;
   language: StatementLanguage;
   recipient: string | null;
   issuer: StatementIssuer;
   bank: MailBank | null;
-  customer: { companyName: string; lines: string[] };
+  customer: StatementCustomer;
+  /** The letters of the customer's name and address the PDF can't print; "" when it can print them all */
+  unprintable: string;
 }
 
 type Outcome = "sent" | "failed" | "skipped";
@@ -226,7 +255,9 @@ class ReceivableMailService {
    */
   private async statementData(actor: Actor, customerId: string, currencyText: string | undefined, needFacts: boolean): Promise<StatementData> {
     if (!isUuid(customerId)) throw notThere();
-    const { rows, truncated, today } = await receivableService.rowsOfCustomer(actor, customerId);
+    const { rows, owedTruncated, today } = await receivableService.rowsOfCustomer(actor, customerId);
+    // A statement names every invoice owed, or it is not made.
+    if (owedTruncated) throw APIError.failedPrecondition("The customer owes on more than 20,000 invoices: a statement of them would not be complete");
     const owedIn = statementCurrencies(rows);
     let currency = (currencyText ?? "").trim().toUpperCase();
     if (!currency) {
@@ -235,8 +266,6 @@ class ReceivableMailService {
       if (!currency) throw APIError.failedPrecondition("Nothing was ever invoiced to this customer: there is no statement");
     }
     if (!/^[A-Z]{3}$/.test(currency)) throw APIError.invalidArgument("The currency is a 3-letter code (EUR, CZK …)");
-    // The owed come first and are never cut off by the cap, unless they alone fill it.
-    if (truncated && rows.every((r) => isOwed(r))) throw APIError.failedPrecondition("The customer owes on more than 2000 invoices: a statement of them would not be complete");
 
     let facts: CustomerMailFacts | null = null;
     try {
@@ -257,20 +286,44 @@ class ReceivableMailService {
       invoiceProfileRepository.getByCompany(actor.companyID),
     ]);
     const { issuer, bank } = issuerOf(profile, currency, invoice);
+    const { customer, letters } = await this.printedCustomer(customerId, { companyName: invoice?.customer?.companyName || name, lines: customerLines(invoice?.customer, language) }, language, needFacts);
     return {
       statement,
       language,
       recipient: facts?.reminderTo?.email?.trim() || null,
       issuer,
       bank,
-      customer: { companyName: invoice?.customer?.companyName || name, lines: customerLines(invoice, language) },
+      customer,
+      unprintable: letters,
     };
   }
 
-  private async statementPdf(data: StatementData): Promise<Buffer> {
-    return Buffer.from(
-      await renderStatementPdf({ statement: data.statement, language: data.language, issuer: data.issuer, customer: data.customer, bank: data.bank }, await loadPdfFonts()),
-    );
+  /**
+   * The customer as the statement prints it: as its invoice names it, or - when the PDF can't print that (Chinese,
+   * Japanese … letters) - as the Customer Database has it now. An invoice never changes, so writing the name in Latin
+   * letters there is the user's only way out. `letters`: what still can't be printed.
+   */
+  private async printedCustomer(customerId: string, onInvoice: StatementCustomer, language: StatementLanguage, toSend: boolean): Promise<{ customer: StatementCustomer; letters: string }> {
+    const letters = await unprintableOf(onInvoice);
+    if (!letters) return { customer: onInvoice, letters };
+    try {
+      const now = await customerNow(customerId, language);
+      const left = await unprintableOf(now);
+      return left ? { customer: onInvoice, letters: left } : { customer: now, letters: "" };
+    } catch (err) {
+      // Gone from the Customer Database: only the invoice names it.
+      const gone = err instanceof APIError && err.code === ErrCode.NotFound;
+      if (toSend && !gone) throw APIError.unavailable("The Customer Database could not be read just now (the customer's name and address): try again in a moment");
+      log.warn(err, "the customer's name and address could not be read for a statement: printed as on the invoice", { customerId });
+      return { customer: onInvoice, letters };
+    }
+  }
+
+  private async statementPdf(data: StatementData): Promise<{ file: Buffer; note: string | null }> {
+    const letters = data.unprintable;
+    const file = Buffer.from(await renderStatementPdf({ statement: data.statement, language: data.language, issuer: data.issuer, customer: data.customer, bank: data.bank }, await loadPdfFonts()));
+    // The font has no Chinese, Japanese … letters: they come out as empty boxes, so the user is told.
+    return { file, note: letters ? `The statement can't print these characters of the customer's name or address: ${letters}. They come out as empty boxes: write the name and the address in Latin letters in the Customer Database` : null };
   }
 
   private fileName(data: StatementData, ext: "pdf" | "csv"): string {
@@ -290,7 +343,8 @@ class ReceivableMailService {
         contentType: "text/csv; charset=utf-8",
       };
     }
-    return { fileName: this.fileName(data, "pdf"), contentBase64: (await this.statementPdf(data)).toString("base64"), contentType: "application/pdf" };
+    const { file, note } = await this.statementPdf(data);
+    return { fileName: this.fileName(data, "pdf"), contentBase64: file.toString("base64"), contentType: "application/pdf", ...(note ? { note } : {}) };
   }
 
   /**
@@ -313,6 +367,8 @@ class ReceivableMailService {
     if (!data.statement.lines.length) throw APIError.failedPrecondition(`Nothing is left to pay in ${currency}: there is no statement to send`);
     if (!data.recipient) throw APIError.failedPrecondition(NO_RECIPIENT);
     const [by, settings, pdf] = await Promise.all([userEmailOf(actor.userID), repo.settingsOf(actor.companyID), this.statementPdf(data)]);
+    // A customer whose own name is empty boxes is not sent it: a manager puts it right first.
+    if (pdf.note) throw APIError.failedPrecondition(pdf.note);
     const s = data.statement;
     const text = statementMailText(data.language, {
       currency,
@@ -349,7 +405,7 @@ class ReceivableMailService {
       replyTo: settings.replyTo || undefined,
       subject: text.subject,
       text: text.body,
-      attachments: [{ filename: this.fileName(data, "pdf"), content: pdf.toString("base64") }],
+      attachments: [{ filename: this.fileName(data, "pdf"), content: pdf.file.toString("base64") }],
       idempotencyKey: key,
     });
     if (!result.sent) {
@@ -462,7 +518,12 @@ class ReceivableMailService {
       counts.skipped += figures.length;
       return counts;
     }
-    const run: RunFacts = { holidays: holidayDays, paymentWaiting: waitingIds };
+    const maybeReminded = new Map<string, string>();
+    for (const x of await mails.failedReminders(companyId, figures.map((f) => f.invoice.id))) {
+      // One the provider refused freed its key and is tried again; only one that may have gone out kept it.
+      if (x.invoiceId && x.idempotencyKey === reminderKey(x.invoiceId, 1)) maybeReminded.set(x.invoiceId, businessDay(x.createdAt));
+    }
+    const run: RunFacts = { holidays: holidayDays, paymentWaiting: waitingIds, maybeReminded };
     const due: { f: InvoiceFigures; level: 1 | 2 }[] = [];
     for (const f of figures) {
       const { decision } = decisionOf(f, settings, today, run);
@@ -558,6 +619,7 @@ class ReceivableMailService {
       issuer: issuer.companyName,
       bank,
       invoiceAttached: attachments.length > 0,
+      remindedBefore: now.receivable.reminderLevel > 0,
     });
     const mail = await mails.claim({
       companyId,

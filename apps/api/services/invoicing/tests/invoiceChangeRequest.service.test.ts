@@ -18,6 +18,9 @@ const TODAY = "2026-11-17";
 
 vi.mock("../repositories/invoiceChangeRequest.repository", () => ({ invoiceChangeRequestRepository: requests }));
 vi.mock("../repositories/invoice.repository", () => ({ invoiceRepository: invoices }));
+const money = vi.hoisted(() => ({ paymentsOf: vi.fn(), exportedOf: vi.fn() }));
+vi.mock("../repositories/receivable.repository", () => ({ receivableRepository: { paymentsOf: money.paymentsOf } }));
+vi.mock("../repositories/accountingExport.repository", () => ({ accountingExportRepository: { exportedOf: money.exportedOf } }));
 vi.mock("../repositories/creditNoteRequest.repository", () => ({ creditNoteRequestRepository: creditRequests }));
 vi.mock("../services/invoiceDocument.service", () => ({ invoiceDocumentService: docs, pragueToday: () => TODAY }));
 vi.mock("../../../lib/companyUsers", () => ({ userEmailOf: async (id: string) => `${id}@test.cz` }));
@@ -51,6 +54,8 @@ beforeEach(() => {
   invoices.getInTx.mockResolvedValue(invoice);
   invoices.creditNotesOf.mockResolvedValue([]);
   creditRequests.pendingFor.mockResolvedValue(null);
+  money.paymentsOf.mockResolvedValue([]);
+  money.exportedOf.mockResolvedValue(new Map());
   requests.create.mockImplementation(async (values: Record<string, unknown>) => row(values));
 });
 
@@ -72,7 +77,7 @@ describe("asking to change an invoice", () => {
 
   it("is refused after the issue day: a credit note corrects the invoice then", async () => {
     invoices.getByIdForCompany.mockResolvedValue({ ...invoice, issueDate: "2026-11-16" });
-    await expect(invoiceChangeRequestService.ask(user, INVOICE, { fixes: ["duzp"], reason: "Wrong DUZP" })).rejects.toThrow(/only on its issue day/);
+    await expect(invoiceChangeRequestService.ask(user, INVOICE, { fixes: ["duzp"], reason: "Wrong DUZP" })).rejects.toThrow("was issued on 16.11.2026: it can be changed only on its issue day");
   });
 
   it("needs a reason and something ticked from the list", async () => {
@@ -145,8 +150,25 @@ describe("answering", () => {
   it("approving on the issue day cancels the invoice", async () => {
     requests.byId.mockResolvedValueOnce(row()).mockResolvedValueOnce(row({ status: "approved" }));
     const done = await invoiceChangeRequestService.answer(manager, REQUEST, { decision: "approve" });
-    expect(docs.cancelOnIssueDay).toHaveBeenCalledWith(expect.objectContaining({ id: REQUEST }), { userId: "u-boss", userEmail: "u-boss@test.cz", comment: "" });
+    expect(docs.cancelOnIssueDay).toHaveBeenCalledWith(expect.objectContaining({ id: REQUEST }), { userId: "u-boss", userEmail: "u-boss@test.cz", comment: "", paidSeen: 0 });
     expect(done.status).toBe("approved");
+  });
+
+  // Owner's decision, 23 Dec 2026: a paid invoice may be cancelled, the manager confirming what was paid.
+  it("says what is paid on the invoice and which Pohoda file it went out in, and approves on the amount the manager saw", async () => {
+    money.paymentsOf.mockResolvedValue([
+      { invoiceId: INVOICE, kind: "payment", amount: "100.00", takenBackAt: null, confirmedAt: null },
+      { invoiceId: INVOICE, kind: "payment", amount: "50.00", takenBackAt: new Date(), confirmedAt: null },
+      { invoiceId: "another", kind: "payment", amount: "7.00", takenBackAt: null, confirmedAt: null },
+    ]);
+    money.exportedOf.mockResolvedValue(new Map([[INVOICE, { exportId: "e1", fileName: "pohoda.xml", at: new Date("2026-11-17T09:00:00Z") }]]));
+    requests.list.mockResolvedValue([row()]);
+    const [listed] = await invoiceChangeRequestService.list(manager);
+    expect(listed).toMatchObject({ paid: "100.00", exportedToPohoda: { fileName: "pohoda.xml", at: "2026-11-17T09:00:00.000Z" } });
+    expect(money.paymentsOf).toHaveBeenCalledWith(COMPANY, [INVOICE]);
+    requests.byId.mockResolvedValueOnce(row()).mockResolvedValueOnce(row({ status: "approved" }));
+    await invoiceChangeRequestService.answer(manager, REQUEST, { decision: "approve", paidSeen: 100 });
+    expect(docs.cancelOnIssueDay).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ paidSeen: 100 }));
   });
 
   it("a request from an earlier day has expired: it is marked so and nothing is cancelled", async () => {

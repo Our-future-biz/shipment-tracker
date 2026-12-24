@@ -160,6 +160,9 @@ const datesOf = (job: MoneyJob): InvoicingJobDates => ({
   estimatedDeparture: job.estimatedDeparture,
   actualArrival: job.actualArrival,
   actualDeparture: job.actualDeparture,
+  department: job.department,
+  plannedDeliveryDate: job.plannedDeliveryDate,
+  actualDeliveryDate: job.actualDeliveryDate,
 });
 
 /**

@@ -9,6 +9,7 @@ import { Pill } from "@/components/Pill";
 import { apiErrorMessage } from "@/lib/api";
 import { chargeLabel } from "@/lib/chargeCodes";
 import { businessDateTime } from "@/lib/date";
+import { formatAmount } from "@/lib/money";
 import { useToast } from "@/lib/toast";
 import { useSellingAmountRequests } from "@/hooks/useSellingAmountRequests";
 import { BTN, BTN_DANGER, BTN_PRIMARY, CARD, CARD_BAR, CARD_TITLE, HINT, LABEL_TEXT, TD, TEXTAREA, TH } from "@/styles/ui";
@@ -19,7 +20,7 @@ import { BTN, BTN_DANGER, BTN_PRIMARY, CARD, CARD_BAR, CARD_TITLE, HINT, LABEL_T
 
 const HEAD = `${TH} first:pl-4 last:pr-4`;
 const CELL = `${TD} !align-top first:pl-4 last:pr-4`;
-const money = (amount: string | null, currency: string) => `${Number(amount ?? 0).toFixed(2)} ${currency}`;
+const money = (amount: string | null, currency: string) => formatAmount(Number(amount ?? 0), currency);
 
 export function SellingAmountRequests() {
   const toast = useToast();
@@ -126,11 +127,13 @@ export function SellingAmountRequests() {
                         </div>
                       ) : (
                         <div>
-                          <Pill tone={r.status === "approved" ? "green" : "red"}>{r.status === "approved" ? "Approved" : "Rejected"}</Pill>
+                          <Pill tone={r.status === "approved" ? "green" : r.status === "rejected" ? "red" : "slate"}>
+                            {r.status === "approved" ? "Approved" : r.status === "rejected" ? "Rejected" : "No longer needed"}
+                          </Pill>
                           <div className="text-[11px] text-slate-400 mt-1 tabular-nums">
                             {r.decidedByName || "—"}
                             {r.decidedAt ? ` · ${businessDateTime(r.decidedAt)}` : ""}
-                            {r.selfDecision ? " · self-approval" : ""}
+                            {r.selfDecision ? (r.status === "approved" ? " · self-approval" : " · self-decision") : ""}
                           </div>
                           {r.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap break-words">{r.comment}</div>}
                         </div>

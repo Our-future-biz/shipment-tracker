@@ -35,6 +35,7 @@ import {
   paymentIdempotencyKey,
   paymentProblem,
   receivablesCsv,
+  sentAgainNote,
   reminderLevels,
   reminderMail,
   REMINDERS_CANNOT_GO_OUT,
@@ -42,9 +43,15 @@ import {
   shortInvoiceNumber,
   shortJobNumber,
   tabCount,
-  tileCheckToggles,
+  tileFilters,
+  afterTakeBack,
+  byHandText,
+  emailOk,
+  reminderWarnings,
+  reversedStart,
+  takeBackFormProblem,
+  writeOffIdempotencyKey,
   visibleTabs,
-  type ReceivableCheck,
   type ReceivableCounts,
   type ReceivableCustomer,
   type ReceivableRow,
@@ -240,16 +247,16 @@ describe("the bar's filters", () => {
     expect(passesCheck(row(), "to_refund", TODAY)).toBe(false);
   });
 
-  it("lets a tile take off another tile's check, so Over 60 days then Due this week lists what Due this week counts", () => {
-    const on = (...checks: ReceivableCheck[]) => (c: ReceivableCheck) => checks.includes(c);
-    // Over 60 days is on from its tile: Due this week takes it off and puts its own on.
-    expect(tileCheckToggles(on("over_60"), "due_week").sort()).toEqual(["due_week", "over_60"]);
-    // Its own check on already: nothing to switch, never taken off by a second click.
-    expect(tileCheckToggles(on("due_week"), "due_week")).toEqual([]);
-    // A tile with no check of its own (To collect, Overdue) takes the tiles' checks off.
-    expect(tileCheckToggles(on("due_week", "over_60"), null).sort()).toEqual(["due_week", "over_60"]);
-    // Checks no tile puts on stay as the user set them.
-    expect(tileCheckToggles(on("prepayment", "to_refund"), "over_60")).toEqual(["over_60"]);
+  it("puts a tile's own check and currency on in place of another tile's, and leaves the other rows", () => {
+    const check = (value: string) => ({ key: "check", value });
+    // Over 60 days is on from its tile: Due this week takes it off and puts its own on, once.
+    expect(tileFilters([check("Over 60 days overdue"), check("Prepayment")], { check: "due_week" })).toEqual([check("Prepayment"), check("Due this week")]);
+    expect(tileFilters([check("Due this week")], { check: "due_week" })).toEqual([check("Due this week")]);
+    // To collect · EUR lists the EUR ones, whatever currency was picked before.
+    expect(tileFilters([check("Due this week"), { key: "currency", value: "CZK" }, { key: "customer", value: "beta" }], { currency: "EUR" })).toEqual([
+      { key: "customer", value: "beta" },
+      { key: "currency", value: "EUR" },
+    ]);
   });
 });
 
@@ -323,9 +330,9 @@ describe("the CSV", () => {
     expect(note[col("Issued")]).toBe("2026-11-14");
     expect(note[col("Amount with VAT")]).toBe("-276.00");
     expect(note[col("Credited")]).toBe("");
-    // Who issued each document (the e-mail, as the invoice's line has it; blank when not known).
+    // Who issued each document: the name when it is known, else the e-mail; blank when not known.
     expect(invoice[col("Issued by")]).toBe("libor@example.com");
-    expect(note[col("Issued by")]).toBe("eva@example.com");
+    expect(note[col("Issued by")]).toBe("Eva Nová");
     expect(csv[3]![col("Issued by")]).toBe("");
     expect(csv.every((l) => l.length === head.length)).toBe(true);
   });
@@ -373,6 +380,16 @@ describe("the drawer", () => {
     expect(actionsFor(row(), true, false).sendAgain.shown).toBe(false);
   });
 
+  it("says sent again only when nothing failed once more (fault 294)", () => {
+    expect(sentAgainNote({ sendAgain: false }, "INV-1", true)).toEqual({ tone: "success", text: "What failed on INV-1 is sent again" });
+    expect(sentAgainNote({ sendAgain: false }, "INV-1", false)).toEqual({ tone: "success", text: "INV-1 is sent to the customer's list again" });
+    expect(sentAgainNote({ sendAgain: true, statusesFailed: true }, "INV-1", true)).toMatchObject({ tone: "error", text: expect.stringMatching(/^Failed again: the shipment's statuses/) });
+    expect(sentAgainNote({ sendAgain: true }, "INV-1", false)).toMatchObject({ tone: "error", text: expect.stringMatching(/^Failed again: the customer's list/) });
+    // The other service is down for a moment: not sent, and not failed for good either.
+    expect(sentAgainNote({ sendAgain: false, stillWaiting: true }, "INV-1", true)).toEqual({ tone: "warning", text: "What failed on INV-1 did not go through yet. It is tried again by itself within a few minutes" });
+    expect(sentAgainNote({ sendAgain: true, stillWaiting: true }, "INV-1", false)).toMatchObject({ tone: "error" });
+  });
+
   it("leaves the final notice to managers", () => {
     expect(reminderLevels(false)).toEqual([1, 2]);
     expect(reminderLevels(true)).toEqual([1, 2, 3]);
@@ -393,7 +410,7 @@ describe("the drawer", () => {
     expect(paymentProblem({ ...base, amountText: "" })).toBe("Give the amount paid");
     expect(paymentProblem({ ...base, amountText: "12,345.678" })).toContain("at most 2 decimals");
     expect(paymentProblem({ ...base, amountText: "0" })).toBe("The amount must be above 0");
-    expect(paymentProblem({ ...base, amountText: "2380.01" })).toBe("More than is left to pay (2380.00 EUR)");
+    expect(paymentProblem({ ...base, amountText: "2380.01" })).toBe("More than is left to pay (2,380.00 EUR)");
     expect(fullAmountText(16300)).toBe("16300.00");
     expect(fullAmountText(-476)).toBe("");
   });
@@ -524,5 +541,59 @@ describe("whom the reminders go to (A7)", () => {
     expect(remindersBlocked(owed, contact, "2026-11-01")).toBe(false);
     expect(remindersBlocked({ status: "paid", leftToPay: 0 }, null, "2026-11-01")).toBe(false);
     expect(remindersBlocked({ status: "part_paid", leftToPay: 40 }, undefined, "2026-11-01")).toBe(true);
+  });
+});
+
+describe("fixes of the Finance mock test run", () => {
+  it("counts entries typed by hand towards the limit once per customer", () => {
+    const byHand = [{ currency: "CZK", amount: 30000 }];
+    const rows = [
+      customer({ customerId: "c-1", currency: "CZK", unpaid: 80000, creditLimit: 100000, creditCurrency: "CZK", byHand }),
+      customer({ customerId: "c-1", currency: "EUR", unpaid: 100, creditLimit: 100000, creditCurrency: "CZK", byHand }),
+    ];
+    const s = limitStates(rows, { CZK: 1, EUR: 25 }).get("c-1")!;
+    expect(s.owed).toBe(112500);
+    expect(byHandText(s)).toBe("With 30,000 CZK entered by hand on the customer's page");
+  });
+
+  it("starts a reversal with the refund due and says what it leaves", () => {
+    expect(reversedStart(-500, 2000)).toBe("500.00");
+    expect(reversedStart(0, 2000)).toBe("2000.00");
+    expect(reversedStart(-3000, 2000)).toBe("2000.00");
+    expect(afterTakeBack(-500, 500, "CZK")).toBe("nothing is then left to pay nor to refund");
+    expect(afterTakeBack(-500, 2000, "CZK")).toBe("1,500.00 CZK is then left to pay");
+    expect(afterTakeBack(-500, 200, "CZK")).toBe("300.00 CZK is then still to refund");
+  });
+
+  it("checks the part of a payment that went back", () => {
+    const base = { reason: "bank return", kind: "reversed" as const, reversedOn: TODAY, paidOn: TODAY, today: TODAY };
+    const part = (amountText: string) => ({ ...base, part: { amountText, paid: 2000, currency: "CZK" } });
+    expect(takeBackFormProblem(part("500"))).toBe("");
+    expect(takeBackFormProblem(part("2000.01"))).toBe("More than the payment (2,000.00 CZK)");
+    expect(takeBackFormProblem(part("0"))).toBe("The amount must be above 0");
+    expect(takeBackFormProblem(part(""))).toBe("Give the amount that went back");
+  });
+
+  it("warns before a reminder that is early or skips the first", () => {
+    expect(reminderWarnings({ daysOverdue: 5, dueDate: "2026-11-13", reminderLevel: 1 }, 2)).toEqual([]);
+    expect(reminderWarnings({ daysOverdue: -2, dueDate: "2026-11-20", reminderLevel: 0 }, 1)).toEqual(["This invoice is not overdue yet: it is due on 20.11.2026."]);
+    expect(reminderWarnings({ daysOverdue: 5, dueDate: "2026-11-13", reminderLevel: 0 }, 3)).toHaveLength(1);
+  });
+
+  it("takes one e-mail address and nothing after it", () => {
+    expect(["eva@example.com", " jiří@příklad.cz "].map(emailOk)).toEqual([true, true]);
+    expect(["eva@example.com,", "eva@example.com;", "eva@example", "a@b.cz c@d.cz"].map(emailOk)).toEqual([false, false, false, false]);
+  });
+
+  it("keeps one write-off key per kind, amount and reason", () => {
+    const keys = new Map<string, string>();
+    const first = writeOffIdempotencyKey(keys, "write_off", 5, "rounding");
+    expect(writeOffIdempotencyKey(keys, "write_off", 5, "rounding")).toBe(first);
+    expect(writeOffIdempotencyKey(keys, "write_off", 6, "rounding")).not.toBe(first);
+  });
+
+  it("offers to withdraw a promise only where one stands", () => {
+    expect(actionsFor(row({ promisedOn: "2026-11-25" }), true, false).withdrawPromise.shown).toBe(true);
+    expect(actionsFor(row({ promisedOn: null }), true, false).withdrawPromise.shown).toBe(false);
   });
 });

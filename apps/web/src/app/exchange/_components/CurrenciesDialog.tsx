@@ -70,7 +70,7 @@ export function CurrenciesDialog({ data, list, onChange, onChangeBase, onClose }
           <thead>
             <tr>
               <th className={TH}>Currency</th>
-              <th className={`${TH} !text-right`}>Today{againstCzk ? "'s ČNB" : ` in ${data.base}`}</th>
+              <th className={`${TH} !text-right`}>Latest{againstCzk ? " ČNB" : ` in ${data.base}`}</th>
               <th className={`${TH} !text-right`}>Pricing at {fmtPct(pct)}{againstCzk ? "" : " in CZK"}</th>
               <th className={`${TH} !text-right`}>{data.month} average</th>
               <th className={TH} />

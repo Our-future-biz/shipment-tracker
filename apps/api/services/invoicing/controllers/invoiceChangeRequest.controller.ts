@@ -53,6 +53,8 @@ interface DecideChangeRequest {
   id: string;
   decision: "approve" | "reject";
   comment?: string & MaxLen<4000>; // bytes; the service counts the characters
+  /** What the manager saw as paid on the invoice (InvoiceChangeRequestItem paid): an approval on another amount is refused. */
+  paidSeen?: number;
 }
 
 /** A manager's answer, on the invoice's issue day: approving cancels the invoice at once. */

@@ -27,6 +27,7 @@ import {
   releaseAnswersMark,
   releaseAnswerText,
   releaseAnswerTitle,
+  releaseWhatLabel,
   releasedOnApproval,
   releasePassRead,
   releasePassUsable,
@@ -247,6 +248,9 @@ describe("the prepayment stop (step 7): told apart from other refusals", () => {
     expect(releaseStopLikely(check({ prepayment: false, customerOverdueCount: 2 }))).toBe(false);
     expect(releaseStopLikely(check({ prepayment: true, unpaid: [] }))).toBe(false);
     expect(releaseStopLikely(undefined)).toBe(false);
+    // Nothing priced on a prepayment job is stopped too (owner's decision of 23 Dec 2026).
+    expect(releaseStopLikely(check({ prepayment: true, unpaid: [], prepaymentNothingPriced: true }))).toBe(true);
+    expect(releaseStopLikely(check({ prepayment: false, unpaid: [], prepaymentNothingPriced: true }))).toBe(false);
     // Mock test council n6: the stop before any invoice - on prepayment, selling not invoiced yet.
     expect(releaseStopLikely(check({ prepayment: true, unpaid: [], prepaymentUninvoiced: [{ currency: "EUR", amount: 825 }] }))).toBe(true);
     expect(releaseStopLikely(check({ prepayment: true, unpaid: [], prepaymentUninvoiced: [{ currency: "EUR", amount: 0 }] }))).toBe(false);
@@ -416,6 +420,14 @@ describe("Ask a manager to release (Council Outlay 11, D16): the request's state
     expect(releaseAnswerTitle({ ...a(rejected), jobNumber: "" })).toBe("Release rejected · a job");
     expect(releaseAnswerText(a({ ...rejected, what: "warehouse" }))).toBe("Warehouse Released — not before the payment");
     expect(releaseAnswerText(a({ ...rejected, what: "warehouse", comment: "" }))).toBe("Warehouse Released");
+  });
+
+  it("names an air job's house air waybill (fault 279)", () => {
+    expect(releaseWhatLabel("house_bol", "Air")).toBe("House AWB release");
+    expect(releaseWhatLabel("house_bol", "Sea")).toBe("House BoL release");
+    expect(releaseWhatLabel("house_bol")).toBe("House BoL release");
+    expect(releaseWhatLabel("warehouse", "Air")).toBe("Warehouse Released");
+    expect(releaseAnswerText({ ...request(pass), freightMode: "Air" })).toBe("House AWB release — agreed with the owner");
   });
 
   it("lists only a manager's answers under the bell", () => {

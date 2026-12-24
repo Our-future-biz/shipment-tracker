@@ -2,7 +2,8 @@
 // in the shipments' and master jobs' Costs Breakdown and, for a haulier, of its approved Trucking invoices not yet paid (totals
 // over every open line and invoice, lib/supplierCosts in invoicing), put together for the card:
 //  - owed = received and not paid: a cost line's real cost (as typed, without VAT), an approved haulier
-//    invoice's total (with VAT, K4); due = a line's received day + the payment days, an invoice's own due day
+//    invoice's total (with VAT, K4); due = its supplier invoice's own due day, else a line's received day + the
+//    payment days, as Accounts Payable has it (a credit note is never due)
 //  - expected = a line not received yet: shown apart, never in the owed total
 //  - before payment tracking = received or approved before payments were noted here: it may have been paid
 //    already, so it is listed apart and not counted (K2)
@@ -24,6 +25,8 @@ export interface OwedCostLine {
   overdueDays: number;
   amount: number | null;
   currency: string;
+  /** On a supplier's credit note, which is never due; absent otherwise */
+  creditNote?: boolean;
 }
 
 export interface OwedCostTotal {
@@ -89,6 +92,8 @@ export interface OwedItem {
   /** "" when not known */
   dueOn: string;
   overdueDays: number;
+  /** a supplier's credit note: never due, so its due day is not missing */
+  neverDue?: boolean;
   amount: number | null;
   currency: string;
   /** cost lines are as typed in Costs Breakdown (without VAT), a haulier invoice's total is with VAT */
@@ -137,6 +142,7 @@ const costItem = (l: OwedCostLine): OwedItem => ({
   receivedAt: l.receivedAt ?? "",
   dueOn: l.dueOn,
   overdueDays: l.overdueDays,
+  ...(l.creditNote ? { neverDue: true } : {}),
   amount: l.amount,
   currency: l.currency,
   vat: "without",

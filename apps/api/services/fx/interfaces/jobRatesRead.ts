@@ -11,6 +11,10 @@ export interface JobRatesReadDates {
   estimatedDeparture: string | null;
   actualArrival: string | null;
   actualDeparture: string | null;
+  /** What a Domestic or Road Department job goes by instead: its delivery (lib/deliveryDated). */
+  department?: string | null;
+  plannedDeliveryDate?: string | null;
+  actualDeliveryDate?: string | null;
 }
 
 export interface JobRatesReadJob {

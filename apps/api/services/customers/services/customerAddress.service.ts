@@ -10,6 +10,7 @@ import { CUSTOMER_ICO_UNIQUE } from "../lib/registerNumber";
 import { canManageSales } from "../../../lib/salesPolicy";
 import { isSupplier, type CustomerRole } from "../interfaces/interfaces";
 import { customerService } from "./customer.service";
+import { normaliseCountry } from "../lib/postcode";
 
 export const SUPPLIER_SEAT_COUNTRY_MANAGERS = "Only a manager can change the country of a supplier's registered address";
 
@@ -22,7 +23,7 @@ export const SUPPLIER_SEAT_COUNTRY_MANAGERS = "Only a manager can change the cou
  */
 export function seatCountryRefused(customer: { roles: readonly CustomerRole[]; country: string | null }, seatCountry: string | null, role: string | undefined): boolean {
   if (role === undefined || seatCountry === null || canManageSales(role) || !isSupplier(customer.roles)) return false;
-  return seatCountry.trim().toUpperCase() !== (customer.country ?? "").trim().toUpperCase();
+  return normaliseCountry(seatCountry) !== normaliseCountry(customer.country ?? "");
 }
 
 /**
@@ -42,7 +43,7 @@ export async function assertSeatCountryKept(
   const wasSeat = before.types.includes("Registered");
   const isSeat = (change.types ?? before.types).includes("Registered");
   const country = change.country ?? before.country;
-  const moved = change.country !== undefined && change.country.trim().toUpperCase() !== before.country.trim().toUpperCase();
+  const moved = change.country !== undefined && normaliseCountry(change.country) !== normaliseCountry(before.country);
   if (!isSeat || !((wasSeat && moved) || !wasSeat)) return;
   if (seatCountryRefused(await customerService.requireLive(before.customerId, companyId), country, role)) throw APIError.permissionDenied(SUPPLIER_SEAT_COUNTRY_MANAGERS);
 }
@@ -83,7 +84,7 @@ export function addressValues(input: Partial<AddressInput>): Partial<Omit<NewCus
   if (input.street !== undefined) values.street = required(input.street, "street");
   if (input.city !== undefined) values.city = required(input.city, "city");
   if (input.postalCode !== undefined) values.postalCode = required(input.postalCode, "postalCode");
-  if (input.country !== undefined) values.country = input.country.trim().toUpperCase();
+  if (input.country !== undefined) values.country = normaliseCountry(input.country);
   return values;
 }
 

@@ -26,13 +26,16 @@ export function openInvoiceRowIds(docs: readonly Billing[]): Set<string> {
   );
 }
 
+/** Whether one invoice number of a job comes after another: by its sequence ("…-1000" after "…-999"), which text would put the other way. */
+const laterNumber = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true }) > 0;
+
 /**
  * The DUZP a job shows: that of its newest open invoice, the one with the highest number (as the
- * queue's DUZP column, API invoiceDocument.service queue), else the one the next invoice would get.
+ * queue's DUZP column, API billingQueue.service), else the one the next invoice would get.
  * Picked by number, not by position: the API lists a job's invoices newest first.
  */
 export function jobDuzp(docs: readonly Pick<Doc, "kind" | "status" | "number" | "duzp">[], nextDuzp: string | null): string | null {
-  const newest = docs.filter(isOpenInvoice).reduce<(typeof docs)[number] | null>((a, d) => (!a || d.number > a.number ? d : a), null);
+  const newest = docs.filter(isOpenInvoice).reduce<(typeof docs)[number] | null>((a, d) => (!a || laterNumber(d.number, a.number) ? d : a), null);
   return newest ? newest.duzp : nextDuzp;
 }
 

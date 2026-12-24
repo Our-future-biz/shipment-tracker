@@ -176,7 +176,7 @@ class GateReleaseService {
     if (!shipment) throw APIError.notFound("Shipment not found");
     const by = await this.actorOf(userId);
     const record: ReleaseOverride = { reason: override.reason.trim(), invoices: override.invoices, checked: override.checked };
-    const line = overrideLine(kind, record);
+    const line = overrideLine(kind, record, shipment.freightMode);
     const key = (idempotencyKey ?? "").trim();
     await db.transaction(async (tx) => {
       const row = { companyId, shipmentId, kind, reason: record.reason, invoices: record.invoices, checked: record.checked, byUserId: userId, by };

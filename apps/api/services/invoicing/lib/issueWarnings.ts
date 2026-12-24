@@ -1,4 +1,4 @@
-import { outsideEuVat } from "./invoiceCalc";
+import { VAT_CODE_INFO, effectiveVatCode, isVatCode, outsideEuVat, termDays, type VatCode, type VatCustomer } from "./invoiceCalc";
 
 // What the clerk should know about the customer before issuing (user council B6, 20 Nov 2026). Warnings
 // only, never a block, as the bank-account one: a customer who is no VAT payer has no DIČ, a Prospect may
@@ -56,4 +56,58 @@ const isDutyLine = (l: DutyLineFacts) => l.category === "duty_advancement" || DU
 export function dutyVatWarning(dutyPaidBy: string, lines: readonly DutyLineFacts[]): string | null {
   if (dutyPaidBy !== "us" || lines.some(isDutyLine)) return null;
   return "The Import Instructions say we pay the duty and VAT and invoice them to the customer, but this invoice has no duty or VAT line";
+}
+
+/** "2026-12-22" -> "22.12.2026", as every date in the app reads. */
+export const dayText = (iso: string): string => iso.split("-").reverse().join(".");
+
+const quoted = (names: readonly string[]) => names.map((n) => `"${n}"`).join(", ");
+
+/** The warning when the DUZP is still to come (a CZK invoice needs no rate of that day, so nothing else holds it). */
+export function futureDuzpWarning(duzp: string, today: string): string | null {
+  return duzp > today ? `The DUZP ${dayText(duzp)} is in the future: check that the service is supplied that day` : null;
+}
+
+/** The warning when the customer's payment terms name no number of days: the due date is then the default's. */
+export function termsWarning(paymentTerms: string | null | undefined, defaultDays: number): string | null {
+  const terms = (paymentTerms ?? "").trim();
+  if (!terms || termDays(terms) !== null) return null;
+  return `The customer's payment terms "${terms}" are not a number of days: the due date is counted with our default, ${defaultDays} days`;
+}
+
+/** The warning when the job is billed in a currency the Customer Database does not give the invoiced customer. */
+export function currencyWarning(currency: string, customer: { currency: string; secondaryCurrencies: readonly string[] } | null): string | null {
+  if (!customer?.currency) return null;
+  const known = [customer.currency, ...customer.secondaryCurrencies];
+  return known.includes(currency) ? null : `${currency} is not a currency of this customer (${known.join(", ")} in the Customer Database)`;
+}
+
+/**
+ * The VAT code a line was given by hand, when it no longer fits the customer or the job it is on (picked before either
+ * changed): not where the hand is right as a rule - 21 % on a domestic charge of an import or export job, a disbursement.
+ */
+export function handVatWarning(
+  lines: readonly { description: string; chosen: string | null | undefined }[],
+  job: { tradeDirection: string; vatPayer: boolean; customer: VatCustomer | null },
+): string | null {
+  const byDefault: VatCode = effectiveVatCode(null, job.tradeDirection, job.vatPayer, job.customer);
+  if (byDefault === "NP") return null;
+  const odd = lines.filter(({ chosen }) => isVatCode(chosen) && chosen !== "NP" && chosen !== byDefault && chosen !== "OUT" && !(chosen === "S21" && byDefault === "Z69"));
+  if (!odd.length) return null;
+  const rates = [...new Set(odd.map((l) => VAT_CODE_INFO[l.chosen as VatCode].label))].join(", ");
+  return `VAT rate set by hand on ${quoted(odd.map((l) => l.description))} (${rates}): for this customer and job it would be ${VAT_CODE_INFO[byDefault].label}`;
+}
+
+/** The warning when ticked lines come to 0.00 in the invoice currency: they are not on the invoice. */
+export function zeroLinesWarning(descriptions: readonly string[], currency: string): string | null {
+  if (!descriptions.length) return null;
+  const one = descriptions.length === 1;
+  return `${quoted(descriptions)} ${one ? "comes" : "come"} to 0.00 ${currency} and ${one ? "is" : "are"} left out of the invoice: change the price or the currency, or delete the ${one ? "line" : "lines"}`;
+}
+
+/** The warning when texts to print have characters the PDF's font does not have, saying which texts. */
+export function unprintableWarning(parts: readonly { where: string; characters: string }[]): string | null {
+  const bad = parts.filter((p) => p.characters);
+  if (!bad.length) return null;
+  return `The invoice can't print some characters, an empty box stands for each: ${bad.map((p) => `${p.characters} (${p.where})`).join(", ")}`;
 }

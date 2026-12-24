@@ -38,7 +38,7 @@ export interface PohodaExportResponse {
   skipped: PohodaExportSkipped[];
   /** Per document, what to check in Pohoda after the import */
   notes: PohodaExportNote[];
-  /** About the whole file (credit notes whose invoice Pohoda may not have, documents sent again) */
+  /** About the whole file (credit notes whose invoice Pohoda may not have, documents sent again) and what earlier exports left wrong in Pohoda */
   warnings: string[];
 }
 
@@ -54,7 +54,16 @@ export interface AccountingExportSummary {
   createdAt: string;
 }
 
+/** What the exports made so far left wrong in Pohoda, of the documents issued in the last 60 days. */
+export interface AccountingExportLeftBehind {
+  /** Exported, then cancelled: to be removed in Pohoda */
+  cancelled: { number: string; fileName: string; exportedAt: string }[];
+  /** Issued after an export of their issue day was made, and in no file since: that day has to be exported again */
+  missed: { number: string; issueDate: string }[];
+}
+
 export interface AccountingExportsResponse {
+  leftBehind: AccountingExportLeftBehind;
   /** The newest first (at most 200) */
   exports: AccountingExportSummary[];
   /** A manager: may export (and only a manager reads this list) */

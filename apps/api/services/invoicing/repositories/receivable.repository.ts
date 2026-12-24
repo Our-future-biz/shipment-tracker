@@ -70,8 +70,10 @@ export interface InvoiceFigures {
 /** Which invoices a read or the lazy creation looks at. */
 export type InvoiceScope =
   | { all: true }
-  /** Owed or to refund (whatever the day), and the others issued since the day (null: every one) */
-  | { openOrSince: string | null }
+  /** Something left to pay or to refund, whatever the day it was issued; of these customers only, when given */
+  | { open: true; customerIds?: string[] }
+  /** Nothing left to pay nor to refund, issued since the day (null: every one); of this customer only, when given */
+  | { settledSince: string | null; customerId?: string }
   | { shipmentId: string }
   | { customerId: string }
   | { invoiceIds: string[] }
@@ -190,7 +192,17 @@ const INVOICES = (companyId: string) => and(eq(t.companyId, companyId), eq(t.kin
 
 function scopeWhere(scope: InvoiceScope): SQL | undefined {
   if ("all" in scope) return undefined;
-  if ("openOrSince" in scope) return scope.openOrSince ? sql`(${LEFT} <> 0 or ${t.issueDate} >= ${scope.openOrSince})` : undefined;
+  if ("open" in scope) {
+    if (scope.customerIds && !scope.customerIds.length) return sql`false`;
+    return and(scope.customerIds ? inArray(t.customerId, scope.customerIds) : undefined, sql`${LEFT} <> 0`);
+  }
+  if ("settledSince" in scope) {
+    return and(
+      scope.customerId ? eq(t.customerId, scope.customerId) : undefined,
+      scope.settledSince ? gte(t.issueDate, scope.settledSince) : undefined,
+      sql`${LEFT} = 0`,
+    );
+  }
   if ("shipmentId" in scope) return eq(t.shipmentId, scope.shipmentId);
   if ("customerId" in scope) return eq(t.customerId, scope.customerId);
   if ("invoiceIds" in scope) return scope.invoiceIds.length ? inArray(t.id, scope.invoiceIds) : sql`false`;
@@ -267,8 +279,10 @@ export interface ReceivableSettingsValues {
 /** A write-off or bank charge waiting for a second manager, with its invoice's facts (the waiting list). */
 export interface WaitingLineRow {
   line: ReceivablePaymentRecord;
-  invoice: Pick<InvoiceRecord, "id" | "number" | "customerId" | "customer" | "shipment" | "currency">;
+  invoice: Pick<InvoiceRecord, "id" | "number" | "customerId" | "customer" | "shipment" | "currency" | "status">;
   version: number;
+  /** What is left to pay on the invoice now (the waiting lines count for nothing in it) */
+  leftToPay: number;
 }
 
 /** An invoice the month-end list may show, with only what it needs. */
@@ -284,6 +298,7 @@ export interface AsAtCandidate {
   dueDate: string;
   currency: string;
   gross: number;
+  grossCzk: number;
   fxRate: number;
   /** Whether the customer's list was asked if it says Paid (D15); false also when the receivable is not made yet */
   carriedChecked: boolean;
@@ -316,13 +331,13 @@ class ReceivableRepository {
   }
 
   /**
-   * The company's invoices in scope with their figures: those owed or to refund first, then the newest issued; the
-   * overdue ones (the bell) the oldest due first, so a cap never drops the longest overdue. Up to `limit` (the caller
-   * asks one more than it shows, to know when there are more).
+   * The company's invoices in scope with their figures: those owed or to refund first, then the newest issued; the open
+   * ones on their own and the overdue ones (the bell) the oldest due first, so a cap never drops the longest overdue. Up
+   * to `limit` (the caller asks one more than it shows, to know when there are more).
    */
   async figures(companyId: string, scope: InvoiceScope, limit: number, reader: Reader = db): Promise<InvoiceFigures[]> {
     const order =
-      "overdueOn" in scope
+      "overdueOn" in scope || "open" in scope
         ? [asc(t.dueDate), asc(t.issueDate), asc(t.id)]
         : [sql`(${LEFT} <> 0) desc`, desc(t.issueDate), desc(t.createdAt), desc(t.id)];
     const rows = await reader
@@ -783,8 +798,9 @@ class ReceivableRepository {
     const rows = await db
       .select({
         line: p,
-        invoice: { id: t.id, number: t.number, customerId: t.customerId, customer: t.customer, shipment: t.shipment, currency: t.currency },
+        invoice: { id: t.id, number: t.number, customerId: t.customerId, customer: t.customer, shipment: t.shipment, currency: t.currency, status: t.status },
         version: r.version,
+        leftToPay: sql<string>`${LEFT}`,
       })
       .from(p)
       .innerJoin(t, eq(t.id, p.invoiceId))
@@ -801,12 +817,13 @@ class ReceivableRepository {
       )
       .orderBy(asc(p.createdAt), asc(p.id))
       .limit(limit);
-    return rows.map((x) => ({ line: x.line, invoice: x.invoice, version: x.version ?? 1 }));
+    return rows.map((x) => ({ line: x.line, invoice: x.invoice, version: x.version ?? 1, leftToPay: Number(x.leftToPay ?? 0) }));
   }
 
   /**
    * The invoices the month-end list as at `day` may show - a superset the rules then decide on (lib/receivables asAtOf):
-   * of kind invoice, issued on or before the day, not cancelled, and either owed now, or with something that did not
+   * of kind invoice, issued on or before the day, not cancelled (or cancelled with money to refund), and either owed or to
+   * refund now, or with something that did not
    * yet count on the day (a credit note issued after it, a payment paid after it, a write-off or bank charge confirmed
    * after it). An invoice settled now with nothing after the day was settled on it too. A line taken back by mistake
    * never counts on any day (countsAt, mock test council N2): an invoice a payment was taken back from is owed now (so
@@ -833,15 +850,16 @@ class ReceivableRepository {
         dueDate: t.dueDate,
         currency: t.currency,
         gross: t.gross,
+        grossCzk: t.grossCzk,
         fxRate: t.fxRate,
         carriedChecked: sql<boolean>`coalesce(${r.carriedChecked}, false)`,
       })
       .from(t)
       .leftJoin(r, eq(r.invoiceId, t.id))
-      .where(and(INVOICES(companyId), sql`${t.status} <> 'cancelled'`, sql`${t.issueDate} <= ${day}::date`, sql`(${LEFT} > 0 or ${later})`))
+      .where(and(INVOICES(companyId), sql`(${t.status} <> 'cancelled' or ${LEFT} < 0)`, sql`${t.issueDate} <= ${day}::date`, sql`(${LEFT} <> 0 or ${later})`))
       .orderBy(asc(t.issueDate), asc(t.id))
       .limit(limit);
-    return rows.map((x) => ({ ...x, gross: Number(x.gross), fxRate: Number(x.fxRate), carriedChecked: x.carriedChecked === true }));
+    return rows.map((x) => ({ ...x, gross: Number(x.gross), grossCzk: Number(x.grossCzk), fxRate: Number(x.fxRate), carriedChecked: x.carriedChecked === true }));
   }
 
   /** The company's reminder settings: its row, or the defaults when it never saved any. */
@@ -897,16 +915,38 @@ class ReceivableRepository {
     return rows.length > 0;
   }
 
-  /** Saves the company's reminder settings (one row per company, written or replaced). */
+  /**
+   * Saves the company's reminder settings (one row per company, written or replaced). `expected`: when the settings the
+   * manager changed were last saved (null: never); saved since, nothing is written and the answer is false. Left out, they
+   * are replaced as they are. The daily run's own fields never move updatedAt, so it is the settings' version.
+   */
   async saveSettings(
     companyId: string,
     values: Pick<ReceivableSettingsRecord, "autoReminders" | "reminder1Days" | "reminder2Days" | "replyTo" | "autoRemindersSince" | "updatedByUserId" | "updatedBy">,
-  ): Promise<void> {
+    expected?: Date | null,
+  ): Promise<boolean> {
     const now = new Date();
-    await db
+    const same =
+      expected === undefined
+        ? undefined
+        : expected === null
+          ? isNotNull(settingsT.deletedAt)
+          : and(isNull(settingsT.deletedAt), sql`date_trunc('milliseconds', ${settingsT.updatedAt}) = ${expected.toISOString()}::timestamptz`);
+    // Settings read before are changed where they are; the insert below would write them anew if they were gone.
+    if (expected) {
+      const rows = await db
+        .update(settingsT)
+        .set({ ...values, updatedAt: now })
+        .where(and(eq(settingsT.companyId, companyId), same))
+        .returning({ id: settingsT.id });
+      return rows.length > 0;
+    }
+    const rows = await db
       .insert(settingsT)
       .values({ companyId, ...values, updatedAt: now })
-      .onConflictDoUpdate({ target: settingsT.companyId, set: { ...values, updatedAt: now, deletedAt: null } });
+      .onConflictDoUpdate({ target: settingsT.companyId, set: { ...values, updatedAt: now, deletedAt: null }, setWhere: same })
+      .returning({ id: settingsT.id });
+    return rows.length > 0;
   }
 
   /**
@@ -938,6 +978,55 @@ class ReceivableRepository {
     return row ?? null;
   }
 
+  /**
+   * A part of a live payment went back (a refund after a partial credit note): the payment keeps what stays paid, and the
+   * part is a payment line of its own - paid the same day, reversed on its day - so it counted until then, as a whole one
+   * taken back does, and nothing is lost: the two together are the payment as it was noted. null when the payment is not
+   * live any more, or is not above the part.
+   */
+  async takeBackPart(
+    tx: Tx,
+    companyId: string,
+    invoiceId: string,
+    paymentId: string,
+    part: number,
+    by: { userId: string; email: string; reason: string; reversedOn: string },
+  ): Promise<ReceivablePaymentRecord | null> {
+    const now = new Date();
+    const amount = part.toFixed(2);
+    const [left] = await tx
+      .update(p)
+      .set({ amount: sql`${p.amount} - ${amount}::numeric`, updatedAt: now })
+      .where(
+        and(eq(p.companyId, companyId), eq(p.invoiceId, invoiceId), eq(p.id, paymentId), eq(p.kind, "payment"), isNull(p.takenBackAt), isNull(p.deletedAt), sql`${p.amount} > ${amount}::numeric`),
+      )
+      .returning();
+    if (!left) return null;
+    const [back] = await tx
+      .insert(p)
+      .values({
+        companyId,
+        invoiceId,
+        kind: "payment",
+        paidOn: left.paidOn,
+        amount,
+        note: left.note,
+        bankRef: left.bankRef,
+        byUserId: left.byUserId,
+        by: left.by,
+        createdAt: left.createdAt,
+        confirmedAt: left.confirmedAt,
+        takenBackAt: now,
+        takenBackByUserId: by.userId,
+        takenBackBy: by.email,
+        takenBackReason: by.reason,
+        takenBackKind: "reversed",
+        reversedOn: by.reversedOn,
+      })
+      .returning();
+    return back ?? null;
+  }
+
   async paymentById(companyId: string, invoiceId: string, paymentId: string, reader: Reader = db): Promise<ReceivablePaymentRecord | null> {
     const [row] = await reader
       .select()
@@ -957,12 +1046,12 @@ class ReceivableRepository {
   }
 
   /** The lines of these invoices (payments, carried over, write-offs, bank charges; taken back ones too), newest first. */
-  async paymentsOf(companyId: string, invoiceIds: string[]): Promise<ReceivablePaymentRecord[]> {
+  async paymentsOf(companyId: string, invoiceIds: string[], reader: Reader = db): Promise<ReceivablePaymentRecord[]> {
     const ids = [...new Set(invoiceIds)];
     if (!ids.length) return [];
     const parts = await Promise.all(
       chunks(ids, 5000).map((batch) =>
-        db
+        reader
           .select()
           .from(p)
           .where(and(eq(p.companyId, companyId), inArray(p.invoiceId, batch), isNull(p.deletedAt)))
@@ -994,8 +1083,8 @@ class ReceivableRepository {
     return row!;
   }
 
-  async notes(companyId: string, invoiceId: string): Promise<ReceivableNoteRecord[]> {
-    return db
+  async notes(companyId: string, invoiceId: string, reader: Reader = db): Promise<ReceivableNoteRecord[]> {
+    return reader
       .select()
       .from(n)
       .where(and(eq(n.companyId, companyId), eq(n.invoiceId, invoiceId), isNull(n.deletedAt)))

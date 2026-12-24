@@ -6,17 +6,20 @@ import { Alert, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { UploadOutlined } from "@ant-design/icons";
 import { BackLink } from "@/components/BackLink";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { DataTable } from "@/components/DataTable";
+import { StaleNotice } from "@/components/finance/StaleNotice";
 import { Pill } from "@/components/Pill";
 import { useBankStatements, useImportBankStatement, type BankStatementSummary } from "@/hooks/useReceivableTools";
 import { apiErrorMessage } from "@/lib/api";
 import { businessDateTime } from "@/lib/date";
 import { fileToBase64 } from "@/lib/files";
+import { staleSince } from "@/lib/staleSince";
 import { useToast } from "@/lib/toast";
 import { replaceSearchParams } from "@/lib/urlParams";
 import { BTN_PRIMARY, CARD, EMPTY, HINT, PAGE_TITLE, REF } from "@/styles/ui";
 import { isForbidden } from "../../_lib/receivables";
-import { countsText, fileProblem, haulierListNote, MANAGERS_ONLY_TEXT, periodText } from "../_lib/bank";
+import { fileProblem, haulierListNote, MANAGERS_ONLY_TEXT, periodText, settledText, unknownAccountOf } from "../_lib/bank";
 import { StatementView } from "./StatementView";
 
 // Finance → Accounts Receivable → Bank statements (step 7; the bank gives CAMT.053 XML). A manager reads a statement
@@ -26,6 +29,8 @@ import { StatementView } from "./StatementView";
 // URL (?statement=…).
 
 const none = <span className={EMPTY}>—</span>;
+
+const allDecided = (c: BankStatementSummary["counts"]) => !c.toDecide && !c.hauliersToDecide && !c.hauliersTwice && !c.returned && !c.overpaid;
 
 const columns: ColumnsType<BankStatementSummary> = [
   {
@@ -66,8 +71,15 @@ const columns: ColumnsType<BankStatementSummary> = [
             {s.counts.hauliersToDecide} haulier {s.counts.hauliersToDecide === 1 ? "payment" : "payments"} to confirm
           </Pill>
         )}
-        {s.counts.toDecide === 0 && s.counts.hauliersToDecide === 0 && <Pill tone="green">All decided</Pill>}
-        <span className={HINT}>{countsText({ ...s.counts, toDecide: 0, hauliersToDecide: 0 })}</span>
+        {s.counts.hauliersTwice > 0 && <Pill tone="amber">{s.counts.hauliersTwice} to a haulier paid already: twice?</Pill>}
+        {s.counts.returned > 0 && (
+          <Pill tone="amber">
+            {s.counts.returned} customer {s.counts.returned === 1 ? "payment" : "payments"} came back
+          </Pill>
+        )}
+        {s.counts.overpaid > 0 && <Pill tone="amber">{s.counts.overpaid} with a part on no invoice</Pill>}
+        {allDecided(s.counts) && <Pill tone="green">All decided</Pill>}
+        <span className={HINT}>{settledText(s.counts)}</span>
       </div>
     ),
   },
@@ -95,7 +107,25 @@ export function BankStatementsView() {
   const input = useRef<HTMLInputElement>(null);
   // The server's refusal stays on the page until the next try (the same file twice, a file that is no statement…).
   const [refusal, setRefusal] = useState("");
+  // The file of an account that is not among the company's own: read only when the manager says so.
+  const [asked, setAsked] = useState<{ fileName: string; contentBase64: string; account: string } | null>(null);
   const canAct = !!list.data?.canAct;
+  const forbidden = isForbidden(list.error);
+
+  const read = async (fileName: string, contentBase64: string, otherAccount = false) => {
+    try {
+      const data = await importFile.mutateAsync({ fileName, contentBase64, otherAccount });
+      const { entries, counts, id } = data.statement;
+      const waiting = counts.toDecide + counts.hauliersToDecide + counts.hauliersTwice + counts.returned;
+      toast.success(`Read ${fileName}: ${entries} ${entries === 1 ? "entry" : "entries"}, ${waiting} to decide`);
+      setAsked(null);
+      setOpen(id);
+    } catch (e) {
+      const account = otherAccount ? "" : unknownAccountOf(e);
+      setAsked(account ? { fileName, contentBase64, account } : null);
+      if (!account) setRefusal(`${fileName} was not read: ${apiErrorMessage(e)}`);
+    }
+  };
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
@@ -105,15 +135,14 @@ export function BankStatementsView() {
       setRefusal(problem);
       return;
     }
+    let contentBase64: string;
     try {
-      const contentBase64 = await fileToBase64(file);
-      const data = await importFile.mutateAsync({ fileName: file.name, contentBase64 });
-      const s = data.statement;
-      toast.success(`Read ${file.name}: ${s.entries} ${s.entries === 1 ? "entry" : "entries"}, ${s.counts.toDecide + s.counts.hauliersToDecide} to decide`);
-      setOpen(s.id);
-    } catch (e) {
-      setRefusal(`${file.name} was not read: ${apiErrorMessage(e)}`);
+      contentBase64 = await fileToBase64(file);
+    } catch {
+      setRefusal(`${file.name} was not read: the browser could not open the file`);
+      return;
     }
+    await read(file.name, contentBase64);
   };
 
   if (openId) {
@@ -168,8 +197,18 @@ export function BankStatementsView() {
       </div>
 
       {list.data && haulierListNote(list.data) && <Alert type="warning" showIcon message={haulierListNote(list.data)} />}
+      <StaleNotice since={staleSince(list)} onRetry={() => void list.refetch()} retrying={list.isFetching} />
+      <ConfirmModal
+        open={!!asked}
+        onClose={() => setAsked(null)}
+        onConfirm={() => asked && void read(asked.fileName, asked.contentBase64, true)}
+        loading={importFile.isPending}
+        title="Another account"
+        description={`${asked?.fileName ?? "The file"} is a statement of the account ${asked?.account ?? ""}, which is not among your company's accounts in Settings → Organization. Read it only if the account is yours.`}
+        confirmLabel="Read it all the same"
+      />
       {refusal && <Alert type="error" showIcon closable onClose={() => setRefusal("")} message={refusal} />}
-      {list.isError && !list.data && (isForbidden(list.error) ? <Alert type="info" showIcon message={MANAGERS_ONLY_TEXT} /> : <Alert type="error" showIcon message={`Could not load the bank statements: ${apiErrorMessage(list.error)}`} />)}
+      {list.isError && !list.data && (forbidden ? <Alert type="info" showIcon message={MANAGERS_ONLY_TEXT} /> : <Alert type="error" showIcon message={`Could not load the bank statements: ${apiErrorMessage(list.error)}`} />)}
 
       <DataTable<BankStatementSummary>
         dataSource={list.data?.statements}
@@ -177,7 +216,7 @@ export function BankStatementsView() {
         rowKey="id"
         loading={list.isLoading}
         scroll={{ x: "max-content" }}
-        locale={{ emptyText: list.isLoading ? "Loading…" : list.isError ? "Could not load the bank statements" : "No bank statement read yet" }}
+        locale={{ emptyText: list.isLoading ? "Loading…" : forbidden ? "Only a manager sees the bank statements" : list.isError ? "Could not load the bank statements" : "No bank statement read yet" }}
         onRow={(s) => ({ onClick: () => setOpen(s.id), className: "cursor-pointer" })}
       />
     </Frame>

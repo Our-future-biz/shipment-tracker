@@ -1,4 +1,5 @@
-import { addDays } from "@/lib/date";
+import { addDays, formatDate } from "@/lib/date";
+import { isServerRefusal } from "../../_lib/receivables";
 
 // Finance → Accounts Receivable → Export to Pohoda (step 7): the pure rules of the page. The server builds the file
 // (Windows-1250 XML) and records the export; the page hands its bytes to the browser exactly as they came.
@@ -110,6 +111,26 @@ export function exportFailureText(refused: boolean, message: string): { text: st
   return refused ? { text: `Not exported: ${message}`, keepKey: false } : { text: ANSWER_LOST, keepKey: true };
 }
 
+/**
+ * Whether the server refused the export, so nothing was recorded. "Unavailable" is a refusal here too: the export says
+ * so only before it writes anything (who exports could not be read) - trying again is safe either way.
+ */
+export const isExportRefusal = (err: unknown): boolean =>
+  isServerRefusal(err) || (!!err && typeof err === "object" && (err as { code?: unknown }).code === "unavailable" && !!(err as { message?: unknown }).message);
+
+/** What earlier exports left wrong in Pohoda, one sentence each (Finance mock test 239); none when all is right there. */
+export function leftBehindTexts(left: { cancelled: readonly { number: string; fileName: string; exportedAt: string }[]; missed: readonly { number: string; issueDate: string }[] }, dayOf: (iso: string) => string): string[] {
+  const days = new Map<string, string[]>();
+  for (const m of left.missed) days.set(m.issueDate, [...(days.get(m.issueDate) ?? []), m.number]);
+  return [
+    ...left.cancelled.map((c) => `${c.number} was cancelled after it was exported on ${dayOf(c.exportedAt)} (${c.fileName}): remove it in Pohoda if that is not done yet`),
+    ...[...days].map(([day, numbers]) => `${numbers.join(", ")} ${numbers.length === 1 ? "was" : "were"} issued on ${formatDate(day)}, after that day was exported, and ${numbers.length === 1 ? "is" : "are"} in no file yet: export ${formatDate(day)} again`),
+  ];
+}
+
+/** A file that did not come whole or could not be saved, said by the page itself: never a network error's own words. */
+export class ExportFileError extends Error {}
+
 /** The warning while documents exported before are put in again: whether they need removing depends on the earlier import. */
 export const INCLUDE_EXPORTED_WARNING =
   "Documents exported before go into the file again. If an earlier file was imported in Pohoda, it refuses a number it already has: remove those there first. If the earlier file never reached Pohoda (it was not imported, or never got to you), there is nothing to remove.";
@@ -120,7 +141,7 @@ export const INCLUDE_EXPORTED_WARNING =
  */
 export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
   const clean = base64.replace(/\s+/g, "");
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean) || clean.length % 4 === 1) throw new Error("The file did not arrive whole");
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean) || clean.length % 4 === 1) throw new ExportFileError("The file did not arrive whole");
   const binary = atob(clean);
   const bytes = new Uint8Array(new ArrayBuffer(binary.length));
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);

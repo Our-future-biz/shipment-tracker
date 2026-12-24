@@ -1,6 +1,6 @@
 import type { InvoiceLineRecord, InvoiceRecord } from "../schemas/invoice.schema";
 import type { VatCode } from "../interfaces/interfaces";
-import { EU_COUNTRIES, VAT_CODE_INFO, isVatCode, round2, toNumber } from "./invoiceCalc";
+import { EU_COUNTRIES, VAT_CODE_INFO, isVatCode, round2, toNumber, vatCountry } from "./invoiceCalc";
 import { variableSymbol } from "./invoicePdf";
 import { POHODA_APPLICATION, POHODA_ENCODING, POHODA_NS, Xml, cut } from "../../../lib/pohoda";
 export { POHODA_APPLICATION, POHODA_ENCODING, POHODA_NS, cut, encodeWindows1250, escapeXml } from "../../../lib/pohoda";
@@ -82,6 +82,8 @@ export interface PohodaPack {
   /** Shown in Pohoda's XML Import agenda */
   note: string;
   documents: PohodaDocument[];
+  /** The file as it was written before 23 Dec 2026: a seat's whole address as the street, a country as it was typed (Greece as EL). Only to build such a file again */
+  legacy?: boolean;
 }
 
 // ── Text ──────────────────────────────────────────────────────────────────────
@@ -140,11 +142,14 @@ export function pohodaClassification(code: VatCode, customerCountry: string): st
   }
 }
 
+/** Greece's VAT prefix EL is the country GR (vatCountry); older files kept it as it was. */
+const countryOf = (country: string, legacy: boolean) => (legacy ? country.trim().toUpperCase() : vatCountry(country));
+
 /** The customer's country on the document (its billing address when it has one, as printed, else its seat). */
-const partnerCountry = (doc: PohodaDocument) => (doc.invoice.customer.billingAddress?.country || doc.invoice.customer.country || "").trim().toUpperCase();
+const partnerCountry = (doc: PohodaDocument, legacy: boolean) => countryOf(doc.invoice.customer.billingAddress?.country || doc.invoice.customer.country || "", legacy);
 
 /** The VAT country rules use the seat (lib/invoiceCalc defaultVatCode decides by the seat). */
-const seatCountry = (doc: PohodaDocument) => (doc.invoice.customer.country || "").trim().toUpperCase();
+const seatCountry = (doc: PohodaDocument, legacy = false) => countryOf(doc.invoice.customer.country || "", legacy);
 
 // ── Checks ────────────────────────────────────────────────────────────────────
 
@@ -218,6 +223,9 @@ export function pohodaNotes(doc: PohodaDocument): string[] {
   }
   const p = partner(doc);
   if (p.cutFields.length) notes.push(`the customer's ${p.cutFields.join(", ")} cut to Pohoda's length`);
+  if (cut(headerSource(doc), Number.MAX_SAFE_INTEGER) !== headerText(doc)) notes.push(inv.kind === "credit_note" ? `its text with the credit reason cut to ${MAX.text} characters` : `its text cut to ${MAX.text} characters`);
+  const longLines = doc.lines.filter((l) => cut(l.description, Number.MAX_SAFE_INTEGER) !== cut(l.description, MAX.itemText)).map((l) => l.seq).sort((a, b) => a - b);
+  if (longLines.length) notes.push(`the text of ${longLines.length === 1 ? "line" : "lines"} ${longLines.join(", ")} cut to ${MAX.itemText} characters`);
   return notes;
 }
 
@@ -234,15 +242,43 @@ interface Partner {
   cutFields: string[];
 }
 
+/**
+ * A seat is kept as one text ("Průmyslová 12, 301 00 Plzeň") with its city beside it: its street, postcode and city for
+ * Pohoda's own fields. Only what is sure is split - the last part has to name that city; anything else stays the street.
+ */
+export function seatParts(address: string, city: string): { street: string; zip: string; city: string } {
+  const whole = { street: address, zip: "", city };
+  const comma = address.lastIndexOf(",");
+  const name = city.trim();
+  if (comma <= 0 || !name) return whole;
+  const street = address.slice(0, comma).trim();
+  const tail = address.slice(comma + 1).trim().replace(/\s+/g, " ");
+  const at = tail.toLowerCase().indexOf(name.toLowerCase());
+  if (!street || at < 0) return whole;
+  const before = tail.slice(0, at);
+  const after = tail.slice(at + name.length);
+  if ((before && !before.endsWith(" ")) || (after && !/^[\s-]/.test(after))) return whole;
+  // Never a district: "4 - Nusle" after the city, "Nusle 4" before it.
+  const postcode = (t: string) => /\d/.test(t) && !t.includes(" - ") && !/[a-z]{4}/i.test(t) && /^[A-Z0-9][A-Z0-9 -]{2,14}$/i.test(t);
+  // After the city a short number is a district ("Praha 5"); a British postcode has two digits only.
+  const sure = (t: string) => t.replace(/\D/g, "").length >= 3 || /^[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}$/i.test(t);
+  if (before) return postcode(before.trim()) ? { street, zip: before.trim(), city: tail.slice(at) } : whole;
+  // "Praha 4 140 00": the district stays with the city, the postcode is the rest.
+  const district = /^\s(\d{1,2}) (\d{3} ?\d{2})$/.exec(after);
+  if (district) return { street, zip: district[2]!, city: `${city} ${district[1]}` };
+  return postcode(after.trim()) && sure(after.trim()) ? { street, zip: after.trim(), city } : { street, zip: "", city: tail };
+}
+
 /** The customer as the document prints it: at its billing address when it has one, else at its seat. */
-function partner(doc: PohodaDocument): Partner {
+function partner(doc: PohodaDocument, legacy = false): Partner {
   const c = doc.invoice.customer;
   const bill = c.billingAddress;
+  const seat = legacy ? { street: c.address ?? "", zip: "", city: c.city ?? "" } : seatParts(c.address ?? "", c.city ?? "");
   const raw = {
     company: c.companyName ?? "",
-    street: bill ? bill.street : (c.address ?? ""),
-    city: bill ? bill.city : (c.city ?? ""),
-    zip: bill ? bill.postalCode : "",
+    street: bill ? bill.street : seat.street,
+    city: bill ? bill.city : seat.city,
+    zip: bill ? bill.postalCode : seat.zip,
     ico: c.ico ?? "",
     dic: c.dic ?? "",
   };
@@ -260,21 +296,24 @@ function partner(doc: PohodaDocument): Partner {
     zip: fit("zip", MAX.zip),
     ico: fit("ico", MAX.ico),
     dic: fit("dic", MAX.dic),
-    country: partnerCountry(doc),
+    country: partnerCountry(doc, legacy),
     cutFields,
   };
 }
 
 /** The header text: what the document is for (≤ 240). */
-function headerText(doc: PohodaDocument): string {
+const headerText = (doc: PohodaDocument): string => cut(headerSource(doc), MAX.text);
+
+/** …before it is cut. */
+function headerSource(doc: PohodaDocument): string {
   const inv = doc.invoice;
   const s = inv.shipment;
   if (inv.kind === "credit_note") {
     const reason = cut(inv.creditReason ?? "", MAX.text);
-    return cut(`Oprava faktury ${doc.correctsNumber ?? ""}${reason ? `: ${reason}` : ""} (zakázka ${s.jobNumber})`, MAX.text);
+    return `Oprava faktury ${doc.correctsNumber ?? ""}${reason ? `: ${reason}` : ""} (zakázka ${s.jobNumber})`;
   }
   const route = s.routeFrom || s.routeTo ? `, ${s.routeFrom || "-"} - ${s.routeTo || "-"}` : "";
-  return cut(`Zakázka ${s.jobNumber}${route}`, MAX.text);
+  return `Zakázka ${s.jobNumber}${route}`;
 }
 
 /** The internal note: where the document comes from and its ČNB rate, for the accountant. */
@@ -294,11 +333,11 @@ function itemNote(line: PohodaDocument["lines"][number], currency: string): stri
   return cut(`${qtyText} x ${pohodaMoney(unitPrice)} ${line.unitCurrency}`, MAX.itemNote);
 }
 
-function writeDocument(x: Xml, doc: PohodaDocument) {
+function writeDocument(x: Xml, doc: PohodaDocument, legacy: boolean) {
   const inv = doc.invoice;
   const home = inv.currency === "CZK";
   const credit = inv.kind === "credit_note";
-  const country = seatCountry(doc);
+  const country = seatCountry(doc, legacy);
   const summary = inv.vatSummary;
   const codes = [...new Set(summary.map((s) => pohodaClassification(s.vatCode, country)))];
 
@@ -323,7 +362,7 @@ function writeDocument(x: Xml, doc: PohodaDocument) {
   if (codes.length === 1 && codes[0]) x.ref("inv:classificationVAT", codes[0]);
   x.leaf("inv:text", headerText(doc));
 
-  const p = partner(doc);
+  const p = partner(doc, legacy);
   x.open("inv:partnerIdentity").open("typ:address");
   x.leaf("typ:company", p.company).leaf("typ:city", p.city).leaf("typ:street", p.street).leaf("typ:zip", p.zip).leaf("typ:ico", p.ico).leaf("typ:dic", p.dic);
   x.ref("typ:country", p.country);
@@ -401,12 +440,14 @@ export function buildPohodaXml(pack: PohodaPack): string {
   attrs.application = POHODA_APPLICATION;
   attrs.note = pack.note;
   x.open("dat:dataPack", { ...attrs, "xmlns:dat": POHODA_NS.dat, "xmlns:inv": POHODA_NS.inv, "xmlns:typ": POHODA_NS.typ });
-  for (const doc of [...pack.documents].sort(pohodaOrder)) writeDocument(x, doc);
+  for (const doc of [...pack.documents].sort(pohodaOrder)) writeDocument(x, doc, pack.legacy === true);
   x.close("dat:dataPack");
   return `<?xml version="1.0" encoding="${POHODA_ENCODING}"?>\n${x.toString()}\n`;
 }
 
-/** "pohoda-invoices-2026-11-01-2026-11-30.xml" */
-export function pohodaFileName(from: string, to: string): string {
-  return `pohoda-invoices-${from}-${to}.xml`;
+/** "pohoda-invoices-2026-11-01-2026-11-30-export-2026-12-01-081500.xml": the period and when it was exported (Prague), so two exports of one period never share a name. */
+export function pohodaFileName(from: string, to: string, at: Date): string {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Prague", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(at);
+  const p = (type: string) => parts.find((x) => x.type === type)?.value ?? "";
+  return `pohoda-invoices-${from}-${to}-export-${p("year")}-${p("month")}-${p("day")}-${p("hour")}${p("minute")}${p("second")}.xml`;
 }

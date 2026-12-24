@@ -7,7 +7,7 @@ import type { LockBasis } from "../interfaces/interfaces";
 export type LockedRates = Record<string, { rate: number; fixingDate: string }>;
 
 // A job's exchange rates, locked at its tax date: ATA for imports, ATD for exports (owner
-// decision, 14 Oct 2026). Until then the job is valued provisionally by ETA/ETD and has no
+// decision, 14 Oct 2026), the delivery for a Domestic or Road Department job. Until then the job is valued provisionally by ETA/ETD and has no
 // row here. A changed ATA/ATD re-locks at the new date — until the job is invoiced, after
 // which the date (and so the lock) is final.
 export const jobRateTable = pgTable(
@@ -27,7 +27,7 @@ export const jobRateTable = pgTable(
     ...defaultTableIndexes("job_rate", table),
     tenantIndex("job_rate", table),
     uniqueIndex("job_rate_company_shipment_unique").on(table.companyId, table.shipmentId),
-    check("job_rate_basis_check", sql`${table.basis} IN ('ata', 'atd')`),
+    check("job_rate_basis_check", sql`${table.basis} IN ('ata', 'atd', 'delivery')`),
   ],
 );
 

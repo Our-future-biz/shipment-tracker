@@ -216,13 +216,20 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
     return new Map(rows.map((r) => [r.id, r.mczNumber]));
   }
 
-  /** Number and Person in Charge of the company's live master jobs among `ids` (for Accounts Payable). */
-  async basicsByIds(companyId: string, ids: string[]): Promise<{ id: string; mczNumber: string; personInCharge: string }[]> {
+  /** Number, Person in Charge, Holiday Cover and live shipments of the company's live master jobs among `ids` (for Accounts Payable). */
+  async basicsByIds(companyId: string, ids: string[]): Promise<{ id: string; mczNumber: string; personInCharge: string; holidayCover: string; shipmentIds: string[] }[]> {
     if (!ids.length) return [];
-    return this.db
-      .select({ id: masterJobTable.id, mczNumber: masterJobTable.mczNumber, personInCharge: masterJobTable.personInCharge })
-      .from(masterJobTable)
-      .where(and(eq(masterJobTable.companyId, companyId), inArray(masterJobTable.id, ids), isNull(masterJobTable.deletedAt)));
+    const [masters, houses] = await Promise.all([
+      this.db
+        .select({ id: masterJobTable.id, mczNumber: masterJobTable.mczNumber, personInCharge: masterJobTable.personInCharge, holidayCover: masterJobTable.holidayCover })
+        .from(masterJobTable)
+        .where(and(eq(masterJobTable.companyId, companyId), inArray(masterJobTable.id, ids), isNull(masterJobTable.deletedAt))),
+      this.db
+        .select({ id: shipmentTable.id, masterJobId: shipmentTable.masterJobId })
+        .from(shipmentTable)
+        .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.masterJobId, ids), isNull(shipmentTable.deletedAt))),
+    ]);
+    return masters.map((m) => ({ ...m, shipmentIds: houses.filter((h) => h.masterJobId === m.id).map((h) => h.id) }));
   }
 
   /** Live shipments per master job, for the given ids. */

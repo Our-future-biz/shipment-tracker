@@ -105,6 +105,8 @@ export interface SellingRow {
   invoice: boolean;
   /** link to the buying row it was copied from */
   sourceBuyId: string | null;
+  /** The VAT code picked by hand in Issue invoice; "" for the default. A copy of the row keeps it (faults 46, 96). */
+  vatCode?: "" | "S21" | "Z69" | "RC" | "OUT";
   /** When the row was added (ISO): on a billed shipment, before or after its first invoice. */
   createdAt?: string;
   /** The partial credit note that put this negative row on the shipment; null otherwise. */

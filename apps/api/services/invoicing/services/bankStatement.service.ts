@@ -7,26 +7,45 @@ import { userEmailOf } from "../../../lib/companyUsers";
 import type { Actor } from "../../../lib/rbac";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import { isUuid } from "../../../lib/uuid";
+import { normaliseBankAccount } from "../../../lib/bankAccount";
 import { assertMaxChars } from "../../../lib/textLength";
 import {
   allocationProblem,
   bankKeyPrefix,
+  bankReferenceOf,
+  bookedTooEarlyFor,
   decidableProblem,
   DECIDABLE,
-  entryAllocationState,
   ignoreProblem,
+  keyOnce,
   matchEntry,
+  NOTED_DAYS,
+  notedByHand,
+  notedOnInvoices,
   payableFromOf,
+  prepareHandPayments,
+  prepareInvoices,
+  refundedOf,
+  RETURN_DAYS,
+  returnedPaymentsOf,
   storedCandidate,
+  storedEntryState,
   type EntryAllocationState,
   type MatchedCandidate,
+  type NotedPayment,
+  type PaymentsNow,
   type OpenInvoice,
+  type PreparedInvoices,
+  type PreparedPayments,
 } from "../lib/bankMatch";
+import { amountText } from "../lib/amountText";
 import { bookedEntriesOnce, Camt053Error, parseCamt053, type CamtEntry } from "../lib/camt053";
 import { BY_HAND_DAYS, matchOutgoing, namesIn, prepareDocuments, type HaulierCandidate, type HaulierMatch, type PayableDocument } from "../lib/haulierBankMatch";
 import { round2 } from "../lib/invoiceCalc";
+import { czIbanFromAccount } from "../lib/invoicePdf";
 import { isOwed, isPrepayment } from "../lib/receivables";
 import { bankStatementRepository as repo, type StatusCount } from "../repositories/bankStatement.repository";
+import { invoiceProfileRepository } from "../repositories/invoiceProfile.repository";
 import type { BankEntryAllocation, BankStatementEntryRecord, BankStatementRecord, NewBankStatementEntryRecord } from "../schemas/bankStatement.schema";
 import { deliverInvoiceFollowups } from "./invoiceFollowups.service";
 import { receivableService } from "./receivable.service";
@@ -34,10 +53,12 @@ import type {
   BankEntryCandidateItem,
   BankEntryHaulierDocument,
   BankEntryHaulierItem,
+  BankEntryNotedItem,
   BankStatementCounts,
   BankStatementDetailResponse,
   BankStatementEntryItem,
   BankStatementListResponse,
+  BankStatementRemoveResponse,
   BankStatementSummary,
 } from "../interfaces/bankStatement";
 import type { ReceivableItem } from "../interfaces/interfaces";
@@ -62,6 +83,10 @@ const MAX_ENTRIES = 10_000;
 const HAULIER_LIST_DAYS = 60;
 /** …and of at most so many entries of it, the newest first. */
 const HAULIER_LIST_ENTRIES = 5000;
+/** Entries matched before the event loop gets a turn: a long statement never holds the other companies' requests (N1). */
+const MATCH_CHUNK = 200;
+/** An entry may be in a statement so many times under one reference (lib/camt053 numbers the repeats). */
+const REPEATS = 9;
 
 const notThere = () => APIError.notFound("This bank statement is not there");
 const entryNotThere = () => APIError.notFound("This entry is not on the statement");
@@ -103,13 +128,54 @@ const candidateItem = (c: MatchedCandidate): BankEntryCandidateItem => ({
   version: c.version,
 });
 
+/** `work` for each item, giving the event loop a turn after each MATCH_CHUNK of them. */
+async function inTurns<T, R>(items: readonly T[], work: (item: T) => R): Promise<R[]> {
+  const out: R[] = [];
+  for (const [i, item] of items.entries()) {
+    if (i && i % MATCH_CHUNK === 0) await new Promise((resolve) => setImmediate(resolve));
+    out.push(work(item));
+  }
+  return out;
+}
+
+/** Whether the statement's account is one of the company's (Settings → Organization); null when it lists none. */
+function ownAccount(account: string, own: readonly { iban: string; accountNumber: string }[]): boolean | null {
+  const plain = (a: string) => normaliseBankAccount(a) ?? a.replace(/\s+/g, "").toUpperCase();
+  const listed = own.flatMap((a) => [a.iban, a.accountNumber, czIbanFromAccount(a.accountNumber) ?? ""]).filter((a) => a.trim());
+  return listed.length ? listed.some((a) => plain(a) === plain(account)) : null;
+}
+
+const returnedEntry = (e: BankStatementEntryRecord) => ({ ...e, amount: Number(e.amount), day: paidDayOf(e) });
+
+const notedItem = (p: NotedPayment): BankEntryNotedItem => ({ invoiceId: p.invoiceId, number: p.number, amount: p.amount, currency: p.currency, paidOn: p.paidOn, by: p.by, from: "hand" });
+
+/** The payments noted from the other listings of this same entry (one reference, one amount) that still stand. */
+const notedFromRepeats = (e: BankStatementEntryRecord, repeats: readonly BankStatementEntryRecord[], takenBack: ReadonlySet<string>): BankEntryNotedItem[] =>
+  repeats
+    .filter((x) => x.id !== e.id && x.credit === e.credit && x.currency === e.currency && Number(x.amount) === Number(e.amount))
+    .flatMap((x) =>
+      x.allocations
+        .filter((a) => !takenBack.has(a.paymentId))
+        .map((a) => ({ invoiceId: a.invoiceId, number: a.number, amount: Number(a.amount), currency: x.currency, paidOn: paidDayOf(x) ?? "", by: x.decidedBy, from: "repeat" as const })),
+    );
+
+/** "A payment of 5,000.00 CZK was noted by hand on INV… (23.12.2026) already: …" */
+function notedProblem(noted: readonly BankEntryNotedItem[]): string {
+  const list = noted.map((n) => `${amountText(n.amount, n.currency)} on ${n.number}${n.paidOn ? ` (paid on ${czDay(n.paidOn)}${n.from === "hand" ? ", noted by hand" : ", the same entry listed again"})` : ""}`);
+  return `This payment seems to be noted already: ${list.join(", ")}. Set the entry aside, or confirm that it is another payment`;
+}
+
 const sameAllocations = (allocations: readonly BankEntryAllocation[], items: { invoiceId: string; amount: number }[]) => {
   const a = allocations.map((x) => `${x.invoiceId}:${round2(x.amount).toFixed(2)}`).sort();
   const b = items.map((x) => `${x.invoiceId}:${round2(x.amount).toFixed(2)}`).sort();
   return a.length === b.length && a.every((x, i) => x === b[i]);
 };
 
-function countsOf(statuses: { status: string; n: number }[], entries: number, hauliersToDecide = 0): BankStatementCounts {
+/** What waits on a statement beside its entries' own states. */
+type Waiting = Pick<BankStatementCounts, "hauliersToDecide" | "hauliersTwice" | "returned" | "overpaid">;
+const NOTHING_WAITS: Waiting = { hauliersToDecide: 0, hauliersTwice: 0, returned: 0, overpaid: 0 };
+
+function countsOf(statuses: { status: string; n: number }[], entries: number, waiting: Waiting = NOTHING_WAITS): BankStatementCounts {
   const n = (status: string) => statuses.filter((x) => x.status === status).reduce((sum, x) => sum + x.n, 0);
   const own = statuses.reduce((sum, x) => sum + x.n, 0);
   const proposed = n("proposed");
@@ -121,7 +187,7 @@ function countsOf(statuses: { status: string; n: number }[], entries: number, ha
     confirmed: n("confirmed"),
     ignored: n("ignored"),
     notIncoming: n("not_incoming"),
-    hauliersToDecide,
+    ...waiting,
     seenBefore: Math.max(0, entries - own),
   };
 }
@@ -166,6 +232,9 @@ const haulierItem = (m: HaulierMatch): BankEntryHaulierItem => ({
   noted: m.noted.map((d) => haulierDocument(d)),
 });
 
+/** At most five numbers by name: "A, B and 3 more". */
+const listed = (numbers: readonly string[]) => (numbers.length > 5 ? `${numbers.slice(0, 5).join(", ")} and ${numbers.length - 5} more` : numbers.join(", "));
+
 const minDay = (days: (string | null)[]) => days.filter((d): d is string => !!d).sort()[0] ?? null;
 const maxDay = (days: (string | null)[]) => days.filter((d): d is string => !!d).sort().at(-1) ?? null;
 
@@ -188,7 +257,7 @@ class BankStatementService {
   /** The invoices owed now, as Accounts Receivable shows them (the one place their figures are worked out). */
   private async openInvoices(actor: Actor): Promise<{ invoices: OpenInvoice[]; capped: boolean }> {
     const page = await receivableService.list(actor, "90d");
-    return { invoices: page.rows.filter(isOwed).map(openInvoiceOf), capped: page.truncated };
+    return { invoices: page.rows.filter(isOwed).map(openInvoiceOf), capped: page.owedTruncated === true };
   }
 
   /**
@@ -204,7 +273,7 @@ class BankStatementService {
     entries: BankStatementEntryRecord[],
     named: (m: HaulierMatch) => boolean,
   ): Promise<{ matches: Map<string, HaulierMatch>; read: boolean; capped: boolean }> {
-    const out = entries.filter((e) => !e.credit && e.status === "not_incoming");
+    const out = entries.filter((e) => !e.credit && e.status === "not_incoming" && !e.reversal);
     const matches = new Map<string, HaulierMatch>();
     if (!out.length) return { matches, read: true, capped: false };
     const unread = (err: unknown) => {
@@ -221,7 +290,9 @@ class BankStatementService {
     matchAll(answer.documents);
     const ask = out.filter((e) => named(matches.get(e.id)!));
     if (!ask.length) return { matches, read: true, capped: answer.cut };
-    const again = await trucking._internalHaulierBankNamed({ names: namesIn(ask) }).catch(unread);
+    const names = namesIn(ask);
+    if (!names.symbols.length) return { matches, read: true, capped: answer.cut };
+    const again = await trucking._internalHaulierBankNamed({ names }).catch(unread);
     // Not read: whether one of them pays a document a second time is not known - said as Trucking not read, never as no.
     if (!again) return { matches: new Map(), read: false, capped: false };
     const known = new Set(answer.documents.map((d) => d.id));
@@ -231,15 +302,41 @@ class BankStatementService {
     return { matches, read: true, capped: answer.cut || again.cut };
   }
 
+  /** The payments noted in Accounts Receivable around these incoming entries (one may be noted by hand already); none are read without an entry. */
+  private async notedAround(companyId: string, incoming: readonly BankStatementEntryRecord[]): Promise<{ all: NotedPayment[]; byHand: PreparedPayments }> {
+    const days = incoming.map(paidDayOf);
+    const first = minDay(days);
+    const last = maxDay(days);
+    if (!first || !last) return { all: [], byHand: new Map() };
+    const all = await repo.paymentsBetween(companyId, addDays(first, -NOTED_DAYS), addDays(last, NOTED_DAYS));
+    return { all, byHand: prepareHandPayments(all) };
+  }
+
+  /**
+   * Each payment that came back among these, with the payments it may be. The earlier returns of any statement are read
+   * too: one take-back settles one return, and the earliest has it.
+   */
+  private async returnsOf(companyId: string, returns: readonly BankStatementEntryRecord[]): Promise<ReturnType<typeof returnedPaymentsOf>> {
+    const days = returns.map(paidDayOf);
+    const first = minDay(days);
+    const last = maxDay(days);
+    if (!first || !last) return returnedPaymentsOf(returns.map(returnedEntry), []);
+    const from = addDays(first, -RETURN_DAYS);
+    const [others, payments] = await Promise.all([repo.returnsBetween(companyId, from, last), repo.paymentsBetween(companyId, addDays(from, -RETURN_DAYS), last)]);
+    const all = new Map([...others, ...returns].map((e) => [e.id, returnedEntry(e)]));
+    return returnedPaymentsOf([...all.values()], payments);
+  }
+
   // ── Reading a file ──
 
   /**
    * A manager reads a CAMT.053 file. Refused: the same file read before ("This statement was read on … by …"), a
    * file that is not a camt.053.001.02–08 statement or not well-formed, a file of several accounts. Only booked
    * entries are kept; money out is kept for the record only; an entry stored before from another file stays as it
-   * is (decided or not). The file itself is not kept.
+   * is (decided or not). The file itself is not kept. An account that is not the company's own (Settings → Organization)
+   * is asked about the first time: refused with `unknownAccount` until the manager says it is read all the same.
    */
-  async importFile(actor: Actor, input: { fileName: string; contentBase64: string }): Promise<BankStatementDetailResponse> {
+  async importFile(actor: Actor, input: { fileName: string; contentBase64: string; otherAccount?: boolean }): Promise<BankStatementDetailResponse> {
     this.requireManager(actor);
     const fileName = String(input.fileName ?? "").trim();
     if (!fileName) throw APIError.invalidArgument("The file has no name");
@@ -267,10 +364,12 @@ class BankStatementService {
     const entries: CamtEntry[] = bookedEntriesOnce(parsed);
     if (entries.length > MAX_ENTRIES) throw APIError.invalidArgument(`The file holds more than ${MAX_ENTRIES} entries: ask the bank for a shorter period`);
 
+    if (!input.otherAccount) await this.refuseOtherAccount(actor.companyID, accounts[0] ?? "");
+
     const incoming = entries.some((e) => e.credit && !e.reversal);
-    const { invoices } = incoming ? await this.openInvoices(actor) : { invoices: [] };
+    const invoices = prepareInvoices(incoming ? (await this.openInvoices(actor)).invoices : []);
     const by = await userEmailOf(actor.userID);
-    const rows: Omit<NewBankStatementEntryRecord, "statementId">[] = entries.map((e) => {
+    const rows = await inTurns(entries, (e): Omit<NewBankStatementEntryRecord, "statementId"> => {
       const match = e.reversal ? { status: "not_incoming" as const, candidates: [] } : matchEntry({ ...e, day: paidDayOf(e) }, invoices);
       return {
         companyId: actor.companyID,
@@ -280,6 +379,7 @@ class BankStatementService {
         amount: e.amount.toFixed(2),
         currency: e.currency,
         credit: e.credit,
+        reversal: e.reversal,
         variableSymbol: e.variableSymbol,
         constantSymbol: e.constantSymbol,
         specificSymbol: e.specificSymbol,
@@ -328,28 +428,56 @@ class BankStatementService {
     if (earlier) throw APIError.alreadyExists(`This statement was read on ${czDay(businessDay(earlier.createdAt))} by ${earlier.importedBy || "someone"}`);
   }
 
+  /** An account the company does not list, on the first statement of it: the manager says it is read all the same. */
+  private async refuseOtherAccount(companyId: string, account: string): Promise<void> {
+    const profile = await invoiceProfileRepository.getByCompany(companyId);
+    if (ownAccount(account, profile?.bankAccounts ?? []) !== false || (await repo.accountRead(companyId, account))) return;
+    throw APIError.failedPrecondition(`This statement is of the account ${account}, which is not among your company's accounts in Settings → Organization`).withDetails({ unknownAccount: account });
+  }
+
   // ── Reading ──
 
   /** The statements read (managers only: they hold every line of the account, money out too). */
   async list(actor: Actor): Promise<BankStatementListResponse> {
     this.requireReader(actor);
     const statements = await repo.list(actor.companyID);
-    const counts = await repo.statusCounts(
+    const ids = statements.map((s) => s.id);
+    const [counts, unsettled] = await Promise.all([repo.statusCounts(actor.companyID, ids), repo.confirmedWithRest(actor.companyID, ids)]);
+    const now = await repo.takenBackKinds(
       actor.companyID,
-      statements.map((s) => s.id),
+      unsettled.flatMap((e) => e.allocations.map((a) => a.paymentId)),
     );
     // Only the money out of the last HAULIER_LIST_DAYS (by the day the statement matches it on, as its page does), at most
     // HAULIER_LIST_ENTRIES of it: an older statement counts 0 here, its page what waits. Cut short, the list says so.
     const read = await repo.outgoingSince(actor.companyID, addDays(businessDay(new Date()), -HAULIER_LIST_DAYS), HAULIER_LIST_ENTRIES + 1);
     const recentOut = read.slice(0, HAULIER_LIST_ENTRIES);
-    // Only what still waits can turn into a payment made twice: the count is of those.
-    const hauliers = await this.haulierMatches(recentOut, (m) => m.state === "waiting");
-    const waiting = new Map<string, number>();
-    for (const e of recentOut) if (hauliers.matches.get(e.id)?.state === "waiting") waiting.set(e.statementId, (waiting.get(e.statementId) ?? 0) + 1);
+    const hauliers = await this.haulierMatches(recentOut, (m) => m.state !== "noted");
+    const returns = recentOut.filter((e) => e.reversal);
+    const cameBack = await this.returnsOf(actor.companyID, returns);
+    const waiting = new Map<string, Waiting>();
+    const add = (statementId: string, what: keyof Waiting) => {
+      const w = waiting.get(statementId) ?? { ...NOTHING_WAITS };
+      w[what] += 1;
+      waiting.set(statementId, w);
+    };
+    for (const e of recentOut) {
+      const state = hauliers.matches.get(e.id)?.state;
+      if (state === "waiting") add(e.statementId, "hauliersToDecide");
+      else if (state === "from_bank") add(e.statementId, "hauliersTwice");
+    }
+    for (const e of returns) if (!cameBack.get(e.id)?.done) add(e.statementId, "returned");
     const byStatement = new Map<string, StatusCount[]>();
     for (const c of counts) byStatement.set(c.statementId, [...(byStatement.get(c.statementId) ?? []), c]);
+    for (const e of unsettled) {
+      const state = storedEntryState(e, now);
+      if (state.overpaid) add(e.statementId, "overpaid");
+      // A payment of it was taken back: it waits again, as its page says (stored as confirmed or set aside still).
+      if (state.reopened) {
+        byStatement.set(e.statementId, [...(byStatement.get(e.statementId) ?? []), { statementId: e.statementId, status: "proposed", n: 1 }, { statementId: e.statementId, status: e.status, n: -1 }]);
+      }
+    }
     return {
-      statements: statements.map((s) => summaryOf(s, countsOf(byStatement.get(s.id) ?? [], s.entries, waiting.get(s.id) ?? 0))),
+      statements: statements.map((s) => summaryOf(s, countsOf(byStatement.get(s.id) ?? [], s.entries, waiting.get(s.id)))),
       hauliersRead: hauliers.read,
       hauliersCapped: read.length > HAULIER_LIST_ENTRIES || hauliers.capped,
       canAct: this.canAct(actor),
@@ -366,22 +494,46 @@ class BankStatementService {
     const statement = await repo.byId(actor.companyID, statementId);
     if (!statement) throw notThere();
     const entries = await repo.entriesOf(statement);
-    const { takenBack, reversed } = await repo.takenBackKinds(
+    const now = await repo.takenBackKinds(
       actor.companyID,
       entries.flatMap((e) => e.allocations.map((a) => a.paymentId)),
     );
-    const states = new Map(entries.map((e) => [e.id, entryAllocationState({ status: e.status, amount: Number(e.amount), allocations: e.allocations }, takenBack, reversed)]));
-    const open = entries.some((e) => (DECIDABLE.includes(e.status) || states.get(e.id)!.reopened) && e.credit);
-    const [{ invoices, capped }, files, hauliers] = await Promise.all([
-      open ? this.openInvoices(actor) : Promise.resolve({ invoices: [] as OpenInvoice[], capped: false }),
+    const states = new Map(entries.map((e) => [e.id, storedEntryState(e, now)]));
+    const open = entries.filter((e) => (DECIDABLE.includes(e.status) || states.get(e.id)!.reopened) && e.credit);
+    const returns = entries.filter((e) => e.reversal && !e.credit && e.status === "not_incoming");
+    const [{ invoices, capped }, files, hauliers, payments, cameBack] = await Promise.all([
+      open.length ? this.openInvoices(actor) : Promise.resolve({ invoices: [] as OpenInvoice[], capped: false }),
       repo.fileNames(actor.companyID, entries.filter((e) => e.statementId !== statement.id).map((e) => e.statementId)),
       this.haulierMatches(entries, (m) => m.state !== "noted"),
+      this.notedAround(actor.companyID, open),
+      this.returnsOf(actor.companyID, returns),
     ]);
-    const items = entries.map((e) => this.entryItem(e, statement, invoices, files, takenBack, states.get(e.id)!, hauliers.matches.get(e.id) ?? null));
+    const prepared = prepareInvoices(invoices);
+    const byKey = new Map<string, BankStatementEntryRecord[]>();
+    for (const e of entries) byKey.set(keyOnce(e.entryKey), [...(byKey.get(keyOnce(e.entryKey)) ?? []), e]);
+    const items = await inTurns(entries, (e) =>
+      this.entryItem(e, {
+        statement,
+        invoices: prepared,
+        files,
+        now,
+        state: states.get(e.id)!,
+        haulier: hauliers.matches.get(e.id) ?? null,
+        payments,
+        back: cameBack.get(e.id) ?? null,
+        repeats: byKey.get(keyOnce(e.entryKey)) ?? [],
+      }),
+    );
+    const own = items.filter((i) => !i.firstReadIn);
     const ownCounts = countsOf(
-      items.filter((i) => !i.firstReadIn).map((i) => ({ status: i.status, n: 1 })),
+      own.map((i) => ({ status: i.status, n: 1 })),
       statement.entries,
-      items.filter((i) => !i.firstReadIn && i.haulier?.state === "waiting").length,
+      {
+        hauliersToDecide: own.filter((i) => i.haulier?.state === "waiting").length,
+        hauliersTwice: own.filter((i) => i.haulier?.state === "from_bank").length,
+        returned: own.filter((i) => i.returned && !i.returned.done).length,
+        overpaid: own.filter((i) => i.status === "confirmed" && i.unallocated > 0).length,
+      },
     );
     return {
       statement: summaryOf(statement, ownCounts),
@@ -397,20 +549,31 @@ class BankStatementService {
 
   private entryItem(
     e: BankStatementEntryRecord,
-    statement: BankStatementRecord,
-    invoices: OpenInvoice[],
-    files: Map<string, string>,
-    takenBack: ReadonlySet<string>,
-    state: EntryAllocationState,
-    haulier: HaulierMatch | null,
+    around: {
+      statement: BankStatementRecord;
+      invoices: PreparedInvoices;
+      files: Map<string, string>;
+      now: PaymentsNow;
+      state: EntryAllocationState;
+      haulier: HaulierMatch | null;
+      payments: { byHand: PreparedPayments };
+      /** A payment that came back: the payments it may be */
+      back: { payments: NotedPayment[]; done: boolean } | null;
+      /** The statement's entries under this one's reference, itself too */
+      repeats: readonly BankStatementEntryRecord[];
+    },
   ): BankStatementEntryItem {
+    const { statement, invoices, files, now, state, haulier, payments, back, repeats } = around;
     const amount = Number(e.amount);
     const open = DECIDABLE.includes(e.status) || state.reopened;
     // A reopened entry is matched for what is free on it, not its whole amount.
-    const fresh = open ? matchEntry({ ...e, amount: state.reopened ? state.free : amount, day: paidDayOf(e) }, invoices) : null;
+    const toDecide = { ...e, amount: state.reopened ? state.free : amount, day: paidDayOf(e) };
+    const fresh = open ? matchEntry(toDecide, invoices) : null;
     return {
       id: e.id,
       entryKey: e.entryKey,
+      bankReference: bankReferenceOf(e.entryKey),
+      repeated: repeats.length > 1,
       bookingDate: e.bookingDate,
       valueDate: e.valueDate,
       amount,
@@ -428,9 +591,14 @@ class BankStatementService {
       candidates: fresh
         ? fresh.candidates.map(candidateItem)
         : e.candidates.map((c) => candidateItem({ ...c, dueDate: "", version: 0 })),
-      allocations: e.allocations.map((a) => ({ invoiceId: a.invoiceId, number: a.number, amount: Number(a.amount), paymentId: a.paymentId, takenBack: takenBack.has(a.paymentId) })),
+      allocations: e.allocations.map((a) => ({ invoiceId: a.invoiceId, number: a.number, amount: Number(a.amount), paymentId: a.paymentId, takenBack: now.takenBack.has(a.paymentId), refunded: refundedOf(a, now.amounts) })),
+      notedAlready: fresh && e.credit ? [...notedByHand(toDecide, toDecide.amount, payments.byHand).map(notedItem), ...notedFromRepeats(e, repeats, now.takenBack)] : [],
+      bookedTooEarly: fresh && !fresh.candidates.length ? bookedTooEarlyFor(toDecide, invoices) : [],
+      returned: back
+        ? { done: back.done, payments: back.payments.map((p) => ({ invoiceId: p.invoiceId, number: p.number, amount: p.amount, paidOn: p.paidOn, takenBack: p.takenBack === "reversed" })) }
+        : null,
       haulier: haulier ? haulierItem(haulier) : null,
-      unallocated: e.status === "confirmed" ? round2(state.free) : 0,
+      unallocated: e.status === "confirmed" || state.reopened ? round2(state.free) : 0,
       reopened: state.reopened,
       decidedAt: e.decidedAt ? e.decidedAt.toISOString() : null,
       decidedBy: e.decidedBy,
@@ -452,15 +620,11 @@ class BankStatementService {
 
   /** The entry's allocations as they stand now (its payments taken back since, if any; a reversed one frees nothing). */
   private async stateOf(actor: Actor, entry: BankStatementEntryRecord): Promise<EntryAllocationState> {
-    const { takenBack, reversed } = await repo.takenBackKinds(
-      actor.companyID,
-      entry.allocations.map((a) => a.paymentId),
-    );
-    return entryAllocationState({ status: entry.status, amount: Number(entry.amount), allocations: entry.allocations }, takenBack, reversed);
+    return storedEntryState(entry, await repo.takenBackKinds(actor.companyID, entry.allocations.map((a) => a.paymentId)));
   }
 
   private refuseDecided(entry: BankStatementEntryRecord, state?: EntryAllocationState) {
-    if (state?.reopened) return;
+    if (state?.reopened || state?.overpaid) return;
     const problem = decidableProblem({ status: entry.status, decidedBy: entry.decidedBy, decidedOn: entry.decidedAt ? czDay(businessDay(entry.decidedAt)) : null });
     if (problem) throw APIError.failedPrecondition(problem);
   }
@@ -468,17 +632,39 @@ class BankStatementService {
   // ── Deciding ──
 
   /**
+   * The payments noted already that this entry seems to be, for what is put on the invoices now: by hand on the same
+   * days, or from the same entry listed twice (Finance mock test 226, 313, 212).
+   */
+  private async notedAlready(actor: Actor, entry: BankStatementEntryRecord, amount: number, items: readonly { invoiceId: string; amount: number }[]): Promise<BankEntryNotedItem[]> {
+    const day = paidDayOf(entry);
+    if (!day) return [];
+    const once = keyOnce(entry.entryKey);
+    const [{ all, byHand }, repeats] = await Promise.all([
+      this.notedAround(actor.companyID, [entry]),
+      repo.byKeys(actor.companyID, [once, ...Array.from({ length: REPEATS - 1 }, (_, i) => `${once}#${i + 2}`)]),
+    ]);
+    const { takenBack } = await repo.takenBackKinds(
+      actor.companyID,
+      repeats.filter((x) => x.id !== entry.id).flatMap((x) => x.allocations.map((a) => a.paymentId)),
+    );
+    const hand = new Map([...notedByHand({ ...entry, amount, day }, amount, byHand), ...notedOnInvoices({ currency: entry.currency, day }, items, all)].map((p) => [p.id, p]));
+    return [...[...hand.values()].map(notedItem), ...notedFromRepeats(entry, repeats, takenBack)];
+  }
+
+  /**
    * A manager confirms an incoming entry as payments of one or several invoices (amounts in the entry's currency,
    * each at most what is left to pay on its invoice, together at most the entry). The payments are noted by
    * receivableService.noteAllocations (all or nothing, each invoice's version checked, the booking day as the day paid,
-   * the entry's key as the bank reference) in the same transaction as the entry's change, from the entry's version:
-   * a double click or a second manager never notes it twice.
+   * the bank's own reference of the entry) in the same transaction as the entry's change, from the entry's version:
+   * a double click or a second manager never notes it twice. A payment noted already that this one seems to be refuses it
+   * (`notedAlready`) until the manager says it is another payment. A confirmed entry with a part on no invoice (an
+   * overpayment) may be confirmed again for that part.
    */
   async confirm(
     actor: Actor,
     statementId: string,
     entryId: string,
-    input: { version: number; items: { invoiceId: string; receivableVersion: number; amount: number }[] },
+    input: { version: number; items: { invoiceId: string; receivableVersion: number; amount: number }[]; anotherPayment?: boolean },
   ): Promise<BankStatementDetailResponse> {
     this.requireManager(actor);
     const items = (input.items ?? []).map((i) => ({ invoiceId: String(i.invoiceId ?? "").trim(), receivableVersion: Number(i.receivableVersion), amount: Number(i.amount) }));
@@ -488,7 +674,9 @@ class BankStatementService {
     // A payment it noted taken back since: the entry may be confirmed again for what is free on it, as a confirmation
     // of its own (its own idempotency keys), the earlier allocations kept and shown as taken back.
     const state = await this.stateOf(actor, entry);
-    if (entry.status === "confirmed" && !state.reopened && sameAllocations(state.lastRound, items)) return this.detail(actor, statementId);
+    // An overpaid entry seen as it is now is decided further; from the version before, it is the first confirm sent again.
+    const further = state.reopened || (state.overpaid && entry.version === input.version);
+    if (entry.status === "confirmed" && !further && sameAllocations(state.lastRound, items)) return this.detail(actor, statementId);
     this.refuseDecided(entry, state);
     if (!entry.credit) throw APIError.failedPrecondition("This entry is money out of the account: it is not a customer's payment");
     if (entry.version !== input.version) throw changedMeanwhile();
@@ -497,7 +685,7 @@ class BankStatementService {
 
     // The invoices as they are now (the owed ones on the page; one chosen beyond it read on its own).
     const { invoices } = await this.openInvoices(actor);
-    const known = new Map(invoices.map((i) => [i.invoiceId, { number: i.number, leftToPay: i.leftToPay, currency: i.currency, owed: true }]));
+    const known = new Map(invoices.map((i) => [i.invoiceId, { number: i.number, leftToPay: i.leftToPay, currency: i.currency, owed: true, payableFrom: i.payableFrom }]));
     for (const id of new Set(items.map((i) => i.invoiceId))) {
       if (known.has(id)) continue;
       // Only an invoice that isn't there reads as not owed; any other failure says so, never "not owed any more".
@@ -508,11 +696,15 @@ class BankStatementService {
           if (err instanceof APIError && err.code === ErrCode.NotFound) return null;
           throw err;
         });
-      if (row) known.set(id, { number: row.number, leftToPay: row.leftToPay, currency: row.currency, owed: isOwed(row) });
+      if (row) known.set(id, { number: row.number, leftToPay: row.leftToPay, currency: row.currency, owed: isOwed(row), payableFrom: openInvoiceOf(row).payableFrom });
     }
-    const amount = state.reopened ? state.free : Number(entry.amount);
-    const problem = allocationProblem({ amount, currency: entry.currency }, items, known);
+    const amount = further ? state.free : Number(entry.amount);
+    const problem = allocationProblem({ amount, currency: entry.currency, day: paidOn, today: businessDay(new Date()) }, items, known);
     if (problem) throw APIError.failedPrecondition(problem);
+    if (!input.anotherPayment) {
+      const noted = await this.notedAlready(actor, entry, amount, items);
+      if (noted.length) throw APIError.failedPrecondition(notedProblem(noted)).withDetails({ notedAlready: noted });
+    }
 
     const by = await userEmailOf(actor.userID);
     const note = `Bank statement ${statement.fileName}${entry.counterpartyName ? `, ${entry.counterpartyName}` : ""}`;
@@ -526,9 +718,9 @@ class BankStatementService {
         actor,
         {
           paidOn,
-          bankRef: entry.entryKey,
+          bankRef: bankReferenceOf(entry.entryKey),
           note,
-          idempotencyKeyPrefix: bankKeyPrefix(entry.id, state.reopened ? state.nextRound : 1),
+          idempotencyKeyPrefix: bankKeyPrefix(entry.id, further ? state.nextRound : 1),
           currency: entry.currency,
           items: items.map((i) => ({ invoiceId: i.invoiceId, version: i.receivableVersion, amount: round2(i.amount) })),
         },
@@ -540,11 +732,11 @@ class BankStatementService {
         // Never store a confirm whose payments can't be named: everything is rolled back.
         if (!paymentId) throw new Error(`noteAllocations named no payment for invoice ${i.invoiceId}`);
         const line: BankEntryAllocation = { invoiceId: i.invoiceId, number: known.get(i.invoiceId)?.number ?? "", amount: round2(i.amount), paymentId };
-        return state.reopened ? { ...line, round: state.nextRound } : line;
+        return further ? { ...line, round: state.nextRound } : line;
       });
       // The earlier confirmations' allocations stay on the entry (shown as taken back where they were).
-      return state.reopened ? [...entry.allocations, ...made] : made;
-    }, state.reopened);
+      return further ? [...entry.allocations, ...made] : made;
+    }, further);
     if (!row) {
       const { entry: now } = await this.entry(actor, statementId, entryId);
       const nowState = await this.stateOf(actor, now);
@@ -571,15 +763,20 @@ class BankStatementService {
     if (!items.length) throw APIError.invalidArgument("Choose at least one haulier invoice this payment pays");
     if (items.some((i) => !isUuid(i.id) || !Number.isInteger(i.version))) throw APIError.invalidArgument("Open the statement again: an invoice chosen is not there");
     const { statement, entry } = await this.entry(actor, statementId, entryId);
-    if (entry.credit) throw APIError.failedPrecondition("This entry is money in: it paid no haulier");
-    if (entry.status !== "not_incoming") this.refuseDecided(entry);
-    const day = paidDayOf(entry);
-    if (!day) throw APIError.failedPrecondition("This entry has no booking day: note its payment on the haulier invoice by hand");
-    const { noted, reasons } = await trucking._internalHaulierPaidFromBank({
-      entry: { id: entry.id, amount: Number(entry.amount), currency: entry.currency, day, account: entry.counterpartyAccount, text: `Bank statement ${statement.fileName}` },
-      items,
-      reason: String(input.reason ?? "").trim() || undefined,
+    // Under the entry's lock, so its statement is not removed while Trucking notes the payment from it.
+    const answer = await repo.holding(actor.companyID, entry.id, async (now) => {
+      if (now.credit) throw APIError.failedPrecondition("This entry is money in: it paid no haulier");
+      if (now.status !== "not_incoming") this.refuseDecided(now);
+      const day = paidDayOf(now);
+      if (!day) throw APIError.failedPrecondition("This entry has no booking day: note its payment on the haulier invoice by hand");
+      return trucking._internalHaulierPaidFromBank({
+        entry: { id: now.id, amount: Number(now.amount), currency: now.currency, day, account: now.counterpartyAccount, text: `Bank statement ${statement.fileName}` },
+        items,
+        reason: String(input.reason ?? "").trim() || undefined,
+      });
     });
+    if (!answer) throw APIError.notFound("The statement of this entry was removed meanwhile: nothing was noted");
+    const { noted, reasons } = answer.done;
     if (!noted) throw APIError.failedPrecondition(`Before noting the payment: ${reasons.join("; ")}. The money went already: note it with the reason`).withDetails({ payReasons: reasons });
     // Set aside by somebody else at the same moment: Trucking has it as a payment now, so it is not set aside.
     await repo.unignoreOutgoing(actor.companyID, entry.id);
@@ -590,7 +787,7 @@ class BankStatementService {
    * A manager sets an open entry aside with a reason (not a customer's payment, noted otherwise, …); also money out
    * that only looks like a haulier's payment, which then no longer waits.
    */
-  async ignore(actor: Actor, statementId: string, entryId: string, input: { version: number; reason: string }): Promise<BankStatementDetailResponse> {
+  async ignore(actor: Actor, statementId: string, entryId: string, input: { version: number; reason: string; free?: number }): Promise<BankStatementDetailResponse> {
     assertMaxChars(input.reason, 1000, "The reason");
     this.requireManager(actor);
     const reason = String(input.reason ?? "").trim();
@@ -601,10 +798,12 @@ class BankStatementService {
     const out = !entry.credit && entry.status === "not_incoming";
     if (!out) this.refuseDecided(entry, state);
     if (entry.version !== input.version) throw changedMeanwhile();
+    // A payment of it was taken back since the manager looked: more would be set aside than he saw.
+    if (!out && input.free !== undefined && round2(input.free) !== (state.reopened || state.overpaid ? state.free : Number(entry.amount))) throw changedMeanwhile();
     if (out) await this.refuseNotedOnHauliers(entry);
     const by = await userEmailOf(actor.userID);
     const decision = { userId: actor.userID, by, reason: reason.slice(0, 1000) };
-    const row = out ? await repo.ignoreOutgoing(actor.companyID, entry.id, input.version, decision) : await repo.ignore(actor.companyID, entry.id, input.version, decision, state.reopened);
+    const row = out ? await repo.ignoreOutgoing(actor.companyID, entry.id, input.version, decision) : await repo.ignore(actor.companyID, entry.id, input.version, decision, state.reopened || state.overpaid);
     if (!row) {
       const { entry: now } = await this.entry(actor, statementId, entryId);
       this.refuseDecided(now, await this.stateOf(actor, now));
@@ -618,6 +817,44 @@ class BankStatementService {
       });
     }
     return this.detail(actor, statementId);
+  }
+
+  /** An entry set aside by mistake waits again: money out as it was, money in to be decided, or confirmed as far as payments of it stand. */
+  async reopen(actor: Actor, statementId: string, entryId: string, input: { version: number }): Promise<BankStatementDetailResponse> {
+    this.requireManager(actor);
+    const { entry } = await this.entry(actor, statementId, entryId);
+    if (entry.status !== "ignored") throw APIError.failedPrecondition("This entry is not set aside: open the statement again to see how it is now");
+    if (entry.version !== input.version) throw changedMeanwhile();
+    const status = !entry.credit ? "not_incoming" : entry.allocations.length ? "confirmed" : entry.candidates.length ? "proposed" : "no_match";
+    if (!(await repo.reopen(actor.companyID, entry.id, input.version, status))) throw changedMeanwhile();
+    return this.detail(actor, statementId);
+  }
+
+  /**
+   * A statement read by mistake (another account, a test file) is taken off with its entries, and its file may be read
+   * again. Refused while a payment noted from one of its entries stands - on a customer's invoice or on a haulier's in
+   * Trucking - and while a later statement shows entries this one read first.
+   */
+  async remove(actor: Actor, statementId: string): Promise<BankStatementRemoveResponse> {
+    this.requireManager(actor);
+    if (!isUuid(statementId)) throw notThere();
+    const statement = await repo.byId(actor.companyID, statementId);
+    if (!statement) throw notThere();
+    const later = await repo.leaningOn(statement);
+    if (later) throw APIError.failedPrecondition(`${later.fileName} shows entries that were read from this file first: remove ${later.fileName} before this one`);
+    const by = await userEmailOf(actor.userID);
+    const removed = await repo.remove(actor.companyID, statement.id, { userId: actor.userID, by }, async (entries) => {
+      const allocations = entries.flatMap((e) => e.allocations);
+      const { takenBack } = await repo.takenBackKinds(actor.companyID, allocations.map((a) => a.paymentId));
+      const standing = [...new Set(allocations.filter((a) => !takenBack.has(a.paymentId)).map((a) => a.number))];
+      if (standing.length) throw APIError.failedPrecondition(`Payments noted from this statement stand on ${listed(standing)}: take them back on the invoices first`);
+      const { matches, read } = await this.haulierMatches(entries, () => false);
+      if (!read) throw APIError.unavailable("Trucking could not be read just now, so whether this statement paid a haulier is not known: try again in a moment");
+      const paid = [...new Set([...matches.values()].flatMap((m) => m.noted.map((d) => d.invoiceNumber)))];
+      if (paid.length) throw APIError.failedPrecondition(`Payments noted from this statement stand on the haulier invoices ${listed(paid)}: take them back in Trucking first`);
+    });
+    if (!removed) throw notThere();
+    return { fileName: removed.fileName };
   }
 
   /**

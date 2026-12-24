@@ -9,6 +9,7 @@ import type { ColumnsType } from "antd/es/table";
 import { DownloadOutlined } from "@ant-design/icons";
 import { BackLink } from "@/components/BackLink";
 import { DataTable } from "@/components/DataTable";
+import { StaleNotice } from "@/components/finance/StaleNotice";
 import { KPI_GRID_CLASS, KpiTile } from "@/components/KpiTile";
 import { Pill } from "@/components/Pill";
 import { useReceivablesAsAt, type ReceivableAsAtRow } from "@/hooks/useReceivableTools";
@@ -16,10 +17,11 @@ import { arInvoiceHref } from "@/lib/accountsReceivable";
 import { apiErrorMessage } from "@/lib/api";
 import { downloadCsv } from "@/lib/csv";
 import { businessToday, formatDate, SHORT_DATE_FORMATS } from "@/lib/date";
+import { staleSince } from "@/lib/staleSince";
 import { replaceSearchParams } from "@/lib/urlParams";
 import { BTN, CARD, EMPTY, HINT, LABEL_TEXT, LINK, PAGE_TITLE, REF } from "@/styles/ui";
 import { amountText } from "../../_lib/receivables";
-import { CZK_TOTAL_LABEL, defaultMonthEndDay, monthEndCsv, monthEndDayOf, monthEndFileName, TAKEN_BACK_RULE, typedDayProblem } from "../_lib/monthEnd";
+import { CZK_TOTAL_LABEL, defaultMonthEndDay, monthEndCsv, monthEndDayOf, monthEndFileName, TAKEN_BACK_RULE, refundsText, typedDayProblem } from "../_lib/monthEnd";
 
 // Finance → Accounts Receivable → Month-end (step 7): what customers owed at the end of a day - every invoice issued
 // on or before it, not cancelled, with something left to pay then. Per invoice in its own currency and in CZK at the
@@ -27,6 +29,7 @@ import { CZK_TOTAL_LABEL, defaultMonthEndDay, monthEndCsv, monthEndDayOf, monthE
 
 const none = <span className={EMPTY}>—</span>;
 const money = (v: number, currency: string, strong = false) => <span className={`tabular-nums whitespace-nowrap ${strong ? "font-semibold text-slate-900" : ""}`}>{amountText(v, currency)}</span>;
+const countOf = (n: number) => `${n} ${n === 1 ? "invoice" : "invoices"}`;
 const cmp = (a: string, b: string) => a.localeCompare(b);
 
 const CARRIED_TIP = "A payment carried over from the customer's list counts here: it was paid before Accounts Receivable, on a day not known, so it counts on every day";
@@ -122,7 +125,7 @@ export function MonthEndView() {
 
   const exportCsv = () => {
     if (!data) return;
-    downloadCsv(monthEndFileName(data.day), monthEndCsv(data.day, data.rows, data.totals, data.totalCzk));
+    downloadCsv(monthEndFileName(data.day), monthEndCsv(data.day, data.rows, data.totals, data.totalCzk, data.refunds));
   };
 
   return (
@@ -159,7 +162,7 @@ export function MonthEndView() {
             <button type="button" onClick={() => setDay(defaultMonthEndDay(today))} className={BTN} disabled={day === defaultMonthEndDay(today)}>
               Last month-end
             </button>
-            <Tooltip title={data ? `Export the ${data.rows.length} invoices with the totals as CSV` : undefined}>
+            <Tooltip title={data ? `Export the ${countOf(data.rows.length)} with the totals as CSV` : undefined}>
               <button type="button" onClick={exportCsv} disabled={!data || query.isFetching} className={BTN}>
                 <DownloadOutlined />
                 Export
@@ -174,7 +177,7 @@ export function MonthEndView() {
               key={t?.currency ?? "none"}
               label={t ? `Owed · ${t.currency} · with VAT` : "Owed · with VAT"}
               value={!data ? "—" : t ? amountText(t.amount, t.currency) : "0"}
-              hint={t ? `${data?.rows.filter((r) => r.currency === t.currency).length ?? 0} invoices, in ${t.currency} as invoiced` : undefined}
+              hint={t ? `${countOf(data?.rows.filter((r) => r.currency === t.currency).length ?? 0)}, in ${t.currency} as invoiced` : undefined}
             />
           ))}
           <KpiTile wrapLabel label="Owed in CZK" value={data ? amountText(data.totalCzk, "CZK") : "—"} hint={CZK_TOTAL_LABEL} />
@@ -190,6 +193,27 @@ export function MonthEndView() {
         </div>
 
         {failed && <Alert type="error" showIcon message={`Could not load the month-end: ${apiErrorMessage(query.error)}`} />}
+        <StaleNotice since={staleSince(query)} onRetry={() => void query.refetch()} retrying={query.isFetching} />
+        {!!data?.refunds?.length && (
+          <Alert
+            type="info"
+            showIcon
+            message={refundsText(data.day, data.refunds)}
+            description={
+              <ul className="m-0 pl-4">
+                {data.refunds.map((x) => (
+                  <li key={x.invoiceId}>
+                    <Link href={arInvoiceHref(x.invoiceId)} className={`${REF} ${LINK}`}>
+                      {x.number || "Invoice"}
+                    </Link>{" "}
+                    {x.customer} · {money(x.amount, x.currency)}
+                    {x.currency !== "CZK" && <> ({money(x.amountCzk, "CZK")})</>}
+                  </li>
+                ))}
+              </ul>
+            }
+          />
+        )}
         {!!data?.unchecked && (
           <Alert
             type="warning"

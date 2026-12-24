@@ -116,7 +116,7 @@ function ChargeRow({
   canAdd: boolean;
   adding: boolean;
   busy: boolean;
-  accept: (req: ChargeAcceptRequest) => Promise<unknown>;
+  accept: (req: ChargeAcceptRequest) => Promise<{ created: boolean }>;
   dismiss: (req: ChargeDismissRequest) => Promise<unknown>;
 }) {
   const messageApi = useMessages();
@@ -145,10 +145,13 @@ function ChargeRow({
   const onProposeAgain = () => dismiss({ movementId: position.movementId, key: c.key, again: true }).catch((e) => messageApi.error(`Not saved: ${apiErrorMessage(e)}`));
   // Days set aside before, and the cargo stayed on (review B-M3): "Add" bills only the days since; every day is the second choice.
   const before = c.setAsideBefore ?? null;
-  const onAdd = async (allDays = false) => {
+  // On an invoice, and the cargo stayed on (fault 95): that line can't be changed, the days since get their own.
+  const moreDays = c.moreDaysToAdd ?? 0;
+  const onAdd = async (days: { allDays?: true; moreDays?: true } = {}) => {
     try {
-      await accept({ movementId: position.movementId, key: c.key, ...(untariffed ? { unitPriceCzk: price ?? undefined } : {}), ...(allDays ? { allDays: true } : {}) });
-      messageApi.success(`${c.label}: added to the job’s Selling`);
+      const { created } = await accept({ movementId: position.movementId, key: c.key, ...(untariffed ? { unitPriceCzk: price ?? undefined } : {}), ...days });
+      if (created) messageApi.success(`${c.label}: added to the job’s Selling`);
+      else messageApi.info(`${c.label}: was on the job’s Selling already — nothing was added`);
     } catch (e) {
       messageApi.error(`Not added: ${apiErrorMessage(e)}`);
     }
@@ -210,8 +213,18 @@ function ChargeRow({
           {tariffNow !== null && c.differsByCzk !== null && (
             <div className="text-[12px] font-medium text-amber-700">
               The tariff says {czk(tariffNow)} now ({c.differsByCzk > 0 ? "+" : "−"}
-              {czk(Math.abs(c.differsByCzk))}) — change the line on Costs Breakdown
+              {czk(Math.abs(c.differsByCzk))}) —{" "}
+              {!c.accepted.invoiced
+                ? "change the line on Costs Breakdown"
+                : moreDays
+                  ? "the line is on an invoice: add the days since as a line of their own"
+                  : "the line is on an invoice: credit it, or bill the difference on a new line on Costs Breakdown"}
             </div>
+          )}
+          {moreDays > 0 && (
+            <Button size="small" type="primary" className="mt-1" onClick={() => onAdd({ moreDays: true })} loading={adding} disabled={!canAdd || (busy && !adding)}>
+              Add {moreDays} day{moreDays === 1 ? "" : "s"} more
+            </Button>
           )}
         </div>
       ) : (
@@ -232,7 +245,7 @@ function ChargeRow({
             {before ? `Add ${before.moreDays} day${before.moreDays === 1 ? "" : "s"} more` : "Add to Selling"}
           </Button>
           {before && (
-            <Button size="small" onClick={() => onAdd(true)} disabled={!canAdd || busy}>
+            <Button size="small" onClick={() => onAdd({ allDays: true })} disabled={!canAdd || busy}>
               Add all {c.qty} days
             </Button>
           )}

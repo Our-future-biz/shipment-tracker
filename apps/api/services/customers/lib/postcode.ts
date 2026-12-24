@@ -12,5 +12,11 @@ export const normalisePostcode = (country: string, postcode: string): string | n
   return trimmed ? trimmed : null;
 };
 
-/** ISO 3166-1 alpha-2 in upper case; "cz " → "CZ". */
-export const normaliseCountry = (country: string): string => country.trim().toUpperCase();
+/**
+ * ISO 3166-1 alpha-2 in upper case; "cz " → "CZ". Greece written EL, as in its VAT numbers, is GR: as EL it read as a
+ * country outside the EU, and its customers were invoiced without the reverse charge.
+ */
+export const normaliseCountry = (country: string): string => {
+  const c = country.trim().toUpperCase();
+  return c === "EL" ? "GR" : c;
+};

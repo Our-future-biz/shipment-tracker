@@ -1,5 +1,6 @@
 import type { interfaces } from "@/lib/api/client";
 import { isDangerousShipment } from "@/lib/cargo";
+import { formatDate } from "@/lib/date";
 import { isDeliveryDated } from "@/lib/deliveryDated";
 import { documentTypeLabel, requiredDocumentTypes } from "@/lib/documentTypes";
 import { freightKindOf, getTasksForDirection } from "../[jobNumber]/_components/taskDefinitions";
@@ -17,6 +18,12 @@ export const BILLING_HINT = "Releases the job to Invoicing → To bill";
 /** Is this status "Billing" (stored with its direction, "Billing [EXP]")? */
 export const isBillingStatus = (status: string | null | undefined): boolean => /^Billing \[(IMP|EXP|DOM)\]$/.test((status ?? "").trim());
 
+/** The hint on the "Billed" option: the server refuses it by hand on a job without an open invoice (owner's decision of 23 Dec 2026). */
+export const BILLED_HINT = "Sets itself once all charges are invoiced; by hand only with an open invoice";
+
+/** The line under a status in its list; "" for one that needs none. */
+export const statusHint = (status: string): string => (isBillingStatus(status) ? BILLING_HINT : /^Billed \[/.test(status) ? BILLED_HINT : "");
+
 /** Whether this edit releases a job that was not released: the warning is then shown before anything is saved. */
 export function asksBillingRelease(fieldKey: string, value: string, statusBefore: string | null | undefined): boolean {
   return fieldKey === "status" && isBillingStatus(value) && !isBillingStatus(statusBefore);
@@ -30,6 +37,7 @@ type ReleaseShipment = Pick<
   | "actualDeparture"
   | "actualArrival"
   | "actualDeliveryDate"
+  | "plannedDeliveryDate"
   | "houseBolNumber"
   | "masterBolNumber"
   | "documentTypes"
@@ -59,7 +67,13 @@ const BILLED_TASKS = new Set(["imp_billed", "exp_billed"]);
 
 /** The tax date the invoice goes by (its DUZP): the delivery of a Domestic or Road Department job, an export's ATD, else the ATA. */
 function taxDateGap(s: ReleaseShipment): string | null {
-  if (isDeliveryDated(s)) return blank(s.actualDeliveryDate) ? "No delivery date (the invoice's tax date)" : null;
+  // An invoice takes the planned delivery while the goods are not delivered yet (fault 308).
+  if (isDeliveryDated(s)) {
+    if (!blank(s.actualDeliveryDate)) return null;
+    return blank(s.plannedDeliveryDate)
+      ? "No delivery date (the invoice's tax date): record Delivered on the Tracking tab"
+      : `Not delivered yet: the invoice's tax date is the planned delivery, ${formatDate(s.plannedDeliveryDate)}`;
+  }
   if ((s.tradeDirection ?? "").trim().toLowerCase() === "export") return blank(s.actualDeparture) ? "No ATD (the invoice's tax date)" : null;
   return blank(s.actualArrival) ? "No ATA (the invoice's tax date)" : null;
 }

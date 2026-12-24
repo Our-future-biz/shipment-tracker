@@ -14,6 +14,8 @@ vi.mock("../../../../lib/superadminNames", () => ({ withSuperadminNames: async (
 vi.mock("../../../../lib/userNames", () => ({ userNames: async () => new Map() }));
 vi.mock("../../lib/contentToken", () => ({ attachmentContentUrl: () => "/file", companyOfContentToken: () => "c1" }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: shipments }));
+const supplierInvoiceOf = vi.hoisted(() => vi.fn());
+vi.mock("~encore/clients", () => ({ invoicing: { _internalSupplierInvoiceOfDocument: supplierInvoiceOf } }));
 
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { attachmentService } from "../../services/attachment.service";
@@ -48,12 +50,25 @@ const gone = () => APIError.notFound("Shipment not found");
 beforeEach(() => {
   vi.resetAllMocks();
   shipments.isLive.mockResolvedValue(true);
+  supplierInvoiceOf.mockResolvedValue({ invoice: null });
   repo.getForShipment.mockResolvedValue(row());
   repo.createForCompany.mockImplementation(async (_companyId, values) => row(values));
   repo.updateReview.mockImplementation(async (_id, _s, _c, data) => row(data));
   bucket.upload.mockResolvedValue(undefined);
   bucket.remove.mockResolvedValue(undefined);
   bucket.download.mockResolvedValue(Buffer.from("ABCD"));
+});
+
+describe("deleting the document of a supplier invoice (fault 132)", () => {
+  it("is refused once the invoice is approved or paid: the file would go for good", async () => {
+    for (const paid of [false, true]) {
+      supplierInvoiceOf.mockResolvedValue({ invoice: { invoiceNumber: "FV-7", paid } });
+      await expect(attachmentService.delete(SHIPMENT, DOC, "c1")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/supplier invoice FV-7/) });
+    }
+    expect(supplierInvoiceOf).toHaveBeenCalledWith({ attachmentId: DOC });
+    expect(repo.softDeleteForCompany).not.toHaveBeenCalled();
+    expect(bucket.remove).not.toHaveBeenCalled();
+  });
 });
 
 describe("adding a document", () => {

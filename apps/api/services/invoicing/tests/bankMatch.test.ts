@@ -1,14 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
   allocationProblem,
+  bankReferenceOf,
   decidableProblem,
   ignoreProblem,
   invoiceNumberIn,
   matchEntry,
+  notedByHand,
+  prepareHandPayments,
+  prepareInvoices,
+  entryAllocationState,
+  returnedPaymentsOf,
   sameSymbol,
   storedCandidate,
   waitingPaymentsOf,
   waitingPaymentText,
+  type NotedPayment,
   type OpenBankEntry,
   type OpenInvoice,
   type WaitingInvoice,
@@ -129,7 +136,7 @@ describe("allocationProblem", () => {
 
   it("refuses what would note money that did not come or is not owed", () => {
     expect(allocationProblem(e, [], invoices)).toBe("Choose at least one invoice this payment pays");
-    expect(allocationProblem({ amount: 1200, currency: "CZK" }, [{ invoiceId: "a", amount: 1000 }, { invoiceId: "b", amount: 200.01 }], invoices)).toBe("Together more than the payment (1200.00 CZK)");
+    expect(allocationProblem({ amount: 1200, currency: "CZK" }, [{ invoiceId: "a", amount: 1000 }, { invoiceId: "b", amount: 200.01 }], invoices)).toBe("Together more than the payment (1,200.00 CZK)");
     expect(allocationProblem(e, [{ invoiceId: "b", amount: 500.01 }], invoices)).toBe("More than is left to pay on INV-B (500.00 CZK)");
     expect(allocationProblem(e, [{ invoiceId: "e", amount: 10 }], invoices)).toBe("INV-E is in EUR, the payment in CZK");
     expect(allocationProblem(e, [{ invoiceId: "p", amount: 10 }], invoices)).toBe("INV-P is not owed any more: open the statement again");
@@ -211,10 +218,132 @@ describe("waitingPaymentsOf (mock test council X5)", () => {
 
   it("says it in the drawer's words", () => {
     expect(waitingPaymentText({ statementId: "st-1", fileName: "vypis-1.xml", bookingDate: "2026-11-17", amount: 1210, currency: "CZK" })).toBe(
-      "A payment that may be for this invoice is waiting on bank statement vypis-1.xml (booked 17.11.2026, 1210.00 CZK): a manager confirms it there",
+      "A payment that may be for this invoice is waiting on bank statement vypis-1.xml (booked 17.11.2026, 1,210.00 CZK): a manager confirms it there",
     );
     expect(waitingPaymentText({ statementId: "st-1", fileName: "", bookingDate: null, amount: 5, currency: "EUR" })).toBe(
       "A payment that may be for this invoice is waiting on bank statement (no name) (5.00 EUR): a manager confirms it there",
     );
+  });
+});
+
+describe("prepareInvoices (Finance mock test N1)", () => {
+  it("finds exactly what looking at every invoice finds", () => {
+    let seed = 7;
+    const rnd = (n: number) => (seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) % n;
+    const invoices = Array.from({ length: 300 }, (_, i) =>
+      inv({ invoiceId: `i-${i}`, number: `INV2026CZ${String(rnd(90)).padStart(8, "0")}-00${1 + rnd(3)}`, jobNumber: `CZ${String(rnd(90)).padStart(8, "0")}`, leftToPay: rnd(4) * 100, currency: rnd(5) ? "CZK" : "EUR", dueDate: `2026-11-${10 + rnd(20)}` }),
+    );
+    const ready = prepareInvoices(invoices);
+    for (let i = 0; i < 400; i++) {
+      const n = String(rnd(95)).padStart(8, "0");
+      const e = entry({
+        amount: rnd(5) * 100,
+        currency: rnd(6) ? "CZK" : "EUR",
+        variableSymbol: rnd(2) ? String(Number(n)) : "",
+        message: rnd(2) ? `platba 2026CZ${String(rnd(95)).padStart(8, "0")}-00${1 + rnd(3)} dekujeme` : "",
+        endToEndId: rnd(3) ? "" : `inv 2026 cz ${n} 001`,
+      });
+      expect(matchEntry(e, ready)).toEqual(matchEntry(e, invoices));
+    }
+  });
+
+  it("a year's statement against thousands of invoices takes a moment", () => {
+    const invoices = Array.from({ length: 5000 }, (_, i) => inv({ invoiceId: `i-${i}`, number: `INV2026CZ${String(i).padStart(8, "0")}-001`, jobNumber: `CZ${String(i).padStart(8, "0")}` }));
+    const ready = prepareInvoices(invoices);
+    const from = performance.now();
+    for (let i = 0; i < 10_000; i++) matchEntry(entry({ variableSymbol: String(i), message: `Faktura 2026CZ${String(i).padStart(8, "0")}-001 prevod na ucet dodavatele za dopravu` }), ready);
+    expect(performance.now() - from).toBeLessThan(5000);
+  });
+});
+
+describe("matchEntry: an entry of nothing (216)", () => {
+  it("is nothing to decide", () => {
+    expect(matchEntry(entry({ amount: 0, variableSymbol: "31" }), [inv()])).toEqual({ status: "not_incoming", candidates: [] });
+  });
+});
+
+describe("bankReferenceOf (214)", () => {
+  it("is the bank's own reference, never the account, a hash or a repeat's number", () => {
+    expect(bankReferenceOf("CZ65|20261117-1")).toBe("20261117-1");
+    expect(bankReferenceOf("CZ65|20261117-1#2")).toBe("20261117-1");
+    expect(bankReferenceOf("CZ65|tx:T-9")).toBe("T-9");
+    expect(bankReferenceOf("CZ65|BATCH|3")).toBe("BATCH / 3");
+    expect(bankReferenceOf("CZ65|h:0f0f")).toBe("");
+  });
+});
+
+describe("payments noted already (226, 313, 222)", () => {
+  const paid = (over: Partial<NotedPayment> = {}): NotedPayment => ({ id: "p1", invoiceId: "i-31a", number: "INV2026CZ00000031-001", jobNumber: "CZ00000031", amount: 1210, currency: "CZK", paidOn: "2026-11-16", by: "", idempotencyKey: null, takenBack: null, reversedOn: null, ...over });
+  const found = (payments: NotedPayment[], over: Parameters<typeof entry>[0] = {}, amount = 1210) => notedByHand(entry({ day: "2026-11-17", variableSymbol: "31", ...over }), amount, prepareHandPayments(payments)).map((p) => p.id);
+
+  it("one of the same amount, near the day, on an invoice the entry names", () => {
+    expect(found([paid()])).toEqual(["p1"]);
+    expect(found([paid()], { variableSymbol: "" })).toEqual([]);
+    expect(found([paid({ paidOn: "2026-11-06" })])).toEqual([]);
+    expect(found([paid({ currency: "EUR" })])).toEqual([]);
+    expect(found([paid({ takenBack: "reversed" })])).toEqual([]);
+  });
+
+  it("one payment noted over several invoices at once counts together", () => {
+    const batch = [paid({ amount: 1000, idempotencyKey: "batch:b1:i-31a" }), paid({ id: "p2", invoiceId: "i-32", jobNumber: "CZ00000032", number: "INV2026CZ00000032-001", amount: 210, idempotencyKey: "batch:b1:i-32" })];
+    expect(found(batch)).toEqual(["p1", "p2"]);
+  });
+
+  it("a payment that came back: the named one, done once taken back as reversed about that day", () => {
+    const back = { id: "r1", amount: 1210, currency: "CZK", variableSymbol: "31", endToEndId: "", message: "", day: "2026-11-20" };
+    const other = paid({ id: "p9", jobNumber: "CZ00000099", number: "INV2026CZ00000099-001" });
+    const of = (e: typeof back, payments: NotedPayment[]) => returnedPaymentsOf([e], payments).get(e.id)!;
+    expect(of(back, [paid(), other])).toEqual({ payments: [paid()], done: false });
+    expect(of(back, [paid({ takenBack: "reversed", reversedOn: "2026-11-20" }), other]).done).toBe(true);
+    expect(of(back, [paid({ takenBack: "reversed", reversedOn: "2026-11-10" })]).done).toBe(false);
+    // Naming nothing, one of two of the amount taken back says nothing sure.
+    expect(of({ ...back, variableSymbol: "" }, [paid({ takenBack: "reversed", reversedOn: "2026-11-20" }), other]).done).toBe(false);
+  });
+});
+
+describe("a payment that came back twice (222)", () => {
+  const paid = (over: Partial<NotedPayment> = {}): NotedPayment => ({ id: "p1", invoiceId: "i-31a", number: "INV2026CZ00000031-001", jobNumber: "CZ00000031", amount: 1210, currency: "CZK", paidOn: "2026-11-16", by: "", idempotencyKey: null, takenBack: null, reversedOn: null, ...over });
+  const back = (id: string, day: string) => ({ id, day, amount: 1210, currency: "CZK", variableSymbol: "31", endToEndId: "", message: "" });
+  const first = paid({ takenBack: "reversed", reversedOn: "2026-11-20" });
+  const done = (payments: NotedPayment[]) => {
+    const out = returnedPaymentsOf([back("r2", "2026-11-22"), back("r1", "2026-11-20")], payments);
+    return [out.get("r1")!.done, out.get("r2")!.done];
+  };
+  it("one take-back settles one return: the second waits until its own payment is taken back", () => {
+    expect(done([first, paid({ id: "p2", paidOn: "2026-11-21" })])).toEqual([true, false]);
+    expect(done([first, paid({ id: "p2", paidOn: "2026-11-21", takenBack: "reversed", reversedOn: "2026-11-22" })])).toEqual([true, true]);
+  });
+});
+
+describe("what waits on an entry decided before (219, 221, 227)", () => {
+  const line = (amount: number, paymentId: string) => ({ invoiceId: "i-1", number: "INV-1", amount, paymentId });
+  const aside = { status: "ignored" as const, amount: 13000, allocations: [line(12100, "p")], decidedAt: new Date("2026-11-20T10:00:00Z") };
+  const at = (iso: string) => ({ takenBackAt: new Map([["p", new Date(iso)]]) });
+
+  it("its rest set aside, then its payment taken back by mistake: it waits again, for all that is free", () => {
+    expect(entryAllocationState(aside, new Set(["p"]), new Set(), at("2026-11-21T10:00:00Z"))).toMatchObject({ reopened: true, free: 13000, nextRound: 2 });
+  });
+  it("taken back before it was set aside, reversed, or still paid: it stays set aside", () => {
+    expect(entryAllocationState(aside, new Set(["p"]), new Set(), at("2026-11-19T10:00:00Z")).reopened).toBe(false);
+    expect(entryAllocationState(aside, new Set(["p"]), new Set(["p"]), at("2026-11-21T10:00:00Z")).reopened).toBe(false);
+    expect(entryAllocationState(aside, new Set()).reopened).toBe(false);
+  });
+  it("a part refund went back whatever becomes of the rest", () => {
+    const entry = { status: "confirmed" as const, amount: 12100, allocations: [line(12100, "p")] };
+    const amounts = new Map([["p", 10000]]);
+    // Refunded in part, the rest still paid: nothing is free.
+    expect(entryAllocationState(entry, new Set(), new Set(), { amounts })).toMatchObject({ live: 10000, free: 0, reopened: false, overpaid: false });
+    expect(entryAllocationState(entry, new Set(["p"]), new Set(), { amounts })).toMatchObject({ live: 0, free: 10000, reopened: true });
+    expect(entryAllocationState(entry, new Set(["p"]), new Set(["p"]), { amounts })).toMatchObject({ free: 0, reopened: false });
+  });
+});
+
+describe("allocationProblem: the days (215, 217)", () => {
+  const known = new Map([["i-1", { number: "INV-1", leftToPay: 5000, currency: "CZK", owed: true, payableFrom: "2026-11-20" }]]);
+  const e = { amount: 1000, currency: "CZK", today: "2026-11-25" };
+  it("booked after today or before the invoice could be paid is refused with what to do", () => {
+    expect(allocationProblem({ ...e, day: "2026-11-26" }, [{ invoiceId: "i-1", amount: 10 }], known)).toBe("The bank booked this on 26.11.2026, after today: confirm it on that day");
+    expect(allocationProblem({ ...e, day: "2026-11-19" }, [{ invoiceId: "i-1", amount: 10 }], known)).toMatch(/^This was booked on 19\.11\.2026, before INV-1 could be paid \(20\.11\.2026\)/);
+    expect(allocationProblem({ ...e, day: "2026-11-20" }, [{ invoiceId: "i-1", amount: 10 }], known)).toBeNull();
   });
 });

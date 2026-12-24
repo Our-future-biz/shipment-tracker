@@ -78,6 +78,16 @@ describe("a supplier's cost line in What we owe", () => {
     expect(line({ estAmount: "10", realAmount: "12", realCurrency: "CZK" })).toMatchObject({ amount: 12, currency: "CZK" });
   });
 
+  it("takes the due day of its supplier invoice, as Accounts Payable does, and none for a credit note (faults 156, 310, 312)", () => {
+    const owed = { received: true, receivedAt: new Date("2026-10-01T08:00:00Z"), realAmount: "5" };
+    const on = (over: object) => ({ ...owed, invoice: { kind: "invoice", dueDate: null, receivedAt: new Date("2026-09-20T08:00:00Z"), ...over } });
+    expect(line(on({ dueDate: "2026-12-15" }))).toMatchObject({ dueOn: "2026-12-15", overdueDays: 0 });
+    // None on the document: the day the invoice was received, not the line, and the terms.
+    expect(line(on({}))).toMatchObject({ dueOn: "2026-10-20" });
+    expect(line(on({ kind: "credit_note", dueDate: "2026-10-01" }))).toMatchObject({ dueOn: "", overdueDays: 0, creditNote: true });
+    expect(line({ ...owed, invoice: null })).toMatchObject({ dueOn: "2026-10-31" });
+  });
+
   it("shows nothing for an expected line with no amount, one on a cancelled job, or one whose job is gone", () => {
     expect(line({})).toBeNull();
     expect(line({ estAmount: "0" })).toBeNull();
@@ -89,7 +99,7 @@ describe("a supplier's cost line in What we owe", () => {
 });
 
 const received = (over: Partial<ReceivedTotalsRow> = {}): ReceivedTotalsRow => ({
-  currency: "EUR", owed: "0", overdue: "0", untracked: "0", owedLines: 0, withoutAmount: 0, untrackedLines: 0, withAmount: 1, ...over,
+  currency: "EUR", owed: "0", overdue: "0", untracked: "0", owedLines: 0, dueUnknown: 0, creditLines: 0, withoutAmount: 0, untrackedLines: 0, withAmount: 1, ...over,
 });
 
 describe("the totals of What we owe", () => {
@@ -113,7 +123,6 @@ describe("the totals of What we owe", () => {
         { shipmentId: "gone", currency: "PLN", amount: "5.00", lines: 1 },
       ],
       jobs,
-      30,
     );
     expect(res.totals).toEqual([
       { currency: "CZK", owed: 1000, overdue: 0, expected: 0, untracked: 0 },
@@ -122,8 +131,14 @@ describe("the totals of What we owe", () => {
     expect(res.counts).toEqual({ owed: 6, expected: 2, untracked: 1, withoutAmount: 3, dueUnknown: 0 });
   });
 
-  it("know no owed line's due day without payment days", () => {
-    expect(supplierCostTotals([received({ owed: "5", owedLines: 4 })], [], jobs, null).counts).toMatchObject({ owed: 4, dueUnknown: 4 });
+  it("count the owed lines with no known due day as the database does", () => {
+    expect(supplierCostTotals([received({ owed: "5", owedLines: 4, dueUnknown: 3 })], [], jobs).counts).toMatchObject({ owed: 4, dueUnknown: 3 });
+  });
+
+  it("are never more overdue than owed once a credit note, which is never due, is among the lines (fault 312)", () => {
+    expect(supplierCostTotals([received({ owed: "60.00", overdue: "100.00", owedLines: 2, creditLines: 1 })], [], jobs).totals[0]).toMatchObject({ owed: 60, overdue: 60 });
+    // A minus on an invoice nobody marked a credit note lowers what is owed just the same.
+    expect(supplierCostTotals([received({ owed: "750.00", overdue: "1000.00", owedLines: 2 })], [], jobs).totals[0]).toMatchObject({ owed: 750, overdue: 750 });
   });
 });
 
@@ -220,11 +235,11 @@ describe("a master job's invoice in What we owe", () => {
       masterJobOwedLine(masterRow({ id: "m3", realQty: null, realAmount: "-100", kind: "credit_note" }), "MCZ00000006", "", TODAY),
     ];
     expect(lines[0]!.line).toMatchObject({ shipmentId: "", masterJobId: "mj1", jobNumber: "MCZ00000006", kind: "owed", amount: 500, overdueDays: 4 });
-    const res = supplierCostTotals([received({ owed: "1000", overdue: "200", owedLines: 2 })], [], new Map(), 30, lines);
+    const res = supplierCostTotals([received({ owed: "1000", overdue: "200", owedLines: 2 })], [], new Map(), lines);
     expect(res.totals).toEqual([{ currency: "EUR", owed: 1400, overdue: 700, expected: 0, untracked: 0 }]);
     expect(res.counts).toMatchObject({ owed: 5, withoutAmount: 1, dueUnknown: 1 });
     // Its invoice is not known: what is overdue is only never more than is owed.
-    expect(supplierCostTotals([], [], new Map(), 30, [lines[0]!, lines[2]!]).totals).toEqual([{ currency: "EUR", owed: 400, overdue: 400, expected: 0, untracked: 0 }]);
+    expect(supplierCostTotals([], [], new Map(), [lines[0]!, lines[2]!]).totals).toEqual([{ currency: "EUR", owed: 400, overdue: 400, expected: 0, untracked: 0 }]);
   });
 });
 
@@ -288,7 +303,7 @@ describe("reading What we owe", () => {
     const res = await supplierCostsService.forSupplier("company", SUPPLIER);
     // The totals are over all of them, not the 300 listed (C-2); the owed total is never cut by the other lists.
     expect(repo.openReceivedTotals).toHaveBeenCalledWith("company", SUPPLIER, 30, "2026-11-04");
-    expect(repo.openOwed).toHaveBeenCalledWith("company", SUPPLIER, 300);
+    expect(repo.openOwed).toHaveBeenCalledWith("company", SUPPLIER, 30, 300);
     expect(repo.openUntracked).toHaveBeenCalledWith("company", SUPPLIER, 200);
     // The expected lines listed leave out the cancelled job's.
     expect(repo.openExpected).toHaveBeenCalledWith("company", SUPPLIER, ["cancelled"], 200);

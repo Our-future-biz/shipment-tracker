@@ -20,3 +20,19 @@ export const _internalCustomerCreditFacts = api(
     return { customers: await creditFactsService.factsOf(getAuthData()!.companyID, customerIds) };
   },
 );
+
+interface OwedByHandRequest {
+  ids: string[] & MaxLen<2000>;
+}
+
+interface OwedByHandResponse {
+  /** One per customer and currency something is owed in */
+  owed: { customerId: string; currency: string; amount: number }[];
+}
+
+// Internal: what customers owe on entries typed by hand into their invoice lists, which Invoicing does not know (By
+// customer on Accounts Receivable counts them to the credit limit, as the customer's page does).
+export const _internalCustomerOwedByHand = api(
+  { expose: false, auth: true, method: "POST", path: "/internal/customers/owed-by-hand" },
+  async ({ ids }: OwedByHandRequest): Promise<OwedByHandResponse> => ({ owed: await creditFactsService.owedByHand(getAuthData()!.companyID, ids) }),
+);

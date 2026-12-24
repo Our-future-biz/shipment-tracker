@@ -792,7 +792,7 @@ describe("a house leaving a master job whose costs were split (Test Council S1-Q
 
 describe("the basics of master jobs (for Accounts Payable)", () => {
   it("are the company's live master jobs among the ids, each id once; ids that are no ids are left out", async () => {
-    const found = [{ id: JOB, mczNumber: "MCZ00000006", personInCharge: "jana@firma.cz" }];
+    const found = [{ id: JOB, mczNumber: "MCZ00000006", personInCharge: "jana@firma.cz", holidayCover: "", shipmentIds: [] }];
     repository.basicsByIds.mockResolvedValue(found);
     await expect(masterJobService.basics(COMPANY, [JOB, JOB.toUpperCase(), "MCZ00000006"])).resolves.toEqual(found);
     expect(repository.basicsByIds).toHaveBeenCalledWith(COMPANY, [JOB]);

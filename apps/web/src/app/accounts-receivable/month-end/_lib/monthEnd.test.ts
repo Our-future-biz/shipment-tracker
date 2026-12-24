@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CZK_TOTAL_LABEL, defaultMonthEndDay, FUTURE_DAY, monthEndCsv, monthEndDayOf, monthEndFileName, typedDayProblem, type MonthEndCsvRow } from "./monthEnd";
+import { CZK_TOTAL_LABEL, defaultMonthEndDay, FUTURE_DAY, monthEndCsv, monthEndDayOf, monthEndFileName, typedDayProblem, type MonthEndCsvRow, refundsText } from "./monthEnd";
 
 describe("the day", () => {
   it("opens on the last day of the previous month", () => {
@@ -73,5 +73,18 @@ describe("monthEndCsv", () => {
   });
   it("names the file after the day", () => {
     expect(monthEndFileName("2026-10-31")).toBe("accounts-receivable-month-end-2026-10-31.csv");
+  });
+});
+
+describe("to refund at the month-end", () => {
+  const refund = { number: "INV-9", customer: "ACME", currency: "EUR", amount: 10, amountCzk: 250 };
+  it("follows the totals in the CSV as money the company owes, the same width", () => {
+    const lines = monthEndCsv("2026-11-30", [], [], 0, [refund]);
+    expect(lines.at(-1)).toHaveLength(lines[0]!.length);
+    expect(lines.at(-1)).toEqual(expect.arrayContaining(["INV-9", "EUR", "-10.00", "-250.00", "To refund (paid too much): not in the totals"]));
+    expect(lines.at(-1)![lines[0]!.indexOf("Left to pay in CZK")]).toBe("-250.00");
+  });
+  it("is said beside the totals", () => {
+    expect(refundsText("2026-11-30", [refund])).toBe("To refund to customers at the end of 30.11.2026, on 1 invoice paid too much. The totals above do not take it off");
   });
 });

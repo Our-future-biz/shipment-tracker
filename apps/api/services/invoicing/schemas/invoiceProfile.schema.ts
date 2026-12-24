@@ -1,4 +1,4 @@
-import { pgTable, text, boolean, integer, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, boolean, integer, jsonb, uuid, uniqueIndex } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
 /** One bank account the customer can pay to, per invoice currency. */
@@ -52,3 +52,30 @@ export const invoiceProfileTable = pgTable(
 
 export type InvoiceProfileRecord = typeof invoiceProfileTable.$inferSelect;
 export type NewInvoiceProfileRecord = typeof invoiceProfileTable.$inferInsert;
+
+/** One field of the issuer details a save changed, as people read it ("Bank account CZK"); "" = empty. */
+export interface InvoiceProfileChange {
+  field: string;
+  from: string;
+  to: string;
+}
+
+/**
+ * The record of changes of the issuer details: who saved what and when, with the values before. Above all for the bank
+ * accounts, where a wrong or fraudulent change sends the customers' payments elsewhere. Rows are only ever added,
+ * in the save's own transaction.
+ */
+export const invoiceProfileChangeTable = pgTable(
+  "invoice_profile_change",
+  {
+    ...defaultTableColumns,
+    ...tenantColumns,
+    changedById: uuid("changed_by_id").notNull(),
+    /** The user's e-mail as it was then; "" when it could not be read. */
+    changedByName: text("changed_by_name").notNull().default(""),
+    changes: jsonb("changes").$type<InvoiceProfileChange[]>().notNull(),
+  },
+  (table) => [...defaultTableIndexes("invoice_profile_change", table), tenantIndex("invoice_profile_change", table)],
+);
+
+export type InvoiceProfileChangeRecord = typeof invoiceProfileChangeTable.$inferSelect;

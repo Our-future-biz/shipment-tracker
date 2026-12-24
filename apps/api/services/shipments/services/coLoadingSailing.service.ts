@@ -128,6 +128,9 @@ async function moneyOf(linked: readonly LinkedCargo[], boxDirection: (s: LinkedC
           estimatedDeparture: s.estimatedDeparture,
           actualArrival: s.actualArrival,
           actualDeparture: s.actualDeparture,
+          department: s.department,
+          plannedDeliveryDate: s.plannedDeliveryDate,
+          actualDeliveryDate: s.actualDeliveryDate,
           boxDirection: boxDirection(s),
         })),
       });

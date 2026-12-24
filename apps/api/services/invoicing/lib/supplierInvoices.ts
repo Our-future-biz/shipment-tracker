@@ -1,18 +1,68 @@
 import { addDays, businessDay, daysOverdue } from "../../../lib/businessDate";
-import { invoiceNumberKey, isCreditNoteRow, isSameDocument } from "./invoiceLines";
+import { chargeLabel } from "../../../lib/chargeCodes";
+import { invoiceNumberKey, isCreditNoteRow, isSameDocument, looseNumberKey } from "./invoiceLines";
 import { qtyOrOne, round2 } from "./invoiceCalc";
-import { nameKey } from "./supplierCosts";
+import { legalFormOf, nameKey } from "./supplierCosts";
 
 /**
  * Accounts Payable's rules for a supplier invoice (Council Outlay 9, 17 Nov 2026), kept pure so they can be
  * tested on their own: how lines are matched to an invoice, its due day, its marks, and who may approve it.
  */
 
-/** Who an invoice is from, as its lines are matched: a Customer Database supplier, a haulier, or a typed name. */
-export function supplierKeyOf(line: { supplierCustomerId: string | null; haulierId: string | null; vendor: string }): string {
+/** Who a line says its invoice is from. `ownerId`: its job (or master job), which tells lines naming nobody apart. */
+export interface SupplierOfLine {
+  supplierCustomerId: string | null;
+  haulierId: string | null;
+  vendor: string;
+  ownerId?: string | null;
+}
+
+/**
+ * Who an invoice is from, as its lines are matched: a Customer Database supplier, a haulier, or a typed name. With no
+ * name at all nothing says that two jobs mean one supplier: the lines of one job are one invoice, another job's another.
+ */
+export function supplierKeyOf(line: SupplierOfLine): string {
   if (line.supplierCustomerId) return `c:${line.supplierCustomerId.toLowerCase()}`;
   if (line.haulierId) return `h:${line.haulierId.toLowerCase()}`;
-  return `n:${nameKey(line.vendor)}`;
+  const name = nameKey(line.vendor);
+  return !name && line.ownerId ? `n:?${line.ownerId.toLowerCase()}` : `n:${name}`;
+}
+
+/** Two names written with different legal forms ("Jeřáb s.r.o.", "Jeřáb a.s."): two companies. One without a form may be either. */
+export function otherLegalForm(a: string, b: string): boolean {
+  const [x, y] = [legalFormOf(a), legalFormOf(b)];
+  return !!x && !!y && x !== y;
+}
+
+/** The key of a typed supplier told from another of the same name by its legal form; "" when the name says none. */
+function formKeyOf(line: SupplierOfLine): string {
+  const key = supplierKeyOf(line);
+  const form = key.startsWith("n:") && nameKey(line.vendor) ? legalFormOf(line.vendor) : "";
+  return form ? `${key}~${form}` : "";
+}
+
+/** The keys a line's invoice may be kept under. */
+export const supplierKeysOf = (line: SupplierOfLine): string[] => [supplierKeyOf(line), formKeyOf(line)].filter(Boolean);
+
+/**
+ * The key a line's invoice is kept under, given the invoices of its number (`vendorOf` answers the name on the one of
+ * a key): the plain one, unless the invoice there is of a company of another legal form.
+ */
+export function recordSupplierKey(line: SupplierOfLine, vendorOf: (key: string) => string | undefined): string {
+  const key = supplierKeyOf(line);
+  const formKey = formKeyOf(line);
+  if (!formKey) return key;
+  const held = vendorOf(key);
+  if (held === undefined) return vendorOf(formKey) === undefined ? key : formKey;
+  return otherLegalForm(held, line.vendor) ? formKey : key;
+}
+
+/** Whether a line's supplier is still that of the invoice it is on. An invoice of no name keeps its nameless lines: one from before jobs told them apart, or a document read onto several jobs. */
+export function staysWithSupplier(invoice: { supplierKey: string; vendor: string }, line: SupplierOfLine): boolean {
+  const key = supplierKeyOf(line);
+  if (key.startsWith("n:?") && (invoice.supplierKey === "n:" || invoice.supplierKey.startsWith("n:?"))) return true;
+  if (invoice.supplierKey === formKeyOf(line)) return true;
+  return invoice.supplierKey === key && !(key.startsWith("n:") && otherLegalForm(invoice.vendor, line.vendor));
 }
 
 /** The invoice a line belongs to: its supplier and number; null for a line with no invoice number. */
@@ -141,7 +191,8 @@ const TOTAL_ROUNDING = 1;
  */
 export function linesAboveTotal(invoice: { currency: string; totalNet: string | null }, amounts: readonly { currency: string; amount: number }[]): boolean {
   if (invoice.totalNet === null) return false;
-  const own = amounts.find((a) => a.currency === invoice.currency) ?? (amounts.length === 1 ? amounts[0] : undefined);
+  // Amounts of two currencies are never compared as numbers.
+  const own = amounts.find((a) => a.currency === (invoice.currency || a.currency));
   return !!own && Math.abs(own.amount) > Math.abs(Number(invoice.totalNet)) + TOTAL_ROUNDING;
 }
 
@@ -156,24 +207,27 @@ export interface PayableAmount {
  * What is owed on an invoice, per currency (owner's decision, 23 Dec 2026): the jobs bear the cost without VAT, the
  * supplier is paid the full amount. So it is the document's total with VAT in the document's currency once that is
  * known, else what its lines bill (`amounts`). Lines in more than one currency: the total stands for its own currency
- * only, and the others stay as their lines bill them. A credit note's total may be written without its minus. An
- * invoice with no amount on its lines yet owes nothing anyone could pay (NO_AMOUNT). A total below what the lines
- * bill can't be all that is owed (a second document posted under the same number): the lines stay.
+ * only, and the others stay as their lines bill them. A credit note is always a minus, its total or its lines written
+ * with one or without (creditNoteProblem stops one whose lines add to the jobs' costs). An invoice with no amount on
+ * its lines yet owes nothing anyone could pay (NO_AMOUNT). A total below what lines of its own currency bill can't be
+ * all that is owed (a second document posted under the same number): the lines stay. Lines all in one other currency
+ * are never compared with the total: it is what is owed, in the document's currency.
  */
 export function payableAmounts(
   invoice: { kind: string; currency: string; totalNet: string | null; vatAmount: string | null; totalGross: string | null },
   amounts: readonly { currency: string; amount: number }[],
 ): PayableAmount[] {
-  const lines = amounts.map((a) => ({ ...a, withVat: false }));
+  const credit = invoice.kind === "credit_note";
+  const lines = amounts.map((a) => ({ ...a, amount: credit && a.amount > 0 ? -a.amount : a.amount, withVat: false }));
   const gross =
     invoice.totalGross !== null ? Number(invoice.totalGross) : invoice.totalNet !== null && invoice.vatAmount !== null ? Number(invoice.totalNet) + Number(invoice.vatAmount) : null;
   if (!lines.length || gross === null || !Number.isFinite(gross) || gross === 0) return lines;
   const currency = invoice.currency || lines[0]!.currency;
-  const own = lines.find((a) => a.currency === currency) ?? (lines.length === 1 ? lines[0]! : null);
-  if (!own) return lines;
-  const credit = invoice.kind === "credit_note";
+  const own = lines.find((a) => a.currency === currency);
   const amount = round2(credit ? -Math.abs(gross) : gross);
-  // Lines that go the other way than the document are not that document's total (an invoice and its credit once kept as one).
+  // Which of several other currencies the total stands for is not known: the lines stay then.
+  if (!own) return lines.length === 1 ? [{ currency, amount, withVat: true }] : lines;
+  // Lines that go the other way than the document are not that document's total.
   if (Math.sign(own.amount) !== Math.sign(amount) || Math.abs(own.amount) > Math.abs(amount) + TOTAL_ROUNDING) return lines;
   return lines.map((a) => (a === own ? { currency, amount, withVat: true } : a));
 }
@@ -223,7 +277,12 @@ export type PayableMark =
   | "low_rating"
   | "no_terms"
   | "same_number_other_supplier"
-  | "lines_above_total";
+  | "same_invoice_typed"
+  | "lines_above_total"
+  | "due_before_issue"
+  | "issue_in_future"
+  | "totals_differ"
+  | "credit_adds_cost";
 
 /** A Czech VAT payer: the one the VAT register checks (ručení za DPH) apply to. */
 export const isCzechVatPayer = (facts: Pick<SupplierFactsLike, "dic">) => /^CZ/i.test(facts.dic.trim());
@@ -235,14 +294,48 @@ export const isCzechVatPayer = (facts: Pick<SupplierFactsLike, "dic">) => /^CZ/i
 const accountNotPublished = (facts: Pick<SupplierFactsLike, "dic" | "bankAccountPublished" | "vatCheckedAt">) =>
   isCzechVatPayer(facts) && !!facts.vatCheckedAt && !facts.bankAccountPublished;
 
+/**
+ * Why the VAT register's checks stop the invoice's approval and its payment, or "" (D14; owner's decision, 23 Dec 2026:
+ * a supplier that became unreliable after the approval is not paid either; 24 Dec 2026: nor one whose bank account
+ * left the register). Only a Czech VAT payer's: the company would
+ * be liable for its VAT. One text for the page and the refusals.
+ */
+export function vatStopOf(facts: Pick<SupplierFactsLike, "dic" | "vatUnreliable" | "bankAccountPublished" | "vatCheckedAt"> | null): string {
+  if (!facts || !isCzechVatPayer(facts)) return "";
+  if (facts.vatUnreliable) return "The supplier is an unreliable VAT payer: its invoice can't be approved or paid";
+  if (accountNotPublished(facts)) return "The supplier's bank account is not published in the VAT register: its invoice can't be approved or paid";
+  return "";
+}
+
 const BANK_CHANGE_DAYS = 30;
 
-/** The marks a row shows, from what the Customer Database knows of its supplier and the other invoices. */
+/** Another live invoice of the same number, as sameNumberOf looks at it. */
+export interface SameNumberInvoice {
+  id: string;
+  supplierKey: string;
+  vendor: string;
+}
+
+/**
+ * Whether the invoice's number is used by another supplier's too (maybe one invoice booked twice), or by its own
+ * supplier's once linked and once under a typed name ("typed": linking the typed one makes them one).
+ */
+export function sameNumberOf(invoice: SameNumberInvoice, supplierName: string, others: readonly SameNumberInvoice[]): false | "other" | "typed" {
+  const rest = others.filter((o) => o.id !== invoice.id && o.supplierKey !== invoice.supplierKey);
+  if (!rest.length) return false;
+  const typed = (i: SameNumberInvoice) => i.supplierKey.startsWith("n:");
+  const names = [invoice.vendor, supplierName].filter((n) => !!nameKey(n));
+  const own = rest.some((o) => typed(o) !== typed(invoice) && names.some((n) => nameKey(n) === nameKey(o.vendor) && !otherLegalForm(n, o.vendor)));
+  return own ? "typed" : "other";
+}
+
+/** The marks a row shows, from what the Customer Database knows of its supplier (`factsRead` false: it could not be asked) and the other invoices. */
 export function marksOf(
   invoice: { supplierCustomerId: string | null; haulierId: string | null; dueDate: string | null; kind: string },
   facts: SupplierFactsLike | null,
-  sameNumberElsewhere: boolean,
+  sameNumber: false | "other" | "typed",
   now: Date,
+  factsRead = true,
 ): PayableMark[] {
   const marks: PayableMark[] = [];
   if (!invoice.supplierCustomerId && !invoice.haulierId) marks.push("not_linked");
@@ -254,12 +347,37 @@ export function marksOf(
     if (facts.approvalStatus === "declined") marks.push("supplier_declined");
     if (facts.rating !== null && facts.rating <= 2) marks.push("low_rating");
     if (facts.paymentDays === null && !invoice.dueDate && invoice.kind !== "credit_note") marks.push("no_terms");
-  } else if (!invoice.dueDate && invoice.kind !== "credit_note") {
+  } else if (!invoice.dueDate && invoice.kind !== "credit_note" && (factsRead || marks.includes("not_linked"))) {
     marks.push("no_terms");
   }
-  if (sameNumberElsewhere) marks.push("same_number_other_supplier");
+  if (sameNumber) marks.push(sameNumber === "typed" ? "same_invoice_typed" : "same_number_other_supplier");
   return marks;
 }
+
+/** The marks for what the document's own dates, totals and kind say, a slip in typing or reading them; nothing is refused for one but credit_adds_cost. */
+export function detailMarksOf(
+  invoice: { kind: string; issueDate: string | null; dueDate: string | null; currency: string; totalNet: string | null; vatAmount: string | null; totalGross: string | null },
+  amounts: readonly { currency: string; amount: number }[],
+  today: string,
+): PayableMark[] {
+  const marks: PayableMark[] = [];
+  if (linesAboveTotal(invoice, amounts)) marks.push("lines_above_total");
+  if (invoice.issueDate && invoice.dueDate && invoice.dueDate < invoice.issueDate) marks.push("due_before_issue");
+  if (invoice.issueDate && invoice.issueDate > today) marks.push("issue_in_future");
+  if (invoice.totalNet !== null && invoice.vatAmount !== null && invoice.totalGross !== null) {
+    const [net, vat, gross] = [Number(invoice.totalNet), Number(invoice.vatAmount), Number(invoice.totalGross)];
+    // A credit note's totals may be written with their minus or without.
+    if (Math.abs(net + vat - gross) > TOTAL_ROUNDING && Math.abs(Math.abs(net + vat) - Math.abs(gross)) > TOTAL_ROUNDING) marks.push("totals_differ");
+  }
+  if (creditNoteProblem(invoice.kind, amounts)) marks.push("credit_adds_cost");
+  return marks;
+}
+
+/** Why a credit note can't be approved or paid for its lines, or null: they add to the jobs' costs instead of lowering them. */
+export const creditNoteProblem = (kind: string, amounts: readonly { amount: number }[]): string | null =>
+  kind === "credit_note" && amounts.some((a) => a.amount > 0)
+    ? "This is a credit note, but its lines add to the jobs' costs: type their real cost with a minus before it is approved or paid"
+    : null;
 
 // An invoice none of whose lines has a real cost owes nothing anyone could pay: the list shows "—" and the export
 // 0. It is neither approved nor paid until its amount is in (User Council A1, owner's answer Q1).
@@ -287,7 +405,7 @@ export function missingAmountProblem(lines: readonly AmountLineLike[]): string |
   if (!lines.length || missing.length === lines.length) return NO_AMOUNT;
   if (!missing.length) return null;
   const first = missing[0]!;
-  const where = [first.jobNumber, first.description.trim() || first.category].filter(Boolean).join(" · ") || "one of its lines";
+  const where = [first.jobNumber, first.description.trim() || chargeLabel(first.category)].filter(Boolean).join(" · ") || "one of its lines";
   const more = missing.length > 1 ? ` and ${missing.length - 1} more line${missing.length > 2 ? "s" : ""}` : "";
   return `The real cost of ${where}${more} is not in yet: fill it in on the job's buying line before this invoice is approved or paid`;
 }
@@ -303,6 +421,8 @@ export function approvalProblem(input: {
   noAmount?: boolean;
   missingAmount?: string | null;
   linked: boolean;
+  /** Linked to a company the Customer Database no longer has */
+  supplierGone?: boolean;
   facts: SupplierFactsLike | null;
   enteredByUserId: string | null;
   approverUserId: string;
@@ -312,17 +432,16 @@ export function approvalProblem(input: {
   if (input.status === "refused") return { problem: "This invoice was refused: the corrected invoice is booked as a new one", selfDecision: false };
   if (input.missingAmount) return { problem: input.missingAmount, selfDecision: false };
   if (input.noAmount) return { problem: NO_AMOUNT, selfDecision: false };
+  if (input.supplierGone) return { problem: SUPPLIER_GONE, selfDecision: false };
   if (!input.linked) return { problem: "Link the supplier first: an invoice is approved only for a supplier of the Customer Database", selfDecision: false };
-  if (input.facts && isCzechVatPayer(input.facts)) {
-    if (input.facts.vatUnreliable) return { problem: "The supplier is an unreliable VAT payer: its invoice can't be approved", selfDecision: false };
-    if (accountNotPublished(input.facts)) {
-      return { problem: "The supplier's bank account is not published in the VAT register: its invoice can't be approved", selfDecision: false };
-    }
-  }
+  const vatStop = vatStopOf(input.facts);
+  if (vatStop) return { problem: vatStop, selfDecision: false };
   const own = !!input.enteredByUserId && input.enteredByUserId === input.approverUserId;
   if (own && input.anotherManager) return { problem: "You entered this invoice: another manager approves it", selfDecision: false };
   return { problem: null, selfDecision: own };
 }
+
+const SUPPLIER_GONE = "The supplier was deleted from the Customer Database: link the invoice to another company first";
 
 /** A cost claim as the shipments service answers it (_internalCostClaims). */
 export interface CostClaimLike {
@@ -331,16 +450,30 @@ export interface CostClaimLike {
   supplierInvoiceId: string | null;
   invoiceNumber: string;
   status: string;
+  /** When it was raised (ISO) */
+  createdAt?: string;
+}
+
+/** A number an invoice had until it was corrected, or its record merged into another, at `until` (ISO). */
+export interface EarlierNumber {
+  number: string;
+  until: string;
 }
 
 /**
  * The cost claims that dispute an invoice: those tied to it, and - for claims typed before they could be - one on
- * a job of the invoice that names its number.
+ * a job of the invoice (a master job's: any of its shipments) that names its number, however it is punctuated.
+ * `earlierNumbers`: the numbers it had before they were corrected - a claim raised by one of them while it had it still
+ * disputes it; one raised later is about the invoice that has that number now.
  */
-export function claimsOf<T extends CostClaimLike>(invoice: { id: string; numberKey: string; shipmentIds: readonly string[] }, claims: readonly T[]): T[] {
-  return claims.filter(
-    (c) => c.supplierInvoiceId === invoice.id || (!c.supplierInvoiceId && invoice.shipmentIds.includes(c.shipmentId) && invoiceNumberKey(c.invoiceNumber) === baseNumberKey(invoice.numberKey)),
-  );
+export function claimsOf<T extends CostClaimLike>(invoice: { id: string; numberKey: string; shipmentIds: readonly string[]; earlierNumbers?: readonly EarlierNumber[] }, claims: readonly T[]): T[] {
+  const own = looseNumberKey(baseNumberKey(invoice.numberKey));
+  const names = (c: CostClaimLike) => {
+    const typed = looseNumberKey(c.invoiceNumber);
+    if (!typed) return false;
+    return typed === own || (invoice.earlierNumbers ?? []).some((e) => looseNumberKey(e.number) === typed && (!c.createdAt || Date.parse(c.createdAt) <= Date.parse(e.until)));
+  };
+  return claims.filter((c) => c.supplierInvoiceId === invoice.id || (!c.supplierInvoiceId && invoice.shipmentIds.includes(c.shipmentId) && names(c)));
 }
 
 /** Whether an open claim holds the payment (D15). */
@@ -359,9 +492,12 @@ export function paymentProblem(input: {
   openClaim: boolean;
   noAmount?: boolean;
   missingAmount?: string | null;
+  /** vatStopOf's reason: a supplier the register warns of is not paid, whenever it was approved */
+  vatStop?: string;
 }): string | null {
   if (input.status !== "approved") return "Approve the invoice first: only an approved invoice is paid";
   if (input.paidOn) return `This invoice is marked paid already (${input.paidOn})`;
+  if (input.vatStop) return input.vatStop;
   if (input.missingAmount) return input.missingAmount;
   if (input.noAmount) return NO_AMOUNT;
   if (input.openClaim) return "A claim on this invoice is open: settle or withdraw it before paying";

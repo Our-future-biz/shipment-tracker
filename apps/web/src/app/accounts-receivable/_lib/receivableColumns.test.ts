@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { CHECK_KEY, knownFilters, matchesTableFilters, normalizeColumns } from "@/lib/tableModel";
 import {
   byPerson,
-  CUSTOMER_TABLE,
   customerCellText,
   customerRowsOf,
+  customerTable,
   personShown,
   RECEIVABLE_DEFAULT_COLUMNS,
   receivableCellText,
@@ -69,7 +69,10 @@ describe("the invoices' Filter panel", () => {
     expect(matchesTableFilters(TABLE, r, [{ key: "aging", value: "1–30 days" }])).toBe(true);
     expect(matchesTableFilters(TABLE, r, [{ key: "pic", value: "tom@" }])).toBe(true);
     expect(receivableCellText(r, "reminder")).toBe("Reminder 1 12.11.2026");
-    expect(receivableCellText(row({ paid: 20000, lastPaidOn: "2026-11-14" }), "paid")).toBe("20,000.00 CZK · 14.11.2026");
+    expect(receivableCellText(row({ paid: 20000, lastPaidOn: "2026-11-14" }), "paid")).toContain("20,000.00 CZK · 14.11.2026");
+    // As typed without the commas too.
+    expect(receivableCellText(row({ paid: 20000, lastPaidOn: "2026-11-14" }), "paid")).toContain("20000.00");
+    expect(receivableCellText(row({ status: "cancelled", leftToPay: 0 }), "due")).toBe("");
   });
 
   it("finds a person by the name the list shows, and still by the e-mail they are stored by (mock test run)", () => {
@@ -169,7 +172,9 @@ describe("By customer's Filter panel", () => {
     creditCurrency: "CZK",
   };
 
-  it("checks Over limit and debt over 60 days", () => {
+  it("checks Over limit and debt over 60 days, and finds a Sales Owner by name", () => {
+    const CUSTOMER_TABLE = customerTable((email) => (email === "eva@example.com" ? "Eva Nová" : ""));
+    expect(matchesTableFilters(CUSTOMER_TABLE, customerRowsOf([zeta], new Map())[0]!, [{ key: "salesOwner", value: "nova" }])).toBe(true);
     const [over] = customerRowsOf([zeta], limitStates([zeta], { CZK: 1 }));
     const [under] = customerRowsOf([{ ...zeta, creditLimit: 500000 }], limitStates([{ ...zeta, creditLimit: 500000 }], { CZK: 1 }));
     expect(matchesTableFilters(CUSTOMER_TABLE, over!, [check("Over limit")])).toBe(true);

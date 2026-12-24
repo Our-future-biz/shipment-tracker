@@ -152,6 +152,7 @@ export type ReceivableAction =
   | "carried_over"
   | "note_added"
   | "promised"
+  | "promise_withdrawn"
   | "disputed"
   | "dispute_closed"
   | "reminded"

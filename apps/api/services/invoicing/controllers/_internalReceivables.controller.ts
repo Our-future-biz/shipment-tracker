@@ -70,6 +70,21 @@ export const _internalCustomerOwed = api(
   async ({ customerId }: CustomerOwedRequest): Promise<ReceivableCustomerOwedResponse> => receivableService.customerOwed(getAuthData()!, customerId),
 );
 
+interface CustomersOwedRequest {
+  customerIds: (string & MaxLen<64>)[] & MaxLen<2000>;
+}
+
+interface CustomersOwedResponse {
+  /** One per customer with something owed or to refund */
+  customers: { customerId: string; owed: ReceivableCustomerOwedResponse }[];
+}
+
+/** What many customers owe by Invoicing's own figures (the credit signals of the Shipments and Sales managers' pages). */
+export const _internalCustomersOwed = api(
+  { expose: false, auth: true, method: "POST", path: "/internal/invoicing/customers-owed" },
+  async ({ customerIds }: CustomersOwedRequest): Promise<CustomersOwedResponse> => ({ customers: await receivableService.customersOwed(getAuthData()!, customerIds) }),
+);
+
 interface UnbilledOfCustomerRequest {
   customerId: string & MaxLen<64>;
 }

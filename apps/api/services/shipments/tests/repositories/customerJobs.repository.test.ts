@@ -22,5 +22,7 @@ it("the jobs behind the Customer Database list's money: one statement, the compa
   expect(text).toContain(
     'where ("shipment"."company_id" = $1 and "shipment"."customer_id" is not null and "shipment"."deleted_at" is null and "shipment"."status" IS DISTINCT FROM $2)',
   );
+  // A Domestic or Road Department job's rates go by its delivery (fault 252).
+  for (const column of ["department", "planned_delivery_date", "actual_delivery_date"]) expect(text.split(" from ")[0]).toContain(`"${column}"`);
   expect(values).toEqual(["86f202b1-7449-441b-9c5b-5bf4d89f8d88", "Cancelled Shipment"]);
 });

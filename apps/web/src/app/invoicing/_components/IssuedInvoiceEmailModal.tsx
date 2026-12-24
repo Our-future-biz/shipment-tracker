@@ -12,6 +12,8 @@ export interface IssuedInvoiceEmail {
   subject: string;
   /** The mailto: link of the email. */
   href: string;
+  /** Whether its PDF was saved to the downloads; false when it could not be. */
+  pdfSaved: boolean;
 }
 
 interface IssuedInvoiceEmailModalProps {
@@ -34,7 +36,7 @@ export function IssuedInvoiceEmailModal({ email, downloading, onDownload, onClos
       onCancel={onClose}
       footer={[
         <Button key="pdf" icon={<FilePdfOutlined />} loading={downloading} onClick={onDownload}>
-          Download PDF again
+          {email.pdfSaved ? "Download PDF again" : "Download PDF"}
         </Button>,
         <Button key="email" icon={<MailOutlined />} href={email.href} {...MAILTO_LINK_TARGET}>
           Open email again
@@ -45,13 +47,19 @@ export function IssuedInvoiceEmailModal({ email, downloading, onDownload, onClos
       ]}
     >
       <Alert
-        type="warning"
+        type={email.pdfSaved ? "warning" : "error"}
         showIcon
         className="mb-3"
         message={
-          <>
-            The PDF is not attached automatically. Drag <strong className={REF}>{email.number}.pdf</strong> from your downloads into the email before you send it.
-          </>
+          email.pdfSaved ? (
+            <>
+              The PDF is not attached automatically. Drag <strong className={REF}>{email.number}.pdf</strong> from your downloads into the email before you send it.
+            </>
+          ) : (
+            <>
+              The invoice is issued, but its PDF could not be downloaded. Use <strong>Download PDF</strong> below, then drag <strong className={REF}>{email.number}.pdf</strong> into the email before you send it.
+            </>
+          )
         }
       />
       <dl className="m-0 grid grid-cols-[64px_1fr] gap-y-1 text-[13px]">

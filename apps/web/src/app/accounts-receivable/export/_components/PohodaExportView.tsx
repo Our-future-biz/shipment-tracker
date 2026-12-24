@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import dayjs from "dayjs";
 import { Alert, DatePicker, Switch, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
@@ -8,22 +8,28 @@ import { DownloadOutlined, ExportOutlined } from "@ant-design/icons";
 import { BackLink } from "@/components/BackLink";
 import { DataTable } from "@/components/DataTable";
 import { Section } from "@/components/finance/DrawerParts";
+import { StaleNotice } from "@/components/finance/StaleNotice";
 import { useAccountingExportFile, useAccountingExports, usePohodaExport, type AccountingExports, type PohodaExport } from "@/hooks/useReceivableTools";
 import { apiErrorMessage, isAPIError } from "@/lib/api";
 import { businessDateTime, businessToday, formatDate, SHORT_DATE_FORMATS } from "@/lib/date";
 import { saveBlob } from "@/lib/files";
+import { staleSince } from "@/lib/staleSince";
 import { useToast } from "@/lib/toast";
 import { BTN, BTN_PRIMARY, CARD, EMPTY, HINT, LABEL_TEXT, PAGE_TITLE, REF, TD, TH } from "@/styles/ui";
-import { isForbidden, isServerRefusal } from "../../_lib/receivables";
+import { isForbidden } from "../../_lib/receivables";
+import { typedDayProblem } from "../../month-end/_lib/monthEnd";
 import {
   base64ToBytes,
   exportChoices,
   exportFailureText,
   exportKeyFor,
+  ExportFileError,
   forgetExportKey,
   forgetExportKeysOf,
   INCLUDE_EXPORTED_WARNING,
+  isExportRefusal,
   kindLabel,
+  leftBehindTexts,
   periodProblem,
   previousMonth,
   skippedOfDetails,
@@ -116,6 +122,14 @@ export function PohodaExportView() {
   const exportFile = usePohodaExport();
   const toast = useToast();
   const canExport = !!history.data?.canExport;
+  const forbidden = isForbidden(history.error);
+  // A click while the first one is still on its way (before the button is disabled) is not a second export.
+  const running = useRef(false);
+  // A day after today typed into the field: it isn't taken, and that is said.
+  const [dayProblem, setDayProblem] = useState("");
+  const checkTyped = (e: { target: EventTarget | null }) => setDayProblem(e.target instanceof HTMLInputElement ? typedDayProblem(e.target.value, today) : "");
+  // An older server sends no leftBehind (web deployed first).
+  const left = history.data?.leftBehind ? leftBehindTexts(history.data.leftBehind, businessDateTime) : [];
   const problem = periodProblem(period.from, period.to, today);
 
   const save = (r: PohodaExport) => {
@@ -133,7 +147,8 @@ export function PohodaExportView() {
   // the same export again after a lost answer - even after the page was opened again - gets the same export back,
   // never a second one (the server records an export as it builds the file). Answered or refused, the key goes.
   const run = () => {
-    if (problem || exportFile.isPending) return;
+    if (problem || running.current) return;
+    running.current = true;
     setFailure(null);
     setSaveFailed("");
     const choices = exportChoices(period.from, period.to, includeExported);
@@ -146,9 +161,12 @@ export function PohodaExportView() {
       })
       .catch((e) => {
         setResult(null);
-        const { text, keepKey } = exportFailureText(isServerRefusal(e), apiErrorMessage(e));
+        const { text, keepKey } = exportFailureText(isExportRefusal(e), apiErrorMessage(e));
         if (!keepKey) forgetExportKey(sessionStore(), choices);
         setFailure({ message: text, skipped: isAPIError(e) ? skippedOfDetails(e.details) : [] });
+      })
+      .finally(() => {
+        running.current = false;
       });
   };
 
@@ -165,7 +183,7 @@ export function PohodaExportView() {
         toast.success(`Saved ${f.fileName} again`);
         for (const w of f.warnings ?? []) toast.warning(w);
       })
-      .catch((e) => toast.error(e instanceof Error && !isAPIError(e) ? e.message : `The file was not downloaded: ${apiErrorMessage(e)}`));
+      .catch((e) => toast.error(e instanceof ExportFileError ? e.message : `The file was not downloaded: ${apiErrorMessage(e)}`));
   const columns: ColumnsType<ExportSummary> = [
     ...historyColumns,
     {
@@ -181,7 +199,7 @@ export function PohodaExportView() {
   ];
 
   return (
-    <div className="bg-slate-50 min-h-full px-8 py-6">
+    <div className="bg-slate-50 min-h-full px-3 sm:px-8 py-6">
       <div className="max-w-[1400px] mx-auto flex flex-col gap-5">
         <BackLink href="/accounts-receivable" className="-mb-3 self-start">
           Accounts Receivable
@@ -196,9 +214,24 @@ export function PohodaExportView() {
                 format={SHORT_DATE_FORMATS}
                 value={dayjs(period.from)}
                 disabledDate={(d) => d.format("YYYY-MM-DD") > today}
-                onChange={(d) => d && setPeriod((p) => ({ ...p, from: d.format("YYYY-MM-DD") }))}
+                onChange={(d) => {
+                  if (!d) return;
+                  setDayProblem("");
+                  setPeriod((p) => ({ ...p, from: d.format("YYYY-MM-DD") }));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") checkTyped(e);
+                }}
+                onBlur={checkTyped}
+                status={dayProblem ? "warning" : undefined}
+                aria-describedby={dayProblem ? "export-day-problem" : undefined}
                 aria-label="Issued from"
               />
+              {dayProblem && (
+                <span id="export-day-problem" role="status" className="text-[12px] text-amber-700">
+                  {dayProblem}
+                </span>
+              )}
             </label>
             <label className="flex items-center gap-2">
               <span className={LABEL_TEXT}>to</span>
@@ -231,9 +264,23 @@ export function PohodaExportView() {
           The invoices and credit notes issued in the period, by their issue day, as a Pohoda XML file (Windows-1250). Cancelled invoices never go: they were withdrawn on
           their issue day and issued again under a new number. Each export is recorded with its documents. Payments are not exported and never come back from Pohoda: they are
           noted here, from the bank statement.
-          {history.data && !canExport && " Only a manager exports."}
+          {(forbidden || (history.data && !canExport)) && " Only a manager exports."}
         </div>
         <Alert type="info" showIcon message="Import the file in Pohoda: Soubor → Datová komunikace → XML import. Check the first import with your accountant." />
+        {left.length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            message="Earlier exports need a correction in Pohoda"
+            description={
+              <ul className="m-0 pl-4 [overflow-wrap:anywhere]">
+                {left.map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>
+            }
+          />
+        )}
         {problem && <div className="text-[13px] text-amber-700">{problem}</div>}
         {includeExported && <Alert type="warning" showIcon message={INCLUDE_EXPORTED_WARNING} />}
 
@@ -247,7 +294,7 @@ export function PohodaExportView() {
         {result && (
           <div className={`${CARD} px-4 py-3 flex flex-col gap-4`}>
             <div className="flex flex-wrap items-center gap-3">
-              <div className="text-[14px] font-semibold text-slate-900">
+              <div className="text-[14px] font-semibold text-slate-900 min-w-0 [overflow-wrap:anywhere]">
                 {result.fileName}: {result.documents} {result.documents === 1 ? "document" : "documents"} ({result.invoices} {result.invoices === 1 ? "invoice" : "invoices"},{" "}
                 {result.creditNotes} {result.creditNotes === 1 ? "credit note" : "credit notes"}) issued {formatDate(result.from)} – {formatDate(result.to)}
               </div>
@@ -257,7 +304,7 @@ export function PohodaExportView() {
               </button>
             </div>
             <div className={HINT}>
-              Recorded as exported, with the file&apos;s fingerprint (SHA-256 <span className={REF}>{result.fileSha256}</span>). Encoding {result.encoding}. Saving the file
+              Recorded as exported, with the file&apos;s fingerprint (SHA-256 <span className={`${REF} break-all`}>{result.fileSha256}</span>). Encoding {result.encoding}. Saving the file
               again does not export again.
             </div>
             {saveFailed && <Alert type="error" showIcon message={`The export was recorded, but the file could not be saved: ${saveFailed}. Try “Save the file again”.`} />}
@@ -267,7 +314,7 @@ export function PohodaExportView() {
                 showIcon
                 message="Look at these before the import"
                 description={
-                  <ul className="m-0 pl-4">
+                  <ul className="m-0 pl-4 [overflow-wrap:anywhere]">
                     {result.warnings.map((w) => (
                       <li key={w}>{w}</li>
                     ))}
@@ -277,22 +324,24 @@ export function PohodaExportView() {
             )}
             {result.notes.length > 0 && (
               <Section title={`To check in Pohoda after the import (${result.notes.length})`}>
-                <table className="w-full border-collapse">
-                  <thead>
-                    <tr>
-                      <th className={TH}>Number</th>
-                      <th className={TH}>What to check</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {result.notes.map((n, i) => (
-                      <tr key={`${n.number}:${i}`}>
-                        <td className={`${TD} ${REF} whitespace-nowrap`}>{n.number}</td>
-                        <td className={TD}>{n.note}</td>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr>
+                        <th className={TH}>Number</th>
+                        <th className={TH}>What to check</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {result.notes.map((n, i) => (
+                        <tr key={`${n.number}:${i}`}>
+                          <td className={`${TD} ${REF} whitespace-nowrap`}>{n.number}</td>
+                          <td className={TD}>{n.note}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </Section>
             )}
             {result.skipped.length > 0 && (
@@ -307,14 +356,15 @@ export function PohodaExportView() {
         )}
 
         <Section title="Exports made">
-          {history.isError && !history.data && (isForbidden(history.error) ? <Alert type="info" showIcon message="Only a manager exports to Pohoda and sees the exports made." /> : <Alert type="error" showIcon message={`Could not load the exports: ${apiErrorMessage(history.error)}`} />)}
+          {history.isError && !history.data && (forbidden ? <Alert type="info" showIcon message="Only a manager exports to Pohoda and sees the exports made." /> : <Alert type="error" showIcon message={`Could not load the exports: ${apiErrorMessage(history.error)}`} />)}
+          <StaleNotice since={staleSince(history)} onRetry={() => void history.refetch()} retrying={history.isFetching} />
           <DataTable<ExportSummary>
             dataSource={history.data?.exports}
             columns={columns}
             rowKey="id"
             loading={history.isLoading}
             scroll={{ x: "max-content" }}
-            locale={{ emptyText: history.isLoading ? "Loading…" : history.isError ? "Could not load the exports" : "Nothing exported yet" }}
+            locale={{ emptyText: history.isLoading ? "Loading…" : forbidden ? "Only a manager sees the exports" : history.isError ? "Could not load the exports" : "Nothing exported yet" }}
           />
           {history.data && history.data.exports.length >= 200 && <div className={HINT}>The newest 200 exports are listed.</div>}
         </Section>

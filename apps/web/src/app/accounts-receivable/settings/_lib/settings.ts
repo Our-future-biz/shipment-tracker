@@ -1,11 +1,10 @@
 import { formatDate } from "@/lib/date";
+import { isEmailAddress } from "@/lib/emailAddress";
 
 // Finance → Accounts Receivable → Reminder settings (step 7): the pure rules of the form, in the server's words
 // (api lib/receivables settingsProblem). The server checks them again.
 
 export const REMINDER_DAYS_MAX = 365;
-
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** The words shown while e-mail from the app is switched off. */
 export const EMAIL_OFF_NOTE =
@@ -56,7 +55,7 @@ export function settingsProblem(f: SettingsForm): string {
   if (one === null || one < 1 || one > REMINDER_DAYS_MAX) return `Reminder 1 is sent 1 to ${REMINDER_DAYS_MAX} days after the due day`;
   if (two === null || two <= one || two > REMINDER_DAYS_MAX) return `Reminder 2 is sent after reminder 1, at most ${REMINDER_DAYS_MAX} days after the due day`;
   const to = f.replyTo.trim();
-  if (to && !EMAIL.test(to)) return "The reply-to address must be an e-mail (or left empty)";
+  if (to && !isEmailAddress(to)) return "The reply-to address must be one e-mail address (or left empty)";
   return "";
 }
 

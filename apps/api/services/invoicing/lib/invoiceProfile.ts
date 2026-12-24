@@ -1,4 +1,6 @@
-import type { BankAccount } from "../schemas/invoiceProfile.schema";
+import { normaliseBankAccount } from "../../../lib/bankAccount";
+import { COUNTRIES } from "../../../lib/geo/countries";
+import type { BankAccount, InvoiceProfileChange } from "../schemas/invoiceProfile.schema";
 
 /**
  * Validation of the issuer details printed on invoices. Pure functions, so they are
@@ -57,6 +59,35 @@ export function swiftError(swift: string): string | null {
   return /^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(swift) ? null : "SWIFT/BIC must have 8 or 11 characters";
 }
 
+/** "prefix-number/bank" as the part of an IBAN after its check digits: bank, prefix, number. */
+function domesticPart(account: string): string {
+  const m = /^(?:(\d+)-)?(\d+)\/(\d{4})$/.exec(account)!;
+  return `${m[3]}${(m[1] ?? "").padStart(6, "0")}${m[2]!.padStart(10, "0")}`;
+}
+
+// Czech and Slovak accounts are written alike (prefix-number/bank) and their IBANs hold the same digits.
+const DOMESTIC = /^(CZ|SK)$/;
+
+/**
+ * What is wrong with the account number of a (normalised) bank account, or null. A Czech or Slovak one must be a
+ * number a payment can be sent to, and the same account as the IBAN beside it: both are printed on the invoice, and
+ * its QR payment goes to the IBAN. An account at a bank elsewhere (by its IBAN, else its SWIFT) is written the way
+ * that country writes it, so it is not checked.
+ */
+export function accountNumberError(a: Pick<BankAccount, "accountNumber" | "iban" | "swift">): string | null {
+  if (!a.accountNumber) return null;
+  const MISMATCH = "the account number and the IBAN are of two different accounts";
+  const account = normaliseBankAccount(a.accountNumber);
+  const domestic = account?.includes("/") ? account : null;
+  const iban = a.iban && !ibanError(a.iban) ? a.iban : "";
+  const country = a.iban ? a.iban.slice(0, 2) : a.swift ? a.swift.slice(4, 6) : "CZ";
+  if (!DOMESTIC.test(country)) return iban && domestic ? MISMATCH : null;
+  if (!domestic) return account && account === iban ? null : "the account number is not valid; write it like 19-2000145399/0800";
+  return iban && iban.slice(4) !== domesticPart(domestic) ? MISMATCH : null;
+}
+
+const COUNTRY_CODES = new Set(COUNTRIES.map((c) => c.code));
+
 /** Trims every text field and normalises codes, so stored values are clean. */
 export function normaliseProfile(input: InvoiceProfileInput): InvoiceProfileInput {
   const t = (v: string) => (v ?? "").trim();
@@ -81,7 +112,8 @@ export function normaliseProfile(input: InvoiceProfileInput): InvoiceProfileInpu
       iban: t(a.iban).replace(/\s/g, "").toUpperCase(),
       swift: t(a.swift).replace(/\s/g, "").toUpperCase(),
     })),
-    defaultDueDays: Math.trunc(Number(input.defaultDueDays)),
+    // Not cut to a whole number: 1.5 days is refused, never read as 1.
+    defaultDueDays: Number(input.defaultDueDays),
     footerNote: t(input.footerNote),
   };
 }
@@ -98,6 +130,9 @@ export function validateProfile(p: InvoiceProfileInput): string[] {
     if (e) errors.push(e);
   }
   if (p.vatPayer && p.companyName && !p.dic) errors.push("A VAT payer needs a DIČ");
+  if (!COUNTRY_CODES.has(p.country)) errors.push(`"${p.country}" is not a country code (use e.g. CZ, SK, DE)`);
+  if (p.email && !/^[^\s@,;]+@[^\s@,;.]+(\.[^\s@,;.]+)+$/.test(p.email)) errors.push(`"${p.email}" is not an e-mail address`);
+  if (p.web && !/^(https?:\/\/)?[^\s/@.]+(\.[^\s/@.]+)+(\/\S*)?$/i.test(p.web)) errors.push(`"${p.web}" is not a web address`);
   if (!Number.isInteger(p.defaultDueDays) || p.defaultDueDays < 0 || p.defaultDueDays > 365) {
     errors.push("Default due days must be a whole number between 0 and 365");
   }
@@ -119,6 +154,8 @@ export function validateProfile(p: InvoiceProfileInput): string[] {
       const e = swiftError(a.swift);
       if (e) errors.push(`${row}: ${e}`);
     }
+    const account = accountNumberError(a);
+    if (account) errors.push(`${row}: ${account}`);
   });
   return errors;
 }
@@ -135,4 +172,52 @@ export function missingForIssue(p: InvoiceProfileInput): string[] {
   if (p.vatPayer && !p.dic) missing.push("DIČ");
   if (p.bankAccounts.length === 0) missing.push("bank account");
   return missing;
+}
+
+/**
+ * The saved bank accounts money may not arrive on: saved before their numbers were checked. Shown in the settings and,
+ * for the invoice's currency, before issuing.
+ */
+export function accountProblems(p: InvoiceProfileInput): { currency: string; problem: string }[] {
+  return p.bankAccounts.flatMap((a) => {
+    const problem = accountNumberError(a);
+    return problem ? [{ currency: a.currency, problem }] : [];
+  });
+}
+
+const FIELD_LABELS: Record<Exclude<keyof InvoiceProfileInput, "bankAccounts" | "logoData">, string> = {
+  companyName: "Company name",
+  street: "Street",
+  city: "City",
+  postalCode: "Postal code",
+  country: "Country",
+  ico: "IČO",
+  dic: "DIČ",
+  vatPayer: "VAT payer",
+  registerEntry: "Commercial register entry",
+  email: "E-mail",
+  phone: "Phone",
+  web: "Web",
+  defaultDueDays: "Default due days",
+  footerNote: "Footer note",
+};
+
+const accountText = (a: BankAccount | undefined) =>
+  a ? [a.bankName, a.accountNumber, a.iban, a.swift].filter(Boolean).join(" · ") : "";
+
+/** What a save changed, field by field, for the record of changes; a logo only as set or not (never its picture). */
+export function profileChanges(before: InvoiceProfileInput, after: InvoiceProfileInput): InvoiceProfileChange[] {
+  const text = (v: string | number | boolean) => (typeof v === "boolean" ? (v ? "Yes" : "No") : String(v));
+  const changes: InvoiceProfileChange[] = (Object.keys(FIELD_LABELS) as (keyof typeof FIELD_LABELS)[])
+    .filter((f) => before[f] !== after[f])
+    .map((f) => ({ field: FIELD_LABELS[f], from: text(before[f]), to: text(after[f]) }));
+  const currencies = [...new Set([...before.bankAccounts, ...after.bankAccounts].map((a) => a.currency))];
+  for (const c of currencies) {
+    const [from, to] = [before, after].map((p) => accountText(p.bankAccounts.find((a) => a.currency === c)));
+    if (from !== to) changes.push({ field: `Bank account ${c}`, from: from!, to: to! });
+  }
+  if (before.logoData !== after.logoData) {
+    changes.push({ field: "Logo", from: before.logoData ? "A picture" : "", to: after.logoData ? (before.logoData ? "Another picture" : "A picture") : "" });
+  }
+  return changes;
 }

@@ -3,12 +3,16 @@
 import { useEffect, useState } from "react";
 import { Button } from "antd";
 import { AppModal } from "@/components/AppModal";
-import { onPageSessionChange, pageSessionChanged } from "@/lib/auth/pageSession";
+import { onPageSessionChange, pageSessionChanged, pageTakenByAnotherUser } from "@/lib/auth/pageSession";
 
 // Long enough to read the notice, short enough that nobody works on in a page about to go.
 const RELOAD_AFTER_MS = 2000;
 
-const reload = () => window.location.reload();
+// Another user's session starts on their own first page, not on the one the user before left here.
+const reload = () => {
+  if (pageTakenByAnotherUser()) window.location.replace("/dashboard");
+  else window.location.reload();
+};
 
 /**
  * Loads the page again when another tab of this browser signs out, signs in (as anyone) or chooses

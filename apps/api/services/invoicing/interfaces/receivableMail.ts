@@ -9,6 +9,8 @@ export interface ReceivableStatementFile {
   fileName: string;
   contentBase64: string;
   contentType: string;
+  /** What the PDF could not print (letters its font does not have). Left out when it printed everything */
+  note?: string;
 }
 
 /** sent: the e-mail went out; failed: the provider refused it or did not answer; off: e-mail from the app is switched off. */

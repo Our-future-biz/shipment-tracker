@@ -96,6 +96,50 @@ export const accountingExportRepository = {
     return out;
   },
 
+  /**
+   * Of these invoices, the ones a Pohoda file carried, each with its latest export: what is cancelled of them has to be
+   * removed in Pohoda too (the approval of an invoice change says so).
+   */
+  async exportedOf(companyId: string, invoiceIds: string[]): Promise<Map<string, ExportedBefore>> {
+    if (!invoiceIds.length) return new Map();
+    return db.transaction((tx) => accountingExportRepository.exportedBefore(tx, companyId, "pohoda", invoiceIds));
+  },
+
+  /**
+   * What the exports made so far left wrong in Pohoda, of the invoices and credit notes issued on or after `since`:
+   * - `cancelled`: a file carried it, and it was cancelled after that - it has to be removed there;
+   * - `missed`: issued after an export of its issue day was made and in no file yet (most often the corrected invoice of
+   *   a cancelled one) - an export of only later days never takes it.
+   */
+  async leftBehind(tx: Tx | null, companyId: string, system: AccountingSystem, since: string): Promise<{ cancelled: { id: string; number: string; fileName: string; at: Date }[]; missed: { id: string; number: string; issueDate: string }[] }> {
+    const reader = tx ?? db;
+    const mine = and(eq(t.companyId, companyId), isNull(t.deletedAt), gte(t.issueDate, since));
+    const carried = await reader
+      .select({ id: t.id, number: t.number, fileName: e.fileName, at: e.createdAt })
+      .from(t)
+      .innerJoin(d, and(eq(d.invoiceId, t.id), eq(d.companyId, companyId), eq(d.system, system), isNull(d.deletedAt)))
+      .innerJoin(e, and(eq(e.id, d.exportId), isNull(e.deletedAt)))
+      .where(and(mine, eq(t.status, "cancelled")))
+      .orderBy(asc(t.number), asc(e.createdAt));
+    // the latest export wins
+    const cancelled = new Map(carried.map((r) => [r.id, r]));
+    const missed = await reader
+      .select({ id: t.id, number: t.number, issueDate: t.issueDate })
+      .from(t)
+      .where(
+        and(
+          mine,
+          sql`${t.status} <> 'cancelled'`,
+          sql`not exists (select 1 from accounting_export_document x where x.invoice_id = ${t.id} and x.company_id = ${companyId}::uuid and x.system = ${system} and x.deleted_at is null)`,
+          sql`exists (select 1 from accounting_export y where y.company_id = ${companyId}::uuid and y.system = ${system} and y.deleted_at is null
+            and y.from_date <= ${t.issueDate} and y.to_date >= ${t.issueDate} and y.created_at < ${t.createdAt})`,
+        ),
+      )
+      .orderBy(asc(t.issueDate), asc(t.number))
+      .limit(PER_QUERY);
+    return { cancelled: [...cancelled.values()], missed };
+  },
+
   /** Records the export and the documents it carried (in the transaction that built the file). */
   async record(
     tx: Tx,

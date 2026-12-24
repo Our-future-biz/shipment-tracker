@@ -6,10 +6,11 @@ import { KPI_TONE_CLASS } from "@/components/KpiTile";
 import { SectionCard } from "@/components/SectionCard";
 import { useCustomerOwed } from "@/hooks/useCustomerInvoices";
 import { useCustomer } from "@/hooks/useCustomers";
+import { limitTone, limitUsedPercent } from "@/lib/creditLimit";
 import { useLatestRates } from "@/lib/fx";
 import { summarizeInvoices, unconvertedReason } from "../../_lib/customerInvoices";
 import { fmtMoney, roundCents } from "../../_lib/customerMoney";
-import { BAR_COLOR, utilizationTone } from "./CustomerCreditCard";
+import { BAR_COLOR } from "./CustomerCreditCard";
 import { LINK } from "@/styles/ui";
 
 interface CustomerCreditSummaryCardProps {
@@ -30,7 +31,7 @@ export function CustomerCreditSummaryCard({ customerId, onSelectTab }: CustomerC
   // Receivable); an invoice owed in a currency ČNB has no rate for is left out of the outstanding sum here as
   // there (the tab names it).
   const { outstanding, unconverted } = summarizeInvoices(ledger, { currency, rates }, today);
-  const utilization = creditLimit > 0 ? Math.round((outstanding / creditLimit) * 100) : null;
+  const utilization = limitUsedPercent(outstanding, creditLimit);
 
   let content: ReactNode;
   if (isError || isLoading || ratesLoading) {
@@ -48,7 +49,7 @@ export function CustomerCreditSummaryCard({ customerId, onSelectTab }: CustomerC
       </div>
     );
   } else {
-    const tone = utilizationTone(utilization);
+    const tone = limitTone(utilization);
     const fillPct = Math.max(0, Math.min(100, utilization));
     // Compared in whole cents: summed amounts can differ from the limit by a rounding error of the arithmetic.
     const excess = roundCents(outstanding - creditLimit);

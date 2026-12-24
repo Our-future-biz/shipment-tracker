@@ -407,7 +407,7 @@ describe("an invoice and a credit note of the same number", () => {
     vi.mocked(supplierInvoiceService.beforeLineChange).mockClear();
     await post({ ...credit, totalNet: "200.00", vatAmount: "42.00", totalGross: "242.00", currency: "USD" });
     expect(vi.mocked(supplierInvoiceService.beforeLineChange).mock.lastCall?.[3]).toEqual({ creditNote: true });
-    expect(supplierInvoiceRepository.idOf).toHaveBeenCalledWith(COMPANY, "n:globelink", "AS260707595", "credit_note");
+    expect(supplierInvoiceRepository.idOf).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ vendor: "GLOBELINK", supplierCustomerId: null }), "AS260707595", "credit_note");
     expect(supplierInvoiceRepository.fillFromReading).toHaveBeenCalledWith(COMPANY, "credit-1", expect.objectContaining({ totalNet: "200.00", vatAmount: "42.00", totalGross: "242.00" }));
   });
 });

@@ -67,6 +67,11 @@ interface SettingsRequest {
   reminder2Days: number;
   /** Where a customer's answer goes; "" = the sender's own address */
   replyTo: string & MaxLen<320>;
+  /**
+   * When the settings the manager changed were last saved (updatedAt as read, "" when never): saved since by someone
+   * else, the save is refused
+   */
+  expectedUpdatedAt?: string & MaxLen<40>;
 }
 
 export const receivableSettingsSave = api(
@@ -93,7 +98,7 @@ interface BatchPaymentRequest {
   paidOn: string & MaxLen<20>;
   note?: string & MaxLen<4000>; // bytes; the service counts the characters
   /** The bank's reference: the same on every line */
-  bankRef?: string & MaxLen<200>;
+  bankRef?: string & MaxLen<800>; // bytes; the service counts the characters
   /** The same key twice (a double click, a retry) notes the payment once */
   idempotencyKey?: string & MaxLen<200>;
   /** 1–100 invoices, each once */
@@ -145,7 +150,7 @@ interface PaymentRequest {
   amount: number;
   note?: string & MaxLen<4000>; // bytes; the service counts the characters
   /** The bank's reference, as the dialog for several invoices takes it (user council A11) */
-  bankRef?: string & MaxLen<200>;
+  bankRef?: string & MaxLen<800>; // bytes; the service counts the characters
   /** The same key twice (a double click, a retry) notes one payment */
   idempotencyKey?: string & MaxLen<200>;
 }
@@ -167,17 +172,22 @@ interface TakeBackRequest {
   kind?: "mistake" | "reversed";
   /** A reversal: the day the money went back (yyyy-mm-dd) */
   reversedOn?: string & MaxLen<20>;
+  /**
+   * A reversal: how much of the payment went back, when not all of it (in the invoice's currency, at most 2 decimals).
+   * The rest stays paid
+   */
+  amount?: number;
 }
 
 export const receivableTakeBackPayment = api(
   { expose: true, auth: true, method: "POST", path: "/receivables/:invoiceId/payments/:paymentId/take-back" },
-  async ({ invoiceId, paymentId, version, reason, kind, reversedOn }: TakeBackRequest): Promise<ReceivableDetailResponse> =>
-    receivableService.takeBackPayment(requireRole(), invoiceId, paymentId, { version, reason, kind, reversedOn }),
+  async ({ invoiceId, paymentId, version, reason, kind, reversedOn, amount }: TakeBackRequest): Promise<ReceivableDetailResponse> =>
+    receivableService.takeBackPayment(requireRole(), invoiceId, paymentId, { version, reason, kind, reversedOn, amount }),
 );
 
 interface NoteRequest {
   invoiceId: string;
-  kind: "note" | "promise" | "dispute" | "dispute_closed" | "reminder";
+  kind: "note" | "promise" | "dispute" | "dispute_closed" | "reminder" | "promise_withdrawn";
   text: string & MaxLen<8000>; // bytes; the service counts the characters
   /** A promise: the day it is promised by (yyyy-mm-dd) */
   promisedOn?: string & MaxLen<20>;
@@ -206,6 +216,10 @@ interface WriteOffRequest {
   /** In the invoice's currency, at most 2 decimals; at most what is left to pay */
   amount: number;
   reason: string & MaxLen<4000>; // bytes; the service counts the characters
+  /** The day the form showed (yyyy-mm-dd): it is written on today, so another day is refused */
+  day?: string & MaxLen<20>;
+  /** The same key twice (a double click, a retry after a lost answer) writes one line */
+  idempotencyKey?: string & MaxLen<200>;
 }
 
 /** A manager closes what is left as a write-off or a bank charge; it counts once a second manager confirms it. */

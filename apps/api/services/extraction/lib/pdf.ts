@@ -1,6 +1,7 @@
 import log from "encore.dev/log";
 import { PasswordException, PDFParse } from "pdf-parse";
 import { PDFDocument } from "pdf-lib";
+import { drawablePng } from "../../../lib/drawablePng";
 
 /** A PDF with more pages than may be split (splitPdfToPages `maxPages`): nothing was split. */
 export class TooManyPagesError extends Error {
@@ -68,12 +69,15 @@ async function loadParser(buffer: Buffer): Promise<PDFParse> {
 export async function mergePagesToPdf(pages: { base64: string; mediaType: string }[]): Promise<string> {
   const doc = await PDFDocument.create();
   for (const { base64, mediaType } of pages) {
-    const bytes = Buffer.from(base64, "base64");
+    // A copy of its own: pdf-lib reads a small JPEG from the start of the memory a Buffer shares.
+    const bytes = new Uint8Array(Buffer.from(base64, "base64"));
     if (mediaType === "application/pdf") {
       const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
       for (const page of await doc.copyPages(src, src.getPageIndices())) doc.addPage(page);
     } else if (mediaType === "image/jpeg" || mediaType === "image/png") {
-      const image = mediaType === "image/png" ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+      const png = mediaType === "image/png" ? await drawablePng(bytes) : null;
+      if (mediaType === "image/png" && !png) throw new Error("The PNG page is damaged");
+      const image = png ? await doc.embedPng(png) : await doc.embedJpg(bytes);
       doc.addPage([image.width, image.height]).drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
     } else {
       throw new Error(`A ${mediaType} page can't be put into a PDF`);

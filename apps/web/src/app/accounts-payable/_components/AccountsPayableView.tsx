@@ -7,6 +7,7 @@ import { DownloadOutlined, FileSearchOutlined, SearchOutlined } from "@ant-desig
 import { ColumnFiltersPopover } from "@/components/ColumnFiltersPopover";
 import { ColumnPickerPopover } from "@/components/ColumnPickerPopover";
 import { Amounts } from "@/components/finance/Amounts";
+import { StaleNotice } from "@/components/finance/StaleNotice";
 import { CountedTabs } from "@/components/finance/CountedTabs";
 import { KPI_GRID_CLASS, KpiTile } from "@/components/KpiTile";
 import { SectionBackLink } from "@/components/SectionBackLink";
@@ -21,6 +22,8 @@ import { ExpectedTable } from "./ExpectedTable";
 import { PayableDrawer } from "./PayableDrawer";
 import { PayablesTable } from "./PayablesTable";
 import {
+  counted,
+  dueWeekHint,
   expectedCsv,
   expectedMatches,
   HAULIER_UNAVAILABLE,
@@ -34,6 +37,7 @@ import {
   PAYABLE_TABS,
   supplierOptions,
   tabCount,
+  unreadText,
   type PayableFilters,
   type PayableTab,
 } from "../_lib/payables";
@@ -60,7 +64,7 @@ export function AccountsPayableView() {
   const setTab = (next: PayableTab) => setParams({ tab: next === "all" ? null : next });
 
   const [filters, setFilters] = useState<PayableFilters>({ search: "", onlyMine: false, supplier: "" });
-  const { data, isLoading, isFetching, isError } = useSupplierInvoices();
+  const { data, isLoading, isFetching, isError, staleSince, refetch } = useSupplierInvoices();
   // Filter and Columns, as on Invoicing: each table its own, the operator's checks among the filters (the page).
   const invoiceControls = useTableControls(INVOICE_TABLE);
   const expectedControls = useTableControls(EXPECTED_TABLE);
@@ -88,6 +92,9 @@ export function AccountsPayableView() {
   if (filtered) emptyText = "Nothing matches these filters.";
   if (isLoading) emptyText = "Loading the invoices…";
   if (isError) emptyText = "Could not load the supplier invoices.";
+  // Not read is not "none": neither the count nor the empty tab may say so.
+  const claimsUnread = data?.claimsRead === false;
+  if (claimsUnread && tab === "claimed") emptyText = "The cost claims could not be read just now.";
 
   // D20: the rows of the tab as they are filtered, the list finance takes to the bank.
   const exportCsv = () => {
@@ -112,7 +119,7 @@ export function AccountsPayableView() {
           <h1 className={PAGE_TITLE}>Accounts Payable</h1>
           <CountedTabs
             ariaLabel="Accounts Payable"
-            tabs={PAYABLE_TABS.map((t) => ({ key: t.key, label: t.label, count: counts ? tabCount(t.key, counts, hauliers) : undefined, dividerBefore: t.dividerBefore }))}
+            tabs={PAYABLE_TABS.map((t) => ({ key: t.key, label: t.label, count: counts && !(t.key === "claimed" && claimsUnread) ? tabCount(t.key, counts, hauliers) : undefined, dividerBefore: t.dividerBefore }))}
             active={tab}
             onChange={setTab}
           />
@@ -157,7 +164,7 @@ export function AccountsPayableView() {
             />
             <ColumnFiltersPopover key={`filters-${tab === "expected" ? "expected" : "invoices"}`} {...controls.filterProps} />
             <ColumnPickerPopover key={`columns-${tab === "expected" ? "expected" : "invoices"}`} {...controls.columnProps} />
-            <Tooltip title={`Export the ${exportCount} rows shown as CSV`}>
+            <Tooltip title={`Export the ${exportCount === 1 ? "row" : `${exportCount.toLocaleString("en-US")} rows`} shown as CSV`}>
               <button type="button" onClick={exportCsv} disabled={!data || exportCount === 0} className={BTN}>
                 <DownloadOutlined />
                 Export
@@ -177,6 +184,7 @@ export function AccountsPayableView() {
             label="To pay"
             value={totals ? (totals.toPay.length ? <Amounts list={totals.toPay} /> : "0") : "—"}
             hint={hints?.toPay}
+            wrapHint
             onClick={() => setTab("to_pay")}
           />
           <KpiTile
@@ -184,11 +192,12 @@ export function AccountsPayableView() {
             value={overdue ?? "—"}
             tone={overdue ? "red" : undefined}
             hint={hints?.overdue}
+            wrapHint
             hintTone={overdue ? "red" : undefined}
             onClick={() => setTab("overdue")}
           />
           {/* Booked or approved, due today or in the next 7 days: no tab of its own. */}
-          <KpiTile label="Due this week" value={data ? data.dueThisWeek : "—"} hint="due in the next 7 days" />
+          <KpiTile label="Due this week" value={data ? data.dueThisWeek : "—"} hint={data ? dueWeekHint(data) : "due in the next 7 days"} wrapHint />
           <KpiTile
             label="To approve"
             value={counts ? counts.toApprove : "—"}
@@ -201,22 +210,28 @@ export function AccountsPayableView() {
             value={totals ? (totals.expected.length ? <Amounts list={totals.expected} /> : "0") : "—"}
             hint={
               counts
-                ? `${counts.expected} estimates, no invoice yet${data?.expected.some((e) => e.fromTrucking) ? "; Trucking's are accrued in Trucking → Month-end, not in this total" : ""}`
+                ? `${counted(counts.expected, "estimate")}, no invoice yet${data?.expected.some((e) => e.fromTrucking) ? "; Trucking's are accrued in Trucking → Month-end, not in this total" : ""}`
                 : undefined
             }
+            wrapHint
             onClick={() => setTab("expected")}
           />
           {/* An open claim holds the invoice's payment until it is settled or withdrawn (D15). */}
           <KpiTile
             label="Claimed"
-            value={counts ? counts.claimed : "—"}
-            tone={counts && counts.claimed > 0 ? "red" : undefined}
-            hint="open claims, payment held"
+            value={counts && !claimsUnread ? counts.claimed : "—"}
+            tone={counts && !claimsUnread && counts.claimed > 0 ? "red" : undefined}
+            hint={claimsUnread ? "claims not read" : "open claims, payment held"}
             onClick={() => setTab("claimed")}
           />
         </div>
 
         {isError && <Alert type="error" showIcon message="Could not load the supplier invoices." />}
+        <StaleNotice since={staleSince} onRetry={() => void refetch()} retrying={isFetching} />
+        {data && (data.factsRead === false || claimsUnread) && <Alert type="warning" showIcon message={unreadText(data.factsRead !== false, !claimsUnread)} />}
+        {data?.expectedTruncated && tab === "expected" && (
+          <Alert type="info" showIcon message={`The list holds the newest ${data.expected.length.toLocaleString("en-US")} estimates: the oldest are left out here and in its export. The count and the total above cover them all.`} />
+        )}
         {data?.truncated && tab !== "expected" && (
           <Alert type="info" showIcon message={`The list holds the newest ${data.invoices.length.toLocaleString("en-US")} supplier invoices: the oldest are left out, and the counts and totals cover only these.`} />
         )}
@@ -236,7 +251,7 @@ export function AccountsPayableView() {
           {data && ` ${haulierBlockHint(data.haulier.status)}`}
         </div>
 
-        <PayableDrawer id={openId} onClose={() => setParams({ invoice: null })} />
+        <PayableDrawer id={openId} onClose={() => setParams({ invoice: null })} onMoved={(id) => setParams({ invoice: id })} />
       </div>
     </div>
   );

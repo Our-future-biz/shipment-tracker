@@ -12,6 +12,7 @@ import {
   recordableKinds,
   recordRefusal,
   ticksFromChanges,
+  unticksFromChanges,
   TICK_EVENTS,
   TRACKING_KINDS,
 } from "../lib/trackingEvents";
@@ -175,6 +176,10 @@ describe("the ticks a change makes true", () => {
     expect(ticksFromChanges({ invoicingStatus: "Not Invoiced" }, { invoicingStatus: "Invoiced" }, "Import")).toEqual(["imp_billed"]);
     expect(ticksFromChanges({ invoicingStatus: "Not Invoiced" }, { invoicingStatus: "Invoiced" }, "Export")).toEqual(["exp_billed"]);
     expect(ticksFromChanges({ invoicingStatus: "Invoiced" }, { invoicingStatus: "Invoiced" }, "Import")).toEqual([]);
+    // Taken back when the job no longer reads Invoiced, never by a write about something else.
+    expect(unticksFromChanges({ invoicingStatus: "Invoiced" }, { invoicingStatus: "Not Invoiced" })).toEqual(["imp_billed", "exp_billed"]);
+    expect(unticksFromChanges({ invoicingStatus: "Invoiced" }, { status: "Billing [IMP]" })).toEqual([]);
+    expect(unticksFromChanges({ invoicingStatus: "Not Invoiced" }, { invoicingStatus: "Not Invoiced" })).toEqual([]);
   });
 
   it("ticks Delivered on a new delivery date; an export has no such task", () => {

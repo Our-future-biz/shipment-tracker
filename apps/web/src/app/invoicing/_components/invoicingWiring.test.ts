@@ -30,6 +30,13 @@ describe("Invoicing job view wiring", () => {
     for (const status of ["Delivered [IMP]", "Invoiced [EXP]", "Billed", ""]) expect(released.test(status)).toBe(false);
   });
 
+  it("sends the stamp of what the dialog shows when issuing, and the same request again when no answer came", () => {
+    const panel = source("InvoicePanel.tsx");
+    expect(panel).toMatch(/expectedStamp: shown\.stamp/);
+    expect(panel).toMatch(/const request = unanswered\?\.request \?\?/);
+    expect(panel).toMatch(/if \(noAnswer\(e\)\) \{\s*setUnanswered\(\{ request, preview: shown \}\)/);
+  });
+
   it("builds the lines table with the tested helper", () => {
     expect(source("InvoicePanel.tsx")).toMatch(/lineTableRows\(/);
   });

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import log from "encore.dev/log";
 import { APIError } from "encore.dev/api";
+import { invoicing } from "~encore/clients";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import type { ShipmentAttachmentRecord } from "../schemas/shipmentAttachment.schema";
 import { attachmentBucket } from "../storage/attachmentBucket";
@@ -227,6 +228,13 @@ class AttachmentService {
     await shipmentService.requireLive(shipmentId, companyId);
     const row = await shipmentAttachmentRepository.getForShipment(id, shipmentId, companyId);
     if (!row) throw APIError.notFound("Attachment not found");
+    // The file goes for good: not the document of a supplier invoice a manager approved, or that is paid.
+    const { invoice } = await invoicing._internalSupplierInvoiceOfDocument({ attachmentId: id });
+    if (invoice) {
+      throw APIError.failedPrecondition(
+        `This is the document of supplier invoice ${invoice.invoiceNumber}, which is ${invoice.paid ? "paid" : "approved"}: it stays. ${invoice.paid ? "Take the payment and the approval back" : "Take the approval back"} on Finance → Accounts Payable first`,
+      );
+    }
     await shipmentAttachmentRepository.softDeleteForCompany(id, companyId);
     if (row.storageKey) {
       await attachmentBucket

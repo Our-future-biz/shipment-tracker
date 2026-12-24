@@ -1,20 +1,22 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import dayjs from "dayjs";
-import { DatePicker, Input, Segmented, Tooltip } from "antd";
+import { Alert, DatePicker, Input, Segmented, Tooltip } from "antd";
 import { CheckOutlined, CloseOutlined, DollarOutlined, EditOutlined, LinkOutlined, RollbackOutlined } from "@ant-design/icons";
 import { CurrencyPicker } from "@/components/CurrencyPicker";
 import { SupplierPicker, type SupplierValue } from "@/components/SupplierPicker";
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate, SHORT_DATE_FORMATS } from "@/lib/date";
-import { normalizeMoneyInput } from "@/lib/money";
+import { LEAVE_TEXT } from "@/lib/confirmLeave";
+import { amountsText } from "@/lib/amounts";
 import { useToast } from "@/lib/toast";
-import { useSupplierInvoiceActions, type SupplierInvoiceDetails } from "@/hooks/useSupplierInvoices";
+import { useSupplierInvoiceActions, type PayableDetail, type SupplierInvoiceDetails } from "@/hooks/useSupplierInvoices";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useUsers } from "@/hooks/useUsers";
 import { isDetailsManager } from "@/lib/shipmentEditRule";
 import { BTN, BTN_DANGER, BTN_PRIMARY, HINT, LABEL_TEXT, TEXTAREA } from "@/styles/ui";
+import { badAmounts, changedSince, detailWarnings, detailsChanges, detailsOf, rebased } from "../_lib/detailsForm";
 import { actionsFor, MIN_REASON, paidDayProblem, reasonOk, type ActionState, type PayableInvoice, type Viewer } from "../_lib/payables";
 
 // What can be done to a supplier invoice, in its drawer. Approve, refuse, take back, paid and the supplier link
@@ -47,11 +49,21 @@ function ActionButton({ state, icon, label, onClick, active, danger }: { state: 
   );
 }
 
+/** Tells the drawer whether a form holds something typed, so closing it asks first; nothing once the form is gone. */
+function useTyped(typed: boolean, onTyped: (typed: boolean) => void) {
+  useEffect(() => {
+    onTyped(typed);
+    return () => onTyped(false);
+  }, [typed, onTyped]);
+}
+
+type OnTyped = { onTyped: (typed: boolean) => void };
+
 function FormBox({ children }: { children: ReactNode }) {
   return <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 flex flex-col gap-3">{children}</div>;
 }
 
-function ReasonForm({ label, explain, saveLabel, danger, saving, onSave, onCancel }: {
+function ReasonForm({ label, explain, saveLabel, danger, saving, onSave, onCancel, onTyped }: {
   label: string;
   explain: ReactNode;
   saveLabel: string;
@@ -59,8 +71,9 @@ function ReasonForm({ label, explain, saveLabel, danger, saving, onSave, onCance
   saving: boolean;
   onSave: (reason: string) => void;
   onCancel: () => void;
-}) {
+} & OnTyped) {
   const [reason, setReason] = useState("");
+  useTyped(!!reason.trim(), onTyped);
   return (
     <FormBox>
       <div className={HINT}>{explain}</div>
@@ -81,9 +94,10 @@ function ReasonForm({ label, explain, saveLabel, danger, saving, onSave, onCance
   );
 }
 
-function PaidForm({ invoice, saving, onSave, onCancel }: { invoice: PayableInvoice; saving: boolean; onSave: (day: string) => void; onCancel: () => void }) {
+function PaidForm({ invoice, saving, onSave, onCancel, onTyped }: { invoice: PayableInvoice; saving: boolean; onSave: (day: string) => void; onCancel: () => void } & OnTyped) {
   const today = businessToday();
   const [day, setDay] = useState(today);
+  useTyped(day !== today, onTyped);
   const problem = paidDayProblem(day, today, invoice);
   return (
     <FormBox>
@@ -119,9 +133,10 @@ function PaidForm({ invoice, saving, onSave, onCancel }: { invoice: PayableInvoi
   );
 }
 
-function LinkForm({ invoice, saving, onSave, onCancel }: { invoice: PayableInvoice; saving: boolean; onSave: (supplierCustomerId: string) => void; onCancel: () => void }) {
+function LinkForm({ invoice, saving, onSave, onCancel, onTyped }: { invoice: PayableInvoice; saving: boolean; onSave: (supplierCustomerId: string) => void; onCancel: () => void } & OnTyped) {
   // Starts from the name as written on the lines, so the matches come at once.
   const [value, setValue] = useState<SupplierValue>({ name: invoice.vendor || invoice.supplier, supplierCustomerId: null });
+  useTyped(!!value.supplierCustomerId, onTyped);
   return (
     <FormBox>
       <div className={HINT}>
@@ -144,28 +159,26 @@ function LinkForm({ invoice, saving, onSave, onCancel }: { invoice: PayableInvoi
   );
 }
 
-const moneyText = (v: string | null) => v ?? "";
+function DetailsForm({ invoice, saving, onSave, onCancel, onTyped }: { invoice: PayableInvoice; saving: boolean; onSave: (details: SupplierInvoiceDetails) => void; onCancel: () => void } & OnTyped) {
+  // The invoice as it was when the form was opened: only what is changed from it is sent (_lib/detailsForm).
+  const [base, setBase] = useState(() => detailsOf(invoice));
+  const [values, setValues] = useState(base);
+  const set = (patch: Partial<typeof values>) => setValues((v) => ({ ...v, ...patch }));
 
-function DetailsForm({ invoice, saving, onSave, onCancel }: { invoice: PayableInvoice; saving: boolean; onSave: (details: SupplierInvoiceDetails) => void; onCancel: () => void }) {
-  const [issueDate, setIssueDate] = useState(invoice.issueDate ?? "");
-  // The invoice's own due date; a due day from the supplier's terms is not one, so it starts empty then.
-  const [dueDate, setDueDate] = useState(invoice.dueSource === "invoice" ? (invoice.due ?? "") : "");
-  const [totalNet, setTotalNet] = useState(moneyText(invoice.totalNet));
-  const [vatAmount, setVatAmount] = useState(moneyText(invoice.vatAmount));
-  const [totalGross, setTotalGross] = useState(moneyText(invoice.totalGross));
-  const [currency, setCurrency] = useState(invoice.currency);
-  const [kind, setKind] = useState(invoice.kind);
+  const now = detailsOf(invoice);
+  // Someone else changed the details under the open form: said, and taken over before anything is saved.
+  const others = changedSince(base, now);
+  const takeOver = () => {
+    setValues(rebased(values, base, now));
+    setBase(now);
+  };
 
-  // Only what changed is sent; an emptied field clears it.
-  const changes: SupplierInvoiceDetails = {};
-  if (issueDate !== (invoice.issueDate ?? "")) changes.issueDate = issueDate;
-  if (dueDate !== (invoice.dueSource === "invoice" ? (invoice.due ?? "") : "")) changes.dueDate = dueDate;
-  if (normalizeMoneyInput(totalNet) !== moneyText(invoice.totalNet)) changes.totalNet = normalizeMoneyInput(totalNet);
-  if (normalizeMoneyInput(vatAmount) !== moneyText(invoice.vatAmount)) changes.vatAmount = normalizeMoneyInput(vatAmount);
-  if (normalizeMoneyInput(totalGross) !== moneyText(invoice.totalGross)) changes.totalGross = normalizeMoneyInput(totalGross);
-  if (currency !== invoice.currency) changes.currency = currency;
-  if (kind !== invoice.kind) changes.kind = kind;
+  const changes: SupplierInvoiceDetails = detailsChanges(values, base);
   const changed = Object.keys(changes).length > 0;
+  const bad = badAmounts(values);
+  const warnings = detailWarnings(values, businessToday());
+  const positiveCredit = values.kind === "credit_note" && invoice.amounts.some((a) => a.amount > 0);
+  useTyped(changed || bad.length > 0, onTyped);
 
   const dateField = (label: string, value: string, set: (v: string) => void) => (
     <label className="flex flex-col">
@@ -173,10 +186,18 @@ function DetailsForm({ invoice, saving, onSave, onCancel }: { invoice: PayableIn
       <DatePicker format={SHORT_DATE_FORMATS} value={value ? dayjs(value) : null} onChange={(d) => set(d ? d.format("YYYY-MM-DD") : "")} className="w-[150px]" aria-label={label} />
     </label>
   );
-  const moneyField = (label: string, value: string, set: (v: string) => void) => (
+  const moneyField = (label: string, field: "totalNet" | "vatAmount" | "totalGross") => (
     <label className="flex flex-col">
       <span className={`${LABEL_TEXT} mb-1`}>{label}</span>
-      <Input value={value} onChange={(e) => set(e.target.value)} inputMode="decimal" className="!w-[140px] text-right tabular-nums" aria-label={label} />
+      <Input
+        value={values[field]}
+        onChange={(e) => set({ [field]: e.target.value })}
+        status={bad.includes(field) ? "error" : undefined}
+        inputMode="decimal"
+        className="!w-[140px] text-right tabular-nums"
+        aria-label={label}
+      />
+      {bad.includes(field) && <span className="mt-1 text-[12px] text-red-600">Not an amount</span>}
     </label>
   );
 
@@ -186,14 +207,27 @@ function DetailsForm({ invoice, saving, onSave, onCancel }: { invoice: PayableIn
         The invoice&apos;s own details as on the document. The amounts of its lines stay in each job&apos;s Costs Breakdown.
         {invoice.status === "approved" && " It is approved: a manager changes it now, and with another total, currency or kind it is approved again."}
       </div>
+      {others.length > 0 && !saving && (
+        <Alert
+          type="warning"
+          showIcon
+          message={`This invoice changed meanwhile: ${others.join(", ")}`}
+          description="Take the new values over: what you typed stays, the other boxes show the invoice as it is now. Then check it and save."
+          action={
+            <button type="button" onClick={takeOver} className={BTN}>
+              Take over
+            </button>
+          }
+        />
+      )}
       <div className="flex flex-wrap gap-3">
-        {dateField("Issue date", issueDate, setIssueDate)}
-        {dateField("Due date", dueDate, setDueDate)}
+        {dateField("Issue date", values.issueDate, (issueDate) => set({ issueDate }))}
+        {dateField("Due date", values.dueDate, (dueDate) => set({ dueDate }))}
         <label className="flex flex-col">
           <span className={`${LABEL_TEXT} mb-1`}>Kind</span>
           <Segmented
-            value={kind}
-            onChange={(v) => setKind(v as PayableInvoice["kind"])}
+            value={values.kind}
+            onChange={(v) => set({ kind: v as PayableInvoice["kind"] })}
             options={[
               { value: "invoice", label: "Invoice" },
               { value: "credit_note", label: "Credit note" },
@@ -202,16 +236,26 @@ function DetailsForm({ invoice, saving, onSave, onCancel }: { invoice: PayableIn
         </label>
       </div>
       <div className="flex flex-wrap gap-3">
-        {moneyField("Total without VAT", totalNet, setTotalNet)}
-        {moneyField("VAT", vatAmount, setVatAmount)}
-        {moneyField("Total with VAT", totalGross, setTotalGross)}
+        {moneyField("Total without VAT", "totalNet")}
+        {moneyField("VAT", "vatAmount")}
+        {moneyField("Total with VAT", "totalGross")}
         <label className="flex flex-col w-[120px]">
           <span className={`${LABEL_TEXT} mb-1`}>Currency</span>
-          <CurrencyPicker value={currency} onChange={setCurrency} ariaLabel="Currency" />
+          <CurrencyPicker value={values.currency} onChange={(currency) => set({ currency })} ariaLabel="Currency" />
         </label>
       </div>
+      {warnings.map((w) => (
+        <div key={w} className="text-[12px] text-amber-700">
+          {w}
+        </div>
+      ))}
+      {positiveCredit && (
+        <div className="text-[12px] text-amber-700">
+          Its lines add {amountsText(invoice.amounts)} to the jobs&apos; costs: a credit note takes them off, so give the real cost a minus in each job&apos;s Costs Breakdown.
+        </div>
+      )}
       <div className="flex gap-2">
-        <button type="button" disabled={saving || !changed} onClick={() => onSave(changes)} className={BTN_PRIMARY}>
+        <button type="button" disabled={saving || !changed || bad.length > 0 || others.length > 0} onClick={() => onSave(changes)} className={BTN_PRIMARY}>
           Save details
         </button>
         <button type="button" onClick={onCancel} className={BTN}>
@@ -222,7 +266,16 @@ function DetailsForm({ invoice, saving, onSave, onCancel }: { invoice: PayableIn
   );
 }
 
-export function PayableActions({ invoice, canDecide }: { invoice: PayableInvoice; canDecide: boolean }) {
+interface PayableActionsProps {
+  invoice: PayableInvoice;
+  canDecide: boolean;
+  /** Whether a form holds something typed: the drawer asks before it is closed */
+  onTyped: (typed: boolean) => void;
+  /** The lines joined another invoice (its supplier already had one of the number): the drawer goes on with that one */
+  onMoved: (invoiceId: string) => void;
+}
+
+export function PayableActions({ invoice, canDecide, onTyped, onMoved }: PayableActionsProps) {
   const toast = useToast();
   const actions = useSupplierInvoiceActions();
   // Who is looking, and whether another manager could approve what they entered (four eyes, D8).
@@ -232,18 +285,41 @@ export function PayableActions({ invoice, canDecide }: { invoice: PayableInvoice
     user && loaded ? { email: user.email, anotherManager: users.some((u) => isDetailsManager(u.role) && u.id !== user.id) } : null;
   const can = actionsFor(invoice, canDecide, viewer);
   const [form, setForm] = useState<Form>(null);
-  const toggle = (f: Exclude<Form, null>) => setForm((now) => (now === f ? null : f));
+  const typed = useRef(false);
+  const noteTyped = useCallback(
+    (value: boolean) => {
+      typed.current = value;
+      onTyped(value);
+    },
+    [onTyped],
+  );
+  // Another action's button takes the open form away: asked first when something is typed in it.
+  const toggle = (f: Exclude<Form, null>) => {
+    if (typed.current && !window.confirm(LEAVE_TEXT)) return;
+    setForm((now) => (now === f ? null : f));
+  };
 
   // One decision at a time: every save button waits while any of them is on its way (each sends the version the
   // user saw, so a second would only be refused as changed meanwhile).
   // Every answer comes back as the invoice now is; a refusal says why (changed meanwhile, a VAT check, four eyes).
-  const run = (p: Promise<unknown>, done: string) =>
-    p
-      .then(() => {
-        toast.success(done);
-        setForm(null);
-      })
-      .catch((e) => toast.error(apiErrorMessage(e)));
+  // The ref stops a second click that comes before the button is greyed (it was refused beside the first one's success).
+  const running = useRef(false);
+  const run = async (act: () => Promise<PayableDetail>, done: string) => {
+    if (running.current) return;
+    running.current = true;
+    try {
+      const now = await act();
+      setForm(null);
+      if (now.invoice.id !== invoice.id) {
+        toast.success(`${done}: its lines joined the supplier's invoice ${now.invoice.invoiceNumber}, shown now`);
+        onMoved(now.invoice.id);
+      } else toast.success(done);
+    } catch (e) {
+      toast.error(apiErrorMessage(e));
+    } finally {
+      running.current = false;
+    }
+  };
 
   const anything = Object.values(can).some((a) => a.shown);
   if (!anything) {
@@ -259,6 +335,8 @@ export function PayableActions({ invoice, canDecide }: { invoice: PayableInvoice
   }
 
   const number = invoice.invoiceNumber || "the invoice";
+  // A master job's line gives its cost back, but the shares split from it stay on the shipments until it is processed again.
+  const onMasterJob = invoice.lines.some((l) => l.kind === "master_job");
   return (
     <div>
       <div className="flex flex-wrap gap-2">
@@ -266,7 +344,7 @@ export function PayableActions({ invoice, canDecide }: { invoice: PayableInvoice
           <ActionButtonPrimary
             state={can.approve}
             saving={actions.pending}
-            onClick={() => void run(actions.approve.mutateAsync({ invoice }), `Approved: ${number} is to be paid`)}
+            onClick={() => void run(() => actions.approve.mutateAsync({ invoice }), `Approved: ${number} is to be paid`)}
           />
         )}
         <ActionButton state={can.refuse} icon={<CloseOutlined />} label="Refuse…" danger active={form === "refuse"} onClick={() => toggle("refuse")} />
@@ -283,12 +361,24 @@ export function PayableActions({ invoice, canDecide }: { invoice: PayableInvoice
       {form === "refuse" && (
         <ReasonForm
           label="Why it is refused"
-          explain="Refusing takes its lines off the jobs: an estimated line goes back to its estimate, any other line goes, and they are kept on the invoice for the record. Its number is free again for the corrected invoice. The supplier is told the reason."
+          explain={
+            <>
+              Refusing takes its lines off the jobs: an estimated line goes back to its estimate, any other line goes, and they are kept on the invoice for the
+              record. Its number is free again for the corrected invoice. The reason is kept in the invoice&apos;s history; tell the supplier yourself.
+              {invoice.claimed && <span className="mt-1 block text-amber-700">Its open claim stays open: settle or withdraw it on the job&apos;s Claim tab.</span>}
+              {onMasterJob && (
+                <span className="mt-1 block text-amber-700">
+                  It bills a master job: the shares already split to its shipments keep this cost until the split is processed again: open the master job&apos;s Costs and press Process the split.
+                </span>
+              )}
+            </>
+          }
           saveLabel={`Refuse ${number}`}
           danger
           saving={actions.pending}
-          onSave={(reason) => void run(actions.refuse.mutateAsync({ invoice, reason }), `Refused: ${number} left the jobs`)}
+          onSave={(reason) => void run(() => actions.refuse.mutateAsync({ invoice, reason }), onMasterJob ? `Refused: ${number} left the master job. Process the split there again: its shipments still carry their shares` : `Refused: ${number} left the jobs`)}
           onCancel={() => setForm(null)}
+          onTyped={noteTyped}
         />
       )}
       {form === "takeBackApproval" && (
@@ -297,8 +387,9 @@ export function PayableActions({ invoice, canDecide }: { invoice: PayableInvoice
           explain="It waits for a manager's approval again."
           saveLabel="Take back the approval"
           saving={actions.pending}
-          onSave={(reason) => void run(actions.takeBackApproval.mutateAsync({ invoice, reason }), `${number} waits for approval again`)}
+          onSave={(reason) => void run(() => actions.takeBackApproval.mutateAsync({ invoice, reason }), `${number} waits for approval again`)}
           onCancel={() => setForm(null)}
+          onTyped={noteTyped}
         />
       )}
       {form === "takeBackPayment" && (
@@ -307,32 +398,36 @@ export function PayableActions({ invoice, canDecide }: { invoice: PayableInvoice
           explain={`For a payment noted by mistake: ${number} and its lines are unpaid again.`}
           saveLabel="Take back the payment"
           saving={actions.pending}
-          onSave={(reason) => void run(actions.takeBackPayment.mutateAsync({ invoice, reason }), `${number} is unpaid again`)}
+          onSave={(reason) => void run(() => actions.takeBackPayment.mutateAsync({ invoice, reason }), `${number} is unpaid again`)}
           onCancel={() => setForm(null)}
+          onTyped={noteTyped}
         />
       )}
       {form === "markPaid" && (
         <PaidForm
           invoice={invoice}
           saving={actions.pending}
-          onSave={(paidOn) => void run(actions.markPaid.mutateAsync({ invoice, paidOn }), `${number} marked paid on ${formatDate(paidOn)}`)}
+          onSave={(paidOn) => void run(() => actions.markPaid.mutateAsync({ invoice, paidOn }), `${number} marked paid on ${formatDate(paidOn)}`)}
           onCancel={() => setForm(null)}
+          onTyped={noteTyped}
         />
       )}
       {form === "link" && (
         <LinkForm
           invoice={invoice}
           saving={actions.pending}
-          onSave={(supplierCustomerId) => void run(actions.linkSupplier.mutateAsync({ invoice, supplierCustomerId }), "Supplier linked")}
+          onSave={(supplierCustomerId) => void run(() => actions.linkSupplier.mutateAsync({ invoice, supplierCustomerId }), "Supplier linked")}
           onCancel={() => setForm(null)}
+          onTyped={noteTyped}
         />
       )}
       {form === "details" && (
         <DetailsForm
           invoice={invoice}
           saving={actions.pending}
-          onSave={(details) => void run(actions.setDetails.mutateAsync({ invoice, details }), "Details saved")}
+          onSave={(details) => void run(() => actions.setDetails.mutateAsync({ invoice, details }), "Details saved")}
           onCancel={() => setForm(null)}
+          onTyped={noteTyped}
         />
       )}
     </div>

@@ -22,7 +22,7 @@ import { commercialInvoiceRepository } from "../repositories/commercialInvoice.r
 import { carrierCodeOf } from "../lib/carriers";
 import { changedRefusal, changedSince, shipmentMrn, tidyText } from "../lib/writtenValues";
 import { linkedHouseData, syncedShipmentData } from "../lib/masterJobSync";
-import { EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf, ticksFromChanges, type TrackingSource } from "../lib/trackingEvents";
+import { EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf, ticksFromChanges, unticksFromChanges, type TrackingSource } from "../lib/trackingEvents";
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
 import { invalidContainerNumber, invoiceValueByCurrency, isValidContainerNumber, matchContainerRows, normalizeContainerNumber, projectCargo } from "../lib/cargoProjection";
@@ -75,6 +75,8 @@ import { houseLoadTypeProblem, houseModeProblem, linkKindProblem, linkModeProble
 import { customsOfficeForProcedure, customsOfficeLockRefusal, customsOfficeRefusal } from "../lib/customsOffice";
 import {
   approvedByLockRefusal,
+  BILLED_UNCHECKED,
+  BILLED_WITHOUT_INVOICE,
   blDateRefusal,
   cancelInvoicedRefusal,
   INVOICED_STATUS_LOCKED,
@@ -87,6 +89,7 @@ import {
   isInvoicingDepartment,
   SALES_REFERENCE_INVOICED,
   invoicedRefusal,
+  isBilledStatus,
   isDetailsManager,
   isInvoicedStatus,
   isOpenToPerson,
@@ -108,7 +111,7 @@ import { userNamesOf } from "../lib/userName";
 import { PERSON_FIELDS, planPeopleNormalize, requireApprovedBy } from "../lib/people";
 import { assertTimes, clearStaleTimes } from "../lib/dateTimes";
 import { dropSharesOfLeftShipments } from "../lib/masterJobCosts";
-import { NOTHING_PRICED_HELD, overrideLine, passOverride, prepaymentStop, setsWarehouseRelease, type PaymentCheck, type ReleaseKind, type ReleaseOverride } from "../lib/prepaymentStop";
+import { heldForTerms, houseDocument, overrideLine, passOverride, prepaymentStop, setsWarehouseRelease, type PaymentCheck, type ReleaseKind, type ReleaseOverride } from "../lib/prepaymentStop";
 import { RELEASE_REQUEST_FIELD, WHAT_OF_KIND, approvedReason, closedLine, passDecidedSince, unusedLine } from "../lib/releaseRequest";
 import { shipmentReleaseOverrideRepository } from "../repositories/shipmentReleaseOverride.repository";
 import { shipmentReleaseRequestRepository } from "../repositories/shipmentReleaseRequest.repository";
@@ -431,20 +434,25 @@ async function pickupPlates(shipmentIds: string[], companyId: string): Promise<M
 
 /** How long the jobs with a late charge, once read, serve a company's next lists: one Invoicing queue load asks up to 7. */
 export const LATE_CHARGE_IDS_KEPT_MS = 3_000;
-const lateChargeReads = new Map<string, { at: number; ids: Promise<readonly string[] | undefined> }>();
+/** The jobs invoicing names for To bill and All: a charge added after an invoice, and one to bill again after its credit. */
+interface NamedToBill {
+  lateChargeIds: readonly string[];
+  creditedJobIds: readonly string[];
+}
+const lateChargeReads = new Map<string, { at: number; ids: Promise<NamedToBill | undefined> }>();
 
 // The jobs with an open invoice and a charge on no invoice, that To bill and All take in (B4 / Q9). Read once for
 // the company's lists of the next few seconds - the queue's view, its pages and its counts - so they agree, and the
 // read is not repeated. When invoicing doesn't answer, the lists show what they did before Q9 (no late-charge job is
 // added) rather than every Invoicing tab failing, as the Managers' money tiles do with their parts.
-function lateChargeShipmentIds(companyId: string): Promise<readonly string[] | undefined> {
+function lateChargeShipmentIds(companyId: string): Promise<NamedToBill | undefined> {
   const now = Date.now();
   const kept = lateChargeReads.get(companyId);
   if (kept && now - kept.at < LATE_CHARGE_IDS_KEPT_MS) return kept.ids;
   for (const [company, read] of lateChargeReads) if (now - read.at >= LATE_CHARGE_IDS_KEPT_MS) lateChargeReads.delete(company);
   const ids = invoicing
     ._internalLateChargeShipments(asCompany(companyId))
-    .then((r): readonly string[] | undefined => r.shipmentIds)
+    .then((r): NamedToBill | undefined => ({ lateChargeIds: r.shipmentIds, creditedJobIds: r.creditedJobIds }))
     .catch((err: unknown) => {
       log.warn(err, "jobs with a charge added after their invoice not read; To bill and All list without them");
       return undefined;
@@ -591,11 +599,14 @@ function sanitizeTypedFields<T extends BlankablePriority>(
 }
 
 /**
- * A person's Status and Freight Mode, held to the lists (lib/fieldDefaults listedChoice); a Freight Mode is stored in the
- * list's spelling. `existing`: the job as it is, none for one being created.
+ * A person's Status, Freight Mode and Invoicing Status, held to the lists (lib/fieldDefaults listedChoice); a Freight
+ * Mode and an Invoicing Status are stored in the list's spelling. `existing`: the job as it is, none for one being created.
  */
-function assertListedChoices(data: { status?: string | null; freightMode?: string | null }, existing?: Pick<ShipmentRecord, "status" | "freightMode">): void {
-  for (const field of ["status", "freightMode"] as const) {
+function assertListedChoices(
+  data: { status?: string | null; freightMode?: string | null; invoicingStatus?: string | null },
+  existing?: Pick<ShipmentRecord, "status" | "freightMode" | "invoicingStatus">,
+): void {
+  for (const field of ["status", "freightMode", "invoicingStatus"] as const) {
     const sent = data[field];
     if (typeof sent !== "string") continue;
     const choice = listedChoice(field, sent, existing?.[field]);
@@ -992,13 +1003,13 @@ class ShipmentService {
     // Invoicing → To bill (and All) also list every job with an open invoice and a charge on no invoice, whatever its
     // status (User Council B4, owner's answer Q9): invoicing names them, the query takes them in by their ids.
     const withLateCharges = !!filters.invoicing && INVOICING_FILTERS_WITH_LATE_CHARGES.includes(filters.invoicing);
-    const lateChargeIds = withLateCharges ? await lateChargeShipmentIds(companyId) : undefined;
+    const named = withLateCharges ? await lateChargeShipmentIds(companyId) : undefined;
     // Invoicing did not answer: the list goes on without those jobs, and says so (mock council S5-2: they dropped
     // from To bill with only a log line), so the queue can warn above itself.
-    const lateChargesNotRead = withLateCharges && lateChargeIds === undefined;
+    const lateChargesNotRead = withLateCharges && named === undefined;
     // A search in Handled By or Holiday Cover finds the name the grid shows too, not only the stored e-mail (mock council S7-5).
     const searchPeopleNames = await searchPeopleNamesFor(filters);
-    const result = await shipmentRepository.listFiltered(companyId, { ...filters, attentionIds, lateChargeIds, searchPeopleNames });
+    const result = await shipmentRepository.listFiltered(companyId, { ...filters, attentionIds, lateChargeIds: named?.lateChargeIds, creditedJobIds: named?.creditedJobIds, searchPeopleNames });
 
     // The MCZ numbers of the page's master jobs, read in one query.
     const masterJobIds = [...new Set(result.data.flatMap((s) => (s.masterJobId ? [s.masterJobId] : [])))];
@@ -1163,6 +1174,7 @@ class ShipmentService {
     for (const taskKey of ticksFromChanges(existing, changes, changes.tradeDirection ?? existing.tradeDirection)) {
       await shipmentTaskRepository.upsert(shipmentId, companyId, taskKey, true, userId, tx);
     }
+    for (const taskKey of unticksFromChanges(existing, changes)) await shipmentTaskRepository.reopen(shipmentId, companyId, taskKey, tx);
   }
 
   /** The customs status the shipment shows, which follows its paperwork. */
@@ -1511,7 +1523,11 @@ class ShipmentService {
     const cargoDimensions = normalizeCargoDimensions(sentDimensions);
     const shipmentData = sanitizeTypedFields({ ...rest, ...legacyInvoiceFields(commercialInvoices) });
     // A person creates with a Status and a Freight Mode of the lists, as they update; the app's own create is not held to them.
-    if (creatorRole !== undefined) assertListedChoices(shipmentData);
+    if (creatorRole !== undefined) {
+      assertListedChoices(shipmentData);
+      // A new job has no invoice, so nobody makes it Billed.
+      if (isBilledStatus(shipmentData.status)) throw APIError.failedPrecondition(BILLED_WITHOUT_INVOICE);
+    }
     shipmentData.carrierCode = carrierCodeOf(shipmentData.shippingLine);
     assertCancelReason(shipmentData);
     assertBlDates(shipmentData);
@@ -1737,7 +1753,10 @@ class ShipmentService {
     const cargoDimensions = normalizeCargoDimensions(sentDimensions);
     const shipmentData: Partial<NewShipmentRecord> = sanitizeTypedFields({ ...rest, ...legacyInvoiceFields(commercialInvoices) });
     // A person sets a Status and a Freight Mode of the lists; a value kept from before them is saved again as it is.
-    if (role !== undefined) assertListedChoices(shipmentData, existing);
+    if (role !== undefined) {
+      assertListedChoices(shipmentData, existing);
+      await this.assertMayBeBilled(id, existing, shipmentData);
+    }
     assertCancelReason(shipmentData, existing);
     // A person's cancel of an invoiced job is a manager's, and so is taking Invoicing Status off
     // Invoiced while an invoice is open (lib/shipmentEditRule).
@@ -2217,6 +2236,23 @@ class ShipmentService {
     if (leaving && (await openInvoice())) throw APIError.permissionDenied(INVOICED_STATUS_LOCKED);
   }
 
+  /**
+   * A person's write of "Billed" (owner's decision, 23 Dec 2026): only while the job has an open invoice - billed by
+   * hand without one, it left the Invoicing queue unbilled. A status sent back as it is, or carried to the other
+   * direction, is no change. When Invoicing can't be asked, the write is refused, to try again.
+   */
+  private async assertMayBeBilled(id: string, existing: ShipmentRecord, data: Partial<NewShipmentRecord>): Promise<void> {
+    if (!isBilledStatus(data.status) || isBilledStatus(existing.status)) return;
+    let open: boolean;
+    try {
+      open = await this.isInvoiced(id);
+    } catch (err) {
+      log.warn(err, "whether the job is invoiced could not be checked", { shipmentId: id });
+      throw APIError.failedPrecondition(BILLED_UNCHECKED);
+    }
+    if (!open) throw APIError.failedPrecondition(BILLED_WITHOUT_INVOICE);
+  }
+
   /** Whether an invoice was ever issued for the job, a credited one too: its Internal Reference is then final. */
   async hasHadInvoice(id: string): Promise<boolean> {
     const { shipmentIds } = await invoicing._internalInvoicedShipments({ shipmentIds: [id] });
@@ -2280,14 +2316,14 @@ class ShipmentService {
   async releaseHouseBol(id: string, companyId: string, userId: string, person?: { role: string; paymentOverrideReason?: string }): Promise<ShipmentItem> {
     const existing = await shipmentRepository.getByIdForCompany(id, companyId);
     if (!existing) throw APIError.notFound("Shipment not found");
-    const notReleasedYet: StillHolds = ({ houseBolRelease, status }) => {
-      if (houseBolRelease.trim()) throw APIError.failedPrecondition(`The House BoL was already released (${houseBolRelease.trim()})`);
+    const notReleasedYet: StillHolds = ({ houseBolRelease, status, freightMode }) => {
+      if (houseBolRelease.trim()) throw APIError.failedPrecondition(`The ${houseDocument(freightMode)} was already released (${houseBolRelease.trim()})`);
       // A cancelled job releases nothing: checked here too, in the write's turn, for a cancel landing meanwhile (SHP-2326).
       if (isCancelledStatus(status)) throw APIError.failedPrecondition(CANCELLED_RELEASE);
     };
     notReleasedYet(existing);
     assertMaxChars(person?.paymentOverrideReason, 500, "The reason");
-    const gate = person ? await this.releaseGate(id, companyId, "house_bol", person.role, person.paymentOverrideReason) : null;
+    const gate = person ? await this.releaseGate(existing, "house_bol", person.role, person.paymentOverrideReason) : null;
     const houseBolOverride = gate?.override ?? null;
 
     const stamp = actionStamp(await this.actorOf(userId), new Date());
@@ -2480,26 +2516,25 @@ class ShipmentService {
   /**
    * Why the prepayment stop refuses a user's release of this kind right now, or null when it does not: what a
    * request to a manager is asked against (releaseRequest.service) - a job the stop does not hold needs none.
-   * The warehouse's release is held at the gate also while nothing of a prepayment customer's job is priced
-   * (mock test 4333), so it can be asked for then too.
+   * Every release is held also while nothing of a prepayment customer's job is priced (mock test 4333; the House
+   * BoL since the owner's decision of 23 Dec 2026), so it can be asked for then too.
    */
-  async prepaymentRefusal(shipmentId: string, kind: ReleaseKind, customerId: string | null): Promise<string | null> {
-    const check = await this.paymentCheck(shipmentId);
-    const verdict = prepaymentStop(kind, check, "user", undefined);
-    if ("refusal" in verdict) return verdict.refusal;
-    return kind === "warehouse_released" && check?.nothingPriced && (await this.mayBeOnPrepayment(customerId)) ? NOTHING_PRICED_HELD : null;
+  async prepaymentRefusal(shipmentId: string, kind: ReleaseKind, customerId: string | null, freightMode?: string | null): Promise<string | null> {
+    const check = await heldForTerms(await this.paymentCheck(shipmentId), () => this.onPrepayment(customerId));
+    const verdict = prepaymentStop(kind, check, "user", undefined, freightMode);
+    return "refusal" in verdict ? verdict.refusal : null;
   }
 
   // As the gate asks it (warehouse services/releasePayment gateReleaseVerdict): a job with no customer is not
-  // held, one whose customer's terms could not be read is.
-  private async mayBeOnPrepayment(customerId: string | null): Promise<boolean> {
+  // held, one whose customer's terms could not be read (null) is, as not checked.
+  private async onPrepayment(customerId: string | null): Promise<boolean | null> {
     if (!customerId) return false;
     try {
       const { customers: [customer] = [] } = await customers._internalCustomerReceivableFacts({ ids: [customerId] });
       return isPrepaymentTerms(customer?.paymentTerms);
     } catch (err) {
-      log.warn(err, "the customer's payment terms could not be read for a release request", { customerId });
-      return true;
+      log.warn(err, "the customer's payment terms could not be read for a release", { customerId });
+      return null;
     }
   }
 
@@ -2510,15 +2545,14 @@ class ShipmentService {
   // work not yet invoiced could not be checked (mock test council P10) - the release goes through, and its write
   // records PREPAYMENT_UNCHECKED_LINE in the job's history.
   private async releaseGate(
-    shipmentId: string,
-    companyId: string,
+    { id: shipmentId, companyId, customerId, freightMode }: Pick<ShipmentRecord, "id" | "companyId" | "customerId" | "freightMode">,
     kind: ReleaseKind,
     role: string,
     reason: string | undefined,
   ): Promise<{ override: ReleaseOverride | null; uninvoicedUnchecked: boolean }> {
-    const check = await this.paymentCheck(shipmentId);
+    const check = await heldForTerms(await this.paymentCheck(shipmentId), () => this.onPrepayment(customerId));
     const uninvoicedUnchecked = check?.prepaymentUninvoicedUnchecked === true;
-    const verdict = prepaymentStop(kind, check, role, reason);
+    const verdict = prepaymentStop(kind, check, role, reason, freightMode);
     if (!("refusal" in verdict)) return { override: verdict.override, uninvoicedUnchecked };
     const pass = await this.releasePass(shipmentId, companyId, kind);
     if (!pass) throw APIError.failedPrecondition(verdict.refusal);
@@ -2559,7 +2593,7 @@ class ShipmentService {
       byUserId: userId,
       by,
     });
-    const line = overrideLine(kind, override);
+    const line = overrideLine(kind, override, shipment.freightMode);
     await shipmentAuditRepository.create({ companyId, shipmentId, userId, field: "paymentOverride", oldValue: null, newValue: line }, tx);
     await shipmentTrackingEventRepository.add({ companyId, shipmentId, kind: "note", occurredOn: businessDay(new Date()), source: "user", recordedById: userId, note: line }, tx);
   }

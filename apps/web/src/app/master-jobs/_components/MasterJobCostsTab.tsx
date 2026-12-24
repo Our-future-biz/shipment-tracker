@@ -13,9 +13,10 @@ import { amountFilledIn, money, normaliseAmount } from "@/lib/money";
 import { useLatestRates } from "@/lib/fx";
 import { eurTotal, type EurTotal } from "../_lib/eurTotal";
 import { masterJobModeOf } from "../_lib/masterJobWords";
+import { splitStatus, unevenSplit } from "../_lib/splitWords";
 import { ProfitVsEstimate } from "@/components/ProfitVsEstimate";
 import { EMPTY_CELL } from "@/components/EmptyCell";
-import { Pill, type PillTone } from "@/components/Pill";
+import { Pill } from "@/components/Pill";
 import { CurrencyPicker } from "@/components/CurrencyPicker";
 import { CATEGORY_SELECT, FIELD, WARNING_BANNER, WARNING_ICON, WARNING_TEXT, notAnAmount, onlyNumbers } from "@/components/costFields";
 import { CountChip, SectionCard } from "@/components/SectionCard";
@@ -77,16 +78,6 @@ function byCurrency(totals: ({ total: number; currency: string } | null)[]): [st
   const sums = new Map<string, number>();
   for (const t of totals) if (t) sums.set(t.currency, (sums.get(t.currency) ?? 0) + t.total);
   return [...sums];
-}
-
-/** Where the shipments stand against the split: a pill, with the whole sentence as its tooltip. */
-function splitStatus(split: View["split"]): { tone: PillTone; label: string; sentence: string } | null {
-  if (!split.inSync) {
-    return split.written > 0
-      ? { tone: "amber", label: "Changed", sentence: "Changed since it was processed: the shipments still carry the earlier split." }
-      : { tone: "amber", label: "Not processed", sentence: "Not processed yet: the shipments don't carry these costs." };
-  }
-  return split.written > 0 ? { tone: "green", label: "Processed", sentence: "Processed: the shipments carry this split." } : null;
 }
 
 interface Props {
@@ -272,6 +263,19 @@ export function MasterJobCostsTab({ masterJob }: Props) {
     const total = lineTotal(l.realAmount, l.realQty);
     return total ? { total, currency: l.realCurrency } : null;
   }));
+  // Billed shipments that left keep their part: it is off what the others share, so the columns still add up.
+  const stillCarried = split.stillCarried ?? [];
+  const goneName = (jobNumber: string) => jobNumber || "A shipment that left";
+  const carriedOfLine = (l: Line) => stillCarried.flatMap((s) => s.shares.filter((c) => c.lineId === l.id));
+  const stillCarriedNote = stillCarried.length > 0 && (
+    <span className="text-[12px] text-amber-700">
+      {stillCarried
+        .map((s) => `${goneName(s.jobNumber)} still carries ${byCurrency(s.shares.map((c) => ({ total: Number(c.amount), currency: c.currency }))).map(([currency, total]) => `${money(total)} ${currency}`).join(" + ")}`)
+        .join("; ")}
+      : billed and no longer on this Master Job. The others share the rest. Credit {stillCarried.length === 1 ? "its invoice" : "their invoices"} and process the
+      split again to share the whole cost out.
+    </span>
+  );
   // For checking the total: the same amounts in EUR at today's ČNB rates, without the ROE %. The split itself stays in the currencies as received.
   const allInEur = eurTotal(allIn, rates);
   const housesInLine = (l: Line) => houses.filter((h) => !l.excludedShipmentIds.includes(h.shipmentId));
@@ -283,7 +287,21 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   const totalWm = houses.reduce((sum, h) => sum + h.freightTon, 0);
   // Every shipment still in the line's split unlinked since (or, by W/M, left with no W/M): its cost
   // lands on nobody. A W/M line no shipment has a W/M for is the "no W/M" warning's.
-  const nobodyCarries = splitLines.filter((l) => carriersOf(l).length > 0 && carriersInLine(l).length === 0);
+  const nobodyCarries = splitLines.filter((l) => carriersOf(l).length > 0 && carriersInLine(l).length === 0 && !(split.onNobody ?? []).some((a) => a.lineId === l.id));
+  // A billed shipment keeps its part, so a cost that changed since can be left on nobody, or be less than they carry.
+  const lineName = (id: string) => {
+    const line = lines.find((l) => l.id === id);
+    return line ? (line.category ? chargeLabel(line.category) : "A cost") : "A deleted cost";
+  };
+  const uneven = unevenSplit(split, lineName).map((u) => (
+    <div key={u.key} className={`${WARNING_BANNER} mx-4 mt-3`}>
+      <WarningOutlined className={WARNING_ICON} />
+      <span className={WARNING_TEXT}>
+        <strong>{u.what}</strong> {u.why}
+      </span>
+    </div>
+  ));
+  const billedHere = new Set(split.billed ?? []);
   const busy = add.isPending || update.isPending || remove.isPending || duplicate.isPending || processSplit.isPending;
   // Each line and the whole master job against their estimates, worked out on the server at today's ČNB rates.
   const { vsEstimate, totalVsEstimate: totalVs } = data;
@@ -538,7 +556,11 @@ export function MasterJobCostsTab({ masterJob }: Props) {
 
       <SectionCard title="Split over the shipments" extra={<CountChip count={houses.length} />} bodyClassName="rounded-b-xl overflow-hidden">
         {houses.length === 0 ? (
-          <p className={`m-0 px-4 ${EMPTY_STATE}`}>No shipments are linked yet — the costs are split once there are some (Linked Shipments tab).</p>
+          <>
+            <p className={`m-0 px-4 ${EMPTY_STATE}`}>No shipments are linked yet — the costs are split once there are some (Linked Shipments tab).</p>
+            {uneven.length > 0 && <div className="pb-3">{uneven}</div>}
+            {stillCarriedNote && <div className="border-t border-slate-100 px-4 py-3">{stillCarriedNote}</div>}
+          </>
         ) : (
           <>
             {noWm.length > 0 && (
@@ -562,9 +584,10 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                 </span>
               </div>
             )}
+            {uneven}
             <p className={`m-0 px-4 pt-3 pb-2 ${HINT}`}>
               {splitLines.length > 0
-                ? "Untick a shipment to take it out of a line's split: the ticked shipments share the whole line."
+                ? "Untick a shipment to take it out of a line's split: the ticked shipments share the whole line. A billed shipment keeps the part it was billed with."
                 : "No cost is in the split: tick In split on a buying cost to share it out."}
             </p>
             <div className="overflow-x-auto">
@@ -588,6 +611,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                         <Link href={`/shipments/${h.shipmentId}?tab=costs`} className={`${REF} font-semibold ${LINK}`}>
                           {h.jobNumber}
                         </Link>
+                        {billedHere.has(h.shipmentId) && <span className="block text-[11px] text-slate-500">Billed: keeps its part</span>}
                       </td>
                       <td className={`${CELL} text-right tabular-nums`}>
                         {h.freightTon > 0 ? (
@@ -600,8 +624,8 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                       </td>
                       {splitLines.map((l) => {
                         const s = shareOf(l.id, h.shipmentId);
-                        const real = s?.real != null ? `${money(Number(s.real))} ${l.realCurrency}` : null;
-                        const est = s?.est != null ? `${money(Number(s.est))} ${l.estCurrency}` : null;
+                        const real = s?.real != null ? `${money(Number(s.real))} ${s.realCurrency ?? l.realCurrency}` : null;
+                        const est = s?.est != null ? `${money(Number(s.est))} ${s.estCurrency ?? l.estCurrency}` : null;
                         const inSplit = !l.excludedShipmentIds.includes(h.shipmentId);
                         // The last shipment that carries it stays in: the line's cost has to land somewhere.
                         const carriers = carriersInLine(l);
@@ -622,6 +646,29 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                                 {real && est && <span className="block text-[11px] text-slate-400">est. {est}</span>}
                               </div>
                             </div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                  {stillCarried.map((s) => (
+                    <tr key={s.shipmentId} className="bg-amber-50/40">
+                      <td className={CELL}>
+                        {s.jobNumber ? (
+                          <Link href={`/shipments/${s.shipmentId}?tab=costs`} className={`${REF} font-semibold ${LINK}`}>
+                            {s.jobNumber}
+                          </Link>
+                        ) : (
+                          goneName("")
+                        )}
+                        <span className="block text-[11px] text-slate-500">Left, billed: keeps its part</span>
+                      </td>
+                      <td className={`${CELL} text-right`}>{EMPTY_CELL}</td>
+                      {splitLines.map((l) => {
+                        const parts = byCurrency(s.shares.filter((c) => c.lineId === l.id).map((c) => ({ total: Number(c.amount), currency: c.currency })));
+                        return (
+                          <td key={l.id} className={`${CELL} text-right tabular-nums`}>
+                            {parts.length > 0 ? parts.map(([currency, total]) => `${money(total)} ${currency}`).join(" + ") : EMPTY_CELL}
                           </td>
                         );
                       })}
@@ -653,7 +700,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                             </span>
                           )}
                           {/* What one W/M costs on a line split by W/M, over the shipments in its split. */}
-                          {total != null && byWm && lineWm > 0 && (
+                          {total != null && byWm && lineWm > 0 && carriedOfLine(l).length === 0 && !(split.billedKept ?? []).length && (
                             <span className="block text-[11px] font-normal text-slate-500">
                               ({currency}
                               {(total / lineWm).toFixed(2)} W/M)
@@ -690,6 +737,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                   invoice to change {split.billedKept.length === 1 ? "it" : "them"}.
                 </span>
               )}
+              {stillCarriedNote}
               {status && (
                 <Tooltip title={status.sentence}>
                   <Pill tone={status.tone}>{status.label}</Pill>

@@ -1,25 +1,43 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import Link from "next/link";
 import { Alert, Drawer, Spin, Tooltip } from "antd";
 import { FileTextOutlined } from "@ant-design/icons";
 import { Fact, Section } from "@/components/finance/DrawerParts";
+import { StaleNotice } from "@/components/finance/StaleNotice";
 import { Pill } from "@/components/Pill";
 import { apiErrorMessage, apiFileUrl, isNotFound } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
-import { formatDate, formatDateTime } from "@/lib/date";
+import { businessDateTime, formatDate } from "@/lib/date";
+import { LEAVE_TEXT } from "@/lib/confirmLeave";
+import { staleSince } from "@/lib/staleSince";
 import { chargeLabel } from "@/lib/chargeCodes";
 import { amountsText } from "@/lib/amounts";
 import { formatAmount } from "@/lib/money";
 import { useFilePreview } from "@/hooks/useFilePreview";
+import { useEscapeCloses } from "@/hooks/useEscapeCloses";
 import { useSupplierInvoice, useSupplierInvoiceSeen } from "@/hooks/useSupplierInvoices";
-import { EMPTY, HINT, LINK, MODAL_TITLE, REF, TD, TH } from "@/styles/ui";
+import { BTN, EMPTY, HINT, LINK, MODAL_TITLE, REF, TD, TH } from "@/styles/ui";
 import { MarkPills } from "./MarkPills";
 import { PayableActions } from "./PayableActions";
 import { PayableLines } from "./PayableLines";
 import { RaiseClaim } from "./RaiseClaim";
-import { EVENT_LABELS, SOURCE_LABELS, TOTALS_SOURCE_LABELS, payableHint, statusChip, totalVsLines, totalsSource, type PayableInvoice } from "../_lib/payables";
+import { DETAIL_LABELS } from "../_lib/detailsForm";
+import {
+  currencyMismatch,
+  EVENT_LABELS,
+  lineChangeText,
+  SOURCE_LABELS,
+  SUPPLIER_GONE,
+  TOTALS_SOURCE_LABELS,
+  payableHint,
+  unreadText,
+  statusChip,
+  totalVsLines,
+  totalsSource,
+  type PayableInvoice,
+} from "../_lib/payables";
 
 // One supplier invoice on a row click (or ?invoice=<id> from Costs Breakdown and the bell): its facts, lines,
 // document, claims and history, and what a manager may do to it. Amounts are not edited here (D1). A claim on
@@ -67,11 +85,40 @@ function DocumentLink({ document, state }: { document: NonNullable<PayableInvoic
   );
 }
 
-function Facts({ invoice, events, documentFile }: { invoice: PayableInvoice; events: interfaces.PayableEventItem[]; documentFile: DocumentFileState }) {
-  const linkedId = invoice.supplierCustomerId ?? invoice.haulierId;
+/** Where the invoice's own total and its job lines say different things, with both figures (its marks name the rest). */
+function Warnings({ invoice }: { invoice: PayableInvoice }) {
+  if (invoice.status === "refused") return null;
+  const mismatch = totalVsLines(invoice);
+  const currencies = currencyMismatch(invoice);
+  return (
+    <>
+      {currencies && (
+        <Alert
+          className="col-span-2"
+          type="warning"
+          showIcon
+          message={`The invoice is in ${currencies.currency}, its job lines in another currency (${amountsText(currencies.lines)})`}
+          description="The two can't be compared: check the currency in Edit details… and on the job's buying lines. The amount to pay says which of them it is."
+        />
+      )}
+      {mismatch && (
+        <Alert
+          className="col-span-2"
+          type="warning"
+          showIcon
+          message={`The invoice's total without VAT (${formatAmount(mismatch.total, mismatch.currency)}) is not what its job lines bill (${amountsText(mismatch.lines)})`}
+          description="Check the real cost on the job's buying lines: the jobs bear what their lines bill. The amount to pay is the invoice's total with VAT, once it is known and not below what they bill."
+        />
+      )}
+    </>
+  );
+}
+
+function Facts({ invoice, events, documentFile, factsRead }: { invoice: PayableInvoice; events: interfaces.PayableEventItem[]; documentFile: DocumentFileState; factsRead: boolean }) {
+  // A company since deleted has no page to open.
+  const linkedId = invoice.supplierGone ? null : (invoice.supplierCustomerId ?? invoice.haulierId);
   // The totals are labelled by where they came from: typed in "Edit details…" is not "as read" (User Council).
   const totals = totalsSource(invoice, events);
-  const mismatch = totalVsLines(invoice);
   return (
     <div className="grid grid-cols-2 gap-x-6 gap-y-3">
       <Fact label="Supplier">
@@ -82,6 +129,7 @@ function Facts({ invoice, events, documentFile }: { invoice: PayableInvoice; eve
         ) : (
           <span className="font-medium text-slate-900">{invoice.supplier || "—"}</span>
         )}
+        {invoice.supplierGone && <div className="text-[12px] text-amber-700">{SUPPLIER_GONE}</div>}
         {invoice.vendor && invoice.vendor !== invoice.supplier && <div className={HINT}>Written on the lines: {invoice.vendor}</div>}
       </Fact>
       <Fact label="Invoice number">
@@ -101,6 +149,8 @@ function Facts({ invoice, events, documentFile }: { invoice: PayableInvoice; eve
           </>
         ) : invoice.kind === "credit_note" ? (
           <span className="text-slate-500">A credit note is not due</span>
+        ) : !factsRead ? (
+          <span className="text-slate-500">Not known just now: the supplier&apos;s payment terms could not be read</span>
         ) : (
           none
         )}
@@ -110,7 +160,7 @@ function Facts({ invoice, events, documentFile }: { invoice: PayableInvoice; eve
         {invoice.enteredBy && <span className="text-slate-500"> · by {invoice.enteredBy}</span>}
         <div className={HINT}>{SOURCE_LABELS[invoice.source] ?? invoice.source}</div>
       </Fact>
-      <Fact label={invoice.kind === "credit_note" ? "Amount credited" : "Amount to pay"}>
+      <Fact label={invoice.status === "refused" ? "Amount refused" : invoice.kind === "credit_note" ? "Amount credited" : "Amount to pay"}>
         <span className="font-semibold text-slate-900 tabular-nums">{amountsText(invoice.payable)}</span>
         <div className={HINT}>{payableHint(invoice)}</div>
       </Fact>
@@ -132,16 +182,7 @@ function Facts({ invoice, events, documentFile }: { invoice: PayableInvoice; eve
           <span className="text-slate-500">Not read nor typed in</span>
         )}
       </Fact>
-      {mismatch && (
-        <div className="col-span-2">
-          <Alert
-            type="warning"
-            showIcon
-            message={`The invoice's total without VAT (${formatAmount(mismatch.total, mismatch.currency)}) is not what its job lines bill (${amountsText(mismatch.lines)})`}
-            description="Check the real cost on the job's buying lines: the jobs bear what their lines bill. The amount to pay is the invoice's total with VAT, once it is known and not below what they bill."
-          />
-        </div>
-      )}
+      <Warnings invoice={invoice} />
       <Fact label="Paid">
         {invoice.paidOn ? (
           <>
@@ -154,7 +195,7 @@ function Facts({ invoice, events, documentFile }: { invoice: PayableInvoice; eve
       </Fact>
       {invoice.decidedAt && (
         <Fact label={invoice.status === "refused" ? "Refused" : "Approved"}>
-          <span className="tabular-nums">{formatDateTime(invoice.decidedAt)}</span>
+          <span className="tabular-nums">{businessDateTime(invoice.decidedAt)}</span>
           {invoice.decidedBy && <span className="text-slate-500"> · {invoice.decidedBy}</span>}
           {invoice.selfDecision && <span className="text-slate-500"> · self-approval</span>}
           {invoice.decisionReason && <div className="whitespace-pre-wrap text-slate-700">“{invoice.decisionReason}”</div>}
@@ -171,7 +212,9 @@ function Facts({ invoice, events, documentFile }: { invoice: PayableInvoice; eve
 
 const CLAIM_TONE: Record<string, "red" | "green" | "slate"> = { open: "red", accepted: "green", rejected: "slate", withdrawn: "slate" };
 
-function Claims({ claims }: { claims: interfaces.PayableClaimItem[] }) {
+function Claims({ claims, read }: { claims: interfaces.PayableClaimItem[]; read: boolean }) {
+  // Not read is not "none": a claim may hold the payment.
+  if (!read) return <div className="text-[13px] text-amber-700">The claims could not be read just now: whether one holds this invoice is not known.</div>;
   if (!claims.length) return <div className={HINT}>No cost claim on this invoice.</div>;
   return (
     <ul className="m-0 p-0 list-none flex flex-col gap-2">
@@ -198,15 +241,12 @@ function Claims({ claims }: { claims: interfaces.PayableClaimItem[] }) {
   );
 }
 
-const DETAIL_LABELS: Record<string, string> = {
-  issueDate: "issue date",
-  dueDate: "due date",
-  totalNet: "total without VAT",
-  vatAmount: "VAT",
-  totalGross: "total with VAT",
-  currency: "currency",
-  kind: "kind",
-  supplierCustomerId: "supplier",
+const EVENT_KEY_LABELS: Record<string, string> = {
+  ...DETAIL_LABELS,
+  invoiceNumber: "invoice number",
+  supplier: "supplier",
+  document: "document",
+  mergedFrom: "another record of this invoice joined to it",
 };
 
 /** What a "details changed" or "paid" event changed, in a few words. */
@@ -216,10 +256,10 @@ function eventDetail(e: interfaces.PayableEventItem): string {
   if (e.action === "payment_taken_back" && typeof p.paidOn === "string") return `was paid on ${formatDate(p.paidOn)}`;
   if (e.action === "details_changed") {
     if ("supplierCustomerId" in p) return "supplier linked to the Customer Database";
-    const keys = Object.keys(p).map((k) => DETAIL_LABELS[k] ?? k);
+    const keys = Object.keys(p).map((k) => EVENT_KEY_LABELS[k] ?? k);
     return keys.length ? keys.join(", ") : "";
   }
-  if (e.action === "line_changed" && Array.isArray(p.changed)) return (p.changed as unknown[]).map(String).join(", ");
+  if (e.action === "line_changed" && Array.isArray(p.changed)) return lineChangeText(p.changed as unknown[]);
   if (e.action === "approved" && p.selfDecision) return "self-approval";
   return "";
 }
@@ -235,7 +275,7 @@ function History({ events }: { events: interfaces.PayableEventItem[] }) {
             <span className="font-semibold text-slate-900">{EVENT_LABELS[e.action] ?? e.action}</span>
             {detail && <span className="text-slate-700"> · {detail}</span>}
             <div className="text-[12px] text-slate-500 tabular-nums">
-              {formatDateTime(e.at)}
+              {businessDateTime(e.at)}
               {e.by ? ` · ${e.by}` : ""}
             </div>
             {e.reason && <div className="whitespace-pre-wrap text-slate-700">“{e.reason}”</div>}
@@ -273,7 +313,8 @@ function RefusedLines({ lines }: { lines: interfaces.PayableDetailResponse["refu
   );
 }
 
-export function PayableDrawer({ id, onClose }: { id: string | null; onClose: () => void }) {
+/** `onMoved`: the invoice's lines joined another one, which the drawer goes on with. */
+export function PayableDrawer({ id, onClose, onMoved }: { id: string | null; onClose: () => void; onMoved: (invoiceId: string) => void }) {
   const query = useSupplierInvoice(id);
   const seen = useSupplierInvoiceSeen();
   const detail = query.data;
@@ -288,11 +329,25 @@ export function PayableDrawer({ id, onClose }: { id: string | null; onClose: () 
     markSeen([id]);
   }, [id, invoice, markSeen]);
 
-  const chip = invoice ? statusChip(invoice) : null;
+  // A click beside the drawer or Esc never throws away a typed reason or detail unasked.
+  const typed = useRef(false);
+  const noteTyped = useCallback((value: boolean) => {
+    typed.current = value;
+  }, []);
+  const close = () => {
+    if (typed.current && !window.confirm(LEAVE_TEXT)) return;
+    onClose();
+  };
+
+  // Gone since it was opened (its last line deleted, or joined to another invoice): said, instead of the old figures.
+  const gone = query.isError && isNotFound(query.error);
+  const chip = invoice && !gone ? statusChip(invoice) : null;
+  useEscapeCloses(!!id, close);
   return (
     <Drawer
       open={!!id}
-      onClose={onClose}
+      keyboard={false}
+      onClose={close}
       width={760}
       destroyOnHidden
       title={
@@ -317,15 +372,29 @@ export function PayableDrawer({ id, onClose }: { id: string | null; onClose: () 
           <Spin />
         </div>
       )}
-      {query.isError && !detail && (
-        <Alert type="error" showIcon message={isNotFound(query.error) ? "This supplier invoice is not there." : `Could not load the invoice: ${apiErrorMessage(query.error)}`} />
+      {query.isError && (gone || !detail) && (
+        <Alert type="error" showIcon message={gone ? "This supplier invoice is not there: it has no lines any more, or they were moved to another invoice." : `Could not load the invoice: ${apiErrorMessage(query.error)}`} />
       )}
-      {detail && invoice && (
+      {detail && invoice && !gone && (
         <div className="flex flex-col gap-6">
+          <StaleNotice since={staleSince(query)} onRetry={() => void query.refetch()} retrying={query.isFetching} />
+          {(!detail.factsRead || !detail.claimsRead) && (
+            <Alert
+              type="warning"
+              showIcon
+              message={unreadText(detail.factsRead, detail.claimsRead)}
+              action={
+                <button type="button" onClick={() => void query.refetch()} disabled={query.isFetching} className={BTN}>
+                  Try again
+                </button>
+              }
+            />
+          )}
           <MarkPills invoice={invoice} empty={false} />
           <Facts
             invoice={invoice}
             events={detail.events}
+            factsRead={detail.factsRead}
             documentFile={{
               file: detail.documentFile,
               gone: detail.documentGone,
@@ -335,7 +404,7 @@ export function PayableDrawer({ id, onClose }: { id: string | null; onClose: () 
             }}
           />
           <Section title="Actions">
-            <PayableActions key={invoice.id} invoice={invoice} canDecide={detail.canDecide} />
+            <PayableActions key={invoice.id} invoice={invoice} canDecide={detail.canDecide} onTyped={noteTyped} onMoved={onMoved} />
           </Section>
           <Section title={`Lines (${invoice.lines.length})`}>
             <div className="rounded-lg border border-slate-200 overflow-hidden">
@@ -345,7 +414,7 @@ export function PayableDrawer({ id, onClose }: { id: string | null; onClose: () 
           <RefusedLines lines={detail.refusedLines} />
           {/* Anyone may raise one, as on the job's Claims tab (D15); never on a refused invoice. */}
           <Section title="Claims" extra={<RaiseClaim invoice={invoice} />}>
-            <Claims claims={invoice.claims} />
+            <Claims claims={invoice.claims} read={detail.claimsRead} />
           </Section>
           <Section title="History">
             <History events={detail.events} />

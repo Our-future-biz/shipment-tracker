@@ -2,7 +2,7 @@ import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { requireRole } from "../../../lib/rbac";
 import { bankStatementService } from "../services/bankStatement.service";
-import type { BankStatementDetailResponse, BankStatementListResponse } from "../interfaces/bankStatement";
+import type { BankStatementDetailResponse, BankStatementListResponse, BankStatementRemoveResponse } from "../interfaces/bankStatement";
 
 // Finance → Accounts Receivable → Bank statements (step 7): a manager reads a CAMT.053 file; each incoming entry waits
 // with the invoices it may pay until a manager confirms it as payments or sets it aside (services/bankStatement).
@@ -12,6 +12,8 @@ interface ImportRequest {
   fileName: string & MaxLen<300>;
   /** The file, base64 (a data URL is taken too); at most 10 MB */
   contentBase64: string;
+  /** Read although its account is not among the company's own (the refusal's unknownAccount asks) */
+  otherAccount?: boolean;
 }
 
 export const bankStatementImport = api(
@@ -30,6 +32,15 @@ export const bankStatementGet = api(
   async ({ id }: { id: string }): Promise<BankStatementDetailResponse> => bankStatementService.detail(requireRole(), id),
 );
 
+/**
+ * Managers only: a statement read by mistake (another account, a test file) is taken off with its entries; refused while
+ * a payment noted from it stands. Kept in the database as removed, with who did it; the file may be read again.
+ */
+export const bankStatementRemove = api(
+  { expose: true, auth: true, method: "DELETE", path: "/receivables/bank-statements/:id" },
+  async ({ id }: { id: string }): Promise<BankStatementRemoveResponse> => bankStatementService.remove(requireRole(), id),
+);
+
 interface ConfirmRequest {
   id: string;
   entryId: string;
@@ -37,12 +48,14 @@ interface ConfirmRequest {
   version: number;
   /** The invoices it pays: amounts in the entry's currency, together at most the entry */
   items: { invoiceId: string & MaxLen<64>; receivableVersion: number; amount: number }[] & MaxLen<100>;
+  /** The manager says it is another payment than the one noted already (the refusal's notedAlready asks) */
+  anotherPayment?: boolean;
 }
 
 export const bankStatementConfirm = api(
   { expose: true, auth: true, method: "POST", path: "/receivables/bank-statements/:id/entries/:entryId/confirm" },
-  async ({ id, entryId, version, items }: ConfirmRequest): Promise<BankStatementDetailResponse> =>
-    bankStatementService.confirm(requireRole(), id, entryId, { version, items }),
+  async ({ id, entryId, version, items, anotherPayment }: ConfirmRequest): Promise<BankStatementDetailResponse> =>
+    bankStatementService.confirm(requireRole(), id, entryId, { version, items, anotherPayment }),
 );
 
 interface HaulierPaymentRequest {
@@ -66,10 +79,24 @@ interface IgnoreRequest {
   entryId: string;
   version: number;
   reason: string & MaxLen<4000>; // bytes; the service counts the characters
+  /** What of the entry the manager saw as still to decide: refused when it is another amount by now (a payment of it was taken back meanwhile) */
+  free?: number;
 }
 
 export const bankStatementIgnore = api(
   { expose: true, auth: true, method: "POST", path: "/receivables/bank-statements/:id/entries/:entryId/ignore" },
-  async ({ id, entryId, version, reason }: IgnoreRequest): Promise<BankStatementDetailResponse> =>
-    bankStatementService.ignore(requireRole(), id, entryId, { version, reason }),
+  async ({ id, entryId, version, reason, free }: IgnoreRequest): Promise<BankStatementDetailResponse> =>
+    bankStatementService.ignore(requireRole(), id, entryId, { version, reason, free }),
+);
+
+interface ReopenRequest {
+  id: string;
+  entryId: string;
+  version: number;
+}
+
+// Managers only: an entry set aside by mistake waits to be decided again.
+export const bankStatementReopen = api(
+  { expose: true, auth: true, method: "POST", path: "/receivables/bank-statements/:id/entries/:entryId/reopen" },
+  async ({ id, entryId, version }: ReopenRequest): Promise<BankStatementDetailResponse> => bankStatementService.reopen(requireRole(), id, entryId, { version }),
 );

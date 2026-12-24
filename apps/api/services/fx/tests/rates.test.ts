@@ -211,19 +211,26 @@ describe("Prague dates", () => {
 });
 
 describe("parseRates", () => {
-  it("reads the ČNB JSON and skips malformed rows", () => {
+  it("reads the ČNB JSON", () => {
     const rows = parseRates({
       rates: [
         { validFor: "2026-10-09", order: 195, currencyCode: "EUR", amount: 1, rate: 24.365 },
         { validFor: "2026-10-09", currencyCode: "HUF", amount: 100, rate: 6.27 },
-        { validFor: "bad", currencyCode: "USD", amount: 1, rate: 20.9 },
-        { validFor: "2026-10-09", currencyCode: "USD", amount: 1, rate: 0 },
       ],
     });
     expect(rows).toEqual([
       { validDate: "2026-10-09", currency: "EUR", amount: 1, rate: 24.365, fixingNo: 195 },
       { validDate: "2026-10-09", currency: "HUF", amount: 100, rate: 6.27, fixingNo: null },
     ]);
+  });
+
+  it("fails on a row it cannot read, instead of taking the rest for all there is", () => {
+    const eurRow = { validFor: "2026-10-09", currencyCode: "EUR", amount: 1, rate: 24.365 };
+    const usdRow = { validFor: "2026-10-09", currencyCode: "USD", amount: 1, rate: 20.9 };
+    // A changed format of every row (dates as DD.MM.YYYY), and one currency's garbled rate.
+    expect(() => parseRates({ rates: [{ ...eurRow, validFor: "09.10.2026" }] })).toThrow("Unexpected ČNB response: 1 of 1 rows could not be read (EUR)");
+    expect(() => parseRates({ rates: [{ ...eurRow, rate: "24,365" }, usdRow] })).toThrow("1 of 2 rows could not be read (EUR)");
+    expect(() => parseRates({ rates: [eurRow, { ...usdRow, rate: 0 }, null] })).toThrow("2 of 3 rows could not be read (USD, ?)");
   });
 
   it("rejects a response without a rates list", () => {

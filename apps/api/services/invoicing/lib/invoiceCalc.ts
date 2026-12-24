@@ -1,5 +1,6 @@
 import { chargeLabel } from "../../../lib/chargeCodes";
 import type { VatCode } from "../interfaces/interfaces";
+import { isPrepaymentTerms } from "../../../lib/paymentTerms";
 import { ROAD_DEPARTMENT, isDeliveryDated } from "../../../lib/deliveryDated";
 
 /**
@@ -90,12 +91,18 @@ export const EU_COUNTRIES: ReadonlySet<string> = new Set([
   "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE",
 ]);
 
+/** A country as the VAT rules know it: Greece is written EL in VAT numbers, GR everywhere else. */
+export function vatCountry(country: string | null | undefined): string {
+  const c = (country ?? "").trim().toUpperCase();
+  return c === "EL" ? "GR" : c;
+}
+
 /**
  * Whether a customer's seat is outside the EU's VAT territory (an ISO-2 country; Monaco counts
  * as France there, its companies have French VAT numbers). An unknown country is not outside.
  */
 export function outsideEuVat(country: string | null | undefined): boolean {
-  const c = (country ?? "").trim().toUpperCase();
+  const c = vatCountry(country);
   return !!c && c !== "MC" && !EU_COUNTRIES.has(c);
 }
 
@@ -124,13 +131,22 @@ export interface VatCustomer {
  *   the job - import and export transport §69 (0 %), anything else 21 %.
  */
 export function defaultVatCode(tradeDirection: string, customer?: VatCustomer | null): VatCode {
-  const country = (customer?.country ?? "").trim().toUpperCase();
+  const country = vatCountry(customer?.country);
   if (country && country !== "CZ") {
     if (outsideEuVat(country)) return "OUT";
     if ((customer?.dic ?? "").trim()) return "RC";
   }
-  const d = (tradeDirection ?? "").trim().toLowerCase();
-  return d.includes("import") || d.includes("export") ? "Z69" : "S21";
+  return transportDirection(tradeDirection) ? "Z69" : "S21";
+}
+
+/**
+ * Whether a job is an export or an import, by its Trade Direction: the word in the text, however it is
+ * written ("Export (re)"), for the VAT code and the DUZP alike. null for neither (domestic, or blank).
+ */
+export function transportDirection(tradeDirection: string | null | undefined): "import" | "export" | null {
+  const d = (tradeDirection ?? "").toLowerCase();
+  if (d.includes("export")) return "export";
+  return d.includes("import") ? "import" : null;
 }
 
 /**
@@ -200,17 +216,30 @@ export function defaultDuzp(
   if (isDeliveryDated(shipment)) {
     return parseShipmentDate(shipment.actualDeliveryDate) || parseShipmentDate(shipment.plannedDeliveryDate) || today;
   }
-  const isExport = (shipment.tradeDirection ?? "").trim().toLowerCase() === "export";
+  const isExport = transportDirection(shipment.tradeDirection) === "export";
   const actual = parseShipmentDate(isExport ? shipment.actualDeparture : shipment.actualArrival);
   return actual || parseShipmentDate(isExport ? shipment.estimatedDeparture : shipment.estimatedArrival) || today;
 }
 
-/** "14 days" -> 14, "PREPAYMENT" -> 0 (due on issue), anything else -> the default. */
-export function dueDays(paymentTerms: string | null | undefined, defaultDays: number): number {
+/** The longest payment terms read as days: more is a typing mistake, not a term. */
+const MAX_TERM_DAYS = 365;
+
+/**
+ * The days of payment terms written as one number of days: "14 days", "net 30", "30". PREPAYMENT is 0 (due on
+ * issue). null for anything else - a discount for early payment, "EOM", "1000 days" - which is never guessed from
+ * the first figure in the text.
+ */
+export function termDays(paymentTerms: string | null | undefined): number | null {
   const t = String(paymentTerms ?? "").trim();
-  if (/prepay/i.test(t)) return 0;
-  const m = t.match(/(\d{1,3})/);
-  return m ? Number(m[1]) : defaultDays;
+  if (isPrepaymentTerms(t)) return 0;
+  const m = /^(?:net\s*)?(\d{1,4})\s*(?:-?\s*days?|d|dn[íiůu]|den|dny)?\s*(?:net)?\.?$/i.exec(t);
+  const days = m ? Number(m[1]) : null;
+  return days !== null && days <= MAX_TERM_DAYS ? days : null;
+}
+
+/** The days until an invoice is due: the customer's payment terms, else (none, or not readable) the default. */
+export function dueDays(paymentTerms: string | null | undefined, defaultDays: number): number {
+  return termDays(paymentTerms) ?? defaultDays;
 }
 
 export function addDays(dateIso: string, days: number): string {
@@ -279,7 +308,15 @@ export interface InvoiceCalc {
   grossCzk: number;
   /** Currencies without a rate; their rows are left out, so issuing must be blocked. */
   missingCurrencies: string[];
+  /** Ticked rows with a value that comes to 0.00 in the invoice currency: left out of the invoice. */
+  zeroRows: { id: string; description: string }[];
 }
+
+/** What a selling row prints as its text: its own, else its Description, else the charge code's label. */
+const rowText = (r: SellingRowInput) => r.invoiceText?.trim() || r.description?.trim() || chargeLabel(r.category) || "Service";
+
+/** Whether a selling row has a value to invoice: an empty one is on no invoice, whatever its currency. */
+export const hasValue = (r: Pick<SellingRowInput, "qty" | "amount">): boolean => toNumber(r.amount) * qtyOrOne(r.qty) !== 0;
 
 export function calculateInvoice(input: {
   rows: SellingRowInput[];
@@ -300,8 +337,10 @@ export function calculateInvoice(input: {
   if (billingRate === null) missing.add(currency);
 
   const lines: InvoiceLineCalc[] = [];
+  const zeroRows: InvoiceCalc["zeroRows"] = [];
   for (const r of rows) {
-    if (!r.invoice) continue;
+    // An empty row asks for no rate: it is never on the invoice.
+    if (!r.invoice || !hasValue(r)) continue;
     const qty = qtyOrOne(r.qty);
     const unitPrice = toNumber(r.amount);
     const from = rateOf(r.currency, rates);
@@ -313,12 +352,15 @@ export function calculateInvoice(input: {
     // A sell price turned into another currency carries the ROE buffer; the same currency never does.
     const lineFx = (r.currency || "CZK") === currency ? 1 : (from / billingRate) * roe;
     const net = round2(unitPrice * qty * lineFx);
-    if (net === 0) continue;
+    if (net === 0) {
+      zeroRows.push({ id: r.id, description: rowText(r) });
+      continue;
+    }
     const vatCode = effectiveVatCode(r.vatCode, tradeDirection, vatPayer, customer);
     lines.push({
       sourceSellingCostId: r.id,
       // the category is a charge code: the customer reads its label ("road_freight" -> "Road freight")
-      description: r.invoiceText?.trim() || r.description?.trim() || chargeLabel(r.category) || "Service",
+      description: rowText(r),
       qty,
       unitPrice,
       unitCurrency: r.currency || "CZK",
@@ -330,7 +372,7 @@ export function calculateInvoice(input: {
   }
 
   const fxRate = billingRate ?? 0;
-  return { ...summarise(lines, fxRate), currency, fxRate, lines, missingCurrencies: [...missing].sort() };
+  return { ...summarise(lines, fxRate), currency, fxRate, lines, missingCurrencies: [...missing].sort(), zeroRows };
 }
 
 /** VAT recap and totals of a set of lines (also used for credit notes). */

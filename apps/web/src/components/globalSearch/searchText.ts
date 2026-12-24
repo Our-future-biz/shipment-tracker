@@ -13,3 +13,12 @@ export function cutSearchText(text: string): string {
   }
   return text;
 }
+
+/**
+ * What the search says when some kinds of records could not be asked, by name: without it a kind that failed
+ * reads as one nothing was found in. "" when every kind answered.
+ */
+export function notSearchedText(groups: readonly { label: string; isError: boolean }[]): string {
+  const failed = groups.filter((g) => g.isError).map((g) => g.label);
+  return failed.length ? `Not searched: ${failed.join(", ")} — the search there failed, try again.` : "";
+}

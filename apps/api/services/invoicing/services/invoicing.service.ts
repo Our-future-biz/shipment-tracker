@@ -28,9 +28,11 @@ import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import { userEmailOf } from "../../../lib/companyUsers";
 import { constraintOf } from "../../../lib/db/errors";
 import { definedOnly, toDecimal } from "../lib/amounts";
+import { assertMaxChars } from "../../../lib/textLength";
+import { movedOn } from "../lib/lineWas";
 import { splitAmount } from "../lib/costSplit";
 import { invoiceLineProblem, invoiceNumberKey, invoiceRows, invoiceRowsProblem, isSameDocument, onMasterJob, ontoEstimates } from "../lib/invoiceLines";
-import { bookedWhere, lineAmount, onOtherInvoice, sameInvoiceLines, supplierKeyOf } from "../lib/supplierInvoices";
+import { bookedWhere, lineAmount, onOtherInvoice, sameInvoiceLines } from "../lib/supplierInvoices";
 import { qtyOrOne } from "../lib/invoiceCalc";
 import { supplierInvoiceRepository, type NumberedLine } from "../repositories/supplierInvoice.repository";
 import { supplierInvoiceService } from "./supplierInvoice.service";
@@ -63,6 +65,7 @@ import type {
   BillingSettingsInput,
   BillingSettingsItem,
   BuyingCostInput,
+  BuyingWas,
   CategoryCostInput,
   CostSplitInput,
   InvoiceLinesInput,
@@ -77,6 +80,7 @@ import type {
   QuoteImportResult,
   QuoteImportTarget,
   RealCostWas,
+  SellingWas,
 } from "../interfaces/interfaces";
 
 // ── Rows → API items ──
@@ -116,6 +120,29 @@ const realCostWasOf = (was: RealCostWas): RealCostAsRead =>
     realAmount: toDecimal(was.realAmountWas, "realAmountWas"),
     // A line always has a currency: none sent is no part of it.
     realCurrency: was.realCurrencyWas || undefined,
+  });
+
+/** The other parts of a buying line as the page showed them, as stored. */
+const buyingWasOf = (was: BuyingWas = {}): RealCostAsRead =>
+  definedOnly({
+    category: chargeCodeOf(was.category),
+    description: was.description,
+    vendor: was.vendor,
+    invoiceNumber: was.invoiceNumber,
+    estQty: toDecimal(was.estQty, "was.estQty"),
+    estAmount: toDecimal(was.estAmount, "was.estAmount"),
+    estCurrency: was.estCurrency || undefined,
+  });
+
+/** A selling line's parts as the page showed them, as stored. */
+const sellingWasOf = (was: SellingWas = {}): Partial<Pick<InvoiceSellingCostRecord, "category" | "description" | "qty" | "amount" | "currency" | "vatCode">> =>
+  definedOnly({
+    category: chargeCodeOf(was.category),
+    description: was.description,
+    qty: toDecimal(was.qty, "was.qty"),
+    amount: toDecimal(was.amount, "was.amount"),
+    currency: was.currency || undefined,
+    vatCode: was.vatCode === undefined ? undefined : ((was.vatCode || null) as InvoiceSellingCostRecord["vatCode"]),
   });
 
 /** Whether the line's real cost is no longer what the page sent it was: amounts compared as numbers (mock test run F1). */
@@ -203,7 +230,9 @@ const toInvoiceItem = (r: GeneratedInvoiceRecord): GeneratedInvoiceItem => ({
 // ── Inputs → column values (amounts checked, undefined fields left out) ──
 
 // A category is stored as its charge code, however the caller wrote it ("Road freight").
-const chargeCodeOf = (category: string | undefined) => (category === undefined ? undefined : toChargeCode(category));
+function chargeCodeOf(category: string | undefined) {
+  return category === undefined ? undefined : toChargeCode(category);
+}
 
 // "" clears the company; anything else must be a company id.
 function companyIdOf(value: string | undefined, field: string): string | null | undefined {
@@ -344,7 +373,34 @@ export async function withLiveSuppliers<T extends { supplierCustomerId: string |
   });
 }
 
+// What a line's texts may be at most: far above anything typed or copied from a quote (fault 305).
+const LINE_TEXT_LIMITS: [field: string, max: number, label: string][] = [
+  ["category", 200, "Category"],
+  ["description", 1000, "Description"],
+  ["customer", 1000, "Invoice text"],
+  ["vendor", 300, "Vendor"],
+  ["invoiceNumber", 100, "Invoice number"],
+  ["unit", 50, "Unit"],
+  ["currency", 10, "Currency"],
+  ["estCurrency", 10, "Currency"],
+  ["realCurrency", 10, "Currency"],
+];
+function assertLineTexts(input: object): void {
+  for (const [field, max, label] of LINE_TEXT_LIMITS) {
+    const value = (input as Record<string, unknown>)[field];
+    if (typeof value === "string") assertMaxChars(value, max, label);
+  }
+}
+
+/** The id a page gives a line it adds, so that sending it again after a lost answer adds no second one (fault 293). */
+function newLineId(lineId: string | undefined): { id?: string } {
+  if (!lineId) return {};
+  if (!isUuid(lineId)) throw APIError.invalidArgument("lineId must be a UUID");
+  return { id: lineId.toLowerCase() };
+}
+
 export function buyingChanges(input: BuyingCostInput): Partial<NewInvoiceCostRecord> {
+  assertLineTexts(input);
   return definedOnly({
     ...input,
     paidOn: paidOnOf(input.paidOn),
@@ -367,6 +423,7 @@ const quoteEstimateOnly = () =>
   APIError.failedPrecondition("this shipment's estimated buying costs come from its quote: a line added here gets a real cost only");
 
 export function sellingChanges(input: SellingCostInput): Partial<NewInvoiceSellingCostRecord> {
+  assertLineTexts(input);
   return definedOnly({
     ...input,
     category: chargeCodeOf(input.category),
@@ -378,6 +435,7 @@ export function sellingChanges(input: SellingCostInput): Partial<NewInvoiceSelli
 }
 
 export function chargeChanges(input: AdditionalChargeInput): Partial<NewInvoiceAdditionalChargeRecord> {
+  assertLineTexts(input);
   return definedOnly({
     ...input,
     estAmount: toDecimal(input.estAmount, "estAmount"),
@@ -418,9 +476,22 @@ async function costsQuoteOf(quoteRef: string | undefined): Promise<CostsQuoteIte
   }
 }
 
+/** The currencies the app invoices in (the web's CURRENCIES, lib/enums). */
+const BILLING_CURRENCIES = new Set(["CZK", "USD", "EUR", "GBP", "CHF", "CNY", "JPY"]);
+
+/** A billing currency picked on the job: one of those the app invoices in, not whatever was sent (fault 43); the one it has already stays. */
+function billingCurrencyOf(value: string | undefined, current: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const code = value.trim().toUpperCase();
+  if (!BILLING_CURRENCIES.has(code) && code !== current) throw APIError.invalidArgument(`${code || "Nothing"} is not a currency the app invoices in`);
+  return code;
+}
+
 const INVOICED_ROW = "This selling row is on an issued invoice — credit the invoice to change it";
 /** A billed line's number changed by someone else meanwhile (it is on another supplier invoice now): the later save is refused. */
 const LINE_CHANGED = "This line was changed meanwhile by someone else: reload the job to see it, then type yours again if it is still needed";
+
+const LINE_GONE = "This line was added before and is deleted now: reload the job";
 
 /** Whether a supplier invoice still waits for approval: booked and unpaid. */
 const isOpenInvoice = (h: { status: string; paidOn: string | null } | null) => !!h && h.status === "booked" && !h.paidOn;
@@ -456,16 +527,17 @@ class InvoicingService {
   // ── Buying costs: free lines of the Costs Breakdown ──
   // Once a shipment holds buying lines copied from a quote, the estimate is the quote's alone: a
   // line added by hand carries a real cost only (setsEstimate / quoteEstimateOnly).
-  async addBuyingCost(shipmentId: string, companyId: string, input: BuyingCostInput, actorUserId = ""): Promise<InvoiceCostItem> {
+  async addBuyingCost(shipmentId: string, companyId: string, input: BuyingCostInput, actorUserId = "", lineId?: string): Promise<InvoiceCostItem> {
     await assertNotBilled(shipmentId, companyId);
     const changes = buyingChanges(input);
-    const values = { shipmentId, category: "", ...changes, ...receiptChanges(null, changes, new Date(), businessDay(new Date()), await payer(changes, actorUserId)) };
+    const values = { ...newLineId(lineId), shipmentId, category: "", ...changes, ...receiptChanges(null, changes, new Date(), businessDay(new Date()), await payer(changes, actorUserId)) };
     await assertShipmentExists(shipmentId);
     await assertSupplierCompany(changes.supplierCustomerId, null);
     if (setsEstimate(values) && (await invoiceCostRepository.hasQuoteRows(companyId, shipmentId))) throw quoteEstimateOnly();
     // A line with a number joins its supplier invoice: not a paid one, and an approved one is approved again.
     await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, shipmentId }, values);
     const created = await invoiceCostRepository.addLine(companyId, values);
+    if (!created) throw APIError.alreadyExists(LINE_GONE);
     return this.matched(created, companyId, actorUserId, "typed");
   }
 
@@ -479,9 +551,9 @@ class InvoicingService {
   // A row copied from a quote keeps the quote's charge, words and estimate (QUOTE_FIXED_FIELDS):
   // a change to them is refused, the same value sent back with the rest of the row is not one.
   // Which quote a row came from is set when it is copied and never changes afterwards.
-  async updateBuyingCost(id: string, companyId: string, shipmentId: string, request: BuyingCostInput & RealCostWas, actorUserId = ""): Promise<InvoiceCostItem> {
+  async updateBuyingCost(id: string, companyId: string, shipmentId: string, request: BuyingCostInput & RealCostWas & { was?: BuyingWas }, actorUserId = ""): Promise<InvoiceCostItem> {
     // The real cost the page last loaded is no change of the line: kept apart from what is written (mock test run F1).
-    const { realQtyWas, realAmountWas, realCurrencyWas, ...input } = request;
+    const { realQtyWas, realAmountWas, realCurrencyWas, was: lineWas, ...input } = request;
     // Billed: what leaves the cost alone goes on, and so does a late supplier invoice's real cost typed with
     // its number on a line that has no real cost yet (User Council Q1); whether the line has them is read with it.
     const billed = !leavesBuyingCostAlone(input) && (await isBilled(shipmentId, companyId));
@@ -497,8 +569,12 @@ class InvoicingService {
     }
     // A billed line's real cost typed by someone who loaded it before another's save of it: refused at once, not
     // written over theirs (mock test run F1). The write below is made on it too, for a save landing in between.
-    const was = billed && touchesRealCost(input) ? realCostWasOf({ realQtyWas, realAmountWas, realCurrencyWas }) : {};
-    if (realCostMovedOn(current, was)) throw APIError.aborted(BILLED_REAL_COST_CHANGED);
+    const was = touchesRealCost(input) ? realCostWasOf({ realQtyWas, realAmountWas, realCurrencyWas }) : {};
+    // On a job not billed too (fault 292), where the same value saved twice (a lost answer sent again) is no conflict.
+    if (billed ? realCostMovedOn(current, was) : movedOn(current, was, changes).length > 0) throw APIError.aborted(BILLED_REAL_COST_CHANGED);
+    // So is any other part of the line the page says what it showed of.
+    const lineAsRead = buyingWasOf(lineWas);
+    if (movedOn(current, lineAsRead, changes).length) throw APIError.aborted(LINE_CHANGED);
     // A late real cost stays open until its supplier invoice is approved or paid (mock council M1).
     const billedProblem = billed ? billedBuyingProblem(input, current, await lateRealCost(shipmentId, companyId, current)) : null;
     if (billedProblem) throw APIError.failedPrecondition(billedProblem);
@@ -536,9 +612,13 @@ class InvoicingService {
     // real cost on one line at once both read it, and the later save is refused instead of silently winning (mock
     // council S1-06). All three parts of it, whichever is changed, as the page sent them (mock test run F1, M1). A late
     // fix, and a line leaving its invoice, only while that invoice is still on the line, booked and unpaid.
-    const asRead = billed && touchesRealCost(input) ? realCostAsRead(current, was) : undefined;
+    // Not billed: the parts the page told, as they are now.
+    const readNow = <K extends keyof RealCostAsRead & keyof InvoiceCostRecord>(parts: Partial<Record<K, unknown>>) =>
+      Object.fromEntries((Object.keys(parts) as K[]).map((k) => [k, current[k]])) as RealCostAsRead;
+    const asRead = !touchesRealCost(input) ? undefined : billed ? realCostAsRead(current, was) : Object.keys(was).length ? readNow(was) : undefined;
     const openInvoiceId = keepDecided ? (current.supplierInvoiceId as string) : undefined;
-    const condition = asRead || openInvoiceId ? { ...asRead, ...(openInvoiceId ? { openInvoiceId } : {}) } : undefined;
+    const lineCondition = Object.keys(lineAsRead).length ? readNow(lineAsRead) : undefined;
+    const condition = asRead || lineCondition || openInvoiceId ? { ...asRead, ...lineCondition, ...(openInvoiceId ? { openInvoiceId } : {}) } : undefined;
     let row: InvoiceCostRecord | null;
     try {
       row = await invoiceCostRepository.updateLine(id, companyId, shipmentId, { ...changes, ...unlinkOnVendorChange(current, changes), ...receipt }, stamp, condition);
@@ -583,6 +663,7 @@ class InvoicingService {
     // Back onto its invoice: not a paid one (it would bill more than was paid), an approved one is approved again.
     await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, shipmentId }, { ...deleted, supplierInvoiceId: null });
     const row = await invoiceCostRepository.restoreLine(id, companyId, shipmentId, sortOrder);
+    if (row === "replaced") throw APIError.failedPrecondition("This line was replaced by another copy of a quote: bringing it back would count its cost twice");
     if (!row) throw APIError.notFound("Deleted buying cost not found");
     return this.matched(row, companyId, actorUserId, "typed");
   }
@@ -678,8 +759,8 @@ class InvoicingService {
    */
   async bookedSplit(companyId: string, input: CostSplitInput): Promise<string | null> {
     const supplierCustomerId = companyIdOf(input.supplierCustomerId, "supplierCustomerId") ?? null;
-    const key = supplierKeyOf({ supplierCustomerId, haulierId: null, vendor: input.vendor ?? "" });
-    const id = await supplierInvoiceRepository.idOf(companyId, key, invoiceNumberKey(input.invoiceNumber));
+    const supplier = { supplierCustomerId, haulierId: null, vendor: input.vendor ?? "" };
+    const id = await supplierInvoiceRepository.idOf(companyId, supplier, invoiceNumberKey(input.invoiceNumber));
     if (id) {
       const read = readDetails({ ...input, lines: [] } as unknown as InvoiceLinesInput);
       try {
@@ -834,7 +915,6 @@ class InvoicingService {
     const repeatedRefusal = () => APIError.failedPrecondition(`${creditNote ? "Credit note" : "Invoice"} ${invoiceNumber} is already on one of these shipments under the same charge`);
     // The same supplier's invoice of this number booked already anywhere else - on other jobs, a Master Job or under
     // another charge, read, split or typed: maybe the same invoice twice. Said like a repeat, and refused unless allowed.
-    const supplierKey = supplierKeyOf({ supplierCustomerId, haulierId: null, vendor: input.vendor ?? "" });
     const ownKeys = new Set(rows.map(key));
     const elsewhere = async () =>
       sameInvoiceLines(await supplierInvoiceRepository.linesOfNumber(companyId, invoiceNumber), { supplierCustomerId, vendor: input.vendor ?? "", creditNote }).filter(
@@ -882,7 +962,8 @@ class InvoicingService {
     if (written === "repeated") throw repeatedRefusal();
     // Booked on Accounts Payable (D6): the invoice record takes what was read of the document as a whole.
     await supplierInvoiceService.afterLineWrite({ companyID: companyId, userID: actorUserId }, { shipmentIds }, "reading");
-    const supplierInvoiceId = await supplierInvoiceRepository.idOf(companyId, supplierKey, invoiceNumberKey(invoiceNumber), creditNote ? "credit_note" : "invoice");
+    const supplier = { supplierCustomerId, haulierId: null, vendor: input.vendor ?? "" };
+    const supplierInvoiceId = await supplierInvoiceRepository.idOf(companyId, supplier, invoiceNumberKey(invoiceNumber), creditNote ? "credit_note" : "invoice");
     if (supplierInvoiceId) {
       try {
         await supplierInvoiceRepository.fillFromReading(companyId, supplierInvoiceId, read);
@@ -897,16 +978,17 @@ class InvoicingService {
   // A billed shipment still takes selling rows (a late demurrage, storage): they go on its next
   // invoice. Only a row on an issued invoice is refused a change (lib/billedLock). Such a row
   // leaves the job with a charge not invoiced, so its statuses follow (services/sellingStatusFollow).
-  async addSellingCost(shipmentId: string, companyId: string, input: SellingCostInput): Promise<SellingCostItem> {
-    const values = { shipmentId, ...sellingChanges(input) };
+  async addSellingCost(shipmentId: string, companyId: string, input: SellingCostInput, lineId?: string): Promise<SellingCostItem> {
+    const values = { ...newLineId(lineId), shipmentId, ...sellingChanges(input) };
     await assertShipmentExists(shipmentId);
     const follow = statusesFollow(companyId, shipmentId);
     const row = await sellingCostRepository.createLine(companyId, values, follow.after);
+    if (!row) throw APIError.alreadyExists(LINE_GONE);
     await follow.deliver();
     return toSellingItem(row);
   }
 
-  async updateSellingCost(id: string, companyId: string, shipmentId: string, input: SellingCostInput, role?: string): Promise<SellingCostItem> {
+  async updateSellingCost(id: string, companyId: string, shipmentId: string, input: SellingCostInput, role?: string, was?: SellingWas): Promise<SellingCostItem> {
     // A master job's demurrage taken off the invoice is sold for nothing: a manager's to do, as its
     // deletion is (asked for, then approved). A call from inside the app (no role) may.
     const mayUntickSplit = role === undefined || canDecideQuoteInquiry(role);
@@ -916,10 +998,15 @@ class InvoicingService {
     // A selling row on an issued invoice (not credited) is part of a tax document: it stays as it
     // was invoiced until the invoice is credited. Only its place in the list may move.
     const follow = statusesFollow(companyId, shipmentId);
+    const changes = sellingChanges(input);
+    // Two people on one line: the later save is refused when the line no longer is what its page showed (fault 292).
+    const asShown = sellingWasOf(was);
+    const asRead = (now: InvoiceSellingCostRecord) => !movedOn(now, asShown, changes).length;
     const row = onlyReorders(input)
-      ? await sellingCostRepository.updateLine(id, companyId, shipmentId, sellingChanges(input), { mayUntickSplit })
-      : await sellingCostRepository.writeUnlessInvoiced(id, companyId, shipmentId, { data: sellingChanges(input) }, { mayUntickSplit, after: follow.after });
+      ? await sellingCostRepository.updateLine(id, companyId, shipmentId, changes, { mayUntickSplit })
+      : await sellingCostRepository.writeUnlessInvoiced(id, companyId, shipmentId, { data: changes }, { mayUntickSplit, after: follow.after, ...(Object.keys(asShown).length ? { asRead } : {}) });
     if (row === "invoiced") throw APIError.failedPrecondition(INVOICED_ROW);
+    if (row === "changed") throw APIError.aborted(LINE_CHANGED);
     if (!row) throw APIError.notFound("Selling cost not found");
     await follow.deliver();
     return toSellingItem(row);
@@ -933,13 +1020,29 @@ class InvoicingService {
     await follow.deliver();
   }
 
+  /**
+   * Undo of a delete (faults 96-98): the line comes back as it was - its VAT code, its link to the warehouse charge,
+   * when it was added - not as a new one. Its statuses follow as after a line added.
+   */
+  async restoreSellingCost(id: string, companyId: string, shipmentId: string, sortOrder?: number): Promise<SellingCostItem> {
+    await assertShipmentExists(shipmentId);
+    const follow = statusesFollow(companyId, shipmentId);
+    const row = await sellingCostRepository.restoreLine(id, companyId, shipmentId, sortOrder, follow.after);
+    if (row === "replaced") throw APIError.failedPrecondition("This line was replaced meanwhile: bringing it back would charge the customer twice");
+    if (!row) throw APIError.notFound("Deleted selling cost not found");
+    await follow.deliver();
+    return toSellingItem(row);
+  }
+
   // ── Copy from a sales quote ──
   // Copies the cost lines of a sales quote into a shipment's Costs Breakdown, one row per line.
   // The lines are read from the quote as it is stored - under the whole reference, variant
   // suffix included: QCZ...-2 is another quote than QCZ... - and never from what a browser holds.
   // A quote is copied to a side once: a side holding its rows already is left (named in
   // alreadyCopied) while the other is still copied, and with nothing left to copy the copy is
-  // refused; `force` copies it again. Copied selling rows are new rows,
+  // refused; `force` copies it again. Lines of an earlier copy on a side that gets new ones make way
+  // for them, once the user was told (`replace`): refused before, with what would go in `replaces`.
+  // Copied selling rows are new rows,
   // so the invoice guard (rows already on an issued invoice) applies to them as to any other.
   async importQuote(
     shipmentId: string,
@@ -947,6 +1050,7 @@ class InvoicingService {
     quoteNumber: string,
     target: QuoteImportTarget,
     force: boolean,
+    replace = force,
   ): Promise<QuoteImportResult> {
     await assertShipmentExists(shipmentId);
     await assertNotBilled(shipmentId, companyId);
@@ -979,9 +1083,16 @@ class InvoicingService {
       { buying, selling: target === "buy" ? undefined : rows.selling },
       force,
       billingCurrency,
+      replace || force,
     );
-    // The details tell this refusal from the one above: copying again can be asked for.
-    if (!copied) throw APIError.failedPrecondition(`costs from ${quote.quoteNumber} were already copied to this shipment`).withDetails({ alreadyCopied: true });
+    // The details tell these refusals from the ones above: copying again, or in place of the lines there are, can be asked for.
+    if ("refused" in copied) {
+      const { replaces } = copied;
+      if (copied.refused === "alreadyCopied") {
+        throw APIError.failedPrecondition(`costs from ${quote.quoteNumber} were already copied to this shipment`).withDetails({ alreadyCopied: true, replaces });
+      }
+      throw APIError.failedPrecondition(`Copying ${quote.quoteNumber} replaces the lines copied from ${replaces.quoteNumbers.join(", ")}`).withDetails({ replaces });
+    }
     return copied;
   }
 
@@ -995,8 +1106,8 @@ class InvoicingService {
 
   async updateAdditionalCharge(id: string, companyId: string, shipmentId: string, input: AdditionalChargeInput): Promise<AdditionalChargeItem> {
     await assertNotBilled(shipmentId, companyId);
-    const row = await additionalChargeRepository.updateForCompany(id, companyId, chargeChanges(input));
-    if (!row || row.shipmentId !== shipmentId) throw APIError.notFound("Charge not found");
+    const row = await additionalChargeRepository.updateCharge(id, companyId, shipmentId, chargeChanges(input));
+    if (!row) throw APIError.notFound("Charge not found");
     return toChargeItem(row);
   }
 
@@ -1021,8 +1132,9 @@ class InvoicingService {
   async upsertBillingSettings(shipmentId: string, companyId: string, input: BillingSettingsInput): Promise<BillingSettingsItem> {
     const roe = toDecimal(input.roe, "roe", 6);
     if (roe === null) throw APIError.invalidArgument("roe can't be cleared");
-    const data = definedOnly({ ...input, roe });
-    if (!(await billingSettingsRepository.getByShipmentId(shipmentId, companyId))) {
+    const settings = await billingSettingsRepository.getByShipmentId(shipmentId, companyId);
+    const data = definedOnly({ ...input, roe, billingCurrency: billingCurrencyOf(input.billingCurrency, settings?.billingCurrency) });
+    if (!settings) {
       await assertShipmentExists(shipmentId);
       // Made now for another field (the ROE): the currency starts as the customer's default too.
       if (data.billingCurrency === undefined) {

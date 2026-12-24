@@ -6,6 +6,7 @@ const repo = vi.hoisted(() => ({ getForShipment: vi.fn(), updateReview: vi.fn() 
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
 vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: repo }));
+vi.mock("~encore/clients", () => ({ invoicing: {} }));
 vi.mock("../../storage/attachmentBucket", () => ({ attachmentBucket: {} }));
 vi.mock("../../../../lib/superadminNames", () => ({ withSuperadminNames: async (names: Map<string, string>) => names }));
 vi.mock("../../../../lib/userNames", () => ({ userNames: async () => new Map() }));

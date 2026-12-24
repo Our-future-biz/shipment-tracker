@@ -152,7 +152,7 @@ class SellingAmountRequestService {
 
   /** The managers' list: what waits, and what was answered in the last 30 days. */
   async list(actor: Actor): Promise<SellingAmountRequestItem[]> {
-    if (!canDecideQuoteInquiry(actor.role)) throw APIError.permissionDenied("Quote Inquiries are for managers");
+    if (!canDecideQuoteInquiry(actor.role)) throw APIError.permissionDenied("Billing approvals are for managers");
     return (await requests.list(actor.companyID, new Date(Date.now() - ANSWERED_DAYS * DAY), LIST_LIMIT)).map(toItem);
   }
 

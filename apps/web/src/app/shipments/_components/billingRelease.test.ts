@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EXPORT_TASKS } from "../[jobNumber]/_components/taskDefinitions";
-import { BILLING_HINT, asksBillingRelease, billingGaps, isBillingStatus, type BillingReleaseFacts } from "./billingRelease";
+import { BILLING_HINT, asksBillingRelease, billingGaps, isBillingStatus, statusHint, type BillingReleaseFacts } from "./billingRelease";
 
 // User Council O11, owner's answer Q9 (b): setting Shipment Status "Billing" warns - never blocks - with what the job
 // still lacks, from facts the app already has.
@@ -22,6 +22,9 @@ describe("setting a job to Billing", () => {
     for (const s of ["Billing [IMP]", " Billing [EXP] ", "Billing [DOM]"]) expect(isBillingStatus(s)).toBe(true);
     for (const s of ["Billed [IMP]", "Billing", "billing [IMP]", "", null, undefined]) expect(isBillingStatus(s)).toBe(false);
     expect(BILLING_HINT).toBe("Releases the job to Invoicing → To bill");
+    expect(statusHint("Billing [IMP]")).toBe(BILLING_HINT);
+    expect(statusHint("Billed [DOM]")).toContain("only with an open invoice");
+    expect(statusHint("Pre-Alert Sent [EXP]")).toBe("");
   });
 });
 
@@ -35,6 +38,7 @@ describe("what the job still lacks", () => {
       actualDeparture: null,
       actualArrival: null,
       actualDeliveryDate: null,
+      plannedDeliveryDate: null,
       houseBolNumber: "",
       masterBolNumber: "",
       documentTypes: [],
@@ -86,8 +90,10 @@ describe("what the job still lacks", () => {
       billingGaps({ shipment: { ...bare.shipment, ...shipment }, selling: null, buying: null, ticked: null }).filter((g) => g.includes("tax date"));
     expect(only({ tradeDirection: "Import" })).toEqual(["No ATA (the invoice's tax date)"]);
     expect(only({ tradeDirection: "Import", actualArrival: "2026-11-20" })).toEqual([]);
-    expect(only({ tradeDirection: "Domestic" })).toEqual(["No delivery date (the invoice's tax date)"]);
-    expect(only({ department: "Road Department", actualDeparture: "2026-11-20" })).toEqual(["No delivery date (the invoice's tax date)"]);
+    expect(only({ tradeDirection: "Domestic" })).toEqual(["No delivery date (the invoice's tax date): record Delivered on the Tracking tab"]);
+    // The planned delivery is the invoice's tax date until it is delivered (fault 308).
+    expect(only({ tradeDirection: "Domestic", plannedDeliveryDate: "2026-11-20" })).toEqual(["Not delivered yet: the invoice's tax date is the planned delivery, 20.11.2026"]);
+    expect(only({ department: "Road Department", actualDeparture: "2026-11-20" })).toEqual(["No delivery date (the invoice's tax date): record Delivered on the Tracking tab"]);
     expect(only({ actualDeparture: "2026-11-20" })).toEqual([]);
   });
 

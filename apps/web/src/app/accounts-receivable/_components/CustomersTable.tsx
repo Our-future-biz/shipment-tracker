@@ -6,10 +6,12 @@ import type { ColumnsType } from "antd/es/table";
 import { DataTable } from "@/components/DataTable";
 import { Pill } from "@/components/Pill";
 import { formatDate } from "@/lib/date";
+import { limitTone } from "@/lib/creditLimit";
 import { shownColumns } from "@/lib/tableModel";
 import { EMPTY, LINK } from "@/styles/ui";
-import { amountText, customerHref, isOverLimit, limitText, limitUsedPct, overLimitTip } from "../_lib/receivables";
-import type { CustomerRow } from "../_lib/receivableColumns";
+import { amountText, byHandText, customerHref, isOverLimit, limitText, limitUsedPct, overLimitTip } from "../_lib/receivables";
+import { personShown, type CustomerRow, type NameOf } from "../_lib/receivableColumns";
+import { PersonName, useNameOf } from "./PersonName";
 import { StatementMenu } from "./StatementMenu";
 
 // By customer (D7): one row per customer and currency with something left to pay, by age, never converted; the mark
@@ -21,7 +23,9 @@ const none = <span className={EMPTY}>—</span>;
 const figure = (v: number, currency: string, strong = false) =>
   v ? <span className={`tabular-nums whitespace-nowrap ${strong ? "font-semibold text-slate-900" : ""}`}>{amountText(v, currency)}</span> : none;
 
-function columnsFor(fixingLabel: string): ColumnsType<CustomerRow> {
+const TONE_CLASS = { red: "text-red-600 font-medium", amber: "text-amber-700" } as const;
+
+function columnsFor(fixingLabel: string, nameOf: NameOf): ColumnsType<CustomerRow> {
   const bucket = (title: string, key: "current" | "d1to30" | "d31to60" | "d61to90" | "d90plus", red = false) => ({
     title,
     key,
@@ -47,7 +51,7 @@ function columnsFor(fixingLabel: string): ColumnsType<CustomerRow> {
         </div>
       ),
     },
-    { title: "Sales Owner", key: "salesOwner", sorter: (a, b) => a.salesOwner.localeCompare(b.salesOwner), render: (_, c) => (c.salesOwner ? <span className="block max-w-[200px] truncate">{c.salesOwner}</span> : none) },
+    { title: "Sales Owner", key: "salesOwner", sorter: (a, b) => personShown(a.salesOwner, nameOf).localeCompare(personShown(b.salesOwner, nameOf)), render: (_, c) => (c.salesOwner ? <PersonName email={c.salesOwner} className="block max-w-[200px] truncate" /> : none) },
     { title: "Currency", key: "currency", sorter: (a, b) => a.currency.localeCompare(b.currency), render: (_, c) => <span className="tabular-nums">{c.currency}</span> },
     { title: "Unpaid", key: "unpaid", align: "right", sorter: (a, b) => a.unpaid - b.unpaid, render: (_, c) => figure(c.unpaid, c.currency, true) },
     {
@@ -60,12 +64,14 @@ function columnsFor(fixingLabel: string): ColumnsType<CustomerRow> {
       render: (_, c) => {
         if (!c.limit || !(c.limit.limit > 0)) return none;
         const pct = limitUsedPct(c.limit);
-        const tone = pct > 100 ? "text-red-600 font-medium" : pct >= 80 ? "text-amber-700" : "text-slate-500";
+        // The customer's card has the same colours (lib/creditLimit).
+        const tone = limitTone(pct);
+        const tip = [c.limit.unconverted.length ? limitText(c.limit) : "", byHandText(c.limit)].filter(Boolean).join(". ");
         return (
-          <Tooltip title={c.limit.unconverted.length ? limitText(c.limit) : undefined}>
+          <Tooltip title={tip || undefined}>
             <div className="tabular-nums whitespace-nowrap">
               <div>{amountText(c.limit.limit, c.limit.currency)}</div>
-              <div className={`text-[12px] ${tone}`}>
+              <div className={`text-[12px] ${tone ? TONE_CLASS[tone] : "text-slate-500"}`}>
                 {pct} % used{c.limit.unconverted.length ? " +" : ""}
               </div>
             </div>
@@ -109,11 +115,12 @@ const statementColumn = (canSend: boolean): ColumnsType<CustomerRow>[number] => 
 });
 
 export function CustomersTable({ rows, loading, emptyText, resetKey, visible, fixingLabel, canSend, onOpen }: CustomersTableProps) {
+  const nameOf = useNameOf();
   return (
     <DataTable<CustomerRow>
       resizeKey="accounts-receivable:customers"
       dataSource={rows}
-      columns={[...shownColumns(columnsFor(fixingLabel), visible), statementColumn(canSend)]}
+      columns={[...shownColumns(columnsFor(fixingLabel, nameOf), visible), statementColumn(canSend)]}
       rowKey="key"
       loading={loading}
       scroll={{ x: "max-content" }}

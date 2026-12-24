@@ -121,9 +121,10 @@ import {
   WarningConfirm,
 } from "@/components/finance/ReleasePaymentWarning";
 import { CreditWarningLines, useCreditWarningView } from "@/components/finance/CreditWarning";
-import { GreenCreditConfirm } from "@/components/finance/GreenCreditConfirm";
+import { GreenCreditCheck } from "@/components/finance/GreenCreditConfirm";
 import { JobDismissedCutoffs } from "@/app/shipments/managers/_components/JobDismissedCutoffs";
 import {
+  checksCreditOnGreen,
   overrideReasonOk,
   RELEASE_ON_APPROVAL_LABEL,
   RELEASE_ON_APPROVAL_NOTE,
@@ -131,8 +132,8 @@ import {
   releaseStopLikely,
   releaseStopNote,
   releaseStopOf,
-  warnsOnGreen,
   type ReleaseStop,
+  UNLINK_DESCRIPTION,
 } from "@/lib/paymentWarnings";
 import { warehouseReleaseHref } from "@/lib/warehouseLinks";
 import { invalidateReleaseRequests, readReleaseRequests, useReleasePass } from "@/hooks/useReleaseRequests";
@@ -1079,7 +1080,8 @@ function CreditCheckRow({ label, shipment, onCommit, styleFor }: { label: string
   const credit = useCreditWarningView(shipment.customerId);
   const [green, setGreen] = useState<string | null>(null);
   const commit: CommitFn = (fieldKey, next, links) => {
-    if (warnsOnGreen(next, credit.lines)) setGreen(next);
+    // The credit is asked before Green is saved, also while it is still being read (fault 276).
+    if (checksCreditOnGreen(fieldKey, next, shipment.customerId)) setGreen(next);
     else onCommit(fieldKey, next, links);
   };
   return (
@@ -1103,15 +1105,16 @@ function CreditCheckRow({ label, shipment, onCommit, styleFor }: { label: string
           {credit.unbilled && <div className={HINT}>{credit.unbilled}</div>}
         </div>
       </div>
-      <GreenCreditConfirm
-        open={green !== null}
-        lines={credit.lines}
-        onConfirm={() => {
-          if (green !== null) onCommit("creditCheck", green);
-          setGreen(null);
-        }}
-        onClose={() => setGreen(null)}
-      />
+      {green !== null && shipment.customerId && (
+        <GreenCreditCheck
+          customerId={shipment.customerId}
+          onConfirm={() => {
+            onCommit("creditCheck", green);
+            setGreen(null);
+          }}
+          onClose={() => setGreen(null)}
+        />
+      )}
     </>
   );
 }
@@ -1443,14 +1446,15 @@ export function ShipmentDetailContent() {
       // The approval is used now: the managers' queue and the asker's answers say so too.
       invalidateReleaseRequests(queryClient);
       await queryClient.invalidateQueries({ queryKey: ["shipments"] });
-      toast.success(reason ? "House BoL released with your reason" : onApproval ? "House BoL released on the manager's approval" : "House BoL released");
+      const released = `${houseReleaseWords(shipment).short} released`;
+      toast.success(reason ? `${released} with your reason` : onApproval ? `${released} on the manager's approval` : released);
       setReleaseOpen(false);
     } catch (e) {
       const stop = releaseStopOf(e);
       // Stopped although an approval seemed to stand (used or run out meanwhile): read again, so it is not promised twice.
       if (stop) invalidateReleaseRequests(queryClient);
       if (stop) setReleaseStop(stop);
-      else toast.error(`Failed to release the House BoL: ${apiErrorMessage(e)}`);
+      else toast.error(`Failed to release the ${houseReleaseWords(shipment).short}: ${apiErrorMessage(e)}`);
     } finally {
       setReleasing(false);
     }
@@ -2201,7 +2205,7 @@ export function ShipmentDetailContent() {
             <span className={`${REF} font-bold`}>{shipment.masterJobMczNumber}</span>?
           </>
         }
-        description="The shipment keeps the values it got from the master job."
+        description={UNLINK_DESCRIPTION}
         confirmLabel="Remove"
         loading={unlinking}
         onConfirm={confirmUnlinkMasterJob}
@@ -2249,7 +2253,7 @@ export function ShipmentDetailContent() {
               </>
             )}
             {reasonShown && <OverrideReasonField value={overrideReason} onChange={setOverrideReason} disabled={releasing} />}
-            <AskManagerToRelease shipmentId={shipment.id} what="house_bol" offer={releaseStop !== null || releaseHeld} released={!!shipment.houseBolRelease} />
+            <AskManagerToRelease shipmentId={shipment.id} what="house_bol" freightMode={shipment.freightMode} offer={releaseStop !== null || releaseHeld} released={!!shipment.houseBolRelease} />
           </div>
         )}
       </WarningConfirm>

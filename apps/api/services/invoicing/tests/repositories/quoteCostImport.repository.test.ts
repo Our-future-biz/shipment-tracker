@@ -8,7 +8,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 const fake = vi.hoisted(() => {
   const state = {
     /** What the next reads of a side find, first come first served; nothing = an empty side. */
-    sides: [] as ({ copied: string; quoted?: string; last: number | null } | { id: string })[],
+    sides: [] as ({ copied: string; quoted?: string; last: number | null } | Record<string, unknown>)[],
     steps: [] as { did: string; table?: unknown }[],
     locks: [] as unknown[],
     reads: [] as { table: unknown; fields: Record<string, unknown>; where: unknown }[],
@@ -133,12 +133,14 @@ beforeEach(() => {
   fake.state.upserts = [];
 });
 
+// "lock" twice: one copy at a time, then the shipment's trucking-lines lock - always, and before the first row is written.
 describe("copy", () => {
   it("locks the shipment (its billing-currency lock first, shared), looks at both sides, and only then writes - rows, then the quote reference - in one transaction", async () => {
     await expect(copy({ buying: BUYING, selling: SELLING })).resolves.toEqual({ buying: 2, selling: 1 });
     expect(steps()).toEqual([
       "begin",
       "billing shared",
+      "lock",
       "lock",
       "read invoice_cost",
       "read invoice_selling_cost",
@@ -195,25 +197,25 @@ describe("copy", () => {
       { copied: "0", last: null },
     ];
     await expect(copy({ buying: BUYING, selling: SELLING })).resolves.toEqual({ buying: 0, selling: 1, alreadyCopied: ["buying"] });
-    expect(steps()).toEqual(["begin", "billing shared", "lock", "read invoice_cost", "read invoice_selling_cost", "insert invoice_selling_cost", "upsert billing_settings", "commit"]);
+    expect(steps()).toEqual(["begin", "billing shared", "lock", "lock", "read invoice_cost", "read invoice_selling_cost", "insert invoice_selling_cost", "upsert billing_settings", "commit"]);
   });
 
-  it("is null, and writes nothing at all, when every side that is asked for already holds rows of the quote", async () => {
+  it("is refused, and writes nothing at all, when every side that is asked for already holds rows of the quote", async () => {
     fake.state.sides = [
       { copied: "2", last: 1 },
       { copied: "1", last: 0 },
     ];
-    await expect(copy({ buying: BUYING, selling: SELLING })).resolves.toBeNull();
-    expect(steps()).toEqual(["begin", "billing shared", "lock", "read invoice_cost", "read invoice_selling_cost", "commit"]);
+    await expect(copy({ buying: BUYING, selling: SELLING })).resolves.toMatchObject({ refused: "alreadyCopied" });
+    expect(steps()).toEqual(["begin", "billing shared", "lock", "lock", "read invoice_cost", "read invoice_selling_cost", "commit"]);
   });
 
-  it("is null too when the side left to copy has no lines in the quote", async () => {
+  it("is refused too when the side left to copy has no lines in the quote", async () => {
     fake.state.sides = [
       { copied: "0", last: 1 },
       { copied: "2", last: 1 },
     ];
-    await expect(copy({ buying: [], selling: SELLING })).resolves.toBeNull();
-    expect(steps()).toEqual(["begin", "billing shared", "lock", "read invoice_cost", "read invoice_selling_cost", "commit"]);
+    await expect(copy({ buying: [], selling: SELLING })).resolves.toMatchObject({ refused: "alreadyCopied" });
+    expect(steps()).toEqual(["begin", "billing shared", "lock", "lock", "read invoice_cost", "read invoice_selling_cost", "commit"]);
   });
 
   it("copies again when told to, after the rows of the first copy", async () => {
@@ -227,15 +229,15 @@ describe("copy", () => {
 
   it("neither reads nor writes the side that is not asked for - rows of the quote there do not count", async () => {
     await expect(copy({ buying: BUYING })).resolves.toEqual({ buying: 2, selling: 0 });
-    expect(steps()).toEqual(["begin", "billing shared", "lock", "read invoice_cost", "insert invoice_cost", "update invoice_cost", "update invoice_cost", "upsert billing_settings", "commit"]);
+    expect(steps()).toEqual(["begin", "billing shared", "lock", "lock", "read invoice_cost", "insert invoice_cost", "update invoice_cost", "update invoice_cost", "upsert billing_settings", "commit"]);
     fake.state.steps = [];
     await expect(copy({ selling: SELLING })).resolves.toEqual({ buying: 0, selling: 1 });
-    expect(steps()).toEqual(["begin", "billing shared", "lock", "read invoice_selling_cost", "insert invoice_selling_cost", "upsert billing_settings", "commit"]);
+    expect(steps()).toEqual(["begin", "billing shared", "lock", "lock", "read invoice_selling_cost", "insert invoice_selling_cost", "upsert billing_settings", "commit"]);
   });
 
   it("inserts nothing for a side without lines, and still records the quote on the shipment", async () => {
     await expect(copy({ buying: [], selling: SELLING })).resolves.toEqual({ buying: 0, selling: 1 });
-    expect(steps()).toEqual(["begin", "billing shared", "lock", "read invoice_cost", "read invoice_selling_cost", "insert invoice_selling_cost", "upsert billing_settings", "commit"]);
+    expect(steps()).toEqual(["begin", "billing shared", "lock", "lock", "read invoice_cost", "read invoice_selling_cost", "insert invoice_selling_cost", "upsert billing_settings", "commit"]);
   });
 
   it("asks the buying side how many of its rows came from any quote, and leaves a side that has none as it is", async () => {
@@ -265,8 +267,8 @@ describe("copy", () => {
     const [, , sold] = fake.state.updates;
     expect(sent(sold!.where).params).toEqual([COMPANY, "free"]);
     expect(steps()).toEqual([
-      "begin", "billing shared", "lock", "read invoice_cost", "insert invoice_cost", "update invoice_cost", "update invoice_cost",
-      "lock", "read invoice_selling_cost", "update invoice_selling_cost", "withdraw free", "upsert billing_settings", "commit",
+      "begin", "billing shared", "lock", "lock", "read invoice_cost", "insert invoice_cost", "update invoice_cost", "update invoice_cost",
+      "read invoice_selling_cost", "update invoice_selling_cost", "withdraw free", "upsert billing_settings", "commit",
     ]);
   });
 
@@ -274,7 +276,7 @@ describe("copy", () => {
     fake.state.sides = [{ copied: "0", quoted: "2", last: 3 }];
     await expect(copy({ buying: BUYING })).resolves.toEqual({ buying: 2, selling: 0 });
     expect(steps()).toEqual([
-      "begin", "billing shared", "lock", "read invoice_cost", "update invoice_cost", "update invoice_cost", "insert invoice_cost", "update invoice_cost", "update invoice_cost", "upsert billing_settings", "commit",
+      "begin", "billing shared", "lock", "lock", "read invoice_cost", "update invoice_cost", "update invoice_cost", "insert invoice_cost", "update invoice_cost", "update invoice_cost", "upsert billing_settings", "commit",
     ]);
     const [gone, kept] = fake.state.updates;
     expect(gone!.values).toEqual({ deletedAt: expect.any(Date), updatedAt: expect.any(Date) });
@@ -290,13 +292,54 @@ describe("copy", () => {
     });
   });
 
-  it("leaves the selling side's earlier copies as they are - those can be deleted by hand", async () => {
+  it("replaces the selling lines an earlier copy left, of this quote or another (owner's decision of 23 Dec 2026)", async () => {
     fake.state.sides = [
       { copied: "0", quoted: "0", last: null },
-      { copied: "1", quoted: "1", last: 0 },
+      { copied: "0", quoted: "1", last: 0 },
+      { id: "old", quoteNumber: "QCZ1" },
     ];
     await expect(copy({ buying: BUYING, selling: SELLING }, true)).resolves.toEqual({ buying: 2, selling: 1 });
+    // Read and written under the lock an invoice issue takes.
+    expect(steps().slice(0, 7)).toEqual(["begin", "billing shared", "lock", "lock", "read invoice_cost", "read invoice_selling_cost", "read invoice_selling_cost"]);
+    const gone = fake.state.updates.find((u) => getTableName(u.table as Table) === "invoice_selling_cost")!;
+    expect(gone.values).toEqual({ deletedAt: expect.any(Date), updatedAt: expect.any(Date) });
+    expect(sent(gone.where).params).toEqual([COMPANY, SHIPMENT, "old"]);
+    // Only lines copied from a quote: not one typed by hand, nor one the warehouse, Trucking, a master job or a credit note put there.
+    const { sql } = sent(fake.state.reads[2]!.where);
+    for (const part of ["\"source_quote_number\" <> ''", '"source_trucking_ref" is null', '"source_master_job_ref" is null', '"source_credit_note_id" is null', '"source_warehouse_ref" is null', '"deleted_at" is null'])
+      expect(sql).toContain(part);
+  });
+
+  it("leaves a selling line that is on an invoice", async () => {
+    fake.state.sides = [{ copied: "0", quoted: "1", last: 0 }, { id: "on-invoice", quoteNumber: "QCZ1" }];
+    await expect(copy({ selling: SELLING })).resolves.toEqual({ buying: 0, selling: 1 });
     expect(steps()).not.toContain("update invoice_selling_cost");
+  });
+
+  it("leaves the first quote's selling lines when the new one brings none", async () => {
+    fake.state.sides = [{ copied: "0", quoted: "1", last: 0 }];
+    await expect(copy({ selling: [] })).resolves.toEqual({ buying: 0, selling: 0 });
+    expect(steps()).not.toContain("update invoice_selling_cost");
+  });
+
+  it("writes nothing while nobody was told, and says what would be replaced", async () => {
+    fake.state.sides = [
+      { copied: "0", quoted: "1", last: 0 },
+      { copied: "0", quoted: "1", last: 0 },
+      { id: "old", quoteNumber: "QCZ1" },
+      { quoteNumber: "QCZ1", realAmount: "100.00", invoiceNumber: "", received: false },
+    ];
+    await expect(quoteCostImportRepository.copy(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, false, undefined, false)).resolves.toEqual({
+      refused: "replaces",
+      replaces: { quoteNumbers: ["QCZ1"], buying: 1, buyingKept: 1, selling: 1, sellingInvoiced: 0 },
+    });
+    expect(fake.state.inserts).toEqual([]);
+    expect(fake.state.updates).toEqual([]);
+    expect(fake.state.upserts).toEqual([]);
+  });
+
+  it("asks nothing when there is no earlier copy to replace", async () => {
+    await expect(quoteCostImportRepository.copy(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, false, undefined, false)).resolves.toEqual({ buying: 2, selling: 1 });
   });
 
   it("sets the quote reference of the shipment's one settings row of the caller's company and nothing else of it", async () => {

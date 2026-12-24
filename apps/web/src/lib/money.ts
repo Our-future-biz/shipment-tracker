@@ -6,6 +6,10 @@ import { formatNumber } from "./number";
  * parseFloat is never used for amounts - it reads "1 250,50" as 1.
  */
 
+// The minus the app prints ("−500", formatAmount) and a dash a text editor makes of one: copied back into a
+// box, each is still a minus.
+const withPlainMinus = (text: string) => text.replace(/[\u2212\u2013]/g, "-");
+
 /**
  * Tolerant number parsing. Handles a decimal comma or dot, including thousands separators:
  * "1 234,56" and "1,234.56" -> 1234.56. When both separators appear, the last one is the
@@ -14,7 +18,7 @@ import { formatNumber } from "./number";
 export function num(v: unknown): number {
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
 
-  const cleaned = String(v ?? "").replace(/[^0-9.,-]/g, "");
+  const cleaned = withPlainMinus(String(v ?? "")).replace(/[^0-9.,-]/g, "");
   if (!cleaned) return 0;
 
   const lastComma = cleaned.lastIndexOf(",");
@@ -49,7 +53,7 @@ export function amountFilledIn(v: string | number | null | undefined): boolean {
  * so the caller can show an error instead of silently saving a wrong number.
  */
 export function parseMoney(text: string | null | undefined): number | null {
-  let t = String(text ?? "").replace(/[\s  ]/g, "");
+  let t = withPlainMinus(String(text ?? "")).replace(/[\s  ]/g, "");
   if (t === "") return 0;
   const lastComma = t.lastIndexOf(",");
   const lastDot = t.lastIndexOf(".");
@@ -121,10 +125,12 @@ export function sumRounded(values: number[]): number {
 
 /** Two decimals with thousands separators, English style: 1,234.50 (Costs tab, Quotes). */
 export function money(v: number): string {
-  return (Number.isFinite(v) ? v : 0).toLocaleString("en-US", {
+  const text = (Number.isFinite(v) ? v : 0).toLocaleString("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+  // The VAT of a discount at 0 % is -0: nothing, not "-0.00".
+  return text === "-0.00" ? "0.00" : text;
 }
 
 // ── Display and input helpers of the customer pages and Sales ──
@@ -153,8 +159,15 @@ const THOUSANDS_FIGURE = /^-?[1-9]\d{0,2},\d{3}$/;
 // comma is the decimal mark when it follows a dot, or when it is the only comma and the text cannot
 // be a thousands figure. That figure has one shape - up to three digits, the comma, exactly three
 // digits ("1,250") - so a single comma anywhere else keeps its decimals: "0,125", "1250,555".
+//
+// Text that is no one figure - a word, "2 x 6050", "1e5" - gives "NaN", at which a number field keeps the
+// figure it had: without its letters it read as another number (26050, 15), or as an emptied field. A
+// currency or a unit before or after the figure is left out. To save a typed amount, or say what is wrong
+// with it, use normaliseAmount or parseMoney.
 export function normalizeMoneyInput(text: string | undefined): string {
-  const cleaned = (text ?? "").replace(/[^\d.,-]+/g, "");
+  const typed = withPlainMinus(text ?? "");
+  if (/\d[^\d]*[^\d\s.,'’-][^\d]*\d/.test(typed) || (!/\d/.test(typed) && /\p{L}/u.test(typed))) return "NaN";
+  const cleaned = typed.replace(/[^\d.,-]+/g, "");
   const lastComma = cleaned.lastIndexOf(",");
   if (lastComma === -1) return cleaned;
   const lastDot = cleaned.lastIndexOf(".");
@@ -178,7 +191,8 @@ export const moneyInputParser = (text: string | undefined) => normalizeMoneyInpu
  */
 export function decimalInputText(text: string | undefined, min?: number, max?: number): string {
   const normal = normalizeMoneyInput(text);
-  const cleaned = (text ?? "").replace(/[^\d.,-]+/g, "");
+  if (normal === "NaN") return normal;
+  const cleaned = withPlainMinus(text ?? "").replace(/[^\d.,-]+/g, "");
   if (!THOUSANDS_FIGURE.test(cleaned)) return normal;
   const fits = (n: number) => (min === undefined || n >= min) && (max === undefined || n <= max);
   const decimal = cleaned.replace(",", ".");

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Button, Spin } from "antd";
+import { Alert, Button, Spin } from "antd";
 import { useToast } from "@/lib/toast";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { CURRENCIES } from "@/lib/enums";
@@ -44,7 +44,7 @@ interface CustomsInvoicingProps {
 // another line never overwrites it.
 export function CustomsInvoicing({ shipment }: CustomsInvoicingProps) {
   const toast = useToast();
-  const { lines, issuedInvoiceNumber, isLoading, addLine, isAdding, updateLine, deleteLine, setIssuedInvoiceNumber } =
+  const { lines, issuedInvoiceNumber, isLoading, loadError, retry, isRetrying, addLine, isAdding, updateLine, deleteLine, setIssuedInvoiceNumber } =
     useCustomsInvoicing(shipment.id);
 
   const [drafts, setDrafts] = useState<Record<string, LineDraft>>({});
@@ -136,6 +136,27 @@ export function CustomsInvoicing({ shipment }: CustomsInvoicingProps) {
     );
   }
 
+  if (loadError) {
+    return (
+      <Alert
+        type="error"
+        showIcon
+        message={`Could not load the customs invoicing: ${loadError}`}
+        action={
+          <Button size="small" loading={isRetrying} onClick={retry}>
+            Retry
+          </Button>
+        }
+      />
+    );
+  }
+
+  // An amount that can't be read is never printed as 0.00 (fault 93): it is put right first.
+  const openPreview = () => {
+    if (unreadable) toast.error(`${unreadable === 1 ? "An amount" : `${unreadable} amounts`} can't be read: correct the value marked red, then preview`);
+    else setPreviewOpen(true);
+  };
+
   return (
     <div className="flex flex-col gap-5">
       <AppCard
@@ -144,7 +165,7 @@ export function CustomsInvoicing({ shipment }: CustomsInvoicingProps) {
           <div className="flex items-center gap-2">
             {/* The app's eye. The invoice is drawn by the app from the lines here (drafts too), not a
                 stored file, so it opens its own preview (CustomsInvoicePreview), not the file preview. */}
-            <PreviewButton fileName="the customs invoice" onClick={() => setPreviewOpen(true)} />
+            <PreviewButton fileName="the customs invoice" onClick={openPreview} />
             <Button size="small" icon={<PlusOutlined />} loading={isAdding} onClick={() => addLine({ currency: "CZK", sortOrder: rows.length })}>
               Add line
             </Button>

@@ -1,6 +1,7 @@
-import { PDFDocument, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
+import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { czDate, docMoney, type PdfFonts } from "./invoicePdf";
+import { embedLogo } from "./invoiceLogo";
 import type { MailBank } from "./reminderTexts";
 import type { Statement, StatementLanguage } from "./statement";
 
@@ -173,17 +174,6 @@ class Writer {
 
   rect(x: number, y: number, w: number, h: number, color: ReturnType<typeof rgb>) {
     this.page.drawRectangle({ x, y, width: w, height: h, color });
-  }
-}
-
-async function embedLogo(doc: PDFDocument, dataUrl: string): Promise<PDFImage | null> {
-  const m = /^data:image\/(png|jpeg);base64,(.+)$/.exec(dataUrl);
-  if (!m) return null;
-  try {
-    const bytes = Buffer.from(m[2]!, "base64");
-    return m[1] === "png" ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
-  } catch {
-    return null; // a broken logo never stops the statement
   }
 }
 

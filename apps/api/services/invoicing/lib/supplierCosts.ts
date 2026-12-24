@@ -1,7 +1,8 @@
 // A supplier's open buying cost lines, as "What we owe" on its page shows them (Council Outlay 7,
 // step 6b, and Council Review 5):
-//  - owed: received and not paid, its real cost; due its received day (Prague) + the supplier's payment
-//    days, overdue once that day is past
+//  - owed: received and not paid, its real cost; due its supplier invoice's own due day, else the day it was
+//    received (Prague) + the supplier's payment days, as Accounts Payable has it; overdue once that day is past.
+//    A credit note is never due
 //  - expected: not received yet (the real cost once typed, else the estimate); never in the owed total (E9)
 //  - untracked: ticked Received before that day was kept, before payments were noted here, so it may have
 //    been paid already: listed apart, not counted (K2)
@@ -39,6 +40,8 @@ export interface SupplierCostRow {
   realQty: string | null;
   realAmount: string | null;
   realCurrency: string;
+  /** The supplier invoice a received line is on (Accounts Payable), as its due day is told: null or absent for a line on none */
+  invoice?: { kind: string; dueDate: string | null; receivedAt: Date | null } | null;
 }
 
 export interface SupplierCostJob {
@@ -74,10 +77,14 @@ export function supplierCostLine(row: SupplierCostRow, job: SupplierCostJob | un
     invoiceNumber: row.invoiceNumber,
   };
   if (row.received) {
-    const receivedOn = row.receivedAt ? businessDay(row.receivedAt) : "";
-    const dueOn = receivedOn && paymentDays !== null ? addDays(receivedOn, paymentDays) : "";
+    const creditNote = row.invoice?.kind === "credit_note";
+    const bookedAt = row.invoice?.receivedAt ?? row.receivedAt;
+    const terms = bookedAt && paymentDays !== null ? addDays(businessDay(bookedAt), paymentDays) : "";
+    // As Accounts Payable tells it (dueDayOf): the invoice's own due day, else the terms; a credit note is never due.
+    const dueOn = !row.receivedAt || creditNote ? "" : (row.invoice?.dueDate ?? terms);
     return {
       ...base,
+      ...(creditNote ? { creditNote } : {}),
       kind: row.receivedAt ? "owed" : "untracked",
       receivedAt: row.receivedAt ? row.receivedAt.toISOString() : null,
       dueOn,
@@ -121,6 +128,7 @@ export function masterJobOwedLine(row: MasterJobOwedRow, mczNumber: string, dueO
       category: row.category,
       description: row.description,
       invoiceNumber: row.invoiceNumber,
+      ...(row.kind === "credit_note" ? { creditNote: true } : {}),
       kind: "owed",
       receivedAt: row.bookedAt.toISOString(),
       dueOn,
@@ -142,6 +150,10 @@ export interface ReceivedTotalsRow {
   overdue: string;
   untracked: string;
   owedLines: number;
+  /** owed lines with no due day known (a credit note's are not counted: it is never due) */
+  dueUnknown: number;
+  /** owed lines of credit notes: never due, so what is overdue is held within what is owed */
+  creditLines: number;
   /** owed lines with no real cost typed */
   withoutAmount: number;
   untrackedLines: number;
@@ -165,7 +177,7 @@ const byCurrency = <T extends { currency: string }>(totals: Map<string, T>, curr
 
 /**
  * Each currency's totals over every open line, and the counts: what is expected on a cancelled job, or on one
- * gone, is left out. Without payment days no owed shipment line has a due day. `masterLines` are the owed lines
+ * gone, is left out. `masterLines` are the owed lines
  * of master jobs, all of them; which invoice a credit note there belongs to is not known, so it lowers what is
  * overdue only where that would be more than is owed.
  */
@@ -173,7 +185,6 @@ export function supplierCostTotals(
   received: ReceivedTotalsRow[],
   expected: ExpectedGroupRow[],
   jobOf: ReadonlyMap<string, SupplierCostJob>,
-  paymentDays: number | null,
   masterLines: { line: SupplierCostLine; creditNote: boolean }[] = [],
 ): { totals: SupplierCostTotal[]; counts: SupplierCostsResponse["counts"] } {
   const totals = new Map<string, SupplierCostTotal>();
@@ -183,6 +194,7 @@ export function supplierCostTotals(
     counts.owed += r.owedLines;
     counts.untracked += r.untrackedLines;
     counts.withoutAmount += r.withoutAmount;
+    counts.dueUnknown += r.dueUnknown;
     if (!r.withAmount) continue;
     const t = byCurrency(totals, r.currency, blank(r.currency));
     t.owed += toNumber(r.owed);
@@ -194,7 +206,6 @@ export function supplierCostTotals(
     counts.expected += g.lines;
     byCurrency(totals, g.currency, blank(g.currency)).expected += toNumber(g.amount);
   }
-  if (paymentDays === null) counts.dueUnknown = counts.owed;
   for (const { line, creditNote } of masterLines) {
     counts.owed += 1;
     if (!line.dueOn && !creditNote) counts.dueUnknown += 1;
@@ -206,7 +217,8 @@ export function supplierCostTotals(
     t.owed += line.amount;
     if (line.overdueDays > 0) t.overdue += line.amount;
   }
-  if (masterLines.some((m) => m.creditNote)) for (const t of totals.values()) t.overdue = overdueWithinOwed(t.overdue, t.owed);
+  // A minus not marked a credit note lowers what is owed just the same.
+  for (const t of totals.values()) t.overdue = overdueWithinOwed(t.overdue, t.owed);
   return {
     totals: [...totals.values()]
       .map((t) => ({ currency: t.currency, owed: round2(t.owed), overdue: round2(t.overdue), expected: round2(t.expected), untracked: round2(t.untracked) }))
@@ -316,8 +328,8 @@ const LEGAL_FORMS = new Set([
   "a", "s", "r", "o", "ro", "z", "oo",
 ]);
 
-/** A company name as typed names are matched to it: no case, accents, punctuation or legal form. */
-export function nameKey(name: string): string {
+/** A company name in two: the words typed names are matched by, and the words of its legal form, both without case, accents or punctuation. */
+function nameParts(name: string): { words: string[]; form: string[] } {
   const words = name
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
@@ -328,9 +340,20 @@ export function nameKey(name: string): string {
     .trim()
     .split(" ")
     .filter(Boolean);
-  while (words.length > 1 && LEGAL_FORMS.has(words[words.length - 1]!)) words.pop();
-  return words.join(" ");
+  const form: string[] = [];
+  while (words.length > 1 && LEGAL_FORMS.has(words[words.length - 1]!)) form.unshift(words.pop()!);
+  return { words, form };
 }
+
+/** A company name as typed names are matched to it: no case, accents, punctuation or legal form. */
+export const nameKey = (name: string): string => nameParts(name).words.join(" ");
+
+/** The legal form a name is written with ("sro", "as"; "" for none), however it is spelt: "spol. s r.o." is "sro". */
+export const legalFormOf = (name: string): string =>
+  nameParts(name)
+    .form.filter((w) => w !== "spol" && w !== "co")
+    .join("")
+    .replace("limited", "ltd");
 
 /** The typed vendor texts that name the company, with their counts, most lines first. */
 export function typedNamesOf(groups: { vendor: string; lines: number }[], companyName: string): SupplierTypedName[] {

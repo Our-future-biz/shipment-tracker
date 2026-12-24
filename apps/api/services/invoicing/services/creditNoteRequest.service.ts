@@ -13,6 +13,7 @@ import { invoiceRepository } from "../repositories/invoice.repository";
 import { creditNoteRequestRepository as requests } from "../repositories/creditNoteRequest.repository";
 import type { CreditNoteRequestRecord } from "../schemas/creditNoteRequest.schema";
 import type { CreditNoteRequestItem, CreditOptionsItem, CreditableLineItem } from "../interfaces/interfaces";
+import { invoiceStandings } from "./invoiceChangeRequest.service";
 import { invoiceDocumentService, pragueToday } from "./invoiceDocument.service";
 
 // Partial credit notes (owner's decision, 17 Nov 2026; lib/partialCredit). Anyone who may credit an
@@ -79,7 +80,7 @@ class CreditNoteRequestService {
   async options(actor: Actor, invoiceId: string): Promise<CreditOptionsItem> {
     const { original, credits, remaining } = await invoiceDocumentService.creditState(invoiceId, actor.companyID);
     if (original.kind !== "invoice") throw APIError.failedPrecondition("A credit note cannot be credited");
-    const pending = await requests.pendingFor(actor.companyID, original.id);
+    const [pending, standingOf] = await Promise.all([requests.pendingFor(actor.companyID, original.id), invoiceStandings(actor.companyID, [original.id])]);
     return {
       invoiceId: original.id,
       number: original.number,
@@ -89,6 +90,7 @@ class CreditNoteRequestService {
       creditNoteNumbers: credits.map((c) => c.number),
       lines: remaining.map(lineItem),
       pendingRequest: pending ? toCreditRequestItem(pending) : null,
+      ...standingOf(original.id),
     };
   }
 
@@ -96,7 +98,7 @@ class CreditNoteRequestService {
   async ask(actor: Actor, invoiceId: string, input: { lines: AskedLine[]; reason: string }): Promise<CreditNoteRequestItem> {
     assertMaxChars(input.reason, 1000, "The reason");
     const reason = (input.reason ?? "").trim();
-    if (reason.length < 3) throw APIError.invalidArgument("Give the reason for the credit note");
+    if (reason.length < 3) throw APIError.invalidArgument("Give the reason for the credit note (at least 3 characters)");
     const { original, credits, remaining } = await invoiceDocumentService.creditState(invoiceId, actor.companyID);
     if (original.kind !== "invoice") throw APIError.failedPrecondition("A credit note cannot be credited");
     if (original.status !== "issued") throw notIssued(original.number, original.status);

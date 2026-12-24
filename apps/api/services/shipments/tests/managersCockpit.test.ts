@@ -767,21 +767,23 @@ describe("customs urgent", () => {
 // and operations haven't released it yet (its status does not start with "bill").
 describe("arrived, not released for billing - the list's rule", () => {
   it("goes by the ATA, an export by its ATD, a Domestic or Road Department job by its delivery", () => {
-    expect(isUnbilledArrival(job({ actualArrival: "2026-11-17" }))).toBe(true);
-    expect(isUnbilledArrival(job({ actualDeparture: "2026-11-17" }))).toBe(false);
-    expect(isUnbilledArrival(job({ tradeDirection: "EXPORT", actualDeparture: "2026-11-17" }))).toBe(true);
-    expect(isUnbilledArrival(job({ tradeDirection: "Export", actualArrival: "2026-11-17" }))).toBe(false);
-    expect(isUnbilledArrival(job({ tradeDirection: "Domestic", actualDeliveryDate: "2026-11-17" }))).toBe(true);
-    expect(isUnbilledArrival(job({ tradeDirection: "Domestic", actualArrival: "2026-11-17", actualDeparture: "2026-11-16" }))).toBe(false);
-    expect(isUnbilledArrival(job({ department: "road department", actualDeliveryDate: "2026-11-17" }))).toBe(true);
-    expect(isUnbilledArrival(job({ tradeDirection: "Export", department: "Road Department", actualDeparture: "2026-11-17" }))).toBe(false);
-    expect(isUnbilledArrival(job())).toBe(false);
+    expect(isUnbilledArrival(job({ actualArrival: "2026-11-17" }), "2026-11-17")).toBe(true);
+    expect(isUnbilledArrival(job({ actualDeparture: "2026-11-17" }), "2026-11-17")).toBe(false);
+    expect(isUnbilledArrival(job({ tradeDirection: "EXPORT", actualDeparture: "2026-11-17" }), "2026-11-17")).toBe(true);
+    expect(isUnbilledArrival(job({ tradeDirection: "Export", actualArrival: "2026-11-17" }), "2026-11-17")).toBe(false);
+    expect(isUnbilledArrival(job({ tradeDirection: "Domestic", actualDeliveryDate: "2026-11-17" }), "2026-11-17")).toBe(true);
+    expect(isUnbilledArrival(job({ tradeDirection: "Domestic", actualArrival: "2026-11-17", actualDeparture: "2026-11-16" }), "2026-11-17")).toBe(false);
+    expect(isUnbilledArrival(job({ department: "road department", actualDeliveryDate: "2026-11-17" }), "2026-11-17")).toBe(true);
+    expect(isUnbilledArrival(job({ tradeDirection: "Export", department: "Road Department", actualDeparture: "2026-11-17" }), "2026-11-17")).toBe(false);
+    expect(isUnbilledArrival(job(), "2026-11-17")).toBe(false);
   });
 
   it("is over once the status starts with \"bill\", in any case", () => {
-    for (const status of ["Billing [IMP]", "Billed", "BILLING [EXP]"]) expect(isUnbilledArrival(job({ actualArrival: "2026-11-17", status }))).toBe(false);
-    expect(isUnbilledArrival(job({ actualArrival: "2026-11-17", status: "Not billed yet" }))).toBe(true);
-    expect(isUnbilledArrival(job({ actualArrival: "2026-11-17", status: "" }))).toBe(true);
+    for (const status of ["Billing [IMP]", "Billed", "BILLING [EXP]"]) expect(isUnbilledArrival(job({ actualArrival: "2026-11-17", status }), "2026-11-17")).toBe(false);
+    expect(isUnbilledArrival(job({ actualArrival: "2026-11-17", status: "Not billed yet" }), "2026-11-17")).toBe(true);
+    expect(isUnbilledArrival(job({ actualArrival: "2026-11-17", status: "" }), "2026-11-17")).toBe(true);
+    // A day typed ahead is not the tax date yet: the list and the tile take the job in on that day.
+    expect(isUnbilledArrival(job({ actualArrival: "2026-11-18" }), "2026-11-17")).toBe(false);
   });
 });
 

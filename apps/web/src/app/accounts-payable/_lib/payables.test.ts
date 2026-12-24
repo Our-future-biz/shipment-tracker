@@ -6,13 +6,18 @@ import {
   actionsFor,
   apRow,
   arrivedOnUnbilledJob,
-  claimJobs,
   claimStart,
   differsFromEstimate,
   expectedCheck,
   invoiceCheck,
   raiseClaimState,
+  counted,
+  currencyMismatch,
+  dueWeekHint,
   expectedCsv,
+  expectedHref,
+  lineChangeText,
+  unreadText,
   expectedMatches,
   claimedOff,
   haulierChip,
@@ -78,6 +83,10 @@ const invoice = (over: Partial<PayableInvoice> = {}): PayableInvoice => ({
   missingAmount: "",
   aboveEstimate: false,
   jobBilled: false,
+  jobPartlyBilled: false,
+  vatStop: "",
+  supplierGone: false,
+  claimJobs: [],
   arrivedAfterBilling: false,
   version: 3,
   ...over,
@@ -122,6 +131,8 @@ const expected = (over: Partial<PayableExpected> = {}): PayableExpected => ({
   mine: true,
   jobBilled: false,
   fromTrucking: false,
+  masterJobId: null,
+  realCostIn: false,
   ...over,
 });
 
@@ -137,6 +148,9 @@ describe("tabs", () => {
     expect(inTab(apRow(invoice()), "to_approve")).toBe(true);
     expect(inTab(apRow(invoice({ status: "refused" })), "refused")).toBe(true);
     expect(inTab(apRow(invoice({ claimed: true })), "claimed")).toBe(true);
+    // Nothing is held on a refused or a paid one: not in the tab, still marked.
+    expect(inTab(apRow(invoice({ claimed: true, status: "refused" })), "claimed")).toBe(false);
+    expect(inTab(apRow(invoice({ claimed: true, status: "approved", paidOn: "2026-11-10" })), "claimed")).toBe(false);
     expect(inTab(apRow(invoice({ daysOverdue: 4 })), "overdue")).toBe(true);
     expect(inTab(apRow(invoice({ paidOn: "2026-11-10", status: "approved" })), "paid")).toBe(true);
     expect(inTab(apRow(invoice()), "expected")).toBe(false);
@@ -181,6 +195,20 @@ describe("tabs", () => {
     expect(hints([])).toEqual({ toPay: "0 approved · with VAT where known", overdue: "none overdue" });
     expect(hints([late], { overdue: 1 }, [{ currency: "EUR", amount: 100 }]).overdue).toMatch(/EUR · 1 from Trucking$/);
     expect(hints([], {}, [], "unavailable").overdue).toBe("Trucking's not read");
+  });
+
+  it("says Trucking's part under Due this week, and counts in words with the right number", () => {
+    const trucking = (status: "included" | "unavailable") => ({ status, invoices: [], truncated: false });
+    expect(dueWeekHint({ dueThisWeekTrucking: 0, haulier: trucking("included") })).toBe("due in the next 7 days");
+    expect(dueWeekHint({ dueThisWeekTrucking: 1, haulier: trucking("included") })).toMatch(/\+ 1 from Trucking$/);
+    expect(dueWeekHint({ dueThisWeekTrucking: 0, haulier: trucking("unavailable") })).toMatch(/not read/);
+    expect([1, 2, 1000].map((n) => counted(n, "estimate"))).toEqual(["1 estimate", "2 estimates", "1,000 estimates"]);
+  });
+
+  it("says what could not be read, and nothing when all was", () => {
+    expect(unreadText(true, true)).toBe("");
+    expect(unreadText(false, true)).toMatch(/suppliers' data/);
+    expect(unreadText(true, false)).toMatch(/^The cost claims/);
   });
 
   it("places haulier invoices among the others by their issue day, newest first", () => {
@@ -244,6 +272,11 @@ describe("filters", () => {
     const hapag = options.find((o) => o.label === "Hapag-Lloyd")!.value;
     expect(expectedMatches(expected(), { ...f, supplier: hapag })).toBe(true);
   });
+
+  it("says which of two suppliers of one name is only typed", () => {
+    const rows = [apRow(invoice()), apRow(invoice({ id: "2", supplierCustomerId: null }))];
+    expect(supplierOptions(rows).map((o) => o.label)).toEqual(["MSC Czech s.r.o.", "MSC Czech s.r.o. (not linked)"]);
+  });
 });
 
 const line = (over: Partial<interfaces.PayableLineItem> = {}): interfaces.PayableLineItem => ({
@@ -276,6 +309,7 @@ describe("the operator's checks", () => {
   it("arrived on a job not yet billed unless a job is billed or the invoice was refused", () => {
     expect(arrivedOnUnbilledJob(invoice())).toBe(true);
     expect(arrivedOnUnbilledJob(invoice({ jobBilled: true }))).toBe(false);
+    expect(arrivedOnUnbilledJob(invoice({ jobPartlyBilled: true }))).toBe(false);
     expect(arrivedOnUnbilledJob(invoice({ status: "refused" }))).toBe(false);
   });
 
@@ -294,26 +328,19 @@ describe("the operator's checks", () => {
 });
 
 describe("raise a claim (D15)", () => {
-  it("is offered on every invoice but a refused one, and needs a shipment to be raised on", () => {
-    expect(raiseClaimState(invoice({ lines: [line()] }))).toEqual({ shown: true, blocked: "" });
-    expect(raiseClaimState(invoice({ status: "approved", paidOn: "2026-11-10", lines: [line()] })).shown).toBe(true);
-    expect(raiseClaimState(invoice({ status: "refused", lines: [line()] })).shown).toBe(false);
-    const masterOnly = raiseClaimState(invoice({ lines: [line({ kind: "master_job", shipmentId: null, masterJobId: "m-1" })] }));
-    expect(masterOnly.shown).toBe(true);
-    expect(masterOnly.blocked).not.toBe("");
-  });
+  const job = { shipmentId: "s-23", jobNumber: "CZFCL00000023" };
 
-  it("lists the shipments of its job lines once each, in line order", () => {
-    const lines = [
-      line({ lineId: "a", shipmentId: "s-30", jobNumber: "CZFCL00000030" }),
-      line({ lineId: "b" }),
-      line({ lineId: "c", shipmentId: "s-30", jobNumber: "CZFCL00000030" }),
-      line({ lineId: "d", kind: "master_job", shipmentId: null, masterJobId: "m-1", jobNumber: "MCZ00000006" }),
-    ];
-    expect(claimJobs(invoice({ lines }))).toEqual([
-      { shipmentId: "s-30", jobNumber: "CZFCL00000030" },
-      { shipmentId: "s-23", jobNumber: "CZFCL00000023" },
-    ]);
+  it("is offered on every invoice but a refused one, and needs a shipment to be raised on", () => {
+    expect(raiseClaimState(invoice({ claimJobs: [job] }))).toEqual({ shown: true, blocked: "" });
+    expect(raiseClaimState(invoice({ status: "approved", paidOn: "2026-11-10", claimJobs: [job] })).shown).toBe(true);
+    expect(raiseClaimState(invoice({ status: "refused", claimJobs: [job] })).shown).toBe(false);
+    // A master job's line: the server names the master job's shipments.
+    expect(raiseClaimState(invoice({ lines: [line({ kind: "master_job", shipmentId: null, masterJobId: "m-1" })], claimJobs: [job] })).blocked).toBe("");
+    // An older server sends no claimJobs at all (web deployed first): no crash.
+    expect(raiseClaimState(invoice({ claimJobs: undefined as never })).blocked).not.toBe("");
+    const none = raiseClaimState(invoice());
+    expect(none.shown).toBe(true);
+    expect(none.blocked).not.toBe("");
   });
 
   it("starts the claim on the invoice, with the supplier as the lines name it, its number and currency", () => {
@@ -341,7 +368,15 @@ describe("actions", () => {
 
   it("holds the approval of an invoice not linked, or failing the VAT register (D13, D14)", () => {
     expect(actionsFor(invoice({ supplierCustomerId: null, marks: ["not_linked"] }), true).approve.blocked).toMatch(/Link the supplier first/);
-    expect(actionsFor(invoice({ marks: ["account_not_published"] }), true).approve.blocked).toMatch(/not published/);
+    const stop = "The supplier is an unreliable VAT payer: its invoice can't be approved or paid";
+    expect(actionsFor(invoice({ marks: ["vat_unreliable"], vatStop: stop }), true).approve.blocked).toBe(stop);
+    // Decision of 23 Dec 2026: the payment is stopped too, of an invoice approved before the supplier was listed.
+    expect(actionsFor(invoice({ status: "approved", marks: ["vat_unreliable"], vatStop: stop }), true).markPaid.blocked).toBe(stop);
+    // A foreign supplier's mark is a warning only.
+    const foreign = invoice({ marks: ["vat_unreliable"] });
+    expect(actionsFor(foreign, true).approve.blocked).toBe("");
+    expect(rowMarks(foreign)[0]).toMatchObject({ label: "Unreliable VAT payer", tone: "amber" });
+    expect(actionsFor(invoice({ supplierGone: true }), true).approve.blocked).toMatch(/no longer in|deleted from/);
   });
 
   it("greys Approve on an invoice the manager entered while another manager can approve it (four eyes, A8)", () => {
@@ -416,6 +451,14 @@ describe("CSV (D20)", () => {
     expect(rows[3]!.slice(10, 13)).toEqual(["31000.00", "CZK", "with VAT"]);
   });
 
+  it("writes a haulier invoice's kind and marks as the table shows them", () => {
+    const of = (over: Partial<PayableHaulier>) => invoicesCsv([haulierRow(haulier(over))])[1]!;
+    expect(of({ payReasons: ["Account not published"], daysOverdue: 5, claimed: 500 })[14]).toBe("Do not pay yet; 5 days overdue; Claimed 500 CZK");
+    expect(of({ status: "NEEDS_APPROVAL", claimed: 500 })[14]).toBe("");
+    expect(of({ kind: "CREDIT_NOTE", gross: -1210 })[3]).toBe("credit note");
+    expect(of({})[3]).toBe("invoice");
+  });
+
   it("writes the full amount to pay, marked with VAT, once the invoice's total is known", () => {
     const rows = invoicesCsv([apRow(invoice({ payable: [{ currency: "EUR", amount: 15125, withVat: true }] }))]);
     expect(rows[1]!.slice(10, 13)).toEqual(["15125.00", "EUR", "with VAT"]);
@@ -423,20 +466,23 @@ describe("CSV (D20)", () => {
 
   it("writes the expected costs one line each, the charge by its name", () => {
     expect(expectedCsv([expected()])).toEqual([
-      ["Job", "Customer", "Charge", "Description", "Vendor", "Estimate", "Currency", "Job status", "Created on"],
-      ["CZFCL00000047", "Škoda Auto", "Ocean freight (OF / BAS)", "40HC Hamburg", "Hapag-Lloyd", "1800.00", "USD", "In transit", "2026-11-01"],
+      ["Job", "Customer", "Charge", "Description", "Vendor", "Estimate", "Currency", "Job status", "Created on", "Accrued in", "Marks"],
+      ["CZFCL00000047", "Škoda Auto", "Ocean freight (OF / BAS)", "40HC Hamburg", "Hapag-Lloyd", "1800.00", "USD", "In transit", "2026-11-01", "Accounts Payable", ""],
     ]);
+    // Trucking's are accrued there: said, so a total of the file does not count them twice.
+    expect(expectedCsv([expected({ fromTrucking: true, jobStatus: "Billed [IMP]", jobBilled: true, realCostIn: true })])[1]!.slice(7)).toEqual(["Billed", "2026-11-01", "Trucking (Month-end)", "Job billed; Number missing"]);
   });
 });
 
 describe("the amount to pay (payableHint)", () => {
   it("says whether it is the invoice's total with VAT or only what the lines bill", () => {
-    const none = { totalNet: null, vatAmount: null, totalGross: null };
+    const none = { status: "booked" as const, totalNet: null, vatAmount: null, totalGross: null };
     const of = (...withVat: boolean[]) => payableHint({ ...none, payable: withVat.map((v, i) => ({ currency: `C${i}`, amount: 1, withVat: v })) });
     expect(of(true)).toBe("The invoice's total with VAT");
     expect(of(true, false)).toMatch(/where the invoice's total is known/);
     expect(of(false)).toMatch(/not known/);
     expect(of()).toBe("No amount yet");
+    expect(payableHint({ ...none, status: "refused", payable: [{ currency: "CZK", amount: 1, withVat: false }] })).toMatch(/nothing is paid/);
     // A total below its lines is known, but is not what is paid (server payableAmounts).
     const lines = [{ currency: "EUR", amount: 600, withVat: false }];
     expect(payableHint({ ...none, totalGross: "500.00", payable: lines })).toMatch(/total does not fit them/);
@@ -449,6 +495,12 @@ describe("links", () => {
   it("opens a shipment's line on its Costs Breakdown and a master job's on the master jobs page", () => {
     expect(lineHref({ kind: "job", shipmentId: "s-1", masterJobId: null })).toBe("/shipments/s-1?tab=costs");
     expect(lineHref({ kind: "master_job", shipmentId: null, masterJobId: "m-1" })).toBe("/master-jobs?open=m-1");
+    expect(expectedHref({ shipmentId: "s-1", masterJobId: null })).toBe("/shipments/s-1?tab=costs");
+    expect(expectedHref({ shipmentId: "", masterJobId: "m-1" })).toBe("/master-jobs?open=m-1");
+  });
+
+  it("names a changed line's fields as Costs Breakdown does", () => {
+    expect(lineChangeText(["realAmount", "vendor", "supplierCustomerId", "line added"])).toBe("real cost, supplier, line added");
   });
 });
 
@@ -464,6 +516,9 @@ describe("the invoice's own totals (User Council, Anything new 2)", () => {
     expect(totalsSource(invoice({ totalNet: "1450.00" }), [dateEvent])).toBe("read");
     expect(totalsSource(invoice({ totalNet: "1450.00" }), [typedEvent])).toBe("read_then_typed");
     expect(totalsSource(invoice(), [typedEvent])).toBe("none");
+    // Nothing was read onto it: typed, whatever its history lacks. Taken over from a joined record: neither is claimed.
+    expect(totalsSource(typed, [])).toBe("typed");
+    expect(totalsSource(invoice({ totalNet: "1450.00" }), [{ action: "details_changed", payload: { mergedFrom: "x", totalNet: { from: null, to: "1450.00" } } }])).toBe("merged");
   });
 
   it("warns when the total without VAT is not what the job lines bill, with both figures", () => {
@@ -471,8 +526,12 @@ describe("the invoice's own totals (User Council, Anything new 2)", () => {
     expect(totalVsLines(invoice())).toBeNull();
     expect(totalVsLines(invoice({ totalNet: "1450.00", currency: "USD", amounts: [] }))).toEqual({ total: 1450, currency: "USD", lines: [] });
     expect(totalVsLines(invoice({ totalNet: "12000" }))).toEqual({ total: 12000, currency: "EUR", lines: [{ currency: "EUR", amount: 12500 }] });
-    // Another currency, or two, is not the same figure.
-    expect(totalVsLines(invoice({ totalNet: "12500", currency: "USD" }))).not.toBeNull();
+    // Another currency is not compared as a bare number (owner's decision): said as two currencies instead.
+    const eurLines = invoice({ totalNet: "12500", currency: "USD" });
+    expect(totalVsLines(eurLines)).toBeNull();
+    expect(currencyMismatch(eurLines)).toEqual({ currency: "USD", lines: eurLines.amounts });
+    expect(currencyMismatch(invoice({ totalNet: "12500" }))).toBeNull();
+    expect(currencyMismatch(invoice({ currency: "USD" }))).toBeNull();
     expect(totalVsLines(invoice({ totalNet: "12500", amounts: [{ currency: "EUR", amount: 12500 }, { currency: "USD", amount: 5 }] }))).not.toBeNull();
     // No currency typed: the lines' one.
     expect(totalVsLines(invoice({ totalNet: "12500", currency: "" }))).toBeNull();

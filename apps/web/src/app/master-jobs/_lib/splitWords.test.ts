@@ -1,0 +1,26 @@
+import { describe, expect, it } from "vitest";
+import { splitStatus, unevenSplit } from "./splitWords";
+
+const amount = (over = {}) => ({ lineId: "l1", amount: "1000.00", currency: "CZK", ...over });
+
+describe("where the shipments stand against the split", () => {
+  it("reads as processed only when the parts come to the costs", () => {
+    expect(splitStatus({ written: 2, inSync: true, onNobody: [], over: [] })).toMatchObject({ tone: "green", label: "Processed" });
+    expect(splitStatus({ written: 2, inSync: true, onNobody: [amount()], over: [] })).toMatchObject({ tone: "amber", label: "Not all shared out" });
+    expect(splitStatus({ written: 2, inSync: true, onNobody: [], over: [amount()] })).toMatchObject({ tone: "amber", label: "Over the cost" });
+    // Added after every shipment was billed: nothing is written, and it is still said.
+    expect(splitStatus({ written: 0, inSync: true, onNobody: [amount()], over: [] })?.label).toBe("Not all shared out");
+    expect(splitStatus({ written: 0, inSync: true })).toBeNull();
+  });
+
+  it("asks for processing first while that would change something", () => {
+    expect(splitStatus({ written: 2, inSync: false, onNobody: [amount()], over: [] })?.label).toBe("Changed");
+    expect(splitStatus({ written: 0, inSync: false })?.label).toBe("Not processed");
+  });
+
+  it("says how much is on nobody, and how much over, by the line's name", () => {
+    const words = unevenSplit({ onNobody: [amount()], over: [amount({ lineId: "l2", amount: "16.67", currency: "EUR" })] }, (id) => (id === "l1" ? "Ocean freight" : "A deleted cost"));
+    expect(words.map((w) => w.what)).toEqual(["Ocean freight: 1,000.00 CZK is on no shipment.", "A deleted cost: the billed shipments carry 16.67 EUR more than it now costs."]);
+    expect(unevenSplit({}, String)).toEqual([]);
+  });
+});

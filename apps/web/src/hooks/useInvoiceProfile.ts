@@ -10,6 +10,7 @@ export type InvoiceProfileInput = controllers.SaveProfileRequest;
 export type BankAccount = InvoiceProfile["bankAccounts"][number];
 
 const PROFILE_KEY = ["invoice-profile"];
+const CHANGES_KEY = ["invoice-profile-changes"];
 
 /** Issuer details printed on invoices (Settings → Organization → Invoicing details). */
 export function useInvoiceProfile() {
@@ -23,6 +24,7 @@ export function useInvoiceProfile() {
     mutationFn: (input: InvoiceProfileInput) => api.invoicing.invoiceProfileSave(input),
     onSuccess: (res) => {
       queryClient.setQueryData(PROFILE_KEY, res);
+      void queryClient.invalidateQueries({ queryKey: CHANGES_KEY });
       // previews show the issuer, and missing details block issuing
       invalidateInvoicingDerived(queryClient);
     },
@@ -31,7 +33,16 @@ export function useInvoiceProfile() {
   return {
     profile: query.data?.profile,
     isLoading: query.isLoading,
+    /** The details could not be read (and none were before): not the same as none filled in. */
+    loadError: query.isLoadingError ? query.error : null,
+    /** Reads the saved details again; throws when they can't be read. */
+    readAgain: async () => (await query.refetch({ throwOnError: true })).data!.profile,
     saveProfile: save.mutateAsync,
     isSaving: save.isPending,
   };
+}
+
+/** Who changed the issuer details, when, and what was there before; read once `open`. */
+export function useInvoiceProfileChanges(open: boolean) {
+  return useQuery({ queryKey: CHANGES_KEY, queryFn: () => api.invoicing.invoiceProfileChanges(), enabled: open });
 }

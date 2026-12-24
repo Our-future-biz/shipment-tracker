@@ -1,5 +1,5 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
-import { TenantRepository, type InsertForCompany } from "../../../lib/db/repository";
+import { TenantRepository, updatable, type InsertForCompany } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import {
   invoiceAdditionalChargeTable as t,
@@ -29,6 +29,16 @@ class AdditionalChargeRepository extends TenantRepository<typeof t> {
       const [row] = await tx.insert(t).values({ ...values, companyId }).returning();
       return row!;
     });
+  }
+
+  /** Changes a live charge of this shipment; null, with nothing written, when it is another shipment's (fault 90). */
+  async updateCharge(id: string, companyId: string, shipmentId: string, data: Partial<InsertForCompany<typeof t>>): Promise<InvoiceAdditionalChargeRecord | null> {
+    const [row] = await this.db
+      .update(t)
+      .set({ ...updatable(data), updatedAt: new Date() })
+      .where(and(eq(t.id, id), eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), isNull(t.deletedAt)))
+      .returning();
+    return row ?? null;
   }
 
   async softDeleteForShipment(shipmentId: string, companyId: string): Promise<void> {

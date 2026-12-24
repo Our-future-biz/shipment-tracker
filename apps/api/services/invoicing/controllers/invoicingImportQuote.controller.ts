@@ -12,6 +12,11 @@ interface ImportQuoteRequest {
   target?: QuoteImportTarget;
   /** Copy although lines of this quote were already copied to that side of this shipment. */
   force?: boolean;
+  /**
+   * The user was told what the copy replaces: the lines an earlier copy left there. Without it such a copy is refused
+   * and nothing is written; the refusal's details tell them (`replaces`: QuoteImportReplaces).
+   */
+  replace?: boolean;
 }
 
 /**
@@ -25,6 +30,6 @@ interface ImportQuoteRequest {
 export const invoicingImportQuote = api(
   { expose: true, auth: true, method: "POST", path: "/invoicing/:shipmentId/import-quote" },
   async (req: ImportQuoteRequest): Promise<QuoteImportResult> => {
-    return invoicingService.importQuote(req.shipmentId, getAuthData()!.companyID, req.quoteNumber.trim(), req.target ?? "both", req.force === true);
+    return invoicingService.importQuote(req.shipmentId, getAuthData()!.companyID, req.quoteNumber.trim(), req.target ?? "both", req.force === true, req.replace === true);
   },
 );

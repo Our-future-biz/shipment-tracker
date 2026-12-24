@@ -3,9 +3,11 @@ import { TenantRepository, type InsertForCompany } from "../../../lib/db/reposit
 import { BUSINESS_TZ } from "../../../lib/businessDate";
 import { db } from "../db/db";
 import { invoiceCostTable as t, type InvoiceCostRecord, type NewInvoiceCostRecord } from "../schemas/invoiceCost.schema";
-import type { ExpectedGroupRow, ReceivedTotalsRow } from "../lib/supplierCosts";
+import { supplierInvoiceTable as si } from "../schemas/supplierInvoice.schema";
+import type { ExpectedGroupRow, ReceivedTotalsRow, SupplierCostRow } from "../lib/supplierCosts";
 import { invoiceNumberKey, isSameDocument, ontoEstimates, type OpenEstimateRow } from "../lib/invoiceLines";
 import { billingCurrencyLock, supplierInvoiceNumberLock } from "./billingCurrencyLock.repository";
+import { importQuoteLock, replacedByLaterCopy } from "./quoteCopyLock.repository";
 import { truckingLinesLock } from "./truckingLines.repository";
 import type { EstimateCopyRow } from "../utils/estimateCopy.utils";
 
@@ -27,7 +29,7 @@ export interface InvoiceRowWrite {
 const lineOf = (id: string, companyId: string, shipmentId: string) =>
   and(eq(t.id, id), eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), isNull(t.deletedAt), isNull(t.sourceTruckingRef), isNull(t.sourceMasterJobRef));
 const deletedLineOf = (id: string, companyId: string, shipmentId: string) =>
-  and(eq(t.id, id), eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), isNotNull(t.deletedAt), isNull(t.sourceTruckingRef), isNull(t.sourceMasterJobRef));
+  and(eq(t.id, id), eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), isNotNull(t.deletedAt), isNull(t.sourceTruckingRef), isNull(t.sourceMasterJobRef), isNull(t.replacedByTruckingRef));
 
 /**
  * A billed line's real cost as it was read: its write goes through only while the line still has it, else no row
@@ -36,13 +38,20 @@ const deletedLineOf = (id: string, companyId: string, shipmentId: string) =>
  * and it is still booked and unpaid when written, so an approval or a payment landing between the read and the write
  * lets no change through (system-21 mock council review).
  */
-export type RealCostAsRead = Partial<Pick<InvoiceCostRecord, "realQty" | "realAmount" | "realCurrency">> & { openInvoiceId?: string };
+export type RealCostAsRead = Partial<Pick<InvoiceCostRecord, "realQty" | "realAmount" | "realCurrency" | "estQty" | "estAmount" | "estCurrency" | "category" | "description" | "vendor" | "invoiceNumber">> & { openInvoiceId?: string };
 const asReadOf = (read: RealCostAsRead | undefined) =>
   read
     ? [
         read.realAmount !== undefined ? sql`${t.realAmount} IS NOT DISTINCT FROM ${read.realAmount}::numeric` : undefined,
         read.realQty !== undefined ? sql`${t.realQty} IS NOT DISTINCT FROM ${read.realQty}::numeric` : undefined,
         read.realCurrency !== undefined ? sql`${t.realCurrency} = ${read.realCurrency}` : undefined,
+        read.estAmount !== undefined ? sql`${t.estAmount} IS NOT DISTINCT FROM ${read.estAmount}::numeric` : undefined,
+        read.estQty !== undefined ? sql`${t.estQty} IS NOT DISTINCT FROM ${read.estQty}::numeric` : undefined,
+        read.estCurrency !== undefined ? eq(t.estCurrency, read.estCurrency) : undefined,
+        read.category !== undefined ? eq(t.category, read.category) : undefined,
+        read.description !== undefined ? eq(t.description, read.description) : undefined,
+        read.vendor !== undefined ? eq(t.vendor, read.vendor) : undefined,
+        read.invoiceNumber !== undefined ? eq(t.invoiceNumber, read.invoiceNumber) : undefined,
         read.openInvoiceId !== undefined
           ? sql`EXISTS (SELECT 1 FROM supplier_invoice h WHERE h.id = ${t.supplierInvoiceId} AND h.id = ${read.openInvoiceId}::uuid AND h.company_id = ${t.companyId} AND h.deleted_at IS NULL AND h.status = 'booked' AND h.paid_on IS NULL)`
           : undefined,
@@ -69,6 +78,13 @@ const expectedAmountOf = sql`CASE WHEN ${t.realAmount} IS NOT NULL THEN ${realAm
 const expectedCurrencyOf = sql<string>`CASE WHEN ${t.realAmount} IS NOT NULL THEN ${t.realCurrency} ELSE ${t.estCurrency} END`;
 const expectedOf = (companyId: string, supplierId: string) => and(openOf(companyId, supplierId), eq(t.received, false), sql`${expectedAmountOf} <> 0`);
 
+// The supplier invoice a line is on, which tells its due day as Accounts Payable has it (lib/supplierInvoices dueDayOf):
+// its own, else the day it was received (Prague) + the supplier's payment days; a credit note is never due.
+const onInvoice = and(eq(si.id, t.supplierInvoiceId), eq(si.companyId, t.companyId), isNull(si.deletedAt));
+const isCreditNote = sql`coalesce(${si.kind}, '') = 'credit_note'`;
+const dueOnOf = (paymentDays: number | null) =>
+  sql`CASE WHEN ${isCreditNote} THEN NULL ELSE coalesce(${si.dueDate}, ${paymentDays === null ? sql`NULL::date` : sql`(coalesce(${si.receivedAt}, ${t.receivedAt}) AT TIME ZONE ${BUSINESS_TZ})::date + ${paymentDays}::int`}) END`;
+
 class InvoiceCostRepository extends TenantRepository<typeof t> {
   constructor() {
     super(db, t, "invoice_cost");
@@ -85,12 +101,12 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
 
   /**
    * A supplier's received open lines per currency, summed over all of them (What we owe's totals): owed - since
-   * when is known - with its part due before `today` (the Prague day it was received + `paymentDays`; none
-   * without them), and those received before that day was kept (untracked, K2).
+   * when is known - with its part due before `today` (dueOnOf), and those received before that day was kept (untracked, K2).
    */
   async openReceivedTotals(companyId: string, supplierId: string, paymentDays: number | null, today: string): Promise<ReceivedTotalsRow[]> {
     const tracked = isNotNull(t.receivedAt);
-    const overdue = paymentDays === null ? sql`false` : sql`((${t.receivedAt} AT TIME ZONE ${BUSINESS_TZ})::date + ${paymentDays}::int) < ${today}::date`;
+    const dueOn = dueOnOf(paymentDays);
+    const overdue = sql`(${dueOn}) < ${today}::date`;
     return this.db
       .select({
         currency: t.realCurrency,
@@ -98,11 +114,14 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
         overdue: sql<string>`coalesce(sum(${realAmountOf}) FILTER (WHERE ${tracked} AND ${overdue}), 0)`,
         untracked: sql<string>`coalesce(sum(${realAmountOf}) FILTER (WHERE ${t.receivedAt} IS NULL), 0)`,
         owedLines: sql<number>`(count(*) FILTER (WHERE ${tracked}))::int`,
+        dueUnknown: sql<number>`(count(*) FILTER (WHERE ${tracked} AND NOT (${isCreditNote}) AND (${dueOn}) IS NULL))::int`,
+        creditLines: sql<number>`(count(*) FILTER (WHERE ${tracked} AND ${isCreditNote}))::int`,
         withoutAmount: sql<number>`(count(*) FILTER (WHERE ${tracked} AND ${t.realAmount} IS NULL))::int`,
         untrackedLines: sql<number>`(count(*) FILTER (WHERE ${t.receivedAt} IS NULL))::int`,
         withAmount: sql<number>`count(${t.realAmount})::int`,
       })
       .from(t)
+      .leftJoin(si, onInvoice)
       .where(and(openOf(companyId, supplierId), eq(t.received, true)))
       .groupBy(t.realCurrency);
   }
@@ -117,16 +136,18 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
   }
 
   /**
-   * A supplier's owed open lines (received, since when is known), the oldest received first (at most `limit`):
-   * every line of a supplier is due its received day + the same payment days, so this is the most overdue first.
+   * A supplier's owed open lines (received, since when is known) with the invoice each is on, the first due first
+   * (at most `limit`), those with no due day last.
    */
-  async openOwed(companyId: string, supplierId: string, limit: number): Promise<InvoiceCostRecord[]> {
-    return this.db
-      .select()
+  async openOwed(companyId: string, supplierId: string, paymentDays: number | null, limit: number): Promise<SupplierCostRow[]> {
+    const rows = await this.db
+      .select({ line: t, kind: si.kind, dueDate: si.dueDate, bookedAt: si.receivedAt })
       .from(t)
+      .leftJoin(si, onInvoice)
       .where(and(openOf(companyId, supplierId), eq(t.received, true), isNotNull(t.receivedAt)))
-      .orderBy(asc(t.receivedAt), asc(t.id))
+      .orderBy(sql`${dueOnOf(paymentDays)} ASC NULLS LAST`, asc(t.receivedAt), asc(t.id))
       .limit(limit);
+    return rows.map((r) => ({ ...r.line, invoice: r.kind === null ? null : { kind: r.kind, dueDate: r.dueDate, receivedAt: r.bookedAt } }));
   }
 
   /** A supplier's open lines ticked Received before that day was kept (K2), the newest entered first (at most `limit`). */
@@ -226,12 +247,20 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
     return new Set(rows.map((r) => r.shipmentId));
   }
 
-  /** A line added by hand, under the shipment's billing-currency lock (shared): a currency following a new customer waits for it. */
-  async addLine(companyId: string, values: InsertForCompany<typeof t>): Promise<InvoiceCostRecord> {
+  /**
+   * A line added by hand, under the shipment's billing-currency lock (shared): a currency following a new customer
+   * waits for it. `values.id`, the page's own key of a line it adds, answers the line added the first time when sent
+   * again after a lost answer (fault 293); null when the shipment has no live line of that id.
+   */
+  async addLine(companyId: string, values: InsertForCompany<typeof t>): Promise<InvoiceCostRecord | null> {
     return db.transaction(async (tx) => {
       await billingCurrencyLock(tx, companyId, values.shipmentId, "shared");
-      const [row] = await tx.insert(t).values({ ...values, companyId }).returning();
-      return row!;
+      const insert = tx.insert(t).values({ ...values, companyId });
+      if (!values.id) return (await insert.returning())[0]!;
+      const [row] = await insert.onConflictDoNothing({ target: t.id }).returning();
+      if (row) return row;
+      const [added] = await tx.select().from(t).where(lineOf(values.id, companyId, values.shipmentId)).limit(1);
+      return added ?? null;
     });
   }
 
@@ -270,10 +299,15 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
     return row ?? null;
   }
 
-  /** Brings a deleted line back as it was, at `sortOrder` when given - under the shipment's billing-currency lock (shared), as a line added. */
-  async restoreLine(id: string, companyId: string, shipmentId: string, sortOrder?: number): Promise<InvoiceCostRecord | null> {
+  /**
+   * Brings a deleted line back as it was, at `sortOrder` when given - under the shipment's billing-currency lock
+   * (shared), as a line added. "replaced": a quote was copied since the line's own copy, and its lines took its place.
+   */
+  async restoreLine(id: string, companyId: string, shipmentId: string, sortOrder?: number): Promise<InvoiceCostRecord | "replaced" | null> {
     return db.transaction(async (tx) => {
       await billingCurrencyLock(tx, companyId, shipmentId, "shared");
+      await importQuoteLock(tx, shipmentId);
+      if (await replacedByLaterCopy(tx, t, id, companyId, shipmentId)) return "replaced" as const;
       const [row] = await tx
         .update(t)
         .set({ deletedAt: null, updatedAt: new Date(), ...(sortOrder === undefined ? {} : { sortOrder }) })

@@ -177,6 +177,14 @@ describe("cfsDefault", () => {
 
 // Testers: a PATCH of a shipment or a master job took any Status or Freight Mode text; a POST with Total Weight "" answered 500.
 describe("listedChoice", () => {
+  it("holds the Invoicing Status to its two values, stored in their spelling", () => {
+    expect(listedChoice("invoicingStatus", "invoiced", "Not Invoiced")).toEqual({ value: "Invoiced" });
+    expect(listedChoice("invoicingStatus", "", "Invoiced")).toEqual({ value: "" });
+    expect(listedChoice("invoicingStatus", "Paid", "Not Invoiced")).toEqual({ refusal: "Invoicing Status must be one of Not Invoiced, Invoiced" });
+    // A value stored before, sent back as it is, passes.
+    expect(listedChoice("invoicingStatus", "Partly", "Partly")).toEqual({ value: "Partly" });
+  });
+
   it("takes a status of the list and refuses any other new one", () => {
     expect(listedChoice("status", "Billing [DOM]", "Booking Confirmation Pending [DOM]")).toEqual({ value: "Billing [DOM]" });
     expect(listedChoice("status", "Cancelled Shipment", "Billing [IMP]")).toEqual({ value: "Cancelled Shipment" });

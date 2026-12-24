@@ -19,6 +19,7 @@ describe("jobDuzp", () => {
 
   it("goes by the invoice number, whatever the order", () => {
     expect(jobDuzp([doc("FV26CZ28001", "2026-01-01"), doc("FV26CZ28003", "2026-03-01")], null)).toBe("2026-03-01");
+    expect(jobDuzp([doc("INV2026CZ00000028-999", "2026-01-01"), doc("INV2026CZ00000028-1000", "2026-03-01")], null)).toBe("2026-03-01");
   });
 
   it("leaves out credit notes and credited invoices, and falls back to the next invoice's DUZP", () => {

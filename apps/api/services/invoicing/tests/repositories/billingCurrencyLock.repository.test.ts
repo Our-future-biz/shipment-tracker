@@ -103,7 +103,7 @@ describe("a write onto the billing takes it shared, in its own transaction, befo
   it("a buying line added by hand, and one brought back", async () => {
     await invoiceCostRepository.addLine(C, { shipmentId: S, category: "ocean_freight" });
     await invoiceCostRepository.restoreLine("row", C, S);
-    expect(steps()).toEqual(["begin", shared(), "insert invoice_cost", "commit", "begin", shared(), "update invoice_cost", "commit"]);
+    expect(steps()).toEqual(["begin", shared(), "insert invoice_cost", "commit", "begin", shared(), `lock import-quote:${S}`, "update invoice_cost", "commit"]);
   });
 
   it("another shipment's estimates copied, before the shipment's trucking-lines lock", async () => {
@@ -154,10 +154,12 @@ describe("a write onto the billing takes it shared, in its own transaction, befo
 
   it("a master job's split, on every shipment it writes to, before anything is written", async () => {
     const share = (shipmentId: string) => ({ shipmentId, sourceMasterJobRef: `master:m1:${shipmentId}`, category: "ocean_freight", realAmount: "50.00", realCurrency: "EUR", lineSort: 0 });
-    await masterJobCostRepository.replaceSplitRows(C, "m1", async () => [share(S2), share(S)] as never);
+    await masterJobCostRepository.replaceSplitRows(C, "m1", async () => ({ shipmentIds: [S2, S], rows: async () => [share(S2), share(S)] as never }));
     const taken = steps();
     const firstWrite = taken.findIndex((step) => step.startsWith("insert") || step.startsWith("update"));
-    expect(taken.slice(0, firstWrite)).toEqual(["begin", "lock master-job-costs:m1", shared(S), shared(S2)]);
+    expect(taken.slice(0, firstWrite)).toEqual(["begin", "lock master-job-costs:m1", shared(S), shared(S2), `lock trucking-lines:${S}`, `lock trucking-lines:${S2}`, `lock supplier-invoice:${C}`]);
+    // No lock is asked for once a row is written (the one lock order).
+    expect(taken.slice(firstWrite).filter((step) => / /.test(step) && step.includes("lock"))).toEqual([]);
     expect(taken).toContain("insert invoice_cost");
   });
 });

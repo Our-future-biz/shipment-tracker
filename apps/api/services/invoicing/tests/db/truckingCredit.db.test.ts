@@ -14,6 +14,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../../db/db";
 import { truckingLinesLock, truckingLinesRepository } from "../../repositories/truckingLines.repository";
 import { masterJobCostRepository } from "../../repositories/masterJobCost.repository";
+import { splitLine } from "../../lib/masterJobSplit";
 import { invoiceRepository, lockInvoiceRow } from "../../repositories/invoice.repository";
 import { sellingCostRepository } from "../../repositories/sellingCost.repository";
 import { creditNoteRequestRepository } from "../../repositories/creditNoteRequest.repository";
@@ -929,8 +930,11 @@ describe("a whole credit note after partial ones (tester A, CZFCL00000161)", () 
     // Nothing of the job is billed now; the next invoice bills the charges and the credits they kept: 1,340.
     expect((await invoiceRepository.invoicedSellingRowIds(shipmentId, companyId)).size).toBe(0);
     const rows = (await db.select().from(s).where(and(eq(s.shipmentId, shipmentId), isNull(s.deletedAt)))).filter((r) => r.invoice);
-    const [entry] = buildBillingQueue({ rows, openInvoices: [], billingCurrencies: new Map([[shipmentId, "EUR"]]), rates: { EUR: 25 }, roePct: 0 });
-    expect(entry).toMatchObject({ rowsToBill: 5, amountToBill: 1340 });
+    expect(rows).toHaveLength(5);
+    expect(rows.reduce((sum, r) => sum + Number(r.amount) * Number(r.qty ?? 1), 0)).toBeCloseTo(1340, 2);
+    // Of the five, the three charges are the lines to bill: a credit owed is no line to bill.
+    const [entry] = buildBillingQueue({ rows, openInvoices: [] });
+    expect(entry).toMatchObject({ status: "to_bill", rowsToBill: 3 });
     // No credit owed: the job has no open invoice, its rows below nothing go on its next invoice with the rest.
     expect(await creditsOwed(companyId, shipmentId)).toEqual({ jobs: [], lines: 0 });
   });
@@ -952,4 +956,88 @@ describe("a house leaving its master job (n9)", () => {
     expect(followOf.mock.calls).toEqual([[leaves]]);
     expect(hook.mock.calls[0]![1]).toEqual([{ before: expect.objectContaining({ id: dropped.id, amount: "40.00" }), now: null }]);
   });
+
+  it("leaves a billed house its costs, and takes them off one that is not billed (fault 91)", async () => {
+    const companyId = randomUUID();
+    const masterJobId = randomUUID();
+    const [billed, open] = [randomUUID(), randomUUID()];
+    const ref = `master:${masterJobId}:${randomUUID()}`;
+    for (const shipmentId of [billed, open]) {
+      await db.insert(invoiceCostTable).values({ companyId, shipmentId, category: "ocean_freight", estAmount: "3000.00", estCurrency: "CZK", sourceMasterJobRef: ref });
+    }
+    await invoiceOf(companyId, billed, [await sellingRow(companyId, billed)]);
+    await masterJobCostRepository.dropSplitRowsOutside(companyId, masterJobId, async () => []);
+    const live = await db.select().from(invoiceCostTable).where(and(eq(invoiceCostTable.sourceMasterJobRef, ref), isNull(invoiceCostTable.deletedAt)));
+    expect(live.map((r) => r.shipmentId)).toEqual([billed]);
+  });
+
+  it("tells what the billed house still carries only while it is billed, and leaves it at the next split", async () => {
+    const companyId = randomUUID();
+    const masterJobId = randomUUID();
+    const lineId = randomUUID();
+    const [gone, stays] = [randomUUID(), randomUUID()];
+    const ref = `master:${masterJobId}:${lineId}`;
+    for (const shipmentId of [gone, stays]) {
+      await db.insert(invoiceCostTable).values({ companyId, shipmentId, category: "container_demurrage", estAmount: "2000.00", estCurrency: "CZK", realCurrency: "CZK", sourceMasterJobRef: ref });
+    }
+    const invoice = await invoiceOf(companyId, gone, [await sellingRow(companyId, gone, { category: "container_demurrage", amount: "2000.00", sourceMasterJobRef: ref })]);
+    const carried = () => masterJobCostRepository.billedStanding(companyId, masterJobId, [stays]);
+    const keeps = { carried: [{ lineId, shipmentId: gone, est: "2000.00", estCurrency: "CZK", real: null, realCurrency: "CZK" }], billed: new Set([gone]) };
+    expect(await carried()).toEqual(keeps);
+    // Linked again it carries it still (W2); of another company's, nothing.
+    expect(await masterJobCostRepository.billedStanding(companyId, masterJobId, [gone, stays])).toEqual(keeps);
+    expect(await masterJobCostRepository.billedStanding(randomUUID(), masterJobId, [stays])).toEqual({ carried: [], billed: new Set() });
+
+    // The next split gives the other house the rest, buying and selling, and leaves the billed one alone.
+    const line = { splitMethod: "shipment" as const, estQty: null, estAmount: "4000.00", estCurrency: "CZK", realQty: null, realAmount: null, realCurrency: "CZK" };
+    let on = [stays];
+    const split = () =>
+      masterJobCostRepository.replaceSplitRows(companyId, masterJobId, async () => ({
+        shipmentIds: on,
+        rows: async () =>
+          splitLine(line, on.map((shipmentId) => ({ shipmentId, jobNumber: "CZ1", freightTon: 1 })), await carried()).map((s) => ({
+            shipmentId: s.shipmentId, category: "container_demurrage", description: "", vendor: "", estAmount: s.est, estCurrency: "CZK", realAmount: s.real, realCurrency: "CZK", invoiceNumber: "", received: false, sourceMasterJobRef: ref, lineSort: 0,
+          })),
+      }));
+    const buying = async () =>
+      Object.fromEntries((await db.select().from(invoiceCostTable).where(and(eq(invoiceCostTable.sourceMasterJobRef, ref), isNull(invoiceCostTable.deletedAt)))).map((r) => [r.shipmentId, r.estAmount]));
+    const selling = async () => Object.fromEntries((await db.select().from(s).where(and(eq(s.sourceMasterJobRef, ref), isNull(s.deletedAt)))).map((r) => [r.shipmentId, r.amount]));
+    await split();
+    expect(await buying()).toEqual({ [gone]: "2000.00", [stays]: "2000.00" });
+    expect(await selling()).toEqual({ [gone]: "2000.00", [stays]: "2000.00" });
+
+    // Back on the master job with a third one: it keeps its 2,000, and the two others share the rest (W2).
+    const third = randomUUID();
+    on = [gone, stays, third];
+    await split();
+    expect(await buying()).toEqual({ [gone]: "2000.00", [stays]: "1000.00", [third]: "1000.00" });
+    expect(await selling()).toEqual({ [gone]: "2000.00", [stays]: "1000.00", [third]: "1000.00" });
+    on = [stays];
+
+    // Its invoice credited: it carries nothing any more, and the whole line is the other house's.
+    await db.update(invoiceTable).set({ status: "credited" }).where(eq(invoiceTable.id, invoice.id));
+    expect(await carried()).toEqual({ carried: [], billed: new Set() });
+    await split();
+    expect(await buying()).toEqual({ [stays]: "4000.00" });
+    expect(await selling()).toEqual({ [stays]: "4000.00" });
+  });
+
+  it("waits for a quote being copied to one of its shipments, and the copy for it: neither is refused (W2)", async () => {
+    const companyId = randomUUID();
+    const masterJobId = randomUUID();
+    const ref = `master:${masterJobId}:${randomUUID()}`;
+    const ids = [randomUUID(), randomUUID()].sort();
+    const row = (shipmentId: string, est: string) => ({
+      shipmentId, category: "container_demurrage", description: "", vendor: "", estAmount: est, estCurrency: "CZK", realAmount: "10.00", realCurrency: "CZK", invoiceNumber: "", received: false, sourceMasterJobRef: ref, lineSort: 0,
+    });
+    const split = (est: string) => masterJobCostRepository.replaceSplitRows(companyId, masterJobId, async () => ({ shipmentIds: ids, rows: async () => ids.map((id) => row(id, est)) }));
+    const quote = { category: "ocean_freight", estAmount: "100.00", estCurrency: "EUR" };
+    const sell = { category: "ocean_freight", amount: "150.00", currency: "EUR" };
+    const copy = (shipmentId: string, both: boolean, n: number) =>
+      quoteCostImportRepository.copy(companyId, shipmentId, `Q-${n}`, { buying: [quote], ...(both ? { selling: [sell] } : {}) } as never, true);
+    await split("20.00");
+    for (let i = 0; i < 15; i++) {
+      await expect(Promise.all([split(`${30 + i}.00`), copy(ids[0]!, true, i), copy(ids[1]!, false, i), masterJobCostRepository.dropSplitRowsOutside(companyId, masterJobId, async () => [ids[0]!])])).resolves.toBeDefined();
+    }
+  }, 60_000);
 });

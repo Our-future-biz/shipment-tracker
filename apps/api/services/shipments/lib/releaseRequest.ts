@@ -23,7 +23,7 @@
 import { businessDay } from "../../../lib/businessDate";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import type { ReleaseRequestWhat } from "../interfaces/interfaces";
-import type { ReleaseKind } from "./prepaymentStop";
+import { houseDocument, type ReleaseKind } from "./prepaymentStop";
 
 export const RELEASE_WHATS: readonly ReleaseRequestWhat[] = ["house_bol", "warehouse"];
 export const isReleaseWhat = (value: string): value is ReleaseRequestWhat => (RELEASE_WHATS as readonly string[]).includes(value);
@@ -86,10 +86,10 @@ export function decideRefusal(request: { requestedById: string }, actor: { userI
  * (a release with no receipt is not one the warehouse makes), so a request would only wait to be refused.
  */
 export function nothingToRelease(
-  shipment: { houseBolRelease: string; warehouseReleasedDate: string | null; warehouseReceivedDate: string | null },
+  shipment: { houseBolRelease: string; warehouseReleasedDate: string | null; warehouseReceivedDate: string | null; freightMode?: string | null },
   what: ReleaseRequestWhat,
 ): string | null {
-  if (what === "house_bol") return shipment.houseBolRelease.trim() ? `The House BoL was already released (${shipment.houseBolRelease.trim()})` : null;
+  if (what === "house_bol") return shipment.houseBolRelease.trim() ? `The ${houseDocument(shipment.freightMode)} was already released (${shipment.houseBolRelease.trim()})` : null;
   if ((shipment.warehouseReleasedDate ?? "").trim()) return `Warehouse Released is already set (${shipment.warehouseReleasedDate})`;
   return (shipment.warehouseReceivedDate ?? "").trim() ? null : "The warehouse has not received the cargo yet";
 }

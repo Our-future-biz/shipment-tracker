@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { APIError } from "encore.dev/api";
-import { businessDay, isRealYmd } from "../../../lib/businessDate";
+import { addDays, businessDay, isRealYmd } from "../../../lib/businessDate";
 import { userEmailOf } from "../../../lib/companyUsers";
 import type { Actor } from "../../../lib/rbac";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
@@ -34,12 +34,14 @@ export const MAX_DOCUMENTS = 5000;
 /** At most a year per file */
 export const MAX_DAYS = 366;
 const LIST_LIMIT = 200;
+/** What earlier exports left wrong in Pohoda is looked for among the documents issued in so many days. */
+const LEFT_BEHIND_DAYS = 60;
 
 const managersOnly = () => APIError.permissionDenied("Only a manager exports invoices to Pohoda");
 const listManagersOnly = () => APIError.permissionDenied("Only a manager sees the exports to Pohoda");
 const exportNotThere = () => APIError.notFound("This export is not there");
 
-const exportedText = (b: ExportedBefore) => `${czDate(businessDay(b.at))} (${b.fileName})`;
+const exportedText = (b: Pick<ExportedBefore, "fileName" | "at">) => `${czDate(businessDay(b.at))} (${b.fileName})`;
 const daysFrom = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
 const CANCELLED =
@@ -61,6 +63,23 @@ export function cancelledSinceWarnings(docs: readonly Pick<InvoiceRecord, "numbe
   return out;
 }
 
+/** At most ten numbers by name. */
+const listed = (numbers: readonly string[]) => `${numbers.slice(0, 10).join(", ")}${numbers.length > 10 ? ` and ${numbers.length - 10} more` : ""}`;
+
+/**
+ * What earlier exports left wrong in Pohoda and this file does not put right (Finance mock test 239): an invoice
+ * exported and cancelled the same day stays in the books there, and the corrected one, issued after the export of that
+ * day, is in no file. `named`: what this export names or carries anyway.
+ */
+export function leftBehindWarnings(left: { cancelled: { id: string; number: string; fileName: string; at: Date }[]; missed: { id: string; number: string; issueDate: string }[] }, named: ReadonlySet<string>): string[] {
+  const missed = left.missed.filter((m) => !named.has(m.id));
+  const days = [...new Set(missed.map((m) => czDate(m.issueDate)))];
+  return [
+    ...left.cancelled.filter((c) => !named.has(c.id)).map((c) => `${c.number} was cancelled after it was exported to Pohoda on ${exportedText(c)}: remove it there if that is not done yet`),
+    ...(missed.length ? [`Issued after their day was exported, and in no file yet: ${listed(missed.map((m) => m.number))}. Export ${listed(days)} too`] : []),
+  ];
+}
+
 export interface PohodaExportInput {
   from?: string;
   to?: string;
@@ -69,9 +88,9 @@ export interface PohodaExportInput {
   idempotencyKey?: string;
 }
 
-/** The export's id for an idempotency key: the same key of the same company is always the same export. */
-export function exportIdOfKey(companyId: string, key: string): string {
-  const h = createHash("sha256").update(`pohoda-export:${companyId}:${key}`).digest("hex");
+/** The export's id for an idempotency key: the same key and choice of the same company is always the same export. */
+export function exportIdOfKey(companyId: string, key: string, includeExported = false): string {
+  const h = createHash("sha256").update(`pohoda-export:${companyId}:${key}${includeExported ? ":again" : ""}`).digest("hex");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 0x3) | 0x8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
@@ -82,22 +101,35 @@ const notTheSameFile = () =>
 
 type Taken = { record: InvoiceRecord; doc: PohodaDocument };
 
-/** The file of these documents: Pohoda's order, one issuer IČO, the XML in Windows-1250 bytes and their SHA-256. */
-function fileOf(exportId: string, from: string, to: string, taken: readonly Taken[]): { ordered: Taken[]; ico: string; bytes: Buffer; fileSha256: string } {
-  const icos = [...new Set(taken.map((x) => (x.record.supplier?.ico ?? "").trim()))];
+const icoOf = (d: Pick<InvoiceRecord, "supplier">) => (d.supplier?.ico ?? "").trim();
+
+/**
+ * The file of these documents: Pohoda's order, one issuer IČO, the XML in Windows-1250 bytes and their SHA-256. Built
+ * again for an export recorded with `recorded` (its SHA-256): as files are written now or, when that is not its file, as
+ * they were written before 23 Dec 2026 (the seat in one line, Greece as EL).
+ */
+function fileOf(exportId: string, from: string, to: string, taken: readonly Taken[], recorded?: string): { ordered: Taken[]; ico: string; bytes: Buffer; fileSha256: string } {
+  const icos = [...new Set(taken.map((x) => icoOf(x.record)))];
   if (icos.length > 1) {
     throw APIError.failedPrecondition(`The documents name more than one issuer IČO (${icos.map((i) => i || "none").join(", ")}): Pohoda takes one company per file`);
   }
   const ico = icos[0] ?? "";
   const ordered = [...taken].sort((a, b) => pohodaOrder(a.doc, b.doc));
-  const xml = buildPohodaXml({
-    id: `ST-${exportId}`,
-    ico,
-    note: `Faktury a opravné daňové doklady vystavené ${czDate(from)} – ${czDate(to)} (Shipment Tracker)`,
-    documents: ordered.map((x) => x.doc),
-  });
-  const bytes = encodeWindows1250(xml);
-  return { ordered, ico, bytes, fileSha256: createHash("sha256").update(bytes).digest("hex") };
+  const built = (legacy: boolean) => {
+    const xml = buildPohodaXml({
+      id: `ST-${exportId}`,
+      ico,
+      note: `Faktury a opravné daňové doklady vystavené ${czDate(from)} – ${czDate(to)} (Shipment Tracker)`,
+      documents: ordered.map((x) => x.doc),
+      legacy,
+    });
+    const bytes = encodeWindows1250(xml);
+    return { bytes, fileSha256: createHash("sha256").update(bytes).digest("hex") };
+  };
+  const now = built(false);
+  if (!recorded || recorded === now.fileSha256) return { ordered, ico, ...now };
+  const older = built(true);
+  return { ordered, ico, ...(older.fileSha256 === recorded ? older : now) };
 }
 
 /** Each document with its lines and, for a credit note, the number of the invoice it corrects (read once for all). */
@@ -142,13 +174,15 @@ class AccountingExportService {
     // Who exported is recorded with the file: when it cannot be read, the export is refused (try again)
     const by = await userEmailOf(actor.userID);
     const key = String(input.idempotencyKey ?? "").trim();
-    const exportId = key ? exportIdOfKey(actor.companyID, key) : randomUUID();
+    const exportId = key ? exportIdOfKey(actor.companyID, key, includeExported) : randomUUID();
     const period = `${czDate(from)} – ${czDate(to)}`;
 
     return repo.inExport(actor.companyID, SYSTEM, async (tx) => {
       // The same key made this export before (under the same lock): answered again from what it recorded.
       const earlier = key ? await repo.exportById(tx, actor.companyID, exportId) : null;
       if (earlier && (earlier.fromDate !== from || earlier.toDate !== to)) throw sameExportElsewhere();
+      // Made under this key with the other choice of "include exported": never answered as if it were this one.
+      if (key && !earlier && (await repo.exportById(tx, actor.companyID, exportIdOfKey(actor.companyID, key, !includeExported)))) throw sameExportElsewhere();
       const docs = await repo.issuedIn(tx, actor.companyID, from, to, MAX_DOCUMENTS + 1);
       if (!earlier && docs.length > MAX_DOCUMENTS) throw APIError.invalidArgument(`More than ${MAX_DOCUMENTS} documents were issued from ${period}: choose a shorter period`);
       if (!earlier && !docs.length) throw APIError.failedPrecondition(`No invoice or credit note was issued from ${period}: there is nothing to export`);
@@ -191,8 +225,17 @@ class AccountingExportService {
         }
         chosen.push({ record: d, doc });
       }
+      // The issuer's IČO changed within the period: Pohoda takes one company per file, so this one is of the first
+      // document not exported yet, and the others wait for the next export of the same period. All of them exported
+      // before: of the one exported longest ago, so exporting again and again takes each issuer in turn.
+      const first = [...chosen].sort((a, b) => pohodaOrder(a.doc, b.doc));
+      const lastAt = (x: Taken) => before.get(x.record.id)?.at.getTime() ?? 0;
+      const lead = first.reduce<Taken | undefined>((best, x) => (best && lastAt(best) <= lastAt(x) ? best : x), undefined);
+      const fileIco = lead ? icoOf(lead.record) : "";
+      const otherIssuer = earlier ? [] : first.filter((x) => icoOf(x.record) !== fileIco);
+      for (const { record } of otherIssuer) skip(record, `Issued under another IČO (${icoOf(record) || "none"}): Pohoda takes one company per file. Export the period again for it`);
       // Answered again: exactly the recorded documents, whatever the period holds now.
-      const taken: Taken[] = earlier ? (recorded ?? []).map((d) => ({ record: d, doc: docOf(d) })) : chosen;
+      const taken: Taken[] = earlier ? (recorded ?? []).map((d) => ({ record: d, doc: docOf(d) })) : chosen.filter((x) => !otherIssuer.includes(x));
 
       if (!taken.length && !earlier) {
         const cancelled = skipped.filter((s) => s.reason.startsWith("Cancelled")).length;
@@ -203,13 +246,14 @@ class AccountingExportService {
           cancelled ? `${cancelled} cancelled` : "",
           problems ? `${problems} whose figures do not add up` : "",
         ].filter(Boolean);
-        throw APIError.failedPrecondition(`Nothing to export from ${period}: of ${docs.length} documents, ${why.join(", ")}`).withDetails({ skipped });
+        throw APIError.failedPrecondition(`Nothing to export from ${period}: of ${docs.length} ${docs.length === 1 ? "document" : "documents"}, ${why.join(", ")}`).withDetails({ skipped });
       }
 
-      const { ordered, ico, bytes, fileSha256 } = fileOf(exportId, from, to, taken);
+      const { ordered, ico, bytes, fileSha256 } = fileOf(exportId, from, to, taken, earlier?.fileSha256);
       const inFile = new Set(ordered.map((x) => x.record.id));
       const warnings: string[] = [];
       if (!ico) warnings.push("The documents carry no IČO of the issuer: Pohoda asks which company the file is for");
+      if (otherIssuer.length) warnings.push(`This file is for the IČO ${ico || "none"}. ${listed(otherIssuer.map((x) => x.record.number))} ${otherIssuer.length === 1 ? "was" : "were"} issued under another one: export the same period again for ${otherIssuer.length === 1 ? "it" : "them"}`);
       for (const { record, doc } of ordered) {
         if (record.kind !== "credit_note" || !record.correctsInvoiceId) continue;
         if (inFile.has(record.correctsInvoiceId) || before.has(record.correctsInvoiceId)) continue;
@@ -219,14 +263,15 @@ class AccountingExportService {
       }
       const again = ordered.filter((x) => before.has(x.record.id)).map((x) => x.record.number);
       if (again.length) {
-        const list = `${again.slice(0, 10).join(", ")}${again.length > 10 ? ` and ${again.length - 10} more` : ""}`;
-        warnings.push(`Exported before and in this file again: ${list}. Pohoda refuses a number it already has: if an earlier file was imported there, remove them in Pohoda first`);
+        warnings.push(`Exported before and in this file again: ${listed(again)}. Pohoda refuses a number it already has: if an earlier file was imported there, remove them in Pohoda first`);
       }
       // Answered again: a recorded document cancelled since is in the file all the same - named (n4).
       if (earlier) warnings.push(...cancelledSinceWarnings(ordered.map((x) => x.record)));
+      const left = await repo.leftBehind(tx, actor.companyID, SYSTEM, addDays(today, -LEFT_BEHIND_DAYS));
+      warnings.push(...leftBehindWarnings(left, new Set(all.map((d) => d.id))));
       const notes: PohodaExportNote[] = ordered.flatMap(({ record, doc }) => pohodaNotes(doc).map((note) => ({ number: record.number, note })));
 
-      const fileName = pohodaFileName(from, to);
+      const fileName = pohodaFileName(from, to, new Date());
       if (earlier) {
         // Never a different file under the same export: the bytes must be the ones recorded.
         if (earlier.fileSha256 !== fileSha256) throw notTheSameFile();
@@ -273,7 +318,7 @@ class AccountingExportService {
       const docs = await recordedDocs(tx, actor.companyID, record);
       if (!docs || !docs.length) throw notTheSameFile();
       const docOf = await pohodaDocsOf(tx, actor.companyID, docs);
-      const { ordered, bytes, fileSha256 } = fileOf(record.id, record.fromDate, record.toDate, docs.map((d) => ({ record: d, doc: docOf(d) })));
+      const { ordered, bytes, fileSha256 } = fileOf(record.id, record.fromDate, record.toDate, docs.map((d) => ({ record: d, doc: docOf(d) })), record.fileSha256);
       if (fileSha256 !== record.fileSha256) throw notTheSameFile();
       return {
         exportId: record.id,
@@ -291,8 +336,15 @@ class AccountingExportService {
   /** The company's exports, the newest first (managers only, X6: the list names every file handed to the books). */
   async list(actor: Actor): Promise<AccountingExportsResponse> {
     if (!this.canExport(actor)) throw listManagersOnly();
-    const rows = await repo.list(actor.companyID, LIST_LIMIT);
+    const [rows, left] = await Promise.all([
+      repo.list(actor.companyID, LIST_LIMIT),
+      repo.leftBehind(null, actor.companyID, SYSTEM, addDays(businessDay(new Date()), -LEFT_BEHIND_DAYS)),
+    ]);
     return {
+      leftBehind: {
+        cancelled: left.cancelled.map((c) => ({ number: c.number, fileName: c.fileName, exportedAt: c.at.toISOString() })),
+        missed: left.missed.map((m) => ({ number: m.number, issueDate: m.issueDate })),
+      },
       exports: rows.map((r) => ({
         id: r.id,
         system: r.system,

@@ -5,7 +5,8 @@ import type { ReactNode } from "react";
 import { API_BASE } from "@/lib/api";
 import { actingCompanyId, clearActingCompany, withActingCompany } from "@/lib/actingCompany";
 import { confirmLeaveApp } from "@/lib/confirmLeave";
-import { dropSessionToken, sessionCheckOutcome, sessionToken, startSession } from "@/lib/auth/pageSession";
+import { forgetReturnPath, rememberUser } from "@/lib/auth/returnTo";
+import { dropSessionToken, actingCompanyRefused, sessionCheckOutcome, sessionToken, startSession } from "@/lib/auth/pageSession";
 
 
 export interface AuthUser {
@@ -90,10 +91,19 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       controller.abort();
     }, 5000);
 
-    fetch(`${API_BASE}/auth/me`, {
-      headers: withActingCompany(new Headers({ Authorization: `Bearer ${savedToken}` })),
-      signal: controller.signal,
-    })
+    const check = () =>
+      fetch(`${API_BASE}/auth/me`, {
+        headers: withActingCompany(new Headers({ Authorization: `Bearer ${savedToken}` })),
+        signal: controller.signal,
+      });
+
+    check()
+      .then((res) => {
+        if (!actingCompanyRefused(res.status, actingCompanyId())) return res;
+        // The company chosen to work as is gone (every request with it is refused): back to the user's own.
+        clearActingCompany();
+        return check();
+      })
       .then(async (res) => {
         const outcome = sessionCheckOutcome(res.status);
         // The server refused the token: the session is over, and the login page opens.
@@ -104,6 +114,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         // A company chosen to work as that is no longer one (or a user who is no superadmin any
         // more): the server answered the user's own, and the choice is dropped.
         if (actingCompanyId() && !data.company?.switched) clearActingCompany();
+        rememberUser(data.user.id);
         setUser(data.user);
         setCompany(data.company ?? null);
         setToken(savedToken);
@@ -152,6 +163,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       // This page signs its requests with the new token from now on; other tabs are loaded again.
       clearActingCompany();
       startSession(data.token);
+      rememberUser(data.user.id);
       setCompany(null);
       setUser(data.user);
       setToken(data.token);
@@ -175,6 +187,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const logout = useCallback(() => {
     // Unsaved changes are asked about while the session still stands: "stay" changes nothing (LP30-0213).
     if (!confirmLeaveApp()) return;
+    forgetReturnPath();
     setUser(null);
     setCompany(null);
     setToken(null);

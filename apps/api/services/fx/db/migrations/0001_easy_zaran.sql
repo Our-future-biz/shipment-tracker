@@ -1,0 +1,2 @@
+ALTER TABLE "job_rate" DROP CONSTRAINT "job_rate_basis_check";--> statement-breakpoint
+ALTER TABLE "job_rate" ADD CONSTRAINT "job_rate_basis_check" CHECK ("job_rate"."basis" IN ('ata', 'atd', 'delivery'));

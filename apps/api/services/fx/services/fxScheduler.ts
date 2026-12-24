@@ -1,7 +1,7 @@
 import { appMeta } from "encore.dev";
 import log from "encore.dev/log";
 import { cnbRateRepository } from "../repositories/cnbRate.repository";
-import { LAST_PULL_MINUTES, PULL_SLOTS, isFixingDay, pragueMinutes, pragueToday } from "../lib/dates";
+import { LAST_PULL_MINUTES, PULL_SLOTS, czDate, isFixingDay, pragueMinutes, pragueToday } from "../lib/dates";
 import { ensureFresh, syncNow } from "./fxImport.service";
 import { raiseMissingFixing } from "./fxAlert.service";
 
@@ -40,7 +40,7 @@ export async function pullTick(now = new Date()): Promise<void> {
       reason =
         res.status === "failed"
           ? `The import failed: ${res.error ?? "unknown error"}`
-          : `ČNB had not published a fixing for today (newest available: ${res.latestValidDate ?? "none"})`;
+          : `ČNB had not published a fixing for today (newest available: ${res.latestValidDate ? czDate(res.latestValidDate) : "none"})`;
     }
     if ((!latest || latest < today) && slot === LAST_PULL_MINUTES) {
       await raiseMissingFixing(today, reason);

@@ -79,14 +79,14 @@ describe("importQuote", () => {
     await expect(invoicingService.importQuote(SHIPMENT, COMPANY, REF, "both", false)).resolves.toEqual({ buying: 2, selling: 1 });
     // The variant suffix is part of the reference: -2 is another quote than the base.
     expect(salesQuoteGet).toHaveBeenCalledWith({ quoteNumber: REF });
-    expect(copy).toHaveBeenCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, false, undefined);
+    expect(copy).toHaveBeenCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, false, undefined, false);
   });
 
   it("leaves the other side untouched when one side is asked for", async () => {
     await expect(invoicingService.importQuote(SHIPMENT, COMPANY, REF, "buy", false)).resolves.toEqual({ buying: 2, selling: 0 });
-    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: undefined }, false, undefined);
+    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: undefined }, false, undefined, false);
     await expect(invoicingService.importQuote(SHIPMENT, COMPANY, REF, "sell", false)).resolves.toEqual({ buying: 0, selling: 1 });
-    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: undefined, selling: SELLING }, false, undefined);
+    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: undefined, selling: SELLING }, false, undefined, false);
   });
 
   it("marks the rows with the reference the quote is stored under", async () => {
@@ -96,14 +96,27 @@ describe("importQuote", () => {
   });
 
   it("refuses a quote whose costs were already copied to that side, in words for the user - unless forced", async () => {
-    copy.mockResolvedValueOnce(null);
+    const replaces = { quoteNumbers: [REF], buying: 2, buyingKept: 0, selling: 1, sellingInvoiced: 0 };
+    copy.mockResolvedValueOnce({ refused: "alreadyCopied", replaces });
     await expect(invoicingService.importQuote(SHIPMENT, COMPANY, REF, "both", false)).rejects.toMatchObject({
       code: "failed_precondition",
       message: "costs from QCZ20261010001-2 were already copied to this shipment",
-      details: { alreadyCopied: true },
+      details: { alreadyCopied: true, replaces },
     });
     await expect(invoicingService.importQuote(SHIPMENT, COMPANY, REF, "both", true)).resolves.toEqual({ buying: 2, selling: 1 });
-    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, true, undefined);
+    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, true, undefined, true);
+  });
+
+  it("refuses a copy that replaces an earlier one's lines until the user was told, naming them (owner's decision of 23 Dec 2026)", async () => {
+    const replaces = { quoteNumbers: ["QCZ1", "QCZ2"], buying: 2, buyingKept: 0, selling: 1, sellingInvoiced: 0 };
+    copy.mockResolvedValueOnce({ refused: "replaces", replaces });
+    await expect(invoicingService.importQuote(SHIPMENT, COMPANY, REF, "both", false)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: `Copying ${REF} replaces the lines copied from QCZ1, QCZ2`,
+      details: { replaces },
+    });
+    await invoicingService.importQuote(SHIPMENT, COMPANY, REF, "both", false, true);
+    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, false, undefined, true);
   });
 
   it("refuses a quote that is not Won, by the status it is shown with, and writes nothing", async () => {
@@ -135,7 +148,7 @@ describe("importQuote", () => {
   it("copies nothing from a quote without lines, and still records the quote on the shipment", async () => {
     salesQuoteGet.mockResolvedValue({ quote: { quoteNumber: REF, effectiveStatus: "won", data: { customerName: "ITTEC s.r.o." } } } as Awaited<ReturnType<typeof quotes.salesQuoteGet>>);
     await expect(invoicingService.importQuote(SHIPMENT, COMPANY, REF, "both", false)).resolves.toEqual({ buying: 0, selling: 0 });
-    expect(copy).toHaveBeenCalledWith(COMPANY, SHIPMENT, REF, { buying: [], selling: [] }, false, undefined);
+    expect(copy).toHaveBeenCalledWith(COMPANY, SHIPMENT, REF, { buying: [], selling: [] }, false, undefined, false);
   });
 
   it("leaves out the quote's trucking lines when the job has a Trucking consignment (its road freight is Trucking's)", async () => {
@@ -147,7 +160,7 @@ describe("importQuote", () => {
     salesQuoteGet.mockResolvedValue({ quote: { quoteNumber: REF, effectiveStatus: "won", data: withRoad } } as Awaited<ReturnType<typeof quotes.salesQuoteGet>>);
     vi.mocked(truckingLinesRepository.hasConsignmentRows).mockResolvedValueOnce(true);
     await expect(invoicingService.importQuote(SHIPMENT, COMPANY, REF, "both", false)).resolves.toEqual({ buying: 2, selling: 1 });
-    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, false, undefined);
+    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, false, undefined, false);
     // Without a consignment the trucking lines are copied as any other.
     vi.mocked(truckingLinesRepository.hasConsignmentRows).mockResolvedValueOnce(false);
     await expect(invoicingService.importQuote(SHIPMENT, COMPANY, REF, "both", true)).resolves.toEqual({ buying: 3, selling: 2 });
@@ -188,11 +201,11 @@ describe("importQuote", () => {
     vi.mocked(customers.customerGet).mockResolvedValue({ customer: { id: "c1", currency: "EUR" } } as Awaited<ReturnType<typeof customers.customerGet>>);
     await invoicingService.importQuote(SHIPMENT, COMPANY, REF, "both", false);
     expect(customers.customerGet).toHaveBeenCalledWith({ id: "c1" });
-    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, false, "EUR");
+    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, false, "EUR", false);
     // Once an invoice was issued the currency is left as it was billed.
     vi.mocked(invoiceRepository.listByShipment).mockResolvedValue([{ id: "i1" }] as Awaited<ReturnType<typeof invoiceRepository.listByShipment>>);
     await invoicingService.importQuote(SHIPMENT, COMPANY, REF, "both", true);
-    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, true, undefined);
+    expect(copy).toHaveBeenLastCalledWith(COMPANY, SHIPMENT, REF, { buying: BUYING, selling: SELLING }, true, undefined, true);
   });
 
   it("copies nothing while the customer's currency can't be read, rather than make the billing settings in CZK", async () => {
@@ -446,6 +459,28 @@ describe("selling rows on an issued invoice", () => {
     expect(writeUnlessInvoiced).toHaveBeenLastCalledWith(ROW, COMPANY, SHIPMENT, { data: { invoice: false } }, { mayUntickSplit: true, after: follow.after });
   });
 
+  it("refuses a save over what someone else changed meanwhile (fault 292), judging the line as it is when written", async () => {
+    writeUnlessInvoiced.mockResolvedValueOnce("changed");
+    await expect(invoicingService.updateSellingCost(ROW, COMPANY, SHIPMENT, { amount: "12000" }, "user", { amount: "10000.00" })).rejects.toMatchObject({ code: "aborted", message: expect.stringMatching(/changed meanwhile/) });
+    const { asRead } = writeUnlessInvoiced.mock.lastCall![4] as { asRead: (row: unknown) => boolean };
+    expect(asRead({ ...RECORD, amount: "10000.00" })).toBe(true);
+    expect(asRead({ ...RECORD, amount: "11000.00" })).toBe(false);
+    // Saved once already (the answer was lost): the same save again is no conflict.
+    expect(asRead({ ...RECORD, amount: "12000.00" })).toBe(true);
+  });
+
+  it("brings a deleted line back as it was, and says when it was replaced meanwhile (faults 96-98)", async () => {
+    const restoreLine = vi.fn(async (): Promise<unknown> => ({ ...RECORD, vatCode: "S21", sourceWarehouseRef: "warehouse:x:storage" }));
+    Object.assign(sellingCostRepository, { restoreLine });
+    await expect(invoicingService.restoreSellingCost(ROW, COMPANY, SHIPMENT, 2)).resolves.toMatchObject({ vatCode: "S21", sourceWarehouseRef: "warehouse:x:storage", createdAt: "2026-11-09T08:00:00.000Z" });
+    expect(restoreLine).toHaveBeenCalledWith(ROW, COMPANY, SHIPMENT, 2, follow.after);
+    expect(follow.deliver).toHaveBeenCalledTimes(1);
+    restoreLine.mockResolvedValueOnce("replaced");
+    await expect(invoicingService.restoreSellingCost(ROW, COMPANY, SHIPMENT)).rejects.toThrow(/charge the customer twice/);
+    restoreLine.mockResolvedValueOnce(null);
+    await expect(invoicingService.restoreSellingCost(ROW, COMPANY, SHIPMENT)).rejects.toMatchObject({ code: "not_found" });
+  });
+
   it("answers a row that is not there as before", async () => {
     writeUnlessInvoiced.mockResolvedValue(null);
     await expect(invoicingService.deleteSellingCost(ROW, COMPANY, SHIPMENT)).rejects.toThrow(/not found/);
@@ -476,6 +511,14 @@ describe("a billed shipment", () => {
     expect(follow.deliver).toHaveBeenCalledTimes(1);
     expect(follow.deliver.mock.invocationCallOrder[0]!).toBeGreaterThan(createLine.mock.invocationCallOrder[0]!);
     vi.mocked(invoiceRepository.countOpenInvoices).mockReset().mockResolvedValue(0);
+  });
+
+  it("gives a new line the id its page made, so a repeated save adds no second one (fault 293)", async () => {
+    await invoicingService.addSellingCost(SHIPMENT, COMPANY, { amount: "250" }, ROW.toUpperCase());
+    expect(createLine).toHaveBeenLastCalledWith(COMPANY, expect.objectContaining({ id: ROW }), follow.after);
+    await expect(invoicingService.addSellingCost(SHIPMENT, COMPANY, {}, "nonsense")).rejects.toMatchObject({ code: "invalid_argument" });
+    createLine.mockResolvedValueOnce(null);
+    await expect(invoicingService.addSellingCost(SHIPMENT, COMPANY, {}, ROW)).rejects.toMatchObject({ code: "already_exists" });
   });
 
   it("edits and deletes a selling row that is on no issued invoice, and refuses one that is", async () => {

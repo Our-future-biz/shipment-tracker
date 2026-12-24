@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { base64ToBytes, periodProblem, previousMonth, skippedOfDetails } from "./export";
+import { base64ToBytes, isExportRefusal, leftBehindTexts, periodProblem, previousMonth, skippedOfDetails } from "./export";
 
 describe("previousMonth", () => {
   it("is the month before today's, first to last day", () => {
@@ -41,5 +41,29 @@ describe("base64ToBytes", () => {
     expect([...base64ToBytes("QU\nJD")]).toEqual([0x41, 0x42, 0x43]);
     expect(base64ToBytes("")).toHaveLength(0);
     expect(() => base64ToBytes("not base64!")).toThrow("The file did not arrive whole");
+  });
+});
+
+describe("isExportRefusal", () => {
+  it("counts unavailable as a refusal: nothing was recorded; a lost answer is none", () => {
+    expect(isExportRefusal({ code: "unavailable", message: "Who you are could not be read just now" })).toBe(true);
+    expect(isExportRefusal({ code: "failed_precondition", message: "no" })).toBe(true);
+    expect(isExportRefusal({ code: "internal", message: "x" })).toBe(false);
+    expect(isExportRefusal(new TypeError("Failed to fetch"))).toBe(false);
+  });
+});
+
+describe("leftBehindTexts", () => {
+  it("one sentence per cancelled invoice, one per day to export again", () => {
+    const left = {
+      cancelled: [{ number: "INV-1", fileName: "f.xml", exportedAt: "2026-12-02T08:00:00Z" }],
+      missed: [{ number: "INV-2", issueDate: "2026-12-02" }, { number: "INV-3", issueDate: "2026-12-02" }, { number: "INV-4", issueDate: "2026-12-03" }],
+    };
+    expect(leftBehindTexts(left, () => "02.12.2026 09:00")).toEqual([
+      "INV-1 was cancelled after it was exported on 02.12.2026 09:00 (f.xml): remove it in Pohoda if that is not done yet",
+      "INV-2, INV-3 were issued on 02.12.2026, after that day was exported, and are in no file yet: export 02.12.2026 again",
+      "INV-4 was issued on 03.12.2026, after that day was exported, and is in no file yet: export 03.12.2026 again",
+    ]);
+    expect(leftBehindTexts({ cancelled: [], missed: [] }, String)).toEqual([]);
   });
 });

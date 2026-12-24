@@ -36,6 +36,7 @@ const mails = vi.hoisted(() => ({
     const r = store.rows.find((x) => x.id === id && x.companyId === companyId)!;
     Object.assign(r, { status: "failed", error, ...(key !== undefined ? { idempotencyKey: key } : {}) });
   }),
+  failedReminders: vi.fn(async () => store.rows.filter((r) => r.kind === "reminder" && r.status === "failed")),
   list: vi.fn(async () => [...store.rows].reverse()),
   companiesWithAutoReminders: vi.fn(async () => store.companies),
 }));
@@ -83,9 +84,9 @@ vi.mock("../../services/receivable.service", async () => {
       ),
   };
 });
-const clients = vi.hoisted(() => ({ receivableFacts: vi.fn(), czHolidays: vi.fn() }));
+const clients = vi.hoisted(() => ({ receivableFacts: vi.fn(), czHolidays: vi.fn(), customerGet: vi.fn(), addressList: vi.fn() }));
 vi.mock("~encore/clients", () => ({
-  customers: { _internalCustomerReceivableFacts: clients.receivableFacts },
+  customers: { _internalCustomerReceivableFacts: clients.receivableFacts, customerGet: clients.customerGet, addressList: clients.addressList },
   holidays: { _internalHolidaysNational: clients.czHolidays },
 }));
 // The open bank entries: a payment that may be for an overdue invoice holds its reminder (X5).
@@ -360,9 +361,12 @@ describe("automatic reminders", () => {
     expect(await service.runReminders(NOW)).toMatchObject({ failed: 1 });
     expect(store.rows[0]).toMatchObject({ status: "failed", idempotencyKey: `reminder:${INV}:1` });
     mail.result = { sent: true, error: "", providerId: "em_2" };
-    expect(await service.runReminders(NOW)).toMatchObject({ sent: 0, skipped: 1 });
+    expect(await service.runReminders(NOW)).toMatchObject({ sent: 0, skipped: 0 });
     expect(mail.calls).toHaveLength(1);
     expect(repo.addNote).not.toHaveBeenCalled();
+    // It counts as reminder 1: when reminder 2 is due, that one goes out (230).
+    expect(await service.runReminders(new Date("2026-12-08T06:00:00Z"))).toMatchObject({ sent: 1 });
+    expect(store.rows.at(-1)).toMatchObject({ status: "sent", idempotencyKey: `reminder:${INV}:2` });
   });
 
   it("sends without the invoice PDF when it can't be read, and says nothing of an attachment", async () => {
@@ -513,7 +517,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const customerRows = (rows: Record<string, unknown>[], truncated = false) => receivables.rowsOfCustomer.mockResolvedValue({ rows, truncated, canAct: true, today: TODAY });
+const customerRows = (rows: Record<string, unknown>[], owedTruncated = false) => receivables.rowsOfCustomer.mockResolvedValue({ rows, truncated: owedTruncated, ...(owedTruncated ? { owedTruncated } : {}), canAct: true, today: TODAY });
 
 describe("statement send", () => {
   beforeEach(() => {
@@ -602,6 +606,56 @@ describe("statement file", () => {
   it("refuses an unknown format or customer", async () => {
     await expect(service.statementFile(clerk, CUSTOMER, { format: "xls" })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(service.statementFile(clerk, "nope", {})).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("a statement of a customer invoiced under letters the PDF can't print", () => {
+  const chinese = { customerId: CUSTOMER, companyName: "TEST 測試 Ltd.", address: "南京路 1", city: "上海", country: "CN", ico: "", dic: "", paymentTerms: "30 days" };
+  const inDatabase = (over: Record<string, unknown> = {}, addresses: unknown[] = []) => {
+    clients.customerGet.mockResolvedValue({ customer: { id: CUSTOMER, companyName: "TEST Ceshi Ltd.", registeredAddress: "Nanjing Road 1", city: "Shanghai", country: "CN", ico: "", dic: "", paymentTerms: "30 days", ...over } });
+    clients.addressList.mockResolvedValue({ data: addresses });
+  };
+  beforeEach(() => {
+    customerRows([row({ customer: "TEST 測試 Ltd." })]);
+    invoices.getByIdForCompany.mockResolvedValue(invoice({ customer: chinese }));
+    inDatabase();
+  });
+
+  it("prints the name and address of the Customer Database once they are in Latin letters", async () => {
+    expect((await service.sendStatement(manager, CUSTOMER, { currency: "EUR" })).status).toBe("sent");
+    expect(mail.calls[0]!.attachments[0]!.filename).toBe("statement-TEST-Ceshi-Ltd-EUR-2026-11-18.pdf");
+    expect(await service.statementFile(clerk, CUSTOMER, { currency: "EUR" })).not.toHaveProperty("note");
+  });
+
+  it("takes the invoice's own when it can be printed, without asking", async () => {
+    invoices.getByIdForCompany.mockResolvedValue(invoice());
+    await service.sendStatement(manager, CUSTOMER, { currency: "EUR" });
+    expect(mail.calls[0]!.attachments[0]!.filename).toContain("Gama");
+    expect(clients.customerGet).not.toHaveBeenCalled();
+  });
+
+  it("refuses to send while the Customer Database's name or billing address can't be printed either, naming those letters", async () => {
+    inDatabase({ companyName: "TEST 新 Ltd." });
+    await expect(service.sendStatement(manager, CUSTOMER, { currency: "EUR" })).rejects.toThrow(/address: 新\./);
+    inDatabase({}, [{ types: ["Billing"], label: "", street: "北 1", postalCode: "", city: "Beijing", country: "CN" }]);
+    await expect(service.sendStatement(manager, CUSTOMER, { currency: "EUR" })).rejects.toThrow(/address: 北\./);
+    expect((await service.statementFile(clerk, CUSTOMER, { currency: "EUR" })).note).toContain("北");
+    expect(mail.calls).toHaveLength(0);
+  });
+
+  it("asks to try again when the Customer Database can't be read; the file still comes, with the note", async () => {
+    clients.customerGet.mockRejectedValue(new Error("down"));
+    await expect(service.sendStatement(manager, CUSTOMER, { currency: "EUR" })).rejects.toMatchObject({ code: "unavailable" });
+    expect((await service.statementFile(clerk, CUSTOMER, { currency: "EUR" })).note).toContain("測");
+  });
+});
+
+describe("a customer owing on more invoices than are read at once", () => {
+  it("gets no statement, sent or as a file, even with settled invoices in the list", async () => {
+    customerRows([row(), row({ id: "x", leftToPay: 0, paid: 1210, status: "paid" })], true);
+    await expect(service.sendStatement(manager, CUSTOMER, { currency: "EUR" })).rejects.toThrow(/more than 20,000 invoices/);
+    for (const format of ["pdf", "csv"]) await expect(service.statementFile(clerk, CUSTOMER, { currency: "EUR", format })).rejects.toThrow(/more than 20,000 invoices/);
+    expect(mail.calls).toHaveLength(0);
   });
 });
 

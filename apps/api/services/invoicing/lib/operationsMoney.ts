@@ -13,7 +13,7 @@ import { chargeLabel, toChargeCode } from "../../../lib/chargeCodes";
 import { round2 } from "./invoiceCalc";
 import { filledIn, jobCostTotals, realCounts, type CostBuyRow, type CzkRates } from "./jobCostTotals";
 import { unbilledOf } from "./receivables";
-import { claimsOf, daysOverdue, dueDayOf, holdsPayment, lineAmount, sumByCurrency, type CostClaimLike } from "./supplierInvoices";
+import { claimsOf, daysOverdue, dueDayOf, holdsPayment, lineAmount, sumByCurrency, type CostClaimLike, type EarlierNumber } from "./supplierInvoices";
 import type {
   MoneyAmount,
   OperationsMoneyEstimates,
@@ -100,6 +100,8 @@ export interface MoneySupplierInvoice {
   vendor: string;
   invoiceNumber: string;
   numberKey: string;
+  /** The numbers it had before they were corrected (a claim may name one of them) */
+  earlierNumbers?: readonly EarlierNumber[];
   kind: string;
   dueDate: string | null;
   receivedAt: Date | null;
@@ -258,8 +260,8 @@ const aboveEstimate = (l: CostBuyRow) =>
  * The supplier invoices of one job, counted as Accounts Payable counts its rows. `ownLines` are the invoices' live
  * lines on this job; `jobsOf` the jobs each invoice has a live line on (a claim typed before it could be tied to an
  * invoice disputes it by its number on one of them). `billedOn` is the day the job was first invoiced (null: not
- * invoiced; undefined: not known - then no invoice is said to have come after it). "After billing" is a later day
- * than that one: an invoice booked on the day itself is not listed (Accounts Payable's own mark counts that day too).
+ * invoiced; undefined: not known - then no invoice is said to have come after it). "After billing" is that day or a
+ * later one, as Accounts Payable and the bell count it (owner's decision, 23 Dec 2026).
  */
 export function supplierInvoicesOf(
   invoices: readonly MoneySupplierInvoice[],
@@ -287,7 +289,7 @@ export function supplierInvoicesOf(
   if (billedOn) {
     for (const h of invoices) {
       // A refused invoice bills nothing any more, and a paid one is history.
-      if (h.status === "refused" || h.paidOn || bookedOn(h) <= billedOn) continue;
+      if (h.status === "refused" || h.paidOn || bookedOn(h) < billedOn) continue;
       const lines = linesOf.get(h.id) ?? [];
       const above = lines.some(aboveEstimate);
       const billed = sumByCurrency(lines.filter(realCounts).map((l) => ({ amount: realOf(l), currency: l.realCurrency })));
@@ -305,7 +307,7 @@ export function supplierInvoicesOf(
     lastRefusedOn: refusedDays.at(-1) ?? null,
     // Each day apart: a reader that speaks only of recent refusals counts those of its own window (m21).
     refusedOn: refusedDays,
-    claimed: claims === null ? null : invoices.filter((h) => holdsPayment(claimsOf({ id: h.id, numberKey: h.numberKey, shipmentIds: jobsOf.get(h.id) ?? [] }, claims))).length,
+    claimed: claims === null ? null : invoices.filter((h) => h.status !== "refused" && !h.paidOn && holdsPayment(claimsOf({ id: h.id, numberKey: h.numberKey, shipmentIds: jobsOf.get(h.id) ?? [], earlierNumbers: h.earlierNumbers }, claims))).length,
     approvedOverdue: termsUnknown ? null : overdue.length,
     oldestWaitingSince: waiting.length ? waiting.map(bookedOn).sort()[0]! : null,
     afterBilling: afterBilling.sort((a, b) => a.number.localeCompare(b.number) || a.currency.localeCompare(b.currency)),

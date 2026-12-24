@@ -59,6 +59,22 @@ describe("deleting a chat message with a file", () => {
     }
   });
 
+  it("keeps the document of an approved supplier invoice, and takes the message and its other files", async () => {
+    files.listIdsByCommentId.mockResolvedValue(["f1", "f2"]);
+    attachmentService.delete.mockRejectedValueOnce(APIError.failedPrecondition("This is the document of supplier invoice FA-1, which is approved: it stays."));
+    await commentService.delete("s1", "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c91", "c1", "u1", "admin");
+    expect(attachmentService.delete.mock.calls.map((c) => c[1])).toEqual(["f1", "f2"]);
+    expect(comments.softDeleteForCompany).toHaveBeenCalledTimes(1);
+    expect(files.unlinkFromComment).toHaveBeenCalledWith("7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c91", "c1");
+  });
+
+  it("leaves the message to delete again when Invoicing could not be asked about a file", async () => {
+    attachmentService.delete.mockRejectedValueOnce(APIError.unavailable("Invoicing did not answer"));
+    await expect(commentService.delete("s1", "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c91", "c1", "u1", "admin")).rejects.toMatchObject({ code: "unavailable" });
+    expect(comments.softDeleteForCompany).not.toHaveBeenCalled();
+    expect(files.unlinkFromComment).not.toHaveBeenCalled();
+  });
+
   it("does neither for a message that isn't theirs", async () => {
     comments.getByIdForCompany.mockResolvedValue(line({ authorId: "u2" }));
     await expect(commentService.delete("s1", "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c91", "c1", "u1", "user")).rejects.toThrow("Only the person who wrote");

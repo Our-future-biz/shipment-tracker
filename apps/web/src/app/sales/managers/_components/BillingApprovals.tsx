@@ -2,7 +2,7 @@
 
 import { Fragment, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Segmented } from "antd";
+import { Checkbox, Segmented } from "antd";
 import { CheckOutlined, CloseOutlined } from "@ant-design/icons";
 import { LINK_CLASS } from "@/components/linkClass";
 import { Pill } from "@/components/Pill";
@@ -15,6 +15,7 @@ import { useInvoiceChangeRequests } from "@/hooks/useInvoiceChangeRequests";
 import { useSupplierInvoiceNotices } from "@/hooks/useSupplierInvoiceNotices";
 import { useReceivableWaiting } from "@/hooks/useReceivables";
 import { arInvoiceHref } from "@/lib/accountsReceivable";
+import { cancelledInvoiceNotes, paidText } from "@/lib/cancelledInvoiceNotes";
 import { INVOICE_FIX_LABELS } from "@/app/invoicing/_lib/invoiceFixes";
 import { mineWaitingText, waitingSplit, waitingText } from "@/app/accounts-receivable/_lib/receivables";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -122,13 +123,17 @@ function DecideButtons({ onStart }: { onStart: (decision: Decision) => void }) {
 }
 
 /** The inline answer under a request: a comment (a reason, to reject) and the button that says what it does. */
-function AnswerRow({ colSpan, decision, comment, onComment, saving, approveLabel, onSave, onCancel }: {
+function AnswerRow({ colSpan, decision, comment, onComment, saving, approveLabel, blocked = false, children, onSave, onCancel }: {
   colSpan: number;
   decision: Decision;
   comment: string;
   onComment: (v: string) => void;
   saving: boolean;
   approveLabel: string;
+  /** The approval still misses something said in `children`. */
+  blocked?: boolean;
+  /** Shown above the comment. */
+  children?: ReactNode;
   onSave: () => void;
   onCancel: () => void;
 }) {
@@ -136,9 +141,10 @@ function AnswerRow({ colSpan, decision, comment, onComment, saving, approveLabel
   return (
     <tr className="border-b border-slate-200 bg-slate-50">
       <td colSpan={colSpan} className="px-4 pb-4 pt-2">
+        {children}
         <div className="flex flex-wrap items-end gap-3">
           <label className="block flex-1 min-w-[260px]">
-            <span className={`block ${LABEL_TEXT} mb-1`}>{reject ? "Reason for rejection" : "Comment (optional)"}</span>
+            <span className={`block ${LABEL_TEXT} mb-1`}>{reject ? "Reason for rejection (at least 3 characters)" : "Comment (optional)"}</span>
             <textarea
               autoFocus
               rows={2}
@@ -150,7 +156,7 @@ function AnswerRow({ colSpan, decision, comment, onComment, saving, approveLabel
             />
           </label>
           <div className="flex gap-2">
-            <button type="button" disabled={saving || (reject && comment.trim().length < 3)} onClick={onSave} className={reject ? BTN_DANGER : BTN_PRIMARY}>
+            <button type="button" disabled={saving || (reject ? comment.trim().length < 3 : blocked)} onClick={onSave} className={reject ? BTN_DANGER : BTN_PRIMARY}>
               {reject ? "Save rejection" : approveLabel}
             </button>
             <button type="button" onClick={onCancel} className={BTN}>
@@ -251,11 +257,18 @@ function InvoiceChangeApprovals() {
   const listed = requests.filter((r) => (view === "waiting" ? r.status === "pending" : r.status !== "pending"));
   const empty = isError ? "Could not load the requests." : isLoading ? "Loading…" : view === "waiting" ? "No invoice change waiting for a manager." : "No answers in the last 30 days.";
 
+  // The amount paid the manager ticked: another one noted meanwhile has to be ticked again.
+  const [paidConfirmed, setPaidConfirmed] = useState<{ id: string; paid: string } | null>(null);
+
   const save = () => {
     if (!answering) return;
+    const paidSeen = paidConfirmed?.id === answering.id ? Number(paidConfirmed.paid) : 0;
     decide
-      .mutateAsync({ id: answering.id, decision: answering.decision, comment })
+      .mutateAsync({ id: answering.id, decision: answering.decision, comment, ...(answering.decision === "approve" ? { paidSeen } : {}) })
       .then(({ request }) => {
+        if (answering.decision === "approve") {
+          for (const note of cancelledInvoiceNotes(request, request.invoiceNumber || "the invoice", request.currency)) toast.warning(note);
+        }
         toast.success(
           answering.decision === "approve"
             ? `Approved: ${request.invoiceNumber || "the invoice"} is cancelled; its lines are back to be billed, to be issued again corrected`
@@ -298,6 +311,8 @@ function InvoiceChangeApprovals() {
                   <tr>
                     <InvoiceCell shipmentId={r.shipmentId} jobNumber={r.jobNumber} invoiceNumber={r.invoiceNumber} customerName={r.customerName}>
                       <div className="text-[12px] font-semibold text-slate-900 tabular-nums whitespace-nowrap">{money(r.gross, r.currency)} gross</div>
+                      {r.status === "pending" && paidText(r, r.currency) && <div className="text-[12px] font-medium text-amber-700 tabular-nums whitespace-nowrap">paid {paidText(r, r.currency)}</div>}
+                      {r.status === "pending" && r.exportedToPohoda && <div className="text-[12px] text-amber-700">in Pohoda already</div>}
                       {/* A waiting request's invoice is issued today by definition; an answered one shows its day. */}
                       {r.status !== "pending" && r.issueDate && <div className="text-[11px] text-slate-400 tabular-nums">issued {formatDate(r.issueDate)}</div>}
                     </InvoiceCell>
@@ -340,9 +355,26 @@ function InvoiceChangeApprovals() {
                       onComment={setComment}
                       saving={decide.isPending}
                       approveLabel={`Approve and cancel ${r.invoiceNumber || "the invoice"} (it is issued again corrected)`}
+                      blocked={!!paidText(r, r.currency) && !(paidConfirmed?.id === r.id && paidConfirmed.paid === r.paid)}
                       onSave={save}
                       onCancel={stop}
-                    />
+                    >
+                      {open.decision === "approve" && (
+                        <div className="flex flex-col gap-1.5 mb-3 text-[13px] text-amber-700">
+                          {cancelledInvoiceNotes(r, r.invoiceNumber || "the invoice", r.currency).map((note) => (
+                            <span key={note}>{note}.</span>
+                          ))}
+                          {paidText(r, r.currency) && (
+                            <Checkbox
+                              checked={paidConfirmed?.id === r.id && paidConfirmed.paid === r.paid}
+                              onChange={(e) => setPaidConfirmed(e.target.checked ? { id: r.id, paid: r.paid } : null)}
+                            >
+                              Cancel it although {paidText(r, r.currency)} is paid
+                            </Checkbox>
+                          )}
+                        </div>
+                      )}
+                    </AnswerRow>
                   )}
                 </Fragment>
               );
@@ -445,7 +477,7 @@ function CreditNoteApprovals() {
                           <div className="text-[11px] text-slate-400 mt-1 tabular-nums">
                             {r.decidedByName || "—"}
                             {r.decidedAt ? ` · ${businessDateTime(r.decidedAt)}` : ""}
-                            {r.selfDecision ? " · self-approval" : ""}
+                            {r.selfDecision ? (r.status === "approved" ? " · self-approval" : " · self-decision") : ""}
                           </div>
                           {r.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap break-words">{r.comment}</div>}
                         </div>

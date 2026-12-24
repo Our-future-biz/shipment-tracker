@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../../../../lib/shipmentRefs", () => ({ assertShipmentExists: async () => undefined }));
 vi.mock("../../services/sellingStatusFollow", () => ({ statusesFollow: () => ({ after: async () => undefined, afterSet: async () => undefined, deliver: async () => undefined }) }));
 
+import { invoiceRepository } from "../../repositories/invoice.repository";
 import { sellingCostRepository } from "../../repositories/sellingCost.repository";
 import { warehouseChargesService } from "../../services/warehouseCharges.service";
 
@@ -54,6 +55,24 @@ describe("a warehouse charge on the job's Selling", () => {
     expect(read.others).toEqual([{ sellingId: expect.any(String), category: "cfs_destination", description: "CFS deconsolidation", amount: 1850, currency: "CZK" }]);
     expect(await warehouseChargesService.jobLines(randomUUID(), shipmentId)).toEqual({ lines: [], others: [] });
     await expect(warehouseChargesService.jobLines(companyId, "nope")).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("takes the days storage grew by since its invoice on a second line, only beside invoiced lines that bill what was read (fault 95)", async () => {
+    const [companyId, shipmentId, movementId] = [randomUUID(), randomUUID(), randomUUID()];
+    const { line } = await warehouseChargesService.accept(companyId, shipmentId, charge(movementId));
+    const more = { ...charge(movementId), qty: 2 };
+    // Not on an invoice yet: the line there is the answer.
+    await expect(warehouseChargesService.accept(companyId, shipmentId, more, 5)).resolves.toMatchObject({ created: false });
+    const invoiced = vi.spyOn(invoiceRepository, "invoicedSellingRowIds").mockResolvedValue(new Set([line.sellingId]));
+    try {
+      await expect(warehouseChargesService.accept(companyId, shipmentId, more, 4)).resolves.toMatchObject({ created: false });
+      const both = await Promise.all([warehouseChargesService.accept(companyId, shipmentId, more, 5), warehouseChargesService.accept(companyId, shipmentId, more, 5)]);
+      expect(both.filter((r) => r.created)).toHaveLength(1);
+      const { lines } = await warehouseChargesService.jobLines(companyId, shipmentId);
+      expect(lines.map((l) => [l.qty, l.invoiced])).toEqual([[5, true], [2, false]]);
+    } finally {
+      invoiced.mockRestore();
+    }
   });
 
   it("refuses what is no warehouse charge", async () => {

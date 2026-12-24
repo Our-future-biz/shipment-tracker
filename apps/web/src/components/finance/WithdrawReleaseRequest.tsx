@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import { Input, Modal } from "antd";
 import { useWithdrawReleaseRequest } from "@/hooks/useReleaseRequests";
 import { apiErrorMessage } from "@/lib/api";
-import { RELEASE_WHAT_LABEL, type ReleaseWhat } from "@/lib/paymentWarnings";
+import { releaseWhatLabel, type ReleaseWhat } from "@/lib/paymentWarnings";
 import { MAX_WITHDRAW_REASON, MIN_WITHDRAW_REASON } from "@/lib/releaseRequestQueue";
 import { useToast } from "@/lib/toast";
 import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";
@@ -15,7 +15,7 @@ import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";
 // server checks who may again and refuses what was answered or used meanwhile - its words are shown as they come.
 
 export interface WithdrawReleaseRequestProps {
-  request: { id: string; shipmentId: string; what: ReleaseWhat | string; jobNumber?: string };
+  request: { id: string; shipmentId: string; what: ReleaseWhat | string; jobNumber?: string; freightMode?: string };
   kind: "request" | "approval";
   className?: string;
 }
@@ -27,7 +27,7 @@ export function WithdrawReleaseRequest({ request, kind, className = "" }: Withdr
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const reasonId = useId();
-  const what = RELEASE_WHAT_LABEL[request.what as ReleaseWhat] ?? request.what;
+  const what = releaseWhatLabel(request.what, request.freightMode);
   const ok = reason.trim().length >= MIN_WITHDRAW_REASON;
 
   const send = () => {

@@ -1,10 +1,13 @@
 import type { interfaces } from "@/lib/api/client";
 import { AGING_LABEL, markChips, REMINDER_LEVEL_LABEL, statusLabel } from "@/lib/accountsReceivable";
+import { apiErrorMessage } from "@/lib/api";
+import { isAboveLimit, limitUsedPercent } from "@/lib/creditLimit";
 import { addDays, businessDayOf, formatDate } from "@/lib/date";
+import { isEmailAddress } from "@/lib/emailAddress";
 import { fold } from "@/lib/fold";
 import { convert, type Rates } from "@/lib/fx";
 import { formatAmount, money, parseMoney, round2 } from "@/lib/money";
-import type { CheckDef } from "@/lib/tableModel";
+import { CHECK_KEY, type CheckDef } from "@/lib/tableModel";
 
 // Finance → Accounts Receivable (Council Outlay 10, D1–D26 as recommended, 18 Nov 2026): which tab an invoice is in,
 // how the bar's filters and checks match it, the "Over limit" mark of By customer, what the drawer may offer, and how
@@ -97,10 +100,14 @@ export const isPeriod = (v: string | null): v is ReceivablePeriod => PERIOD_OPTI
 
 export const periodWords = (p: ReceivablePeriod): string => PERIOD_OPTIONS.find((o) => o.value === p)?.words ?? "";
 
-/** What the table says when it shows nothing: why, in the user's words (as Accounts Payable says it). */
-export function emptyText(input: { tab: ReceivableTab; period: ReceivablePeriod; filtered: boolean; loading: boolean; failed: boolean }): string {
+/** The tabs an invoice to refund can be in: the others hold only invoices something is left to pay on. */
+export const REFUND_TABS: readonly ReceivableTab[] = ["paid", "credited", "written_off", "all"];
+
+/** What the table says when it shows nothing: why, in the user's words (as Accounts Payable says it). `refunds`: To refund is on. */
+export function emptyText(input: { tab: ReceivableTab; period: ReceivablePeriod; filtered: boolean; loading: boolean; failed: boolean; refunds?: boolean }): string {
   if (input.failed) return "Could not load the customer invoices.";
   if (input.loading) return "Loading the invoices…";
+  if (input.refunds && input.tab !== "customers" && !REFUND_TABS.includes(input.tab)) return "An invoice to refund has nothing left to pay: it is under All, not here.";
   if (input.filtered) return "Nothing matches these filters.";
   const when = periodWords(input.period);
   switch (input.tab) {
@@ -162,10 +169,10 @@ export function matchesFilters(r: ReceivableRow, f: ReceivableFilters): boolean 
  * A By customer row against the same bar: the customer, the search on its name or Sales Owner, and My customers by the
  * customers whose invoices say the user is their Sales Owner. My jobs is about jobs, not customers: it narrows nothing here.
  */
-export function customerMatches(c: ReceivableCustomer, f: ReceivableFilters, myCustomerIds: ReadonlySet<string>): boolean {
+export function customerMatches(c: ReceivableCustomer, f: ReceivableFilters, myCustomerIds: ReadonlySet<string>, nameOf: (email: string) => string = () => ""): boolean {
   if (f.customerId && c.customerId !== f.customerId) return false;
   if (f.myCustomers && !myCustomerIds.has(c.customerId)) return false;
-  return !f.search.trim() || hasWords(`${c.customer} ${c.customerNow ?? ""} ${c.salesOwner}`, f.search);
+  return !f.search.trim() || hasWords(`${c.customer} ${c.customerNow ?? ""} ${nameOf(c.salesOwner)} ${c.salesOwner}`, f.search);
 }
 
 /** The customers the user is the Sales Owner of, as the invoices say it. */
@@ -187,7 +194,7 @@ export const RECEIVABLE_CHECKS: CheckDef<ReceivableCheck>[] = [
   { key: "due_week", label: "Due this week", tip: "Still owed, due today or in the next 7 days" },
   { key: "over_60", label: "Over 60 days overdue", tip: "Still owed, more than 60 days past its due day" },
   { key: "prepayment", label: "Prepayment", tip: "The customer's terms are prepayment: due on the day it was issued" },
-  { key: "to_refund", label: "To refund", tip: "Credited after it was paid: we owe the customer the difference" },
+  { key: "to_refund", label: "To refund", tip: "More was paid than is owed now (credited or cancelled after it was paid): we owe the customer the difference. Listed under All" },
   // Mock test council m6: the broken promises, to chase again.
   { key: "promise_passed", label: "Promise passed", tip: "Still owed after the day the customer promised to pay by" },
   // Mock test council P18: what the automatic reminders never take, to chase by hand.
@@ -212,12 +219,17 @@ export const checkLabel = (key: ReceivableCheck): string => RECEIVABLE_CHECKS.fi
 export const TILE_CHECKS: readonly ReceivableCheck[] = ["due_week", "over_60"];
 
 /**
- * The checks to switch when a tile opens its tab, so the table lists what the tile counts: the tile's own check goes
- * on, and every other tile's check that is on goes off - the checks must all hold, and Over 60 days with Due this week
- * would list nothing. A check no tile puts on (Prepayment, To refund) stays as the user set it.
+ * The Filter panel's rows once a tile opened its tab, so the table lists what the tile counts: the tile's own check
+ * and, for "To collect · EUR", its currency go on; another tile's check or currency goes off - they must all hold,
+ * and Over 60 days with Due this week would list nothing. Any other row (Prepayment, a customer) stays as it was set.
  */
-export function tileCheckToggles(isOn: (check: ReceivableCheck) => boolean, own: ReceivableCheck | null): ReceivableCheck[] {
-  return TILE_CHECKS.filter((c) => (c === own ? !isOn(c) : isOn(c)));
+export function tileFilters<F extends { key: string; value: string }>(now: readonly F[], tile: { check?: ReceivableCheck; currency?: string }): (F | { key: string; value: string })[] {
+  const tileChecks = TILE_CHECKS.map((c) => fold(checkLabel(c)));
+  return [
+    ...now.filter((f) => f.key !== "currency" && !(f.key === CHECK_KEY && tileChecks.includes(fold(f.value.trim())))),
+    ...(tile.check ? [{ key: CHECK_KEY, value: checkLabel(tile.check) }] : []),
+    ...(tile.currency ? [{ key: "currency", value: tile.currency }] : []),
+  ];
 }
 
 /** Due this week, as the tile counts it: still owed, due from today to 7 days on (Prague's day, the server's `today`). */
@@ -255,22 +267,29 @@ export interface LimitState {
   currency: string;
   /** Amounts that have no rate today, left out of `owed` */
   unconverted: { currency: string; amount: number }[];
+  /** Of it, what stands on entries typed by hand on the customer's page, not on an issued invoice */
+  byHand?: { currency: string; amount: number }[];
 }
 
 /**
  * Each customer with a credit limit and what it owes against it, converted the way the customer's Finance tab does
  * (@/lib/fx convert, today's ČNB rates, into the customer's currency). Every currency the customer owes in counts: the
- * limit is the customer's, not one currency's. Customers without a limit (0) or without a currency are left out.
+ * limit is the customer's, not one currency's; the entries typed by hand on the customer's page count too, as they do
+ * there and in the credit warning. Customers without a limit (0) or without a currency are left out.
  */
 export function limitStates(customers: readonly ReceivableCustomer[], rates: Rates): Map<string, LimitState> {
   const out = new Map<string, LimitState>();
   for (const c of customers) {
     if (!(c.creditLimit > 0) || !c.creditCurrency) continue;
-    const state = out.get(c.customerId) ?? { owed: 0, limit: c.creditLimit, currency: c.creditCurrency, unconverted: [] };
-    // The limit's own currency needs no rate (convert would ask for one).
-    const converted = c.currency === c.creditCurrency ? c.unpaid : convert(c.unpaid, c.currency, c.creditCurrency, rates);
-    if (converted === null) state.unconverted.push({ currency: c.currency, amount: c.unpaid });
-    else state.owed = round2(state.owed + converted);
+    const known = out.get(c.customerId);
+    const state: LimitState = known ?? { owed: 0, limit: c.creditLimit, currency: c.creditCurrency, unconverted: [], ...(c.byHand?.length ? { byHand: c.byHand } : {}) };
+    // What is typed by hand is the customer's, repeated on each of its rows: counted once, with the first.
+    for (const a of [{ currency: c.currency, amount: c.unpaid }, ...(known ? [] : (c.byHand ?? []))]) {
+      // The limit's own currency needs no rate (convert would ask for one).
+      const converted = a.currency === c.creditCurrency ? a.amount : convert(a.amount, a.currency, c.creditCurrency, rates);
+      if (converted === null) state.unconverted.push({ currency: a.currency, amount: a.amount });
+      else state.owed = round2(state.owed + converted);
+    }
     out.set(c.customerId, state);
   }
   return out;
@@ -280,13 +299,13 @@ export function limitStates(customers: readonly ReceivableCustomer[], rates: Rat
  * Whether the customer is over its limit: what could be converted is above it already (anything unconverted only adds
  * to it). When it is not, and something could not be converted, nothing can be said: no mark.
  */
-export const isOverLimit = (s: LimitState | undefined): boolean => !!s && s.limit > 0 && s.owed > s.limit;
+export const isOverLimit = (s: LimitState | undefined): boolean => !!s && isAboveLimit(s.owed, s.limit);
 
 /**
  * How much of its credit limit the customer uses: what it owes in all (converted, as the mark counts it) as a whole
  * per cent of the limit (user council A15: "Over limit" was only a filter, so who is close could not be seen).
  */
-export const limitUsedPct = (s: LimitState): number => (s.limit > 0 ? Math.round((s.owed / s.limit) * 100) : 0);
+export const limitUsedPct = (s: LimitState): number => limitUsedPercent(s.owed, s.limit) ?? 0;
 
 /** The By customer's Credit limit cell as text: "100,000.00 EUR · 87 % used", and what has no rate left out. */
 export function limitText(s: LimitState | null | undefined): string {
@@ -295,10 +314,14 @@ export function limitText(s: LimitState | null | undefined): string {
   return `${formatAmount(s.limit, s.currency)} · ${limitUsedPct(s)} % used${left}`;
 }
 
+/** "With 2,500.00 CZK entered by hand on the customer's page"; "" when nothing is. */
+export const byHandText = (s: LimitState): string =>
+  s.byHand?.length ? `With ${s.byHand.map((u) => formatAmount(u.amount, u.currency)).join(" + ")} entered by hand on the customer's page` : "";
+
 /** The mark's tooltip: the figures behind it. */
 export function overLimitTip(s: LimitState, fixingLabel: string): string {
   const left = s.unconverted.length ? `, without ${s.unconverted.map((u) => formatAmount(u.amount, u.currency)).join(" + ")} that has no rate today` : "";
-  return `Owes ${formatAmount(s.owed, s.currency)} in all (converted at the rates of ${fixingLabel || "today"}${left}), above its credit limit of ${formatAmount(s.limit, s.currency)}`;
+  return `Owes ${formatAmount(s.owed, s.currency)} in all (converted at the rates of ${fixingLabel || "today"}${left}), above its credit limit of ${formatAmount(s.limit, s.currency)}${s.byHand?.length ? `. ${byHandText(s)}` : ""}`;
 }
 
 // ── Amounts as the page writes them ──
@@ -364,6 +387,7 @@ export interface ReceivableActions {
   bankCharge: ActionState;
   note: ActionState;
   promise: ActionState;
+  withdrawPromise: ActionState;
   dispute: ActionState;
   closeDispute: ActionState;
   reminder: ActionState;
@@ -380,7 +404,7 @@ export const ALL_WAITS = "What is left to pay already waits to be written off: a
  * reminder form); Send again for managers when a hand-over to the customer's list failed. `waiting`: the write-offs
  * and bank charges on it waiting for a second manager (waitingTotal).
  */
-export function actionsFor(r: Pick<ReceivableRow, "status" | "leftToPay" | "disputed">, canAct: boolean, sendAgain: boolean, waiting = 0): ReceivableActions {
+export function actionsFor(r: Pick<ReceivableRow, "status" | "leftToPay" | "disputed"> & { promisedOn?: string | null }, canAct: boolean, sendAgain: boolean, waiting = 0): ReceivableActions {
   const owed = isOwed(r);
   const notOwed = "Nothing is left to pay on this invoice";
   const writable = canAct && (r.status === "unpaid" || r.status === "part_paid");
@@ -391,6 +415,8 @@ export function actionsFor(r: Pick<ReceivableRow, "status" | "leftToPay" | "disp
     bankCharge: closing,
     note: on(),
     promise: owed ? on() : off,
+    // Noted by mistake: taken off again, by anyone, with a reason.
+    withdrawPromise: owed && r.promisedOn ? on() : off,
     dispute: owed && !r.disputed ? on() : off,
     closeDispute: r.disputed ? on() : off,
     reminder: owed ? on(r.disputed ? "The customer disputes it: close the dispute before sending a reminder" : "") : off,
@@ -408,8 +434,19 @@ export function nextReminderLevel(last: number, canAct: boolean): 1 | 2 | 3 {
   return levels.includes(next) ? next : levels[levels.length - 1]!;
 }
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-export const emailOk = (v: string): boolean => EMAIL.test(v.trim());
+/** One address and nothing after it, as the server takes it: "eva@example.com," is refused. */
+export const emailOk = isEmailAddress;
+
+/**
+ * What to know before a reminder goes out, said in its form (it may still be sent): the invoice is not overdue yet; a
+ * second reminder or a final notice with no reminder recorded before it.
+ */
+export function reminderWarnings(r: Pick<ReceivableRow, "daysOverdue" | "dueDate" | "reminderLevel">, level: 1 | 2 | 3): string[] {
+  const out: string[] = [];
+  if (r.daysOverdue <= 0) out.push(`This invoice is not overdue yet: it is due on ${formatDate(r.dueDate)}.`);
+  if (level > 1 && r.reminderLevel === 0) out.push(`No reminder is recorded on this invoice yet: ${level === 3 ? "the final notice" : "reminder 2"} would be the first the customer gets.`);
+  return out;
+}
 
 /**
  * The disabled actions' reasons, each said once with the buttons it holds back ("Write off…, Bank charge…"): shown as
@@ -456,7 +493,7 @@ export function paymentProblem(input: {
   if (!input.amountText.trim()) return "Give the amount paid";
   if (amount === null) return "The amount must be a number with at most 2 decimals";
   if (amount <= 0) return "The amount must be above 0";
-  if (round2(amount) > round2(input.leftToPay)) return `More than is left to pay (${round2(input.leftToPay).toFixed(2)} ${input.currency})`;
+  if (round2(amount) > round2(input.leftToPay)) return `More than is left to pay (${amountText(input.leftToPay, input.currency)})`;
   return "";
 }
 
@@ -489,6 +526,20 @@ export function paymentIdempotencyKey(keys: Map<string, string>, paidOn: string,
   let key = keys.get(values);
   if (!key) {
     key = make();
+    keys.set(values, key);
+  }
+  return key;
+}
+
+/**
+ * The key a write-off form sends, one per kind, amount and reason while the form is open: a second click after a lost
+ * answer writes nothing twice; another amount or reason is another write-off.
+ */
+export function writeOffIdempotencyKey(keys: Map<string, string>, kind: string, amount: number, reason: string, make: () => string = newIdempotencyKey): string {
+  const values = `${kind}|${round2(amount).toFixed(2)}|${reason}`;
+  let key = keys.get(values);
+  if (!key) {
+    key = make().replace(/^ar-payment:/, "ar-write-off:");
     keys.set(values, key);
   }
   return key;
@@ -543,19 +594,18 @@ export function writeOffProblem(input: { kind: WriteOffKind; amountText: string;
   if (room <= 0) return ALL_WAITS;
   if (round2(amount) > room) {
     return input.waiting > 0
-      ? `More than is left to pay once what waits for a second manager is counted (${room.toFixed(2)} ${input.currency})`
-      : `More than is left to pay (${room.toFixed(2)} ${input.currency})`;
+      ? `More than is left to pay once what waits for a second manager is counted (${amountText(room, input.currency)})`
+      : `More than is left to pay (${amountText(room, input.currency)})`;
   }
   if (!reasonOk(input.reason)) return `Say why the ${word} closes what is left (at least ${MIN_REASON} characters)`;
   return "";
 }
 
-/** Where a line stands, in a few words: "Waiting for a second manager", "Confirmed by …", "self-confirmed". */
-export function lineState(l: Pick<ReceivableLine, "kind" | "waiting" | "confirmed" | "takenBack">): string {
+/** Where a line stands, in a few words: "Waiting for a second manager", "Confirmed by …", "self-confirmed"; who confirmed it stays after it is taken back. */
+export function lineState(l: Pick<ReceivableLine, "kind" | "waiting" | "confirmed" | "takenBack">, nameOf: (email: string) => string = () => ""): string {
   if (!isWriteOffKind(l.kind)) return "";
-  if (l.takenBack) return "";
-  if (l.waiting) return "Waiting for a second manager";
-  if (l.confirmed) return `Confirmed by ${l.confirmed.by || "a manager"}${l.confirmed.self ? " (self-confirmed: no other manager)" : ""}`;
+  if (l.waiting && !l.takenBack) return "Waiting for a second manager";
+  if (l.confirmed) return `Confirmed by ${nameOf(l.confirmed.by) || l.confirmed.by || "a manager"}${l.confirmed.self ? " (self-confirmed: no other manager)" : ""}`;
   return "";
 }
 
@@ -606,7 +656,7 @@ export function batchCheck(input: { day: string; today: string; lines: readonly 
     else if (amount === null) problem = "A number with at most 2 decimals";
     else if (amount <= 0) problem = "Above 0";
     else if (!isOwed(row)) problem = "Nothing is left to pay on it";
-    else if (round2(amount) > round2(row.leftToPay)) problem = `More than is left to pay (${round2(row.leftToPay).toFixed(2)} ${row.currency})`;
+    else if (round2(amount) > round2(row.leftToPay)) problem = `More than is left to pay (${amountText(row.leftToPay, row.currency)})`;
     if (amount !== null && amount > 0) sum = round2(sum + amount);
     lines[row.id] = problem;
   }
@@ -698,7 +748,7 @@ export function isServerRefusal(err: unknown): boolean {
 
 /** What the batch dialog says when its payment failed: the server's refusal, or that it may have been noted. */
 export function batchFailureText(err: unknown): { refused: boolean; text: string } {
-  if (isServerRefusal(err)) return { refused: true, text: `Nothing was noted: ${(err as { message: string }).message}` };
+  if (isServerRefusal(err)) return { refused: true, text: `Nothing was noted now: ${apiErrorMessage(err)}` };
   return { refused: false, text: "The payment may have been noted: check the invoices before trying again" };
 }
 
@@ -834,17 +884,6 @@ export function base64Blob(contentBase64: string, contentType: string): Blob {
 
 export type ReceivableMail = interfaces.ReceivableMailItem;
 
-/** One e-mail of the app, in a line: "Reminder 1 · sent to x@y.cz · automatic" (the drawer's history). */
-export function mailLine(m: Pick<ReceivableMail, "kind" | "reminderLevel" | "status" | "recipient" | "automatic" | "by" | "currency" | "error">): { title: string; detail: string; failed: boolean } {
-  const level = m.reminderLevel === 1 || m.reminderLevel === 2 || m.reminderLevel === 3 ? REMINDER_LEVEL_LABEL[m.reminderLevel] : "Reminder";
-  const what = m.kind === "statement" ? `Statement (${m.currency})` : level;
-  const failed = m.status === "failed";
-  const title = `${what} ${failed ? "not sent" : "e-mailed"}`;
-  const who = m.automatic ? "automatic" : m.by ? `by ${m.by}` : "";
-  const detail = [m.recipient ? `to ${m.recipient}` : "", who, failed && m.error ? `why: ${m.error}` : ""].filter(Boolean).join(" · ");
-  return { title, detail, failed };
-}
-
 // ── Billing approvals (Sales → Managers) ──
 
 /** "2 write-offs wait for a second manager", "1 bank charge waits …", "3 write-offs and bank charges wait …". */
@@ -913,7 +952,7 @@ export function reminderMail(r: Pick<ReceivableRow, "number" | "jobNumber" | "is
   const lines = [
     "Dear Sir or Madam,",
     "",
-    `our invoice ${r.number} of ${formatDate(r.issueDate)} was due on ${formatDate(r.dueDate)}${late}. ${amountText(r.leftToPay, r.currency)} is still left to pay.`,
+    `our invoice ${r.number} of ${formatDate(r.issueDate)} ${r.daysOverdue > 0 ? "was" : "is"} due on ${formatDate(r.dueDate)}${late}. ${amountText(r.leftToPay, r.currency)} is still left to pay.`,
     level === 3
       ? "This is our final notice. Please pay the amount at once, or tell us by return why it is not paid."
       : "Please pay the amount, or let us know if it has been paid already or if something on the invoice is not right.",
@@ -962,6 +1001,7 @@ export const EVENT_LABELS: Record<string, string> = {
   carried_over: "Paid before Accounts Receivable",
   note_added: "Note",
   promised: "Promise to pay",
+  promise_withdrawn: "Promise withdrawn",
   disputed: "Disputed",
   dispute_closed: "Dispute closed",
   reminded: "Reminder recorded",
@@ -970,6 +1010,14 @@ export const EVENT_LABELS: Record<string, string> = {
   write_off_confirmed: "Write-off confirmed",
   write_off_taken_back: "Write-off taken back",
 };
+
+/** What went out again: the entry in the customer's list, the shipment's statuses, or both. */
+function sentAgainLabel(kinds: unknown): string {
+  const sent = Array.isArray(kinds) ? kinds.map(String) : [];
+  const statuses = sent.some((k) => k.startsWith("status_after_"));
+  if (!statuses) return EVENT_LABELS.sent_again!;
+  return sent.every((k) => k.startsWith("status_after_")) ? "Shipment status sent again" : "Sent again to the customer's list and the shipment";
+}
 
 /** An event's name; a write-off's events say "Bank charge" when the line is one. */
 export function eventLabel(e: Pick<interfaces.ReceivableEventItem, "action" | "payload">): string {
@@ -981,6 +1029,8 @@ export function eventLabel(e: Pick<interfaces.ReceivableEventItem, "action" | "p
       return bank ? "Bank charge confirmed" : EVENT_LABELS.write_off_confirmed!;
     case "write_off_taken_back":
       return bank ? "Bank charge taken back" : EVENT_LABELS.write_off_taken_back!;
+    case "sent_again":
+      return sentAgainLabel(e.payload?.kinds);
     case "reminded":
       return e.payload?.automatic ? "Reminder e-mailed by the app" : EVENT_LABELS.reminded!;
     default:
@@ -1010,9 +1060,18 @@ export function eventDetail(e: Pick<interfaces.ReceivableEventItem, "action" | "
     case "write_off_taken_back":
       return amount;
     case "payment_taken_back":
-      return [amount, day ? `paid on ${day}` : p.kind === "carried_over" ? "carried over, day not known" : ""].filter(Boolean).join(" · ");
+      return [
+        typeof p.ofAmount === "number" ? `${amount} of ${amountText(p.ofAmount, currency)}` : amount,
+        day ? `paid on ${day}` : p.kind === "carried_over" ? "carried over, day not known" : "",
+        // Older entries say neither.
+        p.takenBack === "reversed" && typeof p.reversedOn === "string" ? `reversed on ${formatDate(p.reversedOn)}` : p.takenBack === "mistake" ? "noted by mistake" : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
     case "carried_over":
       return [amount, "day not known"].filter(Boolean).join(" · ");
+    case "promise_withdrawn":
+      return typeof p.promisedOn === "string" ? `to pay by ${formatDate(p.promisedOn)}` : "";
     case "promised":
       return typeof p.promisedOn === "string" ? `to pay by ${formatDate(p.promisedOn)}` : "";
     case "reminded": {
@@ -1043,7 +1102,7 @@ export const marksText = (r: ReceivableRow): string =>
     .join("; ");
 
 /** Who issued a credit note, as the drawer names them: the person's name, else the e-mail; "" when not known (D25). */
-export function issuerName(note: { issuedBy: string; issuedByName: string }): string {
+export function issuerName(note: { issuedBy: string; issuedByName?: string }): string {
   return note.issuedByName || note.issuedBy;
 }
 
@@ -1053,7 +1112,9 @@ export function issuerName(note: { issuedBy: string; issuedByName: string }): st
  * invoice it corrects, and what all of an invoice's credit notes took off is also in the invoice's line, in Credited.
  * Amounts with VAT, in the invoice's currency, never converted (CZK as the invoice states it).
  */
-export function receivablesCsv(rows: readonly ReceivableRow[]): string[][] {
+export function receivablesCsv(rows: readonly ReceivableRow[], nameOf: (email: string) => string = () => ""): string[][] {
+  // People by name, as the list shows them; the e-mail of one whose name is not known.
+  const named = (email: string, known?: string) => nameOf(email) || known || email;
   const head = [
     "Document",
     "Number",
@@ -1114,24 +1175,24 @@ export function receivablesCsv(rows: readonly ReceivableRow[]): string[][] {
       r.promisedOn ?? "",
       reminder,
       r.paymentTerms,
-      r.salesOwner,
-      r.personInCharge,
-      r.issuedBy,
+      named(r.salesOwner),
+      named(r.personInCharge),
+      named(r.issuedBy, r.issuedByName),
     ]);
     for (const cn of r.creditNotes) {
-      out.push(["Credit note", cn.number, r.number, r.customer, r.jobNumber, cn.issueDate, cn.issueDate, "", "", r.currency, "", "", plain(cn.gross), "", "", "", "", "", "", "", "", "", "", "", "", r.salesOwner, r.personInCharge, cn.issuedBy]);
+      out.push(["Credit note", cn.number, r.number, r.customer, r.jobNumber, cn.issueDate, cn.issueDate, "", "", r.currency, "", "", plain(cn.gross), "", "", "", "", "", "", "", "", "", "", "", "", named(r.salesOwner), named(r.personInCharge), named(cn.issuedBy, cn.issuedByName)]);
     }
   }
   return out;
 }
 
 /** By customer as a CSV: one line per customer and currency, the aging columns as the tab shows them. */
-export function customersCsv(rows: readonly ReceivableCustomer[], limits: ReadonlyMap<string, LimitState>): string[][] {
+export function customersCsv(rows: readonly ReceivableCustomer[], limits: ReadonlyMap<string, LimitState>, nameOf: (email: string) => string = () => ""): string[][] {
   return [
     ["Customer", "Sales Owner", "Currency", "Unpaid", AGING_LABEL.current, AGING_LABEL["1-30"], AGING_LABEL["31-60"], AGING_LABEL["61-90"], AGING_LABEL["90+"], "Oldest due", "Invoices", "Credit limit", "Over limit"],
     ...rows.map((c) => [
       c.customer,
-      c.salesOwner,
+      nameOf(c.salesOwner) || c.salesOwner,
       c.currency,
       plain(c.unpaid),
       plain(c.current),
@@ -1199,7 +1260,22 @@ export type TakeBackKind = "mistake" | "reversed";
  * Why a take-back can't be sent yet, or "" (the server checks it again): a reason; a reversal (a bank return or a
  * refund) needs the day the money went back - not before it was paid, not after today.
  */
-export function takeBackFormProblem(f: { reason: string; kind: TakeBackKind; reversedOn: string; paidOn: string | null; today: string }): string {
+export function takeBackFormProblem(f: {
+  reason: string;
+  kind: TakeBackKind;
+  reversedOn: string;
+  paidOn: string | null;
+  today: string;
+  /** How much went back, as typed, and what the payment paid; left out where only the whole goes back */
+  part?: { amountText: string; paid: number; currency: string };
+}): string {
+  if (f.kind === "reversed" && f.part) {
+    const amount = parseMoney(f.part.amountText);
+    if (!f.part.amountText.trim()) return "Give the amount that went back";
+    if (amount === null) return "The amount must be a number with at most 2 decimals";
+    if (amount <= 0) return "The amount must be above 0";
+    if (round2(amount) > round2(f.part.paid)) return `More than the payment (${amountText(f.part.paid, f.part.currency)})`;
+  }
   if (!reasonOk(f.reason)) return "Say why it is taken back";
   if (f.kind === "mistake") return "";
   if (!f.reversedOn) return "Give the day the payment went back";
@@ -1208,10 +1284,35 @@ export function takeBackFormProblem(f: { reason: string; kind: TakeBackKind; rev
   return "";
 }
 
+/** The amount a reversal starts with: what is to be refunded, when that is only a part of the payment; else the payment. */
+export function reversedStart(leftToPay: number, paid: number): string {
+  const refund = round2(-leftToPay);
+  return (refund > 0 && refund < paid ? refund : round2(paid)).toFixed(2);
+}
+
+/** What a payment (or a part of it) taken back leaves on the invoice, never "owed again" when nothing is. */
+export function afterTakeBack(leftToPay: number, amount: number, currency: string): string {
+  const after = round2(leftToPay + amount);
+  if (after > 0) return `${amountText(after, currency)} is then left to pay`;
+  return after < 0 ? `${amountText(-after, currency)} is then still to refund` : "nothing is then left to pay nor to refund";
+}
+
 /**
  * How a line taken back reads in the drawer, after "Taken back <when> · <who> · ": "Noted by mistake" or "Reversed on
  * 12.11.2026".
  */
 export function takenBackText(t: { kind?: string | null; reversedOn?: string | null }): string {
   return t.kind === "reversed" && t.reversedOn ? `Reversed on ${formatDate(t.reversedOn)}` : "Noted by mistake";
+}
+
+/** What "Send again" ended in, from the invoice as the server answered it: what failed once more, or did not get through yet, is said, not called sent (fault 294). */
+export function sentAgainNote(
+  answer: { sendAgain: boolean; statusesFailed?: boolean; stillWaiting?: boolean },
+  number: string,
+  statusesFailedBefore: boolean,
+): { tone: "success" | "warning" | "error"; text: string } {
+  if (answer.statusesFailed) return { tone: "error", text: `Failed again: the shipment's statuses could not be moved after ${number}. Set them on the shipment, or try again later` };
+  if (answer.sendAgain) return { tone: "error", text: `Failed again: the customer's list did not take ${number}. Try again later` };
+  if (answer.stillWaiting) return { tone: "warning", text: `What failed on ${number} did not go through yet. It is tried again by itself within a few minutes` };
+  return { tone: "success", text: statusesFailedBefore ? `What failed on ${number} is sent again` : `${number} is sent to the customer's list again` };
 }

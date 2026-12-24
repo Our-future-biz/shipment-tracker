@@ -7,7 +7,7 @@ import dayjs from "dayjs";
 import { useFxAverages } from "@/hooks/useFx";
 import { Pill } from "@/components/Pill";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { fmtAverage, type AveragesResponse, FX_AFTER_NUM, FX_KEY, FX_NUM, FX_TABLE_WRAP, FX_TD, FX_TH } from "./fxShared";
+import { FIRST_MONTH, fmtAverage, type AveragesResponse, FX_AFTER_NUM, FX_KEY, FX_NUM, FX_TABLE_WRAP, FX_TD, FX_TH } from "./fxShared";
 
 type Period = AveragesResponse["periods"][number];
 
@@ -32,7 +32,7 @@ export function AveragesTab({ initialYear }: { initialYear: number }) {
     <div className="flex flex-col gap-4 pt-1">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Button size="small" icon={<LeftOutlined />} onClick={() => setYear(year - 1)} disabled={year <= 2024} />
+          <Button size="small" icon={<LeftOutlined />} onClick={() => setYear(year - 1)} disabled={year <= Number(FIRST_MONTH.slice(0, 4))} />
           <span className="text-[14px] font-semibold text-slate-700 w-[60px] text-center">{year}</span>
           <Button size="small" icon={<RightOutlined />} onClick={() => setYear(year + 1)} disabled={year >= initialYear} />
         </div>
@@ -76,7 +76,9 @@ export function AveragesTab({ initialYear }: { initialYear: number }) {
                       ))}
                       <td className={`${FX_TD} ${FX_NUM} !text-slate-500`}>{p.averages[0]?.fixingDays ?? 0}</td>
                       <td className={`${FX_TD} ${FX_AFTER_NUM}`}>
-                        {p.final ? (
+                        {p.missingDays ? (
+                          <Pill tone="red">{p.missingDays === 1 ? "1 day" : `${p.missingDays} days`} missing</Pill>
+                        ) : p.final ? (
                           <Pill tone="slate">Final</Pill>
                         ) : (
                           <Pill tone="amber">Provisional</Pill>

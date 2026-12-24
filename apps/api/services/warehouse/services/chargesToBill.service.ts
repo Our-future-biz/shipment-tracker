@@ -13,7 +13,9 @@ import {
   dismissDenied,
   dismissedEvent,
   dismissRefusal,
+  daysSinceInvoice,
   isChargeKey,
+  linesTogether,
   proposalToAdd,
   proposedAgainEvent,
   storageDaysSetAside,
@@ -64,10 +66,10 @@ class ChargesToBillService {
       log.warn(err, "charges to bill: the job's selling lines could not be read", { shipmentId });
       invoicingRead = false;
     }
-    const byRef = new Map(lines.map((l) => [l.ref, l]));
+    const ofRef = (ref: string) => linesTogether(lines.filter((l) => l.ref === ref));
     const positions = items
       .map((m) => {
-        const proposed = chargesToBill({ id: m.id, ref: m.positionRef || m.gateRef, storage: m.storage, events: m.events }).map((p) => withAccepted(p, byRef.get(p.ref), { events: m.events, others }));
+        const proposed = chargesToBill({ id: m.id, ref: m.positionRef || m.gateRef, storage: m.storage, events: m.events }).map((p) => withAccepted(p, ofRef(p.ref), { events: m.events, others }));
         // A line accepted for this record that nothing proposes now (its work voided since) still bills: it stays on the card, withdrawn.
         const current = new Set(proposed.map((p) => p.ref));
         const withdrawn = lines.flatMap((l) => {
@@ -136,7 +138,8 @@ class ChargesToBillService {
    * invoice), as the user accepting. What is charged and how much of it is built here from the gate
    * record, never from what a browser sends; the price per unit is the tariff, or the one given (the
    * app has no tariff for most work, and the line can be changed on Costs Breakdown anyway). Logged
-   * on the gate record. A charge accepted already adds nothing.
+   * on the gate record. A charge accepted already adds nothing - but for storage that grew after its
+   * line was invoiced: `moreDays` adds the days since on a line of their own (fault 95).
    */
   async accept(
     companyId: string,
@@ -145,7 +148,7 @@ class ChargesToBillService {
     movementId: string,
     key: string,
     unitPriceCzk?: number,
-    opts: { allDays?: boolean } = {},
+    opts: { allDays?: boolean; moreDays?: boolean } = {},
   ): Promise<{ positions: PositionCharges[]; invoicingRead: boolean; selling: JobSellingPick[]; created: boolean }> {
     if (!UUID.test(shipmentId) || !UUID.test(movementId)) throw APIError.invalidArgument(BAD_IDS);
     if (!isChargeKey(key)) throw APIError.invalidArgument(NO_SUCH_CHARGE);
@@ -157,7 +160,19 @@ class ChargesToBillService {
     const whole = chargesToBill({ id: m!.id, ref: m!.positionRef || m!.gateRef, storage: m!.storage, events: m!.events }).find((p) => p.key === key);
     if (!whole) throw APIError.failedPrecondition("Nothing of this kind is to bill on the gate record any more — reload");
     // Storage with days set aside before: only the days since are added, unless every day is asked for (review B-M3).
-    const proposal = proposalToAdd(whole, m!.events, opts.allDays === true);
+    let proposal = proposalToAdd(whole, m!.events, opts.allDays === true);
+    let beyondQty: number | undefined;
+    if (opts.moreDays) {
+      const { lines } = await invoicing._internalWarehouseChargeList({ shipmentId }).catch((err) => {
+        log.warn(err, "charges to bill: the job's selling lines could not be read for the days since an invoice", { shipmentId });
+        throw APIError.unavailable("Invoicing could not be asked what is on the job already — try again in a moment");
+      });
+      const now = withAccepted(whole, linesTogether(lines.filter((l) => l.ref === whole.ref)), { events: m!.events });
+      // Added by someone else meanwhile, or the invoice credited: the card shows how it stands.
+      if (!now.accepted || now.moreDaysToAdd === null) return { ...(await this.forShipment(companyId, shipmentId)), created: false };
+      proposal = daysSinceInvoice(whole, now.moreDaysToAdd);
+      beyondQty = now.accepted.qty;
+    }
     const price = acceptedPrice(proposal, unitPriceCzk);
     if ("refused" in price) throw APIError.invalidArgument(price.refused);
     const { line, created } = await invoicing._internalWarehouseChargeAccept({
@@ -168,6 +183,7 @@ class ChargesToBillService {
       qty: proposal.qty,
       unitPrice: price.unitPriceCzk,
       currency: "CZK",
+      ...(beyondQty === undefined ? {} : { beyondQty }),
     });
     if (created) {
       const by = await userName(userId);

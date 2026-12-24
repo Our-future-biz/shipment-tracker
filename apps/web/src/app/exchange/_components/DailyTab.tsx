@@ -7,7 +7,7 @@ import dayjs from "dayjs";
 import { formatDate } from "@/lib/date";
 import { useFxDaily } from "@/hooks/useFx";
 import { HINT } from "@/styles/ui";
-import { dailySource, fmtQuoted, type DailyResponse, FX_AFTER_NUM, FX_KEY, FX_NUM, FX_TABLE_WRAP, FX_TD, FX_TH } from "./fxShared";
+import { dailySource, FIRST_MONTH, fmtQuoted, showsRoe, type DailyResponse, FX_AFTER_NUM, FX_KEY, FX_NUM, FX_TABLE_WRAP, FX_TD, FX_TH } from "./fxShared";
 
 type Day = DailyResponse["days"][number];
 
@@ -32,15 +32,15 @@ export function DailyTab({ initialMonth }: { initialMonth: string }) {
   // ČNB stopped publishing these (BGN after 2025-12-31): later days have no rate for them
   const retired = new Map((data?.retired ?? []).map((r) => [r.currency, r.lastFixingDate]));
   const chronological = [...days].reverse();
-  const showRoe = days.some((d) => d.roePct !== 100);
+  const showRoe = showsRoe(days);
 
   return (
     <div className="flex flex-col gap-4 pt-1">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Button size="small" icon={<LeftOutlined />} onClick={() => shift(-1)} />
+          <Button size="small" icon={<LeftOutlined />} onClick={() => shift(-1)} disabled={month <= FIRST_MONTH} aria-label="Previous month" />
           <span className="text-[14px] font-semibold text-slate-700 w-[110px] text-center">{dayjs(`${month}-01`).format("MMMM YYYY")}</span>
-          <Button size="small" icon={<RightOutlined />} onClick={() => shift(1)} disabled={month >= initialMonth} />
+          <Button size="small" icon={<RightOutlined />} onClick={() => shift(1)} disabled={month >= initialMonth} aria-label="Next month" />
         </div>
         <label className="flex items-center gap-2 text-[13px] text-slate-600">
           <Switch size="small" checked={all} onChange={setAll} /> Show all ČNB currencies

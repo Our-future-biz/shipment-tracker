@@ -152,7 +152,7 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
         const same = (a: string | null, b: string | null | undefined, numeric: boolean) => (a === null || b == null ? a === (b ?? null) : numeric ? Number(a) === Number(b) : a === b);
         if (asRead) {
           const { openInvoiceId, ...cost } = asRead;
-          for (const [k, v] of Object.entries(cost) as [keyof typeof cost, string | null][]) if (!same(row[k], v, k !== "realCurrency")) return null;
+          for (const [k, v] of Object.entries(cost) as [keyof typeof cost, string | null][]) if (!same(row[k], v, /(Qty|Amount)$/.test(k))) return null;
           // ... and the line still on that supplier invoice, booked and unpaid.
           const invoice = openInvoiceId !== undefined ? apInvoices.get(openInvoiceId) : undefined;
           if (openInvoiceId !== undefined && (row.supplierInvoiceId !== openInvoiceId || invoice?.status !== "booked" || invoice.paidOn)) return null;
@@ -596,9 +596,22 @@ describe("a billed shipment", () => {
     expect(rows[0]).toMatchObject({ realAmount: "1200.00", realQty: "2.00", realCurrency: "EUR" });
   });
 
-  it("asks nothing of the real cost the page loaded on a job not billed, nor of a change that leaves the cost alone (mock test run F1)", async () => {
+  it("refuses a save over what someone else saved meanwhile on a job not billed too, and only then (fault 292)", async () => {
+    const line = await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "ocean_freight", description: "Freight", estAmount: "100.00", realAmount: "100.00" });
+    await invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { realAmount: "120.00", realAmountWas: "100" });
+    await expect(invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { realAmount: "130", realAmountWas: "100" })).rejects.toMatchObject({ code: "aborted" });
+    // The same save sent again after a lost answer is no conflict.
+    await invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { realAmount: "120", realAmountWas: "100" });
+    await invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { estAmount: "110", was: { estAmount: "100" } });
+    await expect(invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { estAmount: "115", was: { estAmount: "100.00" } })).rejects.toThrow(/changed meanwhile/);
+    await expect(invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { description: "Other", was: { description: "Old" } })).rejects.toMatchObject({ code: "aborted" });
+    expect(rows[0]).toMatchObject({ realAmount: "120", estAmount: "110", description: "Freight" });
+    expect(rows[0]).not.toHaveProperty("was");
+  });
+
+  it("asks nothing of the real cost the page loaded for a change that leaves the cost alone (mock test run F1)", async () => {
     const line = await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "ocean_freight", realAmount: "100.00" });
-    await invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { realAmount: "120.00", realAmountWas: "90" });
+    await invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { realAmount: "120.00", realAmountWas: "100" });
     expect(rows[0]).toMatchObject({ realAmount: "120.00" });
     billing.billed.add(SHIP_A);
     await invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { sortOrder: 3, realAmountWas: "90" });
@@ -911,5 +924,23 @@ describe("undo of a deleted buying cost (C-6)", () => {
     await invoicingService.deleteBuyingCost(line.id, COMPANY, SHIP_A);
     await costRepo.invoiceCostRepository.createForCompany(COMPANY, { shipmentId: SHIP_A, category: "ocean_freight", estAmount: "150.00", sourceQuoteNumber: "QCZ20261022001" });
     await expect(invoicingService.restoreBuyingCost(line.id, COMPANY, SHIP_A)).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  it("refuses a line a second quote copy replaced", async () => {
+    const line = await invoicingService.addBuyingCost(SHIP_A, COMPANY, { realAmount: "50" });
+    await invoicingService.deleteBuyingCost(line.id, COMPANY, SHIP_A);
+    const restore = vi.spyOn(costRepo.invoiceCostRepository, "restoreLine").mockResolvedValueOnce("replaced");
+    await expect(invoicingService.restoreBuyingCost(line.id, COMPANY, SHIP_A)).rejects.toThrow(/count its cost twice/);
+    restore.mockRestore();
+  });
+});
+
+describe("a line whose category is stored in old words (fault 292)", () => {
+  it("gets another category, told with the words the page showed or with their code", async () => {
+    for (const shown of ["Road freight", "road_freight"]) {
+      const line = await costRepo.invoiceCostRepository.createForCompany(COMPANY, { shipmentId: SHIP_A, category: "Road freight" });
+      await expect(invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { category: "ocean_freight", was: { category: shown } })).resolves.toMatchObject({ category: "ocean_freight" });
+      await expect(invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { category: "storage", was: { category: shown } })).rejects.toMatchObject({ code: "aborted" });
+    }
   });
 });

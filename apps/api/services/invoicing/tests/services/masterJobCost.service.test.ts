@@ -10,9 +10,10 @@ vi.mock("../../repositories/supplierInvoice.repository", () => ({
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 const houses = vi.hoisted(() => vi.fn());
+const basics = vi.hoisted(() => vi.fn());
 const ratesOn = vi.hoisted(() => vi.fn());
-vi.mock("~encore/clients", () => ({ shipments: { _internalMasterJobHouses: houses }, fx: { fxRatesOn: ratesOn } }));
-const costs = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), get: vi.fn(), update: vi.fn(), softDelete: vi.fn(), replaceSplitRows: vi.fn(), splitState: vi.fn(), dropSplitRowsOutside: vi.fn() }));
+vi.mock("~encore/clients", () => ({ shipments: { _internalMasterJobHouses: houses, _internalShipmentBasics: basics }, fx: { fxRatesOn: ratesOn } }));
+const costs = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), get: vi.fn(), update: vi.fn(), softDelete: vi.fn(), replaceSplitRows: vi.fn(), splitState: vi.fn(), dropSplitRowsOutside: vi.fn(), billedStanding: vi.fn() }));
 vi.mock("../../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: costs }));
 const lines = vi.hoisted(() => ({ quotePricedAmong: vi.fn() }));
 vi.mock("../../repositories/invoiceCost.repository", () => ({ invoiceCostRepository: lines }));
@@ -54,16 +55,22 @@ const line = (over: Record<string, unknown> = {}) => ({
 
 // The rows the re-split writes: worked out by the callback the repository runs under its lock.
 let written: SplitRowValues[] = [];
+// The shipments it takes the locks of first.
+let locked: string[] = [];
 
 beforeEach(() => {
   vi.resetAllMocks();
   written = [];
   houses.mockResolvedValue({ houses: HOUSES });
   costs.list.mockResolvedValue([line()]);
-  costs.replaceSplitRows.mockImplementation(async (_company: string, _master: string, compute: () => Promise<SplitRowValues[]>) => {
-    written = await compute();
+  costs.replaceSplitRows.mockImplementation(async (_company: string, _master: string, prepare: () => Promise<{ shipmentIds: string[]; rows: () => Promise<SplitRowValues[]> }>, after?: (tx: unknown) => Promise<void>) => {
+    const { shipmentIds, rows } = await prepare();
+    locked = shipmentIds;
+    written = await rows();
+    await after?.("tx");
   });
   costs.splitState.mockResolvedValue({ written: 0, inSync: false });
+  costs.billedStanding.mockResolvedValue({ carried: [], billed: new Set() });
   lines.quotePricedAmong.mockResolvedValue(new Set());
   trucking.keptBuyingCodes.mockResolvedValue(new Set());
   ratesOn.mockResolvedValue({ rates: [{ currency: "EUR", rate: 25 }] });
@@ -107,6 +114,99 @@ describe("processing a master job's split", () => {
     await masterJobCostService.process(COMPANY, MASTER);
     expect(costs.replaceSplitRows).toHaveBeenCalledTimes(1);
     expect(written).toEqual([]);
+  });
+});
+
+describe("a billed shipment that left the master job (fault 91)", () => {
+  const gone = { lineId: LINE, shipmentId: "gone", est: "100.00", estCurrency: "EUR", real: "30.00", realCurrency: "EUR" };
+  beforeEach(() => {
+    costs.billedStanding.mockResolvedValue({ carried: [gone], billed: new Set(["gone"]) });
+    basics.mockResolvedValue({ shipments: [{ id: "gone", jobNumber: "CZ00000025" }] });
+    costs.splitState.mockResolvedValue({ written: 3, inSync: true, sellingOnInvoices: 0, billedKept: ["gone", "s1"] });
+  });
+
+  it("keeps its part, and the others get the rest: written as shown", async () => {
+    const view = await masterJobCostService.process(COMPANY, MASTER);
+    expect(costs.billedStanding).toHaveBeenCalledWith(COMPANY, MASTER, ["s1", "s2"]);
+    expect(written.map((r) => [r.shipmentId, r.estAmount, r.realAmount])).toEqual([["s1", "133.33", "200.00"], ["s2", "66.67", "100.00"]]);
+    expect(view.shares.map((s) => [s.shipmentId, s.est, s.real])).toEqual(written.map((r) => [r.shipmentId, r.estAmount, r.realAmount]));
+  });
+
+  it("is named by its job number with what it carries, apart from the billed ones still linked", async () => {
+    costs.billedStanding.mockResolvedValue({ carried: [gone], billed: new Set(["gone", "s1"]) });
+    const { split } = await masterJobCostService.view(COMPANY, MASTER);
+    expect(split.stillCarried).toEqual([{ shipmentId: "gone", jobNumber: "CZ00000025", shares: [{ lineId: LINE, amount: "30.00", currency: "EUR" }] }]);
+    expect(split.billedKept).toEqual(["s1"]);
+  });
+
+  it("is still shown when its job number can't be read", async () => {
+    basics.mockRejectedValue(new Error("shipments is unreachable"));
+    expect((await masterJobCostService.view(COMPANY, MASTER)).split.stillCarried).toEqual([expect.objectContaining({ shipmentId: "gone", jobNumber: "" })]);
+  });
+});
+
+describe("a billed shipment still on the master job (W2)", () => {
+  const HOUSES3 = [...HOUSES, { shipmentId: "s3", jobNumber: "CZ00000023", freightTon: 1 }].map((h) => ({ ...h, freightTon: 1 }));
+  const kept = { lineId: LINE, shipmentId: "s1", est: "150.00", estCurrency: "EUR", real: "165.00", realCurrency: "EUR" };
+  const inStep = { written: 2, inSync: true, sellingOnInvoices: 0, billedKept: ["s1"] };
+  beforeEach(() => {
+    houses.mockResolvedValue({ houses: HOUSES3 });
+    costs.billedStanding.mockResolvedValue({ carried: [kept], billed: new Set(["s1"]) });
+    costs.splitState.mockResolvedValue(inStep);
+  });
+
+  it("keeps its part when a third shipment comes, the others split the rest, and it is shown with its own part", async () => {
+    const view = await masterJobCostService.process(COMPANY, MASTER);
+    expect(locked).toEqual(["s1", "s2", "s3"]);
+    expect(written.map((r) => [r.shipmentId, r.estAmount, r.realAmount])).toEqual([["s2", "75.00", "82.50"], ["s3", "75.00", "82.50"]]);
+    expect(view.shares).toEqual([
+      { lineId: LINE, shipmentId: "s2", est: "75.00", real: "82.50" },
+      { lineId: LINE, shipmentId: "s3", est: "75.00", real: "82.50" },
+      { lineId: LINE, shipmentId: "s1", est: "150.00", real: "165.00", estCurrency: "EUR", realCurrency: "EUR" },
+    ]);
+    expect(view.split).toMatchObject({ billed: ["s1"], billedKept: ["s1"], stillCarried: [], onNobody: [], over: [] });
+    expect(supplierInvoiceRepository.sharesFollowPaid).toHaveBeenCalledWith("tx", COMPANY, { masterJobId: MASTER });
+  });
+
+  it("is compared with what it would get were it not billed, the others with what is written to them", async () => {
+    await masterJobCostService.view(COMPANY, MASTER);
+    const rows = costs.splitState.mock.calls[0]![2] as SplitRowValues[];
+    expect(rows.map((r) => [r.shipmentId, r.realAmount])).toEqual([["s2", "82.50"], ["s3", "82.50"], ["s1", "110.00"]]);
+  });
+
+  it("tells what is on nobody once all are billed and the line is raised, and what a line lowered or deleted leaves over", async () => {
+    houses.mockResolvedValue({ houses: [HOUSES3[0]] });
+    expect((await masterJobCostService.view(COMPANY, MASTER)).split).toMatchObject({ onNobody: [{ lineId: LINE, amount: "165.00", currency: "EUR" }], over: [] });
+    costs.list.mockResolvedValue([line({ realAmount: "100.00" })]);
+    expect((await masterJobCostService.view(COMPANY, MASTER)).split).toMatchObject({ onNobody: [], over: [{ lineId: LINE, amount: "65.00", currency: "EUR" }] });
+    costs.list.mockResolvedValue([]);
+    expect((await masterJobCostService.view(COMPANY, MASTER)).split).toMatchObject({ onNobody: [], over: [{ lineId: LINE, amount: "165.00", currency: "EUR" }] });
+  });
+
+  it("adds up what several billed shipments carry of a deleted line, and calls over a share nothing compares with (W2b)", async () => {
+    costs.billedStanding.mockResolvedValue({ carried: [kept, { ...kept, shipmentId: "gone", real: null }], billed: new Set(["s1"]) });
+    costs.list.mockResolvedValue([]);
+    expect((await masterJobCostService.view(COMPANY, MASTER)).split.over).toEqual([{ lineId: LINE, amount: "315.00", currency: "EUR" }]);
+
+    costs.billedStanding.mockResolvedValue({ carried: [{ ...kept, est: "50.00", real: null }], billed: new Set(["s1"]) });
+    costs.list.mockResolvedValue([line({ estAmount: null, realAmount: "2500.00", realCurrency: "CZK" })]);
+    expect((await masterJobCostService.view(COMPANY, MASTER)).split.over).toEqual([{ lineId: LINE, amount: "50.00", currency: "EUR" }]);
+    costs.list.mockResolvedValue([line({ estAmount: "100.00", realAmount: "2500.00", realCurrency: "CZK" })]);
+    expect((await masterJobCostService.view(COMPANY, MASTER)).split.over).toEqual([]);
+  });
+
+  it("doesn't pass its quote's estimate on to the others by being billed", async () => {
+    costs.billedStanding.mockResolvedValue({ carried: [], billed: new Set(["s1"]) });
+    costs.list.mockResolvedValue([line({ realAmount: null })]);
+    lines.quotePricedAmong.mockResolvedValue(new Set(["s1"]));
+    await masterJobCostService.process(COMPANY, MASTER);
+    expect(written.map((r) => [r.shipmentId, r.estAmount])).toEqual([["s2", "100.00"], ["s3", "100.00"]]);
+  });
+
+  it("is split again as any other once its invoice is credited", async () => {
+    costs.billedStanding.mockResolvedValue({ carried: [], billed: new Set() });
+    await masterJobCostService.process(COMPANY, MASTER);
+    expect(written.map((r) => r.realAmount)).toEqual(["110.00", "110.00", "110.00"]);
   });
 });
 
@@ -289,14 +389,14 @@ describe("the shipments carry a master job's costs only once the split is proces
         { lineId: LINE, shipmentId: "s1", est: "200.00", real: "220.00" },
         { lineId: LINE, shipmentId: "s2", est: "100.00", real: "110.00" },
       ]);
-      expect(view.split).toEqual({ written: 0, inSync: false });
+      expect(view.split).toMatchObject({ written: 0, inSync: false });
     }
   });
 
   it("compares the shipments with the rows the split would write", async () => {
     costs.splitState.mockResolvedValue({ written: 2, inSync: true });
     const view = await masterJobCostService.view(COMPANY, MASTER);
-    expect(view.split).toEqual({ written: 2, inSync: true });
+    expect(view.split).toMatchObject({ written: 2, inSync: true, billedKept: [], stillCarried: [] });
     expect(costs.splitState).toHaveBeenCalledWith(COMPANY, MASTER, [
       expect.objectContaining({ shipmentId: "s1", estAmount: "200.00", realAmount: "220.00", sourceMasterJobRef: `master:${MASTER}:${LINE}` }),
       expect.objectContaining({ shipmentId: "s2", estAmount: "100.00", realAmount: "110.00", sourceMasterJobRef: `master:${MASTER}:${LINE}` }),
@@ -307,7 +407,7 @@ describe("the shipments carry a master job's costs only once the split is proces
     costs.splitState.mockResolvedValue({ written: 2, inSync: true });
     const view = await masterJobCostService.process(COMPANY, MASTER);
     expect(written).toHaveLength(2);
-    expect(view.split).toEqual({ written: 2, inSync: true });
+    expect(view.split).toMatchObject({ written: 2, inSync: true, billedKept: [], stillCarried: [] });
   });
 
   it("hands the selling rows a house leaving gives up to its statuses' hook, and sends what it owes after the write (n9)", async () => {

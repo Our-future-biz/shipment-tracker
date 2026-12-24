@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Dropdown, Modal } from "antd";
 import { DownOutlined, FileTextOutlined } from "@ant-design/icons";
+import { StatementMails } from "@/components/finance/StatementMails";
 import { fetchReceivableStatement, useReceivableStatementSend } from "@/hooks/useReceivables";
 import { apiErrorMessage } from "@/lib/api";
 import { saveBlob } from "@/lib/files";
@@ -45,6 +46,8 @@ export function StatementMenu({ customerId, customer, currency, canSend, small, 
     try {
       const file = await fetchReceivableStatement(customerId, currency, format);
       saveBlob(base64Blob(file.contentBase64, file.contentType || (format === "pdf" ? "application/pdf" : "text/csv")), file.fileName.trim() || `statement-${currency}.${format}`);
+      // The file is saved, but some letters of the name or the address could not be printed.
+      if (file.note) toast.warning(file.note);
     } catch (e) {
       toast.error(`Could not make the statement: ${apiErrorMessage(e)}`);
     } finally {
@@ -106,7 +109,8 @@ export function StatementMenu({ customerId, customer, currency, canSend, small, 
           The statement of {customer || "the customer"} in {currency} (every invoice still owed in {currency}, as at today) goes as a PDF to the customer&apos;s contact that reminders go to:
           Accounts payable, else Finance / Accounting, else the main contact.
         </p>
-        <p className={HINT}>The app keeps a record of the e-mail. If e-mail from the app is switched off, nothing is sent and you are told so.</p>
+        <p className={HINT}>The app keeps a record of the e-mail, here and on the customer&apos;s Finance tab. If e-mail from the app is switched off, nothing is sent and you are told so.</p>
+        {asking && <StatementMails customerId={customerId} currency={currency} />}
       </Modal>
     </span>
   );

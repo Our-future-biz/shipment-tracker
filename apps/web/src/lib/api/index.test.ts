@@ -26,8 +26,9 @@ const sentHeaders = (fetchMock: ReturnType<typeof vi.fn>) => new Headers((fetchM
 describe("a request of the page", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   beforeEach(() => {
-    vi.stubGlobal("window", { location: { pathname: "/sales/quote/QCZ1", href: "/sales/quote/QCZ1" } });
+    vi.stubGlobal("window", { location: { pathname: "/sales/quote/QCZ1", search: "?tab=costs", href: "/sales/quote/QCZ1?tab=costs" } });
     vi.stubGlobal("localStorage", fakeStorage());
+    vi.stubGlobal("sessionStorage", fakeStorage());
     fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
   });
@@ -62,10 +63,23 @@ describe("a request of the page", () => {
     expect(sentHeaders(fetchMock).get("X-Acting-Company")).toBe("company-a");
   });
 
-  it("ends the page's session on a 401 to its token", async () => {
+  it("leads only the user whose session ended back to the page", async () => {
+    const token = `h.${btoa(JSON.stringify({ sub: "ann" })).replace(/=+$/, "")}.s`;
+    vi.resetModules();
+    localStorage.setItem("auth_token", token);
+    const { authFetcher } = await import("./index");
+    const { returnPathFor } = await import("@/lib/auth/returnTo");
+    fetchMock.mockResolvedValue(new Response("{}", { status: 401 }));
+    await authFetcher("http://api/quotes");
+    expect(returnPathFor("bob")).toBeNull();
+    expect(returnPathFor("ann")).toBe("/sales/quote/QCZ1?tab=costs");
+  });
+
+  it("ends the page's session on a 401 to its token, and keeps the page for its user alone", async () => {
     const { authFetcher } = await loadPage();
     fetchMock.mockResolvedValue(new Response("{}", { status: 401 }));
     await authFetcher("http://api/quotes");
+    // The page's address stays out of the login page's, and is kept for its own user only.
     expect(window.location.href).toBe("/login");
     expect(localStorage.getItem("auth_token")).toBeNull();
   });

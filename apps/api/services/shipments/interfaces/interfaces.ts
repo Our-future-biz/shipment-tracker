@@ -512,6 +512,10 @@ export interface CustomerJob {
   estimatedDeparture: string | null;
   actualArrival: string | null;
   actualDeparture: string | null;
+  /** What a Domestic or Road Department job goes by instead: its delivery */
+  department?: string | null;
+  plannedDeliveryDate?: string | null;
+  actualDeliveryDate?: string | null;
 }
 
 /** What Accounts Payable shows of a master job a supplier invoice is booked to. */
@@ -521,6 +525,10 @@ export interface MasterJobBasics {
   mczNumber: string;
   /** The Person in Charge's e-mail as stored; "" when none */
   personInCharge: string;
+  /** The Holiday Cover's e-mail as stored; "" when none */
+  holidayCover: string;
+  /** Its live shipments: a claim on one of them disputes the master job's supplier invoice too */
+  shipmentIds: string[];
 }
 
 /** A house shipment as listed on its master job. */
@@ -1892,6 +1900,8 @@ export interface ReleaseRequestItem {
   shipmentId: string;
   jobNumber: string;
   customer: string;
+  /** The job's Freight Mode: an air job's "house_bol" is its house air waybill. */
+  freightMode: string;
   what: ReleaseRequestWhat;
   /** Why the one asking wants it released. */
   reason: string;

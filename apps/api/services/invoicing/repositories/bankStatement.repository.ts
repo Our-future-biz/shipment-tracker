@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import {
   bankStatementEntryTable as e,
@@ -10,7 +10,9 @@ import {
   type NewBankStatementEntryRecord,
   type NewBankStatementRecord,
 } from "../schemas/bankStatement.schema";
+import { invoiceTable as inv } from "../schemas/invoice.schema";
 import { receivablePaymentTable as rp } from "../schemas/receivable.schema";
+import type { NotedPayment } from "../lib/bankMatch";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -41,9 +43,14 @@ export interface Decision {
   reason?: string;
 }
 
+/** Set aside, and a payment it noted taken back by mistake after that: what was paid is on no invoice again. */
+const ASIDE_AND_FREED = sql`(${e.status} = 'ignored' and exists (select 1 from jsonb_array_elements(coalesce(${e.allocations}, '[]'::jsonb)) a
+  join "receivable_payment" x on x.id::text = a->>'paymentId' and x.company_id = ${e.companyId}
+  where x.taken_back_at > ${e.decidedAt} and coalesce(x.taken_back_kind, 'mistake') = 'mistake'))`;
+
 const OPEN = sql`${e.status} in ('proposed', 'no_match')`;
-/** Open, or - `reopened`: a payment it noted was taken back since - confirmed (decided again from the version seen). */
-const DECIDABLE_NOW = (reopened: boolean) => (reopened ? sql`${e.status} in ('proposed', 'no_match', 'confirmed')` : OPEN);
+/** Open, or - `reopened`: a payment it noted was taken back since - confirmed or its rest set aside (decided again from the version seen). */
+const DECIDABLE_NOW = (reopened: boolean) => (reopened ? sql`${e.status} in ('proposed', 'no_match', 'confirmed', 'ignored')` : OPEN);
 
 /**
  * The entries shown under a statement: its own, and those of the same account booked within its days that another
@@ -116,6 +123,144 @@ class BankStatementRepository {
     return rows.map((r) => ({ statementId: r.statementId, status: r.status, n: Number(r.n) }));
   }
 
+  /**
+   * The confirmed incoming entries of these statements that may have something left to decide: a payment of theirs was
+   * taken back, or less than their amount was put on invoices; also those set aside before a payment of theirs was taken
+   * back by mistake (the list counts them as their page does).
+   */
+  async confirmedWithRest(companyId: string, statementIds: string[]): Promise<BankStatementEntryRecord[]> {
+    if (!statementIds.length) return [];
+    const allocated = sql`(select coalesce(sum((a->>'amount')::numeric), 0) from jsonb_array_elements(${e.allocations}) a)`;
+    const takenBack = sql`exists (select 1 from jsonb_array_elements(${e.allocations}) a
+      join "receivable_payment" x on x.id::text = a->>'paymentId' and x.company_id = ${e.companyId}
+      where x.taken_back_at is not null)`;
+    return db
+      .select()
+      .from(e)
+      .where(and(eq(e.companyId, companyId), isNull(e.deletedAt), inArray(e.statementId, statementIds), eq(e.credit, true), or(and(eq(e.status, "confirmed"), or(sql`${allocated} <> ${e.amount}`, takenBack)), ASIDE_AND_FREED)));
+  }
+
+  /**
+   * The customers' payments (money noted on invoices, not write-offs) paid from `from` to `to`, live ones and those taken
+   * back, to compare a statement's entries with (lib/bankMatch notedByHand, returnedPaymentsOf).
+   */
+  async paymentsBetween(companyId: string, from: string, to: string): Promise<NotedPayment[]> {
+    const rows = await db
+      .select({
+        id: rp.id,
+        invoiceId: rp.invoiceId,
+        number: inv.number,
+        jobNumber: sql<string>`coalesce(${inv.shipment}->>'jobNumber', '')`,
+        amount: rp.amount,
+        currency: inv.currency,
+        paidOn: rp.paidOn,
+        by: rp.by,
+        idempotencyKey: rp.idempotencyKey,
+        takenBackAt: rp.takenBackAt,
+        takenBackKind: rp.takenBackKind,
+        reversedOn: rp.reversedOn,
+      })
+      .from(rp)
+      .innerJoin(inv, and(eq(inv.id, rp.invoiceId), eq(inv.companyId, companyId)))
+      .where(and(eq(rp.companyId, companyId), isNull(rp.deletedAt), eq(rp.kind, "payment"), gte(rp.paidOn, from), lte(rp.paidOn, to)))
+      .orderBy(asc(rp.paidOn), asc(rp.createdAt), asc(rp.id));
+    return rows.map(({ takenBackAt, takenBackKind, ...r }) => ({
+      ...r,
+      paidOn: r.paidOn ?? "",
+      amount: Number(r.amount),
+      takenBack: takenBackAt ? (takenBackKind === "reversed" ? "reversed" : "mistake") : null,
+    }));
+  }
+
+  /**
+   * A later live statement of the same account and days that holds entries this one stored first (it shows them from
+   * here, and its own file can't be read again while it is there): that one has to be removed before this. Null when
+   * none, as for a statement whose entries were all read before from another file.
+   */
+  async leaningOn(statement: BankStatementRecord): Promise<BankStatementRecord | null> {
+    if (!statement.accountIban || !statement.fromDate || !statement.toDate) return null;
+    const own = sql`(select count(*) from bank_statement_entry x where x.statement_id = ${s.id} and x.deleted_at is null)`;
+    const [row] = await db
+      .select()
+      .from(s)
+      .where(
+        and(
+          eq(s.companyId, statement.companyId),
+          isNull(s.deletedAt),
+          ne(s.id, statement.id),
+          eq(s.accountIban, statement.accountIban),
+          gte(s.createdAt, statement.createdAt),
+          lte(s.fromDate, statement.toDate),
+          gte(s.toDate, statement.fromDate),
+          sql`${s.entries} > ${own}`,
+          sql`exists (select 1 from bank_statement_entry x where x.statement_id = ${statement.id}::uuid and x.deleted_at is null
+            and x.booking_date between ${s.fromDate} and ${s.toDate})`,
+        ),
+      )
+      .orderBy(desc(s.createdAt))
+      .limit(1);
+    return row ?? null;
+  }
+
+  /**
+   * Removes a statement read by mistake, with the entries it stored (deleted_at: kept in the database, the file may be
+   * read again). `check` sees its entries under their locks, so none is confirmed meanwhile; anything it throws leaves
+   * all as it was. Null when it was removed a moment ago.
+   */
+  async remove(companyId: string, id: string, by: Decision, check: (entries: BankStatementEntryRecord[]) => Promise<void>): Promise<BankStatementRecord | null> {
+    return db.transaction(async (tx) => {
+      const now = new Date();
+      const [row] = await tx
+        .update(s)
+        .set({ deletedAt: now, updatedAt: now, removedByUserId: by.userId, removedBy: by.by })
+        .where(and(eq(s.companyId, companyId), eq(s.id, id), isNull(s.deletedAt)))
+        .returning();
+      if (!row) return null;
+      const mine = and(eq(e.companyId, companyId), eq(e.statementId, id), isNull(e.deletedAt));
+      await check(await tx.select().from(e).where(mine).for("update"));
+      await tx.update(e).set({ deletedAt: now, updatedAt: now }).where(mine);
+      return row;
+    });
+  }
+
+  /**
+   * Runs `work` holding an entry's lock, for a payment that is noted elsewhere (a haulier's, in Trucking): the entry's
+   * statement is not removed meanwhile - `remove` waits here, then finds the payment. The one order everywhere: the
+   * statement, its entries, then Trucking. Null, and no `work`, when the entry is gone.
+   */
+  async holding<T>(companyId: string, entryId: string, work: (entry: BankStatementEntryRecord) => Promise<T>): Promise<{ done: T } | null> {
+    return db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(e)
+        .where(and(eq(e.companyId, companyId), eq(e.id, entryId), isNull(e.deletedAt)))
+        .for("update");
+      return row ? { done: await work(row) } : null;
+    });
+  }
+
+  /** The payments that came back (money out marked as a reversal) of these days, on any statement, not set aside. */
+  async returnsBetween(companyId: string, from: string, to: string): Promise<BankStatementEntryRecord[]> {
+    const day = sql`coalesce(${e.bookingDate}, ${e.valueDate})`;
+    return db
+      .select()
+      .from(e)
+      .where(and(eq(e.companyId, companyId), isNull(e.deletedAt), eq(e.credit, false), eq(e.reversal, true), eq(e.status, "not_incoming"), sql`${day} between ${from}::date and ${to}::date`));
+  }
+
+  /**
+   * An entry set aside waits for a decision again, from the version the manager saw: as what it was before - confirmed
+   * when payments were noted from it, else to decide. Who set it aside and why stays on the row. Null when it changed.
+   */
+  async reopen(companyId: string, entryId: string, version: number, status: BankEntryStatus): Promise<BankStatementEntryRecord | null> {
+    const [row] = await db
+      .update(e)
+      .set({ status, version: version + 1, updatedAt: new Date() })
+      .where(and(eq(e.companyId, companyId), eq(e.id, entryId), eq(e.version, version), isNull(e.deletedAt), eq(e.status, "ignored")))
+      .returning();
+    return row ?? null;
+  }
+
   async entriesOf(statement: BankStatementRecord): Promise<BankStatementEntryRecord[]> {
     return db
       .select()
@@ -132,6 +277,24 @@ class BankStatementRepository {
       .where(and(eq(e.companyId, statement.companyId), eq(e.id, entryId), isNull(e.deletedAt), shownUnder(statement)))
       .limit(1);
     return row ?? null;
+  }
+
+  /** The entries of the company under these keys (the repeats of one entry in a statement, lib/camt053 keyed). */
+  async byKeys(companyId: string, entryKeys: string[]): Promise<BankStatementEntryRecord[]> {
+    return db
+      .select()
+      .from(e)
+      .where(and(eq(e.companyId, companyId), isNull(e.deletedAt), inArray(e.entryKey, entryKeys)));
+  }
+
+  /** Whether a statement of this account was read before (and is still there). */
+  async accountRead(companyId: string, accountIban: string): Promise<boolean> {
+    const [row] = await db
+      .select({ id: s.id })
+      .from(s)
+      .where(and(eq(s.companyId, companyId), isNull(s.deletedAt), eq(s.accountIban, accountIban)))
+      .limit(1);
+    return !!row;
   }
 
   /** The file names of these statements (an entry read first from another file says which). */
@@ -236,7 +399,7 @@ class BankStatementRepository {
   }
 
   /**
-   * Confirmed incoming entries a payment of which was taken back by mistake since (mock test council n2): the entry is
+   * Incoming entries, confirmed or their rest set aside, a payment of which was taken back by mistake since (mock test council n2): the entry is
    * open again for what is free on it, so it may pay an invoice as an undecided one does. Booked on or after `since`
    * (or with no booking day), at most `limit`, the newest booked first. A payment taken back as reversed (P8) frees
    * nothing: the money went back.
@@ -255,9 +418,8 @@ class BankStatementRepository {
           isNull(e.deletedAt),
           isNull(s.deletedAt),
           eq(e.credit, true),
-          eq(e.status, "confirmed"),
           or(isNull(e.bookingDate), gte(e.bookingDate, since)),
-          takenBackByMistake,
+          or(and(eq(e.status, "confirmed"), takenBackByMistake), ASIDE_AND_FREED),
         ),
       )
       .orderBy(desc(e.bookingDate), desc(e.createdAt))
@@ -272,24 +434,29 @@ class BankStatementRepository {
 
   /**
    * Of these payments, those taken back since, and of them those taken back as reversed (P8: the money went back to the
-   * customer - it is not free on the entry again). One taken back before migration 0039 was a mistake.
+   * customer - it is not free on the entry again), when each was, and every payment's amount as it is now (a part refund
+   * makes it smaller, receivable.repository takeBackPart). One taken back before migration 0039 was a mistake.
    */
-  async takenBackKinds(companyId: string, paymentIds: string[]): Promise<{ takenBack: Set<string>; reversed: Set<string> }> {
+  async takenBackKinds(companyId: string, paymentIds: string[]): Promise<{ takenBack: Set<string>; reversed: Set<string>; amounts: Map<string, number>; takenBackAt: Map<string, Date> }> {
     const ids = [...new Set(paymentIds)];
     const takenBack = new Set<string>();
     const reversed = new Set<string>();
-    if (!ids.length) return { takenBack, reversed };
+    const amounts = new Map<string, number>();
+    const takenBackAt = new Map<string, Date>();
     for (const batch of chunks(ids, 5000)) {
       const rows = await db
-        .select({ id: rp.id, kind: rp.takenBackKind })
+        .select({ id: rp.id, kind: rp.takenBackKind, amount: rp.amount, at: rp.takenBackAt })
         .from(rp)
-        .where(and(eq(rp.companyId, companyId), inArray(rp.id, batch), isNotNull(rp.takenBackAt)));
+        .where(and(eq(rp.companyId, companyId), inArray(rp.id, batch)));
       for (const r of rows) {
+        amounts.set(r.id, Number(r.amount));
+        if (!r.at) continue;
         takenBack.add(r.id);
+        takenBackAt.set(r.id, r.at);
         if (r.kind === "reversed") reversed.add(r.id);
       }
     }
-    return { takenBack, reversed };
+    return { takenBack, reversed, amounts, takenBackAt };
   }
 
   /** When the company last read a bank statement (null: never) - the automatic reminders wait for a recent one (P11). */

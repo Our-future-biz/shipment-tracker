@@ -3,13 +3,18 @@
 import { useMemo, useState } from "react";
 import { Alert, Pagination, Spin } from "antd";
 import { BackButton } from "@/components/BackLink";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { CountedTabs } from "@/components/finance/CountedTabs";
 import { Fact } from "@/components/finance/DrawerParts";
-import { useBankStatement, useOwedInvoices } from "@/hooks/useReceivableTools";
+import { StaleNotice } from "@/components/finance/StaleNotice";
+import { useBankStatement, useOwedInvoices, useRemoveBankStatement } from "@/hooks/useReceivableTools";
 import { apiErrorMessage, isNotFound } from "@/lib/api";
 import { businessDateTime } from "@/lib/date";
-import { CARD, EMPTY_STATE, HINT, PAGE_TITLE, REF } from "@/styles/ui";
-import { ENTRY_TABS, firstEntryTab, inEntryTab, isOpenEntry, periodText, type EntryTab, type InvoiceChoice } from "../_lib/bank";
+import { staleSince } from "@/lib/staleSince";
+import { useToast } from "@/lib/toast";
+import { BTN, CARD, EMPTY_STATE, HINT, PAGE_TITLE, REF } from "@/styles/ui";
+import { earliestPaidOn, onPrepayment } from "../../_lib/receivables";
+import { ENTRY_TABS, firstEntryTab, inEntryTab, isOpenEntry, isOverpaid, periodText, type EntryTab, type InvoiceChoice } from "../_lib/bank";
 import { EntryCard } from "./EntryCard";
 
 // One bank statement: what was read from the file and its entries. Money in still to decide shows the invoices it may
@@ -28,14 +33,34 @@ export function StatementView({ id, onBack, onOpen }: { id: string; onBack: () =
   const shownTab = tab ?? firstEntryTab(entries);
   const shown = useMemo(() => entries.filter((e) => inEntryTab(e, shownTab)), [entries, shownTab]);
   const canAct = !!data?.canAct;
-  const anyOpen = entries.some((e) => isOpenEntry(e) && !e.firstReadIn);
+  const anyOpen = entries.some((e) => (isOpenEntry(e) || isOverpaid(e)) && !e.firstReadIn);
 
   // The invoices owed now, to choose one the matching did not propose.
   const owed = useOwedInvoices(canAct && anyOpen);
   const owedChoices = useMemo<InvoiceChoice[]>(
-    () => (owed.data ?? []).map((r) => ({ invoiceId: r.id, number: r.number, customer: r.customer, currency: r.currency, leftToPay: r.leftToPay, version: r.version })),
+    () => (owed.data ?? []).map((r) => ({
+        invoiceId: r.id, number: r.number, customer: r.customer, currency: r.currency, leftToPay: r.leftToPay,
+        version: r.version,
+        payableFrom: earliestPaidOn({ issueDate: r.issueDate, prepayment: onPrepayment(r), issuedAgainFrom: r.issuedAgainFrom }),
+      })),
     [owed.data],
   );
+
+  // A statement read by mistake: taken off with its entries, once the manager says so.
+  const removal = useRemoveBankStatement();
+  const toast = useToast();
+  const [removing, setRemoving] = useState(false);
+  const remove = () =>
+    removal
+      .mutateAsync(id)
+      .then((r) => {
+        toast.success(`Removed ${r.fileName}`);
+        onBack();
+      })
+      .catch((e: unknown) => {
+        setRemoving(false);
+        toast.error(`Not removed: ${apiErrorMessage(e)}`);
+      });
 
   const back = (
     <BackButton onClick={onBack} className="-mb-3 self-start">
@@ -86,10 +111,15 @@ export function StatementView({ id, onBack, onOpen }: { id: string; onBack: () =
               setPage(1);
             }}
           />
+          {canAct && (
+            <button type="button" onClick={() => setRemoving(true)} className={`${BTN} ml-auto`}>
+              Remove…
+            </button>
+          )}
         </div>
         <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3">
           <Fact label="Account">
-            <span className={REF}>{s.accountIban || "—"}</span> {s.currency}
+            <span className={`${REF} break-all`}>{s.accountIban || "—"}</span> {s.currency}
           </Fact>
           <Fact label="Period">{periodText(s.fromDate, s.toDate)}</Fact>
           <Fact label="Statement">
@@ -113,7 +143,17 @@ export function StatementView({ id, onBack, onOpen }: { id: string; onBack: () =
       )}
       {!data.hauliersRead && <Alert type="warning" showIcon message="Trucking could not be read just now: which money out paid haulier invoices is not shown. Open the statement again in a moment." />}
       {data.hauliersCapped && <Alert type="warning" showIcon message="More haulier invoices wait to be paid than the matching looked at: note one that is not proposed on the invoice itself." />}
-      {query.isError && <Alert type="warning" showIcon message={`Could not read the statement again: ${apiErrorMessage(query.error)}. What is shown may be out of date.`} />}
+      <StaleNotice since={staleSince(query)} onRetry={() => void query.refetch()} retrying={query.isFetching} />
+      <ConfirmModal
+        open={removing}
+        onClose={() => setRemoving(false)}
+        onConfirm={() => void remove()}
+        loading={removal.isPending}
+        danger
+        title={`Remove ${s.fileName}?`}
+        description="Its entries are taken off with it, and nothing is noted from them any more. This is only possible while no payment noted from it stands. The same file can be read again."
+        confirmLabel="Remove"
+      />
 
       <div className="flex flex-col gap-3">
         {pageRows.length === 0 ? (
@@ -128,6 +168,7 @@ export function StatementView({ id, onBack, onOpen }: { id: string; onBack: () =
               owed={owedChoices}
               owedLoading={owed.isLoading}
               onOpenStatement={onOpen}
+              today={data.today}
             />
           ))
         )}

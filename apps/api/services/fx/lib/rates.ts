@@ -2,6 +2,9 @@ import { lastDayOfMonth, nextFixingDay } from "./dates";
 
 // Pure rate maths, shared by the service and its tests. Rates are CZK per 1 unit.
 
+/** The currencies the company trades in. Every ČNB currency is stored; these are shown first. */
+export const MAIN_CURRENCIES = ["EUR", "USD"];
+
 export interface Fixing {
   validDate: string;
   currency: string;

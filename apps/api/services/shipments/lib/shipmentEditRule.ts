@@ -44,6 +44,15 @@ export const SALES_REFERENCE_INVOICED = "This shipment is invoiced: its Sales Re
 /** Whether this Invoicing Status is Invoiced, however it is written. */
 export const isInvoicedStatus = (value: string | null | undefined): boolean => (value ?? "").trim().toLowerCase() === "invoiced";
 
+/** Whether this Shipment Status is Billed (stored with its direction, "Billed [IMP]"). */
+export const isBilledStatus = (value: string | null | undefined): boolean => /^billed\b/i.test((value ?? "").trim());
+
+/** Why a person can't set Shipment Status to Billed: the job has no open invoice (owner's decision, 23 Dec 2026). */
+export const BILLED_WITHOUT_INVOICE = "This shipment has no open invoice: set Billing instead. It becomes Billed by itself once all its charges are invoiced";
+
+/** Billed was asked for and Invoicing did not answer. */
+export const BILLED_UNCHECKED = "Whether the shipment has an open invoice could not be checked, so it was not set to Billed: try again in a moment";
+
 /**
  * Whether a shipment's copies of its parties' names and contacts follow a rename in the Customer
  * Database (owner decision, 17 Nov 2026): not once it is invoiced - a billed shipment keeps the

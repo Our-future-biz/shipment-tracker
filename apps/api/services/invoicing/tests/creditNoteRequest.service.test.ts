@@ -16,6 +16,7 @@ const changeRequests = vi.hoisted(() => ({ pendingFor: vi.fn() }));
 const invoices = vi.hoisted(() => ({ getInTx: vi.fn(), creditNotesOf: vi.fn() }));
 const TODAY = "2026-11-17";
 
+vi.mock("../services/invoiceChangeRequest.service", () => ({ invoiceStandings: async () => () => ({ paid: "0.00", exportedToPohoda: null }) }));
 vi.mock("../repositories/creditNoteRequest.repository", () => ({ creditNoteRequestRepository: requests }));
 vi.mock("../services/invoiceDocument.service", () => ({ invoiceDocumentService: docs, pragueToday: () => TODAY }));
 vi.mock("../repositories/invoiceChangeRequest.repository", () => ({ invoiceChangeRequestRepository: changeRequests }));

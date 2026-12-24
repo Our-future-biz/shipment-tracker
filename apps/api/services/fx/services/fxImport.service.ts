@@ -2,7 +2,8 @@ import log from "encore.dev/log";
 import { cnbRateRepository } from "../repositories/cnbRate.repository";
 import { cnbImportRunRepository } from "../repositories/cnbImportRun.repository";
 import { fetchDaily, fetchYear, publicImportError, type CnbRow } from "../lib/cnb";
-import { addDays, expectedLatestFixing, pragueToday, previousFixingDay } from "../lib/dates";
+import { addDays, expectedLatestFixing, fixingDaysBetween, pragueToday, previousFixingDay } from "../lib/dates";
+import { MAIN_CURRENCIES } from "../lib/rates";
 import type { SyncResult, SyncTrigger } from "../interfaces/interfaces";
 import { resolveAlertsUpTo } from "./fxAlert.service";
 
@@ -40,6 +41,14 @@ export async function ensureFresh(trigger: SyncTrigger): Promise<void> {
   }
 }
 
+// The years with a fixing day missing among the stored ones (an import once cut off half way): the
+// daily call never brings such a day, so its year is read again.
+async function yearsWithGaps(latestStored: string): Promise<number[]> {
+  const stored = new Set(await cnbRateRepository.datesWithAll(BACKFILL_FROM, latestStored, MAIN_CURRENCIES));
+  const missing = fixingDaysBetween(BACKFILL_FROM, latestStored).filter((day) => !stored.has(day));
+  return [...new Set(missing.map((day) => Number(day.slice(0, 4))))];
+}
+
 async function runImport(trigger: SyncTrigger, userId?: string): Promise<SyncResult> {
   lastAttemptAt = Date.now();
   const latestStored = await cnbRateRepository.latestValidDate();
@@ -56,10 +65,25 @@ async function runImport(trigger: SyncTrigger, userId?: string): Promise<SyncRes
     const latestOffered = rows.reduce<string | null>((m, r) => (!m || r.validDate > m ? r.validDate : m), null);
 
     // Anything between our newest fixing and ČNB's newest comes from the yearly files.
+    const years = new Set<number>();
     if (latestOffered && (!latestStored || latestStored < previousFixingDay(latestOffered))) {
       const firstYear = Number(from.slice(0, 4));
       const lastYear = Number(latestOffered.slice(0, 4));
-      for (let y = firstYear; y <= lastYear; y++) rows.push(...(await fetchYear(y)));
+      for (let y = firstYear; y <= lastYear; y++) years.add(y);
+    }
+    for (const year of years) rows.push(...(await fetchYear(year)));
+
+    // Days missing further back. Not reading them must not hold back today's fixing: it is stored, and the
+    // run still says what failed.
+    let gapError = "";
+    for (const year of latestStored ? await yearsWithGaps(latestStored) : []) {
+      if (years.has(year)) continue;
+      try {
+        rows.push(...(await fetchYear(year)));
+      } catch (err) {
+        log.error(err, "fx: the days missing from a year could not be read", { year });
+        gapError = `The days missing from ${year} could not be read: ${publicImportError(err)}`;
+      }
     }
 
     const added = await cnbRateRepository.insertNew(
@@ -75,12 +99,12 @@ async function runImport(trigger: SyncTrigger, userId?: string): Promise<SyncRes
           importRunId: run.id,
         })),
     );
-    const status = added > 0 ? "ok" : "no_new_data";
-    await cnbImportRunRepository.finish(run.id, { status, rowsAdded: added, latestValidDate: latestOffered, toDate: latestOffered });
+    const status = gapError ? "failed" : added > 0 ? "ok" : "no_new_data";
+    await cnbImportRunRepository.finish(run.id, { status, error: gapError, rowsAdded: added, latestValidDate: latestOffered, toDate: latestOffered });
     // A fixing that was reported missing and has now arrived closes its alert.
     await resolveAlertsUpTo(await cnbRateRepository.latestValidDate());
     if (added > 0) log.info("fx: ČNB fixings imported", { trigger, added, latestOffered });
-    return { skipped: false, status, rowsAdded: added, latestValidDate: latestOffered };
+    return { skipped: false, status, rowsAdded: added, latestValidDate: latestOffered, ...(gapError && { error: gapError }) };
   } catch (err) {
     const message = publicImportError(err);
     log.error(err, "fx: ČNB import failed", { trigger });

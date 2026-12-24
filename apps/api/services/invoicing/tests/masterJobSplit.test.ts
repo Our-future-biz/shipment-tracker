@@ -8,10 +8,12 @@ import {
   planSoldAtCost,
   soldAtCostInSync,
   soldAtCostRows,
+  shareLine,
   splitLine,
   splitRowColumns,
   splitRowsInSync,
   waivedShares,
+  type CarriedShare,
   type SplitHouse,
   type SplitRowValues,
 } from "../lib/masterJobSplit";
@@ -57,6 +59,117 @@ describe("master job cost split", () => {
     const line = { splitMethod: "wm" as const, estQty: null, estAmount: "100.00", realQty: null, realAmount: "120.00" };
     expect(splitLine({ ...line, inSplit: false }, houses)).toEqual([]);
     expect(splitLine({ ...line, inSplit: true }, houses)).toHaveLength(2);
+  });
+
+  describe("with a part still carried by a billed shipment that left (fault 91)", () => {
+    const line = { splitMethod: "shipment" as const, estQty: null, estAmount: "10000.00", estCurrency: "CZK", realQty: null, realAmount: null as string | null, realCurrency: "CZK" };
+    const carried = (over: Partial<CarriedShare> = {}): CarriedShare => ({ lineId: "l", shipmentId: "gone", est: "5000.00", estCurrency: "CZK", real: null, realCurrency: "CZK", ...over });
+    const left = (list: CarriedShare[]) => ({ carried: list, billed: new Set(list.map((x) => x.shipmentId)) });
+    const [a, , c] = houses;
+
+    it("shares out the rest only, so all the parts still come to the line", () => {
+      expect(splitLine(line, [a!], left([carried()]))).toEqual([{ shipmentId: "a", est: "5000.00", real: null }]);
+      const shares = splitLine({ ...line, estAmount: "100.00" }, houses, left([carried({ est: "33.33" })]));
+      expect(shares.map((s) => s.est)).toEqual(["22.23", "22.22", "22.22"]);
+      expect(33.33 + shares.reduce((sum, s) => sum + Number(s.est), 0)).toBeCloseTo(100, 6);
+    });
+
+    it("takes it off the real cost and the estimate alike, and two such shipments' parts together", () => {
+      const both = { ...line, realQty: "2", realAmount: "6000.00" };
+      expect(splitLine(both, [a!, c!], left([carried({ real: "4000.00" }), carried({ shipmentId: "gone2", est: "1000.00", real: "2000.00" })]))).toEqual([
+        { shipmentId: "a", est: "2000.00", real: "3000.00" },
+        { shipmentId: "c", est: "2000.00", real: "3000.00" },
+      ]);
+    });
+
+    it("counts a part billed before the real cost came with its estimate, as that shipment does", () => {
+      expect(splitLine({ ...line, realAmount: "12000.00" }, [a!], left([carried()]))).toEqual([{ shipmentId: "a", est: "5000.00", real: "7000.00" }]);
+    });
+
+    it("takes off only what is in the line's currency, and never goes past zero", () => {
+      expect(splitLine(line, [a!], left([carried({ estCurrency: "EUR" })]))[0]!.est).toBe("10000.00");
+      expect(splitLine({ ...line, estAmount: "4000.00" }, [a!], left([carried()]))[0]!.est).toBe("0.00");
+      expect(splitLine({ ...line, estAmount: "-4000.00" }, [a!], left([carried({ est: "-1000.00" })]))[0]!.est).toBe("-3000.00");
+      expect(splitLine({ ...line, estAmount: "-4000.00" }, [a!], left([carried({ est: "-5000.00" })]))[0]!.est).toBe("0.00");
+    });
+  });
+
+  describe("with billed shipments, on the master job or not (W2)", () => {
+    const line = { splitMethod: "shipment" as const, estQty: null, estAmount: "4000.00", estCurrency: "CZK", realQty: null, realAmount: null as string | null, realCurrency: "CZK" };
+    const share = (shipmentId: string, est: string | null, real: string | null = null, currency = "CZK"): CarriedShare => ({ lineId: "l", shipmentId, est, estCurrency: currency, real, realCurrency: currency });
+    const billed = (carried: CarriedShare[], ...ids: string[]) => ({ carried, billed: new Set([...ids, ...carried.map((c) => c.shipmentId)]) });
+    const [a, b, c] = houses as [SplitHouse, SplitHouse, SplitHouse];
+
+    it("keeps the billed one's part and splits the rest over the others when a third shipment comes", () => {
+      expect(shareLine(line, [a, b, c], billed([share("a", "2000.00")]))).toEqual({
+        shares: [{ shipmentId: "b", est: "1000.00", real: null }, { shipmentId: "c", est: "1000.00", real: null }], onNobody: 0, over: 0, currency: "CZK",
+      });
+      // Left or still on it, the others get the same.
+      expect(splitLine(line, [b, c], billed([share("a", "2000.00")]))).toEqual(splitLine(line, [a, b, c], billed([share("a", "2000.00")])));
+    });
+
+    it("moves no cent on the others by billing one of them", () => {
+      const three = [a, b, c].map((h, i) => ({ ...h, freightTon: [1.337, 2.114, 0.871][i]! }));
+      for (const splitMethod of ["wm", "shipment"] as const) {
+        for (const estAmount of ["100.00", "0.05", "-333.34", "7777.77"]) {
+          const before = splitLine({ ...line, splitMethod, estAmount }, three);
+          for (const one of before) {
+            expect(splitLine({ ...line, splitMethod, estAmount }, three, billed([share(one.shipmentId, one.est)]))).toEqual(before.filter((s) => s.shipmentId !== one.shipmentId));
+          }
+        }
+      }
+    });
+
+    it("gives a line added after the billing to the others, and says so when there are none", () => {
+      expect(splitLine(line, [a, b], billed([], "a"))).toEqual([{ shipmentId: "b", est: "4000.00", real: null }]);
+      expect(shareLine(line, [a, b], billed([], "a", "b"))).toMatchObject({ shares: [], onNobody: 400000 });
+      // By W/M the one not billed has none: nobody is left either.
+      expect(shareLine({ ...line, splitMethod: "wm" }, [a, c], billed([], "a"))).toMatchObject({ onNobody: 400000 });
+    });
+
+    it("says what is on nobody when a line all of them are billed for is raised, and what is over when it is lowered", () => {
+      const both = billed([share("a", "2000.00"), share("b", "2000.00")]);
+      expect(shareLine(line, [a, b], both)).toMatchObject({ shares: [], onNobody: 0, over: 0 });
+      expect(shareLine({ ...line, estAmount: "5000.00" }, [a, b], both)).toMatchObject({ onNobody: 100000, over: 0 });
+      expect(shareLine({ ...line, estAmount: "3500.00" }, [a, b], both)).toMatchObject({ onNobody: 0, over: 50000 });
+      // The estimate billed, the real cost come since: what counts is the real one.
+      expect(shareLine({ ...line, realAmount: "4600.00" }, [a, b], both)).toMatchObject({ onNobody: 60000, over: 0 });
+      const lowered = shareLine({ ...line, estAmount: "50.00" }, [a, b, c], billed([share("a", "33.34"), share("b", "33.33")]));
+      expect(lowered).toMatchObject({ shares: [{ shipmentId: "c", est: "0.00" }], over: 1667, onNobody: 0 });
+      expect(shareLine({ ...line, estAmount: "-3000.00" }, [a, b], billed([share("a", "-2000.00"), share("b", "-2000.00")]))).toMatchObject({ onNobody: 0, over: 100000 });
+    });
+
+    it("comes to the line whatever is billed: shipments taken out, by W/M or each, estimate and real", () => {
+      for (const splitMethod of ["wm", "shipment"] as const) {
+        for (const excludedShipmentIds of [[], ["a"], ["c"]]) {
+          for (const carriedByA of [0, 12.34, 2500]) {
+            const split = shareLine({ ...line, splitMethod, excludedShipmentIds, realAmount: "4321.09" }, houses, billed([share("a", "10.00", carriedByA.toFixed(2))]));
+            expect(split.shares.reduce((sum, s) => sum + Number(s.real), 0) + carriedByA).toBeCloseTo(4321.09, 6);
+            expect(split.onNobody + split.over).toBe(0);
+          }
+        }
+      }
+    });
+
+    it("takes a part of the real cost in another currency off by its part of the estimate", () => {
+      const eur = { ...line, estAmount: "100.00", estCurrency: "EUR", realAmount: "2500.00" };
+      expect(splitLine(eur, [a, b], billed([share("a", "50.00", null, "EUR")]))).toEqual([{ shipmentId: "b", est: "50.00", real: "1250.00" }]);
+      // With no estimate to measure it by, nothing is taken off.
+      expect(splitLine({ ...eur, estAmount: null }, [b], billed([share("a", "50.00", null, "EUR")]))[0]!.real).toBe("2500.00");
+    });
+
+    it("counts a carried real cost while the line's own was taken off again", () => {
+      expect(shareLine({ ...line, estAmount: "100.00" }, [a, b], billed([share("a", "50.00", "60.00")]))).toMatchObject({ shares: [{ shipmentId: "b", est: "40.00" }], over: 0 });
+    });
+
+    it("leaves the others their part when the billed one has its cost from its quote or from Trucking", () => {
+      const quote = { ...billed([], "a"), covered: (id: string) => ({ est: id === "a", real: false }) };
+      expect(splitLine(line, [a, b], quote)).toEqual([{ shipmentId: "b", est: "2000.00", real: null }]);
+      // Its real part is not on it: the real cost goes to the other.
+      expect(splitLine({ ...line, realAmount: "3000.00" }, [a, b], quote)).toEqual([{ shipmentId: "b", est: "2000.00", real: "3000.00" }]);
+      const trucking = { ...billed([], "a"), covered: (id: string) => ({ est: id === "a", real: id === "a" }) };
+      expect(shareLine({ ...line, realAmount: "3000.00" }, [a, b], trucking)).toMatchObject({ shares: [{ shipmentId: "b", est: "2000.00", real: "1500.00" }], onNobody: 0 });
+    });
   });
 
   it("splits nothing when there is nothing to split by", () => {
@@ -130,6 +243,15 @@ describe("demurrage sold on at cost", () => {
     const same = planSoldAtCost([current()], [wanted()], new Set());
     expect(soldAtCostInSync(same)).toBe(true);
     expect(same.onInvoices).toBe(0);
+  });
+
+  it("has no row for a share of 0.00, and takes one away that was there", () => {
+    const zero = wanted({ realAmount: "0.00" });
+    expect(planSoldAtCost([], [zero], new Set()).add).toEqual([]);
+    expect(planSoldAtCost([current()], [zero], new Set())).toEqual({ add: [], change: [], remove: ["s1"], onInvoices: 0 });
+    expect(planSoldAtCost([current()], [zero], new Set(["s1"]))).toEqual({ add: [], change: [], remove: [], onInvoices: 1 });
+    // One with a number of its own is someone's price: it stays.
+    expect(soldAtCostInSync(planSoldAtCost([current({ amount: "150.00", amountOverrideCost: "120.00" })], [zero], new Set()))).toBe(true);
   });
 
   it("changes a row whose amount, currency or description moved", () => {

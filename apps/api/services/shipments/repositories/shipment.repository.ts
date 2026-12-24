@@ -493,6 +493,8 @@ export interface ShipmentListFilters {
   invoicing?: string;
   /** With invoicing "all" / "billing": the jobs with an open invoice and a charge on no invoice, named by the service (from invoicing). */
   lateChargeIds?: readonly string[];
+  /** With invoicing "all" / "billing": the jobs whose only invoices are credited or cancelled, with a charge to bill again (from invoicing). */
+  creditedJobIds?: readonly string[];
   search?: string;
   /** The grid columns (their keys) the search looks in; without them, SEARCHED_TEXT. */
   searchColumns?: string[];
@@ -508,34 +510,44 @@ export interface ShipmentListFilters {
 // A job reaches the Invoicing page once operations release it (Billing), once it is invoiced, once its tax date
 // has passed (Unbilled arrivals) - or, whatever its status, once it has an open invoice and a charge on no invoice
 // (User Council B4, owner's answer Q9: issuing before Billing is allowed, so such a job may never have been
-// released; the service names these jobs, from invoicing, as lateChargeIds).
+// released; the service names these jobs, from invoicing, as lateChargeIds) - or its invoice was credited or
+// cancelled and its charges wait to be billed again (creditedJobIds): such a job may never have been Billing either.
+// "Billed" on a job that reads Not Invoiced - set by hand before that was refused, or put back to Not Invoiced by a
+// manager - is still to bill: every released status that starts with "bill" is taken in, so together with the unbilled
+// arrivals (the ones that don't) no job past its tax date is in no list.
 type InvoicingFilterId = "all" | "billing" | "not-invoiced" | "invoiced" | "unbilled-arrivals";
-const BILLING_STATUS = sql`${shipmentTable.status} IN ('Billing [IMP]', 'Billing [EXP]', 'Billing [DOM]')`;
+const RELEASED_STATUS = sql`${shipmentTable.status} ILIKE 'bill%'`;
 const INVOICED = sql`${shipmentTable.invoicingStatus} = 'Invoiced'`;
-// The date a job is taxed by has passed: ATA, ATD by direction, or the delivery of a job dated by it.
+// The date a job is taxed by has come: ATA, ATD by direction, or the delivery of a job dated by it - a day still to
+// come, typed ahead, is not it yet.
 // Operations hasn't released it yet, so the page's other views don't show it.
 const IS_DELIVERY_DATED = sql`(lower(${shipmentTable.tradeDirection}) = 'domestic' OR lower(${shipmentTable.department}) = ${ROAD_DEPARTMENT.toLowerCase()})`;
 const TAX_DATE_REACHED = sql`CASE
-  WHEN ${IS_DELIVERY_DATED} THEN ${shipmentTable.actualDeliveryDate} IS NOT NULL
-  WHEN lower(${shipmentTable.tradeDirection}) = 'export' THEN ${shipmentTable.actualDeparture} IS NOT NULL
-  ELSE ${shipmentTable.actualArrival} IS NOT NULL END`;
+  WHEN ${IS_DELIVERY_DATED} THEN ${shipmentTable.actualDeliveryDate} <= ${TODAY}
+  WHEN lower(${shipmentTable.tradeDirection}) = 'export' THEN ${shipmentTable.actualDeparture} <= ${TODAY}
+  ELSE ${shipmentTable.actualArrival} <= ${TODAY} END`;
 const UNBILLED_ARRIVAL = sql`${TAX_DATE_REACHED} AND ${shipmentTable.status} NOT ILIKE 'bill%' AND ${ACTIVE}`;
 
 /**
- * The Invoicing page's lists. "To bill": released (Billing) and not invoiced yet, and every job with a charge added
- * after its invoice (`lateChargeIds`, Q9). "All" (owner's decision, a434fd85): released for billing or invoiced,
+ * The Invoicing page's lists. "To bill": released (Billing, or Billed without being Invoiced) and not invoiced yet,
+ * every job with a charge added after its invoice (`lateChargeIds`, Q9), and every job whose invoice was credited or
+ * cancelled and whose charges wait to be billed again (`creditedJobIds`; a cancelled job is not one). "All" (owner's decision, a434fd85): released for billing or invoiced,
  * cancelled ones left out - now with To bill's late-charge jobs too (Q9). The unbilled arrivals are not released, so
  * they stay their own tab and are not in All. With no late-charge jobs named, none is added - never everything.
  */
-export function invoicingPredicate(filter: string, lateChargeIds?: readonly string[]): SQL | undefined {
+export function invoicingPredicate(filter: string, lateChargeIds?: readonly string[], creditedJobIds?: readonly string[]): SQL | undefined {
   const lateCharge = lateChargeIds?.length ? inArray(shipmentTable.id, [...lateChargeIds]) : sql`false`;
-  const toBill = sql`((${BILLING_STATUS} AND ${shipmentTable.invoicingStatus} IS DISTINCT FROM 'Invoiced') OR ${lateCharge})`;
+  const notInvoiced = sql`${shipmentTable.invoicingStatus} IS DISTINCT FROM 'Invoiced'`;
+  const waiting = creditedJobIds?.length
+    ? sql`((${RELEASED_STATUS} OR (${inArray(shipmentTable.id, [...creditedJobIds])} AND ${NOT_CANCELLED})) AND ${notInvoiced})`
+    : sql`(${RELEASED_STATUS} AND ${notInvoiced})`;
+  const toBill = sql`(${waiting} OR ${lateCharge})`;
   const predicates: Record<InvoicingFilterId, SQL> = {
     // A late-charge job is in All whatever its status, a cancelled one too (mock council S5-1 / X-2, answer R10: in
     // To bill and All, marked Cancelled - a cancellation fee or a prepayment is still open), so To bill stays a part
     // of All and the two counts agree. Wrapped whole, as To bill is: listFiltered joins it with and(), and a bare OR
     // would let a late-charge job past the company, deleted and other filters (system-21 mock council review).
-    all: sql`((((${BILLING_STATUS} AND ${shipmentTable.invoicingStatus} IS DISTINCT FROM 'Invoiced') OR ${INVOICED}) AND ${NOT_CANCELLED}) OR ${lateCharge})`,
+    all: sql`(((${waiting} OR ${INVOICED}) AND ${NOT_CANCELLED}) OR ${lateCharge})`,
     billing: toBill,
     "not-invoiced": sql`${shipmentTable.invoicingStatus} IS DISTINCT FROM 'Invoiced' AND ${NOT_CANCELLED}`,
     invoiced: INVOICED,
@@ -1089,6 +1101,10 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
         estimatedDeparture: shipmentTable.estimatedDeparture,
         actualArrival: shipmentTable.actualArrival,
         actualDeparture: shipmentTable.actualDeparture,
+        // What a Domestic or Road Department job's rates go by.
+        department: shipmentTable.department,
+        plannedDeliveryDate: shipmentTable.plannedDeliveryDate,
+        actualDeliveryDate: shipmentTable.actualDeliveryDate,
       })
       .from(shipmentTable)
       .where(and(eq(shipmentTable.companyId, companyId), isNotNull(shipmentTable.customerId), isNull(shipmentTable.deletedAt), NOT_CANCELLED));
@@ -1199,7 +1215,7 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       if (predicate) clauses.push(predicate);
     }
     if (f.invoicing) {
-      const predicate = invoicingPredicate(f.invoicing, f.lateChargeIds);
+      const predicate = invoicingPredicate(f.invoicing, f.lateChargeIds, f.creditedJobIds);
       if (predicate) clauses.push(predicate);
     }
     // Every word typed, anywhere in these columns, without regard to diacritics or case.

@@ -38,6 +38,10 @@ export type LinkedCargo = Omit<BoxShipment, "cancelled" | "odd"> & {
   estimatedDeparture: string | null;
   actualArrival: string | null;
   actualDeparture: string | null;
+  /** A Domestic or Road Department job's rates go by its delivery. */
+  department: string;
+  plannedDeliveryDate: string | null;
+  actualDeliveryDate: string | null;
   masterJobId: string | null;
 };
 
@@ -723,6 +727,9 @@ class CoLoadingSailingRepository {
         estimatedDeparture: shipmentTable.estimatedDeparture,
         actualArrival: shipmentTable.actualArrival,
         actualDeparture: shipmentTable.actualDeparture,
+        department: shipmentTable.department,
+        plannedDeliveryDate: shipmentTable.plannedDeliveryDate,
+        actualDeliveryDate: shipmentTable.actualDeliveryDate,
         masterJobId: shipmentTable.masterJobId,
         dangerous: shipmentTable.dangerous,
         outOfGauge: shipmentTable.outOfGauge,

@@ -12,7 +12,8 @@ describe("settingsProblem", () => {
     expect(settingsProblem(form({ reminder1Days: "" }))).toBe("Reminder 1 is sent 1 to 365 days after the due day");
     expect(settingsProblem(form({ reminder2Days: "7" }))).toBe("Reminder 2 is sent after reminder 1, at most 365 days after the due day");
     expect(settingsProblem(form({ reminder2Days: "366" }))).toBe("Reminder 2 is sent after reminder 1, at most 365 days after the due day");
-    expect(settingsProblem(form({ replyTo: "finance" }))).toBe("The reply-to address must be an e-mail (or left empty)");
+    expect(settingsProblem(form({ replyTo: "finance" }))).toBe("The reply-to address must be one e-mail address (or left empty)");
+    expect(settingsProblem(form({ replyTo: "finance@example.com," }))).toBe("The reply-to address must be one e-mail address (or left empty)");
   });
 });
 

@@ -571,7 +571,7 @@ export function notInvoicedSignals(
   today: string,
 ): MoneySignal[] {
   const amounts = amountsText(money.notYetInvoiced ?? []);
-  if (!isUnbilledArrival(job) || !amounts) return [];
+  if (!isUnbilledArrival(job, today) || !amounts) return [];
   const taxDay = dayOfStamp(unbilledTaxDate(job));
   const text = `Not invoiced · ${amounts}`;
   return [taxDay && daysBetween(taxDay, today) >= TAX_DATE_LATE_DAYS ? urgent(MONEY_RANK.notInvoicedLate, "not_invoiced", text) : attention(MONEY_RANK.notInvoiced, "not_invoiced", text)];

@@ -23,6 +23,7 @@ const users = vi.hoisted(() => ({
   updateInCompany: vi.fn(),
   create: vi.fn(),
   listByIdsInCompany: vi.fn(),
+  listEverByIdsInCompany: vi.fn(),
   listLiveSuperadminsByIds: vi.fn(async (_ids: string[]): Promise<{ id: string; displayName: string; email: string; role: string; companyId: string }[]> => []),
 }));
 vi.mock("../repositories/user.repository", () => ({ userRepository: users }));
@@ -241,6 +242,15 @@ describe("looking users up for a stamp of who did something", () => {
     ]);
     // Only the ids not found in the company are looked for among the superadmins.
     expect(users.listLiveSuperadminsByIds).toHaveBeenLastCalledWith([ROOT]);
+  });
+
+  it("names a user who left the company only for a record of who did something, and only in that company", async () => {
+    users.listByIdsInCompany.mockResolvedValue([]);
+    users.listEverByIdsInCompany.mockImplementation(async (ids: string[], companyId: string) => (byCompany[companyId] ?? []).filter((u) => ids.includes(u.id)));
+    await expect(authService.actorRefs(TENANT, [JANA])).resolves.toEqual([]);
+    expect(users.listEverByIdsInCompany).not.toHaveBeenCalled();
+    await expect(authService.actorRefs(TENANT, [JANA], true)).resolves.toEqual([{ id: JANA, name: "jana@tenant.cz", email: "jana@tenant.cz", role: "user" }]);
+    expect(users.listEverByIdsInCompany).toHaveBeenLastCalledWith([JANA], TENANT);
   });
 });
 

@@ -143,7 +143,7 @@ describe("the estimates of a set of jobs still waiting for an invoice (expectedL
     const [job, other] = [randomUUID(), randomUUID()];
     const waiting = await costLine(a, job, { estAmount: "250.00", estQty: "2.00", estCurrency: "EUR" });
     await costLine(a, job, { estAmount: "0.00" }); // no value
-    await costLine(a, job, { estAmount: "80.00", realAmount: "85.00" }); // the real cost is in
+    const unnumbered = await costLine(a, job, { estAmount: "80.00", realAmount: "85.00" }); // the real cost is in, its invoice number is not
     await costLine(a, job, { estAmount: "80.00", invoiceNumber: "FV-7" }); // an invoice number is typed
     await costLine(a, job, { estAmount: "80.00", sourceMasterJobRef: `master:${randomUUID()}:${randomUUID()}` }); // a master job's share
     // Trucking's haulier row waits for its haulier invoice like any other (Owl Council 3, F1 · M6); once the real cost is in, it does not.
@@ -153,10 +153,10 @@ describe("the estimates of a set of jobs still waiting for an invoice (expectedL
     const elsewhere = await costLine(a, other, { estAmount: "40.00" });
 
     expect((await repo.expectedLinesOfShipments(a, [job])).map((l) => l.id).sort()).toEqual([waiting.id, trucking.id].sort());
-    // The same lines as the Expected tab reads for the whole company.
+    expect((await repo.expectedLinesOfShipments(a, [job, other])).map((l) => l.id).sort()).toEqual([waiting.id, trucking.id, elsewhere.id].sort());
+    // The Expected tab lists the same lines, and the real cost whose invoice number is missing (Finance mock test, fault 106).
     const all = (await repo.expectedLines(a, 1000)).map((l) => l.id).sort();
-    expect((await repo.expectedLinesOfShipments(a, [job, other])).map((l) => l.id).sort()).toEqual(all);
-    expect(all).toEqual([waiting.id, trucking.id, elsewhere.id].sort());
+    expect(all).toEqual([waiting.id, trucking.id, elsewhere.id, unnumbered.id].sort());
     // Another company sees none of them.
     expect(await repo.expectedLinesOfShipments(randomUUID(), [job, other])).toEqual([]);
   });
@@ -271,7 +271,7 @@ describe("a selling line written after invoicing", () => {
       const invoiceId = (await invoiceRepository.latestOpenInvoiceId(job, a, tx))!;
       await invoiceFollowupOutboxRepository.enqueue(tx, followupsOfSellingChange({ companyId: a, shipmentId: job, invoiceId, change: "added", charge: "Container Storage 300.00 EUR" }, ACTOR));
     });
-    expect(seen).toEqual([[null, row.id]]);
+    expect(seen).toEqual([[null, row!.id]]);
     expect((await outboxOf(a)).map((r) => [r.kind, r.invoiceId, r.shipmentId, r.payload, r.status])).toEqual([
       ["status_after_credit", invoice.id, job, { shipmentId: job, charge: "Container Storage 300.00 EUR" }, "pending"],
     ]);
@@ -370,6 +370,28 @@ describe("the jobs with a charge added after their invoice (lateChargeShipmentId
     expect(await invoiceRepository.lateChargeShipmentIds(b, 100)).toEqual([theirs]);
     // Read only.
     expect(await snapshot(a)).toBe(before);
+  });
+});
+
+describe("the jobs to bill again after a credit note (creditedJobIds)", () => {
+  it("is every job whose invoices are all credited or cancelled and that has a charge above nothing", async () => {
+    const [a, b] = [randomUUID(), randomUUID()];
+    const [credited, reissued, neverInvoiced, nothingLeft, roundsToNothing, theirs] = Array.from({ length: 6 }, () => randomUUID()) as [string, string, string, string, string, string];
+    await sellLine(a, credited);
+    await customerInvoice(a, credited, { status: "credited" });
+    // Billed again already.
+    await sellLine(a, reissued);
+    await customerInvoice(a, reissued, { status: "credited" });
+    await customerInvoice(a, reissued);
+    await sellLine(a, neverInvoiced);
+    await sellLine(a, nothingLeft, { deletedAt: new Date() });
+    await customerInvoice(a, nothingLeft, { status: "credited" });
+    await sellLine(a, roundsToNothing, { amount: "0.01", qty: "0.01" });
+    await customerInvoice(a, roundsToNothing, { status: "credited" });
+    await sellLine(b, theirs);
+    await customerInvoice(b, theirs, { status: "credited" });
+    expect(await invoiceRepository.creditedJobIds(a, 100)).toEqual([credited]);
+    expect(await invoiceRepository.creditedJobIds(b, 100)).toEqual([theirs]);
   });
 });
 

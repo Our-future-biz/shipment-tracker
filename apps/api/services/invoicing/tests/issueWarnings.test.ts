@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customerIssueWarnings, customerReferenceHint, dutyVatWarning } from "../lib/issueWarnings";
+import { currencyWarning, customerIssueWarnings, customerReferenceHint, dutyVatWarning, handVatWarning, termsWarning } from "../lib/issueWarnings";
 import { askedAtText, waitingRequestProblem } from "../lib/waitingRequest";
 
 // User council B6: what the issue dialog warns of about the customer, never a block.
@@ -94,5 +94,31 @@ describe("dutyVatWarning", () => {
 
   it("does not take a word that only contains duty or clo for a duty line", () => {
     expect(dutyVatWarning("us", [{ category: "", description: "Closing fee" }, { category: "", description: "Dutyfree handling" }])).toMatch(/no duty or VAT line/);
+  });
+});
+
+describe("handVatWarning", () => {
+  const cz = { country: "CZ", dic: "CZ1" };
+  const line = (chosen: string | null) => [{ description: "Freight", chosen }];
+
+  it("names a rate set by hand that the customer or the job no longer fits", () => {
+    expect(handVatWarning(line("RC"), { tradeDirection: "Domestic", vatPayer: true, customer: cz })).toMatch(/^VAT rate set by hand on "Freight"/);
+    expect(handVatWarning(line("Z69"), { tradeDirection: "Domestic", vatPayer: true, customer: cz })).not.toBeNull();
+  });
+
+  it("says nothing of a default, a domestic charge of an import job, a disbursement, or for a company that pays no VAT", () => {
+    const job = { tradeDirection: "Import", vatPayer: true, customer: cz };
+    for (const code of [null, "Z69", "S21", "OUT"]) expect(handVatWarning(line(code), job), String(code)).toBeNull();
+    expect(handVatWarning(line("RC"), { ...job, vatPayer: false })).toBeNull();
+  });
+});
+
+describe("termsWarning and currencyWarning", () => {
+  it("speak only of terms that are no number of days, and of a currency the customer does not have", () => {
+    for (const terms of [null, "", "30 days", "PREPAYMENT"]) expect(termsWarning(terms, 14)).toBeNull();
+    expect(termsWarning("30 days EOM", 14)).toMatch(/our default, 14 days$/);
+    expect(currencyWarning("EUR", { currency: "CZK", secondaryCurrencies: ["EUR"] })).toBeNull();
+    expect(currencyWarning("USD", { currency: "CZK", secondaryCurrencies: ["EUR"] })).toBe("USD is not a currency of this customer (CZK, EUR in the Customer Database)");
+    expect(currencyWarning("USD", null)).toBeNull();
   });
 });

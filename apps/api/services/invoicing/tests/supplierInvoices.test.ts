@@ -4,6 +4,8 @@ import {
   baseNumberKey,
   bookedWhere,
   claimsOf,
+  creditNoteProblem,
+  detailMarksOf,
   daysOverdue,
   dueDayOf,
   hasNoAmount,
@@ -13,6 +15,10 @@ import {
   joinsCreditNote,
   payableAmounts,
   recordNumberKey,
+  recordSupplierKey,
+  sameNumberOf,
+  staysWithSupplier,
+  vatStopOf,
   sameInvoiceLines,
   isCzechVatPayer,
   lineAmount,
@@ -100,8 +106,16 @@ describe("payableAmounts (what the supplier is paid)", () => {
     for (const totalGross of ["242.00", "-242.00"]) {
       expect(payableAmounts(doc({ kind: "credit_note", totalGross }), [{ currency: "EUR", amount: -200 }])).toEqual([{ currency: "EUR", amount: -242, withVat: true }]);
     }
-    // An invoice and its credit once kept as one record: its total is not a credit's.
-    expect(payableAmounts(doc({ kind: "credit_note" }), [{ currency: "EUR", amount: 800 }])).toEqual([{ currency: "EUR", amount: 800, withVat: false }]);
+    // Its lines typed without their minus are no money to pay (faults 117, 129).
+    expect(payableAmounts(doc({ kind: "credit_note" }), [{ currency: "EUR", amount: 800 }])).toEqual([{ currency: "EUR", amount: -1210, withVat: true }]);
+    expect(payableAmounts(doc({ kind: "credit_note", totalNet: null, totalGross: null }), [{ currency: "EUR", amount: 800 }])).toEqual([{ currency: "EUR", amount: -800, withVat: false }]);
+  });
+
+  it("never compares the total with lines of another currency as numbers (fault 116)", () => {
+    const czk = [{ currency: "CZK", amount: 12500 }];
+    const eur = doc({ totalNet: "500.00", vatAmount: "0.00", totalGross: "500.00" });
+    expect(payableAmounts(eur, czk)).toEqual([{ currency: "EUR", amount: 500, withVat: true }]);
+    expect(linesAboveTotal(eur, czk)).toBe(false);
   });
 });
 
@@ -304,15 +318,89 @@ describe("marksOf", () => {
   });
 
   it("marks the same number from another supplier, and every mark at once in a stable order", () => {
-    expect(marksOf(linked, facts(), true, now)).toEqual(["same_number_other_supplier"]);
+    expect(marksOf(linked, facts(), "other", now)).toEqual(["same_number_other_supplier"]);
     expect(
       marksOf(
         linked,
         facts({ vatUnreliable: true, bankAccountPublished: false, bankAccountsChangedAt: "2026-11-16T00:00:00Z", approvalStatus: "pending", rating: 1, paymentDays: null }),
-        true,
+        "other",
         now,
       ),
     ).toEqual(["vat_unreliable", "account_not_published", "bank_changed", "supplier_pending", "low_rating", "no_terms", "same_number_other_supplier"]);
+  });
+});
+
+describe("the supplier of a line (faults 158, 161)", () => {
+  const typed = (vendor: string, ownerId = "job-1") => ({ supplierCustomerId: null, haulierId: null, vendor, ownerId });
+
+  it("is told by its job when nobody is named: two jobs' lines are not one invoice", () => {
+    expect(supplierKeyOf(typed("", "job-1"))).not.toBe(supplierKeyOf(typed(" ", "job-2")));
+    expect(supplierKeyOf(typed("MSC", "job-1"))).toBe(supplierKeyOf(typed("msc", "job-2")));
+    // One kept from before stays as it is.
+    expect(staysWithSupplier({ supplierKey: "n:", vendor: "" }, typed(""))).toBe(true);
+  });
+
+  it("is another company under another legal form, the same one with none or the form spelt otherwise", () => {
+    const held = (key: string) => (key === "n:jerab" ? "Jeřáb s.r.o." : undefined);
+    expect(recordSupplierKey(typed("Jeřáb spol. s r.o."), held)).toBe("n:jerab");
+    expect(recordSupplierKey(typed("JERAB"), held)).toBe("n:jerab");
+    expect(recordSupplierKey(typed("Jeřáb a.s."), held)).toBe("n:jerab~as");
+    expect(recordSupplierKey(typed("Jeřáb a.s."), () => undefined)).toBe("n:jerab");
+    expect(staysWithSupplier({ supplierKey: "n:jerab", vendor: "Jeřáb s.r.o." }, typed("Jeřáb a.s."))).toBe(false);
+    expect(staysWithSupplier({ supplierKey: "n:jerab~as", vendor: "Jeřáb a.s." }, typed("Jerab, a. s."))).toBe(true);
+  });
+});
+
+describe("a number used twice (faults 107, 160)", () => {
+  const linked = { id: "a", supplierKey: "c:1", vendor: "Rejdař" };
+
+  it("tells one supplier typed and linked from two suppliers", () => {
+    expect(sameNumberOf(linked, "Rejdař GmbH", [linked, { id: "b", supplierKey: "n:rejdar", vendor: "rejdar gmbh" }])).toBe("typed");
+    expect(sameNumberOf({ id: "b", supplierKey: "n:rejdar", vendor: "Rejdar" }, "", [linked])).toBe("typed");
+    expect(sameNumberOf(linked, "Rejdař GmbH", [{ id: "b", supplierKey: "c:2", vendor: "Jiný" }])).toBe("other");
+    expect(sameNumberOf(linked, "", [linked])).toBe(false);
+  });
+});
+
+describe("what the document's own details say (faults 129, 147, 159)", () => {
+  const doc = { kind: "invoice", issueDate: null, dueDate: null, currency: "EUR", totalNet: null, vatAmount: null, totalGross: null } as Parameters<typeof detailMarksOf>[0];
+  const marks = (over: Partial<typeof doc>, amount = 100) => detailMarksOf({ ...doc, ...over }, [{ currency: "EUR", amount }], "2026-11-17");
+
+  it("marks slips in its days and its totals", () => {
+    expect(marks({ issueDate: "2026-11-17", dueDate: "2026-11-17" })).toEqual([]);
+    expect(marks({ issueDate: "2026-11-18", dueDate: "2026-11-10" })).toEqual(["due_before_issue", "issue_in_future"]);
+    expect(marks({ totalNet: "1000", vatAmount: "210", totalGross: "1300" })).toEqual(["totals_differ"]);
+    expect(marks({ totalNet: "1000", vatAmount: "210", totalGross: "1210.4" })).toEqual([]);
+    expect(marks({ kind: "credit_note", totalNet: "1000", vatAmount: "210", totalGross: "-1210" }, -1000)).toEqual([]);
+  });
+
+  it("stops a credit note whose lines add to the cost", () => {
+    expect(marks({ kind: "credit_note" })).toEqual(["credit_adds_cost"]);
+    expect(creditNoteProblem("credit_note", [{ amount: 5 }])).toMatch(/with a minus/);
+    expect(creditNoteProblem("credit_note", [{ amount: -5 }])).toBeNull();
+    expect(creditNoteProblem("invoice", [{ amount: 5 }])).toBeNull();
+  });
+});
+
+describe("the VAT stop, for the approval and the payment (owner's decision, 23 Dec 2026)", () => {
+  it("is a Czech VAT payer's only", () => {
+    expect(vatStopOf(facts())).toBe("");
+    expect(vatStopOf(null)).toBe("");
+    expect(vatStopOf(facts({ dic: "DE123456789", vatUnreliable: true }))).toBe("");
+    // An account that is not in the register stops the payment as well (owner's decision, 24 Dec 2026); one never checked does not.
+    const account = vatStopOf(facts({ bankAccountPublished: false }));
+    expect(account).toMatch(/not published in the VAT register/);
+    expect(paymentProblem({ status: "approved", paidOn: null, day: "2026-11-20", today: "2026-11-20", bookedOn: null, openClaim: false, vatStop: account })).toBe(account);
+    expect(vatStopOf(facts({ bankAccountPublished: false, vatCheckedAt: null }))).toBe("");
+    const why = vatStopOf(facts({ vatUnreliable: true }));
+    expect(why).toMatch(/unreliable VAT payer/);
+    expect(paymentProblem({ status: "approved", paidOn: null, day: "2026-11-20", today: "2026-11-20", bookedOn: null, openClaim: false, vatStop: why })).toBe(why);
+  });
+
+  it("and the terms are not called missing when the facts could not be read", () => {
+    const invoice = { supplierCustomerId: SUPPLIER, haulierId: null, dueDate: null, kind: "invoice" };
+    expect(marksOf(invoice, null, false, new Date(), false)).toEqual([]);
+    expect(marksOf(invoice, null, false, new Date())).toEqual(["no_terms"]);
   });
 });
 
@@ -387,6 +475,8 @@ describe("missingAmountProblem", () => {
       "The real cost of CZ00000028 · THC is not in yet: fill it in on the job's buying line before this invoice is approved or paid",
     );
     expect(missingAmountProblem([line(1450), line(null, { description: " " }), line(null, { jobNumber: "MCZ00000003" })])).toMatch(/^The real cost of CZ00000028 · THC Origin and 1 more line is not in yet/);
+    // A line with no words is named by its charge, not by the charge's code (fault 139).
+    expect(missingAmountProblem([line(1), line(null, { description: "", category: "fcl_documentation" })])).toMatch(/Bill of lading/);
     expect(missingAmountProblem([line(1), line(null), line(null), line(null)])).toMatch(/and 2 more lines is not in yet/);
     expect(missingAmountProblem([line(1450), line(null, { jobNumber: "", description: "", category: "" })])).toMatch(/^The real cost of one of its lines/);
   });
@@ -417,6 +507,21 @@ describe("claimsOf / holdsPayment", () => {
   it("matches a claim typed before it could be tied by its number, on a job of the invoice", () => {
     const typed = claim({ id: "c2", invoiceNumber: " fv 2026-0417" });
     expect(claimsOf(invoice, [typed])).toEqual([typed]);
+    // However it is punctuated (N1): the claim holds the payment, as its page says.
+    expect(claimsOf(invoice, [claim({ invoiceNumber: "fv 2026/0417" }), claim({ invoiceNumber: "FV20260417" }), claim({ invoiceNumber: "FV-2026-0418" })])).toHaveLength(2);
+  });
+
+  it("matches a claim by a number the invoice had before it was corrected (fault 154)", () => {
+    const typed = claim({ id: "c3", invoiceNumber: "SH 3A" });
+    expect(claimsOf(invoice, [typed])).toEqual([]);
+    expect(claimsOf({ ...invoice, earlierNumbers: [{ number: "sh-3a", until: "2026-12-10T10:00:00.000Z" }, { number: "", until: "2026-12-10T10:00:00.000Z" }] }, [typed, claim({ invoiceNumber: "" }), claim({ invoiceNumber: "SH-3A", shipmentId: SHIP_B })])).toEqual([typed]);
+  });
+
+  it("leaves a claim raised after the correction to the invoice that has that number now", () => {
+    const earlierNumbers = [{ number: "SH-3A", until: "2026-12-10T10:00:00.000Z" }];
+    const before = claim({ id: "c4", invoiceNumber: "SH-3A", createdAt: "2026-12-10T09:00:00.000Z" });
+    const after = claim({ id: "c5", invoiceNumber: "SH-3A", createdAt: "2026-12-10T11:00:00.000Z" });
+    expect(claimsOf({ ...invoice, earlierNumbers }, [before, after])).toEqual([before]);
   });
 
   it("leaves out a claim of another number, on another job, or tied to another invoice", () => {

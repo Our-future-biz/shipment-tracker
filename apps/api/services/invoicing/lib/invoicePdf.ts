@@ -1,8 +1,9 @@
-import { PDFDocument, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
+import { PDFDocument, degrees, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import QRCode from "qrcode";
 import type { CustomerSnapshot, ShipmentSnapshot, SupplierSnapshot, VatSummarySnapshot } from "../schemas/invoice.schema";
 import { VAT_CODE_INFO, isVatCode, legalTextOf } from "./invoiceCalc";
+import { embedLogo } from "./invoiceLogo";
 
 /**
  * The customer-facing PDF of an issued invoice or credit note: bilingual (Czech / English),
@@ -13,9 +14,11 @@ import { VAT_CODE_INFO, isVatCode, legalTextOf } from "./invoiceCalc";
 
 /**
  * Bump when the layout changes; stored with every PDF. 3: a credit note says whether it refunds or lowers what is due
- * (B15). 4: part refund, part reduction states both (mock council S8-4).
+ * (B15). 4: part refund, part reduction states both (mock council S8-4). 5: rates of small currencies in full, long
+ * amounts and labels fit their columns, the whole footer note, no tax document of a company that pays no VAT, small
+ * JPEG logos.
  */
-export const PDF_TEMPLATE_VERSION = "4";
+export const PDF_TEMPLATE_VERSION = "5";
 
 export interface InvoicePdfLine {
   description: string;
@@ -29,6 +32,8 @@ export interface InvoicePdfLine {
 
 export interface InvoiceForPdf {
   kind: string;
+  /** Cancelled on its issue day: the copy says so across every page and asks for no payment. */
+  cancelled?: boolean;
   number: string;
   issueDate: string;
   duzp: string;
@@ -98,10 +103,14 @@ export function yourReference(s: Pick<ShipmentSnapshot, "personalReference" | "c
   return s.customerReference.trim();
 }
 
-/** Exchange rate with 3 decimals: 25.12345 -> "25.123" */
+/**
+ * Exchange rate with 3 decimals: 25.12345 -> "25.123"; below 1 (JPY, HUF) with up to 6, as three would not give the
+ * CZK amounts printed beside it: 0.14135 -> "0.14135", 0.0641 -> "0.0641".
+ */
 export function docRate(v: string | number): string {
   const n = typeof v === "number" ? v : Number(v);
-  return (Number.isFinite(n) ? n : 0).toFixed(3);
+  if (!Number.isFinite(n)) return "0.000";
+  return Math.abs(n) >= 1 || n === 0 ? n.toFixed(3) : n.toFixed(6).replace(/(\.\d{3}\d*?)0+$/, "$1");
 }
 
 /** "2026-11-07" -> "07.11.2026" (DD.MM.YYYY, as everywhere else in the app) */
@@ -167,6 +176,7 @@ const MUTED = rgb(0.4, 0.43, 0.5);
 const LINE = rgb(0.85, 0.87, 0.9);
 const ZEBRA = rgb(0.965, 0.97, 0.98);
 const ACCENT = rgb(0.25, 0.3, 0.75);
+const CANCELLED = rgb(0.8, 0.1, 0.1);
 
 const A4 = { w: 595.28, h: 841.89 };
 const M = 40; // page margin
@@ -177,6 +187,8 @@ class Writer {
   pages: PDFPage[] = [];
   page!: PDFPage;
   y = 0;
+  /** Where the content ends: above the footer, however many lines it has. */
+  bottom = M + 40;
 
   constructor(
     private doc: PDFDocument,
@@ -194,7 +206,7 @@ class Writer {
 
   /** Starts a new page when fewer than `needed` points are left above the footer. */
   ensure(needed: number) {
-    if (this.y - needed < M + 40) this.newPage();
+    if (this.y - needed < this.bottom) this.newPage();
   }
 
   text(t: string, x: number, y: number, size: number, opts: { bold?: boolean; color?: ReturnType<typeof rgb>; align?: "left" | "right" } = {}) {
@@ -202,6 +214,12 @@ class Writer {
     const clean = t.replace(/[  ]/g, " ");
     const width = font.widthOfTextAtSize(clean, size);
     this.page.drawText(clean, { x: opts.align === "right" ? x - width : x, y, size, font, color: opts.color ?? DARK });
+  }
+
+  /** The size at which the text fits `max` points: `size`, or as much smaller as it needs. */
+  fit(t: string, size: number, max: number, bold = false): number {
+    const width = (bold ? this.bold : this.regular).widthOfTextAtSize(t, size);
+    return width <= max ? size : (size * max) / width;
   }
 
   /** Splits text into lines that fit `maxWidth`. */
@@ -241,17 +259,6 @@ class Writer {
   }
 }
 
-async function embedLogo(doc: PDFDocument, dataUrl: string): Promise<PDFImage | null> {
-  const m = /^data:image\/(png|jpeg);base64,(.+)$/.exec(dataUrl);
-  if (!m) return null;
-  try {
-    const bytes = Buffer.from(m[2]!, "base64");
-    return m[1] === "png" ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
-  } catch {
-    return null; // a broken logo must never stop the invoice
-  }
-}
-
 /**
  * Address block lines of a party (empty parts left out). `seatText`: the address is the customer's
  * seat in one line ("street, postcode city"), which often already holds the city; a street kept
@@ -286,9 +293,26 @@ export async function renderInvoicePdf(inv: InvoiceForPdf, fonts: PdfFonts): Pro
   const s = inv.supplier;
   const foreign = inv.currency !== "CZK";
 
+  // ── Footer text: known first, so the content keeps clear of all of it ──
+  const footerMax = right - M - 80; // clear of the page number on the right
+  const footerText = (note: string) =>
+    [
+      [s.companyName, s.ico && `IČO ${s.ico}`, s.dic && `DIČ ${s.dic}`].filter(Boolean).join("  ·  "),
+      [s.email, s.phone, s.web].filter(Boolean).join("  ·  "),
+      note,
+    ]
+      .filter(Boolean)
+      .flatMap((f) => w.wrap(f, 7, footerMax));
+  // Printed whole; a note of many short lines runs on, not to take the page.
+  let footer = footerText(s.footerNote);
+  if (footer.length > 14) footer = footerText(s.footerNote.replace(/\s*\r?\n\s*/g, "  ·  "));
+  const footerTop = M + 15 + Math.max(0, footer.length - 3) * 9;
+  w.bottom = footerTop + 25;
+
   // ── Header: logo + document title + number ──
-  const title = isCredit ? "OPRAVNÝ DAŇOVÝ DOKLAD" : "FAKTURA – DAŇOVÝ DOKLAD";
-  const subtitle = isCredit ? "Credit note" : "Invoice – tax document";
+  // Only a VAT payer issues tax documents; anyone else's have no tax point date either.
+  const title = s.vatPayer ? (isCredit ? "OPRAVNÝ DAŇOVÝ DOKLAD" : "FAKTURA – DAŇOVÝ DOKLAD") : isCredit ? "DOBROPIS" : "FAKTURA";
+  const subtitle = isCredit ? "Credit note" : s.vatPayer ? "Invoice – tax document" : "Invoice";
   // the title block on the right; the company name on the left keeps clear of it
   const titleW = Math.max(bold.widthOfTextAtSize(title, 13), regular.widthOfTextAtSize(subtitle, 9), bold.widthOfTextAtSize(inv.number, 15));
   const nameMax = right - M - titleW - 24;
@@ -357,7 +381,7 @@ export async function renderInvoicePdf(inv: InvoiceForPdf, fonts: PdfFonts): Pro
   const bank = s.bankAccount;
   const left: [string, string][] = [
     ["Datum vystavení / Issue date", czDate(inv.issueDate)],
-    ["DUZP / Tax point date", czDate(inv.duzp)],
+    ...(s.vatPayer ? [["DUZP / Tax point date", czDate(inv.duzp)] as [string, string]] : []),
     ["Datum splatnosti / Due date", czDate(inv.dueDate)],
     ["Forma úhrady / Payment", "Převodem / Bank transfer"],
     ["Variabilní symbol / Payment ref.", variableSymbol(inv.shipment.jobNumber)],
@@ -427,22 +451,23 @@ export async function renderInvoicePdf(inv: InvoiceForPdf, fonts: PdfFonts): Pro
   // the VAT label has the room between the price and the Net header; longer ones wrap
   const vatMax = cols.vat - cols.unit - 8;
   const priceMax = cols.unit - cols.qty - 8;
+  const netMax = cols.net - cols.vat - 8;
   inv.lines.forEach((l, i) => {
     const descLines = w.wrap(l.description, 9, cols.qty - cols.desc - 70);
     const vatLabel = isVatCode(l.vatCode) ? VAT_CODE_INFO[l.vatCode].label : l.vatCode;
     const vatLines = w.wrap(vatLabel, 8, vatMax);
     const rowH = 8 + Math.max(descLines.length, vatLines.length) * 12;
-    if (w.y - rowH < M + 60) {
+    if (w.y - rowH < w.bottom + 20) {
       w.newPage();
       tableHeader();
     }
     if (i % 2 === 1) w.rect(M, w.y - rowH, right - M, rowH, ZEBRA);
     descLines.forEach((d, j) => w.text(d, cols.desc, w.y - 13 - j * 12, 9));
-    w.text(docQty(l.qty), cols.qty, w.y - 13, 9, { align: "right" });
+    w.text(docQty(l.qty), cols.qty, w.y - 13, w.fit(docQty(l.qty), 9, 62), { align: "right" });
     const price = `${docMoney(l.unitPrice)} ${l.unitCurrency}`;
-    w.text(price, cols.unit, w.y - 13, regular.widthOfTextAtSize(price, 9) <= priceMax ? 9 : 7.5, { align: "right" });
+    w.text(price, cols.unit, w.y - 13, w.fit(price, 9, priceMax), { align: "right" });
     vatLines.forEach((v, j) => w.text(v, cols.vat, w.y - 13 - j * 12, 8, { align: "right", color: MUTED }));
-    w.text(docMoney(l.net), cols.net, w.y - 13, 9, { align: "right" });
+    w.text(docMoney(l.net), cols.net, w.y - 13, w.fit(docMoney(l.net), 9, netMax), { align: "right" });
     w.y -= rowH;
   });
   w.hline(M, right, w.y);
@@ -451,36 +476,38 @@ export async function renderInvoicePdf(inv: InvoiceForPdf, fonts: PdfFonts): Pro
   // ── VAT recap + totals ──
   const recapRows = inv.vatSummary.length + 1;
   // A credit note may print one row more: what of it lowers the amount due beside a refund (mock council S8-4).
-  w.ensure(recapRows * 13 + 120 + (isCredit ? 14 : 96));
+  w.ensure(recapRows * 13 + 120 + (isCredit ? 40 : 96));
   const recapTop = w.y;
   w.text("Rekapitulace DPH / VAT summary", M, w.y, 8, { bold: true, color: MUTED });
   w.y -= 14;
-  const rc = foreign
-    ? { rate: M, base: M + 115, vat: M + 168, baseCzk: M + 238, vatCzk: M + 290 }
-    : { rate: M, base: M + 110, vat: M + 170, baseCzk: 0, vatCzk: 0 };
-  w.text("Sazba / Rate", rc.rate, w.y, 7.5, { color: MUTED });
-  w.text(`Základ ${inv.currency}`, rc.base, w.y, 7.5, { color: MUTED, align: "right" });
-  w.text(`DPH ${inv.currency}`, rc.vat, w.y, 7.5, { color: MUTED, align: "right" });
-  if (foreign) {
-    w.text("Základ CZK", rc.baseCzk, w.y, 7.5, { color: MUTED, align: "right" });
-    w.text("DPH CZK", rc.vatCzk, w.y, 7.5, { color: MUTED, align: "right" });
-  }
-  w.y -= 4;
-  w.hline(M, rc.vatCzk || rc.vat, w.y);
-  for (const v of inv.vatSummary) {
-    w.y -= 12;
-    const label = isVatCode(v.vatCode) ? VAT_CODE_INFO[v.vatCode].label : v.vatCode;
-    w.text(label, rc.rate, w.y, 8.5);
-    w.text(docMoney(v.base), rc.base, w.y, 8.5, { align: "right" });
-    w.text(docMoney(v.vat), rc.vat, w.y, 8.5, { align: "right" });
-    if (foreign) {
-      w.text(docMoney(v.baseCzk), rc.baseCzk, w.y, 8.5, { align: "right" });
-      w.text(docMoney(v.vatCzk), rc.vatCzk, w.y, 8.5, { align: "right" });
-    }
-  }
-  // the notes under the recap stay left of the totals box
+  // the recap and the notes under it stay left of the totals box
   const tx = M + (foreign ? 330 : 300);
   const noteMax = tx - 16 - M;
+  const recap = [
+    ["Sazba / Rate", `Základ ${inv.currency}`, `DPH ${inv.currency}`, ...(foreign ? ["Základ CZK", "DPH CZK"] : [])],
+    ...inv.vatSummary.map((v) => [
+      isVatCode(v.vatCode) ? VAT_CODE_INFO[v.vatCode].label : v.vatCode,
+      ...[v.base, v.vat, ...(foreign ? [v.baseCzk, v.vatCzk] : [])].map(docMoney),
+    ]),
+  ];
+  // Each column as wide as its widest text, the room left shared between them; all in smaller letters when the
+  // amounts are too long to stand side by side.
+  const recapWidths = (scale: number) => recap[0]!.map((_, c) => Math.max(...recap.map((row, i) => regular.widthOfTextAtSize(row[c]!, (i ? 8.5 : 7.5) * scale))));
+  const gaps = (recap[0]!.length - 1) * 8;
+  const full = recapWidths(1).reduce((x, y) => x + y, 0);
+  const scale = Math.min(1, (noteMax - gaps) / full);
+  const widths = recapWidths(scale);
+  const spare = Math.min(22, (noteMax - widths.reduce((x, y) => x + y, 0)) / (recap[0]!.length - 1));
+  let recapRight = M;
+  const edges = widths.map((width, c) => (recapRight += width + (c ? spare : 0)));
+  recap.forEach((row, i) => {
+    row.forEach((t, c) => w.text(t, c ? edges[c]! : M, w.y, (i ? 8.5 : 7.5) * scale, { align: c ? "right" : "left", color: i ? DARK : MUTED }));
+    if (i === 0) {
+      w.y -= 4;
+      w.hline(M, recapRight, w.y);
+    }
+    if (i < recap.length - 1) w.y -= 12;
+  });
   const note = (t: string) => {
     for (const l of w.wrap(t, 8, noteMax)) {
       w.y -= 11;
@@ -498,7 +525,7 @@ export async function renderInvoicePdf(inv: InvoiceForPdf, fonts: PdfFonts): Pro
   // Lines priced in another currency were converted at the ČNB rate (+ the company ROE %).
   if (inv.fxFixingDate && inv.lines.some((l) => l.unitCurrency !== inv.currency)) {
     const pct = Number(inv.roePct ?? 100);
-    const buffer = pct !== 100 ? ` + ${String(Math.round((pct - 100) * 1000) / 1000)} %` : "";
+    const buffer = pct !== 100 ? ` ${pct > 100 ? "+" : "−"} ${String(Math.round(Math.abs(pct - 100) * 1000) / 1000)} %` : "";
     w.y -= 1;
     note(`Položky v jiné měně přepočteny kurzem ČNB k DUZP${buffer} / Items in other currencies converted at the CNB rate on the tax date${buffer}`);
   }
@@ -509,10 +536,16 @@ export async function renderInvoicePdf(inv: InvoiceForPdf, fonts: PdfFonts): Pro
   const totalRow = (label: string, value: string, strong = false) => {
     const size = strong ? 9.5 : 8.5;
     const font = strong ? bold : regular;
-    w.text(label, tx, ty, size, { bold: strong, color: strong ? DARK : MUTED });
-    // a value too wide to share the line with its label goes under it
-    if (regular.widthOfTextAtSize(label, size) + 10 + font.widthOfTextAtSize(value, size) > right - tx) ty -= 12;
-    w.text(value, right, ty, size, { bold: strong, align: "right" });
+    const draw = (t: string) => w.text(t, tx, ty, size, { bold: strong, color: strong ? DARK : MUTED });
+    // a value too wide to share the line with its label goes under it, and the label then wraps in the box
+    if (font.widthOfTextAtSize(label, size) + 10 + font.widthOfTextAtSize(value, size) <= right - tx) draw(label);
+    else {
+      for (const l of w.wrap(label, size, right - tx, strong)) {
+        draw(l);
+        ty -= 12;
+      }
+    }
+    w.text(value, right, ty, w.fit(value, size, right - tx, strong), { bold: strong, align: "right" });
     ty -= 14;
   };
   totalRow("Celkem bez DPH / Net", `${docMoney(inv.net)} ${inv.currency}`);
@@ -527,10 +560,11 @@ export async function renderInvoicePdf(inv: InvoiceForPdf, fonts: PdfFonts): Pro
   if (reduces > 0) totalRow("Snižuje úhradu / Reduces the amount due", `${docMoney(reduces)} ${inv.currency}`);
   ty -= 4;
   w.rect(tx - 8, ty - 26, right - tx + 8, 34, rgb(0.93, 0.94, 0.99));
-  const boxLabel = !isCredit ? "K ÚHRADĚ / TOTAL DUE" : lowersDue ? "SNIŽUJE ÚHRADU / REDUCES THE AMOUNT DUE" : "K VRÁCENÍ / TO BE REFUNDED";
+  const boxLabel = inv.cancelled ? "ZRUŠENO / CANCELLED" : !isCredit ? "K ÚHRADĚ / TOTAL DUE" : lowersDue ? "SNIŽUJE ÚHRADU / REDUCES THE AMOUNT DUE" : "K VRÁCENÍ / TO BE REFUNDED";
   const boxValue = !isCredit ? Number(inv.gross) : effect && !lowersDue ? effect.refund : -Number(inv.gross);
-  w.text(boxLabel, tx, ty - 4, 8, { bold: true, color: MUTED });
-  w.text(`${docMoney(boxValue)} ${inv.currency}`, right - 4, ty - 19, 14, { bold: true, align: "right" });
+  const boxText = `${docMoney(boxValue)} ${inv.currency}`;
+  w.text(boxLabel, tx, ty - 4, w.fit(boxLabel, 8, right - tx - 4, true), { bold: true, color: MUTED });
+  w.text(boxText, right - 4, ty - 19, w.fit(boxText, 14, right - tx - 4, true), { bold: true, align: "right" });
   ty -= 40;
   if (effect && inv.correctsNumber) totalRow(`Faktura ${inv.correctsNumber} nově / Invoice now`, `${docMoney(effect.reducedTo)} ${inv.currency}`);
   if (foreign) {
@@ -540,7 +574,7 @@ export async function renderInvoicePdf(inv: InvoiceForPdf, fonts: PdfFonts): Pro
 
   // QR Platba under the totals: account, amount, currency and variable symbol for banking apps
   const iban = bank?.iban || (bank?.accountNumber ? czIbanFromAccount(bank.accountNumber) ?? "" : "");
-  const spd = isCredit
+  const spd = isCredit || inv.cancelled
     ? null
     : spdPayment({ iban, swift: bank?.swift, amount: Number(inv.gross), currency: inv.currency, vs: variableSymbol(inv.shipment.jobNumber), message: inv.number });
   if (spd) {
@@ -579,22 +613,12 @@ export async function renderInvoicePdf(inv: InvoiceForPdf, fonts: PdfFonts): Pro
   }
 
   // ── Footer on every page ──
-  const contact = [s.email, s.phone, s.web].filter(Boolean).join("  ·  ");
-  // at most three lines, kept clear of the page number on the right
-  const footerMax = right - M - 80;
-  const footer = [
-    [s.companyName, s.ico && `IČO ${s.ico}`, s.dic && `DIČ ${s.dic}`].filter(Boolean).join("  ·  "),
-    contact,
-    s.footerNote,
-  ]
-    .filter(Boolean)
-    .flatMap((f) => w.wrap(f, 7, footerMax))
-    .slice(0, 3);
   w.pages.forEach((p, i) => {
     w.page = p;
-    w.hline(M, right, M + 26);
-    footer.forEach((f, j) => w.text(f, M, M + 15 - j * 9, 7, { color: MUTED }));
-    w.text(`Strana / Page ${i + 1}/${w.pages.length}`, right, M + 15, 7, { color: MUTED, align: "right" });
+    w.hline(M, right, footerTop + 11);
+    footer.forEach((f, j) => w.text(f, M, footerTop - j * 9, 7, { color: MUTED }));
+    w.text(`Strana / Page ${i + 1}/${w.pages.length}`, right, footerTop, 7, { color: MUTED, align: "right" });
+    if (inv.cancelled) p.drawText("ZRUŠENO / CANCELLED", { x: 95, y: 250, size: 40, font: bold, color: CANCELLED, opacity: 0.35, rotate: degrees(50) });
   });
 
   return doc.save();

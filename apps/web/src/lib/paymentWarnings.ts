@@ -1,3 +1,4 @@
+import { isAirFreight } from "@/lib/chargeBasis";
 import { convert, type Rates } from "@/lib/fx";
 import { businessDateTime, formatDate } from "@/lib/date";
 import { fmtMoney, roundCents } from "@/lib/money";
@@ -18,7 +19,13 @@ export interface ReleaseCheckFacts {
    * council L3, n6): per currency, net as priced. Absent from an older server.
    */
   prepaymentUninvoiced?: { currency: string; amount: number }[];
+  /** The customer is on prepayment and nothing is priced on the job: its release is stopped too. Absent from an older server. */
+  prepaymentNothingPriced?: boolean;
 }
+
+/** What the job's removal from a master job does to its costs and values (fault 91), in both dialogs that ask it. */
+export const UNLINK_DESCRIPTION =
+  "The shipment keeps the values it got from the master job. Its share of the master job's costs is taken off its Buying, unless the shipment is already billed: those costs then stay.";
 
 /** A customer's limit and what it owes (D21), as the server answers it. */
 export interface CreditFacts {
@@ -214,8 +221,11 @@ export function releaseStopOf(err: unknown): ReleaseStop | null {
  * that is not paid, or - the customer on prepayment - selling not invoiced yet (mock test council n6, the stop before
  * any invoice). Only to word the dialog - the server decides, and nothing is stopped here.
  */
-export const releaseStopLikely = (check: Pick<ReleaseCheckFacts, "prepayment" | "unpaid" | "prepaymentUninvoiced"> | null | undefined): boolean =>
-  !!check && check.prepayment && (check.unpaid.some((u) => roundCents(u.leftToPay) > 0) || (check.prepaymentUninvoiced ?? []).some((a) => roundCents(a.amount) > 0));
+export const releaseStopLikely = (check: Pick<ReleaseCheckFacts, "prepayment" | "unpaid" | "prepaymentUninvoiced" | "prepaymentNothingPriced"> | null | undefined): boolean =>
+  !!check && check.prepayment && (check.prepaymentNothingPriced === true || check.unpaid.some((u) => roundCents(u.leftToPay) > 0) || (check.prepaymentUninvoiced ?? []).some((a) => roundCents(a.amount) > 0));
+
+/** The line of a prepayment job with nothing priced yet: there is no amount to name. */
+export const NOTHING_PRICED_LINE = "The job is not priced yet: nothing is invoiced or paid.";
 
 /** "Not invoiced yet: 825.00 EUR" - the selling the stop before any invoice is about (n6); null when none. */
 export function uninvoicedReleaseLine(check: Pick<ReleaseCheckFacts, "prepaymentUninvoiced"> | null | undefined): string | null {
@@ -244,9 +254,15 @@ export type ReleaseWhat = "house_bol" | "warehouse";
 /** What is asked for, in the app's words (the server's own, api shipments/lib/releaseRequest.ts). */
 export const RELEASE_WHAT_LABEL: Record<ReleaseWhat, string> = { house_bol: "House BoL release", warehouse: "Warehouse Released" };
 
+/** The same in the words of the job: on an air job the house air waybill is released, as the server says it (api shipments/lib/prepaymentStop houseDocument). */
+export const releaseWhatLabel = (what: ReleaseWhat | string, freightMode?: string | null): string =>
+  what === "house_bol" && isAirFreight(freightMode) ? "House AWB release" : (RELEASE_WHAT_LABEL[what as ReleaseWhat] ?? what);
+
 /** A release request as the screens read it (the server's ReleaseRequestItem). */
 export interface ReleaseRequestFacts {
   what: ReleaseWhat;
+  /** The job's Freight Mode: says which house document it is. */
+  freightMode?: string;
   /** closed: the job was released another way before the request was answered, or before its approval was used. */
   status: "pending" | "approved" | "rejected" | "closed";
   requestedById: string;
@@ -407,7 +423,7 @@ export const RELEASE_ON_APPROVAL_LABEL = "Release on the approval";
 
 type AnswerFacts = Pick<
   ReleaseRequestFacts,
-  "what" | "status" | "comment" | "usable" | "usedAt" | "usedByName" | "validUntil" | "closedWhy" | "closedAt" | "closedByName" | "closeReason"
+  "what" | "freightMode" | "status" | "comment" | "usable" | "usedAt" | "usedByName" | "validUntil" | "closedWhy" | "closedAt" | "closedByName" | "closeReason"
 >;
 
 /**
@@ -438,7 +454,7 @@ export function releaseAnswerTitle(a: AnswerFacts & { jobNumber: string; decided
  * of one withdrawn "… — no longer approved: ask again if it is still needed".
  */
 export function releaseAnswerText(a: AnswerFacts & { decidedAt: string | null }): string {
-  const what = RELEASE_WHAT_LABEL[a.what] ?? a.what;
+  const what = releaseWhatLabel(a.what, a.freightMode);
   if (isWithdrawnApproval(a)) return `${what} — no longer approved: ask again if it is still needed`;
   if (a.status === "approved" && a.usedAt) return `${what} — released ${shortDateTime(a.usedAt)}${a.usedByName.trim() ? ` by ${a.usedByName.trim()}` : ""}`;
   if (a.status === "approved" && !releasePassUsable(a)) return `${what} — ran out unused`;

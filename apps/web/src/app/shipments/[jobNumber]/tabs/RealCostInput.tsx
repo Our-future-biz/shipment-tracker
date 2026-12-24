@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type InputHTMLAttributes } from "react";
-import { amountInBox } from "@/lib/money";
+import { amountEdited, amountInBox } from "@/lib/money";
 import { amountLeft, amountLoaded, amountRefused, type AmountBoxStep, type ShownAmount } from "./amountBox";
 
 interface RealCostInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "defaultValue" | "value" | "onChange" | "onFocus" | "onBlur"> {
@@ -11,6 +11,8 @@ interface RealCostInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>,
   onShown: (drawn: string | null) => void;
   /** Saves what was typed; refused (or dropped), the box shows the line's stored value again. */
   onSave: (typed: string) => Promise<unknown>;
+  /** Text not saved as typed (a quantity to be read two ways): true once it was said why, and the box keeps it. */
+  onHold?: (typed: string) => boolean;
 }
 
 /** A step of the box (amountBox): its text written where there is one, and the stored value it shows told on a change. */
@@ -27,12 +29,14 @@ const take = (el: HTMLInputElement | null, box: ShownAmount, step: AmountBoxStep
  * would take the focus from a box of another line being typed in as its line is reloaded - and it tells the line what
  * it shows (amountBox ShownAmount), which the line's saves send as was-values (mock test run F1).
  */
-export function RealCostInput({ stored, onShown, onSave, ...input }: RealCostInputProps) {
+export function RealCostInput({ stored, onShown, onSave, onHold, ...input }: RealCostInputProps) {
   const ref = useRef<HTMLInputElement>(null);
   // Drawn once: what it shows afterwards is written by the steps below, as a defaultValue no longer reaches a box once
   // its text was written or typed.
   const [initial] = useState(() => amountInBox(stored));
   const box = useRef<ShownAmount>({ drawn: stored, focusText: null, saving: 0 });
+  // What the box held before the text it keeps unsaved (onHold); null when it keeps none.
+  const held = useRef<string | null>(null);
   // The latest props, for a save answered a render or more later, and whether the box is still there by then.
   const latest = useRef({ stored, onShown, mounted: false });
   useLayoutEffect(() => {
@@ -53,7 +57,10 @@ export function RealCostInput({ stored, onShown, onSave, ...input }: RealCostInp
   // The line loaded (again): shown at once when nobody is typing here.
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el) take(el, box.current, amountLoaded(box.current, el.value, stored), latest.current.onShown);
+    if (!el) return;
+    const step = amountLoaded(box.current, el.value, stored);
+    if (step.write !== null) held.current = null;
+    take(el, box.current, step, latest.current.onShown);
   }, [stored]);
 
   return (
@@ -62,12 +69,19 @@ export function RealCostInput({ stored, onShown, onSave, ...input }: RealCostInp
       ref={ref}
       defaultValue={initial}
       onFocus={(e) => {
-        box.current.focusText = e.currentTarget.value;
+        box.current.focusText = held.current ?? e.currentTarget.value;
+        held.current = null;
       }}
       onBlur={(e) => {
         const el = e.currentTarget;
         const b = box.current;
         const l = latest.current;
+        const before = b.focusText ?? amountInBox(b.drawn);
+        if (amountEdited(el.value, before) && onHold?.(el.value)) {
+          held.current = before;
+          b.focusText = null;
+          return;
+        }
         const left = amountLeft(b, el.value, l.stored);
         b.focusText = null;
         take(el, b, left, l.onShown);
@@ -98,3 +112,6 @@ export function RealCostInput({ stored, onShown, onSave, ...input }: RealCostInp
     />
   );
 }
+
+/** The same box for the tables' other quantities and amounts (an estimate, a selling line): it follows its line too (fault 292). */
+export const AmountInput = RealCostInput;

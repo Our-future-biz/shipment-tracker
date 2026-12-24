@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { bellRead } from "@/lib/bellRead";
@@ -51,6 +51,23 @@ export function useFxOverview(choice: { currencies: string[]; base: string } | n
     // Picks up the scheduled pulls (15:00, 15:30, 16:00) while the page is open.
     refetchInterval: (q) => (q.state.data?.sync.state === "ok" ? 5 * 60_000 : 60_000),
   });
+}
+
+/**
+ * The overview reads itself again while the page is open; a pull or an ROE change it notices makes the page's
+ * other fx reads (the tabs, today's rates) stale too, so they never contradict the cards above them.
+ */
+export function useFxFollowsOverview(overview: { sync: { latestFixing: string | null; lastRunAt: string | null }; roe: unknown; scheduledRoe?: unknown } | undefined) {
+  const queryClient = useQueryClient();
+  const stamp = overview && JSON.stringify([overview.sync.latestFixing, overview.sync.lastRunAt, overview.roe, overview.scheduledRoe]);
+  const seen = useRef(stamp);
+  useEffect(() => {
+    if (!stamp || seen.current === stamp) return;
+    const first = seen.current === undefined;
+    seen.current = stamp;
+    if (first) return;
+    void queryClient.invalidateQueries({ queryKey: FX_KEYS.all, predicate: (q) => q.queryKey[1] !== "overview" });
+  }, [stamp, queryClient]);
 }
 
 export function useFxDaily(month: string, all: boolean) {

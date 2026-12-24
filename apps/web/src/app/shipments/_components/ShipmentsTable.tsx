@@ -965,7 +965,7 @@ export const ShipmentsTable = ({
       {/* Filters Row */}
       <div className={`${CARD} flex flex-wrap items-center justify-between gap-3 px-4 py-3`}>
         {/* Actions on the left, search/status/filters/columns/export on the right; wraps on narrow screens */}
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
           {toolbarLead}
           {onCreateClick && (
             <button

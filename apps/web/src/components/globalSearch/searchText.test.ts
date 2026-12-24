@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cutSearchText, SEARCH_MAX_BYTES } from "./searchText";
+import { notSearchedText, cutSearchText, SEARCH_MAX_BYTES } from "./searchText";
 
 describe("cutSearchText", () => {
   it("leaves a text the server takes as it is", () => {
@@ -11,5 +11,13 @@ describe("cutSearchText", () => {
     expect(cutSearchText("a".repeat(201))).toHaveLength(200);
     expect(cutSearchText("ř".repeat(101))).toBe("ř".repeat(100));
     expect(cutSearchText(`${"a".repeat(198)}😀`)).toBe("a".repeat(198));
+  });
+});
+
+describe("notSearchedText", () => {
+  it("names the kinds that could not be asked, and nothing when all answered", () => {
+    const group = (label: string, isError: boolean) => ({ label, isError });
+    expect(notSearchedText([group("Shipments", false), group("Invoices & Credit Notes", true)])).toBe("Not searched: Invoices & Credit Notes — the search there failed, try again.");
+    expect(notSearchedText([group("Shipments", false)])).toBe("");
   });
 });

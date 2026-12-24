@@ -5,13 +5,14 @@ import { useRouter } from "next/navigation";
 import { Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { DataTable } from "@/components/DataTable";
+import { ChipList } from "@/components/finance/ChipList";
 import { Pill } from "@/components/Pill";
 import { formatDate } from "@/lib/date";
 import { formatAmount } from "@/lib/money";
 import { EMPTY, LINK, REF } from "@/styles/ui";
 import { PayableLines } from "./PayableLines";
 import { MarkPills } from "./MarkPills";
-import { claimedOff, haulierChip, haulierInvoiceHref, statusChip, type PayableRow } from "../_lib/payables";
+import { haulierChip, haulierInvoiceHref, haulierMarks, statusChip, type PayableRow } from "../_lib/payables";
 import { shownColumns } from "@/lib/tableModel";
 
 // The invoices of a tab: one row per supplier invoice (D1), opened to its lines; Trucking's haulier invoices
@@ -150,20 +151,7 @@ const columns: ColumnsType<PayableRow> = [
       r.source === "ap" ? (
         <MarkPills invoice={r.invoice} />
       ) : (
-        <div className="flex flex-wrap gap-1 max-w-[280px]">
-          {/* Approved in Trucking, but the VAT register says not to pay it today (Owl Council 3, D14 (a), H1). */}
-          {r.haulier.payReasons?.length > 0 && (
-            <Tooltip title={r.haulier.payReasons.join(" · ")}>
-              <Pill tone="red">Do not pay yet</Pill>
-            </Tooltip>
-          )}
-          {r.haulier.daysOverdue > 0 && <Pill tone="red">{`${r.haulier.daysOverdue} ${r.haulier.daysOverdue === 1 ? "day" : "days"} overdue`}</Pill>}
-          {claimedOff(r.haulier) > 0 && (
-            <Tooltip title="Claims the haulier accepted, taken off what its invoice was checked against">
-              <Pill tone="amber">Claimed {formatAmount(claimedOff(r.haulier), r.haulier.currency)}</Pill>
-            </Tooltip>
-          )}
-        </div>
+        <ChipList chips={haulierMarks(r.haulier).map((m) => ({ key: m.key, label: m.label, tone: m.tone, title: m.tip }))} empty={false} />
       ),
   },
 ];

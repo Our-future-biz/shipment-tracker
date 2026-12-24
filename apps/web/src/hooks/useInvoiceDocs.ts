@@ -60,27 +60,26 @@ export function useInvoiceDocs(shipmentId: string, params: { customerId?: string
   };
 
   const issue = useMutation({
-    mutationFn: (req: { customerId?: string; duzp?: string; note?: string; idempotencyKey: string; expectedGross?: number }) =>
+    mutationFn: (req: { customerId?: string; duzp?: string; note?: string; idempotencyKey: string; expectedGross?: number; expectedStamp?: string }) =>
       api.invoicing.invoiceDocIssue(shipmentId, req),
     onSuccess: refreshAfterIssue,
     // Refused (the invoice changed since its preview, a row billed meanwhile): the rows and the preview
-    // are read again, so what is looked at again is the invoice the server would issue now.
-    onError: () => {
-      void queryClient.invalidateQueries({ queryKey: invoicingKey(shipmentId) });
-      void queryClient.invalidateQueries({ queryKey: INVOICE_KEYS.preview(shipmentId) });
-    },
+    // are read again, so what is looked at again is the invoice the server would issue now. And with no
+    // answer it may be issued all the same: its document, the queue and the rest are read again too.
+    onError: refreshAfterIssue,
   });
 
   const credit = useMutation({
     mutationFn: ({ invoiceId, reason, idempotencyKey }: { invoiceId: string; reason: string; idempotencyKey: string }) =>
       api.invoicing.invoiceDocCredit(invoiceId, { reason, idempotencyKey }),
-    onSuccess: refreshAfterIssue,
+    onSettled: refreshAfterIssue,
   });
 
   return {
     preview: preview.data?.preview,
     previewLoading: preview.isFetching,
     previewError: preview.error,
+    refetchPreview: preview.refetch,
     docs: docs.data?.invoices ?? [],
     // Until the list is in, "no invoices" is not known: which rows are billed already is not either.
     docsLoaded: docs.data !== undefined,
@@ -111,8 +110,8 @@ const pdfBlob = (contentBase64: string) =>
  * It is sent only with the login header, as base64, so it is loaded, never linked. Named as the
  * server names it.
  */
-export const invoicePdfSource = (doc: Pick<InvoiceDoc, "id" | "number">): PreviewSource => ({
-  fileName: `${doc.number}.pdf`,
+export const invoicePdfSource = (doc: Pick<InvoiceDoc, "id" | "number"> & Partial<Pick<InvoiceDoc, "status">>): PreviewSource => ({
+  fileName: `${doc.number}${doc.status === "cancelled" ? "-CANCELLED" : ""}.pdf`,
   fileType: "application/pdf",
   load: async () => pdfBlob((await api.invoicing.invoiceDocPdf(doc.id)).contentBase64),
 });

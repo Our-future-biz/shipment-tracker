@@ -48,6 +48,8 @@ interface ClaimFormModalProps {
    * are a manager's to change - shown, not editable. The server refuses them too.
    */
   decisionLocked?: boolean;
+  /** The job the claim is on, said in the title where the dialog is opened from elsewhere (Accounts Payable) */
+  jobNumber?: string;
   /** Who a cargo claim is notified to: a road job's haulier; else the carrier. */
   who?: ClaimCarrier;
   saving: boolean;
@@ -66,7 +68,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /** A claim's fields in a dialog: "+" opens it empty, ⋯ > Edit with the claim's values. */
-export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, decisionLocked = false, who = "carrier", saving, onClose, onSave }: ClaimFormModalProps) {
+export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, decisionLocked = false, who = "carrier", jobNumber, saving, onClose, onSave }: ClaimFormModalProps) {
   const [values, setValues] = useState<ClaimValues>(() => ({
     ...(kind === "cargo"
       ? {
@@ -104,7 +106,7 @@ export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, deci
     const t = setTimeout(() => (firstSelect.current ?? firstInput.current)?.focus(), 80);
     return () => clearTimeout(t);
   }, []);
-  const title = `${claim ? "Edit" : "New"} ${kind === "cargo" ? "claim on the shipment" : "claim on costs"}`;
+  const title = `${claim ? "Edit" : "New"} ${kind === "cargo" ? "claim on the shipment" : "claim on costs"}${jobNumber ? ` · ${jobNumber}` : ""}`;
   // A changed claim sends only what changed; a new one needs something filled in.
   const changed = claimChanges(claim, claimSendable(values));
   const filled = claimFilled(values);

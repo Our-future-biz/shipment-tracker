@@ -115,9 +115,11 @@ function ShipmentSummary({ shipment, nextDuzp }: ShipmentProps & { nextDuzp: str
   return (
     // Two rows of six on a wide screen, lined up as in the shipment header: Job, Direction, Customer,
     // Shipment Status, Invoicing Status, Lines Invoiced; then Port of Loading, Port of Discharge,
-    // Destination, DUZP, Quote, Quote profit. Below xl the job number has a row of its own.
-    <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-[minmax(max-content,1fr)_minmax(124px,1fr)_minmax(110px,1.3fr)_minmax(140px,1fr)_minmax(140px,1fr)_minmax(150px,1.2fr)] gap-x-6 xl:gap-x-4 2xl:gap-x-6 gap-y-3 xl:gap-y-1.5 xl:[&>*:not(:first-child)]:[contain:inline-size] xl:[&>*:nth-child(n+7)]:pt-1.5 xl:[&>*:nth-child(n+7)]:border-t xl:[&>*:nth-child(n+7)]:border-indigo-100">
-      <SummaryItem label="Job" className="col-span-full xl:col-span-1">
+    // Destination, DUZP, Quote, Quote profit. Below 1400 px (87.5rem), where six columns
+    // do not fit beside the menu, there are three, and the job number has a row of its own. In rem: Tailwind writes a px
+    // breakpoint before sm's, which would win over it.
+    <div className="grid grid-cols-2 sm:grid-cols-3 min-[87.5rem]:grid-cols-[minmax(max-content,1fr)_minmax(124px,1fr)_minmax(100px,1.3fr)_minmax(140px,1fr)_minmax(140px,1fr)_minmax(150px,1.2fr)] gap-x-6 min-[87.5rem]:gap-x-4 2xl:gap-x-6 gap-y-3 min-[87.5rem]:gap-y-1.5 min-[87.5rem]:[&>*:not(:first-child)]:[contain:inline-size] min-[87.5rem]:[&>*:nth-child(n+7)]:pt-1.5 min-[87.5rem]:[&>*:nth-child(n+7)]:border-t min-[87.5rem]:[&>*:nth-child(n+7)]:border-indigo-100">
+      <SummaryItem label="Job" className="col-span-full min-[87.5rem]:col-span-1">
         {/* The job number is the page's title, and leads to the shipment. */}
         <div className="flex items-center gap-1 min-w-0">
           <h1 className={`${PAGE_TITLE} ${REF} truncate`} title={job}>

@@ -1,6 +1,7 @@
 import { api } from "encore.dev/api";
 import type { MaxLen, MinLen } from "encore.dev/validate";
 import { requireRole } from "../../../lib/rbac";
+import { billingQueueService } from "../services/billingQueue.service";
 import { invoiceDocumentService } from "../services/invoiceDocument.service";
 import type { BillingQueueCounts, BillingQueueItem, InvoiceDocItem, InvoicePreviewItem, QueueView } from "../interfaces/interfaces";
 
@@ -39,6 +40,8 @@ interface IssueRequest {
   idempotencyKey?: string & MaxLen<200>;
   /** The total with VAT the user confirmed (the preview's gross): an invoice that would come to another one is refused */
   expectedGross?: number;
+  /** The preview's stamp the user confirmed: an invoice that differs in anything they saw is refused, saying in what */
+  expectedStamp?: string & MaxLen<500>;
 }
 
 interface InvoiceDocResponse {
@@ -131,6 +134,8 @@ interface QueueResponse {
   counts: BillingQueueCounts;
   /** More shipments match than are listed - narrow it with the search */
   truncated: boolean;
+  /** The check "Invoiced, charges or credits open" only: how many older invoiced jobs it did not look at (0 = it looked at all). */
+  notChecked: number;
   /**
    * The jobs with a charge added after their invoice could not be read just now: To bill and All (and their counts)
    * are without them (mock council S5-2). The page warns above the queue.
@@ -143,6 +148,6 @@ export const invoiceQueue = api(
   { expose: true, auth: true, method: "GET", path: "/invoicing/queue" },
   async (req: QueueRequest): Promise<QueueResponse> => {
     const actor = requireRole();
-    return invoiceDocumentService.queue(actor.companyID, req.view ?? "to_bill", req.search);
+    return billingQueueService.queue(actor.companyID, req.view ?? "to_bill", req.search);
   },
 );

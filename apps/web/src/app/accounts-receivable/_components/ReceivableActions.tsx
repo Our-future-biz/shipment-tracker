@@ -5,15 +5,17 @@ import dayjs from "dayjs";
 import { Alert, DatePicker, Input, Segmented, Tooltip } from "antd";
 import { BankOutlined, CalendarOutlined, CheckCircleOutlined, DollarOutlined, EditOutlined, ExclamationCircleOutlined, MailOutlined, MinusCircleOutlined, SendOutlined } from "@ant-design/icons";
 import type { useReceivableActions, ReceivableDetail } from "@/hooks/useReceivables";
-import { REMINDER_LEVEL_LABEL } from "@/lib/accountsReceivable";
+import { NOT_IN_LIST_TITLE, REMINDER_LEVEL_LABEL } from "@/lib/accountsReceivable";
 import { apiErrorMessage, type interfaces } from "@/lib/api";
 import { addDays, formatDate, SHORT_DATE_FORMATS } from "@/lib/date";
 import { MAILTO_LINK_TARGET, mailtoLink } from "@/lib/mailto";
 import { parseMoney, round2 } from "@/lib/money";
 import { useToast } from "@/lib/toast";
+import { mayLose, useTyped, useTypedForms } from "./typedGuard";
 import { BTN, BTN_DANGER, BTN_PRIMARY, HINT, LABEL_TEXT, LINK, TEXTAREA } from "@/styles/ui";
 import {
   actionsFor,
+  afterTakeBack,
   amountText,
   blockedReasons,
   earliestPaidOn,
@@ -32,11 +34,15 @@ import {
   type TakeBackKind,
   NO_REMINDER_CONTACT,
   reminderLevels,
+  reminderWarnings,
+  reversedStart,
+  sentAgainNote,
   promiseProblem,
   PROMISE_MAX_DAYS,
   reminderMailOf,
   type ReminderDraft,
   waitingTotal,
+  writeOffIdempotencyKey,
   writeOffStart,
   writeOffProblem,
   writeOffRoom,
@@ -54,7 +60,10 @@ import {
 // what is left as a write-off or a bank charge, with a reason, on today; it counts only once a second manager
 // confirms it (the payments list, or Billing approvals), and either can be taken back with a reason.
 
-type Form = "payment" | "writeOff" | "bankCharge" | "note" | "promise" | "dispute" | "closeDispute" | "reminder" | null;
+/** The one form of the Actions, as the drawer knows it while something typed in it is not saved. */
+const ACTION_FORM = "actions";
+
+type Form = "payment" | "writeOff" | "bankCharge" | "note" | "promise" | "withdrawPromise" | "dispute" | "closeDispute" | "reminder" | null;
 
 export function ActionButton({ state, icon, label, onClick, active, disabled, reasonId }: {
   state: ActionState;
@@ -184,6 +193,7 @@ export function ReasonForm({ label, explain, saveLabel, maxLength, danger, savin
   onCancel: () => void;
 }) {
   const [reason, setReason] = useState("");
+  useTyped(ACTION_FORM, !!reason.trim());
   return (
     <FormBox>
       <div className={HINT}>{explain}</div>
@@ -200,11 +210,13 @@ function PaymentForm({ row, today, saving, onSave, onCancel }: {
   onSave: (input: { paidOn: string; amount: number; bankRef: string; note: string; idempotencyKey: string }) => void;
   onCancel: () => void;
 }) {
-  const [paidOn, setPaidOn] = useState(today < row.issueDate ? row.issueDate : today);
-  const [amount, setAmount] = useState(fullAmountText(row.leftToPay));
+  const [start] = useState({ paidOn: today < row.issueDate ? row.issueDate : today, amount: fullAmountText(row.leftToPay) });
+  const [paidOn, setPaidOn] = useState(start.paidOn);
+  const [amount, setAmount] = useState(start.amount);
   // The bank's reference, as the dialog for several invoices takes it (user council A11).
   const [bankRef, setBankRef] = useState("");
   const [note, setNote] = useState("");
+  useTyped(ACTION_FORM, paidOn !== start.paidOn || amount !== start.amount || !!bankRef.trim() || !!note.trim());
   // One key per day and amount while the form is open: a double click or a retry after a lost answer notes one
   // payment, never two, and a payment changed after a lost answer is a new one, never a replay of the first.
   const keys = useRef(new Map<string, string>());
@@ -296,12 +308,16 @@ function WriteOffForm({ kind, row, waiting, today, saving, onSave, onCancel }: {
   waiting: number;
   today: string;
   saving: boolean;
-  onSave: (input: { amount: number; reason: string }) => void;
+  onSave: (input: { amount: number; reason: string; day: string; idempotencyKey: string }) => void;
   onCancel: () => void;
 }) {
   const word = kind === "write_off" ? "write-off" : "bank charge";
-  const [amount, setAmount] = useState(writeOffStart(kind, row.leftToPay, waiting));
+  const [start] = useState(() => writeOffStart(kind, row.leftToPay, waiting));
+  const [amount, setAmount] = useState(start);
   const [reason, setReason] = useState("");
+  useTyped(ACTION_FORM, amount !== start || !!reason.trim());
+  // As the payment's: a second click after a lost answer writes nothing twice.
+  const keys = useRef(new Map<string, string>());
   const problem = writeOffProblem({ kind, amountText: amount, reason, leftToPay: row.leftToPay, waiting, currency: row.currency });
   const value = parseMoney(amount);
   const shown = problem && (amount.trim() || reason.trim()) ? problem : "";
@@ -333,7 +349,7 @@ function WriteOffForm({ kind, row, waiting, today, saving, onSave, onCancel }: {
         </label>
         <div className="flex flex-col">
           <span className={`${LABEL_TEXT} mb-1`}>Day</span>
-          {/* Its day is the day it is written (the server writes today). */}
+          {/* Its day is the day it is written: past midnight the server refuses it, and the form shows the new day. */}
           <span className="h-8 inline-flex items-center tabular-nums text-[13px] text-slate-700">{formatDate(today)} (today)</span>
         </div>
       </div>
@@ -344,7 +360,8 @@ function WriteOffForm({ kind, row, waiting, today, saving, onSave, onCancel }: {
         disabled={saving || !!problem || value === null}
         onSave={() => {
           if (value === null) return;
-          onSave({ amount: round2(value), reason: reason.trim() });
+          const [closed, why] = [round2(value), reason.trim()];
+          onSave({ amount: closed, reason: why, day: today, idempotencyKey: writeOffIdempotencyKey(keys.current, kind, closed, why) });
         }}
         onCancel={onCancel}
       />
@@ -355,6 +372,7 @@ function WriteOffForm({ kind, row, waiting, today, saving, onSave, onCancel }: {
 function PromiseForm({ today, canAct, saving, onSave, onCancel }: { today: string; canAct: boolean; saving: boolean; onSave: (input: { promisedOn: string; text: string }) => void; onCancel: () => void }) {
   const [promisedOn, setPromisedOn] = useState("");
   const [text, setText] = useState("");
+  useTyped(ACTION_FORM, !!promisedOn || !!text.trim());
   const problem = promiseProblem(promisedOn, today, canAct);
   const problemId = useId();
   return (
@@ -384,6 +402,7 @@ function PromiseForm({ today, canAct, saving, onSave, onCancel }: { today: strin
 
 function NoteForm({ saving, onSave, onCancel }: { saving: boolean; onSave: (text: string) => void; onCancel: () => void }) {
   const [text, setText] = useState("");
+  useTyped(ACTION_FORM, !!text.trim());
   return (
     <FormBox>
       <TextField label="Note" value={text} onChange={setText} maxLength={MAX_NOTE} autoFocus />
@@ -405,9 +424,12 @@ function ReminderForm({ row, canAct, reminderTo, drafts, paymentWaiting, saving,
   onCancel: () => void;
 }) {
   const levels = reminderLevels(canAct);
-  const [level, setLevel] = useState<1 | 2 | 3>(nextReminderLevel(row.reminderLevel, canAct));
-  const [recipient, setRecipient] = useState(reminderTo?.email ?? "");
+  const [start] = useState({ level: nextReminderLevel(row.reminderLevel, canAct), recipient: reminderTo?.email ?? "" });
+  const [level, setLevel] = useState<1 | 2 | 3>(start.level);
+  const [recipient, setRecipient] = useState(start.recipient);
   const [text, setText] = useState("");
+  useTyped(ACTION_FORM, level !== start.level || recipient.trim() !== start.recipient.trim() || !!text.trim());
+  const warnings = reminderWarnings(row, level);
   const mail = reminderMailOf(drafts, row, level);
   const href = mailtoLink({ to: recipient, subject: mail.subject, message: mail.message });
   const recipientOk = emailOk(recipient);
@@ -427,6 +449,7 @@ function ReminderForm({ row, canAct, reminderTo, drafts, paymentWaiting, saving,
         {!canAct && " The final notice (reminder 3) is sent by a manager."}
       </div>
       {paymentWaiting && <Alert type="warning" showIcon message={`${paymentWaiting.text}. The customer may have paid: check it before you send a reminder.`} />}
+      {warnings.length > 0 && <Alert type="warning" showIcon message={warnings.join(" ")} />}
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex flex-col">
           <span id={levelId} className={`${LABEL_TEXT} mb-1`}>
@@ -461,7 +484,7 @@ function ReminderForm({ row, canAct, reminderTo, drafts, paymentWaiting, saving,
           ) : (
             <span className="text-[12px] text-slate-500 mt-1">{NO_REMINDER_CONTACT}: type the address</span>
           )}
-          <FieldProblem id={recipientProblemId} text={recipientBad ? "Give an e-mail address" : ""} />
+          <FieldProblem id={recipientProblemId} text={recipientBad ? "Give one e-mail address, with nothing after it" : ""} />
         </label>
       </div>
       {/* Opens the user's mail program with the subject and text filled in; it records nothing and sends nothing. */}
@@ -489,7 +512,11 @@ export function ReceivableActions({ detail, actions }: { detail: ReceivableDetai
   const waiting = waitingTotal(detail.payments);
   const can = actionsFor(row, canAct, detail.sendAgain, waiting);
   const [form, setForm] = useState<Form>(null);
-  const toggle = (f: Exclude<Form, null>) => setForm((now) => (now === f ? null : f));
+  const typed = useTypedForms();
+  // Another form, or this one closed by its button: what is typed in the open one is not lost without a question.
+  const toggle = (f: Exclude<Form, null>) => {
+    if (mayLose(typed, ACTION_FORM)) setForm(form === f ? null : f);
+  };
   const saving = actions.pending;
   const reasonBase = useId();
 
@@ -504,16 +531,29 @@ export function ReceivableActions({ detail, actions }: { detail: ReceivableDetai
 
   const number = row.number || "the invoice";
   const target = { row };
+  /** Sent again: the answer says whether it went through this time (fault 294). */
+  const sendAgain = () =>
+    actions.sendAgain
+      .mutateAsync(target)
+      .then((answer) => {
+        const { tone, text } = sentAgainNote(answer, number, !!detail.statusesFailed);
+        toast[tone](text);
+        setForm(null);
+      })
+      .catch((e) => toast.error(apiErrorMessage(e)));
   const buttons: { form: Exclude<Form, null>; state: ActionState; icon: ReactNode; label: string }[] = [
     { form: "payment", state: can.notePayment, icon: <DollarOutlined />, label: "Note a payment…" },
     { form: "writeOff", state: can.writeOff, icon: <MinusCircleOutlined />, label: "Write off…" },
     { form: "bankCharge", state: can.bankCharge, icon: <BankOutlined />, label: "Bank charge…" },
     { form: "reminder", state: can.reminder, icon: <MailOutlined />, label: "Send a reminder…" },
     { form: "promise", state: can.promise, icon: <CalendarOutlined />, label: "Promise to pay…" },
+    { form: "withdrawPromise", state: can.withdrawPromise, icon: <CalendarOutlined />, label: "Withdraw the promise…" },
     { form: "dispute", state: can.dispute, icon: <ExclamationCircleOutlined />, label: "Disputed…" },
     { form: "closeDispute", state: can.closeDispute, icon: <CheckCircleOutlined />, label: "Close the dispute…" },
     { form: "note", state: can.note, icon: <EditOutlined />, label: "Add a note…" },
   ];
+  // The shipment's statuses after the invoice or a credit note failed for good too: the same button sends them again.
+  const sendAgainTitle = detail.statusesFailed ? "The shipment's statuses could not be moved after the invoice or its credit note was issued: try it again" : NOT_IN_LIST_TITLE;
   const reasons = blockedReasons(buttons);
   const reasonId = (text: string) => `${reasonBase}-${reasons.findIndex((r) => r.text === text)}`;
   return (
@@ -532,8 +572,8 @@ export function ReceivableActions({ detail, actions }: { detail: ReceivableDetai
           />
         ))}
         {can.sendAgain.shown && (
-          <Tooltip title="The invoice did not reach the customer's Finance tab: send it there again">
-            <button type="button" disabled={saving} onClick={() => void run(actions.sendAgain.mutateAsync(target), `${number} is sent to the customer's list again`)} className={BTN}>
+          <Tooltip title={sendAgainTitle}>
+            <button type="button" disabled={saving} onClick={() => void sendAgain()} className={BTN}>
               <SendOutlined />
               Send again
             </button>
@@ -541,6 +581,9 @@ export function ReceivableActions({ detail, actions }: { detail: ReceivableDetai
         )}
       </div>
       <BlockedReasons reasons={reasons} idOf={reasonId} />
+      {detail.statusesFailed && (
+        <div className="mt-2 text-[12px] text-amber-700">The shipment&apos;s statuses could not be moved after this invoice or its credit note was issued: {canAct ? "Send again tries it once more" : "a manager can send it again"}.</div>
+      )}
       {!canAct && (row.status === "unpaid" || row.status === "part_paid") && <div className={`mt-2 ${HINT}`}>A manager notes payments, write-offs and bank charges, and takes them back.</div>}
 
       {form === "payment" && (
@@ -563,7 +606,7 @@ export function ReceivableActions({ detail, actions }: { detail: ReceivableDetai
           onSave={(w) => {
             const kind: WriteOffKind = form === "writeOff" ? "write_off" : "bank_charge";
             const word = kind === "write_off" ? "Write-off" : "Bank charge";
-            void run(actions.writeOff.mutateAsync({ ...target, kind, amount: w.amount, reason: w.reason }), `${word} of ${amountText(w.amount, row.currency)} written on ${number}: it waits for a second manager`);
+            void run(actions.writeOff.mutateAsync({ ...target, kind, ...w }), `${word} of ${amountText(w.amount, row.currency)} written on ${number}: it waits for a second manager`);
           }}
           onCancel={() => setForm(null)}
         />
@@ -594,8 +637,21 @@ export function ReceivableActions({ detail, actions }: { detail: ReceivableDetai
           onCancel={() => setForm(null)}
         />
       )}
+      {form === "withdrawPromise" && (
+        <ReasonForm
+          key="withdrawPromise"
+          label="Why the promise is withdrawn"
+          explain={`For a promise noted by mistake, or taken back by the customer: the invoice no longer says it was promised by ${formatDate(row.promisedOn)}. It stays in the history with the reason.`}
+          saveLabel="Withdraw the promise"
+          maxLength={MAX_NOTE}
+          saving={saving}
+          onSave={(reason) => void run(actions.addNote.mutateAsync({ ...target, note: { kind: "promise_withdrawn", text: reason } }), "The promise is withdrawn")}
+          onCancel={() => setForm(null)}
+        />
+      )}
       {form === "dispute" && (
         <ReasonForm
+          key="dispute"
           label="What the customer disputes"
           explain="It stays owed and overdue, and no reminder goes out while it is disputed. The amount changes only through a credit note, issued in Invoicing."
           saveLabel={`Mark ${number} disputed`}
@@ -607,6 +663,7 @@ export function ReceivableActions({ detail, actions }: { detail: ReceivableDetai
       )}
       {form === "closeDispute" && (
         <ReasonForm
+          key="closeDispute"
           label="How the dispute ended"
           explain="Reminders can be sent again once it is closed."
           saveLabel="Close the dispute"
@@ -638,7 +695,7 @@ export function TakeBackPayment({
 }: {
   detail: ReceivableDetail;
   actions: Actions;
-  line: Pick<ReceivableLine, "id" | "kind" | "waiting" | "paidOn">;
+  line: Pick<ReceivableLine, "id" | "kind" | "waiting" | "paidOn" | "amount">;
   label: string;
 }) {
   const toast = useToast();
@@ -646,20 +703,31 @@ export function TakeBackPayment({
   const [kind, setKind] = useState<TakeBackKind>("mistake");
   const [reversedOn, setReversedOn] = useState("");
   const [reason, setReason] = useState("");
+  const { leftToPay, currency } = detail.row;
+  // A part of a payment may go back (a refund after a partial credit note); one carried over has no day, so only whole.
+  const inParts = line.kind === "payment";
+  const [amount, setAmount] = useState(() => reversedStart(leftToPay, line.amount));
+  // A click before the button is drawn disabled sends nothing twice.
+  const sending = useRef(false);
+  const typed = useTypedForms();
+  useTyped(line.id, open && (kind === "reversed" || !!reversedOn || !!reason.trim()));
   const number = detail.row.number || "the invoice";
   const word = lineWord(line.kind);
   const Word = word.charAt(0).toUpperCase() + word.slice(1);
   const money = line.kind !== "write_off" && line.kind !== "bank_charge";
   const how: TakeBackKind = money ? kind : "mistake";
-  const problem = takeBackFormProblem({ reason, kind: how, reversedOn, paidOn: line.paidOn, today: detail.today });
+  const problem = takeBackFormProblem({ reason, kind: how, reversedOn, paidOn: line.paidOn, today: detail.today, ...(inParts ? { part: { amountText: amount, paid: line.amount, currency } } : {}) });
+  const back = how === "reversed" && inParts ? round2(parseMoney(amount) ?? line.amount) : line.amount;
+  const partly = back < line.amount;
+  const after = afterTakeBack(leftToPay, back, currency);
   const problemId = useId();
   const explain = !money
     ? line.waiting
       ? `${label} will not wait for a second manager any more: it never counts on ${number}. It stays in the history with the reason.`
-      : `${label} no longer closes part of ${number}: that much is owed again. It stays in the history with the reason.`
+      : `${label} no longer closes part of ${number}${detail.row.status === "credited" || detail.row.status === "cancelled" ? "" : ": that much is owed again"}. It stays in the history with the reason.`
     : how === "reversed"
-      ? `For a payment that came and went back (a bank return, a refund): ${number} is owed again; at month-end ${label} still counts as paid up to the day before it went back. It stays in the history with the reason.`
-      : `For a payment noted by mistake: ${label} no longer counts as paid on ${number}, on any day - month-end too. It stays in the history with the reason.`;
+      ? `For money that came and went back (a bank return, a refund): on ${number} ${after}. At month-end it still counts as paid up to the day before it went back.${partly ? " The rest of the payment stays paid." : ""} It stays in the history with the reason.`
+      : `For a payment noted by mistake: ${label} no longer counts as paid on ${number}, on any day - month-end too; ${after}. It stays in the history with the reason.`;
   const busy = actions.pending;
   const close = () => {
     setOpen(false);
@@ -668,18 +736,29 @@ export function TakeBackPayment({
     setReason("");
   };
   const save = () => {
-    if (problem || busy) return;
+    if (problem || busy || sending.current) return;
+    sending.current = true;
     void actions.takeBackPayment
-      .mutateAsync({ row: detail.row, paymentId: line.id, reason: reason.trim(), kind: how, ...(how === "reversed" ? { reversedOn } : {}) })
+      .mutateAsync({ row: detail.row, paymentId: line.id, reason: reason.trim(), kind: how, ...(how === "reversed" ? { reversedOn, ...(partly ? { amount: back } : {}) } : {}) })
       .then(() => {
-        toast.success(how === "reversed" ? `${Word} on ${number} taken back: reversed on ${formatDate(reversedOn)}` : `${Word} taken back on ${number}`);
+        toast.success(how === "reversed" ? `${partly ? `${amountText(back, currency)} of the ${word}` : Word} on ${number} taken back: reversed on ${formatDate(reversedOn)}` : `${Word} taken back on ${number}`);
         close();
       })
-      .catch((e) => toast.error(apiErrorMessage(e)));
+      .catch((e) => toast.error(apiErrorMessage(e)))
+      .finally(() => {
+        sending.current = false;
+      });
   };
   return (
     <div>
-      <button type="button" disabled={busy} onClick={() => (open ? close() : setOpen(true))} className={`text-[12px] ${LINK}`} aria-pressed={open}>
+      <button type="button" disabled={busy} onClick={() => {
+          if (open) {
+            if (mayLose(typed, line.id)) close();
+            return;
+          }
+          setAmount(reversedStart(leftToPay, line.amount));
+          setOpen(true);
+        }} className={`text-[12px] ${LINK}`} aria-pressed={open}>
         Take back…
       </button>
       {open && (
@@ -693,9 +772,20 @@ export function TakeBackPayment({
                 { value: "reversed", label: "Reversed (bank return, refund)" },
               ]}
               aria-label="How it is taken back"
+              // On a phone the two do not fit on one line.
+              className="max-w-full [&_.ant-segmented-item-label]:!whitespace-normal"
             />
           )}
           <div className={HINT}>{explain}</div>
+          {how === "reversed" && inParts && (
+            <label className="flex flex-col">
+              <span className={`${LABEL_TEXT} mb-1`}>How much went back ({currency})</span>
+              <Input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" className="!w-[160px] text-right tabular-nums" aria-label="How much went back" aria-describedby={problemId} />
+              <span className="text-[12px] text-slate-500 mt-1">
+                Of the {amountText(line.amount, currency)} paid{leftToPay < 0 ? ` · ${amountText(-leftToPay, currency)} is to refund` : ""}
+              </span>
+            </label>
+          )}
           {how === "reversed" && (
             <label className="flex flex-col">
               <span className={`${LABEL_TEXT} mb-1`}>Reversed on</span>
@@ -712,7 +802,7 @@ export function TakeBackPayment({
             </label>
           )}
           <TextField label={`Why the ${word} is taken back`} value={reason} onChange={setReason} maxLength={MAX_REASON} reason autoFocus />
-          <FieldProblem id={problemId} text={reason.trim() ? problem : ""} />
+          <FieldProblem id={problemId} text={reason.trim() || problem.startsWith("More than") || problem.startsWith("The amount") ? problem : ""} />
           <SaveCancel saveLabel={`Take back the ${word}`} danger disabled={busy || !!problem} onSave={save} onCancel={close} />
         </FormBox>
       )}

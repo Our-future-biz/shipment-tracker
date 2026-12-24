@@ -431,7 +431,7 @@ describe("supplier invoices of a job", () => {
     expect(supplierInvoicesOf([tied, byNumber, settled], [], jobsOf, null, new Map(), null, TODAY).claimed).toBeNull();
   });
 
-  it("lists an invoice booked after the day the job was invoiced - not on the day itself - with what it bills on the job and whether it is above its estimate", () => {
+  it("lists an invoice booked on the day the job was invoiced or after it (owner's decision, 23 Dec 2026) with what it bills on the job and whether it is above its estimate", () => {
     const late = supplierInvoice({ invoiceNumber: "LATE-1", supplierCustomerId: SUPPLIER, vendor: "msc", receivedAt: new Date("2026-11-10T09:00:00Z") });
     const sameDay = supplierInvoice({ invoiceNumber: "SAME-2", receivedAt: new Date("2026-11-05T15:00:00Z") });
     const early = supplierInvoice({ invoiceNumber: "EARLY-3", receivedAt: new Date("2026-11-04T09:00:00Z") });
@@ -449,8 +449,9 @@ describe("supplier invoices of a job", () => {
     expect(out.afterBilling).toEqual([
       { id: late.id, number: "LATE-1", supplier: "MSC Czech", bookedOn: "2026-11-10", currency: "CZK", amount: 500, aboveEstimate: true },
       { id: late.id, number: "LATE-1", supplier: "MSC Czech", bookedOn: "2026-11-10", currency: "EUR", amount: 170, aboveEstimate: true },
+      { id: sameDay.id, number: "SAME-2", supplier: "MSC", bookedOn: "2026-11-05", currency: "CZK", amount: 900, aboveEstimate: false },
     ]);
-    // Booked on the day of the customer invoice (5 Nov) is not after billing; the day after is.
+    // Billed the day before: as much after billing.
     const dayAfter = supplierInvoicesOf([sameDay], lines, none, [], new Map(), "2026-11-04", TODAY);
     expect(dayAfter.afterBilling).toEqual([{ id: sameDay.id, number: "SAME-2", supplier: "MSC", bookedOn: "2026-11-05", currency: "CZK", amount: 900, aboveEstimate: false }]);
   });

@@ -2,15 +2,17 @@
 
 import { usePathname, useSearchParams } from "next/navigation";
 import { Alert, Button, Spin } from "antd";
+import { StatementMails } from "@/components/finance/StatementMails";
 import { PillTabs } from "@/components/SectionCard";
 import { useCustomerOwed } from "@/hooks/useCustomerInvoices";
 import { useCustomer } from "@/hooks/useCustomers";
-import { summarizeInvoices, unconvertedReason } from "../../_lib/customerInvoices";
+import { owedByHand, summarizeInvoices, unconvertedReason } from "../../_lib/customerInvoices";
+import { limitTone, limitUsedPercent } from "@/lib/creditLimit";
 import { useLatestRates } from "@/lib/fx";
 import { replaceQuery } from "@/lib/urlParams";
 import { fmtMoney, roundCents } from "../../_lib/customerMoney";
 import { CustomerAgingCard, invoiceCountLabel } from "../_components/CustomerAgingCard";
-import { CustomerCreditCard, utilizationTone } from "../_components/CustomerCreditCard";
+import { CustomerCreditCard } from "../_components/CustomerCreditCard";
 import { CustomerInvoicesCard } from "../_components/CustomerInvoicesCard";
 import { CustomerKpiTile, KPI_GRID_CLASS } from "../_components/CustomerKpiTile";
 import { CustomerPaymentTermsCard } from "../_components/CustomerPaymentTermsCard";
@@ -66,7 +68,10 @@ export function FinanceTab({ customerId, onSelectTab }: FinanceTabProps) {
   // A limit of 0 means none was set: there is nothing to be "available" or "used" then.
   const hasLimit = creditLimit > 0;
   const available = roundCents(creditLimit - summary.outstanding);
-  const utilization = hasLimit ? Math.round((summary.outstanding / creditLimit) * 100) : null;
+  const utilization = limitUsedPercent(summary.outstanding, creditLimit);
+
+  // On the statements' account too: Outstanding above counts it, a statement lists the issued invoices only.
+  const notOnStatement = owedByHand(ledger.typed, currency);
 
   return (
     <div className="space-y-5">
@@ -124,7 +129,7 @@ export function FinanceTab({ customerId, onSelectTab }: FinanceTabProps) {
                   <CustomerKpiTile
                     label="Utilization"
                     value={utilization === null ? EMPTY_CELL : `${utilization}%`}
-                    tone={utilizationTone(utilization)}
+                    tone={limitTone(utilization)}
                   />
                   <CustomerKpiTile
                     label="Not yet due"
@@ -147,7 +152,16 @@ export function FinanceTab({ customerId, onSelectTab }: FinanceTabProps) {
                   currency={currency}
                   // A statement per currency the customer owes in (step 7), of the invoices issued in Invoicing.
                   extra={<CustomerStatementMenu customerId={customerId} customer={customer.companyName} currencies={statementCurrencies(ledger.issued)} canSend={canAct} />}
-                />
+                >
+                  {notOnStatement.length > 0 && (
+                    <p className="m-0 mt-3 text-[12px] text-slate-600">
+                      A statement lists the invoices issued in Invoicing: {notOnStatement.map((u) => fmtMoney(u.amount, u.currency)).join(" + ")} entered by hand below is not on it.
+                    </p>
+                  )}
+                  <div className="mt-4">
+                    <StatementMails customerId={customerId} />
+                  </div>
+                </CustomerAgingCard>
               </div>
             </Spin>
           )}

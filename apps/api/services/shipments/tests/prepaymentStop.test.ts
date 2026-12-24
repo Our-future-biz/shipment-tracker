@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NOT_INVOICED, overrideLine, PAYMENT_UNCHECKED, prepaymentStop, setsWarehouseRelease, type ReleaseOverride } from "../lib/prepaymentStop";
+import { heldForTerms, NOT_INVOICED, overrideLine, PAYMENT_UNCHECKED, prepaymentStop, setsWarehouseRelease, type ReleaseOverride } from "../lib/prepaymentStop";
 
 // The prepayment stop (Accounts Receivable step 7): who may release a job on prepayment that is not paid.
 const UNPAID = {
@@ -76,6 +76,31 @@ describe("prepaymentStop", () => {
     expect(prepaymentStop("house_bol", both, "user", undefined)).toEqual({
       refusal: "The House BoL can't be released: the job is on prepayment and not paid - FV2026-0012 (1,200.00 EUR left to pay), 825.00 EUR not invoiced yet. A manager can release it with a reason",
     });
+  });
+});
+
+describe("a job with nothing priced (owner's decision of 23 Dec 2026)", () => {
+  const nothing = { prepaymentUnpaid: false, unpaid: [], nothingPriced: true };
+
+  it("is held on prepayment, not on other terms, and as not checked while the terms can't be read", async () => {
+    await expect(heldForTerms(nothing, async () => true)).resolves.toEqual({ ...nothing, prepaymentUnpaid: true });
+    await expect(heldForTerms(nothing, async () => false)).resolves.toBe(nothing);
+    await expect(heldForTerms(nothing, async () => null)).resolves.toBeNull();
+    // Any other job: the terms are not asked for.
+    const ask = async (): Promise<boolean> => Promise.reject(new Error("asked"));
+    await expect(heldForTerms(PAID, ask)).resolves.toBe(PAID);
+    await expect(heldForTerms(null, ask)).resolves.toBeNull();
+  });
+
+  it("says so in the refusal and in the record, an air job by its house air waybill (fault 279)", () => {
+    const held = { ...nothing, prepaymentUnpaid: true };
+    expect(prepaymentStop("house_bol", held, "user", undefined, "Air")).toEqual({
+      refusal: "The House AWB can't be released: the job is on prepayment and not priced yet - nothing is invoiced or paid. A manager can release it with a reason",
+    });
+    const verdict = prepaymentStop("house_bol", held, "manager", "Paid by card", "Air") as { override: ReleaseOverride };
+    expect(verdict.override).toEqual({ reason: "Paid by card", invoices: [], checked: true, nothingPriced: true });
+    expect(overrideLine("house_bol", verdict.override, "Air")).toBe("House AWB released on prepayment (nothing priced) - reason: Paid by card");
+    expect(overrideLine("house_bol", verdict.override, "Sea")).toBe("House BoL released on prepayment (nothing priced) - reason: Paid by card");
   });
 });
 

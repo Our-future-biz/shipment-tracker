@@ -35,16 +35,18 @@ interface ChargeAcceptRequest {
    * the set-aside (review B-M3: one click must never bill the same days twice).
    */
   allDays?: boolean;
+  /** Storage that grew after its line was invoiced: true adds the days since on a line of their own (fault 95). */
+  moreDays?: boolean;
 }
 
 // Operations accept a proposed charge: it becomes a selling line of the job, ticked for the invoice.
 export const warehouseChargeAccept = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/charges-to-bill/:shipmentId/accept" },
-  async ({ shipmentId, movementId, key, unitPriceCzk, allDays }: ChargeAcceptRequest): Promise<ChargesToBillResponse & { created: boolean }> => {
+  async ({ shipmentId, movementId, key, unitPriceCzk, allDays, moreDays }: ChargeAcceptRequest): Promise<ChargesToBillResponse & { created: boolean }> => {
     const { companyID, userID, role } = getAuthData()!;
     // The warehouse's own accounts (floor mode) propose by doing the work; the job's selling lines are Operations'.
     if (role === WAREHOUSE_ROLE) throw APIError.permissionDenied("Charges are added to a job's Selling by Operations, not by a warehouse account");
-    return chargesToBillService.accept(companyID, userID, shipmentId, movementId, key, unitPriceCzk, { allDays });
+    return chargesToBillService.accept(companyID, userID, shipmentId, movementId, key, unitPriceCzk, { allDays, moreDays });
   },
 );
 

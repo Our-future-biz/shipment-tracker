@@ -17,9 +17,10 @@ import {
 } from "@/lib/columnConfig";
 import { formatDate } from "@/lib/date";
 import { CANCELLED_STATUS } from "@/lib/enums";
-import { money } from "@/lib/money";
 import { compareJobNumbers } from "@/lib/jobNumber";
 import {
+  NO_SELLING_LINES,
+  invoicedAmounts,
   invoicingStatusOf,
   serviceDateKey,
   serviceDateOf,
@@ -47,6 +48,7 @@ export function queueRowData(r: QueueRow): Record<string, string> {
     invoicingStatus: invoicingStatusOf(r),
     estimatedDeparture: r.estimatedDeparture ?? "",
     estimatedArrival: r.estimatedArrival ?? "",
+    actualDeliveryDate: r.actualDeliveryDate ?? "",
   };
 }
 
@@ -86,8 +88,15 @@ const tint =
 
 // Cells whose text can run long are capped at the column's width (less its 8px side paddings):
 // with fixed columns and scroll x "max-content" antd lays the table out "auto", where a column
-// otherwise grows to its longest value. The full text is the title.
-const capped = (width: number) => ({ maxWidth: width - 16 });
+// otherwise grows to its longest value. The full text is the title. A column the user dragged to a
+// width of its own tells it to its cells (hooks/useColumnWidths --col-w): the text then fills that.
+const capped = (width: number) => ({ maxWidth: `calc(var(--col-w, ${width}px) - 16px)` });
+
+const SERVICE_DATE_TITLE = {
+  estimatedDeparture: "Estimated Departure",
+  estimatedArrival: "Estimated Arrival",
+  actualDeliveryDate: "Delivered",
+} as const;
 
 // Share of the selling lines invoiced; a job without lines sorts last.
 const lineShare = (r: QueueRow) => (r.sellingLines ? r.invoicedLines / r.sellingLines : 2);
@@ -134,6 +143,8 @@ interface QueueColumnsArgs {
   onChat: (r: QueueRow) => void;
   /** Unread chat messages per shipment id, for the red badge on the chat icon. */
   unreadBy: Map<string, number>;
+  /** To bill: a job without a selling line says so, as there is nothing to invoice. */
+  flagMissingLines?: boolean;
 }
 
 // Widths: Internal Reference and Invoicing Status as on Shipments (lib/columnConfig.ts); the rest
@@ -161,6 +172,7 @@ export function queueColumns({
   onDocs,
   onChat,
   unreadBy,
+  flagMissingLines = false,
 }: QueueColumnsArgs): ColumnsType<QueueRow> {
   return [
     {
@@ -241,7 +253,7 @@ export function queueColumns({
           <span
             className="text-slate-700"
             style={{ color: s?.color, fontWeight: s?.fontWeight }}
-            title={key === "estimatedDeparture" ? "Estimated Departure" : "Estimated Arrival"}
+            title={SERVICE_DATE_TITLE[key]}
           >
             {formatDate(v)}
           </span>
@@ -264,7 +276,7 @@ export function queueColumns({
       ellipsis: true,
       render: (_, r) => {
         if (r.invoiceNumbers.length > 0) {
-          const amounts = r.invoiced.map((i) => `${money(i.gross)} ${i.currency}`).join(" + ");
+          const amounts = invoicedAmounts(r);
           return (
             // focusable, so the amounts open by keyboard too; screen readers read them as text.
             // The numbers lead the tooltip as well: in this width a second one is cut off.
@@ -302,6 +314,17 @@ export function queueColumns({
       sorter: (a, b) => lineShare(a) - lineShare(b),
       render: (_, r) => {
         const cell = linesInvoicedCell(r);
+        if (!cell && flagMissingLines) {
+          return (
+            <span
+              className="cf-own-color text-xs font-medium text-amber-700"
+              style={{ "--cf-own-color": "var(--color-amber-700)" } as React.CSSProperties}
+              title="Nothing to invoice: add the selling lines on the job's Costs tab"
+            >
+              {NO_SELLING_LINES}
+            </span>
+          );
+        }
         if (!cell) return EMPTY_CELL;
         return (
           <span title={cell.title} className="inline-flex items-center gap-1.5">

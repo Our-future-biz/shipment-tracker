@@ -32,7 +32,8 @@ describe("the Shipments list's columns", () => {
     // Added to those that wait: a second job's Green, chosen while the first one's credit is read, does not replace it.
     expect(table).toMatch(/checksCreditOnGreen\(fieldKey, value, record\.customerId\)\s*\? setGreens\(\(waiting\) => \[\.\.\.waiting\.filter/);
     expect(table).toContain("<GreenCreditCheck");
-    expect(page).toContain("<GreenCreditConfirm");
+    // The page waits for the credit answer too (fault 276).
+    expect(page).toContain("<GreenCreditCheck");
   });
 
   it("keeps a view's read-only columns from being edited: parties, received ticks and invoices too", () => {

@@ -6,10 +6,15 @@ import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { money } from "@/lib/money";
 import { useToast } from "@/lib/toast";
-import { useInvoiceChangeAsk } from "@/hooks/useInvoiceChangeAsk";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { businessDateTime, businessToday } from "@/lib/date";
+import { useCreditOptions } from "@/hooks/useCreditOptions";
+import { useInvoiceChangeAsk, useShipmentChangeRequests } from "@/hooks/useInvoiceChangeAsk";
 import type { InvoiceDoc } from "@/hooks/useInvoiceDocs";
+import { HINT } from "@/styles/ui";
 import { INVOICE_FIXES, INVOICE_FIX_LABELS } from "../_lib/invoiceFixes";
-import { waitingRequestReason } from "../_lib/waitingRequest";
+import { REASON_HINT, REASON_MIN, cancelledInvoiceNotes } from "@/lib/cancelledInvoiceNotes";
+import { blockingChangeOn, waitingRequestReason } from "../_lib/waitingRequest";
 
 interface InvoiceChangeModalProps {
   /** The invoice to change; null = closed */
@@ -29,7 +34,14 @@ interface InvoiceChangeModalProps {
  */
 export function InvoiceChangeModal({ doc, waitingCredit = null, onClose }: InvoiceChangeModalProps) {
   const toast = useToast();
-  const { ask, isAsking } = useInvoiceChangeAsk();
+  const { user } = useAuth();
+  const { ask, isAsking, withdraw, isWithdrawing } = useInvoiceChangeAsk();
+  // A change of this invoice waiting already: shown instead of the form, for the one who asked to take back.
+  const { data: changes } = useShipmentChangeRequests(doc?.shipmentId ?? null);
+  const waiting = doc ? blockingChangeOn(changes, doc.id, businessToday()) : null;
+  // What cancelling it would leave to do (paid already, exported to Pohoda), said before it is asked.
+  const { data: standing } = useCreditOptions(doc?.id ?? null);
+  const notes = doc && standing ? cancelledInvoiceNotes(standing, doc.number, doc.currency) : [];
   const [fixes, setFixes] = useState<interfaces.InvoiceFixItem[]>([]);
   const [reason, setReason] = useState("");
 
@@ -39,12 +51,24 @@ export function InvoiceChangeModal({ doc, waitingCredit = null, onClose }: Invoi
     onClose();
   };
 
+  const canAsk = !waitingCredit && !waiting && fixes.length > 0 && reason.trim().length >= REASON_MIN;
+
   const submit = async () => {
-    if (!doc || waitingCredit || !fixes.length || !reason.trim()) return;
+    if (!doc || !canAsk) return;
     try {
       await ask({ invoiceId: doc.id, fixes, reason: reason.trim() });
       toast.success(`Change of ${doc.number} sent to a manager for approval`);
       close();
+    } catch (e) {
+      toast.error(apiErrorMessage(e));
+    }
+  };
+
+  const takeBack = async () => {
+    if (!waiting) return;
+    try {
+      await withdraw(waiting.id);
+      toast.success("The request was taken back");
     } catch (e) {
       toast.error(apiErrorMessage(e));
     }
@@ -59,7 +83,7 @@ export function InvoiceChangeModal({ doc, waitingCredit = null, onClose }: Invoi
       footer={
         <>
           <Button onClick={close}>Cancel</Button>
-          <Button type="primary" disabled={!!waitingCredit || !fixes.length || !reason.trim()} loading={isAsking} onClick={() => void submit()}>
+          <Button type="primary" disabled={!canAsk} loading={isAsking} onClick={() => void submit()}>
             Ask for approval
           </Button>
         </>
@@ -71,6 +95,28 @@ export function InvoiceChangeModal({ doc, waitingCredit = null, onClose }: Invoi
           Sales → Managers → Billing approvals <strong>today</strong>: the invoice is then cancelled (kept on record, no credit note), and you correct it and issue it again
           under the next number. Not answered by midnight, the request expires and a credit note corrects the invoice.
         </p>
+        {notes.map((note) => (
+          <Alert key={note} type="warning" showIcon message={note} />
+        ))}
+        {waiting && (
+          <Alert
+            type="info"
+            showIcon
+            message={`A change of this invoice waits for a manager (asked ${businessDateTime(waiting.requestedAt)})`}
+            description={
+              <div className="flex flex-col items-start gap-1">
+                <span>
+                  {waiting.fixes.map((f) => INVOICE_FIX_LABELS[f] ?? f).join(", ")} — asked by {waiting.requestedByName || "someone"}: “{waiting.reason}”
+                </span>
+                {user?.id === waiting.requestedById && (
+                  <Button size="small" loading={isWithdrawing} onClick={() => void takeBack()}>
+                    Take it back
+                  </Button>
+                )}
+              </div>
+            }
+          />
+        )}
         {waitingCredit && <Alert type="warning" showIcon message={waitingRequestReason("credit", waitingCredit.requestedAt)} />}
         <div>
           <div className="font-medium text-slate-900 mb-1">What is wrong?</div>
@@ -89,6 +135,7 @@ export function InvoiceChangeModal({ doc, waitingCredit = null, onClose }: Invoi
           autoSize={{ minRows: 2 }}
           aria-label="What to correct"
         />
+        <div className={`${HINT} -mt-2`}>{REASON_HINT}</div>
         {doc?.status !== "issued" && <Alert type="warning" showIcon message="This invoice is no longer issued." />}
       </div>
     </Modal>

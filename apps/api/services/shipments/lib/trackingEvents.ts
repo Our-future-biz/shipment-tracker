@@ -175,9 +175,17 @@ export const recordsGateIn = (shipment: JobMode): boolean =>
 export const groupOf = (kind: TrackingKind, shipment: JobMode): TrackingEventGroup | undefined =>
   kind === "gate_in" && recordsGateIn(shipment) ? "milestone" : kindDef(kind).group;
 
-/** What this person may record on this shipment. */
-export function recordableKinds(shipment: JobMode, mayChangeDetails: boolean): RecordableKind[] {
-  if (isTruckingJob(shipment)) return [];
+/**
+ * What this person may record on this shipment. Of a Trucking job only its delivery, and only while Trucking has no
+ * consignment of it (`notInTrucking`): it stamps the job's delivery itself, and without one the day the job is taxed
+ * by could be entered nowhere (Finance mock test, 23 Dec 2026).
+ */
+export function recordableKinds(shipment: JobMode, mayChangeDetails: boolean, notInTrucking = false): RecordableKind[] {
+  if (isTruckingJob(shipment)) {
+    return notInTrucking && mayChangeDetails
+      ? [{ kind: "delivered", label: labelOfKind("delivered", shipment), group: "milestone", reasonRequired: false, sets: SETS_LABEL.actualDeliveryDate, taxDate: true }]
+      : [];
+  }
   const air = freightKindOf(shipment) === "air";
   return (Object.keys(TRACKING_KINDS) as TrackingKind[]).flatMap((kind) => {
     const def = kindDef(kind);
@@ -203,10 +211,10 @@ export interface RecordInput {
 }
 
 /** Why this can't be recorded, or null. The one recording is checked apart (the details rule). */
-export function recordRefusal(input: RecordInput, shipment: JobMode, today: string): string | null {
+export function recordRefusal(input: RecordInput, shipment: JobMode, today: string, notInTrucking = false): string | null {
   if (!isTrackingKind(input.kind) || !groupOf(input.kind, shipment)) return `"${input.kind}" can't be recorded here`;
   const def = kindDef(input.kind);
-  if (isTruckingJob(shipment)) return "A Trucking job's stamps are set in Trucking";
+  if (isTruckingJob(shipment) && !(notInTrucking && input.kind === "delivered")) return "A Trucking job's stamps are set in Trucking";
   if (def.reason && !input.note.trim()) return `${def.label} needs a reason`;
   // A port ahead of Prague can already be on tomorrow.
   if (!def.planned && input.occurredOn > addDay(today)) return `${def.label} can't be in the future`;
@@ -364,6 +372,11 @@ export function ticksFromChanges(before: Record<string, unknown>, changes: Recor
   if (changes.invoicingStatus === "Invoiced" && before.invoicingStatus !== "Invoiced") out.push(isExport ? "exp_billed" : "imp_billed");
   if (filled(changes.actualDeliveryDate) && changes.actualDeliveryDate !== before.actualDeliveryDate && !isExport) out.push("imp_delivered");
   return out;
+}
+
+/** The ticks the app wrote that a change makes untrue: Billed, once the job no longer reads Invoiced (either side's, as the direction may have changed). */
+export function unticksFromChanges(before: Record<string, unknown>, changes: Record<string, unknown>): string[] {
+  return before.invoicingStatus === "Invoiced" && "invoicingStatus" in changes && changes.invoicingStatus !== "Invoiced" ? ["imp_billed", "exp_billed"] : [];
 }
 
 export const czDay = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;

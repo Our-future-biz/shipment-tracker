@@ -148,6 +148,9 @@ const shipment = (more = {}) => ({
   estimatedDeparture: "2026-11-20",
   actualArrival: null,
   actualDeparture: null,
+  department: "Sea Import",
+  plannedDeliveryDate: null,
+  actualDeliveryDate: null,
   masterJobId: null as string | null,
   ...more,
 });
@@ -192,7 +195,7 @@ describe("a sailing's earnings, read", () => {
     const e = await service.earnings(SAILING, COMPANY);
     expect(invoicing._internalCoLoadingMoney).toHaveBeenCalledTimes(1);
     expect(invoicing._internalCoLoadingMoney).toHaveBeenCalledWith({
-      jobs: [{ shipmentId: a.id, tradeDirection: "Import", estimatedArrival: "2026-12-20", estimatedDeparture: "2026-11-20", actualArrival: null, actualDeparture: null }],
+      jobs: [{ shipmentId: a.id, tradeDirection: "Import", estimatedArrival: "2026-12-20", estimatedDeparture: "2026-11-20", actualArrival: null, actualDeparture: null, department: "Sea Import", plannedDeliveryDate: null, actualDeliveryDate: null }],
     });
     expect(e.totals.selling).toEqual({ czk: 50000, eur: 2000 });
   });
@@ -279,7 +282,7 @@ describe("a sailing's earnings, read", () => {
     services.get.mockResolvedValue({ id: SERVICE, mode: "sea_lcl", direction: "import", inlandWeightKg: null, serviceName: "ISHA", closedAt: null });
     await service.earnings(SAILING, COMPANY);
     expect(invoicing._internalCoLoadingMoney).toHaveBeenCalledWith({
-      jobs: [{ shipmentId: a.id, tradeDirection: "", estimatedArrival: "2026-12-20", estimatedDeparture: "2026-11-20", actualArrival: null, actualDeparture: null, boxDirection: "import" }],
+      jobs: [{ shipmentId: a.id, tradeDirection: "", estimatedArrival: "2026-12-20", estimatedDeparture: "2026-11-20", actualArrival: null, actualDeparture: null, department: "Sea Import", plannedDeliveryDate: null, actualDeliveryDate: null, boxDirection: "import" }],
     });
   });
 

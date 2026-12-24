@@ -303,7 +303,7 @@ class InvoiceRepository extends TenantRepository<typeof t> {
     const rows = await this.db.execute<{ shipment_id: string }>(sql`
       select sc.shipment_id from "invoice_selling_cost" sc
       where sc.company_id = ${companyId} and sc.deleted_at is null
-        and coalesce(sc.amount, 0) * coalesce(sc.qty, 1) < 0
+        and round(coalesce(sc.amount, 0) * coalesce(sc.qty, 1), 2) < 0
         and ${OPEN_INVOICE_ROW_UNBILLED}
       group by sc.shipment_id
       order by max(sc.created_at) desc
@@ -322,8 +322,28 @@ class InvoiceRepository extends TenantRepository<typeof t> {
     const rows = await this.db.execute<{ shipment_id: string }>(sql`
       select sc.shipment_id from "invoice_selling_cost" sc
       where sc.company_id = ${companyId} and sc.deleted_at is null
-        and coalesce(sc.amount, 0) * coalesce(sc.qty, 1) > 0
+        and round(coalesce(sc.amount, 0) * coalesce(sc.qty, 1), 2) > 0
         and ${OPEN_INVOICE_ROW_UNBILLED}
+      group by sc.shipment_id
+      order by max(sc.created_at) desc
+      limit ${limit}`);
+    return rows.rows.map((r) => r.shipment_id);
+  }
+
+  /**
+   * The company's jobs to bill again: every invoice of the job is credited or cancelled, and it has a live selling row
+   * above nothing. Its Shipment Status may never have been Billing (issuing before is allowed), so nothing but this
+   * names it to Invoicing → To bill. The newest such row first, at most `limit` jobs.
+   */
+  async creditedJobIds(companyId: string, limit: number): Promise<string[]> {
+    const rows = await this.db.execute<{ shipment_id: string }>(sql`
+      select sc.shipment_id from "invoice_selling_cost" sc
+      where sc.company_id = ${companyId} and sc.deleted_at is null
+        and round(coalesce(sc.amount, 0) * coalesce(sc.qty, 1), 2) > 0
+        and exists (select 1 from "invoice" i where i.company_id = sc.company_id and i.shipment_id = sc.shipment_id
+          and i.kind = 'invoice' and i.status in ('credited', 'cancelled') and i.deleted_at is null)
+        and not exists (select 1 from "invoice" oi where oi.company_id = sc.company_id and oi.shipment_id = sc.shipment_id
+          and oi.kind = 'invoice' and oi.status = 'issued' and oi.deleted_at is null)
       group by sc.shipment_id
       order by max(sc.created_at) desc
       limit ${limit}`);

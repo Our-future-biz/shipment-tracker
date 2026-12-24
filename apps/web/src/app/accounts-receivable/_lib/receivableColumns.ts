@@ -1,3 +1,4 @@
+import { amountSearchText } from "@/lib/amounts";
 import { AGING_LABEL, REMINDER_LEVEL_LABEL, statusLabel } from "@/lib/accountsReceivable";
 import { formatDate } from "@/lib/date";
 import { tableModel, type TableModel } from "@/lib/tableModel";
@@ -68,15 +69,18 @@ const personText = (email: string, nameOf: NameOf) => [nameOf(email), email].fil
 /** A person as the list shows them (PersonName): the user's name, else the e-mail they are stored by. */
 export const personShown = (email: string, nameOf: NameOf = noNames): string => nameOf(email.trim()) || email.trim();
 
+/** Who issued it, by name: one of the users, else the name the server gave (a deactivated user, a superadmin). */
+export const issuerNames = (r: ReceivableRow, nameOf: NameOf): NameOf => (email) => nameOf(email) || (email.trim() === r.issuedBy.trim() ? (r.issuedByName ?? "") : "");
+
 /**
- * The order of a people column (Person in Charge, Issued by): by what the cell shows, the name - by the e-mail behind
+ * The order of a people column (Sales Owner, Person in Charge, Issued by): by what the cell shows, the name - by the e-mail behind
  * it, "z.adam@…" (Adam Zelený) came after "eva@…" (Eva Nová) (review of system-22). One who is no user's, or every one
  * while the users load, by the e-mail the cell shows then.
  */
 export const byPerson =
   (of: (r: ReceivableRow) => string, nameOf: NameOf = noNames) =>
   (a: ReceivableRow, b: ReceivableRow): number =>
-    personShown(of(a), nameOf).localeCompare(personShown(of(b), nameOf));
+    personShown(of(a), issuerNames(a, nameOf)).localeCompare(personShown(of(b), issuerNames(b, nameOf)));
 
 /** A cell's text in the invoices table, as the row shows it (the Filter panel matches it). */
 export function receivableCellText(r: ReceivableRow, key: string, nameOf: NameOf = noNames): string {
@@ -90,29 +94,30 @@ export function receivableCellText(r: ReceivableRow, key: string, nameOf: NameOf
     case "issued":
       return day(r.issueDate);
     case "due":
-      return [day(r.dueDate), r.daysOverdue > 0 ? `${r.daysOverdue} ${r.daysOverdue === 1 ? "day" : "days"} overdue` : ""].filter(Boolean).join(" · ");
+      // Not the due day of a cancelled one: the row shows none.
+      return r.status === "cancelled" ? "" : [day(r.dueDate), r.daysOverdue > 0 ? `${r.daysOverdue} ${r.daysOverdue === 1 ? "day" : "days"} overdue` : ""].filter(Boolean).join(" · ");
     case "gross":
-      return amountText(r.gross, r.currency);
+      return amountSearchText(amountText(r.gross, r.currency));
     case "left":
-      return amountText(r.leftToPay, r.currency);
+      return amountSearchText(amountText(r.leftToPay, r.currency));
     case "currency":
       return r.currency;
     case "status":
       return statusLabel(r.status);
     case "paid":
-      return paidText(r);
+      return r.paid > 0 ? amountSearchText(paidText(r)) : "";
     case "duzp":
       return day(r.duzp);
     case "czk":
-      return amountText(r.grossCzk, "CZK");
+      return amountSearchText(amountText(r.grossCzk, "CZK"));
     case "credited":
-      return r.credited ? amountText(r.credited, r.currency) : "";
+      return r.credited ? amountSearchText(amountText(r.credited, r.currency)) : "";
     case "salesOwner":
-      return r.salesOwner;
+      return personText(r.salesOwner, nameOf);
     case "pic":
       return [personText(r.personInCharge, nameOf), personText(r.holidayCover, nameOf)].filter(Boolean).join(" ");
     case "issuedBy":
-      return personText(r.issuedBy, nameOf);
+      return personText(r.issuedBy, issuerNames(r, nameOf));
     case "terms":
       return r.paymentTerms;
     case "reminder":
@@ -158,13 +163,13 @@ export const CUSTOMER_CHECKS: { key: CustomerCheck; label: string; tip: string }
   { key: "over_60", label: "Owes over 60 days", tip: "Something is more than 60 days past its due day" },
 ];
 
-export function customerCellText(c: CustomerRow, key: string): string {
-  const figure = (v: number) => (v ? amountText(v, c.currency) : "");
+export function customerCellText(c: CustomerRow, key: string, nameOf: NameOf = noNames): string {
+  const figure = (v: number) => (v ? amountSearchText(amountText(v, c.currency)) : "");
   switch (key) {
     case "customer":
       return isOverLimit(c.limit ?? undefined) ? `${c.customer} Over limit` : c.customer;
     case "salesOwner":
-      return c.salesOwner;
+      return personText(c.salesOwner, nameOf);
     case "currency":
       return c.currency;
     case "unpaid":
@@ -190,25 +195,33 @@ export function customerCellText(c: CustomerRow, key: string): string {
   }
 }
 
-export const CUSTOMER_TABLE = tableModel<CustomerRow, CustomerCheck>({
-  scope: CUSTOMER_SCOPE,
-  columns: [
-    { key: "customer", title: "Customer" },
-    { key: "salesOwner", title: "Sales Owner" },
-    { key: "currency", title: "Currency" },
-    { key: "unpaid", title: "Unpaid" },
-    { key: "creditLimit", title: "Credit limit" },
-    { key: "current", title: AGING_LABEL.current },
-    { key: "d1to30", title: AGING_LABEL["1-30"] },
-    { key: "d31to60", title: AGING_LABEL["31-60"] },
-    { key: "d61to90", title: AGING_LABEL["61-90"] },
-    { key: "d90plus", title: AGING_LABEL["90+"] },
-    { key: "oldestDue", title: "Oldest due" },
-    { key: "invoices", title: "Invoices" },
-  ],
-  first: "customer",
-  checks: CUSTOMER_CHECKS,
-  checksTitle: "Show only",
-  cellText: customerCellText,
-  passesCheck: (c, check) => (check === "over_limit" ? isOverLimit(c.limit ?? undefined) : c.d61to90 + c.d90plus > 0),
-});
+const CUSTOMER_COLUMNS = [
+  { key: "customer", title: "Customer" },
+  { key: "salesOwner", title: "Sales Owner" },
+  { key: "currency", title: "Currency" },
+  { key: "unpaid", title: "Unpaid" },
+  { key: "creditLimit", title: "Credit limit" },
+  { key: "current", title: AGING_LABEL.current },
+  { key: "d1to30", title: AGING_LABEL["1-30"] },
+  { key: "d31to60", title: AGING_LABEL["31-60"] },
+  { key: "d61to90", title: AGING_LABEL["61-90"] },
+  { key: "d90plus", title: AGING_LABEL["90+"] },
+  { key: "oldestDue", title: "Oldest due" },
+  { key: "invoices", title: "Invoices" },
+];
+const CUSTOMER_VIEW = { scope: CUSTOMER_SCOPE, defaults: CUSTOMER_COLUMNS.map((c) => c.key) };
+
+/** By customer's model. `nameOf`: the users' names, so the Filter panel finds a Sales Owner by the name the list shows. */
+export function customerTable(nameOf: NameOf = noNames): TableModel<CustomerRow, CustomerCheck> {
+  const m = tableModel<CustomerRow, CustomerCheck>({
+    scope: CUSTOMER_SCOPE,
+    columns: CUSTOMER_COLUMNS,
+    first: "customer",
+    checks: CUSTOMER_CHECKS,
+    checksTitle: "Show only",
+    cellText: (c, key) => customerCellText(c, key, nameOf),
+    passesCheck: (c, check) => (check === "over_limit" ? isOverLimit(c.limit ?? undefined) : c.d61to90 + c.d90plus > 0),
+  });
+  // One stable view, so the saved columns are read once.
+  return { ...m, view: CUSTOMER_VIEW };
+}

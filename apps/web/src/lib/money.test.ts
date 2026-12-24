@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amountEdited, amountFilledIn, amountInBox, amountTypingAllowed, decimalInputText, money, normaliseAmount, num, parseMoney, round2, sumRounded } from "./money";
+import { amountEdited, amountFilledIn, amountInBox, amountTypingAllowed, decimalInputText, money, normaliseAmount, normalizeMoneyInput, num, parseMoney, round2, sumRounded } from "./money";
 
 describe("num", () => {
   it.each([
@@ -200,6 +200,38 @@ describe("decimalInputText", () => {
     expect(decimalInputText(undefined)).toBe("");
     expect(decimalInputText("12,")).toBe("12.");
     expect(decimalInputText("-")).toBe("-");
+  });
+});
+
+describe("a typed or pasted figure that is not plain digits", () => {
+  it("reads the long minus the app prints as a minus", () => {
+    expect(parseMoney("−100")).toBe(-100);
+    expect(normaliseAmount("−1,250.50")).toBe("-1250.5");
+    expect(num("−100")).toBe(-100);
+    expect(normalizeMoneyInput("−100")).toBe("-100");
+  });
+
+  it("is no figure when a word or a letter parts the digits, instead of another number", () => {
+    for (const text of ["2 x 6050", "1e5", "abc", "5 m3"]) {
+      expect(Number(normalizeMoneyInput(text)), text).toBeNaN();
+      expect(Number(decimalInputText(text, 0, 100)), text).toBeNaN();
+    }
+    expect(normaliseAmount("2 x 6050")).toBeNull();
+    expect(normaliseAmount("abc")).toBeNull();
+  });
+
+  it("still leaves out a currency or a unit around the figure", () => {
+    expect(normalizeMoneyInput("€ 1,250.50")).toBe("1250.50");
+    expect(normalizeMoneyInput("1 250,50 CZK")).toBe("1250.50");
+    expect(normalizeMoneyInput("1 250,50 Kč")).toBe("1250.50");
+  });
+});
+
+describe("money", () => {
+  it("never prints a minus before nothing", () => {
+    expect(money(-0)).toBe("0.00");
+    expect(money(-0.001)).toBe("0.00");
+    expect(money(-0.01)).toBe("-0.01");
   });
 });
 

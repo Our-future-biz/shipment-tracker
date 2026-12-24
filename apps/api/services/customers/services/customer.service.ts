@@ -556,6 +556,8 @@ class CustomerService {
       lastRegistryUpdate: today(),
       status: "Prospect",
       label: "TARGET CUSTOMER",
+      // A Czech company is written to in Czech (reminders, statements) until a manager sets another language.
+      ...(registerCountry(ares.country) === "CZ" ? { language: "cs" as const } : {}),
       // A new customer pays in advance until payment terms are agreed and set on its page.
       paymentTerms: NEW_CUSTOMER_PAYMENT_TERMS,
       freightPaymentTerms: NEW_CUSTOMER_PAYMENT_TERMS,

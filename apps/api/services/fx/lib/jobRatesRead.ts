@@ -4,6 +4,7 @@
 import { isIsoDate } from "./dates";
 import { planJobRates, type JobDates } from "./jobRates";
 import type { Fixing } from "./rates";
+import type { JobRates } from "../interfaces/interfaces";
 
 /** A date as Shipments holds it: its day; null for none; undefined when it is no date. */
 export function dayOf(value: string | null | undefined): string | null | undefined {
@@ -14,17 +15,26 @@ export function dayOf(value: string | null | undefined): string | null | undefin
 
 /** The job's dates as days; null when one of them is no date (the job is then not valued, never valued by another date). */
 export function jobDatesOf(dates: JobDates): JobDates | null {
-  const days = [dates.estimatedArrival, dates.estimatedDeparture, dates.actualArrival, dates.actualDeparture].map(dayOf);
+  const days = [dates.estimatedArrival, dates.estimatedDeparture, dates.actualArrival, dates.actualDeparture, dates.plannedDeliveryDate, dates.actualDeliveryDate].map(dayOf);
   if (days.some((d) => d === undefined)) return null;
-  const [estimatedArrival, estimatedDeparture, actualArrival, actualDeparture] = days as (string | null)[];
-  return { tradeDirection: dates.tradeDirection ?? "", estimatedArrival: estimatedArrival!, estimatedDeparture: estimatedDeparture!, actualArrival: actualArrival!, actualDeparture: actualDeparture! };
+  const [estimatedArrival, estimatedDeparture, actualArrival, actualDeparture, plannedDeliveryDate, actualDeliveryDate] = days as (string | null)[];
+  return {
+    tradeDirection: dates.tradeDirection ?? "",
+    estimatedArrival: estimatedArrival!,
+    estimatedDeparture: estimatedDeparture!,
+    actualArrival: actualArrival!,
+    actualDeparture: actualDeparture!,
+    department: dates.department,
+    plannedDeliveryDate,
+    actualDeliveryDate,
+  };
 }
 
 export type JobRatesReadPlan =
   /** The rates fixed for the job, as stored */
   | { show: "lock" }
   /** The rates of a date: none are fixed that hold, and reading fixes none */
-  | { show: "date"; basis: "ata" | "atd" | "eta" | "etd" | "today"; date: string }
+  | { show: "date"; basis: JobRates["basis"]; date: string }
   | { show: "nothing"; why: "not_fixed" | "lock_may_move" };
 
 /**

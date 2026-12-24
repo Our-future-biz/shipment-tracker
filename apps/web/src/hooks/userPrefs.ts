@@ -22,7 +22,8 @@ export async function changeUserPref<T>(
   change: (current: T) => T,
 ): Promise<T> {
   const queryKey = userPrefKey(prefKey);
-  const fresh = await queryClient.fetchQuery({ queryKey, queryFn: () => readUserPref(prefKey), staleTime: 0 });
+  // Asked even while the browser says it is offline: a read left waiting for the network saved nothing and said nothing.
+  const fresh = await queryClient.fetchQuery({ queryKey, queryFn: () => readUserPref(prefKey), staleTime: 0, networkMode: "always" });
   const next = change(parse(fresh?.value));
   const value = JSON.stringify(next);
   queryClient.setQueryData(queryKey, { value });

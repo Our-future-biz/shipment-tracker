@@ -25,7 +25,7 @@ import { canChangeShipmentDetails, isDetailsManager } from "@/lib/shipmentEditRu
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { useShipmentMutations } from "@/hooks/useShipments";
 import { useCustomerContacts } from "@/hooks/useCustomerContacts";
-import { downloadInvoicePdf, invoicePdfSource, useInvoiceDocs, type InvoiceDoc } from "@/hooks/useInvoiceDocs";
+import { downloadInvoicePdf, invoicePdfSource, useInvoiceDocs, type InvoiceDoc, type InvoicePreview } from "@/hooks/useInvoiceDocs";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { PreviewButton } from "@/components/PreviewButton";
 import { mailtoLink, openMailto } from "@/lib/mailto";
@@ -48,6 +48,8 @@ import { useCostsData } from "@/app/shipments/[jobNumber]/tabs/useCostsData";
 import { RemeasureNotToldNotice } from "@/components/finance/RemeasureNotToldNotice";
 import { lineTableRows, type LineTableRow as TableRow } from "../_lib/lineTable";
 import { fxRateText } from "../_lib/fxRateText";
+import { noAnswer } from "../_lib/issueAnswer";
+import { VAT_LABEL } from "../_lib/vatLabel";
 import { invoiceRecipient } from "../_lib/invoiceRecipient";
 import { billingCurrencyOptions, billToCurrencies } from "../_lib/billToCurrencies";
 import { IssuedInvoiceEmailModal, type IssuedInvoiceEmail } from "./IssuedInvoiceEmailModal";
@@ -65,15 +67,7 @@ import { arInvoiceHref, statusLabel as receivableStatusLabel, statusTitle as rec
 // Offered for a shipment without a customer; one with a customer is billed in that customer's currencies.
 const BILLING_CURRENCIES = CURRENCIES.filter((c) => c === "CZK" || c === "EUR" || c === "USD");
 
-/** What each VAT code means on the invoice; NP is set automatically for a non-VAT-payer. */
-const VAT_LABEL: Record<interfaces.VatCode, string> = {
-  Z69: "0 % §69",
-  S21: "21 %",
-  RC: "Reverse charge",
-  OUT: "Outside VAT",
-  NP: "Not VAT payer",
-};
-/** VAT codes a line can be switched to. */
+/** VAT codes a line can be switched to; "" (offered first, with the rate it means) goes back to the default. */
 const VAT_OPTIONS = (["Z69", "S21", "RC", "OUT"] as const satisfies readonly interfaces.SellingVatCode[]).map((value) => ({
   value,
   label: VAT_LABEL[value],
@@ -159,8 +153,17 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
 
   const [customerId, setCustomerId] = useState<string | undefined>(undefined);
   const [duzp, setDuzp] = useState<string | undefined>(undefined);
+  // Counted up to draw the DUZP box anew, without the text typed in it (see checkDuzpText).
+  const [duzpBox, setDuzpBox] = useState(0);
   const [note, setNote] = useState("");
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  // The request the server's answer did not come to, with the invoice it was for: the dialog keeps showing that one,
+  // and Issue sends the very same request again, which gets the invoice it may have made.
+  const [unanswered, setUnanswered] = useState<{ request: Parameters<typeof issue>[0]; preview: InvoicePreview } | null>(null);
+  const closeConfirm = () => {
+    setConfirmKey(null);
+    setUnanswered(null);
+  };
   const [creditTarget, setCreditTarget] = useState<{ doc: InvoiceDoc; key: string } | null>(null);
   // Partial credit notes asked of a manager: the one waiting shows on its invoice.
   const { data: creditRequests } = useShipmentCreditRequests(shipment.id);
@@ -169,9 +172,9 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   const [changeTarget, setChangeTarget] = useState<InvoiceDoc | null>(null);
   const { data: changeRequests } = useShipmentChangeRequests(shipment.id);
   const waitingChange = (invoiceId: string) => !!waitingOn(changeRequests, invoiceId);
-  // On its issue day (Prague), not credited in any part, nothing asked yet: it can still be changed.
+  // On its issue day (Prague) and not credited in any part it can still be changed; a change asked already is opened there.
   const changeable = (d: InvoiceDoc) =>
-    d.kind === "invoice" && d.status === "issued" && d.issueDate === businessToday() && !waitingChange(d.id) && !docs.some((c) => c.correctsInvoiceId === d.id);
+    d.kind === "invoice" && d.status === "issued" && d.issueDate === businessToday() && !docs.some((c) => c.correctsInvoiceId === d.id);
   const [downloading, setDownloading] = useState<string | null>(null);
   // An issued invoice's or credit note's PDF, shown in the app's preview.
   const filePreview = useFilePreview();
@@ -192,7 +195,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
 
   // the preview is recomputed whenever the rows it is built from change
   const previewKey = useMemo(() => JSON.stringify([billingCur, data?.sellingCosts ?? []]), [billingCur, data?.sellingCosts]);
-  const { preview, previewLoading, previewError, docs, docsLoaded, docsError, refetchDocs, issue, isIssuing, credit, isCrediting } = useInvoiceDocs(shipment.id, {
+  const { preview, previewLoading, previewError, refetchPreview, docs, docsLoaded, docsError, refetchDocs, issue, isIssuing, credit, isCrediting } = useInvoiceDocs(shipment.id, {
     customerId,
     duzp,
     previewKey,
@@ -237,7 +240,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   });
 
   const lineVat = useMutation({
-    mutationFn: ({ sellingId, vatCode }: { sellingId: string; vatCode: interfaces.SellingVatCode }) =>
+    mutationFn: ({ sellingId, vatCode }: { sellingId: string; vatCode: interfaces.SellingVatCode | "" }) =>
       api.invoicing.invoicingUpdateSellingCost(shipment.id, sellingId, { vatCode }),
     onSuccess: refreshCosts,
     onError: (e) => toast.error(`Failed to change the VAT code: ${apiErrorMessage(e)}`),
@@ -298,7 +301,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
     onError: (e) => toast.error(`The customer is used for this invoice, but linking it to the shipment failed: ${apiErrorMessage(e)}`),
   });
 
-  const handleLineVat = (sellingId: string | null, vatCode: interfaces.SellingVatCode) => {
+  const handleLineVat = (sellingId: string | null, vatCode: interfaces.SellingVatCode | "") => {
     if (sellingId) lineVat.mutate({ sellingId, vatCode });
   };
 
@@ -312,22 +315,29 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
     setDownloading(doc.id);
     try {
       await downloadInvoicePdf(doc.id);
-    } catch {
-      toast.error(`Could not download the PDF of ${doc.number}`);
+      return true;
+    } catch (e) {
+      toast.error(`Could not download the PDF of ${doc.number}: ${apiErrorMessage(e)}`);
+      return false;
     } finally {
       setDownloading(null);
     }
   };
 
   const confirmIssue = async () => {
-    if (!confirmKey) return;
+    const shown = unanswered?.preview ?? preview;
+    if (!confirmKey || !shown) return;
+    // What the dialog shows goes with the request: the server issues no other invoice.
+    const request = unanswered?.request ?? { customerId, duzp, note: note.trim() || undefined, idempotencyKey: confirmKey, expectedGross: shown.gross, expectedStamp: shown.stamp };
     try {
-      // The total the dialog shows goes with the request: the server issues no other one.
-      const { invoice } = await issue({ customerId, duzp, note: note.trim() || undefined, idempotencyKey: confirmKey, expectedGross: preview?.gross });
-      setConfirmKey(null);
+      const { invoice } = await issue(request);
+      closeConfirm();
+      // Picked for this invoice only: the job's next one starts from the shipment again.
       setNote("");
+      setCustomerId(undefined);
+      setDuzp(undefined);
       toast.success(`Invoice ${invoice.number} issued`);
-      await download(invoice);
+      const pdfSaved = await download(invoice);
       // The PDF first, then the email to put it in. The issued invoice stands whatever happens here.
       const to = invoiceRecipient(invoiceEmailTo(shipment, invoice.customerId, picContacts), {
         customerId: invoice.customerId,
@@ -336,10 +346,16 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
       });
       const subject = shipmentEmailSubject(shipment);
       const href = mailtoLink({ to, subject });
-      setIssuedEmail({ id: invoice.id, number: invoice.number, to, subject, href });
+      setIssuedEmail({ id: invoice.id, number: invoice.number, to, subject, href, pdfSaved });
       openMailto(href);
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : "Failed to issue the invoice");
+      if (noAnswer(e)) {
+        setUnanswered({ request, preview: shown });
+        return;
+      }
+      // Refused: nothing was issued, and the dialog shows the invoice as it would be issued now.
+      setUnanswered(null);
+      toast.error(`The invoice was not issued: ${apiErrorMessage(e)}`);
     }
   };
 
@@ -351,7 +367,11 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
       toast.success(`Credit note ${invoice.number} issued`);
       await download(invoice);
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : "Failed to issue the credit note");
+      toast.error(
+        noAnswer(e)
+          ? "The server's answer did not come. Try again: if the credit note was issued, you get that same one, never a second"
+          : `The credit note was not issued: ${apiErrorMessage(e)}`,
+      );
       throw e;
     }
   };
@@ -387,7 +407,11 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   // The customer over its credit limit or with overdue invoices, as a new quote or shipment warns of it
   // (Council Outlay 10, D21; user council B6): a warning only, never a stop.
   warnings.push(...creditWarning.lines);
+  if (creditWarning.isError) warnings.push("The customer's credit could not be checked: look at their limit and overdue invoices before issuing.");
   const problems = p?.problems ?? [];
+  // The invoice the dialog asks about: of a request without an answer, the one that was sent.
+  const asked = unanswered?.preview ?? p;
+  const vatPayer = p?.defaultVatCode !== "NP";
   // A change still being saved, or the job's rows read again after one: the preview is computed from
   // those rows, so until its own refetch it is a step behind what was just changed. Issuing waits for it
   // (and the server issues no other total than the one confirmed).
@@ -410,7 +434,30 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   const rowDescription = (t: TableRow) =>
     t.line ? t.line.description : t.row!.customer.trim() || t.row!.description.trim() || chargeLabel(t.row!.category) || "Service";
   // A line's VAT, as shown on its row (rounded per line; the invoice's VAT is counted per rate).
-  const vatOfLine = (l: interfaces.InvoiceDocLineItem) => round2((Number(l.net) * (Number(l.vatRate) || 0)) / 100);
+  const vatOfLine = (l: interfaces.InvoiceDocLineItem) => round2((Number(l.net) * (Number(l.vatRate) || 0)) / 100) || 0;
+  // The ČNB rate of the tax date is missing: amounts at another day's rate are not shown as the invoice's.
+  const amountsKnown = !!p && p.amountsKnown !== false;
+  // A ticked line the invoice leaves out, as it comes to 0.00 in its currency.
+  const comesToZero = (t: TableRow) => !!p && t.ticked && !t.line && !!t.sellingId && (p.zeroLineIds ?? []).includes(t.sellingId);
+  // An amount of the lines table: "…" while the preview does not have the line yet.
+  const amountCell = (t: TableRow, of: (l: interfaces.InvoiceDocLineItem) => number) => {
+    if (t.line) return amountsKnown ? money(of(t.line)) : EMPTY_CELL;
+    if (comesToZero(t)) return "0.00";
+    return t.ticked ? "…" : EMPTY_CELL;
+  };
+  const chosenVat = (id: string | null) => sellingRows.find((r) => r.id === id)?.vatCode ?? "";
+  const retryPreview = (
+    <Button size="small" loading={previewLoading} onClick={() => void refetchPreview()}>
+      Retry
+    </Button>
+  );
+  // Text left in the DUZP box that is no date: said, and the box goes back to the date the invoice has.
+  const checkDuzpText = (text: string) => {
+    const typed = text.trim();
+    if (typed && SHORT_DATE_FORMATS.some((f) => dayjs(typed, f, true).isValid())) return;
+    if (typed) toast.error(`"${typed}" is not a date (write it like 4.1.2027): the DUZP stays ${czDate(nextDuzp ?? "")}`);
+    setDuzpBox((n) => n + 1);
+  };
   const rowCurrency = (t: TableRow) => (t.line ? t.line.unitCurrency : t.row!.currency);
   const words = lineQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (text: string) => words.every((w) => text.toLowerCase().includes(w));
@@ -511,12 +558,17 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
                 label="Bill to"
                 className="col-span-2 xl:col-span-1"
                 sub={
-                  mayLinkCustomer
+                  p.customerId
+                    ? p.retryable
+                      ? "Try again, or pick another one for this invoice."
+                      : "It may have been deleted from the Customer Database. Pick another one for this invoice."
+                    : mayLinkCustomer
                     ? "Pick one from the Customer Database — it is also linked to the shipment."
                     : `Pick one from the Customer Database for this invoice. ${NOT_LINKED_HINT}`
                 }
               >
-                <span className="font-medium text-warn">No customer linked</span>
+                <span className="font-medium text-warn">{!p.customerId ? "No customer linked" : p.retryable ? "The customer could not be read" : "Customer not found"}</span>
+                {p.customerId && p.retryable && retryPreview}
                 {customerSelect(false)}
               </Fact>
             ) : (
@@ -530,7 +582,13 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
                       {customerAddress && <div>{p.billingAddress ? `Billing address: ${customerAddress}` : customerAddress}</div>}
                       {customerIds && <div className="whitespace-nowrap">{customerIds}</div>}
                       {!shipment.customerId && customerId && (
-                        <div className="mt-0.5">{mayLinkCustomer ? "Linked to the shipment as its customer." : `Used for this invoice only. ${NOT_LINKED_HINT}`}</div>
+                        <div className="mt-0.5">{!mayLinkCustomer
+                            ? `Used for this invoice only. ${NOT_LINKED_HINT}`
+                            : linkCustomer.isPending
+                              ? "Linking to the shipment…"
+                              : linkCustomer.isSuccess
+                                ? "Linked to the shipment as its customer."
+                                : "Used for this invoice only: linking it to the shipment failed."}</div>
                       )}
                     </>
                   )
@@ -580,11 +638,16 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
             <Fact label="Issue date">{p ? czDate(p.issueDate) : EMPTY_CELL}</Fact>
             <Fact label="DUZP">
               <DatePicker
+                key={duzpBox}
                 size="small"
                 allowClear={false}
                 format={SHORT_DATE_FORMATS}
                 value={p ? dayjs(duzp ?? p.duzp) : null}
                 onChange={(d) => d && setDuzp(d.format("YYYY-MM-DD"))}
+                onBlur={(e) => checkDuzpText((e.target as HTMLInputElement).value ?? "")}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") checkDuzpText((e.target as HTMLInputElement).value ?? "");
+                }}
                 className="w-[140px] max-w-full"
                 aria-label="DUZP"
               />
@@ -709,7 +772,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
           {linesView === "to_invoice" && (
           <>
           <div className="px-4 pt-3 pb-4">
-            {previewError && <Alert type="error" showIcon className="mb-3" message="The invoice preview could not be loaded" />}
+            {previewError && <Alert type="error" showIcon className="mb-3" message={`The invoice preview could not be loaded: ${apiErrorMessage(previewError)}`} action={retryPreview} />}
 
             {/* ── Lines ── */}
             {p && tableRows.length > 0 ? (
@@ -785,30 +848,37 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
                           </td>
                           <td className={TD}>
                             {!l ? (
-                              <span className="text-slate-400">{t.ticked ? "…" : "Not invoiced"}</span>
+                              <span className="text-slate-400">{comesToZero(t) ? "0.00: left out" : t.ticked ? "…" : "Not invoiced"}</span>
                             ) : l.vatCode === "NP" ? (
                               <span className="text-slate-500">{VAT_LABEL.NP}</span>
+                            ) : isReadOnly(t) ? (
+                              <span className="text-slate-500" title="Kept by Trucking — change it there">
+                                {VAT_LABEL[l.vatCode]}
+                              </span>
                             ) : (
-                              <Select<interfaces.SellingVatCode>
+                              <Select<interfaces.SellingVatCode | "">
                                 size="small"
-                                value={l.vatCode}
+                                value={chosenVat(l.sourceSellingCostId)}
+                                // the closed box names the rate the line has, chosen or by default
+                                labelRender={() => VAT_LABEL[l.vatCode]}
+                                popupMatchSelectWidth={false}
                                 onChange={(v) => handleLineVat(l.sourceSellingCostId, v)}
                                 disabled={lineVat.isPending}
-                                options={VAT_OPTIONS}
+                                options={[{ value: "" as const, label: `Default (${VAT_LABEL[p.defaultVatCode]})` }, ...VAT_OPTIONS]}
                                 className="w-full"
                                 aria-label={`VAT code of ${l.description}`}
                               />
                             )}
                           </td>
-                          <td className={`${TD} text-right tabular-nums${muted}`}>{l ? money(Number(l.net)) : t.ticked ? "…" : EMPTY_CELL}</td>
-                          <td className={`${TD} text-right tabular-nums${muted}`}>{l ? money(vatOfLine(l)) : t.ticked ? "…" : EMPTY_CELL}</td>
-                          <td className={`${TD} text-right tabular-nums font-medium${muted}`}>{l ? money(round2(Number(l.net) + vatOfLine(l))) : t.ticked ? "…" : EMPTY_CELL}</td>
+                          <td className={`${TD} text-right tabular-nums${muted}`}>{amountCell(t, (x) => Number(x.net))}</td>
+                          <td className={`${TD} text-right tabular-nums${muted}`}>{amountCell(t, vatOfLine)}</td>
+                          <td className={`${TD} text-right tabular-nums font-medium${muted}`}>{amountCell(t, (x) => round2(Number(x.net) + vatOfLine(x)))}</td>
                         </tr>
                       );
                     })}
                   </tbody>
                   {/* the invoice's totals (the server's: VAT is counted per rate), each under its column */}
-                  {hasLines && (
+                  {hasLines && amountsKnown && (
                     <tfoot>
                       <tr>
                         <td colSpan={5} className={`${TD_TOTAL} align-middle`}>
@@ -858,7 +928,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
             )}
 
             {/* ── Totals; the VAT summary per code folds out ── */}
-            {p && hasLines && (
+            {p && hasLines && amountsKnown && (
               <>
                 <div id="invoice-vat-breakdown" hidden={!vatOpen} className="overflow-x-auto mt-2">
                   <table className="border-collapse">
@@ -911,15 +981,16 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
               aria-label="Invoice note"
             />
             {/* status and button wrap together, so the button stays on the right */}
-            <div className="flex-[3_1_360px] flex items-center justify-end gap-3 min-w-0">
+            <div className="flex-[3_1_360px] flex flex-wrap sm:flex-nowrap items-center justify-end gap-3 min-w-0">
               {/* what blocks issuing, or that nothing does: the whole sentence, on two lines if need be
                   (user council O18: cut at 1440 px, the end only in the button's tooltip) */}
-              <span className={`min-w-0 max-w-[560px] text-[13px] leading-[18px] text-right ${problems.length ? "text-slate-500" : "text-ok font-medium"}`}>
+              <span className={`basis-full sm:basis-auto min-w-0 max-w-[560px] text-[13px] leading-[18px] text-left sm:text-right ${problems.length ? "text-slate-500" : "text-ok font-medium"}`}>
                 {problems[0] ?? (canIssue ? "Ready to issue" : "")}
               </span>
+              {p?.retryable && retryPreview}
               <Tooltip title={canIssue ? "" : problems[0] ?? ""}>
-                <Button type="primary" icon={<SendOutlined />} disabled={!canIssue} onClick={() => setConfirmKey(newKey())} className="shrink-0 tabular-nums">
-                  {p && hasLines ? `Issue invoice · ${money(p.gross)} ${p.currency}` : "Issue invoice…"}
+                <Button type="primary" icon={<SendOutlined />} disabled={!canIssue} onClick={() => setConfirmKey(newKey())} className="max-w-full !h-auto min-h-[32px] !whitespace-normal sm:shrink-0 tabular-nums">
+                  {p && hasLines && amountsKnown ? `Issue invoice · ${money(p.gross)} ${p.currency}` : "Issue invoice…"}
                 </Button>
               </Tooltip>
             </div>
@@ -1105,9 +1176,15 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
                             PDF
                           </Button>
                           {changeable(d) && (
-                            <Tooltip title="Issued today: a manager can cancel it, so it is issued again corrected">
+                            <Tooltip
+                              title={
+                                waitingChange(d.id)
+                                  ? "A change waits for a manager: open it to see it or take it back"
+                                  : "Issued today: a manager can cancel it, so it is issued again corrected"
+                              }
+                            >
                               <Button size="small" type="text" icon={<EditOutlined />} onClick={() => setChangeTarget(d)}>
-                                Request change…
+                                {waitingChange(d.id) ? "Change requested…" : "Request change…"}
                               </Button>
                             </Tooltip>
                           )}
@@ -1134,18 +1211,29 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
         okText="Issue invoice"
         onOk={confirmIssue}
         confirmLoading={isIssuing}
-        onCancel={() => setConfirmKey(null)}
+        // Refused and read again, the invoice may have a problem now, shown in the dialog.
+        okButtonProps={{ disabled: !canIssue && !unanswered }}
+        onCancel={closeConfirm}
         destroyOnHidden
       >
-        {p && (
+        {asked && (
           <div className="text-[13px] text-slate-700 flex flex-col gap-2">
             <p className="m-0">
-              Issue a tax document to <strong>{p.customer?.companyName}</strong> for{" "}
-              <strong className="tabular-nums">{money(p.gross)} {p.currency}</strong>
-              {foreign && <> (= {money(p.grossCzk)} CZK)</>}, DUZP {czDate(p.duzp)}, due {czDate(p.dueDate)}.
+              Issue {vatPayer ? "a tax document" : "an invoice"} to <strong>{asked.customer?.companyName}</strong> for{" "}
+              <strong className="tabular-nums">{money(asked.gross)} {asked.currency}</strong>
+              {asked.currency !== "CZK" && <> (= {money(asked.grossCzk)} CZK)</>}, DUZP {czDate(asked.duzp)}, due {czDate(asked.dueDate)}.
             </p>
+            {unanswered ? (
+              <Alert
+                type="error"
+                showIcon
+                message="The server's answer did not come, so the invoice may be issued or not. Press Issue invoice again: if it was issued, you get that same invoice, never a second one."
+              />
+            ) : (
+              problems.length > 0 && <Alert type="error" showIcon message={problems.join("; ")} />
+            )}
             {/* The rate the CZK amounts are counted at, and its fixing, before it is final (user council B16). */}
-            {fxRateText(p) && <p className="m-0 tabular-nums">{fxRateText(p)}</p>}
+            {fxRateText(asked) && <p className="m-0 tabular-nums">{fxRateText(asked)}</p>}
             {/* What the card warned of, once more where the decision is made (user council B7): never a stop. */}
             {warnings.length > 0 && (
               <Alert
@@ -1167,7 +1255,11 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
         <IssuedInvoiceEmailModal
           email={issuedEmail}
           downloading={downloading === issuedEmail.id}
-          onDownload={() => void download(issuedEmail)}
+          onDownload={() =>
+            void download(issuedEmail).then((saved) => {
+              if (saved) setIssuedEmail((e) => e && { ...e, pdfSaved: true });
+            })
+          }
           onClose={() => setIssuedEmail(null)}
         />
       )}

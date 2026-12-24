@@ -38,7 +38,7 @@ const trucking = vi.hoisted(() => ({
   creditsOwedChangedSince: vi.fn(async (): Promise<boolean> => false),
 }));
 const bucket = vi.hoisted(() => ({ upload: vi.fn(), download: vi.fn(), remove: vi.fn() }));
-const pdf = vi.hoisted(() => ({ render: vi.fn() }));
+const pdf = vi.hoisted(() => ({ render: vi.fn(), unprintable: vi.fn(async (_texts: string[]): Promise<string> => "") }));
 const profiles = vi.hoisted(() => ({ getByCompany: vi.fn() }));
 const selling = vi.hoisted(() => ({ listByShipmentId: vi.fn(), listLiveByShipments: vi.fn(), insertCreditRows: vi.fn() }));
 const settings = vi.hoisted(() => ({ getByShipmentId: vi.fn(), listByShipments: vi.fn(), createIfMissing: vi.fn() }));
@@ -126,8 +126,8 @@ vi.mock("~encore/clients", () => ({
 }));
 vi.mock("encore.dev/log", () => ({ default: { error: vi.fn(), warn: vi.fn() } }));
 vi.mock("../storage/invoiceBucket", () => ({ invoiceBucket: bucket }));
-vi.mock("../lib/pdfFonts", () => ({ loadPdfFonts: async () => ({ regular: new Uint8Array(), bold: new Uint8Array() }) }));
-vi.mock("../lib/invoicePdf", () => ({ renderInvoicePdf: pdf.render }));
+vi.mock("../lib/pdfFonts", () => ({ loadPdfFonts: async () => ({ regular: new Uint8Array(), bold: new Uint8Array() }), unprintable: pdf.unprintable }));
+vi.mock("../lib/invoicePdf", async (importOriginal) => ({ ...(await importOriginal<typeof import("../lib/invoicePdf")>()), renderInvoicePdf: pdf.render }));
 // The Encore runtime isn't loaded under vitest; APIError carries its message and the code it answers with.
 vi.mock("encore.dev/api", () => {
   class APIError extends Error {
@@ -139,6 +139,7 @@ vi.mock("encore.dev/api", () => {
     static failedPrecondition = (msg: string) => new APIError("failed_precondition", msg);
     static internal = (msg: string) => new APIError("internal", msg);
     static alreadyExists = (msg: string) => new APIError("already_exists", msg);
+    static aborted = (msg: string) => new APIError("aborted", msg);
     static unavailable = (msg: string) => new APIError("unavailable", msg);
   }
   return { APIError, ErrCode: { NotFound: "not_found" } };
@@ -160,12 +161,12 @@ const shipment = {
 };
 const customer = {
   id: CUSTOMER, companyName: "Zákazník a.s.", registeredAddress: "Dlouhá 5", city: "Brno", country: "CZ",
-  ico: "25596641", dic: "CZ25596641", paymentTerms: "30 days",
+  ico: "25596641", dic: "CZ25596641", paymentTerms: "30 days", secondaryCurrencies: [] as string[],
 };
 const profile = {
   companyName: "TEST Logistika s.r.o.", street: "Testovací 1", city: "Praha 5", postalCode: "150 00", country: "CZ",
   ico: "12345679", dic: "CZ12345679", vatPayer: true, registerEntry: "", email: "", phone: "", web: "", logoData: "",
-  bankAccounts: [{ currency: "CZK", bankName: "B", accountNumber: "1/0800", iban: "", swift: "" }], defaultDueDays: 14, footerNote: "",
+  bankAccounts: [{ currency: "CZK", bankName: "B", accountNumber: "19-2000145399/0800", iban: "", swift: "" }], defaultDueDays: 14, footerNote: "",
 };
 // ČNB rates valid on the DUZP, as the fx service returns them
 const cnb = { date: "2026-10-14", fixingDate: "2026-10-13", provisional: false, missing: false, roePct: 100, rates: [{ currency: "EUR", rate: 25 }, { currency: "USD", rate: 22 }], retired: [] };
@@ -313,6 +314,102 @@ describe("preview", () => {
     const p = await invoiceDocumentService.preview(SHIPMENT, COMPANY, {});
     expect(p.warnings).toEqual([]);
     expect(p.problems).toEqual([]);
+  });
+});
+
+describe("what the preview says before issuing", () => {
+  const preview = (params = {}) => invoiceDocumentService.preview(SHIPMENT, COMPANY, params);
+
+  it("offers to try again when the customer or its address could not be read, not when it is gone", async () => {
+    expect((await preview()).retryable).toBe(false);
+    clients.addressList.mockRejectedValue(new Error("customers is down"));
+    expect((await preview()).retryable).toBe(true);
+    clients.customerGet.mockRejectedValue(new Error("customers is down"));
+    expect(await preview()).toMatchObject({ retryable: true, customerId: CUSTOMER, customer: null });
+    const { APIError } = await import("encore.dev/api");
+    clients.customerGet.mockRejectedValue(APIError.notFound("Customer not found"));
+    expect(await preview()).toMatchObject({ retryable: false, problems: ["The chosen customer was not found"] });
+  });
+
+  it("says the amounts are not known while the tax date's rate is missing, unless nothing is converted", async () => {
+    expect((await preview()).amountsKnown).toBe(true);
+    fxClient.fxRatesOn.mockResolvedValue({ ...cnb, missing: true });
+    expect((await preview()).amountsKnown).toBe(false);
+    selling.listByShipmentId.mockResolvedValue([sellRow({ currency: "CZK" })]);
+    expect(await preview()).toMatchObject({ amountsKnown: true, problems: [] });
+  });
+
+  it("asks for no rate for a row without a value", async () => {
+    selling.listByShipmentId.mockResolvedValue([sellRow({ currency: "CZK" }), sellRow({ id: "s2", currency: "XAF", amount: "0.00" })]);
+    fxClient.fxRatesOn.mockResolvedValue({ ...cnb, missing: true });
+    expect((await preview()).problems).toEqual([]);
+  });
+
+  it("names the rows that come to 0.00, and says so when nothing else is ticked", async () => {
+    selling.listByShipmentId.mockResolvedValue([sellRow({ currency: "CZK" }), sellRow({ id: "s2", category: "THC Destination", currency: "CZK", qty: "0.01", amount: "0.10" })]);
+    const p = await preview();
+    expect(p.zeroLineIds).toEqual(["s2"]);
+    expect(p.warnings).toEqual(['"THC Destination" comes to 0.00 CZK and is left out of the invoice: change the price or the currency, or delete the line']);
+    selling.listByShipmentId.mockResolvedValue([sellRow({ currency: "CZK", qty: "0.01", amount: "0.10" })]);
+    expect((await preview()).problems).toEqual(["The ticked rows come to 0.00 CZK: there is nothing to invoice"]);
+  });
+
+  it("refuses an amount the invoice can't hold", async () => {
+    selling.listByShipmentId.mockResolvedValue([sellRow({ currency: "CZK", qty: "99999.00", amount: "999999999.00" })]);
+    expect((await preview()).problems).toEqual([expect.stringMatching(/^An amount is above 999,999,999,999.99/)]);
+  });
+
+  it("warns of a DUZP still to come on a CZK invoice, which needs no rate", async () => {
+    selling.listByShipmentId.mockResolvedValue([sellRow({ currency: "CZK" })]);
+    const p = await preview({ duzp: "2099-01-05" });
+    expect(p.problems).toEqual([]);
+    expect(p.warnings).toEqual(["The DUZP 05.01.2099 is in the future: check that the service is supplied that day"]);
+  });
+
+  it("warns of payment terms it can't read, a currency the customer is not billed in and a bank account that is not valid", async () => {
+    clients.customerGet.mockResolvedValue({ customer: { ...customer, paymentTerms: "2/10 net 30", currency: "EUR", secondaryCurrencies: [] } });
+    profiles.getByCompany.mockResolvedValue({ ...profile, bankAccounts: [{ ...profile.bankAccounts[0]!, accountNumber: "123456789/0800" }] });
+    expect((await preview()).warnings).toEqual([
+      expect.stringMatching(/^The bank account in CZK printed for the payment: the account number is not valid/),
+      "CZK is not a currency of this customer (EUR in the Customer Database)",
+      'The customer\'s payment terms "2/10 net 30" are not a number of days: the due date is counted with our default, 14 days',
+    ]);
+  });
+
+  it("warns of characters the PDF can't print, and refuses a note with them", async () => {
+    pdf.unprintable.mockImplementation(async (texts) => (texts.some((t) => t.includes("東")) ? "東" : ""));
+    try {
+      clients.customerGet.mockResolvedValue({ customer: { ...customer, companyName: "東 Ltd" } });
+      expect((await preview()).warnings).toEqual(["The invoice can't print some characters, an empty box stands for each: 東 (the customer)"]);
+      await expect(invoiceDocumentService.issue(SHIPMENT, COMPANY, USER, { note: "東" })).rejects.toThrow(/these characters of the note: 東/);
+      expect(repo.issue).not.toHaveBeenCalled();
+    } finally {
+      pdf.unprintable.mockImplementation(async () => "");
+    }
+  });
+});
+
+describe("issuing what the user confirmed", () => {
+  const confirm = async () => (await invoiceDocumentService.preview(SHIPMENT, COMPANY, {})).stamp;
+  const issue = (expectedStamp: string, params = {}) => invoiceDocumentService.issue(SHIPMENT, COMPANY, USER, { idempotencyKey: "k-stamp", expectedStamp, ...params });
+
+  it("issues the invoice of the stamp", async () => {
+    await issue(await confirm());
+    expect(repo.issue).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses another customer, tax date, VAT code or bank account of the same total, and names it", async () => {
+    const seen = await confirm();
+    clients.customerGet.mockResolvedValue({ customer: { ...customer, companyName: "Jiný zákazník s.r.o." } });
+    await expect(issue(seen)).rejects.toThrow("The invoice changed since you checked it (the customer)");
+    clients.customerGet.mockResolvedValue({ customer });
+    await expect(issue(seen, { duzp: "2026-10-13" })).rejects.toThrow(/\(the DUZP\)/);
+    selling.listByShipmentId.mockResolvedValue([sellRow({ vatCode: "OUT" }), sellRow({ id: "s2", category: "THC Destination", amount: "4999.50", currency: "CZK" })]);
+    await expect(issue(seen)).rejects.toThrow(/\(the VAT rates\)/);
+    selling.listByShipmentId.mockResolvedValue([sellRow({}), sellRow({ id: "s2", category: "THC Destination", amount: "4999.50", currency: "CZK" })]);
+    profiles.getByCompany.mockResolvedValue({ ...profile, bankAccounts: [{ ...profile.bankAccounts[0]!, accountNumber: "2000145399/0800" }] });
+    await expect(issue(seen)).rejects.toThrow(/\(our invoicing details\)/);
+    expect(repo.issue).not.toHaveBeenCalled();
   });
 });
 
@@ -516,7 +613,7 @@ describe("issue", () => {
     const preview = await invoiceDocumentService.preview(SHIPMENT, COMPANY, {});
     expect(preview).toMatchObject({
       quoteNumber: "QCZ20261011004-2", routeFrom: "Shanghai (CNSHA)", routeTo: "Praha",
-      issuer: { companyName: "TEST Logistika s.r.o.", ico: "12345679" }, bankAccount: { currency: "CZK", accountNumber: "1/0800" },
+      issuer: { companyName: "TEST Logistika s.r.o.", ico: "12345679" }, bankAccount: { currency: "CZK", accountNumber: "19-2000145399/0800" },
     });
     await invoiceDocumentService.issue(SHIPMENT, COMPANY, USER, {});
     const [, header] = repo.issue.mock.calls[0]!;
@@ -1270,145 +1367,20 @@ describe("pdf", () => {
     expect(Buffer.from(f.contentBase64, "base64").toString()).toBe("%PDF-first");
   });
 
+  it("marks a cancelled invoice's copy, and leaves the stored file as it was sent", async () => {
+    repo.getByIdForCompany.mockResolvedValue({ ...stored, status: "cancelled", supplier: profile, customer, shipment: {} });
+    repo.getLines.mockResolvedValue([]);
+    const f = await invoiceDocumentService.pdf("inv1", COMPANY);
+    expect(f.fileName).toBe("INV2026CZ00000028-001-CANCELLED.pdf");
+    expect(pdf.render.mock.calls[0]![0]).toMatchObject({ cancelled: true });
+    expect(bucket.upload).not.toHaveBeenCalled();
+    expect(bucket.download).not.toHaveBeenCalled();
+    expect(repo.setPdfIfMissing).not.toHaveBeenCalled();
+  });
+
   it("is scoped to the company", async () => {
     repo.getByIdForCompany.mockResolvedValue(null);
     await expect(invoiceDocumentService.pdf("inv1", COMPANY)).rejects.toThrow(/not found/);
-  });
-});
-
-describe("queue", () => {
-  const listed = (over: Record<string, unknown>) => ({
-    id: SHIPMENT, jobNumber: "CZ00000028", customer: "Alza.cz a.s.", shipper: "S", consignee: "C", tradeDirection: "Export",
-    estimatedDeparture: "04/07/26", estimatedArrival: null, status: "Billing [EXP]", invoicingStatus: "Not Invoiced",
-    customerId: "cust1", department: "Operation Department", houseBolType: "", masterBolType: "OBL", ...over,
-  });
-
-  // Counts per list filter, and two shipments for any listing.
-  const mockQueue = () => {
-    clients.shipmentList.mockImplementation(async (req: { invoicing: string; limit: number; sortDirection?: string }) => {
-      if (req.limit === 1) return { pagination: { total: { all: 6, billing: 2, "not-invoiced": 5, invoiced: 1 }[req.invoicing] }, data: [] };
-      const oldestFirst = [listed({}), listed({ id: "s2", jobNumber: "CZ00000030" })];
-      return { pagination: { total: 2 }, data: req.sortDirection === "desc" ? oldestFirst.reverse() : oldestFirst };
-    });
-    selling.listLiveByShipments.mockResolvedValue([{ id: "r1", shipmentId: SHIPMENT, qty: "1.00", amount: "1000.00", currency: "EUR", invoice: true }]);
-    repo.listOpenInvoicesWithSources.mockResolvedValue([]);
-    settings.listByShipments.mockResolvedValue([{ shipmentId: SHIPMENT, billingCurrency: "CZK" }]);
-  };
-
-  it("lists the shipments of the view and adds the amount still to bill from the selling lines", async () => {
-    mockQueue();
-
-    const r = await invoiceDocumentService.queue(COMPANY, "to_bill");
-    expect(clients.shipmentList).toHaveBeenCalledWith(expect.objectContaining({ invoicing: "billing", limit: 200, offset: 0, sortDirection: "desc" }));
-    expect(r.counts).toEqual({ all: 6, toBill: 2, notInvoiced: 5, invoiced: 1 });
-    expect(r.truncated).toBe(false);
-    expect(r.queue.map((x) => [x.jobNumber, x.shipmentStatus, x.billingState, x.amountToBill])).toEqual([
-      ["CZ00000028", "Billing [EXP]", "to_bill", 25000],
-      // a Billing job without selling lines is still listed, flagged as having none
-      ["CZ00000030", "Billing [EXP]", "none", 0],
-    ]);
-    expect(r.queue[0]).toMatchObject({ customerId: "cust1", department: "Operation Department", houseBolType: "", masterBolType: "OBL" });
-    // Only the listed shipments' selling rows, open invoices and settings are read, not the company's every one.
-    for (const read of [selling.listLiveByShipments, repo.listOpenInvoicesWithSources, settings.listByShipments]) {
-      expect(read).toHaveBeenCalledWith([SHIPMENT, "s2"], COMPANY);
-    }
-  });
-
-  // Mock council S5-3 / S5-2.
-  it("names a charge not ticked for Invoice, and says when the late charges could not be read", async () => {
-    mockQueue();
-    selling.listLiveByShipments.mockResolvedValue([
-      { id: "r1", shipmentId: SHIPMENT, qty: "1.00", amount: "1000.00", currency: "EUR", invoice: true },
-      { id: "r2", shipmentId: SHIPMENT, qty: "1.00", amount: "150.00", currency: "EUR", invoice: false },
-    ]);
-    const r = await invoiceDocumentService.queue(COMPANY, "to_bill");
-    expect(r.queue.map((x) => [x.jobNumber, x.notTickedLines])).toEqual([["CZ00000028", 1], ["CZ00000030", 0]]);
-    expect(r.lateChargesNotRead).toBe(false);
-    const listing = clients.shipmentList.getMockImplementation()!;
-    clients.shipmentList.mockImplementation(async (req: { invoicing: string; limit: number }) => ({ ...(await listing(req)), ...(req.invoicing === "billing" ? { lateChargesNotRead: true } : {}) }));
-    expect((await invoiceDocumentService.queue(COMPANY, "to_bill")).lateChargesNotRead).toBe(true);
-  });
-
-  it("the All shipments view lists every shipment but cancelled ones through the list filter 'all'", async () => {
-    mockQueue();
-
-    const r = await invoiceDocumentService.queue(COMPANY, "all");
-    expect(clients.shipmentList).toHaveBeenCalledWith(expect.objectContaining({ invoicing: "all", limit: 200, offset: 0, sortDirection: "desc" }));
-    expect(r.counts.all).toBe(6);
-  });
-
-  it("a shipment without department / BoL types / customer record maps to empty values", async () => {
-    mockQueue();
-    clients.shipmentList.mockImplementation(async (req: { limit: number }) =>
-      req.limit === 1
-        ? { pagination: { total: 1 }, data: [] }
-        : { pagination: { total: 1 }, data: [listed({ customerId: undefined, department: undefined, houseBolType: undefined, masterBolType: undefined })] },
-    );
-
-    const r = await invoiceDocumentService.queue(COMPANY, "all");
-    expect(r.queue[0]).toMatchObject({ customerId: null, department: "", houseBolType: "", masterBolType: "" });
-  });
-
-  it("carries the B/L days, so an OBL whose originals or telex release came is not painted red (n22)", async () => {
-    mockQueue();
-    clients.shipmentList.mockImplementation(async (req: { limit: number }) =>
-      req.limit === 1
-        ? { pagination: { total: 1 }, data: [] }
-        : { pagination: { total: 2 }, data: [listed({ originalsReceivedDate: "2026-11-10", telexReleaseReceivedDate: null }), listed({ id: "s2" })] },
-    );
-    const r = await invoiceDocumentService.queue(COMPANY, "all");
-    expect(r.queue.map((x) => [x.originalsReceivedDate, x.telexReleaseReceivedDate])).toEqual([[null, null], ["2026-11-10", null]]);
-  });
-
-  it("the check 'Invoiced, charges or credits open' lists only the invoiced jobs with a charge on no open invoice (P16) or a credit owed (M3)", async () => {
-    // Three jobs read Invoiced: one all invoiced but owing a credit, one with a late charge, one with no charge at all.
-    const jobs = [listed({ id: "a", jobNumber: "CZ1", invoicingStatus: "Invoiced" }), listed({ id: "b", jobNumber: "CZ2", invoicingStatus: "Invoiced" }), listed({ id: "c", jobNumber: "CZ3", invoicingStatus: "Invoiced" })];
-    clients.shipmentList.mockImplementation(async (req: { invoicing: string; limit: number }) => {
-      if (req.limit === 1) return { pagination: { total: { all: 6, billing: 2, "not-invoiced": 5, invoiced: 3 }[req.invoicing] }, data: [] };
-      expect(req.invoicing).toBe("invoiced");
-      return { pagination: { total: 3 }, data: jobs };
-    });
-    selling.listLiveByShipments.mockResolvedValue([
-      { id: "a1", shipmentId: "a", qty: "1.00", amount: "1000.00", currency: "CZK", invoice: true },
-      { id: "b1", shipmentId: "b", qty: "1.00", amount: "1000.00", currency: "CZK", invoice: true },
-      { id: "b2", shipmentId: "b", qty: "1.00", amount: "300.00", currency: "CZK", invoice: true },
-      // a credit owed on "a": not a charge to bill, but owed - listed, with its count
-      { id: "a2", shipmentId: "a", qty: "1.00", amount: "-50.00", currency: "CZK", invoice: true },
-    ]);
-    repo.listOpenInvoicesWithSources.mockResolvedValue([
-      { id: "i1", shipmentId: "a", number: "INV1", currency: "CZK", gross: "1000.00", duzp: "2026-11-01", sourceSellingCostIds: ["a1"] },
-      { id: "i2", shipmentId: "b", number: "INV2", currency: "CZK", gross: "1000.00", duzp: "2026-11-01", sourceSellingCostIds: ["b1"] },
-    ]);
-    settings.listByShipments.mockResolvedValue([]);
-
-    const r = await invoiceDocumentService.queue(COMPANY, "invoiced_charges_open");
-    expect(r.queue.map((x) => [x.jobNumber, x.invoicedLines, x.sellingLines, x.creditsOwed])).toEqual([["CZ2", 1, 2, 0], ["CZ1", 1, 1, 1]]);
-    expect(r.counts).toMatchObject({ invoiced: 3, invoicedChargesOpen: 2 });
-    expect(r.truncated).toBe(false);
-    // The other views do not count it: it reads every invoiced job.
-    mockQueue();
-    expect((await invoiceDocumentService.queue(COMPANY, "to_bill")).counts).not.toHaveProperty("invoicedChargesOpen");
-  });
-
-  it("past its limit leaves out the oldest jobs, never the newest, and says so", async () => {
-    // 1,200 jobs; the list endpoint pages them 200 at a time, newest (highest number) first.
-    const all = Array.from({ length: 1200 }, (_, n) => listed({ id: `s${n}`, jobNumber: `CZ${String(n).padStart(8, "0")}` }));
-    clients.shipmentList.mockImplementation(async (req: { limit: number; offset?: number; sortDirection?: string }) => {
-      if (req.limit === 1) return { pagination: { total: 1200 }, data: [] };
-      const ordered = req.sortDirection === "desc" ? [...all].reverse() : all;
-      return { pagination: { total: 1200 }, data: ordered.slice(req.offset ?? 0, (req.offset ?? 0) + req.limit) };
-    });
-    selling.listLiveByShipments.mockResolvedValue([]);
-    repo.listOpenInvoicesWithSources.mockResolvedValue([]);
-    settings.listByShipments.mockResolvedValue([]);
-
-    const r = await invoiceDocumentService.queue(COMPANY, "not_invoiced");
-    expect(r.truncated).toBe(true);
-    expect(r.queue).toHaveLength(1000);
-    expect(r.queue.map((x) => x.jobNumber)).toContain("CZ00001199");
-    expect(r.queue.map((x) => x.jobNumber)).not.toContain("CZ00000000");
-    // still shown oldest first
-    expect(r.queue[0]!.jobNumber).toBe("CZ00000200");
   });
 });
 
@@ -1453,7 +1425,7 @@ describe("cancelling an invoice on its issue day", () => {
 
   it("refuses an invoice issued on another day", async () => {
     repo.getInTx.mockResolvedValue({ ...invoice, issueDate: "2026-01-02" });
-    await expect(invoiceDocumentService.cancelOnIssueDay(request as never, approver)).rejects.toThrow(/can be cancelled only that day/);
+    await expect(invoiceDocumentService.cancelOnIssueDay(request as never, approver)).rejects.toThrow(/was issued on 02\.01\.2026: it can be cancelled only that day/);
     expect(repo.markCancelled).not.toHaveBeenCalled();
   });
 
@@ -1464,6 +1436,14 @@ describe("cancelling an invoice on its issue day", () => {
     repo.getInTx.mockResolvedValueOnce(invoice).mockResolvedValueOnce({ ...invoice, status: "credited" });
     await expect(invoiceDocumentService.cancelOnIssueDay(request as never, approver)).rejects.toThrow(/credited since/);
     expect(repo.markCancelled).not.toHaveBeenCalled();
+  });
+
+  it("cancels a paid invoice only with the payment the manager saw", async () => {
+    receivables.paymentsOf.mockResolvedValue([{ amount: "100.00", kind: "payment", takenBackAt: null }]);
+    await expect(invoiceDocumentService.cancelOnIssueDay(request as never, approver)).rejects.toThrow("The payment noted on INV2026CZ00000028-001 changed meanwhile: look at the request again");
+    await expect(invoiceDocumentService.cancelOnIssueDay(request as never, { ...approver, paidSeen: 90 })).rejects.toThrow(/changed meanwhile/);
+    expect(changes.approve).not.toHaveBeenCalled();
+    expect((await invoiceDocumentService.cancelOnIssueDay(request as never, { ...approver, paidSeen: 100 })).status).toBe("cancelled");
   });
 
   it("is undone when the request was answered a moment ago", async () => {

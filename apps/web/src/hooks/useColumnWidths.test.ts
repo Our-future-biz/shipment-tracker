@@ -60,8 +60,8 @@ describe("resizableColumns", () => {
     expect(col.width).toBe(90);
     const header = col.onHeaderCell?.({} as never) as { id?: string; style?: object };
     expect(header.id).toBe("pol");
-    expect(header.style).toEqual({ width: 90, minWidth: 90, maxWidth: 90 });
-    expect(col.onCell?.({ id: "1" }, 0)).toEqual({ className: "tint", style: { backgroundImage: "x", width: 90, minWidth: 90, maxWidth: 90 } });
+    expect(header.style).toEqual({ width: 90, minWidth: 90, maxWidth: 90, "--col-w": "90px" });
+    expect(col.onCell?.({ id: "1" }, 0)).toEqual({ className: "tint", style: { backgroundImage: "x", width: 90, minWidth: 90, maxWidth: 90, "--col-w": "90px" } });
   });
 
   it("fades the cells and the title of a sized column only", () => {
@@ -94,8 +94,8 @@ describe("resizableColumns", () => {
     expect(sized!.width).toBe(90);
     const header = sized!.onHeaderCell?.({} as never) as { className?: string; style?: object; onResizeWidth?: unknown };
     expect(header.className).toBe("!whitespace-normal");
-    expect(header.style).toEqual({ width: 90, minWidth: 90, maxWidth: 90 });
+    expect(header.style).toEqual({ width: 90, minWidth: 90, maxWidth: 90, "--col-w": "90px" });
     expect(typeof header.onResizeWidth).toBe("function");
-    expect(sized!.onCell?.({ id: "1" }, 0)).toEqual({ style: { width: 90, minWidth: 90, maxWidth: 90 } });
+    expect(sized!.onCell?.({ id: "1" }, 0)).toEqual({ style: { width: 90, minWidth: 90, maxWidth: 90, "--col-w": "90px" } });
   });
 });

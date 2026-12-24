@@ -2,6 +2,7 @@
 // entry point performed it (detail page, list, create wizard, quote copy,
 // document extraction).
 
+import { INVOICED_STATUS } from "./jobNumber";
 import { freightKindOf } from "./trackingEvents";
 
 export const EXPORT_DEFAULT_BOL_TYPE = "OBL";
@@ -195,6 +196,9 @@ export const SHIPMENT_STATUSES: readonly string[] = [
   CANCELLED_STATUS,
 ];
 
+/** The Invoicing Statuses (the web's Invoicing Status list). */
+export const INVOICING_STATUSES: readonly string[] = [DEFAULT_INVOICING_STATUS, INVOICED_STATUS];
+
 /** The Freight Modes of a shipment and a master job (the web's Freight Mode list); "" is none yet. */
 export const FREIGHT_MODES: readonly string[] = ["Air Freight", "Sea Freight", "Sea Break Bulk", "Rail Freight", "Road Freight"];
 
@@ -214,15 +218,21 @@ export function freightModeOf(sent: string): string | null {
 }
 
 /**
- * A person's write of a shipment's Status or a shipment's or master job's Freight Mode, held to the lists: the value
- * to store (a Freight Mode in its listed spelling), or a refusal. One sent as it is stored is no change and goes on
+ * A person's write of a shipment's Status or Invoicing Status, or a shipment's or master job's Freight Mode, held to
+ * the lists: the value to store (a Freight Mode and an Invoicing Status in the listed spelling), or a refusal. One sent as it is stored is no change and goes on
  * as it is, so a job keeping a value from before the lists (an old "active", "Sea FCL") is saved as before.
  */
-export function listedChoice(field: "status" | "freightMode", sent: string, stored: string | null | undefined): { value: string } | { refusal: string } {
+export function listedChoice(field: "status" | "freightMode" | "invoicingStatus", sent: string, stored: string | null | undefined): { value: string } | { refusal: string } {
   if (sent.trim() === (stored ?? "").trim()) return { value: sent };
   if (field === "freightMode") {
     const mode = freightModeOf(sent);
     return mode === null ? { refusal: `Freight Mode must be one of ${FREIGHT_MODES.join(", ")}, or empty` } : { value: mode };
+  }
+  if (field === "invoicingStatus") {
+    // Blank is filled with the default by the shipment's write (startingStateDefaults).
+    if (!sent.trim()) return { value: "" };
+    const listed = INVOICING_STATUSES.find((s) => s.toLowerCase() === sent.trim().toLowerCase());
+    return listed ? { value: listed } : { refusal: `Invoicing Status must be one of ${INVOICING_STATUSES.join(", ")}` };
   }
   const status = SHIPMENT_STATUSES.find((s) => s === sent.trim());
   return status ? { value: status } : { refusal: `"${sent.trim()}" is not a shipment status: pick one of the Shipment Status list` };

@@ -50,7 +50,8 @@ export function KpiTile({ label, wrapLabel = false, value, tone, hint, wrapHint,
       <div className={`mt-0.5${size === "figure" ? " @container" : ""}${centered ? " flex-1 flex flex-col" : ""}`}>
         <div className={`${valueClass} ${tone ? KPI_TONE_CLASS[tone] : "text-slate-900"}`}>{value}</div>
       </div>
-      {hint && <div className={`text-[12px]${wrapHint ? "" : " truncate max-md:whitespace-normal"}${centered ? " text-center" : ""} ${hintTone ? KPI_TONE_CLASS[hintTone] : "text-slate-500"}`}>{hint}</div>}
+      {/* Cut off on one line, the whole hint is read on hover. */}
+      {hint && <div title={typeof hint === "string" ? hint : undefined} className={`text-[12px]${wrapHint ? "" : " truncate max-md:whitespace-normal"}${centered ? " text-center" : ""} ${hintTone ? KPI_TONE_CLASS[hintTone] : "text-slate-500"}`}>{hint}</div>}
     </>
   );
 

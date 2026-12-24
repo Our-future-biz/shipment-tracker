@@ -54,6 +54,23 @@ export function fmtAverage(a: { quoted: number; amount: number } | undefined): s
   return a.amount > 1 ? `${fmtRate(a.quoted)} / ${a.amount}` : fmtRate(a.quoted);
 }
 
+/** What the company ROE % may be; the server refuses anything else. */
+export const ROE_MIN = 80;
+export const ROE_MAX = 120;
+
+/** Why a % typed as the ROE is refused, or "". 100 is the pure ČNB rate, so "2" for a 2 % margin is a mistake to explain. */
+export function roePctError(pct: number | null): string {
+  return pct != null && pct >= ROE_MIN && pct <= ROE_MAX ? "" : `Enter a % between ${ROE_MIN} and ${ROE_MAX} (102 = ČNB + 2 %).`;
+}
+
+/** The first month ČNB rates are kept for: earlier ones are not missing, there are none. */
+export const FIRST_MONTH = "2024-01";
+
+/** Whether the days shown so far had an ROE other than 100 %; a change ahead prices nothing yet. */
+export function showsRoe(days: readonly { kind: string; roePct: number }[]): boolean {
+  return days.some((d) => d.kind !== "future" && d.roePct !== 100);
+}
+
 export function fmtPct(value: number): string {
   return `${value.toFixed(3).replace(/\.?0+$/, "")} %`;
 }

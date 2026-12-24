@@ -11,6 +11,7 @@ import {
   effectiveVatCode,
   legalTextOf,
   outsideEuVat,
+  transportDirection,
   isIsoDate,
   parseShipmentDate,
   round2,
@@ -127,6 +128,11 @@ describe("dates", () => {
     expect(dueDays("14 days", 30)).toBe(14);
     expect(dueDays("30 days", 14)).toBe(30);
     expect(dueDays("PREPAYMENT", 14)).toBe(0);
+    expect(dueDays("Prepayment", 14)).toBe(0);
+    expect(dueDays("net 30", 14)).toBe(30);
+    expect(dueDays("45", 14)).toBe(45);
+    // Not a number of days: the default, never the first figure in the text.
+    for (const terms of ["2/10 net 30", "30 days EOM", "1000 days", "1.5 days"]) expect(dueDays(terms, 14), terms).toBe(14);
     expect(dueDays("", 14)).toBe(14);
     expect(dueDays(null, 21)).toBe(21);
   });
@@ -285,6 +291,29 @@ describe("calculateInvoice", () => {
     });
     expect(c.lines[0]!.vatCode).toBe("NP");
     expect(c.vat).toBe(0);
+  });
+});
+
+describe("Greece, directions and rows without a value", () => {
+  it("reads EL as Greece, in the EU", () => {
+    expect(outsideEuVat("EL")).toBe(false);
+    expect(defaultVatCode("Import", { country: "el", dic: "EL123456789" })).toBe(defaultVatCode("Import", { country: "GR", dic: "EL123456789" }));
+  });
+
+  it("reads the direction of a job the same way for the VAT code and the DUZP", () => {
+    expect(transportDirection("Export (re)")).toBe("export");
+    expect(transportDirection("Import")).toBe("import");
+    expect(transportDirection("Domestic")).toBeNull();
+  });
+
+  it("leaves a row without a value out before asking for its rate, and lists the ones that round to 0.00", () => {
+    const c = calculateInvoice({
+      rows: [row({ id: "a", amount: "100.00" }), row({ id: "b", amount: "0.00", currency: "XAF" }), row({ id: "c", amount: "0.01", qty: "0.01" })],
+      currency: "CZK", rates: { CZK: 1 }, roePct: 100, tradeDirection: "Import", vatPayer: true, customer: null,
+    });
+    expect(c.missingCurrencies).toEqual([]);
+    expect(c.lines).toHaveLength(1);
+    expect(c.zeroRows.map((z) => z.id)).toEqual(["c"]);
   });
 });
 

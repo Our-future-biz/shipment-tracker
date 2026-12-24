@@ -6,22 +6,25 @@ import { Alert, Input, Select, Tooltip } from "antd";
 import { DollarOutlined, DownloadOutlined, FileAddOutlined, SearchOutlined } from "@ant-design/icons";
 import { ColumnFiltersPopover } from "@/components/ColumnFiltersPopover";
 import { ColumnPickerPopover } from "@/components/ColumnPickerPopover";
+import { withFilterId } from "@/components/gridFilters";
 import { CountedTabs } from "@/components/finance/CountedTabs";
+import { StaleNotice } from "@/components/finance/StaleNotice";
 import { KPI_GRID_CLASS, KpiTile } from "@/components/KpiTile";
 import { SectionBackLink } from "@/components/SectionBackLink";
 import { useReceivables } from "@/hooks/useReceivables";
-import { useUsers } from "@/hooks/useUsers";
 import { useTableControls } from "@/hooks/useTableControls";
+import { useCanManageCustomers } from "@/lib/auth/AuthContext";
 import { downloadCsv } from "@/lib/csv";
 import { businessToday } from "@/lib/date";
+import { foldIncludes } from "@/lib/fold";
 import { useLatestRates } from "@/lib/fx";
 import { formatAmount } from "@/lib/money";
-import { userByEmail } from "@/lib/people";
 import { matchesTableFilters } from "@/lib/tableModel";
 import { replaceSearchParams } from "@/lib/urlParams";
 import { BTN, BTN_PRIMARY, CARD, CHIP, CHIP_ON, HINT, PAGE_TITLE } from "@/styles/ui";
 import { BatchPaymentDialog } from "./BatchPaymentDialog";
 import { CustomersTable } from "./CustomersTable";
+import { useNameOf } from "./PersonName";
 import { ReceivableDrawer } from "./ReceivableDrawer";
 import { ReceivablesTable } from "./ReceivablesTable";
 import { ReceivableTools } from "./ReceivableTools";
@@ -47,9 +50,10 @@ import {
   frozenBatchRows,
   prunedSelection,
   RECEIVABLE_CHECKS,
+  REFUND_TABS,
   receivablesCsv,
   tabCount,
-  tileCheckToggles,
+  tileFilters,
   visibleTabs,
   type ReceivableCheck,
   type ReceivableFilters,
@@ -57,7 +61,7 @@ import {
   type ReceivableRow,
   type ReceivableTab,
 } from "../_lib/receivables";
-import { CUSTOMER_CHECKS, CUSTOMER_TABLE, customerRowsOf, receivableTable } from "../_lib/receivableColumns";
+import { CUSTOMER_CHECKS, customerRowsOf, customerTable, receivableTable } from "../_lib/receivableColumns";
 
 // Finance → Accounts Receivable (Council Outlay 10, 18 Nov 2026): what customers owe, one row per issued invoice with its
 // credit notes folded in (D1), read from the issued invoices (D8), with the words Unpaid, Part paid, Paid, Credited and
@@ -71,7 +75,6 @@ type Param = "tab" | "invoice" | "period";
 
 // Why "Note one payment…" is grey, said on the button too, not only on hover (user council A16).
 const NOTE_ONE_PAYMENT_HINT = "Tick the invoices one bank payment pays, then note it once";
-const NO_USERS: ReturnType<typeof useUsers>["users"] = [];
 
 export function AccountsReceivableView() {
   const router = useRouter();
@@ -94,7 +97,10 @@ export function AccountsReceivableView() {
   // selection, so a list read again meanwhile changes nothing it sends; there is no open flag left behind to bring
   // it back by itself when invoices are ticked again.
   const [batchRows, setBatchRows] = useState<ReceivableRow[] | null>(null);
-  const { data, isLoading, isFetching, isError } = useReceivables(period);
+  const { data, isLoading, isFetching, isError, staleSince, refetch } = useReceivables(period);
+  // The server says who may act; with no list to say it, the role does, so a manager keeps the pages beside it.
+  const managerRole = useCanManageCustomers();
+  const canAct = data ? data.canAct : managerRole;
   const { rates, fixingLabel } = useLatestRates();
 
   // The server's day (Prague), so "due this week" matches the tile; the browser's Prague day until it is in.
@@ -102,15 +108,11 @@ export function AccountsReceivableView() {
   // "Not reminded by the app" (P18) reads the day the automatic reminders start; none while they are off.
   const autoRemindersSince = data?.autoRemindersSince ?? null;
   // People by name, as the list shows them: the Filter panel finds them by it too (mock test run).
-  const people = useUsers();
-  // Until read, one empty list (not a new one each render, which would make the table's model anew every time).
-  const users = people.loaded ? people.users : NO_USERS;
-  const invoiceTable = useMemo(
-    () => receivableTable(today, autoRemindersSince, (email) => userByEmail(email, users)?.displayName.trim() ?? ""),
-    [today, autoRemindersSince, users],
-  );
+  const nameOf = useNameOf();
+  const invoiceTable = useMemo(() => receivableTable(today, autoRemindersSince, nameOf), [today, autoRemindersSince, nameOf]);
+  const customersTable = useMemo(() => customerTable(nameOf), [nameOf]);
   const invoiceControls = useTableControls(invoiceTable);
-  const customerControls = useTableControls(CUSTOMER_TABLE);
+  const customerControls = useTableControls(customersTable);
   const byCustomer = tab === "customers";
   const controls = byCustomer ? customerControls : invoiceControls;
   const checks = byCustomer ? CUSTOMER_CHECKS : RECEIVABLE_CHECKS;
@@ -129,8 +131,8 @@ export function AccountsReceivableView() {
     [rows, tab, filters, invoiceTable, invoiceFilters],
   );
   const shownCustomers = useMemo(
-    () => customerRows.filter((c) => customerMatches(c, filters, myCustomerIds) && matchesTableFilters(CUSTOMER_TABLE, c, customerFilters)),
-    [customerRows, filters, myCustomerIds, customerFilters],
+    () => customerRows.filter((c) => customerMatches(c, filters, myCustomerIds, nameOf) && matchesTableFilters(customersTable, c, customerFilters)),
+    [customerRows, filters, myCustomerIds, customersTable, customerFilters, nameOf],
   );
 
   // One payment over several invoices: managers, on the tabs of what is owed (step 7). A ticked invoice paid or gone
@@ -143,20 +145,27 @@ export function AccountsReceivableView() {
   }, [rows, selectedIds]);
 
   const filtered = isFiltered(filters) || controls.filters.length > 0;
-  const empty = emptyText({ tab, period, filtered, loading: isLoading, failed: isError });
+  const empty = emptyText({ tab, period, filtered, loading: isLoading, failed: isError, refunds: !byCustomer && invoiceControls.hasCheck(checkLabel("to_refund")) });
 
   // D26: the filtered list as CSV, one line per document; By customer as it is shown.
   const exportCsv = () => {
     const name = `accounts-receivable-${tab}-${businessToday()}.csv`;
-    downloadCsv(name, byCustomer ? customersCsv(shownCustomers, limits) : receivablesCsv(shown));
+    downloadCsv(name, byCustomer ? customersCsv(shownCustomers, limits, nameOf) : receivablesCsv(shown, nameOf));
   };
   const exportCount = byCustomer ? shownCustomers.length : shown.length;
 
-  // A tile that is a filter: it opens its tab, puts on the check it stands for (never taken off by a second click) and
-  // takes off another tile's, so the table lists what the tile counts.
-  const openTile = (next: ReceivableTab, own: ReceivableCheck | null = null) => {
+  // A tile that is a filter: it opens its tab and puts on what it stands for - its check, its currency - in place of
+  // another tile's, so the table lists what the tile counts.
+  const openTile = (next: ReceivableTab, tile: { check?: ReceivableCheck; currency?: string } = {}) => {
     setTab(next);
-    for (const check of tileCheckToggles((c) => invoiceControls.hasCheck(checkLabel(c)), own)) invoiceControls.toggleCheck(checkLabel(check));
+    const { filters: now, onChange } = invoiceControls.filterProps;
+    onChange(tileFilters(now, tile).map((f) => ("id" in f ? f : withFilterId(f))));
+  };
+
+  // Something to refund has nothing left to pay, so it is on none of the tabs of what is owed: the check opens All.
+  const toggleCheck = (c: (typeof checks)[number]) => {
+    if (c.key === "to_refund" && !controls.hasCheck(c.label) && !REFUND_TABS.includes(tab)) setTab("all");
+    controls.toggleCheck(c.label);
   };
 
   const totals = data?.totals;
@@ -178,7 +187,7 @@ export function AccountsReceivableView() {
             active={tab}
             onChange={setTab}
           />
-          <div className="flex flex-wrap items-center justify-end gap-3 ml-auto">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-3 ml-auto">
             {/* antd gives the input width: 100% outside Tailwind's layers, hence the important flag */}
             <Input
               placeholder="Customer, number, job, credit note…"
@@ -187,7 +196,7 @@ export function AccountsReceivableView() {
               value={filters.search}
               onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))}
               allowClear
-              className="!w-64"
+              className="!w-64 max-w-full"
             />
             <Tooltip title={byCustomer ? "Invoices on jobs you are the Person in Charge or Holiday Cover of: it narrows the invoice tabs, not By customer" : "Invoices on jobs you are the Person in Charge or Holiday Cover of"}>
               <button type="button" aria-pressed={filters.mine} onClick={() => setFilters((f) => ({ ...f, mine: !f.mine }))} className={`${CHIP} ${filters.mine ? CHIP_ON : ""}`}>
@@ -204,7 +213,7 @@ export function AccountsReceivableView() {
               const active = controls.hasCheck(c.label);
               return (
                 <Tooltip key={c.key} title={c.tip}>
-                  <button type="button" aria-pressed={active} onClick={() => controls.toggleCheck(c.label)} className={`${CHIP} ${active ? CHIP_ON : ""}`}>
+                  <button type="button" aria-pressed={active} onClick={() => toggleCheck(c)} className={`${CHIP} ${active ? CHIP_ON : ""}`}>
                     {c.label}
                   </button>
                 </Tooltip>
@@ -218,7 +227,7 @@ export function AccountsReceivableView() {
               value={filters.customerId || undefined}
               onChange={(v: string | undefined) => setFilters((f) => ({ ...f, customerId: v ?? "" }))}
               options={customers}
-              optionFilterProp="label"
+              filterOption={(typed, option) => foldIncludes(option?.label ?? "", typed)}
               popupMatchSelectWidth={300}
               className="!w-48"
             />
@@ -238,22 +247,22 @@ export function AccountsReceivableView() {
             <ColumnPickerPopover
               key={`columns-${byCustomer ? "customers" : "invoices"}`}
               {...controls.columnProps}
-              allKeys={(byCustomer ? CUSTOMER_TABLE : invoiceTable).columns.map((c) => c.key)}
+              allKeys={(byCustomer ? customersTable : invoiceTable).columns.map((c) => c.key)}
             />
-            <Tooltip title={byCustomer ? `Export the ${exportCount} rows shown as CSV` : `Export the ${exportCount} invoices shown as CSV, one line per document: each credit note on a line of its own`}>
+            <Tooltip title={byCustomer ? `Export the ${exportCount === 1 ? "one row" : `${exportCount} rows`} shown as CSV` : `Export the ${exportCount === 1 ? "one invoice" : `${exportCount} invoices`} shown as CSV, one line per document: each credit note on a line of its own`}>
               <button type="button" onClick={exportCsv} disabled={!data || isError || exportCount === 0} className={BTN}>
                 <DownloadOutlined />
                 Export
               </button>
             </Tooltip>
             {/* Bank statements and month-end as buttons, the Pohoda export and the settings under Tools (step 7, A16). */}
-            <ReceivableTools canAct={!!data?.canAct} />
+            <ReceivableTools canAct={canAct} />
             {canBatch && (
               <Tooltip title={selectedIds.length ? `Note one bank payment over the ${selectedIds.length} ticked ${selectedIds.length === 1 ? "invoice" : "invoices"}` : NOTE_ONE_PAYMENT_HINT}>
-                <span className="inline-flex">
+                <span className="inline-flex max-w-full">
                   <button type="button" onClick={() => {
                       if (selectedRows.length) setBatchRows(frozenBatchRows(selectedRows));
-                    }} disabled={!selectedRows.length} className={BTN}>
+                    }} disabled={!selectedRows.length} className={`${BTN} max-w-full !h-auto min-h-[32px] !whitespace-normal`}>
                     <DollarOutlined />
                     Note one payment…{selectedIds.length ? ` (${selectedIds.length})` : <span className="font-normal"> (tick invoices first)</span>}
                   </button>
@@ -281,7 +290,7 @@ export function AccountsReceivableView() {
                 value={!totals ? "—" : a ? formatAmount(a.amount, a.currency) : "0"}
                 hint={overdue ? `${formatAmount(overdue.amount, overdue.currency)} overdue` : totals ? "none overdue" : undefined}
                 hintTone={overdue ? "red" : undefined}
-                onClick={() => openTile("unpaid")}
+                onClick={() => openTile("unpaid", { currency: a?.currency })}
               />
             );
           })}
@@ -296,32 +305,40 @@ export function AccountsReceivableView() {
             label="Due this week"
             value={data ? data.dueThisWeek : "—"}
             hint={data ? `${data.dueThisWeek === 1 ? "invoice" : "invoices"} · due in the next 7 days` : undefined}
-            onClick={() => openTile("unpaid", "due_week")}
+            onClick={() => openTile("unpaid", { check: "due_week" })}
           />
           <KpiTile
             label="Over 60 days"
             value={data ? data.over60 : "—"}
             tone={data && data.over60 > 0 ? "red" : undefined}
             hint={data ? `${data.over60 === 1 ? "invoice" : "invoices"} · more than 60 days overdue` : undefined}
-            onClick={() => openTile("overdue", "over_60")}
+            onClick={() => openTile("overdue", { check: "over_60" })}
           />
           <KpiTile label="Customers owing" value={data ? data.customersOwing : "—"} hint="opens By customer" onClick={() => setTab("customers")} />
         </div>
 
         {/* What the list leaves out, said so nobody takes a missing invoice for one that does not exist. */}
         <div className={HINT}>
-          Amounts are with VAT, per currency, as invoiced; never converted. A payment is noted by a manager, by hand or from a bank statement read in Tools. Invoices not issued in Invoicing
+          Amounts are with VAT, per currency, as invoiced; never converted. A payment is noted by a manager, by hand or from a bank statement read under Bank statements. Invoices not issued in Invoicing
           (customs numbers typed by hand, rows typed on a customer) are not listed.
           {periodApplies && ` Paid, credited and cancelled invoices are listed when ${periodWords(period)}.`}
-          {byCustomer && ` "Over limit" compares what the customer owes in all, converted at the rates of ${fixingLabel || "today"}, with its credit limit.`}
+          {byCustomer && ` "Over limit" compares what the customer owes in all (entries typed by hand on its page too), converted at the rates of ${fixingLabel || "today"}, with its credit limit.`}
         </div>
 
         {isError && <Alert type="error" showIcon message="Could not load the customer invoices." />}
-        {data?.truncated && !byCustomer && (
+        <StaleNotice since={staleSince} onRetry={() => void refetch()} retrying={isFetching} />
+        {data?.owedTruncated && (
+          <Alert
+            type="warning"
+            showIcon
+            message="There are more unpaid invoices than can be read at once: the longest overdue are all here, the ones due last are left out, and the counts, the totals and By customer are too low by them."
+          />
+        )}
+        {data?.truncated && periodApplies && (
           <Alert
             type="info"
             showIcon
-            message={`The list holds ${data.rows.length.toLocaleString("en-US")} invoices: every one still owed or to refund, then the newest of the others. The oldest are left out, and the counts and totals cover only these.`}
+            message={`The list holds ${data.rows.length.toLocaleString("en-US")} invoices: ${data.owedTruncated ? "those still owed or to refund" : "every one still owed or to refund"}, and the newest of the others. Older paid, credited and cancelled ones are left out, and the counts of these tabs cover only what is listed.`}
           />
         )}
         {data && !data.factsRead && (
@@ -339,7 +356,9 @@ export function AccountsReceivableView() {
             canSend={!!data?.canAct}
             onOpen={(customerId) => {
               // A click sets the customer filter and opens Unpaid (D7).
-              setFilters((f) => ({ ...f, customerId }));
+              // Whatever narrowed the invoices before goes off: the customer's unpaid ones are all there.
+              setFilters({ ...NO_FILTERS, customerId });
+              invoiceControls.clear();
               setTab("unpaid");
             }}
           />

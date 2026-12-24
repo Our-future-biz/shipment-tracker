@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { db } from "../db/db";
+import { amountText } from "../lib/amountText";
 import { centsOf, needsApproval } from "../lib/sellingAmount";
 import { invoiceCostTable } from "../schemas/invoiceCost.schema";
 import { invoiceSellingCostTable as s, type InvoiceSellingCostRecord } from "../schemas/invoiceSellingCost.schema";
@@ -79,7 +80,7 @@ class SellingAmountRequestRepository {
           .set({ amount: input.amount, amountOverrideCost: centsOf(input.amount) === centsOf(cost) ? null : cost, updatedAt: now })
           .where(and(eq(s.id, row.id), eq(s.companyId, companyId)))
           .returning();
-        await this.withdrawFor(tx, companyId, [row.id], { id: input.userId, name: input.userEmail });
+        await this.withdrawFor(tx, companyId, [row.id], { id: input.userId, name: input.userEmail }, `The amount was set to ${amountText(Number(input.amount), row.currency)}, at or above the cost, so nothing waits any more`);
         await after?.(tx, row, saved!);
         return { outcome: "saved", row: saved! };
       }
@@ -202,13 +203,16 @@ class SellingAmountRequestRepository {
     });
   }
 
-  /** Takes these rows' waiting requests back: the row said otherwise, or left the split. */
-  async withdrawFor(tx: Tx, companyId: string, sellingIds: string[], by?: { id: string; name: string }): Promise<void> {
+  /**
+   * Takes these rows' waiting requests back: the row said otherwise, or left the split. Kept with its time and what
+   * ended it (`comment`), so the managers' list and the one who asked see what became of it (Finance mock test 85).
+   */
+  async withdrawFor(tx: Tx, companyId: string, sellingIds: string[], by?: { id: string; name: string }, comment = "The row was taken off with its cost"): Promise<void> {
     if (!sellingIds.length) return;
     const now = new Date();
     await tx
       .update(t)
-      .set({ status: "withdrawn", decidedById: by?.id ?? null, decidedByName: by?.name ?? "", updatedAt: now })
+      .set({ status: "withdrawn", decidedById: by?.id ?? null, decidedByName: by?.name ?? "", decidedAt: now, comment, updatedAt: now })
       .where(and(eq(t.companyId, companyId), inArray(t.sellingCostId, sellingIds), eq(t.status, "pending"), isNull(t.deletedAt)));
   }
 
@@ -227,12 +231,12 @@ class SellingAmountRequestRepository {
     return row ?? null;
   }
 
-  /** What waits, and what was answered since, newest first (taken back ones are not an answer). */
+  /** What waits, and what was answered since, newest first. One its asker took back is no answer; one somebody else's write ended (withdrawFor, dated) is listed. */
   async list(companyId: string, since: Date, limit: number): Promise<SellingAmountRequestRecord[]> {
     return db
       .select()
       .from(t)
-      .where(and(eq(t.companyId, companyId), isNull(t.deletedAt), or(eq(t.status, "pending"), and(ne(t.status, "withdrawn"), gte(t.decidedAt, since)))))
+      .where(and(eq(t.companyId, companyId), isNull(t.deletedAt), or(eq(t.status, "pending"), and(gte(t.decidedAt, since), or(ne(t.status, "withdrawn"), isNull(t.decidedById), ne(t.decidedById, t.requestedById))))))
       .orderBy(desc(t.requestedAt))
       .limit(limit);
   }
@@ -260,8 +264,8 @@ class SellingAmountRequestRepository {
           eq(t.companyId, companyId),
           isNull(t.deletedAt),
           eq(t.requestedById, userId),
-          inArray(t.status, ["approved", "rejected"]),
-          ne(t.decidedById, userId),
+          inArray(t.status, ["approved", "rejected", "withdrawn"]),
+          or(isNull(t.decidedById), ne(t.decidedById, userId)),
           gte(t.decidedAt, since),
           or(isNull(t.answerSeenAt), gte(t.answerSeenAt, seenSince)),
         ),

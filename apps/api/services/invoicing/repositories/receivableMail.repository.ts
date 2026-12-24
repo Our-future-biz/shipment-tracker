@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import { db } from "../db/db";
 import { receivableMailTable as m, receivableSettingsTable as s, type ReceivableMailRecord } from "../schemas/receivable.schema";
 
@@ -58,6 +58,24 @@ class ReceivableMailRepository {
       .where(and(...where))
       .orderBy(desc(m.createdAt), desc(m.id))
       .limit(limit);
+  }
+
+  /** The automatic reminders of these invoices that failed, refused or not answered in time, the oldest first. */
+  async failedReminders(companyId: string, invoiceIds: string[]): Promise<Pick<ReceivableMailRecord, "invoiceId" | "reminderLevel" | "idempotencyKey" | "createdAt">[]> {
+    const ids = [...new Set(invoiceIds)];
+    const out: Pick<ReceivableMailRecord, "invoiceId" | "reminderLevel" | "idempotencyKey" | "createdAt">[] = [];
+    for (let i = 0; i < ids.length; i += 5000) {
+      out.push(
+        ...(await db
+          .select({ invoiceId: m.invoiceId, reminderLevel: m.reminderLevel, idempotencyKey: m.idempotencyKey, createdAt: m.createdAt })
+          .from(m)
+          .where(
+            and(eq(m.companyId, companyId), eq(m.kind, "reminder"), eq(m.automatic, true), eq(m.status, "failed"), isNull(m.deletedAt), inArray(m.invoiceId, ids.slice(i, i + 5000))),
+          )
+          .orderBy(asc(m.createdAt), asc(m.id))),
+      );
+    }
+    return out;
   }
 
   /** The companies that switched automatic reminders on (each one's settings are read again before its run). */

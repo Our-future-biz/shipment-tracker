@@ -1642,6 +1642,8 @@ export namespace invoicing {
             this.bankStatementImport = this.bankStatementImport.bind(this)
             this.bankStatementList = this.bankStatementList.bind(this)
             this.bankStatementPayHauliers = this.bankStatementPayHauliers.bind(this)
+            this.bankStatementRemove = this.bankStatementRemove.bind(this)
+            this.bankStatementReopen = this.bankStatementReopen.bind(this)
             this.creditNoteRequestDecide = this.creditNoteRequestDecide.bind(this)
             this.creditNoteRequestForMe = this.creditNoteRequestForMe.bind(this)
             this.creditNoteRequestList = this.creditNoteRequestList.bind(this)
@@ -1667,6 +1669,7 @@ export namespace invoicing {
             this.invoiceDocPreview = this.invoiceDocPreview.bind(this)
             this.invoicePartialCreditAsk = this.invoicePartialCreditAsk.bind(this)
             this.invoiceProfileGet = this.invoiceProfileGet.bind(this)
+            this.invoiceProfileChanges = this.invoiceProfileChanges.bind(this)
             this.invoiceProfileSave = this.invoiceProfileSave.bind(this)
             this.invoiceQueue = this.invoiceQueue.bind(this)
             this.invoicingAddBuyingCost = this.invoicingAddBuyingCost.bind(this)
@@ -1687,6 +1690,7 @@ export namespace invoicing {
             this.invoicingMasterJobProcessSplit = this.invoicingMasterJobProcessSplit.bind(this)
             this.invoicingPostInvoiceLines = this.invoicingPostInvoiceLines.bind(this)
             this.invoicingRestoreBuyingCost = this.invoicingRestoreBuyingCost.bind(this)
+            this.invoicingRestoreSellingCost = this.invoicingRestoreSellingCost.bind(this)
             this.invoicingSellingAmountChange = this.invoicingSellingAmountChange.bind(this)
             this.invoicingSellingAmountRequestsOfShipment = this.invoicingSellingAmountRequestsOfShipment.bind(this)
             this.invoicingSellingRemovalAsk = this.invoicingSellingRemovalAsk.bind(this)
@@ -1772,6 +1776,22 @@ export namespace invoicing {
         public async bankStatementImport(params: controllers.ImportRequest): Promise<interfaces.BankStatementDetailResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/receivables/bank-statements`, JSON.stringify(params))
+            return await resp.json() as interfaces.BankStatementDetailResponse
+        }
+
+        /**
+         * Managers only: a statement read by mistake is taken off with its entries; refused while a payment noted from it
+         * stands. The file may be read again.
+         */
+        public async bankStatementRemove(id: string): Promise<interfaces.BankStatementRemoveResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/receivables/bank-statements/${encodeURIComponent(id)}`)
+            return await resp.json() as interfaces.BankStatementRemoveResponse
+        }
+
+        public async bankStatementReopen(id: string, entryId: string, params: controllers.ReopenRequest): Promise<interfaces.BankStatementDetailResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/receivables/bank-statements/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/reopen`, JSON.stringify(params))
             return await resp.json() as interfaces.BankStatementDetailResponse
         }
 
@@ -2010,6 +2030,15 @@ export namespace invoicing {
             return await resp.json() as controllers.GetProfileResponse
         }
 
+        /**
+         * Who changed the issuer details (the bank accounts above all), when, and what was there before.
+         */
+        public async invoiceProfileChanges(): Promise<controllers.ProfileChangesResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/invoicing/profile/changes`)
+            return await resp.json() as controllers.ProfileChangesResponse
+        }
+
         public async invoiceProfileSave(params: controllers.SaveProfileRequest): Promise<controllers.GetProfileResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/invoicing/profile`, JSON.stringify(params))
@@ -2176,6 +2205,15 @@ export namespace invoicing {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/invoicing/${encodeURIComponent(shipmentId)}/buying/${encodeURIComponent(costId)}/restore`, JSON.stringify(params))
             return await resp.json() as controllers.BuyingResponse
+        }
+
+        /**
+         * Undo of a delete: the line comes back as it was, not as a new one.
+         */
+        public async invoicingRestoreSellingCost(shipmentId: string, sellingId: string, params: { sortOrder?: number }): Promise<controllers.SellingResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/invoicing/${encodeURIComponent(shipmentId)}/selling/${encodeURIComponent(sellingId)}/restore`, JSON.stringify(params))
+            return await resp.json() as controllers.SellingResponse
         }
 
         public async invoicingSellingAmountChange(shipmentId: string, sellingId: string, params: controllers.ChangeAmountRequest): Promise<interfaces.SellingAmountChangeResult> {
@@ -8807,6 +8845,8 @@ export namespace warehouse {
     key: controllers.ChargeKey
     unitPriceCzk?: number
     allDays?: boolean
+    /** storage that grew after its line was invoiced: the days since, on a line of their own */
+    moreDays?: boolean
 }): Promise<controllers.ChargesToBillResponse & { created: boolean }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/charges-to-bill/${encodeURIComponent(shipmentId)}/accept`, JSON.stringify(params))
@@ -9315,6 +9355,11 @@ export namespace controllers {
 
     export interface AddBuyingRequest {
         /**
+         * The id the new line gets: the same request sent again after a lost answer adds nothing.
+         */
+        lineId?: string
+
+        /**
          * the charge code (apps/api/lib/chargeCodes.ts); a label is stored as its code
          */
         category?: string
@@ -9375,6 +9420,11 @@ export namespace controllers {
     }
 
     export interface AddSellingRequest {
+        /**
+         * The id the new line gets: the same request sent again after a lost answer adds nothing.
+         */
+        lineId?: string
+
         category?: string
         /**
          * what is charged, in words (from the quote), shown as "Invoice text": the printed line text unless `customer` holds a text of its own set in Issue invoice
@@ -10299,6 +10349,15 @@ export namespace controllers {
             receivableVersion: number
             amount: number
         }[]
+
+        /**
+         * The manager says it is another payment than the one noted already (the refusal's notedAlready asks)
+         */
+        anotherPayment?: boolean
+    }
+
+    export interface ReopenRequest {
+        version: number
     }
 
     export interface ConfirmWriteOffRequest {
@@ -10959,6 +11018,10 @@ export namespace controllers {
     export interface DecideChangeRequest {
         decision: "approve" | "reject"
         comment?: string
+        /**
+         * What the manager saw as paid on the invoice (InvoiceChangeRequestItem paid): an approval on another amount is refused.
+         */
+        paidSeen?: number
     }
 
     export interface DecideCreditRequest {
@@ -11515,11 +11578,17 @@ export namespace controllers {
             amount: number
             currency: string
             addedAt: string
+            /** on an issued invoice: the line can't be changed */
+            invoiced: boolean
         } | null
         /**
          * Accepted, and the storage has grown since (or the line was changed): what the tariff says now less the line, in CZK.
          */
         differsByCzk: number | null
+        /**
+         * Storage on an issued invoice that has grown since: the days no line bills yet; null otherwise.
+         */
+        moreDaysToAdd: number | null
         /**
          * The job's other selling lines of the same charge code: it may be billed there already.
          */
@@ -12344,6 +12413,12 @@ export namespace controllers {
     export interface IgnoreRequest {
         version: number
         reason: string
+
+        /**
+         * What of the entry the manager saw as still to decide: refused when it is another amount by now (a payment of it was
+         * taken back meanwhile)
+         */
+        free?: number
     }
 
     export interface ImportInstructionsApproveRequest {
@@ -12372,6 +12447,11 @@ export namespace controllers {
          * Copy although lines of this quote were already copied to that side of this shipment.
          */
         force?: boolean
+
+        /**
+         * The user was told what the copy replaces; without it such a copy is refused, its details say what (`replaces`)
+         */
+        replace?: boolean
     }
 
     export interface ImportRequest {
@@ -12380,6 +12460,10 @@ export namespace controllers {
          * The file, base64 (a data URL is taken too); at most 10 MB
          */
         contentBase64: string
+        /**
+         * Read although its account is not among the company's own (the refusal's unknownAccount asks)
+         */
+        otherAccount?: boolean
     }
 
     export interface ImportRunsRequest {
@@ -12464,6 +12548,11 @@ export namespace controllers {
          * The total with VAT the user confirmed (the preview's gross): an invoice that would come to another one is refused
          */
         expectedGross?: number
+
+        /**
+         * The preview's stamp the user confirmed: an invoice that differs in anything they saw is refused, saying in what
+         */
+        expectedStamp?: string
     }
 
     export interface JobProfitReportRequest {
@@ -12903,7 +12992,7 @@ export namespace controllers {
     }
 
     export interface NoteRequest {
-        kind: "note" | "promise" | "dispute" | "dispute_closed" | "reminder"
+        kind: "note" | "promise" | "dispute" | "dispute_closed" | "reminder" | "promise_withdrawn"
         text: string
         /**
          * A promise: the day it is promised by (yyyy-mm-dd)
@@ -13594,6 +13683,11 @@ export namespace controllers {
         truncated: boolean
 
         /**
+         * The check "Invoiced, charges or credits open" only: how many older invoiced jobs it did not look at (0 = it looked at all).
+         */
+        notChecked: number
+
+        /**
          * The jobs with a charge added after their invoice could not be read just now: To bill and All (and their counts)
          * are without them (mock council S5-2). The page warns above the queue.
          */
@@ -14256,7 +14350,17 @@ export namespace controllers {
         quote: interfaces.SalesQuoteItem
     }
 
+    export interface ProfileChangesResponse {
+        changes: interfaces.InvoiceProfileChangeItem[]
+    }
+
     export interface SaveProfileRequest {
+        /**
+         * The version of the details the form was filled from ("" when none were saved yet): changed by someone else since,
+         * the save is refused (aborted). Left out, only the very first save goes through.
+         */
+        version?: string
+
         companyName: string
         street: string
         city: string
@@ -14351,6 +14455,12 @@ export namespace controllers {
          * Where a customer's answer goes; "" = the sender's own address
          */
         replyTo: string
+
+        /**
+         * When the settings the manager changed were last saved (updatedAt as read, "" when never): saved since by someone
+         * else, the save is refused
+         */
+        expectedUpdatedAt?: string
     }
 
     export interface ShipmentByHouseBolRequest {
@@ -15539,6 +15649,12 @@ export namespace controllers {
          * A reversal: the day the money went back (yyyy-mm-dd)
          */
         reversedOn?: string
+
+        /**
+         * A reversal: how much of the payment went back, when not all of it (in the invoice's currency, at most 2 decimals).
+         * The rest stays paid
+         */
+        amount?: number
     }
 
     export interface TaskListResponse {
@@ -16899,6 +17015,11 @@ export namespace controllers {
 
         realAmountWas?: string
         realCurrencyWas?: string
+
+        /**
+         * What the page showed of the parts it changes: refused when one was changed meanwhile
+         */
+        was?: interfaces.BuyingWas
     }
 
     export interface UpdateChargeRequest {
@@ -16956,6 +17077,11 @@ export namespace controllers {
          * VAT code on the invoice: S21 | Z69 | RC | OUT; "" = the default by the customer's country and the trade direction
          */
         vatCode?: interfaces.SellingVatCode | ""
+
+        /**
+         * What the page showed of the parts it changes: refused when one was changed meanwhile
+         */
+        was?: interfaces.SellingWas
     }
 
     export interface UpsertBillingOverrideRequest {
@@ -17314,6 +17440,16 @@ export namespace controllers {
         amount: number
 
         reason: string
+
+        /**
+         * The day the form showed (yyyy-mm-dd): it is written on today, so another day is refused
+         */
+        day?: string
+
+        /**
+         * The same key twice (a double click, a retry after a lost answer) writes one line
+         */
+        idempotencyKey?: string
     }
 
     export interface ZoneUpdateRequest {
@@ -17448,7 +17584,30 @@ export namespace interfaces {
         createdAt: string
     }
 
+    /**
+     * What the exports made so far left wrong in Pohoda, of the documents issued in the last 60 days.
+     */
+    export interface AccountingExportLeftBehind {
+        /**
+         * Exported, then cancelled: to be removed in Pohoda
+         */
+        cancelled: {
+            number: string
+            fileName: string
+            exportedAt: string
+        }[]
+
+        /**
+         * Issued after an export of their issue day was made, and in no file since: that day has to be exported again
+         */
+        missed: {
+            number: string
+            issueDate: string
+        }[]
+    }
+
     export interface AccountingExportsResponse {
+        leftBehind: AccountingExportLeftBehind
         /**
          * The newest first (at most 200)
          */
@@ -17732,6 +17891,11 @@ export namespace interfaces {
          * The payment was taken back on the invoice since: it no longer counts, and the entry may be confirmed again for it
          */
         takenBack: boolean
+
+        /**
+         * The part of it that went back to the customer since (a part refund): paid, then gone, never free on the entry again
+         */
+        refunded: number
     }
 
     /**
@@ -17772,6 +17936,23 @@ export namespace interfaces {
          * valued), of the company's newest 5,000 entries of money out - an older statement counts 0 there (hauliersCapped)
          */
         hauliersToDecide: number
+
+        /**
+         * Money out that names a haulier invoice paid from another bank entry already (paid twice?), not set aside; counted
+         * as hauliersToDecide is
+         */
+        hauliersTwice: number
+
+        /**
+         * Customers' payments that came back (money out marked by the bank as a reversal) and wait; the list counts the last
+         * 60 days
+         */
+        returned: number
+
+        /**
+         * Confirmed payments with a part on no invoice (an overpayment), neither put on another invoice nor set aside
+         */
+        overpaid: number
 
         /**
          * Entries of this file that were read before from another file (shown under this one, decided there)
@@ -17881,9 +18062,19 @@ export namespace interfaces {
     export interface BankStatementEntryItem {
         id: string
         /**
-         * The bank's reference of the entry (with the account): the bank reference on the payments noted from it
+         * The entry's key: its account and the bank's reference of it (a hash of its facts when the bank gives none)
          */
         entryKey: string
+
+        /**
+         * The bank's own reference of the entry, written on the payments noted from it; "" when the bank gives none
+         */
+        bankReference: string
+
+        /**
+         * The statement holds this entry more than once under one reference: the same movement may be listed twice
+         */
+        repeated: boolean
 
         bookingDate: string | null
         valueDate: string | null
@@ -17904,6 +18095,29 @@ export namespace interfaces {
         candidates: BankEntryCandidateItem[]
 
         allocations: BankEntryAllocationItem[]
+        /**
+         * An open entry: payments noted already that it seems to be. Confirming it then has to say it is another payment
+         */
+        notedAlready: BankEntryNotedItem[]
+
+        /**
+         * An open entry with no candidate: owed invoices it names, but was booked before they could be paid (from that day)
+         */
+        bookedTooEarly: {
+            invoiceId: string
+            number: string
+            payableFrom: string
+        }[]
+
+        /**
+         * Money out marked by the bank as a reversal, not set aside: the payments that may have come back; done once one is
+         * taken back as reversed
+         */
+        returned: {
+            payments: BankEntryReturnedPayment[]
+            done: boolean
+        } | null
+
         /**
          * Money out only, and only when Trucking was read; null otherwise
          */
@@ -17932,6 +18146,44 @@ export namespace interfaces {
             statementId: string
             fileName: string
         } | null
+    }
+
+    /**
+     * A payment noted in Accounts Receivable already that an incoming entry seems to be: confirming it too would count the
+     * money twice.
+     */
+    export interface BankEntryNotedItem {
+        invoiceId: string
+        number: string
+        amount: number
+        currency: string
+        paidOn: string
+        by: string
+        /**
+         * hand: noted by hand on the invoice; repeat: from the same entry, which the statement holds more than once
+         */
+        from: "hand" | "repeat"
+    }
+
+    /**
+     * A customer's payment that money out marked as a reversal may have taken back.
+     */
+    export interface BankEntryReturnedPayment {
+        invoiceId: string
+        number: string
+        amount: number
+        paidOn: string
+        /**
+         * Taken back on the invoice as reversed since
+         */
+        takenBack: boolean
+    }
+
+    /**
+     * A statement taken off as read by mistake.
+     */
+    export interface BankStatementRemoveResponse {
+        fileName: string
     }
 
     export interface BankStatementListResponse {
@@ -18038,6 +18290,11 @@ export namespace interfaces {
         estimatedDeparture: string | null
         estimatedArrival: string | null
         /**
+         * The day it was delivered: what a Domestic or Road Department job is billed by.
+         */
+        actualDeliveryDate: string | null
+
+        /**
          * DUZP as the job detail shows it: that of the newest open invoice, else the default the next
          * invoice would get (ATA / ETA for imports, ATD / ETD for exports, delivery for road jobs, else today).
          */
@@ -18058,14 +18315,11 @@ export namespace interfaces {
          */
         billingState: BillingState
 
-        billingCurrency: string
         /**
-         * Ticked selling rows not on an open invoice, at today's rates (an estimate until issued)
+         * Ticked charges not on an open invoice (a line below nothing is a credit, not counted)
          */
-        amountToBill: number
-
         rowsToBill: number
-        missingCurrencies: string[]
+
         invoiceNumbers: string[]
         invoiced: {
             currency: string
@@ -18085,7 +18339,7 @@ export namespace interfaces {
 
         /**
          * Charges on no open invoice that are not ticked for Invoice: they keep the job in To bill, but issuing skips them
-         * and amountToBill leaves them out. The row says "1 line not ticked for Invoice" (mock council S5-3).
+         * and rowsToBill leaves them out. The row says "1 line not ticked for Invoice" (mock council S5-3).
          */
         notTickedLines: number
     }
@@ -21758,6 +22012,18 @@ export namespace interfaces {
          * A partial credit note waiting for a manager, if any
          */
         pendingRequest: CreditNoteRequestItem | null
+        /**
+         * What is paid on the invoice now ("0.00" for nothing): cancelled, it waits in Accounts Receivable to be refunded.
+         */
+        paid: string
+
+        /**
+         * The latest Pohoda file the invoice went out in: cancelled, it has to be removed there too.
+         */
+        exportedToPohoda: {
+            fileName: string
+            at: string
+        } | null
     }
 
     /**
@@ -24954,6 +25220,18 @@ export namespace interfaces {
         comment: string
         selfDecision: boolean
         answerSeenAt: string | null
+        /**
+         * What is paid on the invoice now ("0.00" for nothing): cancelled, it waits in Accounts Receivable to be refunded.
+         */
+        paid: string
+
+        /**
+         * The latest Pohoda file the invoice went out in: cancelled, it has to be removed there too.
+         */
+        exportedToPohoda: {
+            fileName: string
+            at: string
+        } | null
     }
 
     export interface InvoiceCostItem {
@@ -25389,14 +25667,61 @@ export namespace interfaces {
         vatSummary: InvoiceVatSummaryItem[]
         lines: InvoiceDocLineItem[]
         /**
+         * false while the ČNB rate of the tax date (or of a currency on a line) is missing: the amounts above are not to be shown.
+         */
+        amountsKnown: boolean
+
+        /**
+         * The ticked rows left out because they come to 0.00 in the invoice currency
+         */
+        zeroLineIds: string[]
+
+        /**
+         * The VAT code of a line with none chosen, for this customer and job
+         */
+        defaultVatCode: VatCode
+
+        /**
+         * A stamp of everything the invoice says: sent back when issuing, which refuses an invoice that differs from it.
+         */
+        stamp: string
+
+        /**
          * Everything that blocks issuing; empty = ready to issue
          */
         problems: string[]
 
         /**
+         * Some of the problems come from something that could not be read just now: trying again may cure them
+         */
+        retryable: boolean
+
+        /**
          * What the user should know before issuing, without blocking it (e.g. no bank account in the currency)
          */
         warnings: string[]
+    }
+
+    /**
+     * One save of the issuer details: who changed what, with the values before.
+     */
+    export interface InvoiceProfileChangeItem {
+        id: string
+        /**
+         * ISO timestamp
+         */
+        at: string
+
+        /**
+         * The user's e-mail; "" when it could not be read then
+         */
+        by: string
+
+        changes: {
+            field: string
+            from: string
+            to: string
+        }[]
     }
 
     /**
@@ -25429,6 +25754,19 @@ export namespace interfaces {
          * What must still be filled in before an invoice can be issued; empty = ready.
          */
         missingForIssue: string[]
+
+        /**
+         * The version of the saved details, sent back with a save; "" when none are saved yet.
+         */
+        version: string
+
+        /**
+         * Saved bank accounts whose number is not valid, or not that of the IBAN beside it: a payment may not arrive.
+         */
+        accountProblems: {
+            currency: string
+            problem: string
+        }[]
     }
 
     /**
@@ -25522,7 +25860,7 @@ export namespace interfaces {
          */
         ratesMissing: boolean
 
-        basis: "ata" | "atd" | "eta" | "etd" | "today"
+        basis: "ata" | "atd" | "delivery" | "eta" | "etd" | "plannedDelivery" | "today"
         rateDate: string
         lockedAt: string | null
         previousRateDate: string | null
@@ -26301,13 +26639,31 @@ export namespace interfaces {
     }
 
     /**
-     * One shipment's part of a line: totals in the line's currencies; null where the line has no amount.
+     * An amount of one master job line.
+     */
+    export interface MasterJobLineAmount {
+        /**
+         * The line, also one deleted since
+         */
+        lineId: string
+        amount: string
+        currency: string
+    }
+
+    /**
+     * One shipment's part of a line: totals in the line's currencies; null where the line has no amount. A billed
+     * shipment's is what it carries since it was billed, whatever the line costs now.
      */
     export interface MasterJobShareItem {
         lineId: string
         shipmentId: string
         est: string | null
         real: string | null
+        /**
+         * A billed shipment's share only: the currencies it carries it in
+         */
+        estCurrency?: string
+        realCurrency?: string
     }
 
     /**
@@ -26380,7 +26736,7 @@ export namespace interfaces {
         written: number
 
         /**
-         * Whether those rows are exactly the split below: when not, processing it would change them
+         * Whether the shipments not billed carry exactly the split below: when not, processing it would change them. Not whether the lines come out whole (onNobody, over)
          */
         inSync: boolean
 
@@ -26394,6 +26750,47 @@ export namespace interfaces {
          * leaves them as they are, buying and selling, until the invoice is credited
          */
         billedKept: string[]
+
+        /**
+         * The billed shipments on the master job: each keeps the shares it carries, and the others split the rest
+         */
+        billed: string[]
+
+        /**
+         * What of a line is on no shipment, as every one that could carry it is billed: the split has nobody to give it to
+         */
+        onNobody: MasterJobLineAmount[]
+
+        /**
+         * What the billed shipments carry of a line above what it costs now
+         */
+        over: MasterJobLineAmount[]
+
+        /**
+         * Billed shipments no longer on the master job and the part of its lines they keep: it is off what the others share
+         */
+        stillCarried: MasterJobStillCarried[]
+    }
+
+    /**
+     * What a billed shipment that left the master job still carries of its lines.
+     */
+    export interface MasterJobStillCarried {
+        shipmentId: string
+
+        /**
+         * "" when the job could not be read
+         */
+        jobNumber: string
+
+        /**
+         * Its share of each line: the real cost, or the estimate while it has none
+         */
+        shares: {
+            lineId: string
+            amount: string
+            currency: string
+        }[]
     }
 
     /**
@@ -27291,6 +27688,16 @@ export namespace interfaces {
 
         canDecide: boolean
         /**
+         * Whether the supplier's facts could be read just now
+         */
+        factsRead: boolean
+
+        /**
+         * Whether the claims could be read just now
+         */
+        claimsRead: boolean
+
+        /**
          * The read document's file with a signed link (it lasts an hour); null when there is none, it is gone or it could not be looked up just now
          */
         documentFile: PayableDocumentFile | null
@@ -27326,13 +27733,27 @@ export namespace interfaces {
      */
     export interface PayableExpectedItem {
         lineId: string
+        /**
+         * "" on a master job's line
+         */
         shipmentId: string
+
+        /**
+         * The master job it is a line of (jobNumber is then its number); null on a job's
+         */
+        masterJobId: string | null
+
         jobNumber: string
         customer: string
         category: string
         description: string
         vendor: string
         supplierCustomerId: string | null
+        /**
+         * The real cost is in without its invoice number: `estimate` and `currency` are then that real cost
+         */
+        realCostIn: boolean
+
         estimate: number
         currency: string
         jobStatus: string
@@ -27476,6 +27897,24 @@ export namespace interfaces {
         marks: PayableMarkItem[]
         claims: PayableClaimItem[]
         /**
+         * The jobs a claim on it can be raised on: its own, for a master job's line the shipments of that master job
+         */
+        claimJobs: {
+            shipmentId: string
+            jobNumber: string
+        }[]
+
+        /**
+         * Why the VAT register's checks stop its approval and its payment (Czech VAT payers only); "" when they don't
+         */
+        vatStop: string
+
+        /**
+         * Linked to a company that is no longer in the Customer Database
+         */
+        supplierGone: boolean
+
+        /**
          * An open claim disputes it (its payment is held)
          */
         claimed: boolean
@@ -27500,6 +27939,11 @@ export namespace interfaces {
          * One of its jobs is invoiced to the customer already
          */
         jobBilled: boolean
+
+        /**
+         * One of its jobs is invoiced to the customer in part, not fully
+         */
+        jobPartlyBilled: boolean
 
         /**
          * It was booked on or after the day one of its jobs was first invoiced to the customer: a cost that came after billing
@@ -27552,7 +27996,7 @@ export namespace interfaces {
         jobInvoicingStatus: string
     }
 
-    export type PayableMarkItem = "not_linked" | "vat_unreliable" | "account_not_published" | "bank_changed" | "supplier_pending" | "supplier_declined" | "low_rating" | "no_terms" | "same_number_other_supplier" | "lines_above_total"
+    export type PayableMarkItem = "not_linked" | "vat_unreliable" | "account_not_published" | "bank_changed" | "supplier_pending" | "supplier_declined" | "low_rating" | "no_terms" | "same_number_other_supplier" | "same_invoice_typed" | "lines_above_total" | "due_before_issue" | "issue_in_future" | "totals_differ" | "credit_adds_cost"
 
     /**
      * What the bell shows of Accounts Payable.
@@ -27565,6 +28009,7 @@ export namespace interfaces {
         amounts: {
             currency: string
             amount: number
+            withVat?: boolean
         }[]
         aboveEstimate: boolean
         jobBilled: boolean
@@ -27593,6 +28038,21 @@ export namespace interfaces {
          */
         truncated: boolean
 
+        /**
+         * More expected lines than the list holds: the newest are listed, the count and the totals cover all
+         */
+        expectedTruncated: boolean
+
+        /**
+         * Whether the suppliers' facts (payment terms, VAT checks) could be read just now
+         */
+        factsRead: boolean
+
+        /**
+         * Whether the claims could be read just now (false: a held payment may not show)
+         */
+        claimsRead: boolean
+
         haulier: {
             status: "included" | "unavailable"
             invoices: PayableHaulierItem[]
@@ -27618,6 +28078,11 @@ export namespace interfaces {
         }
 
         dueThisWeek: number
+        /**
+         * Trucking's approved haulier invoices due in the same days, which dueThisWeek does not count
+         */
+        dueThisWeekTrucking: number
+
         /**
          * Whether the signed-in user may approve, refuse and mark paid (a manager)
          */
@@ -27673,6 +28138,10 @@ export namespace interfaces {
         from: string
         to: string
         final: boolean
+        /**
+         * Fixings of the period that should be stored by now and are not: not in the averages.
+         */
+        missingDays?: number
         averages: AverageItem[]
     }
 
@@ -28649,6 +29118,38 @@ export namespace interfaces {
     /**
      * How many rows a copy from a quote added to each side.
      */
+    /** What a copy of a quote's costs replaces: the lines an earlier copy left on the shipment. */
+    export interface QuoteImportReplaces {
+        quoteNumbers: string[]
+        /** Buying lines whose estimate goes; `buyingKept` of them stay with their real cost or supplier invoice */
+        buying: number
+        buyingKept: number
+        /** Selling lines that go; `sellingInvoiced` more are on an invoice and stay */
+        selling: number
+        sellingInvoiced: number
+    }
+
+    /** A buying line's parts as the page showed them ("" for none) */
+    export interface BuyingWas {
+        category?: string
+        description?: string
+        vendor?: string
+        estQty?: string
+        estAmount?: string
+        estCurrency?: string
+        invoiceNumber?: string
+    }
+
+    /** A selling line's parts as the page showed them ("" for none) */
+    export interface SellingWas {
+        category?: string
+        description?: string
+        qty?: string
+        amount?: string
+        currency?: string
+        vatCode?: string
+    }
+
     export interface QuoteImportResult {
         buying: number
         selling: number
@@ -29654,11 +30155,21 @@ export namespace interfaces {
         creditLimit: number
 
         creditCurrency: string
+
+        /**
+         * What the customer owes besides on entries typed by hand into its invoice list, per currency (the same on each of its
+         * rows): they count to the credit limit, as on the customer's page, and are in no other figure here. Left out when none.
+         */
+        byHand?: ReceivableAmount[]
     }
 
     export interface ReceivableCustomerRowsResponse {
         rows: ReceivableItem[]
         truncated: boolean
+        /**
+         * More invoices still owed than are read at once (20,000): some of the owed are missing. Left out otherwise
+         */
+        owedTruncated?: boolean
         canAct: boolean
         today: string
     }
@@ -29681,6 +30192,16 @@ export namespace interfaces {
          * A hand-over to the customer's list failed: a manager may send it again
          */
         sendAgain: boolean
+
+        /**
+         * Among what failed: the shipment's statuses after the invoice or a credit note. Left out otherwise
+         */
+        statusesFailed?: boolean
+
+        /**
+         * In the answer to "Send again" only: something did not get through yet, and is tried again by itself
+         */
+        stillWaiting?: boolean
 
         /**
          * A payment that may be for this invoice waits on a bank statement for a manager to confirm it (mock test council X5);
@@ -29798,6 +30319,11 @@ export namespace interfaces {
         issuedBy: string
 
         /**
+         * Their display name (the e-mail when they have none); "" when unknown
+         */
+        issuedByName?: string
+
+        /**
          * The receivable's version (1 before any write)
          */
         version: number
@@ -29885,7 +30411,7 @@ export namespace interfaces {
         emailOn: boolean
     }
 
-    export type ReceivableMark = "overdue" | "part_credited" | "to_refund" | "prepayment" | "promised" | "promise_broken" | "disputed" | "reminded" | "not_in_customer_list" | "write_off_waiting" | "part_written_off" | "bank_charge"
+    export type ReceivableMark = "overdue" | "part_credited" | "to_refund" | "prepayment" | "promised" | "promise_broken" | "disputed" | "reminded" | "not_in_customer_list" | "reminder_not_sent" | "write_off_waiting" | "part_written_off" | "bank_charge"
 
     export type ReceivableMilestone = "overdue_1" | "overdue_14" | "overdue_30" | "paid"
 
@@ -29964,6 +30490,11 @@ export namespace interfaces {
          * The signed-in user may confirm this waiting line
          */
         canConfirm: boolean
+
+        /**
+         * Nobody can confirm it as the invoice is now (paid, credited, cancelled …), and what to do. Left out otherwise
+         */
+        confirmProblem?: string
 
         /**
          * Taken back: by whom, when, why, and how (mock test council P8) - noted by mistake (it never counted), or reversed on
@@ -30092,6 +30623,11 @@ export namespace interfaces {
         fileName: string
         contentBase64: string
         contentType: string
+
+        /**
+         * What the PDF could not print (letters its font does not have). Left out when it printed everything
+         */
+        note?: string
     }
 
     export interface ReceivableStatementSendResponse {
@@ -30153,15 +30689,41 @@ export namespace interfaces {
          * The signed-in user may confirm it
          */
         canConfirm: boolean
+
+        /**
+         * Nobody can confirm it as the invoice is now (paid, credited, cancelled …), and what to do. Left out otherwise
+         */
+        confirmProblem?: string
     }
 
     export interface ReceivableWaitingResponse {
         lines: ReceivableWaitingLine[]
     }
 
+    /**
+     * An invoice the customer had paid too much on at the end of the day: money to give back, never taken off the totals.
+     */
+    export interface ReceivableAsAtRefund {
+        invoiceId: string
+        number: string
+        customer: string
+        currency: string
+        /**
+         * Above 0
+         */
+        amount: number
+
+        amountCzk: number
+    }
+
     export interface ReceivablesAsAtResponse {
         day: string
         rows: ReceivableAsAtRow[]
+        /**
+         * To refund at the end of the day; the totals leave it out, and the page says so
+         */
+        refunds?: ReceivableAsAtRefund[]
+
         /**
          * Per currency, in the invoices' own currencies
          */
@@ -30206,9 +30768,14 @@ export namespace interfaces {
         rows: ReceivableItem[]
 
         /**
-         * More than 2000 rows: the page says so
+         * More than 2000 invoices with nothing left to pay: the oldest of those are left out, and the page says so
          */
         truncated: boolean
+
+        /**
+         * More invoices with something left to pay than are read at once (20,000): the figures are too low. Left out otherwise
+         */
+        owedTruncated?: boolean
 
         period: ReceivablePeriod
         counts: {
@@ -30328,6 +30895,12 @@ export namespace interfaces {
          * servers.
          */
         prepaymentUninvoiced?: ReceivableAmount[]
+        /**
+         * The job's customer is on prepayment and nothing is priced on the job: no selling with a value and no invoice. Then
+         * warn and prepayment are true too: the House BoL release and the warehouse's are stopped until it is priced, invoiced
+         * and paid, or a manager releases it with a reason. Absent when not, or when the customer's terms could not be read.
+         */
+        prepaymentNothingPriced?: boolean
     }
 
     /**
@@ -30345,6 +30918,11 @@ export namespace interfaces {
         shipmentId: string
         jobNumber: string
         customer: string
+        /**
+         * The job's Freight Mode: an air job's "house_bol" is its house air waybill.
+         */
+        freightMode: string
+
         what: ReleaseRequestWhat
         /**
          * Why the one asking wants it released.
@@ -32916,6 +33494,11 @@ export namespace interfaces {
         dueOn: string
 
         /**
+         * On a credit note, which is never due; left out otherwise
+         */
+        creditNote?: boolean
+
+        /**
          * days past the due day; 0 when not overdue or not known
          */
         overdueDays: number
@@ -33504,6 +34087,11 @@ export namespace interfaces {
         lastRunStatus: ImportRunStatus | null
         lastSuccessAt: string | null
         lastError: string
+        /**
+         * When the tool asks ČNB next by itself: the day, and the time in Prague ("15:00").
+         */
+        nextPullDate: string
+        nextPullTime: string
     }
 
     export type SyncTrigger = "startup" | "schedule" | "cron" | "manual" | "backfill"

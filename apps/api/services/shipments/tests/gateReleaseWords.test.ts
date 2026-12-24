@@ -26,6 +26,7 @@ const checks: Record<string, GatePaymentCheck | null> = {
     unpaid: [{ number: "FV2026001", leftToPay: 1200, currency: "EUR" }],
     prepaymentUninvoiced: [{ currency: "EUR", amount: 800 }],
   },
+  "nothing priced": { prepaymentUnpaid: true, unpaid: [], nothingPriced: true },
   "no invoice named": { prepaymentUnpaid: true, unpaid: [] },
   "not checked": null,
 };

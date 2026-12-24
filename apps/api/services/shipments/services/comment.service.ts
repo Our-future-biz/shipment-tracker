@@ -9,7 +9,7 @@ import {
 } from "../lib/trackingChatNotice";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { isUuid } from "../../../lib/uuid";
-import { APIError } from "encore.dev/api";
+import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
@@ -312,17 +312,24 @@ class CommentService {
 
   // Who may delete is lib/chatRule. Deleting a message takes the files sent with it along (they also
   // show on the Documents tab) - but only a manager deletes a document, so a regular user's message
-  // goes and its files stay.
+  // goes and its files stay. So does the document of a supplier invoice that is approved or paid (attachmentService
+  // refuses it). The files go first and the message last: stopped halfway, the message is still there to delete again.
   async delete(shipmentId: string, id: string, companyId: string, userId: string, role: string): Promise<void> {
     const refusal = chatDeleteRefusal(await this.line(shipmentId, id, companyId), userId, role);
     if (refusal) throw APIError.permissionDenied(refusal);
-    await shipmentCommentRepository.softDeleteForCompany(id, companyId);
-    if (!canManageDocuments(role)) {
-      await shipmentAttachmentRepository.unlinkFromComment(id, companyId);
-      return;
+    let keepsFiles = !canManageDocuments(role);
+    if (!keepsFiles) {
+      for (const fileId of await shipmentAttachmentRepository.listIdsByCommentId(id, companyId)) {
+        try {
+          await attachmentService.delete(shipmentId, fileId, companyId);
+        } catch (e) {
+          if (!(e instanceof APIError) || e.code !== ErrCode.FailedPrecondition) throw e;
+          keepsFiles = true;
+        }
+      }
     }
-    const fileIds = await shipmentAttachmentRepository.listIdsByCommentId(id, companyId);
-    for (const fileId of fileIds) await attachmentService.delete(shipmentId, fileId, companyId);
+    await shipmentCommentRepository.softDeleteForCompany(id, companyId);
+    if (keepsFiles) await shipmentAttachmentRepository.unlinkFromComment(id, companyId);
   }
 
   // The writer crosses out their own message: it stays in the chat, struck through, for good.

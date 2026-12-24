@@ -11,7 +11,7 @@ import { FX_AFTER_NUM, FX_KEY, FX_NUM, FX_TABLE_WRAP, FX_TD, FX_TH } from "./fxS
 
 const STATUS_LABEL: Record<interfaces.ImportRunStatus, string> = {
   ok: "New rates stored",
-  no_new_data: "Already current",
+  no_new_data: "No new rates",
   failed: "Failed",
   running: "Running",
 };

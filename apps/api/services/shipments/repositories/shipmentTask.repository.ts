@@ -65,9 +65,12 @@ class ShipmentTaskRepository extends TenantRepository<typeof shipmentTaskTable> 
     return existing!;
   }
 
-  /** Takes a tick back: a manager correcting a mistake, the reason in the audit log. Null when it isn't ticked. */
-  async reopen(shipmentId: string, companyId: string, taskKey: string): Promise<ShipmentTaskRecord | null> {
-    const [row] = await this.db
+  /**
+   * Takes a tick back: a manager correcting a mistake, the reason in the audit log - or the app, in the shipment's write
+   * turn, when what it ticked no longer holds. Null when it isn't ticked.
+   */
+  async reopen(shipmentId: string, companyId: string, taskKey: string, tx?: Tx): Promise<ShipmentTaskRecord | null> {
+    const [row] = await (tx ?? this.db)
       .update(shipmentTaskTable)
       .set({ completed: false, completedAt: null, completedById: null, updatedAt: new Date() })
       .where(

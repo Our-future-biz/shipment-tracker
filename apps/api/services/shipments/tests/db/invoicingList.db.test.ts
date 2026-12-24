@@ -22,7 +22,7 @@ const newJob = async (companyId: string, over: JobData = {}) => {
     .returning();
   return row!;
 };
-const listed = async (companyId: string, filters: { invoicing: string; mode?: string; lateChargeIds: string[] }) => {
+const listed = async (companyId: string, filters: { invoicing: string; mode?: string; lateChargeIds: string[]; creditedJobIds?: string[] }) => {
   const { data, total } = await shipmentRepository.listFiltered(companyId, { ...filters, limit: 200, offset: 0, sortDirection: "asc" });
   expect(total).toBe(data.length);
   return data.map((s) => s.id).sort();
@@ -44,5 +44,27 @@ describe("the Invoicing page's late-charge jobs", () => {
       // The mode filter leaves the air job out, late charge or not.
       expect(await listed(companyId, { invoicing, mode: "sea", lateChargeIds })).toEqual([late.id]);
     }
+  });
+});
+
+// Finance mock test 6, 23, 30 (owner's decision, 23 Dec 2026): what still waits for an invoice is in a list.
+describe("the Invoicing page's jobs that would fall out of every list", () => {
+  it("lists a Billed job that is not invoiced, and one whose invoice was credited, in To bill and All", async () => {
+    const companyId = randomUUID();
+    const billed = await newJob(companyId, { status: "Billed [IMP]", invoicingStatus: "Not Invoiced" });
+    const done = await newJob(companyId, { status: "Billed [IMP]", invoicingStatus: "Invoiced" });
+    const credited = await newJob(companyId, { invoicingStatus: "Not Invoiced" });
+    const cancelled = await newJob(companyId, { status: "Cancelled Shipment", invoicingStatus: "Not Invoiced" });
+    const otherCompany = await newJob(randomUUID(), { invoicingStatus: "Not Invoiced" });
+    const creditedJobIds = [credited.id, cancelled.id, otherCompany.id];
+    expect(await listed(companyId, { invoicing: "billing", lateChargeIds: [], creditedJobIds })).toEqual([billed.id, credited.id].sort());
+    expect(await listed(companyId, { invoicing: "all", lateChargeIds: [], creditedJobIds })).toEqual([billed.id, credited.id, done.id].sort());
+  });
+
+  it("counts an arrival typed for a day still to come as no unbilled arrival yet", async () => {
+    const companyId = randomUUID();
+    const arrived = await newJob(companyId, { invoicingStatus: "Not Invoiced", actualArrival: "2026-01-05" });
+    await newJob(companyId, { invoicingStatus: "Not Invoiced", actualArrival: "2999-01-05" });
+    expect(await listed(companyId, { invoicing: "unbilled-arrivals", lateChargeIds: [] })).toEqual([arrived.id]);
   });
 });

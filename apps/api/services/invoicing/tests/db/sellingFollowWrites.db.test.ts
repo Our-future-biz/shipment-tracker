@@ -144,6 +144,23 @@ describe("a split row's amount hands its write to the hook", () => {
     expect(after).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: row.id, amount: "89.89" }), expect.objectContaining({ id: row.id, amount: "120.00" }));
   });
 
+  // Finance mock test 85: it used to vanish, for the one who asked and for the managers.
+  it("a number at or above the cost takes a colleague's waiting request back in sight: when, by whom and why", async () => {
+    const { companyId, shipmentId, row } = await splitJob();
+    const ask = await sellingAmountRequestRepository.change(companyId, shipmentId, row.id, { amount: "50.00", reason: "Customer goodwill", ...who });
+    expect(ask.outcome).toBe("asked");
+    const colleague = { ...who, userId: randomUUID(), userEmail: "colleague@example.test" };
+    await sellingAmountRequestRepository.change(companyId, shipmentId, row.id, { amount: "120.00", reason: "", ...colleague });
+    const since = new Date(Date.now() - 60_000);
+    const ended = { status: "withdrawn", decidedByName: "colleague@example.test", comment: expect.stringContaining("120.00") };
+    expect(await sellingAmountRequestRepository.list(companyId, since, 10)).toEqual([expect.objectContaining(ended)]);
+    expect(await sellingAmountRequestRepository.answersFor(companyId, who.userId, since, since, 10)).toEqual([expect.objectContaining(ended)]);
+    // Its own asker's higher number is no answer to anybody.
+    await sellingAmountRequestRepository.change(companyId, shipmentId, row.id, { amount: "40.00", reason: "Customer goodwill", ...who });
+    await sellingAmountRequestRepository.change(companyId, shipmentId, row.id, { amount: "130.00", reason: "", ...who });
+    expect(await sellingAmountRequestRepository.list(companyId, since, 10)).toHaveLength(1);
+  });
+
   it("a request asked: nothing written, nothing handed on", async () => {
     const { companyId, shipmentId, row } = await splitJob();
     const after = vi.fn(async () => undefined);

@@ -3,7 +3,7 @@
 import { ApprovalsCard } from "@/components/cockpit/ApprovalsCard";
 import { useReleaseRequestQueue } from "@/hooks/useReleaseRequests";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { isOwnReleaseRequest, OWN_RELEASE_REQUEST, RELEASE_APPROVAL_HINT, RELEASE_WHAT_LABEL, releaseAnsweredNote, releaseRequestHref } from "@/lib/paymentWarnings";
+import { isOwnReleaseRequest, OWN_RELEASE_REQUEST, RELEASE_APPROVAL_HINT, releaseAnsweredNote, releaseRequestHref, releaseWhatLabel } from "@/lib/paymentWarnings";
 import { canWithdrawApproval, releaseClosedNote } from "@/lib/releaseRequestQueue";
 import { WithdrawReleaseRequest } from "@/components/finance/WithdrawReleaseRequest";
 import { HINT } from "@/styles/ui";
@@ -56,7 +56,7 @@ export function ReleaseRequestApprovals() {
       maxLength={500}
       what={(r) => (
         <>
-          <div className="font-semibold text-slate-900">{RELEASE_WHAT_LABEL[r.what] ?? r.what}</div>
+          <div className="font-semibold text-slate-900">{releaseWhatLabel(r.what, r.freightMode)}</div>
           {r.status === "pending" && <div className={HINT}>{RELEASE_APPROVAL_HINT}</div>}
         </>
       )}

@@ -2,13 +2,15 @@ import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { invoicingService } from "../services/invoicing.service";
-import type { BuyingCostInput, InvoiceCostItem } from "../interfaces/interfaces";
+import type { BuyingCostInput, BuyingWas, InvoiceCostItem } from "../interfaces/interfaces";
 
 // Buying costs as free lines of the Costs Breakdown (mockup: "Add buying cost"). The older
 // per-category invoicingUpsertCost stays for document reading.
 
 interface AddBuyingRequest extends BuyingCostInput {
   shipmentId: string;
+  /** a UUID the page gives the new line: sent again after a lost answer, no second line is added */
+  lineId?: string;
 }
 
 interface BuyingResponse {
@@ -17,8 +19,8 @@ interface BuyingResponse {
 
 export const invoicingAddBuyingCost = api(
   { expose: true, auth: true, method: "POST", path: "/invoicing/:shipmentId/buying" },
-  async ({ shipmentId, ...input }: AddBuyingRequest): Promise<BuyingResponse> => {
-    return { cost: await invoicingService.addBuyingCost(shipmentId, getAuthData()!.companyID, input, getAuthData()!.userID) };
+  async ({ shipmentId, lineId, ...input }: AddBuyingRequest): Promise<BuyingResponse> => {
+    return { cost: await invoicingService.addBuyingCost(shipmentId, getAuthData()!.companyID, input, getAuthData()!.userID, lineId) };
   },
 );
 
@@ -46,7 +48,9 @@ interface UpdateBuyingRequest {
   supplierCustomerId?: string;
   /** position in the list (undo / re-insert keeps a line where it was) */
   sortOrder?: number;
-  /** the line's real cost as the page last loaded it ("" for none): a billed line's save is refused when it changed meanwhile (mock test run F1) */
+  /** the other changed parts as the page showed them: the save is refused when someone else changed one meanwhile */
+  was?: BuyingWas;
+  /** the line's real cost as the page last loaded it ("" for none): a save of the real cost is refused when it changed meanwhile (mock test run F1) */
   realQtyWas?: string;
   realAmountWas?: string;
   realCurrencyWas?: string;

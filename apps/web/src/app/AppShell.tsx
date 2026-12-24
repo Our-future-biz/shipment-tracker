@@ -10,6 +10,7 @@ import { SessionChangedNotice } from "@/components/SessionChangedNotice";
 import { CameFromTracker } from "@/lib/cameFrom";
 import { pinTableHeads } from "@/lib/pinnedTableHeads";
 import { Suspense, useEffect, useState } from "react";
+import { dropReturnPath, keepReturnPath, returnPathFor } from "@/lib/auth/returnTo";
 import { isWarehouseHand, WAREHOUSE_HAND_HOME, warehouseHandPath } from "@/lib/warehouseHand";
 
 const PUBLIC_PATHS = ["/login"];
@@ -48,12 +49,16 @@ export const AppShell = ({ children }: AppShellProps) => {
     if (isLoading || isOpenPath || serverUnreachable) return;
 
     if (!user && !isPublicPath && !hasRedirected) {
-      // Not authenticated on a protected page → go to login
+      // Not authenticated on a protected page → go to login; the same user's sign-in leads back here
       setHasRedirected(true);
+      keepReturnPath(window.location.pathname + window.location.search);
       router.replace("/login");
     } else if (user && isPublicPath) {
-      // Authenticated on login page → go to dashboard (a warehouse hand: to floor mode)
-      router.replace(isWarehouseHand(user) ? WAREHOUSE_HAND_HOME : "/dashboard");
+      // Authenticated on login page → go to the page asked for, else the dashboard (a warehouse hand: to floor mode)
+      router.replace(isWarehouseHand(user) ? WAREHOUSE_HAND_HOME : (returnPathFor(user.id) ?? "/dashboard"));
+    } else if (user) {
+      // On a page of the app: the kept page was reached, or it was another user's
+      dropReturnPath();
     }
   }, [user, isLoading, serverUnreachable, isPublicPath, isOpenPath, hasRedirected, router]);
 

@@ -18,6 +18,7 @@ import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
 import { mentionMatchesOf, rankByUse } from "../_lib/mentionOptions";
 import { Pill } from "@/components/Pill";
 import { BTN_PRIMARY, HINT, ICON_BTN_GHOST, REF } from "@/styles/ui";
+import { leftAfterSending } from "../_lib/chatDraft";
 
 // An internal conversation, laid out like a messaging app: colleagues on the left with avatar,
 // name and time, own messages on the right in indigo with a read tick, files as cards under the
@@ -228,17 +229,19 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
   });
 
   const sendMessage = useMutation({
-    mutationFn: async ({ text, attach }: { text: string; attach: File[] }) => {
+    mutationFn: async ({ typed, attach }: { typed: string; attach: File[] }) => {
+      const text = typed.trim();
       // A colleague counts as tagged only while their @name is still in the text.
       const mentionedUserIds = tagged.filter((t) => text.includes(`@${t.name}`)).map((t) => t.id);
       return source.send({ message: text, files: attach, mentionedUserIds });
     },
-    onSuccess: (_res, { attach }) => {
+    onSuccess: (_res, { typed, attach }) => {
       queryClient.invalidateQueries({ queryKey: source.key });
       source.refresh?.(attach.length > 0 ? "sentFiles" : "sent");
-      setMessage("");
-      setFiles([]);
-      setTagged([]);
+      // Only what was sent goes: a next message begun while this one was on its way stays. A colleague tagged in the
+      // one sent counts in the next only if its text names them (mutationFn), so the tags need no clearing.
+      setMessage((now) => leftAfterSending(now, typed));
+      setFiles((prev) => prev.filter((f) => !attach.includes(f)));
     },
     onError: (e) => toast.error(`Failed to send message: ${apiErrorMessage(e)}`),
   });
@@ -343,7 +346,7 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
 
   const handleSend = () => {
     if (!canSend) return;
-    sendMessage.mutate({ text: message.trim(), attach: files });
+    sendMessage.mutate({ typed: message, attach: files });
   };
 
   // A file of the chat for the app's preview. Its link lasts an hour, in a quote's chat 5 minutes; an expired one is renewed by

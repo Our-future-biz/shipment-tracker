@@ -19,6 +19,7 @@ const repo = vi.hoisted(() => ({
   refreshPaid: vi.fn(),
   insertPayment: vi.fn(),
   takeBack: vi.fn(),
+  takeBackPart: vi.fn(),
   paymentById: vi.fn(),
   paymentByKey: vi.fn(),
   paymentsOf: vi.fn(),
@@ -44,6 +45,8 @@ const repo = vi.hoisted(() => ({
   reopenAutoClosedDisputes: vi.fn(),
 }));
 vi.mock("../../repositories/receivable.repository", () => ({ receivableRepository: repo }));
+const mails = vi.hoisted(() => ({ failedReminders: vi.fn() }));
+vi.mock("../../repositories/receivableMail.repository", () => ({ receivableMailRepository: mails }));
 // The open bank entries (the "payment waiting" check, X5) and the invoice profile (the reminder's issuer, m3).
 const bank = vi.hoisted(() => ({
   openIncoming: vi.fn(),
@@ -54,7 +57,7 @@ const bank = vi.hoisted(() => ({
 vi.mock("../../repositories/bankStatement.repository", () => ({ bankStatementRepository: bank }));
 const profiles = vi.hoisted(() => ({ getByCompany: vi.fn() }));
 vi.mock("../../repositories/invoiceProfile.repository", () => ({ invoiceProfileRepository: profiles }));
-const outbox = vi.hoisted(() => ({ enqueue: vi.fn() }));
+const outbox = vi.hoisted(() => ({ enqueue: vi.fn(), requeueFailed: vi.fn(), countWaiting: vi.fn(async () => 0) }));
 vi.mock("../../repositories/invoiceFollowupOutbox.repository", () => ({ invoiceFollowupOutboxRepository: outbox }));
 const followups = vi.hoisted(() => ({
   deliverInvoiceFollowups: vi.fn(),
@@ -67,14 +70,14 @@ const selling = vi.hoisted(() => ({ listLiveByShipments: vi.fn() }));
 vi.mock("../../repositories/sellingCost.repository", () => ({ sellingCostRepository: selling }));
 const mail = vi.hoisted(() => ({ emailConfigured: vi.fn() }));
 vi.mock("../../../../lib/email", () => mail);
-const clients = vi.hoisted(() => ({ receivableFacts: vi.fn(), invoiceStatuses: vi.fn(), shipmentBasics: vi.fn(), openJobIds: vi.fn() }));
+const clients = vi.hoisted(() => ({ receivableFacts: vi.fn(), invoiceStatuses: vi.fn(), shipmentBasics: vi.fn(), openJobIds: vi.fn(), owedByHand: vi.fn() }));
 vi.mock("~encore/clients", () => ({
-  customers: { _internalCustomerReceivableFacts: clients.receivableFacts, _internalCustomerInvoiceStatuses: clients.invoiceStatuses },
+  customers: { _internalCustomerReceivableFacts: clients.receivableFacts, _internalCustomerInvoiceStatuses: clients.invoiceStatuses, _internalCustomerOwedByHand: clients.owedByHand },
   shipments: { _internalShipmentBasics: clients.shipmentBasics, _internalCustomerOpenJobIds: clients.openJobIds },
 }));
 const users = vi.hoisted(() => ({ userEmailOf: vi.fn(), companyUsersWithRoles: vi.fn() }));
 vi.mock("../../../../lib/companyUsers", () => users);
-const names = vi.hoisted(() => ({ userRefs: vi.fn() }));
+const names = vi.hoisted(() => ({ stampRefs: vi.fn() }));
 vi.mock("../../../../lib/userNames", () => names);
 const again = vi.hoisted(() => ({ sendFailedAgain: vi.fn() }));
 vi.mock("../../../../lib/outbox/sendAgain", () => again);
@@ -260,9 +263,13 @@ beforeEach(() => {
     shipments: ids.includes(SHIP) ? [{ id: SHIP, jobNumber: "CZ00000031", personInCharge: "jana@test.cz", holidayCover: "" }] : [],
   }));
   clients.invoiceStatuses.mockResolvedValue({ items: [] });
+  clients.owedByHand.mockResolvedValue({ owed: [] });
+  mails.failedReminders.mockResolvedValue([]);
+  repo.saveSettings.mockResolvedValue(true);
   users.userEmailOf.mockImplementation(async (id: string) => `${id}@test.cz`);
-  names.userRefs.mockResolvedValue(new Map([["u-libor", { name: "Libor", email: "libor@test.cz", role: "user" }]]));
+  names.stampRefs.mockResolvedValue(new Map([["u-libor", { name: "Libor", email: "libor@test.cz", role: "user" }]]));
   again.sendFailedAgain.mockImplementation(async (_repo: unknown, _company: string, rows: { id: string; invoiceId: string; kind: string }[]) => rows);
+  outbox.requeueFailed.mockResolvedValue([]);
   repo.underWriteLocks.mockImplementation(async (_company: string, _invoices: unknown, work: (tx: unknown) => Promise<unknown>, outer?: unknown) => work(outer ?? TX));
   repo.bumpVersion.mockResolvedValue(true);
   repo.paymentsByKeys.mockResolvedValue([]);
@@ -294,7 +301,8 @@ describe("the list", () => {
     repo.creditNotesOf.mockResolvedValue([invoice({ id: CN, kind: "credit_note", number: "CN2026CZ00000031-001", correctsInvoiceId: INV, gross: "-210.00" })]);
     const answer = await service.list(manager);
     expect(repo.ensureRows).toHaveBeenCalledWith(COMPANY, { all: true });
-    expect(repo.figures).toHaveBeenCalledWith(COMPANY, { openOrSince: "2026-08-20" }, 2001);
+    expect(repo.figures).toHaveBeenCalledWith(COMPANY, { open: true }, 20_001);
+    expect(repo.figures).toHaveBeenCalledWith(COMPANY, { settledSince: "2026-08-20" }, 2001);
     expect(answer.rows).toEqual([
       expect.objectContaining({
         id: INV,
@@ -322,7 +330,7 @@ describe("the list", () => {
     expect(answer).toMatchObject({ period: "90d", truncated: false, canAct: true, factsRead: true, today: "2026-11-18", dueThisWeek: 0, over60: 0, customersOwing: 1 });
     expect(answer.counts).toEqual({ unpaid: 1, overdue: 1, paid: 0, writtenOff: 0, creditedCancelled: 0, all: 1, promised: 0, disputed: 0, byCustomer: 1 });
     // The invoices' and the credit notes' issuers in one lookup.
-    expect(names.userRefs).toHaveBeenCalledTimes(1);
+    expect(names.stampRefs).toHaveBeenCalledTimes(1);
     expect(answer.totals).toEqual({ toCollect: [{ currency: "CZK", amount: 500 }], overdue: [{ currency: "CZK", amount: 500 }] });
     expect(answer.byCustomer).toEqual([
       expect.objectContaining({ customerId: CUSTOMER, currency: "CZK", unpaid: 500, d1to30: 500, invoices: 1, salesOwner: "petr@test.cz", creditLimit: 200000, creditCurrency: "CZK" }),
@@ -349,9 +357,9 @@ describe("the list", () => {
     const answer = await service.list({ ...clerk, userID: "u-petr" });
     expect(answer.canAct).toBe(false);
     expect(answer.rows.map((r) => [r.status, r.mine, r.myCustomer])).toEqual([
-      ["unpaid", true, true],
-      ["unpaid", true, true],
       ["credited", true, true],
+      ["unpaid", true, true],
+      ["unpaid", true, true],
     ]);
     expect(answer.totals.toCollect).toEqual([
       { currency: "CZK", amount: 1210 },
@@ -361,17 +369,43 @@ describe("the list", () => {
     expect(answer.counts).toMatchObject({ unpaid: 2, overdue: 1, creditedCancelled: 1, all: 3, byCustomer: 2 });
   });
 
-  it("says when there are more than 2000 rows, and shows 2000", async () => {
-    repo.figures.mockResolvedValue(Array.from({ length: 2001 }, () => figures()));
+  it("keeps every invoice owed however many there are: only the settled ones are cut at 2000 (176)", async () => {
+    const many = (n: number, prefix: string, over = {}) => Array.from({ length: n }, (_, k) => figures({ invoice: { id: `${prefix}-${k}` }, ...over }));
+    repo.figures.mockImplementation(async (_c: string, scope: { open?: boolean }) => (scope.open ? many(2500, "o") : many(2001, "s", { paid: 1210 })));
     const answer = await service.list(manager, "all");
-    expect(repo.figures).toHaveBeenCalledWith(COMPANY, { openOrSince: null }, 2001);
+    expect(answer.counts).toMatchObject({ unpaid: 2500, paid: 2000 });
+    expect(answer.totals.toCollect).toEqual([{ currency: "CZK", amount: 2500 * 1210 }]);
+    expect(answer.truncated).toBe(true);
+    expect(answer).not.toHaveProperty("owedTruncated");
+  });
+
+  it("says when some of a customer's owed invoices are missing, so no statement is made of the rest", async () => {
+    const one = figures();
+    const customerId = "3f2b8c1a-0d4e-4c55-9a7b-1e2d3c4b5a69";
+    repo.figures.mockImplementation(async (_c: string, scope: { open?: boolean }) => (scope.open ? new Array(20_001).fill(one) : []));
+    expect(await service.rowsOfCustomer(manager, customerId)).toMatchObject({ truncated: true, owedTruncated: true });
+    repo.figures.mockImplementation(async (_c: string, scope: { open?: boolean }) => (scope.open ? [one] : []));
+    expect(await service.rowsOfCustomer(manager, customerId)).not.toHaveProperty("owedTruncated");
+  });
+
+  it("adds what is owed on entries typed by hand to By customer; without it when they can't be read", async () => {
+    clients.owedByHand.mockResolvedValue({ owed: [{ customerId: CUSTOMER, currency: "EUR", amount: 40 }] });
+    expect((await service.list(manager)).byCustomer[0]).toMatchObject({ unpaid: 1210, byHand: [{ currency: "EUR", amount: 40 }] });
+    clients.owedByHand.mockRejectedValue(new Error("down"));
+    expect((await service.list(manager)).byCustomer[0]).not.toHaveProperty("byHand");
+  });
+
+  it("says when there are more than 2000 settled rows, and shows 2000", async () => {
+    repo.figures.mockImplementation(async (_c: string, scope: { open?: boolean }) => (scope.open ? [] : Array.from({ length: 2001 }, () => figures({ paid: 1210 }))));
+    const answer = await service.list(manager, "all");
+    expect(repo.figures).toHaveBeenCalledWith(COMPANY, { settledSince: null }, 2001);
     expect(answer).toMatchObject({ truncated: true, period: "all" });
     expect(answer.rows).toHaveLength(2000);
   });
 
   it("reads 12 months, and refuses a period it does not know", async () => {
     await service.list(manager, "12m");
-    expect(repo.figures).toHaveBeenCalledWith(COMPANY, { openOrSince: "2025-11-18" }, 2001);
+    expect(repo.figures).toHaveBeenCalledWith(COMPANY, { settledSince: "2025-11-18" }, 2001);
     await expect(service.list(manager, "7d")).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
@@ -543,14 +577,17 @@ describe("noting a payment (D11, D12)", () => {
     expect(repo.insertPayment).toHaveBeenCalledWith(TX, expect.objectContaining({ paidOn: "2026-11-01" }));
     await expect(service.notePayment(manager, INV, { ...pay, paidOn: "2026-10-27" })).rejects.toMatchObject({
       code: "failed_precondition",
-      message: "The day it was paid cannot be before the invoice this one replaces was issued (2026-10-28)",
+      message: "The day it was paid cannot be before the invoice this one replaces was issued (28.10.2026)",
     });
   });
 
   it("gives back the payment a request with the same key noted, without writing again", async () => {
-    repo.paymentByKey.mockResolvedValue({ id: PAYMENT, invoiceId: INV });
+    const noted = { id: PAYMENT, invoiceId: INV, kind: "payment", paidOn: pay.paidOn, amount: pay.amount.toFixed(2), bankRef: "", note: "" };
+    repo.paymentByKey.mockResolvedValue(noted);
     const answer = await service.notePayment(manager, INV, { ...pay, idempotencyKey: "k-1" });
     expect(answer.row.id).toBe(INV);
+    // The same key with another amount or day is not the payment noted: refused, never answered as done.
+    await expect(service.notePayment(manager, INV, { ...pay, amount: pay.amount + 1, idempotencyKey: "k-1" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("noted already") });
     expect(repo.decide).not.toHaveBeenCalled();
     repo.paymentByKey.mockResolvedValue({ id: PAYMENT, invoiceId: INV_B });
     await expect(service.notePayment(manager, INV, { ...pay, idempotencyKey: "k-1" })).rejects.toMatchObject({ code: "failed_precondition" });
@@ -558,7 +595,7 @@ describe("noting a payment (D11, D12)", () => {
 
   it("answers the first payment when a double click got there first (the key taken under the lock)", async () => {
     repo.insertPayment.mockResolvedValueOnce(null);
-    repo.paymentByKey.mockResolvedValueOnce(null).mockResolvedValue({ id: PAYMENT, invoiceId: INV });
+    repo.paymentByKey.mockResolvedValueOnce(null).mockResolvedValue({ id: PAYMENT, invoiceId: INV, kind: "payment", paidOn: pay.paidOn, amount: pay.amount.toFixed(2), bankRef: "", note: "" });
     const answer = await service.notePayment(manager, INV, { ...pay, idempotencyKey: "k-1" });
     expect(answer.row.id).toBe(INV);
     expect(outbox.enqueue).not.toHaveBeenCalled();
@@ -608,11 +645,25 @@ describe("taking a payment back", () => {
     repo.takeBack.mockClear();
     await expect(service.takeBackPayment(manager, INV, PAYMENT, { version: 3, reason: "bank return", kind: "reversed", reversedOn: "2026-11-13" })).rejects.toMatchObject({
       code: "failed_precondition",
-      message: "The day it went back cannot be before it was paid (2026-11-14)",
+      message: "The day it went back cannot be before it was paid (14.11.2026)",
     });
     await expect(service.takeBackPayment(manager, INV, PAYMENT, { version: 3, reason: "bank return", kind: "reversed" })).rejects.toMatchObject({ code: "failed_precondition" });
     await expect(service.takeBackPayment(manager, INV, PAYMENT, { version: 3, reason: "bank return", kind: "lost" })).rejects.toMatchObject({ code: "invalid_argument" });
     expect(repo.takeBack).not.toHaveBeenCalled();
+  });
+
+  it("reverses a part of a payment: the rest stays paid, the history says of how much (190)", async () => {
+    repo.paymentById.mockResolvedValue(payment());
+    repo.takeBackPart.mockResolvedValue(payment({ takenBackAt: new Date() }));
+    repo.figuresOne.mockResolvedValue(figures({ paid: 100 }));
+    await service.takeBackPayment(manager, INV, PAYMENT, { version: 3, reason: "refunded", kind: "reversed", reversedOn: "2026-11-16", amount: 40 });
+    expect(repo.takeBackPart).toHaveBeenCalledWith(TX, COMPANY, INV, PAYMENT, 40, { userId: "u-boss", email: "u-boss@test.cz", reason: "refunded", reversedOn: "2026-11-16" });
+    expect(repo.takeBack).not.toHaveBeenCalled();
+    expect(lastDecision().event).toMatchObject({ payload: { amount: 40, ofAmount: 100, takenBack: "reversed" } });
+    // The whole amount typed is a plain reversal.
+    repo.takeBack.mockResolvedValue(payment({ takenBackAt: new Date() }));
+    await service.takeBackPayment(manager, INV, PAYMENT, { version: 3, reason: "refunded", kind: "reversed", reversedOn: "2026-11-16", amount: 100 });
+    expect(repo.takeBack).toHaveBeenCalledTimes(1);
   });
 
   it("refuses one taken back already, one not there, and a version not the one read", async () => {
@@ -702,7 +753,7 @@ describe("the detail", () => {
       invoice({ id: "cn-1", kind: "credit_note", number: "CN-1", correctsInvoiceId: INV, gross: "-210.00", creditReason: "rate corrected" }),
       invoice({ id: "cn-2", kind: "credit_note", number: "CN-2", correctsInvoiceId: INV, gross: "-1000.00", creditReason: "cancelled", issuedBy: "u-eva" }),
     ]);
-    names.userRefs.mockResolvedValue(
+    names.stampRefs.mockResolvedValue(
       new Map([
         ["u-libor", { name: "Libor", email: "libor@test.cz", role: "user" }],
         ["u-eva", { name: "Eva Nová", email: "eva@test.cz", role: "manager" }],
@@ -727,8 +778,8 @@ describe("the detail", () => {
       ["CN-2", "eva@test.cz", "Eva Nová"],
     ]);
     expect(answer.row.creditNotes.map((c) => c.issuedByName)).toEqual(["Libor", "Eva Nová"]);
-    expect(names.userRefs).toHaveBeenCalledTimes(1);
-    expect(names.userRefs).toHaveBeenCalledWith(["u-libor", "u-eva"]);
+    expect(names.stampRefs).toHaveBeenCalledTimes(1);
+    expect(names.stampRefs).toHaveBeenCalledWith(["u-libor", "u-eva"]);
     expect(answer.payments[0]).toMatchObject({ id: PAYMENT, amount: 300, takenBack: null });
     expect(answer.customerFacts).toEqual({
       paymentTerms: "14 days",
@@ -743,12 +794,12 @@ describe("the detail", () => {
       reminderTo: { name: "Účtárna", email: "ucetni@gama.cz", role: "Accounts payable" },
     });
     expect(answer).toMatchObject({ canAct: false, sendAgain: false, today: "2026-11-18" });
-    expect(repo.failedFollowups).toHaveBeenLastCalledWith(COMPANY, [INV, "cn-1", "cn-2"], ["customer_invoice", "mark_credited", "receivable_state"]);
+    expect(repo.failedFollowups).toHaveBeenLastCalledWith(COMPANY, [INV, "cn-1", "cn-2"], ["customer_invoice", "mark_credited", "receivable_state", "status_after_issue", "status_after_credit"]);
   });
 
   it("leaves who issued blank when the users can't be looked up", async () => {
     repo.creditNotesOf.mockResolvedValue([invoice({ id: "cn-1", kind: "credit_note", number: "CN-1", correctsInvoiceId: INV, gross: "-210.00" })]);
-    names.userRefs.mockResolvedValue(new Map());
+    names.stampRefs.mockResolvedValue(new Map());
     const answer = await service.detail(clerk, INV);
     expect(answer.row.issuedBy).toBe("");
     expect(answer.creditNotes[0]).toMatchObject({ issuedBy: "", issuedByName: "" });
@@ -771,7 +822,7 @@ describe("the detail", () => {
       bookingDate: "2026-11-17",
       amount: 1210,
       currency: "CZK",
-      text: "A payment that may be for this invoice is waiting on bank statement vypis-2026-11-17.xml (booked 17.11.2026, 1210.00 CZK): a manager confirms it there",
+      text: "A payment that may be for this invoice is waiting on bank statement vypis-2026-11-17.xml (booked 17.11.2026, 1,210.00 CZK): a manager confirms it there",
     });
     // Another job's symbol, or money in another currency: not this invoice's.
     bank.openIncoming.mockResolvedValue([bankEntry({ variableSymbol: "99" }), bankEntry({ currency: "EUR" })]);
@@ -859,6 +910,36 @@ describe("send again (D24)", () => {
     expect(repo.decide).not.toHaveBeenCalled();
     expect(outbox.enqueue).toHaveBeenCalledWith(TX, [{ kind: "receivable_state", payload: { invoiceId: INV }, actingUserId: "u-boss" }]);
     expect(followups.deliverInvoiceFollowups.mock.calls.map((c) => c[0])).toEqual([INV, CN]);
+  });
+});
+
+describe("send again of the shipment's statuses (fault 294)", () => {
+  it("moves them as the manager who sends again, not as whoever issued, and tells when it failed once more", async () => {
+    const statuses = { id: "o3", invoiceId: INV, kind: "status_after_issue", actingUserId: "u-clerk" };
+    const list = { id: "o4", invoiceId: INV, kind: "customer_invoice", actingUserId: "u-clerk" };
+    // Read before, and again for the answer: for the row's own mark, then for the detail.
+    repo.failedFollowups.mockResolvedValueOnce([statuses, list]).mockResolvedValueOnce([]).mockResolvedValueOnce([statuses]);
+    outbox.requeueFailed.mockResolvedValueOnce([statuses]);
+    const answer = await service.sendAgain(manager, INV);
+    expect(outbox.requeueFailed).toHaveBeenCalledWith(COMPANY, ["o3"], { gone: ["u-clerk"], userId: "u-boss", role: "manager" });
+    expect(again.sendFailedAgain).toHaveBeenCalledWith(expect.anything(), COMPANY, [list]);
+    expect(answer).toMatchObject({ sendAgain: true, statusesFailed: true });
+    expect((await service.detail(manager, INV)).statusesFailed).toBeUndefined();
+  });
+
+  it("tells when what was sent again did not get through yet, as the other service is down for a moment", async () => {
+    const statuses = { id: "o3", invoiceId: INV, kind: "status_after_issue", actingUserId: "u-clerk" };
+    repo.failedFollowups.mockResolvedValueOnce([statuses]);
+    outbox.requeueFailed.mockResolvedValueOnce([statuses]);
+    outbox.countWaiting.mockResolvedValueOnce(1);
+    const answer = await service.sendAgain(manager, INV);
+    expect(outbox.countWaiting).toHaveBeenCalledWith(COMPANY, ["o3"]);
+    expect(answer).toMatchObject({ sendAgain: false, stillWaiting: true });
+    // Gone through, nothing is said to wait.
+    repo.failedFollowups.mockResolvedValueOnce([statuses]);
+    outbox.requeueFailed.mockResolvedValueOnce([statuses]);
+    outbox.countWaiting.mockResolvedValueOnce(0);
+    expect((await service.sendAgain(manager, INV)).stillWaiting).toBeUndefined();
   });
 });
 
@@ -1037,6 +1118,19 @@ describe("writing off what is left (D13)", () => {
     expect(repo.insertPayment).not.toHaveBeenCalled();
   });
 
+  it("writes one line for a request sent twice, and refuses a form left open over midnight (291, 302)", async () => {
+    repo.figuresOne.mockResolvedValue(figures({ paid: 1200 }));
+    await service.writeOff(manager, INV, { ...ask, day: "2026-11-18", idempotencyKey: "w-1" });
+    expect(repo.insertPayment).toHaveBeenCalledWith(TX, expect.objectContaining({ idempotencyKey: "write-off:w-1" }));
+    repo.insertPayment.mockClear();
+    repo.paymentByKey.mockResolvedValue(writeOffLine());
+    await service.writeOff(manager, INV, { ...ask, idempotencyKey: "w-1" });
+    await expect(service.writeOff(manager, INV, { ...ask, amount: 9, idempotencyKey: "w-1" })).rejects.toMatchObject({ code: "failed_precondition" });
+    repo.paymentByKey.mockResolvedValue(null);
+    await expect(service.writeOff(manager, INV, { ...ask, day: "2026-11-17" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("The day changed while the form was open") });
+    expect(repo.insertPayment).not.toHaveBeenCalled();
+  });
+
   it("answers aborted on another version, and waits while the old Paid is not checked", async () => {
     await expect(service.writeOff(manager, INV, { ...ask, version: 2 })).rejects.toMatchObject({ code: "aborted" });
     repo.figuresOne.mockResolvedValue(figures({ receivable: { carriedChecked: false } }));
@@ -1136,7 +1230,7 @@ describe("the detail's lines and the waiting list", () => {
   });
 
   it("lists what waits for a second manager with its invoice", async () => {
-    repo.waitingLines.mockResolvedValue([{ line: writeOffLine(), invoice: invoice(), version: 4 }]);
+    repo.waitingLines.mockResolvedValue([{ line: writeOffLine(), invoice: invoice(), version: 4, status: "issued", leftToPay: 10 }]);
     const answer = await service.waiting(manager);
     expect(answer.lines).toEqual([
       {
@@ -1157,6 +1251,9 @@ describe("the detail's lines and the waiting list", () => {
       },
     ]);
     expect((await service.waiting(clerk)).lines[0]!.canConfirm).toBe(false);
+    // Paid meanwhile: nobody can confirm it, and it says so instead of offering the button.
+    repo.waitingLines.mockResolvedValue([{ line: writeOffLine(), invoice: invoice(), version: 4, status: "issued", leftToPay: 0 }]);
+    expect((await service.waiting(manager)).lines[0]).toMatchObject({ canConfirm: false, confirmProblem: expect.stringMatching(/Nothing is left to pay/) });
   });
 });
 
@@ -1231,8 +1328,8 @@ describe("one bank payment over several invoices (noteAllocations)", () => {
 
   it("answers the lines a request with the same keys wrote, writing nothing; refuses keys used for other amounts", async () => {
     repo.paymentsByKeys.mockResolvedValue([
-      { id: "pay-a", invoiceId: INV, amount: "1000.00" },
-      { id: "pay-b", invoiceId: INV_B, amount: "50.00" },
+      { id: "pay-a", invoiceId: INV, amount: "1000.00", bankRef: "", note: "" },
+      { id: "pay-b", invoiceId: INV_B, amount: "50.00", bankRef: "", note: "" },
     ]);
     expect(await service.noteAllocations(manager, { paidOn: "2026-11-14", idempotencyKeyPrefix: "bank:e1", items })).toEqual([
       { invoiceId: INV, paymentId: "pay-a" },
@@ -1246,8 +1343,8 @@ describe("one bank payment over several invoices (noteAllocations)", () => {
 
   it("answers the first request's lines when it got there first, under the lock", async () => {
     repo.paymentsByKeys.mockResolvedValueOnce([]).mockResolvedValue([
-      { id: "pay-a", invoiceId: INV, amount: "1000.00" },
-      { id: "pay-b", invoiceId: INV_B, amount: "50.00" },
+      { id: "pay-a", invoiceId: INV, amount: "1000.00", bankRef: "", note: "" },
+      { id: "pay-b", invoiceId: INV_B, amount: "50.00", bankRef: "", note: "" },
     ]);
     expect((await service.noteAllocations(manager, { paidOn: "2026-11-14", idempotencyKeyPrefix: "bank:e1", items })).map((a) => a.paymentId)).toEqual(["pay-a", "pay-b"]);
     expect(repo.insertPayment).not.toHaveBeenCalled();
@@ -1312,6 +1409,13 @@ describe("month-end as at a day", () => {
       { currency: "CZK", amount: 500 },
     ]);
     expect(answer).toMatchObject({ day: "2026-10-31", totalCzk: 23090, czkRate: "at each invoice's own ČNB rate", truncated: false, today: "2026-11-18" });
+  });
+
+  it("answers what was to refund apart, outside the totals (242)", async () => {
+    repo.asAtCandidates.mockResolvedValue([candidate({ grossCzk: 25100 })]);
+    repo.paymentsOf.mockResolvedValue([{ invoiceId: INV, kind: "payment", amount: "1100.00", paidOn: "2026-10-20", confirmedAt: new Date(), takenBackAt: null }]);
+    const answer = await service.asAt(clerk, "2026-10-31");
+    expect(answer).toMatchObject({ rows: [], totals: [], totalCzk: 0, refunds: [{ invoiceId: INV, number: "INV-1", currency: "EUR", amount: 100, amountCzk: 2510 }] });
   });
 
   it("asks the Customer Database about every invoice the day can include, a chunk at a time, before answering", async () => {
@@ -1412,14 +1516,24 @@ describe("reminder settings", () => {
     expect((await service.list(clerk)).autoRemindersSince).toBeNull();
   });
 
+  it("refuses a form read before someone else saved: nothing is written over (234)", async () => {
+    repo.saveSettings.mockResolvedValue(false);
+    repo.settingsOf.mockResolvedValue({ autoReminders: true, reminder1Days: 7, reminder2Days: 21, replyTo: "", autoRemindersSince: null, updatedBy: "eva@test.cz", updatedAt: new Date("2026-11-18T09:00:00Z") });
+    await expect(service.saveSettings(manager, { autoReminders: true, reminder1Days: 5, reminder2Days: 20, replyTo: "", expectedUpdatedAt: "2026-11-17T09:00:00.000Z" })).rejects.toMatchObject({
+      code: "aborted",
+      message: expect.stringContaining("changed meanwhile (eva@test.cz)"),
+    });
+    expect(repo.saveSettings.mock.calls.at(-1)![2]).toEqual(new Date("2026-11-17T09:00:00.000Z"));
+  });
+
   it("switched on while e-mail from the app is off, stores no day: the first run that can send sets it (P3)", async () => {
     mail.emailConfigured.mockReturnValue(false);
     await service.saveSettings(manager, { autoReminders: true, reminder1Days: 5, reminder2Days: 20, replyTo: "" });
-    expect(repo.saveSettings).toHaveBeenLastCalledWith(COMPANY, expect.objectContaining({ autoReminders: true, autoRemindersSince: null }));
+    expect(repo.saveSettings).toHaveBeenLastCalledWith(COMPANY, expect.objectContaining({ autoReminders: true, autoRemindersSince: null }), undefined);
     // A day stored before (it can't be, after migration 0039) is not kept while e-mail is off either.
     repo.settingsOf.mockResolvedValue({ autoReminders: true, reminder1Days: 5, reminder2Days: 20, replyTo: "", autoRemindersSince: "2026-11-02", updatedBy: "", updatedAt: null });
     await service.saveSettings(manager, { autoReminders: true, reminder1Days: 6, reminder2Days: 20, replyTo: "" });
-    expect(repo.saveSettings).toHaveBeenLastCalledWith(COMPANY, expect.objectContaining({ autoRemindersSince: null }));
+    expect(repo.saveSettings).toHaveBeenLastCalledWith(COMPANY, expect.objectContaining({ autoRemindersSince: null }), undefined);
   });
 
   it("is saved by a manager, within the rules; switched on, today is the day only newer overdue invoices are reminded from (L2)", async () => {
@@ -1436,13 +1550,13 @@ describe("reminder settings", () => {
       autoRemindersSince: "2026-11-18",
       updatedByUserId: "u-boss",
       updatedBy: "u-boss@test.cz",
-    });
+    }, undefined);
     // Saved again while on: the day stays. Switched off: none; on again later: that day.
     repo.settingsOf.mockResolvedValue({ autoReminders: true, reminder1Days: 5, reminder2Days: 20, replyTo: "", autoRemindersSince: "2026-11-02", updatedBy: "", updatedAt: null });
     await service.saveSettings(manager, { ...input, reminder1Days: 6 });
-    expect(repo.saveSettings).toHaveBeenLastCalledWith(COMPANY, expect.objectContaining({ autoRemindersSince: "2026-11-02" }));
+    expect(repo.saveSettings).toHaveBeenLastCalledWith(COMPANY, expect.objectContaining({ autoRemindersSince: "2026-11-02" }), undefined);
     await service.saveSettings(manager, { ...input, autoReminders: false });
-    expect(repo.saveSettings).toHaveBeenLastCalledWith(COMPANY, expect.objectContaining({ autoReminders: false, autoRemindersSince: null }));
+    expect(repo.saveSettings).toHaveBeenLastCalledWith(COMPANY, expect.objectContaining({ autoReminders: false, autoRemindersSince: null }), undefined);
     expect(await service.settings(manager)).toMatchObject({ autoRemindersSince: "2026-11-02" });
   });
 });
@@ -1516,7 +1630,7 @@ describe("what a customer owes, for the credit warning (m5)", () => {
       oldestOverdueDue: "2026-11-03",
     });
     expect(repo.ensureRows).toHaveBeenCalledWith(COMPANY, { customerId: CUSTOMER });
-    expect(repo.figures).toHaveBeenCalledWith(COMPANY, { customerId: CUSTOMER }, 2000);
+    expect(repo.figures).toHaveBeenCalledWith(COMPANY, { open: true, customerIds: [CUSTOMER] }, 20_000);
     expect(await service.customerOwed(clerk, "nope")).toEqual({ unpaid: [], overdueCount: 0, oldestOverdueDue: null });
   });
 });
@@ -1556,8 +1670,8 @@ describe("the list with write-offs", () => {
     repo.figures.mockResolvedValue([figures({ writtenOff: 1210 }), figures({ invoice: { id: INV_B }, paid: 1200, bankCharges: 10 })]);
     const answer = await service.list(manager);
     expect(answer.rows.map((r) => [r.status, r.paid, r.writtenOff, r.bankCharges, r.leftToPay, r.marks])).toEqual([
-      ["written_off", 0, 1210, 0, 0, []],
       ["paid", 1200, 0, 10, 0, ["bank_charge"]],
+      ["written_off", 0, 1210, 0, 0, []],
     ]);
     expect(answer.counts).toMatchObject({ writtenOff: 1, paid: 1, unpaid: 0 });
   });

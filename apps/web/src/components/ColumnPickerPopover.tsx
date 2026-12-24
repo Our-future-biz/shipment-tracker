@@ -6,6 +6,7 @@ import { CloseOutlined, SettingOutlined } from "@ant-design/icons";
 import { useToast } from "@/lib/toast";
 import { ColumnChecklist } from "@/components/ColumnChecklist";
 import { TOOLBAR_BUTTON_CLASS } from "@/components/gridFilters";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { HINT } from "@/styles/ui";
 
 /** A named set of columns a user saved. */
@@ -47,6 +48,7 @@ export function ColumnPickerPopover({
   ready,
 }: ColumnPickerPopoverProps) {
   const toast = useToast();
+  const narrow = useNarrowWindow();
   const [open, setOpen] = useState(false);
   const [nameOpen, setNameOpen] = useState(false);
   const [templateName, setTemplateName] = useState("");
@@ -79,7 +81,7 @@ export function ColumnPickerPopover({
   };
 
   const content = (
-    <div className="w-[340px]">
+    <div className="w-[340px] max-w-[calc(100vw-48px)]">
       <div className="flex items-center gap-3 pb-2.5 mb-2.5 border-b border-slate-100">
         <span className="text-[13px] font-semibold text-slate-900 shrink-0">Columns</span>
         <Select
@@ -140,7 +142,8 @@ export function ColumnPickerPopover({
       <Popover
         content={content}
         trigger="click"
-        placement="bottomRight"
+        // Only a centred popover is moved back into the window when it does not fit beside its button (antd).
+        placement={narrow ? "bottom" : "bottomRight"}
         open={open}
         // The name and delete dialogs live outside the popover; clicking in them must not close the picker.
         onOpenChange={(next) => {

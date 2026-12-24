@@ -11,11 +11,27 @@ type JobRates = Awaited<ReturnType<typeof api.fx.fxJobRates>>;
 /** Without rates only CZK is known. */
 const CZK_ONLY: Rates = { CZK: 1 };
 
-/** The job's dates that choose its ČNB rates; they are part of the rates' query key. */
+/** What chooses the job's ČNB rates - its dates, direction and department; part of the rates' query key. */
 export const jobFxDates = (shipment: ShipmentItem): string[] =>
-  ["tradeDirection", "estimatedArrival", "estimatedDeparture", "actualArrival", "actualDeparture"].map((f) =>
-    String(getFieldValue(shipment, f) ?? ""),
-  );
+  [
+    ...["tradeDirection", "estimatedArrival", "estimatedDeparture", "actualArrival", "actualDeparture"].map((f) => String(getFieldValue(shipment, f) ?? "")),
+    shipment.department ?? "",
+    shipment.plannedDeliveryDate ?? "",
+    shipment.actualDeliveryDate ?? "",
+  ];
+
+type RateBasis = Pick<JobRates, "basis" | "direction" | "status">;
+
+/** Which of the job's days its rates go by: "ATA", or the delivery of a Domestic or Road Department job (fault 60). */
+export const basisWords = (basis: JobRates["basis"]): string => (basis === "delivery" ? "delivery" : basis === "plannedDelivery" ? "planned delivery" : basis.toUpperCase());
+
+/** The day that locks the rates of a job still valued provisionally. */
+export const locksAt = (fx: RateBasis, deliveryDated: boolean): string =>
+  deliveryDated || fx.basis === "delivery" || fx.basis === "plannedDelivery" ? "the delivery" : fx.direction === "export" ? "ATD" : "ATA";
+
+/** Said while the job has no day to go by. */
+export const noRateDate = (fx: RateBasis, deliveryDated: boolean): string =>
+  `No ${deliveryDated ? "delivery date" : fx.direction === "export" ? "ETD / ATD date" : "ETA / ATA date"} — using today's rate`;
 
 export const ratesOf = (fx: JobRates | null | undefined): Rates =>
   fx ? { CZK: 1, ...Object.fromEntries(fx.rates.map((r) => [r.currency, r.rate])) } : CZK_ONLY;
@@ -54,6 +70,7 @@ export const sellRowsOf = (sellingCosts: InvoicingData["sellingCosts"] | undefin
     currency: c.currency || "CZK",
     invoice: !!c.invoice,
     sourceBuyId: c.sourceBuyId ?? null,
+    vatCode: c.vatCode ?? "",
     createdAt: c.createdAt,
     sourceCreditNoteId: c.sourceCreditNoteId ?? null,
   }));

@@ -1,21 +1,35 @@
-import { and, asc, desc, gte, inArray, lte, max, sql } from "drizzle-orm";
+import { and, asc, countDistinct, desc, eq, gte, inArray, lte, max, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import { cnbRateTable, type CnbRateRecord, type NewCnbRateRecord } from "../schemas/cnbRate.schema";
 
 class CnbRateRepository {
   // Stores new fixings; a (date, currency) already stored is left untouched.
-  // Returns how many rows were actually added.
+  // Returns how many rows were actually added. All of them or none: an import cut off half way
+  // would leave a gap behind the newest fixing.
   async insertNew(rows: NewCnbRateRecord[]): Promise<number> {
-    let added = 0;
-    for (let i = 0; i < rows.length; i += 500) {
-      const inserted = await db
-        .insert(cnbRateTable)
-        .values(rows.slice(i, i + 500))
-        .onConflictDoNothing({ target: [cnbRateTable.validDate, cnbRateTable.currency] })
-        .returning({ id: cnbRateTable.id });
-      added += inserted.length;
-    }
-    return added;
+    return db.transaction(async (tx) => {
+      let added = 0;
+      for (let i = 0; i < rows.length; i += 500) {
+        const inserted = await tx
+          .insert(cnbRateTable)
+          .values(rows.slice(i, i + 500))
+          .onConflictDoNothing({ target: [cnbRateTable.validDate, cnbRateTable.currency] })
+          .returning({ id: cnbRateTable.id });
+        added += inserted.length;
+      }
+      return added;
+    });
+  }
+
+  // The days from `from` to `to` with a fixing stored for every one of `currencies`.
+  async datesWithAll(from: string, to: string, currencies: string[]): Promise<string[]> {
+    const rows = await db
+      .select({ d: cnbRateTable.validDate })
+      .from(cnbRateTable)
+      .where(and(gte(cnbRateTable.validDate, from), lte(cnbRateTable.validDate, to), inArray(cnbRateTable.currency, currencies)))
+      .groupBy(cnbRateTable.validDate)
+      .having(eq(countDistinct(cnbRateTable.currency), currencies.length));
+    return rows.map((r) => r.d);
   }
 
   // The newest fixing stored (on or before `date` when given).

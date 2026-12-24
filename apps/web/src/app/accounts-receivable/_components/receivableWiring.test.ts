@@ -81,17 +81,20 @@ describe("people by name (mock test run)", () => {
     const table = source("ReceivablesTable.tsx");
     expect(table).toContain("person(r.personInCharge)");
     expect(table).toContain('Holiday Cover: <PersonName email={r.holidayCover} />');
-    expect(table).toContain("person(r.issuedBy)");
+    expect(table).toContain("person(r.issuedBy, r.issuedByName)");
     expect(table).not.toMatch(/Holiday Cover: \{r\.holidayCover\}|\$\{r\.holidayCover\}|text\(r\.(personInCharge|issuedBy)\)/);
     // And sorts them by it (review of system-22), with the names the cells read.
     expect(table).toContain("sorter: byPerson((r) => r.personInCharge, nameOf)");
     expect(table).toContain("sorter: byPerson((r) => r.issuedBy, nameOf)");
     expect(table).not.toMatch(/a\.(personInCharge|issuedBy)\.localeCompare/);
-    expect(table).toMatch(/listColumns\(currencyShown, \(email\) => userByEmail\(email, users\)\?\.displayName\.trim\(\) \?\? ""\)/);
+    expect(table).toContain("person(r.salesOwner)");
+    expect(table).toContain("listColumns(currencyShown, nameOf)");
     const drawer = source("ReceivableDrawer.tsx");
-    expect(drawer).toContain("issued by <PersonName email={r.issuedBy} />");
+    expect(drawer).toContain("<IssuedBy note={r} />");
+    expect(drawer).toContain("Sales Owner: {r.salesOwner ? <PersonName email={r.salesOwner} />");
     expect(drawer).toContain('<PersonName email={r.personInCharge} />');
     expect(drawer).not.toMatch(/\$\{r\.issuedBy\}|\{r\.personInCharge \|\| "—"\}|Holiday Cover: \{r\.holidayCover\}/);
-    expect(source("AccountsReceivableView.tsx")).toMatch(/receivableTable\(today, autoRemindersSince, \(email\) => userByEmail\(email, users\)/);
+    expect(source("AccountsReceivableView.tsx")).toContain("receivableTable(today, autoRemindersSince, nameOf)");
+    expect(source("CustomersTable.tsx")).toContain("<PersonName email={c.salesOwner}");
   });
 });

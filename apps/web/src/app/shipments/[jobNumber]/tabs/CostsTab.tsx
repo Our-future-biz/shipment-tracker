@@ -11,13 +11,16 @@ import { useMessages } from "@/lib/toast";
 import { CloseOutlined, DeleteOutlined, FileDoneOutlined, PlusOutlined, RollbackOutlined, SendOutlined, DownOutlined, CopyOutlined, WarningOutlined, LockOutlined } from "@ant-design/icons";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
-import type { controllers } from "@/lib/api/client";
+import type { controllers, interfaces } from "@/lib/api/client";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { businessDayOf, formatDate, formatDateTime } from "@/lib/date";
 import { amountFilledIn, amountInBox, normaliseAmount } from "@/lib/money";
-import { onAmountBlur } from "./amountBox";
-import { RealCostInput } from "./RealCostInput";
-import { realCostSaves, shownRealCost, type ShownRealCost } from "./realCostQueue";
+import { AmountInput, RealCostInput } from "./RealCostInput";
+import { RealCostSaveDropped, realCostSaves, shownRealCost, type ShownRealCost } from "./realCostQueue";
+import { ambiguousQty, lineSaves, replacesLines, shownParts, textAfterFailure, type TextAfterSave } from "./lineSaves";
+import { basisWords, locksAt, noRateDate } from "./costsRows";
+import { isDeliveryDated } from "@/lib/deliveryDated";
+import { uuid } from "@/lib/uuid";
 import { StoredTextInput } from "./StoredTextInput";
 import { billedRealCostOpen, closesRow, curBoxAfter, ownDirectionFirst, placeForNewRow, typedNumbersAfterSave } from "./costRowRules";
 import { asData, computeTotals, isSalesQuoteRef, quoteProfitIn } from "@/app/sales/_lib/salesQuote";
@@ -67,17 +70,28 @@ import {
 /** Amount fields of a row: the database (numeric) takes "4999.5", not "4 999,50". */
 const AMOUNT_FIELDS = ["estQty", "estAmount", "realQty", "realAmount", "qty", "amount"];
 
+/** The parts of a line whose save tells what the page showed of them (fault 292); a buying line's real cost goes its own way (saveRealCost). */
+const BUY_PARTS = ["category", "description", "vendor", "estQty", "estAmount", "estCurrency", "invoiceNumber"];
+const SELL_PARTS = ["category", "description", "qty", "amount", "currency"];
+/** What someone typed into a box, to say it back when its save is refused. */
+const TYPED_PARTS = ["description", "vendor", "estQty", "estAmount", "realQty", "realAmount", "invoiceNumber", "qty", "amount"];
+
+/** Not sent at all, for the reason it says: no answer of the server. */
+class NotSent extends Error {}
+/** Whether the server answered at all: a lost answer says nothing about whether the line was written. */
+const answered = (e: unknown): boolean => isAPIError(e) && e.code !== ErrCode.Unknown;
+
 /**
  * Typed amounts in the form the API takes ("4 999,50" -> "4999.5"). An amount that is no number
  * is not sent: it throws, onError says why, and its box shows the stored amount again
- * (onAmountBlur) - the server would refuse it as well.
+ * (RealCostInput) - the server would refuse it as well.
  */
 function cleanAmounts<T extends object>(params: T): T {
   const out: Record<string, unknown> = { ...(params as Record<string, unknown>) };
   for (const key of AMOUNT_FIELDS) {
     if (typeof out[key] !== "string") continue;
     const clean = normaliseAmount(out[key] as string);
-    if (clean === null) throw new Error(notAnAmount(out[key] as string));
+    if (clean === null) throw new NotSent(notAnAmount(out[key] as string));
     out[key] = clean;
   }
   return out as T;
@@ -209,6 +223,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   const [quoteErr, setQuoteErr] = useState("");
   // The server refused because this quote's lines are on both sides already: the next try says to copy them again.
   const [quoteAgain, setQuoteAgain] = useState(false);
+  // …or because lines of an earlier copy would be replaced: said first, and the next try is the yes to it (owner's decision of 23 Dec 2026).
+  const [quoteReplaces, setQuoteReplaces] = useState<interfaces.QuoteImportReplaces | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   /* Row locking: a filled row turns read-only once left, a double-click opens it again.
      The ids of unlocked rows are kept; every other filled row is locked. */
@@ -335,9 +351,16 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
 
   /** A failed write must be shown — it used to be swallowed, and the button seemed to do nothing. */
   const showError = (what: string) => (e: unknown) => {
-    const detail = e instanceof Error ? e.message : "";
+    const detail = e instanceof NotSent || e instanceof RealCostSaveDropped ? e.message : apiErrorMessage(e);
     console.error(`[CostsTab] ${what}`, e);
-    message.error(detail ? `${what}: ${detail}` : what);
+    message.error(`${what}: ${detail}`);
+  };
+  /** A line's save refused as changed meanwhile: the costs are read again, and what was typed is said, as its box shows the line's own value then. */
+  const showSaveError = (reload: () => unknown) => (e: unknown, change: object) => {
+    const changed = isAPIError(e) && e.code === ErrCode.Aborted;
+    const typed = Object.entries(change).filter(([k, v]) => TYPED_PARTS.includes(k) && typeof v === "string" && v.trim());
+    showError(`Could not save the change${changed && typed.length ? ` (you typed ${typed.map(([, v]) => `"${v}"`).join(", ")})` : ""}`)(e);
+    if (changed) void reload();
   };
 
   /* ── One write that adds rows at a time ──
@@ -359,15 +382,35 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     }
   };
 
+  /* ── A new line sent twice adds one ──
+     The page gives the line its id. Kept until the server has answered: a click after a lost answer ("could not be
+     reached") sends the same id, and the server hands back the line it added already (fault 293). */
+  const newIds = useRef(new Map<string, string>());
+  const addOnce = async <T,>(what: string, rows: readonly { id: string }[], add: (lineId: string) => Promise<T>): Promise<T> => {
+    let id = newIds.current.get(what);
+    // The line came after all, and is shown: this is another one.
+    if (!id || rows.some((r) => r.id === id)) newIds.current.set(what, (id = uuid()));
+    try {
+      const added = await add(id);
+      newIds.current.delete(what);
+      return added;
+    } catch (e) {
+      if (answered(e)) newIds.current.delete(what);
+      else void invalidateBuy();
+      throw e;
+    }
+  };
+
   /* ── Buying costs ── */
   // a new row: Qty = 1, currencies of the chosen billing currency - on Real only when the
   // shipment's estimate comes from its quote
   const addBuy = useMutation({
-    mutationFn: () => api.invoicing.invoicingAddBuyingCost(shipment.id, {
+    mutationFn: () => addOnce("buying", buyRows, (lineId) => api.invoicing.invoicingAddBuyingCost(shipment.id, {
+      lineId,
       ...(quotePriced ? {} : { estQty: "1", estCurrency: billingCur }),
       realQty: "1", realCurrency: billingCur,
       sortOrder: buyRows.length,
-    }),
+    })),
     onSuccess: (res) => { unlock(res.cost.id); return invalidateBuy(); },
     onError: showError("Could not add the buying cost"),
   });
@@ -375,8 +418,28 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     mutationFn: async ({ id, ...params }: { id: string } & controllers.UpdateBuyingRequest) =>
       api.invoicing.invoicingUpdateBuyingCost(shipment.id, id, cleanAmounts(params)),
     onSuccess: invalidateBuy,
-    onError: showError("Could not save the change"),
+    onError: showSaveError(() => invalidateBuy()),
   });
+  // What each box of a line shows (AmountInput): its save goes on that, not on the row as last loaded.
+  const shownBoxes = useRef(new Map<string, string>());
+  const showBox = (id: string, field: string) => (drawn: string | null) => {
+    if (drawn === null) shownBoxes.current.delete(`${id}.${field}`);
+    else shownBoxes.current.set(`${id}.${field}`, drawn);
+  };
+  const drawnOf = (id: string) => (field: string) => shownBoxes.current.get(`${id}.${field}`);
+  /** Saves a buying line's change, told with what the page showed of it; `row` may carry the value a text box was typed over. */
+  const saveBuy = (row: BuyingRow, change: controllers.UpdateBuyingRequest) =>
+    lineSaves(row.id, shownParts(row, drawnOf(row.id), change, BUY_PARTS), change, (was) => updateBuy.mutateAsync({ id: row.id, ...change, ...(Object.keys(was).length ? { was } : {}) }));
+  /** A text box's save (StoredTextInput): why it failed was said by the mutation, and the box is told what to show. */
+  const saveText = (saving: Promise<unknown>): Promise<TextAfterSave> => saving.then(() => null, textAfterFailure);
+  /** The same where nothing waits for the answer: a refusal was said by the mutation. */
+  const saveBuyNow = (row: BuyingRow, change: controllers.UpdateBuyingRequest) => void saveBuy(row, change).catch(() => undefined);
+  /** A quantity that can be read two ways is not saved: said why, and the box keeps it. */
+  const holdQty = (typed: string) => {
+    const why = ambiguousQty(typed);
+    if (why) message.error(why);
+    return !!why;
+  };
   const deleteBuy = useMutation({
     mutationFn: (id: string) => api.invoicing.invoicingDeleteBuyingCost(shipment.id, id),
     onSuccess: invalidateBuy,
@@ -387,10 +450,10 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   // a new row: Qty = 1, the billing currency, ticked for Invoice
   const addSell = useMutation({
     mutationFn: async (params: controllers.AddSellingRequest = {}) =>
-      api.invoicing.invoicingAddSellingCost(shipment.id, cleanAmounts({
-        qty: "1", currency: billingCur, invoice: true,
+      addOnce("selling", sellRows, (lineId) => api.invoicing.invoicingAddSellingCost(shipment.id, cleanAmounts({
+        lineId, qty: "1", currency: billingCur, invoice: true,
         sortOrder: sellRows.length, ...params,
-      })),
+      }))),
     onSuccess: (res) => { unlock(res.sellingCost.id); return invalidate(); },
     onError: showError("Could not add the selling cost"),
   });
@@ -398,8 +461,12 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     mutationFn: async ({ id, ...params }: { id: string } & controllers.UpdateSellingRequest) =>
       api.invoicing.invoicingUpdateSellingCost(shipment.id, id, cleanAmounts(params)),
     onSuccess: invalidate,
-    onError: showError("Could not save the change"),
+    onError: showSaveError(() => invalidate()),
   });
+  /** A selling line's change, as saveBuy. */
+  const saveSell = (row: SellingRow, change: controllers.UpdateSellingRequest) =>
+    lineSaves(row.id, shownParts(row, drawnOf(row.id), change, SELL_PARTS), change, (was) => updateSell.mutateAsync({ id: row.id, ...change, ...(Object.keys(was).length ? { was } : {}) }));
+  const saveSellNow = (row: SellingRow, change: controllers.UpdateSellingRequest) => void saveSell(row, change).catch(() => undefined);
   const deleteSell = useMutation({
     mutationFn: (id: string) => api.invoicing.invoicingDeleteSellingCost(shipment.id, id),
     onSuccess: invalidate,
@@ -412,13 +479,12 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
      that adds the first row with one click instead. */
 
   /* ── Undo as a stack ──
-     Several deleted rows are remembered, and each comes back at its ORIGINAL position. A buying row is
-     brought back as it was (the server restores it: when its invoice came, its payment and who noted it);
-     a selling row is added again from what it held. */
-  interface UndoBuyEntry { index: number; id: string }
-  interface UndoSellEntry { index: number; values: controllers.AddSellingRequest }
-  const undoBuyStack = useRef<UndoBuyEntry[]>([]);
-  const undoSellStack = useRef<UndoSellEntry[]>([]);
+     Several deleted rows are remembered, and each comes back at its ORIGINAL position, as it was: the server
+     restores it (a buying row's receipt and payment; a selling row's VAT code, its warehouse charge and when it was
+     added, faults 46, 96-98). One not brought back for a lost connection is remembered on. */
+  interface UndoEntry { index: number; id: string }
+  const undoBuyStack = useRef<UndoEntry[]>([]);
+  const undoSellStack = useRef<UndoEntry[]>([]);
   const [undoBuyCount, setUndoBuyCount] = useState(0);
   const [undoSellCount, setUndoSellCount] = useState(0);
 
@@ -492,21 +558,6 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     },
   });
 
-  /**
-   * What a selling row is added again from on undo: the fields the request takes (the restored row gets a
-   * new id; a null is left out, as the column's default is the same).
-   */
-  const sellUndoValues = (row: SellingRow): controllers.AddSellingRequest => ({
-    category: row.category,
-    description: row.description,
-    customer: row.customer,
-    qty: row.qty,
-    amount: row.amount,
-    currency: row.currency,
-    invoice: row.invoice,
-    ...(row.sourceBuyId ? { sourceBuyId: row.sourceBuyId } : {}),
-  });
-
   // Remembered once it is deleted: a row that failed to delete has nothing to bring back. Each
   // delete's own promise, as callbacks handed to mutate run for the last of several deletes only.
   const removeBuy = (row: BuyingRow, index: number) => {
@@ -541,19 +592,22 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     if (!entry) return;
     // back to its original position, the job's own rows around it making room (placeForNewRow)
     const { sortOrder, moves } = placeForNewRow(data?.costs ?? [], entry.index, ownRow);
-    await Promise.all([
-      api.invoicing.invoicingRestoreBuyingCost(shipment.id, entry.id, { sortOrder }),
-      ...moves.map((m) => api.invoicing.invoicingUpdateBuyingCost(shipment.id, m.id, { sortOrder: m.sortOrder })),
-    ]);
+    try {
+      await api.invoicing.invoicingRestoreBuyingCost(shipment.id, entry.id, { sortOrder });
+    } catch (e) {
+      if (!answered(e)) setUndoBuyCount(undoBuyStack.current.push(entry));
+      throw e;
+    }
+    await Promise.all(moves.map((m) => api.invoicing.invoicingUpdateBuyingCost(shipment.id, m.id, { sortOrder: m.sortOrder })));
     await invalidateBuy();
   };
 
   // Remembered once it is deleted, as a buying row is: a row the server kept (one on an issued
-  // invoice) is not brought back as a copy by Undo.
+  // invoice) is not in the way of Undo.
   const removeSell = (row: SellingRow, index: number) => {
     deleteSell.mutateAsync(row.id).then(() => {
       if (!sellRowFilled(row)) return;
-      undoSellStack.current.push({ index, values: sellUndoValues(row) });
+      undoSellStack.current.push({ index, id: row.id });
       setUndoSellCount(undoSellStack.current.length);
     }, () => { /* onError has said why */ });
   };
@@ -563,10 +617,13 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     setUndoSellCount(undoSellStack.current.length);
     if (!entry) return;
     const { sortOrder, moves } = placeForNewRow(data?.sellingCosts ?? [], entry.index, ownRow);
-    await Promise.all([
-      api.invoicing.invoicingAddSellingCost(shipment.id, { ...entry.values, sortOrder }),
-      ...moves.map((m) => api.invoicing.invoicingUpdateSellingCost(shipment.id, m.id, { sortOrder: m.sortOrder })),
-    ]);
+    try {
+      await api.invoicing.invoicingRestoreSellingCost(shipment.id, entry.id, { sortOrder });
+    } catch (e) {
+      if (!answered(e)) setUndoSellCount(undoSellStack.current.push(entry));
+      throw e;
+    }
+    await Promise.all(moves.map((m) => api.invoicing.invoicingUpdateSellingCost(shipment.id, m.id, { sortOrder: m.sortOrder })));
     await invalidate();
   };
 
@@ -577,29 +634,32 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     // right under its row; Trucking's rows and master job shares keep their place (placeForNewRow)
     const { sortOrder, moves } = placeForNewRow(data?.costs ?? [], index + 1, ownRow);
     // the copy is a line added by hand: no estimate of its own once the quote's lines are in
-    await api.invoicing.invoicingAddBuyingCost(shipment.id, {
+    await addOnce(`copy of ${r.id}`, buyRows, (lineId) => api.invoicing.invoicingAddBuyingCost(shipment.id, {
+      lineId,
       category: r.category, description: r.description, vendor: r.vendor,
       // the copy names the same supplier: its link goes with it (Council Review 5, R6)
       ...(r.supplierCustomerId ? { supplierCustomerId: r.supplierCustomerId } : {}),
       ...(quotePriced ? {} : { estQty: r.estQty, estAmount: r.estAmount, estCurrency: r.estCurrency }),
       realQty: r.realQty, realAmount: r.realAmount, realCurrency: r.realCurrency,
       sortOrder,
-    });
+    }));
     await Promise.all(moves.map((m) => api.invoicing.invoicingUpdateBuyingCost(shipment.id, m.id, { sortOrder: m.sortOrder })));
     await invalidateBuy();
   };
 
   // A copy of a row on an issued invoice is a new charge, not one more line of the same: it is not
   // ticked for Invoice (or it would go straight onto the next one) and takes no own text from that
-  // invoice - it is printed by its Description until it is given one.
+  // invoice - it is printed by its Description until it is given one. A VAT code picked by hand goes with every copy.
   const duplicateSell = async (r: SellingRow, index: number, invoiced = false) => {
     const { sortOrder, moves } = placeForNewRow(data?.sellingCosts ?? [], index + 1, ownRow);
-    await api.invoicing.invoicingAddSellingCost(shipment.id, {
+    await addOnce(`copy of ${r.id}`, sellRows, (lineId) => api.invoicing.invoicingAddSellingCost(shipment.id, {
+      lineId,
       category: r.category, description: r.description,
       ...(invoiced ? { invoice: false } : { customer: r.customer, invoice: r.invoice }),
       qty: r.qty, amount: r.amount, currency: r.currency,
+      ...(r.vatCode ? { vatCode: r.vatCode } : {}),
       sortOrder,
-    });
+    }));
     await Promise.all(moves.map((m) => api.invoicing.invoicingUpdateSellingCost(shipment.id, m.id, { sortOrder: m.sortOrder })));
     await invalidate();
   };
@@ -607,7 +667,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   /* ── A currency change on Estimated is mirrored to Real while Real is empty: a real amount filled in, even 0, keeps its own ── */
   const changeEstCurrency = (r: BuyingRow, currency: string) => {
     const mirror = !realCounts(r);
-    updateBuy.mutate({ id: r.id, estCurrency: currency, ...(mirror ? { realCurrency: currency } : {}) });
+    saveBuyNow(r, { estCurrency: currency, ...(mirror ? { realCurrency: currency } : {}) });
   };
 
   /* ── Received follows the invoice number being filled in; it can't be ticked by hand ──
@@ -659,12 +719,12 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     e.stopPropagation();
     cur.focus();
   };
-  const changeInvoiceNumber = (r: BuyingRow, field: HTMLInputElement) => {
+  const changeInvoiceNumber = (r: BuyingRow, field: HTMLInputElement, base: string) => {
     const value = field.value;
     if (value === r.invoiceNumber) return setTypedNumber(r.id, null);
     // A refused number (a paid supplier invoice's line, …) shows the stored one again; onError says why.
     const save = () => {
-      const saving = updateBuy.mutateAsync({ id: r.id, invoiceNumber: value, received: !!value.trim() }).then(
+      const saving = saveBuy({ ...r, invoiceNumber: base }, { invoiceNumber: value, received: !!value.trim() }).then(
         // Saved, and the line read again with it (updateBuy's onSuccess): its real cost follows the line's number from now on.
         () => setTypedNumbers((p) => typedNumbersAfterSave(p, r.id, value)),
         () => {
@@ -708,7 +768,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     const baseOrder = onlyEmpty ? 0 : sellRows.length;
     await Promise.all([
       ...rows.map((r, i) =>
-        api.invoicing.invoicingAddSellingCost(shipment.id, {
+        addOnce(`from ${r.id}`, sellRows, (lineId) => api.invoicing.invoicingAddSellingCost(shipment.id, {
+          lineId,
           category: r.category,
           description: r.description,
           qty: r.estQty || "1",
@@ -716,7 +777,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
           currency: r.estCurrency,
           sourceBuyId: r.id,
           sortOrder: baseOrder + i,
-        })),
+        }))),
       ...(onlyEmpty ? [api.invoicing.invoicingDeleteSellingCost(shipment.id, onlyEmpty.id)] : []),
     ]);
     await invalidate();
@@ -726,11 +787,15 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   /* ── Copy from quote (mockup: openQuoteModal / doQuoteImport) ──
      The reference is typed in a dialog. The quote a shipment was sold from is the one in its
      Sales Number, so the dialog starts with that. */
+  const forgetQuoteAnswer = () => {
+    setQuoteAgain(false);
+    setQuoteReplaces(null);
+  };
   const openQuoteModal = () => {
     const salesNumber = (shipment.salesNumber ?? "").trim();
     if (isSalesQuoteRef(salesNumber)) setQuoteInput(salesNumber);
     setQuoteErr("");
-    setQuoteAgain(false);
+    forgetQuoteAnswer();
     setQuoteModal(true);
   };
 
@@ -746,7 +811,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     setQuoteLoading(true);
     setQuoteErr("");
     try {
-      const copied = await api.invoicing.invoicingImportQuote(shipment.id, { quoteNumber, target: "both", force: quoteAgain || undefined });
+      const copied = await api.invoicing.invoicingImportQuote(shipment.id, { quoteNumber, target: "both", force: quoteAgain || undefined, replace: !!quoteReplaces || undefined });
       invalidateBuy();
       const counts = [
         copied.buying ? `${copied.buying} buying` : "",
@@ -761,7 +826,10 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
       // A quote is copied to a side once; with both sides holding it, copying it again has to be
       // asked for: the dialog stays, says so, and its next try is that request. (A quote not Won
       // is refused for good.)
-      if (isAPIError(err) && err.code === ErrCode.FailedPrecondition && err.details?.alreadyCopied === true) setQuoteAgain(true);
+      // Lines of an earlier copy on a side that gets new ones make way for them: what goes is said first.
+      const refused = isAPIError(err) && err.code === ErrCode.FailedPrecondition ? err.details : undefined;
+      if (refused?.alreadyCopied === true) setQuoteAgain(true);
+      if (refused?.replaces) setQuoteReplaces(refused.replaces as interfaces.QuoteImportReplaces);
       // The server's own sentence: it names the reference that was not found or already copied.
       const reason = apiErrorMessage(err);
       setQuoteErr(sentence(`${reason.charAt(0).toUpperCase()}${reason.slice(1)}`));
@@ -829,6 +897,12 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
           </>
         }
       >
+        {invoiceDocsFailed && !invoiceDocs && (
+          <div role="status" className="flex items-center gap-2 px-4 py-2 border-b border-slate-100 text-[12px] text-red-600">
+            <WarningOutlined />
+            Could not check whether the job is billed — on a billed job the server refuses changes to buying costs.
+          </div>
+        )}
         <div className="overflow-x-auto" data-cost-scroll>
           <table className={`${COST_TABLE} ${BUYING_MIN_W}`}>
             <BuyingCols curFirst={billed} />
@@ -894,9 +968,13 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                         <span className="inline-flex items-center gap-1.5">
                           <Checkbox checked={r.received} disabled aria-label="Supplier invoice received" />
                           {r.supplierInvoiceId ? (
-                            <CostPaidCell received={r.received} receivedAt={r.receivedAt} paidOn={r.paidOn} paidBy={r.paidBy} paidAt={r.paidAt} supplierInvoiceId={r.supplierInvoiceId} onChange={() => undefined} />
+                            <CostPaidCell received={r.received} paidOn={r.paidOn} paidBy={r.paidBy} paidAt={r.paidAt} supplierInvoiceId={r.supplierInvoiceId} />
                           ) : (
-                            <Checkbox checked={!!r.paidOn} disabled aria-label="Supplier invoice paid" />
+                            <Tooltip title={r.paidOn ? `Paid on ${formatDate(r.paidOn)}${r.paidBy ? ` · ${r.paidBy}` : ""}` : undefined}>
+                              <span>
+                                <Checkbox checked={!!r.paidOn} disabled aria-label={r.paidOn ? `Paid on ${formatDate(r.paidOn)}` : "Supplier invoice paid"} />
+                              </span>
+                            </Tooltip>
                           )}
                         </span>
                         {r.supplierInvoiceId && <ApInvoiceLink id={r.supplierInvoiceId} />}
@@ -930,17 +1008,17 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                 const realCostLocked = billed ? !billedRealCostOpen(r, invoicePaid, typedNumbers.get(r.id)) : realLocked;
                 const real = lockedField(realLocked);
                 const realCost = lockedField(realCostLocked);
+                // Why the row is as it is; its Real Cost cell says it too, beside its own mark (N3).
+                const rowTitle = billed
+                  ? `Billed: the buying costs stay as they are until the invoice is credited${invoicePaid ? "" : " - a supplier's invoice number can still be filled in, and with it its real cost while the line has none, until that supplier invoice is approved"}`
+                  : invoicePaid
+                    ? "On a supplier invoice marked paid: its real cost, invoice number and vendor stay as paid until the payment is taken back on Finance → Accounts Payable"
+                    : locked ? "Double-click to edit" : undefined;
                 return (
                 <tr
                   key={r.id}
                   className={`hover:bg-slate-50/60 ${locked && !billed ? `cursor-pointer ${ROW_FOCUS}` : ""}`}
-                  title={
-                    billed
-                      ? `Billed: the buying costs stay as they are until the invoice is credited${invoicePaid ? "" : " - a supplier's invoice number can still be filled in, and with it its real cost while the line has none, until that supplier invoice is approved"}`
-                      : invoicePaid
-                        ? "On a supplier invoice marked paid: its real cost, invoice number and vendor stay as paid until the payment is taken back on Finance → Accounts Payable"
-                        : locked ? "Double-click to edit" : undefined
-                  }
+                  title={rowTitle}
                   data-cost-row={r.id}
                   onDoubleClick={() => unlock(r.id)}
                   {...rowKeys(r.id, locked)}
@@ -957,46 +1035,46 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       popupMatchSelectWidth={380}
                       open={locked || fromQuote ? false : undefined}
                       tabIndex={locked || fromQuote ? -1 : undefined}
-                      onChange={(v) => updateBuy.mutate({ id: r.id, category: v })}
+                      onChange={(v) => saveBuyNow(r, { category: v })}
                     />
                   </td>
                   <td className={CELL}>
-                    <input
+                    <StoredTextInput
                       className={`${FIELD}${fixed}`}
                       {...closed(locked || !!fromQuote)}
-                      defaultValue={r.description}
-                      onBlur={(e) => e.target.value !== r.description && updateBuy.mutate({ id: r.id, description: e.target.value })}
+                      stored={r.description}
+                      aria-label="Description"
+                      onLeave={(field, base) => (field.value === base ? undefined : saveText(saveBuy({ ...r, description: base }, { description: field.value })))}
                     />
                   </td>
                   <td className={CELL}>
-                    <VendorCell row={r} locked={realLocked} paid={invoicePaid} className={real} onSave={(change, onFailed) => updateBuy.mutate({ id: r.id, ...change }, { onError: onFailed })} />
+                    <VendorCell row={r} locked={realLocked} paid={invoicePaid} className={real} onSave={(change, onFailed) => void saveBuy(r, change).catch(onFailed)} />
                   </td>
                   {/* Estimated */}
                   <td className={CELL}>
-                    <input
+                    <AmountInput
                       // drawn again once the line's estimate closes, so a Qty taken off with the amount is not still shown
                       key={handClosed ? "closed" : "open"}
                       className={`${FIELD} text-center${est}`}
                       {...closed(locked || estClosed)}
-                      defaultValue={handClosed ? "" : amountInBox(r.estQty)}
+                      stored={handClosed ? "" : r.estQty}
                       inputMode="decimal"
                       onKeyDown={onlyNumbers}
-                      onBlur={onAmountBlur(r.estQty, (estQty, refused) => updateBuy.mutateAsync({ id: r.id, estQty }).catch(refused))}
+                      onShown={showBox(r.id, "estQty")}
+                      onHold={holdQty}
+                      onSave={(estQty) => saveBuy(r, { estQty })}
                     />
                   </td>
                   <td className={CELL}>
-                    <input
+                    <AmountInput
                       className={`${FIELD} text-right${est}`}
                       {...closed(locked || estClosed)}
-                      defaultValue={amountInBox(r.estAmount)}
+                      stored={r.estAmount}
                       inputMode="decimal"
                       aria-label="Est. Amount"
                       onKeyDown={(e) => { onlyNumbers(e); toCurOnEnter(e); }}
-                      onBlur={onAmountBlur(r.estAmount, (estAmount, refused) =>
-                        updateBuy
-                          .mutateAsync({ id: r.id, estAmount, ...(!fromQuote && clearsHandEstimate(quotePriced, estAmount) ? { estQty: "" } : {}) })
-                          .catch(refused),
-                      )}
+                      onShown={showBox(r.id, "estAmount")}
+                      onSave={(estAmount) => saveBuy(r, { estAmount, ...(!fromQuote && clearsHandEstimate(quotePriced, estAmount) ? { estQty: "" } : {}) })}
                     />
                   </td>
                   <td className={CELL}>
@@ -1017,6 +1095,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       inputMode="decimal"
                       onKeyDown={onlyNumbers}
                       onShown={showReal(r.id, "realQty")}
+                      onHold={holdQty}
                       onSave={(realQty) => saveRealCost(r, { realQty })}
                     />
                   </td>
@@ -1028,8 +1107,10 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                           t.buyRowOver[r.id] ? "bg-red-100" : t.buyRowUnder[r.id] ? "bg-emerald-100" : ""
                         }`}
                         title={
-                          t.buyRowOver[r.id] ? "Real Cost is higher than Estimated"
-                            : t.buyRowUnder[r.id] ? "Real Cost is lower than Estimated" : undefined
+                          [
+                            t.buyRowOver[r.id] ? "Real Cost is higher than Estimated" : t.buyRowUnder[r.id] ? "Real Cost is lower than Estimated" : "",
+                            realCostLocked ? rowTitle : "",
+                          ].filter(Boolean).join(". ") || undefined
                         }
                       >
                         <RealCostInput
@@ -1062,7 +1143,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       stored={r.invoiceNumber}
                       aria-label="Invoice number"
                       onChange={billed ? (e) => setTypedNumber(r.id, e.target.value) : undefined}
-                      onLeave={(field) => changeInvoiceNumber(r, field)}
+                      onLeave={(field, base) => changeInvoiceNumber(r, field, base)}
                     />
                   </td>
                   <td className={`${CELL} text-center`}>
@@ -1072,16 +1153,14 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                           <Checkbox checked={r.received} disabled tabIndex={-1} />
                         </span>
                       </Tooltip>
-                      {/* Paid once the invoice came, on the day picked (Council Outlay 7, step 6b; Council Review 5). */}
+                      {/* Paid is noted on Finance → Accounts Payable; shown here. */}
                       <CostPaidCell
                         received={r.received}
-                        receivedAt={r.receivedAt}
                         paidOn={r.paidOn}
                         paidBy={r.paidBy}
                         paidAt={r.paidAt}
                         supplierInvoiceId={r.supplierInvoiceId}
-                        hasRealCost={!!r.realAmount.trim()}
-                        onChange={(paidOn) => updateBuy.mutate({ id: r.id, paidOn })}
+                        onTakeBack={() => updateBuy.mutate({ id: r.id, paidOn: "" })}
                       />
                     </span>
                     {r.supplierInvoiceId && <ApInvoiceLink id={r.supplierInvoiceId} />}
@@ -1336,7 +1415,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       popupMatchSelectWidth={380}
                       open={locked ? false : undefined}
                       tabIndex={locked ? -1 : undefined}
-                      onChange={(v) => updateSell.mutate({ id: r.id, category: v })}
+                      onChange={(v) => saveSellNow(r, { category: v })}
                     />
                   </td>
                   <td className={CELL}>
@@ -1360,39 +1439,42 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                         </Tooltip>
                       </div>
                     ) : (
-                      <input
+                      <StoredTextInput
                         className={`${FIELD}${fld}`}
                         {...closed(locked)}
-                        defaultValue={r.description}
+                        stored={r.description}
                         placeholder={r.category ? chargeLabel(r.category) : undefined}
                         aria-label="Invoice text"
-                        onBlur={(e) => e.target.value !== r.description && updateSell.mutate({ id: r.id, description: e.target.value })}
+                        onLeave={(field, base) => (field.value === base ? undefined : saveText(saveSell({ ...r, description: base }, { description: field.value })))}
                       />
                     )}
                     {notInvoicedPill(r)}
                   </td>
                   <td className={CELL}>
-                    <input
+                    <AmountInput
                       className={`${FIELD} text-center${fld}`}
                       {...closed(locked)}
-                      defaultValue={amountInBox(r.qty)}
+                      stored={r.qty}
                       inputMode="decimal"
                       onKeyDown={onlyNumbers}
-                      onBlur={onAmountBlur(r.qty, (qty, refused) => updateSell.mutateAsync({ id: r.id, qty }).catch(refused))}
+                      onShown={showBox(r.id, "qty")}
+                      onHold={holdQty}
+                      onSave={(qty) => saveSell(r, { qty })}
                     />
                   </td>
                   <td className={CELL}>
-                    <input
+                    <AmountInput
                       className={`${FIELD} text-right${fld}`}
                       {...closed(locked)}
-                      defaultValue={amountInBox(r.amount)}
+                      stored={r.amount}
                       inputMode="decimal"
                       onKeyDown={onlyNumbers}
-                      onBlur={onAmountBlur(r.amount, (amount, refused) => updateSell.mutateAsync({ id: r.id, amount }).catch(refused))}
+                      onShown={showBox(r.id, "amount")}
+                      onSave={(amount) => saveSell(r, { amount })}
                     />
                   </td>
                   <td className={CELL}>
-                    <CurrencyPicker locked={locked} value={r.currency} onChange={(v) => updateSell.mutate({ id: r.id, currency: v })} />
+                    <CurrencyPicker locked={locked} value={r.currency} onChange={(v) => saveSellNow(r, { currency: v })} />
                   </td>
                   <td className={`${CELL} text-right text-[13px] font-semibold tabular-nums ${r.invoice ? "text-slate-900" : "text-slate-400 line-through"}`}>{sellRowTotal(r)}</td>
                   <td className={`${CELL} text-center whitespace-nowrap`}>
@@ -1467,14 +1549,14 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
 
       {/* ═══════════ 3. RATES ═══════════
           The ČNB rate of the job's tax date: ATA for imports, ATD for exports; provisional by
-          ETA / ETD until then. The server (fx service) picks it; this only shows it. */}
+          ETA / ETD until then; a Domestic or Road Department job goes by its delivery. The server (fx service) picks it; this only shows it. */}
       <div className={`${CARD} flex items-center gap-4 flex-wrap px-4 py-3 mb-4`}>
         <span className={LABEL_TEXT}>
           ČNB rate
         </span>
 
-        {/* three rates side by side: EUR / CZK / USD */}
-        <div className="flex items-center gap-2">
+        {/* three rates side by side: EUR / CZK / USD; below one another on a phone */}
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           {([
             ["EUR", rates.EUR],
             ["CZK", 1],
@@ -1499,7 +1581,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
               <Pill tone="red">Rate missing</Pill>
             </Tooltip>
           ) : fx.status === "locked" ? (
-            <Tooltip title={`Locked ${formatDateTime(fx.lockedAt)}${fx.previousRateDate ? ` · re-locked from ${formatDate(fx.previousRateDate)} after ${fx.basis.toUpperCase()} changed` : ""}`}>
+            <Tooltip title={`Locked ${formatDateTime(fx.lockedAt)}${fx.previousRateDate ? ` · re-locked from ${formatDate(fx.previousRateDate)} after ${basisWords(fx.basis)} changed` : ""}`}>
               <Pill tone="slate">Locked</Pill>
             </Tooltip>
           ) : (
@@ -1522,15 +1604,15 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
               No ČNB rates stored — <Link href="/exchange" className={LINK}>check Exchange</Link>
             </span>
           ) : fx.status === "locked" ? (
-            <>ČNB {formatDate(fx.rates.find((r) => r.currency === "EUR")?.fixingDate ?? fx.rateDate)} · by {fx.basis.toUpperCase()} {formatDate(fx.rateDate)}</>
+            <>ČNB {formatDate(fx.rates.find((r) => r.currency === "EUR")?.fixingDate ?? fx.rateDate)} · by {basisWords(fx.basis)} {formatDate(fx.rateDate)}</>
           ) : fx.basis === "today" ? (
             <span className="text-amber-700 font-semibold">
-              No {fx.direction === "export" ? "ETD / ATD" : "ETA / ATA"} date — using today&apos;s rate
+              {noRateDate(fx, isDeliveryDated(shipment))}
             </span>
           ) : (
             <>
-              ČNB {formatDate(fx.rates.find((r) => r.currency === "EUR")?.fixingDate ?? fx.rateDate)} · by {fx.basis.toUpperCase()} {formatDate(fx.rateDate)}
-              {" "}· locks at {fx.direction === "export" ? "ATD" : "ATA"}
+              ČNB {formatDate(fx.rates.find((r) => r.currency === "EUR")?.fixingDate ?? fx.rateDate)} · by {basisWords(fx.basis)} {formatDate(fx.rateDate)}
+              {" "}· locks at {locksAt(fx, isDeliveryDated(shipment))}
             </>
           )}
           {fx?.directionAssumed && <span className="text-slate-400"> · no trade direction, treated as import</span>}
@@ -1554,7 +1636,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
       {/* Rows in a currency the rate sheet does not cover are left out of every
           total — say so rather than letting the numbers look complete. A row that counts its real
           cost stays in at it when only its estimate has no rate: that estimate is what is left out. */}
-      {(t.missingCurrencies.length > 0 || t.estimateMissingCurrencies.length > 0) && (
+      {/* Only once the rates were read: with none read it is not ČNB that has none (fault 258). */}
+      {fx && (t.missingCurrencies.length > 0 || t.estimateMissingCurrencies.length > 0) && (
         <div className={`${WARNING_BANNER} mb-4`}>
           <WarningOutlined className={WARNING_ICON} />
           <span className={WARNING_TEXT}>
@@ -1713,7 +1796,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
         open={quoteModal}
         onCancel={() => { setQuoteModal(false); setQuoteErr(""); }}
         onOk={importQuoteCosts}
-        okText={quoteAgain ? "Copy again" : "Import"}
+        okText={quoteReplaces ? "Replace" : quoteAgain ? "Copy again" : "Import"}
         cancelText="Cancel"
         confirmLoading={quoteLoading}
         title="Copy from quote"
@@ -1728,14 +1811,19 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
           ref={quoteFocus.ref}
           placeholder="QCZ20260815001"
           value={quoteInput}
-          onChange={(e) => { setQuoteInput(e.target.value); setQuoteErr(""); setQuoteAgain(false); }}
+          onChange={(e) => { setQuoteInput(e.target.value); setQuoteErr(""); forgetQuoteAnswer(); }}
           onPressEnter={importQuoteCosts}
           className="tabular-nums tracking-[.03em]"
         />
-        <div className={`${quoteAgain ? "text-amber-700" : "text-red-600"} text-[13px] font-semibold min-h-[17px] mt-[7px]`}>
+        <div className={`${quoteAgain || quoteReplaces ? "text-amber-700" : "text-red-600"} text-[13px] font-semibold min-h-[17px] mt-[7px]`}>
           {quoteErr}
-          {quoteAgain && " Copy again?"}
+          {quoteAgain && !quoteReplaces && " Copy again?"}
         </div>
+        {quoteReplaces && (
+          <div role="status" className="mt-1 text-[13px] text-slate-700">
+            {replacesLines(quoteReplaces).map((line) => <div key={line}>{line}</div>)}
+          </div>
+        )}
       </Modal>
 
       {filePreview.modal}

@@ -59,6 +59,7 @@ const row = (n: number, over = {}) => ({
   actualDeparture: null,
   estimatedArrival: null,
   actualArrival: null,
+  plannedDeliveryDate: null,
   actualDeliveryDate: null,
   personInCharge: "jan@firma.cz",
   holidayCover: "",
@@ -152,9 +153,9 @@ describe("the Money tab's reads", () => {
     expect(invoicing._internalOperationsMoney).toHaveBeenCalledWith({
       shipmentIds: ids,
       jobDates: [
-        { shipmentId: "id-1", tradeDirection: "Import", estimatedArrival: "2026-11-05", estimatedDeparture: null, actualArrival: "2026-11-06", actualDeparture: null },
-        { shipmentId: "id-2", tradeDirection: "Import", estimatedArrival: null, estimatedDeparture: null, actualArrival: null, actualDeparture: null },
-        { shipmentId: "id-3", tradeDirection: "Export", estimatedArrival: null, estimatedDeparture: "2026-11-02", actualArrival: null, actualDeparture: null },
+        { shipmentId: "id-1", tradeDirection: "Import", estimatedArrival: "2026-11-05", estimatedDeparture: null, actualArrival: "2026-11-06", actualDeparture: null, department: "Operation Department", plannedDeliveryDate: null, actualDeliveryDate: null },
+        { shipmentId: "id-2", tradeDirection: "Import", estimatedArrival: null, estimatedDeparture: null, actualArrival: null, actualDeparture: null, department: "Operation Department", plannedDeliveryDate: null, actualDeliveryDate: null },
+        { shipmentId: "id-3", tradeDirection: "Export", estimatedArrival: null, estimatedDeparture: "2026-11-02", actualArrival: null, actualDeparture: null, department: "Operation Department", plannedDeliveryDate: null, actualDeliveryDate: null },
       ],
     });
     expect(claims.openCostClaimsByShipmentIds).toHaveBeenCalledWith(COMPANY, ids);

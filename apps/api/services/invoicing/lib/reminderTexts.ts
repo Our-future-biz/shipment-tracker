@@ -40,6 +40,8 @@ export interface ReminderFacts {
   bank: MailBank | null;
   /** The invoice's PDF goes with the mail */
   invoiceAttached: boolean;
+  /** A reminder was recorded before this one. false: reminder 2 and the final notice don't claim one; left out: they do */
+  remindedBefore?: boolean;
 }
 
 export interface MailText {
@@ -109,12 +111,14 @@ function englishReminder(level: ReminderLevel, f: ReminderFacts): MailText {
   const pay = `${bankText(f.bank, "en")}, with the payment reference ${f.paymentReference || f.jobNumber}`;
   const attached = f.invoiceAttached ? "The invoice is attached. " : "";
   const sign = `Kind regards\n${f.issuer}`;
+  // Not overdue yet (the due day is today or ahead): no text says "0 days overdue".
+  const late = f.daysOverdue > 0 ? ` (${daysText(f.daysOverdue, "en")} overdue)` : "";
   if (level === 1) {
     return {
       subject: `Payment reminder: invoice ${f.invoiceNumber} (job ${f.jobNumber})`,
       body: [
         "Dear Sir or Madam,",
-        `our records show that ${ref}, issued on ${czDate(f.issueDate)} and due on ${czDate(f.dueDate)}, has not been paid in full yet. ${amountOf(f)} is left to pay (${daysText(f.daysOverdue, "en")} overdue).`,
+        `our records show that ${ref}, issued on ${czDate(f.issueDate)} and due on ${czDate(f.dueDate)}, has not been paid in full yet. ${amountOf(f)} is left to pay${late}.`,
         `If you have paid it in the meantime, thank you, and please disregard this reminder. Otherwise please pay the amount to ${pay}.`,
         `${attached}If anything about it is unclear, please reply to this e-mail.`,
         sign,
@@ -126,7 +130,7 @@ function englishReminder(level: ReminderLevel, f: ReminderFacts): MailText {
       subject: `Second payment reminder: invoice ${f.invoiceNumber} (job ${f.jobNumber})`,
       body: [
         "Dear Sir or Madam,",
-        `we have reminded you of ${ref} before, and it is still not paid in full: ${amountOf(f)} is left to pay, ${daysText(f.daysOverdue, "en")} after its due day ${czDate(f.dueDate)}.`,
+        `${f.remindedBefore === false ? `${ref} is still not paid in full` : `we have reminded you of ${ref} before, and it is still not paid in full`}: ${amountOf(f)} is left to pay, ${f.daysOverdue > 0 ? `${daysText(f.daysOverdue, "en")} after its due day ${czDate(f.dueDate)}` : `due on ${czDate(f.dueDate)}`}.`,
         `Please pay the amount without further delay to ${pay}. Please note that late-payment interest may be charged on the overdue amount.`,
         `If you have paid it in the meantime, please disregard this reminder. If there is a reason the invoice cannot be paid, please reply to this e-mail so that we can settle it. ${attached}`.trim(),
         sign,
@@ -137,7 +141,7 @@ function englishReminder(level: ReminderLevel, f: ReminderFacts): MailText {
     subject: `Final notice: invoice ${f.invoiceNumber} (job ${f.jobNumber})`,
     body: [
       "Dear Sir or Madam,",
-      `despite our earlier reminders, ${ref}, due on ${czDate(f.dueDate)}, is still not paid in full: ${amountOf(f)} is left to pay (${daysText(f.daysOverdue, "en")} overdue).`,
+      `${f.remindedBefore === false ? "" : "despite our earlier reminders, "}${ref}, due on ${czDate(f.dueDate)}, is still not paid in full: ${amountOf(f)} is left to pay${late}.`,
       `This is our final notice. Please pay the amount at once to ${pay}. If it is not paid, the matter may be handed over for collection, and late-payment interest may be charged on the overdue amount.`,
       `If you have paid it in the meantime, please disregard this notice. ${attached}`.trim(),
       sign,
@@ -150,12 +154,13 @@ function czechReminder(level: ReminderLevel, f: ReminderFacts): MailText {
   const pay = `${bankText(f.bank, "cs")} s variabilním symbolem ${f.paymentReference || f.jobNumber}`;
   const attached = f.invoiceAttached ? "Fakturu přikládáme. " : "";
   const sign = `S pozdravem\n${f.issuer}`;
+  const late = f.daysOverdue > 0 ? ` (${daysText(f.daysOverdue, "cs")} po splatnosti)` : "";
   if (level === 1) {
     return {
       subject: `Upomínka: faktura ${f.invoiceNumber} (zakázka ${f.jobNumber})`,
       body: [
         "Dobrý den,",
-        `podle našich záznamů nebyla ${ref}, vystavená ${czDate(f.issueDate)} se splatností ${czDate(f.dueDate)}, dosud uhrazena v plné výši. Zbývá uhradit ${amountOf(f)} (${daysText(f.daysOverdue, "cs")} po splatnosti).`,
+        `podle našich záznamů nebyla ${ref}, vystavená ${czDate(f.issueDate)} se splatností ${czDate(f.dueDate)}, dosud uhrazena v plné výši. Zbývá uhradit ${amountOf(f)}${late}.`,
         `Pokud jste platbu mezitím odeslali, děkujeme a tuto upomínku prosím považujte za bezpředmětnou. V opačném případě Vás prosíme o úhradu na ${pay}.`,
         `${attached}V případě nejasností nám prosím odpovězte na tento e-mail.`,
         sign,
@@ -167,7 +172,7 @@ function czechReminder(level: ReminderLevel, f: ReminderFacts): MailText {
       subject: `Druhá upomínka: faktura ${f.invoiceNumber} (zakázka ${f.jobNumber})`,
       body: [
         "Dobrý den,",
-        `již dříve jsme Vás upozornili, že ${ref} není uhrazena v plné výši. Dosud zbývá uhradit ${amountOf(f)}, ${daysText(f.daysOverdue, "cs")} po splatnosti ${czDate(f.dueDate)}.`,
+        `${f.remindedBefore === false ? `podle našich záznamů ${ref} stále není uhrazena v plné výši` : `již dříve jsme Vás upozornili, že ${ref} není uhrazena v plné výši`}. Dosud zbývá uhradit ${amountOf(f)}, ${f.daysOverdue > 0 ? `${daysText(f.daysOverdue, "cs")} po splatnosti ${czDate(f.dueDate)}` : `splatnost ${czDate(f.dueDate)}`}.`,
         `Prosíme Vás o úhradu bez dalšího odkladu na ${pay}. Upozorňujeme, že z dlužné částky může být účtován úrok z prodlení.`,
         `Pokud jste platbu mezitím odeslali, tuto upomínku prosím považujte za bezpředmětnou. Pokud fakturu z nějakého důvodu nelze uhradit, odpovězte nám prosím na tento e-mail, abychom věc mohli vyřešit. ${attached}`.trim(),
         sign,
@@ -178,7 +183,7 @@ function czechReminder(level: ReminderLevel, f: ReminderFacts): MailText {
     subject: `Poslední výzva k úhradě: faktura ${f.invoiceNumber} (zakázka ${f.jobNumber})`,
     body: [
       "Dobrý den,",
-      `přes naše předchozí upomínky není ${ref} se splatností ${czDate(f.dueDate)} dosud uhrazena v plné výši: zbývá uhradit ${amountOf(f)} (${daysText(f.daysOverdue, "cs")} po splatnosti).`,
+      `${f.remindedBefore === false ? "podle našich záznamů" : "přes naše předchozí upomínky"} není ${ref} se splatností ${czDate(f.dueDate)} dosud uhrazena v plné výši: zbývá uhradit ${amountOf(f)}${late}.`,
       `Toto je naše poslední výzva. Prosíme Vás o okamžitou úhradu na ${pay}. Nebude-li částka uhrazena, může být věc předána k vymáhání a z dlužné částky může být účtován úrok z prodlení.`,
       `Pokud jste platbu mezitím odeslali, tuto výzvu prosím považujte za bezpředmětnou. ${attached}`.trim(),
       sign,

@@ -1,6 +1,7 @@
 import { addDays } from "../../../lib/businessDate";
+import { amountText } from "./amountText";
 import { round2 } from "./invoiceCalc";
-import { variableSymbol } from "./invoicePdf";
+import { czDate, variableSymbol } from "./invoicePdf";
 import { MIN_REASON } from "./receivables";
 import type { BankEntryAllocation, BankEntryCandidate, BankEntryStatus } from "../schemas/bankStatement.schema";
 
@@ -101,25 +102,80 @@ export function invoiceNumberIn(number: string, texts: readonly string[]): boole
 }
 
 const cents = (n: number) => Math.round(n * 100);
+const stripZeros = (s: string) => s.replace(/^0+/, "");
+
+/** invoiceNumberIn finds no number shorter than this; a text that holds a number holds its last so many characters. */
+const GRAM = 6;
 
 /**
- * What an entry is now: money out → not_incoming; money in → the owed invoices in its currency whose job's symbol is
+ * The owed invoices made ready once, so a statement of thousands of entries is matched quickly (Finance mock test N1:
+ * every entry against every invoice held the whole API for a minute). An entry looks only at the invoices its variable
+ * symbol or a piece of its texts can point at; the answer is the same as looking at every one (the tests compare the two).
+ */
+export interface PreparedInvoices {
+  invoices: readonly OpenInvoice[];
+  /** Positions by the job's symbol, without leading zeros */
+  bySymbol: ReadonlyMap<string, readonly number[]>;
+  /** Positions by the last GRAM characters of the number */
+  byNumberEnd: ReadonlyMap<string, readonly number[]>;
+}
+
+export function prepareInvoices(invoices: readonly OpenInvoice[]): PreparedInvoices {
+  const bySymbol = new Map<string, number[]>();
+  const byNumberEnd = new Map<string, number[]>();
+  const put = (map: Map<string, number[]>, key: string, at: number) => {
+    const list = map.get(key);
+    if (list) list.push(at);
+    else map.set(key, [at]);
+  };
+  invoices.forEach((inv, at) => {
+    const symbol = stripZeros(variableSymbol(inv.jobNumber));
+    if (symbol) put(bySymbol, symbol, at);
+    const full = compact(inv.number);
+    if (full.length >= GRAM) put(byNumberEnd, full.slice(-GRAM), at);
+  });
+  return { invoices, bySymbol, byNumberEnd };
+}
+
+const isPrepared = (x: readonly OpenInvoice[] | PreparedInvoices): x is PreparedInvoices => !Array.isArray(x);
+
+/** The invoices this entry may name, in their order: all of them unprepared, else only those in its reach. */
+function inReach(entry: Pick<MatchableEntry, "variableSymbol">, texts: readonly string[], open: readonly OpenInvoice[] | PreparedInvoices): readonly OpenInvoice[] {
+  if (!isPrepared(open)) return open;
+  const found = new Set<number>();
+  const symbol = entry.variableSymbol.trim();
+  if (/^\d+$/.test(symbol)) open.bySymbol.get(stripZeros(symbol))?.forEach((at) => found.add(at));
+  for (const text of texts) {
+    const whole = compact(text);
+    for (let at = 0; at + GRAM <= whole.length; at++) open.byNumberEnd.get(whole.slice(at, at + GRAM))?.forEach((d) => found.add(d));
+  }
+  return [...found].sort((a, b) => a - b).map((at) => open.invoices[at]!);
+}
+
+const textsOf = (entry: Pick<MatchableEntry, "message" | "endToEndId">) => [entry.message, entry.endToEndId].filter(Boolean);
+
+/** Whether the payment names an invoice: by its number in the texts, by its job's variable symbol. */
+const namesInvoice = (entry: Pick<MatchableEntry, "variableSymbol" | "message" | "endToEndId">, inv: { number: string; jobNumber: string }) => ({
+  byNumber: invoiceNumberIn(inv.number, textsOf(entry)),
+  bySymbol: !!entry.variableSymbol && sameSymbol(entry.variableSymbol, variableSymbol(inv.jobNumber)),
+});
+
+/**
+ * What an entry is now: money out, or an entry of 0.00 → not_incoming (nothing to put on an invoice); money in → the owed invoices in its currency whose job's symbol is
  * its variable symbol or whose number is in its message or end-to-end id, best first (at most 20) → proposed, or
  * no_match when none. An invoice the entry was booked too early for (before its payableFrom) is left out. Never
  * confirmed here.
  */
 export function matchEntry(
   entry: MatchableEntry,
-  invoices: readonly OpenInvoice[],
+  invoices: readonly OpenInvoice[] | PreparedInvoices,
 ): { status: Extract<BankEntryStatus, "proposed" | "no_match" | "not_incoming">; candidates: MatchedCandidate[] } {
-  if (!entry.credit) return { status: "not_incoming", candidates: [] };
-  const texts = [entry.message, entry.endToEndId].filter(Boolean);
+  if (!entry.credit || cents(entry.amount) <= 0) return { status: "not_incoming", candidates: [] };
   const out: MatchedCandidate[] = [];
-  for (const inv of invoices) {
+  for (const inv of inReach(entry, textsOf(entry), invoices)) {
     if (inv.currency !== entry.currency || !(inv.leftToPay > 0)) continue;
     if (entry.day && inv.payableFrom && entry.day < inv.payableFrom) continue;
-    const byNumber = invoiceNumberIn(inv.number, texts);
-    const bySymbol = !!entry.variableSymbol && sameSymbol(entry.variableSymbol, variableSymbol(inv.jobNumber));
+    const { byNumber, bySymbol } = namesInvoice(entry, inv);
     if (!byNumber && !bySymbol) continue;
     const exact = cents(entry.amount) === cents(inv.leftToPay);
     const reasons = [
@@ -144,6 +200,149 @@ export function matchEntry(
   const candidates = out.slice(0, CANDIDATE_LIMIT);
   return { status: candidates.length ? "proposed" : "no_match", candidates };
 }
+
+/** At most so many invoices are named as booked too early for. */
+const EARLY_LIMIT = 5;
+
+/**
+ * The owed invoices an incoming entry names but was booked too early for (before their payableFrom), so they are not
+ * proposed: the page says so instead of "no invoice named" (Finance mock test 213).
+ */
+export function bookedTooEarlyFor(entry: MatchableEntry, invoices: readonly OpenInvoice[] | PreparedInvoices): { invoiceId: string; number: string; payableFrom: string }[] {
+  if (!entry.credit || !entry.day) return [];
+  const out: { invoiceId: string; number: string; payableFrom: string }[] = [];
+  for (const inv of inReach(entry, textsOf(entry), invoices)) {
+    if (inv.currency !== entry.currency || !(inv.leftToPay > 0) || !inv.payableFrom || entry.day >= inv.payableFrom) continue;
+    const { byNumber, bySymbol } = namesInvoice(entry, inv);
+    if (byNumber || bySymbol) out.push({ invoiceId: inv.invoiceId, number: inv.number, payableFrom: inv.payableFrom });
+    if (out.length === EARLY_LIMIT) break;
+  }
+  return out;
+}
+
+// ── A payment noted already, and one that went back (Finance mock test 226, 313, 212, 222) ──
+
+/** A payment of an invoice as it is noted in Accounts Receivable, read to compare a bank entry with. */
+export interface NotedPayment {
+  id: string;
+  invoiceId: string;
+  number: string;
+  jobNumber: string;
+  amount: number;
+  currency: string;
+  paidOn: string;
+  by: string;
+  /** What it was noted with: `bank:…` from a statement's entry, `batch:<key>:<invoice>` one payment over several invoices */
+  idempotencyKey: string | null;
+  /** null while it counts; how it was taken back otherwise */
+  takenBack: "mistake" | "reversed" | null;
+  /** The day a reversed one went back */
+  reversedOn: string | null;
+}
+
+/** A payment noted by hand is the entry's only when its day is this near to the day booked (as for the hauliers). */
+export const NOTED_DAYS = 10;
+/** A payment that came back is looked for among the payments of so many days before it. */
+export const RETURN_DAYS = 90;
+const RETURN_DAY_OFF = 3;
+
+const nearDay = (a: string, b: string, days: number) => a >= addDays(b, -days) && a <= addDays(b, days);
+
+/** The payments of one bank payment noted by hand together: the batch dialog's share one key, any other is its own. */
+function handGroups(payments: readonly NotedPayment[]): NotedPayment[][] {
+  const groups = new Map<string, NotedPayment[]>();
+  for (const p of payments) {
+    if (p.takenBack || p.idempotencyKey?.startsWith("bank:")) continue;
+    const key = p.idempotencyKey?.startsWith("batch:") ? p.idempotencyKey.slice(0, p.idempotencyKey.lastIndexOf(":")) : p.id;
+    groups.set(key, [...(groups.get(key) ?? []), p]);
+  }
+  return [...groups.values()];
+}
+
+/** Payments noted by hand made ready once for all entries of a statement: the groups by currency and total. */
+export type PreparedPayments = ReadonlyMap<string, readonly NotedPayment[][]>;
+const amountKey = (currency: string, amount: number) => `${currency} ${cents(amount)}`;
+
+export function prepareHandPayments(payments: readonly NotedPayment[]): PreparedPayments {
+  const out = new Map<string, NotedPayment[][]>();
+  for (const group of handGroups(payments)) {
+    const key = amountKey(group[0]!.currency, group.reduce((sum, p) => sum + cents(p.amount), 0) / 100);
+    out.set(key, [...(out.get(key) ?? []), group]);
+  }
+  return out;
+}
+
+/**
+ * The payments noted by hand that this entry seems to be: of the same amount and currency, paid within NOTED_DAYS of the
+ * day booked, on an invoice the payment names. Confirming the entry as well would count the money twice, so the page
+ * says so and the confirm asks. `amount`: what of the entry is still to decide.
+ */
+export function notedByHand(entry: MatchableEntry, amount: number, payments: PreparedPayments): NotedPayment[] {
+  if (!entry.credit || !entry.day) return [];
+  const day = entry.day;
+  return (payments.get(amountKey(entry.currency, amount)) ?? [])
+    .filter((group) => {
+      if (!nearDay(group[0]!.paidOn, day, NOTED_DAYS)) return false;
+      return group.some((p) => {
+        const { byNumber, bySymbol } = namesInvoice(entry, p);
+        return byNumber || bySymbol;
+      });
+    })
+    .flat();
+}
+
+/** As notedByHand for what a manager puts on the invoices: a payment by hand of the same invoice, amount and days. */
+export function notedOnInvoices(entry: { currency: string; day: string }, items: readonly AllocationItem[], payments: readonly NotedPayment[]): NotedPayment[] {
+  return handGroups(payments)
+    .flat()
+    .filter((p) => p.currency === entry.currency && nearDay(p.paidOn, entry.day, NOTED_DAYS) && items.some((i) => i.invoiceId === p.invoiceId && cents(i.amount) === cents(p.amount)));
+}
+
+/** A payment that came back, as an entry of a statement. */
+export type ReturnedEntry = Omit<MatchableEntry, "credit"> & { id: string };
+
+/**
+ * The payments that came back (money out marked by the bank as a reversal), each with the customers' payments it may be:
+ * of the same amount and currency, paid at most RETURN_DAYS before it; those whose invoice it names, when it names any.
+ * `done`: one of them was taken back as reversed, so nothing waits any more. One take-back settles one return, the
+ * earliest first: an invoice paid again and returned again waits again (`returns` holds the earlier ones too).
+ */
+export function returnedPaymentsOf(returns: readonly ReturnedEntry[], payments: readonly NotedPayment[]): Map<string, { payments: NotedPayment[]; done: boolean }> {
+  const out = new Map<string, { payments: NotedPayment[]; done: boolean }>();
+  const used = new Set<string>();
+  const byDay = [...returns].sort((a, b) => (a.day ?? "").localeCompare(b.day ?? "") || a.id.localeCompare(b.id));
+  for (const entry of byDay) {
+    const { day } = entry;
+    if (!day) {
+      out.set(entry.id, { payments: [], done: false });
+      continue;
+    }
+    const same = payments.filter((p) => p.currency === entry.currency && cents(p.amount) === cents(entry.amount) && p.takenBack !== "mistake" && p.paidOn <= day && p.paidOn >= addDays(day, -RETURN_DAYS));
+    const named = same.filter((p) => {
+      const { byNumber, bySymbol } = namesInvoice(entry, p);
+      return byNumber || bySymbol;
+    });
+    const found = named.length ? named : same;
+    // One that went back before this return was booked was another return's (a few days: a day typed a little off).
+    const back = found.filter((p) => p.takenBack === "reversed" && !!p.reversedOn && p.reversedOn >= addDays(day, -RETURN_DAY_OFF));
+    // Without a name, one taken back among several of the same amount says nothing sure of this return.
+    const sure = named.length > 0 || found.length === back.length;
+    const settles = sure ? back.filter((p) => !used.has(p.id)).sort((a, b) => a.reversedOn!.localeCompare(b.reversedOn!) || a.paidOn.localeCompare(b.paidOn))[0] : undefined;
+    if (settles) used.add(settles.id);
+    out.set(entry.id, { payments: found.slice(0, CANDIDATE_LIMIT), done: !!settles });
+  }
+  return out;
+}
+
+/** The bank's own reference in an entry's key (lib/camt053: "IBAN|reference", "IBAN|tx:reference", "IBAN|h:hash"); "" without one. */
+export function bankReferenceOf(entryKey: string): string {
+  const ref = entryKey.slice(entryKey.indexOf("|") + 1).replace(/#\d+$/, "");
+  if (ref.startsWith("h:")) return "";
+  return ref.replace(/^tx:/, "").split("|").join(" / ");
+}
+
+/** The key without the number a repeated entry of one statement gets: the same for each of them. */
+export const keyOnce = (entryKey: string): string => entryKey.replace(/#\d+$/, "");
 
 /** An incoming bank entry no manager has decided yet (proposed or no match), as the "payment waiting" check reads it. */
 export interface OpenBankEntry extends MatchableEntry {
@@ -199,7 +398,7 @@ export function waitingPaymentsOf(entries: readonly OpenBankEntry[], invoices: r
   const ordered = [...entries]
     .filter((e) => e.credit && !((dayOf(e) ?? today) < oldest))
     .sort((a, b) => (a.bookingDate ?? "9999").localeCompare(b.bookingDate ?? "9999"));
-  const payable = invoices.map((inv) => ({ ...inv, payableFrom: payableFromOf(inv) }));
+  const payable = prepareInvoices(invoices.map((inv) => ({ ...inv, payableFrom: payableFromOf(inv) })));
   for (const e of ordered) {
     // An entry of no known day is held against every invoice, as before.
     for (const c of matchEntry({ ...e, day: dayOf(e) }, payable).candidates) {
@@ -213,7 +412,7 @@ export function waitingPaymentsOf(entries: readonly OpenBankEntry[], invoices: r
 /** "A payment that may be for this invoice is waiting on bank statement x.xml (booked 12.11.2026, 1,210.00 EUR): …" */
 export function waitingPaymentText(w: WaitingPayment): string {
   const booked = w.bookingDate ? `booked ${w.bookingDate.slice(8, 10)}.${w.bookingDate.slice(5, 7)}.${w.bookingDate.slice(0, 4)}, ` : "";
-  return `A payment that may be for this invoice is waiting on bank statement ${w.fileName || "(no name)"} (${booked}${round2(w.amount).toFixed(2)} ${w.currency}): a manager confirms it there`;
+  return `A payment that may be for this invoice is waiting on bank statement ${w.fileName || "(no name)"} (${booked}${amountText(w.amount, w.currency)}): a manager confirms it there`;
 }
 
 /** A candidate as it is stored (the version and due day are read fresh whenever the statement is opened). */
@@ -237,34 +436,73 @@ export interface EntryAllocationState {
   live: number;
   /** The entry's amount less what is live and what went back (a reversed payment): what a new confirmation may put on invoices */
   free: number;
-  /** Confirmed, a payment of it taken back by mistake since, and something free: a manager may confirm it again (or set it aside) */
+  /**
+   * Confirmed, or its rest set aside, a payment of it taken back by mistake since then, and something free: a manager may
+   * confirm it again (or set it aside)
+   */
   reopened: boolean;
+  /** Confirmed, none taken back by mistake, and something of it on no invoice (an overpayment): it may be put on another or set aside */
+  overpaid: boolean;
   /** The allocations of the latest confirmation (a double click of it is answered, not noted twice) */
   lastRound: BankEntryAllocation[];
   /** The number of the next confirmation (its idempotency keys are `bank:<entryId>:<round>` from the second one on) */
   nextRound: number;
 }
 
+/** The payments of entries as they are now (repositories/bankStatement takenBackKinds). */
+export interface PaymentsNow {
+  takenBack: ReadonlySet<string>;
+  reversed: ReadonlySet<string>;
+  /** Each payment's amount now: below what its entry noted, a part of it was refunded */
+  amounts?: ReadonlyMap<string, number>;
+  /** When each one taken back was */
+  takenBackAt?: ReadonlyMap<string, Date>;
+}
+
+/** The part of an allocation that went back to the customer (its payment is smaller now by a part refund). */
+export function refundedOf(a: Pick<BankEntryAllocation, "paymentId" | "amount">, amounts?: ReadonlyMap<string, number>): number {
+  const now = amounts?.get(a.paymentId);
+  return now === undefined ? 0 : Math.max(0, cents(Number(a.amount)) - cents(now)) / 100;
+}
+
+/** entryAllocationState of an entry as stored. */
+export const storedEntryState = (e: { status: BankEntryStatus; amount: string | number; allocations: readonly BankEntryAllocation[]; decidedAt: Date | null }, now: PaymentsNow): EntryAllocationState =>
+  entryAllocationState({ status: e.status, amount: Number(e.amount), allocations: e.allocations, decidedAt: e.decidedAt }, now.takenBack, now.reversed, now);
+
 /**
  * `takenBack`: the entry's payments taken back since. `reversed`: those of them taken back as reversed (mock test council
  * P8: a bank return or a refund) - the money went back to the customer, so it is not free on the entry to put on
- * another invoice; only a payment noted by mistake frees its amount.
+ * another invoice; only a payment noted by mistake frees its amount. `now`: the payments' amounts as they are - a part
+ * refund makes one smaller, and that part went back whatever becomes of the rest - and when each was taken back: an
+ * entry set aside waits again only for what was taken back after that.
  */
 export function entryAllocationState(
-  entry: { status: BankEntryStatus; amount: number; allocations: readonly BankEntryAllocation[] },
+  entry: { status: BankEntryStatus; amount: number; allocations: readonly BankEntryAllocation[]; decidedAt?: Date | null },
   takenBack: ReadonlySet<string>,
   reversed: ReadonlySet<string> = new Set(),
+  now: Pick<PaymentsNow, "amounts" | "takenBackAt"> = {},
 ): EntryAllocationState {
   const roundOf = (a: BankEntryAllocation) => (Number.isInteger(a.round) && a.round! > 0 ? a.round! : 1);
-  const live = entry.allocations.filter((a) => !takenBack.has(a.paymentId)).reduce((sum, a) => sum + cents(Number(a.amount)), 0);
-  const gone = entry.allocations.filter((a) => takenBack.has(a.paymentId) && reversed.has(a.paymentId)).reduce((sum, a) => sum + cents(Number(a.amount)), 0);
+  const mistaken = (a: BankEntryAllocation) => takenBack.has(a.paymentId) && !reversed.has(a.paymentId);
+  let live = 0;
+  let gone = 0;
+  for (const a of entry.allocations) {
+    const refunded = cents(refundedOf(a, now.amounts));
+    const kept = cents(Number(a.amount)) - refunded;
+    gone += refunded;
+    if (!takenBack.has(a.paymentId)) live += kept;
+    else if (!mistaken(a)) gone += kept;
+  }
   const free = Math.max(0, cents(entry.amount) - live - gone);
   const last = entry.allocations.reduce((max, a) => Math.max(max, roundOf(a)), 0);
-  const anyTakenBack = entry.allocations.some((a) => takenBack.has(a.paymentId) && !reversed.has(a.paymentId));
+  const anyTakenBack = entry.allocations.some(mistaken);
+  const { decidedAt } = entry;
+  const sinceAside = !!decidedAt && entry.allocations.some((a) => mistaken(a) && (now.takenBackAt?.get(a.paymentId)?.getTime() ?? 0) > decidedAt.getTime());
   return {
     live: live / 100,
     free: free / 100,
-    reopened: entry.status === "confirmed" && anyTakenBack && free > 0,
+    reopened: free > 0 && ((entry.status === "confirmed" && anyTakenBack) || (entry.status === "ignored" && sinceAside)),
+    overpaid: entry.status === "confirmed" && entry.allocations.length > 0 && !anyTakenBack && free > 0,
     lastRound: entry.allocations.filter((a) => roundOf(a) === last),
     nextRound: last + 1,
   };
@@ -280,16 +518,24 @@ export interface AllocationItem {
 
 export const MAX_ALLOCATIONS = 100;
 
+/** Booked after today: a payment is noted on the day the bank booked it, so it waits for that day. */
+export const bookedAhead = (day: string): string => `The bank booked this on ${czDate(day)}, after today: confirm it on that day`;
+
+/** Booked before the invoice may be paid: what the manager does instead. */
+export const bookedTooEarly = (number: string, day: string, from: string): string =>
+  `This was booked on ${czDate(day)}, before ${number} could be paid (${czDate(from)}): note the payment on the invoice by hand from that day on, then set this entry aside`;
+
 /**
  * A manager's allocation of an incoming entry: one or several invoices, each once, each amount above 0 with at most
  * 2 decimals and at most what is left to pay on it, every invoice owed and in the entry's currency, together at most
  * the entry's amount. `invoices` are the invoices as read now (an invoice missing there is not owed).
  */
 export function allocationProblem(
-  entry: { amount: number; currency: string },
+  entry: { amount: number; currency: string; day?: string | null; today?: string },
   items: readonly AllocationItem[],
-  invoices: ReadonlyMap<string, { number: string; leftToPay: number; currency: string; owed: boolean }>,
+  invoices: ReadonlyMap<string, { number: string; leftToPay: number; currency: string; owed: boolean; payableFrom?: string | null }>,
 ): string | null {
+  if (entry.day && entry.today && entry.day > entry.today) return bookedAhead(entry.day);
   if (!items.length) return "Choose at least one invoice this payment pays";
   if (items.length > MAX_ALLOCATIONS) return `At most ${MAX_ALLOCATIONS} invoices in one payment`;
   const ids = new Set<string>();
@@ -303,10 +549,11 @@ export function allocationProblem(
     const inv = invoices.get(item.invoiceId);
     if (!inv || !inv.owed) return `${inv?.number ?? "An invoice chosen"} is not owed any more: open the statement again`;
     if (inv.currency !== entry.currency) return `${inv.number} is in ${inv.currency}, the payment in ${entry.currency}`;
-    if (cents(amount) > cents(inv.leftToPay)) return `More than is left to pay on ${inv.number} (${round2(inv.leftToPay).toFixed(2)} ${inv.currency})`;
+    if (cents(amount) > cents(inv.leftToPay)) return `More than is left to pay on ${inv.number} (${amountText(inv.leftToPay, inv.currency)})`;
+    if (entry.day && inv.payableFrom && entry.day < inv.payableFrom) return bookedTooEarly(inv.number, entry.day, inv.payableFrom);
     total += cents(amount);
   }
-  if (total > cents(entry.amount)) return `Together more than the payment (${round2(entry.amount).toFixed(2)} ${entry.currency})`;
+  if (total > cents(entry.amount)) return `Together more than the payment (${amountText(entry.amount, entry.currency)})`;
   return null;
 }
 

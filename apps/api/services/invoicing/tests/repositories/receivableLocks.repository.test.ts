@@ -150,7 +150,7 @@ describe("the bell's reads", () => {
   });
 
   it("keeps the list's order elsewhere (the owed first, then the newest)", async () => {
-    await repo.figures(COMPANY, { openOrSince: null }, 2001);
+    await repo.figures(COMPANY, { all: true }, 2001);
     expect(fake.sent[0]!.sql).toContain('<> 0) desc, "invoice"."issue_date" desc');
   });
 

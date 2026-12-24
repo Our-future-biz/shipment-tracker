@@ -16,20 +16,27 @@ import { CANCELLED_STATUS } from "../lib/supplierCosts";
 import {
   approvalProblem,
   claimsOf,
+  creditNoteProblem,
   daysOverdue,
+  detailMarksOf,
   dueDayOf,
   holdsPayment,
   lineAmount,
-  linesAboveTotal,
   marksOf,
   missingAmountProblem,
   invoiceNumberKey,
   payableAmounts,
   paymentProblem,
+  otherLegalForm,
   recordNumberKey,
+  sameNumberOf,
   sumByCurrency,
   supplierKeyOf,
+  vatStopOf,
+  type EarlierNumber,
+  type SameNumberInvoice,
   type SupplierFactsLike,
+  type SupplierOfLine,
 } from "../lib/supplierInvoices";
 import { supplierInvoiceRepository as repo, type SyncScope } from "../repositories/supplierInvoice.repository";
 import { invoiceRepository } from "../repositories/invoice.repository";
@@ -78,6 +85,7 @@ const chunks = <T>(items: readonly T[], size: number): T[][] => {
 const sameEmail = (a: string, b: string) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 interface JobFacts {
+  id: string;
   jobNumber: string;
   customer: string;
   status: string;
@@ -92,9 +100,15 @@ type SupplierFacts = SupplierFactsLike & { id: string; companyName: string };
 /** What the rows need from the other services, read for a set of invoices and estimates at once. */
 interface Context {
   jobs: Map<string, JobFacts>;
-  masters: Map<string, { mczNumber: string; personInCharge: string }>;
+  masters: Map<string, { mczNumber: string; personInCharge: string; holidayCover: string; shipmentIds: string[] }>;
   facts: Map<string, SupplierFacts>;
   claims: PayableClaimFact[];
+  /** Whether the claims could be read */
+  claimsRead: boolean;
+  /** The live invoices that have the number of one of these */
+  sameNumber: (SameNumberInvoice & { numberKey: string })[];
+  /** The numbers each invoice had before they were corrected, by its id */
+  earlierNumbers: Map<string, EarlierNumber[]>;
   /** Whether the supplier facts could be read (an approval needs them) */
   factsRead: boolean;
   /** The day each job was first invoiced to the customer (an invoice that stands) */
@@ -130,12 +144,25 @@ async function claimsFor(companyId: string, shipmentIds: string[], invoiceIds: s
   const seen = new Map<string, PayableClaimFact>();
   for (const answer of await Promise.all(calls)) for (const c of answer.claims) seen.set(c.id, c);
   const claims = [...seen.values()];
-  // A claim tied to an invoice record that is gone (merged into the supplier's own when the supplier was linked)
-  // disputes the invoice by its number on the job, as one typed before it could be tied: it still holds the payment.
+  // A claim tied to an invoice record that was merged into another (the supplier linked, the number put right on every
+  // line) disputes the one its lines are on now; tied to one gone otherwise, it disputes the invoice by its number on
+  // the job, as one typed before it could be tied: it still holds the payment.
   const tied = [...new Set(claims.map((c) => c.supplierInvoiceId).filter((id): id is string => !!id))];
   const live = tied.length ? await repo.liveIds(companyId, tied) : new Set<string>();
-  return claims.map((c) => (c.supplierInvoiceId && !live.has(c.supplierInvoiceId) ? { ...c, supplierInvoiceId: null } : c));
+  const dead = tied.filter((id) => !live.has(id));
+  if (!dead.length) return claims;
+  const successors = await repo.successorsOf(companyId, dead);
+  const standing = successors.size ? await repo.liveIds(companyId, [...new Set(successors.values())]) : new Set<string>();
+  return claims.map((c) => {
+    if (!c.supplierInvoiceId || live.has(c.supplierInvoiceId)) return c;
+    const into = successors.get(c.supplierInvoiceId);
+    return { ...c, supplierInvoiceId: into && standing.has(into) ? into : null };
+  });
 }
+
+/** The jobs and master jobs a refused invoice billed, as its kept lines say: none of them is on it any more. */
+const refusedOwners = (h: SupplierInvoiceRecord, table: "invoice_cost" | "master_job_cost") =>
+  h.status === "refused" ? h.refusedLines.filter((l) => l.table === table).map((l) => l.ownerId) : [];
 
 const supplierIdOf = (h: Pick<SupplierInvoiceRecord, "supplierCustomerId" | "haulierId">) => h.supplierCustomerId ?? h.haulierId;
 
@@ -193,9 +220,12 @@ const masterLineItem = (l: MasterJobCostRecord, masters: Context["masters"]): Pa
  * cost). The job numbers are read only when a line is empty, to name it; when they can't be read the line is named
  * without one - the refusal stands either way.
  */
-async function missingAmountOf(costLines: InvoiceCostRecord[], masterLines: MasterJobCostRecord[]): Promise<string | null> {
+async function missingAmountOf(kind: string, costLines: InvoiceCostRecord[], masterLines: MasterJobCostRecord[]): Promise<string | null> {
   const all = [...costLines, ...masterLines];
-  if (all.length && all.every((l) => l.realAmount !== null)) return null;
+  // With every amount in, a credit note's must lower the cost.
+  if (all.length && all.every((l) => l.realAmount !== null)) {
+    return creditNoteProblem(kind, sumByCurrency(all.map((l) => ({ amount: lineAmount(l.realAmount, l.realQty), currency: l.realCurrency }))));
+  }
   // None with an amount reads "no amount yet", with no line to name.
   const toName = all.some((l) => l.realAmount !== null);
   const [jobs, masters] = toName
@@ -218,10 +248,14 @@ const claimItem = (c: PayableClaimFact, invoiceId: string): PayableClaimItem => 
   linked: c.supplierInvoiceId === invoiceId,
 });
 
+/** A cost is still expected on a job that is there and not cancelled. */
+const isExpectedJob = (job: JobFacts | undefined): job is JobFacts => !!job && job.status !== CANCELLED_STATUS;
+
 const isOpen = (h: Pick<PayableInvoiceItem, "status" | "paidOn">) => h.status !== "refused" && !h.paidOn;
 
 // What a line bills: a change of any of these is a change of the invoice.
 const BILLING_FIELDS = ["realAmount", "realQty", "realCurrency", "invoiceNumber", "vendor", "supplierCustomerId", "haulierId"];
+const SUPPLIER_FIELDS = new Set(["vendor", "supplierCustomerId", "haulierId"]);
 const NUMERIC_FIELDS = new Set(["realAmount", "realQty"]);
 /** Whether a field keeps its value: amounts as numbers ("1000" is "1000.00"), the rest as text, null as "". */
 function sameValue(field: string, a: unknown, b: unknown): boolean {
@@ -244,15 +278,17 @@ class SupplierInvoiceService {
     costLines: InvoiceCostRecord[],
     masterLines: MasterJobCostRecord[],
     headers: SupplierInvoiceRecord[],
-    extraShipmentIds: string[] = [],
+    extra: { shipmentIds?: string[]; masterJobIds?: string[] } = {},
   ): Promise<Context> {
-    const shipmentIds = [...new Set([...costLines.map((l) => l.shipmentId), ...extraShipmentIds])];
-    const masterIds = [...new Set(masterLines.map((l) => l.masterJobId))];
+    const masterIds = [...new Set([...masterLines.map((l) => l.masterJobId), ...headers.flatMap((h) => refusedOwners(h, "master_job_cost")), ...(extra.masterJobIds ?? [])])];
+    const masters = await mastersOf(masterIds);
+    // A master job's invoice bills its shipments: they say whether the customer was billed, and a claim is raised on them.
+    const houses = [...masters.values()].flatMap((m) => m.shipmentIds);
+    const claimShipments = [...new Set([...costLines.map((l) => l.shipmentId), ...houses])];
+    const shipmentIds = [...new Set([...claimShipments, ...headers.flatMap((h) => refusedOwners(h, "invoice_cost")), ...(extra.shipmentIds ?? [])])];
     const supplierIds = [...new Set(headers.map(supplierIdOf).filter((id): id is string => !!id))];
-    const claimShipments = [...new Set(costLines.map((l) => l.shipmentId))];
-    const [jobs, masters, factsAnswer, claims, billedOn] = await Promise.all([
+    const [jobs, factsAnswer, claimsAnswer, billedOn, sameNumber, earlierNumbers] = await Promise.all([
       jobsOf(shipmentIds),
-      mastersOf(masterIds),
       factsOf(supplierIds).then(
         (facts) => ({ facts, read: true }),
         (err) => {
@@ -260,21 +296,26 @@ class SupplierInvoiceService {
           return { facts: new Map<string, SupplierFacts>(), read: false };
         },
       ),
-      claimsFor(companyId, claimShipments, headers.map((h) => h.id)).catch((err) => {
-        log.warn(err, "cost claims could not be read for Accounts Payable");
-        return [] as PayableClaimFact[];
-      }),
-      invoiceRepository.firstBilledOn(costLines[0]?.companyId ?? headers[0]?.companyId ?? "", claimShipments),
+      claimsFor(companyId, claimShipments, headers.map((h) => h.id)).then(
+        (claims) => ({ claims, read: true }),
+        (err) => {
+          log.warn(err, "cost claims could not be read for Accounts Payable");
+          return { claims: [] as PayableClaimFact[], read: false };
+        },
+      ),
+      invoiceRepository.firstBilledOn(companyId, claimShipments),
+      repo.withNumbers(companyId, headers.filter((h) => h.status !== "refused").map((h) => h.numberKey)),
+      repo.earlierNumbers(companyId, headers.map((h) => h.id)),
     ]);
-    return { jobs, masters, facts: factsAnswer.facts, factsRead: factsAnswer.read, claims, billedOn };
+    return { jobs, masters, facts: factsAnswer.facts, factsRead: factsAnswer.read, claims: claimsAnswer.claims, claimsRead: claimsAnswer.read, billedOn, sameNumber, earlierNumbers };
   }
 
   /** The rows of these invoices as Accounts Payable shows them. */
-  private async rows(actor: Actor, headers: SupplierInvoiceRecord[], today: string, email: string): Promise<PayableInvoiceItem[]> {
+  private async rows(actor: Actor, headers: SupplierInvoiceRecord[], today: string, email: string): Promise<{ rows: PayableInvoiceItem[]; factsRead: boolean; claimsRead: boolean }> {
     const ids = headers.map((h) => h.id);
     const [costLines, masterLines] = await Promise.all([repo.costLinesOf(actor.companyID, ids), repo.masterLinesOf(actor.companyID, ids)]);
     const ctx = await this.context(actor.companyID, costLines, masterLines, headers);
-    return this.build(headers, costLines, masterLines, ctx, today, email);
+    return { rows: this.build(headers, costLines, masterLines, ctx, today, email), factsRead: ctx.factsRead, claimsRead: ctx.claimsRead };
   }
 
   private build(
@@ -290,11 +331,8 @@ class SupplierInvoiceService {
     const masterBy = new Map<string, MasterJobCostRecord[]>();
     for (const l of masterLines) if (l.supplierInvoiceId) masterBy.set(l.supplierInvoiceId, [...(masterBy.get(l.supplierInvoiceId) ?? []), l]);
     // The same number from more than one supplier among the live invoices: maybe one invoice booked twice.
-    const suppliersByNumber = new Map<string, Set<string>>();
-    for (const h of headers) {
-      if (h.status === "refused") continue;
-      suppliersByNumber.set(h.numberKey, (suppliersByNumber.get(h.numberKey) ?? new Set()).add(h.supplierKey));
-    }
+    const byNumber = new Map<string, SameNumberInvoice[]>();
+    for (const i of ctx.sameNumber) byNumber.set(i.numberKey, [...(byNumber.get(i.numberKey) ?? []), i]);
     const now = new Date();
     return headers.map((h) => {
       const own = costBy.get(h.id) ?? [];
@@ -308,15 +346,17 @@ class SupplierInvoiceService {
       const facts = supplierId ? (ctx.facts.get(supplierId) ?? null) : null;
       const bookedAt = h.receivedAt ?? h.createdAt;
       const { due, source } = dueDayOf({ dueDate: h.dueDate, receivedAt: bookedAt, kind: h.kind }, facts?.paymentDays ?? null);
-      const shipmentIds = [...new Set(own.map((l) => l.shipmentId))];
-      const claims = claimsOf({ id: h.id, numberKey: h.numberKey, shipmentIds }, ctx.claims);
+      // Its own jobs (a refused one's as its kept lines say), its master jobs, and the shipments it bills through them.
+      const ownJobIds = [...new Set([...own.map((l) => l.shipmentId), ...refusedOwners(h, "invoice_cost")])];
+      const ownMasters = [...new Set([...masters.map((l) => l.masterJobId), ...refusedOwners(h, "master_job_cost")])].flatMap((id) => ctx.masters.get(id) ?? []);
+      const shipmentIds = [...new Set([...own.map((l) => l.shipmentId), ...ownMasters.flatMap((m) => m.shipmentIds)])];
+      const claims = claimsOf({ id: h.id, numberKey: h.numberKey, shipmentIds, earlierNumbers: ctx.earlierNumbers.get(h.id) }, ctx.claims);
       const payable = payableAmounts(h, amounts);
-      const jobs = [...new Set(lines.map((l) => l.jobNumber).filter(Boolean))].sort();
-      const jobFacts = shipmentIds.map((id) => ctx.jobs.get(id)).filter((j): j is JobFacts => !!j);
-      const mine =
-        !!email &&
-        (jobFacts.some((j) => sameEmail(j.personInCharge, email) || sameEmail(j.holidayCover, email)) ||
-          masters.some((l) => sameEmail(ctx.masters.get(l.masterJobId)?.personInCharge ?? "", email)));
+      const jobs = [...new Set([...ownJobIds.map((id) => ctx.jobs.get(id)?.jobNumber ?? ""), ...ownMasters.map((m) => m.mczNumber)].filter(Boolean))].sort();
+      const theirs = [...ownJobIds.flatMap((id) => ctx.jobs.get(id) ?? []), ...ownMasters];
+      const mine = !!email && theirs.some((j) => sameEmail(j.personInCharge, email) || sameEmail(j.holidayCover, email));
+      const billedJobs = shipmentIds.flatMap((id) => ctx.jobs.get(id) ?? []).filter((j) => j.invoicingStatus === INVOICED);
+      const partlyBilled = shipmentIds.some((id) => ctx.billedOn.has(id) && ctx.jobs.get(id)?.invoicingStatus !== INVOICED);
       return {
         id: h.id,
         supplierCustomerId: h.supplierCustomerId,
@@ -354,14 +394,21 @@ class SupplierInvoiceService {
           h.documentShipmentId && h.documentAttachmentId ? { shipmentId: h.documentShipmentId, attachmentId: h.documentAttachmentId, name: h.documentName } : null,
         lines,
         jobs,
-        marks: [...marksOf(h, facts, (suppliersByNumber.get(h.numberKey)?.size ?? 0) > 1, now), ...(h.status !== "refused" && linesAboveTotal(h, amounts) ? (["lines_above_total"] as const) : [])],
+        marks: [
+          ...marksOf(h, facts, h.status === "refused" ? false : sameNumberOf(h, facts?.companyName ?? "", byNumber.get(h.numberKey) ?? []), now, ctx.factsRead),
+          ...(h.status === "refused" ? [] : detailMarksOf(h, amounts, today)),
+        ],
         claims: claims.map((c) => claimItem(c, h.id)),
+        claimJobs: shipmentIds.flatMap((id) => ctx.jobs.get(id) ?? []).map((j) => ({ shipmentId: j.id, jobNumber: j.jobNumber })),
+        vatStop: vatStopOf(facts),
+        supplierGone: !!supplierId && ctx.factsRead && !facts,
         claimed: holdsPayment(claims),
         mine,
-        // Why Approve and Mark paid are refused for its amounts (mock council M2): a line with no real cost.
-        missingAmount: h.status === "refused" ? "" : (missingAmountProblem(lines) ?? ""),
+        // Why Approve and Mark paid are refused for its amounts (mock council M2): a line with no real cost, or a credit note that adds cost.
+        missingAmount: h.status === "refused" ? "" : (missingAmountProblem(lines) ?? creditNoteProblem(h.kind, amounts) ?? ""),
         aboveEstimate: lines.some((l) => l.difference !== null && l.difference > 0.005),
-        jobBilled: jobFacts.some((j) => j.invoicingStatus === INVOICED),
+        jobBilled: billedJobs.length > 0,
+        jobPartlyBilled: partlyBilled,
         arrivedAfterBilling: shipmentIds.some((id) => {
           const billed = ctx.billedOn.get(id);
           return !!billed && businessDay(bookedAt) >= billed;
@@ -392,18 +439,26 @@ class SupplierInvoiceService {
       log.error(err, "supplier invoices could not be gathered from the lines");
     }
     const today = businessDay(new Date());
-    const [headers, expectedLines, email] = await Promise.all([
+    const [headers, expectedLines, expectedMasterLines, expectedGroups, email] = await Promise.all([
       repo.list(actor.companyID, LIST_LIMIT + 1),
       repo.expectedLines(actor.companyID, EXPECTED_LIMIT),
+      repo.expectedMasterLines(actor.companyID, EXPECTED_LIMIT),
+      repo.expectedGroups(actor.companyID),
       this.emailOrNothing(actor),
     ]);
     const truncated = headers.length > LIST_LIMIT;
     const shown = headers.slice(0, LIST_LIMIT);
     const ids = shown.map((h) => h.id);
     const [costLines, masterLines] = await Promise.all([repo.costLinesOf(actor.companyID, ids), repo.masterLinesOf(actor.companyID, ids)]);
-    const ctx = await this.context(actor.companyID, costLines, masterLines, shown, expectedLines.map((l) => l.shipmentId));
+    const ctx = await this.context(actor.companyID, costLines, masterLines, shown, {
+      shipmentIds: expectedGroups.jobs.map((g) => g.ownerId),
+      masterJobIds: expectedGroups.masters.map((g) => g.ownerId),
+    });
     const invoices = this.build(shown, costLines, masterLines, ctx, today, email);
-    const expected = this.expected(expectedLines, ctx.jobs, email);
+    const expected = this.expected(expectedLines, expectedMasterLines, ctx, email);
+    // Counted over every such line, not only the listed ones.
+    const waiting = [...expectedGroups.jobs.filter((g) => isExpectedJob(ctx.jobs.get(g.ownerId))), ...expectedGroups.masters.filter((g) => ctx.masters.has(g.ownerId))];
+    const expectedCount = waiting.reduce((n, g) => n + g.lines, 0);
     const haulier = await this.haulier();
 
     const open = invoices.filter(isOpen);
@@ -415,6 +470,9 @@ class SupplierInvoiceService {
       invoices,
       expected,
       truncated,
+      expectedTruncated: expected.length < expectedCount,
+      factsRead: ctx.factsRead,
+      claimsRead: ctx.claimsRead,
       haulier,
       counts: {
         all: invoices.length,
@@ -422,9 +480,9 @@ class SupplierInvoiceService {
         overdue: overdue.length,
         toApprove: invoices.filter((i) => i.status === "booked").length,
         refused: invoices.filter((i) => i.status === "refused").length,
-        claimed: invoices.filter((i) => i.claimed).length,
+        claimed: open.filter((i) => i.claimed).length,
         paid: invoices.filter((i) => !!i.paidOn).length,
-        expected: expected.length,
+        expected: expectedCount,
       },
       totals: {
         toPay: flat(toPay),
@@ -432,40 +490,68 @@ class SupplierInvoiceService {
         // Without Trucking's haulier rows (Test Council S11-03): they are accrued in Trucking → Reports → Month-end - its
         // full trucks, LTL pick-up runs, line hauls and delivery runs and partner deliveries - which knows the month and the
         // internal jobs. Counted here too, the two "to accrue" totals overlapped and were added twice.
-        expected: sumByCurrency(expected.filter((e) => !e.fromTrucking).map((e) => ({ amount: e.estimate, currency: e.currency }))),
+        expected: sumByCurrency(waiting.filter((g) => !g.fromTrucking).map((g) => ({ amount: Number(g.amount), currency: g.currency }))),
       },
       dueThisWeek: open.filter((i) => i.kind === "invoice" && i.due !== null && i.due >= today && i.due <= weekEnd).length,
+      dueThisWeekTrucking: haulier.invoices.filter((i) => i.kind === "INVOICE" && i.status === "APPROVED" && i.paymentTracked && !i.paidOn && !!i.dueDate && i.dueDate >= today && i.dueDate <= weekEnd).length,
       canDecide: this.canDecide(actor),
       today,
     };
   }
 
-  /** Estimates no invoice came for yet, on jobs that are not cancelled (what to accrue at month-end). */
-  private expected(lines: InvoiceCostRecord[], jobs: Map<string, JobFacts>, email: string): PayableExpectedItem[] {
-    return lines.flatMap((l) => {
-      const job = jobs.get(l.shipmentId);
-      if (!job || job.status === CANCELLED_STATUS) return [];
-      return [
-        {
-          lineId: l.id,
-          shipmentId: l.shipmentId,
-          jobNumber: job.jobNumber,
-          customer: job.customer,
-          category: l.category,
-          description: l.description,
-          vendor: l.vendor,
-          supplierCustomerId: l.supplierCustomerId ?? l.haulierId,
-          estimate: lineAmount(l.estAmount, l.estQty),
-          currency: l.estCurrency,
-          jobStatus: job.status,
-          createdOn: businessDay(l.createdAt),
-          mine: sameEmail(job.personInCharge, email) || sameEmail(job.holidayCover, email),
-          jobBilled: job.invoicingStatus === INVOICED,
-          // A haulier cost from Trucking: its invoice is entered there (Owl Council 3, F1 · M6).
-          fromTrucking: !!l.sourceTruckingRef,
-        },
-      ];
+  /** Costs no invoice came for yet, on jobs that are not cancelled and on master jobs (what to accrue at month-end), the newest first. */
+  private expected(lines: InvoiceCostRecord[], masterLines: MasterJobCostRecord[], ctx: Context, email: string): PayableExpectedItem[] {
+    // A real cost typed with no invoice number is what is owed, not its estimate.
+    const costOf = (l: InvoiceCostRecord | MasterJobCostRecord) =>
+      l.realAmount !== null
+        ? { realCostIn: true, estimate: lineAmount(l.realAmount, l.realQty), currency: l.realCurrency }
+        : { realCostIn: false, estimate: lineAmount(l.estAmount, l.estQty), currency: l.estCurrency };
+    const onMasters = masterLines.flatMap((l) => {
+      const master = ctx.masters.get(l.masterJobId);
+      if (!master) return [];
+      const item: PayableExpectedItem = {
+        lineId: l.id,
+        shipmentId: "",
+        masterJobId: l.masterJobId,
+        jobNumber: master.mczNumber,
+        customer: "",
+        category: l.category,
+        description: l.description,
+        vendor: l.vendor,
+        supplierCustomerId: null,
+        ...costOf(l),
+        jobStatus: "",
+        createdOn: businessDay(l.createdAt),
+        mine: sameEmail(master.personInCharge, email) || sameEmail(master.holidayCover, email),
+        jobBilled: master.shipmentIds.some((id) => ctx.jobs.get(id)?.invoicingStatus === INVOICED),
+        fromTrucking: false,
+      };
+      return [{ at: l.createdAt, item }];
     });
+    const onJobs = lines.flatMap((l) => {
+      const job = ctx.jobs.get(l.shipmentId);
+      if (!isExpectedJob(job)) return [];
+      const item: PayableExpectedItem = {
+        lineId: l.id,
+        shipmentId: l.shipmentId,
+        masterJobId: null,
+        jobNumber: job.jobNumber,
+        customer: job.customer,
+        category: l.category,
+        description: l.description,
+        vendor: l.vendor,
+        supplierCustomerId: l.supplierCustomerId ?? l.haulierId,
+        ...costOf(l),
+        jobStatus: job.status,
+        createdOn: businessDay(l.createdAt),
+        mine: sameEmail(job.personInCharge, email) || sameEmail(job.holidayCover, email),
+        jobBilled: job.invoicingStatus === INVOICED,
+        // A haulier cost from Trucking: its invoice is entered there (Owl Council 3, F1 · M6).
+        fromTrucking: !!l.sourceTruckingRef,
+      };
+      return [{ at: l.createdAt, item }];
+    });
+    return [...onJobs, ...onMasters].sort((a, b) => b.at.getTime() - a.at.getTime()).map((r) => r.item);
   }
 
   /** Trucking's haulier invoices (D17): shown with a Trucking mark, acted on in Trucking. */
@@ -520,13 +606,13 @@ class SupplierInvoiceService {
   /** One invoice with what happened to it. */
   async detail(actor: Actor, id: string): Promise<PayableDetailResponse> {
     const h = await this.header(actor, id);
-    const [[invoice], events, document] = await Promise.all([
+    const [{ rows, factsRead, claimsRead }, events, document] = await Promise.all([
       this.rows(actor, [h], businessDay(new Date()), await this.emailOrNothing(actor)),
       repo.events(actor.companyID, h.id),
       this.documentFile(h),
     ]);
     return {
-      invoice: invoice!,
+      invoice: rows[0]!,
       events: events.map((e) => ({
         id: e.id,
         action: e.action,
@@ -546,6 +632,8 @@ class SupplierInvoiceService {
         currency: l.realCurrency,
       })),
       canDecide: this.canDecide(actor),
+      factsRead,
+      claimsRead,
       documentFile: document.file,
       documentGone: document.gone,
     };
@@ -590,9 +678,10 @@ class SupplierInvoiceService {
     const [costLines, masterLines] = await Promise.all([repo.costLinesOf(actor.companyID, [h.id]), repo.masterLinesOf(actor.companyID, [h.id])]);
     const { problem, selfDecision } = approvalProblem({
       status: h.status,
-      missingAmount: await missingAmountOf(costLines, masterLines),
+      missingAmount: await missingAmountOf(h.kind, costLines, masterLines),
       // Linked: to a company the Customer Database still has.
       linked: !!supplierId && facts !== null,
+      supplierGone: !!supplierId && facts === null,
       facts,
       enteredByUserId: h.enteredByUserId,
       approverUserId: actor.userID,
@@ -618,7 +707,7 @@ class SupplierInvoiceService {
     assertMaxChars(reason, 1000, "The reason");
     this.requireManager(actor);
     const why = reason.trim();
-    if (why.length < MIN_REASON) throw APIError.invalidArgument("Say why it is refused: the supplier is told so");
+    if (why.length < MIN_REASON) throw APIError.invalidArgument("Say why it is refused: the reason is kept with the invoice");
     const h = await this.header(actor, id);
     this.assertVersion(h, version);
     if (h.status === "refused") throw APIError.failedPrecondition("This invoice is refused already");
@@ -661,7 +750,8 @@ class SupplierInvoiceService {
 
   /**
    * A manager notes the day it was paid (D11), once for the whole invoice, only once approved and with no claim
-   * open on it (D15). Its job lines say the same, so the job's Costs and the supplier's What we owe follow.
+   * open on it (D15) and its supplier's VAT checks good, asked again now (a supplier can become an unreliable VAT
+   * payer after the approval, and the company would be liable for its VAT; owner's decision, 23 Dec 2026). Its job lines say the same, so the job's Costs and the supplier's What we owe follow.
    */
   async markPaid(actor: Actor, id: string, version: number, day: string): Promise<PayableDetailResponse> {
     this.requireManager(actor);
@@ -670,14 +760,29 @@ class SupplierInvoiceService {
     const h = await this.header(actor, id);
     this.assertVersion(h, version);
     const [costLines, masterLines] = await Promise.all([repo.costLinesOf(actor.companyID, [h.id]), repo.masterLinesOf(actor.companyID, [h.id])]);
+    const supplierId = supplierIdOf(h);
+    let facts: SupplierFacts | null = null;
+    if (supplierId) {
+      try {
+        facts = (await factsOf([supplierId])).get(supplierId) ?? null;
+      } catch (err) {
+        log.warn(err, "supplier facts could not be read before a payment");
+        throw APIError.unavailable("The supplier's VAT checks could not be read just now: try again in a moment");
+      }
+    }
     let claims: PayableClaimFact[];
+    let shipmentIds: string[];
+    let earlier: Map<string, EarlierNumber[]>;
     try {
-      claims = await claimsFor(actor.companyID, [...new Set(costLines.map((l) => l.shipmentId))], [h.id]);
+      // A claim on a master job's invoice is raised on one of its shipments.
+      const masters = await mastersOf([...new Set(masterLines.map((l) => l.masterJobId))]);
+      shipmentIds = [...new Set([...costLines.map((l) => l.shipmentId), ...[...masters.values()].flatMap((m) => m.shipmentIds)])];
+      [claims, earlier] = await Promise.all([claimsFor(actor.companyID, shipmentIds, [h.id]), repo.earlierNumbers(actor.companyID, [h.id])]);
     } catch (err) {
       log.warn(err, "cost claims could not be read before a payment");
       throw APIError.unavailable("Whether a claim holds this invoice could not be read just now: try again in a moment");
     }
-    const open = holdsPayment(claimsOf({ id: h.id, numberKey: h.numberKey, shipmentIds: costLines.map((l) => l.shipmentId) }, claims));
+    const open = holdsPayment(claimsOf({ id: h.id, numberKey: h.numberKey, shipmentIds, earlierNumbers: earlier.get(h.id) }, claims));
     const problem = paymentProblem({
       status: h.status,
       paidOn: h.paidOn,
@@ -686,7 +791,8 @@ class SupplierInvoiceService {
       bookedOn: paidNotBefore(h),
       openClaim: open,
       // A line with no real cost: nothing to pay yet (User Council A1; any line, mock council M2).
-      missingAmount: await missingAmountOf(costLines, masterLines),
+      missingAmount: await missingAmountOf(h.kind, costLines, masterLines),
+      vatStop: vatStopOf(facts),
     });
     if (problem) throw APIError.failedPrecondition(problem);
     const by = await userEmailOf(actor.userID);
@@ -702,8 +808,12 @@ class SupplierInvoiceService {
     return this.detail(actor, id);
   }
 
-  /** A manager takes a payment back with a reason (noted by mistake): the lines are unpaid again. */
+  /**
+   * A manager takes a payment back with a reason (noted by mistake): the lines are unpaid again. An invoice no manager
+   * approved (taken as paid from its lines, from before Accounts Payable existed) waits for approval then.
+   */
   async takeBackPayment(actor: Actor, id: string, version: number, reason: string): Promise<PayableDetailResponse> {
+    assertMaxChars(reason, 1000, "The reason");
     this.requireManager(actor);
     const why = reason.trim();
     if (why.length < MIN_REASON) throw APIError.invalidArgument("Say why the payment is taken back");
@@ -711,12 +821,13 @@ class SupplierInvoiceService {
     this.assertVersion(h, version);
     if (!h.paidOn) throw APIError.failedPrecondition("This invoice is not marked paid");
     const paidOn = h.paidOn;
+    const neverApproved = h.status === "approved" && !h.decidedByUserId;
     const by = await userEmailOf(actor.userID);
     const row = await repo.decide(
       actor.companyID,
       h,
-      { paidOn: null, paidAt: null, paidByUserId: null, paidBy: "" },
-      { action: "payment_taken_back", fromStatus: h.status, toStatus: h.status, byUserId: actor.userID, by, reason: why, payload: { paidOn: h.paidOn } },
+      { paidOn: null, paidAt: null, paidByUserId: null, paidBy: "", ...(neverApproved ? NOT_DECIDED : {}) },
+      { action: "payment_taken_back", fromStatus: h.status, toStatus: neverApproved ? "booked" : h.status, byUserId: actor.userID, by, reason: why, payload: { paidOn: h.paidOn } },
       // Its lines as they were before it: a manager's payment unstamps what it stamped; one taken from the lines
       // (paid before Accounts Payable existed, no manager noted it) was theirs, so all of them.
       (tx) => repo.setLinesPaid(tx, actor.companyID, h.id, { takeBack: { paidOn, paidAt: h.paidAt, fromLines: !h.paidByUserId } }),
@@ -733,7 +844,11 @@ class SupplierInvoiceService {
     this.assertVersion(h, version);
     if (h.status !== "booked") throw APIError.failedPrecondition("Only an invoice waiting for approval is linked to its supplier");
     await assertSupplier(supplierCustomerId);
-    const name = (await factsOf([supplierCustomerId])).get(supplierCustomerId)?.companyName ?? "";
+    const supplier = (await factsOf([supplierCustomerId])).get(supplierCustomerId);
+    // As the list to pick from offers only approved ones.
+    if (supplier?.approvalStatus === "pending") throw APIError.failedPrecondition("This supplier waits for a manager's approval in the Customer Database: approve it there first");
+    if (supplier?.approvalStatus === "declined") throw APIError.failedPrecondition("This supplier was declined in the Customer Database: an invoice can't be linked to it");
+    const name = supplier?.companyName ?? "";
     const by = await userEmailOf(actor.userID);
     const row = await repo.linkSupplier(
       actor.companyID,
@@ -819,7 +934,25 @@ class SupplierInvoiceService {
     const h = await this.header(actor, id);
     const before = refusal(h);
     if (before) throw before;
-    const kept = await repo.setDocument(actor.companyID, h.id, { documentShipmentId: doc.shipmentId, documentAttachmentId: doc.attachmentId, documentName: doc.name.trim().slice(0, 300) });
+    let file: PayableDocumentFile | null;
+    try {
+      file = (await shipments._internalAttachmentLink({ shipmentId: doc.shipmentId, attachmentId: doc.attachmentId })).file;
+    } catch (err) {
+      log.warn(err, "a document could not be looked up before it was kept with a supplier invoice", { invoiceId: h.id });
+      throw APIError.unavailable("The document could not be looked up just now: try again in a moment");
+    }
+    if (!file) throw APIError.invalidArgument("This file is not among the shipment's documents");
+    const documentName = doc.name.trim().slice(0, 300);
+    // Another file in the place of one: its history says so.
+    const replaces = !!h.documentAttachmentId && h.documentAttachmentId.toLowerCase() !== doc.attachmentId.toLowerCase();
+    const kept = await repo.setDocument(
+      actor.companyID,
+      h.id,
+      { documentShipmentId: doc.shipmentId, documentAttachmentId: doc.attachmentId, documentName },
+      replaces
+        ? { action: "details_changed", fromStatus: h.status, toStatus: h.status, byUserId: actor.userID, by: await this.emailOrNothing(actor), payload: { document: { from: h.documentName, to: documentName } } }
+        : null,
+    );
     if (kept) return;
     const now = await repo.byId(actor.companyID, h.id);
     throw (now && refusal(now)) ?? notThere();
@@ -840,7 +973,7 @@ class SupplierInvoiceService {
     const seen = await repo.seenIds(actor.companyID, actor.userID, recent.map((h) => h.id));
     const unseen = recent.filter((h) => !seen.has(h.id));
     if (!unseen.length) return { toApprove, booked: [] };
-    const rows = await this.rows(actor, unseen, businessDay(new Date()), email);
+    const { rows } = await this.rows(actor, unseen, businessDay(new Date()), email);
     const createdAt = new Map(unseen.map((h) => [h.id, h.createdAt]));
     const booked = rows
       .filter((r) => r.mine)
@@ -850,7 +983,8 @@ class SupplierInvoiceService {
           supplier: r.supplier,
           invoiceNumber: r.invoiceNumber,
           jobs: r.jobs,
-          amounts: r.amounts,
+          // What is owed, as the page shows it, not only what the jobs are billed.
+          amounts: r.payable,
           aboveEstimate: r.aboveEstimate,
           jobBilled: r.jobBilled,
           bookedAt: createdAt.get(r.id)!.toISOString(),
@@ -868,7 +1002,10 @@ class SupplierInvoiceService {
   /**
    * Before a line of an invoice changes or goes: a paid invoice's lines stay as paid; Paid itself is noted on
    * Accounts Payable for the whole invoice (D11); a change of what an approved invoice bills sends it back to be
-   * approved again - before the write, so a write that then fails leaves it waiting, never approved unseen.
+   * approved again - before the write, so a write that then fails leaves it waiting, never approved unseen. One still
+   * waiting for approval goes up a version, so a manager who has it open looks again before approving.
+   * A payment is noted on Accounts Payable only, so on a line with no invoice yet it is refused too: the invoice made
+   * for it later would be approved and paid by no manager.
    * `creditNote`: the new line is a credit note's, which is a record of its own beside the invoice of its number.
    * `checkOnly`: only refuses what would be refused and takes no approval back, for several lines written together.
    */
@@ -879,7 +1016,12 @@ class SupplierInvoiceService {
     opts: { keepDecided?: boolean; creditNote?: boolean; checkOnly?: boolean } = {},
   ): Promise<void> {
     if (line.supplierInvoiceId) await this.beforeLeaving(actor, line as { supplierInvoiceId: string } & Record<string, unknown>, changes, opts);
-    if (changes !== "delete") await this.beforeJoining(actor, line, changes, opts);
+    if (changes === "delete") return;
+    // Undo of a deleted line brings it back as it was, a payment noted long ago with it.
+    if (changes.paidOn && !changes.deletedAt && changes.paidOn !== (line.paidOn ?? null)) {
+      throw APIError.failedPrecondition("A payment is noted for the whole invoice on Finance → Accounts Payable: type the supplier's invoice number on the line first");
+    }
+    await this.beforeJoining(actor, line, changes, opts);
   }
 
   /**
@@ -891,7 +1033,7 @@ class SupplierInvoiceService {
     actor: Pick<Actor, "userID" | "companyID">,
     line: { supplierInvoiceId: string } & Record<string, unknown>,
     changes: Record<string, unknown> | "delete",
-    opts: { keepDecided?: boolean; checkOnly?: boolean } = {},
+    opts: { keepDecided?: boolean; creditNote?: boolean; checkOnly?: boolean } = {},
   ) {
     if (changes !== "delete" && changes.paidOn !== undefined && (changes.paidOn ?? null) !== (line.paidOn ?? null)) {
       throw APIError.failedPrecondition("This line is on a supplier invoice: its payment is noted for the whole invoice on Finance → Accounts Payable");
@@ -900,15 +1042,70 @@ class SupplierInvoiceService {
     // Unticking Received takes a payment back with it: not on a paid invoice either.
     const unreceived = changes !== "delete" && changes.received === false && line.received === true;
     if (!changed.length && !unreceived) return;
-    const h = await repo.byId(actor.companyID, line.supplierInvoiceId);
+    let h = await repo.byId(actor.companyID, line.supplierInvoiceId);
+    // An invoice a manager approved does not vanish with its last line - deleted, given another number, or gone to
+    // another invoice of its new supplier - nor once a change of a line undid the approval, until a manager has
+    // decided again (owner's decision, 23 Dec 2026).
+    const lineId = (line as { id?: string }).id ?? null;
+    const lastLeaves = async (): Promise<boolean> => {
+      const leaves =
+        changes === "delete" ||
+        (changes.invoiceNumber !== undefined && invoiceNumberKey(String(changes.invoiceNumber ?? "")) !== invoiceNumberKey(String(line.invoiceNumber ?? ""))) ||
+        (changed.some((k) => SUPPLIER_FIELDS.has(k)) && !!(await this.invoiceItJoins(actor.companyID, line, changes, opts)));
+      return leaves && !!lineId && !(await repo.otherLines(actor.companyID, line.supplierInvoiceId, lineId));
+    };
+    if (h?.status === "booked" && !h.paidOn && changed.length && (await repo.approvalUndone(actor.companyID, h.id)) && (await lastLeaves())) {
+      throw APIError.failedPrecondition(
+        `This is the only cost line of supplier invoice ${h.invoiceNumber}, which a manager approved before a line of it changed: a manager refuses the invoice on Finance → Accounts Payable first, or approves it again and takes the approval back`,
+      );
+    }
+    if (h?.status === "booked" && !h.paidOn && changed.length && !opts.checkOnly) {
+      if (await repo.touchBooked(actor.companyID, h.id)) return;
+      // Decided meanwhile: as it is now.
+      h = await repo.byId(actor.companyID, h.id);
+    }
     if (!h || h.status === "refused") return;
     if (h.paidOn) {
       throw APIError.failedPrecondition(`Supplier invoice ${h.invoiceNumber} is marked paid (${h.paidOn}): its lines stay as paid. Take the payment back on Finance → Accounts Payable first`);
     }
     if (h.status !== "approved" || !changed.length) return;
     if (opts.keepDecided) throw APIError.failedPrecondition(BILLED_LATE_DECIDED);
+    if (await lastLeaves()) {
+      throw APIError.failedPrecondition(
+        `This is the only cost line of supplier invoice ${h.invoiceNumber}, which a manager approved: a manager takes the approval back or refuses the invoice on Finance → Accounts Payable first`,
+      );
+    }
     if (opts.checkOnly) return;
-    await this.backToBooked(actor, h, { line: (line as { id?: string }).id ?? null, changed });
+    await this.backToBooked(actor, h, { line: lineId, changed });
+  }
+
+  /** The live invoice, other than its own, a new or changed line comes to, as the sync matches it; null when it stays or comes to none yet. */
+  private async invoiceItJoins(companyId: string, line: { supplierInvoiceId: string | null } & Record<string, unknown>, changes: Record<string, unknown>, opts: { creditNote?: boolean } = {}): Promise<string | null> {
+    const next = { ...line, ...changes } as Record<string, unknown>;
+    const numberKey = invoiceNumberKey(String(next.invoiceNumber ?? ""));
+    if (!numberKey) return null;
+    const isCost = "shipmentId" in next;
+    const supplierOf = (l: Record<string, unknown>): SupplierOfLine => ({
+      supplierCustomerId: isCost ? ((l.supplierCustomerId as string | null) ?? null) : null,
+      haulierId: isCost ? ((l.haulierId as string | null) ?? null) : null,
+      vendor: String(l.vendor ?? ""),
+      ownerId: (next[isCost ? "shipmentId" : "masterJobId"] as string | null | undefined) ?? null,
+    });
+    const [was, will] = [supplierOf(line), supplierOf(next)];
+    const sameSupplier = supplierKeyOf(was) === supplierKeyOf(will) && (!supplierKeyOf(will).startsWith("n:") || !otherLegalForm(was.vendor, will.vendor));
+    const sameNumber = invoiceNumberKey(String(line.invoiceNumber ?? "")) === numberKey;
+    // A line keeps its invoice while its number (and, on a job, its supplier) stay: nothing joins anything then.
+    if (line.supplierInvoiceId && sameNumber && (!isCost || sameSupplier)) return null;
+    // A master job's line joins the linked invoice its siblings are on first, as the sync matches it.
+    const masterJobId = !isCost && typeof next.masterJobId === "string" ? next.masterJobId : "";
+    const idOfKind = async (kind: "invoice" | "credit_note") =>
+      (masterJobId ? await repo.idOfMasterSibling(companyId, masterJobId, String(next.vendor ?? ""), numberKey, kind) : null) ??
+      (await repo.idOf(companyId, will, numberKey, kind));
+    // As the sync matches it (lib/supplierInvoices joinsCreditNote): a credit note's row, or a minus, comes to the
+    // credit note of the number - a minus with none, or posted from an invoice's lines, is a line of the invoice.
+    const creditRow = opts.creditNote === true || isCreditNoteRow({ postedFromLines: next.postedFromLines === true, realAmount: (next.realAmount as string | null) ?? null, description: String(next.description ?? "") });
+    const id = creditRow ? await idOfKind("credit_note") : ((Number(next.realAmount ?? 0) < 0 && next.postedFromLines !== true ? await idOfKind("credit_note") : null) ?? (await idOfKind("invoice")));
+    return id && id !== line.supplierInvoiceId ? id : null;
   }
 
   /**
@@ -916,25 +1113,8 @@ class SupplierInvoiceService {
    * paid), an approved one is approved again before the line joins it (D8, D11).
    */
   private async beforeJoining(actor: Pick<Actor, "userID" | "companyID">, line: { supplierInvoiceId: string | null } & Record<string, unknown>, changes: Record<string, unknown>, opts: { creditNote?: boolean; checkOnly?: boolean } = {}) {
-    const next = { ...line, ...changes } as Record<string, unknown>;
-    const numberKey = invoiceNumberKey(String(next.invoiceNumber ?? ""));
-    if (!numberKey) return;
-    const isCost = "shipmentId" in next;
-    const keyOf = (l: Record<string, unknown>) =>
-      supplierKeyOf({ supplierCustomerId: isCost ? ((l.supplierCustomerId as string | null) ?? null) : null, haulierId: isCost ? ((l.haulierId as string | null) ?? null) : null, vendor: String(l.vendor ?? "") });
-    const sameNumber = invoiceNumberKey(String(line.invoiceNumber ?? "")) === numberKey;
-    // A line keeps its invoice while its number (and, on a job, its supplier) stay: nothing joins anything then.
-    if (line.supplierInvoiceId && sameNumber && (!isCost || keyOf(line) === keyOf(next))) return;
-    // A master job's line joins the linked invoice its siblings are on first, as the sync matches it.
-    const masterJobId = !isCost && typeof next.masterJobId === "string" ? next.masterJobId : "";
-    const idOfKind = async (kind: "invoice" | "credit_note") =>
-      (masterJobId ? await repo.idOfMasterSibling(actor.companyID, masterJobId, String(next.vendor ?? ""), numberKey, kind) : null) ??
-      (await repo.idOf(actor.companyID, keyOf(next), numberKey, kind));
-    // As the sync matches it (lib/supplierInvoices joinsCreditNote): a credit note's row, or a minus, comes to the
-    // credit note of the number - a minus with none, or posted from an invoice's lines, is a line of the invoice.
-    const creditRow = opts.creditNote === true || isCreditNoteRow({ postedFromLines: next.postedFromLines === true, realAmount: (next.realAmount as string | null) ?? null, description: String(next.description ?? "") });
-    const id = creditRow ? await idOfKind("credit_note") : ((Number(next.realAmount ?? 0) < 0 && next.postedFromLines !== true ? await idOfKind("credit_note") : null) ?? (await idOfKind("invoice")));
-    if (!id || id === line.supplierInvoiceId) return;
+    const id = await this.invoiceItJoins(actor.companyID, line, changes, opts);
+    if (!id) return;
     const h = await repo.byId(actor.companyID, id);
     if (!h || h.status === "refused") return;
     if (h.paidOn) {
@@ -958,6 +1138,13 @@ class SupplierInvoiceService {
   async paidInvoicesOfShipment(companyId: string, shipmentId: string): Promise<string[]> {
     if (!isUuid(shipmentId)) return [];
     return (await this.invoicesOfShipment(companyId, shipmentId)).filter((h) => !!h.paidOn).map((h) => h.invoiceNumber);
+  }
+
+  /** The approved supplier invoice (paid ones too) whose document is this attachment, or null: the job keeps its file. */
+  async approvedInvoiceOfDocument(companyId: string, attachmentId: string): Promise<{ invoiceNumber: string; paid: boolean } | null> {
+    if (!isUuid(attachmentId)) return null;
+    const row = await repo.approvedWithDocument(companyId, attachmentId);
+    return row ? { invoiceNumber: row.invoiceNumber, paid: !!row.paidOn } : null;
   }
 
   /** How many supplier invoices of this company are still to be approved or paid: it is not deleted from the Customer Database while one is. */
@@ -1019,7 +1206,13 @@ class SupplierInvoiceService {
       } catch {
         email = "";
       }
-      const { touched, gained } = await repo.sync(actor.companyID, scope, { source, userId: actor.userID || null, userEmail: email });
+      const { touched, gained } = await repo.sync(actor.companyID, scope, {
+        source,
+        userId: actor.userID || null,
+        userEmail: email,
+        // Nobody's write on a job: its lines went with it (beforeShipmentRetired).
+        ...(!actor.userID && "shipmentIds" in scope ? { jobDeleted: true } : {}),
+      });
       for (const id of gained) {
         const h = await repo.byId(actor.companyID, id);
         if (h && h.status === "approved" && !h.paidOn) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amountsText, sumAmounts } from "./amounts";
+import { amountSearchText, amountsText, sumAmounts } from "./amounts";
 
 describe("amounts per currency", () => {
   it("writes amounts per currency, never one total", () => {
@@ -12,5 +12,10 @@ describe("amounts per currency", () => {
       { currency: "USD", amount: 5 },
       { currency: "EUR", amount: 0.3 },
     ]);
+  });
+
+  it("gives a column filter every way an amount is typed", () => {
+    const text = amountSearchText("−1,234,500.50 CZK · 300 EUR");
+    for (const t of ["−1,234,500.50", "-1,234,500.50", "-1234500.50", "1 234 500.50", "300 EUR"]) expect(text).toContain(t);
   });
 });

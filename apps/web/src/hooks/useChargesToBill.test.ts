@@ -3,7 +3,7 @@ import { chargeRowState, chargesCardState, chargesSummary, chargeToAdd, isSetAsi
 
 describe("warehouse charges to bill", () => {
   it("counts what is still to add to the job's Selling", () => {
-    const charge = (accepted: boolean) => ({ accepted: accepted ? { sellingId: "s", qty: 1, unitPrice: 1, amount: 1, currency: "CZK", addedAt: "" } : null }) as PositionCharges["charges"][number];
+    const charge = (accepted: boolean) => ({ accepted: accepted ? { sellingId: "s", qty: 1, unitPrice: 1, amount: 1, currency: "CZK", addedAt: "", invoiced: false } : null }) as PositionCharges["charges"][number];
     const positions = [
       { movementId: "a", ref: "WCZ1", left: false, charges: [charge(true), charge(false)] },
       { movementId: "b", ref: "WCZ2", left: true, charges: [charge(false)] },
@@ -14,7 +14,7 @@ describe("warehouse charges to bill", () => {
 
   // Test Council S4-05: the card proposed what the job's Selling already held and could only add it.
   const row = (over: Partial<PositionCharges["charges"][number]> = {}) => ({ accepted: null, dismissed: null, sameCode: [], ...over }) as PositionCharges["charges"][number];
-  const onSelling = { sellingId: "s", qty: 1, unitPrice: 1, amount: 1, currency: "CZK", addedAt: "" };
+  const onSelling = { sellingId: "s", qty: 1, unitPrice: 1, amount: 1, currency: "CZK", addedAt: "", invoiced: false };
   const sameCode = [{ sellingId: "q", description: "CFS deconsolidation", amount: 1850, currency: "CZK" }];
   const dismissed = { how: "billed", reason: "on the quote's line", by: "Jana", at: "" };
 
@@ -31,6 +31,8 @@ describe("warehouse charges to bill", () => {
     expect(chargesSummary(of(row(), row({ dismissed })))).toBe("1 to add");
     expect(chargesSummary(of(row({ accepted: onSelling })))).toBe("all on the job’s Selling");
     expect(chargesSummary(of(row({ accepted: onSelling }), row({ sameCode })))).toBe("nothing left to add");
+    // Fault 95: storage that grew after its invoice is said, not "all on the job's Selling".
+    expect(chargesSummary(of(row({ accepted: { ...onSelling, invoiced: true }, moreDaysToAdd: 2 })))).toBe("1 grew since the invoice");
   });
 });
 
@@ -53,7 +55,7 @@ describe("how the charges card shows", () => {
 
 // Review of system-26: the server measures the difference against the days not set aside (withAccepted).
 describe("what the tariff says an accepted charge comes to now", () => {
-  const line = (amount: number) => ({ sellingId: "s", qty: 6, unitPrice: 100, amount, currency: "CZK", addedAt: "" });
+  const line = (amount: number) => ({ sellingId: "s", qty: 6, unitPrice: 100, amount, currency: "CZK", addedAt: "", invoiced: false });
   it("is the line plus the difference, not the whole storage", () => {
     // 4 days set aside, 6 billed at 100 (600 CZK); the storage grew to 12 days: 8 × 100 = 800, the whole storage 1,200.
     expect(tariffNowCzk({ accepted: line(600), differsByCzk: 200 })).toBe(800);
@@ -83,7 +85,7 @@ describe("the choices of Not to add", () => {
 // A line on the job's Selling whose work was taken back since (a tally or a gate-out voided): nothing proposes it,
 // and it still bills (the server's withdrawnCharge).
 describe("a withdrawn charge", () => {
-  const line = { sellingId: "s", qty: 1, unitPrice: 1850, amount: 1850, currency: "CZK", addedAt: "" };
+  const line = { sellingId: "s", qty: 1, unitPrice: 1850, amount: 1850, currency: "CZK", addedAt: "", invoiced: false };
   const row = (over: Partial<PositionCharges["charges"][number]> = {}) => ({ accepted: null, dismissed: null, sameCode: [], withdrawn: false, ...over }) as PositionCharges["charges"][number];
   const withdrawn = row({ accepted: line, withdrawn: true });
 

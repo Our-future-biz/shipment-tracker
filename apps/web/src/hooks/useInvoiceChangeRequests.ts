@@ -55,7 +55,7 @@ export const useInvoiceChangeRequests = () => {
   });
   const requests = query.data ?? [];
   const decide = useMutation({
-    mutationFn: ({ id, ...answer }: { id: string; decision: "approve" | "reject"; comment?: string }) => api.invoicing.invoiceChangeRequestDecide(id, answer),
+    mutationFn: ({ id, ...answer }: { id: string; decision: "approve" | "reject"; comment?: string; paidSeen?: number }) => api.invoicing.invoiceChangeRequestDecide(id, answer),
     // Refused too (expired at midnight, the invoice changed since): the request and the invoice are read again.
     onSettled: (data, _error, { id }) => refreshAfterAnswer(queryClient, data?.request ?? requests.find((r) => r.id === id)),
   });

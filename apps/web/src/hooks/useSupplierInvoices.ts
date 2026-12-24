@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, isNotFound } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api";
+import { staleSince } from "@/lib/staleSince";
 import { supplierInvoiceKeys } from "./supplierInvoiceKeys";
 import { invoicingKey, invoicingKeys } from "./useInvoicing";
 import { invalidateInvoicingDerived } from "./useInvoiceQueue";
@@ -27,6 +28,9 @@ export const useSupplierInvoices = () => {
     isFetching: query.isFetching,
     // A failed load must not read as "nothing to pay".
     isError: query.isError && !query.data,
+    // …and one that could not be refreshed must not read as the state of now.
+    staleSince: staleSince(query),
+    refetch: query.refetch,
   };
 };
 
@@ -36,6 +40,8 @@ export const useSupplierInvoice = (id: string | null) =>
     queryKey: supplierInvoiceKeys.detail(id ?? ""),
     queryFn: () => api.invoicing.supplierInvoiceGet(id!),
     enabled: !!id,
+    // Decided from the open drawer: read again as the list is, so an amount changed on the job shows there too.
+    refetchInterval: 60_000,
     // "Not there" is an answer (a link to an invoice of another company, or a wrong id).
     retry: (failures, err) => !isNotFound(err) && failures < 1,
   });

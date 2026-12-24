@@ -6,6 +6,7 @@ import { formatAmount, round2 } from "@/lib/money";
 import type { Amounts } from "@/lib/amounts";
 import type { CheckDef } from "@/lib/tableModel";
 import { formatDate } from "@/lib/date";
+import { statusLabel } from "@/lib/shipmentStatus";
 import { INVOICE_STATUS_CHIP } from "@/app/trucking/_lib/haulierInvoices";
 // A haulier invoice opens in Trucking, where approving and paying it stay (D17).
 export { haulierInvoiceHref } from "@/app/trucking/_lib/haulierInvoices";
@@ -29,6 +30,13 @@ export type HaulierBlockStatus = interfaces.PayablesResponse["haulier"]["status"
 /** Trucking's haulier invoices and its rows in Expected could not be read just now: left out of the lists, said on every tab. */
 export const HAULIER_UNAVAILABLE =
   "Trucking's haulier invoices could not be read just now, and its haulier rows in Expected may be left out too: they are missing from these lists. Open the page again in a moment.";
+
+/** What the page leaves out when the suppliers' data or the claims could not be read: never as if there were none. */
+export function unreadText(factsRead: boolean, claimsRead: boolean): string {
+  const facts = "The suppliers' data could not be read just now: due days from payment terms, what is overdue by them and the warnings about the supplier are missing.";
+  const claims = "The cost claims could not be read just now: an invoice whose payment a claim holds is not marked.";
+  return [!factsRead && facts, !claimsRead && claims].filter(Boolean).join(" ");
+}
 
 /** What the line under the list says of Trucking's haulier invoices, by what the server could read of them. */
 export function haulierBlockHint(status: HaulierBlockStatus): string {
@@ -72,7 +80,8 @@ export const isPayableTab = (v: string | null): v is PayableTab => PAYABLE_TABS.
 /**
  * Whether a row belongs in a tab, as the server counts them (services/supplierInvoice payables). To pay: approved,
  * not paid, an invoice (a credit note is not paid out). Overdue: past its due day (the server gives 0 once paid or
- * refused). Haulier invoices only in All, To pay, Overdue and Paid: approval, refusal and claims stay in Trucking (D17).
+ * refused). Claimed: an open claim holding a payment still to come, so neither a paid nor a refused one (their mark
+ * stays). Haulier invoices only in All, To pay, Overdue and Paid: approval, refusal and claims stay in Trucking (D17).
  */
 export function inTab(row: PayableRow, tab: PayableTab): boolean {
   if (tab === "all") return true;
@@ -96,7 +105,7 @@ export function inTab(row: PayableRow, tab: PayableTab): boolean {
     case "refused":
       return i.status === "refused";
     case "claimed":
-      return i.claimed;
+      return i.claimed && i.status !== "refused" && !i.paidOn;
     case "paid":
       return !!i.paidOn;
     default:
@@ -109,6 +118,15 @@ export function tabCount(tab: PayableTab, counts: interfaces.PayableCounts, haul
   const own = counts[PAYABLE_TABS.find((t) => t.key === tab)!.count];
   if (tab === "expected") return own;
   return own + hauliers.filter((h) => inTab(haulierRow(h), tab)).length;
+}
+
+/** "1 estimate", "1,000 estimates". */
+export const counted = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+
+/** Under Due this week: its figure is the supplier invoices' alone, so Trucking's to pay by then are said apart. */
+export function dueWeekHint(data: Pick<interfaces.PayablesResponse, "dueThisWeekTrucking" | "haulier">): string {
+  if (data.haulier.status !== "included") return "due in the next 7 days · Trucking's not read";
+  return `due in the next 7 days${data.dueThisWeekTrucking > 0 ? ` · + ${data.dueThisWeekTrucking} from Trucking` : ""}`;
 }
 
 /**
@@ -164,14 +182,29 @@ export function haulierChip(h: Pick<PayableHaulier, "status" | "paidOn"> & Parti
  */
 export const claimedOff = (h: Pick<PayableHaulier, "status" | "claimed">): number => (h.status === "APPROVED" && h.claimed > 0 ? h.claimed : 0);
 
+/**
+ * What a haulier invoice is marked with, the same in the table, the Marks filter and the export: Trucking's "do not pay
+ * yet" (approved, but the VAT register says not to pay it today; Owl Council 3, D14 (a), H1), overdue, and claims taken off.
+ */
+export function haulierMarks(h: PayableHaulier): (Chip & { key: string })[] {
+  const out: (Chip & { key: string })[] = [];
+  if (h.payReasons?.length) out.push({ key: "do_not_pay", label: "Do not pay yet", tone: "red", tip: h.payReasons.join(" · ") });
+  if (h.daysOverdue > 0) out.push({ key: "overdue", label: overdueLabel(h.daysOverdue), tone: "red", tip: `Due on ${formatDate(h.dueDate)} and not paid` });
+  const off = claimedOff(h);
+  if (off > 0) out.push({ key: "claimed", label: `Claimed ${formatAmount(off, h.currency)}`, tone: "amber", tip: "Claims the haulier accepted, taken off what its invoice was checked against" });
+  return out;
+}
+
+const overdueLabel = (days: number) => `${days} ${days === 1 ? "day" : "days"} overdue`;
+
 /** The warning marks from the Customer Database and the other invoices, in plain words (D14). */
 export const MARK_CHIPS: Record<PayableMark, Chip> = {
   not_linked: { label: "Not linked", tone: "amber", tip: "The supplier is only typed: link it to a company of the Customer Database before it is approved" },
-  vat_unreliable: { label: "Unreliable VAT payer", tone: "red", tip: "The VAT register lists the supplier as an unreliable payer: a Czech VAT payer's invoice can't be approved" },
+  vat_unreliable: { label: "Unreliable VAT payer", tone: "red", tip: "The VAT register lists the supplier as an unreliable payer: check it before paying" },
   account_not_published: {
     label: "Account not published",
     tone: "red",
-    tip: "The supplier's bank account is not published in the VAT register: a Czech VAT payer's invoice can't be approved",
+    tip: "The supplier's bank account is not published in the VAT register: check it before paying",
   },
   bank_changed: { label: "Bank account changed", tone: "amber", tip: "The supplier's bank account changed in the last 30 days: check it before paying" },
   supplier_pending: { label: "Supplier not approved yet", tone: "amber", tip: "The supplier waits for a manager's approval in the Customer Database" },
@@ -188,14 +221,35 @@ export const MARK_CHIPS: Record<PayableMark, Chip> = {
     tone: "amber",
     tip: "Its lines bill the jobs more than the invoice's total without VAT: maybe two invoices of the same number, or a line entered twice. Check the total in Edit details… before it is approved or paid",
   },
+  same_invoice_typed: {
+    label: "Booked twice?",
+    tone: "amber",
+    tip: "The same supplier's invoice of this number is here once linked and once under a typed name: link the typed one to the supplier, and the two become one",
+  },
+  due_before_issue: { label: "Due before issue", tone: "amber", tip: "The due day is before the issue day: check the dates in Edit details…" },
+  issue_in_future: { label: "Issued in the future", tone: "amber", tip: "The issue day is after today: check it in Edit details…" },
+  totals_differ: { label: "Totals do not add up", tone: "amber", tip: "The total without VAT and the VAT do not come to the total with VAT: check them in Edit details…" },
+  credit_adds_cost: { label: "Credit note adds cost", tone: "red", tip: "A credit note lowers the cost, but its lines add to it: type the real cost on the jobs with a minus" },
 };
+
+/** What an open claim means for the invoice as it stands: nothing is held on one already paid or refused. */
+function claimedTip(i: Pick<PayableInvoice, "status" | "paidOn">): string {
+  if (i.status === "refused") return "An open cost claim disputes it, though it was refused and nothing is paid on it: close the claim";
+  if (i.paidOn) return "An open cost claim disputes it, though it is paid already: ask the supplier for a credit note, or close the claim";
+  return "An open cost claim disputes it: its payment is held until the claim is settled or withdrawn";
+}
 
 /** Every mark a row shows: the server's codes, then what the invoice itself says (overdue, claimed, above estimate…). */
 export function rowMarks(i: PayableInvoice): (Chip & { key: string })[] {
   const out: (Chip & { key: string })[] = [];
-  if (i.daysOverdue > 0) out.push({ key: "overdue", label: `${i.daysOverdue} ${i.daysOverdue === 1 ? "day" : "days"} overdue`, tone: "red", tip: `Due on ${formatDate(i.due)} and not paid` });
-  if (i.claimed) out.push({ key: "claimed", label: "Claimed", tone: "red", tip: "An open cost claim disputes it: its payment is held until the claim is settled or withdrawn" });
-  for (const m of i.marks) out.push({ key: m, ...(MARK_CHIPS[m] ?? { label: m, tone: "slate", tip: "" }) });
+  if (i.daysOverdue > 0) out.push({ key: "overdue", label: overdueLabel(i.daysOverdue), tone: "red", tip: `Due on ${formatDate(i.due)} and not paid` });
+  if (i.claimed) out.push({ key: "claimed", label: "Claimed", tone: "red", tip: claimedTip(i) });
+  for (const m of i.marks) {
+    const chip = MARK_CHIPS[m] ?? { label: m, tone: "slate" as const, tip: "" };
+    // The VAT checks stop a Czech VAT payer's invoice only (the server's reason); any other supplier's mark is a warning.
+    if (m === "vat_unreliable" || m === "account_not_published") out.push({ key: m, ...chip, ...(i.vatStop ? { tip: i.vatStop } : { tone: "amber" }) });
+    else out.push({ key: m, ...chip });
+  }
   if (i.aboveEstimate) out.push({ key: "above", label: "Above estimate", tone: "amber", tip: "A line bills more than its job estimated" });
   if (i.jobBilled) out.push({ key: "billed", label: "Job billed", tone: "slate", tip: "One of its jobs is invoiced to the customer already: a late cost changes the job's profit" });
   if (i.selfDecision) out.push({ key: "self", label: "Self-approval", tone: "slate", tip: "Approved by the manager who entered it: no other manager could" });
@@ -223,7 +277,7 @@ export const supplierKeyOf = (row: PayableRow): string =>
 
 export const supplierNameOf = (row: PayableRow): string => (row.source === "haulier" ? row.haulier.haulierName : row.invoice.supplier);
 
-/** The suppliers to pick from, by name. */
+/** The suppliers to pick from, by name. One picked from the Customer Database and one only typed under the same name are told apart. */
 export function supplierOptions(rows: readonly PayableRow[], expected: readonly PayableExpected[] = []): { value: string; label: string }[] {
   const by = new Map<string, string>();
   for (const r of rows) if (!by.has(supplierKeyOf(r))) by.set(supplierKeyOf(r), supplierNameOf(r) || "—");
@@ -231,7 +285,11 @@ export function supplierOptions(rows: readonly PayableRow[], expected: readonly 
     const key = expectedSupplierKey(e);
     if (key && !by.has(key)) by.set(key, e.vendor || "—");
   }
-  return [...by.entries()].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+  const options = [...by.entries()].map(([value, label]) => ({ value, label }));
+  const linked = new Set(options.filter((o) => o.value.startsWith("c:")).map((o) => fold(o.label.trim())));
+  return options
+    .map((o) => (o.value.startsWith("n:") && linked.has(fold(o.label.trim())) ? { ...o, label: `${o.label} (not linked)` } : o))
+    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 const expectedSupplierKey = (e: PayableExpected): string => (e.supplierCustomerId ? `c:${e.supplierCustomerId}` : e.vendor.trim() ? `n:${fold(e.vendor.trim())}` : "");
@@ -270,9 +328,9 @@ export function expectedMatches(e: PayableExpected, f: PayableFilters): boolean 
 /** One of its lines bills another figure than its job estimated: a difference the server could work out, not 0. */
 export const differsFromEstimate = (i: Pick<PayableInvoice, "lines">): boolean => i.lines.some((l) => l.difference !== null && round2(l.difference) !== 0);
 
-/** None of its jobs is invoiced to the customer yet, so the cost can still go on the customer's invoice. A refused
+/** None of its jobs is invoiced to the customer yet, in full or in part, so the cost can still go on the customer's invoice. A refused
  * invoice is off the jobs (D12): it arrived on none. */
-export const arrivedOnUnbilledJob = (i: Pick<PayableInvoice, "jobBilled" | "status">): boolean => !i.jobBilled && i.status !== "refused";
+export const arrivedOnUnbilledJob = (i: Pick<PayableInvoice, "jobBilled" | "jobPartlyBilled" | "status">): boolean => !i.jobBilled && !i.jobPartlyBilled && i.status !== "refused";
 
 export type InvoiceCheck = "differs" | "unbilled_job" | "after_billing";
 export type ExpectedCheck = "job_billed";
@@ -334,7 +392,8 @@ const NO_AMOUNT = "This invoice has no amount yet: fill in the real cost on its 
 export const hasNoAmount = (i: Pick<PayableInvoice, "amounts">): boolean => i.amounts.length === 0;
 
 /** Under the amount to pay: whether it is the invoice's total with VAT, or only what its lines bill, and why. */
-export function payableHint(i: Pick<PayableInvoice, "payable" | "totalNet" | "vatAmount" | "totalGross">): string {
+export function payableHint(i: Pick<PayableInvoice, "payable" | "totalNet" | "vatAmount" | "totalGross" | "status">): string {
+  if (i.status === "refused") return "Refused: nothing is paid on it";
   if (!i.payable.length) return "No amount yet";
   if (i.payable.every((a) => a.withVat)) return "The invoice's total with VAT";
   if (i.payable.some((a) => a.withVat)) return "With VAT where the invoice's total is known";
@@ -345,7 +404,7 @@ export function payableHint(i: Pick<PayableInvoice, "payable" | "totalNet" | "va
 // ── The totals of "Edit details…" or the reading (User Council, Anything new 2) ──
 
 /** Where the invoice's own totals come from: typed in "Edit details…", read from the document, both, or nowhere. */
-export type TotalsSource = "typed" | "read" | "read_then_typed" | "none";
+export type TotalsSource = "typed" | "read" | "read_then_typed" | "merged" | "none";
 
 const TOTAL_KEYS = ["totalNet", "vatAmount", "totalGross"];
 
@@ -355,25 +414,39 @@ const TOTAL_KEYS = ["totalNet", "vatAmount", "totalGross"];
  */
 export function totalsSource(i: Pick<PayableInvoice, "totalNet" | "vatAmount" | "totalGross" | "source" | "document">, events: readonly Pick<interfaces.PayableEventItem, "action" | "payload">[]): TotalsSource {
   if (i.totalNet === null && i.vatAmount === null && i.totalGross === null) return "none";
-  const typed = events.some((e) => e.action === "details_changed" && TOTAL_KEYS.some((k) => k in (e.payload ?? {})));
+  const totalsIn = events.filter((e) => e.action === "details_changed" && TOTAL_KEYS.some((k) => k in (e.payload ?? {})));
+  // Taken over with another record's lines: typed or read there, which is not known here.
+  const typed = totalsIn.some((e) => !("mergedFrom" in e.payload));
+  if (!typed && totalsIn.length) return "merged";
   const read = i.source === "reading" || !!i.document;
-  return typed ? (read ? "read_then_typed" : "typed") : "read";
+  // Nothing was ever read onto it: typed, also when the change itself is not in its history (two invoices joined).
+  return read ? (typed ? "read_then_typed" : "read") : "typed";
 }
 
 export const TOTALS_SOURCE_LABELS: Record<TotalsSource, string> = {
   typed: "Typed by hand (Edit details…)",
   read: "As read from the document",
   read_then_typed: "Read from the document, changed by hand (Edit details…)",
+  merged: "Taken over from the invoice joined to this one",
   none: "",
 };
 
 /**
+ * When the invoice's own currency is on none of its lines while a total of it is known: the two can't be compared as
+ * figures, so both are said. Null when they share a currency, or nothing is owed (refused).
+ */
+export function currencyMismatch(i: Pick<PayableInvoice, "totalNet" | "totalGross" | "currency" | "amounts" | "status">): { currency: string; lines: Amounts } | null {
+  if (i.status === "refused" || (i.totalNet === null && i.totalGross === null) || !i.currency || !i.amounts.length) return null;
+  return i.amounts.some((a) => a.currency === i.currency) ? null : { currency: i.currency, lines: i.amounts };
+}
+
+/**
  * When the invoice's total without VAT is not what its job lines bill: both figures, for a plain warning; null when
- * they agree or no total is given. A credit note's total may be written without its minus. Never for a refused
+ * they agree, no total is given, or the lines are in another currency (currencyMismatch). A credit note's total may be written without its minus. Never for a refused
  * invoice: its lines were taken off the jobs and nothing is owed on it, so there is nothing to put right.
  */
-export function totalVsLines(i: Pick<PayableInvoice, "totalNet" | "currency" | "amounts" | "kind" | "status">): { total: number; currency: string; lines: Amounts } | null {
-  if (i.status === "refused" || i.totalNet === null) return null;
+export function totalVsLines(i: Pick<PayableInvoice, "totalNet" | "totalGross" | "currency" | "amounts" | "kind" | "status">): { total: number; currency: string; lines: Amounts } | null {
+  if (i.status === "refused" || i.totalNet === null || currencyMismatch(i)) return null;
   const total = Number(i.totalNet);
   if (!Number.isFinite(total)) return null;
   const currency = i.currency || i.amounts[0]?.currency || "";
@@ -400,6 +473,9 @@ export interface Viewer {
 export const ownEntryBlocked = (i: Pick<PayableInvoice, "enteredBy">, viewer: Viewer | null | undefined): boolean =>
   !!viewer?.anotherManager && !!i.enteredBy.trim() && i.enteredBy.trim().toLowerCase() === viewer.email.trim().toLowerCase();
 
+/** Linked to a company since deleted, as the server words it. */
+export const SUPPLIER_GONE = "The supplier was deleted from the Customer Database: link the invoice to another company first";
+
 const off: ActionState = { shown: false, blocked: "" };
 const on = (blocked = ""): ActionState => ({ shown: true, blocked });
 
@@ -411,11 +487,6 @@ const on = (blocked = ""): ActionState => ({ shown: true, blocked });
 export function actionsFor(i: PayableInvoice, canDecide: boolean, viewer?: Viewer | null): PayableActions {
   const paid = !!i.paidOn;
   const notLinked = !i.supplierCustomerId && !i.haulierId;
-  const vatStop = i.marks.includes("vat_unreliable")
-    ? MARK_CHIPS.vat_unreliable.tip
-    : i.marks.includes("account_not_published")
-      ? MARK_CHIPS.account_not_published.tip
-      : "";
   // A line with no real cost: there is nothing to approve or pay yet (User Council A1). Any line, not only all of them
   // (mock council M2: one amount of two typed was approved and paid short) - the server's own reason, per invoice.
   const noAmount = i.missingAmount || (hasNoAmount(i) ? NO_AMOUNT : "");
@@ -424,11 +495,11 @@ export function actionsFor(i: PayableInvoice, canDecide: boolean, viewer?: Viewe
   return {
     approve:
       canDecide && i.status === "booked"
-        ? on(noAmount || (notLinked ? "Link the supplier first: an invoice is approved only for a supplier of the Customer Database" : vatStop || ownEntry))
+        ? on(noAmount || (notLinked ? "Link the supplier first: an invoice is approved only for a supplier of the Customer Database" : i.supplierGone ? SUPPLIER_GONE : i.vatStop || ownEntry))
         : off,
     refuse: canDecide && i.status !== "refused" && !paid ? on() : off,
     takeBackApproval: canDecide && i.status === "approved" && !paid ? on() : off,
-    markPaid: canDecide && i.status === "approved" && !paid ? on(noAmount || (i.claimed ? "A claim on this invoice is open: settle or withdraw it before paying" : "")) : off,
+    markPaid: canDecide && i.status === "approved" && !paid ? on(noAmount || (i.claimed ? "A claim on this invoice is open: settle or withdraw it before paying" : i.vatStop)) : off,
     takeBackPayment: canDecide && paid ? on() : off,
     linkSupplier: canDecide && i.status === "booked" ? on() : off,
     editDetails: i.status !== "refused" && !paid && (i.status === "booked" || canDecide) ? on() : off,
@@ -457,22 +528,14 @@ export interface ClaimJob {
 }
 
 /**
- * The shipments its lines are on, once each, in the order of the lines. A master job's line names no shipment (it
- * is shared out to its jobs), so it gives none.
- */
-export function claimJobs(i: Pick<PayableInvoice, "lines">): ClaimJob[] {
-  const by = new Map<string, ClaimJob>();
-  for (const l of i.lines) if (l.kind === "job" && l.shipmentId && !by.has(l.shipmentId)) by.set(l.shipmentId, { shipmentId: l.shipmentId, jobNumber: l.jobNumber });
-  return [...by.values()];
-}
-
-/**
  * Whether the drawer offers Raise a claim, and why it can't be used now ("" when it can). Anyone may raise one, as
- * on the job's Claims tab; a refused invoice is off the jobs (D12), so there is nothing left to dispute.
+ * on the job's Claims tab; a refused invoice is off the jobs (D12), so there is nothing left to dispute. The jobs come
+ * from the server: its lines' shipments, and for a master job's line the shipments of that master job.
  */
-export function raiseClaimState(i: Pick<PayableInvoice, "status" | "lines">): ActionState {
+export function raiseClaimState(i: Pick<PayableInvoice, "status" | "claimJobs">): ActionState {
   if (i.status === "refused") return off;
-  return on(claimJobs(i).length ? "" : "Its lines are on a master job only: raise the claim on the Claim tab of one of the master job's shipments");
+  // An older server sends no claimJobs (web deployed first).
+  return on(i.claimJobs?.length ? "" : "It has no shipment a claim could be raised on");
 }
 
 /** What the claim starts with: the invoice it disputes, its supplier as the lines name it, its number and currency. */
@@ -499,6 +562,21 @@ export const EVENT_LABELS: Record<string, string> = {
   details_changed: "Details changed",
 };
 
+/** What a "line changed" event names: a cost line's fields in the words of Costs Breakdown, else as written. */
+const LINE_FIELD_LABELS: Record<string, string> = {
+  realAmount: "real cost",
+  realQty: "quantity",
+  realCurrency: "currency",
+  invoiceNumber: "invoice number",
+  vendor: "supplier",
+  supplierCustomerId: "supplier",
+  haulierId: "supplier",
+  category: "charge",
+  description: "description",
+};
+
+export const lineChangeText = (changed: readonly unknown[]): string => [...new Set(changed.map((c) => LINE_FIELD_LABELS[String(c)] ?? String(c)))].join(", ");
+
 export const SOURCE_LABELS: Record<PayableInvoice["source"], string> = {
   reading: "Document / Text Reading",
   typed: "Typed in Costs Breakdown",
@@ -520,7 +598,7 @@ export function invoicesCsv(rows: readonly PayableRow[]): string[][] {
   for (const r of rows) {
     if (r.source === "haulier") {
       const h = r.haulier;
-      out.push(["Trucking", h.haulierName, h.invoiceNumber, "invoice", h.refs.join(" "), "", h.issueDate ?? "", h.dueDate ?? "", h.dueDate ? "invoice" : "", String(h.daysOverdue || ""), plain(h.gross), h.currency, "with VAT", haulierChip(h).label, h.claimed ? "Claimed" : "", h.paidOn ?? ""]);
+      out.push(["Trucking", h.haulierName, h.invoiceNumber, h.kind === "CREDIT_NOTE" ? "credit note" : "invoice", h.refs.join(" "), "", h.issueDate ?? "", h.dueDate ?? "", h.dueDate ? "invoice" : "", String(h.daysOverdue || ""), plain(h.gross), h.currency, "with VAT", haulierChip(h).label, haulierMarks(h).map((m) => m.label).join("; "), h.paidOn ?? ""]);
       continue;
     }
     const i = r.invoice;
@@ -550,14 +628,34 @@ export function invoicesCsv(rows: readonly PayableRow[]): string[][] {
   return out;
 }
 
+/** The marks of an expected cost, the same in the table and the export. */
+export function expectedMarks(e: Pick<PayableExpected, "jobBilled" | "realCostIn">): (Chip & { key: string })[] {
+  const out: (Chip & { key: string })[] = [];
+  if (e.jobBilled) out.push({ key: "billed", label: "Job billed", tone: "amber", tip: "The job is invoiced to the customer already, and this cost is still expected" });
+  if (e.realCostIn) {
+    out.push({
+      key: "number",
+      label: "Number missing",
+      tone: "amber",
+      tip: "The real cost is in (shown here), but no invoice number: fill the number in on the job, and it becomes an invoice here",
+    });
+  }
+  return out;
+}
+
+/** The accrual list. Trucking's haulier costs are accrued in Trucking, so each row says where it counts: added up here too they would count twice. */
 export function expectedCsv(rows: readonly PayableExpected[]): string[][] {
   return [
-    ["Job", "Customer", "Charge", "Description", "Vendor", "Estimate", "Currency", "Job status", "Created on"],
-    ...rows.map((e) => [e.jobNumber, e.customer, e.category ? chargeLabel(e.category) : "", e.description, e.vendor, plain(e.estimate), e.currency, e.jobStatus, e.createdOn]),
+    ["Job", "Customer", "Charge", "Description", "Vendor", "Estimate", "Currency", "Job status", "Created on", "Accrued in", "Marks"],
+    ...rows.map((e) => [e.jobNumber, e.customer, e.category ? chargeLabel(e.category) : "", e.description, e.vendor, plain(e.estimate), e.currency, statusLabel(e.jobStatus), e.createdOn, e.fromTrucking ? "Trucking (Month-end)" : "Accounts Payable", expectedMarks(e).map((m) => m.label).join("; ")]),
   ];
 }
 
 // ── Links ──
+
+/** An expected cost's job: its Costs Breakdown, or the master job it was typed on. */
+export const expectedHref = (e: Pick<PayableExpected, "shipmentId" | "masterJobId">): string | null =>
+  lineHref({ kind: e.masterJobId ? "master_job" : "job", shipmentId: e.shipmentId || null, masterJobId: e.masterJobId });
 
 /** A line's job: a shipment opens on its Costs Breakdown, a master job on the master jobs page. */
 export function lineHref(l: Pick<interfaces.PayableLineItem, "kind" | "shipmentId" | "masterJobId">): string | null {

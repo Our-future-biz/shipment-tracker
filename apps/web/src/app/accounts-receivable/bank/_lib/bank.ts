@@ -1,6 +1,9 @@
 import type { PillTone } from "@/components/Pill";
+import { ErrCode, isAPIError } from "@/lib/api";
+import type { interfaces } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import { parseMoney, round2 } from "@/lib/money";
+import { amountText } from "../../_lib/receivables";
 
 // Finance → Accounts Receivable → Bank statements (step 7): the pure rules of the page. A statement's incoming entries
 // wait for a manager, who puts each on one or several invoices and confirms it; the server checks everything again
@@ -25,7 +28,23 @@ export interface EntryFacts {
   credit: boolean;
   /** Money out: what it is to Trucking's haulier invoices (Owl Council 4, step 8) */
   haulier?: { state: "noted" | "waiting" | "by_hand" | "from_bank" | "none" } | null;
+  /** Money out the bank marked as a reversal: a customer's payment that came back; done once it is taken back on its invoice */
+  returned?: { done: boolean } | null;
+  amount?: number;
+  /** Confirmed: what of it is on no invoice */
+  unallocated?: number;
 }
+
+const isOut = (e: EntryFacts): boolean => !e.credit && e.status === "not_incoming";
+
+/** Money out that names a haulier invoice paid from another entry already: paid twice, or the earlier note is wrong. */
+export const isHaulierTwice = (e: EntryFacts): boolean => isOut(e) && e.haulier?.state === "from_bank";
+
+/** A customer's payment that came back and is still noted as paid: it is taken back on its invoice, or the entry set aside. */
+export const isReturnOpen = (e: EntryFacts): boolean => isOut(e) && !!e.returned && !e.returned.done;
+
+/** A confirmed payment with a part on no invoice: it may be put on another one or set aside. */
+export const isOverpaid = (e: EntryFacts): boolean => e.credit && e.status === "confirmed" && (e.unallocated ?? 0) > 0;
 
 /** Money out that seems to pay haulier invoices: a manager confirms it or sets it aside. */
 export const isHaulierOpen = (e: EntryFacts): boolean => !e.credit && e.status === "not_incoming" && e.haulier?.state === "waiting";
@@ -33,6 +52,10 @@ export const isHaulierOpen = (e: EntryFacts): boolean => !e.credit && e.status =
 /** The entry's state in words. Money out (and a reversal) is never a customer's payment. */
 export function entryStatusLabel(e: EntryFacts): string {
   if (isHaulierOpen(e)) return "Haulier payment to confirm";
+  if (isReturnOpen(e)) return "Customer payment that came back";
+  if (isOut(e) && e.returned?.done) return "Came back, taken back on its invoice";
+  if (isOverpaid(e)) return "Confirmed, part of it on no invoice";
+  if (e.credit && e.status === "not_incoming" && e.amount === 0) return "Nothing paid (0.00)";
   if (!e.credit && e.status === "not_incoming" && e.haulier?.state === "noted") return "Haulier paid";
   if (!e.credit && e.status === "not_incoming" && e.haulier?.state === "by_hand") return "Haulier paid, noted by hand";
   // What it names was paid from another entry of the bank already: a second payment, or the earlier note is wrong.
@@ -46,6 +69,8 @@ export function entryStatusLabel(e: EntryFacts): string {
 
 export function entryStatusTone(e: EntryFacts): PillTone {
   if (isHaulierOpen(e)) return "indigo";
+  if (isReturnOpen(e) || isOverpaid(e)) return "amber";
+  if (isOut(e) && e.returned?.done) return "green";
   if (!e.credit && e.status === "not_incoming" && e.haulier?.state === "noted") return "green";
   if (!e.credit && e.status === "not_incoming" && e.haulier?.state === "from_bank") return "amber";
   if (e.status === "proposed") return "indigo";
@@ -57,6 +82,9 @@ export function entryStatusTone(e: EntryFacts): PillTone {
 /** Still waiting for a manager (an incoming entry that is neither confirmed nor set aside). */
 export const isOpenEntry = (e: EntryFacts): boolean => e.credit && (e.status === "proposed" || e.status === "no_match");
 
+/** Waits for a manager under To decide, whatever it is. */
+export const isWaiting = (e: EntryFacts): boolean => isOpenEntry(e) || isHaulierOpen(e) || isHaulierTwice(e) || isReturnOpen(e);
+
 export type EntryTab = "decide" | "confirmed" | "ignored" | "out" | "all";
 
 export const ENTRY_TABS: { key: EntryTab; label: string; dividerBefore?: boolean }[] = [
@@ -67,17 +95,17 @@ export const ENTRY_TABS: { key: EntryTab; label: string; dividerBefore?: boolean
   { key: "all", label: "All", dividerBefore: true },
 ];
 
-/** Whether an entry is listed under a tab. */
+/** Whether an entry is listed under a tab: under one of them beside All, so the tabs' counts add up to it. */
 export function inEntryTab(e: EntryFacts, tab: EntryTab): boolean {
   if (tab === "all") return true;
-  if (tab === "decide") return isOpenEntry(e) || isHaulierOpen(e);
+  if (tab === "decide") return isWaiting(e);
   if (tab === "confirmed") return e.status === "confirmed";
   if (tab === "ignored") return e.status === "ignored";
-  return e.status === "not_incoming" || !e.credit;
+  return e.status === "not_incoming" && !isWaiting(e);
 }
 
 /** The tab a statement opens on: To decide while something waits, else All. */
-export const firstEntryTab = (entries: readonly EntryFacts[]): EntryTab => (entries.some((e) => isOpenEntry(e) || isHaulierOpen(e)) ? "decide" : "all");
+export const firstEntryTab = (entries: readonly EntryFacts[]): EntryTab => (entries.some(isWaiting) ? "decide" : "all");
 
 /** "01.11.2026 – 30.11.2026"; one day once; "—" for none. */
 export function periodText(from: string | null, to: string | null): string {
@@ -95,6 +123,7 @@ export interface AllocationRow {
   leftToPay: number;
   /** The receivable's version the manager saw: sent back on confirm */
   version: number;
+  payableFrom?: string | null;
   /** The amount as typed */
   amountText: string;
 }
@@ -107,6 +136,8 @@ export interface InvoiceChoice {
   currency: string;
   leftToPay: number;
   version: number;
+  /** The first day a payment of it may be noted on; null or none: any day */
+  payableFrom?: string | null;
 }
 
 const cents = (n: number) => Math.round(n * 100);
@@ -123,15 +154,17 @@ export interface EntryMoney {
   amount: number;
   /** Confirmed before, and a payment it noted was taken back since: only what is free on it is decided again */
   reopened: boolean;
-  /** For a reopened entry, the part still free (its amount less its payments not taken back) */
+  /** For a reopened or confirmed entry, the part still free (its amount less its payments not taken back) */
   unallocated: number;
+  /** "confirmed": only the part put on no invoice (an overpayment) is decided */
+  status?: EntryStatus;
 }
 
 /**
- * What of the entry can be put on invoices now: all of it, or for a reopened entry only the part still free. The
+ * What of the entry can be put on invoices now: all of it, or for a reopened or an overpaid entry only the part still free. The
  * server checks a confirmation against that part, so the form starts from it and checks against it too.
  */
-export const freeAmount = (entry: EntryMoney): number => (entry.reopened ? entry.unallocated : entry.amount);
+export const freeAmount = (entry: EntryMoney): number => (entry.reopened || entry.status === "confirmed" ? entry.unallocated : entry.amount);
 
 /** The form's first row: the best candidate (the server orders them), with min(what is free on the entry, its left to pay). None without one. */
 export function prefillAllocations(entry: EntryMoney, candidates: readonly InvoiceChoice[]): AllocationRow[] {
@@ -159,6 +192,13 @@ export function withFreshFacts(rows: readonly AllocationRow[], fresh: ReadonlyMa
   });
 }
 
+/** Booked after today: it waits for that day (the server's words). */
+export const bookedAhead = (day: string): string => `The bank booked this on ${formatDate(day)}, after today: confirm it on that day`;
+
+/** Booked before the invoice could be paid: what to do instead (the server's words). */
+export const bookedTooEarly = (number: string, day: string, from: string): string =>
+  `This was booked on ${formatDate(day)}, before ${number} could be paid (${formatDate(from)}): note the payment on the invoice by hand from that day on, then set this entry aside`;
+
 export interface AllocationCheck {
   /** Why it cannot be confirmed as it is ("" when it can) */
   problem: string;
@@ -175,7 +215,7 @@ export interface AllocationCheck {
  * the entry's currency and at most what is left to pay on it, and together at most what is free on the entry. The
  * words are the server's.
  */
-export function checkAllocations(entry: EntryMoney & { currency: string }, rows: readonly AllocationRow[]): AllocationCheck {
+export function checkAllocations(entry: EntryMoney & { currency: string; day?: string | null; today?: string }, rows: readonly AllocationRow[]): AllocationCheck {
   const free = freeAmount(entry);
   let totalCents = 0;
   let problem = "";
@@ -184,6 +224,7 @@ export function checkAllocations(entry: EntryMoney & { currency: string }, rows:
   const fail = (p: string) => {
     if (!problem) problem = p;
   };
+  if (entry.day && entry.today && entry.day > entry.today) fail(bookedAhead(entry.day));
   if (!rows.length) fail("Choose at least one invoice this payment pays");
   if (rows.length > MAX_ALLOCATIONS) fail(`At most ${MAX_ALLOCATIONS} invoices in one payment`);
   for (const r of rows) {
@@ -201,11 +242,12 @@ export function checkAllocations(entry: EntryMoney & { currency: string }, rows:
     }
     if (amount <= 0) fail("Each amount must be above 0");
     if (r.currency !== entry.currency) fail(`${label} is in ${r.currency}, the payment in ${entry.currency}`);
-    if (cents(amount) > cents(r.leftToPay)) fail(`More than is left to pay on ${label} (${round2(r.leftToPay).toFixed(2)} ${r.currency})`);
-    totalCents += cents(amount);
+    if (cents(amount) > cents(r.leftToPay)) fail(`More than is left to pay on ${label} (${amountText(r.leftToPay, r.currency)})`);
+    if (entry.day && r.payableFrom && entry.day < r.payableFrom) fail(bookedTooEarly(label, entry.day, r.payableFrom));
+    if (amount > 0) totalCents += cents(amount);
     items.push({ invoiceId: r.invoiceId, receivableVersion: r.version, amount: round2(amount) });
   }
-  if (totalCents > cents(free)) fail(`Together more than the payment (${round2(free).toFixed(2)} ${entry.currency})`);
+  if (totalCents > cents(free)) fail(`Together more than the payment (${amountText(free, entry.currency)})`);
   const total = totalCents / 100;
   const rest = (cents(free) - totalCents) / 100;
   return { problem, total, rest, items: problem ? [] : items };
@@ -271,3 +313,31 @@ export function countsText(c: { toDecide: number; confirmed: number; ignored: nu
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : "No entries";
 }
+
+/** What is settled on a statement, beside the pills of what waits: money out that waits is not counted twice. */
+export const settledText = (c: Parameters<typeof countsText>[0] & { hauliersToDecide: number; hauliersTwice: number; returned: number }): string =>
+  countsText({ ...c, toDecide: 0, hauliersToDecide: 0, notIncoming: Math.max(0, c.notIncoming - c.hauliersToDecide - c.hauliersTwice - c.returned) });
+
+// ── What the server asks before it goes on ──
+
+const refusalDetail = (err: unknown, name: string): unknown => (isAPIError(err) && err.code === ErrCode.FailedPrecondition && err.details && typeof err.details === "object" ? (err.details as Record<string, unknown>)[name] : undefined);
+
+export type NotedPayment = interfaces.BankEntryNotedItem;
+
+/** The payments noted already that a confirm was refused for (Finance mock test 226); null when it was refused for something else. */
+export function notedAlreadyOf(err: unknown): NotedPayment[] | null {
+  const list = refusalDetail(err, "notedAlready");
+  return Array.isArray(list) && list.length ? (list as NotedPayment[]) : null;
+}
+
+/** The account a file was not read for, as it is not among the company's own; "" when it was refused for something else. */
+export function unknownAccountOf(err: unknown): string {
+  const account = refusalDetail(err, "unknownAccount");
+  return typeof account === "string" ? account : "";
+}
+
+/** The reason an entry is set aside with in one click, when its payment is noted already. */
+export const notedAlreadyReason = (noted: readonly Pick<NotedPayment, "number" | "from">[]): string => {
+  const numbers = [...new Set(noted.map((n) => n.number))];
+  return `${noted.every((n) => n.from === "hand") ? "Noted by hand already" : "Noted already"} on ${numbers.join(", ")}`.slice(0, 1000);
+};

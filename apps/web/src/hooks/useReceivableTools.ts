@@ -24,6 +24,7 @@ export type ReceivableAsAtRow = interfaces.ReceivableAsAtRow;
 export type PohodaExport = interfaces.PohodaExportResponse;
 export type AccountingExports = interfaces.AccountingExportsResponse;
 export type AccountingExportFile = interfaces.AccountingExportFileResponse;
+export type ReceivablesAsAtRefund = interfaces.ReceivableAsAtRefund;
 export type ReceivableSettings = interfaces.ReceivableSettingsResponse;
 export type ReceivableSettingsInput = controllers.SettingsRequest;
 export type BankConfirmItem = controllers.ConfirmRequest["items"][number];
@@ -86,9 +87,23 @@ export function settleBankImport(queryClient: QueryClient): void {
 export const useImportBankStatement = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { fileName: string; contentBase64: string }) => api.invoicing.bankStatementImport(input),
+    mutationFn: (input: { fileName: string; contentBase64: string; otherAccount?: boolean }) => api.invoicing.bankStatementImport(input),
     onSuccess: (data) => queryClient.setQueryData(receivableToolKeys.bankStatement(data.statement.id), data),
     onSettled: () => settleBankImport(queryClient),
+  });
+};
+
+/**
+ * A manager takes off a statement read by mistake. Its entries mark no invoice any more, so every receivables view is
+ * read again - also after a refusal (the statement changed) - but the page of a removed one is dropped, never asked for.
+ */
+export const useRemoveBankStatement = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.invoicing.bankStatementRemove(id),
+    onSuccess: (_data, id) => queryClient.removeQueries({ queryKey: receivableToolKeys.bankStatement(id) }),
+    onSettled: (data, _err, id) =>
+      void queryClient.invalidateQueries({ queryKey: receivableKeys.all, predicate: (q) => !data || q.queryKey[q.queryKey.length - 1] !== id }),
   });
 };
 
@@ -107,7 +122,9 @@ function rereadAfterPayments(queryClient: QueryClient): void {
   setTimeout(credit, CREDIT_REREAD_MS);
 }
 
-type EntryTarget = { statementId: string; entry: Pick<BankStatementEntry, "id" | "version"> };
+type EntryTarget = { statementId: string; entry: Pick<BankStatementEntry, "id" | "version" | "credit" | "amount" | "status" | "reopened" | "unallocated"> };
+
+const freeAmountOf = (e: EntryTarget["entry"]) => (e.reopened || e.status === "confirmed" ? e.unallocated : e.amount);
 
 /** After a decision on an entry: the statement as the answer has it (else read again), and the list of statements. */
 function settleEntry(queryClient: QueryClient, data: BankStatementDetail | undefined, statementId: string): void {
@@ -144,13 +161,23 @@ export function settleBankIgnore(queryClient: QueryClient, data: BankStatementDe
 export const useBankEntryActions = () => {
   const queryClient = useQueryClient();
   const confirm = useMutation({
-    mutationFn: ({ statementId, entry, items }: EntryTarget & { items: BankConfirmItem[] }) =>
-      api.invoicing.bankStatementConfirm(statementId, entry.id, { version: entry.version, items }),
+    mutationFn: ({ statementId, entry, items, anotherPayment }: EntryTarget & { items: BankConfirmItem[]; anotherPayment?: boolean }) =>
+      api.invoicing.bankStatementConfirm(statementId, entry.id, { version: entry.version, items, anotherPayment }),
     // Success or error: the re-reads run either way (settleBankConfirm).
     onSettled: (data, _err, vars) => settleBankConfirm(queryClient, data, vars.statementId),
   });
   const ignore = useMutation({
-    mutationFn: ({ statementId, entry, reason }: EntryTarget & { reason: string }) => api.invoicing.bankStatementIgnore(statementId, entry.id, { version: entry.version, reason }),
+    mutationFn: ({ statementId, entry, reason }: EntryTarget & { reason: string }) => api.invoicing.bankStatementIgnore(statementId, entry.id, {
+        version: entry.version,
+        reason,
+        // Money in: what the manager saw as still to decide, so nothing freed meanwhile is set aside unseen.
+        ...(entry.credit ? { free: freeAmountOf(entry) } : {}),
+      }),
+    onSettled: (data, _e, vars) => settleBankIgnore(queryClient, data, vars.statementId),
+  });
+  // Set aside by mistake: the entry waits again, and marks the invoices it may pay as before.
+  const reopen = useMutation({
+    mutationFn: ({ statementId, entry }: EntryTarget) => api.invoicing.bankStatementReopen(statementId, entry.id, { version: entry.version }),
     onSettled: (data, _e, vars) => settleBankIgnore(queryClient, data, vars.statementId),
   });
   // Money out as the payment of haulier invoices: noted in Trucking, so its lists and What we owe are read again too.
@@ -164,7 +191,7 @@ export const useBankEntryActions = () => {
       void invalidateAfterHaulierInvoiceWrite(queryClient);
     },
   });
-  return { confirm, ignore, payHauliers, pending: confirm.isPending || ignore.isPending || payHauliers.isPending };
+  return { confirm, ignore, reopen, payHauliers, pending: confirm.isPending || ignore.isPending || reopen.isPending || payHauliers.isPending };
 };
 
 // ── Month-end ──

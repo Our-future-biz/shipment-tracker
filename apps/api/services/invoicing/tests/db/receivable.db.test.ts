@@ -84,6 +84,38 @@ describe("the lazy rows (ensureRows)", () => {
   });
 });
 
+describe("a part of a payment reversed (takeBackPart)", () => {
+  it("leaves the rest paid, keeps the part as a reversed line of its own, and refuses the whole or more", async () => {
+    const a = randomUUID();
+    const inv = await issue(a);
+    await repo.ensureRows(a, { all: true });
+    const made = await pay(a, inv.id, "1210.00", { bankRef: "VS 31" });
+    const by = { userId: randomUUID(), email: "boss@test.cz", reason: "refunded", reversedOn: "2026-11-16" };
+    await db.transaction(async (tx) => {
+      expect(await repo.takeBackPart(tx, a, inv.id, made!.id, 1210, by)).toBeNull();
+      expect(await repo.takeBackPart(tx, randomUUID(), inv.id, made!.id, 210, by)).toBeNull();
+      expect(await repo.takeBackPart(tx, a, inv.id, made!.id, 210, by)).toMatchObject({ amount: "210.00", takenBackKind: "reversed", reversedOn: "2026-11-16", bankRef: "VS 31" });
+      await repo.refreshPaid(tx, a, inv.id);
+    });
+    expect((await paymentsOf(inv.id)).map((x) => [x.amount, !!x.takenBackAt]).sort()).toEqual([["1000.00", false], ["210.00", true]]);
+    expect(await repo.figuresOne(a, inv.id)).toMatchObject({ paid: 1000 });
+  });
+});
+
+describe("the reminder settings (saveSettings)", () => {
+  it("writes only over the state that was read", async () => {
+    const a = randomUUID();
+    const values = { autoReminders: false, reminder1Days: 7, reminder2Days: 21, replyTo: "", autoRemindersSince: null, updatedByUserId: randomUUID(), updatedBy: "boss@test.cz" };
+    expect(await repo.saveSettings(a, values, null)).toBe(true);
+    // Read before the first save: someone was faster.
+    expect(await repo.saveSettings(a, { ...values, reminder1Days: 8 }, null)).toBe(false);
+    const read = (await repo.settingsOf(a)).updatedAt!;
+    expect(await repo.saveSettings(a, { ...values, reminder1Days: 9 }, read)).toBe(true);
+    expect(await repo.saveSettings(a, { ...values, reminder1Days: 10 }, new Date(read.getTime() - 1000))).toBe(false);
+    expect(await repo.settingsOf(a)).toMatchObject({ reminder1Days: 9 });
+  });
+});
+
 describe("the figures (figures, figuresOne)", () => {
   it("sums the credit notes and the live payments, and knows the last day paid", async () => {
     const a = randomUUID();
@@ -120,11 +152,17 @@ describe("the figures (figures, figuresOne)", () => {
     const cancelled = await issue(a, { issueDate: "2025-04-10", duzp: "2025-04-10", dueDate: "2025-04-10" });
     await db.update(t).set({ status: "cancelled" }).where(eq(t.id, cancelled.id));
 
-    const rows = await repo.figures(a, { openOrSince: "2026-08-20" }, 10);
-    expect(rows.map((x) => x.invoice.id)).toEqual([oldRefund.id, oldOwed.id, recentPaid.id]);
-    expect(rows[0]).toMatchObject({ credited: 1000, paid: 300 });
-    expect(await repo.figures(a, { openOrSince: null }, 10)).toHaveLength(5);
-    expect(await repo.figures(a, { openOrSince: "2026-08-20" }, 1)).toHaveLength(1);
+    // The open ones on their own, the oldest due first: a cap drops the newest, never the longest overdue.
+    const open = await repo.figures(a, { open: true }, 10);
+    expect(open.map((x) => x.invoice.id)).toEqual([oldOwed.id, oldRefund.id]);
+    expect(open[1]).toMatchObject({ credited: 1000, paid: 300 });
+    expect((await repo.figures(a, { open: true }, 1)).map((x) => x.invoice.id)).toEqual([oldOwed.id]);
+    expect((await repo.figures(a, { open: true, customerIds: [oldRefund.customerId] }, 10)).map((x) => x.invoice.id)).toEqual([oldRefund.id]);
+    expect(await repo.figures(a, { open: true, customerIds: [] }, 10)).toEqual([]);
+    // The others, issued since the day, the newest first.
+    expect((await repo.figures(a, { settledSince: "2026-08-20" }, 10)).map((x) => x.invoice.id)).toEqual([recentPaid.id]);
+    expect((await repo.figures(a, { settledSince: null }, 10)).map((x) => x.invoice.id)).toEqual([recentPaid.id, cancelled.id, oldPaid.id]);
+    expect((await repo.figures(a, { settledSince: null, customerId: oldPaid.customerId }, 10)).map((x) => x.invoice.id)).toEqual([oldPaid.id]);
 
     // Overdue on a day: owed and due before it (not the cancelled one, not the paid ones).
     expect((await repo.figures(a, { overdueOn: "2026-11-18" }, 10)).map((x) => x.invoice.id)).toEqual([oldOwed.id]);

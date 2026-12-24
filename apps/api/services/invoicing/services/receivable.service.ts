@@ -7,7 +7,7 @@ import { emailConfigured } from "../../../lib/email";
 import { sendFailedAgain } from "../../../lib/outbox/sendAgain";
 import type { Actor } from "../../../lib/rbac";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
-import { userRefs } from "../../../lib/userNames";
+import { stampRefs } from "../../../lib/userNames";
 import { isUuid } from "../../../lib/uuid";
 import { round2 } from "../lib/invoiceCalc";
 import {
@@ -17,7 +17,9 @@ import {
   asAtOf,
   batchCurrencyProblem,
   batchProblem,
+  confirmBlocked,
   confirmProblem,
+  dayText,
   isMoneyKind,
   isOwed,
   isWaiting,
@@ -38,6 +40,7 @@ import {
   receivableStateOf,
   releaseCheckOf,
   releaseWarning,
+  repeatedNote,
   settledDisputeReason,
   DISPUTE_REOPENED_REASON,
   settingsProblem,
@@ -60,6 +63,7 @@ import { variableSymbol } from "../lib/invoicePdf";
 import { mailIssuerOf, reminderText } from "../lib/reminderTexts";
 import { languageOf } from "../lib/statement";
 import { invoiceProfileRepository } from "../repositories/invoiceProfile.repository";
+import { receivableMailRepository as mails } from "../repositories/receivableMail.repository";
 import { receivableRepository as repo, type EventInput, type InvoiceFigures, type InvoiceScope } from "../repositories/receivable.repository";
 import { waitingPaymentsFor } from "./paymentWaiting";
 import { invoiceFollowupOutboxRepository } from "../repositories/invoiceFollowupOutbox.repository";
@@ -73,6 +77,7 @@ import { CARRY_OVER_CHUNK, carryOverAll, carryOverChunk, NOT_CHECKED } from "./r
 import { asCompany } from "../../../lib/internalCall";
 import { assertMaxChars } from "../../../lib/textLength";
 import type {
+  ReceivableAsAtRefund,
   ReceivableAsAtRow,
   ReceivableCustomerFacts,
   ReceivableCustomerOwedResponse,
@@ -103,8 +108,16 @@ type Tx = Parameters<Parameters<typeof repo.underWriteLocks>[2]>[0];
 // records of their own beside it (schemas/receivable). Everyone reads; managers note payments and take them back (D5,
 // D11). The customer's list is a copy the app writes (the receivable_state follow-up). The rules are lib/receivables.
 
+/** At most this many invoices with nothing left to pay on the page (it says when there are more). */
 const LIST_LIMIT = 2000;
+/**
+ * At most this many invoices still owed or to refund in one read. Every figure of the page is worked out from them, so
+ * they are never cut to the page's 2000; beyond this the page says its figures are too low.
+ */
+const OPEN_LIMIT = 20_000;
 const PER_CALL = 500;
+/** A bank reference in characters (the request's own limit is in bytes). */
+const BANK_REF_MAX = 200;
 const SHIPMENT_LIMIT = 500;
 const DAY = 86_400_000;
 /** The month-end list reads at most this many invoices (it says when there are more). */
@@ -116,6 +129,8 @@ const notThere = () => APIError.notFound("This invoice is not there");
 const paymentNotThere = () => APIError.notFound("This payment is not there");
 const changedMeanwhile = () => APIError.aborted("This invoice changed meanwhile: open it again to see how it is now");
 const managersOnly = () => APIError.permissionDenied("Only a manager notes a payment, takes one back or sends an invoice again to the customer's list");
+/** The payment was noted by an earlier try, not as it is sent now. */
+const notedOtherwise = (what: string) => `This payment was noted already with another ${what}: open the invoice to see it, and take it back if it is wrong`;
 const lineNotThere = () => APIError.notFound("This line is not there");
 const MANAGERS_UNREADABLE = "Whether the company has another manager could not be read just now: try again in a moment";
 /** Who a dispute closed by itself is written by (as the automatic reminders are). */
@@ -124,6 +139,9 @@ const OPEN_JOBS_UNREADABLE = "The customer's open jobs could not be read just no
 
 /** The follow-ups that keep the customer's list in step: a failed one is shown and a manager may send it again (D24). */
 const CUSTOMER_LIST_KINDS: readonly InvoiceFollowupKind[] = ["customer_invoice", "mark_credited", "receivable_state"];
+
+/** The follow-ups that move the shipment's statuses after an invoice or a credit note: a failed one is shown and sent again too. */
+const STATUS_KINDS: readonly InvoiceFollowupKind[] = ["status_after_issue", "status_after_credit"];
 
 const PERIODS: readonly ReceivablePeriod[] = ["90d", "12m", "all"];
 
@@ -138,6 +156,9 @@ const actorOf = (actor: Actor): FollowupActor => ({ userId: actor.userID, role: 
 
 /** A payment whose idempotency key was used already: the request it repeats wrote it. */
 class ReplayedPayment extends Error {}
+
+/** A note this person wrote word for word a moment ago: the request it repeats wrote it. */
+class RepeatedNote extends Error {}
 
 /** A bank payment over several invoices noted before with the same keys: the lines it wrote, answered again. */
 class ReplayedAllocations extends Error {
@@ -203,6 +224,8 @@ interface Context {
   creditNotes: Map<string, InvoiceRecord[]>;
   /** Invoices whose hand-over to the customer's list failed for good */
   notInList: Set<string>;
+  /** The highest automatic reminder whose e-mail failed, by invoice */
+  failedReminders: Map<string, number>;
 }
 
 async function jobsOf(ids: string[]): Promise<Map<string, JobFacts>> {
@@ -218,7 +241,7 @@ async function customerFactsOf(ids: string[]): Promise<Map<string, CustomerFacts
 }
 
 /** Everything the row shows of an invoice (lib/receivables): what is left to pay after everything that counts, its status and marks. */
-export const receivableStateOfFigures = (f: InvoiceFigures, today: string, notInList = false): ReceivableState =>
+export const receivableStateOfFigures = (f: InvoiceFigures, today: string, notInList = false, reminderFailed = false): ReceivableState =>
   receivableStateOf(
     {
       invoiceStatus: f.invoice.status,
@@ -234,10 +257,22 @@ export const receivableStateOfFigures = (f: InvoiceFigures, today: string, notIn
       disputed: f.receivable?.disputed ?? false,
       reminderLevel: f.receivable?.reminderLevel ?? 0,
       customerListFailed: notInList,
+      reminderFailed,
     },
     today,
   );
 const stateOf = receivableStateOfFigures;
+
+/** What is owed on these invoices: left to pay per currency, how many are overdue and the oldest due day among them. */
+function owedOfFigures(figures: readonly InvoiceFigures[], today: string): ReceivableCustomerOwedResponse {
+  const owed = figures.map((f) => ({ f, s: stateOf(f, today) })).filter(({ s }) => isOwed(s));
+  const overdue = owed.filter(({ s }) => s.marks.includes("overdue"));
+  return {
+    unpaid: sumByCurrency(owed.map(({ f, s }) => ({ amount: s.leftToPay, currency: f.invoice.currency }))),
+    overdueCount: overdue.length,
+    oldestOverdueDue: overdue.map(({ f }) => f.invoice.dueDate).sort()[0] ?? null,
+  };
+}
 
 /** Who issued an invoice or a credit note: e-mail and name, "" when the user is unknown or the lookup failed. */
 const issuerOf = (ctx: Context, userId: string): { issuedBy: string; issuedByName: string } => {
@@ -316,7 +351,7 @@ class ReceivableService {
   private async context(actor: Actor, figures: InvoiceFigures[]): Promise<Context> {
     const invoices = figures.map((f) => f.invoice);
     const ids = invoices.map((i) => i.id);
-    const [jobs, facts, { issuers, creditNotes }, failed] = await Promise.all([
+    const [jobs, facts, { issuers, creditNotes }, failed, failedMails] = await Promise.all([
       jobsOf(unique(invoices.map((i) => i.shipmentId))).catch((err) => {
         log.warn(err, "job facts could not be read for Accounts Receivable");
         return null;
@@ -328,10 +363,13 @@ class ReceivableService {
       // The credit notes first, so their issuers join the invoices' in the one users lookup.
       repo.creditNotesOf(actor.companyID, ids).then(async (creditNotes) => ({
         creditNotes,
-        issuers: await userRefs(unique([...invoices, ...creditNotes].map((i) => i.issuedBy))),
+        issuers: await stampRefs(unique([...invoices, ...creditNotes].map((i) => i.issuedBy))),
       })),
       repo.failedFollowups(actor.companyID, ids, ["customer_invoice"]),
+      mails.failedReminders(actor.companyID, ids),
     ]);
+    const failedReminders = new Map<string, number>();
+    for (const x of failedMails) if (x.invoiceId) failedReminders.set(x.invoiceId, Math.max(failedReminders.get(x.invoiceId) ?? 0, x.reminderLevel ?? 0));
     const byInvoice = new Map<string, InvoiceRecord[]>();
     for (const c of creditNotes) if (c.correctsInvoiceId) byInvoice.set(c.correctsInvoiceId, [...(byInvoice.get(c.correctsInvoiceId) ?? []), c]);
     return {
@@ -341,6 +379,7 @@ class ReceivableService {
       issuers,
       creditNotes: byInvoice,
       notInList: new Set(failed.map((f) => f.invoiceId)),
+      failedReminders,
     };
   }
 
@@ -348,7 +387,7 @@ class ReceivableService {
     return figures.map((f) => {
       const inv = f.invoice;
       const rec = f.receivable;
-      const s = stateOf(f, today, ctx.notInList.has(inv.id));
+      const s = stateOf(f, today, ctx.notInList.has(inv.id), (ctx.failedReminders.get(inv.id) ?? 0) > (rec?.reminderLevel ?? 0));
       const job = ctx.jobs.get(inv.shipmentId);
       const facts = ctx.facts.get(inv.customerId);
       const personInCharge = job?.personInCharge ?? "";
@@ -394,7 +433,7 @@ class ReceivableService {
         salesOwner,
         mine: !!email && (sameEmail(personInCharge, email) || sameEmail(holidayCover, email)),
         myCustomer: (!!facts?.salesOwnerUserId && facts.salesOwnerUserId === actor.userID) || (!!email && sameEmail(salesOwner, email)),
-        issuedBy: ctx.issuers.get(inv.issuedBy)?.email ?? "",
+        ...issuerOf(ctx, inv.issuedBy),
         version: rec?.version ?? 1,
         issuedAgainFrom: f.issuedAgainFrom ?? null,
       };
@@ -409,6 +448,7 @@ class ReceivableService {
   /**
    * The page (D1–D7): every invoice still owed or to refund, whatever its age, and the others issued in the period
    * (90 days by default, 12 months, or all), up to 2000; tiles and counts over those rows; By customer with the aging.
+   * The open ones are read on their own, never cut to the 2000: the totals and By customer would be too low.
    */
   async list(actor: Actor, periodText?: string): Promise<ReceivablesResponse> {
     const period = (periodText?.trim() || "90d") as ReceivablePeriod;
@@ -416,21 +456,24 @@ class ReceivableService {
     await this.prepareQuietly(actor, { all: true });
     const today = businessDay(new Date());
     const since = period === "all" ? null : addDays(today, period === "90d" ? -90 : -365);
-    const figures = await repo.figures(actor.companyID, { openOrSince: since }, LIST_LIMIT + 1);
-    const truncated = figures.length > LIST_LIMIT;
-    const { rows, ctx } = await this.rows(actor, figures.slice(0, LIST_LIMIT), today);
+    const { figures, truncated, owedTruncated } = await this.openAndSettled(actor.companyID, since);
+    const { rows, ctx } = await this.rows(actor, figures, today);
 
     const owed = rows.filter(isOwed);
     const overdue = rows.filter((r) => r.marks.includes("overdue"));
     const weekEnd = addDays(today, 7);
-    const byCustomer: ReceivableCustomerRow[] = agingByCustomer(rows).map((a) => {
+    const aging = agingByCustomer(rows);
+    const byHand = await this.byHandQuietly(actor, unique(aging.map((a) => a.customerId)));
+    const byCustomer: ReceivableCustomerRow[] = aging.map((a) => {
       const facts = ctx.facts.get(a.customerId);
-      return { ...a, ...nameNow(a.customer, facts), salesOwner: facts?.salesOwner ?? "", creditLimit: Number(facts?.creditLimit ?? 0), creditCurrency: facts?.currency ?? "" };
+      const typed = byHand.get(a.customerId);
+      return { ...a, ...(typed?.length ? { byHand: typed } : {}), ...nameNow(a.customer, facts), salesOwner: facts?.salesOwner ?? "", creditLimit: Number(facts?.creditLimit ?? 0), creditCurrency: facts?.currency ?? "" };
     });
     const money = (list: ReceivableItem[]) => sumByCurrency(list.map((r) => ({ amount: r.leftToPay, currency: r.currency })));
     return {
       rows,
       truncated,
+      ...(owedTruncated ? { owedTruncated: true } : {}),
       period,
       counts: {
         unpaid: owed.length,
@@ -453,6 +496,42 @@ class ReceivableService {
       today,
       autoRemindersSince: await this.autoRemindersSinceQuietly(actor),
     };
+  }
+
+  /**
+   * The company's (or one customer's) invoices with something left to pay or to refund, all of them, and those with
+   * nothing left issued since `since`, the newest 2000: the open ones first, each part the newest issued first.
+   */
+  private async openAndSettled(companyId: string, since: string | null, customerId?: string): Promise<{ figures: InvoiceFigures[]; truncated: boolean; owedTruncated: boolean }> {
+    const [open, settled] = await Promise.all([
+      repo.figures(companyId, customerId ? { open: true, customerIds: [customerId] } : { open: true }, OPEN_LIMIT + 1),
+      repo.figures(companyId, customerId ? { settledSince: since, customerId } : { settledSince: since }, LIST_LIMIT + 1),
+    ]);
+    const newestFirst = (a: InvoiceFigures, b: InvoiceFigures) =>
+      b.invoice.issueDate.localeCompare(a.invoice.issueDate) || b.invoice.createdAt.getTime() - a.invoice.createdAt.getTime() || b.invoice.id.localeCompare(a.invoice.id);
+    // Two reads: an invoice paid between them may be in both. The open read stands.
+    const openIds = new Set(open.map((f) => f.invoice.id));
+    return {
+      figures: [...open.slice(0, OPEN_LIMIT).sort(newestFirst), ...settled.slice(0, LIST_LIMIT).filter((f) => !openIds.has(f.invoice.id))],
+      truncated: settled.length > LIST_LIMIT,
+      owedTruncated: open.length > OPEN_LIMIT,
+    };
+  }
+
+  /**
+   * What these customers owe on entries typed by hand into their lists (the customers service), per currency: it counts
+   * to the credit limit, as on the customer's page. When it can't be read, nothing is added.
+   */
+  private async byHandQuietly(actor: Actor, customerIds: string[]): Promise<Map<string, { currency: string; amount: number }[]>> {
+    const out = new Map<string, { currency: string; amount: number }[]>();
+    if (!customerIds.length) return out;
+    try {
+      const answers = await Promise.all(chunks(customerIds, PER_CALL).map((batch) => customers._internalCustomerOwedByHand({ ids: batch })));
+      for (const o of answers.flatMap((a) => a.owed)) if (o.amount !== 0) out.set(o.customerId, [...(out.get(o.customerId) ?? []), { currency: o.currency, amount: o.amount }]);
+    } catch (err) {
+      log.warn(err, "the customers' entries typed by hand could not be read for By customer: the credit limit is compared with the issued invoices only");
+    }
+    return out;
   }
 
   /**
@@ -483,9 +562,9 @@ class ReceivableService {
     const today = businessDay(new Date());
     if (!isUuid(customerId)) return { rows: [], truncated: false, canAct: this.canAct(actor), today };
     await this.prepareQuietly(actor, { customerId });
-    const figures = await repo.figures(actor.companyID, { customerId }, LIST_LIMIT + 1);
-    const { rows } = await this.rows(actor, figures.slice(0, LIST_LIMIT), today);
-    return { rows, truncated: figures.length > LIST_LIMIT, canAct: this.canAct(actor), today };
+    const { figures, truncated, owedTruncated } = await this.openAndSettled(actor.companyID, null, customerId);
+    const { rows } = await this.rows(actor, figures, today);
+    return { rows, truncated: truncated || owedTruncated, ...(owedTruncated ? { owedTruncated: true } : {}), canAct: this.canAct(actor), today };
   }
 
   // ── One invoice ──
@@ -515,7 +594,7 @@ class ReceivableService {
     ]);
     const creditNotes = ctx.creditNotes.get(invoiceId) ?? [];
     const [failed, customerFacts, paymentWaiting, reminderDrafts] = await Promise.all([
-      repo.failedFollowups(actor.companyID, [invoiceId, ...creditNotes.map((c) => c.id)], CUSTOMER_LIST_KINDS),
+      repo.failedFollowups(actor.companyID, [invoiceId, ...creditNotes.map((c) => c.id)], [...CUSTOMER_LIST_KINDS, ...STATUS_KINDS]),
       this.customerFacts(actor, f.invoice.customerId, ctx, today),
       this.paymentWaitingOf(actor, f, today),
       this.reminderDrafts(actor, f, rows[0]!, ctx),
@@ -541,7 +620,7 @@ class ReceivableService {
         full: credited && i === creditNotes.length - 1,
         ...issuerOf(ctx, c.issuedBy),
       })),
-      payments: await this.paymentItems(actor, payments),
+      payments: await this.paymentItems(actor, payments, { invoiceStatus: f.invoice.status, leftToPay: rows[0]!.leftToPay, currency: f.invoice.currency }),
       notes: notes.map((n) => ({
         id: n.id,
         kind: n.kind,
@@ -566,6 +645,7 @@ class ReceivableService {
       canAct: this.canAct(actor),
       today,
       sendAgain: failed.length > 0,
+      ...(failed.some((x) => STATUS_KINDS.includes(x.kind)) ? { statusesFailed: true } : {}),
       paymentWaiting,
       reminderDrafts,
     };
@@ -617,6 +697,7 @@ class ReceivableService {
         issuer: issuer.companyName,
         bank,
         invoiceAttached: false,
+        remindedBefore: row.reminderLevel > 0,
       }),
     }));
   }
@@ -625,7 +706,7 @@ class ReceivableService {
   private async customerFacts(actor: Actor, customerId: string, ctx: Context, today: string): Promise<ReceivableCustomerFacts | null> {
     const facts = ctx.facts.get(customerId);
     if (!ctx.factsRead || !facts) return null;
-    const theirs = await repo.figures(actor.companyID, { customerId }, LIST_LIMIT);
+    const theirs = await repo.figures(actor.companyID, { open: true, customerIds: [customerId] }, OPEN_LIMIT);
     const states = theirs.map((f) => ({ f, s: stateOf(f, today) }));
     const owed = states.filter(({ s }) => isOwed(s));
     return {
@@ -642,14 +723,15 @@ class ReceivableService {
   /**
    * The detail's lines: payments, carried over, write-offs and bank charges, and whether the user may confirm a waiting
    * one (another manager; the writer only when the company has no other manager - asked only when it matters, and a
-   * failed lookup leaves the writer's button off).
+   * failed lookup leaves the writer's button off; nobody when it no longer fits the invoice, which is then said).
    */
-  private async paymentItems(actor: Actor, payments: ReceivablePaymentRecord[]): Promise<ReceivablePaymentItem[]> {
+  private async paymentItems(actor: Actor, payments: ReceivablePaymentRecord[], now: { invoiceStatus: string; leftToPay: number; currency: string }): Promise<ReceivablePaymentItem[]> {
     const manager = this.canAct(actor);
     const ownWaiting = manager && payments.some((p) => isWaiting(p) && p.byUserId === actor.userID);
     const anotherManager = ownWaiting ? ((await this.anotherManagerQuietly(actor)) ?? true) : true;
     return payments.map((p) => {
       const waiting = isWaiting(p);
+      const blocked = waiting ? confirmBlocked({ kind: p.kind, amount: p.amount, ...now }) : null;
       return {
         id: p.id,
         kind: p.kind,
@@ -662,7 +744,8 @@ class ReceivableService {
         at: p.createdAt.toISOString(),
         confirmed: isWriteOffKind(p.kind) && p.confirmedAt ? { by: p.confirmedBy ?? "", at: p.confirmedAt.toISOString(), self: !!p.selfConfirmed } : null,
         waiting,
-        canConfirm: waiting && mayConfirm({ manager, byUserId: p.byUserId, userId: actor.userID, anotherManager }),
+        canConfirm: waiting && !blocked && mayConfirm({ manager, byUserId: p.byUserId, userId: actor.userID, anotherManager }),
+        ...(blocked ? { confirmProblem: blocked } : {}),
         takenBack: p.takenBackAt
           ? { by: p.takenBackBy, at: p.takenBackAt.toISOString(), reason: p.takenBackReason, kind: p.takenBackKind === "reversed" ? "reversed" : "mistake", reversedOn: p.reversedOn ?? null }
           : null,
@@ -704,6 +787,7 @@ class ReceivableService {
     input: { version: number; paidOn: string; amount: number; note?: string; bankRef?: string; idempotencyKey?: string },
   ): Promise<ReceivableDetailResponse> {
     assertMaxChars(input.note, 1000, "The note");
+    assertMaxChars(input.bankRef, BANK_REF_MAX, "The bank reference");
     this.requireManager(actor);
     const paidOn = String(input.paidOn ?? "").trim();
     if (!isRealYmd(paidOn)) throw APIError.invalidArgument("The day it was paid must be a date (yyyy-mm-dd)");
@@ -716,6 +800,9 @@ class ReceivableService {
       const earlier = key ? await repo.paymentByKey(actor.companyID, key) : null;
       if (!earlier) return null;
       if (earlier.invoiceId !== invoiceId) throw APIError.failedPrecondition("This payment was noted on another invoice");
+      // The same request again answers as the first did; another payment sent with its key is not one: said, never dropped.
+      if (earlier.paidOn !== paidOn || round2(Number(earlier.amount)) !== round2(input.amount)) throw APIError.failedPrecondition(notedOtherwise("day or amount"));
+      if (earlier.bankRef !== bankRef || earlier.note !== (input.note ?? "").trim()) throw APIError.failedPrecondition(notedOtherwise("reference or note"));
       return this.detail(actor, invoiceId);
     };
     const earlier = await replay();
@@ -794,14 +881,14 @@ class ReceivableService {
   /**
    * A manager takes a line back with a reason: a payment noted by mistake, or one reversed on a day - a bank return or a
    * refund (mock test council P8; either way the invoice is owed again, but a reversed payment counted as paid on the
-   * days before it went back: the month-end says so) - or a write-off or bank charge, confirmed or still waiting
+   * days before it went back: the month-end says so), all of it or a part (the rest stays paid) - or a write-off or bank charge, confirmed or still waiting
    * (step 7), always as a mistake. It stays in the history.
    */
   async takeBackPayment(
     actor: Actor,
     invoiceId: string,
     paymentId: string,
-    input: { version: number; reason: string; kind?: string; reversedOn?: string },
+    input: { version: number; reason: string; kind?: string; reversedOn?: string; amount?: number },
   ): Promise<ReceivableDetailResponse> {
     assertMaxChars(input.reason, 1000, "The reason");
     this.requireManager(actor);
@@ -816,8 +903,10 @@ class ReceivableService {
     const how: TakeBackKind = input.kind === "reversed" ? "reversed" : "mistake";
     const reversedOn = how === "reversed" ? String(input.reversedOn ?? "").trim() : null;
     if (input.kind && !TAKE_BACK_KINDS.includes(input.kind as TakeBackKind)) throw APIError.invalidArgument("A take-back is noted by mistake or reversed on a day");
-    const problem = takeBackProblem({ reason: why, takenBackAt: payment.takenBackAt, kind: payment.kind, takeBackKind: how, reversedOn, paidOn: payment.paidOn, today });
+    const problem = takeBackProblem({ reason: why, takenBackAt: payment.takenBackAt, kind: payment.kind, takeBackKind: how, reversedOn, paidOn: payment.paidOn, today, amount: input.amount ?? null, paymentAmount: Number(payment.amount), currency: f.invoice.currency });
     if (problem) throw APIError.failedPrecondition(problem);
+    /** How much of the payment went back when not all of it. */
+    const part = input.amount !== undefined && round2(input.amount) < Number(payment.amount) ? round2(input.amount) : null;
     const by = await userEmailOf(actor.userID);
     const word = lineWord(payment.kind);
     const row = await repo.decide(
@@ -830,10 +919,13 @@ class ReceivableService {
         byUserId: actor.userID,
         by,
         reason: why,
-        payload: { paymentId, kind: payment.kind, paidOn: payment.paidOn, amount: Number(payment.amount), takenBack: how, ...(reversedOn ? { reversedOn } : {}) },
+        payload: { paymentId, kind: payment.kind, paidOn: payment.paidOn, amount: part ?? Number(payment.amount), ...(part !== null ? { ofAmount: Number(payment.amount) } : {}), takenBack: how, ...(reversedOn ? { reversedOn } : {}) },
       },
       async (tx) => {
-        const taken = await repo.takeBack(tx, actor.companyID, invoiceId, paymentId, { userId: actor.userID, email: by, reason: why, kind: how, reversedOn });
+        const taken =
+          part !== null
+            ? await repo.takeBackPart(tx, actor.companyID, invoiceId, paymentId, part, { userId: actor.userID, email: by, reason: why, reversedOn: reversedOn! })
+            : await repo.takeBack(tx, actor.companyID, invoiceId, paymentId, { userId: actor.userID, email: by, reason: why, kind: how, reversedOn });
         if (!taken) throw APIError.failedPrecondition(`This ${word} was taken back already`);
         await repo.refreshPaid(tx, actor.companyID, invoiceId);
         const now = await repo.figuresOne(actor.companyID, invoiceId, tx);
@@ -852,7 +944,8 @@ class ReceivableService {
 
   /**
    * A note on the invoice: a plain note, a promised day, a dispute or its end, or a reminder sent from the user's own
-   * mail program (recorded, the app sends nothing). Everyone; the final notice (reminder 3) managers only.
+   * mail program (recorded, the app sends nothing). Everyone; the final notice (reminder 3) managers only. A promise noted
+   * by mistake is withdrawn with a reason: only the history keeps it. The same note sent twice is written once.
    */
   async addNote(
     actor: Actor,
@@ -882,6 +975,7 @@ class ReceivableService {
         status: s.status,
         leftToPay: s.leftToPay,
         disputed: figures.receivable?.disputed ?? false,
+        promisedNow: figures.receivable?.promisedOn ?? null,
       });
       if (problem) {
         if (problem.kind === "forbidden") throw APIError.permissionDenied(problem.message);
@@ -896,29 +990,32 @@ class ReceivableService {
     const { values, action, event } = this.noteEffect(kind, { text, promisedOn, level, recipient, today });
     // A note does not move the version (an open payment dialog stays good); it is written under the company's lock,
     // checked again there against the invoice as it is then (a dispute or a payment noted meanwhile counts).
-    const row = await repo.chase(
-      actor.companyID,
-      invoiceId,
-      values,
-      { action, fromStatus: s.status, toStatus: s.status, byUserId: actor.userID, by, ...event },
-      async (tx) => {
-        const now = await repo.figuresOne(actor.companyID, invoiceId, tx);
-        if (!now?.receivable) throw notThere();
-        const status = allowed(now).status;
-        const note = await repo.addNote(tx, {
-          companyId: actor.companyID,
-          invoiceId,
-          kind,
-          text,
-          promisedOn: kind === "promise" ? promisedOn : null,
-          reminderLevel: level,
-          recipient: kind === "reminder" ? recipient : "",
-          byUserId: actor.userID,
-          by,
-        });
-        return { fromStatus: status, toStatus: status, payload: { noteId: note.id } };
-      },
-    );
+    const written = { kind, text, promisedOn: kind === "promise" ? promisedOn : null, reminderLevel: level, recipient: kind === "reminder" ? recipient : "", byUserId: actor.userID };
+    let row: ReceivableRecord | null;
+    try {
+      row = await repo.chase(
+        actor.companyID,
+        invoiceId,
+        values,
+        { action, fromStatus: s.status, toStatus: s.status, byUserId: actor.userID, by, ...event },
+        async (tx) => {
+          const now = await repo.figuresOne(actor.companyID, invoiceId, tx);
+          if (!now?.receivable) throw notThere();
+          const status = allowed(now).status;
+          // A withdrawn promise has no note of its own: its line in the history says who, when and why.
+          if (kind === "promise_withdrawn") return { fromStatus: status, toStatus: status, payload: { promisedOn: now.receivable.promisedOn } };
+          // Sent again after a lost answer, or recorded by someone else a moment ago: not written twice.
+          const repeated = repeatedNote(written, await repo.notes(actor.companyID, invoiceId, tx), new Date());
+          if (repeated === "same" && (kind !== "promise" || now.receivable.promisedOn === promisedOn)) throw new RepeatedNote();
+          if (repeated && repeated !== "same") throw APIError.failedPrecondition(repeated.refused);
+          const note = await repo.addNote(tx, { companyId: actor.companyID, invoiceId, ...written, kind, by });
+          return { fromStatus: status, toStatus: status, payload: { noteId: note.id } };
+        },
+      );
+    } catch (err) {
+      if (err instanceof RepeatedNote) return this.detail(actor, invoiceId);
+      throw err;
+    }
     if (!row) throw notThere();
     return this.detail(actor, invoiceId);
   }
@@ -934,6 +1031,8 @@ class ReceivableService {
     switch (kind) {
       case "promise":
         return { values: { promisedOn: n.promisedOn }, action: "promised", event: { payload: { promisedOn: n.promisedOn } } };
+      case "promise_withdrawn":
+        return { values: { promisedOn: null }, action: "promise_withdrawn", event: { reason: n.text } };
       case "dispute":
         return { values: { disputed: true, disputedReason: n.text }, action: "disputed", event: { reason: n.text } };
       case "dispute_closed":
@@ -950,14 +1049,22 @@ class ReceivableService {
   /**
    * A manager sends the invoice's failed hand-overs to the customer's list again (its entry, a Credited or Cancelled
    * mark, what is left to pay), and what is left to pay once more after them, so the list ends as Invoicing is now.
+   * The shipment's statuses are moved as the manager who sends them again: whoever issued the document may have been
+   * refused for their role, and would be again (fault 294). The answer tells whether anything failed once more
+   * (`sendAgain`, `statusesFailed`), and whether anything did not get through yet and is tried again by itself
+   * (`stillWaiting`: a service that is down for a moment).
    */
   async sendAgain(actor: Actor, invoiceId: string): Promise<ReceivableDetailResponse> {
     this.requireManager(actor);
     const f = await this.writable(actor, invoiceId);
     const creditNotes = await repo.creditNotesOf(actor.companyID, [invoiceId]);
-    const failed = await repo.failedFollowups(actor.companyID, [invoiceId, ...creditNotes.map((c) => c.id)], CUSTOMER_LIST_KINDS);
-    if (!failed.length) throw APIError.failedPrecondition("Nothing waits to be sent again to the customer's list");
-    const requeued = await sendFailedAgain(invoiceFollowupOutboxRepository, actor.companyID, failed);
+    const failed = await repo.failedFollowups(actor.companyID, [invoiceId, ...creditNotes.map((c) => c.id)], [...CUSTOMER_LIST_KINDS, ...STATUS_KINDS]);
+    if (!failed.length) throw APIError.failedPrecondition("Nothing of this invoice waits to be sent again");
+    const [statuses, handOvers] = [failed.filter((r) => STATUS_KINDS.includes(r.kind)), failed.filter((r) => !STATUS_KINDS.includes(r.kind))];
+    const requeued = [
+      ...(await sendFailedAgain(invoiceFollowupOutboxRepository, actor.companyID, handOvers)),
+      ...(await invoiceFollowupOutboxRepository.requeueFailed(actor.companyID, statuses.map((r) => r.id), { gone: unique(statuses.map((r) => r.actingUserId)), userId: actor.userID, role: actor.role })),
+    ];
     const by = await userEmailOf(actor.userID);
     const today = businessDay(new Date());
     const status = stateOf(f, today).status;
@@ -972,7 +1079,8 @@ class ReceivableService {
       },
     );
     for (const id of unique([...requeued.map((r) => r.invoiceId), invoiceId])) await deliverInvoiceFollowups(id);
-    return this.detail(actor, invoiceId);
+    const waiting = await invoiceFollowupOutboxRepository.countWaiting(actor.companyID, requeued.map((r) => r.id));
+    return { ...(await this.detail(actor, invoiceId)), ...(waiting ? { stillWaiting: true } : {}) };
   }
 
   // ── Write-offs and bank charges (step 7, D13) ──
@@ -980,9 +1088,15 @@ class ReceivableService {
   /**
    * A manager closes what is left (a short payment) as a write-off, or as a bank charge the bank kept, with a reason: on
    * today, at most what is left to pay less what already waits. It counts only once a second manager confirms it (the
-   * waiting list, Billing approvals). Checked again under the invoice's credit lock and the company's lock.
+   * waiting list, Billing approvals). Checked again under the invoice's credit lock and the company's lock. The same
+   * idempotency key twice writes one line. `day`: the day the form showed - over midnight it is not today any more, and
+   * the line would carry another day than the manager saw, so it is refused.
    */
-  async writeOff(actor: Actor, invoiceId: string, input: { version: number; kind: string; amount: number; reason: string }): Promise<ReceivableDetailResponse> {
+  async writeOff(
+    actor: Actor,
+    invoiceId: string,
+    input: { version: number; kind: string; amount: number; reason: string; day?: string; idempotencyKey?: string },
+  ): Promise<ReceivableDetailResponse> {
     assertMaxChars(input.reason, 1000, "The reason");
     if (!this.canAct(actor)) throw APIError.permissionDenied("Only a manager writes off what is left or closes it as a bank charge");
     const kind = String(input.kind ?? "");
@@ -991,10 +1105,24 @@ class ReceivableService {
     if (reason.length < MIN_REASON) throw APIError.invalidArgument(`Say why the ${lineWord(kind)} closes what is left`);
     const bad = amountProblem(input.amount);
     if (bad) throw APIError.invalidArgument(bad);
+    if (!isUuid(invoiceId)) throw notThere();
+    const key = input.idempotencyKey?.trim() ? `write-off:${input.idempotencyKey.trim()}` : null;
+    const replay = async () => {
+      const earlier = key ? await repo.paymentByKey(actor.companyID, key) : null;
+      if (!earlier) return null;
+      if (earlier.invoiceId !== invoiceId || earlier.kind !== kind || round2(Number(earlier.amount)) !== round2(input.amount) || earlier.reason !== reason) {
+        throw APIError.failedPrecondition(`This ${lineWord(kind)} was written already with another amount or reason: open the invoice to see it, and take it back if it is wrong`);
+      }
+      return this.detail(actor, invoiceId);
+    };
+    const earlier = await replay();
+    if (earlier) return earlier;
     const f = await this.writable(actor, invoiceId);
     if (!f.receivable.carriedChecked) throw APIError.unavailable(NOT_CHECKED);
     if (f.receivable.version !== input.version) throw changedMeanwhile();
     const today = businessDay(new Date());
+    const shownDay = input.day?.trim();
+    if (shownDay && shownDay !== today) throw APIError.failedPrecondition(`The day changed while the form was open: the ${lineWord(kind)} would be written on ${dayText(today)}. Check it and write it again`);
     const amount = round2(input.amount);
     const check = (figures: InvoiceFigures) => {
       const s = stateOf(figures, today);
@@ -1031,14 +1159,19 @@ class ReceivableService {
           reason,
           byUserId: actor.userID,
           by,
-          idempotencyKey: null,
+          idempotencyKey: key,
         });
         if (!made) throw changedMeanwhile();
         return { payload: { lineId: made.id } };
       },
       { creditsOf: f.invoice },
     );
-    if (!row) throw changedMeanwhile();
+    if (!row) {
+      // The request this one repeats wrote it a moment ago, or someone else wrote the invoice meanwhile.
+      const again = await replay();
+      if (again) return again;
+      throw changedMeanwhile();
+    }
     return this.detail(actor, invoiceId);
   }
 
@@ -1108,22 +1241,26 @@ class ReceivableService {
     const own = manager && rows.some((x) => x.line.byUserId === actor.userID);
     const anotherManager = own ? ((await this.anotherManagerQuietly(actor)) ?? true) : true;
     return {
-      lines: rows.map(({ line, invoice, version }) => ({
-        lineId: line.id,
-        invoiceId: invoice.id,
-        number: invoice.number,
-        customerId: invoice.customerId,
-        customer: invoice.customer?.companyName ?? "",
-        jobNumber: invoice.shipment?.jobNumber ?? "",
-        currency: invoice.currency,
-        kind: line.kind === "bank_charge" ? "bank_charge" : "write_off",
-        amount: Number(line.amount),
-        reason: line.reason,
-        by: line.by,
-        at: line.createdAt.toISOString(),
-        version,
-        canConfirm: mayConfirm({ manager, byUserId: line.byUserId, userId: actor.userID, anotherManager }),
-      })),
+      lines: rows.map(({ line, invoice, version, leftToPay }) => {
+        const blocked = confirmBlocked({ kind: line.kind, amount: line.amount, invoiceStatus: invoice.status, leftToPay, currency: invoice.currency });
+        return {
+          lineId: line.id,
+          invoiceId: invoice.id,
+          number: invoice.number,
+          customerId: invoice.customerId,
+          customer: invoice.customer?.companyName ?? "",
+          jobNumber: invoice.shipment?.jobNumber ?? "",
+          currency: invoice.currency,
+          kind: line.kind === "bank_charge" ? ("bank_charge" as const) : ("write_off" as const),
+          amount: Number(line.amount),
+          reason: line.reason,
+          by: line.by,
+          at: line.createdAt.toISOString(),
+          version,
+          canConfirm: !blocked && mayConfirm({ manager, byUserId: line.byUserId, userId: actor.userID, anotherManager }),
+          ...(blocked ? { confirmProblem: blocked } : {}),
+        };
+      }),
     };
   }
 
@@ -1154,6 +1291,8 @@ class ReceivableService {
     const keyOf = (invoiceId: string) => (prefix ? `${prefix}:${invoiceId}` : null);
     const ids = items.map((i) => i.invoiceId);
     const companyId = actor.companyID;
+    const bankRef = String(input.bankRef ?? "").trim();
+    const note = String(input.note ?? "").trim();
 
     /** The lines a request with the same keys wrote; null when none. Refused when they don't match this request. */
     const replay = async (reader?: Tx): Promise<NoteAllocationResult[] | null> => {
@@ -1163,6 +1302,10 @@ class ReceivableService {
       const byInvoice = new Map(earlier.map((p) => [p.invoiceId, p]));
       const same = items.every((i) => byInvoice.has(i.invoiceId) && round2(Number(byInvoice.get(i.invoiceId)!.amount)) === round2(i.amount));
       if (!same) throw APIError.failedPrecondition("This payment was noted before on other invoices or amounts: open the invoices to see how they are now");
+      // A reference or note given only now would be dropped without a word.
+      if (earlier.some((p) => p.bankRef !== bankRef || p.note !== note)) {
+        throw APIError.failedPrecondition("This payment was noted already with another reference or note: open the invoices to see it, and take it back if it is wrong");
+      }
       return items.map((i) => ({ invoiceId: i.invoiceId, paymentId: byInvoice.get(i.invoiceId)!.id }));
     };
     const earlier = await replay(outer);
@@ -1172,8 +1315,6 @@ class ReceivableService {
     const first = await repo.figures(companyId, { invoiceIds: ids }, ids.length, outer);
     if (first.length !== ids.length) throw notThere();
     const today = businessDay(new Date());
-    const bankRef = String(input.bankRef ?? "").trim();
-    const note = String(input.note ?? "").trim();
     const expected = input.currency?.trim() || null;
     /** Every item against the invoices as they are (before the locks, then again under them). */
     const check = (figures: InvoiceFigures[]) => {
@@ -1262,6 +1403,7 @@ class ReceivableService {
     input: { paidOn: string; note?: string; bankRef?: string; idempotencyKey?: string; items: BatchItemInput[] },
   ): Promise<ReceivableRowsResponse> {
     assertMaxChars(input.note, 1000, "The note");
+    assertMaxChars(input.bankRef, BANK_REF_MAX, "The bank reference");
     const key = input.idempotencyKey?.trim();
     await this.noteAllocations(actor, { paidOn: input.paidOn, note: input.note, bankRef: input.bankRef, idempotencyKeyPrefix: key ? `batch:${key}` : null, items: input.items });
     const ids = (input.items ?? []).map((i) => i.invoiceId.trim());
@@ -1298,12 +1440,14 @@ class ReceivableService {
     const linesBy = new Map<string, ReceivablePaymentRecord[]>();
     for (const l of lines) linesBy.set(l.invoiceId, [...(linesBy.get(l.invoiceId) ?? []), l]);
     const rows: ReceivableAsAtRow[] = [];
+    const refunds: ReceivableAsAtRefund[] = [];
     let unchecked = 0;
     for (const c of candidates) {
       const s = asAtOf(
-        { invoiceStatus: c.status, issueDate: c.issueDate, dueDate: c.dueDate, gross: c.gross, fxRate: c.fxRate, creditNotes: notesBy.get(c.id) ?? [], lines: linesBy.get(c.id) ?? [] },
+        { invoiceStatus: c.status, issueDate: c.issueDate, dueDate: c.dueDate, gross: c.gross, grossCzk: c.grossCzk, fxRate: c.fxRate, creditNotes: notesBy.get(c.id) ?? [], lines: linesBy.get(c.id) ?? [] },
         day,
       );
+      if (s.toRefund > 0) refunds.push({ invoiceId: c.id, number: c.number, customer: c.customer, currency: c.currency, amount: s.toRefund, amountCzk: s.toRefundCzk });
       if (!s.listed) continue;
       if (!c.carriedChecked) unchecked++;
       rows.push({
@@ -1329,9 +1473,11 @@ class ReceivableService {
       });
     }
     rows.sort((a, b) => a.customer.localeCompare(b.customer) || a.currency.localeCompare(b.currency) || a.dueDate.localeCompare(b.dueDate) || a.number.localeCompare(b.number));
+    refunds.sort((a, b) => a.customer.localeCompare(b.customer) || a.currency.localeCompare(b.currency) || a.number.localeCompare(b.number));
     return {
       day,
       rows,
+      ...(refunds.length ? { refunds } : {}),
       totals: sumByCurrency(rows.map((r) => ({ amount: r.leftToPay, currency: r.currency }))),
       totalCzk: round2(rows.reduce((sum, r) => sum + r.leftToPayCzk, 0)) || 0,
       czkRate: AS_AT_CZK_RATE,
@@ -1395,25 +1541,40 @@ class ReceivableService {
   }
 
   /** A manager sets the automatic reminders (sent only while e-mail from the app is on) and their days, and the reply-to address. */
-  async saveSettings(actor: Actor, input: { autoReminders: boolean; reminder1Days: number; reminder2Days: number; replyTo: string }): Promise<ReceivableSettingsResponse> {
+  async saveSettings(
+    actor: Actor,
+    /** `expectedUpdatedAt`: when the settings the manager changed were last saved ("" when never): saved since, refused */
+    input: { autoReminders: boolean; reminder1Days: number; reminder2Days: number; replyTo: string; expectedUpdatedAt?: string },
+  ): Promise<ReceivableSettingsResponse> {
     if (!this.canAct(actor)) throw APIError.permissionDenied("Only a manager changes the reminder settings");
     if (typeof input.autoReminders !== "boolean") throw APIError.invalidArgument("Say whether the app sends the reminders");
     const replyTo = String(input.replyTo ?? "").trim();
     const problem = settingsProblem({ reminder1Days: input.reminder1Days, reminder2Days: input.reminder2Days, replyTo });
     if (problem) throw APIError.invalidArgument(problem);
+    const seen = input.expectedUpdatedAt?.trim();
+    const expected = seen === undefined ? undefined : seen ? new Date(seen) : null;
+    if (expected && Number.isNaN(expected.getTime())) throw APIError.invalidArgument("When the settings were last saved must be a time");
     const by = await userEmailOf(actor.userID);
     const before = await repo.settingsOf(actor.companyID);
     const autoRemindersSince = switchOnDayOnSave({ autoReminders: input.autoReminders, emailOn: emailConfigured(), before }, businessDay(new Date()));
-    await repo.saveSettings(actor.companyID, {
-      autoReminders: input.autoReminders,
-      reminder1Days: input.reminder1Days,
-      reminder2Days: input.reminder2Days,
-      replyTo,
-      autoRemindersSince,
-      updatedByUserId: actor.userID,
-      updatedBy: by,
-    });
-    log.info("receivable reminder settings changed", { companyId: actor.companyID, by, autoReminders: input.autoReminders, autoRemindersSince, reminder1Days: input.reminder1Days, reminder2Days: input.reminder2Days });
+    const saved = await repo.saveSettings(
+      actor.companyID,
+      {
+        autoReminders: input.autoReminders,
+        reminder1Days: input.reminder1Days,
+        reminder2Days: input.reminder2Days,
+        replyTo,
+        autoRemindersSince,
+        updatedByUserId: actor.userID,
+        updatedBy: by,
+      },
+      expected,
+    );
+    if (!saved) {
+      const now = await repo.settingsOf(actor.companyID);
+      throw APIError.aborted(`The reminder settings changed meanwhile${now.updatedBy ? ` (${now.updatedBy})` : ""}: look at them as they are now, then change them again`);
+    }
+    log.info("receivable reminder settings changed", { companyId: actor.companyID, userId: actor.userID, autoReminders: input.autoReminders, autoRemindersSince, reminder1Days: input.reminder1Days, reminder2Days: input.reminder2Days });
     return this.settings(actor);
   }
 
@@ -1430,15 +1591,18 @@ class ReceivableService {
     if (!isUuid(shipmentId)) return { warn: false, customer: "", prepayment: false, customerOverdueCount: 0, unpaid: [], prepaymentUninvoiced: [] };
     const [rows, uninvoiced] = await Promise.all([
       this.releaseRows(actor, shipmentId),
-      this.prepaymentUninvoiced(actor, shipmentId).catch((err: unknown) => {
+      this.prepaymentUninvoiced(actor, shipmentId, true).catch((err: unknown) => {
         log.warn(err, "the work not invoiced yet could not be read for a release check", { shipmentId });
-        return { amounts: [], unchecked: true, nothingPriced: false };
+        return { amounts: [], unchecked: true, nothingPriced: false, customer: "", prepayment: false };
       }),
     ]);
     const today = businessDay(new Date());
     const owedCustomers = unique(rows.filter(isOwed).map((r) => r.customerId));
     const overdueBy = await repo.overdueCountByCustomer(actor.companyID, owedCustomers, today);
-    return releaseCheckOf(releaseWarning(rows, overdueBy), uninvoiced.amounts);
+    return releaseCheckOf(releaseWarning(rows, overdueBy), uninvoiced.amounts, {
+      customer: uninvoiced.customer,
+      nothingPriced: uninvoiced.nothingPriced && rows.length === 0 && uninvoiced.prepayment,
+    });
   }
 
   /**
@@ -1477,23 +1641,31 @@ class ReceivableService {
    * Shipments or Customers outage would refuse every user's release of every job not invoiced yet, prepayment or not.
    * Before L3 only a prepayment invoice could stop a release, and it still does (releaseRows, strict).
    */
-  private async prepaymentUninvoiced(actor: Actor, shipmentId: string): Promise<{ amounts: { currency: string; amount: number }[]; unchecked: boolean; nothingPriced: boolean }> {
+  private async prepaymentUninvoiced(
+    actor: Actor,
+    shipmentId: string,
+    /** Ask for the customer's terms with nothing priced too (the public check says that stop up front) */
+    termsAlways = false,
+  ): Promise<{ amounts: { currency: string; amount: number }[]; unchecked: boolean; nothingPriced: boolean; customer: string; prepayment: boolean }> {
     const [lines, openInvoices] = await Promise.all([
       sellingCostRepository.listLiveByShipments([shipmentId], actor.companyID),
       invoiceRepository.listOpenInvoicesWithSources([shipmentId], actor.companyID),
     ]);
     const { amounts } = unbilledOf(lines, openInvoices);
-    if (!amounts.some((a) => a.amount > 0)) return { amounts: [], unchecked: false, nothingPriced: nothingPricedOf(lines) };
-    let terms = "";
+    const some = amounts.some((a) => a.amount > 0);
+    const nothingPriced = !some && nothingPricedOf(lines);
+    if (!some && !(termsAlways && nothingPriced)) return { amounts: [], unchecked: false, nothingPriced, customer: "", prepayment: false };
+    let facts: CustomerFacts | undefined;
     try {
       const { shipments: [job] = [] } = await shipments._internalShipmentBasics({ ids: [shipmentId] });
-      if (!job?.customerId) return { amounts: [], unchecked: false, nothingPriced: false };
-      terms = (await customerFactsOf([job.customerId])).get(job.customerId)?.paymentTerms ?? "";
+      if (!job?.customerId) return { amounts: [], unchecked: false, nothingPriced, customer: "", prepayment: false };
+      facts = (await customerFactsOf([job.customerId])).get(job.customerId);
     } catch (err) {
       log.warn(err, "the job's customer terms could not be read: the prepayment stop before any invoice was left out of this release check", { shipmentId });
-      return { amounts: [], unchecked: true, nothingPriced: false };
+      return { amounts: [], unchecked: true, nothingPriced, customer: "", prepayment: false };
     }
-    return { amounts: prepaymentUninvoicedOf(terms, amounts), unchecked: false, nothingPriced: false };
+    const terms = facts?.paymentTerms ?? "";
+    return { amounts: prepaymentUninvoicedOf(terms, amounts), unchecked: false, nothingPriced, customer: facts?.companyName ?? "", prepayment: isPrepayment(terms) };
   }
 
   // ── The credit warning (mock test council m5) ──
@@ -1507,15 +1679,28 @@ class ReceivableService {
   async customerOwed(actor: Actor, customerId: string): Promise<ReceivableCustomerOwedResponse> {
     if (!isUuid(customerId)) return { unpaid: [], overdueCount: 0, oldestOverdueDue: null };
     await this.prepareQuietly(actor, { customerId });
+    const figures = await repo.figures(actor.companyID, { open: true, customerIds: [customerId] }, OPEN_LIMIT);
+    return owedOfFigures(figures, businessDay(new Date()));
+  }
+
+  /**
+   * The same of many customers at once (the credit signals of the managers' pages): one entry per customer that owes or
+   * is owed something. When there are more open invoices than are read at once it throws: never a sum that is too low.
+   */
+  async customersOwed(actor: Actor, customerIds: string[]): Promise<{ customerId: string; owed: ReceivableCustomerOwedResponse }[]> {
+    const ids = unique(customerIds.filter(isUuid));
+    if (!ids.length) return [];
+    await this.prepareQuietly(actor, { all: true });
+    const figures = await repo.figures(actor.companyID, { open: true, customerIds: ids }, OPEN_LIMIT + 1);
+    if (figures.length > OPEN_LIMIT) throw APIError.failedPrecondition("More open invoices than can be read at once");
     const today = businessDay(new Date());
-    const figures = await repo.figures(actor.companyID, { customerId }, LIST_LIMIT);
-    const owed = figures.map((f) => ({ f, s: stateOf(f, today) })).filter(({ s }) => isOwed(s));
-    const overdue = owed.filter(({ s }) => s.marks.includes("overdue"));
-    return {
-      unpaid: sumByCurrency(owed.map(({ f, s }) => ({ amount: s.leftToPay, currency: f.invoice.currency }))),
-      overdueCount: overdue.length,
-      oldestOverdueDue: overdue.map(({ f }) => f.invoice.dueDate).sort()[0] ?? null,
-    };
+    const by = new Map<string, InvoiceFigures[]>();
+    for (const f of figures) {
+      const own = by.get(f.invoice.customerId);
+      if (own) own.push(f);
+      else by.set(f.invoice.customerId, [f]);
+    }
+    return [...by].map(([customerId, own]) => ({ customerId, owed: owedOfFigures(own, today) }));
   }
 
   /**

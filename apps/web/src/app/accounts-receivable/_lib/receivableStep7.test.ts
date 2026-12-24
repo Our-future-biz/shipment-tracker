@@ -20,7 +20,6 @@ import {
   eventLabel,
   leftToPaySum,
   lineState,
-  mailLine,
   prunedSelection,
   receivablesCsv,
   statementSendAnswer,
@@ -32,6 +31,8 @@ import {
   type BatchLineInput,
   type ReceivableRow,
 } from "./receivables";
+import { APIError, ErrCode } from "@/lib/api/client";
+import { mailLine } from "@/lib/accountsReceivable";
 
 // Step 7 of Accounts Receivable (18 Nov 2026): write-offs and bank charges (D13), one payment over several invoices,
 // statements and the app's e-mails, and the Billing approvals count.
@@ -148,6 +149,9 @@ describe("write-offs and bank charges", () => {
     expect(eventLabel({ action: "write_off_noted", payload: { kind: "write_off" } })).toBe("Write-off noted");
     expect(eventLabel({ action: "write_off_confirmed", payload: { kind: "bank_charge" } })).toBe("Bank charge confirmed");
     expect(eventLabel({ action: "reminded", payload: { automatic: true } })).toBe("Reminder e-mailed by the app");
+    expect(eventLabel({ action: "sent_again", payload: {} })).toBe("Sent again to the customer's list");
+    expect(eventLabel({ action: "sent_again", payload: { kinds: ["status_after_issue"] } })).toBe("Shipment status sent again");
+    expect(eventLabel({ action: "sent_again", payload: { kinds: ["customer_invoice", "status_after_issue"] } })).toBe("Sent again to the customer's list and the shipment");
     expect(eventDetail({ action: "write_off_confirmed", payload: { amount: 12, selfConfirmed: true } }, "EUR")).toBe("12.00 EUR · self-confirmed: no other manager");
     expect(eventDetail({ action: "payment_noted", payload: { amount: 100, paidOn: "2026-11-17", bankRef: "VS 2026052", invoices: 3 } }, "EUR")).toBe(
       "100.00 EUR · paid on 17.11.2026 · bank reference VS 2026052 · one payment over 3 invoices",
@@ -288,9 +292,9 @@ describe("review fixes (step 7)", () => {
   });
 
   it("says nothing was noted only when the server refused, else that it may have been noted", () => {
-    const refusal = Object.assign(new Error("Invoice INV-A changed meanwhile: open it again"), { code: "failed_precondition" });
+    const refusal = new APIError(400, { code: ErrCode.FailedPrecondition, message: "Invoice INV-A changed meanwhile: open it again" });
     expect(isServerRefusal(refusal)).toBe(true);
-    expect(batchFailureText(refusal)).toEqual({ refused: true, text: "Nothing was noted: Invoice INV-A changed meanwhile: open it again" });
+    expect(batchFailureText(refusal)).toEqual({ refused: true, text: "Nothing was noted now: Invoice INV-A changed meanwhile: open it again" });
     const lost = "The payment may have been noted: check the invoices before trying again";
     expect(batchFailureText(new TypeError("Failed to fetch"))).toEqual({ refused: false, text: lost });
     expect(batchFailureText(Object.assign(new Error("request failed: status 502"), { code: "unknown" })).text).toBe(lost);

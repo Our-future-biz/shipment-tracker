@@ -71,7 +71,7 @@ function toList(rates: LockedRates, currencies: ReadonlySet<string> | null): Job
 
 const fromLock = (shipmentId: string, lock: JobRateRecord, dates: JobDates | null, currencies: ReadonlySet<string> | null): JobRates => {
   // Without the job's dates the direction is the one its rates were fixed by (ATD: an export).
-  const { direction, assumed } = dates ? directionOf(dates.tradeDirection) : { direction: lock.basis === "atd" ? ("export" as const) : ("import" as const), assumed: false };
+  const { direction, assumed } = dates ? directionOf(dates.tradeDirection, dates.department) : { direction: lock.basis === "atd" ? ("export" as const) : ("import" as const), assumed: false };
   return {
     shipmentId,
     direction,
@@ -129,7 +129,7 @@ export const fxJobRatesReadService = {
         unreadable.add(shipmentId);
         continue;
       }
-      const { direction, assumed } = directionOf(dates.tradeDirection);
+      const { direction, assumed } = directionOf(dates.tradeDirection, dates.department);
       out.push({
         shipmentId,
         direction,

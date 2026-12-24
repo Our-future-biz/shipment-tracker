@@ -9,6 +9,7 @@ import { and, eq, isNull } from "drizzle-orm";
 
 import { db } from "../../db/db";
 import { supplierInvoiceRepository as repo } from "../../repositories/supplierInvoice.repository";
+import { supplierInvoiceService } from "../../services/supplierInvoice.service";
 import { invoiceCostRepository } from "../../repositories/invoiceCost.repository";
 import { invoiceCostTable as c } from "../../schemas/invoiceCost.schema";
 import { masterJobCostTable as m } from "../../schemas/masterJobCost.schema";
@@ -338,5 +339,249 @@ describe("a deleted shipment's cost lines (invoiceCostRepository.softDeleteForSh
     expect((await line(onOpen.id)).deletedAt).not.toBeNull();
     expect((await line(plain.id)).deletedAt).not.toBeNull();
     expect((await line(elsewhere.id)).deletedAt).toBeNull();
+  });
+});
+
+// Faults of the system-30 test run: a number or a supplier put right made a new record, and the old one went with its totals, dates and claims.
+describe("an invoice put right on its lines", () => {
+  const TOTALS = { totalNet: "100.00", vatAmount: "21.00", totalGross: "121.00", dueDate: "2027-01-15" };
+  const booked = async (a: string, over: Partial<typeof c.$inferInsert> = {}) => {
+    const l = await costLine(a, { invoiceNumber: "FV-1", ...over });
+    await repo.sync(a, { shipmentIds: [l.shipmentId] }, ORIGIN);
+    return { l, id: (await line(l.id)).supplierInvoiceId! };
+  };
+  const change = async (a: string, l: { id: string; shipmentId: string }, values: Partial<typeof c.$inferInsert>) => {
+    await db.update(c).set(values).where(eq(c.id, l.id));
+    await repo.sync(a, { shipmentIds: [l.shipmentId] }, ORIGIN);
+    return (await line(l.id)).supplierInvoiceId;
+  };
+
+  it("keeps its record under the new number or supplier, a version higher, with the change in its history", async () => {
+    const a = randomUUID();
+    const supplier = randomUUID();
+    const { l, id } = await booked(a);
+    await decided(id, TOTALS);
+    const before = (await invoice(id)).version;
+    expect(await change(a, l, { invoiceNumber: "FV-2" })).toBe(id);
+    expect(await invoice(id)).toMatchObject({ ...TOTALS, invoiceNumber: "FV-2", numberKey: "FV-2", deletedAt: null });
+    expect((await invoice(id)).version).toBeGreaterThan(before);
+    expect(await change(a, l, { supplierCustomerId: supplier })).toBe(id);
+    expect(await invoice(id)).toMatchObject({ ...TOTALS, supplierKey: `c:${supplier}`, supplierCustomerId: supplier });
+    expect(await eventsOf(id)).toEqual(["booked", "details_changed", "details_changed"]);
+  });
+
+  it("is entered then by who put it right, so that manager does not approve alone what another entered (four eyes)", async () => {
+    const a = randomUUID();
+    const [clerk, manager] = [randomUUID(), randomUUID()];
+    const by = (userId: string, userEmail: string) => ({ source: "typed" as const, userId, userEmail });
+    const l = await costLine(a, { invoiceNumber: "FV-1" });
+    await repo.sync(a, { shipmentIds: [l.shipmentId] }, by(clerk, "clerk@example.test"));
+    const id = (await line(l.id)).supplierInvoiceId!;
+    expect(await invoice(id)).toMatchObject({ enteredByUserId: clerk, enteredBy: "clerk@example.test" });
+    // The number, then the supplier: each alone keeps the record.
+    for (const [values, who] of [[{ invoiceNumber: "FV-9" }, manager], [{ vendor: "Maersk" }, clerk], [{ vendor: "Hapag" }, manager]] as const) {
+      await db.update(c).set(values).where(eq(c.id, l.id));
+      await repo.sync(a, { shipmentIds: [l.shipmentId] }, by(who, "who@example.test"));
+      expect(await invoice(id)).toMatchObject({ ...values, enteredByUserId: who, enteredBy: "who@example.test", deletedAt: null });
+    }
+    // The app's own write names nobody: who entered it stays.
+    await change(a, l, { invoiceNumber: "FV-10" });
+    expect(await invoice(id)).toMatchObject({ invoiceNumber: "FV-10", enteredByUserId: manager });
+  });
+
+  it("gives its totals and its claims to the record its lines went to one by one", async () => {
+    const a = randomUUID();
+    const { l, id } = await booked(a);
+    const second = await costLine(a, { invoiceNumber: "FV-1", shipmentId: l.shipmentId, category: "thc" });
+    await repo.sync(a, { shipmentIds: [l.shipmentId] }, ORIGIN);
+    await decided(id, TOTALS);
+    const into = (await change(a, l, { invoiceNumber: "FV-2" }))!;
+    expect(into).not.toBe(id);
+    expect((await invoice(into)).totalGross).toBeNull();
+    expect(await change(a, second, { invoiceNumber: "FV-2" })).toBe(into);
+    expect(await invoice(into)).toMatchObject(TOTALS);
+    expect((await invoice(id)).deletedAt).not.toBeNull();
+    expect(await repo.successorsOf(a, [id])).toEqual(new Map([[id, into]]));
+  });
+
+  it("comes back with what it held when its deleted line does", async () => {
+    const a = randomUUID();
+    const { l, id } = await booked(a);
+    await decided(id, TOTALS);
+    await change(a, l, { deletedAt: new Date() });
+    expect((await invoice(id)).deletedAt).not.toBeNull();
+    expect(await change(a, l, { deletedAt: null, supplierInvoiceId: null })).toBe(id);
+    expect(await invoice(id)).toMatchObject({ ...TOTALS, deletedAt: null });
+  });
+
+  it("follows its lines' currency until a total is known, and their writing of the number", async () => {
+    const a = randomUUID();
+    const { l, id } = await booked(a, { invoiceNumber: "FP074 ab" });
+    await change(a, l, { invoiceNumber: "FP074AB", realCurrency: "CZK" });
+    expect(await invoice(id)).toMatchObject({ invoiceNumber: "FP074AB", currency: "CZK" });
+    await decided(id, TOTALS);
+    await change(a, l, { realCurrency: "EUR" });
+    expect((await invoice(id)).currency).toBe("CZK");
+  });
+
+  it("is found for a document just read by its supplier's legal form, and with no name as the last one without", async () => {
+    const a = randomUUID();
+    const [sro, as] = [await costLine(a, { invoiceNumber: "FY-9", vendor: "Jeřáb s.r.o." }), await costLine(a, { invoiceNumber: "FY-9", vendor: "Jeřáb a.s." })];
+    for (const l of [sro, as]) await repo.sync(a, { shipmentIds: [l.shipmentId] }, ORIGIN);
+    const read = (vendor: string) => repo.idOf(a, { supplierCustomerId: null, haulierId: null, vendor }, "FY-9");
+    expect(await read("Jeřáb a.s.")).toBe((await line(as.id)).supplierInvoiceId);
+    expect(await read("Jeřáb s.r.o.")).toBe((await line(sro.id)).supplierInvoiceId);
+    expect(await read("")).toBeNull();
+    const nobody = await costLine(a, { invoiceNumber: "FY-9", vendor: "" });
+    await repo.sync(a, { shipmentIds: [nobody.shipmentId] }, ORIGIN);
+    expect(await read("")).toBe((await line(nobody.id)).supplierInvoiceId);
+  });
+
+  it("keeps suppliers apart that are named by nobody on two jobs, or by another legal form", async () => {
+    const a = randomUUID();
+    for (const vendor of ["", "", "Jeřáb s.r.o.", "Jeřáb a.s."]) await costLine(a, { invoiceNumber: "X-1", vendor });
+    await repo.sync(a, { all: true }, ORIGIN);
+    await repo.sync(a, { all: true }, { source: "backfill" });
+    expect(await invoicesOf(a)).toHaveLength(4);
+    expect(await repo.withNumbers(a, ["X-1"])).toHaveLength(4);
+  });
+
+  it("raises the version only while it waits for approval, and knows its other lines", async () => {
+    const a = randomUUID();
+    const { l, id } = await booked(a);
+    expect(await repo.touchBooked(a, id)).toBe(true);
+    expect(await repo.touchBooked(randomUUID(), id)).toBe(false);
+    await decided(id, { status: "approved" });
+    expect(await repo.touchBooked(a, id)).toBe(false);
+    expect(await repo.otherLines(a, id, l.id)).toBe(false);
+    await masterLine(a, { invoiceNumber: "FV-1", supplierInvoiceId: id });
+    expect(await repo.otherLines(a, id, l.id)).toBe(true);
+  });
+});
+
+describe("an approved invoice whose approval only a line change undid (owner's decision, 23 Dec 2026)", () => {
+  const actor = (companyID: string) => ({ companyID, userID: "" });
+  /** An invoice with `n` lines on one job, approved, then waiting again for a line change. */
+  const undone = async (n: number) => {
+    const a = randomUUID();
+    const shipmentId = randomUUID();
+    const lines = [];
+    for (let i = 0; i < n; i++) lines.push(await costLine(a, { shipmentId, invoiceNumber: "UD-1" }));
+    await repo.sync(a, { shipmentIds: [shipmentId] }, ORIGIN);
+    const id = (await line(lines[0]!.id)).supplierInvoiceId!;
+    expect(await repo.approvalUndone(a, id)).toBe(false);
+    await repo.decide(a, await invoice(id), { status: "approved" }, { action: "approved", fromStatus: "booked", toStatus: "approved" });
+    await repo.decide(a, await invoice(id), { status: "booked" }, { action: "line_changed", fromStatus: "approved", toStatus: "booked" });
+    expect(await repo.approvalUndone(a, id)).toBe(true);
+    expect(await repo.approvalUndone(randomUUID(), id)).toBe(false);
+    return { a, shipmentId, id, lines };
+  };
+  const gone = (l: { id: string }) => db.update(c).set({ deletedAt: new Date() }).where(eq(c.id, l.id));
+
+  it("refuses to let its last line go, deleted or with its number cleared or changed", async () => {
+    const { a, id, lines } = await undone(1);
+    const l = (await line(lines[0]!.id)) as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1];
+    for (const change of ["delete", { invoiceNumber: "" }, { invoiceNumber: "UD-2" }] as const) {
+      await expect(supplierInvoiceService.beforeLineChange(actor(a), l, change)).rejects.toThrow(/only cost line of supplier invoice UD-1/);
+    }
+    expect((await invoice(id)).deletedAt).toBeNull();
+  });
+
+  it("stays with no line when two went at once, and through the sweep of the whole company", async () => {
+    const { a, shipmentId, id, lines } = await undone(2);
+    for (const l of lines) await gone(l);
+    await repo.sync(a, { shipmentIds: [shipmentId] }, ORIGIN);
+    await repo.sync(a, { all: true }, { source: "backfill" });
+    expect(await invoice(id)).toMatchObject({ status: "booked", deletedAt: null });
+    // A line brought back is on it again.
+    await db.update(c).set({ deletedAt: null }).where(eq(c.id, lines[0]!.id));
+    await repo.sync(a, { shipmentIds: [shipmentId] }, ORIGIN);
+    expect((await line(lines[0]!.id)).supplierInvoiceId).toBe(id);
+  });
+
+  it("keeps its number when one line went while the other was renumbered at the same moment", async () => {
+    const { a, shipmentId, id, lines } = await undone(2);
+    await gone(lines[0]!);
+    await db.update(c).set({ invoiceNumber: "UD-1-R" }).where(eq(c.id, lines[1]!.id));
+    await repo.sync(a, { shipmentIds: [shipmentId] }, ORIGIN);
+    expect(await invoice(id)).toMatchObject({ status: "booked", deletedAt: null, invoiceNumber: "UD-1" });
+    const other = (await line(lines[1]!.id)).supplierInvoiceId!;
+    expect(other).not.toBe(id);
+    expect(await invoice(other)).toMatchObject({ status: "booked", invoiceNumber: "UD-1-R" });
+  });
+
+  it("goes with its last line once a manager took the approval back, and with its deleted job as before", async () => {
+    const taken = await undone(1);
+    await repo.decide(taken.a, await invoice(taken.id), {}, { action: "approval_taken_back", fromStatus: "approved", toStatus: "booked" });
+    await gone(taken.lines[0]!);
+    await repo.sync(taken.a, { shipmentIds: [taken.shipmentId] }, ORIGIN);
+    expect((await invoice(taken.id)).deletedAt).not.toBeNull();
+
+    const job = await undone(1);
+    await gone(job.lines[0]!);
+    await repo.sync(job.a, { shipmentIds: [job.shipmentId] }, { ...ORIGIN, jobDeleted: true });
+    expect((await invoice(job.id)).deletedAt).not.toBeNull();
+  });
+});
+
+describe("the numbers an invoice had before (earlierNumbers)", () => {
+  it("are those corrected on its line, and those of a record its lines came from, of this company only", async () => {
+    const a = randomUUID();
+    const one = await costLine(a, { invoiceNumber: "SH-3A" });
+    const two = await costLine(a, { invoiceNumber: "SH-3A" });
+    const alone = await costLine(a, { invoiceNumber: "AL-1" });
+    const renumber = async (l: { id: string; shipmentId: string }, invoiceNumber: string) => {
+      await db.update(c).set({ invoiceNumber }).where(eq(c.id, l.id));
+      await repo.sync(a, { shipmentIds: [l.shipmentId] }, ORIGIN);
+      return (await line(l.id)).supplierInvoiceId!;
+    };
+    await repo.sync(a, { all: true }, ORIGIN);
+    const moved = await renumber(alone, "AL-2");
+    await renumber(one, "SH-3");
+    const merged = await renumber(two, "SH-3");
+    const until = expect.stringMatching(/^\d{4}-\d\d-\d\dT/);
+    expect(await repo.earlierNumbers(a, [moved, merged])).toEqual(new Map([[moved, [{ number: "AL-1", until }]], [merged, [{ number: "SH-3A", until }]]]));
+    expect(await repo.earlierNumbers(randomUUID(), [moved])).toEqual(new Map());
+    expect(await repo.earlierNumbers(a, [])).toEqual(new Map());
+  });
+});
+
+describe("an old record of no supplier's name", () => {
+  it("takes a new line of its number on a job it has a line on, not one of another job", async () => {
+    const a = randomUUID();
+    const first = await costLine(a, { invoiceNumber: "FY-4", vendor: "" });
+    await repo.sync(a, { all: true }, ORIGIN);
+    const old = (await line(first.id)).supplierInvoiceId!;
+    // Shared by every job, as it was before a job told such lines apart.
+    await decided(old, { supplierKey: "n:" });
+    const nobody = (ownerId: string) => ({ supplierCustomerId: null, haulierId: null, vendor: "", ownerId });
+    expect(await repo.idOf(a, nobody(first.shipmentId), "FY-4")).toBe(old);
+    expect(await repo.idOf(a, nobody(randomUUID()), "FY-4")).toBeNull();
+
+    const same = await costLine(a, { invoiceNumber: "fy-4", vendor: "", shipmentId: first.shipmentId, category: "thc" });
+    const other = await costLine(a, { invoiceNumber: "FY-4", vendor: "" });
+    await repo.sync(a, { shipmentIds: [same.shipmentId, other.shipmentId] }, ORIGIN);
+    expect((await line(same.id)).supplierInvoiceId).toBe(old);
+    expect((await line(other.id)).supplierInvoiceId).not.toBe(old);
+    expect(await invoicesOf(a)).toHaveLength(2);
+  });
+});
+
+describe("the Expected tab's lines and their totals", () => {
+  it("are estimates and real costs with no invoice number, on jobs and master jobs, added up over all of them", async () => {
+    const a = randomUUID();
+    const shipmentId = randomUUID();
+    const none = { realAmount: null, received: false, receivedAt: null };
+    await costLine(a, { shipmentId, ...none, estAmount: "10.00", estQty: "2", estCurrency: "EUR" });
+    await costLine(a, { shipmentId, realAmount: "7.00" });
+    await costLine(a, { shipmentId, realAmount: "9.00", paidOn: "2026-10-01" }); // paid already
+    await costLine(a, { shipmentId, invoiceNumber: "E-1" });
+    const ml = await masterLine(a, { realAmount: null, estAmount: "5000.00", estCurrency: "EUR" });
+    expect(await repo.expectedLines(a, 10)).toHaveLength(2);
+    expect((await repo.expectedMasterLines(a, 10)).map((l) => l.id)).toEqual([ml.id]);
+    expect(await repo.expectedGroups(a)).toEqual({
+      jobs: [{ ownerId: shipmentId, currency: "EUR", fromTrucking: false, amount: "27.00", lines: 2 }],
+      masters: [{ ownerId: ml.masterJobId, currency: "EUR", fromTrucking: false, amount: "5000.00", lines: 1 }],
+    });
   });
 });

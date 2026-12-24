@@ -40,6 +40,13 @@ const rows: StatementRowInput[] = [
   row({ id: "inv-7", status: "paid", paid: 1300, leftToPay: -90 }),
 ];
 
+describe("fileNamePart", () => {
+  it("writes letters that have no accent to drop in plain ones (237)", () => {
+    expect(fileNamePart("Łódź Spółka")).toBe(fileNamePart("Lodz Spolka"));
+    expect(fileNamePart("Müller Straße")).toMatch(/Strasse/);
+  });
+});
+
 describe("statementOf", () => {
   it("lists only the invoices still owed in the currency, with credited, paid and left to pay, and sums them", () => {
     const s = statementOf(rows, { customerId: CUSTOMER, customer: "Gama s.r.o.", currency: "EUR", today: TODAY });

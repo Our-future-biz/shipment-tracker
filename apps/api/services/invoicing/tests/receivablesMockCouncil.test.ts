@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { entryAllocationState, matchEntry, payableFromOf, waitingPaymentsOf, type OpenInvoice } from "../lib/bankMatch";
-import { asAtOf, countsAt, paymentProblem, releaseCheckOf, settledDisputeReason, switchOnDayOnSave, takeBackProblem } from "../lib/receivables";
+import { asAtOf, confirmBlocked, countsAt, NOTE_REPEAT_MS, noteProblem, paymentProblem, receivableStateOf, repeatedNote, releaseCheckOf, settledDisputeReason, switchOnDayOnSave, takeBackProblem } from "../lib/receivables";
 import { bankStatementsStale, switchOnDayToSet } from "../lib/reminderRules";
 
 // The mock test council's Accounts Receivable fixes (19 Nov 2026), the pure rules: an early payment on prepayment or
@@ -49,9 +49,9 @@ describe("an early payment (Y2)", () => {
 
   it("is noted on an invoice issued again from the replaced invoice's issue day, not before", () => {
     const base = { invoiceStatus: "issued", amount: 100, leftToPay: 1210, currency: "CZK", issueDate: "2026-11-12", today: "2026-11-19" };
-    expect(paymentProblem({ ...base, paidOn: "2026-11-05" })).toBe("The day it was paid cannot be before the invoice was issued (2026-11-12)");
+    expect(paymentProblem({ ...base, paidOn: "2026-11-05" })).toBe("The day it was paid cannot be before the invoice was issued (12.11.2026)");
     expect(paymentProblem({ ...base, paidOn: "2026-11-05", issuedAgainFrom: "2026-11-03" })).toBeNull();
-    expect(paymentProblem({ ...base, paidOn: "2026-11-02", issuedAgainFrom: "2026-11-03" })).toBe("The day it was paid cannot be before the invoice this one replaces was issued (2026-11-03)");
+    expect(paymentProblem({ ...base, paidOn: "2026-11-02", issuedAgainFrom: "2026-11-03" })).toBe("The day it was paid cannot be before the invoice this one replaces was issued (03.11.2026)");
     expect(paymentProblem({ ...base, paidOn: "2026-10-01", prepayment: true })).toBeNull();
   });
 });
@@ -101,7 +101,7 @@ describe("a take-back: noted by mistake, or reversed on a day (P8)", () => {
     expect(takeBackProblem({ ...base, takeBackKind: "reversed" })).toBe("Give the day the payment went back (the bank return or the refund)");
     expect(takeBackProblem({ ...base, takeBackKind: "reversed", reversedOn: "12.11.2026" })).toBe("The day it went back must be a date (yyyy-mm-dd)");
     expect(takeBackProblem({ ...base, takeBackKind: "reversed", reversedOn: "2026-11-20" })).toBe("The day it went back cannot be after today");
-    expect(takeBackProblem({ ...base, takeBackKind: "reversed", reversedOn: "2026-11-09" })).toBe("The day it went back cannot be before it was paid (2026-11-10)");
+    expect(takeBackProblem({ ...base, takeBackKind: "reversed", reversedOn: "2026-11-09" })).toBe("The day it went back cannot be before it was paid (10.11.2026)");
     expect(takeBackProblem({ ...base, takeBackKind: "lost" })).toBe("A take-back is noted by mistake or reversed on a day");
   });
 
@@ -154,5 +154,73 @@ describe("the public release check and the stop before any invoice (n6)", () => 
     expect(releaseCheckOf(warning, [{ currency: "EUR", amount: 825 }])).toEqual({ ...warning, warn: true, prepayment: true, prepaymentUninvoiced: [{ currency: "EUR", amount: 825 }] });
     expect(releaseCheckOf(warning, [{ currency: "EUR", amount: 0 }])).toEqual({ ...warning, prepaymentUninvoiced: [] });
     expect(releaseCheckOf({ ...warning, warn: true, customerOverdueCount: 2 }, [])).toEqual({ ...warning, warn: true, customerOverdueCount: 2, prepaymentUninvoiced: [] });
+  });
+});
+
+describe("the system-30 finance check (Dec 2026)", () => {
+  const state = (over: Record<string, unknown> = {}) =>
+    receivableStateOf({ invoiceStatus: "issued", gross: 1000, credited: 0, paid: 0, dueDate: "2026-11-30", paymentTerms: "", promisedOn: null, disputed: false, reminderLevel: 0, customerListFailed: false, ...over }, "2026-11-18");
+
+  it("marks what was written off in part, and a reminder that failed", () => {
+    expect(state({ writtenOff: 200 })).toMatchObject({ status: "unpaid", leftToPay: 800, marks: ["part_written_off"] });
+    expect(state({ writtenOff: 1000 })).toMatchObject({ status: "written_off", marks: [] });
+    expect(state({ reminderFailed: true }).marks).toContain("reminder_not_sent");
+  });
+
+  it("reverses a part of a payment: above 0, not more than it paid, never a part of a mistake or of what was carried over", () => {
+    const base = { reason: "refund", takenBackAt: null, kind: "payment", takeBackKind: "reversed", reversedOn: "2026-11-16", paidOn: "2026-11-10", today: "2026-11-18", paymentAmount: 1000, currency: "CZK" };
+    expect(takeBackProblem({ ...base, amount: 250 })).toBeNull();
+    expect(takeBackProblem({ ...base, amount: 1000 })).toBeNull();
+    expect(takeBackProblem({ ...base, amount: 1000.01 })).toBe("More than the payment (1,000.00 CZK)");
+    expect(takeBackProblem({ ...base, amount: 0 })).not.toBeNull();
+    expect(takeBackProblem({ ...base, takeBackKind: "mistake", reversedOn: null, amount: 250 })).toBe("A payment noted by mistake is taken back whole");
+    expect(takeBackProblem({ ...base, kind: "carried_over", paidOn: null, amount: 250 })).not.toBeNull();
+  });
+
+  it("says why nobody can confirm a waiting line any more", () => {
+    const line = { kind: "write_off", amount: "10.00", invoiceStatus: "issued", leftToPay: 10, currency: "CZK" };
+    expect(confirmBlocked(line)).toBeNull();
+    expect(confirmBlocked({ ...line, leftToPay: 0 })).toMatch(/Nothing is left to pay/);
+    expect(confirmBlocked({ ...line, invoiceStatus: "cancelled" })).toBe("This invoice is cancelled: take the write-off back");
+  });
+
+  it("writes a repeated note once, and refuses the same reminder to the same address on one day", () => {
+    const now = new Date("2026-11-18T10:00:00Z");
+    const note = { kind: "note", text: "Called", promisedOn: null, reminderLevel: null, recipient: "", byUserId: "u-1" };
+    const earlier = { ...note, by: "eva@test.cz", createdAt: new Date(now.getTime() - 60_000) };
+    expect(repeatedNote(note, [earlier], now)).toBe("same");
+    expect(repeatedNote(note, [{ ...earlier, createdAt: new Date(now.getTime() - NOTE_REPEAT_MS) }], now)).toBeNull();
+    expect(repeatedNote(note, [{ ...earlier, byUserId: "u-2" }], now)).toBeNull();
+    const reminder = { ...note, kind: "reminder", text: "", reminderLevel: 1, recipient: "ucto@gama.cz" };
+    const sent = { ...reminder, recipient: "Ucto@gama.cz", by: "eva@test.cz", byUserId: "u-2", createdAt: new Date("2026-11-18T07:00:00Z") };
+    expect(repeatedNote(reminder, [sent], now)).toEqual({ refused: "Reminder 1 to ucto@gama.cz was recorded today already (eva@test.cz)" });
+    expect(repeatedNote({ ...reminder, reminderLevel: 2 }, [sent], now)).toBeNull();
+    expect(repeatedNote({ ...reminder, recipient: "jiny@gama.cz" }, [sent], now)).toBeNull();
+  });
+
+  it("withdraws a promise only when one is noted, with a reason; takes one clean address for a reminder", () => {
+    const base = { kind: "promise_withdrawn", text: "wrong customer", today: "2026-11-18", manager: false, status: "unpaid" as const, leftToPay: 100, disputed: false };
+    expect(noteProblem({ ...base, promisedNow: "2026-11-25" })).toBeNull();
+    expect(noteProblem({ ...base, promisedNow: null })).toMatchObject({ kind: "state" });
+    expect(noteProblem({ ...base, promisedNow: "2026-11-25", text: "" })).toMatchObject({ kind: "invalid" });
+    const reminder = { ...base, kind: "reminder", text: "", reminderLevel: 1 };
+    expect(noteProblem({ ...reminder, recipient: "účto@háčky.cz" })).toBeNull();
+    for (const bad of ["ucto@gama.cz,", "ucto@gama.cz;", "ucto@gama", "ucto @gama.cz", "a@gama.cz b@gama.cz"]) expect(noteProblem({ ...reminder, recipient: bad })).toMatchObject({ kind: "invalid" });
+  });
+
+  it("month-end: the CZK of the invoice itself, and money to refund apart from what is owed", () => {
+    const paid = (amount: string) => ({ kind: "payment", amount, paidOn: "2026-10-20", confirmedAt: null, takenBackAt: null, takenBackKind: null, reversedOn: null, createdAt: new Date("2026-10-20T09:00:00Z") });
+    const base = { invoiceStatus: "issued", issueDate: "2026-10-15", dueDate: "2026-10-29", gross: 100.1, grossCzk: 2517.53, fxRate: 25.15, creditNotes: [], lines: [] as ReturnType<typeof paid>[] };
+    expect(asAtOf(base, "2026-10-31")).toMatchObject({ listed: true, leftToPayCzk: 2517.53, toRefund: 0 });
+    expect(asAtOf({ ...base, lines: [paid("150.10")] }, "2026-10-31")).toMatchObject({ listed: false, toRefund: 50, toRefundCzk: 1257.51 });
+    expect(asAtOf({ ...base, invoiceStatus: "cancelled", lines: [paid("100.10")] }, "2026-10-31")).toMatchObject({ listed: false, toRefund: 100.1, toRefundCzk: 2517.53 });
+    expect(asAtOf({ ...base, lines: [paid("150.10")] }, "2026-10-14").toRefund).toBe(0);
+  });
+
+  it("the release check names the job's customer, and stops a prepayment job with nothing priced", () => {
+    const warning = { warn: false, customer: "", prepayment: false, customerOverdueCount: 0, unpaid: [] };
+    expect(releaseCheckOf(warning, [{ currency: "EUR", amount: 825 }], { customer: "Gama" })).toMatchObject({ warn: true, customer: "Gama" });
+    expect(releaseCheckOf(warning, [], { customer: "Gama", nothingPriced: true })).toMatchObject({ warn: true, prepayment: true, prepaymentNothingPriced: true, customer: "Gama" });
+    expect(releaseCheckOf(warning, [], { customer: "Gama" })).toEqual({ ...warning, prepaymentUninvoiced: [] });
   });
 });

@@ -215,6 +215,17 @@ export interface RealCostWas {
   realCurrencyWas?: string;
 }
 
+/** The rest of a buying line as the page showed it ("" for none): a save of one of these is refused when it was changed meanwhile (fault 292). */
+export interface BuyingWas {
+  category?: string;
+  description?: string;
+  vendor?: string;
+  estQty?: string;
+  estAmount?: string;
+  estCurrency?: string;
+  invoiceNumber?: string;
+}
+
 /** A shipment and its weight in a split (freight tons, or any measure the split goes by). */
 export interface CostSplitLine {
   shipmentId: string;
@@ -395,6 +406,16 @@ export interface SellingCostInput {
   vatCode?: SellingVatCode | "";
 }
 
+/** A selling line's parts as the page showed them ("" for none): a save is refused when one of them was changed meanwhile (fault 292). */
+export interface SellingWas {
+  category?: string;
+  description?: string;
+  qty?: string;
+  amount?: string;
+  currency?: string;
+  vatCode?: string;
+}
+
 export interface AdditionalChargeInput {
   invoiceNumber?: string;
   vendor?: string;
@@ -478,8 +499,22 @@ export interface InvoiceProfileItem {
   }[];
   defaultDueDays: number;
   footerNote: string;
+  /** The version of the saved details, sent back with a save; "" when none are saved yet. */
+  version: string;
   /** What must still be filled in before an invoice can be issued; empty = ready. */
   missingForIssue: string[];
+  /** Saved bank accounts whose number is not valid, or not that of the IBAN beside it: a payment may not arrive. */
+  accountProblems: { currency: string; problem: string }[];
+}
+
+/** One save of the issuer details: who changed what, with the values before. */
+export interface InvoiceProfileChangeItem {
+  id: string;
+  /** ISO timestamp */
+  at: string;
+  /** The user's e-mail; "" when it could not be read then */
+  by: string;
+  changes: { field: string; from: string; to: string }[];
 }
 
 /** One line of an issued invoice / credit note, or of a preview */
@@ -596,8 +631,18 @@ export interface InvoicePreviewItem {
   grossCzk: number;
   vatSummary: InvoiceVatSummaryItem[];
   lines: InvoiceDocLineItem[];
+  /** false while the ČNB rate of the tax date (or of a currency on a line) is missing: the amounts above are not to be shown. */
+  amountsKnown: boolean;
+  /** The ticked rows left out because they come to 0.00 in the invoice currency */
+  zeroLineIds: string[];
+  /** The VAT code of a line with none chosen, for this customer and job */
+  defaultVatCode: VatCode;
+  /** A stamp of everything the invoice says: sent back when issuing, which refuses an invoice that differs from it. */
+  stamp: string;
   /** Everything that blocks issuing; empty = ready to issue */
   problems: string[];
+  /** Some of the problems come from something that could not be read just now: trying again may cure them */
+  retryable: boolean;
   /** What the user should know before issuing, without blocking it (e.g. no bank account in the currency) */
   warnings: string[];
 }
@@ -622,6 +667,8 @@ export interface BillingQueueItem {
   tradeDirection: string;
   estimatedDeparture: string | null;
   estimatedArrival: string | null;
+  /** The day it was delivered: what a Domestic or Road Department job is billed by. */
+  actualDeliveryDate: string | null;
   /**
    * DUZP as the job detail shows it: that of the newest open invoice, else the default the next
    * invoice would get (ATA / ETA for imports, ATD / ETD for exports, delivery for road jobs, else today).
@@ -633,11 +680,8 @@ export interface BillingQueueItem {
   invoicingStatus: string;
   /** From the selling lines; none = no selling lines ticked */
   billingState: BillingState;
-  billingCurrency: string;
-  /** Ticked selling rows not on an open invoice, at today's rates (an estimate until issued) */
-  amountToBill: number;
+  /** Ticked charges not on an open invoice (a line below nothing is a credit, not counted) */
   rowsToBill: number;
-  missingCurrencies: string[];
   invoiceNumbers: string[];
   invoiced: { currency: string; gross: number }[];
   /** Selling lines of the job (with a value), and how many of them are on an open invoice */
@@ -650,7 +694,7 @@ export interface BillingQueueItem {
   creditsOwed: number;
   /**
    * Charges on no open invoice that are not ticked for Invoice: they keep the job in To bill, but issuing skips them
-   * and amountToBill leaves them out. The row says "1 line not ticked for Invoice" (mock council S5-3).
+   * and rowsToBill leaves them out. The row says "1 line not ticked for Invoice" (mock council S5-3).
    */
   notTickedLines: number;
 }
@@ -719,6 +763,18 @@ export type QuoteImportTarget = "buy" | "sell" | "both";
 export type CostSide = "buying" | "selling";
 
 /** How many rows a copy from a quote added to each side. */
+/** What a copy of a quote's costs replaces: the lines an earlier copy left on the shipment (owner's decision of 23 Dec 2026). */
+export interface QuoteImportReplaces {
+  /** The quotes those lines were copied from. */
+  quoteNumbers: string[];
+  /** Buying lines whose estimate goes; `buyingKept` of them stay with the real cost or supplier invoice typed on them. */
+  buying: number;
+  buyingKept: number;
+  /** Selling lines that go; `sellingInvoiced` more are on an invoice and stay. */
+  selling: number;
+  sellingInvoiced: number;
+}
+
 export interface QuoteImportResult {
   buying: number;
   selling: number;
@@ -866,12 +922,26 @@ export interface MasterJobHouseItem {
   freightTon: number;
 }
 
-/** One shipment's part of a line: totals in the line's currencies; null where the line has no amount. */
+/**
+ * One shipment's part of a line: totals in the line's currencies; null where the line has no amount. A billed
+ * shipment's is what it carries since it was billed, whatever the line costs now.
+ */
 export interface MasterJobShareItem {
   lineId: string;
   shipmentId: string;
   est: string | null;
   real: string | null;
+  /** A billed shipment's share only: the currencies it carries it in */
+  estCurrency?: string;
+  realCurrency?: string;
+}
+
+/** An amount of one master job line. */
+export interface MasterJobLineAmount {
+  /** The line, also one deleted since */
+  lineId: string;
+  amount: string;
+  currency: string;
 }
 
 /** Real − estimated buying cost: above 0 the cost came out higher than estimated (Profit Burning). */
@@ -885,7 +955,7 @@ export interface MasterJobVsEstimateItem {
 export interface MasterJobSplitState {
   /** How many share rows the shipments' Costs Breakdowns carry */
   written: number;
-  /** Whether those rows are exactly the split below: when not, processing it would change them */
+  /** Whether the shipments not billed carry exactly the split below: when not, processing it would change them. Not whether the lines come out whole (onNobody, over) */
   inSync: boolean;
   /** Selling rows of the split that differ from it but stay as they are, being on an issued invoice */
   sellingOnInvoices: number;
@@ -894,6 +964,23 @@ export interface MasterJobSplitState {
    * leaves them as they are, buying and selling, until the invoice is credited
    */
   billedKept: string[];
+  /** The billed shipments on the master job: each keeps the shares it carries, and the others split the rest */
+  billed: string[];
+  /** What of a line is on no shipment, as every one that could carry it is billed: the split has nobody to give it to */
+  onNobody: MasterJobLineAmount[];
+  /** What the billed shipments carry of a line above what it costs now */
+  over: MasterJobLineAmount[];
+  /** Billed shipments no longer on the master job and the part of its lines they keep: it is off what the others share */
+  stillCarried: MasterJobStillCarried[];
+}
+
+/** What a billed shipment that left the master job still carries of its lines. */
+export interface MasterJobStillCarried {
+  shipmentId: string;
+  /** "" when the job could not be read */
+  jobNumber: string;
+  /** Its share of each line: the real cost, or the estimate while it has none */
+  shares: { lineId: string; amount: string; currency: string }[];
 }
 
 /** The master job's Costs Breakdown: its lines, its shipments and the split as it stands now. */
@@ -955,8 +1042,10 @@ export interface SupplierCostLine {
   kind: "owed" | "expected" | "untracked";
   /** when Received was ticked, a master job's invoice booked (ISO); null when not received, or received before it was kept */
   receivedAt: string | null;
-  /** its due day (received day + the supplier's payment days; a master job's: its invoice's), yyyy-mm-dd; "" when not known */
+  /** its due day (its supplier invoice's own, else the received day + the supplier's payment days), yyyy-mm-dd; "" when not known, or on a credit note */
   dueOn: string;
+  /** On a credit note, which is never due; left out otherwise */
+  creditNote?: boolean;
   /** days past the due day; 0 when not overdue or not known */
   overdueDays: number;
   /** owed: the real cost (null when not entered). Expected: the real cost once entered, else the estimate */
@@ -1124,6 +1213,10 @@ export interface CreditOptionsItem {
   lines: CreditableLineItem[];
   /** A partial credit note waiting for a manager, if any */
   pendingRequest: CreditNoteRequestItem | null;
+  /** What is paid on the invoice now ("0.00" for nothing): cancelled, it waits in Accounts Receivable to be refunded. */
+  paid: string;
+  /** The latest Pohoda file the invoice went out in: cancelled, it has to be removed there too. */
+  exportedToPohoda: { fileName: string; at: string } | null;
 }
 
 export interface CreditNoteRequestLineItem {
@@ -1190,6 +1283,10 @@ export interface InvoiceChangeRequestItem {
   comment: string;
   selfDecision: boolean;
   answerSeenAt: string | null;
+  /** What is paid on the invoice now ("0.00" for nothing): cancelled, it waits in Accounts Receivable to be refunded. */
+  paid: string;
+  /** The latest Pohoda file the invoice went out in: cancelled, it has to be removed there too. */
+  exportedToPohoda: { fileName: string; at: string } | null;
 }
 
 // ── Accounts Payable (Council Outlay 9, 17 Nov 2026) ──
@@ -1205,7 +1302,15 @@ export type PayableMarkItem =
   | "low_rating"
   | "no_terms"
   | "same_number_other_supplier"
-  | "lines_above_total";
+  /** The same supplier's invoice of this number is here once linked and once under a typed name */
+  | "same_invoice_typed"
+  | "lines_above_total"
+  | "due_before_issue"
+  | "issue_in_future"
+  /** The total without VAT and the VAT do not come to the total with VAT */
+  | "totals_differ"
+  /** A credit note whose lines add to the jobs' costs: not approved nor paid until they are a minus */
+  | "credit_adds_cost";
 
 /** One line of a supplier invoice: a cost on a job, or on a master job. */
 export interface PayableLineItem {
@@ -1291,6 +1396,12 @@ export interface PayableInvoiceItem {
   jobs: string[];
   marks: PayableMarkItem[];
   claims: PayableClaimItem[];
+  /** The jobs a claim on it can be raised on: its own, for a master job's line the shipments of that master job */
+  claimJobs: { shipmentId: string; jobNumber: string }[];
+  /** Why the VAT register's checks stop its approval and its payment (Czech VAT payers only); "" when they don't */
+  vatStop: string;
+  /** Linked to a company that is no longer in the Customer Database */
+  supplierGone: boolean;
   /** An open claim disputes it (its payment is held) */
   claimed: boolean;
   /** The signed-in user is the Person in Charge or Holiday Cover of one of its jobs */
@@ -1304,21 +1415,28 @@ export interface PayableInvoiceItem {
   aboveEstimate: boolean;
   /** One of its jobs is invoiced to the customer already */
   jobBilled: boolean;
+  /** One of its jobs is invoiced to the customer in part, not fully */
+  jobPartlyBilled: boolean;
   /** It was booked on or after the day one of its jobs was first invoiced to the customer: a cost that came after billing */
   arrivedAfterBilling: boolean;
   version: number;
 }
 
-/** An estimated cost no invoice has come for yet (the Expected tab: what to accrue at month-end). */
+/** A cost no invoice has come for yet (the Expected tab: what to accrue at month-end): an estimate, or a real cost typed without the invoice's number. */
 export interface PayableExpectedItem {
   lineId: string;
+  /** "" on a master job's line */
   shipmentId: string;
+  /** The master job it is a line of (jobNumber is then its number); null on a job's */
+  masterJobId: string | null;
   jobNumber: string;
   customer: string;
   category: string;
   description: string;
   vendor: string;
   supplierCustomerId: string | null;
+  /** The real cost is in without its invoice number: `estimate` and `currency` are then that real cost */
+  realCostIn: boolean;
   estimate: number;
   currency: string;
   jobStatus: string;
@@ -1374,11 +1492,19 @@ export interface PayablesResponse {
   expected: PayableExpectedItem[];
   /** More invoices than the list holds: the oldest are left out */
   truncated: boolean;
+  /** More expected lines than the list holds: the newest are listed, the count and the totals cover all */
+  expectedTruncated: boolean;
+  /** Whether the suppliers' facts (payment terms, VAT checks) could be read just now */
+  factsRead: boolean;
+  /** Whether the claims could be read just now (false: a held payment may not show) */
+  claimsRead: boolean;
   haulier: { status: "included" | "unavailable"; invoices: PayableHaulierItem[]; truncated: boolean };
   counts: PayableCounts;
   /** Per currency: what is still to pay and what of it is overdue (each invoice's `payable`), and what is expected (without VAT) */
   totals: { toPay: { currency: string; amount: number }[]; overdue: { currency: string; amount: number }[]; expected: { currency: string; amount: number }[] };
   dueThisWeek: number;
+  /** Trucking's approved haulier invoices due in the same days, which dueThisWeek does not count */
+  dueThisWeekTrucking: number;
   /** Whether the signed-in user may approve, refuse and mark paid (a manager) */
   canDecide: boolean;
   today: string;
@@ -1401,6 +1527,10 @@ export interface PayableDetailResponse {
   /** The lines as they were when it was refused */
   refusedLines: { kind: "job" | "master_job"; ownerId: string; category: string; description: string; amount: number | null; currency: string }[];
   canDecide: boolean;
+  /** Whether the supplier's facts could be read just now */
+  factsRead: boolean;
+  /** Whether the claims could be read just now */
+  claimsRead: boolean;
   /** The read document's file with a signed link (it lasts an hour); null when there is none, it is gone or it could not be looked up just now */
   documentFile: PayableDocumentFile | null;
   /** The document the invoice names is no longer among the shipment's documents */
@@ -1420,7 +1550,8 @@ export interface PayableNoticeItem {
   supplier: string;
   invoiceNumber: string;
   jobs: string[];
-  amounts: { currency: string; amount: number }[];
+  /** What the supplier is owed, as Accounts Payable has it (`payable`) */
+  amounts: { currency: string; amount: number; withVat?: boolean }[];
   aboveEstimate: boolean;
   jobBilled: boolean;
   bookedAt: string;
@@ -1449,6 +1580,8 @@ export type ReceivableMark =
   | "disputed"
   | "reminded"
   | "not_in_customer_list"
+  /** An automatic reminder may not have reached the customer: its e-mail failed, and nothing was recorded since */
+  | "reminder_not_sent"
   /** A write-off or bank charge waits for a second manager (step 7, D13) */
   | "write_off_waiting"
   /** A confirmed write-off counts on an invoice that also has money paid */
@@ -1529,6 +1662,8 @@ export interface ReceivableItem {
   myCustomer: boolean;
   /** Who issued it (e-mail); "" when unknown */
   issuedBy: string;
+  /** Their display name (the e-mail when they have none); "" when unknown */
+  issuedByName?: string;
   /** The receivable's version (1 before any write) */
   version: number;
   /**
@@ -1557,6 +1692,11 @@ export interface ReceivableCustomerRow {
   /** From the Customer Database (0 = none); the web converts */
   creditLimit: number;
   creditCurrency: string;
+  /**
+   * What the customer owes besides on entries typed by hand into its invoice list, per currency (the same on each of its
+   * rows): they count to the credit limit, as on the customer's page, and are in no other figure here. Left out when none.
+   */
+  byHand?: ReceivableAmount[];
 }
 
 export type ReceivablePeriod = "90d" | "12m" | "all";
@@ -1564,8 +1704,10 @@ export type ReceivablePeriod = "90d" | "12m" | "all";
 export interface ReceivablesResponse {
   /** Every unpaid / part-paid invoice (and one to refund) + the others issued in the period */
   rows: ReceivableItem[];
-  /** More than 2000 rows: the page says so */
+  /** More than 2000 invoices with nothing left to pay: the oldest of those are left out, and the page says so */
   truncated: boolean;
+  /** More invoices with something left to pay than are read at once (20,000): the figures are too low. Left out otherwise */
+  owedTruncated?: boolean;
   period: ReceivablePeriod;
   counts: {
     unpaid: number;
@@ -1644,6 +1786,8 @@ export interface ReceivablePaymentItem {
   waiting: boolean;
   /** The signed-in user may confirm this waiting line */
   canConfirm: boolean;
+  /** A waiting line nobody can confirm as the invoice is now (paid, credited, cancelled …), and what to do. Left out otherwise */
+  confirmProblem?: string;
   /**
    * Taken back: by whom, when, why, and how (mock test council P8) - noted by mistake (it never counted), or reversed on
    * `reversedOn` (a bank return, a refund: it counted as paid until that day)
@@ -1696,8 +1840,12 @@ export interface ReceivableDetailResponse {
   customerFacts: ReceivableCustomerFacts | null;
   canAct: boolean;
   today: string;
-  /** A hand-over to the customer's list failed: a manager may send it again */
+  /** A hand-over to the customer's list failed, or the shipment's statuses could not be moved: a manager may send it again */
   sendAgain: boolean;
+  /** Among what failed: the shipment's statuses after the invoice or a credit note. Left out otherwise */
+  statusesFailed?: boolean;
+  /** In the answer to "Send again" only: something did not get through yet, and is tried again by itself */
+  stillWaiting?: boolean;
   /**
    * A payment that may be for this invoice waits on a bank statement for a manager to confirm it (mock test council X5);
    * null when none, or when the statements could not be read just now
@@ -1768,6 +1916,12 @@ export interface ReleaseCheckResponse {
    * servers.
    */
   prepaymentUninvoiced?: ReceivableAmount[];
+  /**
+   * The job's customer is on prepayment and nothing is priced on the job: no selling with a value and no invoice. Then
+   * warn and prepayment are true too: the House BoL release and the warehouse's are stopped until it is priced, invoiced
+   * and paid, or a manager releases it with a reason. Absent when not, or when the customer's terms could not be read.
+   */
+  prepaymentNothingPriced?: boolean;
 }
 
 export interface ReceivableRowsResponse {
@@ -1777,6 +1931,8 @@ export interface ReceivableRowsResponse {
 export interface ReceivableCustomerRowsResponse {
   rows: ReceivableItem[];
   truncated: boolean;
+  /** More invoices still owed than are read at once (20,000): some of the owed are missing. Left out otherwise */
+  owedTruncated?: boolean;
   canAct: boolean;
   today: string;
 }
@@ -1852,9 +2008,22 @@ export interface ReceivableAsAtRow {
   carriedOver: boolean;
 }
 
+/** An invoice the customer had paid too much on at the end of the day: money to give back, never taken off the totals. */
+export interface ReceivableAsAtRefund {
+  invoiceId: string;
+  number: string;
+  customer: string;
+  currency: string;
+  /** Above 0 */
+  amount: number;
+  amountCzk: number;
+}
+
 export interface ReceivablesAsAtResponse {
   day: string;
   rows: ReceivableAsAtRow[];
+  /** To refund at the end of the day; the totals leave it out, and the page says so */
+  refunds?: ReceivableAsAtRefund[];
   /** Per currency, in the invoices' own currencies */
   totals: ReceivableAmount[];
   /** The one grand total: every row's CZK, at each invoice's own ČNB rate */
@@ -1928,6 +2097,8 @@ export interface ReceivableWaitingLine {
   version: number;
   /** The signed-in user may confirm it */
   canConfirm: boolean;
+  /** Nobody can confirm it as the invoice is now (paid, credited, cancelled …), and what to do. Left out otherwise */
+  confirmProblem?: string;
 }
 
 export interface ReceivableWaitingResponse {
@@ -1951,6 +2122,10 @@ export interface OperationsMoneyJobDates {
   estimatedDeparture: string | null;
   actualArrival: string | null;
   actualDeparture: string | null;
+  /** What a Domestic or Road Department job goes by instead: its delivery */
+  department?: string | null;
+  plannedDeliveryDate?: string | null;
+  actualDeliveryDate?: string | null;
 }
 
 /**
@@ -2106,6 +2281,10 @@ export interface CoLoadingMoneyJob {
   estimatedDeparture: string | null;
   actualArrival: string | null;
   actualDeparture: string | null;
+  /** A Domestic or Road Department job's rates go by its delivery. */
+  department?: string | null;
+  plannedDeliveryDate?: string | null;
+  actualDeliveryDate?: string | null;
   /**
    * The direction of the service of the sailing it is on ("import" | "export"): at which end of the route a local line
    * of the box is, so its own box lines are sorted as the sailing's Master Job's are (Review money minor 15). Its own

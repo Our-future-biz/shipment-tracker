@@ -1,6 +1,7 @@
 import Client, { APIError, ErrCode, isAPIError } from "./client";
 import { withActingCompany } from "@/lib/actingCompany";
-import { SESSION_CHANGED_MESSAGE, dropSessionToken, pageSessionChanged, reportPageSessionChange, sessionToken } from "@/lib/auth/pageSession";
+import { keepReturnPath } from "@/lib/auth/returnTo";
+import { SESSION_CHANGED_MESSAGE, dropSessionToken, pageSessionChanged, reportPageSessionChange, sessionToken, tokenUser } from "@/lib/auth/pageSession";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4001";
 
@@ -22,7 +23,9 @@ function endSession(token: string): void {
   if (endedToken === token || sessionToken() !== token) return;
   endedToken = token;
   dropSessionToken({ pageStays: true });
-  if (!window.location.pathname.startsWith("/login")) window.location.href = "/login";
+  if (window.location.pathname.startsWith("/login")) return;
+  keepReturnPath(window.location.pathname + window.location.search, tokenUser(token) ?? "");
+  window.location.href = "/login";
 }
 
 /** Why a request of a page whose session changed in another tab was not sent. */

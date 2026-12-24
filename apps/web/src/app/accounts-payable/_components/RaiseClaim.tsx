@@ -8,7 +8,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { useRaiseCostClaim } from "@/hooks/useSupplierInvoices";
 import { BTN_BAR } from "@/styles/ui";
-import { claimJobs, claimStart, raiseClaimState, type ClaimJob, type PayableInvoice } from "../_lib/payables";
+import { claimStart, raiseClaimState, type ClaimJob, type PayableInvoice } from "../_lib/payables";
 
 // Raise a claim from the drawer (build step 5, D15): the job's own claim on costs dialog, opened on this invoice -
 // its supplier, number and currency filled in. A claim belongs to one shipment, so an invoice billing several jobs
@@ -21,7 +21,7 @@ export function RaiseClaim({ invoice }: { invoice: PayableInvoice }) {
   const state = raiseClaimState(invoice);
   if (!state.shown) return null;
 
-  const jobs = claimJobs(invoice);
+  const jobs = invoice.claimJobs ?? [];
   const start = claimStart(invoice);
   const open = (j: ClaimJob) => setJob(j);
 
@@ -78,6 +78,7 @@ export function RaiseClaim({ invoice }: { invoice: PayableInvoice }) {
         <ClaimFormModal
           key={job.shipmentId}
           kind="cost"
+          jobNumber={job.jobNumber}
           initial={start.values}
           invoiceOptions={[start.option]}
           saving={raise.isPending}

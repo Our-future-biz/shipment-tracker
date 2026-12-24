@@ -105,7 +105,8 @@ export interface SoldAtCostPlan {
 
 /**
  * What to write so the shipments sell on what the split says. A row on an issued invoice is part of
- * a tax document and stays as it is. A share in `noRowFor` (by shipment and ref) gets no row: someone
+ * a tax document and stays as it is. A share of 0.00 gets no row, and one it had goes, unless it has a
+ * number of its own. A share in `noRowFor` (by shipment and ref) gets no row: someone
  * already copied it with Copy from buying, so it would bill twice, or a manager approved taking it off.
  */
 export function planSoldAtCost(current: CurrentSoldAtCostRow[], wanted: SoldAtCostRow[], invoiced: Set<string>, noRowFor: Set<string> = new Set()): SoldAtCostPlan {
@@ -114,8 +115,13 @@ export function planSoldAtCost(current: CurrentSoldAtCostRow[], wanted: SoldAtCo
   const wantedKeys = new Set(wanted.map(soldAtCostKey));
   for (const row of wanted) {
     const existing = byKey.get(soldAtCostKey(row));
+    const nothing = Number(row.amount) === 0;
+    if (nothing && existing && !keepsOwnAmount(existing, row)) {
+      wantedKeys.delete(soldAtCostKey(row));
+      continue;
+    }
     if (!existing) {
-      if (!noRowFor.has(soldAtCostKey(row))) plan.add.push(row);
+      if (!nothing && !noRowFor.has(soldAtCostKey(row))) plan.add.push(row);
       continue;
     }
     const keepAmount = keepsOwnAmount(existing, row);
@@ -196,6 +202,19 @@ export interface SplitLineInput {
   excludedShipmentIds?: string[];
 }
 
+/**
+ * What a billed shipment carries of a line, on the master job still or not: its share stays as it was billed, so it
+ * comes off the line before the rest is shared out.
+ */
+export interface CarriedShare {
+  lineId: string;
+  shipmentId: string;
+  est: string | null;
+  estCurrency: string;
+  real: string | null;
+  realCurrency: string;
+}
+
 /** One shipment's part of a line: the estimated and the real total, or null where the line has none. */
 export interface SplitShare {
   shipmentId: string;
@@ -216,6 +235,51 @@ export function lineTotalCents(amount: string | null, qty: string | null): numbe
   return Math.round(a * (Number.isFinite(q) ? q : 1) * 100);
 }
 
+/** What a carried share counts as: its real cost, and its estimate while it has none (lib/jobCostTotals countedCost). */
+export const carriedCost = (c: CarriedShare): { amount: string | null; currency: string } =>
+  c.real != null ? { amount: c.real, currency: c.realCurrency } : { amount: c.est, currency: c.estCurrency };
+
+type SplitTotals = Pick<SplitLineInput, "estQty" | "estAmount" | "realQty" | "realAmount"> & { estCurrency?: string; realCurrency?: string };
+
+/** A total less what is carried of it already, never past zero (a credit, below zero, likewise). */
+const lessCarried = (total: number, carried: number): number => (total < 0 ? Math.min(0, total - carried) : Math.max(0, total - carried));
+
+/** A carried share's own estimate in cents, in the line's currency only. */
+const estOf = (line: SplitTotals, c: CarriedShare): number => (c.estCurrency === line.estCurrency ? (lineTotalCents(c.est, null) ?? 0) : 0);
+
+/**
+ * What a carried share takes off the line's estimate, in cents: its own estimate. While the line has no real cost (one
+ * taken off again with its supplier invoice), a share that carries one takes that off: it is what counts there.
+ */
+function carriedEst(line: SplitTotals, c: CarriedShare): number {
+  const counted = carriedCost(c);
+  if (lineTotalCents(line.realAmount, line.realQty) == null && counted.currency === line.estCurrency) return lineTotalCents(counted.amount, null) ?? 0;
+  return estOf(line, c);
+}
+
+/**
+ * What a carried share takes off the line's real cost, in cents. A share billed before the real cost came counts with
+ * its estimate, as it does on that shipment. One in another currency than the real cost takes off the same part of it
+ * as its estimate is of the line's (50 of 100 EUR: half of the 2,500 CZK).
+ */
+function carriedReal(line: SplitTotals, c: CarriedShare): number {
+  const counted = carriedCost(c);
+  if (counted.amount != null && counted.currency === line.realCurrency) return lineTotalCents(counted.amount, null) ?? 0;
+  const real = lineTotalCents(line.realAmount, line.realQty);
+  const est = lineTotalCents(line.estAmount, line.estQty);
+  return real && est ? Math.round((real * estOf(line, c)) / est) : 0;
+}
+
+/**
+ * Whether a carried share takes nothing off the line though it costs something: it is in another currency than the line
+ * now counts in, with no estimate to compare it by (one cleared since). The others get the whole line, so all of the
+ * share is over it.
+ */
+export function carriedUncounted(line: SplitTotals, c: CarriedShare): boolean {
+  if (!Number(carriedCost(c).amount ?? 0)) return false;
+  return (lineTotalCents(line.realAmount, line.realQty) != null ? carriedReal(line, c) : carriedEst(line, c)) === 0;
+}
+
 /** What each shipment weighs in a line's split: its freight tons, or 1 each for "per shipment". */
 export function splitWeights(method: MasterJobSplitMethod, houses: SplitHouse[]): number[] {
   return houses.map((h) => (method === "shipment" ? 1 : Math.max(0, Number.isFinite(h.freightTon) ? h.freightTon : 0)));
@@ -227,22 +291,81 @@ export function housesInSplit(line: Pick<SplitLineInput, "excludedShipmentIds">,
   return houses.filter((h) => !out.has(h.shipmentId));
 }
 
+/** How the billed shipments stand in the split. */
+export interface SplitStanding {
+  /** Every share a billed shipment carries, on the master job or not: it stays as it was billed */
+  carried: readonly CarriedShare[];
+  /** The billed shipments: none gets a part, whatever it carries */
+  billed: ReadonlySet<string>;
+  /**
+   * A billed shipment that never carries its part of the line because its cost is on it already - the estimate from
+   * its quote, or the haulier's cost Trucking keeps. That part is not the others' to carry: they get theirs as before.
+   */
+  covered?: (shipmentId: string) => { est: boolean; real: boolean };
+}
+
+/** A line shared out: the parts of the shipments not billed, and what doesn't come out, in cents of the cost that counts. */
+export interface LineSplit {
+  shares: SplitShare[];
+  /** Left on no shipment, as none is there to carry it */
+  onNobody: number;
+  /** Carried by the billed shipments above what the line now costs */
+  over: number;
+  /** The currency of the two: the real cost's, or the estimate's while there is none */
+  currency: string;
+}
+
+const NONE_BILLED: SplitStanding = { carried: [], billed: new Set() };
+
 /**
- * Each shipment's part of a line, adding up to the line's total to the cent. A shipment taken out
- * of the line's split, or that weighs nothing (W/M 0 under a W/M split), gets no part; with nothing
- * to split by - a line not in the split, no shipments, or none with a W/M - nobody does.
+ * The one split of a line (the preview, processing it, and whether the shipments carry it all read this).
+ *
+ * A billed shipment keeps the part it carries, so that comes off the line first and the rest is shared out over the
+ * shipments not billed: all the parts add up to the line's total to the cent. A billed one that carries nothing of it
+ * (a line added after the billing) gets nothing, and the others carry it all. What nobody is left to carry, and what
+ * the billed ones carry above the line's cost, is told (onNobody, over), not lost.
+ *
+ * A shipment taken out of the line's split, or that weighs nothing (W/M 0 under a W/M split), gets no part; with
+ * nothing to split by - a line not in the split, no shipments, or none with a W/M - nobody does.
  */
-export function splitLine(line: SplitLineInput, houses: SplitHouse[]): SplitShare[] {
-  if (line.inSplit === false) return [];
+export function shareLine(line: SplitLineInput & { estCurrency?: string; realCurrency?: string }, houses: SplitHouse[], standing: SplitStanding = NONE_BILLED): LineSplit {
+  const estTotal = lineTotalCents(line.estAmount, line.estQty);
+  const realTotal = lineTotalCents(line.realAmount, line.realQty);
+  const currency = (realTotal != null ? line.realCurrency : line.estCurrency) ?? "CZK";
+  if (line.inSplit === false) return { shares: [], onNobody: 0, over: 0, currency };
   const inSplit = housesInSplit(line, houses);
   const weights = splitWeights(line.splitMethod, inSplit);
-  if (!weights.some((w) => w > 0)) return [];
-  const parts = (cents: number | null) => (cents == null ? null : splitCents(cents, weights));
-  const est = parts(lineTotalCents(line.estAmount, line.estQty));
-  const real = parts(lineTotalCents(line.realAmount, line.realQty));
-  return inSplit.flatMap((h, i) =>
-    weights[i]! > 0
-      ? [{ shipmentId: h.shipmentId, est: est ? (est[i]! / 100).toFixed(2) : null, real: real ? (real[i]! / 100).toFixed(2) : null }]
-      : [],
-  );
+
+  const side = (total: number | null, key: "est" | "real", worth: (c: CarriedShare) => number) => {
+    const sum = (list: readonly CarriedShare[]) => list.reduce((cents, c) => cents + worth(c), 0);
+    const carried = sum(standing.carried);
+    const over = total == null || total >= 0 ? Math.max(0, carried - (total ?? 0)) : Math.max(0, total - carried);
+    if (total == null) return { parts: null, onNobody: 0, over };
+    const takes = inSplit.map((h) => !standing.billed.has(h.shipmentId) || !!standing.covered?.(h.shipmentId)[key]);
+    const open = weights.map((w, i) => (takes[i] ? w : 0));
+    const left = lessCarried(total, carried);
+    if (!open.some((w) => w > 0)) return { parts: null, onNobody: Math.abs(left), over };
+    // While the billed ones carry just their part of it, the others' parts are the whole split's: billing one moves
+    // no cent on another (the rest split by itself could round otherwise).
+    const inIds = new Set(inSplit.map((h) => h.shipmentId));
+    const whole = splitCents(lessCarried(total, sum(standing.carried.filter((c) => !inIds.has(c.shipmentId)))), weights);
+    const asBilled = inSplit.every((h, i) => takes[i] || whole[i] === sum(standing.carried.filter((c) => c.shipmentId === h.shipmentId)));
+    return { parts: asBilled ? whole : splitCents(left, open), onNobody: 0, over };
+  };
+  const est = side(estTotal, "est", (c) => carriedEst(line, c));
+  const real = side(realTotal, "real", (c) => carriedReal(line, c));
+  const text = (parts: number[] | null, i: number) => (parts ? (parts[i]! / 100).toFixed(2) : null);
+  const counted = realTotal != null ? real : est;
+  return {
+    shares: inSplit.flatMap((h, i) =>
+      weights[i]! > 0 && !standing.billed.has(h.shipmentId) ? [{ shipmentId: h.shipmentId, est: text(est.parts, i), real: text(real.parts, i) }] : [],
+    ),
+    onNobody: counted.onNobody,
+    over: counted.over,
+    currency,
+  };
 }
+
+/** Each shipment's part of a line (shareLine). */
+export const splitLine = (line: Parameters<typeof shareLine>[0], houses: SplitHouse[], standing: SplitStanding = NONE_BILLED): SplitShare[] =>
+  shareLine(line, houses, standing).shares;

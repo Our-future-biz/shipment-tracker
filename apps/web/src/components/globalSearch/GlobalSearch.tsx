@@ -9,7 +9,7 @@ import { useDebounced } from "@/hooks/useDebounced";
 import { HINT } from "@/styles/ui";
 import { SearchHitRow } from "./SearchHitRow";
 import { hitToOpen } from "./searchPick";
-import { cutSearchText } from "./searchText";
+import { cutSearchText, notSearchedText } from "./searchText";
 import { MIN_QUERY, searchHref, useGlobalSearch } from "./useGlobalSearch";
 
 // Results per group in the dropdown; the results page shows more.
@@ -37,7 +37,7 @@ export function GlobalSearch() {
   const shown = groups.filter((g) => g.hits.length > 0);
   const hits = useMemo(() => shown.flatMap((g) => g.hits), [shown]);
   const loading = groups.some((g) => g.isLoading);
-  const failed = groups.some((g) => g.isError);
+  const notSearched = notSearchedText(groups);
   const ready = query.length >= MIN_QUERY && text.trim() === query;
   // The last row of the list, after the hits: all results on their own page.
   const allIndex = hits.length;
@@ -180,9 +180,10 @@ export function GlobalSearch() {
 
               {ready && !loading && shown.length === 0 && (
                 <div className={`${HINT} px-3 py-3`}>
-                  {failed ? "The search could not be finished — try again." : `Nothing found for “${query}”.`}
+                  {notSearched || `Nothing found for “${query}”.`}
                 </div>
               )}
+              {ready && !loading && shown.length > 0 && notSearched && <div className={`${HINT} px-3 py-2 !text-red-600`}>{notSearched}</div>}
               {(loading || !ready) && (
                 <div className={`${HINT} flex items-center gap-2 px-3 py-2`}>
                   <Spin size="small" /> Searching…

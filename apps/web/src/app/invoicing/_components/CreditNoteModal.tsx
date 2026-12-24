@@ -4,13 +4,16 @@ import { useMemo, useState } from "react";
 import { Alert, Button, Checkbox, Input, Modal, Segmented } from "antd";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { formatDate } from "@/lib/date";
+import { businessDateTime } from "@/lib/date";
 import { money } from "@/lib/money";
 import { useToast } from "@/lib/toast";
-import { TD, TH } from "@/styles/ui";
+import { HINT, TD, TH } from "@/styles/ui";
 import { useCreditOptions, useCreditRequestMutations, type CreditableLine } from "@/hooks/useCreditOptions";
+import { useInvoiceChangeAsk } from "@/hooks/useInvoiceChangeAsk";
 import type { InvoiceDoc } from "@/hooks/useInvoiceDocs";
 import { partialCreditDraft, type CreditMode } from "../_lib/partialCreditDraft";
+import { REASON_HINT, REASON_MIN } from "@/lib/cancelledInvoiceNotes";
+import { VAT_LABEL } from "../_lib/vatLabel";
 import { waitingRequestReason } from "../_lib/waitingRequest";
 
 interface CreditNoteModalProps {
@@ -23,7 +26,7 @@ interface CreditNoteModalProps {
    * A change of the invoice waiting for a manager on its issue day: one request waits at a time (user
    * council B5), so no part can be asked until it is answered or taken back. The whole invoice still can.
    */
-  waitingChange?: { requestedAt: string } | null;
+  waitingChange?: { id: string; requestedAt: string; requestedById: string } | null;
   onClose: () => void;
 }
 
@@ -38,6 +41,7 @@ export function CreditNoteModal({ doc, onCreditWhole, isCrediting, waitingChange
   const { user } = useAuth();
   const { data: options, isLoading, error } = useCreditOptions(doc?.id ?? null);
   const { ask, isAsking, withdraw, isWithdrawing } = useCreditRequestMutations();
+  const { withdraw: withdrawChange, isWithdrawing: isWithdrawingChange } = useInvoiceChangeAsk();
   const [mode, setMode] = useState<CreditMode>("whole");
   const [reason, setReason] = useState("");
   // The lines picked, with the amount typed for each (in the line's own currency).
@@ -75,7 +79,7 @@ export function CreditNoteModal({ doc, onCreditWhole, isCrediting, waitingChange
   };
 
   const submitPart = async () => {
-    if (!doc || waitingChange || !draft.ok || !reason.trim()) return;
+    if (!doc || waitingChange || !draft.ok || reason.trim().length < REASON_MIN) return;
     try {
       await ask({ invoiceId: doc.id, lines: draft.lines, reason: reason.trim() });
       toast.success(`Partial credit note of ${doc.number} sent to a manager for approval`);
@@ -85,10 +89,9 @@ export function CreditNoteModal({ doc, onCreditWhole, isCrediting, waitingChange
     }
   };
 
-  const takeBack = async () => {
-    if (!pending) return;
+  const takeBack = async (request: () => Promise<unknown>) => {
     try {
-      await withdraw(pending.id);
+      await request();
       toast.success("The request was taken back");
     } catch (e) {
       toast.error(apiErrorMessage(e));
@@ -105,6 +108,12 @@ export function CreditNoteModal({ doc, onCreditWhole, isCrediting, waitingChange
       aria-label="Reason for the credit note"
     />
   );
+  const partReasonField = (
+    <div>
+      {reasonField}
+      <div className={HINT}>{REASON_HINT}</div>
+    </div>
+  );
 
   const footer =
     mode === "whole" ? (
@@ -117,7 +126,7 @@ export function CreditNoteModal({ doc, onCreditWhole, isCrediting, waitingChange
     ) : (
       <>
         <Button onClick={close}>Cancel</Button>
-        <Button type="primary" disabled={!!pending || !!waitingChange || !draft.ok || !reason.trim()} loading={isAsking} onClick={() => void submitPart()}>
+        <Button type="primary" disabled={!!pending || !!waitingChange || !draft.ok || reason.trim().length < REASON_MIN} loading={isAsking} onClick={() => void submitPart()}>
           Ask for approval
         </Button>
       </>
@@ -161,7 +170,7 @@ export function CreditNoteModal({ doc, onCreditWhole, isCrediting, waitingChange
           <Alert
             type="info"
             showIcon
-            message={`A partial credit note waits for a manager since ${formatDate(pending.requestedAt) || "today"}`}
+            message={`A partial credit note waits for a manager since ${businessDateTime(pending.requestedAt) || "today"}`}
             description={
               <div className="flex flex-col gap-1">
                 <span>
@@ -173,7 +182,7 @@ export function CreditNoteModal({ doc, onCreditWhole, isCrediting, waitingChange
                 </span>
                 {user?.id === pending.requestedById && (
                   <span>
-                    <Button size="small" loading={isWithdrawing} onClick={() => void takeBack()}>
+                    <Button size="small" loading={isWithdrawing} onClick={() => void takeBack(() => withdraw(pending.id))}>
                       Take it back
                     </Button>
                   </span>
@@ -182,7 +191,18 @@ export function CreditNoteModal({ doc, onCreditWhole, isCrediting, waitingChange
             }
           />
         ) : waitingChange ? (
-          <Alert type="warning" showIcon message={waitingRequestReason("change", waitingChange.requestedAt)} />
+          <Alert
+            type="warning"
+            showIcon
+            message={waitingRequestReason("change", waitingChange.requestedAt)}
+            action={
+              user?.id === waitingChange.requestedById && (
+                <Button size="small" loading={isWithdrawingChange} onClick={() => void takeBack(() => withdrawChange(waitingChange.id))}>
+                  Take it back
+                </Button>
+              )
+            }
+          />
         ) : (
           <>
             <p className="m-0">
@@ -215,7 +235,7 @@ export function CreditNoteModal({ doc, onCreditWhole, isCrediting, waitingChange
                           </td>
                           <td className={TD}>
                             {l.description}
-                            <span className="text-slate-400"> · {l.vatCode}</span>
+                            <span className="text-slate-400"> · {VAT_LABEL[l.vatCode] ?? l.vatCode}</span>
                           </td>
                           <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>
                             {money(l.remainingAmount)} {l.unitCurrency}
@@ -267,7 +287,7 @@ export function CreditNoteModal({ doc, onCreditWhole, isCrediting, waitingChange
                 message={`That is more than is left of the invoice (${money(draft.left)} ${currency} without VAT): credit less, or credit the Whole invoice instead.`}
               />
             )}
-            {reasonField}
+            {partReasonField}
           </>
         )}
       </div>

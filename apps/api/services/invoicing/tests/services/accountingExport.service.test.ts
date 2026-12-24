@@ -13,6 +13,7 @@ const repo = vi.hoisted(() => ({
   exportById: vi.fn(),
   documentIdsOf: vi.fn(),
   documentsByIds: vi.fn(),
+  leftBehind: vi.fn(),
 }));
 vi.mock("../../repositories/accountingExport.repository", () => ({ accountingExportRepository: repo }));
 const users = vi.hoisted(() => ({ userEmailOf: vi.fn() }));
@@ -87,6 +88,7 @@ beforeEach(() => {
   repo.inExport.mockImplementation((_company: string, _system: string, work: (tx: unknown) => Promise<unknown>) => work(TX));
   repo.record.mockImplementation(async (_tx: unknown, values: Record<string, unknown>) => values);
   repo.exportById.mockResolvedValue(null);
+  repo.leftBehind.mockResolvedValue({ cancelled: [], missed: [] });
   users.userEmailOf.mockResolvedValue("boss@example.com");
 });
 
@@ -115,7 +117,8 @@ describe("exportPohoda", () => {
     const out = await service.exportPohoda(manager, { from: "2026-11-01", to: "2026-11-30" });
 
     expect(repo.issuedIn).toHaveBeenCalledWith(TX, COMPANY, "2026-11-01", "2026-11-30", 5001);
-    expect(out).toMatchObject({ documents: 2, invoices: 2, creditNotes: 0, numbers: ["INV-b", "INV-a"], skipped: [], fileName: "pohoda-invoices-2026-11-01-2026-11-30.xml", encoding: "windows-1250" });
+    expect(out).toMatchObject({ documents: 2, invoices: 2, creditNotes: 0, numbers: ["INV-b", "INV-a"], skipped: [], encoding: "windows-1250" });
+    expect(out.fileName).toMatch(/^pohoda-invoices-2026-11-01-2026-11-30-export-\d{4}-\d\d-\d\d-\d{6}\.xml$/);
     expect(repo.record).toHaveBeenCalledTimes(1);
     const [tx, values, ids] = repo.record.mock.calls[0]!;
     expect(tx).toBe(TX);
@@ -231,13 +234,76 @@ describe("exportPohoda", () => {
     expect(repo.record).not.toHaveBeenCalled();
   });
 
-  it("refuses more documents than one file takes, and documents of two issuers", async () => {
+  it("refuses more documents than one file takes", async () => {
     repo.issuedIn.mockResolvedValue(Array.from({ length: 5001 }, (_, i) => doc(`d${i}`)));
     await expect(service.exportPohoda(manager, { from: "2026-01-01", to: "2026-11-30" })).rejects.toMatchObject({ code: "invalid_argument" });
 
-    given([doc("a"), doc("b", { supplier: { ...SUPPLIER, ico: "99999999" } })]);
-    await expect(service.exportPohoda(manager, { from: "2026-11-01", to: "2026-11-30" })).rejects.toMatchObject({ code: "failed_precondition" });
     expect(repo.record).not.toHaveBeenCalled();
+  });
+
+  it("documents of two issuers: the file takes the first not exported yet, the others wait for the next export (249)", async () => {
+    const docs = [doc("a"), doc("b", { supplier: { ...SUPPLIER, ico: "99999999" } })];
+    given(docs);
+    const out = await service.exportPohoda(manager, { from: "2026-11-01", to: "2026-11-30" });
+    expect(out.numbers).toEqual(["INV-a"]);
+    expect(out.skipped).toEqual([{ number: "INV-b", kind: "invoice", issueDate: "2026-11-03", reason: "Issued under another IČO (99999999): Pohoda takes one company per file. Export the period again for it" }]);
+    expect(out.warnings).toEqual(["This file is for the IČO 12345678. INV-b was issued under another one: export the same period again for it"]);
+    given(docs, { a: { exportId: "e0", fileName: "f.xml", at: new Date() } });
+    const next = await service.exportPohoda(manager, { from: "2026-11-01", to: "2026-11-30" });
+    expect(next.numbers).toEqual(["INV-b"]);
+    expect(decoded(next.contentBase64)).toContain('ico="99999999"');
+  });
+
+  it("documents of two issuers, all exported before and included again: the one exported longest ago leads (249)", async () => {
+    const docs = [doc("a"), doc("b", { supplier: { ...SUPPLIER, ico: "99999999" } })];
+    const on = (day: string) => ({ exportId: "e0", fileName: "f.xml", at: new Date(`2026-12-${day}T08:00:00Z`) });
+    const again = async () => (await service.exportPohoda(manager, { from: "2026-11-01", to: "2026-11-30", includeExported: true })).numbers;
+    given(docs, { a: on("02"), b: on("01") });
+    expect(await again()).toEqual(["INV-b"]);
+    given(docs, { a: on("02"), b: on("03") });
+    expect(await again()).toEqual(["INV-a"]);
+  });
+
+  it("says what earlier exports left wrong in Pohoda, outside the period too, but not what this export names or carries (239)", async () => {
+    given([doc("a", { status: "cancelled" }), doc("b")], { a: { exportId: "e0", fileName: "f.xml", at: new Date("2026-11-03T08:00:00Z") } });
+    repo.leftBehind.mockResolvedValue({
+      cancelled: [{ id: "a", number: "INV-a", fileName: "f.xml", at: new Date("2026-11-03T08:00:00Z") }, { id: "x", number: "INV-x", fileName: "g.xml", at: new Date("2026-12-02T08:00:00Z") }],
+      missed: [{ id: "b", number: "INV-b", issueDate: "2026-11-03" }, { id: "y", number: "INV-y", issueDate: "2026-12-02" }],
+    });
+    const out = await service.exportPohoda(manager, { from: "2026-11-01", to: "2026-11-30" });
+    expect(out.warnings).toEqual([
+      "INV-x was cancelled after it was exported to Pohoda on 02.12.2026 (g.xml): remove it there if that is not done yet",
+      "Issued after their day was exported, and in no file yet: INV-y. Export 02.12.2026 too",
+    ]);
+  });
+
+  it("the same key with the other choice of include exported is refused, never answered as that export (298)", async () => {
+    given([doc("a")]);
+    const first = await service.exportPohoda(manager, { from: "2026-11-01", to: "2026-11-30", idempotencyKey: "k-1" });
+    const record = { ...repo.record.mock.calls[0]![1], createdAt: new Date() };
+    repo.exportById.mockImplementation(async (_tx: unknown, _c: string, id: string) => (id === first.exportId ? record : null));
+    await expect(service.exportPohoda(manager, { from: "2026-11-01", to: "2026-11-30", idempotencyKey: "k-1", includeExported: true })).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(repo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("a file recorded before the seat was split is built again as it was, the same bytes (240)", async () => {
+    const seat = { ...CUSTOMER, address: "Ulice 1, 602 00 Brno" };
+    given([doc("a", { customer: seat })]);
+    const out = await service.exportPohoda(manager, { from: "2026-11-01", to: "2026-11-30" });
+    expect(decoded(out.contentBase64)).toContain("<typ:zip>602 00</typ:zip>");
+    const { buildPohodaXml, encodeWindows1250 } = await import("../../lib/pohodaXml");
+    const old = encodeWindows1250(
+      buildPohodaXml({ id: `ST-${out.exportId}`, ico: "12345678", note: "Faktury a opravné daňové doklady vystavené 01.11.2026 – 30.11.2026 (Shipment Tracker)", legacy: true, documents: [{ invoice: doc("a", { customer: seat }), lines: [lineOf("a")], correctsNumber: null }] as never }),
+    );
+    const { createHash } = await import("node:crypto");
+    const oldSha = createHash("sha256").update(old).digest("hex");
+    expect(oldSha).not.toBe(out.fileSha256);
+    repo.exportById.mockResolvedValue({ ...repo.record.mock.calls[0]![1], fileSha256: oldSha, createdAt: new Date() });
+    repo.documentIdsOf.mockResolvedValue(new Set(["a"]));
+    repo.documentsByIds.mockResolvedValue([doc("a", { customer: seat })]);
+    const file = await service.exportFile(manager, out.exportId);
+    expect(file.fileSha256).toBe(oldSha);
+    expect(decoded(file.contentBase64)).toContain("<typ:street>Ulice 1, 602 00 Brno</typ:street>");
   });
 
   it("is refused when who exports cannot be read (it is recorded with the file)", async () => {
@@ -254,11 +320,13 @@ describe("list", () => {
     ]);
     await expect(service.list(clerk)).rejects.toMatchObject({ code: "permission_denied" });
     expect(repo.list).not.toHaveBeenCalled();
+    repo.leftBehind.mockResolvedValue({ cancelled: [{ id: "x", number: "INV-x", fileName: "g.xml", at: new Date("2026-12-02T08:00:00Z") }], missed: [{ id: "y", number: "INV-y", issueDate: "2026-12-02" }] });
     const out = await service.list(manager);
     expect(repo.list).toHaveBeenCalledWith(COMPANY, 200);
     expect(out).toEqual({
       exports: [{ id: "e1", system: "pohoda", from: "2026-11-01", to: "2026-11-30", documents: 4, fileName: "f.xml", fileSha256: "abc", createdBy: "boss@example.com", createdAt: "2026-12-01T08:00:00.000Z" }],
       canExport: true,
+      leftBehind: { cancelled: [{ number: "INV-x", fileName: "g.xml", exportedAt: "2026-12-02T08:00:00.000Z" }], missed: [{ number: "INV-y", issueDate: "2026-12-02" }] },
     });
   });
 });

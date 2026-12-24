@@ -43,6 +43,10 @@ const invoice = (over: Partial<PayableInvoice> = {}): PayableInvoice => ({
   missingAmount: "",
   aboveEstimate: false,
   jobBilled: false,
+  jobPartlyBilled: false,
+  vatStop: "",
+  supplierGone: false,
+  claimJobs: [],
   arrivedAfterBilling: false,
   version: 1,
   ...over,
@@ -87,6 +91,8 @@ const expected = (over: Partial<PayableExpected> = {}): PayableExpected => ({
   mine: true,
   jobBilled: false,
   fromTrucking: false,
+  masterJobId: null,
+  realCostIn: false,
   ...over,
 });
 
@@ -129,6 +135,30 @@ describe("the Filter panel", () => {
     expect(matchesTableFilters(INVOICE_TABLE, row, [{ key: "status", value: "Appro" }])).toBe(false);
     expect(matchesTableFilters(INVOICE_TABLE, haulierRow(haulier()), [{ key: "jobs", value: "TCZ2026" }])).toBe(true);
     expect(invoiceCellText(haulierRow(haulier({ daysOverdue: 1 })), "marks")).toBe("1 day overdue");
+  });
+
+  it("finds an amount typed without its comma, with a space, or with the keyboard's minus", () => {
+    const row = apRow(invoice({ amounts: [{ currency: "CZK", amount: 12100 }] }));
+    for (const value of ["12,100", "12100", "12 100", "12100 czk"]) expect(matchesTableFilters(INVOICE_TABLE, row, [{ key: "amount", value }])).toBe(true);
+    expect(matchesTableFilters(INVOICE_TABLE, row, [{ key: "amount", value: "1210 " }])).toBe(true);
+    expect(matchesTableFilters(INVOICE_TABLE, row, [{ key: "amount", value: "2100 100" }])).toBe(false);
+    const credit = apRow(invoice({ kind: "credit_note", amounts: [{ currency: "CZK", amount: -500 }] }));
+    for (const value of ["-500", "−500"]) expect(matchesTableFilters(INVOICE_TABLE, credit, [{ key: "amount", value }])).toBe(true);
+  });
+
+  it("filters haulier rows by what they show: their marks, Settled and Credit note", () => {
+    const held = haulierRow(haulier({ payReasons: ["Unreliable VAT payer"], claimed: 500 }));
+    expect(invoiceCellText(held, "marks")).toBe("Do not pay yet · Claimed 500 CZK");
+    // Claims are not shown before the approval, so they are not found either.
+    expect(invoiceCellText(haulierRow(haulier({ status: "NEEDS_APPROVAL", claimed: 500 })), "marks")).toBe("");
+    const credit = haulierRow(haulier({ kind: "CREDIT_NOTE", paidOn: "2026-11-12" }));
+    expect(matchesTableFilters(INVOICE_TABLE, credit, [{ key: "status", value: "Settled" }])).toBe(true);
+    expect(matchesTableFilters(INVOICE_TABLE, credit, [{ key: "number", value: "credit" }])).toBe(true);
+    expect(INVOICE_TABLE.columns.find((c) => c.key === "status")!.options).toContain("Settled");
+  });
+
+  it("names an expected cost's job status as the app does, without its direction", () => {
+    expect(expectedCellText(expected({ jobStatus: "Billed [IMP]" }), "status")).toBe("Billed");
   });
 
   it("ignores a saved check since renamed, and drops it from a saved set", () => {

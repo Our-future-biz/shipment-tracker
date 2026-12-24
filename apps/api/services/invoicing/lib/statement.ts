@@ -172,9 +172,13 @@ export function csvText(rows: readonly string[][]): string {
   return "﻿" + rows.map((row) => row.map(csvCell).join(",")).join("\n");
 }
 
-/** A name as a file name takes it: plain letters and digits, the rest a dash ("Gama, s.r.o." -> "Gama-s-r-o"). */
+// Letters no decomposition takes apart into a plain letter and a mark: written as they are usually written without them.
+const PLAIN_LETTERS: Readonly<Record<string, string>> = { ł: "l", Ł: "L", ø: "o", Ø: "O", đ: "d", Đ: "D", ð: "d", Ð: "D", þ: "th", Þ: "Th", ß: "ss", ẞ: "SS", æ: "ae", Æ: "AE", œ: "oe", Œ: "OE", ı: "i", ħ: "h", Ħ: "H", ŧ: "t", Ŧ: "T" };
+
+/** A name as a file name takes it: plain letters and digits, the rest a dash ("Gama, s.r.o." -> "Gama-s-r-o"; "Łódź" -> "Lodz"). */
 export function fileNamePart(name: string): string {
-  const plainName = name
+  const plainName = Array.from(name, (letter) => PLAIN_LETTERS[letter] ?? letter)
+    .join("")
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .replace(/[^A-Za-z0-9]+/g, "-")

@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { acceptedPrice, CHARGE_ACCEPTED_EVENT, chargeRef, chargesToBill, withAccepted, type ChargeSource } from "../services/chargesToBill";
+import { acceptedPrice, CHARGE_ACCEPTED_EVENT, chargeRef, chargesToBill, linesTogether, withAccepted, type ChargeSource } from "../services/chargesToBill";
 
 // Owl Council 2, F5: no chargeable warehouse work reached an invoice line. The warehouse proposes a
 // job's charges; Operations accept them onto the job's Selling.
 
-const lines = vi.hoisted(() => ({ list: [] as { ref: string; sellingId: string; description: string; qty: number; unitPrice: number; amount: number; currency: string; invoice: boolean; addedAt: string }[], accept: vi.fn() }));
+const lines = vi.hoisted(() => ({ list: [] as { ref: string; sellingId: string; description: string; qty: number; unitPrice: number; amount: number; currency: string; invoice: boolean; invoiced: boolean; addedAt: string }[], accept: vi.fn() }));
 vi.mock("~encore/clients", async () => ({
   shipments: { shipmentUpdate: vi.fn(async () => ({})), shipmentGet: vi.fn((await import("./shipmentFakes")).getShipment) },
   invoicing: {
@@ -96,6 +96,16 @@ describe("what a gate record proposes to bill", () => {
     expect(withAccepted(storage!, line(660, "EUR"))).toMatchObject({ differsByCzk: null });
     expect(chargeRef(ID.toUpperCase(), "storage")).toBe(`warehouse:${ID}:storage`);
   });
+
+  it("offers the days storage grew by since its line was invoiced, and counts them once they have a line (fault 95)", () => {
+    const [storage] = chargesToBill(source({ storage: chargeable({ chargeableDays: 8 }) }));
+    const line = (qty: number, invoiced: boolean) => ({ sellingId: "s1", qty, unitPrice: 220, amount: qty * 220, currency: "CZK", addedAt: "2026-12-01T09:00:00.000Z", invoiced });
+    // Not invoiced: the line itself is changed on Costs Breakdown.
+    expect(withAccepted(storage!, line(7, false))).toMatchObject({ differsByCzk: 220, moreDaysToAdd: null, accepted: { invoiced: false } });
+    expect(withAccepted(storage!, line(7, true))).toMatchObject({ differsByCzk: 220, moreDaysToAdd: 1, accepted: { invoiced: true } });
+    expect(withAccepted(storage!, linesTogether([line(7, true), line(1, false)]))).toMatchObject({ differsByCzk: null, moreDaysToAdd: null, accepted: { sellingId: "s1", qty: 8, amount: 1760, invoiced: false } });
+    expect(linesTogether([])).toBeUndefined();
+  });
 });
 
 describe("charges to bill of a job (database)", () => {
@@ -113,7 +123,7 @@ describe("charges to bill of a job (database)", () => {
     lines.list = [];
     lines.accept.mockReset();
     lines.accept.mockImplementation(async (req: { ref: string; description: string; qty: number; unitPrice: number; currency: string }) => {
-      const line = { ref: req.ref, sellingId: randomUUID(), description: req.description, qty: req.qty, unitPrice: req.unitPrice, amount: req.qty * req.unitPrice, currency: req.currency, invoice: true, addedAt: new Date().toISOString() };
+      const line = { ref: req.ref, sellingId: randomUUID(), description: req.description, qty: req.qty, unitPrice: req.unitPrice, amount: req.qty * req.unitPrice, currency: req.currency, invoice: true, invoiced: false, addedAt: new Date().toISOString() };
       lines.list.push(line);
       return { line, created: true };
     });
@@ -140,6 +150,19 @@ describe("charges to bill of a job (database)", () => {
     expect(lines.accept).toHaveBeenCalledWith({ shipmentId, ref: `warehouse:${id}:storage`, category: "cfs_storage", description: expect.stringMatching(/^Warehouse storage .*: 5 days after 7 free$/), qty: 5, unitPrice: 220, currency: "CZK" });
     expect(after).toMatchObject({ created: true, positions: [{ movementId: id, charges: [{ key: "storage", accepted: { amount: 1100, currency: "CZK" }, differsByCzk: null }] }] });
     expect((await gateMovementService.get(id, c)).events.at(-1)).toMatchObject({ kind: CHARGE_ACCEPTED_EVENT, label: "Charge to bill accepted: Storage — CZK 1,100 on the job's Selling" });
+  });
+
+  it("adds the days since an invoice on a line of their own, once (fault 95)", async () => {
+    const { c, shipmentId, id } = await stored();
+    await chargesToBillService.accept(c, user, shipmentId, id, "storage");
+    await gateMovementRepository.update(id, c, { loadInDate: addDays(pragueDate(new Date()), -13) });
+    // Its line is not on an invoice yet: it is changed, nothing is added beside it.
+    await expect(chargesToBillService.accept(c, user, shipmentId, id, "storage", undefined, { moreDays: true })).resolves.toMatchObject({ created: false });
+    expect(lines.accept).toHaveBeenCalledTimes(1);
+    lines.list[0]!.invoiced = true;
+    const after = await chargesToBillService.accept(c, user, shipmentId, id, "storage", undefined, { moreDays: true });
+    expect(lines.accept).toHaveBeenLastCalledWith(expect.objectContaining({ ref: `warehouse:${id}:storage`, qty: 2, unitPrice: 220, beyondQty: 5, description: expect.stringMatching(/the 2 days not invoiced yet$/) }));
+    expect(after).toMatchObject({ created: true, positions: [{ charges: [{ accepted: { qty: 7, amount: 1540 }, moreDaysToAdd: null, differsByCzk: null }] }] });
   });
 
   it("refuses a charge of another shipment, one that is not there, and work without a price", async () => {

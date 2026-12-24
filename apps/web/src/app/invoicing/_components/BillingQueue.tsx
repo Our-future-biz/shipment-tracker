@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Alert, Drawer, Input, Tooltip } from "antd";
+import { Alert, Button, Drawer, Input, Tooltip } from "antd";
 import { ClearOutlined, EditOutlined, PlusOutlined, SearchOutlined } from "@ant-design/icons";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, horizontalListSortingStrategy } from "@dnd-kit/sortable";
@@ -51,6 +51,8 @@ const VIEW_COUNT: Record<View, keyof interfaces.BillingQueueCounts> = {
 };
 const DEFAULT_VIEW: View = "all";
 type QueueParam = "queue" | "q";
+// The server searches by at most this many characters.
+const SEARCH_MAX = 200;
 
 // The user's columns and their order, kept per user in this browser as on Shipments; templates on the server.
 const INVOICING_SCOPE = "invoicing";
@@ -65,14 +67,14 @@ const STAGE_TABS: { key: View; label: string; dividerBefore?: boolean; title?: s
   {
     key: "all",
     label: "All",
-    title: "Released for billing or invoiced, and every job with an invoice and a charge on no invoice - cancelled jobs left out, unless a charge added after their invoice waits",
+    title: "Released for billing or invoiced, every job with an invoice and a charge on no invoice, and every job whose invoice was credited and waits to be billed again - cancelled jobs left out, unless a charge added after their invoice waits",
   },
   // Q9: a job with an invoice and a charge added since is to bill, whatever its Shipment Status.
   {
     key: "to_bill",
     label: "To bill",
     dividerBefore: true,
-    title: "Shipment Status Billing and not invoiced yet - and every job with an invoice and a charge on no invoice",
+    title: "Shipment Status Billing or Billed and not invoiced yet - and every job with a charge on no invoice after its invoice was issued or credited",
   },
   { key: "invoiced", label: "Invoiced", dividerBefore: true },
   // A check (P16): jobs that read Invoiced while a charge is still on no invoice - or a credit is
@@ -101,7 +103,7 @@ interface BillingQueueProps {
 /**
  * The first Invoicing page: the queue. "To bill" are the jobs operations released for billing
  * (Shipment Status "Billing") not invoiced yet, and every job with an issued invoice and a charge on
- * no invoice, whatever its status (User Council B4, owner's answer Q9: a job may be invoiced before
+ * no invoice - or one whose invoice was credited - whatever its status (User Council B4, owner's answer Q9: a job may be invoiced before
  * Billing). "Invoiced" follows the Invoicing Status, "Unbilled, tax date passed" are jobs past their tax date
  * that operations hasn't released, and "All" is what is released for billing or invoiced - with To bill's
  * late-charge jobs - cancelled ones left out (owner's decision) unless a charge added after their invoice waits
@@ -137,7 +139,7 @@ export function BillingQueue({ onOpen }: BillingQueueProps) {
 
   // The box keeps what is typed; it follows the URL when that changes from outside (Back, or the
   // Invoicing menu item, which opens the page with no search).
-  const urlQuery = get("q");
+  const urlQuery = get("q").slice(0, SEARCH_MAX);
   const [query, setQuery] = useState(urlQuery);
   const lastWritten = useRef(urlQuery);
   useEffect(() => {
@@ -147,7 +149,7 @@ export function BillingQueue({ onOpen }: BillingQueueProps) {
   }, [urlQuery]);
   // search runs on the server (across all shipments), so wait until typing pauses
   const debounced = useDebounced(urlQuery.trim(), 300);
-  const { rows, counts, truncated, lateChargesNotRead, hasData, isFetching, isError } = useInvoiceQueue(view, debounced);
+  const { rows, counts, truncated, notChecked, lateChargesNotRead, hasData, isFetching, isError, refetch } = useInvoiceQueue(view, debounced);
   const [createOpen, setCreateOpen] = useState(false);
   // The row's Documents and Chat drawers, as on Shipments
   const [docsJob, setDocsJob] = useState<{ id: string; jobNumber: string } | null>(null);
@@ -159,10 +161,6 @@ export function BillingQueue({ onOpen }: BillingQueueProps) {
     refetchInterval: 30000,
   });
   const unreadBy = useMemo(() => new Map((unreadData?.unread ?? []).map((u) => [u.shipmentId, u.unread])), [unreadData]);
-  // Ticked rows, as on Shipments; kept per tab, so another tab starts with nothing ticked.
-  const [selection, setSelection] = useState<{ view: View; keys: React.Key[] }>({ view, keys: [] });
-  const selectedKeys = selection.view === view ? selection.keys : [];
-  const setSelectedKeys = (keys: React.Key[]) => setSelection({ view, keys });
 
   // "Filter by column" rows, as on Customer Database: kept here as typed and copied to the URL as
   // ?f.<column>=<value> (one parameter per filter), so they survive opening a job and coming back.
@@ -237,8 +235,6 @@ export function BillingQueue({ onOpen }: BillingQueueProps) {
     return `${pathname}?${p.toString()}`;
   };
 
-  // Options from all loaded rows of the tab, so they stay while another filter is set.
-
   // Missing selling lines are flagged only where the job waits to be invoiced (To bill).
   const flagMissingLines = view === "to_bill";
   // The server search decides which rows are loaded; the selects and the column filters narrow those here.
@@ -270,6 +266,7 @@ export function BillingQueue({ onOpen }: BillingQueueProps) {
       onDocs: (r) => setDocsJob({ id: r.shipmentId, jobNumber: r.jobNumber }),
       onChat: (r) => setChatJob({ id: r.shipmentId, jobNumber: r.jobNumber }),
       unreadBy,
+      flagMissingLines,
     }), visibleColumns, reordering);
 
   let emptyText =
@@ -278,10 +275,10 @@ export function BillingQueue({ onOpen }: BillingQueueProps) {
       : view === "invoiced_charges_open"
         ? "Every job marked Invoiced has all its charges on an invoice, and owes no credit."
       : view === "unbilled_arrivals"
-        ? "No unbilled jobs past their tax date — a job appears here once its tax date has happened (it arrived, departed or was delivered) and operations hasn't set its Shipment Status to Billing yet."
+        ? "No unbilled jobs past their tax date — a job appears here on its tax date (it arrived, departed or was delivered) and operations hasn't set its Shipment Status to Billing yet."
       : view === "all"
-        ? "No shipments here — a job appears once operations set its Shipment Status to Billing, once it is invoiced, or once a charge is added to a job that has an invoice. Cancelled jobs are left out, unless a charge added after their invoice waits."
-        : "No jobs to bill — a job appears here once operations set its Shipment Status to Billing, or once a charge is added to a job that has an invoice.";
+        ? "No shipments here — a job appears once operations set its Shipment Status to Billing, once it is invoiced, or once a charge waits on a job whose invoice was issued or credited. Cancelled jobs are left out, unless a charge added after their invoice waits."
+        : "No jobs to bill — a job appears here once operations set its Shipment Status to Billing, or once a charge waits on a job whose invoice was issued or credited.";
   if (debounced || hasListFilters) emptyText = "No shipments match these filters.";
   if (isFetching) emptyText = "Loading the queue…";
   if (isError) emptyText = "Could not load the invoicing queue.";
@@ -294,7 +291,7 @@ export function BillingQueue({ onOpen }: BillingQueueProps) {
         {/* One bar: the title, the stage tabs with their counts, then search, the table tools and the action. */}
         <div className={`flex flex-wrap items-center gap-x-6 gap-y-3 ${CARD} px-4 py-3`}>
           <h1 className={PAGE_TITLE}>Invoicing</h1>
-          <div role="tablist" aria-label="Invoicing stage" className="flex items-center gap-1 self-stretch">
+          <div role="tablist" aria-label="Invoicing stage" className="flex items-center gap-1 self-stretch min-w-0 max-w-full overflow-x-auto overflow-y-hidden">
             {STAGE_TABS.map((t) => {
               const active = view === t.key;
               const n = counts?.[VIEW_COUNT[t.key]];
@@ -336,6 +333,7 @@ export function BillingQueue({ onOpen }: BillingQueueProps) {
               placeholder="Search..."
               aria-label="Search shipments"
               prefix={<SearchOutlined className="text-slate-400" />}
+              maxLength={SEARCH_MAX}
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -409,13 +407,31 @@ export function BillingQueue({ onOpen }: BillingQueueProps) {
           </div>
         )}
 
-        {isError && <Alert type="error" showIcon message="Could not load the invoicing queue." />}
+        {isError && (
+          <Alert
+            type="error"
+            showIcon
+            message="Could not load the invoicing queue."
+            action={
+              <Button size="small" onClick={refetch} loading={isFetching}>
+                Retry
+              </Button>
+            }
+          />
+        )}
         {/* Mock council S5-2: without this the late-charge jobs dropped from To bill and All without a word. */}
         {!isError && lateChargesNotRead && (
           <Alert
             type="warning"
             showIcon
             message="Jobs with a charge added after their invoice could not be read: they are missing from To bill and All, and from the counts. Try again in a moment."
+          />
+        )}
+        {!isError && notChecked > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            message={`Only the newest invoiced jobs were checked: ${notChecked.toLocaleString("en-US")} older one${notChecked !== 1 ? "s were" : " was"} not. Use the search to check them.`}
           />
         )}
         {truncated && viewCount !== undefined && (
@@ -437,26 +453,17 @@ export function BillingQueue({ onOpen }: BillingQueueProps) {
               dataSource={hasData && !isError ? shown : undefined}
               columns={columns}
               rowKey="shipmentId"
-              rowSelection={{
-                selectedRowKeys: selectedKeys,
-                onChange: setSelectedKeys,
-                preserveSelectedRowKeys: true,
-                fixed: true,
-                columnWidth: 44,
-              }}
               loading={isFetching}
               scroll={{ x: "max-content" }}
+              // Back from a job finds the page, the rows per page and the sort as they were left.
+              rememberKey={`invoicing:billing-queue:${view}`}
               resetKey={`${view}|${debounced}|${JSON.stringify(activeFilters)}`}
               locale={{ emptyText }}
               rowClassName={(r) => (info.get(r.shipmentId)?.rowStyle?.color ? "cf-row-fg" : "")}
               onRow={(r) => {
                 const fg = info.get(r.shipmentId)?.rowStyle?.color;
                 return {
-                  // a click on the tick box ticks the row; anywhere else opens the job
-                  onClick: (e: React.MouseEvent) => {
-                    if ((e.target as HTMLElement).closest(".ant-table-selection-column")) return;
-                    onOpen(r.shipmentId);
-                  },
+                  onClick: () => onOpen(r.shipmentId),
                   className: "cursor-pointer",
                   ...(fg ? { style: { "--cf-row-fg": fg } as React.CSSProperties } : {}),
                 };

@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, isNotFound } from "@/lib/api";
 import { bellRead } from "@/lib/bellRead";
+import { staleSince } from "@/lib/staleSince";
 import { useBellBeat } from "@/hooks/useBellBeat";
 import type { controllers, interfaces } from "@/lib/api";
 import { salesManagersKeys } from "./salesQueryKeys";
@@ -48,6 +49,9 @@ export const useReceivables = (period: ReceivablePeriod) => {
     isFetching: query.isFetching,
     // A failed load must not read as "nothing owed".
     isError: query.isError && !query.data,
+    // Shown but not refreshed since: the page says so (StaleNotice), nobody chases an invoice paid meanwhile.
+    staleSince: staleSince(query),
+    refetch: query.refetch,
   };
 };
 
@@ -160,8 +164,8 @@ export const useReceivableActions = () => {
   });
   // How it is taken back (mock test council P8): by mistake (the server's default) or reversed on a day.
   const takeBackPayment = useMutation({
-    mutationFn: ({ row, paymentId, reason, kind, reversedOn }: Target & { paymentId: string } & Omit<controllers.TakeBackRequest, "version">) =>
-      api.invoicing.receivableTakeBackPayment(row.id, paymentId, { version: row.version, reason, kind, reversedOn }),
+    mutationFn: ({ row, paymentId, reason, kind, reversedOn, amount }: Target & { paymentId: string } & Omit<controllers.TakeBackRequest, "version">) =>
+      api.invoicing.receivableTakeBackPayment(row.id, paymentId, { version: row.version, reason, kind, reversedOn, amount }),
     onSettled: (data, _e, vars) => settle(data, vars, true),
   });
   const addNote = useMutation({
@@ -176,8 +180,8 @@ export const useReceivableActions = () => {
   // Step 7 (D13): a write-off or bank charge counts for nothing until a second manager confirms it; the confirm
   // changes what is owed, so the customer's credit is read again as after a payment.
   const writeOff = useMutation({
-    mutationFn: ({ row, kind, amount, reason }: Target & { kind: "write_off" | "bank_charge"; amount: number; reason: string }) =>
-      api.invoicing.receivableWriteOff(row.id, { version: row.version, kind, amount, reason }),
+    mutationFn: ({ row, kind, amount, reason, day, idempotencyKey }: Target & { kind: "write_off" | "bank_charge"; amount: number; reason: string; day?: string; idempotencyKey?: string }) =>
+      api.invoicing.receivableWriteOff(row.id, { version: row.version, kind, amount, reason, day, idempotencyKey }),
     onSettled: (data, _e, vars) => settle(data, vars),
   });
   const confirmWriteOff = useMutation({

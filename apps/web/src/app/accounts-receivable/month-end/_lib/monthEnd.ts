@@ -62,6 +62,19 @@ export interface MonthEndCsvRow {
   carriedOver: boolean;
 }
 
+/** An invoice paid too much on that day (the server's ReceivableAsAtRefund). */
+export interface MonthEndRefund {
+  number: string;
+  customer: string;
+  currency: string;
+  amount: number;
+  amountCzk: number;
+}
+
+/** "To refund at the end of 30.11.2026 on 2 invoices paid too much: not taken off the totals above" */
+export const refundsText = (day: string, refunds: readonly MonthEndRefund[]): string =>
+  `To refund to customers at the end of ${formatDate(day)}, on ${refunds.length} ${refunds.length === 1 ? "invoice" : "invoices"} paid too much. The totals above do not take it off`;
+
 const fixed2 = (n: number) => round2(n).toFixed(2);
 
 /**
@@ -73,6 +86,7 @@ export function monthEndCsv(
   rows: readonly MonthEndCsvRow[],
   totals: readonly { currency: string; amount: number }[],
   totalCzk: number,
+  refunds: readonly MonthEndRefund[] = [],
 ): string[][] {
   const head = [
     "Invoice number",
@@ -111,7 +125,9 @@ export function monthEndCsv(
   const blank = (n: number) => Array.from({ length: n }, () => "");
   const totalLines = totals.map((t) => [`Total ${t.currency}`, ...blank(5), t.currency, ...blank(4), fixed2(t.amount), "", "", ""]);
   const czk = [`Total in CZK, ${CZK_TOTAL_LABEL}`, ...blank(12), fixed2(totalCzk), ""];
-  return [head, ...lines, ...totalLines, czk];
+  // To refund: money the company owes back, after the totals and never in them.
+  const refundLines = refunds.map((x) => [x.number, x.customer, ...blank(4), x.currency, ...blank(4), fixed2(-x.amount), "", fixed2(-x.amountCzk), "To refund (paid too much): not in the totals"]);
+  return [head, ...lines, ...totalLines, czk, ...refundLines];
 }
 
 /** The CSV's file name: accounts-receivable-month-end-2026-10-31.csv. */

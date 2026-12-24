@@ -4,7 +4,7 @@ import { invoicing } from "~encore/clients";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import type { CustomerCreditFacts, CustomerCreditWarning } from "../interfaces/interfaces";
-import { isPrepayment, owedByCustomer, type OwedEntry } from "../lib/receivable";
+import { isPrepayment, owedByCustomer, type OwedEntry, type OwedSum } from "../lib/receivable";
 import { customerInvoiceRepository } from "../repositories/customerInvoice.repository";
 import { customerRepository } from "../repositories/customer.repository";
 
@@ -14,11 +14,39 @@ import { customerRepository } from "../repositories/customer.repository";
 // shipment (Council Outlay 10 D21). The rule is lib/receivable owedByCustomer. The readers convert and compare with
 // the credit limit. The warning also shows the work not yet invoiced (step 7), beside the limit, never added to it.
 // Since the mock test council (m5, 19 Nov 2026) the warning counts the issued invoices from Invoicing's own figures,
-// as the Finance tab does, and only the rows typed by hand from this list; the cockpit's factsOf still reads the list.
+// as the Finance tab does, and only the rows typed by hand from this list; since 23 Dec 2026 the managers' pages
+// (factsOf) do too, so an invoice whose hand-over to this list failed is in their signals.
 class CreditFactsService {
+  /** What these customers owe: Invoicing's own figures and the rows typed by hand here; this list alone when Invoicing can't be asked. */
   async factsOf(companyId: string, customerIds: string[]): Promise<CustomerCreditFacts[]> {
     const ids = [...new Set(customerIds.filter(isUuid).map((id) => id.toLowerCase()))];
     if (!ids.length) return [];
+    let issued: Map<string, InvoicingOwed>;
+    try {
+      const answer = await invoicing._internalCustomersOwed({ customerIds: ids });
+      issued = new Map(answer.customers.map((c) => [c.customerId, readOwed(c.owed)]));
+    } catch (err) {
+      log.warn(err, "what the customers owe could not be read from Invoicing: the customers' lists are counted");
+      return this.factsOfList(companyId, ids);
+    }
+    const [customers, typed] = await Promise.all([customerRepository.creditLimitsOf(companyId, ids), customerInvoiceRepository.owedEntriesOf(companyId, ids, { typedOnly: true })]);
+    const byHand = owedByCustomer(typed, businessDay(new Date()));
+    return customers.map((c) => ({
+      customerId: c.id,
+      creditLimit: c.creditLimit,
+      currency: c.currency,
+      ...owedTogether(issued.get(c.id) ?? NOTHING_OWED, byHand.filter((u) => u.customerId === c.id)),
+    }));
+  }
+
+  /** What these customers owe on rows typed by hand here, per currency (By customer on Accounts Receivable counts it to the limit). */
+  async owedByHand(companyId: string, customerIds: string[]): Promise<{ customerId: string; currency: string; amount: number }[]> {
+    const ids = [...new Set(customerIds.filter(isUuid).map((id) => id.toLowerCase()))];
+    const typed = await customerInvoiceRepository.owedEntriesOf(companyId, ids, { typedOnly: true });
+    return owedByCustomer(typed, businessDay(new Date())).map((u) => ({ customerId: u.customerId, currency: u.currency, amount: u.amount }));
+  }
+
+  private async factsOfList(companyId: string, ids: string[]): Promise<CustomerCreditFacts[]> {
     const [customers, entries] = await Promise.all([
       customerRepository.creditLimitsOf(companyId, ids),
       customerInvoiceRepository.owedEntriesOf(companyId, ids),
@@ -72,7 +100,7 @@ class CreditFactsService {
       issued = readOwed(await invoicing._internalCustomerOwed({ customerId }));
     } catch (err) {
       log.warn(err, "what the customer owes could not be read from Invoicing for a credit warning: the customer's list is counted", { customerId });
-      const [facts] = await this.factsOf(companyId, [customerId]);
+      const [facts] = await this.factsOfList(companyId, [customerId]);
       return { unpaid: facts?.unpaid ?? [], overdueCount: facts?.overdueCount ?? 0, oldestOverdueDue: facts?.oldestOverdueDue ?? null };
     }
     const rows = await customerInvoiceRepository.findByCustomer(customerId, companyId);
@@ -86,18 +114,22 @@ class CreditFactsService {
         status: r.status,
         dueDate: r.dueDate ? String(r.dueDate).slice(0, 10) : null,
       }));
-    const byHand = owedByCustomer(typed, businessDay(new Date()));
-    const cents = new Map<string, number>();
-    for (const a of [...issued.unpaid, ...byHand.map((u) => ({ currency: u.currency, amount: u.amount }))]) {
-      cents.set(a.currency, (cents.get(a.currency) ?? 0) + Math.round(a.amount * 100));
-    }
-    const overdueDays = [issued.oldestOverdueDue, ...byHand.filter((u) => u.overdue > 0).map((u) => u.oldestDue)].filter((d): d is string => !!d).sort();
-    return {
-      unpaid: [...cents.entries()].filter(([, c]) => c !== 0).map(([currency, c]) => ({ currency, amount: c / 100 })).sort((a, b) => a.currency.localeCompare(b.currency)),
-      overdueCount: issued.overdueCount + byHand.reduce((n, u) => n + u.overdue, 0),
-      oldestOverdueDue: overdueDays[0] ?? null,
-    };
+    return owedTogether(issued, owedByCustomer(typed, businessDay(new Date())));
   }
+}
+
+const NOTHING_OWED: InvoicingOwed = { unpaid: [], overdueCount: 0, oldestOverdueDue: null };
+
+/** The issued invoices' figures and the rows typed by hand, added up per currency. */
+function owedTogether(issued: InvoicingOwed, byHand: readonly OwedSum[]): Pick<CustomerCreditFacts, "unpaid" | "overdueCount" | "oldestOverdueDue"> {
+  const cents = new Map<string, number>();
+  for (const a of [...issued.unpaid, ...byHand]) cents.set(a.currency, (cents.get(a.currency) ?? 0) + Math.round(a.amount * 100));
+  const overdueDays = [issued.oldestOverdueDue, ...byHand.filter((u) => u.overdue > 0).map((u) => u.oldestDue)].filter((d): d is string => !!d).sort();
+  return {
+    unpaid: [...cents.entries()].filter(([, c]) => c !== 0).map(([currency, c]) => ({ currency, amount: c / 100 })).sort((a, b) => a.currency.localeCompare(b.currency)),
+    overdueCount: issued.overdueCount + byHand.reduce((n, u) => n + u.overdue, 0),
+    oldestOverdueDue: overdueDays[0] ?? null,
+  };
 }
 
 /** What invoicing `_internalCustomerOwed` answers. */

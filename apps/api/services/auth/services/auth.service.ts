@@ -471,6 +471,11 @@ class AuthService {
     return rows.map((u) => ({ id: u.id, name: u.displayName || u.email || "", email: u.email, role: u.role }));
   }
 
+  async #refsEver(companyId: string, ids: string[]): Promise<UserRef[]> {
+    const rows = await userRepository.listEverByIdsInCompany([...new Set(ids)], companyId);
+    return rows.map((u) => ({ id: u.id, name: u.displayName || u.email || "", email: u.email, role: u.role }));
+  }
+
   /**
    * userRefs in the company the request works in, and the caller themself from their own company when a
    * superadmin works as another one: for a stamp of who did something (created by, decided by). Nobody
@@ -486,10 +491,11 @@ class AuthService {
    * userRefs in the company, and of the ids not found there the live superadmins (with their own
    * company): who a write owed by an outbox row is made as. A superadmin working as the company
    * (X-Acting-Company) caused it there, though their record is in their own company; anybody else
-   * outside the company is nobody here.
+   * outside the company is nobody here. `withDeactivated`: users of the company who were deactivated are
+   * named too, for a record of who did something.
    */
-  async actorRefs(companyId: string, ids: string[]): Promise<UserRef[]> {
-    const refs = await this.userRefs(companyId, ids);
+  async actorRefs(companyId: string, ids: string[], withDeactivated = false): Promise<UserRef[]> {
+    const refs = withDeactivated ? await this.#refsEver(companyId, ids) : await this.userRefs(companyId, ids);
     const missing = [...new Set(ids)].filter((id) => !refs.some((u) => u.id === id));
     const supers = await userRepository.listLiveSuperadminsByIds(missing);
     return [

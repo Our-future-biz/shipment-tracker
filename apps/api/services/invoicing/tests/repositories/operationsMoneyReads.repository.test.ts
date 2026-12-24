@@ -53,7 +53,7 @@ describe("the supplier invoices on a set of jobs", () => {
 });
 
 describe("the estimates of a set of jobs still waiting for an invoice", () => {
-  it("is the Expected tab's own rule, for the jobs asked", async () => {
+  it("is the Expected tab's rule for estimates, for the jobs asked", async () => {
     await repo.expectedLinesOfShipments(COMPANY, [A, B]);
     const estimates = sent();
     fake.sent.length = 0;
@@ -65,7 +65,9 @@ describe("the estimates of a set of jobs still waiting for an invoice", () => {
       '"invoice_cost"."company_id" = $1 and "invoice_cost"."deleted_at" is null and "invoice_cost"."source_master_job_ref" is null' +
       ' and "invoice_cost"."est_amount" is not null and "invoice_cost"."real_amount" is null and btrim("invoice_cost"."invoice_number") = \'\'' +
       ' and round("invoice_cost"."est_amount" * coalesce("invoice_cost"."est_qty", 1), 2) <> 0';
-    expect(expected.sql).toContain(`where (${rule}) order by`);
+    // The tab lists a real cost typed without its invoice's number besides (fault 106), never one noted paid.
+    expect(expected.sql).toContain('"invoice_cost"."real_amount" is null and "invoice_cost"."est_amount" is not null');
+    expect(expected.sql).toContain('"invoice_cost"."source_trucking_ref" is null and "invoice_cost"."paid_on" is null');
     expect(estimates.sql).toContain(`where (${rule} and "invoice_cost"."shipment_id" in ($2, $3))`);
     expect(estimates.sql).not.toMatch(/ limit /);
     expect(estimates.params).toEqual([COMPANY, A, B]);

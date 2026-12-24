@@ -633,6 +633,8 @@ export function bankAccountCheck(p: VatProfile | null, bankAccount: string): { p
   if (!p) return { published: null, checkedAt: null, note: "The haulier has no trucking profile" };
   const published = accountListed(bankAccount, p.bankAccounts ?? []);
   const when = p.vatCheckedAt ? `VAT register last checked on ${formatDay(p.vatCheckedAt)}` : "The VAT register has never been checked";
+  // Never checked: the accounts are only the list kept by hand, which the register has not confirmed.
+  if (!p.vatCheckedAt) return { published, checkedAt: null, note: `${published ? "Among" : "Not among"} the haulier's accounts typed by hand. ${when}.` };
   return {
     published,
     checkedAt: p.vatCheckedAt,

@@ -17,12 +17,12 @@ import {
   splitRowUnchanged,
   SPLIT_SORT_BASE,
   waivedShares,
-  type CurrentSoldAtCostRow,
+  type CarriedShare,
   type SoldAtCostPlan,
   type SoldAtCostRow,
   type SplitRowValues,
 } from "../lib/masterJobSplit";
-import { billingCurrencyLock } from "./billingCurrencyLock.repository";
+import { billingCurrencyLock, supplierInvoicesLock } from "./billingCurrencyLock.repository";
 import { invoiceRepository } from "./invoice.repository";
 import { sellingAmountRequestRepository } from "./sellingAmountRequest.repository";
 import { truckingLinesLock } from "./truckingLines.repository";
@@ -47,6 +47,18 @@ const liveSplitRows = (companyId: string, masterJobId: string) =>
     like(invoiceCostTable.sourceMasterJobRef, `${masterJobRefPrefix(masterJobId)}%`),
     isNull(invoiceCostTable.deletedAt),
   );
+
+/**
+ * The locks of the shipments a master job's costs are written on, all taken before the first row is (the one lock
+ * order: repositories/billingCurrencyLock): an invoice issued, a quote copied, a Trucking push or an approval of one
+ * of them waits for the write, or the write for it, and neither waits for the other halfway.
+ */
+async function lockShipments(tx: Tx, companyId: string, shipmentIds: Iterable<string>): Promise<void> {
+  const ids = [...new Set(shipmentIds)].sort();
+  for (const id of ids) await billingCurrencyLock(tx, companyId, id, "shared");
+  for (const id of ids) await truckingLinesLock(tx, id);
+  await supplierInvoicesLock(tx, companyId);
+}
 
 const lockMasterJobCosts = (masterJobId: string) => sql`select pg_advisory_xact_lock(hashtext(${`master-job-costs:${masterJobId}`}))`;
 
@@ -169,9 +181,27 @@ class MasterJobCostRepository {
   }
 
   /**
+   * How the billed shipments stand in the master job's split: those of `houseIds` (its shipments) and of the shipments
+   * that carry a share, and every share a billed one carries - one that left keeps what it carried
+   * (dropSplitRowsOutside), one still on it keeps it too. Once its invoice is credited it is billed no more.
+   */
+  async billedStanding(companyId: string, masterJobId: string, houseIds: string[]): Promise<{ carried: CarriedShare[]; billed: Set<string> }> {
+    const c = invoiceCostTable;
+    const rows = await db
+      .select({ shipmentId: c.shipmentId, ref: c.sourceMasterJobRef, est: c.estAmount, estCurrency: c.estCurrency, real: c.realAmount, realCurrency: c.realCurrency })
+      .from(c)
+      .where(liveSplitRows(companyId, masterJobId))
+      .orderBy(asc(c.shipmentId), asc(c.sortOrder));
+    const billed = await invoiceRepository.billedShipmentIds([...houseIds, ...rows.map((r) => r.shipmentId)], companyId);
+    const prefix = masterJobRefPrefix(masterJobId);
+    return { billed, carried: rows.filter((r) => billed.has(r.shipmentId)).map(({ ref, ...r }) => ({ ...r, lineId: ref!.slice(prefix.length) })) };
+  }
+
+  /**
    * How many share rows the shipments carry, and whether they, and the selling rows the shares call for,
    * are exactly these on every shipment the split writes to. A billed shipment is left as it is: those
-   * that differ from the split are named instead (billedKept).
+   * that differ from the split are named instead (billedKept). `rows`: what the split writes, and for each billed
+   * shipment what it would be given were it not billed.
    */
   async splitState(
     companyId: string,
@@ -197,7 +227,8 @@ class MasterJobCostRepository {
   /**
    * Takes the master job's shares off every shipment but these (worked out under its lock), and
    * the selling rows they called for unless those are on an issued invoice: a shipment that left
-   * carries no cost of it. Nothing is written to the shipments still on it. The selling rows taken
+   * carries no cost of it. Nothing is written to the shipments still on it, nor to a billed one that left: its
+   * costs stay as they were billed, as a split leaves them (fault 91; splitState names it). The selling rows taken
    * away are handed, per shipment, to the hook `followOf` gives (services/sellingStatusFollow), in the
    * same transaction (n9): a job that read Not Invoiced only for such a row reads Invoiced again.
    */
@@ -207,16 +238,18 @@ class MasterJobCostRepository {
       const keep = await shipmentIds();
       const c = invoiceCostTable;
       const now = new Date();
+      const carrying = await tx.selectDistinct({ shipmentId: c.shipmentId }).from(c).where(liveSplitRows(companyId, masterJobId));
+      const left = [...new Set([...carrying, ...(await currentSoldAtCost(tx, companyId, masterJobId))].map((r) => r.shipmentId))].filter((id) => !keep.includes(id));
+      if (!left.length) return;
+      await lockShipments(tx, companyId, left);
+      // Read under the shipments' locks: an invoice issued, or an approval answered, meanwhile is seen.
+      const stays = [...new Set([...keep, ...(await invoiceRepository.billedShipmentIds(left, companyId, tx))])];
       await tx
         .update(c)
         .set({ deletedAt: now, updatedAt: now })
-        .where(and(liveSplitRows(companyId, masterJobId), keep.length ? notInArray(c.shipmentId, keep) : undefined));
-      const outside = (rows: CurrentSoldAtCostRow[]) => rows.filter((r) => !keep.includes(r.shipmentId));
-      const shipments = [...new Set(outside(await currentSoldAtCost(tx, companyId, masterJobId)).map((r) => r.shipmentId))].sort();
-      for (const shipmentId of shipments) await truckingLinesLock(tx, shipmentId);
-      // Read again under the shipments' locks: what an answer wrote meanwhile is what is removed from.
-      const gone = outside(await currentSoldAtCost(tx, companyId, masterJobId));
-      const invoiced = await invoicedAmong(tx, companyId, shipments);
+        .where(and(liveSplitRows(companyId, masterJobId), stays.length ? notInArray(c.shipmentId, stays) : undefined));
+      const gone = (await currentSoldAtCost(tx, companyId, masterJobId)).filter((r) => !stays.includes(r.shipmentId));
+      const invoiced = await invoicedAmong(tx, companyId, new Set(gone.map((r) => r.shipmentId)));
       const remove = gone.filter((r) => !invoiced.has(r.id)).map((r) => r.id);
       const s = invoiceSellingCostTable;
       const dropped = remove.length ? await tx.update(s).set({ deletedAt: now, updatedAt: now }).where(and(inArray(s.id, remove), eq(s.companyId, companyId), isNull(s.deletedAt))).returning() : [];
@@ -230,20 +263,15 @@ class MasterJobCostRepository {
   }
 
   /**
-   * Writes the selling rows the shares call for, under each shipment's invoice lock. Rows on an issued
-   * invoice stay, and a billed shipment's rows all do.
+   * Writes the selling rows the shares call for, under the shipments' locks the split holds (lockShipments).
+   * Rows on an issued invoice stay, and a billed shipment's rows all do.
    */
   private async writeSoldAtCost(tx: Tx, companyId: string, masterJobId: string, rows: SplitRowValues[], billed: ReadonlySet<string>): Promise<void> {
     const wanted = notBilled(soldAtCostRows(rows), billed);
-    // The master job's lock is held, so no selling row of it comes or goes on another shipment
-    // meanwhile; a manager's answer still writes one under that shipment's lock alone.
-    const before = notBilled(await currentSoldAtCost(tx, companyId, masterJobId), billed);
-    const shipments = [...new Set([...wanted.map((r) => r.shipmentId), ...before.map((r) => r.shipmentId)])].sort();
-    if (shipments.length === 0) return;
-    for (const shipmentId of shipments) await truckingLinesLock(tx, shipmentId);
-    // Read again under the shipments' locks, so an approval answered meanwhile is kept, not overwritten.
+    // Read under the shipments' locks, so an approval answered meanwhile is kept, not overwritten.
     const current = notBilled(await currentSoldAtCost(tx, companyId, masterJobId), billed);
-    const invoiced = await invoicedAmong(tx, companyId, shipments);
+    if (!wanted.length && !current.length) return;
+    const invoiced = await invoicedAmong(tx, companyId, new Set(current.map((r) => r.shipmentId)));
     const { idOf, copied } = await buyingSharesOf(tx, companyId, masterJobId);
     const plan: SoldAtCostPlan = planSoldAtCost(current, wanted, invoiced, await sharesWithoutRow(tx, companyId, masterJobId, wanted, copied));
     const s = invoiceSellingCostTable;
@@ -278,24 +306,33 @@ class MasterJobCostRepository {
    * Writes the master job's shares into its shipments' Costs Breakdowns as one set, in one
    * transaction: a row whose shipment and line are still in the set is updated in place (so
    * what refers to its id - a selling row copied from it - keeps working), a new one comes in and
-   * every other live row of the master job goes (also on a shipment no longer linked). The rows
-   * are worked out by `compute` while the master job's lock is held, so two writes can't
-   * interleave and the one that writes last has read the lines and shipments as they are then.
+   * every other live row of the master job goes (also on a shipment no longer linked). `prepare` tells the
+   * master job's shipments, and works the rows out (`rows`) while the master job's and the shipments' locks are held:
+   * two writes can't interleave, the one that writes last has read the lines as they are then, and no
+   * invoice is issued or credited between what the rows were worked out on and the write.
    * A billed shipment (lib/billedLock) is left as it is, buying and selling: splitState names it.
+   * `after` runs in the same transaction (the shares of a paid invoice's line are paid too).
    */
-  async replaceSplitRows(companyId: string, masterJobId: string, compute: () => Promise<SplitRowValues[]>): Promise<void> {
+  async replaceSplitRows(
+    companyId: string,
+    masterJobId: string,
+    prepare: () => Promise<{ shipmentIds: string[]; rows: () => Promise<SplitRowValues[]> }>,
+    after?: (tx: Tx) => Promise<void>,
+  ): Promise<void> {
     await db.transaction(async (tx) => {
       await tx.execute(lockMasterJobCosts(masterJobId));
-      const computed = await compute();
+      const { shipmentIds, rows: compute } = await prepare();
       const c = invoiceCostTable;
+      // The master job's lock is held: no share of it comes or goes on another shipment meanwhile.
+      const carrying = await tx.selectDistinct({ shipmentId: c.shipmentId }).from(c).where(liveSplitRows(companyId, masterJobId));
+      const selling = await currentSoldAtCost(tx, companyId, masterJobId);
+      await lockShipments(tx, companyId, [...shipmentIds, ...[...carrying, ...selling].map((r) => r.shipmentId)]);
+      const computed = await compute();
       const now = new Date();
       const carried = await tx.select().from(c).where(liveSplitRows(companyId, masterJobId));
       const sold = await currentSoldAtCost(tx, companyId, masterJobId);
       const billed = await invoiceRepository.billedShipmentIds([...computed, ...carried, ...sold].map((r) => r.shipmentId), companyId, tx);
       const rows = notBilled(computed, billed);
-      // What the set adds, buying and selling (writeSoldAtCost), is on these shipments: their billing-currency
-      // locks (shared) are taken before anything is written, and before their trucking-lines locks.
-      for (const shipmentId of [...new Set(rows.map((r) => r.shipmentId))].sort()) await billingCurrencyLock(tx, companyId, shipmentId, "shared");
       const existing = notBilled(carried, billed);
       const byKey = new Map<string, InvoiceCostRecord>();
       const gone: string[] = [];
@@ -315,13 +352,14 @@ class MasterJobCostRepository {
         }
         byKey.delete(key);
         if (!splitRowUnchanged(current, row)) {
-          await tx.update(c).set({ ...values, updatedAt: now }).where(eq(c.id, current.id));
+          await tx.update(c).set({ ...values, updatedAt: now }).where(and(eq(c.id, current.id), eq(c.companyId, companyId)));
         }
       }
       gone.push(...[...byKey.values()].map((r) => r.id));
-      if (gone.length) await tx.update(c).set({ deletedAt: now, updatedAt: now }).where(inArray(c.id, gone));
+      if (gone.length) await tx.update(c).set({ deletedAt: now, updatedAt: now }).where(and(inArray(c.id, gone), eq(c.companyId, companyId)));
       if (fresh.length) await tx.insert(c).values(fresh);
       await this.writeSoldAtCost(tx, companyId, masterJobId, rows, billed);
+      await after?.(tx);
     });
   }
 }

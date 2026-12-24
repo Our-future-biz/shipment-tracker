@@ -126,8 +126,9 @@ describe("the status with write-offs (step 7)", () => {
     expect(statusOf({ invoiceStatus: "issued", leftToPay: 0, paid: 0, settledOther: 0 })).toBe("credited");
   });
 
-  it("is Part paid when a write-off counts and something is left", () => {
-    expect(statusOf({ invoiceStatus: "issued", leftToPay: 1000, paid: 0, settledOther: 210 })).toBe("part_paid");
+  it("is Part paid only when money came: a write-off of a part leaves it Unpaid", () => {
+    expect(statusOf({ invoiceStatus: "issued", leftToPay: 1000, paid: 0, settledOther: 210 })).toBe("unpaid");
+    expect(statusOf({ invoiceStatus: "issued", leftToPay: 900, paid: 100, settledOther: 210 })).toBe("part_paid");
   });
 
   it("keeps Credited and Cancelled from the invoice itself", () => {
@@ -215,7 +216,7 @@ describe("confirmProblem (D13: a second manager)", () => {
 
   it("refuses it when it no longer fits what is left (a payment noted meanwhile)", () => {
     expect(confirmProblem({ ...ok, leftToPay: 4 }).problem).toBe("More than is left to pay now (4.00 CZK): take the write-off back and write it again");
-    expect(confirmProblem({ ...ok, leftToPay: -5 }).problem).toMatch(/\(0\.00 CZK\)/);
+    expect(confirmProblem({ ...ok, leftToPay: -5 }).problem).toBe("Nothing is left to pay on this invoice now: take the write-off back");
   });
 
   it("shows the confirm button to a manager, and to the writer only with no other manager", () => {

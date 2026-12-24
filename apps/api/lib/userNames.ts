@@ -43,3 +43,25 @@ export async function userRefs(
     return new Map();
   }
 }
+
+// The most ids one look-up takes (auth/_internalUserLookup).
+const LOOKUP_MAX = 200;
+
+/**
+ * Who a record names as having done something (who issued an invoice): the company's users among `ids`, those who were
+ * deactivated since too, and the superadmins who worked as the company. Any number of ids. An id that is none of these
+ * is missing from the map; a failed call is logged and leaves its ids out.
+ */
+export async function stampRefs(ids: readonly string[]): Promise<Map<string, { name: string; email: string }>> {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  const out = new Map<string, { name: string; email: string }>();
+  for (let i = 0; i < wanted.length; i += LOOKUP_MAX) {
+    try {
+      const { users } = await auth.userLookup({ ids: wanted.slice(i, i + LOOKUP_MAX), orSuperadmin: true, withDeactivated: true });
+      for (const u of users) out.set(u.id, { name: u.name, email: u.email });
+    } catch (err) {
+      log.warn(err, "who did something could not be looked up");
+    }
+  }
+  return out;
+}

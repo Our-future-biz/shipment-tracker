@@ -51,7 +51,8 @@ type SupplierInvoices = NonNullable<OperationsMoneyFacts["supplierInvoices"]>;
 
 /**
  * The cost claims on these jobs and against these invoices, as Accounts Payable reads them: a claim tied to an
- * invoice record that is gone disputes the invoice by its number on the job, so it is handed on as not tied.
+ * invoice record merged into another disputes that one; one tied to a record gone otherwise disputes the invoice by
+ * its number on the job, so it is handed on as not tied.
  */
 async function costClaims(companyId: string, shipmentIds: string[], invoiceIds: string[]): Promise<CostClaimLike[]> {
   const seen = new Map<string, CostClaimLike>();
@@ -61,7 +62,15 @@ async function costClaims(companyId: string, shipmentIds: string[], invoiceIds: 
   const known = new Set(invoiceIds);
   const others = [...new Set(claims.map((c) => c.supplierInvoiceId).filter((id): id is string => !!id && !known.has(id)))];
   const live = others.length ? await supplierInvoiceRepository.liveIds(companyId, others) : new Set<string>();
-  return claims.map((c) => (c.supplierInvoiceId && !known.has(c.supplierInvoiceId) && !live.has(c.supplierInvoiceId) ? { ...c, supplierInvoiceId: null } : c));
+  const dead = others.filter((id) => !live.has(id));
+  if (!dead.length) return claims;
+  const successors = await supplierInvoiceRepository.successorsOf(companyId, dead);
+  const standing = successors.size ? await supplierInvoiceRepository.liveIds(companyId, [...new Set(successors.values())]) : new Set<string>();
+  return claims.map((c) => {
+    if (!c.supplierInvoiceId || !dead.includes(c.supplierInvoiceId)) return c;
+    const into = successors.get(c.supplierInvoiceId);
+    return { ...c, supplierInvoiceId: into && standing.has(into) ? into : null };
+  });
 }
 
 /** The suppliers' names and payment days from the Customer Database. */
@@ -127,11 +136,20 @@ class OperationsMoneyService {
             const live = headers.filter((h) => h.status !== "refused").map((h) => h.id);
             const invoiceLines = (await Promise.all(chunks(live, IDS_PER_STATEMENT).map((batch) => supplierInvoiceRepository.costLinesOf(companyId, batch)))).flat();
             const supplierIds = [...new Set(headers.map((h) => h.supplierCustomerId ?? h.haulierId).filter((id): id is string => !!id))];
-            const [claims, suppliers] = await Promise.all([
-              part(MONEY_PARTS.claims, () => costClaims(companyId, [...new Set(invoiceLines.map((l) => l.shipmentId))], headers.map((h) => h.id))),
+            const headerIds = headers.map((h) => h.id);
+            const [disputes, suppliers] = await Promise.all([
+              // A claim that only names a number goes on naming the one the invoice had when it was raised.
+              part(MONEY_PARTS.claims, async () => {
+                const [claims, earlier] = await Promise.all([
+                  costClaims(companyId, [...new Set(invoiceLines.map((l) => l.shipmentId))], headerIds),
+                  supplierInvoiceRepository.earlierNumbers(companyId, headerIds),
+                ]);
+                return { claims, earlier };
+              }),
               part(MONEY_PARTS.terms, () => suppliersOf(supplierIds)),
             ]);
-            return { invoices: headers, lines: invoiceLines, claims, suppliers };
+            const invoices = headers.map((h) => ({ ...h, earlierNumbers: disputes?.earlier.get(h.id) ?? [] }));
+            return { invoices, lines: invoiceLines, claims: disputes?.claims ?? null, suppliers };
           })
         : null,
       // Without the lines there is nothing to total.
@@ -181,7 +199,17 @@ class OperationsMoneyService {
         return {
           shipmentId,
           dates: d
-            ? { tradeDirection: d.tradeDirection ?? "", estimatedArrival: d.estimatedArrival ?? null, estimatedDeparture: d.estimatedDeparture ?? null, actualArrival: d.actualArrival ?? null, actualDeparture: d.actualDeparture ?? null }
+            ? {
+                tradeDirection: d.tradeDirection ?? "",
+                estimatedArrival: d.estimatedArrival ?? null,
+                estimatedDeparture: d.estimatedDeparture ?? null,
+                actualArrival: d.actualArrival ?? null,
+                actualDeparture: d.actualDeparture ?? null,
+                // A Domestic or Road Department job is dated by its delivery (fault 252).
+                department: d.department ?? null,
+                plannedDeliveryDate: d.plannedDeliveryDate ?? null,
+                actualDeliveryDate: d.actualDeliveryDate ?? null,
+              }
             : null,
           // An open invoice holds the job's fixed rates where they are; not known when the invoices could not be read.
           invoiced: invoices ? invoices.billedOn.has(shipmentId) : null,

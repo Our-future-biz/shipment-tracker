@@ -10,10 +10,10 @@ import { assertNotKeptByTrucking, buyingChanges } from "./invoicing.service";
 import { supplierInvoiceService } from "./supplierInvoice.service";
 import { statusesFollow } from "./sellingStatusFollow";
 import { supplierInvoiceRepository } from "../repositories/supplierInvoice.repository";
-import { housesInSplit, masterJobRef, splitLine, splitWeights, type SplitHouse } from "../lib/masterJobSplit";
+import { carriedCost, carriedUncounted, housesInSplit, lineTotalCents, masterJobRef, shareLine, splitWeights, type CarriedShare, type LineSplit, type SplitHouse } from "../lib/masterJobSplit";
 import { lineVsEstimate, totalVsEstimate, type LineVsEstimate } from "../lib/masterJobVsEstimate";
 import type { MasterJobCostRecord, MasterJobSplitMethod, NewMasterJobCostRecord } from "../schemas/masterJobCost.schema";
-import type { MasterJobCostInput, MasterJobCostItem, MasterJobCostsView, MasterJobCostUpdate, MasterJobShareItem } from "../interfaces/interfaces";
+import type { MasterJobCostInput, MasterJobCostItem, MasterJobCostsView, MasterJobCostUpdate, MasterJobLineAmount, MasterJobShareItem, MasterJobStillCarried } from "../interfaces/interfaces";
 
 // A master job's buying costs (its Costs Breakdown). Each line is shared out over the master job's
 // shipments - by W/M or equally, as the line says. The view always shows that split as it stands,
@@ -78,10 +78,6 @@ async function housesOf(masterJobId: string): Promise<SplitHouse[]> {
   return houses;
 }
 
-function sharesOf(lines: MasterJobCostRecord[], houses: SplitHouse[]): MasterJobShareItem[] {
-  return lines.flatMap((line) => splitLine(line, houses).map((s) => ({ lineId: line.id, ...s })));
-}
-
 const truckingKey = (shipmentId: string, code: string) => `${shipmentId} ${code}`;
 
 /** The view without its estimates. */
@@ -135,26 +131,111 @@ async function withVsEstimate(view: SplitView): Promise<MasterJobCostsView> {
   };
 }
 
+/** The split as it stands: what each shipment not billed gets, what the billed ones keep, and what doesn't come out. */
+interface Split {
+  /** The parts of the shipments not billed: what processing writes */
+  shares: MasterJobShareItem[];
+  /** What each billed shipment on the master job would get were it not billed: told against what it keeps (billedKept) */
+  wouldGet: MasterJobShareItem[];
+  /** Every share a billed shipment carries, on the master job or not */
+  carried: CarriedShare[];
+  /** The billed shipments on the master job */
+  billed: string[];
+  onNobody: MasterJobLineAmount[];
+  over: MasterJobLineAmount[];
+}
+
+const amountOf = (cents: number) => (cents / 100).toFixed(2);
+
 /**
- * The shares as the shipments carry them: a shipment priced from a quote takes its estimate from
+ * The split every reader takes - the preview, processing it, and whether the shipments carry it.
+ *
+ * The shares are as the shipments carry them: a shipment priced from a quote takes its estimate from
  * the quote alone, so it gets the real part of a line only; a shipment whose cost of the line's
- * code Trucking keeps gets no part (the haulier's cost is there from the trip and would count twice).
+ * code Trucking keeps gets no part (the haulier's cost is there from the trip and would count twice). A billed
+ * shipment keeps the shares it carries, and the others split the rest (lib/masterJobSplit shareLine).
  */
-async function sharesAsWritten(companyId: string, lines: MasterJobCostRecord[], houses: SplitHouse[]): Promise<MasterJobShareItem[]> {
-  const shares = sharesOf(lines, houses);
-  const ids = [...new Set(shares.map((s) => s.shipmentId))];
+async function splitOf(companyId: string, masterJobId: string, lines: MasterJobCostRecord[], houses: SplitHouse[]): Promise<Split> {
+  const ids = houses.map((h) => h.shipmentId);
   const codes = [...new Set(lines.flatMap((l) => (l.category ? sameCostCodes(l.category) : [])))];
-  const [quotePriced, keptByTrucking] = await Promise.all([
+  const [{ carried, billed }, quotePriced, keptByTrucking] = await Promise.all([
+    masterJobCostRepository.billedStanding(companyId, masterJobId, ids),
     invoiceCostRepository.quotePricedAmong(companyId, ids),
     truckingLinesRepository.keptBuyingCodes(companyId, ids, codes),
   ]);
-  const byId = new Map(lines.map((l) => [l.id, l]));
-  return shares.flatMap((s) => {
-    const line = byId.get(s.lineId)!;
-    if (line.category && sameCostCodes(line.category).some((code) => keptByTrucking.has(truckingKey(s.shipmentId, code)))) return [];
-    const est = quotePriced.has(s.shipmentId) ? null : s.est;
-    return est == null && s.real == null ? [] : [{ ...s, est }];
-  });
+  const elsewhere = (line: MasterJobCostRecord, shipmentId: string) => {
+    const trucking = !!line.category && sameCostCodes(line.category).some((code) => keptByTrucking.has(truckingKey(shipmentId, code)));
+    return { est: trucking || quotePriced.has(shipmentId), real: trucking };
+  };
+  const sharesOf = (line: MasterJobCostRecord, split: LineSplit): MasterJobShareItem[] =>
+    split.shares.flatMap((s) => {
+      const has = elsewhere(line, s.shipmentId);
+      const share = { lineId: line.id, shipmentId: s.shipmentId, est: has.est ? null : s.est, real: has.real ? null : s.real };
+      return share.est == null && share.real == null ? [] : [share];
+    });
+  const left = carried.filter((c) => !ids.includes(c.shipmentId));
+  const out: Split = { shares: [], wouldGet: [], carried, billed: ids.filter((id) => billed.has(id)), onNobody: [], over: [] };
+  for (const line of lines) {
+    const ofLine = carried.filter((c) => c.lineId === line.id);
+    const covered = (shipmentId: string) => {
+      const has = elsewhere(line, shipmentId);
+      const own = ofLine.filter((c) => c.shipmentId === shipmentId);
+      return { est: has.est && !own.some((c) => c.est != null), real: has.real && !own.some((c) => c.real != null || c.est != null) };
+    };
+    const split = shareLine(line, houses, { carried: ofLine, billed, covered });
+    out.shares.push(...sharesOf(line, split));
+    if (out.billed.length) {
+      const plain = shareLine(line, houses, { carried: left.filter((c) => c.lineId === line.id), billed: new Set() });
+      out.wouldGet.push(...sharesOf(line, plain).filter((s) => billed.has(s.shipmentId)));
+    }
+    // A line no shipment can carry for want of a W/M, or with all of them taken out, is told by the screen itself.
+    if (split.onNobody > 0 && (ofLine.length > 0 || housesInSplit(line, houses).some((h) => billed.has(h.shipmentId)))) {
+      out.onNobody.push({ lineId: line.id, amount: amountOf(split.onNobody), currency: split.currency });
+    }
+    if (split.over > 0) out.over.push({ lineId: line.id, amount: amountOf(split.over), currency: split.currency });
+    if (line.inSplit) out.over.push(...carriedByLine(ofLine.filter((c) => carriedUncounted(line, c))));
+  }
+  // A line deleted since a shipment was billed: all of what it carries of it is over.
+  const known = new Set(lines.map((l) => l.id));
+  out.over.push(...carriedByLine(carried.filter((c) => !known.has(c.lineId))));
+  return out;
+}
+
+/** What these shares cost, summed by line and currency. */
+function carriedByLine(shares: readonly CarriedShare[]): Split["over"] {
+  const sums = new Map<string, { lineId: string; cents: number; currency: string }>();
+  for (const c of shares) {
+    const { amount, currency } = carriedCost(c);
+    const key = `${c.lineId} ${currency}`;
+    sums.set(key, { lineId: c.lineId, currency, cents: (sums.get(key)?.cents ?? 0) + (lineTotalCents(amount, null) ?? 0) });
+  }
+  return [...sums.values()].filter((s) => s.cents !== 0).map(({ cents, ...s }) => ({ ...s, amount: amountOf(cents) }));
+}
+
+/** The shares the screen shows: each shipment's part, and a billed one's as it carries it, in the currencies it does. */
+const shownShares = (split: Split): MasterJobShareItem[] => [
+  ...split.shares,
+  ...split.carried
+    .filter((c) => split.billed.includes(c.shipmentId))
+    .map(({ lineId, shipmentId, est, estCurrency, real, realCurrency }) => ({ lineId, shipmentId, est, real, estCurrency, realCurrency })),
+];
+
+/** What each billed shipment that left still carries, by job number (blank when it can't be read, or the job is deleted). */
+async function stillCarriedOf(carried: CarriedShare[]): Promise<MasterJobStillCarried[]> {
+  const shares = carried.filter((c) => c.est != null || c.real != null);
+  if (shares.length === 0) return [];
+  const ids = [...new Set(shares.map((c) => c.shipmentId))];
+  const jobNumbers = new Map<string, string>();
+  try {
+    for (const s of (await shipments._internalShipmentBasics({ ids })).shipments) jobNumbers.set(s.id, s.jobNumber);
+  } catch (err) {
+    log.warn(err, "the job numbers of shipments that left a master job could not be read");
+  }
+  return ids.map((shipmentId) => ({
+    shipmentId,
+    jobNumber: jobNumbers.get(shipmentId) ?? "",
+    shares: shares.filter((c) => c.shipmentId === shipmentId).map((c) => ({ lineId: c.lineId, amount: carriedCost(c).amount!, currency: carriedCost(c).currency })),
+  }));
 }
 
 /** Refuses a line Trucking already keeps on one of the shipments that would carry a part of it. */
@@ -174,8 +255,22 @@ class MasterJobCostService {
     assertMasterJobId(masterJobId);
     const [houses, lines] = await Promise.all([housesOf(masterJobId), masterJobCostRepository.list(companyId, masterJobId)]);
     const invoiceIds = [...new Set(lines.map((l) => l.supplierInvoiceId).filter((id): id is string => !!id))];
-    const [shares, paidOn] = await Promise.all([sharesAsWritten(companyId, lines, houses), supplierInvoiceRepository.paidDays(companyId, invoiceIds)]);
-    const split = await masterJobCostRepository.splitState(companyId, masterJobId, splitRows(masterJobId, lines, shares));
+    const shared = await splitOf(companyId, masterJobId, lines, houses);
+    const [paidOn, stillCarried, state] = await Promise.all([
+      supplierInvoiceRepository.paidDays(companyId, invoiceIds),
+      stillCarriedOf(shared.carried.filter((c) => !houses.some((h) => h.shipmentId === c.shipmentId))),
+      masterJobCostRepository.splitState(companyId, masterJobId, splitRows(masterJobId, lines, [...shared.shares, ...shared.wouldGet])),
+    ]);
+    // A billed shipment that left is told apart, with what it carries (stillCarried).
+    const split = {
+      ...state,
+      billedKept: (state.billedKept ?? []).filter((id) => shared.billed.includes(id)),
+      billed: shared.billed,
+      stillCarried,
+      onNobody: shared.onNobody,
+      over: shared.over,
+    };
+    const shares = shownShares(shared);
     // A line of a supplier invoice marked paid stays as paid (D11): the tab says so, as the job's Costs Breakdown does.
     return withVsEstimate({ lines: lines.map((l) => toItem(l, paidOn)), houses, shares, split });
   }
@@ -204,7 +299,7 @@ class MasterJobCostService {
     if (excludedShipmentIds !== undefined) changes.excludedShipmentIds = excludedAmong(excludedShipmentIds, houses, changes.splitMethod ?? current.splitMethod);
     // A new charge code or split, a line put in the split and a shipment put back in it are checked
     // against Trucking (a line out of the split has no shares to check); a share Trucking came to
-    // keep since is left out of the split (sharesAsWritten), so the line's other fields, and taking
+    // keep since is left out of the split (splitOf), so the line's other fields, and taking
     // another shipment out, stay possible.
     const next = { ...current, ...changes } as MasterJobCostRecord;
     if (next.category && newCodeOrSplit) {
@@ -233,17 +328,27 @@ class MasterJobCostService {
   /**
    * Processes the split: works every line's shares out over the master job's shipments as they are
    * now and writes them into the shipments' Costs Breakdowns, replacing the previous shares
-   * (sharesAsWritten). Worked out under the master job's lock, so the write that comes last read
+   * (splitOf); a billed shipment keeps its own. Worked out under the master job's and the shipments' locks, so the write that comes last read
    * the latest lines. Nothing else puts a cost on a shipment.
    */
   async process(companyId: string, masterJobId: string): Promise<MasterJobCostsView> {
     assertMasterJobId(masterJobId);
-    await masterJobCostRepository.replaceSplitRows(companyId, masterJobId, async () => {
-      const [houses, lines] = await Promise.all([housesOf(masterJobId), masterJobCostRepository.list(companyId, masterJobId)]);
-      return splitRows(masterJobId, lines, await sharesAsWritten(companyId, lines, houses));
-    });
-    // New shares of a line whose invoice is paid are paid too (D16).
-    await supplierInvoiceRepository.sharesFollowPaid(null, companyId, { masterJobId });
+    await masterJobCostRepository.replaceSplitRows(
+      companyId,
+      masterJobId,
+      async () => {
+        const houses = await housesOf(masterJobId);
+        return {
+          shipmentIds: houses.map((h) => h.shipmentId),
+          rows: async () => {
+            const lines = await masterJobCostRepository.list(companyId, masterJobId);
+            return splitRows(masterJobId, lines, (await splitOf(companyId, masterJobId, lines, houses)).shares);
+          },
+        };
+      },
+      // New shares of a line whose invoice is paid are paid too (D16).
+      (tx) => supplierInvoiceRepository.sharesFollowPaid(tx, companyId, { masterJobId }),
+    );
     return this.view(companyId, masterJobId);
   }
 

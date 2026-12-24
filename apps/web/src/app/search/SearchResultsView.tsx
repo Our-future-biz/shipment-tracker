@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Spin } from "antd";
+import { Alert, Spin } from "antd";
 import { CARD, CARD_BAR, CARD_TITLE, EMPTY_STATE, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { SearchHitRow } from "@/components/globalSearch/SearchHitRow";
+import { notSearchedText } from "@/components/globalSearch/searchText";
 import { MIN_QUERY, useGlobalSearch } from "@/components/globalSearch/useGlobalSearch";
 
 // Results per kind on this page; each kind's own list shows the rest.
@@ -19,6 +20,7 @@ export function SearchResultsView() {
   const groups = useGlobalSearch(q, PAGE_LIMIT);
   const loading = groups.some((g) => g.isLoading);
   const found = groups.filter((g) => g.hits.length > 0);
+  const notSearched = notSearchedText(groups);
   const total = found.reduce((sum, g) => sum + g.total, 0);
 
   return (
@@ -43,9 +45,11 @@ export function SearchResultsView() {
 
         {q.length >= MIN_QUERY && !loading && found.length === 0 && (
           <div className={`${CARD} ${EMPTY_STATE}`}>
-            {groups.some((g) => g.isError) ? "The search could not be finished — try again." : `Nothing found for “${q}”.`}
+            {notSearched || `Nothing found for “${q}”.`}
           </div>
         )}
+
+        {!loading && found.length > 0 && notSearched && <Alert type="warning" showIcon message={notSearched} />}
 
         {found.map((g) => (
           <section key={g.kind} className={`${CARD} overflow-hidden`}>

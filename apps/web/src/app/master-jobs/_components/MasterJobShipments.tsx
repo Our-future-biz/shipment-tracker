@@ -24,6 +24,7 @@ import { ConfirmModal } from "@/components/ConfirmModal";
 import { Pill } from "@/components/Pill";
 import { PillTabs } from "@/components/SectionCard";
 import { formatDate } from "@/lib/date";
+import { UNLINK_DESCRIPTION } from "@/lib/paymentWarnings";
 import { placeCodeOf } from "@/lib/places";
 import { NOT_STACKABLE } from "@/lib/cargo";
 import { EMPTY_STATE, HINT, LINK, MODAL_TITLE, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
@@ -273,7 +274,7 @@ export function MasterJobShipments({ masterJob, shipments, onLink, onUnlink }: M
       <ConfirmModal
         open={!!toUnlink}
         title={toUnlink ? `Remove ${toUnlink.jobNumber} from ${masterJob.mczNumber}?` : ""}
-        description="The shipment keeps the values it got from the master job."
+        description={UNLINK_DESCRIPTION}
         confirmLabel="Remove"
         danger
         loading={unlinking}

@@ -1,5 +1,5 @@
 import { addDays, businessDay } from "../../../lib/businessDate";
-import { entryAllocationState, waitingPaymentsOf, WAITING_ENTRY_DAYS, type OpenBankEntry, type WaitingInvoice, type WaitingPayment } from "../lib/bankMatch";
+import { storedEntryState, waitingPaymentsOf, WAITING_ENTRY_DAYS, type OpenBankEntry, type WaitingInvoice, type WaitingPayment } from "../lib/bankMatch";
 import { isOwed, isPrepayment, type ReceivableState } from "../lib/receivables";
 import { bankStatementRepository } from "../repositories/bankStatement.repository";
 import type { InvoiceFigures } from "../repositories/receivable.repository";
@@ -32,17 +32,17 @@ const openEntryOf = (e: StoredEntry, amount: number): OpenBankEntry => ({
   message: e.message,
 });
 
-/** The confirmed entries opened again by a take-back, each for what is free on it now (none left: it holds nothing). */
+/** The confirmed entries (or those whose rest was set aside) opened again by a take-back, each for what is free on it now (none left: it holds nothing). */
 async function reopenedEntries(companyId: string, today: string): Promise<OpenBankEntry[]> {
   const confirmed = await bankStatementRepository.reopenedIncoming(companyId, addDays(today, -WAITING_ENTRY_DAYS));
   if (!confirmed.length) return [];
-  const { takenBack, reversed } = await bankStatementRepository.takenBackKinds(
+  const now = await bankStatementRepository.takenBackKinds(
     companyId,
     confirmed.flatMap((e) => e.allocations.map((a) => a.paymentId)),
   );
   const out: OpenBankEntry[] = [];
   for (const e of confirmed) {
-    const state = entryAllocationState({ status: e.status, amount: Number(e.amount), allocations: e.allocations }, takenBack, reversed);
+    const state = storedEntryState(e, now);
     if (state.reopened && state.free > 0) out.push(openEntryOf(e, state.free));
   }
   return out;

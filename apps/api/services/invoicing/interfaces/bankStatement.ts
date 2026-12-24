@@ -17,6 +17,12 @@ export interface BankStatementCounts {
    * valued), of the company's newest 5,000 entries of money out - an older statement counts 0 there (hauliersCapped)
    */
   hauliersToDecide: number;
+  /** Money out that names a haulier invoice paid from another bank entry already (paid twice?), not set aside; counted as hauliersToDecide is */
+  hauliersTwice: number;
+  /** Customers' payments that came back (money out marked by the bank as a reversal) and wait; the list counts the last 60 days */
+  returned: number;
+  /** Confirmed payments with a part on no invoice (an overpayment), neither put on another invoice nor set aside */
+  overpaid: number;
   /** Entries of this file that were read before from another file (shown under this one, decided there) */
   seenBefore: number;
 }
@@ -60,6 +66,30 @@ export interface BankEntryAllocationItem {
   amount: number;
   paymentId: string;
   /** The payment was taken back on the invoice since: it no longer counts, and the entry may be confirmed again for it */
+  takenBack: boolean;
+  /** The part of it that went back to the customer since (a part refund): paid, then gone, never free on the entry again */
+  refunded: number;
+}
+
+/** A payment noted in Accounts Receivable already that an incoming entry seems to be: confirming it too would count the money twice. */
+export interface BankEntryNotedItem {
+  invoiceId: string;
+  number: string;
+  amount: number;
+  currency: string;
+  paidOn: string;
+  by: string;
+  /** hand: noted by hand on the invoice; repeat: from the same entry, which the statement holds more than once */
+  from: "hand" | "repeat";
+}
+
+/** A customer's payment that money out marked as a reversal may have taken back. */
+export interface BankEntryReturnedPayment {
+  invoiceId: string;
+  number: string;
+  amount: number;
+  paidOn: string;
+  /** Taken back on the invoice as reversed since */
   takenBack: boolean;
 }
 
@@ -105,8 +135,12 @@ export interface BankEntryHaulierItem {
 
 export interface BankStatementEntryItem {
   id: string;
-  /** The bank's reference of the entry (with the account): the bank reference on the payments noted from it */
+  /** The entry's key: its account and the bank's reference of it (a hash of its facts when the bank gives none) */
   entryKey: string;
+  /** The bank's own reference of the entry, written on the payments noted from it; "" when the bank gives none */
+  bankReference: string;
+  /** The statement holds this entry more than once under one reference: the same movement may be listed twice */
+  repeated: boolean;
   bookingDate: string | null;
   valueDate: string | null;
   amount: number;
@@ -123,6 +157,12 @@ export interface BankStatementEntryItem {
   /** For an open entry: worked out now; for a decided one: as they were when it was read */
   candidates: BankEntryCandidateItem[];
   allocations: BankEntryAllocationItem[];
+  /** An open entry: payments noted already that it seems to be. Confirming it then has to say it is another payment */
+  notedAlready: BankEntryNotedItem[];
+  /** An open entry with no candidate: owed invoices it names, but was booked before they could be paid (from that day) */
+  bookedTooEarly: { invoiceId: string; number: string; payableFrom: string }[];
+  /** Money out marked by the bank as a reversal, not set aside: the payments that may have come back; done once one is taken back as reversed */
+  returned: { payments: BankEntryReturnedPayment[]; done: boolean } | null;
   /** Money out only, and only when Trucking was read; null otherwise */
   haulier: BankEntryHaulierItem | null;
   /**
@@ -150,7 +190,7 @@ export interface BankStatementDetailResponse {
   canAct: boolean;
   /** The file itself is not kept, only what was read from it */
   fileKept: boolean;
-  /** More invoices are owed than the matching looked at (2000): an invoice may be missing from the candidates */
+  /** More invoices are owed than the matching looked at (20,000): an invoice may be missing from the candidates */
   candidatesCapped: boolean;
   /** False: there is money out and Trucking could not be read just now, so nothing says whether it paid haulier invoices */
   hauliersRead: boolean;
@@ -169,4 +209,9 @@ export interface BankStatementListResponse {
    */
   hauliersCapped: boolean;
   canAct: boolean;
+}
+
+/** A statement taken off as read by mistake. */
+export interface BankStatementRemoveResponse {
+  fileName: string;
 }

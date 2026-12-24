@@ -60,6 +60,12 @@ const blKeysOf = (field: string) => field.split(/[,;]+/).map(blKey).filter(Boole
 /** An invoice number as compared for a repeat: without spaces, in capitals ("as 2607 07595" is AS260707595). */
 export const invoiceNumberKey = (invoiceNumber: string): string => invoiceNumber.replace(/\s+/g, "").toUpperCase();
 
+/**
+ * An invoice number as a claim typed by hand is matched to it: without its hyphens, slashes and dots too ("fv 1420" is
+ * FV-1420). Only for claims - two invoices are told apart by invoiceNumberKey, or two documents would become one.
+ */
+export const looseNumberKey = (invoiceNumber: string): string => invoiceNumberKey(invoiceNumber).replace(/[-‐-―/\\._]+/g, "");
+
 /** Why this line can't be posted, or null. Its amount is a decimal of at most 2 places by now (toDecimal). */
 export function invoiceLineProblem(line: InvoicePostLine): string | null {
   const cents = centsOf(line.amount);

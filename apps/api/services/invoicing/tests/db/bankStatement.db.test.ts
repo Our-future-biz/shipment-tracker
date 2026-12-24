@@ -356,3 +356,157 @@ describe("money out that looks like a haulier's payment (Owl Council 4, step 8)"
     expect((await repo.outgoingSince(company, "2026-11-01", 1)).map((x) => x.entryKey)).toEqual(["valued"]);
   });
 });
+
+// ── Finance mock test (23 Dec 2026) ──
+
+describe("payments to compare a statement with, a statement removed, what exports left behind", () => {
+  it("reads the payments of the days with their invoice, taken back ones marked, write-offs and other companies' never", async () => {
+    const a = randomUUID();
+    const inv = await issue(a, "2026-11-10");
+    const base = { companyId: a, invoiceId: inv.id, kind: "payment" as const, amount: "1210.00", by: "boss@test.cz", confirmedAt: new Date() };
+    await db.insert(rp).values([
+      { ...base, paidOn: "2026-11-16", idempotencyKey: "k-1" },
+      { ...base, paidOn: "2026-11-17", takenBackAt: new Date(), takenBackBy: "boss@test.cz", takenBackReason: "came back", takenBackKind: "reversed" as const, reversedOn: "2026-11-18" },
+      { ...base, paidOn: "2026-10-01" },
+    ]);
+    const found = await repo.paymentsBetween(a, "2026-11-07", "2026-11-27");
+    expect(found).toMatchObject([
+      { invoiceId: inv.id, number: inv.number, jobNumber: "CZ00000031", amount: 1210, currency: "CZK", paidOn: "2026-11-16", idempotencyKey: "k-1", takenBack: null },
+      { paidOn: "2026-11-17", takenBack: "reversed", reversedOn: "2026-11-18" },
+    ]);
+    expect(await repo.paymentsBetween(randomUUID(), "2026-11-07", "2026-11-27")).toEqual([]);
+  });
+
+  it("finds confirmed entries with a part on no invoice, and never one confirmed whole", async () => {
+    const a = randomUUID();
+    const st = (await repo.importStatement(statement(a), [entry(a, `${IBAN}|W-1`), entry(a, `${IBAN}|W-2`)]))!.statement;
+    const rows = await repo.entriesOf(st);
+    const line = (amount: number) => ({ invoiceId: randomUUID(), number: "INV", amount, paymentId: randomUUID() });
+    await repo.confirm(a, rows[0]!.id, rows[0]!.version, decision, async () => [line(1210)]);
+    await repo.confirm(a, rows[1]!.id, rows[1]!.version, decision, async () => [line(1000), line(10)]);
+    expect((await repo.confirmedWithRest(a, [st.id])).map((x) => x.id)).toEqual([rows[1]!.id]);
+    expect(await repo.confirmedWithRest(randomUUID(), [st.id])).toEqual([]);
+  });
+
+  it("removes a statement with its entries, and the file may be read again; a check that throws leaves all as it was", async () => {
+    const a = randomUUID();
+    const file = statement(a);
+    const key = `${IBAN}|X-${randomUUID()}`;
+    const st = (await repo.importStatement(file, [entry(a, key)]))!.statement;
+    await expect(repo.remove(a, st.id, decision, async (rows) => { expect(rows).toHaveLength(1); throw new Error("paid"); })).rejects.toThrow("paid");
+    expect(await repo.byId(a, st.id)).not.toBeNull();
+    expect(await repo.remove(randomUUID(), st.id, decision, async () => {})).toBeNull();
+    expect(await repo.remove(a, st.id, decision, async () => {})).toMatchObject({ id: st.id, removedBy: "boss@test.cz" });
+    expect(await repo.byId(a, st.id)).toBeNull();
+    expect(await repo.byKeys(a, [key])).toEqual([]);
+    expect(await repo.remove(a, st.id, decision, async () => {})).toBeNull();
+    expect((await repo.importStatement(file, [entry(a, key)]))!.added).toBe(1);
+  });
+
+  it("knows the later statement that shows entries this one read first", async () => {
+    const a = randomUUID();
+    const key = `${IBAN}|Y-${randomUUID()}`;
+    const daily = (await repo.importStatement(statement(a), [entry(a, key)]))!.statement;
+    expect(await repo.leaningOn(daily)).toBeNull();
+    const monthly = (await repo.importStatement(statement(a, { fromDate: "2026-11-01", toDate: "2026-11-30" }), [entry(a, key)]))!.statement;
+    expect((await repo.leaningOn(daily))?.id).toBe(monthly.id);
+    expect(await repo.leaningOn(monthly)).toBeNull();
+  });
+
+  it("a statement that stored no entry of its own is leaned on by none", async () => {
+    const a = randomUUID();
+    const key = `${IBAN}|N-${randomUUID()}`;
+    const monthly = (await repo.importStatement(statement(a, { fromDate: "2026-11-01", toDate: "2026-11-30" }), [entry(a, key)]))!.statement;
+    const daily = (await repo.importStatement(statement(a), [entry(a, key)]))!.statement;
+    const second = (await repo.importStatement(statement(a, { fromDate: "2026-11-15", toDate: "2026-11-17" }), [entry(a, key)]))!.statement;
+    expect(await repo.leaningOn(daily)).toBeNull();
+    expect((await repo.leaningOn(monthly))?.id).toBe(second.id);
+  });
+
+  it("finds an entry set aside whose payment was taken back by mistake after that, not before; and the payments' amounts now", async () => {
+    const a = randomUUID();
+    const inv = await issue(a, "2026-11-10");
+    const st = (await repo.importStatement(statement(a), [entry(a, `${IBAN}|S-1`, { amount: "13000.00" }), entry(a, `${IBAN}|S-2`, { amount: "13000.00" })]))!.statement;
+    const ids: string[] = [];
+    for (const [i, row] of (await repo.entriesOf(st)).entries()) {
+      const [made] = await db.insert(rp).values({ companyId: a, invoiceId: inv.id, kind: "payment", amount: "12100.00", paidOn: "2026-11-16", by: "boss@test.cz", confirmedAt: new Date() }).returning();
+      ids.push(made!.id);
+      const confirmed = (await repo.confirm(a, row.id, row.version, decision, async () => [{ invoiceId: inv.id, number: inv.number, amount: 12100, paymentId: made!.id }]))!;
+      const aside = (await repo.ignore(a, row.id, confirmed.version, { ...decision, reason: "a deposit" }, true))!;
+      const takenBackAt = new Date(aside.decidedAt!.getTime() + (i === 0 ? 1000 : -1000));
+      await db.update(rp).set({ takenBackAt, takenBackBy: "boss@test.cz", takenBackReason: "wrong", takenBackKind: "mistake", amount: "10000.00" }).where(eq(rp.id, made!.id));
+    }
+    expect((await repo.confirmedWithRest(a, [st.id])).map((x) => x.allocations[0]!.paymentId)).toEqual([ids[0]]);
+    const reopened = await repo.reopenedIncoming(a, "2026-11-01");
+    expect(reopened.map((x) => x.allocations[0]!.paymentId)).toEqual([ids[0]]);
+    const now = await repo.takenBackKinds(a, ids);
+    expect(now.amounts.get(ids[0]!)).toBe(10000);
+    expect(now.takenBackAt.get(ids[0]!)).toBeInstanceOf(Date);
+    expect(await repo.confirm(a, reopened[0]!.id, reopened[0]!.version, decision, async () => [])).toBeNull();
+    expect(await repo.confirm(a, reopened[0]!.id, reopened[0]!.version, decision, async () => reopened[0]!.allocations, true)).toMatchObject({ status: "confirmed" });
+  });
+
+  it("a removal waits for a haulier payment being noted from an entry, and then finds it; none is noted after a removal", async () => {
+    const a = randomUUID();
+    const st = (await repo.importStatement(statement(a), [entry(a, `${IBAN}|H-1`, { credit: false, status: "not_incoming" })]))!.statement;
+    const [row] = await repo.entriesOf(st);
+    let noted = false;
+    let started!: () => void;
+    const inside = new Promise<void>((done) => (started = done));
+    const paying = repo.holding(a, row!.id, async () => {
+      started();
+      await new Promise((done) => setTimeout(done, 200));
+      noted = true;
+    });
+    await inside;
+    await expect(repo.remove(a, st.id, decision, async () => { if (noted) throw new Error("paid"); })).rejects.toThrow("paid");
+    expect(await paying).not.toBeNull();
+    expect(await repo.holding(randomUUID(), row!.id, async () => "never")).toBeNull();
+    expect(await repo.remove(a, st.id, decision, async () => {})).not.toBeNull();
+    let ran = false;
+    expect(await repo.holding(a, row!.id, async () => { ran = true; })).toBeNull();
+    expect(ran).toBe(false);
+  });
+
+  it("reads the payments that came back of the days, never another company's or one set aside", async () => {
+    const a = randomUUID();
+    const out = { credit: false, reversal: true, status: "not_incoming" as const };
+    await repo.importStatement(statement(a), [
+      entry(a, "back", out),
+      entry(a, "back-valued", { ...out, bookingDate: null, valueDate: "2026-11-17" }),
+      entry(a, "back-old", { ...out, bookingDate: "2026-08-01" }),
+      entry(a, "plain", { ...out, reversal: false }),
+    ]);
+    expect((await repo.returnsBetween(a, "2026-11-01", "2026-11-30")).map((x) => x.entryKey).sort()).toEqual(["back", "back-valued"]);
+    expect(await repo.returnsBetween(randomUUID(), "2026-11-01", "2026-11-30")).toEqual([]);
+  });
+
+  it("puts an entry set aside back from the version seen, once", async () => {
+    const a = randomUUID();
+    const st = (await repo.importStatement(statement(a), [entry(a, `${IBAN}|Z-${randomUUID()}`)]))!.statement;
+    const [row] = await repo.entriesOf(st);
+    expect(await repo.reopen(a, row!.id, row!.version, "no_match")).toBeNull();
+    const aside = (await repo.ignore(a, row!.id, row!.version, { ...decision, reason: "not ours" }))!;
+    expect(await repo.reopen(a, row!.id, aside.version, "no_match")).toMatchObject({ status: "no_match", version: aside.version + 1 });
+    expect(await repo.reopen(a, row!.id, aside.version, "no_match")).toBeNull();
+  });
+
+  it("names what exports left wrong: exported and cancelled since, and issued after its day was exported (239)", async () => {
+    const [a, b] = [randomUUID(), randomUUID()];
+    const wrong = await issue(a, "2026-11-10");
+    const fine = await issue(a, "2026-11-10");
+    const made = await exportsRepo.inExport(a, "pohoda", (tx) =>
+      exportsRepo.record(tx, { id: randomUUID(), companyId: a, system: "pohoda", fromDate: "2026-11-10", toDate: "2026-11-10", fileName: "day.xml", fileSha256: sha(), createdByUserId: randomUUID(), createdBy: "boss@test.cz" }, [wrong.id, fine.id]),
+    );
+    await db.update(t).set({ status: "cancelled" }).where(eq(t.id, wrong.id));
+    const corrected = await issue(a, "2026-11-10");
+    await issue(a, "2026-11-11");
+    const left = await exportsRepo.leftBehind(null, a, "pohoda", "2026-11-01");
+    expect(left.cancelled).toMatchObject([{ id: wrong.id, number: wrong.number, fileName: "day.xml" }]);
+    expect(left.missed).toEqual([{ id: corrected.id, number: corrected.number, issueDate: "2026-11-10" }]);
+    expect(await exportsRepo.leftBehind(null, a, "pohoda", "2026-11-11")).toEqual({ cancelled: [], missed: [] });
+    expect(await exportsRepo.leftBehind(null, b, "pohoda", "2026-11-01")).toEqual({ cancelled: [], missed: [] });
+    expect([...(await exportsRepo.exportedOf(a, [wrong.id, corrected.id])).entries()]).toMatchObject([[wrong.id, { exportId: made.id }]]);
+    expect((await exportsRepo.exportedOf(b, [wrong.id])).size).toBe(0);
+  });
+});

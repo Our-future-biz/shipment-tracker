@@ -31,6 +31,8 @@ const events = vi.hoisted(() => ({
   ofKinds: vi.fn(),
 }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
+const truckingClient = vi.hoisted(() => ({ _internalTruckingJobConsignments: vi.fn() }));
+vi.mock("~encore/clients", () => ({ trucking: truckingClient }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), info: vi.fn() } }));
 vi.mock("../../../../lib/superadminNames", () => ({ withSuperadminNames: async (names: Map<string, string>) => names }));
 vi.mock("../../../../lib/userNames", () => ({ userNames: async () => new Map([["u1", "Jana Nová"]]) }));
@@ -93,6 +95,37 @@ beforeEach(() => {
   events.findSameDay.mockResolvedValue(null);
   events.add.mockImplementation(async (row: object) => ({ id: "new", ...row }));
   events.change.mockImplementation(async (id: string) => ({ id }));
+});
+
+describe("the delivery of a Trucking job", () => {
+  const road = { ...shipment, tradeDirection: "Domestic", freightMode: "Road Freight" };
+  const delivered = () => record({ kind: "delivered", occurredOn: "2026-11-05" });
+  beforeEach(() => {
+    shipments.getByIdForCompany.mockResolvedValue(road);
+    truckingClient._internalTruckingJobConsignments.mockResolvedValue({ consignments: [] });
+  });
+
+  it("is recorded by hand while Trucking has no consignment of the job", async () => {
+    expect((await trackingService.get("s1", ACTOR, NOW)).recordable.map((r) => r.kind)).toEqual(["delivered"]);
+    await delivered();
+    expect(service.update).toHaveBeenCalledWith("s1", "c1", { actualDeliveryDate: "2026-11-05" }, "u1", "user");
+    await expect(record({ kind: "picked_up" })).rejects.toThrow("set in Trucking");
+  });
+
+  it("stays Trucking's once it carries the job, stamped it, or can't be asked", async () => {
+    truckingClient._internalTruckingJobConsignments.mockResolvedValue({ consignments: [{ ref: "TCZ1" }] });
+    await expect(delivered()).rejects.toThrow("set in Trucking");
+    truckingClient._internalTruckingJobConsignments.mockRejectedValue(new Error("down"));
+    expect((await trackingService.get("s1", ACTOR, NOW)).recordable).toEqual([]);
+    truckingClient._internalTruckingJobConsignments.mockResolvedValue({ consignments: [] });
+    events.listByShipmentId.mockResolvedValue([{ id: "e1", kind: "picked_up", source: "trucking", effect: "none", occurredOn: "2026-11-04", createdAt: NOW, note: "", place: "", containerNumber: "" }]);
+    await expect(delivered()).rejects.toThrow("set in Trucking");
+  });
+
+  it("is offered to nobody who may not change the details", async () => {
+    service.mayChangeDetails.mockResolvedValue(false);
+    expect((await trackingService.get("s1", ACTOR, NOW)).recordable).toEqual([]);
+  });
 });
 
 describe("the shipment's tracking", () => {

@@ -76,7 +76,7 @@ class SupplierCostsService {
     const [received, expectedGroups, owedRows, untrackedRows, vendors, masterRows, masterVendors, haulierInvoices] = await Promise.all([
       invoiceCostRepository.openReceivedTotals(companyId, supplierId, paymentDays, today),
       invoiceCostRepository.openExpectedByShipment(companyId, supplierId),
-      invoiceCostRepository.openOwed(companyId, supplierId, SHOWN.owed),
+      invoiceCostRepository.openOwed(companyId, supplierId, paymentDays, SHOWN.owed),
       invoiceCostRepository.openUntracked(companyId, supplierId, SHOWN.untracked),
       invoiceCostRepository.openTypedVendors(companyId),
       masterJobCostRepository.openOfSupplier(companyId, supplierId),
@@ -96,7 +96,7 @@ class SupplierCostsService {
     const masterLines = masterRows.map((r) =>
       masterJobOwedLine(r, numberOf.get(r.masterJobId) ?? "", dueDayOf({ dueDate: r.dueDate, receivedAt: r.bookedAt, kind: r.kind }, paymentDays).due ?? "", today),
     );
-    const { totals, counts } = supplierCostTotals(received, expectedGroups, jobOf, paymentDays, masterLines);
+    const { totals, counts } = supplierCostTotals(received, expectedGroups, jobOf, masterLines);
     const lists = supplierCostLists([...lines, ...masterLines.map((m) => m.line)]);
     return {
       ...lists,

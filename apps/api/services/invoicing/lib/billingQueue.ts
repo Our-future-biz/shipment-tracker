@@ -11,8 +11,10 @@ export interface QueueSellingRow {
   shipmentId: string;
   qty: string | null;
   amount: string | null;
-  currency: string;
 }
+
+/** What a line is worth in its own currency, as an invoice writes it: one that rounds to 0.00 is never invoiced, so it has no value. */
+const lineValue = (r: Pick<QueueSellingRow, "qty" | "amount">): number => round2(Number(r.amount ?? 0) * qtyOrOne(r.qty));
 
 export interface QueueOpenInvoice {
   shipmentId: string;
@@ -28,12 +30,8 @@ export type QueueStatus = "to_bill" | "partly_invoiced" | "invoiced";
 export interface QueueEntry {
   shipmentId: string;
   status: QueueStatus;
-  billingCurrency: string;
-  /** Ticked rows not on an open invoice, converted at today's rates (an estimate until issued) */
-  amountToBill: number;
+  /** Ticked charges not on an open invoice */
   rowsToBill: number;
-  /** Currencies of rows to bill that have no exchange rate (left out of amountToBill) */
-  missingCurrencies: string[];
   invoiceNumbers: string[];
   /** Gross of the open invoices, per currency */
   invoiced: { currency: string; gross: number }[];
@@ -57,7 +55,7 @@ export function countInvoicedLines(
   const counts = new Map<string, { invoiced: number; total: number }>();
   for (const r of rows) {
     if (r.sourceCreditNoteId) continue;
-    const value = Number(r.amount ?? 0) * qtyOrOne(r.qty);
+    const value = lineValue(r);
     if (!value) continue;
     const invoiced = invoicedRowIds.has(r.id);
     if (value < 0 && !invoiced) continue;
@@ -72,7 +70,7 @@ export function countInvoicedLines(
 /**
  * Per shipment: how many of its charges on no open invoice are not ticked for Invoice (mock council S5-3). Such a
  * line keeps the job Not Invoiced and brings it to To bill (countInvoicedLines counts it), but issuing skips it and
- * the queue's amount leaves it out - so the row reads "1 line not ticked for Invoice" instead of 0 to bill.
+ * the queue's lines to bill leave it out - so the row reads "1 line not ticked for Invoice" instead of 0 to bill.
  */
 export function countNotTicked(
   rows: (Pick<QueueSellingRow, "id" | "shipmentId" | "qty" | "amount"> & { invoice?: boolean | null; sourceCreditNoteId?: string | null })[],
@@ -82,7 +80,7 @@ export function countNotTicked(
   const counts = new Map<string, number>();
   for (const r of rows) {
     if (r.invoice || r.sourceCreditNoteId || invoicedRowIds.has(r.id)) continue;
-    if (!(Number(r.amount ?? 0) * qtyOrOne(r.qty) > 0)) continue;
+    if (!(lineValue(r) > 0)) continue;
     counts.set(r.shipmentId, (counts.get(r.shipmentId) ?? 0) + 1);
   }
   return counts;
@@ -104,29 +102,16 @@ export function countCreditsOwed(
   const counts = new Map<string, number>();
   for (const r of rows) {
     if (!invoicedJobs.has(r.shipmentId) || invoicedRowIds.has(r.id)) continue;
-    if (Number(r.amount ?? 0) * qtyOrOne(r.qty) >= 0) continue;
+    if (lineValue(r) >= 0) continue;
     counts.set(r.shipmentId, (counts.get(r.shipmentId) ?? 0) + 1);
   }
   return counts;
 }
 
-function rateOf(currency: string, rates: Record<string, number>): number | null {
-  if (!currency || currency === "CZK") return 1;
-  const r = rates[currency];
-  return typeof r === "number" && r > 0 ? r : null;
-}
+/** The numbers of one job's invoices, oldest first: "…-1000" comes after "…-999", which text would put the other way. */
+export const byInvoiceNumber = (a: string, b: string): number => a.localeCompare(b, "en", { numeric: true });
 
-export function buildBillingQueue(input: {
-  rows: QueueSellingRow[];
-  openInvoices: QueueOpenInvoice[];
-  billingCurrencies: Map<string, string>;
-  /** Today's ČNB rates, CZK per 1 unit */
-  rates: Record<string, number>;
-  /** Company ROE % today — applied to rows in another currency, as the invoice will */
-  roePct: number;
-}): QueueEntry[] {
-  const { rates } = input;
-  const roe = input.roePct / 100;
+export function buildBillingQueue(input: { rows: QueueSellingRow[]; openInvoices: QueueOpenInvoice[] }): QueueEntry[] {
   const invoicedRowIds = new Set(input.openInvoices.flatMap((i) => i.sourceSellingCostIds).filter((x): x is string => !!x));
 
   const byShipment = new Map<string, QueueSellingRow[]>();
@@ -137,26 +122,9 @@ export function buildBillingQueue(input: {
   const shipmentIds = new Set([...byShipment.keys(), ...invoicesByShipment.keys()]);
   const entries: QueueEntry[] = [];
   for (const shipmentId of shipmentIds) {
-    const rows = byShipment.get(shipmentId) ?? [];
     const invoices = invoicesByShipment.get(shipmentId) ?? [];
-    const currency = input.billingCurrencies.get(shipmentId) || "CZK";
-    const billingRate = rateOf(currency, rates);
-
-    const missing = new Set<string>();
-    let amount = 0;
-    let rowsToBill = 0;
-    for (const r of rows) {
-      if (invoicedRowIds.has(r.id)) continue;
-      const value = Number(r.amount ?? 0) * qtyOrOne(r.qty);
-      if (!value) continue;
-      rowsToBill += 1;
-      const from = rateOf(r.currency, rates);
-      if (from === null || billingRate === null) {
-        missing.add(from === null ? r.currency : currency);
-        continue;
-      }
-      amount += round2(((value * from) / billingRate) * ((r.currency || "CZK") === currency ? 1 : roe));
-    }
+    // A line below nothing is a credit owed, not a line to bill: Lines Invoiced leaves it out too (countInvoicedLines).
+    const rowsToBill = (byShipment.get(shipmentId) ?? []).filter((r) => !invoicedRowIds.has(r.id) && lineValue(r) > 0).length;
 
     const invoiced = new Map<string, number>();
     for (const i of invoices) invoiced.set(i.currency, round2((invoiced.get(i.currency) ?? 0) + Number(i.gross)));
@@ -165,11 +133,8 @@ export function buildBillingQueue(input: {
     entries.push({
       shipmentId,
       status: rowsToBill === 0 ? "invoiced" : invoices.length ? "partly_invoiced" : "to_bill",
-      billingCurrency: currency,
-      amountToBill: round2(amount),
       rowsToBill,
-      missingCurrencies: [...missing].sort(),
-      invoiceNumbers: invoices.map((i) => i.number).sort(),
+      invoiceNumbers: invoices.map((i) => i.number).sort(byInvoiceNumber),
       invoiced: [...invoiced.entries()].map(([c, gross]) => ({ currency: c, gross })),
     });
   }

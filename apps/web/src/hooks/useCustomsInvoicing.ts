@@ -2,14 +2,14 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/lib/toast";
-import { api } from "@/lib/api";
+import { api, apiErrorMessage } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 
 export type CustomsInvoiceLineItem = interfaces.CustomsInvoiceLineItem;
 
 const CUSTOMS_INVOICING_KEY = "customs-invoicing";
 
-const errorText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
+const errorText = (e: unknown, what: string) => `${what}: ${apiErrorMessage(e)}`;
 
 // The Invoicing tab of a shipment in Customs. Writes put the server's answer straight into
 // the cache rather than refetching, so a save never resets fields still being typed in.
@@ -56,6 +56,10 @@ export const useCustomsInvoicing = (shipmentId: string) => {
     lines: query.data?.lines ?? [],
     issuedInvoiceNumber: query.data?.issuedInvoiceNumber ?? "",
     isLoading: query.isLoading,
+    /** Never read: what is there is not known, so nothing is shown as empty (fault 92). */
+    loadError: query.isError && !query.data ? apiErrorMessage(query.error) : null,
+    retry: () => void query.refetch(),
+    isRetrying: query.isFetching,
     addLine: addLine.mutate,
     isAdding: addLine.isPending,
     updateLine: updateLine.mutateAsync,

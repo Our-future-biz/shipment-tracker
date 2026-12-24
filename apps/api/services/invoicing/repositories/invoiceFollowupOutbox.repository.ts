@@ -1,4 +1,4 @@
-import { asc, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import { invoiceFollowupOutboxTable, type InvoiceFollowupOutboxRecord, type NewInvoiceFollowupOutboxRecord } from "../schemas/invoiceFollowupOutbox.schema";
 import { OutboxRepository } from "../../../lib/outbox/outboxRepository";
@@ -19,6 +19,13 @@ class InvoiceFollowupOutboxRepository extends OutboxRepository<typeof invoiceFol
     // Each row stamped with the clock as it is written (not the transaction's start, as now() would):
     // rows written together go out in the order they were made (the outbox orders by created_at).
     return tx.insert(o).values(rows.map((r) => ({ ...r, createdAt: sql`clock_timestamp()` }))).returning();
+  }
+
+  /** How many of these rows still wait to go out: a service didn't take them, and the cron tries them again by itself. */
+  async countWaiting(companyId: string, ids: string[]): Promise<number> {
+    if (!ids.length) return 0;
+    const [row] = await db.select({ n: count() }).from(o).where(and(eq(o.companyId, companyId), inArray(o.id, ids), eq(o.status, "pending"), isNull(o.deletedAt)));
+    return row?.n ?? 0;
   }
 
   // Takes up to `limit` due rows; with `invoiceId`, only that document's (the send straight after issuing).

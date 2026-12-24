@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, like, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/db";
 import { invoiceCostTable as c, type InvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import { masterJobCostTable as m, type MasterJobCostRecord } from "../schemas/masterJobCost.schema";
@@ -14,7 +14,21 @@ import {
   type SupplierInvoiceRecord,
   type SupplierInvoiceSource,
 } from "../schemas/supplierInvoice.schema";
-import { baseNumberKey, invoiceNumberKey, joinsCreditNote, linkedMasterSiblings, masterSiblingKey, recordNumberKey, supplierKeyOf } from "../lib/supplierInvoices";
+import {
+  baseNumberKey,
+  invoiceNumberKey,
+  joinsCreditNote,
+  linkedMasterSiblings,
+  masterSiblingKey,
+  recordNumberKey,
+  recordSupplierKey,
+  staysWithSupplier,
+  supplierKeyOf,
+  supplierKeysOf,
+  type EarlierNumber,
+  type SameNumberInvoice,
+  type SupplierOfLine,
+} from "../lib/supplierInvoices";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -26,6 +40,8 @@ export interface SyncOrigin {
   source: SupplierInvoiceSource;
   userId?: string | null;
   userEmail?: string;
+  /** The lines went with their deleted job: an invoice left with none goes, whatever its approval was. */
+  jobDeleted?: boolean;
 }
 
 export interface EventInput {
@@ -45,6 +61,37 @@ const ENTERED_HERE = [isNull(c.sourceTruckingRef), isNull(c.sourceMasterJobRef)]
 // then the cost is as much to accrue as any other (Owl Council 3, F1 · M6). A master job's share is
 // accrued on the master job.
 const AWAITING_INVOICE = [isNull(c.sourceMasterJobRef)];
+// A cost waiting for its invoice on Accounts Payable's Expected tab: an estimate with no real cost and no number, or a
+// real cost typed without the invoice's number (else it would be on neither list). Not one noted paid, nor ticked
+// Received before that day was kept (it may have been paid already), nor a real cost Trucking has the invoice of.
+const roundedOf = (amount: SQL | typeof c.estAmount, qty: SQL | typeof c.estQty) => sql`round(${amount} * coalesce(${qty}, 1), 2)`;
+const JOB_EXPECTED = and(
+  sql`btrim(${c.invoiceNumber}) = ''`,
+  or(
+    and(isNull(c.realAmount), isNotNull(c.estAmount), sql`${roundedOf(c.estAmount, c.estQty)} <> 0`),
+    and(isNull(c.sourceTruckingRef), isNull(c.paidOn), or(eq(c.received, false), isNotNull(c.receivedAt)), sql`${roundedOf(sql`${c.realAmount}`, sql`${c.realQty}`)} <> 0`),
+  ),
+);
+// Whether an invoice waiting for approval was approved and no manager has decided since: only a change of its lines
+// undid the approval. Its latest decision then is still that approval, or the line change that undid it. Such an
+// invoice does not go with its last line (owner's decision, 23 Dec 2026).
+const DECISIONS = ["approved", "approval_taken_back", "refused", "paid", "payment_taken_back", "line_changed"] as const;
+const UNDONE_BY_LINES: readonly SupplierInvoiceAction[] = ["approved", "line_changed"];
+
+const MASTER_EXPECTED = and(
+  sql`btrim(${m.invoiceNumber}) = ''`,
+  sql`(CASE WHEN ${m.realAmount} IS NULL THEN ${roundedOf(sql`${m.estAmount}`, sql`${m.estQty}`)} ELSE ${roundedOf(sql`${m.realAmount}`, sql`${m.realQty}`)} END) <> 0`,
+);
+
+/** What is expected on one job (or master job) in one currency: every such line, not only those listed. */
+export interface ExpectedGroup {
+  ownerId: string;
+  currency: string;
+  fromTrucking: boolean;
+  amount: string;
+  lines: number;
+}
+
 const hasTotals = (h: Pick<SupplierInvoiceRecord, "totalNet" | "vatAmount" | "totalGross">) => h.totalNet !== null || h.vatAmount !== null || h.totalGross !== null;
 const LIVE = (companyId: string) => and(eq(t.companyId, companyId), isNull(t.deletedAt));
 
@@ -76,6 +123,8 @@ interface SyncLine {
   realAmount: string | null;
   description: string;
   postedFromLines: boolean;
+  /** The job, or master job, it is on */
+  ownerId: string;
   /** A master job's line: its master job */
   masterJobId?: string;
 }
@@ -98,7 +147,9 @@ class SupplierInvoiceRepository {
    * Keeps lines and their invoices in step: every live line with an invoice number points to the invoice of its
    * supplier and number (created when there is none yet), a line without a number to none. Under one lock per
    * company, so two posts of one invoice make one record; the unique key holds it too. An invoice left with no
-   * line that was never decided nor paid goes (a number typed and taken back). A credit note with its invoice's
+   * line that was never decided nor paid goes (a number typed and taken back), and comes back with what it held when
+   * its line does. The number or the supplier corrected on its only line moves the record with it, so its totals, dates,
+   * file, history and claims stay. A credit note with its invoice's
    * number is a record of its own (lib/supplierInvoices recordNumberKey), and a line on one of the two stays on it.
    * Answers the invoices it touched, and those a line came to (an approved one goes back to be approved again: services/supplierInvoice).
    */
@@ -142,6 +193,7 @@ class SupplierInvoiceRepository {
           realAmount: c.realAmount,
           description: c.description,
           postedFromLines: c.postedFromLines,
+          ownerId: c.shipmentId,
         })
         .from(c)
         .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), ...ENTERED_HERE, numbered(c.invoiceNumber, c.supplierInvoiceId), costScope));
@@ -150,7 +202,7 @@ class SupplierInvoiceRepository {
           .select({ id: m.id, masterJobId: m.masterJobId, invoiceNumber: m.invoiceNumber, vendor: m.vendor, supplierInvoiceId: m.supplierInvoiceId, currency: m.realCurrency, realAmount: m.realAmount, description: m.description })
           .from(m)
           .where(and(eq(m.companyId, companyId), isNull(m.deletedAt), numbered(m.invoiceNumber, m.supplierInvoiceId), masterScope))
-      ).map((l) => ({ ...l, supplierCustomerId: null, haulierId: null, receivedAt: null, postedFromLines: false }));
+      ).map((l) => ({ ...l, ownerId: l.masterJobId, supplierCustomerId: null, haulierId: null, receivedAt: null, postedFromLines: false }));
 
       // The live invoices those lines could belong to, by supplier and number, and the credit notes (few: all of them).
       const keys = [...costLines, ...masterLines].filter((l) => invoiceNumberKey(l.invoiceNumber)).map((l) => invoiceNumberKey(l.invoiceNumber));
@@ -164,25 +216,47 @@ class SupplierInvoiceRepository {
       // A master job's line names its supplier by text only: once its invoice is linked to a supplier it keeps
       // that invoice while the number is the same, instead of being matched again by the text. A job's line stays on
       // its record too while its supplier and number are the same: that is what tells an invoice from its credit note.
-      const masterLinked = [...new Set(masterLines.map((l) => l.supplierInvoiceId).filter((id): id is string => !!id))];
+      const linkedIds = [...new Set([...costLines, ...masterLines].map((l) => l.supplierInvoiceId).filter((id): id is string => !!id))];
       const linkedById = new Map(
-        [...existing, ...(masterLinked.length ? await tx.select().from(t).where(and(LIVE(companyId), ne(t.status, "refused"), inArray(t.id, masterLinked))) : [])].map((h) => [h.id, h]),
+        [...existing, ...(linkedIds.length ? await tx.select().from(t).where(and(LIVE(companyId), ne(t.status, "refused"), inArray(t.id, linkedIds))) : [])].map((h) => [h.id, h]),
       );
       // …and a new line of the same master job, supplier text and number joins that linked invoice too (a minus the
       // credit note's).
       const onMasterJobs = masterLines.map((l) => ({ masterJobId: l.masterJobId ?? "", vendor: l.vendor, invoiceNumber: l.invoiceNumber, supplierInvoiceId: l.supplierInvoiceId }));
       const masterSiblings = linkedMasterSiblings(onMasterJobs, linkedById);
       const creditSiblings = linkedMasterSiblings(onMasterJobs, linkedById, "credit_note");
-      const headerFor = async (line: SyncLine, source: SupplierInvoiceSource): Promise<SupplierInvoiceRecord> => {
-        const supplierKey = supplierKeyOf(line);
+      // A line naming nobody is told by its job - but a record of no name that has a line on that job already is its
+      // invoice: one from before jobs told such lines apart, or a document read onto several jobs.
+      const namelessOn = await this.namelessRecordsOn(tx, companyId, existing);
+      const keysFor = (line: SyncLine, numberKey: string) => {
+        const own = recordSupplierKey(line, (key) => byKey.get(`${key}|${numberKey}`)?.vendor);
+        if (!own.startsWith("n:?") || byKey.has(`${own}|${numberKey}`)) return { numberKey, supplierKey: own };
+        const shared = namelessOn.get(`${line.ownerId}|${numberKey}`);
+        return { numberKey, supplierKey: shared !== undefined && byKey.has(`${shared}|${numberKey}`) ? shared : own };
+      };
+      /** The record a line belongs to by its supplier, number and kind. */
+      const placeOf = (line: SyncLine): { kind: SupplierInvoiceKind; supplierKey: string; numberKey: string } => {
         const base = invoiceNumberKey(line.invoiceNumber);
         const creditKey = recordNumberKey(base, "credit_note");
+        const credit = keysFor(line, creditKey);
         const wasOnCreditNote = !!line.supplierInvoiceId && linkedById.get(line.supplierInvoiceId)?.kind === "credit_note";
-        const kind: SupplierInvoiceKind = joinsCreditNote(line, byKey.has(`${supplierKey}|${creditKey}`), wasOnCreditNote) ? "credit_note" : "invoice";
-        const numberKey = kind === "credit_note" ? creditKey : base;
+        return joinsCreditNote(line, byKey.has(`${credit.supplierKey}|${creditKey}`), wasOnCreditNote) ? { kind: "credit_note", ...credit } : { kind: "invoice", ...keysFor(line, base) };
+      };
+      // One document read onto several jobs with no supplier's name is one invoice, though a nameless line is told by its job.
+      const namelessRead = new Map<string, SupplierInvoiceRecord>();
+      const headerFor = async (line: SyncLine, source: SupplierInvoiceSource): Promise<SupplierInvoiceRecord> => {
+        const { kind, supplierKey, numberKey } = placeOf(line);
         const key = `${supplierKey}|${numberKey}`;
-        const found = byKey.get(key);
+        const nameless = source === "reading" && supplierKey.startsWith("n:?");
+        const found = (nameless ? namelessRead.get(numberKey) : undefined) ?? byKey.get(key);
         if (found) return found;
+        // Taken off the jobs and now back (Undo of a deleted line, a number typed again): the same record, with what it held.
+        const back = source === "reading" ? null : await this.revive(tx, companyId, supplierKey, numberKey, line, source, origin);
+        if (back) {
+          created.add(back.id);
+          byKey.set(key, back);
+          return back;
+        }
         const values: NewSupplierInvoiceRecord = {
           companyId,
           supplierKey,
@@ -207,22 +281,78 @@ class SupplierInvoiceRepository {
             .where(and(LIVE(companyId), ne(t.status, "refused"), eq(t.supplierKey, supplierKey), eq(t.numberKey, numberKey)))
             .limit(1))[0]!;
         if (made) created.add(made.id);
-        if (made) await this.addEvent(tx, companyId, made.id, { action: "booked", toStatus: "booked", byUserId: values.enteredByUserId, by: values.enteredBy, payload: { source } });
+        if (made) await this.addEvent(tx, companyId, made.id, { action: "booked", toStatus: "booked", byUserId: values.enteredByUserId, by: values.enteredBy, payload: { source, ...(line.supplierInvoiceId ? { movedFrom: line.supplierInvoiceId } : {}) } });
         byKey.set(key, header);
+        if (nameless) namelessRead.set(numberKey, header);
         return header;
       };
 
+      // Where the lines of an invoice went (leftFor), for one left with none.
+      const leftFor = new Map<string, Set<string>>();
+      /**
+       * The number or the supplier put right on the only line of an invoice waiting for approval: the record is that
+       * invoice still, so it takes the new one with all it holds - unless the supplier has an invoice of that number
+       * already, or another document was posted over the line (reading). Entered then by who put it right, as a new
+       * record would be (four eyes): naming another invoice and approving it alone is not for one person. Answers whether it moved.
+       */
+      const moveRecord = async (table: "cost" | "master", kept: SupplierInvoiceRecord, line: SyncLine, sameSupplier: boolean): Promise<boolean> => {
+        if (origin.source === "reading" || kept.status !== "booked" || kept.paidOn) return false;
+        const place = placeOf(line);
+        // A master job's line names its supplier by text only: the invoice keeps the one it was linked to.
+        const linked = table === "master" && !kept.supplierKey.startsWith("n:");
+        if (!linked && byKey.has(`${place.supplierKey}|${place.numberKey}`)) return false;
+        const own = keysFor(line, recordNumberKey(invoiceNumberKey(line.invoiceNumber), kept.kind));
+        // One a manager approved, waiting again only for a line change, keeps its number until a manager decides (decision 6).
+        if (own.numberKey !== kept.numberKey && (await this.approvalUndone(companyId, kept.id, tx))) return false;
+        const supplierKey = linked ? kept.supplierKey : own.supplierKey;
+        if (byKey.has(`${supplierKey}|${own.numberKey}`) || (await this.otherLines(companyId, kept.id, line.id, tx))) return false;
+        const invoiceNumber = line.invoiceNumber.trim();
+        const vendor = linked ? kept.vendor : line.vendor.trim();
+        const [moved] = await tx
+          .update(t)
+          .set({
+            supplierKey,
+            numberKey: own.numberKey,
+            invoiceNumber,
+            ...(linked ? {} : { supplierCustomerId: line.supplierCustomerId, haulierId: line.haulierId, vendor }),
+            ...(origin.source !== "backfill" && origin.userId ? { enteredByUserId: origin.userId, enteredBy: origin.userEmail ?? "" } : {}),
+            version: sql`${t.version} + 1`,
+            updatedAt: now,
+          })
+          .where(eq(t.id, kept.id))
+          .returning();
+        await this.addEvent(tx, companyId, kept.id, {
+          action: "details_changed",
+          fromStatus: kept.status,
+          toStatus: kept.status,
+          byUserId: origin.source === "backfill" ? null : (origin.userId ?? null),
+          by: origin.source === "backfill" ? "" : (origin.userEmail ?? ""),
+          payload: {
+            ...(kept.invoiceNumber !== invoiceNumber ? { invoiceNumber: { from: kept.invoiceNumber, to: invoiceNumber } } : {}),
+            ...(sameSupplier ? {} : { supplier: { from: kept.vendor, to: vendor } }),
+          },
+        });
+        byKey.delete(`${kept.supplierKey}|${kept.numberKey}`);
+        byKey.set(`${supplierKey}|${own.numberKey}`, moved!);
+        linkedById.set(kept.id, moved!);
+        touched.add(kept.id);
+        return true;
+      };
       const link = async (table: "cost" | "master", line: SyncLine) => {
         const numbered = !!invoiceNumberKey(line.invoiceNumber);
         const kept = line.supplierInvoiceId ? linkedById.get(line.supplierInvoiceId) : undefined;
-        const sameSupplier = table === "master" || kept?.supplierKey === supplierKeyOf(line);
-        if (kept && numbered && sameSupplier && baseNumberKey(kept.numberKey) === invoiceNumberKey(line.invoiceNumber)) return;
+        // A decided invoice keeps its lines while its supplier's name is the same, whatever legal form each is typed with.
+        const sameSupplier = table === "master" || (!!kept && (staysWithSupplier(kept, line) || (kept.status !== "booked" && kept.supplierKey === supplierKeyOf(line))));
+        const sameNumber = !!kept && baseNumberKey(kept.numberKey) === invoiceNumberKey(line.invoiceNumber);
+        if (kept && numbered && sameSupplier && sameNumber) return;
         const siblingKey = table === "master" && numbered && line.masterJobId ? masterSiblingKey({ ...line, masterJobId: line.masterJobId }) : "";
         const sibling = (Number(line.realAmount ?? 0) < 0 ? creditSiblings.get(siblingKey) : undefined) ?? masterSiblings.get(siblingKey);
+        if (kept && numbered && !sibling && (sameSupplier || sameNumber) && (await moveRecord(table, kept, line, sameSupplier))) return;
         const header = numbered ? (sibling ?? (await headerFor(line, table === "master" ? "master_job" : origin.source))) : null;
         const want = header?.id ?? null;
         if (line.supplierInvoiceId === want) return;
         if (line.supplierInvoiceId) touched.add(line.supplierInvoiceId);
+        if (kept && want && origin.source !== "reading") leftFor.set(kept.id, (leftFor.get(kept.id) ?? new Set()).add(want));
         if (want) {
           touched.add(want);
           gained.add(want);
@@ -233,6 +363,14 @@ class SupplierInvoiceRepository {
       for (const line of costLines) await link("cost", line);
       for (const line of masterLines) await link("master", line);
 
+      for (const [from, targets] of leftFor) if (targets.size === 1) await this.absorb(tx, companyId, linkedById.get(from)!, [...targets][0]!, origin);
+
+      // One a manager approved, waiting again only for a line change, stays with no line until a manager decides.
+      const mayGo = origin.jobDeleted
+        ? sql``
+        : sql`AND coalesce((SELECT e.action FROM supplier_invoice_event e
+              WHERE e.company_id = h.company_id AND e.invoice_id = h.id AND e.action IN (${sql.join(DECISIONS.map((a) => sql`${a}::text`), sql`, `)})
+              ORDER BY e.created_at DESC LIMIT 1), '') NOT IN (${sql.join(UNDONE_BY_LINES.map((a) => sql`${a}::text`), sql`, `)})`;
       const ids = [...touched];
       const inIds = (list: string[]) => sql`(${sql.join(list.map((id) => sql`${id}::uuid`), sql`, `)})`;
       // An invoice gathered from lines that were all paid before Accounts Payable existed stays paid (D11): it is
@@ -257,6 +395,12 @@ class SupplierInvoiceRepository {
           await this.addEvent(tx, companyId, row.id, { action: "paid", fromStatus: "booked", toStatus: "approved", reason: "Paid before Accounts Payable existed", payload: { paidOn: row.paid_on } });
         }
       }
+      // Lines came to or left an invoice waiting for approval: who has it open sees another amount, and looks again before approving.
+      const changedOnes = ids.filter((id) => !created.has(id));
+      if (changedOnes.length) {
+        await tx.update(t).set({ version: sql`${t.version} + 1`, updatedAt: now }).where(and(LIVE(companyId), eq(t.status, "booked"), inArray(t.id, changedOnes)));
+      }
+      await this.followLines(tx, companyId, "all" in scope ? null : [...new Set([...ids, ...linkedIds])]);
       if (ids.length) {
         // Booked when its first line was: the earliest Received stamp of its lines.
         await tx.execute(sql`
@@ -269,7 +413,7 @@ class SupplierInvoiceRepository {
         await tx.execute(sql`
           UPDATE supplier_invoice h SET deleted_at = now(), updated_at = now()
           WHERE h.id IN ${sql`(${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`}
-            AND h.deleted_at IS NULL AND h.status = 'booked' AND h.paid_on IS NULL
+            AND h.deleted_at IS NULL AND h.status = 'booked' AND h.paid_on IS NULL ${mayGo}
             AND NOT EXISTS (SELECT 1 FROM invoice_cost l WHERE l.supplier_invoice_id = h.id AND l.deleted_at IS NULL)
             AND NOT EXISTS (SELECT 1 FROM master_job_cost l WHERE l.supplier_invoice_id = h.id AND l.deleted_at IS NULL)`);
       }
@@ -277,12 +421,227 @@ class SupplierInvoiceRepository {
         // The whole company: any invoice left with no line, never decided nor paid, goes too.
         await tx.execute(sql`
           UPDATE supplier_invoice h SET deleted_at = now(), updated_at = now()
-          WHERE h.company_id = ${companyId}::uuid AND h.deleted_at IS NULL AND h.status = 'booked' AND h.paid_on IS NULL
+          WHERE h.company_id = ${companyId}::uuid AND h.deleted_at IS NULL AND h.status = 'booked' AND h.paid_on IS NULL ${mayGo}
             AND NOT EXISTS (SELECT 1 FROM invoice_cost l WHERE l.supplier_invoice_id = h.id AND l.deleted_at IS NULL)
             AND NOT EXISTS (SELECT 1 FROM master_job_cost l WHERE l.supplier_invoice_id = h.id AND l.deleted_at IS NULL)`);
       }
       return { touched: ids, gained: [...gained] };
     });
+  }
+
+  /** The supplier keys of these records that name nobody, by "<job or master job>|<number key>" of each live line on them. */
+  private async namelessRecordsOn(reader: Tx | typeof db, companyId: string, records: readonly Pick<SupplierInvoiceRecord, "id" | "supplierKey" | "numberKey">[]): Promise<Map<string, string>> {
+    const nameless = new Map(records.filter((h) => h.supplierKey === "n:" || h.supplierKey.startsWith("n:?")).map((h) => [h.id, h]));
+    if (!nameless.size) return new Map();
+    const ids = [...nameless.keys()];
+    const onJobs = await reader.select({ ownerId: c.shipmentId, invoiceId: c.supplierInvoiceId }).from(c).where(and(eq(c.companyId, companyId), isNull(c.deletedAt), inArray(c.supplierInvoiceId, ids)));
+    const onMasters = await reader.select({ ownerId: m.masterJobId, invoiceId: m.supplierInvoiceId }).from(m).where(and(eq(m.companyId, companyId), isNull(m.deletedAt), inArray(m.supplierInvoiceId, ids)));
+    return new Map(
+      [...onJobs, ...onMasters].map((l) => {
+        const h = nameless.get(l.invoiceId!)!;
+        return [`${l.ownerId}|${h.numberKey}`, h.supplierKey];
+      }),
+    );
+  }
+
+  /**
+   * An invoice that went when its last line did, never decided, paid or merged into another: brought back as it was,
+   * entered by whoever wrote the line now (four eyes). Null when there is none.
+   */
+  private async revive(tx: Tx, companyId: string, supplierKey: string, numberKey: string, line: SyncLine, source: SupplierInvoiceSource, origin: SyncOrigin): Promise<SupplierInvoiceRecord | null> {
+    const [gone] = await tx
+      .select({ id: t.id })
+      .from(t)
+      .where(
+        and(
+          eq(t.companyId, companyId),
+          isNotNull(t.deletedAt),
+          eq(t.status, "booked"),
+          isNull(t.paidOn),
+          eq(t.supplierKey, supplierKey),
+          eq(t.numberKey, numberKey),
+          sql`NOT EXISTS (SELECT 1 FROM supplier_invoice_event e WHERE e.company_id = ${companyId}::uuid AND e.payload->>'mergedFrom' = ${t.id}::text)`,
+        ),
+      )
+      .orderBy(desc(t.updatedAt))
+      .limit(1);
+    if (!gone) return null;
+    const entered = source === "backfill" ? {} : { enteredByUserId: origin.userId ?? null, enteredBy: origin.userEmail ?? "" };
+    const [back] = await tx
+      .update(t)
+      .set({ deletedAt: null, invoiceNumber: line.invoiceNumber.trim(), receivedAt: line.receivedAt, ...entered, version: sql`${t.version} + 1`, updatedAt: new Date() })
+      .where(eq(t.id, gone.id))
+      .returning();
+    await this.addEvent(tx, companyId, gone.id, { action: "booked", toStatus: "booked", byUserId: entered.enteredByUserId ?? null, by: entered.enteredBy ?? "", payload: { source, again: true } });
+    return back!;
+  }
+
+  /**
+   * An invoice whose lines all went to another one: the other says so, and a claim on the first holds the second
+   * (successorsOf). One made for those very lines (their number corrected one by one) takes the dates, totals and file too.
+   */
+  private async absorb(tx: Tx, companyId: string, from: SupplierInvoiceRecord, intoId: string, origin: SyncOrigin): Promise<void> {
+    if (from.status !== "booked" || from.paidOn || from.id === intoId || (await this.otherLines(companyId, from.id, null, tx)) || (await this.approvalUndone(companyId, from.id, tx))) return;
+    const [into] = await tx.select().from(t).where(and(LIVE(companyId), eq(t.id, intoId))).limit(1);
+    if (!into) return;
+    const [madeForThem] = await tx
+      .select({ id: ev.id })
+      .from(ev)
+      .where(and(eq(ev.companyId, companyId), eq(ev.invoiceId, intoId), sql`${ev.payload}->>'movedFrom' = ${from.id}`))
+      .limit(1);
+    if (madeForThem) await tx.update(t).set(this.detailsOnto(from, into)).where(eq(t.id, intoId));
+    await this.addEvent(tx, companyId, intoId, {
+      action: "details_changed",
+      fromStatus: into.status,
+      toStatus: into.status,
+      byUserId: origin.userId ?? null,
+      by: origin.userEmail ?? "",
+      payload: { mergedFrom: from.id, ...(madeForThem ? await this.typedTotalsOnto(tx, companyId, from, into) : {}) },
+    });
+  }
+
+  /** What an invoice merged into another gives it where it holds nothing itself. */
+  private detailsOnto(from: SupplierInvoiceRecord, into: SupplierInvoiceRecord) {
+    return {
+      issueDate: into.issueDate ?? from.issueDate,
+      dueDate: into.dueDate ?? from.dueDate,
+      // The file with the shipment that keeps it, never one of each.
+      ...(into.documentAttachmentId ? {} : { documentShipmentId: from.documentShipmentId, documentAttachmentId: from.documentAttachmentId, documentName: from.documentName }),
+      // The totals come over together, or a full amount to pay typed on this one would be lost with it.
+      ...(!hasTotals(into) && hasTotals(from) ? { totalNet: from.totalNet, vatAmount: from.vatAmount, totalGross: from.totalGross, currency: from.currency } : {}),
+    };
+  }
+
+  /** The totals an invoice takes over with a merge that were typed by hand there, as its own history names them. */
+  private async typedTotalsOnto(tx: Tx, companyId: string, from: SupplierInvoiceRecord, into: SupplierInvoiceRecord): Promise<Record<string, unknown>> {
+    if (hasTotals(into) || !hasTotals(from)) return {};
+    const events = await tx.select({ payload: ev.payload }).from(ev).where(and(eq(ev.companyId, companyId), eq(ev.invoiceId, from.id), eq(ev.action, "details_changed")));
+    const keys = (["totalNet", "vatAmount", "totalGross"] as const).filter((k) => from[k] !== null && events.some((e) => k in e.payload));
+    return Object.fromEntries(keys.map((k) => [k, { from: null, to: from[k] }]));
+  }
+
+  /**
+   * An unpaid invoice's number as its lines all write it now ("FP074AB" for "FP074 ab"), and its currency as theirs
+   * while no total of the document is known and nobody typed one: a total typed later is then in the right currency.
+   * `ids` null: the whole company's.
+   */
+  private async followLines(tx: Tx, companyId: string, ids: string[] | null): Promise<void> {
+    if (ids && !ids.length) return;
+    const which = (col: SQL) => (ids ? sql`AND ${col} IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})` : sql``);
+    const linesOf = sql`
+      SELECT supplier_invoice_id AS id, btrim(invoice_number) AS number, CASE WHEN real_amount IS NULL THEN NULL ELSE real_currency END AS currency
+        FROM invoice_cost WHERE company_id = ${companyId}::uuid AND deleted_at IS NULL AND supplier_invoice_id IS NOT NULL ${which(sql`supplier_invoice_id`)}
+      UNION ALL
+      SELECT supplier_invoice_id, btrim(invoice_number), CASE WHEN real_amount IS NULL THEN NULL ELSE real_currency END
+        FROM master_job_cost WHERE company_id = ${companyId}::uuid AND deleted_at IS NULL AND supplier_invoice_id IS NOT NULL ${which(sql`supplier_invoice_id`)}`;
+    const open = sql`h.company_id = ${companyId}::uuid AND h.deleted_at IS NULL AND h.status <> 'refused' AND h.paid_on IS NULL`;
+    const suffix = recordNumberKey("X", "credit_note").slice(1);
+    await tx.execute(sql`
+      UPDATE supplier_invoice h SET invoice_number = s.number, updated_at = now()
+        FROM (SELECT id, min(number) AS number FROM (${linesOf}) l GROUP BY id HAVING count(DISTINCT number) = 1) s
+       WHERE h.id = s.id AND ${open} AND h.invoice_number <> s.number
+         AND h.number_key IN (upper(regexp_replace(s.number, '[[:space:]]+', '', 'g')), upper(regexp_replace(s.number, '[[:space:]]+', '', 'g')) || ${suffix}::text)`);
+    await tx.execute(sql`
+      UPDATE supplier_invoice h SET currency = s.currency, updated_at = now()
+        FROM (SELECT id, min(currency) AS currency FROM (${linesOf}) l GROUP BY id HAVING count(DISTINCT currency) = 1) s
+       WHERE h.id = s.id AND ${open} AND h.currency <> s.currency
+         AND h.total_net IS NULL AND h.vat_amount IS NULL AND h.total_gross IS NULL
+         AND NOT EXISTS (SELECT 1 FROM supplier_invoice_event e WHERE e.invoice_id = h.id AND e.action = 'details_changed' AND e.payload->'currency' IS NOT NULL)`);
+  }
+
+  /** Whether the invoice has another live line than this one (null: any at all), on a job or a master job. */
+  async otherLines(companyId: string, invoiceId: string, lineId: string | null, reader: Tx | typeof db = db): Promise<boolean> {
+    const [onJob] = await reader
+      .select({ id: c.id })
+      .from(c)
+      .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), eq(c.supplierInvoiceId, invoiceId), lineId ? ne(c.id, lineId) : undefined))
+      .limit(1);
+    if (onJob) return true;
+    const [onMaster] = await reader
+      .select({ id: m.id })
+      .from(m)
+      .where(and(eq(m.companyId, companyId), isNull(m.deletedAt), eq(m.supplierInvoiceId, invoiceId), lineId ? ne(m.id, lineId) : undefined))
+      .limit(1);
+    return !!onMaster;
+  }
+
+  /** Whether this invoice, waiting for approval, was approved and only a change of its lines undid that: no manager has decided since. */
+  async approvalUndone(companyId: string, invoiceId: string, reader: Tx | typeof db = db): Promise<boolean> {
+    const [last] = await reader
+      .select({ action: ev.action })
+      .from(ev)
+      .where(and(eq(ev.companyId, companyId), eq(ev.invoiceId, invoiceId), inArray(ev.action, [...DECISIONS])))
+      .orderBy(desc(ev.createdAt))
+      .limit(1);
+    return !!last && UNDONE_BY_LINES.includes(last.action);
+  }
+
+  /**
+   * The numbers these invoices had before: corrected on their lines, or of a record merged into them (its own earlier
+   * ones too), as their history says, each with the moment it stopped being theirs.
+   */
+  async earlierNumbers(companyId: string, ids: string[]): Promise<Map<string, EarlierNumber[]>> {
+    const out = new Map<string, EarlierNumber[]>();
+    // The invoices asked for that each record of this round belongs to.
+    let open = new Map(ids.map((id) => [id, new Set([id])]));
+    // Each round follows one merge, as successorsOf does.
+    for (let round = 0; open.size && round < 5; round++) {
+      const rows = await db
+        .select({ invoiceId: ev.invoiceId, at: ev.createdAt, from: sql<string | null>`${ev.payload}->'invoiceNumber'->>'from'`, merged: sql<string | null>`${ev.payload}->>'mergedFrom'`, mergedNumber: t.invoiceNumber })
+        .from(ev)
+        .leftJoin(t, and(eq(t.companyId, ev.companyId), sql`${t.id}::text = ${ev.payload}->>'mergedFrom'`))
+        .where(and(eq(ev.companyId, companyId), inArray(ev.invoiceId, [...open.keys()]), eq(ev.action, "details_changed"), sql`(${ev.payload}->'invoiceNumber' IS NOT NULL OR ${ev.payload}->>'mergedFrom' IS NOT NULL)`));
+      const next = new Map<string, Set<string>>();
+      for (const r of rows) {
+        for (const id of open.get(r.invoiceId)!) {
+          for (const number of [r.from, r.mergedNumber]) if (number?.trim()) out.set(id, [...(out.get(id) ?? []), { number: number.trim(), until: r.at.toISOString() }]);
+          if (r.merged) next.set(r.merged, (next.get(r.merged) ?? new Set()).add(id));
+        }
+      }
+      open = next;
+    }
+    return out;
+  }
+
+  /**
+   * What an invoice waiting for approval bills is about to change: its version goes up, so a manager who has it open
+   * looks at it again before approving. False when it is no longer waiting (approved meanwhile, or gone).
+   */
+  async touchBooked(companyId: string, id: string): Promise<boolean> {
+    const rows = await db
+      .update(t)
+      .set({ version: sql`${t.version} + 1`, updatedAt: new Date() })
+      .where(and(LIVE(companyId), eq(t.id, id), eq(t.status, "booked")))
+      .returning({ id: t.id });
+    return rows.length > 0;
+  }
+
+  /** The live invoices, not refused, that have one of these numbers (their keys): one invoice booked twice shows by it. */
+  async withNumbers(companyId: string, numberKeys: string[]): Promise<(SameNumberInvoice & { numberKey: string })[]> {
+    const keys = [...new Set(numberKeys)];
+    if (!keys.length) return [];
+    return db
+      .select({ id: t.id, supplierKey: t.supplierKey, vendor: t.vendor, numberKey: t.numberKey })
+      .from(t)
+      .where(and(LIVE(companyId), ne(t.status, "refused"), inArray(t.numberKey, keys)));
+  }
+
+  /** The invoice each of these gone ones was merged into, by the gone one's id (a merge of a merge followed to the end). */
+  async successorsOf(companyId: string, ids: string[]): Promise<Map<string, string>> {
+    const out = new Map(ids.map((id) => [id, id]));
+    let open = [...new Set(ids)];
+    // Each round follows one merge; a handful is more than any invoice goes through.
+    for (let round = 0; open.length && round < 5; round++) {
+      const rows = await db
+        .select({ from: sql<string>`${ev.payload}->>'mergedFrom'`, into: ev.invoiceId })
+        .from(ev)
+        .where(and(eq(ev.companyId, companyId), inArray(sql`${ev.payload}->>'mergedFrom'`, open)))
+        .orderBy(ev.createdAt);
+      const next = new Map(rows.map((r) => [r.from, r.into]));
+      for (const [id, at] of out) if (next.has(at)) out.set(id, next.get(at)!);
+      open = [...new Set(next.values())];
+    }
+    return new Map([...out].filter(([id, into]) => id !== into));
   }
 
   /**
@@ -314,15 +673,28 @@ class SupplierInvoiceRepository {
     });
   }
 
-  /** The live invoice, or credit note, of this supplier and number (not a refused one), or null. */
-  async idOf(companyId: string, supplierKey: string, numberKey: string, kind: SupplierInvoiceKind = "invoice"): Promise<string | null> {
+  /** The live invoice, or credit note, of this supplier (its key, or a line that names it) and number (not a refused one), or null. */
+  async idOf(companyId: string, supplier: string | SupplierOfLine, numberKey: string, kind: SupplierInvoiceKind = "invoice"): Promise<string | null> {
     if (!numberKey) return null;
-    const [row] = await db
-      .select({ id: t.id })
+    const keys = typeof supplier === "string" ? [supplier] : supplierKeysOf(supplier);
+    // No name and no job to tell it by ("n:", a document just read): the last one of that number without a name.
+    const nameless = (typeof supplier === "string" ? supplier : supplierKeyOf(supplier)) === "n:";
+    const rows = await db
+      .select({ id: t.id, supplierKey: t.supplierKey, vendor: t.vendor })
       .from(t)
-      .where(and(LIVE(companyId), ne(t.status, "refused"), eq(t.supplierKey, supplierKey), eq(t.kind, kind), inArray(t.numberKey, [...new Set([numberKey, recordNumberKey(numberKey, kind)])])))
-      .limit(1);
-    return row?.id ?? null;
+      .where(and(LIVE(companyId), ne(t.status, "refused"), nameless ? or(eq(t.supplierKey, "n:"), like(t.supplierKey, "n:?%")) : inArray(t.supplierKey, keys), eq(t.kind, kind), inArray(t.numberKey, [...new Set([numberKey, recordNumberKey(numberKey, kind)])])))
+      .orderBy(desc(t.updatedAt));
+    if (nameless) return rows[0]?.id ?? null;
+    const key = typeof supplier === "string" ? supplier : recordSupplierKey(supplier, (k) => rows.find((r) => r.supplierKey === k)?.vendor);
+    const found = rows.find((r) => r.supplierKey === key)?.id;
+    if (found || typeof supplier === "string" || !key.startsWith("n:?") || !supplier.ownerId) return found ?? null;
+    // A record of no name that has a line on the same job: as the sync matches it.
+    const others = await db
+      .select({ id: t.id, supplierKey: t.supplierKey, numberKey: t.numberKey })
+      .from(t)
+      .where(and(LIVE(companyId), ne(t.status, "refused"), or(eq(t.supplierKey, "n:"), like(t.supplierKey, "n:?%")), eq(t.kind, kind), eq(t.numberKey, recordNumberKey(numberKey, kind))));
+    const shared = (await this.namelessRecordsOn(db, companyId, others)).get(`${supplier.ownerId}|${recordNumberKey(numberKey, kind)}`);
+    return others.find((r) => r.supplierKey === shared)?.id ?? null;
   }
 
   /**
@@ -421,24 +793,46 @@ class SupplierInvoiceRepository {
     return db.select().from(m).where(and(eq(m.companyId, companyId), isNull(m.deletedAt), inArray(m.supplierInvoiceId, invoiceIds)));
   }
 
-  /** The company's estimates still waiting for an invoice (the Expected tab), up to `limit`. */
+  /** The company's job lines still waiting for an invoice (the Expected tab, JOB_EXPECTED), the newest up to `limit`. */
   async expectedLines(companyId: string, limit: number): Promise<InvoiceCostRecord[]> {
     return db
       .select()
       .from(c)
-      .where(
-        and(
-          eq(c.companyId, companyId),
-          isNull(c.deletedAt),
-          ...AWAITING_INVOICE,
-          isNotNull(c.estAmount),
-          isNull(c.realAmount),
-          sql`btrim(${c.invoiceNumber}) = ''`,
-          sql`round(${c.estAmount} * coalesce(${c.estQty}, 1), 2) <> 0`,
-        ),
-      )
+      .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), ...AWAITING_INVOICE, JOB_EXPECTED))
       .orderBy(desc(c.createdAt))
       .limit(limit);
+  }
+
+  /** The master jobs' own lines still waiting for an invoice (their shares on the jobs are not counted beside them), the newest up to `limit`. */
+  async expectedMasterLines(companyId: string, limit: number): Promise<MasterJobCostRecord[]> {
+    return db
+      .select()
+      .from(m)
+      .where(and(eq(m.companyId, companyId), isNull(m.deletedAt), MASTER_EXPECTED))
+      .orderBy(desc(m.createdAt))
+      .limit(limit);
+  }
+
+  /** Every line of expectedLines and expectedMasterLines, added up per job (or master job) and currency. */
+  async expectedGroups(companyId: string): Promise<{ jobs: ExpectedGroup[]; masters: ExpectedGroup[] }> {
+    const currency = sql<string>`CASE WHEN ${c.realAmount} IS NULL THEN ${c.estCurrency} ELSE ${c.realCurrency} END`;
+    const amount = sql`CASE WHEN ${c.realAmount} IS NULL THEN ${roundedOf(c.estAmount, c.estQty)} ELSE ${roundedOf(sql`${c.realAmount}`, sql`${c.realQty}`)} END`;
+    const fromTrucking = sql<boolean>`(${c.sourceTruckingRef} IS NOT NULL)`;
+    const masterCurrency = sql<string>`CASE WHEN ${m.realAmount} IS NULL THEN ${m.estCurrency} ELSE ${m.realCurrency} END`;
+    const masterAmount = sql`CASE WHEN ${m.realAmount} IS NULL THEN ${roundedOf(sql`${m.estAmount}`, sql`${m.estQty}`)} ELSE ${roundedOf(sql`${m.realAmount}`, sql`${m.realQty}`)} END`;
+    const [jobs, masters] = await Promise.all([
+      db
+        .select({ ownerId: c.shipmentId, currency, fromTrucking, amount: sql<string>`sum(${amount})`, lines: sql<number>`count(*)::int` })
+        .from(c)
+        .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), ...AWAITING_INVOICE, JOB_EXPECTED))
+        .groupBy(c.shipmentId, currency, fromTrucking),
+      db
+        .select({ ownerId: m.masterJobId, currency: masterCurrency, amount: sql<string>`sum(${masterAmount})`, lines: sql<number>`count(*)::int` })
+        .from(m)
+        .where(and(eq(m.companyId, companyId), isNull(m.deletedAt), MASTER_EXPECTED))
+        .groupBy(m.masterJobId, masterCurrency),
+    ]);
+    return { jobs, masters: masters.map((g) => ({ ...g, fromTrucking: false })) };
   }
 
   /**
@@ -456,7 +850,7 @@ class SupplierInvoiceRepository {
     return db.select().from(t).where(and(LIVE(companyId), or(inArray(t.id, onLines), refusedOnJobs)));
   }
 
-  /** These jobs' estimates still waiting for an invoice: the lines of expectedLines (the Expected tab), for the jobs asked. */
+  /** These jobs' estimates still waiting for an invoice, as the Expected tab lists them (a real cost with no number is not among them). */
   async expectedLinesOfShipments(companyId: string, shipmentIds: string[]): Promise<InvoiceCostRecord[]> {
     const ids = [...new Set(shipmentIds)];
     if (!ids.length) return [];
@@ -645,14 +1039,8 @@ class SupplierInvoiceRepository {
         const [merged] = await tx
           .update(t)
           .set({
-            issueDate: sql`coalesce(${t.issueDate}, ${row.issueDate}::date)`,
-            dueDate: sql`coalesce(${t.dueDate}, ${row.dueDate}::date)`,
+            ...this.detailsOnto(row, other),
             receivedAt: sql`least(${t.receivedAt}, ${row.receivedAt?.toISOString() ?? null}::timestamptz)`,
-            documentShipmentId: sql`coalesce(${t.documentShipmentId}, ${row.documentShipmentId}::uuid)`,
-            documentAttachmentId: sql`coalesce(${t.documentAttachmentId}, ${row.documentAttachmentId}::uuid)`,
-            documentName: sql`coalesce(nullif(${t.documentName}, ''), ${row.documentName})`,
-            // The totals come over together, or a full amount to pay typed on this one would be lost with it.
-            ...(!hasTotals(other) && hasTotals(row) ? { totalNet: row.totalNet, vatAmount: row.vatAmount, totalGross: row.totalGross, currency: row.currency } : {}),
             // An approved invoice that gains lines is approved again (D8).
             ...(other.status === "approved" ? { status: "booked" as const, decidedByUserId: null, decidedBy: "", decidedAt: null, decisionReason: "", selfDecision: false } : {}),
             version: sql`${t.version} + 1`,
@@ -660,7 +1048,7 @@ class SupplierInvoiceRepository {
           })
           .where(eq(t.id, other.id))
           .returning();
-        await this.addEvent(tx, companyId, other.id, { ...event, payload: { ...event.payload, mergedFrom: row.id } });
+        await this.addEvent(tx, companyId, other.id, { ...event, payload: { ...event.payload, mergedFrom: row.id, ...(await this.typedTotalsOnto(tx, companyId, row, other)) } });
         return merged ?? other;
       }
       const [linked] = await tx
@@ -673,14 +1061,27 @@ class SupplierInvoiceRepository {
     });
   }
 
-  /** Keeps the read document with an invoice that is neither paid nor refused (checked in the write). */
-  async setDocument(companyId: string, id: string, doc: Pick<NewSupplierInvoiceRecord, "documentShipmentId" | "documentAttachmentId" | "documentName">): Promise<boolean> {
-    const rows = await db
-      .update(t)
-      .set({ ...doc, updatedAt: new Date() })
-      .where(and(LIVE(companyId), eq(t.id, id), isNull(t.paidOn), ne(t.status, "refused")))
-      .returning({ id: t.id });
-    return rows.length > 0;
+  /** Keeps the read document with an invoice that is neither paid nor refused (checked in the write); `event`: what its history is told, when another file was there. */
+  async setDocument(companyId: string, id: string, doc: Pick<NewSupplierInvoiceRecord, "documentShipmentId" | "documentAttachmentId" | "documentName">, event: EventInput | null = null): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const rows = await tx
+        .update(t)
+        .set({ ...doc, updatedAt: new Date() })
+        .where(and(LIVE(companyId), eq(t.id, id), isNull(t.paidOn), ne(t.status, "refused")))
+        .returning({ id: t.id });
+      if (rows.length && event) await this.addEvent(tx, companyId, id, event);
+      return rows.length > 0;
+    });
+  }
+
+  /** The approved invoice (paid ones too) whose document is this attachment, or null: its file is not deleted from the job. */
+  async approvedWithDocument(companyId: string, attachmentId: string): Promise<Pick<SupplierInvoiceRecord, "invoiceNumber" | "paidOn"> | null> {
+    const [row] = await db
+      .select({ invoiceNumber: t.invoiceNumber, paidOn: t.paidOn })
+      .from(t)
+      .where(and(LIVE(companyId), eq(t.status, "approved"), eq(t.documentAttachmentId, attachmentId)))
+      .limit(1);
+    return row ?? null;
   }
 
   async setDetails(companyId: string, id: string, values: Partial<NewSupplierInvoiceRecord>): Promise<SupplierInvoiceRecord | null> {

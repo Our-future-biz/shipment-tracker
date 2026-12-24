@@ -14,6 +14,9 @@ import {
   type ChargeSource,
   type JobSellingLine,
   dismissDenied,
+  daysSinceInvoice,
+  linesTogether,
+  type ChargeProposal,
   proposalToAdd,
   setAsideBefore,
   storageDaysSetAside,
@@ -212,5 +215,25 @@ describe("a line on Selling whose work was taken back", () => {
     expect(withAccepted(stripping!, undefined).withdrawn).toBe(false);
     // The tally voided: nothing proposes the stripping any more.
     expect(chargesToBill(source({ events: [event("tallyReceived"), event("tallyVoided")] }))).toEqual([]);
+  });
+});
+
+// Fault 95: storage on an issued invoice that grew could neither be changed nor topped up.
+describe("storage that grew since its invoice", () => {
+  const proposal = (qty: number): ChargeProposal => ({ key: "storage", ref: "warehouse:m:storage", label: "Storage", category: "cfs_storage", description: "Warehouse storage", qty, unit: "day", unitPriceCzk: 220, amountCzk: qty * 220, basis: "", running: true });
+  const line = (qty: number, invoiced: boolean) => ({ sellingId: `s${qty}`, qty, unitPrice: 220, amount: qty * 220, currency: "CZK", addedAt: "2026-12-01T09:00:00.000Z", invoiced });
+
+  it("offers the days no line bills yet, once the line is on an invoice", () => {
+    expect(withAccepted(proposal(8), line(7, false))).toMatchObject({ differsByCzk: 220, moreDaysToAdd: null, accepted: { invoiced: false } });
+    expect(withAccepted(proposal(8), line(7, true))).toMatchObject({ differsByCzk: 220, moreDaysToAdd: 1, accepted: { invoiced: true } });
+    expect(withAccepted(proposal(7), line(7, true))).toMatchObject({ differsByCzk: null, moreDaysToAdd: null });
+    expect(daysSinceInvoice(proposal(8), 1)).toMatchObject({ qty: 1, amountCzk: 220, description: "Warehouse storage — the 1 day not invoiced yet" });
+  });
+
+  it("counts both lines once the days have their own", () => {
+    const both = linesTogether([line(7, true), line(1, false)]);
+    expect(withAccepted(proposal(8), both)).toMatchObject({ differsByCzk: null, moreDaysToAdd: null, accepted: { sellingId: "s7", qty: 8, amount: 1760, invoiced: false } });
+    expect(withAccepted(proposal(9), linesTogether([line(7, true), line(1, true)]))).toMatchObject({ moreDaysToAdd: 1 });
+    expect(linesTogether([])).toBeUndefined();
   });
 });

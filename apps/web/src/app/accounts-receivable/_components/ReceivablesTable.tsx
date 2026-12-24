@@ -1,17 +1,15 @@
 "use client";
 
-import { useMemo, type MouseEvent } from "react";
+import { useMemo, useState, type Key, type MouseEvent } from "react";
 import Link from "next/link";
 import { Spin, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { DataTable } from "@/components/DataTable";
 import { Pill } from "@/components/Pill";
 import { useReceivable } from "@/hooks/useReceivables";
-import { useUsers } from "@/hooks/useUsers";
 import { AGING_LABEL, markChips, REMINDER_LEVEL_LABEL, statusLabel, statusTitle, statusTone } from "@/lib/accountsReceivable";
 import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
-import { userByEmail } from "@/lib/people";
 import { shownColumns } from "@/lib/tableModel";
 import { EMPTY, HINT, LINK, REF } from "@/styles/ui";
 import {
@@ -29,12 +27,11 @@ import {
   type ReceivableRow,
 } from "../_lib/receivables";
 import { byPerson, type NameOf } from "../_lib/receivableColumns";
-import { PersonName } from "./PersonName";
+import { PersonName, useNameOf } from "./PersonName";
 
 // The invoices of a tab: one row per issued invoice, its credit notes folded in (D1), opened to its lines, its credit
 // notes and the job's people. A click anywhere else opens the drawer.
 
-const NO_USERS: ReturnType<typeof useUsers>["users"] = [];
 const none = <span className={EMPTY}>—</span>;
 const day = (v: string | null | undefined) => (v ? <span className="tabular-nums whitespace-nowrap">{formatDate(v)}</span> : none);
 const cmp = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").localeCompare(b ?? "");
@@ -46,7 +43,7 @@ const figure = (v: number, currency: string, currencyShown: boolean, strong = fa
 );
 const text = (v: string, width = "max-w-[220px]") => (v ? <span className={`block ${width} truncate`} title={v}>{v}</span> : none);
 /** A person by name, the e-mail on hover (mock test run). */
-const person = (email: string) => (email ? <PersonName email={email} className="block max-w-[220px] truncate" /> : none);
+const person = (email: string, known?: string) => (email || known ? <PersonName email={email} known={known} className="block max-w-[220px] truncate" /> : none);
 /** What a cell of the list may hold: its width less its padding (LIST_WIDTHS). */
 const inner = (width: number) => ({ maxWidth: width - LIST_CELL_PADDING });
 
@@ -247,7 +244,7 @@ const listColumns = (currencyShown: boolean, nameOf: NameOf): ColumnsType<Receiv
     ),
   },
   { title: "Credited", key: "credited", align: "right", sorter: (a, b) => a.credited - b.credited, render: (_, r) => (r.credited ? amount(r.credited, r.currency) : none) },
-  { title: "Sales Owner", key: "salesOwner", sorter: (a, b) => a.salesOwner.localeCompare(b.salesOwner), render: (_, r) => text(r.salesOwner) },
+  { title: "Sales Owner", key: "salesOwner", sorter: byPerson((r) => r.salesOwner, nameOf), render: (_, r) => person(r.salesOwner) },
   {
     title: "Person in Charge",
     key: "pic",
@@ -263,7 +260,7 @@ const listColumns = (currencyShown: boolean, nameOf: NameOf): ColumnsType<Receiv
       </div>
     ),
   },
-  { title: "Issued by", key: "issuedBy", sorter: byPerson((r) => r.issuedBy, nameOf), render: (_, r) => person(r.issuedBy) },
+  { title: "Issued by", key: "issuedBy", sorter: byPerson((r) => r.issuedBy, nameOf), render: (_, r) => person(r.issuedBy, r.issuedByName) },
   { title: "Payment terms", key: "terms", render: (_, r) => text(r.paymentTerms) },
   {
     title: "Last reminder",
@@ -313,7 +310,7 @@ function RowDetail({ r }: { r: ReceivableRow }) {
             <PersonName email={r.holidayCover} />
           </>
         )}{" "}
-        · Sales Owner: {r.salesOwner || "—"}
+        · Sales Owner: {r.salesOwner ? <PersonName email={r.salesOwner} /> : "—"}
       </div>
     </div>
   );
@@ -336,21 +333,20 @@ interface ReceivablesTableProps {
 
 export function ReceivablesTable({ rows, loading, emptyText, resetKey, visible, onOpen, selection }: ReceivablesTableProps) {
   const currencyShown = visible.includes("currency");
-  // People by the name the cells show them by (PersonName); until the users are read, one empty list (not a new one
-  // each render, which would make the columns anew every time) - by e-mail, as the cells are then.
-  const people = useUsers();
-  const users = people.loaded ? people.users : NO_USERS;
-  const columns = useMemo(
-    () => shownColumns(listColumns(currencyShown, (email) => userByEmail(email, users)?.displayName.trim() ?? ""), visible),
-    [currencyShown, visible, users],
-  );
+  // People by the name the cells show them by (PersonName), so the columns sort by it.
+  const nameOf = useNameOf();
+  const columns = useMemo(() => shownColumns(listColumns(currencyShown, nameOf), visible), [currencyShown, visible, nameOf]);
+  // Kept here, not in the table: it is drawn anew between the tabs (below) and would close them.
+  const [expanded, setExpanded] = useState<readonly Key[]>([]);
   return (
     <DataTable<ReceivableRow>
       // Drawn anew when the tick boxes come or go: the list fits its card, so antd stretches the columns to it, and it
       // measures the titles' widths once - they kept the widths of the list without the tick boxes (as it is while the
-      // invoices load) beside rows with them, out of line (mock test S21-079).
+      // invoices load) beside rows with them, out of line (mock test S21-079). Its sort and rows per page outlive that
+      // (rememberKey), and so do the rows opened.
       key={selection ? "with-ticks" : "without-ticks"}
       resizeKey="accounts-receivable:invoices"
+      rememberKey="accounts-receivable:invoices"
       className={LIST_CELL_CLASS}
       dataSource={rows}
       columns={columns}
@@ -359,7 +355,7 @@ export function ReceivablesTable({ rows, loading, emptyText, resetKey, visible, 
       scroll={{ x: "max-content" }}
       resetKey={resetKey}
       locale={{ emptyText }}
-      expandable={{ expandedRowRender: (r) => <RowDetail r={r} />, columnWidth: LIST_EXPAND_WIDTH }}
+      expandable={{ expandedRowRender: (r) => <RowDetail r={r} />, columnWidth: LIST_EXPAND_WIDTH, expandedRowKeys: expanded, onExpandedRowsChange: setExpanded }}
       rowSelection={
         selection
           ? {

@@ -202,8 +202,8 @@ describe("the Carrier card's title and the Container Details tab", () => {
 // Mock council S4-3, S4-4: an air job's (and air master job's) rows say air waybill, flight and airports.
 describe("an air job's release and its master job's rows", () => {
   it("names the House BoL release by the air waybill on air, and as before on sea and road", () => {
-    expect(houseReleaseWords("Air Freight")).toEqual({ label: "HAWB Release", button: "Release Air Waybill", document: "Air Waybill" });
-    expect(houseReleaseWords("Sea Freight")).toEqual({ label: "House BoL Release", button: "Release Bill of Lading", document: "Bill of Lading" });
+    expect(houseReleaseWords("Air Freight")).toEqual({ label: "HAWB Release", button: "Release Air Waybill", document: "Air Waybill", short: "House AWB" });
+    expect(houseReleaseWords("Sea Freight")).toEqual({ label: "House BoL Release", button: "Release Bill of Lading", document: "Bill of Lading", short: "House BoL" });
     expect(fieldsForMode([{ key: "houseBolRelease", label: "House BoL Release" }], "Air Freight", none)[0]!.label).toBe("HAWB Release");
   });
 

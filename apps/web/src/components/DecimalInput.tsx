@@ -6,6 +6,11 @@ import { decimalInputText } from "@/lib/money";
 
 export type DecimalInputProps = Omit<InputNumberProps<number>, "parser" | "decimalSeparator" | "stringMode"> & {
   ref?: Ref<GetRef<typeof InputNumber>>;
+  /**
+   * Keep a figure outside min and max as typed, for a form that refuses it in words. Without it the field
+   * changes the figure to the nearest limit when it is left.
+   */
+  keepOutOfRange?: boolean;
 };
 
 /**
@@ -15,7 +20,7 @@ export type DecimalInputProps = Omit<InputNumberProps<number>, "parser" | "decim
  * became 125 and then the field's maximum. What is typed stays as it is while the field is being
  * typed in; once left, the field shows the number with a decimal point, as the app writes figures.
  */
-export function DecimalInput({ min, max, ...rest }: DecimalInputProps) {
+export function DecimalInput({ min, max, keepOutOfRange, ...rest }: DecimalInputProps) {
   const parser = useCallback((text: string | undefined) => decimalInputText(text, min, max) as unknown as number, [min, max]);
-  return <InputNumber<number> {...rest} min={min} max={max} parser={parser} />;
+  return <InputNumber<number> {...rest} {...(keepOutOfRange ? {} : { min, max })} parser={parser} />;
 }

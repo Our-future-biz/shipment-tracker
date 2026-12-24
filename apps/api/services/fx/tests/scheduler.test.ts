@@ -45,7 +45,7 @@ describe("pullTick", () => {
     await pullTick(at("14:00")); // 16:00 Prague, still missing
     expect(mocks.syncNow).toHaveBeenCalledTimes(3);
     expect(mocks.raiseMissingFixing).toHaveBeenCalledTimes(1);
-    expect(mocks.raiseMissingFixing).toHaveBeenCalledWith("2026-10-14", expect.stringContaining("had not published"));
+    expect(mocks.raiseMissingFixing).toHaveBeenCalledWith("2026-10-14", "ČNB had not published a fixing for today (newest available: 13.10.2026)");
 
     await pullTick(at("14:05"));
     expect(mocks.syncNow).toHaveBeenCalledTimes(3);

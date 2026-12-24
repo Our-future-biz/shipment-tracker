@@ -5,19 +5,24 @@ import type { interfaces } from "@/lib/api/client";
 import { matchesGridFilters, type GridFilterColumn } from "@/components/gridFilters";
 import { DROPDOWN_OPTIONS } from "@/lib/columnConfig";
 import { formatDate } from "@/lib/date";
+import { isDeliveryDated } from "@/lib/deliveryDated";
 import { money } from "@/lib/money";
-import { statusLabel } from "@/lib/shipmentStatus";
 
 // The Invoicing queue's columns as data: which ones exist, which are shown in what order, and the
 // text each cell shows, which the "Filter by column" rows match against. No JSX here (queueColumns.tsx draws them).
 
 export type QueueRow = interfaces.BillingQueueItem;
 
-/** Which date a job is billed by: ETD for exports, ETA otherwise. */
-export const serviceDateKey = (r: QueueRow) =>
-  (r.tradeDirection ?? "").toLowerCase() === "export" ? ("estimatedDeparture" as const) : ("estimatedArrival" as const);
+/**
+ * Which date a job is billed by: the delivery of a Domestic or Road Department job once there is one,
+ * ETD for exports, ETA otherwise.
+ */
+export const serviceDateKey = (r: QueueRow) => {
+  if (r.actualDeliveryDate && isDeliveryDated(r)) return "actualDeliveryDate" as const;
+  return (r.tradeDirection ?? "").toLowerCase() === "export" ? ("estimatedDeparture" as const) : ("estimatedArrival" as const);
+};
 
-/** The date a job is billed by: ETD for exports, ETA otherwise. */
+/** The date a job is billed by, "" while it has none. */
 export const serviceDateOf = (r: QueueRow) => r[serviceDateKey(r)] ?? "";
 
 export const invoicingStatusOf = (r: QueueRow) => r.invoicingStatus || "Not Invoiced";
@@ -45,7 +50,7 @@ export const QUEUE_DEFAULT_COLUMNS: string[] = QUEUE_COLUMN_META.map((c) => c.ke
 export const isQueueColumn = (key: string) => QUEUE_COLUMN_META.some((c) => c.key === key);
 
 // Columns with a fixed set of values: a filter must equal the value, so "Invoiced" keeps no "Not Invoiced".
-const EXACT_KEYS = new Set(["tradeDirection", "status", "invoicingStatus"]);
+const EXACT_KEYS = new Set(["tradeDirection", "invoicingStatus"]);
 export const isExactQueueFilter = (key: string) => EXACT_KEYS.has(key);
 
 /** Known keys once each, in the order given, Internal Reference first; anything else gives just that column. */
@@ -55,6 +60,12 @@ export function normalizeQueueColumns(keys: unknown): string[] {
   const rest = Array.from(new Set(known)).filter((k) => k !== FIRST_QUEUE_COLUMN);
   return [FIRST_QUEUE_COLUMN, ...rest];
 }
+
+/** What the job's open invoices were issued for, as shown under their numbers: "12,500.00 CZK + 100.00 EUR". */
+export const invoicedAmounts = (r: QueueRow) => r.invoiced.map((i) => `${money(i.gross)} ${i.currency}`).join(" + ");
+
+/** Said in Lines Invoiced where the job waits to be billed and has nothing to bill. */
+export const NO_SELLING_LINES = "No selling lines";
 
 /** A cell's text as the queue shows it. */
 export function queueCellText(r: QueueRow, key: string, flagMissingLines: boolean): string {
@@ -69,21 +80,15 @@ export function queueCellText(r: QueueRow, key: string, flagMissingLines: boolea
       return formatDate(serviceDateOf(r));
     case "duzp":
       return formatDate(r.duzp);
-    case "status":
-      return statusLabel(r.shipmentStatus);
-    case "selling":
-      if (r.billingState === "none") return flagMissingLines ? "No selling lines" : "";
-      if (r.rowsToBill === 0) return "";
-      // cs-CZ groups digits with a non-breaking space; a typed "12 500" has a plain one
-      return `${money(r.amountToBill)} ${r.billingCurrency}`;
     case "invoices":
-      if (r.invoiceNumbers.length > 0) return r.invoiceNumbers.join(", ");
+      if (r.invoiceNumbers.length > 0) return [r.invoiceNumbers.join(", "), invoicedAmounts(r)].filter(Boolean).join(" ");
       if (r.rowsToBill > 0) return `${r.rowsToBill} line${r.rowsToBill !== 1 ? "s" : ""}`;
       return "";
     case "invoicedLines": {
       // The cell's own text, "credit owed" too (M3), so a filter on it finds the jobs owing one.
       const cell = linesInvoicedCell(r);
-      return cell ? [cell.count, cell.creditOwed ? "credit owed" : "", cell.notTicked].filter(Boolean).join(" ") : "";
+      if (!cell) return flagMissingLines ? NO_SELLING_LINES : "";
+      return [cell.count, cell.creditOwed ? "credit owed" : "", cell.notTicked].filter(Boolean).join(" ");
     }
     case "invoicingStatus":
       return invoicingStatusOf(r);

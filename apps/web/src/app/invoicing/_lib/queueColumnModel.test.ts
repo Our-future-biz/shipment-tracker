@@ -28,14 +28,12 @@ const row = (partial: Partial<interfaces.BillingQueueItem> = {}): QueueRow => ({
   tradeDirection: "Import",
   estimatedDeparture: null,
   estimatedArrival: null,
+  actualDeliveryDate: null,
   duzp: "2026-01-01",
   shipmentStatus: "Billing [IMP]",
   invoicingStatus: "Not Invoiced",
   billingState: "to_bill",
-  billingCurrency: "CZK",
-  amountToBill: 0,
   rowsToBill: 0,
-  missingCurrencies: [],
   invoiceNumbers: [],
   invoiced: [],
   sellingLines: 0,
@@ -140,20 +138,22 @@ describe("queueCellText", () => {
     expect(queueCellText(row({ tradeDirection: "Export" }), "serviceDate", false)).toBe("");
   });
 
-  it("shows the shipment status without its direction suffix", () => {
-    expect(queueCellText(row({ shipmentStatus: "Billing [IMP]" }), "status", false)).toBe("Billing");
+  it("shows the delivery of a Domestic or Road Department job once there is one", () => {
+    const road = { tradeDirection: "Domestic", estimatedArrival: "2026-04-10" };
+    expect(queueCellText(row({ ...road, actualDeliveryDate: "2026-04-12" }), "serviceDate", false)).toBe("12.04.2026");
+    expect(queueCellText(row(road), "serviceDate", false)).toBe("10.04.2026");
+    expect(queueCellText(row({ tradeDirection: "Import", estimatedArrival: "2026-04-10", actualDeliveryDate: "2026-04-12" }), "serviceDate", false)).toBe("10.04.2026");
   });
 
-  it("writes the amount to bill as figures are written, so a typed amount matches", () => {
-    const r = row({ amountToBill: 12500, rowsToBill: 2 });
-    expect(queueCellText(r, "selling", false)).not.toMatch(/[  ]/);
-    expect(matchesGridFilters(r, [{ key: "selling", value: "12,500" }], (x, k) => queueCellText(x, k, false))).toBe(true);
-    expect(queueCellText(row({ amountToBill: 0, rowsToBill: 0 }), "selling", false)).toBe("");
+  it("finds an invoice by the amount under its number", () => {
+    const r = row({ invoiceNumbers: ["INV1"], invoiced: [{ currency: "CZK", gross: 12500 }] });
+    expect(queueCellText(r, "invoices", false)).toBe("INV1 12,500.00 CZK");
+    expect(matchesGridFilters(r, [{ key: "invoices", value: "12,500" }], (x, k) => queueCellText(x, k, false))).toBe(true);
   });
 
   it("says No selling lines only where missing lines are flagged", () => {
-    expect(queueCellText(row({ billingState: "none" }), "selling", true)).toBe("No selling lines");
-    expect(queueCellText(row({ billingState: "none" }), "selling", false)).toBe("");
+    expect(queueCellText(row({ billingState: "none" }), "invoicedLines", true)).toBe("No selling lines");
+    expect(queueCellText(row({ billingState: "none" }), "invoicedLines", false)).toBe("");
   });
 
   it("lists invoice numbers, else the lines to bill", () => {

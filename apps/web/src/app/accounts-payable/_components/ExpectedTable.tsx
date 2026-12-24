@@ -8,14 +8,25 @@ import { Pill } from "@/components/Pill";
 import { formatDate } from "@/lib/date";
 import { chargeLabel } from "@/lib/chargeCodes";
 import { formatAmount } from "@/lib/money";
+import { statusLabel } from "@/lib/shipmentStatus";
 import { EMPTY, LINK, REF } from "@/styles/ui";
-import type { PayableExpected } from "../_lib/payables";
+import { expectedHref, expectedMarks, type PayableExpected } from "../_lib/payables";
 import { shownColumns } from "@/lib/tableModel";
 
 // The Expected tab: estimated costs no invoice has come for yet, one row per cost line (there is no invoice to
 // group them by) - the month-end accrual list. Not a status of an invoice (D3).
 
 const text = (v: string) => (v ? v : <span className={EMPTY}>—</span>);
+
+function JobLink({ e }: { e: PayableExpected }) {
+  const href = expectedHref(e);
+  if (!href) return <span className={REF}>{e.jobNumber || "—"}</span>;
+  return (
+    <Link href={href} className={`${REF} font-semibold ${LINK}`}>
+      {e.jobNumber || (e.masterJobId ? "Master job" : "Job")}
+    </Link>
+  );
+}
 
 const columns: ColumnsType<PayableExpected> = [
   {
@@ -24,16 +35,14 @@ const columns: ColumnsType<PayableExpected> = [
     sorter: (a, b) => a.jobNumber.localeCompare(b.jobNumber),
     render: (_, e) => (
       <span className="whitespace-nowrap">
-        <Link href={`/shipments/${encodeURIComponent(e.shipmentId)}?tab=costs`} className={`${REF} font-semibold ${LINK}`}>
-          {e.jobNumber || "Job"}
-        </Link>
-        {e.jobBilled && (
-          <Tooltip title="The job is invoiced to the customer already, and this cost is still expected">
-            <Pill tone="amber" className="ml-1.5">
-              Job billed
+        <JobLink e={e} />
+        {expectedMarks(e).map((m) => (
+          <Tooltip key={m.key} title={m.tip}>
+            <Pill tone={m.tone} className="ml-1.5">
+              {m.label}
             </Pill>
           </Tooltip>
-        )}
+        ))}
       </span>
     ),
   },
@@ -72,7 +81,7 @@ const columns: ColumnsType<PayableExpected> = [
     sorter: (a, b) => a.estimate - b.estimate,
     render: (_, e) => <span className="tabular-nums whitespace-nowrap font-semibold text-slate-900">{formatAmount(e.estimate, e.currency)}</span>,
   },
-  { title: "Job status", key: "status", render: (_, e) => text(e.jobStatus) },
+  { title: "Job status", key: "status", render: (_, e) => text(statusLabel(e.jobStatus)) },
   { title: "Created", key: "created", sorter: (a, b) => a.createdOn.localeCompare(b.createdOn), render: (_, e) => <span className="tabular-nums whitespace-nowrap">{formatDate(e.createdOn)}</span> },
 ];
 

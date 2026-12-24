@@ -16,7 +16,7 @@ import { useFxAlerts, useInvalidateFx } from "@/hooks/useFx";
 import { NoticeSeverityTag } from "@/app/dashboard/_components/NoticeSeverityTag";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessDateTime, formatDate } from "@/lib/date";
-import { formatAmount } from "@/lib/money";
+import { fmtMoney, formatAmount } from "@/lib/money";
 import { quoteChatHref } from "@/app/sales/_lib/quoteHref";
 import { salesManagersHref } from "@/app/sales/_lib/tabs";
 import { useWarehouseInquiryAnswers, type WarehouseInquiryItem } from "@/hooks/useWarehouseInquiries";
@@ -126,13 +126,15 @@ const marginAnswerText = (a: MarginInquiryItem) =>
     ? `${a.decision === "counter" ? "Down to " : ""}${czkText(a.approvedMarginCzk)}${a.comment ? ` — ${a.comment}` : ""}`
     : a.comment;
 // A shipment's request to sell below the cost, waiting for a manager, and the answer to whoever asked.
-const sellingMoney = (amount: string, currency: string) => `${Number(amount).toFixed(2)} ${currency}`;
+const sellingMoney = (amount: string, currency: string) => fmtMoney(Number(amount), currency, true);
 const sellingWaitingTitle = (r: SellingAmountRequest) => `${r.kind === "remove" ? "Selling row to delete" : "Selling below cost"} waiting · ${r.jobNumber}`;
 const sellingWaitingText = (r: SellingAmountRequest) =>
   `${r.requestedByName || "A colleague"} ${r.kind === "remove" ? "asks to delete it" : `asks ${sellingMoney(r.requestedAmount, r.currency)}`}, the cost is ${sellingMoney(r.costAmount, r.currency)} — ${r.reason}`;
-const sellingAnswerTitle = (r: SellingAmountRequest) => `${r.kind === "remove" ? "Deleting the selling row" : "Selling amount"} ${r.status === "approved" ? "approved" : "rejected"} · ${r.jobNumber}`;
+// A request somebody else's change ended is no longer needed: nobody rejected it, and its comment says what changed.
+const sellingAnswerWord = (r: SellingAmountRequest) => (r.status === "approved" ? "approved" : r.status === "withdrawn" ? "no longer needed" : "rejected");
+const sellingAnswerTitle = (r: SellingAmountRequest) => `${r.kind === "remove" ? "Deleting the selling row" : "Selling amount"} ${sellingAnswerWord(r)} · ${r.jobNumber}`;
 const sellingAnswerText = (r: SellingAmountRequest) =>
-  r.kind === "remove"
+  r.status === "withdrawn" ? r.comment : r.kind === "remove"
     ? r.comment || (r.status === "approved" ? "The row is off the shipment's selling" : "")
     : r.status === "approved"
       ? `${sellingMoney(r.requestedAmount, r.currency)}${r.comment ? ` — ${r.comment}` : ""}`
@@ -174,7 +176,8 @@ const changeAnswerText = (r: InvoiceChangeRequestItem) =>
 const handoversTitle = (n: number) => `${n} warehouse hand-over${n === 1 ? "" : "s"} failed`;
 const payablesWaitingTitle = (n: number) => `${n} supplier invoice${n === 1 ? "" : "s"} to approve`;
 const payableBookedTitle = (b: PayableNotice) => `${b.supplier || "A supplier"} invoice ${b.invoiceNumber || "(no number)"} booked on ${b.jobs.join(", ") || "a job"}`;
-const payableBookedText = (b: PayableNotice) => b.amounts.map((a) => formatAmount(a.amount, a.currency)).join(" + ");
+// What the supplier is owed, as Accounts Payable shows it: with VAT once the invoice's total is known.
+const payableBookedText = (b: PayableNotice) => b.amounts.map((a) => `${formatAmount(a.amount, a.currency)} ${a.withVat ? "with VAT" : "without VAT"}`).join(" + ");
 const payableBookedFlags = (b: PayableNotice) => [b.aboveEstimate && "above estimate", b.jobBilled && "job already invoiced"].filter((f): f is string => !!f);
 // Accounts Receivable (Council Outlay 10, D18): a customer invoice of the user's jobs or customers on its first overdue
 // day, then at 14 and 30 days, and a late one paid - each until it is opened.
@@ -358,7 +361,7 @@ export function NotificationBell() {
   const listed = viewNotices.filter((a) => matchesAll(query, a.title, a.body, a.authorName, a.target));
   const mentions = viewMentions.filter((m) => matchesAll(query, m.authorName, m.message, m.ref));
   const answersShown = viewAnswers.filter((a) => matchesAll(query, answerTitle(a), answerText(a), a.quoteNumber, a.inquiry.decidedByName));
-  const fxShown = fxAlerts.filter((a) => matchesAll(query, "ČNB exchange rates missing", a.reason, a.fixingDate));
+  const fxShown = fxAlerts.filter((a) => matchesAll(query, "ČNB exchange rates missing", a.reason, a.fixingDate, formatDate(a.fixingDate)));
   // A waiting question stays until someone answers it, whatever the view.
   const marginWaitingShown = marginWaiting.filter((r) => matchesAll(query, waitingTitle(r), waitingText(r)));
   const sellingWaitingShown = sellingWaiting.filter((r) => matchesAll(query, sellingWaitingTitle(r), sellingWaitingText(r)));
@@ -803,7 +806,7 @@ export function NotificationBell() {
       {sellingAnswersShown.map((a) => (
         <button key={`sa:${a.id}`} type="button" onClick={() => openSellingAnswer(a)} className={rowClass}>
           <span className="flex items-center gap-2">
-            {!a.answerSeenAt && <span role="img" aria-label="Unread" className={`shrink-0 w-2 h-2 rounded-full ${a.status === "approved" ? "bg-emerald-500" : "bg-red-500"}`} />}
+            {!a.answerSeenAt && <span role="img" aria-label="Unread" className={`shrink-0 w-2 h-2 rounded-full ${a.status === "approved" ? "bg-emerald-500" : a.status === "withdrawn" ? "bg-slate-400" : "bg-red-500"}`} />}
             <span className={`min-w-0 flex-1 text-[13px] truncate ${a.answerSeenAt ? "font-medium text-slate-500" : "font-semibold text-slate-900"}`}>{sellingAnswerTitle(a)}</span>
           </span>
           <span className="text-[12px] text-slate-700 line-clamp-2">{sellingAnswerText(a)}</span>

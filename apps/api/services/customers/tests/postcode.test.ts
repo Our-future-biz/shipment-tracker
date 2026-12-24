@@ -25,5 +25,7 @@ describe("normalisePostcode", () => {
 describe("normaliseCountry", () => {
   it("upper-cases and trims the ISO code", () => {
     expect(normaliseCountry(" cz ")).toBe("CZ");
+    // Greece as its VAT numbers write it.
+    expect(normaliseCountry("el")).toBe("GR");
   });
 });

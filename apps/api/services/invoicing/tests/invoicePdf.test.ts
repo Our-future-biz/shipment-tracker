@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { PDFParse } from "pdf-parse";
 import { czDate, czIbanFromAccount, docMoney, docQty, docRate, renderInvoicePdf, spdPayment, variableSymbol, yourReference, type InvoiceForPdf } from "../lib/invoicePdf";
-import { loadPdfFonts } from "../lib/pdfFonts";
+import { loadPdfFonts, unprintable } from "../lib/pdfFonts";
 
 async function textOf(bytes: Uint8Array): Promise<string> {
   const parser = new PDFParse({ data: bytes });
@@ -88,6 +88,10 @@ describe("formatting", () => {
     expect(docMoney("0")).toBe("0.00");
     expect(docMoney("-0.001")).toBe("0.00");
     expect(docRate("25.123400")).toBe("25.123");
+    // A currency worth less than a crown keeps the digits its CZK amounts were counted with.
+    expect(docRate("0.141350")).toBe("0.14135");
+    expect(docRate("0.064100")).toBe("0.0641");
+    expect(docRate("0.500000")).toBe("0.500");
     expect(czDate("2026-10-03")).toBe("03.10.2026");
   });
 
@@ -318,8 +322,53 @@ describe("renderInvoicePdf", () => {
     expect(squash(await textOf(b))).toBe(text);
   });
 
+  it("is no tax document, with no tax point date, of a company that pays no VAT", async () => {
+    const fonts = await loadPdfFonts();
+    const supplier = { ...base.supplier, vatPayer: false, dic: "" };
+    const text = squash(await textOf(await renderInvoicePdf({ ...base, supplier }, fonts)));
+    expect(text).toContain("FAKTURA");
+    expect(text).not.toContain(squash("DAŇOVÝ DOKLAD"));
+    expect(text).not.toContain(squash("DUZP / Tax point date"));
+    const credit = squash(await textOf(await renderInvoicePdf({ ...creditNote, supplier }, fonts)));
+    expect(credit).toContain("DOBROPIS");
+    expect(credit).not.toContain(squash("DAŇOVÝ DOKLAD"));
+  });
+
+  it("marks a cancelled invoice on every page and asks for no payment", async () => {
+    const fonts = await loadPdfFonts();
+    const text = squash(await textOf(await renderInvoicePdf({ ...base, cancelled: true }, fonts)));
+    expect(text).toContain(squash("ZRUŠENO / CANCELLED"));
+    expect(text).not.toContain(squash("QR Platba"));
+    expect(text).not.toContain(squash("K ÚHRADĚ"));
+    expect(squash(await textOf(await renderInvoicePdf(base, fonts)))).toContain(squash("QR Platba"));
+  });
+
+  it("prints the whole footer note, however long", async () => {
+    const footerNote = `${"Zapsáno u rejstříkového soudu, platby prosíme jen na uvedený účet. ".repeat(12)}KONEC`;
+    const text = squash(await textOf(await renderInvoicePdf({ ...base, supplier: { ...base.supplier, footerNote } }, await loadPdfFonts())));
+    expect(text).toContain("KONEC");
+    const lines = Array.from({ length: 60 }, (_, i) => `řádek${i}`).join("\n");
+    expect(squash(await textOf(await renderInvoicePdf({ ...base, supplier: { ...base.supplier, footerNote: lines } }, await loadPdfFonts())))).toContain("řádek59");
+  });
+
+  it("prints the largest amounts whole, and a buffer below the ČNB rate with its minus", async () => {
+    const big = "999999999999.99";
+    const vatSummary = [{ vatCode: "S21" as const, vatRate: 21, base: Number(big), vat: Number(big), baseCzk: Number(big), vatCzk: Number(big) }];
+    const lines = [{ ...base.lines[0]!, unitPrice: big, net: big, unitCurrency: "USD" }];
+    const text = squash(await textOf(await renderInvoicePdf({ ...base, net: big, gross: big, netCzk: big, grossCzk: big, vatSummary, lines, fxFixingDate: "2026-10-13", roePct: "98.500" }, await loadPdfFonts())));
+    expect(text).toContain("999999999999.99EUR");
+    expect(text).toContain(squash("k DUZP − 1.5 %"));
+  });
+
   it("survives a broken logo", async () => {
     const bytes = await renderInvoicePdf({ ...base, supplier: { ...base.supplier, logoData: "data:image/png;base64,AAAA" } }, await loadPdfFonts());
     expect(bytes.length).toBeGreaterThan(1000);
+  });
+});
+
+describe("unprintable", () => {
+  it("gives the characters the PDF's font has no picture for, each once", async () => {
+    expect(await unprintable(["Příliš žluťoučký kůň €", "Łódź → Αθήνα Москва"])).toBe("");
+    expect(await unprintable(["東京 東", "ok"])).toBe("東京");
   });
 });

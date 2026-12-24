@@ -2,6 +2,8 @@
 // Rates are CZK per `amount` units; the fixing a row belongs to is its `validFor`,
 // which is the date to store it under — never the date that was asked for.
 
+import { isIsoDate } from "./dates";
+
 const BASE = "https://api.cnb.cz/cnbapi";
 const TIMEOUT_MS = 10_000;
 
@@ -21,18 +23,33 @@ interface CnbApiRate {
   rate?: unknown;
 }
 
+/** How many of the rows that could not be read an error names. */
+const NAMED_ROWS = 3;
+
+/**
+ * The rows of a ČNB answer. One that cannot be read fails the whole answer: skipped, a changed format
+ * would pass for "nothing new", and a currency whose row is garbled for one ČNB stopped publishing.
+ */
 export function parseRates(body: unknown): CnbRow[] {
   const list = (body as { rates?: unknown } | null)?.rates;
   if (!Array.isArray(list)) throw new Error("Unexpected ČNB response: no rates list");
   const rows: CnbRow[] = [];
-  for (const r of list as CnbApiRate[]) {
-    const validDate = typeof r.validFor === "string" ? r.validFor : "";
-    const currency = typeof r.currencyCode === "string" ? r.currencyCode.toUpperCase() : "";
-    const amount = Number(r.amount);
-    const rate = Number(r.rate);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(validDate) || !/^[A-Z]{3}$/.test(currency)) continue;
-    if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(rate) || rate <= 0) continue;
-    rows.push({ validDate, currency, amount, rate, fixingNo: Number.isInteger(r.order) ? (r.order as number) : null });
+  const unread: string[] = [];
+  for (const r of list as (CnbApiRate | null)[]) {
+    const validDate = typeof r?.validFor === "string" ? r.validFor : "";
+    const currency = typeof r?.currencyCode === "string" ? r.currencyCode.toUpperCase() : "";
+    const amount = Number(r?.amount);
+    const rate = Number(r?.rate);
+    const readable = isIsoDate(validDate) && /^[A-Z]{3}$/.test(currency) && Number.isFinite(amount) && amount > 0 && Number.isFinite(rate) && rate > 0;
+    if (!readable) {
+      unread.push(/^[A-Z]{3}$/.test(currency) ? currency : "?");
+      continue;
+    }
+    rows.push({ validDate, currency, amount, rate, fixingNo: Number.isInteger(r?.order) ? (r!.order as number) : null });
+  }
+  if (unread.length) {
+    const named = [...new Set(unread)].slice(0, NAMED_ROWS).join(", ");
+    throw new Error(`Unexpected ČNB response: ${unread.length} of ${list.length} rows could not be read (${named})`);
   }
   return rows;
 }

@@ -16,6 +16,8 @@ const supplier = vi.hoisted(() => ({
   expectedLinesOfShipments: vi.fn(),
   costLinesOf: vi.fn(),
   liveIds: vi.fn(),
+  successorsOf: vi.fn(),
+  earlierNumbers: vi.fn(),
   // What Accounts Payable's page runs and this read must not: gathering invoices from the lines.
   sync: vi.fn(),
   list: vi.fn(),
@@ -64,6 +66,8 @@ beforeEach(() => {
   supplier.listOfShipments.mockResolvedValue([header()]);
   supplier.costLinesOf.mockResolvedValue([buy({ id: "b1", realAmount: "1500", supplierInvoiceId: INV })]);
   supplier.expectedLinesOfShipments.mockResolvedValue([buy({ id: "b2", shipmentId: B, estAmount: "600" })]);
+  supplier.successorsOf.mockResolvedValue(new Map());
+  supplier.earlierNumbers.mockResolvedValue(new Map());
   supplier.liveIds.mockImplementation(async (_c: string, ids: string[]) => new Set(ids));
   clients.jobRatesRead.mockResolvedValue({ jobs: [rates(A)], notFixed: [], unreadable: [] });
   clients.costClaims.mockResolvedValue({ claims: [] });
@@ -119,9 +123,9 @@ describe("the Money tab's facts of many jobs", () => {
   });
 
   it("asks the rates of the jobs with an amount in another currency only, with their dates, whether they are invoiced, and the currencies in use", async () => {
-    await service.forJobs(COMPANY, [A, B, C], [dates(A, { actualArrival: "2026-11-12" }), dates(B)]);
+    await service.forJobs(COMPANY, [A, B, C], [dates(A, { actualArrival: "2026-11-12", department: "Road Department", plannedDeliveryDate: "2026-11-22", actualDeliveryDate: "2026-11-23" }), dates(B)]);
     expect(clients.jobRatesRead).toHaveBeenCalledWith({
-      jobs: [{ shipmentId: A, dates: { tradeDirection: "Import", estimatedArrival: "2026-11-20", estimatedDeparture: "2026-10-30", actualArrival: "2026-11-12", actualDeparture: null }, invoiced: true }],
+      jobs: [{ shipmentId: A, dates: { tradeDirection: "Import", estimatedArrival: "2026-11-20", estimatedDeparture: "2026-10-30", actualArrival: "2026-11-12", actualDeparture: null, department: "Road Department", plannedDeliveryDate: "2026-11-22", actualDeliveryDate: "2026-11-23" }, invoiced: true }],
       currencies: ["EUR"],
     });
   });
@@ -240,6 +244,18 @@ describe("the Money tab's facts of many jobs", () => {
     const out = await service.forJobs(COMPANY, [A], [dates(A)]);
     expect(supplier.liveIds).toHaveBeenCalledWith(COMPANY, [GONE]);
     expect(out.jobs[0]!.supplierInvoices!.claimed).toBe(1);
+  });
+
+  it("counts a claim that names the number the invoice had before, and one tied to a record merged into it (fault 154)", async () => {
+    const GONE = "5d0c7a1e-3b2f-4e6d-9a8c-1f2e3d4c5b6f";
+    clients.costClaims.mockResolvedValue({ claims: [{ id: "c1", shipmentId: A, supplierInvoiceId: null, invoiceNumber: "FV-0", status: "open" }] });
+    expect((await service.forJobs(COMPANY, [A], [dates(A)])).jobs[0]!.supplierInvoices!.claimed).toBe(0);
+    supplier.earlierNumbers.mockResolvedValue(new Map([[INV, [{ number: "FV-0", until: "2099-01-01T00:00:00.000Z" }]]]));
+    expect((await service.forJobs(COMPANY, [A], [dates(A)])).jobs[0]!.supplierInvoices!.claimed).toBe(1);
+    clients.costClaims.mockResolvedValue({ claims: [{ id: "c1", shipmentId: A, supplierInvoiceId: GONE, invoiceNumber: "", status: "open" }] });
+    supplier.liveIds.mockImplementation(async (_c: string, ids: string[]) => new Set(ids.filter((id) => id !== GONE)));
+    supplier.successorsOf.mockResolvedValue(new Map([[GONE, INV]]));
+    expect((await service.forJobs(COMPANY, [A], [dates(A)])).jobs[0]!.supplierInvoices!.claimed).toBe(1);
   });
 
   it("says not known for an approved invoice's overdue when the suppliers' payment days could not be read", async () => {

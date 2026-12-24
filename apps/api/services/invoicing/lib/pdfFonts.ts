@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import fontkit from "@pdf-lib/fontkit";
 import type { PdfFonts } from "./invoicePdf";
 
 /**
@@ -20,4 +21,24 @@ export function loadPdfFonts(): Promise<PdfFonts> {
       });
   }
   return cached;
+}
+
+interface Glyphs {
+  hasGlyphForCodePoint(codePoint: number): boolean;
+}
+let glyphs: Promise<Glyphs> | null = null;
+
+/** The characters of these texts the font has no picture for (Chinese, Japanese, emoji...), each once; "" when it has them all. */
+export async function unprintable(texts: readonly string[]): Promise<string> {
+  if (!glyphs) {
+    glyphs = loadPdfFonts()
+      .then((f) => fontkit.create(f.regular) as unknown as Glyphs)
+      .catch((err) => {
+        glyphs = null;
+        throw err;
+      });
+  }
+  const font = await glyphs;
+  const chars = new Set([...texts.join("")].filter((c) => !/\s/.test(c)));
+  return [...chars].filter((c) => !font.hasGlyphForCodePoint(c.codePointAt(0)!)).join("");
 }

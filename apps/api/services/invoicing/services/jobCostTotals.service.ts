@@ -74,6 +74,10 @@ class JobCostTotalsService {
             estimatedDeparture: j.estimatedDeparture,
             actualArrival: j.actualArrival,
             actualDeparture: j.actualDeparture,
+            // A Domestic or Road Department job is dated by its delivery (fault 252).
+            department: j.department,
+            plannedDeliveryDate: j.plannedDeliveryDate,
+            actualDeliveryDate: j.actualDeliveryDate,
           },
           invoiced: billed.has(j.shipmentId),
         })),

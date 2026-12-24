@@ -39,10 +39,13 @@ export function useInvoiceQueue(view: BillingQueueView, search: string) {
     rows: query.data?.queue ?? ([] as interfaces.BillingQueueItem[]),
     counts: query.data?.counts,
     truncated: query.data?.truncated ?? false,
+    // The check of invoiced jobs: how many older ones it did not look at.
+    notChecked: query.data?.notChecked ?? 0,
     // To bill / All went without the jobs with a charge added after their invoice (mock council S5-2).
     lateChargesNotRead: query.data?.lateChargesNotRead ?? false,
     hasData: query.data !== undefined,
     isFetching: query.isFetching,
     isError: query.isError,
+    refetch: () => void query.refetch(),
   };
 }

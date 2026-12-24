@@ -43,6 +43,13 @@ describe("toDecimal", () => {
 });
 
 describe("write changes", () => {
+  it("refuse a text far too long, in characters (fault 305)", () => {
+    expect(sellingChanges({ description: "ž".repeat(1000) }).description).toHaveLength(1000);
+    expect(() => sellingChanges({ description: "x".repeat(1001) })).toThrow("Description is too long (at most 1000 characters)");
+    expect(() => sellingChanges({ category: "x".repeat(201) })).toThrow(/Category is too long/);
+    expect(() => buyingChanges({ description: "x".repeat(1001) })).toThrow(/Description is too long/);
+  });
+
   it("leave out fields that weren't sent, so they don't overwrite stored values", () => {
     expect(definedOnly({ a: 1, b: undefined })).toEqual({ a: 1 });
     expect(buyingChanges({ vendor: "Maersk" })).toEqual({ vendor: "Maersk" });

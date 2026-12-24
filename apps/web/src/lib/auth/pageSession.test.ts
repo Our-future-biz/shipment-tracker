@@ -63,6 +63,22 @@ describe("the session a page works in", () => {
     expect(localStorage.getItem("auth_token")).toBe("token-of-bob");
   });
 
+  it("knows a page another user signed in over, from the same user's new sign-in and a sign-out", async () => {
+    const jwt = (sub: string, n = 1) => `h.${btoa(JSON.stringify({ sub, n })).replace(/=+$/, "")}.s`;
+    const page = await loadPage();
+    page.startSession(jwt("ann"));
+    expect(page.pageTakenByAnotherUser()).toBe(false);
+    localStorage.setItem("auth_token", jwt("ann", 2));
+    expect(page.pageTakenByAnotherUser()).toBe(false);
+    localStorage.setItem("auth_token", jwt("bob"));
+    expect(page.pageTakenByAnotherUser()).toBe(true);
+    // Its session ended by a 401 before Bob signed in: still Ann's page.
+    page.dropSessionToken({ pageStays: true });
+    expect(page.pageTakenByAnotherUser()).toBe(true);
+    localStorage.removeItem("auth_token");
+    expect(page.pageTakenByAnotherUser()).toBe(false);
+  });
+
   describe("the check of a stored session", () => {
     it("ends it only when the server refuses the token", async () => {
       const page = await loadPage();
@@ -74,6 +90,13 @@ describe("the session a page works in", () => {
       const page = await loadPage();
       expect(page.sessionCheckOutcome(null)).toBe("unreachable");
       for (const status of [500, 502, 503, 504, 404]) expect(page.sessionCheckOutcome(status)).toBe("unreachable");
+    });
+
+    it("is made again as the user's own company when the one chosen to work as is refused", async () => {
+      const page = await loadPage();
+      expect(page.actingCompanyRefused(400, "company-gone")).toBe(true);
+      expect(page.actingCompanyRefused(400, null)).toBe(false);
+      for (const status of [200, 401, 503]) expect(page.actingCompanyRefused(status, "company-a")).toBe(false);
     });
   });
 

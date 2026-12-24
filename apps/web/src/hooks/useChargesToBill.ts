@@ -18,8 +18,8 @@ export type ChargeKey = controllers.ChargeKey;
 export type SetAsideHow = "billed" | "not_chargeable";
 export const SET_ASIDE_HOWS: readonly SetAsideHow[] = ["billed", "not_chargeable"];
 export const isSetAsideHow = (v: unknown): v is SetAsideHow => SET_ASIDE_HOWS.includes(v as SetAsideHow);
-/** "Add to Selling": `unitPriceCzk` for a charge the app has no tariff for; `allDays` bills the days set aside before too. */
-export type ChargeAcceptRequest = { movementId: string; key: ChargeKey; unitPriceCzk?: number; allDays?: boolean };
+/** "Add to Selling": `unitPriceCzk` for a charge the app has no tariff for; `allDays` bills the days set aside before too; `moreDays` the days since the invoice. */
+export type ChargeAcceptRequest = { movementId: string; key: ChargeKey; unitPriceCzk?: number; allDays?: boolean; moreDays?: boolean };
 /** Set aside (`how` and `reason`), or proposed again (`again`). */
 export type ChargeDismissRequest = { movementId: string; key: ChargeKey; how?: SetAsideHow; reason?: string; again?: boolean };
 
@@ -104,8 +104,10 @@ export function chargesSummary(positions: readonly PositionCharges[]): string {
   const change = withdrawn ? `${withdrawn} to change on Costs Breakdown` : "";
   const open = toAcceptCount(positions);
   const live = positions.flatMap((p) => p.charges).filter((c) => !c.withdrawn);
-  const state = open > 0 ? `${open} to add` : !live.length ? "" : live.every((c) => c.accepted) ? "all on the job’s Selling" : "nothing left to add";
-  return [state, change].filter(Boolean).join(" · ");
+  const grown = live.filter((c) => (c.moreDaysToAdd ?? 0) > 0).length;
+  const more = grown ? `${grown} grew since the invoice` : "";
+  const state = open > 0 ? `${open} to add` : !live.length ? "" : live.every((c) => c.accepted) ? (grown ? "" : "all on the job’s Selling") : "nothing left to add";
+  return [state, more, change].filter(Boolean).join(" · ");
 }
 
 /**

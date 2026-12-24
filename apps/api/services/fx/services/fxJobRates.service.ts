@@ -6,7 +6,7 @@ import { jobRateRepository } from "../repositories/jobRate.repository";
 import type { JobRateRecord, LockedRates } from "../schemas/jobRate.schema";
 import { expectedLatestFixing, pragueToday } from "../lib/dates";
 import { ratesForDate } from "../lib/rates";
-import { directionOf, planJobRates, type JobDates } from "../lib/jobRates";
+import { directionOf, planJobRates, taxDatesOf, type JobDates } from "../lib/jobRates";
 import type { JobRates } from "../interfaces/interfaces";
 
 /**
@@ -64,23 +64,21 @@ interface JobFacts {
 // The rates a job is valued at, from what was read of it; locks the job when its ATA/ATD calls for it.
 async function jobRatesOf(companyId: string, job: JobFacts, finalOn: (date: string) => Promise<DateRates>, today: string): Promise<JobRates> {
   const { shipmentId, shipment, lock, invoiced } = job;
-  const { direction, assumed } = directionOf(shipment.tradeDirection ?? "");
-  const actual = direction === "export" ? shipment.actualDeparture : shipment.actualArrival;
+  const dates: JobDates = {
+    tradeDirection: shipment.tradeDirection ?? "",
+    estimatedArrival: shipment.estimatedArrival,
+    estimatedDeparture: shipment.estimatedDeparture,
+    actualArrival: shipment.actualArrival,
+    actualDeparture: shipment.actualDeparture,
+    department: shipment.department,
+    plannedDeliveryDate: shipment.plannedDeliveryDate,
+    actualDeliveryDate: shipment.actualDeliveryDate,
+  };
+  const { direction, assumed } = directionOf(dates.tradeDirection, dates.department);
+  const { actual } = taxDatesOf(dates);
   const actualFinal = actual && actual <= today ? (await finalOn(actual)).final : false;
 
-  const plan = planJobRates(
-    {
-      tradeDirection: shipment.tradeDirection ?? "",
-      estimatedArrival: shipment.estimatedArrival,
-      estimatedDeparture: shipment.estimatedDeparture,
-      actualArrival: shipment.actualArrival,
-      actualDeparture: shipment.actualDeparture,
-    },
-    today,
-    lock,
-    invoiced,
-    () => actualFinal,
-  );
+  const plan = planJobRates(dates, today, lock, invoiced, () => actualFinal);
 
   const base = { shipmentId, direction, directionAssumed: assumed, ratesMissing: false };
   if (plan.action === "use_lock") {

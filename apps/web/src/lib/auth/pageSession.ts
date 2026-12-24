@@ -101,6 +101,14 @@ export function sessionCheckOutcome(status: number | null): SessionCheck {
   return status !== null && status >= 200 && status < 300 ? "valid" : "unreachable";
 }
 
+/**
+ * Whether the check was refused for the company the page works as: the server answers 400 to every request
+ * naming a company that does not exist, so with none named the same session is checked again.
+ */
+export function actingCompanyRefused(status: number, chosen: string | null): boolean {
+  return status === 400 && chosen !== null;
+}
+
 /** A session: the token and the company to work as (null: the user's own). */
 export interface SessionCopy {
   token: string | null;
@@ -153,6 +161,13 @@ export function pageSessionChanged(): boolean {
     { token, company },
     { companyStoredHere: actingCompanyStoredHere(), tokenShared },
   );
+}
+
+/** Whether the session stored now is another user's than this page's: its address is not theirs to be loaded with. */
+export function pageTakenByAnotherUser(): boolean {
+  const mine = tokenUser(sessionToken()) ?? endedUser;
+  const now = tokenUser(readStorage(KEY));
+  return mine !== null && now !== null && mine !== now;
 }
 
 // Whoever shows that the session changed and loads the page again (components/SessionChangedNotice).

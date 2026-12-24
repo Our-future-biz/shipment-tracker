@@ -17,6 +17,11 @@ interface UserLookupRequest {
    * company. Nobody else.
    */
   orSuperadmin?: boolean;
+  /**
+   * With orSuperadmin, for the names on a record of who did something: users of the caller's company who
+   * were deactivated since are named too. Never for who may do something now.
+   */
+  withDeactivated?: boolean;
 }
 
 interface UserLookupResponse {
@@ -27,9 +32,9 @@ interface UserLookupResponse {
 // services resolve the users on their records without loading the whole company.
 export const userLookup = api(
   { expose: false, auth: true, method: "POST", path: "/auth/internal/users/lookup" },
-  async ({ ids, selfInOwnCompany, orSuperadmin }: UserLookupRequest): Promise<UserLookupResponse> => {
+  async ({ ids, selfInOwnCompany, orSuperadmin, withDeactivated }: UserLookupRequest): Promise<UserLookupResponse> => {
     const caller = getAuthData()!;
-    if (orSuperadmin) return { users: await authService.actorRefs(caller.companyID, ids) };
+    if (orSuperadmin) return { users: await authService.actorRefs(caller.companyID, ids, withDeactivated) };
     return { users: selfInOwnCompany ? await authService.userRefsWithSelf(caller, ids) : await authService.userRefs(caller.companyID, ids) };
   },
 );

@@ -19,7 +19,18 @@ const repo = vi.hoisted(() => ({
   outgoingSince: vi.fn(),
   takenBack: vi.fn(),
   takenBackKinds: vi.fn(),
+  paymentsBetween: vi.fn(),
+  confirmedWithRest: vi.fn(),
+  byKeys: vi.fn(),
+  accountRead: vi.fn(),
+  leaningOn: vi.fn(),
+  holding: vi.fn(),
+  returnsBetween: vi.fn(),
+  remove: vi.fn(),
+  reopen: vi.fn(),
 }));
+const profile = vi.hoisted(() => ({ getByCompany: vi.fn() }));
+vi.mock("../../repositories/invoiceProfile.repository", () => ({ invoiceProfileRepository: profile }));
 vi.mock("../../repositories/bankStatement.repository", () => ({ bankStatementRepository: repo }));
 const receivables = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), prepareInvoices: vi.fn(), noteAllocations: vi.fn() }));
 vi.mock("../../services/receivable.service", () => ({ receivableService: receivables }));
@@ -143,6 +154,14 @@ beforeEach(() => {
   repo.fileNames.mockResolvedValue(new Map());
   repo.statusCounts.mockResolvedValue([]);
   repo.outgoingSince.mockResolvedValue([]);
+  repo.paymentsBetween.mockResolvedValue([]);
+  repo.confirmedWithRest.mockResolvedValue([]);
+  repo.byKeys.mockResolvedValue([]);
+  repo.accountRead.mockResolvedValue(false);
+  repo.leaningOn.mockResolvedValue(null);
+  repo.returnsBetween.mockResolvedValue([]);
+  repo.holding.mockImplementation(async (_c: string, _id: string, work: (e: unknown) => Promise<unknown>) => ({ done: await work(await repo.entryOf()) }));
+  profile.getByCompany.mockResolvedValue(null);
   trucking._internalHaulierBankDocuments.mockResolvedValue({ documents: [], cut: false });
   trucking._internalHaulierBankNamed.mockResolvedValue({ documents: [], cut: false });
   repo.takenBack.mockResolvedValue(new Set());
@@ -204,6 +223,14 @@ describe("opening a statement", () => {
     expect(d).toMatchObject({ canAct: true, fileKept: false, candidatesCapped: false });
   });
 
+  it("says invoices may be missing from the candidates when the owed ones were cut, not when the settled ones were", async () => {
+    repo.entriesOf.mockResolvedValue([entry()]);
+    receivables.list.mockResolvedValue({ rows: [], truncated: true } as never);
+    expect((await service.detail(manager, ST)).candidatesCapped).toBe(false);
+    receivables.list.mockResolvedValue({ rows: [], truncated: false, owedTruncated: true } as never);
+    expect((await service.detail(manager, ST)).candidatesCapped).toBe(true);
+  });
+
   it("proposes no invoice issued after the entry was booked - a confirm would refuse it - unless on prepayment or issued again (Y2)", async () => {
     repo.entriesOf.mockResolvedValue([entry({ amount: "1210.00" })]);
     // Booked on the 17th; the invoice issued on the 18th.
@@ -255,7 +282,7 @@ describe("confirming an entry", () => {
       manager,
       {
         paidOn: "2026-11-17",
-        bankRef: `${IBAN}|20261117-48211`,
+        bankRef: "20261117-48211",
         note: "Bank statement vypis-2026-11-17.xml, Gama Elektro a.s.",
         idempotencyKeyPrefix: `bank:${E1}`,
         currency: "CZK",
@@ -278,7 +305,7 @@ describe("confirming an entry", () => {
   it("together above the entry's amount is refused and nothing is noted", async () => {
     owed(row({ leftToPay: 5000 }), row({ id: INV_B, number: "INV2026CZ00000031-002", leftToPay: 5000, version: 7 }));
     const r = await code(service.confirm(manager, ST, E1, { version: 1, items: [{ ...items[0]!, amount: 1500 }, { ...items[1]!, amount: 500.01 }] }));
-    expect(r).toEqual({ code: "failed_precondition", message: "Together more than the payment (2000.00 CZK)" });
+    expect(r).toEqual({ code: "failed_precondition", message: "Together more than the payment (2,000.00 CZK)" });
     expect(repo.confirm).not.toHaveBeenCalled();
     expect(receivables.noteAllocations).not.toHaveBeenCalled();
   });
@@ -502,14 +529,14 @@ describe("money out that paid haulier invoices (Owl Council 4, step 8)", () => {
       expect((await service.detail(manager, ST)).entries[0]!.haulier).toMatchObject({ state: "waiting", suggested: [B], fromBank: [] });
     });
 
-    it("the list asks only about the payments still waiting, and counts one paid twice as nothing to decide", async () => {
+    it("the list asks only about the payments still waiting, and counts one paid twice apart (224)", async () => {
       repo.list.mockResolvedValue([statement()]);
       const nothing = paidOut({ id: "2b3c4d5e-0000-4000-8000-0000000000f9", amount: "77.00", variableSymbol: "", message: "rent", counterpartyName: "Landlord", counterpartyAccount: "" });
       repo.outgoingSince.mockResolvedValue([again(), nothing]);
       const listed = await service.list(manager);
       expect(trucking._internalHaulierBankNamed).toHaveBeenCalledTimes(1);
       expect(trucking._internalHaulierBankNamed).toHaveBeenCalledWith({ names: { symbols: ["20260400"] } });
-      expect(listed.statements[0]!.counts.hauliersToDecide).toBe(0);
+      expect(listed.statements[0]!.counts).toMatchObject({ hauliersToDecide: 0, hauliersTwice: 1 });
       // Nothing waits: nothing more is asked.
       trucking._internalHaulierBankNamed.mockClear();
       repo.outgoingSince.mockResolvedValue([nothing]);
@@ -616,5 +643,238 @@ describe("money out that paid haulier invoices (Owl Council 4, step 8)", () => {
     trucking._internalHaulierPaidFromBank.mockResolvedValue({ noted: true, reasons: [] });
     await service.payHauliers(manager, ST, E1, { items: [{ id: FV, version: 3 }] });
     expect(repo.unignoreOutgoing).toHaveBeenCalledWith(COMPANY, E1);
+  });
+
+  it("Trucking notes it only under the entry's lock, never when its statement was removed meanwhile", async () => {
+    repo.entryOf.mockResolvedValue(paidOut());
+    repo.holding.mockResolvedValue(null);
+    expect(await code(service.payHauliers(manager, ST, E1, { items: [{ id: FV, version: 3 }] }))).toMatchObject({ code: "not_found" });
+    expect(repo.holding).toHaveBeenCalledWith(COMPANY, E1, expect.any(Function));
+    expect(trucking._internalHaulierPaidFromBank).not.toHaveBeenCalled();
+    expect(repo.unignoreOutgoing).not.toHaveBeenCalled();
+  });
+});
+
+// ── Finance mock test ──
+
+describe("a payment noted by hand already (226, 313)", () => {
+  const byHand = (over: Record<string, unknown> = {}) => ({
+    id: "pay-hand",
+    invoiceId: INV_A,
+    number: "INV2026CZ00000031-001",
+    jobNumber: "CZ00000031",
+    amount: 1210,
+    currency: "CZK",
+    paidOn: "2026-11-16",
+    by: "petr@cto.cz",
+    idempotencyKey: "k-1",
+    takenBack: null,
+    reversedOn: null,
+    ...over,
+  });
+  const items = [{ invoiceId: INV_A, receivableVersion: 4, amount: 1210 }];
+  beforeEach(() => {
+    const e = entry({ amount: "1210.00" });
+    repo.entriesOf.mockResolvedValue([e]);
+    repo.entryOf.mockResolvedValue(e);
+    repo.confirm.mockImplementation(async (_c: string, _id: string, _v: number, _d: unknown, work: (tx: unknown) => Promise<unknown>) => entry({ status: "confirmed", allocations: await work(TX), version: 2 }));
+    receivables.noteAllocations.mockResolvedValue([{ invoiceId: INV_A, paymentId: "pay-a" }]);
+  });
+
+  it("the statement says so, although the invoice is paid and no longer owed", async () => {
+    owed();
+    repo.paymentsBetween.mockResolvedValue([byHand()]);
+    const d = await service.detail(manager, ST);
+    expect(repo.paymentsBetween).toHaveBeenCalledWith(COMPANY, "2026-11-07", "2026-11-27");
+    expect(d.entries[0]).toMatchObject({ status: "no_match", notedAlready: [{ invoiceId: INV_A, number: "INV2026CZ00000031-001", amount: 1210, currency: "CZK", paidOn: "2026-11-16", by: "petr@cto.cz", from: "hand" }] });
+  });
+
+  it("a confirm is refused with the payment named, until the manager says it is another one", async () => {
+    repo.paymentsBetween.mockResolvedValue([byHand()]);
+    await expect(service.confirm(manager, ST, E1, { version: 1, items })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "This payment seems to be noted already: 1,210.00 CZK on INV2026CZ00000031-001 (paid on 16.11.2026, noted by hand). Set the entry aside, or confirm that it is another payment",
+      details: { notedAlready: [{ number: "INV2026CZ00000031-001", from: "hand" }] },
+    });
+    expect(receivables.noteAllocations).not.toHaveBeenCalled();
+    await service.confirm(manager, ST, E1, { version: 1, items, anotherPayment: true });
+    expect(receivables.noteAllocations).toHaveBeenCalledTimes(1);
+  });
+
+  it("also when the entry names nothing, but the manager puts it on that very invoice", async () => {
+    const e = entry({ amount: "1210.00", variableSymbol: "", endToEndId: "" });
+    repo.entryOf.mockResolvedValue(e);
+    repo.paymentsBetween.mockResolvedValue([byHand()]);
+    expect((await code(service.confirm(manager, ST, E1, { version: 1, items }))).message).toMatch(/noted already/);
+  });
+
+  it("one taken back, another amount or a payment of a statement stops nothing", async () => {
+    repo.paymentsBetween.mockResolvedValue([byHand({ takenBack: "mistake" }), byHand({ id: "p2", amount: 1200 }), byHand({ id: "p3", idempotencyKey: `bank:${E2}:${INV_A}` })]);
+    await service.confirm(manager, ST, E1, { version: 1, items });
+    expect(receivables.noteAllocations).toHaveBeenCalledTimes(1);
+  });
+
+  it("the same entry twice in one statement: both say so, and the second confirm asks (212)", async () => {
+    const first = entry({ amount: "1210.00", status: "confirmed", decidedBy: "jana@cto.cz", allocations: [{ invoiceId: INV_A, number: "INV-A", amount: 1210, paymentId: "pay-a" }] });
+    const twin = entry({ id: E2, amount: "1210.00", entryKey: `${first.entryKey}#2` });
+    repo.entriesOf.mockResolvedValue([first, twin]);
+    const d = await service.detail(manager, ST);
+    expect(d.entries.map((e) => [e.repeated, e.bankReference, e.notedAlready.map((n) => n.from)])).toEqual([[true, "20261117-48211", []], [true, "20261117-48211", ["repeat"]]]);
+    repo.entryOf.mockResolvedValue(twin);
+    repo.byKeys.mockResolvedValue([first, twin]);
+    expect((await code(service.confirm(manager, ST, E2, { version: 1, items }))).message).toMatch(/the same entry listed again/);
+    expect(repo.byKeys.mock.calls[0]![1].slice(0, 2)).toEqual([first.entryKey, `${first.entryKey}#2`]);
+  });
+});
+
+describe("a statement of an account not the company's own (210)", () => {
+  beforeEach(() => repo.importStatement.mockResolvedValue({ statement: statement(), added: 2 }));
+  const account = (iban: string, accountNumber = "") => ({ bankAccounts: [{ iban, accountNumber }] });
+
+  it("asks first, naming the account; reads it all the same when told to", async () => {
+    profile.getByCompany.mockResolvedValue(account("CZ5508000000001234567899"));
+    await expect(service.importFile(manager, { fileName: "a.xml", contentBase64: b64(V02) })).rejects.toMatchObject({ code: "failed_precondition", details: { unknownAccount: IBAN } });
+    expect(repo.importStatement).not.toHaveBeenCalled();
+    await service.importFile(manager, { fileName: "a.xml", contentBase64: b64(V02), otherAccount: true });
+    expect(repo.importStatement).toHaveBeenCalledTimes(1);
+  });
+
+  it("never asks about an own account (IBAN or Czech number), one read before, or when none is listed", async () => {
+    for (const p of [account("CZ65 0800 0000 1920 0014 5399"), account("", "19-2000145399/0800"), account(""), null]) {
+      profile.getByCompany.mockResolvedValue(p);
+      await service.importFile(manager, { fileName: "a.xml", contentBase64: b64(V02) });
+    }
+    profile.getByCompany.mockResolvedValue(account("CZ5508000000001234567899"));
+    repo.accountRead.mockResolvedValue(true);
+    await service.importFile(manager, { fileName: "a.xml", contentBase64: b64(V02) });
+    expect(repo.importStatement).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe("removing a statement read by mistake (211)", () => {
+  const removing = (entries: ReturnType<typeof entry>[]) =>
+    repo.remove.mockImplementation(async (_c: string, _id: string, _by: unknown, check: (e: unknown[]) => Promise<void>) => {
+      await check(entries);
+      return statement();
+    });
+
+  it("a manager removes it; payments taken back since do not hold it", async () => {
+    removing([entry({ status: "confirmed", allocations: [{ invoiceId: INV_A, number: "INV-A", amount: 2000, paymentId: "pay-a" }] })]);
+    repo.takenBack.mockResolvedValue(new Set(["pay-a"]));
+    expect(await service.remove(manager, ST)).toEqual({ fileName: "vypis-2026-11-17.xml" });
+    expect(repo.remove).toHaveBeenCalledWith(COMPANY, ST, { userId: "u-boss", by: "jana@cto.cz" }, expect.any(Function));
+    expect((await code(service.remove(clerk, ST))).code).toBe("permission_denied");
+  });
+
+  it("is refused while a payment of it stands, on an invoice or in Trucking, or a later statement leans on it", async () => {
+    removing([entry({ status: "confirmed", allocations: [{ invoiceId: INV_A, number: "INV-A", amount: 2000, paymentId: "pay-a" }] })]);
+    expect((await code(service.remove(manager, ST))).message).toBe("Payments noted from this statement stand on INV-A: take them back on the invoices first");
+    removing([entry({ credit: false, status: "not_incoming" })]);
+    trucking._internalHaulierBankDocuments.mockRejectedValue(new Error("down"));
+    expect((await code(service.remove(manager, ST))).code).toBe("unavailable");
+    repo.leaningOn.mockResolvedValue(statement({ id: ST_OLD, fileName: "november.xml" }));
+    expect((await code(service.remove(manager, ST))).message).toMatch(/remove november\.xml before this one/);
+  });
+});
+
+describe("an entry set aside waits again (219)", () => {
+  it("as what it was: to decide, confirmed as far as payments stand, or money out", async () => {
+    repo.reopen.mockResolvedValue(entry());
+    for (const [over, status] of [
+      [{ candidates: [{ invoiceId: INV_A }] }, "proposed"],
+      [{}, "no_match"],
+      [{ allocations: [{ invoiceId: INV_A, number: "a", amount: 10, paymentId: "p" }] }, "confirmed"],
+      [{ credit: false }, "not_incoming"],
+    ] as const) {
+      repo.entryOf.mockResolvedValue(entry({ status: "ignored", version: 3, ...over }));
+      await service.reopen(manager, ST, E1, { version: 3 });
+      expect(repo.reopen).toHaveBeenLastCalledWith(COMPANY, E1, 3, status);
+    }
+    expect((await code(service.reopen(manager, ST, E1, { version: 2 }))).code).toBe("aborted");
+    expect((await code(service.reopen(clerk, ST, E1, { version: 3 }))).code).toBe("permission_denied");
+    repo.entryOf.mockResolvedValue(entry());
+    expect((await code(service.reopen(manager, ST, E1, { version: 1 }))).code).toBe("failed_precondition");
+  });
+});
+
+describe("what still waits on a statement", () => {
+  const overpaid = () => entry({ status: "confirmed", version: 2, allocations: [{ invoiceId: INV_A, number: "INV-A", amount: 1210, paymentId: "pay-a" }] });
+
+  it("the rest of an overpayment is put on another invoice, with keys of its own (227)", async () => {
+    repo.entryOf.mockResolvedValue(overpaid());
+    owed(row({ id: INV_B, number: "INV-B", leftToPay: 790, version: 9 }));
+    repo.confirm.mockResolvedValue(entry());
+    await service.confirm(manager, ST, E1, { version: 2, items: [{ invoiceId: INV_B, receivableVersion: 9, amount: 790 }] });
+    expect(repo.confirm).toHaveBeenCalledWith(COMPANY, E1, 2, expect.anything(), expect.any(Function), true);
+  });
+
+  it("the first confirm sent again is no second payment, though something is left of the entry (227)", async () => {
+    repo.entryOf.mockResolvedValue(overpaid());
+    await service.confirm(manager, ST, E1, { version: 1, items: [{ invoiceId: INV_A, receivableVersion: 4, amount: 1210 }] });
+    expect(repo.confirm).not.toHaveBeenCalled();
+  });
+
+  it("the list counts an overpayment, an entry to decide again and a payment that came back (220, 222, 227)", async () => {
+    repo.list.mockResolvedValue([statement()]);
+    repo.statusCounts.mockResolvedValue([{ statementId: ST, status: "confirmed", n: 3 }]);
+    repo.confirmedWithRest.mockResolvedValue([overpaid(), entry({ id: E2, status: "confirmed", allocations: [{ invoiceId: INV_B, number: "INV-B", amount: 2000, paymentId: "pay-b" }] })]);
+    repo.takenBack.mockResolvedValue(new Set(["pay-b"]));
+    repo.outgoingSince.mockResolvedValue([entry({ id: ST_OLD, credit: false, reversal: true, status: "not_incoming" })]);
+    const { statements } = await service.list(manager);
+    expect(statements[0]!.counts).toMatchObject({ toDecide: 1, confirmed: 2, overpaid: 1, returned: 1 });
+  });
+
+  describe("its rest set aside, then its payment taken back by mistake (219, 221, 227)", () => {
+    const aside = () => ({ ...overpaid(), status: "ignored", version: 3, decidedAt: new Date("2026-11-18T09:00:00Z") }) as unknown as ReturnType<typeof entry>;
+    beforeEach(() => {
+      repo.entryOf.mockResolvedValue(aside());
+      repo.entriesOf.mockResolvedValue([aside()]);
+      repo.takenBackKinds.mockResolvedValue({ takenBack: new Set(["pay-a"]), reversed: new Set(), amounts: new Map([["pay-a", 1210]]), takenBackAt: new Map([["pay-a", new Date("2026-11-19T09:00:00Z")]]) });
+    });
+
+    it("waits again on the page and in the list", async () => {
+      const d = await service.detail(manager, ST);
+      expect(d.entries[0]).toMatchObject({ reopened: true, unallocated: 2000 });
+      expect(d.statement.counts.toDecide).toBe(1);
+      repo.list.mockResolvedValue([statement()]);
+      repo.statusCounts.mockResolvedValue([{ statementId: ST, status: "ignored", n: 1 }]);
+      repo.confirmedWithRest.mockResolvedValue([aside()]);
+      expect((await service.list(manager)).statements[0]!.counts).toMatchObject({ toDecide: 1, ignored: 0 });
+    });
+
+    it("may be confirmed again, or set aside for the amount the manager saw", async () => {
+      repo.confirm.mockResolvedValue(entry());
+      await service.confirm(manager, ST, E1, { version: 3, items: [{ invoiceId: INV_A, receivableVersion: 4, amount: 1210 }] });
+      expect(repo.confirm).toHaveBeenCalledWith(COMPANY, E1, 3, expect.anything(), expect.any(Function), true);
+      repo.ignore.mockResolvedValue(entry());
+      expect((await code(service.ignore(manager, ST, E1, { version: 3, reason: "A deposit", free: 790 }))).code).toBe("aborted");
+      expect(repo.ignore).not.toHaveBeenCalled();
+      await service.ignore(manager, ST, E1, { version: 3, reason: "A deposit", free: 2000 });
+      expect(repo.ignore).toHaveBeenCalledWith(COMPANY, E1, 3, expect.objectContaining({ reason: "A deposit" }), true);
+    });
+  });
+
+  it("a payment that came back names the payment it was, until that is taken back as reversed (222)", async () => {
+    const back = entry({ credit: false, reversal: true, status: "not_incoming", amount: "1210.00" });
+    repo.entriesOf.mockResolvedValue([back]);
+    const paid = { id: "p", invoiceId: INV_A, number: "INV2026CZ00000031-001", jobNumber: "CZ00000031", amount: 1210, currency: "CZK", paidOn: "2026-11-02", by: "", idempotencyKey: null, takenBack: null as string | null, reversedOn: null as string | null };
+    repo.paymentsBetween.mockResolvedValue([paid]);
+    const d = await service.detail(manager, ST);
+    expect(d.entries[0]!.returned).toEqual({ done: false, payments: [{ invoiceId: INV_A, number: "INV2026CZ00000031-001", amount: 1210, paidOn: "2026-11-02", takenBack: false }] });
+    expect(d.statement.counts.returned).toBe(1);
+    expect(trucking._internalHaulierBankDocuments).not.toHaveBeenCalled();
+    repo.paymentsBetween.mockResolvedValue([{ ...paid, takenBack: "reversed", reversedOn: "2026-11-17" }]);
+    expect((await service.detail(manager, ST)).statement.counts.returned).toBe(0);
+  });
+
+  it("an entry booked before the invoice it names could be paid says so, and the confirm says what to do (213, 215)", async () => {
+    const e = entry({ amount: "1210.00" });
+    repo.entriesOf.mockResolvedValue([e]);
+    repo.entryOf.mockResolvedValue(e);
+    owed(row({ issueDate: "2026-11-20", paymentTerms: "14 days" }));
+    expect((await service.detail(manager, ST)).entries[0]).toMatchObject({ candidates: [], bookedTooEarly: [{ invoiceId: INV_A, payableFrom: "2026-11-20" }] });
+    expect((await code(service.confirm(manager, ST, E1, { version: 1, items: [{ invoiceId: INV_A, receivableVersion: 4, amount: 1210 }] }))).message).toBe(
+      "This was booked on 17.11.2026, before INV2026CZ00000031-001 could be paid (20.11.2026): note the payment on the invoice by hand from that day on, then set this entry aside",
+    );
   });
 });

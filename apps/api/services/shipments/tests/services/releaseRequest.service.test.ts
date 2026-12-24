@@ -44,6 +44,7 @@ const shipment = (over = {}) => ({
   jobNumber: "CZFCL00000001",
   customer: "Alza",
   customerId: "k-alza",
+  freightMode: "Sea",
   personInCharge: "jan@firma.cz",
   holidayCover: "",
   houseBolRelease: "",
@@ -57,6 +58,7 @@ const request = (over = {}) => ({
   shipmentId: SHIPMENT,
   jobNumber: "CZFCL00000001",
   customer: "Alza",
+  freightMode: "Air",
   what: "house_bol",
   reason: "Customer pays on Friday",
   status: "pending",
@@ -98,15 +100,15 @@ describe("asking a manager to release", () => {
       { companyId: "c1", shipmentId: SHIPMENT, what: "house_bol", reason: "Customer pays on Friday", requestedById: user.userID, requestedByName: "Jan Novák" },
       { userId: user.userID, field: "releaseRequest", oldValue: null, newValue: "House BoL release asked: Customer pays on Friday" },
     );
-    expect(item).toMatchObject({ status: "pending", what: "house_bol", jobNumber: "CZFCL00000001", customer: "Alza", usable: false, validUntil: null, usedAt: null, usedByName: "", closedAt: null });
-    expect(service.prepaymentRefusal).toHaveBeenCalledWith(SHIPMENT, "house_bol", "k-alza");
+    expect(item).toMatchObject({ status: "pending", what: "house_bol", jobNumber: "CZFCL00000001", customer: "Alza", freightMode: "Sea", usable: false, validUntil: null, usedAt: null, usedByName: "", closedAt: null });
+    expect(service.prepaymentRefusal).toHaveBeenCalledWith(SHIPMENT, "house_bol", "k-alza", "Sea");
     expect(service.releaseHouseBol).not.toHaveBeenCalled();
     expect(service.update).not.toHaveBeenCalled();
   });
 
   it("asks the stop about the warehouse's release by its own name", async () => {
     await requests.ask(user, SHIPMENT, { what: "warehouse", reason: "Truck is waiting" });
-    expect(service.prepaymentRefusal).toHaveBeenCalledWith(SHIPMENT, "warehouse_released", "k-alza");
+    expect(service.prepaymentRefusal).toHaveBeenCalledWith(SHIPMENT, "warehouse_released", "k-alza", "Sea");
     expect(repo.create.mock.lastCall![1]).toMatchObject({ newValue: "Warehouse Released asked: Truck is waiting" });
   });
 

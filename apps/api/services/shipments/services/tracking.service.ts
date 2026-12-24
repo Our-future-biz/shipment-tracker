@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { db } from "../db/db";
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
+import { trucking } from "~encore/clients";
+import { asCompany } from "../../../lib/internalCall";
 import type { MasterJobTrackingHouse, ShipmentTracking, TrackingReadingPreview, TrackingVesselChange } from "../interfaces/interfaces";
 import { businessDay, businessInstant, isRealYmd } from "../../../lib/businessDate";
 import { assertMaxChars } from "../../../lib/textLength";
@@ -166,6 +168,7 @@ class TrackingService {
       ...notices.map((n) => n.toldById),
       ...tasks.map((t) => t.completedById),
     ]);
+    const notInTrucking = mayChangeDetails && (await this.notInTrucking(shipment, companyId, events));
     return buildTracking({
       containers,
       shipment,
@@ -175,6 +178,7 @@ class TrackingService {
       events,
       notices,
       mayChangeDetails,
+      notInTrucking,
       tasks,
       names: everybody,
       invoiced,
@@ -194,7 +198,8 @@ class TrackingService {
     if (!isRealYmd(input.occurredOn)) throw APIError.invalidArgument("The date must be a day as YYYY-MM-DD");
     const time = (input.occurredTime ?? "").trim();
     if (time && !HH_MM.test(time)) throw APIError.invalidArgument("The time must be HH:MM");
-    const refusal = recordRefusal({ kind: input.kind, occurredOn: input.occurredOn, note }, shipment, businessDay(now));
+    const notInTrucking = input.kind === "delivered" && (await this.notInTrucking(shipment, companyId));
+    const refusal = recordRefusal({ kind: input.kind, occurredOn: input.occurredOn, note }, shipment, businessDay(now), notInTrucking);
     if (refusal) throw APIError.invalidArgument(refusal);
     assertMaxChars(input.place, 200, "The place");
     assertMaxChars(input.note, 1000, "The note");
@@ -569,6 +574,24 @@ class TrackingService {
 
   private editorOf(actor: TrackingActor): MasterJobEditor {
     return { userID: actor.userID, role: actor.role };
+  }
+
+  /**
+   * Whether this is a Trucking job that Trucking does not carry: no live consignment of it, and nothing Trucking ever
+   * stamped here (a consignment done with is not named any more). Its delivery - the day it is taxed by - is then
+   * recorded by hand. While Trucking can't be asked, it is not offered.
+   */
+  private async notInTrucking(shipment: ShipmentRecord, companyId: string, events?: readonly ShipmentTrackingEventRecord[]): Promise<boolean> {
+    if (!isTruckingJob(shipment)) return false;
+    const known = events ?? (await shipmentTrackingEventRepository.listByShipmentId(shipment.id, companyId, TRACKING_EVENTS_LIMIT));
+    if (known.some((e) => e.source === "trucking")) return false;
+    try {
+      const { consignments } = await trucking._internalTruckingJobConsignments({ shipmentId: shipment.id }, asCompany(companyId));
+      return consignments.length === 0;
+    } catch (err) {
+      log.warn(err, "tracking: could not ask Trucking whether it carries the job", { shipmentId: shipment.id });
+      return false;
+    }
   }
 
   // Invoicing being away must not take the timeline with it; the tab then just doesn't say.

@@ -4,15 +4,10 @@ import { adminRecipientGroups } from "../../../lib/adminRecipients";
 import { sendEmail } from "../../../lib/email";
 import { fxAlertRepository } from "../repositories/fxAlert.repository";
 import { cnbRateRepository } from "../repositories/cnbRate.repository";
+import { czDate } from "../lib/dates";
 import type { FxAlertItem } from "../interfaces/interfaces";
 
 const APP_URL = process.env.APP_URL || "http://localhost:3001";
-
-function czDate(iso: string | null): string {
-  if (!iso) return "—";
-  const [y, m, d] = iso.split("-");
-  return `${d}.${m}.${y}`;
-}
 
 /**
  * Reports a fixing still missing after the last pull: an alert under the bell for admins

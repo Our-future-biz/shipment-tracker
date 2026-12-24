@@ -10,10 +10,11 @@ import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import { payReasonsOf } from "@/lib/payReasons";
 import { useToast } from "@/lib/toast";
-import { BTN, BTN_PRIMARY, HINT, LABEL_TEXT, LINK, REF, TD, TEXTAREA, TH } from "@/styles/ui";
+import { BTN_PRIMARY, HINT, LINK, REF, TD, TEXTAREA, TH } from "@/styles/ui";
 import { amountText } from "../../_lib/receivables";
 import { FieldProblem } from "../../_components/ReceivableActions";
-import { haulierCheck, haulierInvoicePath, haulierShownFirst, ignoreProblem, MIN_REASON } from "../_lib/bank";
+import { bookedAhead, haulierCheck, haulierInvoicePath, haulierShownFirst, MIN_REASON } from "../_lib/bank";
+import { SetAside } from "./SetAside";
 
 // Money out that paid haulier invoices (Owl Council 4, step 8: payments read back). The documents that fit are ticked;
 // a manager checks them and confirms, and Trucking notes the payment on its invoices on the day the bank booked it.
@@ -88,7 +89,7 @@ export function HaulierFacts({ haulier, currency }: { haulier: BankHaulierItem; 
   );
 }
 
-export function HaulierPaymentForm({ statementId, entry, haulier }: { statementId: string; entry: BankStatementEntry; haulier: BankHaulierItem }) {
+export function HaulierPaymentForm({ statementId, entry, haulier, today }: { statementId: string; entry: BankStatementEntry; haulier: BankHaulierItem; today: string }) {
   const actions = useBankEntryActions();
   const toast = useToast();
   const [chosen, setChosen] = useState<string[]>(haulier.suggested);
@@ -96,11 +97,10 @@ export function HaulierPaymentForm({ statementId, entry, haulier }: { statementI
   const [why, setWhy] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [aside, setAside] = useState(false);
-  const [asideReason, setAsideReason] = useState("");
   const ids = useId();
   const check = haulierCheck(entry.amount, haulier.candidates, chosen);
   const day = entry.bookingDate ?? entry.valueDate;
-  const problem = !day ? "This entry has no booking day: note its payment on the haulier invoice by hand." : check.problem;
+  const problem = !day ? "This entry has no booking day: note its payment on the haulier invoice by hand." : day > today ? bookedAhead(day) : check.problem;
   const whyShort = !!refused && why.trim().length < MIN_REASON;
 
   // What fits is shown; the haulier's other documents only when asked for (or when nothing fits better than they do).
@@ -125,14 +125,6 @@ export function HaulierPaymentForm({ statementId, entry, haulier }: { statementI
         else toast.error(apiErrorMessage(e));
       });
   };
-  const setEntryAside = () => {
-    if (ignoreProblem(asideReason)) return;
-    actions.ignore
-      .mutateAsync({ statementId, entry, reason: asideReason.trim() })
-      .then(() => toast.success("Entry set aside"))
-      .catch((e: unknown) => toast.error(apiErrorMessage(e)));
-  };
-
   return (
     <div className="flex flex-col gap-3">
       {shown.length > 0 && (
@@ -227,43 +219,15 @@ export function HaulierPaymentForm({ statementId, entry, haulier }: { statementI
             }
           />
         )}
-        {aside ? (
-          <div className="flex flex-col gap-2">
-            <label className="block">
-              <span className={`block ${LABEL_TEXT} mb-1`}>Why is it set aside?</span>
-              <textarea
-                rows={2}
-                maxLength={1000}
-                value={asideReason}
-                autoFocus
-                onChange={(e) => setAsideReason(e.target.value)}
-                aria-label="Why is it set aside?"
-                placeholder="Not a haulier's invoice, a deposit, paid for something else…"
-                className={`${TEXTAREA} w-full resize-y`}
-              />
-            </label>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={actions.pending || !!ignoreProblem(asideReason)} onClick={setEntryAside} className={BTN_PRIMARY}>
-                Set aside
-              </button>
-              <button type="button" onClick={() => setAside(false)} className={BTN}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {haulier.candidates.length > 0 && (
-              <button type="button" disabled={actions.pending || !!problem || whyShort} onClick={confirm} aria-describedby={problem ? `${ids}-problem` : undefined} className={BTN_PRIMARY}>
-                <CheckOutlined />
-                {actions.payHauliers.isPending ? "Noting…" : refused ? "Note the payment anyway" : "Confirm as paid"}
-              </button>
-            )}
-            <button type="button" disabled={actions.pending} onClick={() => setAside(true)} className={BTN}>
-              Set aside…
+        <div className="flex flex-wrap gap-2">
+          {haulier.candidates.length > 0 && !aside && (
+            <button type="button" disabled={actions.pending || !!problem || whyShort} onClick={confirm} aria-describedby={problem ? `${ids}-problem` : undefined} className={BTN_PRIMARY}>
+              <CheckOutlined />
+              {actions.payHauliers.isPending ? "Noting…" : refused ? "Note the payment anyway" : "Confirm as paid"}
             </button>
-          </div>
-        )}
+          )}
+          <SetAside statementId={statementId} entry={entry} disabled={actions.pending} onOpenChange={setAside} placeholder="Not a haulier's invoice, a deposit, paid for something else…" />
+        </div>
       </div>
     </div>
   );

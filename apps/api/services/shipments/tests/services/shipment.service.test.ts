@@ -57,7 +57,7 @@ vi.mock("../../repositories/shipment.repository", () => ({
 }));
 vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: { documentTypesByShipmentIds: vi.fn() } }));
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: { create: vi.fn(), listByShipmentId: vi.fn() } }));
-vi.mock("../../repositories/shipmentTask.repository", () => ({ shipmentTaskRepository: { upsert: vi.fn() } }));
+vi.mock("../../repositories/shipmentTask.repository", () => ({ shipmentTaskRepository: { upsert: vi.fn(), reopen: vi.fn() } }));
 vi.mock("../../repositories/shipmentTrackingEvent.repository", () => ({
   shipmentTrackingEventRepository: { findSameDay: vi.fn(async () => null), add: vi.fn(), resolveOpen: vi.fn(), supersede: vi.fn(), settle: vi.fn(), latestPerShipment: vi.fn(async () => new Map()), factsOfKinds: vi.fn() },
 }));
@@ -92,7 +92,6 @@ import log from "encore.dev/log";
 import { auth, customers, holidays, invoicing, quotes, trucking, warehouse } from "~encore/clients";
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import type { QuoteSyncResult } from "../../interfaces/interfaces";
-import { NOTHING_PRICED_HELD } from "../../lib/prepaymentStop";
 import { cargoDimensionRepository } from "../../repositories/cargoDimension.repository";
 import { cargoItemRepository } from "../../repositories/cargoItem.repository";
 import { commercialInvoiceRepository } from "../../repositories/commercialInvoice.repository";
@@ -1284,6 +1283,16 @@ describe("what a change is worth on the Tracking tab", () => {
   it("ticks Billed when the app marks the job invoiced", async () => {
     await update({ invoicingStatus: "Invoiced" });
     expect(vi.mocked(shipmentTaskRepository.upsert)).toHaveBeenCalledWith(SHIPMENT, COMPANY, "imp_billed", true, USER, TX);
+  });
+
+  it("takes the Billed tick back when the job no longer reads Invoiced", async () => {
+    stored.set(SHIPMENT, row({ invoicingStatus: "Invoiced" }));
+    await update({ invoicingStatus: "Not Invoiced" });
+    expect(vi.mocked(shipmentTaskRepository.reopen)).toHaveBeenCalledWith(SHIPMENT, COMPANY, "imp_billed", TX);
+    vi.mocked(shipmentTaskRepository.reopen).mockClear();
+    stored.set(SHIPMENT, row({ invoicingStatus: "Not Invoiced" }));
+    await update({ invoicingStatus: "Not Invoiced" });
+    expect(vi.mocked(shipmentTaskRepository.reopen)).not.toHaveBeenCalled();
   });
 
   it("ticks Delivered when the delivery date comes, and stores Trucking as its source", async () => {
@@ -2785,6 +2794,22 @@ describe("who may change a shipment's details", () => {
   const named = (personInCharge: string, holidayCover = "") => stored.set(SHIPMENT, row({ personInCharge, holidayCover }));
   const REFUSAL = "Only the user in this shipment's Handled By or Holiday Cover, or a manager, can change its details";
 
+  // Owner's decision, 23 Dec 2026: billed by hand without an invoice, a job left the Invoicing queue unbilled.
+  it("refuses Billed by hand without an open invoice, a manager's too; the app's own write and one sent back pass", async () => {
+    stored.set(SHIPMENT, row({ status: "Billing [IMP]" }));
+    vi.mocked(invoicing.openInvoiceCount).mockResolvedValue({ count: 0 });
+    for (const role of ["manager", "admin"]) await expect(asRole({ status: "Billed [IMP]" }, role)).rejects.toThrow("no open invoice");
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
+    vi.mocked(invoicing.openInvoiceCount).mockRejectedValue(new Error("invoicing is down"));
+    await expect(asRole({ status: "Billed [IMP]" }, "manager")).rejects.toThrow("could not be checked");
+    vi.mocked(invoicing.openInvoiceCount).mockResolvedValue({ count: 1 });
+    await expect(asRole({ status: "Billed [IMP]" }, "manager")).resolves.toBeDefined();
+    vi.mocked(invoicing.openInvoiceCount).mockResolvedValue({ count: 0 });
+    await expect(asRole({ status: "Billed [IMP]" })).resolves.toBeDefined();
+    stored.set(SHIPMENT, row({ status: "Billed [IMP]" }));
+    await expect(asRole({ status: "Billed [IMP]", freeComments: "x" }, "manager")).resolves.toBeDefined();
+  });
+
   it("refuses a user who is neither its Person in Charge nor its Holiday Cover, and writes nothing", async () => {
     named(MARTIN.email, JANA.email);
     await expect(asRole({ vessel: "SEASPAN" }, "user")).rejects.toThrow(REFUSAL);
@@ -2813,7 +2838,7 @@ describe("who may change a shipment's details", () => {
     named(MARTIN.email);
     await expect(asRole({ mrn: "26CZ51000012345678" }, "user")).resolves.toBeTruthy();
     await expect(asRole({ etaWarehouse: "2026-11-06" }, "user")).resolves.toBeTruthy();
-    await expect(asRole({ invoicingStatus: "Billing" }, "user")).resolves.toBeTruthy();
+    await expect(asRole({ invoicingStatus: "Not Invoiced" }, "user")).resolves.toBeTruthy();
   });
 
   it("takes Delivery Notes of 500 Czech letters and a Delivery Phone of 50, and says so for longer ones (mock test 0904)", async () => {
@@ -3267,14 +3292,32 @@ describe("the prepayment stop", () => {
     const facts = vi.fn(async () => ({ customers: [{ id: "k1", paymentTerms: "Prepayment" }] }));
     (customers as unknown as Record<string, unknown>)._internalCustomerReceivableFacts = facts;
     check.mockResolvedValue({ ...PAID, nothingPriced: true } as never);
-    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "warehouse_released", "k1")).resolves.toBe(NOTHING_PRICED_HELD);
-    // Only the gate holds it, only for such a customer; terms that can't be read hold it as the gate does.
-    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "house_bol", "k1")).resolves.toBeNull();
+    const held = "the job is on prepayment and not priced yet - nothing is invoiced or paid. A manager can release it with a reason";
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "warehouse_released", "k1")).resolves.toBe(`Warehouse Released can't be set: ${held}`);
+    // The House BoL the same way (owner's decision of 23 Dec 2026), an air job's by its own name; only for such a customer.
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "house_bol", "k1")).resolves.toBe(`The House BoL can't be released: ${held}`);
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "house_bol", "k1", "Air")).resolves.toBe(`The House AWB can't be released: ${held}`);
     await expect(shipmentService.prepaymentRefusal(SHIPMENT, "warehouse_released", null)).resolves.toBeNull();
     facts.mockResolvedValue({ customers: [{ id: "k1", paymentTerms: "14 days" }] });
     await expect(shipmentService.prepaymentRefusal(SHIPMENT, "warehouse_released", "k1")).resolves.toBeNull();
     facts.mockRejectedValue(new Error("customers is unreachable"));
-    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "warehouse_released", "k1")).resolves.toBe(NOTHING_PRICED_HELD);
+    await expect(shipmentService.prepaymentRefusal(SHIPMENT, "warehouse_released", "k1")).resolves.toBe(`${PAYMENT_UNCHECKED}. A manager can release it with a reason`);
+  });
+
+  it("stops the House BoL of a prepayment customer's job with nothing priced: a manager lets it through with a reason (owner's decision of 23 Dec 2026)", async () => {
+    const facts = vi.fn(async () => ({ customers: [{ id: "k1", paymentTerms: "Prepayment" }] }));
+    (customers as unknown as Record<string, unknown>)._internalCustomerReceivableFacts = facts;
+    check.mockResolvedValue({ ...PAID, nothingPriced: true } as never);
+    inStock({ customerId: "k1" });
+    await expect(releaseBol("user")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/^The House BoL can't be released: the job is on prepayment and not priced yet/) });
+    await expect(releaseBol("manager")).rejects.toMatchObject({ message: expect.stringContaining("give a reason") });
+    nothingWritten();
+    await expect(releaseBol("manager", "Paid by card")).resolves.toBeTruthy();
+    expect(overrides).toHaveBeenCalledWith(TX, expect.objectContaining({ kind: "house_bol", reason: "Paid by card", checked: true, invoices: [] }));
+    // Any other customer's job is released as before.
+    inStock({ customerId: "k1" });
+    facts.mockResolvedValue({ customers: [{ id: "k1", paymentTerms: "14 days" }] });
+    await expect(releaseBol("user")).resolves.toBeTruthy();
   });
 
   it("takes a manager's reason of 500 Czech letters, and says so for a longer one (mock test 3792)", async () => {
@@ -4165,7 +4208,7 @@ describe("the Invoicing lists' jobs with a charge added after their invoice", ()
     for (const read of [containerRepository, cargoItemRepository, cargoDimensionRepository, commercialInvoiceRepository]) vi.mocked(read.listByShipmentIds).mockResolvedValue([] as never);
     vi.mocked(shipmentAttachmentRepository.documentTypesByShipmentIds).mockResolvedValue([] as never);
     vi.mocked(shipmentTrackingEventRepository.latestPerShipment).mockResolvedValue(new Map() as never);
-    lateCharges.mockResolvedValue({ shipmentIds: [JOB_55] });
+    lateCharges.mockResolvedValue({ shipmentIds: [JOB_55], creditedJobIds: ["job-56"] });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -4178,7 +4221,7 @@ describe("the Invoicing lists' jobs with a charge added after their invoice", ()
       lateCharges.mockClear();
       await listOf(filter);
       expect(lateCharges).toHaveBeenCalledWith({ authData: { userID: "", companyID: COMPANY, role: "user" } });
-      expect(repository.listFiltered).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ invoicing: filter, lateChargeIds: [JOB_55] }));
+      expect(repository.listFiltered).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ invoicing: filter, lateChargeIds: [JOB_55], creditedJobIds: ["job-56"] }));
     }
   });
 

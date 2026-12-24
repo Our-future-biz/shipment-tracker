@@ -1,10 +1,12 @@
 "use client";
 
+import { useState } from "react";
 import { Alert, Spin, Tabs, Tooltip } from "antd";
 import { SyncOutlined } from "@ant-design/icons";
+import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast";
-import { useFxOverview, useFxSync } from "@/hooks/useFx";
+import { useFxFollowsOverview, useFxOverview, useFxSync } from "@/hooks/useFx";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { Pill } from "@/components/Pill";
 import { BTN, CARD, HINT } from "@/styles/ui";
@@ -15,6 +17,7 @@ import { DailyTab } from "./_components/DailyTab";
 import { AveragesTab } from "./_components/AveragesTab";
 import { RoeHistoryTab } from "./_components/RoeHistoryTab";
 import { ImportLogTab } from "./_components/ImportLogTab";
+import { nextPullText, nothingNewText, syncWarningText } from "./_components/syncTexts";
 
 const SYNC_ROLES = ["superadmin", "admin", "manager"];
 
@@ -40,18 +43,10 @@ function SyncPill({ sync }: { sync: FxOverview["sync"] }) {
   );
 }
 
-// Explains anything other than "up to date", in words someone can act on.
-function SyncWarning({ sync }: { sync: FxOverview["sync"] }) {
-  if (sync.state === "ok") return null;
+function SyncWarning({ sync, today }: { sync: FxOverview["sync"]; today: string }) {
+  const text = syncWarningText(sync, today);
+  if (!text) return null;
   const failed = sync.state === "failed" || sync.state === "empty";
-  const text =
-    sync.state === "empty"
-      ? "No ČNB rates are stored yet. Use Sync now to import them."
-      : failed
-        ? `The last import failed (${sync.lastError || "no details"}). Rates shown are from the ${formatDate(sync.latestFixing)} fixing. ` +
-          "The tool retries at 15:30 and 16:00."
-        : `Today's ČNB fixing is not in yet. The tool pulls at 15:00, 15:30 and 16:00; ` +
-          `until then the ${formatDate(sync.latestFixing)} fixing applies.`;
   return (
     <div
       className={
@@ -65,7 +60,7 @@ function SyncWarning({ sync }: { sync: FxOverview["sync"] }) {
 }
 
 // A fixing still missing after the 16:00 pull: reported to the admins, open until it arrives.
-function AlertBanner({ alerts }: { alerts: FxOverview["alerts"] }) {
+function AlertBanner({ alerts, nextPull }: { alerts: FxOverview["alerts"]; nextPull: string }) {
   if (!alerts.length) return null;
   return (
     <div className="rounded-xl px-4 py-3 text-[13px] border bg-red-50 border-red-300 text-red-800 flex flex-col gap-1">
@@ -77,7 +72,7 @@ function AlertBanner({ alerts }: { alerts: FxOverview["alerts"] }) {
           </span>
         </div>
       ))}
-      <div className="text-[12px] text-red-700/80">This closes by itself once the rates are imported (Sync now, or the next day&apos;s pull).</div>
+      <div className="text-[12px] text-red-700/80">This closes by itself once the rates are imported (Sync now, or the next pull {nextPull}).</div>
     </div>
   );
 }
@@ -97,7 +92,12 @@ export function FxView() {
 
   // The user's saved choice comes with the rates (read on the server); a change made here goes ahead of its save.
   const choice = useFxCurrencies();
-  const { data, isLoading, isError } = useFxOverview(choice.changed);
+  const { data: read, isError, isFetching, refetch } = useFxOverview(choice.changed);
+  // The rates last read stay on the page while a later read fails, with whatever is open or half-typed on it.
+  const [last, setLast] = useState(read);
+  if (read && read !== last) setLast(read);
+  const data = read ?? last;
+  useFxFollowsOverview(data);
   const sync = useFxSync();
 
   const handleSync = () =>
@@ -105,15 +105,15 @@ export function FxView() {
       onSuccess: (res) => {
         if (res.status === "failed") toast.error(`ČNB import failed${res.error ? `: ${res.error}` : ""}`);
         else if (res.status === "ok") toast.success(`Imported ${res.rowsAdded} new rates`);
-        else toast.info("No new fixing — rates are already current");
+        else toast.info(nothingNewText(res.latestValidDate ?? data?.sync.latestFixing ?? null, data?.sync.expectedFixing ?? ""));
       },
-      onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Sync failed"),
+      onError: (e: unknown) => toast.error(`Could not sync: ${apiErrorMessage(e)}`),
     });
 
-  if (isError) {
+  if (isError && !data) {
     return <Alert type="error" showIcon message="Could not load the exchange rates. Try reloading the page." />;
   }
-  if (isLoading || !data) {
+  if (!data) {
     return (
       <div className="flex items-center justify-center py-20">
         <Spin />
@@ -142,8 +142,20 @@ export function FxView() {
         )}
       </div>
 
-      <AlertBanner alerts={data.alerts} />
-      {data.alerts.length === 0 && <SyncWarning sync={data.sync} />}
+      {isError && (
+        <Alert
+          type="warning"
+          showIcon
+          message="The rates could not be refreshed. Shown are the ones loaded last."
+          action={
+            <button type="button" className={BTN} onClick={() => void refetch()} disabled={isFetching}>
+              Try again
+            </button>
+          }
+        />
+      )}
+      <AlertBanner alerts={data.alerts} nextPull={nextPullText(data.sync, data.today)} />
+      {data.alerts.length === 0 && <SyncWarning sync={data.sync} today={data.today} />}
       <OverviewCards
         data={data}
         isAdmin={isAdmin}

@@ -37,8 +37,8 @@ describe("the jobs with a charge added after their invoice (lateChargeShipmentId
     fake.sent.length = 0;
     await invoiceRepository.creditOwedShipmentIds(COMPANY, 1000);
     const owed = sent();
-    expect(late.sql).toContain("coalesce(sc.amount, 0) * coalesce(sc.qty, 1) > 0");
-    expect(owed.sql).toContain("coalesce(sc.amount, 0) * coalesce(sc.qty, 1) < 0");
+    expect(late.sql).toContain("round(coalesce(sc.amount, 0) * coalesce(sc.qty, 1), 2) > 0");
+    expect(owed.sql).toContain("round(coalesce(sc.amount, 0) * coalesce(sc.qty, 1), 2) < 0");
     // Otherwise one rule: the same job (an issued invoice), the same "on no open invoice nor partial credit note of one".
     expect(late.sql.replace("> 0", "< 0")).toBe(owed.sql);
     expect(late.sql).toContain("oi.kind = 'invoice' and oi.status = 'issued' and oi.deleted_at is null");

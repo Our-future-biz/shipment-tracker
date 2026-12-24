@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Select, Pagination } from "antd";
 import { Table } from "@/components/Table";
 import type { TableProps } from "antd";
@@ -9,14 +9,7 @@ import { DraggableHeaderCell } from "@/components/DraggableHeaderCell";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { CARD } from "@/styles/ui";
 import { resizableColumns, useColumnWidths } from "@/hooks/useColumnWidths";
-
-// A column's own compare function, as antd's `sorter` may carry it.
-type Compare<T> = (a: T, b: T) => number;
-function compareOf<T>(sorter: unknown): Compare<T> | null {
-  if (typeof sorter === "function") return sorter as Compare<T>;
-  if (sorter && typeof sorter === "object" && typeof (sorter as { compare?: unknown }).compare === "function") return (sorter as { compare: Compare<T> }).compare;
-  return null;
-}
+import { chosenSort, columnKeyOf, compareOf, leftView, orderedBy, rememberView, withSortOrder, type SortChoice } from "@/lib/tableSort";
 
 // The page size a table starts with, and the ones it offers.
 export const DEFAULT_PAGE_SIZE = 50;
@@ -43,6 +36,10 @@ type DataTableProps<T> = TableProps<T> & {
   // Set, the user can drag each titled column's width, kept per user in this browser under this
   // key. For a table as wide as its content (scroll x "max-content").
   resizeKey?: string;
+  // Set, the page, the rows per page and the sort are kept under this key until the app is loaded
+  // again, so a list left for one of its rows comes back as it was. With another `resetKey` than it
+  // was left with, it starts from the first page.
+  rememberKey?: string;
 };
 
 interface DataTableFooterProps {
@@ -62,7 +59,7 @@ interface DataTableFooterProps {
 // DataTable ends with it; a table that stands inside a card of its own puts it under itself.
 export function DataTableFooter({ page, pageSize, total, counted = true, onChange, className }: DataTableFooterProps) {
   return (
-    <div className={`flex items-center justify-between gap-3 ${className}`}>
+    <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 ${className}`}>
       <div className="flex items-center gap-2 text-[13px] text-slate-500">
         <span>Rows per page</span>
         <Select
@@ -75,6 +72,8 @@ export function DataTableFooter({ page, pageSize, total, counted = true, onChang
       </div>
       <Pagination
         size="small"
+        // On a phone the count and the page numbers take a line each instead of lying over each other.
+        className="flex-wrap gap-y-1 max-w-full"
         current={page}
         pageSize={pageSize}
         total={total}
@@ -90,7 +89,7 @@ export function DataTableFooter({ page, pageSize, total, counted = true, onChang
 // Shared table style used across the app: rounded card, compact rows, and a
 // bottom bar with the rows-per-page selector on the left and pagination on the
 // right — matching the shipments table.
-export function DataTable<T extends object>({ dataSource, resetKey, server, onChange, resizeKey, columns, components, ...tableProps }: DataTableProps<T>) {
+export function DataTable<T extends object>({ dataSource, resetKey, server, onChange, resizeKey, rememberKey, columns, components, ...tableProps }: DataTableProps<T>) {
   const { user } = useAuth();
   const { widthOf, resizeProps } = useColumnWidths(user?.id, resizeKey);
   const sizedColumns = useMemo(
@@ -99,11 +98,13 @@ export function DataTable<T extends object>({ dataSource, resetKey, server, onCh
   );
   // The resize handle lives in DraggableHeaderCell; a page that has its own header cell keeps it.
   const sizedComponents = resizeKey && !components?.header?.cell ? { ...components, header: { ...components?.header, cell: DraggableHeaderCell } } : components;
-  const [ownPageSize, setOwnPageSize] = useState(DEFAULT_PAGE_SIZE);
-  const [ownPage, setOwnPage] = useState(1);
+  // As the list was left, read once.
+  const [left] = useState(() => leftView(rememberKey, resetKey));
+  const [ownPageSize, setOwnPageSize] = useState(left?.pageSize ?? DEFAULT_PAGE_SIZE);
+  const [ownPage, setOwnPage] = useState(left?.page ?? 1);
   // The column sort the user chose, applied here to ALL the rows before they are cut into pages:
   // antd alone would sort only the page it is shown.
-  const [sort, setSort] = useState<{ compare: Compare<T>; descending: boolean } | null>(null);
+  const [sort, setSort] = useState<SortChoice<T> | null>(left?.sort ? { ...left.sort, compare: null } : null);
 
   const serverPaged = server !== undefined;
   const pageSize = server?.pageSize ?? ownPageSize;
@@ -112,34 +113,49 @@ export function DataTable<T extends object>({ dataSource, resetKey, server, onCh
   const counted = server ? server.total !== undefined : dataSource !== undefined;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(server?.page ?? ownPage, pageCount);
+  // By a column no longer shown nothing is sorted: the order would have no arrow to say so.
+  const shownSort = useMemo(() => (serverPaged ? null : chosenSort(sort, columns)), [serverPaged, sort, columns]);
   const paged = useMemo(() => {
     const rows = (dataSource ?? []) as readonly T[];
     // The server's page is shown as it came.
     if (serverPaged) return rows as T[];
-    const ordered = sort ? [...rows].sort((a, b) => (sort.descending ? -1 : 1) * sort.compare(a, b)) : rows;
-    return ordered.slice((safePage - 1) * pageSize, safePage * pageSize) as T[];
-  }, [dataSource, serverPaged, safePage, pageSize, sort]);
+    return orderedBy(rows, shownSort).slice((safePage - 1) * pageSize, safePage * pageSize) as T[];
+  }, [dataSource, serverPaged, safePage, pageSize, shownSort]);
 
   const handleChange: TableProps<T>["onChange"] = (pagination, filters, sorter, extra) => {
     if (!serverPaged) {
       const chosen = (Array.isArray(sorter) ? sorter[0] : sorter) as SorterResult<T> | undefined;
       const compare = chosen?.order ? compareOf<T>(chosen.column?.sorter) : null;
-      setSort(compare ? { compare, descending: chosen?.order === "descend" } : null);
+      setSort(compare ? { key: columnKeyOf(chosen?.column), compare, descending: chosen?.order === "descend" } : null);
       // A new order starts again from the first page.
       setOwnPage(1);
     }
     onChange?.(pagination, filters, sorter, extra);
   };
 
+  // Another result set starts from its first page - not the one a list came back with.
+  const listed = useRef(resetKey);
   useEffect(() => {
+    if (Object.is(listed.current, resetKey)) return;
+    listed.current = resetKey;
     setOwnPage(1);
-  }, [resetKey, ownPageSize]);
+  }, [resetKey]);
+
+  useEffect(() => {
+    if (!rememberKey) return;
+    rememberView(rememberKey, resetKey, { page: ownPage, pageSize: ownPageSize, sort: sort?.key ? { key: sort.key, descending: sort.descending } : null });
+  }, [rememberKey, resetKey, ownPage, ownPageSize, sort]);
+
+  const shownColumns = useMemo(
+    () => (serverPaged || !sizedColumns ? sizedColumns : withSortOrder(sizedColumns, shownSort)),
+    [serverPaged, sizedColumns, shownSort],
+  );
 
   return (
     <div className={`data-table ${CARD} overflow-clip`}>
       <Table<T>
         {...tableProps}
-        columns={sizedColumns}
+        columns={shownColumns}
         components={sizedComponents}
         onChange={handleChange}
         size="small"

@@ -24,6 +24,9 @@ export const bankStatementTable = pgTable(
     entries: integer("entries").notNull().default(0),
     importedByUserId: uuid("imported_by_user_id"),
     importedBy: text("imported_by").notNull().default(""),
+    /** Removed (deleted_at) by a manager as read by mistake: who did it. Its entries are removed with it, the file may be read again */
+    removedByUserId: uuid("removed_by_user_id"),
+    removedBy: text("removed_by").notNull().default(""),
   },
   (table) => [
     ...defaultTableIndexes("bank_statement", table),
@@ -80,6 +83,8 @@ export const bankStatementEntryTable = pgTable(
     currency: text("currency").notNull(),
     /** Money in (CRDT) or out (DBIT) */
     credit: boolean("credit").notNull(),
+    /** The bank marked it as a reversal (RvslInd): money out is then a customer's payment that came back */
+    reversal: boolean("reversal").notNull().default(false),
     variableSymbol: text("variable_symbol").notNull().default(""),
     constantSymbol: text("constant_symbol").notNull().default(""),
     specificSymbol: text("specific_symbol").notNull().default(""),

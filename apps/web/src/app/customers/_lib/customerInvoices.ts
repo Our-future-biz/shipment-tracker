@@ -182,6 +182,13 @@ function owedEntries(ledger: CustomerLedger, fx: InvoiceFx, today: string): Owed
   return owed;
 }
 
+/** What is owed on the rows typed by hand, per currency (the customer's first): a statement of the issued invoices lacks it. */
+export function owedByHand(typed: readonly InvoiceItem[], currency: string): { currency: string; amount: number }[] {
+  const by = new Map<string, number>();
+  for (const i of typed) if (!isSettled(i) && i.amount) by.set(i.currency || currency, (by.get(i.currency || currency) ?? 0) + i.amount);
+  return [...by.entries()].map(([c, amount]) => ({ currency: c, amount })).sort((a, b) => (a.currency === currency ? -1 : b.currency === currency ? 1 : a.currency < b.currency ? -1 : 1));
+}
+
 /**
  * The customer's figures: the issued invoices' left to pay plus the open typed rows, per currency as invoiced and
  * converted into the customer's currency at today's rates. `today` is the business day (Prague).

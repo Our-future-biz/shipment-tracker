@@ -81,7 +81,7 @@ export function SupplierOwedCard({ customer }: SupplierOwedCardProps) {
       key: "due",
       render: (_, r) =>
         !r.dueOn ? (
-          <span className="text-slate-400">Not known</span>
+          <span className="text-slate-400">{r.neverDue ? EMPTY_CELL : "Not known"}</span>
         ) : (
           <span className="whitespace-nowrap">
             {formatDate(r.dueOn)}

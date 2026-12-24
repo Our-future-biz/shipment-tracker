@@ -36,11 +36,13 @@ export function useCreditRequestMutations() {
   const ask = useMutation({
     mutationFn: ({ invoiceId, lines, reason }: { invoiceId: string; lines: { lineId: string; amount: string }[]; reason: string }) =>
       api.invoicing.invoicePartialCreditAsk(invoiceId, { lines, reason }),
-    onSuccess: refresh,
+    // Refused too: a request answered or a document issued meanwhile is then what the screen has to show.
+    onSettled: refresh,
   });
   const withdraw = useMutation({
     mutationFn: (id: string) => api.invoicing.creditNoteRequestWithdraw(id),
-    onSuccess: refresh,
+    // Refused too: a request answered or a document issued meanwhile is then what the screen has to show.
+    onSettled: refresh,
   });
   return { ask: ask.mutateAsync, isAsking: ask.isPending, withdraw: withdraw.mutateAsync, isWithdrawing: withdraw.isPending };
 }

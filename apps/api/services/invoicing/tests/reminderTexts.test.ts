@@ -67,6 +67,19 @@ describe("reminderText", () => {
   });
 });
 
+describe("what a reminder never claims (194, 195, 233)", () => {
+  it("does not say it is 0 days overdue, nor that a reminder went before when none did", () => {
+    for (const language of ["en", "cs"] as const) {
+      for (const level of LEVELS) expect(reminderText(level, language, { ...facts, daysOverdue: 0 }).body).not.toMatch(/\b0 (days|dní)/);
+      for (const level of [2, 3] as const) {
+        const said = language === "en" ? /reminded you|earlier reminders/ : /jsme Vás upozornili|předchozí upomínky/;
+        expect(reminderText(level, language, facts).body).toMatch(said);
+        expect(reminderText(level, language, { ...facts, remindedBefore: false }).body).not.toMatch(said);
+      }
+    }
+  });
+});
+
 describe("daysText and bankText", () => {
   it("says the days in each language", () => {
     expect(daysText(1, "en")).toBe("1 day");

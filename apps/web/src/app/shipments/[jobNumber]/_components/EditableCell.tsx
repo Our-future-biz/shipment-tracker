@@ -19,7 +19,7 @@ import { UnlinkedPersonMark } from "@/app/shipments/_components/UnlinkedPersonMa
 import { businessToday, formatDate } from "@/lib/date";
 import { offeredStatuses } from "@/app/shipments/_components/cancelReason";
 import { statusLabel } from "@/lib/shipmentStatus";
-import { BILLING_HINT, isBillingStatus } from "../../_components/billingRelease";
+import { statusHint } from "../../_components/billingRelease";
 import { loadTypeLabel } from "@/lib/enums";
 import { cleanMrn, mrnProblem } from "@/lib/mrn";
 import { personChange, splitPersonStamp } from "@/lib/personFields";
@@ -570,12 +570,12 @@ function EditableCellBody({
           popupMatchSelectWidth={fieldKey === "status" ? STATUS_POPUP_WIDTH : true}
           defaultValue={original || undefined}
           options={options.map((o) => ({ value: o, label: optionLabel(o) }))}
-          // The "Billing" status and each Service Name say what they are: one line under the name in the list.
+          // The "Billing" and "Billed" statuses and each Service Name say what they are: one line under the name in the list.
           optionRender={
             fieldKey === "status" || fieldKey === "serviceName"
               ? (o) => {
                   const hint =
-                    fieldKey === "serviceName" ? SERVICE_NAME_HINTS[String(o.value)] : isBillingStatus(String(o.value)) ? BILLING_HINT : "";
+                    fieldKey === "serviceName" ? SERVICE_NAME_HINTS[String(o.value)] : statusHint(String(o.value));
                   return hint ? (
                     <span className="flex flex-col leading-tight py-0.5">
                       <span>{o.label}</span>

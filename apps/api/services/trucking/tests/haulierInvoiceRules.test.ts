@@ -139,6 +139,10 @@ describe("VAT bank-account check (ručení za DPH)", () => {
     expect(invoiceBlockReasons(null, ACCOUNT)).toEqual([expect.stringMatching(/no trucking profile/)]);
     expect(bankAccountCheck(ok, "2000145399/0800").published).toBe(false);
     expect(bankAccountCheck(null, ACCOUNT).published).toBeNull();
+    // Never checked: the list was typed by hand, so the register has published nothing yet.
+    const note = bankAccountCheck({ ...ok, vatCheckedAt: null }, ACCOUNT).note;
+    expect(note).toMatch(/typed by hand/);
+    expect(note).not.toMatch(/^Published/);
   });
 });
 

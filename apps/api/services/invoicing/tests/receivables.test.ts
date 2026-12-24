@@ -271,7 +271,7 @@ describe("paymentProblem (D11, D12)", () => {
   it("refuses a day that is not a date, after today or before the invoice was issued", () => {
     expect(paymentProblem({ ...ok, paidOn: "2026-02-31" })).toBe("The day it was paid must be a date (yyyy-mm-dd)");
     expect(paymentProblem({ ...ok, paidOn: "2026-11-19" })).toBe("The day it was paid cannot be after today");
-    expect(paymentProblem({ ...ok, paidOn: "2026-11-01" })).toBe("The day it was paid cannot be before the invoice was issued (2026-11-02)");
+    expect(paymentProblem({ ...ok, paidOn: "2026-11-01" })).toBe("The day it was paid cannot be before the invoice was issued (02.11.2026)");
     // A prepayment customer often pays before the invoice is issued: an earlier day is allowed then (never after today).
     expect(paymentProblem({ ...ok, paidOn: "2026-10-20", prepayment: true })).toBeNull();
     expect(paymentProblem({ ...ok, paidOn: "2099-01-01", prepayment: true })).toBe("The day it was paid cannot be after today");
@@ -281,7 +281,7 @@ describe("paymentProblem (D11, D12)", () => {
     expect(paymentProblem({ ...ok, amount: 0 })).toBe("The amount must be above 0");
     expect(paymentProblem({ ...ok, amount: -5 })).toBe("The amount must be above 0");
     expect(paymentProblem({ ...ok, amount: 10.005 })).toBe("The amount may have at most 2 decimal places");
-    expect(paymentProblem({ ...ok, amount: 1210.01 })).toBe("More than is left to pay (1210.00 CZK)");
+    expect(paymentProblem({ ...ok, amount: 1210.01 })).toBe("More than is left to pay (1,210.00 CZK)");
     expect(paymentProblem({ ...ok, amount: 5, leftToPay: 0 })).toBe("Nothing is left to pay on this invoice");
   });
 

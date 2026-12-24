@@ -53,6 +53,16 @@ class UserRepository extends BaseRepository<typeof userTable> {
       .where(and(eq(userTable.companyId, companyId), inArray(userTable.id, ids), isNull(userTable.deletedAt)));
   }
 
+  // Users of one company by id, deactivated ones too: the names on a record of who did something, which
+  // stays theirs after they left. Never for who may do something now.
+  async listEverByIdsInCompany(ids: string[], companyId: string): Promise<{ id: string; displayName: string; email: string; role: string }[]> {
+    if (!ids.length) return [];
+    return this.db
+      .select({ id: userTable.id, displayName: userTable.displayName, email: userTable.email, role: userTable.role })
+      .from(userTable)
+      .where(and(eq(userTable.companyId, companyId), inArray(userTable.id, ids)));
+  }
+
   // Live superadmins by id, whatever their company: they work in every company (X-Acting-Company),
   // so a write one of them caused in another company is theirs there too (lib/outbox).
   async listLiveSuperadminsByIds(ids: string[]): Promise<{ id: string; displayName: string; email: string; role: string; companyId: string }[]> {

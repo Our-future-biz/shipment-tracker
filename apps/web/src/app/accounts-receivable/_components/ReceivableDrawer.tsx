@@ -1,23 +1,27 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Alert, Drawer, Spin, Tooltip } from "antd";
 import { FilePdfOutlined } from "@ant-design/icons";
 import { ChipList } from "@/components/finance/ChipList";
 import { Fact, Section } from "@/components/finance/DrawerParts";
+import { StaleNotice } from "@/components/finance/StaleNotice";
 import { Pill } from "@/components/Pill";
 import { useFilePreview } from "@/hooks/useFilePreview";
+import { useEscapeCloses } from "@/hooks/useEscapeCloses";
 import { invoicePdfSource } from "@/hooks/useInvoiceDocs";
 import { useReceivable, useReceivableActions, useReceivableMail, useReceivableNotices, useReceivableSeen, type ReceivableDetail } from "@/hooks/useReceivables";
-import { markChips, REMINDER_LEVEL_LABEL, statusLabel, statusTitle, statusTone } from "@/lib/accountsReceivable";
+import { mailLine, markChips, REMINDER_LEVEL_LABEL, statusLabel, statusTitle, statusTone } from "@/lib/accountsReceivable";
 import { amountsText } from "@/lib/amounts";
 import { apiErrorMessage, isNotFound, type interfaces } from "@/lib/api";
 import { formatDate, formatDateTime } from "@/lib/date";
+import { staleSince } from "@/lib/staleSince";
 import { EMPTY, HINT, LINK, MODAL_TITLE, REF, TD, TH } from "@/styles/ui";
 import { ConfirmLine, ReceivableActions, TakeBackPayment, type Actions } from "./ReceivableActions";
-import { PersonName } from "./PersonName";
+import { PersonName, useNameOf } from "./PersonName";
 import { StatementMenu } from "./StatementMenu";
+import { mayLose, TypedProvider } from "./typedGuard";
 import {
   amountText,
   bankStatementHref,
@@ -33,7 +37,6 @@ import {
   leftToPaySum,
   LINE_KIND_LABEL,
   lineState,
-  mailLine,
   NO_REMINDER_CONTACT,
   NOTE_LABELS,
   REMINDERS_CANNOT_GO_OUT,
@@ -67,24 +70,20 @@ function PdfLink({ id, number, preview }: { id: string; number: string; preview:
   );
 }
 
-/** Who issued a credit note (D25): the person's name, the e-mail on hover (the app has no page of a user to link to). */
-function IssuedBy({ note }: { note: Pick<interfaces.ReceivableCreditNoteItem, "issuedBy" | "issuedByName"> }) {
-  const name = issuerName(note);
-  if (!name) return <span className="text-slate-400">who issued it is not known</span>;
-  return note.issuedBy && note.issuedBy !== name ? (
-    <Tooltip title={note.issuedBy}>
-      <span className="text-slate-700 underline decoration-dotted decoration-slate-400 underline-offset-2 cursor-help">{name}</span>
-    </Tooltip>
-  ) : (
-    <span className="text-slate-700">{name}</span>
-  );
+/** Who issued the invoice or a credit note (D25): the person's name, the e-mail on hover (the app has no page of a user to link to). */
+function IssuedBy({ note }: { note: { issuedBy: string; issuedByName?: string } }) {
+  if (!issuerName(note)) return <span className="text-slate-400">who issued it is not known</span>;
+  return <PersonName email={note.issuedBy} known={note.issuedByName} className="text-slate-700" />;
 }
+
+/** " · Eva Nová": who did it, by name; nothing when it is not known. */
+const byPerson = (email: string) => (email ? <> · <PersonName email={email} /></> : null);
 
 function Facts({ detail, preview }: { detail: ReceivableDetail; preview: ReturnType<typeof useFilePreview> }) {
   const r = detail.row;
   const waiting = waitingTotal(detail.payments);
   return (
-    <div className="grid grid-cols-2 gap-x-6 gap-y-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
       <Fact label="Customer">
         {r.customerId ? (
           <Link href={customerHref(r.customerId)} className={`font-medium ${LINK}`}>
@@ -145,13 +144,8 @@ function Facts({ detail, preview }: { detail: ReceivableDetail; preview: ReturnT
         <PdfLink id={r.id} number={r.number} preview={preview} />
         {/* People by name, the e-mail on hover (mock test run). */}
         <div className={HINT}>
-          {r.issuedBy ? (
-            <>
-              issued by <PersonName email={r.issuedBy} />
-            </>
-          ) : (
-            "who issued it is not known"
-          )}
+          {issuerName(r) ? "issued by " : ""}
+          <IssuedBy note={r} />
         </div>
       </Fact>
       {showsPromise(r) && (
@@ -167,7 +161,7 @@ function Facts({ detail, preview }: { detail: ReceivableDetail; preview: ReturnT
             Holiday Cover: <PersonName email={r.holidayCover} />
           </div>
         )}
-        <div>Sales Owner: {r.salesOwner || "—"}</div>
+        <div>Sales Owner: {r.salesOwner ? <PersonName email={r.salesOwner} /> : "—"}</div>
       </Fact>
     </div>
   );
@@ -239,6 +233,7 @@ function CreditNotes({ notes, currency, preview }: { notes: interfaces.Receivabl
 
 function Payments({ detail, actions }: { detail: ReceivableDetail; actions: Actions }) {
   const r = detail.row;
+  const nameOf = useNameOf();
   if (!detail.payments.length) return <div className={HINT}>No payment noted.</div>;
   return (
     <ul className="m-0 p-0 list-none flex flex-col gap-2">
@@ -246,7 +241,7 @@ function Payments({ detail, actions }: { detail: ReceivableDetail; actions: Acti
         const closing = isWriteOffKind(p.kind);
         const day = p.paidOn ? formatDate(p.paidOn) : "";
         const what = `${LINE_KIND_LABEL[p.kind]} of ${amountText(p.amount, r.currency)}${day ? (closing ? ` written on ${day}` : ` paid on ${day}`) : ""}`;
-        const state = lineState(p);
+        const state = lineState(p, nameOf);
         return (
           <li key={p.id} className={`rounded-lg border px-3 py-2 text-[13px] ${p.takenBack ? "bg-slate-50 border-slate-200" : p.waiting ? "border-amber-300 bg-amber-50/40" : "border-slate-200"}`}>
             <div className="flex flex-wrap items-center gap-2">
@@ -282,7 +277,7 @@ function Payments({ detail, actions }: { detail: ReceivableDetail; actions: Acti
             </div>
             <div className="text-[12px] text-slate-500 tabular-nums">
               {closing ? "written" : "noted"} {formatDateTime(p.at)}
-              {p.by ? ` · ${p.by}` : ""}
+              {byPerson(p.by)}
               {p.bankRef && <span> · bank reference <span className={REF}>{p.bankRef}</span></span>}
             </div>
             {p.reason && <div className="mt-1 whitespace-pre-wrap text-slate-700">“{p.reason}”</div>}
@@ -293,13 +288,14 @@ function Payments({ detail, actions }: { detail: ReceivableDetail; actions: Acti
                 {p.confirmed ? ` · ${formatDateTime(p.confirmed.at)}` : ""}
               </div>
             )}
+            {/* Paid, credited or cancelled meanwhile: nobody can confirm it, and what to do instead is said. */}
             {p.waiting && !p.takenBack && !p.canConfirm && detail.canAct && (
-              <div className="mt-1 text-[12px] text-amber-700">Another manager confirms it: you wrote it.</div>
+              <div className="mt-1 text-[12px] text-amber-700">{p.confirmProblem ? `It can't be confirmed any more. ${p.confirmProblem}.` : "Another manager confirms it: you wrote it."}</div>
             )}
             {p.takenBack && (
               <div className="mt-1 text-[12px] text-slate-600">
                 Taken back {formatDateTime(p.takenBack.at)}
-                {p.takenBack.by ? ` · ${p.takenBack.by}` : ""}
+                {byPerson(p.takenBack.by)}
                 {/* P8: noted by mistake, or reversed on a day (it counted as paid until then at month-end). */}
                 {!isWriteOffKind(p.kind) && ` · ${takenBackText(p.takenBack)}`}
                 {p.takenBack.reason && <span className="whitespace-pre-wrap"> · “{p.takenBack.reason}”</span>}
@@ -328,7 +324,7 @@ function Chasing({ notes }: { notes: interfaces.ReceivableNoteItem[] }) {
           {n.text && <div className="mt-1 whitespace-pre-wrap text-slate-700">{n.kind === "dispute" || n.kind === "dispute_closed" ? `“${n.text}”` : n.text}</div>}
           <div className="text-[12px] text-slate-500 tabular-nums">
             {formatDateTime(n.at)}
-            {n.by ? ` · ${n.by}` : ""}
+            {byPerson(n.by)}
           </div>
         </li>
       ))}
@@ -340,7 +336,7 @@ function CustomerFacts({ detail, autoRemindersSince }: { detail: ReceivableDetai
   const f = detail.customerFacts;
   if (!f) return <div className={HINT}>The customer&apos;s terms and limit could not be read just now.</div>;
   return (
-    <div className="grid grid-cols-2 gap-x-6 gap-y-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
       <Fact label="Payment terms">{f.paymentTerms || none}</Fact>
       <Fact label="Credit limit">{f.creditLimit > 0 ? amountText(f.creditLimit, f.creditCurrency) : "None set"}</Fact>
       <Fact label="Unpaid in all">
@@ -350,7 +346,7 @@ function CustomerFacts({ detail, autoRemindersSince }: { detail: ReceivableDetai
       <Fact label="Overdue invoices">
         <span className={f.overdueCount > 0 ? "text-red-600 font-medium" : ""}>{f.overdueCount}</span>
       </Fact>
-      <Fact label="Sales Owner">{f.salesOwner || none}</Fact>
+      <Fact label="Sales Owner">{f.salesOwner ? <PersonName email={f.salesOwner} /> : none}</Fact>
       <Fact label="Reminders go to">
         {f.reminderTo ? (
           <>
@@ -384,7 +380,12 @@ function History({ row, creditNotes, events }: { row: ReceivableRow; creditNotes
               <span className="font-semibold text-slate-900">{EVENT_LABELS.issued}</span>
               <div className="text-[12px] text-slate-500 tabular-nums">
                 {formatDate(row.issueDate)}
-                {row.issuedBy ? ` · ${row.issuedBy}` : ""}
+                {issuerName(row) ? (
+                  <>
+                    {" "}
+                    · <IssuedBy note={row} />
+                  </>
+                ) : null}
               </div>
             </li>
           );
@@ -415,7 +416,7 @@ function History({ row, creditNotes, events }: { row: ReceivableRow; creditNotes
             {detail && <span className="text-slate-700"> · {detail}</span>}
             <div className="text-[12px] text-slate-500 tabular-nums">
               {formatDateTime(e.at)}
-              {e.by ? ` · ${e.by}` : ""}
+              {byPerson(e.by)}
             </div>
             {e.reason && <div className="whitespace-pre-wrap text-slate-700">“{e.reason}”</div>}
           </li>
@@ -481,10 +482,17 @@ export function ReceivableDrawer({ id, onClose, autoRemindersSince = null }: { i
   }, [id, row, notices.data, markSeen]);
 
   const chips = row ? markChips(row) : [];
+  // The forms that hold something not saved: closing the drawer asks before it is lost.
+  const [typed] = useState(() => new Set<string>());
+  const close = () => {
+    if (mayLose(typed)) onClose();
+  };
+  useEscapeCloses(!!id, close);
   return (
     <Drawer
       open={!!id}
-      onClose={onClose}
+      keyboard={false}
+      onClose={close}
       width={780}
       destroyOnHidden
       title={
@@ -511,68 +519,71 @@ export function ReceivableDrawer({ id, onClose, autoRemindersSince = null }: { i
         <Alert type="error" showIcon message={isNotFound(query.error) ? "This customer invoice is not there." : `Could not load the invoice: ${apiErrorMessage(query.error)}`} />
       )}
       {detail && row && (
-        <div className="flex flex-col gap-6">
-          {chips.length > 0 && <ChipList chips={chips} empty={false} />}
-          <Facts detail={detail} preview={preview} />
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
-            {row.shipmentId && (
-              <Link href={shipmentHref(row.shipmentId)} className={LINK}>
-                Open the job
-              </Link>
+        <TypedProvider value={typed}>
+          <div className="flex flex-col gap-6">
+            <StaleNotice since={staleSince(query)} onRetry={() => void query.refetch()} retrying={query.isFetching} />
+            {chips.length > 0 && <ChipList chips={chips} empty={false} />}
+            <Facts detail={detail} preview={preview} />
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
+              {row.shipmentId && (
+                <Link href={shipmentHref(row.shipmentId)} className={LINK}>
+                  Open the job
+                </Link>
+              )}
+              {row.customerId && (
+                <Link href={customerHref(row.customerId)} className={LINK}>
+                  Open the customer
+                </Link>
+              )}
+              {/* A credit note is issued in Invoicing, never here. */}
+              {row.shipmentId && (
+                <Link href={invoicingHref(row.shipmentId)} className={LINK}>
+                  Open in Invoicing
+                </Link>
+              )}
+            </div>
+            {/* A payment read from a bank statement may be this invoice's (mock test council X5): said before anyone chases it. */}
+            {detail.paymentWaiting && (
+              <Alert
+                type="info"
+                showIcon
+                message={detail.paymentWaiting.text}
+                description={
+                  detail.canAct ? (
+                    <Link href={bankStatementHref(detail.paymentWaiting.statementId)} className={LINK}>
+                      Open the bank statement
+                    </Link>
+                  ) : undefined
+                }
+              />
             )}
-            {row.customerId && (
-              <Link href={customerHref(row.customerId)} className={LINK}>
-                Open the customer
-              </Link>
-            )}
-            {/* A credit note is issued in Invoicing, never here. */}
-            {row.shipmentId && (
-              <Link href={invoicingHref(row.shipmentId)} className={LINK}>
-                Open in Invoicing
-              </Link>
-            )}
+            <Section title="Actions">
+              <ReceivableActions key={row.id} detail={detail} actions={actions} />
+            </Section>
+            <Section title={`Lines (${detail.lines.length})`}>
+              <Lines lines={detail.lines} currency={row.currency} />
+            </Section>
+            <Section title={`Credit notes (${detail.creditNotes.length})`}>
+              <CreditNotes notes={detail.creditNotes} currency={row.currency} preview={preview} />
+            </Section>
+            <Section title="Payments">
+              <Payments detail={detail} actions={actions} />
+            </Section>
+            <Section title="Chasing">
+              <Chasing notes={detail.notes} />
+            </Section>
+            <Section
+              title="Customer"
+              extra={row.customerId ? <StatementMenu customerId={row.customerId} customer={row.customer} currency={row.currency} canSend={detail.canAct} small /> : undefined}
+            >
+              <CustomerFacts detail={detail} autoRemindersSince={autoRemindersSince} />
+            </Section>
+            <Section title="History">
+              <History row={row} creditNotes={detail.creditNotes} events={detail.events} />
+              <Mails invoiceId={row.id} />
+            </Section>
           </div>
-          {/* A payment read from a bank statement may be this invoice's (mock test council X5): said before anyone chases it. */}
-          {detail.paymentWaiting && (
-            <Alert
-              type="info"
-              showIcon
-              message={detail.paymentWaiting.text}
-              description={
-                detail.canAct ? (
-                  <Link href={bankStatementHref(detail.paymentWaiting.statementId)} className={LINK}>
-                    Open the bank statement
-                  </Link>
-                ) : undefined
-              }
-            />
-          )}
-          <Section title="Actions">
-            <ReceivableActions key={row.id} detail={detail} actions={actions} />
-          </Section>
-          <Section title={`Lines (${detail.lines.length})`}>
-            <Lines lines={detail.lines} currency={row.currency} />
-          </Section>
-          <Section title={`Credit notes (${detail.creditNotes.length})`}>
-            <CreditNotes notes={detail.creditNotes} currency={row.currency} preview={preview} />
-          </Section>
-          <Section title="Payments">
-            <Payments detail={detail} actions={actions} />
-          </Section>
-          <Section title="Chasing">
-            <Chasing notes={detail.notes} />
-          </Section>
-          <Section
-            title="Customer"
-            extra={row.customerId ? <StatementMenu customerId={row.customerId} customer={row.customer} currency={row.currency} canSend={detail.canAct} small /> : undefined}
-          >
-            <CustomerFacts detail={detail} autoRemindersSince={autoRemindersSince} />
-          </Section>
-          <Section title="History">
-            <History row={row} creditNotes={detail.creditNotes} events={detail.events} />
-            <Mails invoiceId={row.id} />
-          </Section>
-        </div>
+        </TypedProvider>
       )}
       {preview.modal}
     </Drawer>

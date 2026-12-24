@@ -144,12 +144,17 @@ export interface ChargeDismissal {
 
 /** A proposal with the selling line it was accepted as (null = still to accept). */
 export interface ChargeToBill extends ChargeProposal {
-  accepted: { sellingId: string; qty: number; unitPrice: number; amount: number; currency: string; addedAt: string } | null;
+  accepted: { sellingId: string; qty: number; unitPrice: number; amount: number; currency: string; addedAt: string; invoiced: boolean } | null;
   /**
    * Accepted, and the storage has grown since (or the line was changed): what the tariff says now less
    * the line, in CZK; null when it agrees, has no tariff, or the line is in another currency.
    */
   differsByCzk: number | null;
+  /**
+   * Storage on an issued invoice - a line nobody can change - that has grown since (fault 95): the days no line
+   * bills yet, which "Add" puts on a line of their own; null otherwise.
+   */
+  moreDaysToAdd: number | null;
   /**
    * The job's other selling lines of the same charge code (Test Council S4-05): the quote's "CFS
    * deconsolidation", storage typed by hand. Shown beside the proposal, which then is not counted
@@ -186,19 +191,50 @@ export interface ChargeSetAsideBefore {
   moreAmountCzk: number | null;
 }
 
+/** A selling line accepted from a warehouse charge, as Invoicing tells it. */
+export interface AcceptedLine {
+  sellingId: string;
+  qty: number;
+  unitPrice: number;
+  amount: number;
+  currency: string;
+  addedAt: string;
+  invoiced?: boolean;
+}
+
+/**
+ * What the job's lines of one charge bill together: storage that grew after its invoice has a second line for the days
+ * since (fault 95). Named by the first; on an invoice when every one is. Undefined without a line.
+ */
+export function linesTogether<T extends AcceptedLine>(lines: readonly T[]): T | undefined {
+  const [first, ...more] = lines;
+  if (!first || !more.length) return first;
+  const same = lines.filter((l) => l.currency === first.currency);
+  return {
+    ...first,
+    qty: round2(lines.reduce((sum, l) => sum + l.qty, 0)),
+    amount: round2(same.reduce((sum, l) => sum + l.amount, 0)),
+    invoiced: lines.every((l) => l.invoiced === true),
+  };
+}
+
 export function withAccepted(
   p: ChargeProposal,
-  line: { sellingId: string; qty: number; unitPrice: number; amount: number; currency: string; addedAt: string } | undefined,
+  line: AcceptedLine | undefined,
   job: { events?: readonly GateEvent[]; others?: readonly JobSellingLine[] } = {},
 ): ChargeToBill {
   const events = job.events ?? [];
   const seen = { sameCode: sameCodeLines(p, job.others ?? []), dismissed: line ? null : dismissalOf(events, p), setAsideBefore: line ? null : setAsideBefore(events, p), withdrawn: false };
-  if (!line) return { ...p, accepted: null, differsByCzk: null, ...seen };
+  if (!line) return { ...p, accepted: null, differsByCzk: null, moreDaysToAdd: null, ...seen };
   // A line added for the days beyond a set-aside is measured against those days, not the whole storage.
   const aside = p.key === "storage" ? storageDaysSetAside(events) : 0;
-  const expected = p.amountCzk === null ? null : aside > 0 && p.unitPriceCzk !== null && line.qty <= p.qty - aside ? round2((p.qty - aside) * p.unitPriceCzk) : p.amountCzk;
+  const beyondAside = aside > 0 && p.unitPriceCzk !== null && line.qty <= p.qty - aside;
+  const expected = p.amountCzk === null ? null : beyondAside && p.unitPriceCzk !== null ? round2((p.qty - aside) * p.unitPriceCzk) : p.amountCzk;
   const diff = expected !== null && line.currency === "CZK" ? round2(expected - line.amount) : null;
-  return { ...p, accepted: line, differsByCzk: diff !== null && Math.abs(diff) >= 0.01 ? diff : null, ...seen };
+  const more = p.key === "storage" && line.invoiced === true ? (beyondAside ? p.qty - aside : p.qty) - line.qty : 0;
+  const { sellingId, qty, unitPrice, amount, currency, addedAt } = line;
+  const accepted = { sellingId, qty, unitPrice, amount, currency, addedAt, invoiced: line.invoiced === true };
+  return { ...p, accepted, differsByCzk: diff !== null && Math.abs(diff) >= 0.01 ? diff : null, moreDaysToAdd: more > 0 ? more : null, ...seen };
 }
 
 /**
@@ -206,7 +242,7 @@ export function withAccepted(
  * added to Selling dropped off the card once its tally was voided, and went on billing). Shown as the
  * line it is, `withdrawn`, for someone to change or delete on Costs Breakdown; it is never "to add".
  */
-export function withdrawnCharge(key: ChargeKey, line: { ref: string; sellingId: string; description: string; qty: number; unitPrice: number; amount: number; currency: string; addedAt: string }): ChargeToBill {
+export function withdrawnCharge(key: ChargeKey, line: AcceptedLine & { ref: string; description: string }): ChargeToBill {
   return {
     key,
     ref: line.ref,
@@ -217,8 +253,9 @@ export function withdrawnCharge(key: ChargeKey, line: { ref: string; sellingId: 
     amountCzk: null,
     basis: "The work was taken back after this line was added to Selling — the line still bills",
     running: false,
-    accepted: { sellingId: line.sellingId, qty: line.qty, unitPrice: line.unitPrice, amount: line.amount, currency: line.currency, addedAt: line.addedAt },
+    accepted: { sellingId: line.sellingId, qty: line.qty, unitPrice: line.unitPrice, amount: line.amount, currency: line.currency, addedAt: line.addedAt, invoiced: line.invoiced === true },
     differsByCzk: null,
+    moreDaysToAdd: null,
     sameCode: [],
     dismissed: null,
     setAsideBefore: null,
@@ -352,6 +389,12 @@ export function proposalToAdd(p: ChargeProposal, events: readonly GateEvent[], a
   if (!before) return p;
   const text = `${p.description} — the ${before.moreDays} day${before.moreDays === 1 ? "" : "s"} since ${before.days} were set aside`;
   return { ...p, qty: before.moreDays, amountCzk: before.moreAmountCzk, description: text.length > 500 ? text.slice(0, 500) : text };
+}
+
+/** The days storage grew by since its invoice, as they are added to Selling (fault 95). */
+export function daysSinceInvoice(p: ChargeProposal, days: number): ChargeProposal {
+  const text = `${p.description} — the ${days} day${days === 1 ? "" : "s"} not invoiced yet`;
+  return { ...p, qty: days, amountCzk: p.unitPriceCzk === null ? null : round2(days * p.unitPriceCzk), description: text.length > 500 ? text.slice(0, 500) : text };
 }
 
 /**

@@ -59,10 +59,10 @@ export const AIR_LABELS: Readonly<Record<string, string>> = {
 export const modeLabel = (key: string, sea: string, mode: ModeArg): string => (isAirJob(mode) ? (AIR_LABELS[key] ?? sea) : sea);
 
 /** What the House BoL release row, its button and its dialog say: on an air job the house air waybill (mock council S4-3). */
-export function houseReleaseWords(mode: ModeArg): { label: string; button: string; document: string } {
+export function houseReleaseWords(mode: ModeArg): { label: string; button: string; document: string; short: string } {
   return isAirJob(mode)
-    ? { label: "HAWB Release", button: "Release Air Waybill", document: "Air Waybill" }
-    : { label: "House BoL Release", button: "Release Bill of Lading", document: "Bill of Lading" };
+    ? { label: "HAWB Release", button: "Release Air Waybill", document: "Air Waybill", short: "House AWB" }
+    : { label: "House BoL Release", button: "Release Bill of Lading", document: "Bill of Lading", short: "House BoL" };
 }
 
 /**

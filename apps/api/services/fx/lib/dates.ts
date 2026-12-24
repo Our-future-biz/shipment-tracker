@@ -36,6 +36,20 @@ export function previousFixingDay(date: string): string {
   return previousWorkingDay(date);
 }
 
+/** The days from `from` to `to` ČNB publishes a fixing on. */
+export function fixingDaysBetween(from: string, to: string): string[] {
+  const days: string[] = [];
+  for (let day = isFixingDay(from) ? from : nextFixingDay(from); day <= to; day = nextFixingDay(day)) days.push(day);
+  return days;
+}
+
+/** A day as people read it: 22.12.2026; "—" for none. */
+export function czDate(iso: string | null): string {
+  if (!iso) return "—";
+  const [y, m, d] = iso.split("-");
+  return `${d}.${m}.${y}`;
+}
+
 export function lastDayOfMonth(month: string): string {
   const [y, m] = month.split("-").map(Number);
   return new Date(Date.UTC(y!, m!, 0)).toISOString().slice(0, 10);
@@ -56,4 +70,13 @@ export function expectedLatestFixing(now = new Date()): string {
   const today = pragueToday(now);
   if (isFixingDay(today) && pragueMinutes(now) >= PUBLISH_MINUTES) return today;
   return previousFixingDay(today);
+}
+
+/** When the tool asks ČNB next by itself: today's next slot on a fixing day, else the first one of the next fixing day. */
+export function nextPull(now = new Date()): { date: string; time: string } {
+  const today = pragueToday(now);
+  const slot = isFixingDay(today) ? PULL_SLOTS.find((s) => s > pragueMinutes(now)) : undefined;
+  const at = slot ?? PUBLISH_MINUTES;
+  const time = `${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}`;
+  return { date: slot === undefined ? nextFixingDay(today) : today, time };
 }

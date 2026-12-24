@@ -6,7 +6,7 @@ import type { JobDates } from "../lib/jobRates";
 
 const TODAY = "2026-10-14";
 const job = (over: Partial<JobDates> = {}): JobDates => ({
-  tradeDirection: "Import", estimatedArrival: "2026-10-20", estimatedDeparture: "2026-09-30", actualArrival: null, actualDeparture: null, ...over,
+  tradeDirection: "Import", estimatedArrival: "2026-10-20", estimatedDeparture: "2026-09-30", actualArrival: null, actualDeparture: null, plannedDeliveryDate: null, actualDeliveryDate: null, ...over,
 });
 
 describe("a date as Shipments holds it", () => {
@@ -27,6 +27,12 @@ describe("a date as Shipments holds it", () => {
 });
 
 describe("what a job is shown at, without fixing anything", () => {
+  it("goes by the delivery for a job dated by it", () => {
+    const domestic = job({ tradeDirection: "Domestic", actualArrival: "2026-10-05", plannedDeliveryDate: "2026-10-16" });
+    expect(planJobRatesRead(domestic, TODAY, null, false)).toEqual({ show: "date", basis: "plannedDelivery", date: "2026-10-16" });
+    expect(planJobRatesRead({ ...domestic, actualDeliveryDate: "2026-10-13" }, TODAY, null, false)).toEqual({ show: "date", basis: "delivery", date: "2026-10-13" });
+  });
+
   it("is the date its rates would be fixed at, where the fixing read would fix them now", () => {
     expect(planJobRatesRead(job({ actualArrival: "2026-10-12" }), TODAY, null, false)).toEqual({ show: "date", basis: "ata", date: "2026-10-12" });
     // Today's fixing is not final yet: the same date, shown all the same.

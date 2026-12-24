@@ -1,5 +1,6 @@
 import { addDays, businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
+import { amountText } from "./amountText";
 import { qtyOrOne, round2 } from "./invoiceCalc";
 import { daysOverdue, sumByCurrency } from "./supplierInvoices";
 import type { AgingBucket, ReceivableLineKind, ReceivableMark, ReceivableMilestone, ReceivableStatus } from "../interfaces/interfaces";
@@ -15,6 +16,9 @@ import type { AgingBucket, ReceivableLineKind, ReceivableMark, ReceivableMilesto
 
 // The same day count and per-currency sums as Accounts Payable: one rule each.
 export { daysOverdue, sumByCurrency };
+
+/** A day as the messages write it (DD.MM.YYYY). */
+export const dayText = (ymd: string): string => ymd.split("-").reverse().join(".");
 
 /** An amount rounded to 2 decimals, never −0 (a sum that comes to nothing reads 0). */
 const money = (v: number): number => round2(v) || 0;
@@ -140,13 +144,15 @@ export function leftToPayOf(input: { invoiceStatus: string; gross: number; credi
 /**
  * The status (D3, step 7): Credited and Cancelled come from the invoice itself, the rest from what is left to pay. Nothing
  * left: Paid when money was paid, Written off when only confirmed write-offs / bank charges closed it, else Credited.
+ * Something left: Part paid only when the customer paid money - with only a write-off or a bank charge on part of it, it
+ * is still Unpaid, and its mark says what was closed.
  */
 export function statusOf(input: { invoiceStatus: string; leftToPay: number; paid: number; settledOther?: number }): ReceivableStatus {
   const other = input.settledOther ?? 0;
   if (input.invoiceStatus === "cancelled") return "cancelled";
   if (input.invoiceStatus === "credited") return "credited";
   if (input.leftToPay <= 0) return input.paid > 0 ? "paid" : other > 0 ? "written_off" : "credited";
-  return input.paid > 0 || other > 0 ? "part_paid" : "unpaid";
+  return input.paid > 0 ? "part_paid" : "unpaid";
 }
 
 /** Still owed: unpaid or part paid, with something left to pay. */
@@ -188,6 +194,8 @@ export interface ReceivableInput {
   reminderLevel: number;
   /** A customer_invoice follow-up of this invoice failed for good: it is not in the customer's list */
   customerListFailed: boolean;
+  /** An automatic reminder's e-mail failed (or may not have arrived) and no reminder of its level was recorded since */
+  reminderFailed?: boolean;
 }
 
 export interface ReceivableState {
@@ -223,9 +231,12 @@ export function receivableStateOf(input: ReceivableInput, today: string): Receiv
   // read closes it, receivable.repository closeSettledDisputes).
   if (input.disputed && isOwed({ status, leftToPay })) marks.push("disputed");
   if (input.reminderLevel > 0) marks.push("reminded");
+  // Only while there is something to remind of.
+  if (input.reminderFailed && isOwed({ status, leftToPay })) marks.push("reminder_not_sent");
   if (input.customerListFailed) marks.push("not_in_customer_list");
   if ((input.waiting ?? 0) > 0) marks.push("write_off_waiting");
-  if (writtenOff > 0 && paid > 0) marks.push("part_written_off");
+  // "Written off" already says it when write-offs alone closed the invoice.
+  if (writtenOff > 0 && status !== "written_off") marks.push("part_written_off");
   if (bankCharges > 0) marks.push("bank_charge");
   return { credited, paid, writtenOff, bankCharges, leftToPay, status, daysOverdue: days, agingBucket: agingBucketOf(leftToPay, days), marks };
 }
@@ -281,13 +292,13 @@ export function paymentProblem(input: {
   if (input.paidOn > input.today) return "The day it was paid cannot be after today";
   if (input.paidOn < input.issueDate && !input.prepayment) {
     const from = input.issuedAgainFrom && input.issuedAgainFrom < input.issueDate ? input.issuedAgainFrom : null;
-    if (!from) return `The day it was paid cannot be before the invoice was issued (${input.issueDate})`;
-    if (input.paidOn < from) return `The day it was paid cannot be before the invoice this one replaces was issued (${from})`;
+    if (!from) return `The day it was paid cannot be before the invoice was issued (${dayText(input.issueDate)})`;
+    if (input.paidOn < from) return `The day it was paid cannot be before the invoice this one replaces was issued (${dayText(from)})`;
   }
   const bad = amountProblem(input.amount);
   if (bad) return bad;
   if (input.leftToPay <= 0) return "Nothing is left to pay on this invoice";
-  if (round2(input.amount) > round2(input.leftToPay)) return `More than is left to pay (${round2(input.leftToPay).toFixed(2)} ${input.currency})`;
+  if (round2(input.amount) > round2(input.leftToPay)) return `More than is left to pay (${amountText(input.leftToPay, input.currency)})`;
   return null;
 }
 
@@ -302,7 +313,8 @@ export const TAKE_BACK_KINDS: readonly TakeBackKind[] = ["mistake", "reversed"];
  * Why a line (a payment, or a write-off / bank charge, confirmed or waiting) may not be taken back, or null. Mock test
  * council P8: a payment is taken back as noted by mistake, or as reversed on a day - a bank return or a refund, the money
  * came and went back - not before the day it was paid, not after today. A write-off or bank charge is only ever taken
- * back as a mistake (no money moved). No kind given (an older caller): a mistake.
+ * back as a mistake (no money moved). No kind given (an older caller): a mistake. A reversal may be of a part of the
+ * payment (`amount`: part of the money refunded after a partial credit note); the rest stays paid.
  */
 export function takeBackProblem(input: {
   reason: string;
@@ -312,19 +324,36 @@ export function takeBackProblem(input: {
   reversedOn?: string | null;
   paidOn?: string | null;
   today?: string;
+  /** How much went back, when not all of the payment */
+  amount?: number | null;
+  /** What the payment paid */
+  paymentAmount?: number;
+  currency?: string;
 }): string | null {
   const word = lineWord(input.kind);
   const how = input.takeBackKind || "mistake";
   if (!TAKE_BACK_KINDS.includes(how as TakeBackKind)) return "A take-back is noted by mistake or reversed on a day";
   if (input.reason.trim().length < MIN_REASON) return `Say why the ${word} is taken back`;
   if (input.takenBackAt) return `This ${word} was taken back already`;
-  if (how === "mistake") return input.reversedOn?.trim() ? "A payment noted by mistake has no day it went back" : null;
+  const part = input.amount ?? null;
+  if (how === "mistake") {
+    if (part !== null) return `A ${word} noted by mistake is taken back whole`;
+    return input.reversedOn?.trim() ? "A payment noted by mistake has no day it went back" : null;
+  }
   if (!isMoneyKind(input.kind)) return `Only a payment is reversed: a ${word} taken back is a mistake`;
   const day = (input.reversedOn ?? "").trim();
   if (!day) return "Give the day the payment went back (the bank return or the refund)";
   if (!isRealYmd(day)) return "The day it went back must be a date (yyyy-mm-dd)";
   if (input.today && day > input.today) return "The day it went back cannot be after today";
-  if (input.paidOn && day < input.paidOn) return `The day it went back cannot be before it was paid (${input.paidOn})`;
+  if (input.paidOn && day < input.paidOn) return `The day it went back cannot be before it was paid (${dayText(input.paidOn)})`;
+  if (part !== null) {
+    const bad = amountProblem(part);
+    if (bad) return bad;
+    const paid = round2(input.paymentAmount ?? 0);
+    if (round2(part) > paid) return `More than the payment (${amountText(paid, input.currency ?? "").trim()})`;
+    // The day it was paid is not known, so the part that went back can't be kept as a payment of its own.
+    if (round2(part) < paid && input.kind === "carried_over") return "A payment from before Accounts Receivable goes back only whole: reverse all of it, then note what the customer still paid";
+  }
   return null;
 }
 
@@ -362,9 +391,22 @@ export function writeOffProblem(input: {
   if (room <= 0) return "What is left to pay already waits to be written off: a second manager confirms it, or it is taken back";
   if (round2(input.amount) > room) {
     return input.waiting > 0
-      ? `More than is left to pay once what waits for a second manager is counted (${room.toFixed(2)} ${input.currency})`
-      : `More than is left to pay (${room.toFixed(2)} ${input.currency})`;
+      ? `More than is left to pay once what waits for a second manager is counted (${amountText(room, input.currency)})`
+      : `More than is left to pay (${amountText(room, input.currency)})`;
   }
+  return null;
+}
+
+/**
+ * Why nobody can confirm a waiting write-off or bank charge as the invoice is now, and what to do; null when it still
+ * fits. Said beside the line and on Billing approvals, instead of a Confirm the server would refuse.
+ */
+export function confirmBlocked(input: { kind: string; amount: number | string; invoiceStatus: string; leftToPay: number; currency: string }): string | null {
+  const word = lineWord(input.kind);
+  if (input.invoiceStatus !== "issued") return `This invoice is ${input.invoiceStatus === "cancelled" ? "cancelled" : "credited"}: take the ${word} back`;
+  const left = money(Math.max(0, input.leftToPay));
+  if (left <= 0) return `Nothing is left to pay on this invoice now: take the ${word} back`;
+  if (round2(Number(input.amount)) > round2(left)) return `More than is left to pay now (${amountText(left, input.currency)}): take the ${word} back and write it again`;
   return null;
 }
 
@@ -390,10 +432,8 @@ export function confirmProblem(input: {
   if (line.confirmedAt) return { problem: `This ${word} is confirmed already`, selfConfirmed: false };
   const own = !!line.byUserId && line.byUserId === input.confirmerUserId;
   if (own && input.anotherManager) return { problem: `You wrote this ${word}: another manager confirms it`, selfConfirmed: false };
-  if (input.invoiceStatus !== "issued") return { problem: `This invoice is ${input.invoiceStatus === "cancelled" ? "cancelled" : "credited"}: take the ${word} back`, selfConfirmed: false };
-  if (round2(Number(line.amount)) > round2(input.leftToPay)) {
-    return { problem: `More than is left to pay now (${money(Math.max(0, input.leftToPay)).toFixed(2)} ${input.currency}): take the ${word} back and write it again`, selfConfirmed: false };
-  }
+  const blocked = confirmBlocked({ kind: line.kind, amount: line.amount, invoiceStatus: input.invoiceStatus, leftToPay: input.leftToPay, currency: input.currency });
+  if (blocked) return { problem: blocked, selfConfirmed: false };
   return { problem: null, selfConfirmed: own };
 }
 
@@ -439,8 +479,9 @@ export function batchCurrencyProblem(currencies: readonly string[], expected?: s
   return null;
 }
 
-export type NoteKind = "note" | "promise" | "dispute" | "dispute_closed" | "reminder";
-export const NOTE_KINDS: readonly NoteKind[] = ["note", "promise", "dispute", "dispute_closed", "reminder"];
+/** What a person writes in Chasing. "promise_withdrawn" (a promise noted by mistake) is kept in the history only, not as a note. */
+export type NoteKind = "note" | "promise" | "dispute" | "dispute_closed" | "reminder" | "promise_withdrawn";
+export const NOTE_KINDS: readonly NoteKind[] = ["note", "promise", "dispute", "dispute_closed", "reminder", "promise_withdrawn"];
 
 /** "Invalid": the note itself is wrong; "state": the invoice is not in a state to take it; "forbidden": not for this user. */
 export interface NoteProblem {
@@ -448,7 +489,37 @@ export interface NoteProblem {
   message: string;
 }
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// One address and nothing after it: "eva@example.com," or "…;" is refused, not stored (the domain is letters, digits, dots and dashes).
+const EMAIL = /^[\p{L}\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?(?:\.[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?)+$/u;
+
+/** A note repeated within this time by the same person, word for word, is one click sent twice (a lost answer), not another note. */
+export const NOTE_REPEAT_MS = 10 * 60_000;
+
+/** A note as the double-write check reads it. */
+interface RepeatableNote {
+  kind: string;
+  text: string;
+  promisedOn: string | null;
+  reminderLevel: number | null;
+  recipient: string;
+  byUserId: string | null;
+}
+
+/**
+ * Whether a note about to be written is there already: "same" - this person wrote it word for word a moment ago (a retry
+ * after a lost answer: nothing more is written); else why it is refused - someone recorded the same reminder to the same
+ * address today; null when it is a new one. Disputes and their ends are guarded by the invoice's own state.
+ */
+export function repeatedNote(note: RepeatableNote, earlier: readonly (RepeatableNote & { by: string; createdAt: Date })[], now: Date): "same" | { refused: string } | null {
+  if (note.kind !== "note" && note.kind !== "promise" && note.kind !== "reminder") return null;
+  const sameWords = earlier.filter((e) => e.kind === note.kind && e.promisedOn === note.promisedOn && e.reminderLevel === note.reminderLevel && e.recipient.toLowerCase() === note.recipient.toLowerCase());
+  if (sameWords.some((e) => e.byUserId === note.byUserId && e.text === note.text && now.getTime() - e.createdAt.getTime() < NOTE_REPEAT_MS)) return "same";
+  if (note.kind !== "reminder") return null;
+  const today = businessDay(now);
+  const before = sameWords.find((e) => businessDay(e.createdAt) === today);
+  if (!before) return null;
+  return { refused: `${note.reminderLevel === 3 ? "The final notice" : `Reminder ${note.reminderLevel}`} to ${note.recipient} was recorded today already${before.by ? ` (${before.by})` : ""}` };
+}
 
 /** How far ahead a user may note a promise to pay (mock test council K13); a manager may go further. */
 export const PROMISE_MAX_DAYS = 60;
@@ -479,7 +550,7 @@ export function settledDisputeReason(input: {
     if (money(amount ?? 0) > 0) parts.push([word, money(amount!)]);
   }
   if (parts.length > 1) {
-    const list = parts.map(([word, amount]) => `${word} ${amount.toFixed(2)}`).join(", ");
+    const list = parts.map(([word, amount]) => `${word} ${amountText(amount, "").trim()}`).join(", ");
     return `Closed by itself: nothing is left to pay (${list}${input.currency ? ` ${input.currency}` : ""})`;
   }
   if (input.status === "paid") return "Closed by itself: the invoice is paid";
@@ -510,6 +581,8 @@ export function noteProblem(input: {
   status: ReceivableStatus;
   leftToPay: number;
   disputed: boolean;
+  /** The day promised now; null (or left out) when none is */
+  promisedNow?: string | null;
 }): NoteProblem | null {
   const text = input.text.trim();
   const owed = isOwed({ status: input.status, leftToPay: input.leftToPay });
@@ -527,6 +600,10 @@ export function noteProblem(input: {
       if (!owed) return { kind: "state", message: "Nothing is left to pay on this invoice: no promise is needed" };
       return null;
     }
+    case "promise_withdrawn":
+      if (text.length < MIN_REASON) return { kind: "invalid", message: "Say why the promise is withdrawn" };
+      if (!input.promisedNow) return { kind: "state", message: "No promise to pay is noted on this invoice" };
+      return null;
     case "dispute":
       if (text.length < MIN_REASON) return { kind: "invalid", message: "Say why the customer disputes the invoice" };
       if (input.disputed) return { kind: "state", message: "This invoice is disputed already" };
@@ -591,12 +668,17 @@ export function releaseWarning(
  * prepayment and selling not yet invoiced, per currency. Then the warning is on and says prepayment, as for an unpaid
  * prepayment invoice, so the dialog tells the stop up front; the server's own check still decides.
  */
-export function releaseCheckOf<W extends { warn: boolean; prepayment: boolean }>(
+export function releaseCheckOf<W extends { warn: boolean; customer: string; prepayment: boolean }>(
   warning: W,
   uninvoiced: readonly { currency: string; amount: number }[],
-): W & { prepaymentUninvoiced: { currency: string; amount: number }[] } {
+  /** The job's customer, when the warning names none (nothing is invoiced yet); and whether it is on prepayment with nothing priced */
+  job: { customer?: string; nothingPriced?: boolean } = {},
+): W & { prepaymentUninvoiced: { currency: string; amount: number }[]; prepaymentNothingPriced?: boolean } {
   const amounts = uninvoiced.filter((a) => money(a.amount) > 0).map((a) => ({ currency: a.currency, amount: money(a.amount) }));
-  return amounts.length ? { ...warning, warn: true, prepayment: true, prepaymentUninvoiced: amounts } : { ...warning, prepaymentUninvoiced: [] };
+  const customer = warning.customer || job.customer || "";
+  if (amounts.length) return { ...warning, customer, warn: true, prepayment: true, prepaymentUninvoiced: amounts };
+  if (job.nothingPriced) return { ...warning, customer, warn: true, prepayment: true, prepaymentUninvoiced: [], prepaymentNothingPriced: true };
+  return { ...warning, prepaymentUninvoiced: [] };
 }
 
 /**
@@ -762,6 +844,8 @@ export interface AsAtInput {
   issueDate: string;
   dueDate: string;
   gross: number;
+  /** The invoice's own CZK total: with everything left, exactly that is left. Without it the rate is used */
+  grossCzk?: number;
   /** CZK per 1 unit (the invoice's own ČNB rate) */
   fxRate: number;
   creditNotes: readonly { issueDate: string; gross: number | string }[];
@@ -779,6 +863,9 @@ export interface AsAtState {
   carriedOver: boolean;
   /** Listed: issued on or before the day, not cancelled, something left to pay at its end */
   listed: boolean;
+  /** Above 0 when more was paid than owed at the day's end (0 for an invoice issued after it) */
+  toRefund: number;
+  toRefundCzk: number;
 }
 
 /**
@@ -794,19 +881,23 @@ export function asAtOf(input: AsAtInput, day: string): AsAtState {
   // One rule with the AR row and the credit note's PDF (mock council R1): a write-off closes the rest down to 0 only;
   // a bank charge counts as money sent. (writtenOff stays both, as the month-end column shows them.)
   const bankCharges = sumOf(counted.filter((l) => l.kind === "bank_charge"));
-  const leftToPay = leftAfter({ owed: input.gross, credited, paid, bankCharges, writtenOff: money(writtenOff - bankCharges) });
+  const leftToPay = leftAfter({ owed: input.invoiceStatus === "cancelled" ? 0 : input.gross, credited, paid, bankCharges, writtenOff: money(writtenOff - bankCharges) });
   const listed = input.invoiceStatus !== "cancelled" && input.issueDate <= day && leftToPay > 0;
+  const inCzk = (amount: number) => (input.grossCzk && input.gross ? money(input.grossCzk * (amount / input.gross)) : money(amount * input.fxRate));
+  const toRefund = input.issueDate <= day && leftToPay < 0 ? money(-leftToPay) : 0;
   const days = listed && input.dueDate < day ? daysOverdue(input.dueDate, day) : 0;
   return {
     credited,
     paid,
     writtenOff,
     leftToPay,
-    leftToPayCzk: money(leftToPay * input.fxRate),
+    leftToPayCzk: inCzk(leftToPay),
     daysOverdue: days,
     agingBucket: listed ? agingBucketOf(leftToPay, days) : null,
     carriedOver: counted.some((l) => l.kind === "carried_over"),
     listed,
+    toRefund,
+    toRefundCzk: inCzk(toRefund),
   };
 }
 
