@@ -1,8 +1,7 @@
 "use client";
 
 import { fetchRailTariffSource, useRailTariffActions, useRailTariffVersion } from "@/hooks/useRailTariffs";
-import { formatNumber } from "@/lib/number";
-import { railOperatorHref, tariffForText } from "../../_lib/railTariffs";
+import { countText, railOperatorHref, tariffForText } from "../../_lib/railTariffs";
 import { TariffVersionView } from "../../_components/TariffVersionView";
 import { useTariffRelayout } from "../../_components/useTariffRelayout";
 import { RailVersionLayoutCard } from "./RailVersionLayoutCard";
@@ -19,7 +18,7 @@ interface RailVersionViewProps {
 export const RailVersionView = ({ customerId, versionId }: RailVersionViewProps) => {
   const { version, isLoading, error } = useRailTariffVersion(versionId);
   const { relayout, isRelayouting, approve, isApproving, setDates, isSettingDates, discard, isDiscarding } = useRailTariffActions();
-  const handleRelayout = useTariffRelayout(relayout, (read) => `${formatNumber(read.rowCount)} rows`);
+  const handleRelayout = useTariffRelayout(relayout, (read) => countText(read.rowCount, "row"));
 
   return (
     <TariffVersionView
@@ -29,7 +28,7 @@ export const RailVersionView = ({ customerId, versionId }: RailVersionViewProps)
       backHref={railOperatorHref(customerId)}
       supplierLabel="Rail operator"
       forText={(v) => tariffForText(v.tariff)}
-      rowsText={(v) => `${formatNumber(v.rowCount)} rows`}
+      rowsText={(v) => countText(v.rowCount, "row")}
       actions={{ approve, isApproving, setDates, isSettingDates, discard, isDiscarding, fetchSource: fetchRailTariffSource }}
       discardDescription="The draft and the rows read from it are thrown away. Upload the file again to start over."
     >

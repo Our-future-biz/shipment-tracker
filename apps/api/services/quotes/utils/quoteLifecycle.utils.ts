@@ -87,7 +87,7 @@ export function columnsOf(state: LifecycleState): Omit<LifecycleState, "createdA
  * kinds existed and is a status entry; only status entries carry a status.
  */
 export interface TimelineEntry {
-  kind?: "status" | "validity" | "owner" | "follow_up" | "shipment" | "deleted" | "road_price" | "margin_approval" | "warehouse_inquiry";
+  kind?: "status" | "validity" | "owner" | "follow_up" | "shipment" | "deleted" | "road_price" | "margin_approval" | "warehouse_inquiry" | "tariff";
   at: string;
   /**
    * Who did it, by e-mail (a person is recorded by e-mail); older lines hold the display name.
@@ -536,11 +536,12 @@ export function deletionEntry(ctx: LifecycleContext): TimelineEntry {
 }
 
 /**
- * The history line of a quote priced from the trucking tariffs, or of a margin below the floor a
+ * The history line of a quote priced from the trucking tariffs, of a margin below the floor a
  * manager approved. `comment` is the whole sentence ("Priced from tariff: Standard v3, +1 day,
- * 4 250 CZK"). Neither changes the status.
+ * 4 250 CZK"); and of what became of a line priced from a tariff that is no longer valid
+ * (lib/tariffOvernight), or of its new rate being approved. None changes the status.
  */
-export function pricingEntry(kind: "road_price" | "margin_approval" | "warehouse_inquiry", comment: string, ctx: LifecycleContext): TimelineEntry {
+export function pricingEntry(kind: "road_price" | "margin_approval" | "warehouse_inquiry" | "tariff", comment: string, ctx: LifecycleContext): TimelineEntry {
   return { ...entryBy(kind, ctx), comment };
 }
 

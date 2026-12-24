@@ -9,7 +9,7 @@ import { roundCents } from "./money";
 
 /**
  * The length a tariff prices a container by: a 45' as a 40' (METRANS General Conditions 3.15: 40'
- * high cubes and 45' boxes go for the 40' price). Open tops and flat racks need nothing: they go
+ * high cubes and 45' boxes go for the 40' price), unless the tariff has its own price for 45' (bandFor). Open tops and flat racks need nothing: they go
  * for the price of their length (3.17).
  */
 const tariffLengthFt = (lengthFt: number | null): number | null => (lengthFt === 45 ? 40 : lengthFt);
@@ -34,18 +34,24 @@ export type BandChoice = { ok: true; band: RailBand; code: string; price: number
 
 const heaviest = (b: RailBand) => b.maxGrossTonnes ?? Number.POSITIVE_INFINITY;
 
+// Whether a band is the tariff's own for 45' containers, not a 40' one that also covers them ("40'-45'").
+const isOwn45 = (b: RailBand) => b.minLengthFt > 40 && b.minLengthFt <= 45 && b.maxLengthFt >= 45;
+
 /**
  * The band a container is priced by in a row: of the bands of its length that the row has a price
  * for, the lightest its gross weight fits. Without a known weight, the lightest of its length (the
  * offer then says the weight is missing). A container heavier than all of them is priced by the
- * operator case by case (METRANS General Conditions 3.40), so not here.
+ * operator case by case (METRANS General Conditions 3.40), so not here. A 45' is priced by the row's
+ * own prices for 45' where it has any, else as a 40'.
  */
-export function bandFor(bands: RailBand[], prices: Record<string, number>, container: Pick<RailPricedContainer, "lengthFt" | "grossKg">): BandChoice {
+export function bandFor(bands: RailBand[], prices: Record<string, number>, container: Pick<RailPricedContainer, "type" | "lengthFt" | "grossKg">): BandChoice {
   const length = container.lengthFt;
   if (length === null) return { ok: false, reason: "length" };
-  const priced = bands
+  const all = bands
     .map((band) => ({ band, code: bandCode(band), price: prices[bandCode(band)] }))
-    .filter((b): b is { band: RailBand; code: string; price: number } => b.band.minLengthFt <= length && length <= b.band.maxLengthFt && typeof b.price === "number");
+    .filter((b): b is { band: RailBand; code: string; price: number } => typeof b.price === "number");
+  const own45 = containerLengthFt(container.type) === 45 ? all.filter((b) => isOwn45(b.band)) : [];
+  const priced = own45.length ? own45 : all.filter((b) => b.band.minLengthFt <= length && length <= b.band.maxLengthFt);
   if (!priced.length) return { ok: false, reason: "length" };
   const gross = container.grossKg;
   const fitting = gross === null ? priced : priced.filter((b) => gross <= heaviest(b.band) * 1000);

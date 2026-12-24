@@ -5,8 +5,8 @@ import { useCustomerNotes } from "@/hooks/useCustomerNotes";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { useHaulier } from "@/hooks/useTrucking";
 import { useSupplierUsage } from "@/hooks/useSupplierUsage";
-import { addDays, businessToday, formatDate } from "@/lib/date";
-import { SUPPLIER_RULES } from "../../_lib/supplierAttention";
+import { businessToday } from "@/lib/date";
+import { supplierTariffTile } from "../../_lib/supplierTariffs";
 import { EMPTY_CELL } from "../../_lib/customerTable";
 import { SnapshotTile, lastContactTile, placeholderTile, type TileContent } from "./CustomerSnapshotTiles";
 import { useSupplierTariffs } from "./useSupplierTariffs";
@@ -38,13 +38,7 @@ export function SupplierSnapshotTiles({ customer, onSelectTab }: SupplierSnapsho
       ? { value: "Not rated", tone: "amber" }
       : { value: `${rating}/5`, tone: rating === 0 ? "red" : rating <= 2 ? "amber" : rating >= 4 ? "green" : undefined };
 
-  const active = tariffs.summaries.reduce((sum, t) => sum + t.activeCount, 0);
-  // How far its tariffs reach without a gap, follow-on versions counted (R8).
-  const ends = tariffs.summaries.map((t) => t.coveredUntil).filter((d): d is string => !!d).sort()[0];
-  const soon = ends && ends <= addDays(businessToday(), SUPPLIER_RULES.endingWithinDays);
-  const tariffTile =
-    placeholderTile(tariffs.isLoading, tariffs.isError) ??
-    (active === 0 ? { value: "None valid", tone: "red" as const } : { value: ends ? `${active} · to ${formatDate(ends).slice(0, 5)}` : String(active), tone: soon ? ("amber" as const) : ("green" as const) });
+  const tariffTile = placeholderTile(tariffs.isLoading, tariffs.isError) ?? supplierTariffTile(tariffs.summaries, businessToday());
   const haulierTile = placeholderTile(haulierLoading, !haulier) ?? HAULIER_STATUS[haulier!.status] ?? { value: EMPTY_CELL };
   const contactTile = placeholderTile(notesLoading, notesError) ?? lastContactTile(notes);
   // Jobs it is on (a cost line linked to it) that are neither billed nor cancelled (m21).

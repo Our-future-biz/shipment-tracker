@@ -6,11 +6,14 @@ import { railTariffService } from "../services/railTariff.service";
 
 interface RailTariffUpdateRequest {
   tariffId: string;
-  name: string & MinLen<1> & MaxLen<200>;
+  /** Kept to 200 characters. MaxLen counts bytes, and a letter with a diacritic is two. */
+  name: string & MinLen<1> & MaxLen<800>;
   /** At least one */
   ports: TariffPortCode[] & MaxLen<10>;
   /** Import, export or both */
   directions: RailDirection[] & MaxLen<2>;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
 }
 
 interface RailTariffUpdateResponse {
@@ -24,8 +27,8 @@ interface RailTariffUpdateResponse {
 // whether it is import, export or both.
 export const railTariffUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/tariffs/rail/tariffs/:tariffId" },
-  async ({ tariffId, ...fields }: RailTariffUpdateRequest): Promise<RailTariffUpdateResponse> => {
-    const { companyID } = requireRole("superadmin", "admin", "manager");
-    return railTariffService.update(companyID, tariffId, fields);
+  async ({ tariffId, seenAt, ...fields }: RailTariffUpdateRequest): Promise<RailTariffUpdateResponse> => {
+    const actor = requireRole("superadmin", "admin", "manager");
+    return railTariffService.update(actor, tariffId, fields, seenAt);
   },
 );

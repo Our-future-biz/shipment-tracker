@@ -145,6 +145,19 @@ export interface SupplierTariffVersion {
   /** When a manager last changed the dates of the approved version */
   datesChangedAt: string | null;
   datesChangedBy: string | null;
+  /** When anything of the version last changed: sent back as `seenAt` with a change, so one made from an outdated page is refused */
+  updatedAt: string;
+}
+
+/** One change a user (or an approval) made to a tariff or one of its versions' dates: who, when, and what in words. */
+export interface TariffChange {
+  at: string;
+  /** Display name; empty when unknown */
+  by: string;
+  /** e.g. "Ports: Hamburg → Hamburg, Koper", "Version 3: valid to 31.12.2026 (was no end), as version 4 was approved" */
+  what: string;
+  /** The version whose dates changed; null for a change of the tariff itself */
+  versionId: string | null;
 }
 
 export interface TariffRef {
@@ -164,6 +177,8 @@ export interface SupplierTariffVersionDetail extends SupplierTariffVersion {
   bandCodes: string[];
   findings: TariffFinding[];
   preview: SheetPreview[];
+  /** The changes of the tariff and its versions' dates, newest first */
+  changes: TariffChange[];
 }
 
 export interface RailTariffItem {
@@ -177,6 +192,10 @@ export interface RailTariffItem {
   directions: RailDirection[];
   /** Newest first */
   versions: SupplierTariffVersion[];
+  /** When its name, ports or directions last changed: sent back as `seenAt` with a change */
+  updatedAt: string;
+  /** The changes of the tariff and its versions' dates, newest first */
+  changes: TariffChange[];
 }
 
 /** A rail operator (a Customer Database company with the role) with its tariffs at a glance. */
@@ -195,10 +214,14 @@ export interface RailOperatorItem {
   draftCount: number;
   /** The soonest end of an active version, YYYY-MM-DD; null when none ends */
   activeUntil: string | null;
-  /** The last day it has a tariff pricing without a gap, later versions counted; null when one never ends, or none prices today (K12) */
+  /** The last day everything it prices today goes on without a gap, the soonest end among its ports and directions, later versions counted; null when none ends, or none prices today (K12) */
   coveredUntil: string | null;
   /** The supplier rating from the Customer Database, 0–5 stars, null when not rated */
   rating: number | null;
+  /** False for a supplier marked "Not in use" in the Customer Database: its prices are not offered on quotes */
+  inUse: boolean;
+  /** "" = approved; "pending" or "declined" in Company approval: its prices are not offered either */
+  approvalStatus: string;
 }
 
 export interface TariffFile {
@@ -487,10 +510,14 @@ export interface CollectionHaulierItem {
   draftCount: number;
   /** The soonest end of an active version, YYYY-MM-DD; null when none ends */
   activeUntil: string | null;
-  /** The last day it has a tariff pricing without a gap, later versions counted; null when one never ends, or none prices today (K12) */
+  /** The last day everything it prices today goes on without a gap, the soonest end among its ports and directions, later versions counted; null when none ends, or none prices today (K12) */
   coveredUntil: string | null;
   /** The supplier rating from the Customer Database, 0–5 stars, null when not rated */
   rating: number | null;
+  /** False for a supplier marked "Not in use" in the Customer Database: its prices are not offered on quotes */
+  inUse: boolean;
+  /** "" = approved; "pending" or "declined" in Company approval: its prices are not offered either */
+  approvalStatus: string;
 }
 
 export interface CollectionTariffItem {
@@ -500,6 +527,10 @@ export interface CollectionTariffItem {
   freightModes: CollectionFreightMode[];
   /** Newest first */
   versions: SupplierTariffVersion[];
+  /** When its name or freight modes last changed: sent back as `seenAt` with a change */
+  updatedAt: string;
+  /** The changes of the tariff and its versions' dates, newest first */
+  changes: TariffChange[];
 }
 
 export interface CollectionTariffRef {
@@ -533,6 +564,8 @@ export interface CollectionTariffVersionDetail extends SupplierTariffVersion {
   preview: SheetPreview[];
   counts: CollectionRowCounts;
   tables: CollectionTableView[];
+  /** The changes of the tariff and its versions' dates, newest first */
+  changes: TariffChange[];
 }
 
 /** One haulier's price for a consignment between our hub and the customer. */
@@ -655,9 +688,12 @@ export interface OceanRateRow {
   podName: string;
   /** Transshipment port(s), as written */
   via: string;
+  /** The currency of its prices, but for those `currencies` names another for */
   currency: string;
   /** Per container, by equipment; a container without a price is left out */
   prices: Partial<Record<OceanEquipment, number>>;
+  /** The currency of the prices in another one than the row's, by equipment; absent when there is none */
+  currencies?: Partial<Record<OceanEquipment, string>>;
   note: string;
 }
 
@@ -703,9 +739,13 @@ export interface OceanOfferLine {
   type: string;
   qty: number;
   equipment: OceanEquipment;
+  /** Its place among the containers asked for: those the tariffs do not price are left out, so places can skip */
+  index: number;
   /** Per container */
   price: number;
   amount: number;
+  /** Of its price and amount */
+  currency: string;
 }
 
 /** A surcharge of an offer, worked out for the quote's containers. */
@@ -743,9 +783,10 @@ export interface OceanOffer {
   /** Transshipment port(s); empty for a direct call */
   via: string;
   note: string;
-  /** The freight's currency */
+  /** The rate row's currency; a line can have its own (OceanOfferLine.currency) */
   currency: string;
   lines: OceanOfferLine[];
+  /** The freight of the lines in `currency`; the others are in `totals` */
   freight: number;
   surcharges: OceanOfferSurcharge[];
   /** Freight and surcharges added up per currency */

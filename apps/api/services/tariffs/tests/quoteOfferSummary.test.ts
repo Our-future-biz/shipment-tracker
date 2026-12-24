@@ -13,11 +13,11 @@ describe("an offer in short, for the overnight check of quotes", () => {
       via: "",
       currency: "USD",
       lines: [
-        { type: "20' DC", qty: 2, price: 1000.335, amount: 2000.67 },
-        { type: "40' HC", qty: 1, price: 1800, amount: 1800 },
+        { type: "20' DC", qty: 2, price: 1000.335, amount: 2000.67, currency: "USD" },
+        { type: "40' HC", qty: 1, price: 1800, amount: 1800, currency: "EUR" },
       ],
       surcharges: [{ name: "Bunker", code: "BAF", charge: "fcl_baf", basis: "container", units: 3, rate: 50, total: 150, currency: "EUR" }],
-      totals: [{ currency: "USD", amount: 3800.67 }, { currency: "EUR", amount: 150 }],
+      totals: [{ currency: "USD", amount: 2000.67 }, { currency: "EUR", amount: 1950 }],
     } as unknown as OceanOffer;
     expect(oceanOfferSummary(offer)).toMatchObject({
       versionId: "v2",
@@ -25,7 +25,8 @@ describe("an offer in short, for the overnight check of quotes", () => {
       tariffId: "t1",
       lines: [
         { containerType: "20' DC", currency: "USD", amount: 2000.67 },
-        { containerType: "40' HC", currency: "USD", amount: 1800 },
+        // A price in its own currency keeps it.
+        { containerType: "40' HC", currency: "EUR", amount: 1800 },
         { containerType: null, currency: "EUR", amount: 150 },
       ],
     });

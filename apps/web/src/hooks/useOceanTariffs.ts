@@ -3,7 +3,7 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { controllers, interfaces, services } from "@/lib/api/client";
-import { useSupplierTariffCache, useSupplierTariffOffers, type VersionDatesChange } from "./useSupplierTariffs";
+import { useSupplierTariffCache, useSupplierTariffOffers, type SeenVersion, type VersionDatesChange } from "./useSupplierTariffs";
 
 // Shipping lines' ocean tariffs (Tariffs → Shipping Lines): the lines, their tariffs and versions,
 // one version's layout, findings, ports and rates, a manager's actions on a draft, and the offers
@@ -80,17 +80,18 @@ export const fetchOceanTariffSource = (id: string) => api.tariffs.oceanVersionSo
 
 // The manager's actions. Each one refreshes every ocean query (useSupplierTariffCache).
 export const useOceanTariffActions = () => {
-  const { refresh, keep } = useSupplierTariffCache<OceanTariffVersionDetail>(oceanTariffKeys.all, oceanTariffKeys.version);
+  const { refresh, keep, refused, shownAt, discarded } = useSupplierTariffCache<OceanTariffVersionDetail>(oceanTariffKeys.all, oceanTariffKeys.version);
 
   const upload = useMutation({ mutationFn: (req: OceanUpload) => api.tariffs.oceanUpload(req).then((r) => keep(r.version)) });
   const relayout = useMutation({
-    mutationFn: ({ id, layout }: { id: string; layout: OceanLayout }) => api.tariffs.oceanVersionLayout(id, { layout }).then((r) => keep(r.version)),
+    mutationFn: ({ id, layout }: { id: string; layout: OceanLayout }) => api.tariffs.oceanVersionLayout(id, { layout, seenAt: shownAt(id) }).then((r) => keep(r.version)),
+    onError: refused,
   });
-  const setPort = useMutation({ mutationFn: ({ id, ...req }: OceanPortSet) => api.tariffs.oceanVersionPort(id, req).then((r) => keep(r.version)) });
-  const approve = useMutation({ mutationFn: (id: string) => api.tariffs.oceanVersionApprove(id).then((r) => keep(r.version)) });
-  const setDates = useMutation({ mutationFn: ({ id, ...dates }: VersionDatesChange) => api.tariffs.oceanVersionDates(id, dates).then((r) => keep(r.version)) });
-  const discard = useMutation({ mutationFn: (id: string) => api.tariffs.oceanVersionDiscard(id), onSuccess: refresh });
-  const update = useMutation({ mutationFn: ({ id, ...fields }: OceanTariffUpdate) => api.tariffs.oceanTariffUpdate(id, fields), onSuccess: refresh });
+  const setPort = useMutation({ mutationFn: ({ id, ...req }: OceanPortSet) => api.tariffs.oceanVersionPort(id, req).then((r) => keep(r.version)), onError: refused });
+  const approve = useMutation({ mutationFn: ({ id, seenAt }: SeenVersion) => api.tariffs.oceanVersionApprove(id, { seenAt }).then((r) => keep(r.version)), onError: refused });
+  const setDates = useMutation({ mutationFn: ({ id, ...dates }: VersionDatesChange) => api.tariffs.oceanVersionDates(id, dates).then((r) => keep(r.version)), onError: refused });
+  const discard = useMutation({ mutationFn: ({ id, seenAt }: SeenVersion) => api.tariffs.oceanVersionDiscard(id, { seenAt }), onSuccess: discarded, onError: refused });
+  const update = useMutation({ mutationFn: ({ id, ...fields }: OceanTariffUpdate) => api.tariffs.oceanTariffUpdate(id, fields), onSuccess: refresh, onError: refused });
 
   return {
     upload: upload.mutateAsync,

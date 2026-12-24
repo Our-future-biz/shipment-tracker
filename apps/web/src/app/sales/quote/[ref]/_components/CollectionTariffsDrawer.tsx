@@ -1,11 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { DatePicker, Input, InputNumber, Segmented } from "antd";
+import { Button, Input, InputNumber, Segmented } from "antd";
 import { Table } from "@/components/Table";
 import { DecimalInput } from "@/components/DecimalInput";
 import type { ColumnsType } from "antd/es/table";
-import dayjs from "dayjs";
 import { useDebounced } from "@/hooks/useDebounced";
 import { useCollectionOffers, type CollectionHub } from "@/hooks/useCollectionTariffs";
 import { businessToday } from "@/lib/date";
@@ -16,16 +15,18 @@ import {
   collectionOffersRequest,
   collectionRouteOf,
   collectionRouteProblem,
+  customerCountryOf,
   customerPostcodeOf,
   offerEnds,
   offerReach,
   type CollectionLeg,
   type CollectionOffer,
   type CollectionRoute,
+  type HubsState,
 } from "../../../_lib/collectionQuote";
 import { offerInQuoteCurrency, rankOffers, type ToQuoteCurrency } from "../../../_lib/tariffQuote";
 import type { SalesQuoteData } from "../../../_lib/types";
-import { TariffDrawerField } from "./TariffDrawerField";
+import { TariffDayField, TariffDrawerField } from "./TariffDrawerField";
 import { TariffOffersDrawer } from "./TariffOffersDrawer";
 import { pickColumn, rankColumn, tariffColumn, totalColumn } from "./tariffOfferColumns";
 
@@ -43,6 +44,8 @@ interface CollectionTariffsDrawerProps {
   quote: SalesQuoteData;
   /** Our hubs, one per freight mode that has one */
   hubs: readonly CollectionHub[];
+  hubsState: HubsState;
+  onRetryHubs: () => void;
   /** The quote's currency, which offers in other currencies are ranked and shown in */
   quoteCurrency: string;
   toQuoteCurrency: ToQuoteCurrency;
@@ -57,7 +60,7 @@ interface CollectionTariffsDrawerProps {
 // first / last mile haulier asks for the consignment between our hub and the customer, from the
 // most economic to the most expensive. The consignment and its two ends start as the quote has
 // them and can be corrected here; picking an offer puts it on the buying line.
-export const CollectionTariffsDrawer = ({ open, quote, hubs, quoteCurrency, toQuoteCurrency, validUntil, onPick, onClose }: CollectionTariffsDrawerProps) => {
+export const CollectionTariffsDrawer = ({ open, quote, hubs, hubsState, onRetryHubs, quoteCurrency, toQuoteCurrency, validUntil, onPick, onClose }: CollectionTariffsDrawerProps) => {
   const [route, setRoute] = useState<CollectionRoute>(() => collectionRouteOf(quote, hubs, businessToday()));
   // Each opening starts again from the quote as it is now.
   const [wasOpen, setWasOpen] = useState(open);
@@ -65,18 +68,25 @@ export const CollectionTariffsDrawer = ({ open, quote, hubs, quoteCurrency, toQu
     setWasOpen(open);
     if (open) setRoute(collectionRouteOf(quote, hubs, businessToday()));
   }
+  // Hubs that came after the drawer opened fill the route's empty end.
+  const [hadHubs, setHadHubs] = useState(hubs.length > 0);
+  if (!hadHubs && hubs.length > 0) {
+    setHadHubs(true);
+    if (open && !route.hubPostcode) setRoute({ ...route, hubPostcode: collectionRouteOf(quote, hubs, route.date).hubPostcode });
+  }
   const asked = useDebounced(route, 350);
-  const problem = collectionRouteProblem(route);
+  const problem = collectionRouteProblem(route, hubsState);
   const { result, isLoading, isFetching, error } = useCollectionOffers(open ? collectionOffersRequest(asked) : null);
   const set = (patch: Partial<CollectionRoute>) => setRoute((r) => ({ ...r, ...patch }));
 
-  // The leg decides which of the quote's addresses the customer's postcode is read from.
-  const setLeg = (leg: CollectionLeg) => set({ leg, customerPostcode: customerPostcodeOf(quote, leg) });
+  // The leg decides which of the quote's addresses the customer's postcode and country are read from.
+  const setLeg = (leg: CollectionLeg) => set({ leg, customerPostcode: customerPostcodeOf(quote, leg), customerCountry: customerCountryOf(quote, leg) });
 
-  const offers = rankOffers(result?.offers ?? [], (o) => offerInQuoteCurrency(o, quoteCurrency, toQuoteCurrency));
+  const inQuoteCurrency = (o: CollectionOffer) => offerInQuoteCurrency(o, quoteCurrency, toQuoteCurrency);
+  const offers = rankOffers(result?.offers ?? [], inQuoteCurrency);
 
   const columns: ColumnsType<CollectionOffer> = [
-    rankColumn(),
+    rankColumn(offers, inQuoteCurrency),
     tariffColumn("Haulier / tariff", (o) => collectionVersionHref(o.supplierCustomerId, o.versionId), undefined, validUntil),
     {
       key: "route",
@@ -85,7 +95,7 @@ export const CollectionTariffsDrawer = ({ open, quote, hubs, quoteCurrency, toQu
         const [from, to] = offerEnds(o, asked);
         return (
           <div>
-            {from} → {to}
+            <span className="whitespace-nowrap">{from}</span> → <span className="whitespace-nowrap">{to}</span>
             <div className="text-[12px] text-slate-400">
               {offerReach(o)} · {o.matrixLabel}
             </div>
@@ -118,7 +128,7 @@ export const CollectionTariffsDrawer = ({ open, quote, hubs, quoteCurrency, toQu
         </div>
       ),
     },
-    totalColumn(quoteCurrency, toQuoteCurrency),
+    totalColumn(quoteCurrency, inQuoteCurrency),
     pickColumn((o) => onPick(o, asked), isFetching),
   ];
 
@@ -130,7 +140,7 @@ export const CollectionTariffsDrawer = ({ open, quote, hubs, quoteCurrency, toQu
 
   const form = (
     <>
-      <div className="grid grid-cols-2 md:grid-cols-[auto_1fr_1fr_150px] gap-3 items-end">
+      <div className="grid grid-cols-2 md:grid-cols-[auto_1fr_1fr_90px_150px] gap-3 items-end">
         <TariffDrawerField label="Leg" group>
           <Segmented<CollectionLeg> size="middle" aria-label="Leg" value={route.leg} options={LEG_OPTIONS} onChange={setLeg} />
         </TariffDrawerField>
@@ -140,16 +150,16 @@ export const CollectionTariffsDrawer = ({ open, quote, hubs, quoteCurrency, toQu
         <TariffDrawerField label={customerLabel}>
           <Input aria-label={customerLabel} placeholder="602 00" value={route.customerPostcode} maxLength={10} allowClear onChange={(e) => set({ customerPostcode: e.target.value })} />
         </TariffDrawerField>
-        <TariffDrawerField label="Prices valid on">
-          <DatePicker
-            aria-label="Prices valid on"
-            allowClear={false}
-            format="DD.MM.YYYY"
-            value={dayjs(route.date)}
-            onChange={(d) => d && set({ date: d.format("YYYY-MM-DD") })}
-            className="!w-full"
+        <TariffDrawerField label="Country">
+          <Input
+            aria-label={route.leg === "collection" ? "Pickup country" : "Delivery country"}
+            placeholder="CZ / SK"
+            value={route.customerCountry}
+            maxLength={2}
+            onChange={(e) => set({ customerCountry: e.target.value.trim().toUpperCase() })}
           />
         </TariffDrawerField>
+        <TariffDayField label="Prices valid on" date={route.date} onChange={(date) => set({ date })} />
         <TariffDrawerField label="Weight (kg)">
           <DecimalInput aria-label="Weight (kg)" min={0} value={route.weightKg} onChange={(v) => set({ weightKg: v ?? null })} className="!w-full" />
         </TariffDrawerField>
@@ -177,6 +187,13 @@ export const CollectionTariffsDrawer = ({ open, quote, hubs, quoteCurrency, toQu
       width={1040}
       form={form}
       problem={problem}
+      problemAction={
+        problem && hubsState === "failed" && !route.hubPostcode ? (
+          <Button size="small" onClick={onRetryHubs}>
+            Retry
+          </Button>
+        ) : undefined
+      }
       error={error}
       notes={result?.notes}
       isLoading={isLoading}

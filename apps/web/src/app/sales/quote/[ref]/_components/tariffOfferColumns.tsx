@@ -5,7 +5,6 @@ import { LINK_CLASS } from "@/components/linkClass";
 import { Pill } from "@/components/Pill";
 import { formatDate } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
-import { offerInQuoteCurrency, type ToQuoteCurrency } from "../../../_lib/tariffQuote";
 import { endsBeforeQuote } from "../../../_lib/tariffRecheck";
 import { SupplierRatingStars } from "@/app/customers/_components/SupplierRatingStars";
 
@@ -24,11 +23,18 @@ interface TariffOfferSource {
   supplierRating?: number | null;
 }
 
-/** "Cheapest" on the first offer, the place of every other. */
-export const rankColumn = <T,>(): ColumnType<T> => ({
+/**
+ * The place of an offer among all of them (`ranked`, also those the terminals chosen leave out), and
+ * "Cheapest" on the first - when its price in the quote's currency is known: one without a rate
+ * was compared with nothing.
+ */
+export const rankColumn = <T,>(ranked: readonly T[], inQuoteCurrency: (offer: T) => number | null): ColumnType<T> => ({
   key: "rank",
   width: 86,
-  render: (_, _o, i) => (i === 0 ? <Pill tone="green">Cheapest</Pill> : <span className="text-slate-400">{i + 1}.</span>),
+  render: (_, o) => {
+    const at = ranked.indexOf(o);
+    return at === 0 && inQuoteCurrency(o) !== null ? <Pill tone="green">Cheapest</Pill> : <span className="text-slate-400">{at + 1}.</span>;
+  },
 });
 
 const validUntil = (o: TariffOfferSource) => o.validTo && <div className="text-[12px] text-slate-400">valid until {formatDate(o.validTo)}</div>;
@@ -62,12 +68,12 @@ export const tariffColumn = <T extends TariffOfferSource>(
 });
 
 /** The offer's total, and below it the total in the quote's currency when that is another. */
-export const totalColumn = <T extends { total: number; currency: string }>(quoteCurrency: string, toQuoteCurrency: ToQuoteCurrency): ColumnType<T> => ({
+export const totalColumn = <T extends { total: number; currency: string }>(quoteCurrency: string, inQuoteCurrency: (offer: T) => number | null): ColumnType<T> => ({
   key: "total",
   title: "Total",
   align: "right",
   render: (_, o) => {
-    const converted = offerInQuoteCurrency(o, quoteCurrency, toQuoteCurrency);
+    const converted = inQuoteCurrency(o);
     return (
       <div className="whitespace-nowrap tabular-nums">
         <div className="font-semibold text-slate-900">{fmtMoney(o.total, o.currency)}</div>

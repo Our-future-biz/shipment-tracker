@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  inputsOfOceanRoute,
   isOceanFreightLine,
   oceanAllIn,
   oceanContainersOf,
@@ -48,7 +49,7 @@ const offer = (over: Partial<OceanOffer> = {}): OceanOffer => ({
   via: "",
   note: "",
   currency: "USD",
-  lines: [{ type: "40' HC", qty: 2, equipment: "40HC", price: 25, amount: 50 }],
+  lines: [{ index: 0, currency: "USD", type: "40' HC", qty: 2, equipment: "40HC", price: 25, amount: 50 }],
   freight: 50,
   surcharges: [
     { name: "EBS Emergency Bunker Surcharge", code: "EBS", charge: "fcl_baf", basis: "teu", units: 4, rate: 70, total: 280, currency: "USD" },
@@ -162,15 +163,15 @@ describe("withOceanOffer", () => {
     const quote = { ...QUOTE, containers: [{ qty: 2, type: "40' HC" }, { qty: 1, type: "20' DC" }] };
     const mixed = offer({
       lines: [
-        { type: "40' HC", qty: 2, equipment: "40HC", price: 25, amount: 50 },
-        { type: "20' DC", qty: 1, equipment: "20DC", price: 20, amount: 20 },
+        { index: 0, currency: "USD", type: "40' HC", qty: 2, equipment: "40HC", price: 25, amount: 50 },
+        { index: 1, currency: "USD", type: "20' DC", qty: 1, equipment: "20DC", price: 20, amount: 20 },
       ],
       surcharges: [],
     });
     const pick = withOceanOffer([freightLine], 0, mixed, oceanRouteOf(quote, TODAY), quote);
     expect(pick.lines.map((l) => [l.description, l.basis, l.containerType, l.qty, l.unit, l.unitPrice, l.amount, l.pairId])).toEqual([
-      ["Ocean freight Hamburg → Shanghai - 2 × 40' HC", "container", "40' HC", 2, "40' HC", 25, 50, "p1"],
-      ["Ocean freight Hamburg → Shanghai - 1 × 20' DC", "container", "20' DC", 1, "20' DC", 20, 20, undefined],
+      ["Ocean freight Hamburg → Shanghai - 40' HC", "container", "40' HC", 2, "40' HC", 25, 50, "p1"],
+      ["Ocean freight Hamburg → Shanghai - 20' DC", "container", "20' DC", 1, "20' DC", 20, 20, undefined],
     ]);
   });
 
@@ -225,11 +226,63 @@ describe("withOceanOffer", () => {
   });
 });
 
+describe("what the lines of an ocean pick remember and keep", () => {
+  const route = oceanRouteOf(QUOTE, TODAY);
+
+  it("is what the tariff was asked for, on the surcharges too, from the port of loading the offer is from", () => {
+    expect(inputsOfOceanRoute({ ...route, dangerous: true })).toEqual({ pol: "DEHAM", pod: "CNSHA", dangerous: "true", boxes: "2x40' HC" });
+    const pick = withOceanOffer([{ ...freightLine, pricedHeld: "{}", priceByHand: true }], 0, offer({ polCode: "DEBRV" }), { ...route, comparePols: true }, QUOTE);
+    // The day the drawer asked for, on the surcharges too.
+    expect(pick.lines.every((l) => l.pricedOn === TODAY)).toBe(true);
+    expect(pick.lines.map((l) => l.pricedInputs)).toEqual(Array(4).fill({ pol: "DEBRV", pod: "CNSHA", dangerous: "false", boxes: "2x40' HC" }));
+    expect(pick.lines[0]).not.toHaveProperty("pricedHeld");
+    expect(pick.lines[0]).not.toHaveProperty("priceByHand");
+  });
+
+  it("prices each container type in its own currency", () => {
+    const quote = { ...QUOTE, containers: [{ qty: 2, type: "40' HC" }, { qty: 1, type: "20' DC" }] };
+    const lines = [
+      { index: 0, currency: "USD", type: "40' HC", qty: 2, equipment: "40HC" as const, price: 1000, amount: 2000 },
+      { index: 1, currency: "EUR", type: "20' DC", qty: 1, equipment: "20DC" as const, price: 1000, amount: 1000 },
+    ];
+    const pick = withOceanOffer([freightLine], 0, offer({ lines, surcharges: [] }), oceanRouteOf(quote, TODAY), quote);
+    expect(pick.lines.map((l) => [l.containerType, l.currency])).toEqual([["40' HC", "USD"], ["20' DC", "EUR"]]);
+  });
+
+  it("pairs a price with its own containers when the tariff has none for special equipment listed first", () => {
+    const quote = { ...QUOTE, containers: [{ qty: 1, type: "20' OT" }, { qty: 2, type: "40' HC" }] };
+    const pick = withOceanOffer([freightLine], 0, offer({ lines: [{ ...offer().lines[0]!, index: 1 }], surcharges: [] }), oceanRouteOf(quote, TODAY), quote);
+    const data = { ...quote, containers: pick.containers!, buyingLines: pick.lines };
+    expect(data.containers[0]!.id).toBeUndefined();
+    expect(pick.lines[0]!.containerLines).toEqual([data.containers[1]!.id]);
+    expect(pick.lines[0]!.pricedInputs!.boxes).toBe("2x40' HC");
+    expect({ ...data, ...withLineBasis(data) }.buyingLines![0]).toMatchObject({ qty: 2, amount: 50 });
+  });
+
+  it("keeps the profit, the All in tick and the selling pair of a surcharge picked again", () => {
+    const first = withOceanOffer([freightLine], 0, offer(), route, QUOTE).lines;
+    const profit = { mode: "sum" as const, value: 30 };
+    const set = first.map((l) => (l.chargeCode === "fcl_baf" ? { ...l, chargeProfit: profit, pairId: "baf" } : l.description.startsWith("ETS") ? { ...l, inAllIn: false } : l));
+    const [ebs, ams, ets] = offer().surcharges;
+    // Another line's bunker fee has another name, and its own "other" charge is not the old one.
+    const again = withOceanOffer(set, 0, offer({ rateId: "rate-2", surcharges: [{ ...ebs!, code: "BAF", name: "Bunker" }, ams!, { ...ets!, code: "SEC", name: "Security" }, ets!] }), route, QUOTE).lines;
+    expect(again.slice(1).map((l) => [l.chargeProfit, l.inAllIn, l.pairId])).toEqual([[profit, undefined, "baf"], [undefined, undefined, undefined], [undefined, undefined, undefined], [undefined, false, undefined]]);
+  });
+});
+
 describe("oceanAllIn and isOceanFreightLine", () => {
   it("adds every currency's total in the quote's currency, none without a rate", () => {
     const toEur = (amount: number, currency: string) => (currency === "USD" ? amount * 0.9 : null);
     expect(oceanAllIn(offer(), "EUR", toEur)).toBe(484);
     expect(oceanAllIn(offer(), "CZK", () => null)).toBeNull();
+  });
+
+  it("converts line by line, each to the cent, as the quote adds its lines up", () => {
+    const toEur = (amount: number, currency: string) => (currency === "USD" ? Math.round(amount * 0.333 * 100) / 100 : amount);
+    const lines = offer().lines.map((l) => ({ ...l, price: 1, amount: 2 }));
+    const fee = { ...offer().surcharges[0]!, rate: 1, units: 1, total: 1 };
+    // 2 → 0.67 and 1 → 0.33 twice: 1.33 at once 4 × 0.333.
+    expect(oceanAllIn({ lines, surcharges: [fee, fee] }, "EUR", toEur)).toBe(1.33);
   });
 
   it("knows the ocean freight line by its charge, or by the label of an older line", () => {
@@ -266,9 +319,11 @@ describe("two container lines of the same type", () => {
   const TWO: SalesQuoteData = { ...QUOTE, currency: "USD", containers: [{ qty: 2, type: "40' HC", weight: 18000 }, { qty: 1, type: "40' HC", weight: 9000 }] };
   const RATES = { USD: 23, EUR: 25 };
   const priced = (lines: [number, number][], over: Partial<OceanOffer> = {}) =>
-    offer({ lines: lines.map(([qty, price]) => ({ type: "40' HC", qty, equipment: "40HC", price, amount: qty * price })), surcharges: [], ...over });
+    offer({ lines: lines.map(([qty, price], index) => ({ index, currency: "USD", type: "40' HC", qty, equipment: "40HC", price, amount: qty * price })), surcharges: [], ...over });
   const put = (data: SalesQuoteData, index: number, picked: OceanOffer, cargoLines?: number[]): SalesQuoteData => {
-    const pick = withOceanOffer(data.buyingLines ?? [], index, picked, { ...oceanRouteOf(data, TODAY), ...(cargoLines ? { cargoLines } : {}) }, data);
+    const all = oceanRouteOf(data, TODAY);
+    const route = cargoLines ? { ...all, cargoLines, containers: cargoLines.map((i) => all.containers[i]!) } : all;
+    const pick = withOceanOffer(data.buyingLines ?? [], index, picked, route, data);
     return { ...data, buyingLines: pick.lines, ...(pick.containers ? { containers: pick.containers } : {}) };
   };
   const buying = (data: SalesQuoteData) => computeTotals(data, RATES).buying;

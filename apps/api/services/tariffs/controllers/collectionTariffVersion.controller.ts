@@ -24,23 +24,31 @@ export const collectionVersionGet = api(
 interface CollectionLayoutRequest {
   versionId: string;
   layout: CollectionLayout;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
 }
 
 // Reads a draft's file again with a corrected layout (manager).
 export const collectionVersionLayout = api(
   { expose: true, auth: true, method: "POST", path: "/tariffs/collections/versions/:versionId/layout" },
-  async ({ versionId, layout }: CollectionLayoutRequest): Promise<CollectionVersionResponse> => {
-    const { companyID } = requireRole("superadmin", "admin", "manager");
-    return { version: await collectionTariffService.relayout(companyID, versionId, layout) };
+  async ({ versionId, layout, seenAt }: CollectionLayoutRequest): Promise<CollectionVersionResponse> => {
+    const actor = requireRole("superadmin", "admin", "manager");
+    return { version: await collectionTariffService.relayout(actor, versionId, layout, seenAt) };
   },
 );
+
+interface CollectionApproveRequest {
+  versionId: string;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
+}
 
 // Approves a draft without errors (manager): it prices from its start date.
 export const collectionVersionApprove = api(
   { expose: true, auth: true, method: "POST", path: "/tariffs/collections/versions/:versionId/approve" },
-  async ({ versionId }: CollectionVersionRequest): Promise<CollectionVersionResponse> => {
+  async ({ versionId, seenAt }: CollectionApproveRequest): Promise<CollectionVersionResponse> => {
     const actor = requireRole("superadmin", "admin", "manager");
-    return { version: await collectionTariffService.approve(actor, versionId) };
+    return { version: await collectionTariffService.approve(actor, versionId, seenAt) };
   },
 );
 
@@ -50,23 +58,31 @@ interface CollectionDatesRequest {
   validFrom: string & MaxLen<10>;
   /** The last day it prices, YYYY-MM-DD; null for no end */
   validTo: (string & MaxLen<10>) | null;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
 }
 
 // Changes an approved version's dates (manager); they must not overlap another active version of the tariff.
 export const collectionVersionDates = api(
   { expose: true, auth: true, method: "POST", path: "/tariffs/collections/versions/:versionId/dates" },
-  async ({ versionId, ...dates }: CollectionDatesRequest): Promise<CollectionVersionResponse> => {
+  async ({ versionId, seenAt, ...dates }: CollectionDatesRequest): Promise<CollectionVersionResponse> => {
     const actor = requireRole("superadmin", "admin", "manager");
-    return { version: await collectionTariffService.setDates(actor, versionId, dates) };
+    return { version: await collectionTariffService.setDates(actor, versionId, dates, seenAt) };
   },
 );
+
+interface CollectionDiscardRequest {
+  versionId: string;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
+}
 
 // Throws a draft away (manager).
 export const collectionVersionDiscard = api(
   { expose: true, auth: true, method: "POST", path: "/tariffs/collections/versions/:versionId/discard" },
-  async ({ versionId }: CollectionVersionRequest): Promise<void> => {
+  async ({ versionId, seenAt }: CollectionDiscardRequest): Promise<void> => {
     const { companyID } = requireRole("superadmin", "admin", "manager");
-    await collectionTariffService.discard(companyID, versionId);
+    await collectionTariffService.discard(companyID, versionId, seenAt);
   },
 );
 

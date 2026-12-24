@@ -7,7 +7,7 @@ import { lclMinimumGateMessage } from "./lclMinimum.utils";
 import { fclProfitGateMessage } from "./fclProfit.utils";
 import { inquiryGateMessage } from "./warehouseInquiry.utils";
 import { shippingTermsGateMessage } from "./shippingTerms.utils";
-import { tariffDirectionGateMessage, tariffUpdateGateMessage } from "./tariffDirection.utils";
+import { tariffDirectionGateMessage, tariffRecheckGateMessage, tariffUpdateGateMessage } from "./tariffDirection.utils";
 import { customerGate, linkedCustomerIds, linkedSupplierIds, supplierGate, type LinkedSupplierState } from "./supplierApproval.utils";
 import type { RoadMargin, SalesQuoteItem } from "../interfaces/interfaces";
 import type { SalesQuoteRecord } from "../schemas/quote.schema";
@@ -61,6 +61,8 @@ function sendBlockedOf(row: SalesQuoteRecord, shown: string, margin: RoadMargin 
   if (direction) return direction;
   const tariffUpdate = tariffUpdateGateMessage(row.data);
   if (tariffUpdate) return tariffUpdate;
+  const tariffRecheck = tariffRecheckGateMessage(row.data);
+  if (tariffRecheck) return tariffRecheck;
   // Where the customer and the suppliers stand: what the transition (and Create shipment, which
   // trusts sendBlocked) holds a quote by. Not known, it holds it too - never let through unasked.
   if (states) {

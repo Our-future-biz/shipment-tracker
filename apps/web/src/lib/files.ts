@@ -11,7 +11,7 @@ export const MAX_FILE_BYTES = 37 * 1024 * 1024;
 
 /** Why a file is not worth sending, "" when it is. */
 export const tooLargeToSend = (file: { size: number }): string =>
-  file.size > MAX_FILE_BYTES ? `The file is ${formatFileSize(file.size)}; the largest that can be sent is ${formatFileSize(MAX_FILE_BYTES)}. Make it smaller or split it` : "";
+  file.size > MAX_FILE_BYTES ? `The file is ${sizeOverLimit(file.size)}; the largest that can be sent is ${formatFileSize(MAX_FILE_BYTES)}. Make it smaller or split it` : "";
 
 /** The browser could not read a chosen file: it was moved, deleted or changed on the disk since. */
 export class FileUnreadableError extends Error {
@@ -100,6 +100,9 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/** The size of a file that is over a limit, rounded up: "10.01 MB", never "10.0 MB" beside "the limit is 10 MB". */
+export const sizeOverLimit = (bytes: number): string => `${(Math.ceil((bytes / (1024 * 1024)) * 100) / 100).toFixed(2)} MB`;
 
 /** A file the server sent as base64, as a data URL to save to disk (`fallbackType` when it names none). */
 export function fileDataUrl(file: { fileBase64: string; contentType?: string | null }, fallbackType = "application/octet-stream"): string {

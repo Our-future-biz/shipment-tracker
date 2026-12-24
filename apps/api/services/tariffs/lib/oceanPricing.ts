@@ -30,6 +30,8 @@ export interface OceanContainer {
   type: string;
   qty: number;
   equipment: OceanEquipment;
+  /** Its place among the containers the quote asked for */
+  index: number;
 }
 
 /** Where a surcharge would be added: the rate's table, its port of discharge, and what the quote is. */
@@ -66,16 +68,18 @@ export function surchargeUnits(s: OceanSurcharge, containers: readonly OceanCont
 }
 
 export type RateOffer =
-  | { ok: true; lines: OceanOfferLine[]; freight: number; surcharges: OceanOfferSurcharge[]; manual: string[]; totals: { currency: string; amount: number }[] }
+  | { ok: true; lines: OceanOfferLine[]; currency: string; freight: number; surcharges: OceanOfferSurcharge[]; manual: string[]; totals: { currency: string; amount: number }[] }
   | { ok: false; missing: string };
 
 /**
  * What a rate row asks for the containers: every container at the row's price for its equipment
  * (refused with the first type it has no price for), and each surcharge that applies, with its
- * units. The ones only charged on a manual booking are named apart, not added. Totals per currency.
+ * units. The ones only charged on a manual booking are named apart, not added. Each price keeps its
+ * own currency: `currency` is the row's (the first container's when none is in the row's), `freight`
+ * the lines in it, and the totals add up every currency by itself.
  */
 export function rateOffer(
-  rate: { prices: Partial<Record<OceanEquipment, number>>; currency: string },
+  rate: { prices: Partial<Record<OceanEquipment, number>>; currency: string; currencies?: Partial<Record<OceanEquipment, string>> | null },
   containers: readonly OceanContainer[],
   surcharges: readonly OceanSurcharge[],
   ctx: SurchargeContext,
@@ -84,9 +88,10 @@ export function rateOffer(
   for (const c of containers) {
     const price = rate.prices[c.equipment];
     if (price === undefined) return { ok: false, missing: c.type };
-    lines.push({ type: c.type, qty: c.qty, equipment: c.equipment, price, amount: roundCents(price * c.qty) });
+    lines.push({ type: c.type, qty: c.qty, equipment: c.equipment, index: c.index, price, amount: roundCents(price * c.qty), currency: rate.currencies?.[c.equipment] ?? rate.currency });
   }
-  const freight = roundCents(lines.reduce((sum, l) => sum + l.amount, 0));
+  const currency = lines.some((l) => l.currency === rate.currency) ? rate.currency : (lines[0]?.currency ?? rate.currency);
+  const freight = roundCents(lines.reduce((sum, l) => sum + (l.currency === currency ? l.amount : 0), 0));
   const added: OceanOfferSurcharge[] = [];
   const manual: string[] = [];
   for (const s of surcharges) {
@@ -100,7 +105,9 @@ export function rateOffer(
     }
     added.push({ name: s.name, code: s.code, charge: s.charge, basis: s.basis, units, rate: s.amount, total: roundCents(s.amount * units), currency: s.currency });
   }
-  const byCurrency = new Map<string, number>([[rate.currency, freight]]);
-  for (const s of added) byCurrency.set(s.currency, roundCents((byCurrency.get(s.currency) ?? 0) + s.total));
-  return { ok: true, lines, freight, surcharges: added, manual, totals: [...byCurrency].map(([currency, amount]) => ({ currency, amount })) };
+  const byCurrency = new Map<string, number>([[currency, 0]]);
+  const add = (code: string, amount: number) => byCurrency.set(code, roundCents((byCurrency.get(code) ?? 0) + amount));
+  for (const l of lines) add(l.currency, l.amount);
+  for (const s of added) add(s.currency, s.total);
+  return { ok: true, lines, currency, freight, surcharges: added, manual, totals: [...byCurrency].map(([code, amount]) => ({ currency: code, amount })) };
 }

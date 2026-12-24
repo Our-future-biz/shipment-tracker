@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { APIError } from "encore.dev/api";
 import { isRealYmd } from "../../../lib/businessDate";
+import { isTariffCurrency } from "./cellCurrency";
+import { readCountry } from "./countryNames";
 
 // The pieces every kind of tariff layout is checked with, whether the AI proposed it or a user
 // corrected it - column letters, rows, sheets, dates, codes, links and terms - and how the AI's
@@ -28,14 +30,31 @@ export const countryCode = (example: string) =>
     .string()
     .trim()
     .toUpperCase()
-    .regex(/^[A-Z]{2}$/, `must be a country code, e.g. ${example}`);
+    .regex(/^[A-Z]{2}$/, `must be a country code, e.g. ${example}`)
+    .refine((c) => readCountry(c) !== null, `must be a country code, e.g. ${example}`)
+    // UK and EL are in use for GB and GR, which the addresses have.
+    .transform((c) => readCountry(c) ?? c);
 
 export const currencyCode = (example: string) =>
   z
     .string()
     .trim()
     .toUpperCase()
-    .regex(/^[A-Z]{3}$/, `must be a currency code, e.g. ${example}`);
+    .regex(/^[A-Z]{3}$/, `must be a currency code, e.g. ${example}`)
+    .refine(isTariffCurrency, `is not a currency the app can convert, e.g. ${example}`);
+
+/**
+ * A currency as the file has it, for a part of a tariff in one of its own (a surcharge, a table): one the
+ * app can't convert is a finding there, and no reason to refuse all the other prices.
+ */
+export const writtenCurrencyCode = (example: string) =>
+  z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{3}$/, `must be a currency code, e.g. ${example}`)
+    // The yuan goes by these names too.
+    .transform((c) => (c === "RMB" || c === "CNH" ? "CNY" : c));
 
 /** The web links of a tariff, with a label each. */
 export const linkList = z
@@ -68,21 +87,50 @@ export function tidyLinks(input: unknown): { label: string; url: string }[] {
     .slice(0, 10);
 }
 
-/** An AI's terms made fit for checking: empty lines dropped, at most `max` of at most 500 characters. */
+/**
+ * An AI's terms made fit for checking: empty lines dropped, at most `max` of at most 500 characters.
+ * What is cut is said where the terms are read: a long one ends with "…", and the last line counts
+ * those left out.
+ */
 export function tidyConditions(input: unknown, max = 30): string[] {
-  return asArray(input)
+  const terms = asArray(input)
     .map((c) => String(c ?? "").trim())
     .filter(Boolean)
-    .map((c) => c.slice(0, 500))
-    .slice(0, max);
+    .map((c) => (c.length > 500 ? `${c.slice(0, 499)}…` : c));
+  if (terms.length <= max) return terms;
+  return [...terms.slice(0, max - 1), `${terms.length - max + 1} more conditions are not listed here: see the tariff file`];
 }
+
+// What is wrong with a value, in words that follow its field's name ("First price row must be at
+// most 1,048,576"); a message a schema gives itself comes first.
+const inWords: z.ZodErrorMap = (issue, ctx) => {
+  const number = (n: number | bigint) => n.toLocaleString("en-US");
+  switch (issue.code) {
+    case "invalid_type":
+      if (issue.received === "null" || issue.received === "undefined") return { message: "is missing" };
+      return { message: issue.expected === "integer" ? "must be a whole number" : `must be a ${issue.expected === "string" ? "text" : issue.expected}` };
+    case "too_small":
+      if (issue.type === "array" || issue.type === "string") return { message: issue.minimum === 1 ? "is empty" : `needs at least ${number(issue.minimum)}` };
+      return { message: `must be ${issue.inclusive ? "at least" : "more than"} ${number(issue.minimum)}` };
+    case "too_big":
+      if (issue.type === "array") return { message: `can be at most ${number(issue.maximum)}` };
+      if (issue.type === "string") return { message: `is longer than ${number(issue.maximum)} characters` };
+      return { message: `must be ${issue.inclusive ? "at most" : "less than"} ${number(issue.maximum)}` };
+    case "invalid_string":
+      return { message: issue.validation === "url" ? "must be a web link, e.g. https://example.com" : "is not written as it should be" };
+    case "invalid_enum_value":
+      return { message: `must be one of ${issue.options.join(", ")}` };
+    default:
+      return { message: ctx.defaultError };
+  }
+};
 
 /**
  * A layout as checked and tidied by its schema; one that does not hold is refused with the first
  * problem found, its field named as the user sees it where `fieldName` knows it, else by its key path.
  */
 export function parseLayout<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, input: unknown, fieldName?: (path: (string | number)[]) => string | null): T {
-  const parsed = schema.safeParse(input);
+  const parsed = schema.safeParse(input, { errorMap: inWords });
   if (parsed.success) return parsed.data;
   const issue = parsed.error.issues[0]!;
   const where = fieldName?.(issue.path) ?? issue.path.join(".");

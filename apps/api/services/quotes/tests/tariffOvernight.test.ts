@@ -2,20 +2,26 @@ import { describe, expect, it } from "vitest";
 import {
   actionForLapsed,
   applyTariffActions,
-  cargoLinesOf,
-  offersRequestOf,
+  approvedRates,
+  notServedReason,
+  picksOf,
+  requestOfPick,
   roadActionFor,
   roadPricingOf,
   roadRatingDay,
   isTariffCheckable,
   keepNotedValidTo,
+  keepToldUnchecked,
   sameLines,
   tariffRefsOf,
+  withCurrentValidTo,
+  withPickIds,
   type OfferSummary,
   type RoadRated,
   type TariffAction,
   type TariffUpdate,
 } from "../lib/tariffOvernight";
+import { cargoLinesOf, offersRequestOf } from "../lib/tariffRoute";
 import { tariffUpdateGateMessage, withoutRoadUpdates } from "../utils/tariffDirection.utils";
 
 const OLD = "ocean:v1:r1";
@@ -41,7 +47,7 @@ const offer = (over: Partial<OfferSummary> = {}): OfferSummary => ({
   ...over,
 });
 const asked = (offers: OfferSummary[]) => ({ offers, refused: null });
-const lapsed = (offers: OfferSummary[], tariffId: string | null = "t1") => actionForLapsed(OLD, quote, tariffId, asked(offers));
+const lapsed = (offers: OfferSummary[], tariffId: string | null = "t1") => actionForLapsed({ ref: OLD }, quote, tariffId, asked(offers));
 
 describe("the tariffs behind a quote", () => {
   it("are listed once, tariff lines only", () => {
@@ -73,13 +79,13 @@ describe("a tariff that has lapsed", () => {
       totals: [{ currency: "USD", amount: 2800 }],
       lines: [{ containerType: "20' DC", currency: "USD", amount: 1100 }, { containerType: "40' DC", currency: "USD", amount: 1700 }],
     });
-    const action = actionForLapsed(OLD, twoSizes, "t1", asked([now]));
+    const action = actionForLapsed({ ref: OLD }, twoSizes, "t1", asked([now]));
     expect(action.do).toBe("update");
     const { messages } = applyTariffActions(twoSizes, [action]);
-    expect(messages[0]).toContain("the same USD 2800.00 in all, split differently between its lines");
+    expect(messages[0]).toContain("the same 2,800 USD in all, split differently between its lines");
     // The same rates per size, in another order of the lines, are the same rate.
     const same = offer({ totals: [{ currency: "USD", amount: 2800 }], lines: [{ containerType: "40' DC", currency: "USD", amount: 1800 }, { containerType: "20' DC", currency: "USD", amount: 1000 }] });
-    expect(actionForLapsed(OLD, twoSizes, "t1", asked([same])).do).toBe("swap");
+    expect(actionForLapsed({ ref: OLD }, twoSizes, "t1", asked([same])).do).toBe("swap");
   });
 
   it("compares a line priced for all the quote's containers with the rates of all its sizes", () => {
@@ -88,13 +94,20 @@ describe("a tariff that has lapsed", () => {
     expect(sameLines(allBoxes, [{ containerType: "20' DC", currency: "USD", amount: 1100 }, { containerType: "40' DC", currency: "USD", amount: 1800 }])).toBe(false);
   });
 
+  it("takes a surcharge split over two picks of a rate for the one the offer has", () => {
+    const two = [{ ...freight, amount: 600, qty: 1 }, { ...baf, amount: 40 }, { ...freight, amount: 600, qty: 1 }, { ...baf, amount: 80 }, { ...baf, description: "BL", amount: 50 }];
+    const offered = (bafTotal: number, bl: number) => [{ containerType: "40' DC", currency: "USD", amount: 1200 }, { containerType: null, currency: "EUR", amount: bafTotal }, { containerType: null, currency: "EUR", amount: bl }];
+    expect(sameLines(two, offered(120, 50))).toBe(true);
+    expect(sameLines(two, offered(110, 60))).toBe(false);
+  });
+
   it("waits for approval when a surcharge costs another amount at the same total", () => {
     const twoCharges = { ...quote, buyingLines: [freight, baf, { ...baf, description: "THC", amount: 50 }] };
     const now = offer({
       totals: [{ currency: "USD", amount: 1200 }, { currency: "EUR", amount: 150 }],
       lines: [{ containerType: "40' DC", currency: "USD", amount: 1200 }, { containerType: null, currency: "EUR", amount: 50 }, { containerType: null, currency: "EUR", amount: 100 }],
     });
-    expect(actionForLapsed(OLD, twoCharges, "t1", asked([now])).do).toBe("update");
+    expect(actionForLapsed({ ref: OLD }, twoCharges, "t1", asked([now])).do).toBe("update");
   });
 
   it("is removed when only other tariffs price the route, or its version is gone", () => {
@@ -104,15 +117,15 @@ describe("a tariff that has lapsed", () => {
   });
 
   it("is kept, and only told, when the route can't be asked or the tariffs refuse it", () => {
-    expect(actionForLapsed(OLD, quote, "t1", null, "the quote needs its ports")).toEqual({ ref: OLD, do: "unchecked", reason: "the quote needs its ports" });
-    expect(actionForLapsed(OLD, quote, "t1", { offers: [], refused: "No rail tariffs for this port" })).toEqual({ ref: OLD, do: "unchecked", reason: "No rail tariffs for this port" });
+    expect(actionForLapsed({ ref: OLD }, quote, "t1", null, "the quote needs its ports")).toEqual({ ref: OLD, do: "unchecked", reason: "the quote needs its ports" });
+    expect(actionForLapsed({ ref: OLD }, quote, "t1", { offers: [], refused: "No rail tariffs for this port" })).toEqual({ ref: OLD, do: "unchecked", reason: "No rail tariffs for this port" });
     // A version that is gone has nothing to ask about.
-    expect(actionForLapsed(OLD, quote, null, null, "x")).toEqual({ ref: OLD, do: "remove" });
+    expect(actionForLapsed({ ref: OLD }, quote, null, null, "x")).toEqual({ ref: OLD, do: "remove" });
   });
 
   it("prefers the offer via the same terminal", () => {
     const line = { ...quote, buyingLines: [{ ...freight, description: "Ocean freight via Kaohsiung" }] };
-    const action = actionForLapsed(OLD, line, "t1", asked([offer({ rateId: "a", via: "Singapore" }), offer({ rateId: "b", via: "Kaohsiung" })]));
+    const action = actionForLapsed({ ref: OLD }, line, "t1", asked([offer({ rateId: "a", via: "Singapore" }), offer({ rateId: "b", via: "Kaohsiung" })]));
     expect(action).toMatchObject({ update: { newRateId: "b" } });
   });
 });
@@ -127,7 +140,7 @@ describe("a lapsed tariff that could not be checked", () => {
     expect(first.data.sellingLines).toEqual(quote.sellingLines);
     expect(first.data.tariffUnchecked).toEqual([OLD]);
     expect(first.messages).toHaveLength(1);
-    expect(first.messages[0]).toContain("could not be asked for it: the quote needs its ports. Its lines were kept");
+    expect(first.messages[0]).toContain("could not be priced again: the quote needs its ports. Its lines were kept");
     const again = applyTariffActions(first.data, [action]);
     expect(again).toMatchObject({ messages: [], changed: false });
   });
@@ -200,7 +213,7 @@ describe("the night's actions on a quote", () => {
     const first = applyTariffActions(quote, [update]);
     expect(first.data.buyingLines).toEqual(quote.buyingLines);
     expect(first.data.sellingLines).toEqual(quote.sellingLines);
-    expect(first.messages[0]).toContain("was USD 1200.00, now USD 1350.00");
+    expect(first.messages[0]).toContain("was 1,200 USD, now 1,350 USD");
     const again = applyTariffActions(first.data, [update]);
     expect(again.messages).toEqual([]);
     expect(again.changed).toBe(false);
@@ -265,17 +278,18 @@ describe("what the tariffs are asked", () => {
     const ref = "ocean:v1:r1";
     const freight = { basis: "container", tariffRef: ref, containerLines: ["b"] };
     const two = { ...quote, containers: [{ type: "40' DC", qty: 2, id: "a" }, { type: "40' DC", qty: 1, id: "b" }], buyingLines: [freight, { basis: "lumpsum", tariffRef: ref }] };
-    expect(cargoLinesOf(two, ref)).toEqual([1]);
-    expect(offersRequestOf("ocean", two, "2026-11-09", cargoLinesOf(two, ref))).toMatchObject({ ocean: { containers: [{ type: "40' DC", qty: 1 }] } });
+    expect(cargoLinesOf(two, two.buyingLines)).toEqual([1]);
+    expect(offersRequestOf("ocean", two, "2026-11-09", { only: cargoLinesOf(two, two.buyingLines) })).toMatchObject({ ocean: { containers: [{ type: "40' DC", qty: 1 }] } });
     // Picked before a line kept its containers: all of them.
-    expect(cargoLinesOf({ ...two, buyingLines: [{ ...freight, containerLines: undefined }] }, ref)).toBeNull();
+    const whole = [{ ...freight, containerLines: undefined }];
+    expect(cargoLinesOf({ ...two, buyingLines: whole }, whole)).toBeNull();
     // One type whole, another in part: those boxes, not the ones another tariff charges.
     const split = {
       ...quote,
       containers: [{ type: "20' DC", qty: 1 }, { type: "40' HC", qty: 2, id: "a" }, { type: "40' HC", qty: 1, id: "b" }],
       buyingLines: [{ basis: "container", tariffRef: ref, containerType: "20' DC" }, { basis: "container", tariffRef: ref, containerType: "40' HC", containerLines: ["a"] }],
     };
-    expect(offersRequestOf("ocean", split, "2026-11-09", cargoLinesOf(split, ref))).toMatchObject({ ocean: { containers: [{ type: "20' DC", qty: 1 }, { type: "40' HC", qty: 2 }] } });
+    expect(offersRequestOf("ocean", split, "2026-11-09", { only: cargoLinesOf(split, split.buyingLines) })).toMatchObject({ ocean: { containers: [{ type: "20' DC", qty: 1 }, { type: "40' HC", qty: 2 }] } });
   });
 
   it("is nothing without a Trade Direction or containers", () => {
@@ -290,7 +304,7 @@ describe("what the tariffs are asked", () => {
 
   it("takes a collection's postcode and weight from the quote", () => {
     const request = offersRequestOf("collection", { serviceType: "Sea LCL", direction: "Export", pickup: "Street 1, 252 61 Dobrovíz", weight: 500, cbm: 2 }, "2026-11-09");
-    expect(request).toEqual({ collection: { freightMode: "sea_lcl", customerPostcode: "25261", date: "2026-11-09", weightKg: 500, cbm: 2, longestCm: null } });
+    expect(request).toEqual({ collection: { freightMode: "sea_lcl", leg: "collection", customerPostcode: "25261", date: "2026-11-09", weightKg: 500, cbm: 2, longestCm: null } });
   });
 });
 
@@ -357,7 +371,7 @@ describe("a road quote", () => {
       expect(data).not.toHaveProperty("tariffUpdates");
       expect(tariffUpdateGateMessage(data)).toBeNull();
       expect(messages).toHaveLength(1);
-      expect(messages[0]).toContain("Buying was CZK 3000.00, now CZK 3100.00; the road buying lines were updated.");
+      expect(messages[0]).toContain("Buying was 3,000 CZK, now 3,100 CZK; the road buying lines were updated.");
       expect(messages[0]).toContain("so no approval of a new rate is needed");
       // The next night finds it as it is: nothing to write, nothing to tell.
       const again = applyTariffActions(data, [roadActionFor(roadPricingOf(data)!, rated(side("sv1", 4250), side("bv1", 3100, 3)), true)]);
@@ -368,7 +382,7 @@ describe("a road quote", () => {
       const action = roadActionFor(pricing, rated(side("sv1", 4250), side("bv9", 3000, 1), { haulierCustomerId: "h2", haulierName: "Other Haulier" }), true);
       expect(action.do).toBe("roadRefresh");
       const { data, messages } = applyTariffActions(roadQuote, [action]);
-      expect(messages[0]).toContain("Buying (now from Other Haulier) stays CZK 3000.00");
+      expect(messages[0]).toContain("Buying (now from Other Haulier) stays 3,000 CZK");
       expect(data.roadPricing).toMatchObject({ buy: { haulierCustomerId: "h2", haulierName: "Other Haulier", tariffVersionId: "bv9" } });
       expect((data.buyingLines as { supplier?: string }[])[0]!.supplier).toBe("Other Haulier");
     });
@@ -382,7 +396,7 @@ describe("a road quote", () => {
       expect(first.changed).toBe(true);
       expect(first.data.buyingLines).toEqual(roadQuote.buyingLines);
       expect(first.data.sellingLines).toEqual(roadQuote.sellingLines);
-      expect(first.messages[0]).toContain("Selling from the tariff would now be CZK 4500.00; the quote keeps its CZK 4250.00");
+      expect(first.messages[0]).toContain("Selling from the tariff would now be 4,500 CZK; the quote keeps its 4,250 CZK");
       expect(tariffUpdateGateMessage(first.data)).toBeNull();
       const again = applyTariffActions(first.data, [roadActionFor(roadPricingOf(first.data)!, today, true)]);
       expect(again).toMatchObject({ changed: false, messages: [] });
@@ -405,8 +419,8 @@ describe("a road quote", () => {
     const { data, messages } = applyTariffActions(roadQuote, [action]);
     expect(data.sellingLines).toEqual(roadQuote.sellingLines);
     expect(data.buyingLines).toEqual(roadQuote.buyingLines);
-    expect(messages[0]).toContain("Selling was CZK 4250.00, now CZK 4500.00");
-    expect(messages[0]).toContain("Buying was CZK 3000.00, now CZK 3100.00");
+    expect(messages[0]).toContain("Selling was 4,250 CZK, now 4,500 CZK");
+    expect(messages[0]).toContain("Buying was 3,000 CZK, now 3,100 CZK");
     expect(tariffUpdateGateMessage(data)).toMatch(/approve it in Pricing/);
     expect(withoutRoadUpdates(data)).toEqual({ tariffUpdates: [] });
   });
@@ -489,5 +503,199 @@ describe("a save from a page loaded before the night noted the last valid day", 
     expect(keepNotedValidTo(noLines, { buyingLines: [noted] })).toBe(noLines);
     // A line removed on the page stays removed.
     expect(keepNotedValidTo({ buyingLines: [] }, { buyingLines: [noted] })).toEqual({ buyingLines: [] });
+  });
+});
+
+// System-30 mock test run, the faults of the night check.
+describe("what the night takes together", () => {
+  const ref = "collection:v1";
+  const leg = (description: string, over: object = {}) => ({ type: "Delivery", description, currency: "CZK", amount: 280, tariffRef: ref, ...over });
+  const lcl = { serviceType: "Sea LCL", direction: "Import", delivery: "Street 1, 602 00 Brno", weight: 500, cbm: 2 };
+  let n = 0;
+  const newId = () => `id-${++n}`;
+
+  it("is each of two deliveries from one tariff by itself, asked for the place it was priced for", () => {
+    const prague = { postcode: "16000", country: "CZ", weight: "500", cbm: "2", longest: "", mode: "sea_lcl" };
+    const data = withPickIds({ ...lcl, buyingLines: [leg("Delivery Dobrovíz → Praha 6", { pricedInputs: prague }), leg("Delivery Dobrovíz → Brno", { pricedInputs: { ...prague, postcode: "60200" }, pickId: "own" })] }, newId);
+    const picks = picksOf(data, ref);
+    expect(picks).toEqual([{ ref, pickId: "id-1" }, { ref, pickId: "own" }]);
+    expect(requestOfPick(data, picks[0]!, "2026-11-09")).toMatchObject({ request: { collection: { customerPostcode: "16000", customerCountry: "CZ", leg: "delivery" } } });
+    // Only the pick a rate is for is compared, and only its lines take it.
+    const offered = offer({ rateId: null, supplierName: "PPL", totals: [{ currency: "CZK", amount: 280 }], lines: [{ containerType: null, currency: "CZK", amount: 280 }] });
+    const action = actionForLapsed(picks[0]!, data, "t1", asked([offered]));
+    expect(action).toEqual({ ...picks[0], do: "swap", newRef: "collection:v2" });
+    expect((applyTariffActions(data, [action]).data.buyingLines as { tariffRef: string }[]).map((l) => l.tariffRef)).toEqual(["collection:v2", ref]);
+    const dearer = actionForLapsed(picks[1]!, data, "t1", asked([{ ...offered, totals: [{ currency: "CZK", amount: 394 }] }]));
+    expect(dearer).toMatchObject({ do: "update", update: { pickId: "own", was: [{ currency: "CZK", amount: 280 }] } });
+    // Its card holds the quote for its own line alone.
+    const waiting = applyTariffActions(data, [dearer]).data;
+    expect(tariffUpdateGateMessage(waiting)).not.toBeNull();
+    expect(tariffUpdateGateMessage({ ...waiting, buyingLines: (data.buyingLines as object[]).slice(0, 1) })).toBeNull();
+  });
+
+  it("keeps two deliveries whose places are not known, and one alone needs no id", () => {
+    const data = withPickIds({ ...lcl, buyingLines: [leg("Delivery A"), leg("Delivery B")] }, newId);
+    const [first] = picksOf(data, ref);
+    expect(requestOfPick(data, first!, "2026-11-09")).toEqual({ reason: "the quote has more than one delivery price, and which place this one is for is not known" });
+    // Nor once the other is priced again from the next version: this one is not the quote's address by that.
+    const again = { ...lcl, buyingLines: [leg("Delivery A"), leg("Delivery Dobrovíz → Brno", { tariffRef: "collection:v2", pickId: "new", pricedInputs: { postcode: "60200", country: "CZ" } })] };
+    expect(requestOfPick(again, { ref }, "2026-11-09")).toHaveProperty("reason");
+    // A collection beside it is another leg, and says nothing about the delivery.
+    const other = { ...lcl, buyingLines: [leg("Delivery A"), leg("Collection B", { tariffRef: "collection:v2" })] };
+    expect(requestOfPick(other, { ref }, "2026-11-09")).toHaveProperty("request");
+    const single = { ...lcl, buyingLines: [leg("Delivery A")] };
+    expect(withPickIds(single, newId)).toBe(single);
+    expect(picksOf(single, ref)).toEqual([{ ref }]);
+  });
+
+  it("asks a rail or an ocean rate as a whole, for the port and place it was picked for", () => {
+    const pricedInputs = { port: "DEBRV", place: "81101", country: "SK", boxes: "" };
+    const rail = { ...quote, direction: "Import", pod: "Hamburg (DEHAM)", delivery: "60200 Brno", buyingLines: [{ ...freight, tariffRef: "rail:v1:r1", pickId: "a", pricedInputs }, { ...freight, tariffRef: "rail:v1:r1", pickId: "b", pricedInputs }] };
+    expect(picksOf(rail, "rail:v1:r1")).toEqual([{ ref: "rail:v1:r1" }]);
+    expect(requestOfPick(rail, { ref: "rail:v1:r1" }, "2026-11-09")).toMatchObject({ request: { rail: { port: "DEBRV", place: "81101", country: "SK" } } });
+  });
+});
+
+describe("a lapsed tariff, as the mock test run found it", () => {
+  const withLines = (over: object) => ({ ...quote, buyingLines: quote.buyingLines.map((l) => ("tariffRef" in l ? { ...l, ...over } : l)) });
+
+  it("is unchecked when the tariffs name a reason of its own, whatever others offer (fault 72)", () => {
+    const answer = { offers: [offer({ tariffId: "t2" })], refused: null, refusals: [{ tariffId: "t1", reason: "our hub for air freight is not set" }] };
+    expect(actionForLapsed({ ref: OLD }, quote, "t1", answer)).toEqual({ ref: OLD, do: "unchecked", reason: "our hub for air freight is not set" });
+    expect(actionForLapsed({ ref: OLD }, quote, "t1", { ...answer, refusals: [{ tariffId: "t3", reason: "x" }] }).do).toBe("remove");
+  });
+
+  it("does not count a rate whose containers were deleted (fault 80)", () => {
+    const empty = { ...freight, containerType: "20' DC", qty: 0, unitPrice: 500, amount: 0 };
+    const data = { ...quote, buyingLines: [...quote.buyingLines, empty] };
+    expect(actionForLapsed({ ref: OLD }, data, "t1", asked([offer()])).do).toBe("swap");
+    const gone = { ...quote, containers: [], buyingLines: [empty, baf] };
+    expect(actionForLapsed({ ref: OLD }, gone, "t1", null, "no containers")).toEqual({ ref: OLD, do: "keep" });
+  });
+
+  it("asks before it changes a price agreed by hand, and never removes one (fault 75)", () => {
+    const same = withLines({ priceByHand: true });
+    // The tariff's new rate is the agreed one: nothing to ask, and the line stays marked.
+    const swap = actionForLapsed({ ref: OLD }, same, "t1", asked([offer()]));
+    expect(swap.do).toBe("swap");
+    expect((applyTariffActions(same, [swap]).data.buyingLines as { tariffRef?: string; priceByHand?: boolean }[]).filter((l) => l.tariffRef).every((l) => l.priceByHand)).toBe(true);
+    const byHand = { ...same, buyingLines: same.buyingLines.map((l) => ("basis" in l && l.basis === "container" ? { ...l, amount: 1100 } : l)) };
+    const action = actionForLapsed({ ref: OLD }, byHand, "t1", asked([offer()]));
+    expect(action).toMatchObject({ do: "update", update: { byHand: true } });
+    expect(applyTariffActions(byHand, [action]).messages[0]).toContain("the price agreed by hand is 100 EUR + 1,100 USD, the tariff's now 100 EUR + 1,200 USD");
+    expect(actionForLapsed({ ref: OLD }, byHand, "t1", asked([]))).toMatchObject({ do: "unchecked", reason: expect.stringContaining("agreed by hand") });
+  });
+
+  it("asks before it moves to another terminal, and names both (fault 197)", () => {
+    const via = { ...quote, buyingLines: [{ ...freight, description: "Rail Hamburg → Brno via Česká Třebová - 2 × 40' DC" }, baf] };
+    const action = actionForLapsed({ ref: OLD }, via, "t1", asked([offer({ via: "Ostrava" })]));
+    expect(action).toMatchObject({ do: "update", update: { viaWas: "Česká Třebová", viaNow: "Ostrava" } });
+    expect(applyTariffActions(via, [action]).messages[0]).toContain("the same 100 EUR + 1,200 USD in all, via Ostrava instead of Česká Třebová");
+    expect(actionForLapsed({ ref: OLD }, via, "t1", asked([offer({ via: "Česká Třebová" })])).do).toBe("swap");
+    // A description typed by hand does not say how it went.
+    expect(actionForLapsed({ ref: OLD }, { ...quote, buyingLines: [{ ...freight, description: "Our rail" }, baf] }, "t1", asked([offer({ via: "Ostrava" })])).do).toBe("swap");
+  });
+});
+
+describe("transport left without a price (faults 73, 74, 196)", () => {
+  it("is noted, told in the history and takes the quote off Ready to Send, once", () => {
+    const removed = applyTariffActions(quote, [{ ref: OLD, do: "remove" }]);
+    expect(removed.leftWithout).toBe(true);
+    expect(removed.data.tariffMissing).toEqual([{ ref: OLD, kind: "ocean", name: freight.description, why: "removed", reason: expect.any(String) }]);
+    expect(removed.history).toEqual([expect.stringContaining("(100 EUR + 1,200 USD) removed from buying")]);
+    const unchecked: TariffAction = { ref: OLD, do: "unchecked", reason: "the quote needs its ports" };
+    const first = applyTariffActions(quote, [unchecked]);
+    expect(first).toMatchObject({ leftWithout: true, data: { tariffMissing: [{ why: "unchecked" }] } });
+    // Dismissed by the user: it does not come back the next night.
+    const dismissed = { ...first.data, tariffMissing: undefined };
+    expect(applyTariffActions(dismissed, [unchecked])).toMatchObject({ leftWithout: false, messages: [], history: [] });
+    // Priced again: the notice goes.
+    expect(applyTariffActions(first.data, [{ ref: OLD, do: "keep" }]).data).not.toHaveProperty("tariffMissing");
+  });
+
+  it("is noted and told once in a copy that has the notice but not what was told", () => {
+    const unchecked: TariffAction = { ref: OLD, do: "unchecked", reason: "the quote needs its ports" };
+    const first = applyTariffActions(quote, [unchecked]).data;
+    const copy = applyTariffActions({ ...first, tariffUnchecked: undefined }, [unchecked]);
+    expect(copy).toMatchObject({ messages: [], history: [], leftWithout: false, data: { tariffUnchecked: [OLD] } });
+    expect(copy.data.tariffMissing).toEqual(first.tariffMissing);
+    // Lines picked again and removed again: told again, one notice.
+    const removed = applyTariffActions(quote, [{ ref: OLD, do: "remove" }]).data;
+    const again = applyTariffActions({ ...quote, tariffMissing: removed.tariffMissing }, [{ ref: OLD, do: "remove" }]);
+    expect(again.leftWithout).toBe(true);
+    expect(again.messages).toHaveLength(1);
+    expect(again.data.tariffMissing).toEqual(removed.tariffMissing);
+  });
+
+  it("is noted for each of two deliveries by itself, and pricing one clears its own", () => {
+    const ref = "collection:v1";
+    const line = (pickId: string) => ({ type: "Delivery", description: "Delivery A → B", currency: "CZK", amount: 280, tariffRef: ref, pickId });
+    const both = { ...quote, buyingLines: [line("a"), line("b")] };
+    const unchecked = (pickId?: string): TariffAction => ({ ref, ...(pickId ? { pickId } : {}), do: "unchecked", reason: "x" });
+    const { data } = applyTariffActions(both, [unchecked("a"), unchecked("b")]);
+    expect(data.tariffMissing).toMatchObject([{ ref, pickId: "a" }, { ref, pickId: "b" }]);
+    expect(applyTariffActions(data, [{ ref, pickId: "a", do: "keep" }, unchecked("b")]).data.tariffMissing).toMatchObject([{ pickId: "b" }]);
+    // Only one is left on the quote: it is the same line, told of already.
+    const left = applyTariffActions({ ...data, buyingLines: [line("b")] }, [unchecked()]);
+    expect(left).toMatchObject({ messages: [], leftWithout: false, data: { tariffUnchecked: [`${ref}#b`] } });
+    expect(left.data.tariffMissing).toHaveLength(1);
+  });
+
+  it("stays told in a copy, for the lines it copies", () => {
+    const source = { tariffUnchecked: [OLD, "collection:v1#a", "collection:v1#b"] };
+    const copy = { buyingLines: [{ tariffRef: OLD }, { tariffRef: "collection:v1", pickId: "b" }] };
+    expect(keepToldUnchecked(copy, source).tariffUnchecked).toEqual([OLD, "collection:v1#b"]);
+    expect(keepToldUnchecked({ origin: "Brno" }, source)).toEqual({ origin: "Brno" });
+    const sent = { ...copy, tariffUnchecked: [] };
+    expect(keepToldUnchecked(sent, source)).toBe(sent);
+  });
+
+  it("is noted for road transport too, and a rate that waits is history as well", () => {
+    const road = { ...quote, buyingLines: [{ tariffRef: "trucking:b:X", amount: 5 }], sellingLines: [] };
+    expect(applyTariffActions(road, [{ ref: "road", do: "roadRemove" }])).toMatchObject({ leftWithout: true, data: { tariffMissing: [{ kind: "road", why: "removed" }] } });
+    const waits = applyTariffActions(quote, [lapsed([offer({ totals: [{ currency: "USD", amount: 1350 }] })])]);
+    expect(waits).toMatchObject({ leftWithout: false, history: [expect.stringContaining("waits for approval: was 100 EUR + 1,200 USD, now 1,350 USD")] });
+  });
+
+  it("covers a tariff that no longer serves the direction or the port it was priced for (fault 29)", () => {
+    const data = { ...quote, buyingLines: [{ ...freight, tariffRef: "rail:v1:r1", pricedDirection: "export", pricedInputs: { port: "DEHAM" } }] };
+    const pick = { ref: "rail:v1:r1" };
+    expect(notServedReason(data, pick, { ports: ["DEHAM"], directions: ["import", "export"] })).toBeNull();
+    expect(notServedReason(data, pick, { ports: ["DEHAM"], directions: ["import"] })).toBe("it is no longer for export");
+    expect(notServedReason(data, pick, { ports: ["SIKOP"], directions: [] })).toBe("it no longer serves the port DEHAM");
+    const lcl = { buyingLines: [{ tariffRef: "collection:v1", pricedInputs: { mode: "sea_lcl" } }] };
+    expect(notServedReason(lcl, { ref: "collection:v1" }, { freightModes: ["sea_lcl", "air"] })).toBeNull();
+    expect(notServedReason(lcl, { ref: "collection:v1" }, { freightModes: ["air"] })).toBe("it is no longer for Sea LCL");
+    expect(applyTariffActions(data, [{ ...pick, do: "unchecked", reason: "it is no longer for export", stillValid: true }]).messages[0]).toContain("no longer covers it: it is no longer for export. Its lines were kept");
+  });
+});
+
+describe("a save that approves a new rate (fault 196)", () => {
+  const stored = applyTariffActions(quote, [lapsed([offer({ totals: [{ currency: "USD", amount: 1350 }] })])]).data;
+  const approvedLines = [{ ...freight, tariffRef: "ocean:v2:r9", amount: 1350 }];
+
+  it("is told in the history: what was approved, from and to what", () => {
+    expect(approvedRates(stored, { ...stored, tariffUpdates: undefined, buyingLines: approvedLines })).toEqual([
+      'New rate of the OOCL tariff behind "Ocean freight Hamburg → Newark (OOCL)" approved: was 100 EUR + 1,200 USD, now 1,350 USD',
+    ]);
+    expect(approvedRates(stored, { ...stored, tariffUpdates: undefined, buyingLines: [{ ...approvedLines[0], priceByHand: true }] })[0]).toContain("looked at, the price kept");
+  });
+
+  it("is not one that changes something else, or puts another tariff there", () => {
+    expect(approvedRates(stored, { ...stored, commodity: "Parts" })).toEqual([]);
+    expect(approvedRates(stored, { ...stored, tariffUpdates: undefined, buyingLines: [{ ...freight, tariffRef: "ocean:other:r" }] })).toEqual([]);
+  });
+});
+
+describe("the last valid day shown on an open quote (fault 76)", () => {
+  it("is the tariff's as it is now", () => {
+    const old = { buyingLines: [{ tariffRef: OLD, tariffValidTo: "2027-06-30" }, { amount: 1 }] };
+    expect(withCurrentValidTo(old, [{ ref: OLD, valid: true, tariffId: "t1", validTo: "2026-12-31" }]).buyingLines).toEqual([{ tariffRef: OLD, tariffValidTo: "2026-12-31" }, { amount: 1 }]);
+    expect(withCurrentValidTo(old, [{ ref: OLD, valid: true, tariffId: "t1", validTo: "2027-06-30" }])).toBe(old);
+    // Later too: the tariff was extended. One no longer valid gives an earlier day only.
+    expect(withCurrentValidTo(old, [{ ref: OLD, valid: true, tariffId: "t1", validTo: "2027-12-31" }]).buyingLines).toEqual([{ tariffRef: OLD, tariffValidTo: "2027-12-31" }, { amount: 1 }]);
+    expect(withCurrentValidTo(old, [{ ref: OLD, valid: false, tariffId: "t1", validTo: "2027-12-31" }])).toBe(old);
+    // A version that is gone says nothing.
+    expect(withCurrentValidTo(old, [{ ref: OLD, valid: true, tariffId: null, validTo: null }])).toBe(old);
   });
 });

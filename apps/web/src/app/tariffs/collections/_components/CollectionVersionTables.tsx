@@ -6,7 +6,8 @@ import { EMPTY_CELL } from "@/components/EmptyCell";
 import { SectionCard } from "@/components/SectionCard";
 import type { CollectionTariffVersionDetail } from "@/hooks/useCollectionTariffs";
 import type { interfaces } from "@/lib/api/client";
-import { formatNumber, formatQty } from "@/lib/number";
+import { formatQty } from "@/lib/number";
+import { countText } from "../../_lib/railTariffs";
 import { volumeToText, weightToText } from "../../_lib/collectionTariffs";
 import { LABEL_TEXT } from "@/styles/ui";
 
@@ -33,10 +34,10 @@ function tableColumns(table: interfaces.CollectionTableView): ColumnsType<Row> {
 export const CollectionVersionTables = ({ version }: { version: CollectionTariffVersionDetail }) => {
   const { counts } = version;
   const read = [
-    `${formatNumber(counts.rates)} price rows`,
-    version.layout.zoneBy === "distance" && `${formatNumber(counts.regions)} postcodes`,
-    version.layout.zoneBy === "distance" && `${formatNumber(counts.distances)} distances`,
-    version.layout.zoneBy === "postcode" && `${formatNumber(counts.areas)} postcode areas`,
+    countText(counts.rates, "price row"),
+    version.layout.zoneBy === "distance" && countText(counts.regions, "postcode"),
+    version.layout.zoneBy === "distance" && countText(counts.distances, "distance"),
+    version.layout.zoneBy === "postcode" && countText(counts.areas, "postcode area"),
   ].filter(Boolean);
 
   return (

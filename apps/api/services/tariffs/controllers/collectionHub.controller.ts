@@ -24,7 +24,8 @@ interface CollectionHubSetRequest {
   postcode: string & MaxLen<20>;
   /** ISO 3166-1 alpha-2 */
   country: string & MaxLen<10>;
-  label: string & MaxLen<100>;
+  /** Kept to 100 characters. MaxLen counts bytes, and a letter with a diacritic is two. */
+  label: string & MaxLen<400>;
 }
 
 // Sets our hub for a freight mode (manager): where its collections end and deliveries start.

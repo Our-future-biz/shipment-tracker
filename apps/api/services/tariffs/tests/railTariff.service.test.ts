@@ -7,6 +7,7 @@ vi.mock("../../../lib/userNames", () => ({ userRefs: vi.fn(async () => new Map([
 vi.mock("../storage/tariffFileBucket", () => ({ tariffFileBucket: { upload: vi.fn(), remove: vi.fn(async () => undefined), download: vi.fn() } }));
 vi.mock("../services/railLayoutReader.service", () => ({ readRailLayout: vi.fn() }));
 vi.mock("../repositories/tariff.repository", () => ({
+  sameFileRefusal: () => Object.assign(new Error("already there"), { code: "already_exists" }),
   tariffRepository: {
     list: vi.fn(),
     get: vi.fn(),
@@ -16,6 +17,10 @@ vi.mock("../repositories/tariff.repository", () => ({
     replaceDraft: vi.fn(),
     approve: vi.fn(),
     update: vi.fn(),
+    sameFile: vi.fn(async () => null),
+    changesOf: vi.fn(async () => []),
+    rates: vi.fn(),
+    vias: vi.fn(async () => []),
     ratesOnRoute: vi.fn(),
   },
 }));
@@ -88,6 +93,7 @@ const version = (over: Partial<TariffVersionRecord>): TariffVersionRecord =>
     createdBy: "Jana Nová",
     activatedAt: null,
     activatedBy: null,
+    updatedAt: new Date("2026-10-28T08:00:00Z"),
     ...over,
   }) as TariffVersionRecord;
 
@@ -101,6 +107,7 @@ const tariff = (over: Partial<TariffRecord> = {}): TariffRecord =>
     ports: ["DEHAM"],
     directions: ["import"],
     layout: null,
+    updatedAt: new Date("2026-10-28T08:00:00Z"),
     ...over,
   }) as TariffRecord;
 
@@ -151,7 +158,7 @@ describe("upload", () => {
     repo.get.mockResolvedValue(tariff({ layout: LAYOUT }));
     await upload({ tariffId: TARIFF_ID });
     expect(readRailLayout).toHaveBeenCalledWith(expect.any(Array), LAYOUT);
-    expect(repo.createDraft).toHaveBeenCalledWith(COMPANY, { tariffId: TARIFF_ID }, expect.objectContaining({ layoutSource: "remembered" }), expect.any(Array));
+    expect(repo.createDraft).toHaveBeenCalledWith(COMPANY, { tariffId: TARIFF_ID }, expect.objectContaining({ layoutSource: "remembered" }), expect.any(Array), { allowSameFile: undefined });
   });
 
   it("refuses a new tariff without its ports or directions before asking the AI", async () => {
@@ -162,7 +169,7 @@ describe("upload", () => {
 
   it("keeps a new version's tariff as it is: ports and directions sent with it are ignored", async () => {
     await upload({ tariffId: TARIFF_ID, ports: [], directions: [] });
-    expect(repo.createDraft).toHaveBeenCalledWith(COMPANY, { tariffId: TARIFF_ID }, expect.any(Object), expect.any(Array));
+    expect(repo.createDraft).toHaveBeenCalledWith(COMPANY, { tariffId: TARIFF_ID }, expect.any(Object), expect.any(Array), { allowSameFile: undefined });
   });
 
   it("is refused for a company that is not a rail operator, or a tariff of another one", async () => {
@@ -173,6 +180,14 @@ describe("upload", () => {
     expect(readRailLayout).not.toHaveBeenCalled();
   });
 
+  it("refuses a file the operator already has before asking the AI, unless it is wanted anyway", async () => {
+    repo.sameFile.mockResolvedValueOnce({ tariffName: "Hamburg – Czechia", versionNo: 1 } as never);
+    await expect(upload()).rejects.toMatchObject({ code: "already_exists" });
+    expect(readRailLayout).not.toHaveBeenCalled();
+    await upload({ allowSameFile: true });
+    expect(repo.createDraft).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses an empty file and an old .xls before asking the AI", async () => {
     await expect(upload({ fileBase64: "" })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(upload({ fileName: "26 Rail.xls" })).rejects.toMatchObject({ code: "invalid_argument" });
@@ -181,7 +196,7 @@ describe("upload", () => {
 
   it("removes the stored file again when the draft cannot be saved", async () => {
     repo.createDraft.mockRejectedValue(new Error("db down"));
-    await expect(upload()).rejects.toThrow("db down");
+    await expect(upload()).rejects.toThrow("could not be saved");
     expect(tariffFileBucket.remove).toHaveBeenCalledWith(vi.mocked(tariffFileBucket.upload).mock.calls[0]![0]);
   });
 
@@ -204,7 +219,7 @@ describe("relayout and approval", () => {
 
   it("changes only a draft's layout", async () => {
     repo.getVersion.mockResolvedValue(version({ status: "active" }));
-    await expect(railTariffService.relayout(COMPANY, VERSION_ID, LAYOUT)).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(railTariffService.relayout(ACTOR, VERSION_ID, LAYOUT)).rejects.toMatchObject({ code: "failed_precondition" });
     expect(repo.replaceDraft).not.toHaveBeenCalled();
   });
 
@@ -216,24 +231,31 @@ describe("relayout and approval", () => {
   });
 });
 
+describe("rates", () => {
+  it("refuses a page that is no whole number", async () => {
+    await expect(railTariffService.rates(COMPANY, VERSION_ID, { offset: 0, limit: 1.5 })).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(repo.rates).not.toHaveBeenCalled();
+  });
+});
+
 describe("update", () => {
   it("saves the name, ports and directions, each once and in the list's order", async () => {
     repo.update.mockImplementation(async (_, id, fields) => tariff({ id, ...fields }));
-    const saved = await railTariffService.update(COMPANY, TARIFF_ID, { name: " Koper – Czechia ", ports: ["SIKOP", "DEHAM", "SIKOP"], directions: ["export", "import"] });
-    expect(repo.update).toHaveBeenCalledWith(COMPANY, TARIFF_ID, { name: "Koper – Czechia", ports: ["DEHAM", "SIKOP"], directions: ["import", "export"] });
+    const saved = await railTariffService.update(ACTOR, TARIFF_ID, { name: " Koper – Czechia ", ports: ["SIKOP", "DEHAM", "SIKOP"], directions: ["export", "import"] });
+    expect(repo.update).toHaveBeenCalledWith(COMPANY, TARIFF_ID, { name: "Koper – Czechia", ports: ["DEHAM", "SIKOP"], directions: ["import", "export"] }, { userId: ACTOR.userID, name: "Jana Nová" }, undefined);
     expect(saved).toEqual({ id: TARIFF_ID, name: "Koper – Czechia", ports: ["DEHAM", "SIKOP"], directions: ["import", "export"] });
   });
 
   it("refuses a tariff left without a port, a direction or a name", async () => {
-    await expect(railTariffService.update(COMPANY, TARIFF_ID, { name: "x", ports: [], directions: ["import"] })).rejects.toMatchObject({ code: "invalid_argument" });
-    await expect(railTariffService.update(COMPANY, TARIFF_ID, { name: "x", ports: ["DEHAM"], directions: [] })).rejects.toMatchObject({ code: "invalid_argument" });
-    await expect(railTariffService.update(COMPANY, TARIFF_ID, { name: " ", ports: ["DEHAM"], directions: ["import"] })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(railTariffService.update(ACTOR, TARIFF_ID, { name: "x", ports: [], directions: ["import"] })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(railTariffService.update(ACTOR, TARIFF_ID, { name: "x", ports: ["DEHAM"], directions: [] })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(railTariffService.update(ACTOR, TARIFF_ID, { name: " ", ports: ["DEHAM"], directions: ["import"] })).rejects.toMatchObject({ code: "invalid_argument" });
     expect(repo.update).not.toHaveBeenCalled();
   });
 
   it("answers not found for a tariff that is not there", async () => {
     repo.update.mockResolvedValue(null);
-    await expect(railTariffService.update(COMPANY, TARIFF_ID, { name: "x", ports: ["DEHAM"], directions: ["import"] })).rejects.toMatchObject({ code: "not_found" });
+    await expect(railTariffService.update(ACTOR, TARIFF_ID, { name: "x", ports: ["DEHAM"], directions: ["import"] })).rejects.toMatchObject({ code: "not_found" });
   });
 });
 
@@ -333,10 +355,41 @@ describe("offers", () => {
     repo.ratesOnRoute.mockResolvedValue([rate({})]);
     const heavy = await ask({ containers: [{ type: "20' DC", qty: 1, cargoKg: 24_000 }] }); // 26.3 t
     expect(heavy.offers).toEqual([]);
-    expect(heavy.notes).toEqual(["1 tariff row: 20' DC at 26.3 t gross is heavier than their weight bands - the operator prices it individually"]);
+    expect(heavy.notes).toEqual(["1 tariff row: 20' DC at 26,300 kg gross is heavier than their weight bands - the operator prices it individually"]);
     const unweighed = await ask({ containers: [{ type: "20' DC", qty: 1, cargoKg: null }] });
     expect(unweighed.offers[0]!.lines[0]!.bandLabel).toBe("20'<14 t");
     expect(unweighed.notes[0]).toContain("no cargo weight");
+  });
+
+  it("says 'has' of one row without a price for a container", async () => {
+    repo.ratesOnRoute.mockResolvedValue([rate({})]);
+    expect((await ask({ containers: [{ type: "40' HC", qty: 1, cargoKg: 1_000 }] })).notes).toEqual(["1 tariff row has no price for 40' HC"]);
+  });
+
+  it("names the tariff over whose heaviest band a container is as a refusal, unless it has an offer", async () => {
+    repo.ratesOnRoute.mockResolvedValue([rate({})]);
+    const heavy = await ask({ containers: [{ type: "20' DC", qty: 1, cargoKg: 24_000 }] });
+    expect(heavy.refusals).toEqual([{ tariffId: TARIFF_ID, reason: "20' DC at 26,300 kg gross is over the tariff's heaviest band" }]);
+    expect(heavy.refused).toBe(heavy.refusals[0]!.reason);
+    expect(await ask()).toMatchObject({ refusals: [], refused: null });
+  });
+
+  it.each([
+    ['is marked "Not in use" in the Customer Database', { inUse: false }],
+    ["is waiting for approval in the Customer Database", { approvalStatus: "pending" }],
+    ["was declined in the Customer Database", { approvalStatus: "declined" }],
+  ])("does not offer the prices of an operator that %s, and says so", async (why, over) => {
+    repo.ratesOnRoute.mockResolvedValue([rate({})]);
+    companiesWithRole.mockResolvedValue({ companies: [{ ...METRANS, ...over }] });
+    const result = await ask();
+    expect(result.offers).toEqual([]);
+    expect(result.notes).toEqual([`METRANS a.s.: not offered, as the operator ${why}`]);
+    expect(result.refusals).toEqual([{ tariffId: TARIFF_ID, reason: `METRANS a.s. ${why}` }]);
+  });
+
+  it("refuses more than 20 container lines in words", async () => {
+    const containers = Array.from({ length: 21 }, () => ({ type: "20' DC", qty: 1, cargoKg: null }));
+    await expect(ask({ containers })).rejects.toMatchObject({ code: "invalid_argument", message: "At most 20 container lines are priced at once" });
   });
 
   it("leaves out the tariffs of a company that is no rail operator any more", async () => {

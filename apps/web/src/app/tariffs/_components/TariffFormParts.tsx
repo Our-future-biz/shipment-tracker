@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { DatePicker, Input } from "antd";
 import dayjs from "dayjs";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
+import { DAY_FORMATS } from "../_lib/railTariffs";
 
 // The parts the "How the file was read" forms of every kind of tariff are built of: a labelled
 // field, a sub-heading, a date, the terms, and a list typed as text.
@@ -38,7 +39,7 @@ export const DayField = ({ label, value, onChange, disabled }: DayFieldProps) =>
     <DatePicker
       aria-label={label}
       value={value ? dayjs(value) : null}
-      format="DD.MM.YYYY"
+      format={DAY_FORMATS}
       disabled={disabled}
       onChange={(d) => onChange(d ? d.format("YYYY-MM-DD") : null)}
       className="!w-full"
@@ -81,18 +82,25 @@ interface TypedListProps<T> {
 }
 
 // A list typed as text ("CN, HK", "1=CZ, 2=SK", or "HAM = DEHAM" lines): kept as typed while
-// typed, read into the list when left.
+// typed, and read into the list as it is typed, so the form knows at once that it changed; left,
+// it shows what was read.
 export function TypedList<T>({ value, format, parse, onChange, label, placeholder, disabled, multiline, size }: TypedListProps<T>) {
   const [text, setText] = useState(() => format(value));
   const [seen, setSeen] = useState(value);
   if (value !== seen) {
     setSeen(value);
-    setText(format(value));
+    // The list read from the text being typed comes back here: the text stays as typed.
+    if (format(value) !== format(parse(text))) setText(format(value));
   }
-  const common = { "aria-label": label, placeholder, value: text, disabled, onBlur: () => onChange(parse(text)) };
+  const common = { "aria-label": label, placeholder, value: text, disabled, onBlur: () => setText(format(parse(text))) };
+  const handleType = (typed: string) => {
+    setText(typed);
+    const read = parse(typed);
+    if (format(read) !== format(value)) onChange(read);
+  };
   return multiline ? (
-    <Input.TextArea {...common} autoSize={{ minRows: 3, maxRows: 12 }} onChange={(e) => setText(e.target.value)} />
+    <Input.TextArea {...common} autoSize={{ minRows: 3, maxRows: 12 }} onChange={(e) => handleType(e.target.value)} />
   ) : (
-    <Input {...common} size={size} onChange={(e) => setText(e.target.value)} />
+    <Input {...common} size={size} onChange={(e) => handleType(e.target.value)} />
   );
 }

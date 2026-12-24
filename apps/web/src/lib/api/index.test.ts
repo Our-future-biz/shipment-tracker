@@ -143,6 +143,17 @@ describe("the error shown for a refused request", () => {
     expect(apiErrorMessage(err)).toBe("A text is too long for the server (a letter with a diacritic counts twice). Shorten it and try again.");
   });
 
+  it.each([
+    ["request body: companyName: length too long (got 308, expected at most 300) at line 1 column 325", "The company name is too long for the server (a letter with a diacritic counts twice). Shorten it and try again."],
+    ["request body: fileName: length too long (got 260, expected at most 255) at line 1 column 300", "The file's name is too long for the server (a letter with a diacritic counts twice). Shorten it and try again."],
+    ["query string: search: length too long (got 201, expected at most 200)", "The searched text is too long for the server (a letter with a diacritic counts twice). Shorten it and try again."],
+    ["query string: via: length too long (got 201, expected at most 200)", "A text is too long for the server (a letter with a diacritic counts twice). Shorten it and try again."],
+    ["request body: containers: length too long (got 21, expected at most 20) at line 1 column 900", "Too many container lines at once: at most 20 are taken."],
+  ])("names what is too long: %s", async (message, shown) => {
+    const { APIError, ErrCode, apiErrorMessage } = await loadPage();
+    expect(apiErrorMessage(new APIError(400, { code: ErrCode.InvalidArgument, message: `unable to decode ${message}` }))).toBe(shown);
+  });
+
   it("says that a file can't be read any more, and that a request is too large", async () => {
     const { APIError, ErrCode, TOO_LARGE_MESSAGE, apiErrorMessage } = await loadPage();
     const { FileUnreadableError } = await import("@/lib/files");

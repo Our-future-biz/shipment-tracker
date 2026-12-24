@@ -8,6 +8,9 @@ import { asArray, conditionList, countryCode, currencyCode, isRecord, isoDate, l
 
 const country = countryCode("CZ");
 
+// More refuse the layout: one left out without a word would be money lost.
+const MAX_SURCHARGES = 200;
+
 const firstRow = rowNumber;
 const lastRow = rowNumber.nullable();
 
@@ -30,9 +33,9 @@ const matrix = z
     volumeTo: letter.nullable(),
     zones: z.array(zone).min(1).max(30),
   })
-  .refine((m) => m.firstDataRow > m.headerRow, { message: "the first price row must come after the headings row", path: ["firstDataRow"] })
-  .refine((m) => m.lastDataRow === null || m.lastDataRow >= m.firstDataRow, { message: "the last price row comes before the first", path: ["lastDataRow"] })
-  .refine((m) => new Set(m.zones.map((z) => z.column)).size === m.zones.length, { message: "a zone column is listed twice", path: ["zones"] });
+  .refine((m) => m.firstDataRow > m.headerRow, { message: "must come after the headings row", path: ["firstDataRow"] })
+  .refine((m) => m.lastDataRow === null || m.lastDataRow >= m.firstDataRow, { message: "comes before the first price row", path: ["lastDataRow"] })
+  .refine((m) => new Set(m.zones.map((z) => z.column)).size === m.zones.length, { message: "name the same column twice", path: ["zones"] });
 
 const regions = z.object({
   sheet: sheetName,
@@ -76,9 +79,9 @@ const surcharge = z
     percent: z.number().min(-100).max(1000).nullable(),
     amount: z.number().min(0).nullable(),
   })
-  .refine((s) => s.kind !== "oversize" || (s.overLengthCm !== null && s.percent !== null), { message: "an oversize surcharge needs a length and a %" })
-  .refine((s) => s.kind !== "percent" || s.percent !== null, { message: "a % surcharge needs its %" })
-  .refine((s) => s.kind !== "flat" || s.amount !== null, { message: "a flat surcharge needs its amount" });
+  .refine((s) => s.kind !== "oversize" || (s.overLengthCm !== null && s.percent !== null), { message: "needs a length and a %, as it is for a long piece" })
+  .refine((s) => s.kind !== "percent" || s.percent !== null, { message: "needs its %" })
+  .refine((s) => s.kind !== "flat" || s.amount !== null, { message: "needs its amount" });
 
 const increasing = (values: number[]) => values.every((v, i) => i === 0 || v > values[i - 1]!);
 
@@ -95,22 +98,22 @@ const layoutSchema = z
     distances: distances.nullable(),
     sameRegionKm: z.number().min(0).max(1000).nullable(),
     areas: areas.nullable(),
-    surcharges: z.array(surcharge).max(20),
+    surcharges: z.array(surcharge).max(MAX_SURCHARGES, `list more than ${MAX_SURCHARGES} surcharges`),
     conditions: conditionList(30),
     links: linkList,
   })
-  .refine((l) => !l.validFrom || !l.validTo || l.validTo >= l.validFrom, { message: "the validity ends before it starts", path: ["validTo"] })
+  .refine((l) => !l.validFrom || !l.validTo || l.validTo >= l.validFrom, { message: "is before Valid from", path: ["validTo"] })
   .refine((l) => l.zoneBy !== "distance" || (l.regions !== null && l.distances !== null), {
-    message: "zones by distance need the tariff's postcode → region list and its distance list",
+    message: "and the distance list are both needed for zones by distance",
     path: ["regions"],
   })
-  .refine((l) => l.zoneBy !== "postcode" || l.areas !== null, { message: "zones by postcode need the tariff's postcode areas", path: ["areas"] })
+  .refine((l) => l.zoneBy !== "postcode" || l.areas !== null, { message: "are needed for zones by postcode", path: ["areas"] })
   .refine((l) => l.zoneBy !== "distance" || l.matrices.every((m) => m.zones.every((z) => z.kmTo !== null) && increasing(m.zones.map((z) => z.kmTo!))), {
-    message: "every zone column needs its km, each further than the one before",
+    message: "need the km of every zone column, each further than the one before",
     path: ["matrices"],
   })
   .refine((l) => l.zoneBy !== "postcode" || l.matrices.every((m) => m.zones.every((z) => z.zone !== null)), {
-    message: "every zone column needs the zone its postcode areas name",
+    message: "need the zone of every zone column, as the postcode areas name it",
     path: ["matrices"],
   });
 
@@ -146,16 +149,74 @@ export function tidyCollectionLayout(input: unknown): unknown {
     areas: table(input.areas, { lastDataRow: null, postcodeTo: null, country: null, defaultCountry: "CZ" }),
     surcharges: asArray(input.surcharges)
       .filter(isRecord)
-      .map((s) => ({ overLengthCm: null, percent: null, amount: null, ...given(s) }))
-      .slice(0, 20),
+      .map((s) => ({ overLengthCm: null, percent: null, amount: null, ...given(s) })),
     conditions: tidyConditions(input.conditions),
     links: tidyLinks(input.links),
   };
 }
 
+// The layout's fields as the form labels them, so a refusal names what the user sees.
+const FIELDS: Record<string, string> = {
+  name: "Name",
+  currency: "Currency",
+  validFrom: "Valid from",
+  validTo: "Valid to",
+  zoneBy: "Price column found",
+  matrices: "Price tables",
+  kgPerCbm: "kg per m³",
+  regions: "Postcode → region list",
+  distances: "Distance list",
+  sameRegionKm: "km within one region",
+  areas: "Postcode areas",
+  surcharges: "Surcharges",
+  conditions: "Conditions",
+  links: "Links",
+};
+const MATRIX_FIELDS: Record<string, string> = {
+  label: "name",
+  headerRow: "headings row",
+  firstDataRow: "first price row",
+  lastDataRow: "last price row",
+  weightTo: "weight column",
+  volumeTo: "volume column",
+};
+const ZONE_FIELDS: Record<string, string> = { label: "heading", kmTo: "km", zone: "code" };
+// Of the three lists: the same key means the same in each.
+const LIST_FIELDS: Record<string, string> = {
+  firstDataRow: "first row",
+  lastDataRow: "last row",
+  postcode: "postcode column",
+  region: "region column",
+  country: "country column",
+  place: "place column",
+  countryCodes: "country codes",
+  defaultCountry: "default country",
+  fromRegion: "from region column",
+  toRegion: "to region column",
+  km: "km column",
+  postcodeFrom: "postcode (from) column",
+  postcodeTo: "postcode to column",
+  zone: "zone column",
+};
+const SURCHARGE_FIELDS: Record<string, string> = { label: "name", overLengthCm: "longer than", percent: "percent" };
+
+// A refused field as the user sees it: "Table 1 zone 2 km", "Distance list km column", "Surcharge 1 percent"; null for one the form does not have.
+function fieldName([field, key, part, zoneNo, zonePart]: (string | number)[]): string | null {
+  const named = (what: string, names: Record<string, string>, p: string | number | undefined) => (p === undefined ? what : `${what} ${names[p] ?? p}`);
+  if (typeof key === "number") {
+    const nth = key + 1;
+    if (field === "matrices") return part === "zones" && typeof zoneNo === "number" ? named(`Table ${nth} zone ${zoneNo + 1}`, ZONE_FIELDS, zonePart) : named(`Table ${nth}`, MATRIX_FIELDS, part);
+    if (field === "surcharges") return named(`Surcharge ${nth}`, SURCHARGE_FIELDS, part);
+    if (field === "links") return named(`Link ${nth}`, { url: "address" }, part);
+    if (field === "conditions") return `Condition ${nth}`;
+  }
+  if (field === undefined || !FIELDS[field]) return null;
+  return named(FIELDS[field], LIST_FIELDS, key);
+}
+
 /** A layout as checked and tidied; one that does not hold is refused with the first problem found. */
 export function parseCollectionLayout(input: unknown): CollectionLayout {
-  return parseLayout(layoutSchema, input);
+  return parseLayout(layoutSchema, input, fieldName);
 }
 
 /** Whether the layout can be read from the file at all: every sheet it names is there and long enough. */

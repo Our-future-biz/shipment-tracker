@@ -1,8 +1,8 @@
 "use client";
 
 import { fetchCollectionTariffSource, useCollectionTariffActions, useCollectionTariffVersion } from "@/hooks/useCollectionTariffs";
-import { formatNumber } from "@/lib/number";
 import { collectionHaulierHref } from "../../_lib/collectionTariffs";
+import { countText } from "../../_lib/railTariffs";
 import { TariffVersionView } from "../../_components/TariffVersionView";
 import { useTariffRelayout } from "../../_components/useTariffRelayout";
 import { FreightChips } from "./CollectionFreightFields";
@@ -15,7 +15,7 @@ interface CollectionVersionViewProps {
   versionId: string;
 }
 
-const weightRowsText = (n: number) => `${formatNumber(n)} weight rows`;
+const weightRowsText = (n: number) => countText(n, "weight row");
 
 // One version of a first / last mile haulier's tariff: what was uploaded and how it was read, what
 // the checks found, the price tables, and a route to try it on. A manager corrects a draft's

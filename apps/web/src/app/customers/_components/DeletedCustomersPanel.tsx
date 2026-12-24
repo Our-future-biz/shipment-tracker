@@ -50,7 +50,7 @@ export function DeletedCustomersPanel() {
       toast.success(`${target.companyName} restored`);
       setTarget(null);
     } catch (err) {
-      toast.error(`Failed to restore the customer: ${apiErrorMessage(err)}`);
+      toast.error(`Failed to restore the company: ${apiErrorMessage(err)}`);
     } finally {
       setRestoring(false);
     }
@@ -58,7 +58,7 @@ export function DeletedCustomersPanel() {
 
   const columns: ColumnsType<DeletedCustomerItem> = [
     {
-      title: "Customer",
+      title: "Company",
       key: "companyName",
       render: (_: unknown, c) => <span className="font-medium text-slate-900">{c.companyName || c.ico}</span>,
     },
@@ -106,21 +106,21 @@ export function DeletedCustomersPanel() {
     },
   ];
 
-  let emptyText = "No deleted customers.";
-  if (search.trim()) emptyText = "No deleted customers match this search.";
-  if (isLoading) emptyText = "Loading deleted customers…";
-  if (isError) emptyText = "The deleted customers could not be loaded.";
+  let emptyText = "No deleted companies.";
+  if (search.trim()) emptyText = "No deleted companies match this search.";
+  if (isLoading) emptyText = "Loading deleted companies…";
+  if (isError) emptyText = "The deleted companies could not be loaded.";
 
   return (
     <>
       <div className={`flex flex-wrap items-center justify-between gap-3 ${CARD} px-4 py-3`}>
         <p className="m-0 text-[13px] text-slate-500 min-w-0">
-          Deleted customers are hidden from everyone. Restore brings a customer back with the contacts,
+          Deleted customers and suppliers are hidden from everyone. Restore brings a company back with the contacts,
           addresses, notes, documents, invoices and sites deleted together with it.
         </p>
         <Input
-          placeholder="Search deleted customers..."
-          aria-label="Search deleted customers"
+          placeholder="Search deleted companies..."
+          aria-label="Search deleted companies"
           prefix={<SearchOutlined className="text-slate-400" />}
           value={search}
           onChange={handleSearchChange}
@@ -144,7 +144,7 @@ export function DeletedCustomersPanel() {
         open={!!target}
         onClose={() => setTarget(null)}
         onConfirm={handleRestore}
-        title="Restore customer"
+        title="Restore company"
         description={
           target
             ? `Restore ${target.companyName}? It comes back for everyone with ${restoredWith(target).replace(" · ", " and ")}, and the notes, documents, invoices and sites deleted together with it.`

@@ -4,8 +4,10 @@ import { useState } from "react";
 import { Button, Input, Tooltip } from "antd";
 import { EditOutlined } from "@ant-design/icons";
 import { AppModal } from "@/components/AppModal";
+import { LoadFailed } from "@/components/LoadFailed";
 import { SectionCard } from "@/components/SectionCard";
-import { useCollectionHubs, useCollectionTariffActions, type CollectionFreightMode, type CollectionHub } from "@/hooks/useCollectionTariffs";
+import { collectionTariffKeys, useCollectionHubs, useCollectionTariffActions, type CollectionFreightMode, type CollectionHub } from "@/hooks/useCollectionTariffs";
+import { useTariffReread } from "@/hooks/useTariffReread";
 import { apiErrorMessage } from "@/lib/api";
 import { useCanManageTariffs } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast";
@@ -28,6 +30,7 @@ export const CollectionHubsCard = () => {
   const canManage = useCanManageTariffs();
   const { hubs, isLoading, error } = useCollectionHubs();
   const { setHub, isSettingHub } = useCollectionTariffActions();
+  const reread = useTariffReread();
   const [editing, setEditing] = useState<CollectionHub | null>(null);
   const problem = editing && hubProblem(editing);
 
@@ -42,11 +45,19 @@ export const CollectionHubsCard = () => {
     }
   };
 
+  // Hubs that could not be read are not hubs that are not set: nothing is edited until they are here.
+  const notRead = !!error && !hubs.length;
+
   const hubOf = (mode: CollectionFreightMode) => hubs.find((h) => h.freightMode === mode);
 
   return (
     <SectionCard title="Our hubs" dense>
       <p className="mt-0 mb-3 text-[13px] text-slate-500">Collections and deliveries are priced between the hub of the freight and the customer&apos;s postcode.</p>
+      {notRead && (
+        <p className="mt-0 mb-3">
+          <LoadFailed what="the hubs" error={apiErrorMessage(error)} onRetry={() => reread(collectionTariffKeys.hubs())} />
+        </p>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {COLLECTION_FREIGHT_MODES.map(({ value, label }) => {
           const hub = hubOf(value);
@@ -54,21 +65,21 @@ export const CollectionHubsCard = () => {
             <div key={value} className="flex items-center gap-3 rounded-lg border border-slate-200 px-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className={LABEL_TEXT}>{label}</div>
-                <div className="text-[13px] text-slate-900">
+                <div className="text-[13px] text-slate-900 [overflow-wrap:anywhere]">
                   {hub ? (
                     <>
                       {hub.label || muted("No name")} · {postcodeText(hub.postcode)} {hub.country}
                     </>
                   ) : isLoading ? (
                     muted("Loading…")
-                  ) : error ? (
-                    <span className="text-red-600">Could not load the hubs: {apiErrorMessage(error)}</span>
+                  ) : notRead ? (
+                    muted("Not known")
                   ) : (
                     muted("Not set: quotes cannot be priced until it is")
                   )}
                 </div>
               </div>
-              {canManage && !isLoading && (
+              {canManage && !isLoading && !notRead && (
                 <Tooltip title={`Set the ${label} hub`}>
                   <Button
                     size="small"

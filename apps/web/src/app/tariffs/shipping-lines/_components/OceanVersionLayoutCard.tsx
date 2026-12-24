@@ -2,7 +2,7 @@
 
 import type { OceanLayout, OceanTariffVersionDetail } from "@/hooks/useOceanTariffs";
 import type { interfaces } from "@/lib/api/client";
-import { formatDate } from "@/lib/date";
+import { versionValidityText } from "../../_lib/commonLayoutForm";
 import { cleanOceanLayout, oceanLayoutProblems } from "../../_lib/oceanLayoutForm";
 import { equipmentLabel } from "../../_lib/oceanTariffs";
 import { TariffLayoutCard } from "../../_components/TariffLayoutCard";
@@ -32,7 +32,7 @@ export const OceanVersionLayoutCard = ({ version, editable, isRelayouting, onRel
     clean={cleanOceanLayout}
     problemsOf={oceanLayoutProblems}
     renderForm={(form, onChange) => <OceanVersionLayoutForm form={form} onChange={onChange} preview={version.preview} disabled={isRelayouting} />}
-    readOnly={<ReadOnlyLayout layout={version.layout} />}
+    readOnly={<ReadOnlyLayout layout={version.layout} validity={versionValidityText(version)} />}
     renderSheet={(shown) => (
       <TariffSheetPicker
         preview={version.preview}
@@ -63,8 +63,7 @@ function tableText(t: interfaces.OceanTable): string {
 }
 
 // The layout as text, for those who cannot change it. The surcharges have their own card above.
-const ReadOnlyLayout = ({ layout }: { layout: OceanLayout }) => {
-  const validity = layout.validFrom || layout.validTo ? `${formatDate(layout.validFrom) || "…"} – ${formatDate(layout.validTo) || "open"}` : "Not given";
+const ReadOnlyLayout = ({ layout, validity }: { layout: OceanLayout; validity: string }) => {
   const portCodes = Object.entries(layout.portCodes);
   return (
     <div className="flex flex-col gap-4">

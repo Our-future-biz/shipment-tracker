@@ -1,5 +1,6 @@
 import { APIError } from "encore.dev/api";
 import { isRealYmd } from "../../../lib/businessDate";
+import { iso } from "../../../lib/db/serialize";
 import type { Actor } from "../../../lib/rbac";
 import type {
   CollectionConsignment,
@@ -15,11 +16,13 @@ import type {
   CollectionTariffVersionDetail,
   CollectionTry,
   TariffFile,
+  TariffFinding,
 } from "../interfaces/interfaces";
 import { convertCollection } from "../lib/collectionConvert";
 import { collectionLayoutProblem, parseCollectionLayout } from "../lib/collectionLayout";
 import { matrixFor, priceIn, zoneFor, type PricingRow } from "../lib/collectionPricing";
-import { sheetPreview, type Sheet } from "../lib/sheet";
+import { readCountry, readInlandCountry } from "../lib/countryNames";
+import { sheetPreview, sheetsNotShown, type Sheet } from "../lib/sheet";
 import { tariffRepository, type VersionDates } from "../repositories/tariff.repository";
 import type { CollectionRateRecord, TariffVersionRecord } from "../schemas/tariff.schema";
 import { readCollectionLayout } from "./collectionLayoutReader.service";
@@ -27,9 +30,12 @@ import {
   approveVersion,
   changeVersionDates,
   businessToday,
+  changesOf,
   discardVersion,
   draftSheets,
+  offeringSuppliers,
   readFields,
+  refuseSameFile,
   replaceDraft,
   saveDraft,
   sheetsOf,
@@ -47,6 +53,7 @@ import {
   userName,
   versionOfMode,
   type ReadFields,
+  type SupplierCompany,
   type SupplierTariffs,
 } from "./tariffFiles";
 
@@ -76,6 +83,8 @@ export interface CollectionUpload {
   freightModes?: CollectionFreightMode[];
   fileName: string;
   fileBase64: string;
+  /** Upload although the same file is already there */
+  allowSameFile?: boolean;
 }
 
 export interface CollectionHaulierDetail {
@@ -89,12 +98,16 @@ export interface CollectionTariffFields {
   freightModes: CollectionFreightMode[];
 }
 
+export type CollectionLeg = "collection" | "delivery";
+
 /** A consignment and its route, as one version is tried with or the tariffs are asked for offers. */
 export interface CollectionRoute extends CollectionConsignment {
   /** Our hub's postcode */
   hubPostcode: string;
   /** The customer's postcode */
   customerPostcode: string;
+  /** collection: from the customer to our hub; delivery (when left out): from our hub to the customer */
+  leg?: CollectionLeg;
 }
 
 export interface CollectionOffersQuery extends CollectionConsignment {
@@ -102,6 +115,10 @@ export interface CollectionOffersQuery extends CollectionConsignment {
   /** Our hub's postcode; the hub set for the freight mode when left out */
   hubPostcode?: string;
   customerPostcode: string;
+  /** ISO country of the customer's address; CZ or SK by the postcode when left out */
+  customerCountry?: string;
+  /** collection: from the customer to our hub; delivery (when left out): from our hub to the customer */
+  leg?: CollectionLeg;
   /** YYYY-MM-DD the prices must be valid on */
   date: string;
 }
@@ -113,6 +130,45 @@ export interface CollectionOffersResult {
   hubPostcode: string | null;
   /** Why some tariffs have no price, and what is missing */
   notes: string[];
+  /**
+   * The tariffs that may well price the route, only not now or not here: our hub is not set or not in its list, the
+   * consignment is over the last band (priced individually), the supplier is held. The overnight
+   * check keeps a quote's line of such a tariff instead of taking its price for gone.
+   */
+  refusals: { tariffId: string; reason: string }[];
+  /** The first of those reasons, when no tariff offers anything; null otherwise */
+  refused: string | null;
+}
+
+/** A day as users read it: "2026-11-30" is "30.11.2026". */
+const showDay = (ymd: string) => ymd.split("-").reverse().join(".");
+
+/**
+ * The country the customer is in: the one given, or else the one whose postcode it is of the two that
+ * share the 5 digits - Slovak postcodes start with 0, 8 or 9, Czech ones with 1 to 7.
+ */
+function customerCountryOf(country: string | undefined, postcode: string): string {
+  const given = country?.trim();
+  if (!given) return /^[089]/.test(postcode) ? "SK" : "CZ";
+  const code = readCountry(given);
+  if (!code) throw APIError.invalidArgument(`The customer's country "${given}" is not known: use a 2-letter code, e.g. CZ`);
+  return code;
+}
+
+/** The country our hub's postcode is in: that of the hub set with this postcode (the freight's own first), else by the postcode. */
+function hubCountryOf(hubs: CollectionHub[], hubPostcode: string | undefined, freightMode?: CollectionFreightMode): string | undefined {
+  const postcode = postcodeOf(hubPostcode);
+  if (!postcode) return undefined;
+  const set = hubs.filter((h) => h.postcode === postcode);
+  const country = (set.find((h) => h.freightMode === freightMode) ?? set[0])?.country;
+  // One set before its country was checked can hold "CR" for Czechia, or a code that is none.
+  return (country && readInlandCountry(country)) || customerCountryOf(undefined, postcode);
+}
+
+/** Why the prices of a supplier held in the Customer Database are not offered, in words. */
+function heldBecause(s: SupplierCompany): string {
+  if (!s.inUse) return 'is marked "Not in use" in the Customer Database';
+  return s.approvalStatus === "pending" ? "is waiting for approval in the Customer Database" : "was declined in the Customer Database";
 }
 
 /** The freight modes chosen for a tariff, each once and in list order; refused when none or one unknown. */
@@ -126,12 +182,13 @@ function chosenFreightModes(modes: readonly string[] | undefined): CollectionFre
 
 const layoutOf = (v: TariffVersionRecord) => v.layout as CollectionLayout;
 
-// What a layout reads from the file, and what a draft is saved with besides it.
-function convertDraft(sheets: Sheet[], layout: CollectionLayout): { data: CollectionData; fields: ReadFields } {
+// What a layout reads from the file, and what a draft is saved with besides it. `extra`: what was
+// found besides the checks.
+function convertDraft(sheets: Sheet[], layout: CollectionLayout, extra: TariffFinding[] = []): { data: CollectionData; fields: ReadFields } {
   const problem = collectionLayoutProblem(layout, sheets);
   const { data, findings } = problem ? { data: { rates: [], regions: [], distances: [], areas: [] }, findings: [unusableLayout(problem)] } : convertCollection(sheets, layout);
   const preview = sheets.map((s) => sheetPreview(s, PREVIEW_ROWS));
-  return { data, fields: readFields({ layout, currency: layout.currency, findings, rowCount: data.rates.length }, preview) };
+  return { data, fields: readFields({ layout, currency: layout.currency, findings: [...findings, ...extra], rowCount: data.rates.length }, preview) };
 }
 
 const haulierOf = (s: SupplierTariffs, day: string): CollectionHaulierItem => ({
@@ -153,19 +210,28 @@ function checkConsignment(c: CollectionConsignment): void {
 
 const pricingRows = (rows: CollectionRateRecord[]): PricingRow[] => rows.map((r) => ({ matrix: r.matrix, weightToKg: r.weightToKg, volumeToCbm: r.volumeToCbm, prices: r.prices }));
 
-type VersionPrice = { ok: true; price: CollectionPrice; hubPlace: string; customerPlace: string } | { ok: false; problem: string; hubPlace: string; customerPlace: string };
+type VersionPrice =
+  | { ok: true; price: CollectionPrice; hubPlace: string; customerPlace: string }
+  // `refusal`: the tariff could price the route, but for our hub (not set, or not in its list) or a consignment over its bands.
+  | { ok: false; problem: string; refusal?: string; hubPlace: string; customerPlace: string };
 
 /**
  * What one version asks for a consignment between our hub and the customer. By distance: both
  * postcodes' regions in the tariff's own list, the km between them, the table of the customer's
  * country and the zone that km falls in. By postcode area: the customer's area, its zone and country.
+ * `country`: where the customer is; the postcode is then looked for in that country alone, as another
+ * one can have the same 5 digits. Left out, the tariff's own list says it. `hubCountry`: the same
+ * for our hub's postcode.
  */
-async function priceVersion(companyId: string, v: TariffVersionRecord, route: CollectionRoute): Promise<VersionPrice> {
+async function priceVersion(companyId: string, v: TariffVersionRecord, route: CollectionRoute & { freightMode?: CollectionFreightMode }, hubCountry: string | undefined, country?: string): Promise<VersionPrice> {
   const layout = layoutOf(v);
   const hubPostcode = postcodeOf(route.hubPostcode);
   const customerPostcode = postcodeOf(route.customerPostcode);
-  const none = (problem: string, hubPlace = "", customerPlace = ""): VersionPrice => ({ ok: false, problem, hubPlace, customerPlace });
+  const none = (problem: string, hubPlace = "", customerPlace = "", refusal?: string): VersionPrice => ({ ok: false, problem, refusal, hubPlace, customerPlace });
   if (!customerPostcode) return none("the customer's postcode is not 5 digits");
+
+  if (country && matrixFor(layout, country) < 0) return none(`it has no prices for ${country}`);
+  const inCountry = country ? ` for ${country}` : "";
 
   let matrix: number;
   let zone: number;
@@ -173,13 +239,19 @@ async function priceVersion(companyId: string, v: TariffVersionRecord, route: Co
   let hubPlace = "";
   let customerPlace = "";
   if (layout.zoneBy === "distance") {
-    if (!hubPostcode) return none("our hub's postcode is not set");
-    const [hub, customer] = await Promise.all([tariffRepository.regionOf(companyId, v.id, hubPostcode), tariffRepository.regionOf(companyId, v.id, customerPostcode)]);
+    if (!hubPostcode) return none("our hub's postcode is not set", "", "", `our hub${route.freightMode ? ` for ${FREIGHT_LABEL[route.freightMode]}` : ""} is not set in Tariffs`);
+    const [hub, customer] = await Promise.all([tariffRepository.regionOf(companyId, v.id, hubPostcode, hubCountry), tariffRepository.regionOf(companyId, v.id, customerPostcode, country)]);
     hubPlace = hub?.place ?? "";
     customerPlace = customer?.place ?? "";
-    if (!hub) return none(`our hub's postcode ${showPostcode(hubPostcode)} is not in its postcode list`, hubPlace, customerPlace);
-    if (!customer) return none(`postcode ${showPostcode(customerPostcode)} is not in its postcode list`, hubPlace, customerPlace);
-    km = (await tariffRepository.distanceBetween(companyId, v.id, hub.region, customer.region)) ?? (hub.region === customer.region ? layout.sameRegionKm : null);
+    if (!hub) {
+      // Our hub may be set wrong: no reason to take the price a quote has from this tariff for gone.
+      const missing = (whose: string) => `our hub's postcode ${showPostcode(hubPostcode)} is not in ${whose} postcode list for ${hubCountry}`;
+      return none(missing("its"), hubPlace, customerPlace, missing("the tariff's"));
+    }
+    if (!customer) return none(`postcode ${showPostcode(customerPostcode)} is not in its postcode list${inCountry}`, hubPlace, customerPlace);
+    // The way the goods go: a tariff may have other km there than back.
+    const [from, to] = route.leg === "collection" ? [customer.region, hub.region] : [hub.region, customer.region];
+    km = (await tariffRepository.distanceBetween(companyId, v.id, from, to)) ?? (hub.region === customer.region ? layout.sameRegionKm : null);
     if (km === null) return none(`its distance list has no km between regions ${hub.region} and ${customer.region}`, hubPlace, customerPlace);
     matrix = matrixFor(layout, customer.country);
     if (matrix < 0) return none(`it has no prices for ${customer.country}`, hubPlace, customerPlace);
@@ -187,8 +259,8 @@ async function priceVersion(companyId: string, v: TariffVersionRecord, route: Co
     const last = layout.matrices[matrix]!.zones.at(-1)?.kmTo;
     if (zone < 0) return none(`${km} km is further than its last zone (${last} km)`, hubPlace, customerPlace);
   } else {
-    const area = await tariffRepository.areaOf(companyId, v.id, customerPostcode);
-    if (!area) return none(`postcode ${showPostcode(customerPostcode)} is in none of its areas`);
+    const area = await tariffRepository.areaOf(companyId, v.id, customerPostcode, country);
+    if (!area) return none(`postcode ${showPostcode(customerPostcode)} is in none of its areas${inCountry}`);
     matrix = matrixFor(layout, area.country);
     if (matrix < 0) return none(`it has no prices for ${area.country}`);
     zone = zoneFor(layout, matrix, { zone: area.zone });
@@ -202,12 +274,17 @@ async function priceVersion(companyId: string, v: TariffVersionRecord, route: Co
     return { ok: true, price, hubPlace, customerPlace };
   }
   const why: Record<typeof priced.reason, string> = {
+    no_rows: `its table for ${layout.matrices[matrix]!.country} has no prices`,
     no_weight: "the consignment has no weight, and no volume this tariff counts as weight",
     too_heavy: `${priced.chargeableKg?.toLocaleString("en-US")} kg is over its heaviest band (${priced.maxKg?.toLocaleString("en-US")} kg): the haulier prices it individually`,
     too_big: "the volume is over its largest volume band: the haulier prices it individually",
     no_price: "it has no price for that weight in that zone",
   };
-  return none(why[priced.reason], hubPlace, customerPlace);
+  const overBands: Partial<typeof why> = {
+    too_heavy: `${priced.chargeableKg?.toLocaleString("en-US")} kg is over the tariff's heaviest band`,
+    too_big: "the volume is over the tariff's largest volume band",
+  };
+  return none(why[priced.reason], hubPlace, customerPlace, overBands[priced.reason]);
 }
 
 // The price tables as read, lightest row first, for the version page.
@@ -231,6 +308,7 @@ class CollectionTariffService {
   async haulier(companyId: string, customerId: string): Promise<CollectionHaulierDetail> {
     const [found] = await supplierTariffs(companyId, "collection", [customerId]);
     if (!found) throw APIError.notFound("This company is not a first / last mile haulier in the Customer Database");
+    const changes = await changesOf(companyId, found.tariffs.map((t) => t.id));
     return {
       haulier: haulierOf(found, businessToday()),
       tariffs: found.tariffs.map((t) => ({
@@ -239,6 +317,8 @@ class CollectionTariffService {
         supplierCustomerId: t.supplierCustomerId,
         freightModes: t.freightModes,
         versions: found.versions.filter((v) => v.tariffId === t.id).map(summaryOf),
+        updatedAt: iso(t.updatedAt),
+        changes: changes.get(t.id) ?? [],
       })),
     };
   }
@@ -246,20 +326,23 @@ class CollectionTariffService {
   /** Reads an uploaded tariff file into a new draft: the AI reads where each part is, the code every figure. */
   async upload(actor: Actor, req: CollectionUpload): Promise<CollectionTariffVersionDetail> {
     const file = uploadedFile(req);
-    const { supplier, tariff } = await uploadTarget(actor.companyID, "collection", req.supplierCustomerId, req.tariffId);
+    const target = await uploadTarget(actor.companyID, "collection", req.supplierCustomerId, req.tariffId);
+    const { supplier, tariff } = target;
     // Checked before the AI is asked: a new tariff cannot be saved without them.
     const freightModes = tariff ? null : chosenFreightModes(req.freightModes);
+    await refuseSameFile(actor.companyID, target, file, req.allowSameFile);
 
     const sheets = await sheetsOf(file.bytes, file.fileName, { hidden: true });
     const previous = (tariff?.layout ?? null) as CollectionLayout | null;
     const layout = await readCollectionLayout(sheets, previous);
-    const { data, fields } = convertDraft(sheets, layout);
+    const { data, fields } = convertDraft(sheets, layout, sheetsNotShown(sheets));
     const versionId = await saveDraft(
       actor,
       file,
       tariff ? { tariffId: tariff.id } : { supplierCustomerId: supplier.id, mode: "collection", name: layout.name, ports: [], directions: [], freightModes: freightModes! },
       { ...fields, layoutSource: previous ? "remembered" : "ai" },
       data,
+      { allowSameFile: req.allowSameFile },
     );
     return this.version(actor.companyID, versionId);
   }
@@ -268,7 +351,12 @@ class CollectionTariffService {
   async version(companyId: string, versionId: string): Promise<CollectionTariffVersionDetail> {
     const { v, t } = await versionOfMode(companyId, versionId, "collection");
     const layout = layoutOf(v);
-    const [[supplier], rates, counts] = await Promise.all([suppliersOf("collection", [t.supplierCustomerId]), tariffRepository.collectionRates(companyId, v.id), tariffRepository.collectionCounts(companyId, v.id)]);
+    const [[supplier], rates, counts, changes] = await Promise.all([
+      suppliersOf("collection", [t.supplierCustomerId]),
+      tariffRepository.collectionRates(companyId, v.id),
+      tariffRepository.collectionCounts(companyId, v.id),
+      changesOf(companyId, [t.id]),
+    ]);
     return {
       ...summaryOf(v),
       tariff: { id: t.id, name: t.name, supplierCustomerId: t.supplierCustomerId, supplierName: supplier?.companyName ?? "", freightModes: t.freightModes },
@@ -277,34 +365,35 @@ class CollectionTariffService {
       preview: v.preview,
       counts,
       tables: tablesOf(layout, rates),
+      changes: changes.get(t.id) ?? [],
     };
   }
 
   /** Reads a draft's file again with a corrected layout; its rows and findings are replaced. */
-  async relayout(companyId: string, versionId: string, input: CollectionLayout): Promise<CollectionTariffVersionDetail> {
+  async relayout(actor: Actor, versionId: string, input: CollectionLayout, seenAt?: string): Promise<CollectionTariffVersionDetail> {
     const layout = parseCollectionLayout(input);
-    const { v } = await versionOfMode(companyId, versionId, "collection");
+    const { v } = await versionOfMode(actor.companyID, versionId, "collection");
     const { data, fields } = convertDraft(await draftSheets(v, { hidden: true }), layout);
-    await replaceDraft(companyId, versionId, fields, data);
-    return this.version(companyId, versionId);
+    await replaceDraft(actor, versionId, fields, data, seenAt);
+    return this.version(actor.companyID, versionId);
   }
 
   /** Approves a draft without errors: it prices from its start date, earlier versions give way. */
-  async approve(actor: Actor, versionId: string): Promise<CollectionTariffVersionDetail> {
+  async approve(actor: Actor, versionId: string, seenAt?: string): Promise<CollectionTariffVersionDetail> {
     await versionOfMode(actor.companyID, versionId, "collection");
-    await approveVersion(actor, versionId);
+    await approveVersion(actor, versionId, seenAt);
     return this.version(actor.companyID, versionId);
   }
 
   /** Changes an approved version's dates (it must not overlap another active version of the tariff). */
-  async setDates(actor: Actor, versionId: string, dates: VersionDates): Promise<CollectionTariffVersionDetail> {
-    await changeVersionDates(actor, versionId, "collection", dates);
+  async setDates(actor: Actor, versionId: string, dates: VersionDates, seenAt?: string): Promise<CollectionTariffVersionDetail> {
+    await changeVersionDates(actor, versionId, "collection", dates, seenAt);
     return this.version(actor.companyID, versionId);
   }
 
   /** Throws a draft away; the file stays in storage with the soft-deleted version. */
-  async discard(companyId: string, versionId: string): Promise<void> {
-    await discardVersion(companyId, versionId, "collection");
+  async discard(companyId: string, versionId: string, seenAt?: string): Promise<void> {
+    await discardVersion(companyId, versionId, "collection", seenAt);
   }
 
   /** The file a version was read from. */
@@ -316,7 +405,10 @@ class CollectionTariffService {
   async tryRoute(companyId: string, versionId: string, route: CollectionRoute): Promise<CollectionTry> {
     checkConsignment(route);
     const { v } = await versionOfMode(companyId, versionId, "collection");
-    const priced = await priceVersion(companyId, v, route);
+    // The countries whose postcodes tell them apart, as on a quote; for a tariff to others too its own list says.
+    const postcode = postcodeOf(route.customerPostcode);
+    const country = postcode && layoutOf(v).matrices.every((m) => m.country === "CZ" || m.country === "SK") ? customerCountryOf(undefined, postcode) : undefined;
+    const priced = await priceVersion(companyId, v, route, hubCountryOf(await tariffRepository.hubs(companyId), route.hubPostcode), country);
     return priced.ok
       ? { price: priced.price, problem: null, hubPlace: priced.hubPlace, customerPlace: priced.customerPlace }
       : { price: null, problem: priced.problem, hubPlace: priced.hubPlace, customerPlace: priced.customerPlace };
@@ -332,17 +424,34 @@ class CollectionTariffService {
     if (!isRealYmd(req.date)) throw APIError.invalidArgument("The date must be a day YYYY-MM-DD");
     checkConsignment(req);
     const notes: string[] = [];
-    const hub = req.hubPostcode?.trim() ? req.hubPostcode : (await tariffRepository.hubs(companyId)).find((h) => h.freightMode === req.freightMode)?.postcode;
+    const hubs = await tariffRepository.hubs(companyId);
+    const hub = req.hubPostcode?.trim() ? req.hubPostcode : hubs.find((h) => h.freightMode === req.freightMode)?.postcode;
     if (!postcodeOf(hub)) notes.push(`Our hub for ${FREIGHT_LABEL[req.freightMode]} is not set: a manager sets it on Tariffs → Last / First Mile Collections`);
-    if (!postcodeOf(req.customerPostcode)) return { offers: [], hubPostcode: postcodeOf(hub), notes: [...notes, "Type the customer's 5-digit postcode"] };
+    const customerPostcode = postcodeOf(req.customerPostcode);
+    if (!customerPostcode) return { offers: [], hubPostcode: postcodeOf(hub), notes: [...notes, "Type the customer's 5-digit postcode"], refusals: [], refused: null };
+    const country = customerCountryOf(req.customerCountry, customerPostcode);
 
     const candidates = await tariffRepository.collectionCandidates(companyId, req.freightMode, req.date);
-    const names = new Map((await suppliersOf("collection", [...new Set(candidates.map((c) => c.tariff.supplierCustomerId))])).map((h) => [h.id, h]));
-    const route: CollectionRoute = { ...req, hubPostcode: hub ?? "" };
-    // A company that is no first / last mile haulier any more has no tariffs to offer.
+    const { offering, held } = await offeringSuppliers("collection", [...new Set(candidates.map((c) => c.tariff.supplierCustomerId))]);
+    const names = new Map(offering.map((h) => [h.id, h]));
+    const heldBy = new Map(held.map((h) => [h.id, h]));
+    const refusals: CollectionOffersResult["refusals"] = [];
+    for (const { tariff } of candidates) {
+      if (names.has(tariff.supplierCustomerId)) continue;
+      const supplier = heldBy.get(tariff.supplierCustomerId);
+      if (supplier) {
+        notes.push(`${supplier.companyName} (${tariff.name}): not offered, as the haulier ${heldBecause(supplier)}`);
+        refusals.push({ tariffId: tariff.id, reason: `${supplier.companyName} ${heldBecause(supplier)}` });
+      } else {
+        // A company that is no first / last mile haulier any more has no tariffs to offer.
+        notes.push(`${tariff.name}: not offered, as its company is not a first / last mile haulier in the Customer Database`);
+      }
+    }
+    const route = { ...req, hubPostcode: hub ?? "" };
+    const hubCountry = hubCountryOf(hubs, hub, req.freightMode);
     const asked = candidates.filter((c) => names.has(c.tariff.supplierCustomerId));
     // Each version is priced from its own lists; they are asked side by side, not one after another.
-    const prices = await Promise.all(asked.map((c) => priceVersion(companyId, c.version, route)));
+    const prices = await Promise.all(asked.map((c) => priceVersion(companyId, c.version, route, hubCountry, country)));
     const offers: CollectionOffer[] = [];
     for (const [i, { version, tariff }] of asked.entries()) {
       const supplier = names.get(tariff.supplierCustomerId)!;
@@ -350,6 +459,7 @@ class CollectionTariffService {
       const priced = prices[i]!;
       if (!priced.ok) {
         notes.push(`${supplierName} (${tariff.name}): ${priced.problem}`);
+        if (priced.refusal) refusals.push({ tariffId: tariff.id, reason: priced.refusal });
         continue;
       }
       offers.push({
@@ -367,8 +477,8 @@ class CollectionTariffService {
       });
     }
     offers.sort((a, b) => a.total - b.total || ratingRank(b.supplierRating) - ratingRank(a.supplierRating) || a.supplierName.localeCompare(b.supplierName));
-    if (!candidates.length) notes.push(`No approved collections tariff for ${FREIGHT_LABEL[req.freightMode]} is valid on ${req.date}`);
-    return { offers, hubPostcode: postcodeOf(hub), notes };
+    if (!candidates.length) notes.push(`No approved collections tariff for ${FREIGHT_LABEL[req.freightMode]} is valid on ${showDay(req.date)}`);
+    return { offers, hubPostcode: postcodeOf(hub), notes, refusals, refused: offers.length ? null : (refusals[0]?.reason ?? null) };
   }
 
   async hubs(companyId: string): Promise<CollectionHub[]> {
@@ -380,18 +490,21 @@ class CollectionTariffService {
     if (!FREIGHT_MODES.includes(hub.freightMode)) throw APIError.invalidArgument("The freight is Sea LCL or Air");
     const postcode = postcodeOf(hub.postcode);
     if (!postcode) throw APIError.invalidArgument("The hub's postcode must be 5 digits, e.g. 252 61");
-    const country = hub.country.trim().toUpperCase();
-    if (!/^[A-Z]{2}$/.test(country)) throw APIError.invalidArgument("The country is a 2-letter code, e.g. CZ");
+    const typed = hub.country.trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(typed)) throw APIError.invalidArgument("The country is a 2-letter code, e.g. CZ");
+    // No haulage goes from Costa Rica or Suriname: "CR" and "SR" mean Czechia and Slovakia here too.
+    const country = readInlandCountry(typed);
+    if (!country) throw APIError.invalidArgument(`The country "${typed}" is not known: use a 2-letter code, e.g. CZ`);
     const saved: CollectionHub = { freightMode: hub.freightMode, postcode, country, label: hub.label.trim().slice(0, 100) };
     await tariffRepository.setHub(actor.companyID, saved, await userName(actor.userID));
     return saved;
   }
 
   /** Changes a tariff's name and freight; its versions and prices stay as they are. */
-  async update(companyId: string, tariffId: string, req: { name: string; freightModes: CollectionFreightMode[] }): Promise<CollectionTariffFields> {
+  async update(actor: Actor, tariffId: string, req: { name: string; freightModes: CollectionFreightMode[] }, seenAt?: string): Promise<CollectionTariffFields> {
     const name = tariffName(req.name);
     const freightModes = chosenFreightModes(req.freightModes);
-    const row = await updateTariff(companyId, tariffId, "collection", { name, freightModes });
+    const row = await updateTariff(actor, tariffId, "collection", { name, freightModes }, seenAt);
     return { id: row.id, name: row.name, freightModes: row.freightModes };
   }
 }

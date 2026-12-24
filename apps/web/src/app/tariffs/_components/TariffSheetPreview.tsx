@@ -5,8 +5,9 @@ import { columnHeadings } from "../_lib/railLayoutForm";
 
 interface TariffSheetPreviewProps {
   preview: interfaces.SheetPreview | null;
-  headerRow: number;
-  firstDataRow: number;
+  /** null for a sheet no table is read from: nothing is marked */
+  headerRow: number | null;
+  firstDataRow: number | null;
   /** Columns read as prices, tinted so the price block stands out. */
   priceColumns: string[];
 }
@@ -15,7 +16,7 @@ interface TariffSheetPreviewProps {
 // letters and rows can be checked against the file: the headings row and the first price row are marked.
 export const TariffSheetPreview = ({ preview, headerRow, firstDataRow, priceColumns }: TariffSheetPreviewProps) => {
   if (!preview) return <p className="m-0 text-[13px] text-slate-500">The file has no sheet of this name.</p>;
-  const letters = [...columnHeadings(preview, headerRow).keys()];
+  const letters = [...columnHeadings(preview, headerRow ?? 0).keys()];
   const prices = new Set(priceColumns);
 
   const rowClass = (rowNo: number) => (rowNo === headerRow ? "bg-indigo-50 font-semibold text-slate-900" : rowNo === firstDataRow ? "bg-emerald-50" : "");
@@ -42,7 +43,7 @@ export const TariffSheetPreview = ({ preview, headerRow, firstDataRow, priceColu
                   <td
                     key={l}
                     title={row.cells[l]}
-                    className={`px-2 py-0.5 border-b border-l border-slate-100 max-w-[220px] truncate ${prices.has(l) && row.rowNo >= firstDataRow ? "text-right tabular-nums" : ""}`}
+                    className={`px-2 py-0.5 border-b border-l border-slate-100 max-w-[220px] truncate ${firstDataRow !== null && prices.has(l) && row.rowNo >= firstDataRow ? "text-right tabular-nums" : ""}`}
                   >
                     {row.cells[l] ?? ""}
                   </td>
@@ -53,14 +54,19 @@ export const TariffSheetPreview = ({ preview, headerRow, firstDataRow, priceColu
         </table>
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1.5 text-[12px] text-slate-500">
-        <span>
-          <span className="inline-block w-2.5 h-2.5 rounded-sm bg-indigo-100 border border-indigo-200 mr-1 align-middle" />
-          Headings row {headerRow}
-        </span>
-        <span>
-          <span className="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-100 border border-emerald-200 mr-1 align-middle" />
-          First price row {firstDataRow}
-        </span>
+        {headerRow !== null && (
+          <span>
+            <span className="inline-block w-2.5 h-2.5 rounded-sm bg-indigo-100 border border-indigo-200 mr-1 align-middle" />
+            Headings row {headerRow}
+          </span>
+        )}
+        {firstDataRow !== null && (
+          <span>
+            <span className="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-100 border border-emerald-200 mr-1 align-middle" />
+            First price row {firstDataRow}
+          </span>
+        )}
+        {headerRow === null && firstDataRow === null && <span>No table is read from this sheet</span>}
         <span>
           First {preview.rows.length} rows of {preview.rowCount}
         </span>

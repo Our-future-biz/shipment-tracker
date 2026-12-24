@@ -1,9 +1,8 @@
-"use client";
-
-import { useParams } from "next/navigation";
+import type { Metadata } from "next";
 import { RailOperatorView } from "../_components/RailOperatorView";
 
-export default function RailOperatorPage() {
-  const { customerId } = useParams<{ customerId: string }>();
-  return <RailOperatorView customerId={customerId} />;
+export const metadata: Metadata = { title: "Rail operator" };
+
+export default async function RailOperatorPage({ params }: { params: Promise<{ customerId: string }> }) {
+  return <RailOperatorView customerId={(await params).customerId} />;
 }

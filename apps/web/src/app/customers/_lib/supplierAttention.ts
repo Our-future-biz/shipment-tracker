@@ -8,6 +8,7 @@ import type { AttentionItem } from "./customerAttention";
 import { confirmationNote } from "./bankConfirmation";
 import { DATED_DOCUMENT_TYPES } from "./constants";
 import { hasSupplierRole } from "./customerListViews";
+import type { ValidTariff } from "./supplierTariffs";
 
 // What on a supplier needs attention (Council Outlay 7, step 4): its Trucking check as Trucking makes it
 // (not worked out again), its rating, its tariffs, its papers and who takes its orders. One pure function
@@ -40,6 +41,10 @@ export interface SupplierTariffSummary {
    * null when one never ends. "Tariffs ending" is judged on this (K12).
    */
   coveredUntil: string | null;
+  /** When, after that day and a gap, an approved version starts again (YYYY-MM-DD); null when none does. */
+  nextFrom: string | null;
+  /** Its approved tariffs that are not over, named before the supplier loses the role or is deleted. */
+  validTariffs: ValidTariff[];
 }
 
 export interface SupplierAttentionInput {
@@ -122,7 +127,8 @@ export function buildSupplierAttention(input: SupplierAttentionInput): Attention
       });
     } else if (t.coveredUntil && t.coveredUntil <= soon) {
       // Only when nothing carries on after the last day (R8): a follow-on version is not an ending.
-      warnings.push({ key: `tariff-ending-${t.role}`, severity: "warning", title: "Tariffs ending", detail: `Its ${t.label.toLowerCase()} end on ${formatDate(t.coveredUntil)}, with no version after them.` });
+      const after = t.nextFrom ? `the next approved version only starts on ${formatDate(t.nextFrom)}` : "with no version after them";
+      warnings.push({ key: `tariff-ending-${t.role}`, severity: "warning", title: "Tariffs ending", detail: `Its ${t.label.toLowerCase()} end on ${formatDate(t.coveredUntil)}, ${after}.` });
     }
   }
 

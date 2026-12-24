@@ -47,7 +47,11 @@ export function AppModal({
   return (
     <Modal
       open={open}
-      onCancel={() => closable && onClose()}
+      onCancel={(e) => {
+        // The second click of a double-click on the button that opened the dialog lands beside it: not a wish to close it.
+        const secondClick = "detail" in e && e.detail > 1;
+        if (closable && !secondClick) onClose();
+      }}
       maskClosable={maskClosable && closable}
       closable={closable}
       keyboard={closable}

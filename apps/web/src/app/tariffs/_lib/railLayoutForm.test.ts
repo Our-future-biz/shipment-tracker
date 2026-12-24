@@ -52,23 +52,27 @@ describe("columnHeadings", () => {
 });
 
 describe("columnOptions", () => {
-  it("labels columns with their headings and keeps columns the layout names but the preview lacks", () => {
+  it("labels columns with their headings and offers those the preview lacks too", () => {
     const options = columnOptions(columnHeadings(PREVIEW, 18), { ...LAYOUT, columns: { ...LAYOUT.columns, region: "O" } });
     expect(options.find((o) => o.value === "D")?.label).toBe("D — Via/Depot");
     expect(options.find((o) => o.value === "M")?.label).toBe("M");
-    expect(options.at(-1)).toEqual({ value: "O", label: "O" });
+    expect(options.find((o) => o.value === "O")).toEqual({ value: "O", label: "O" });
+    // Not filled in the first rows and named by nothing: still to be chosen.
+    expect(options.find((o) => o.value === "G")).toEqual({ value: "G", label: "G" });
+    expect(options.map((o) => o.value)).toEqual([..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"]);
   });
 });
 
 describe("sheetColumnOptions", () => {
-  it("names a sheet's columns after its headings row and keeps letters the layout names", () => {
+  it("names a sheet's columns after its headings row and goes on past the last one known", () => {
     const options = sheetColumnOptions([PREVIEW], "26Road", 18, ["E", null, "AB"]);
     expect(options.find((o) => o.value === "C")?.label).toBe("C — Destination");
-    expect(options.at(-1)).toEqual({ value: "AB", label: "AB" });
+    expect(options.find((o) => o.value === "AB")).toEqual({ value: "AB", label: "AB" });
+    expect(options.at(-1)?.value).toBe("AL");
   });
 
-  it("offers only the named letters for a sheet the file lacks", () => {
-    expect(sheetColumnOptions([PREVIEW], "Other", 1, ["B"])).toEqual([{ value: "B", label: "B" }]);
+  it("offers columns without headings for a sheet the file lacks", () => {
+    expect(sheetColumnOptions([PREVIEW], "Other", 1, ["B"])[1]).toEqual({ value: "B", label: "B" });
   });
 });
 
@@ -100,6 +104,28 @@ describe("layoutProblems", () => {
   it("refuses a last price row above the first, and two price columns read the same", () => {
     expect(layoutProblems({ ...LAYOUT, lastDataRow: 5 })).toContain("The last price row comes before the first");
     expect(layoutProblems({ ...LAYOUT, bands: [LAYOUT.bands[0]!, { ...LAYOUT.bands[0]!, column: "Z" }] })).toEqual(["Two price columns have the same lengths and weight"]);
+  });
+
+  it("takes weights that are one to three decimals for the same", () => {
+    const band = LAYOUT.bands[0]!;
+    const withWeight = (maxGrossTonnes: number) => layoutProblems({ ...LAYOUT, bands: [band, { ...band, column: "F", maxGrossTonnes }] });
+    expect(withWeight(14.0001)).toEqual(["Two price columns have the same lengths and weight"]);
+    expect(withWeight(14.001)).toEqual([]);
+  });
+
+  it("says the server's limits, a missing link part and a currency there is not in the form's words", () => {
+    expect(layoutProblems({ ...LAYOUT, headerRow: 2_000_000, firstDataRow: 2_000_001 })).toEqual(["A row is a number from 1 to 1,048,576"]);
+    expect(layoutProblems({ ...LAYOUT, links: [{ label: "Surcharges", url: "example" }, { label: "", url: "https://example.com" }, { label: "", url: "" }] })).toEqual([
+      "Link 1 needs a web address that starts with https://",
+      "Link 2 needs a label",
+    ]);
+    expect(layoutProblems({ ...LAYOUT, currency: "XYZ" })).toEqual(["XYZ is not a currency the app can convert"]);
+    expect(layoutProblems({ ...LAYOUT, bands: Array.from({ length: 101 }, (_, i) => ({ ...LAYOUT.bands[0]!, column: `${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`, maxGrossTonnes: i + 1 })) })).toEqual(["At most 100 price columns"]);
+  });
+
+  it("does not take two price columns still to be chosen for one column", () => {
+    const band = { ...LAYOUT.bands[0]!, column: "" };
+    expect(layoutProblems({ ...LAYOUT, bands: [band, { ...band, maxGrossTonnes: null }] })).toEqual(["Every price column needs its column and a label"]);
   });
 
   it("names what is missing or wrong", () => {

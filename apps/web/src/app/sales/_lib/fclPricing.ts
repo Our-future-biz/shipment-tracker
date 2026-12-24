@@ -2,7 +2,7 @@ import { containerType } from "@/lib/cargo";
 import { toChargeCode } from "@/lib/chargeCodes";
 import type { ExchangeRates } from "@/lib/exchangeRates";
 import { roundCents } from "@/lib/money";
-import { counterpartIndex, newPairId } from "./costPairs";
+import { counterpartIndex, newPairId, withoutPricedNotes } from "./costPairs";
 import { isTruckingLine } from "./roadQuote";
 import { basisUnits, convertLine, isContainerQuote, lineRate, perUnitBasis, quoteContainerCount, quoteCurrencyFactor, sellingRoeFactor, withRate, type LivePricing } from "./salesQuote";
 import type { CostLine, FclBlockProfit, FclPricing, FclProfit, SalesQuoteData } from "./types";
@@ -369,7 +369,7 @@ function allocate(profit: number, taking: FclChargePrice[], lines: readonly Cost
 
 // What a selling line does not take from its buying line.
 function sellingCopy(line: CostLine): CostLine {
-  const copy: CostLine = { ...line, inAllIn: isInAllIn(line) };
+  const copy: CostLine = { ...withoutPricedNotes(line), inAllIn: isInAllIn(line) };
   delete copy.supplier;
   delete copy.supplierCustomerId;
   delete copy.profitBasis;
@@ -462,7 +462,7 @@ export interface OfferGroup {
 function chargeName(line: CostLine, data: SalesQuoteData): string {
   const name = line.description?.trim() || line.type;
   if (line.basis !== "container" || !line.containerType) return name;
-  const own = name.replace(new RegExp(` - \\d+ × ${escapeRegExp(line.containerType)}$`), "");
+  const own = name.replace(new RegExp(` - (?:\\d+ × )?${escapeRegExp(line.containerType)}$`), "");
   return line.containerLines ? `${own} - ${quoteContainerCount(data, line.containerType, line.containerLines)} × ${line.containerType}` : own;
 }
 
@@ -527,6 +527,9 @@ export function withFclPricing(
   const lines = fclLines({ ...start, fclPricing }, sheet, live);
   return lines && { ...lines, fclPricing, ...(open ? { allIn: true } : {}) };
 }
+
+/** Whether an open quote is priced in the FCL layout as it is: not while a currency of its lines has no rate, then its lines are plain ones. */
+export const inFclLayout = (data: SalesQuoteData, sheet: ExchangeRates, live?: LivePricing): boolean => usesFclPricing(data, false) && !!withFclPricing(data, sheet, live, { open: true });
 
 // An open quote from before each charge had its own profit, brought over with the same prices and
 // the same offer: each charge keeps the profit it has now, and in what was a breakdown offer no

@@ -31,7 +31,7 @@ The web app shows the message to the user as is. `apiErrorMessage(err)` in `apps
 |---|---|
 | Service | Throws nearly all of them (about 1,260 throw sites): not found, rule broken, wrong state, conflict |
 | Controller | Rarely throws; `requireRole` throws `unauthenticated`/`permissionDenied` for it |
-| Repository | Lets database errors through. A few throw `APIError` themselves: `resourceExhausted` when a yearly reference sequence is used up (trucking, warehouse), `notFound` when a locked row is gone (tariffs) |
+| Repository | Lets database errors through. A few throw `APIError` themselves: `resourceExhausted` when a yearly reference sequence is used up (trucking, warehouse), `notFound` when a locked row is gone, `aborted` when it changed since the page was read, `alreadyExists` for a file uploaded before (tariffs) |
 | `lib/` (pure helpers) | Throw `APIError.invalidArgument` for bad input (`tariffs/lib/layoutSchema.ts`). Plain `Error` only for a broken invariant ("cannot happen") |
 
 ---

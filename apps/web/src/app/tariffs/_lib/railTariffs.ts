@@ -1,6 +1,7 @@
-import { formatDate } from "@/lib/date";
-import { formatFileSize } from "@/lib/files";
+import { formatDate, formatDateTime } from "@/lib/date";
+import { sizeOverLimit } from "@/lib/files";
 import type { interfaces } from "@/lib/api/client";
+import { formatNumber } from "@/lib/number";
 import { TARIFF_PAGES } from "./tariffPages";
 
 // Pure helpers of the rail tariff pages: how a version, its status and its validity read, the ports
@@ -18,7 +19,7 @@ export function tariffFileProblem(file: { name: string; size: number }): string 
   if (ext === "xls") return "This is an old Excel file (.xls). Open it in Excel, save it as .xlsx and upload that.";
   if (!["xlsx", "xlsm", "csv"].includes(ext)) return "Choose an Excel file (.xlsx) or a CSV file.";
   if (file.size <= 0) return "The file is empty.";
-  if (file.size > TARIFF_FILE_MAX_BYTES) return `The file is ${formatFileSize(file.size)}; the limit is 10 MB.`;
+  if (file.size > TARIFF_FILE_MAX_BYTES) return `The file is ${sizeOverLimit(file.size)}; the limit is 10 MB.`;
   return null;
 }
 
@@ -89,9 +90,62 @@ export function datesProblem(dates: { validFrom: string | null; validTo: string 
   return null;
 }
 
+/** How a tariff's date is shown (the first), and how it may be typed: 01.03.2027, 1.3.2027, 1. 3. 2027. */
+export const DAY_FORMATS = ["DD.MM.YYYY", "D.M.YYYY", "D. M. YYYY", "DD.M.YYYY", "D.MM.YYYY"];
+
 /** Whether a version prices on `day` (YYYY-MM-DD): active and within its dates. */
 export const pricesOn = (v: Pick<interfaces.SupplierTariffVersion, "status" | "validFrom" | "validTo">, day: string) =>
   v.status === "active" && (v.validFrom ?? "") <= day && (v.validTo === null || v.validTo >= day);
+
+/** Beside "Active", what keeps an approved version from pricing on `day`: "ended" or "starts later"; null when it prices, or is not approved. */
+export const pricingNote = (v: Pick<interfaces.SupplierTariffVersion, "status" | "validFrom" | "validTo">, day: string): string | null =>
+  v.status !== "active" || pricesOn(v, day) ? null : (v.validFrom ?? "") > day ? "starts later" : "ended";
+
+/** What approving a version does to the tariff's other ones, as the server does it (tariffs lib/versionGiveWay). */
+export function approveText(v: { validFrom: string | null; validTo: string | null }): string {
+  const from = formatDate(v.validFrom);
+  const to = formatDate(v.validTo);
+  if (!to) {
+    return `It prices from ${from} with no end date. An active version of this tariff that started earlier ends the day before; one that starts on that day or later is replaced.`;
+  }
+  return (
+    `It prices from ${from} to ${to}. An active version of this tariff that started earlier ends the day before; one that runs on after ${to} starts the day after it; ` +
+    `one wholly within these dates is replaced; one outside them stays as it is. If one version both started earlier and runs on after ${to}, the approval is refused: it would be split in two.`
+  );
+}
+
+/** How the Customer Database has a supplier: in use or not, and "" when approved, else "pending" or "declined". */
+export interface SupplierStanding {
+  inUse: boolean;
+  approvalStatus: string;
+}
+
+/** Why a supplier's prices are not offered on quotes, as the lists mark it; null when they are. */
+export function notOfferedMark(s: SupplierStanding): "Not in use" | "Declined" | "Waiting for approval" | null {
+  if (!s.inUse) return "Not in use";
+  if (!s.approvalStatus) return null;
+  return s.approvalStatus === "declined" ? "Declined" : "Waiting for approval";
+}
+
+/** "1 error", "2 errors", "1,250 warnings" */
+export const countText = (n: number, one: string) => `${formatNumber(n)} ${one}${n === 1 ? "" : "s"}`;
+
+// Ticks are a set: unticked and ticked again, a port comes last in the list.
+const inOrder = (value: unknown) => (Array.isArray(value) ? [...value].sort() : value);
+
+/** Whether an edited tariff says the same as the saved one: its name, and what it is for whatever the order it was ticked in. */
+export function sameTariffFields(a: { name: string; fields: object }, b: { name: string; fields: object }): boolean {
+  const text = (t: { name: string; fields: object }) => JSON.stringify([t.name.trim(), Object.entries(t.fields).map(([key, value]) => [key, inOrder(value)])]);
+  return text(a) === text(b);
+}
+
+/** How a tariff picker tells apart tariffs of one name: its newest version, "v3 from 02.01.2026 14:05, valid 01.01.2026 – 31.12.2026". */
+export function newestVersionText(versions: readonly Pick<interfaces.SupplierTariffVersion, "versionNo" | "createdAt" | "validFrom" | "validTo">[]): string {
+  const newest = versions[0];
+  if (!newest) return "no versions";
+  const validity = validityText(newest);
+  return `${versionLabel(newest)} uploaded ${formatDateTime(newest.createdAt)}, ${newest.validFrom || newest.validTo ? `valid ${validity}` : "no dates"}`;
+}
 
 /** A band as people say it: "20' up to 14 t", "21–29' up to 32 t", "40' any weight". */
 export function bandText(b: Pick<interfaces.RailBand, "minLengthFt" | "maxLengthFt" | "maxGrossTonnes">): string {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
-import { customers, fx, loadingPlanner, sales, shipments, trucking } from "~encore/clients";
+import { customers, fx, loadingPlanner, sales, shipments, tariffs, trucking } from "~encore/clients";
 import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import type { PaginatedResponse } from "../../../lib/db/interface";
 import type { Actor } from "../../../lib/rbac";
@@ -29,7 +29,7 @@ import { quoteAttachmentRepository } from "../repositories/quoteAttachment.repos
 import { quoteCommentRepository } from "../repositories/quoteComment.repository";
 import { salesQuoteRepository, type NewSalesQuote, type SalesQuoteFilter, type SalesQuotePage } from "../repositories/salesQuote.repository";
 import type { SalesQuoteRecord } from "../schemas/quote.schema";
-import { keepNotedValidTo } from "../lib/tariffOvernight";
+import { approvedRates, isTariffCheckable, keepNotedValidTo, keepToldUnchecked, tariffRefsOf, withCurrentValidTo } from "../lib/tariffOvernight";
 import { quoteStatusLabel } from "../../../lib/quoteStatusLabel";
 import { carryKeys, changesDocument, closedCarryKeys, costLinesProblem, isPlainObject, isWonRevision, newDocument } from "../utils/quoteDocument.utils";
 import { customerIdOf, linkForSave, refreshCopies, withRefresh, withSupplierNames } from "../utils/customerLinks.utils";
@@ -41,7 +41,7 @@ import { quotedGateMessage } from "../utils/quotedGate.utils";
 import { lclMinimumGateMessage } from "../utils/lclMinimum.utils";
 import { pricedCargoGateMessage } from "../utils/pricedCargo.utils";
 import { deletedTermsGateMessage, shippingTermsGateMessage } from "../utils/shippingTerms.utils";
-import { keepWaitingTariffUpdates, tariffDirectionGateMessage, tariffUpdateGateMessage, withoutRoadUpdates } from "../utils/tariffDirection.utils";
+import { keepWaitingTariffUpdates, tariffDirectionGateMessage, tariffRecheckGateMessage, tariffUpdateGateMessage, withoutRoadUpdates } from "../utils/tariffDirection.utils";
 import { columnFiltersOf } from "../utils/quoteColumnFilters.utils";
 import { approvedPricing, inquiryAskProblem, inquiryGateMessage, MAX_INQUIRY_NOTE, MAX_INQUIRY_PIECES, MAX_PRICE_PER_PIECE, MIN_REJECT_REASON, readInquiry } from "../utils/warehouseInquiry.utils";
 import { staleCargo, withoutStaleCargo } from "../utils/staleCargo.utils";
@@ -49,6 +49,7 @@ import { fxWriteFor, mayStampFx, needsTodaysFx, type StoredFx } from "../lib/quo
 import { approvalBasisOf, formatMargin, freightModeGateMessage, guardrailModeOf, marginGateMessage, roadMargin, type MarginContext } from "../lib/roadMargin";
 import { marginsFor } from "./marginRates";
 import { marginInquiryService } from "./marginInquiry.service";
+import { checkQuote } from "./tariffOvernight.service";
 import { quoteInquiryRepository, type WarehouseInquiryWithQuote } from "../repositories/quoteInquiry.repository";
 import type { NewQuoteInquiryRecord } from "../schemas/quoteInquiry.schema";
 import { choosePricing, pricedComment, rateRequestOf, replaceTruckingLines, roadPricingOf, truckingLines } from "../lib/roadPricing";
@@ -639,6 +640,22 @@ function refuseDelete(actor: Actor, quote: SalesQuoteRecord, at: Date, replaces:
   throw permission.blockedBy === "role" ? APIError.permissionDenied(permission.reason) : APIError.failedPrecondition(permission.reason);
 }
 
+// The document of a quote whose prices are open with the last valid day of its tariffs as it is now: a
+// tariff's end can be moved after the night noted it on the lines, and Pricing and the moves to Ready to
+// Send and Quoted warn by it. A read only shows it - the night, or the next save, stores it. As given when
+// the tariffs can't be read.
+async function withTariffDays(data: Record<string, unknown>, quoteNumber: string, at: Date): Promise<Record<string, unknown>> {
+  const refs = tariffRefsOf(data);
+  if (!refs.length) return data;
+  try {
+    const { checks } = await tariffs._quoteTariffRefs({ date: businessDay(at), refs });
+    return withCurrentValidTo(data, checks);
+  } catch (err) {
+    log.warn(err, "the last valid days of a quote's tariffs could not be read", { quoteNumber });
+    return data;
+  }
+}
+
 class SalesQuoteService {
   // What every read of sales quotes starts with: quotes written by code from before the server
   // owned the lifecycle get their columns, and owner texts nobody compared with the users yet
@@ -663,14 +680,15 @@ class SalesQuoteService {
     // of a variant or revision: the page then does not offer the delete the server refuses. Asked
     // of a Draft only - nothing else is deleted.
     const draft = stored.status === "draft";
-    const [margins, states, replaces, followUps, nextSailings] = await Promise.all([
+    const [margins, states, replaces, followUps, nextSailings, data] = await Promise.all([
       marginsFor(actor.companyID, [stored], at),
       linkedStatesOf([stored], at),
       draft ? salesQuoteRepository.liveReplacedBy(actor.companyID, stored.quoteNumber) : null,
       draft ? salesQuoteRepository.liveFollowUps(actor.companyID, [stored.quoteNumber]) : null,
       nextSailingsOf(stored.data),
+      isPlainObject(stored.data) && isTariffCheckable(stored.status, stored.data) ? withTariffDays(stored.data, stored.quoteNumber, at) : stored.data,
     ]);
-    return { ...toItem(stored, people.emails, actor, at, margins, states, replaces, followUps?.get(stored.quoteNumber) ?? null), nextSailings };
+    return { ...toItem({ ...stored, data }, people.emails, actor, at, margins, states, replaces, followUps?.get(stored.quoteNumber) ?? null), nextSailings };
   }
 
   // The sales quotes of the company: one page of a filtered, sorted list, or - with afterId -
@@ -778,7 +796,10 @@ class SalesQuoteService {
     // Judged against the quote it is copied from: a contact it is linked to stays linked, also when
     // the caller does not send the link, and one deleted since is dropped instead of refused.
     // Asked before the lock below: other services are not called while the row is held.
-    const document = await linkedDocument(fields, isPlainObject(source.data) ? source.data : {});
+    const sourceData = isPlainObject(source.data) ? source.data : {};
+    // A new tariff rate its copied lines still wait for goes with them, as in a save (SAL#10),
+    // and so does what the night already told of them.
+    const document = keepToldUnchecked(keepWaitingTariffUpdates(await linkedDocument(fields, sourceData), sourceData), sourceData);
     // Variants always branch off the base, also when a variant is the one being duplicated.
     const base = baseReference(source.quoteNumber);
     const at = new Date();
@@ -820,17 +841,24 @@ class SalesQuoteService {
     // editor's older copy cannot bring back a name that changed since it was loaded. Nor does it drop
     // the last valid day the night noted on its tariff lines without a new version (mock council S2-6 / M4).
     // Nor a new tariff rate its lines still wait for (SAL#10).
-    const document = closed ? data : keepWaitingTariffUpdates(keepNotedValidTo(await linkedDocument(data, storedData), storedData), storedData);
+    // The day the tariffs have now goes on those lines, as the page was shown it (withTariffDays).
+    const at = new Date();
+    const document = closed
+      ? data
+      : await withTariffDays(keepWaitingTariffUpdates(keepNotedValidTo(await linkedDocument(data, storedData), storedData), storedData), stored.quoteNumber, at);
+    const ctx = contextOf(actor, at, people);
+    const approved = closed ? [] : approvedRates(storedData, document);
     // Under the reference as stored: the page may still hold one from before a change of letters.
     const saved = await salesQuoteRepository.saveDocument(
       companyID,
       stored.quoteNumber,
       { data: document, carry },
       { dataVersion: expectedDataVersion },
+      // Who approved a new tariff rate, and when, is told in the quote's history.
+      ...(approved.length ? [{ entries: approved.map((comment) => pricingEntry("tariff", comment, ctx)) }] : []),
     );
     // Nothing was written: somebody saved, or deleted, the quote in this very moment.
     if (!saved) throw (await salesQuoteRepository.loadSales(companyID, quoteNumber)) ? conflict() : notFound();
-    const at = new Date();
     return this.item(await followLetters(companyID, saved, at), people, actor, at);
   }
 
@@ -908,6 +936,9 @@ class SalesQuoteService {
         // A new tariff rate is approved knowingly first.
         const tariffUpdateGate = tariffUpdateGateMessage(data);
         if (tariffUpdateGate) throw APIError.failedPrecondition(tariffUpdateGate);
+        // Nor one priced for a port, an address, a cargo or containers the quote no longer has.
+        const tariffRecheckGate = tariffRecheckGateMessage(data);
+        if (tariffRecheckGate) throw APIError.failedPrecondition(tariffRecheckGate);
         // Judged as the quote will be once moved: a validity the sending sets is part of what an approval covers (D10).
         const judged = isPlainObject(data) ? { ...data, validUntil: change.state.validUntil ?? undefined } : data;
         const margin = margins ? roadMargin(judged, margins) : null;
@@ -1040,6 +1071,17 @@ class SalesQuoteService {
       log.warn(err, "the loading plans of a revised quote could not be moved to its revision", { quoteNumber: revised.quoteNumber, revision: revision.quoteNumber });
       const plans = `The loading plans of ${revised.quoteNumber} could not be moved to ${revision.quoteNumber} - link them to ${revision.quoteNumber} in the Loading Planner`;
       warning = warning ? `${warning}. ${plans}` : plans;
+    }
+    // The tariffs behind its prices may have been replaced while the quote was with the customer: the
+    // revision is checked now, not only at night, so it can't go out at the old price unnoticed.
+    try {
+      if (await checkQuote({ companyId: actor.companyID, quoteNumber: revision.quoteNumber }, businessDay(at), at)) {
+        revision = (await salesQuoteRepository.loadSales(actor.companyID, revision.quoteNumber)) ?? revision;
+      }
+    } catch (err) {
+      log.warn(err, "the tariffs behind a revision could not be checked", { revision: revision.quoteNumber });
+      const unread = `The tariffs behind ${revision.quoteNumber} could not be checked - check its prices under Tariffs available before it goes out`;
+      warning = warning ? `${warning}. ${unread}` : unread;
     }
     const margins = await marginsFor(actor.companyID, [revised, revision], at);
     return {

@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
-import { Segmented } from "antd";
+import { useState, type ReactNode } from "react";
+import { DatePicker, Segmented } from "antd";
+import dayjs from "dayjs";
 import type { interfaces } from "@/lib/api/client";
 import { LABEL_TEXT } from "@/styles/ui";
 
@@ -44,17 +45,53 @@ const CHOSEN_DIRECTION =
 
 /**
  * The quote's Trade Direction in a "Tariffs available" drawer: a tariff prices only the directions
- * it is for, so it is shown here and changed in Shipment details, not here.
+ * it is for, so it is shown here and changed in Shipment details, not here. A quote without one
+ * (`chosen` false) shows neither: antd would show its first option for no value at all.
  */
-export const TariffDirectionField = ({ direction, exportFirst = false }: { direction: interfaces.RailDirection | undefined; exportFirst?: boolean }) => (
+export const TariffDirectionField = ({ direction, chosen, exportFirst = false }: { direction: interfaces.RailDirection; chosen: boolean; exportFirst?: boolean }) => (
   <TariffDrawerField label="Trade Direction" group>
-    <Segmented<interfaces.RailDirection>
+    <Segmented<interfaces.RailDirection | "">
       size="middle"
       aria-label="Direction"
       className={CHOSEN_DIRECTION}
-      value={direction}
+      value={chosen ? direction : ""}
       options={exportFirst ? [EXPORT, IMPORT] : [IMPORT, EXPORT]}
       disabled
     />
   </TariffDrawerField>
 );
+
+interface TariffDayFieldProps {
+  label: string;
+  /** YYYY-MM-DD */
+  date: string;
+  onChange: (date: string) => void;
+}
+
+// The day the prices are to be valid on. Esc closes its open calendar only: the drawer would take the
+// same key press as its own, and close with everything corrected in it.
+export const TariffDayField = ({ label, date, onChange }: TariffDayFieldProps) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div
+      onKeyDown={(e) => {
+        if (!open || e.key !== "Escape") return;
+        e.stopPropagation();
+        setOpen(false);
+      }}
+    >
+      <TariffDrawerField label={label}>
+        <DatePicker
+          aria-label={label}
+          allowClear={false}
+          format="DD.MM.YYYY"
+          value={dayjs(date)}
+          onChange={(d) => d && onChange(d.format("YYYY-MM-DD"))}
+          open={open}
+          onOpenChange={setOpen}
+          className="!w-full"
+        />
+      </TariffDrawerField>
+    </div>
+  );
+};

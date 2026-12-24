@@ -45,6 +45,11 @@ describe("sellingFromBuying", () => {
     expect(selling).toMatchObject({ value: 640, basis: "kg", qty: 640, unit: "chargeable kg", unitPrice: 2.1, amount: 1344 });
   });
 
+  it("keeps the containers a line per container is for", () => {
+    const selling = sellingFromBuying({ ...buying, basis: "container", containerType: "40' HC", containerLines: ["a"], qty: 2, unitPrice: 500, amount: 1000 }, 10);
+    expect(selling).toMatchObject({ basis: "container", containerType: "40' HC", containerLines: ["a"], unitPrice: 550 });
+  });
+
   it("rounds to cents", () => {
     expect(sellingFromBuying({ ...buying, amount: 33.33 }, 15).amount).toBe(38.33);
   });

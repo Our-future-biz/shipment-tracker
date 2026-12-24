@@ -9,7 +9,7 @@ import { CountChip, PillTabs, SectionCard } from "@/components/SectionCard";
 import { useOceanTariffActions, type OceanPort, type OceanTariffVersionDetail } from "@/hooks/useOceanTariffs";
 import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
-import { PORT_STATUS_TEXT, placeCodeOf, placeText, portText, portsOf, type PortFilter } from "../../_lib/oceanTariffs";
+import { PORT_STATUS_TEXT, placeCodeOf, placeText, portPlaceText, portsOf, type PortFilter } from "../../_lib/oceanTariffs";
 
 const PAGE_SIZE = 50;
 
@@ -78,7 +78,7 @@ export const OceanVersionPorts = ({ version, editable }: OceanVersionPortsProps)
     {
       key: "place",
       title: "Place",
-      render: (_, p) => (p.code ? <span className="tabular-nums">{portText(p.name, p.code)}</span> : <span className="text-slate-400">{p.status === "skipped" ? "its rates are not used" : "—"}</span>),
+      render: (_, p) => (p.code ? <span className="tabular-nums">{portPlaceText(p)}</span> : <span className="text-slate-400">{p.status === "skipped" ? "its rates are not used" : "—"}</span>),
     },
     ...(editable
       ? ([
@@ -148,7 +148,8 @@ const PortChoice = ({ port, disabled, onSet }: PortChoiceProps) => (
         size="small"
         aria-label={`Place of ${port.name}`}
         placeholder={`One of ${port.candidates.length} places`}
-        value={port.candidates.some((c) => c.code === port.code) ? port.code : undefined}
+        // null, not undefined: with undefined the list keeps its own choice, also one that could not be saved.
+        value={port.candidates.some((c) => c.code === port.code) ? port.code : null}
         options={port.candidates.map((c) => ({ value: c.code, label: placeText(c) }))}
         disabled={disabled}
         popupMatchSelectWidth={false}

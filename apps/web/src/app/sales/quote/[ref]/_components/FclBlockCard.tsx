@@ -73,8 +73,9 @@ export function FclBlockCard({
   const many = block.perContainer && block.units > 1;
   // With a tariff picked for some of its containers only, the totals per container are an average.
   const averaged = priced.charges.some((c) => c.share !== 1);
-  // For all its containers: then the lines' own amounts, as the quote's totals add them up - an average times the number is cents off.
-  const totals = averaged ? fclBlockTotals(quote, sheet, block, live) : null;
+  // For all its containers: the lines' own amounts, as the quote's totals add them up - a price per container
+  // rounded to cents, or an average, times the number is cents off them.
+  const totals = many ? fclBlockTotals(quote, sheet, block, live) : null;
   const times = (key: "buying" | "profit" | "selling") => fmtMoney(totals ? totals[key] : roundCents((priced[key] ?? 0) * block.units), currency);
   const weights = block.weights.map((w) => `${fmtQuantity(w)} kgs`).join(", ");
 

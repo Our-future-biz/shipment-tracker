@@ -5833,9 +5833,9 @@ export namespace tariffs {
         /**
          * Approves a draft without errors (manager): it prices from its start date.
          */
-        public async collectionVersionApprove(versionId: string): Promise<controllers.CollectionVersionResponse> {
+        public async collectionVersionApprove(versionId: string, params: { seenAt?: string } = {}): Promise<controllers.CollectionVersionResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/tariffs/collections/versions/${encodeURIComponent(versionId)}/approve`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/tariffs/collections/versions/${encodeURIComponent(versionId)}/approve`, JSON.stringify(params))
             return await resp.json() as controllers.CollectionVersionResponse
         }
 
@@ -5851,8 +5851,8 @@ export namespace tariffs {
         /**
          * Throws a draft away (manager).
          */
-        public async collectionVersionDiscard(versionId: string): Promise<void> {
-            await this.baseClient.callTypedAPI("POST", `/tariffs/collections/versions/${encodeURIComponent(versionId)}/discard`)
+        public async collectionVersionDiscard(versionId: string, params: { seenAt?: string } = {}): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/tariffs/collections/versions/${encodeURIComponent(versionId)}/discard`, JSON.stringify(params))
         }
 
         /**
@@ -5924,9 +5924,9 @@ export namespace tariffs {
         /**
          * Approves a draft without errors and with every port matched (manager).
          */
-        public async oceanVersionApprove(versionId: string): Promise<controllers.OceanVersionResponse> {
+        public async oceanVersionApprove(versionId: string, params: { seenAt?: string } = {}): Promise<controllers.OceanVersionResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/tariffs/ocean/versions/${encodeURIComponent(versionId)}/approve`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/tariffs/ocean/versions/${encodeURIComponent(versionId)}/approve`, JSON.stringify(params))
             return await resp.json() as controllers.OceanVersionResponse
         }
 
@@ -5942,8 +5942,8 @@ export namespace tariffs {
         /**
          * Throws a draft away (manager).
          */
-        public async oceanVersionDiscard(versionId: string): Promise<void> {
-            await this.baseClient.callTypedAPI("POST", `/tariffs/ocean/versions/${encodeURIComponent(versionId)}/discard`)
+        public async oceanVersionDiscard(versionId: string, params: { seenAt?: string } = {}): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/tariffs/ocean/versions/${encodeURIComponent(versionId)}/discard`, JSON.stringify(params))
         }
 
         /**
@@ -6031,9 +6031,9 @@ export namespace tariffs {
          * Approves a draft without errors (manager): it prices from its start date; active versions whose
          * dates it covers give way, and keep pricing the days before and after it (lib/versionGiveWay).
          */
-        public async railTariffApprove(versionId: string): Promise<controllers.RailTariffVersionResponse> {
+        public async railTariffApprove(versionId: string, params: { seenAt?: string } = {}): Promise<controllers.RailTariffVersionResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/tariffs/rail/versions/${encodeURIComponent(versionId)}/approve`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/tariffs/rail/versions/${encodeURIComponent(versionId)}/approve`, JSON.stringify(params))
             return await resp.json() as controllers.RailTariffVersionResponse
         }
 
@@ -6049,9 +6049,9 @@ export namespace tariffs {
         /**
          * Throws a draft away (manager).
          */
-        public async railTariffDiscard(versionId: string): Promise<controllers.OkResponse> {
+        public async railTariffDiscard(versionId: string, params: { seenAt?: string } = {}): Promise<controllers.OkResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/tariffs/rail/versions/${encodeURIComponent(versionId)}/discard`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/tariffs/rail/versions/${encodeURIComponent(versionId)}/discard`, JSON.stringify(params))
             return await resp.json() as controllers.OkResponse
         }
 
@@ -10123,6 +10123,10 @@ export namespace controllers {
 
     export interface CollectionDatesRequest {
         /**
+         * The updatedAt the page showed: refused when it changed since
+         */
+        seenAt?: string
+        /**
          * The first day it prices, YYYY-MM-DD
          */
         validFrom: string
@@ -10163,10 +10167,22 @@ export namespace controllers {
     }
 
     export interface CollectionLayoutRequest {
+        /**
+         * The updatedAt the page showed: refused when it changed since
+         */
+        seenAt?: string
         layout: interfaces.CollectionLayout
     }
 
     export interface CollectionOffersRequest {
+        /**
+         * ISO country of the customer's address; CZ or SK by the postcode when left out
+         */
+        customerCountry?: string
+        /**
+         * A collection from the customer to our hub, or a delivery from the hub (when left out)
+         */
+        leg?: "collection" | "delivery"
         freightMode: interfaces.CollectionFreightMode
         /**
          * Our hub's postcode; the hub set for the freight mode when left out
@@ -10204,6 +10220,10 @@ export namespace controllers {
     }
 
     export interface CollectionTariffUpdateRequest {
+        /**
+         * The updatedAt the page showed: refused when it changed since
+         */
+        seenAt?: string
         name: string
         /**
          * At least one
@@ -10228,6 +10248,10 @@ export namespace controllers {
     }
 
     export interface CollectionUploadRequest {
+        /**
+         * Upload although the same file is already there (the first try is refused, naming the version)
+         */
+        allowSameFile?: boolean
         /**
          * The haulier's Customer Database id
          */
@@ -13053,6 +13077,10 @@ export namespace controllers {
 
     export interface OceanDatesRequest {
         /**
+         * The updatedAt the page showed: refused when it changed since
+         */
+        seenAt?: string
+        /**
          * The first day it prices, YYYY-MM-DD
          */
         validFrom: string
@@ -13064,6 +13092,10 @@ export namespace controllers {
     }
 
     export interface OceanLayoutRequest {
+        /**
+         * The updatedAt the page showed: refused when it changed since
+         */
+        seenAt?: string
         layout: interfaces.OceanLayout
     }
 
@@ -13133,6 +13165,10 @@ export namespace controllers {
     }
 
     export interface OceanTariffUpdateRequest {
+        /**
+         * The updatedAt the page showed: refused when it changed since
+         */
+        seenAt?: string
         name: string
         /**
          * Import, export or both
@@ -13141,6 +13177,10 @@ export namespace controllers {
     }
 
     export interface OceanUploadRequest {
+        /**
+         * Upload although the same file is already there (the first try is refused, naming the version)
+         */
+        allowSameFile?: boolean
         /**
          * The line's Customer Database id
          */
@@ -13792,6 +13832,10 @@ export namespace controllers {
 
     export interface RailTariffDatesRequest {
         /**
+         * The updatedAt the page showed: refused when it changed since
+         */
+        seenAt?: string
+        /**
          * The first day it prices, YYYY-MM-DD
          */
         validFrom: string
@@ -13803,6 +13847,10 @@ export namespace controllers {
     }
 
     export interface RailTariffLayoutRequest {
+        /**
+         * The updatedAt the page showed: refused when it changed since
+         */
+        seenAt?: string
         layout: interfaces.RailLayout
     }
 
@@ -13822,6 +13870,10 @@ export namespace controllers {
     }
 
     export interface RailTariffUpdateRequest {
+        /**
+         * The updatedAt the page showed: refused when it changed since
+         */
+        seenAt?: string
         name: string
         /**
          * At least one
@@ -13842,6 +13894,10 @@ export namespace controllers {
     }
 
     export interface RailTariffUploadRequest {
+        /**
+         * Upload although the same file is already there (the first try is refused, naming the version)
+         */
+        allowSameFile?: boolean
         /**
          * The rail operator's Customer Database id
          */
@@ -20005,6 +20061,14 @@ export namespace interfaces {
      * A first / last mile haulier (a Customer Database company with the role) with its tariffs at a glance.
      */
     export interface CollectionHaulierItem {
+        /**
+         * False for a supplier marked "Not in use": its prices are not offered on quotes
+         */
+        inUse: boolean
+        /**
+         * "" = approved; "pending" or "declined" in Company approval: its prices are not offered either
+         */
+        approvalStatus: string
         customerId: string
         companyName: string
         ico: string
@@ -20028,7 +20092,7 @@ export namespace interfaces {
         activeUntil: string | null
 
         /**
-         * The last day it has a tariff pricing without a gap, later versions counted; null when one never ends, or none prices today (K12)
+         * The last day everything it prices today goes on without a gap, the soonest end among its ports and directions, later versions counted; null when none ends, or none prices today (K12)
          */
         coveredUntil: string | null
 
@@ -20308,6 +20372,14 @@ export namespace interfaces {
     }
 
     export interface CollectionTariffItem {
+        /**
+         * When it last changed: sent back as `seenAt` with a change
+         */
+        updatedAt: string
+        /**
+         * The changes of the tariff and its versions' dates, newest first
+         */
+        changes: TariffChange[]
         id: string
         name: string
         supplierCustomerId: string
@@ -20327,6 +20399,10 @@ export namespace interfaces {
     }
 
     export interface CollectionTariffVersionDetail {
+        /**
+         * The changes of the tariff and its versions' dates, newest first
+         */
+        changes: TariffChange[]
         tariff: CollectionTariffRef
         layout: CollectionLayout
         findings: TariffFinding[]
@@ -20355,6 +20431,10 @@ export namespace interfaces {
         datesChangedAt: string | null
 
         datesChangedBy: string | null
+        /**
+         * When anything of the version last changed: sent back as `seenAt` with a change
+         */
+        updatedAt: string
     }
 
     /**
@@ -27183,6 +27263,11 @@ export namespace interfaces {
      */
     export interface OceanOfferLine {
         /**
+         * Its place among the containers asked for: places can skip
+         */
+        index: number
+        currency: string
+        /**
          * As the quote names it, e.g. "40' HC"
          */
         type: string
@@ -29872,6 +29957,14 @@ export namespace interfaces {
      * A rail operator (a Customer Database company with the role) with its tariffs at a glance.
      */
     export interface RailOperatorItem {
+        /**
+         * False for a supplier marked "Not in use": its prices are not offered on quotes
+         */
+        inUse: boolean
+        /**
+         * "" = approved; "pending" or "declined" in Company approval: its prices are not offered either
+         */
+        approvalStatus: string
         customerId: string
         companyName: string
         ico: string
@@ -29896,7 +29989,7 @@ export namespace interfaces {
         activeUntil: string | null
 
         /**
-         * The last day it has a tariff pricing without a gap, later versions counted; null when one never ends, or none prices today (K12)
+         * The last day everything it prices today goes on without a gap, the soonest end among its ports and directions, later versions counted; null when none ends, or none prices today (K12)
          */
         coveredUntil: string | null
 
@@ -29974,6 +30067,14 @@ export namespace interfaces {
     }
 
     export interface RailTariffItem {
+        /**
+         * When it last changed: sent back as `seenAt` with a change
+         */
+        updatedAt: string
+        /**
+         * The changes of the tariff and its versions' dates, newest first
+         */
+        changes: TariffChange[]
         id: string
         name: string
         mode: SupplierTariffMode
@@ -34088,6 +34189,13 @@ export namespace interfaces {
      */
     export type SupplierTariffStatus = "draft" | "active" | "superseded"
 
+    export interface TariffChange {
+        at: string
+        by: string
+        what: string
+        versionId: string | null
+    }
+
     export interface SupplierTariffVersion {
         id: string
         tariffId: string
@@ -34111,9 +34219,17 @@ export namespace interfaces {
         datesChangedAt: string | null
 
         datesChangedBy: string | null
+        /**
+         * When anything of the version last changed: sent back as `seenAt` with a change
+         */
+        updatedAt: string
     }
 
     export interface SupplierTariffVersionDetail {
+        /**
+         * The changes of the tariff and its versions' dates, newest first
+         */
+        changes: TariffChange[]
         tariff: TariffRef
         layout: RailLayout
         /**
@@ -34145,6 +34261,10 @@ export namespace interfaces {
         datesChangedAt: string | null
 
         datesChangedBy: string | null
+        /**
+         * When anything of the version last changed: sent back as `seenAt` with a change
+         */
+        updatedAt: string
     }
 
     /**
@@ -37398,6 +37518,16 @@ export namespace services {
          * Why some tariffs have no price, and what is missing
          */
         notes: string[]
+
+        /**
+         * The tariffs that may well price the route, only not now: our hub is not set, the consignment is over the last band, the supplier is held
+         */
+        refusals: { tariffId: string; reason: string }[]
+
+        /**
+         * The first of those reasons, when no tariff offers anything; null otherwise
+         */
+        refused: string | null
     }
 
     export interface CollectionTariffFields {
@@ -37544,6 +37674,16 @@ export namespace services {
          * What is not priced and why, the fees only charged on a manual booking, what is not included
          */
         notes: string[]
+
+        /**
+         * The tariffs that may well price the route, only not now: the supplier is held (not in use, not approved)
+         */
+        refusals: { tariffId: string; reason: string }[]
+
+        /**
+         * The first of those reasons, when no tariff offers anything; null otherwise
+         */
+        refused: string | null
     }
 
     export interface OceanRatePage {
@@ -37558,6 +37698,10 @@ export namespace services {
      * An ocean rate as listed on the version page.
      */
     export interface OceanRateView {
+        /**
+         * The currency of the prices in another one than the row's, by equipment
+         */
+        currencies?: { [key: string]: string }
         id: string
         table: number
         rowNo: number
@@ -37578,6 +37722,14 @@ export namespace services {
     }
 
     export interface OceanTariffItem {
+        /**
+         * When it last changed: sent back as `seenAt` with a change
+         */
+        updatedAt: string
+        /**
+         * The changes of the tariff and its versions' dates, newest first
+         */
+        changes: interfaces.TariffChange[]
         id: string
         name: string
         supplierCustomerId: string
@@ -37597,6 +37749,10 @@ export namespace services {
     }
 
     export interface OceanTariffVersionDetail {
+        /**
+         * The changes of the tariff and its versions' dates, newest first
+         */
+        changes: interfaces.TariffChange[]
         tariff: OceanTariffRef
         layout: interfaces.OceanLayout
         findings: interfaces.TariffFinding[]
@@ -37633,6 +37789,10 @@ export namespace services {
         datesChangedAt: string | null
 
         datesChangedBy: string | null
+        /**
+         * When anything of the version last changed: sent back as `seenAt` with a change
+         */
+        updatedAt: string
     }
 
     /**
@@ -37688,6 +37848,16 @@ export namespace services {
          * What to know about the offers: a weight that is missing, rows that could not price a container
          */
         notes: string[]
+
+        /**
+         * The tariffs that may well price the route, only not now: the supplier is held (not in use, not approved)
+         */
+        refusals: { tariffId: string; reason: string }[]
+
+        /**
+         * The first of those reasons, when no tariff offers anything; null otherwise
+         */
+        refused: string | null
     }
 
     export interface RailOperatorDetail {
@@ -37735,6 +37905,14 @@ export namespace services {
      * A shipping line (a Customer Database company with the role) with its tariffs at a glance.
      */
     export interface ShippingLineItem {
+        /**
+         * False for a supplier marked "Not in use": its prices are not offered on quotes
+         */
+        inUse: boolean
+        /**
+         * "" = approved; "pending" or "declined" in Company approval: its prices are not offered either
+         */
+        approvalStatus: string
         customerId: string
         companyName: string
         ico: string
@@ -37754,7 +37932,7 @@ export namespace services {
         activeUntil: string | null
 
         /**
-         * The last day it has a tariff pricing without a gap, later versions counted; null when one never ends, or none prices today (K12)
+         * The last day everything it prices today goes on without a gap, the soonest end among its ports and directions, later versions counted; null when none ends, or none prices today (K12)
          */
         coveredUntil: string | null
 

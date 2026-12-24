@@ -42,24 +42,32 @@ export const railTariffRates = api(
 interface RailTariffLayoutRequest {
   versionId: string;
   layout: RailLayout;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
 }
 
 // Reads a draft's file again with a corrected layout (manager); its rows and findings are replaced.
 export const railTariffLayout = api(
   { expose: true, auth: true, method: "POST", path: "/tariffs/rail/versions/:versionId/layout" },
-  async ({ versionId, layout }: RailTariffLayoutRequest): Promise<RailTariffVersionResponse> => {
-    const { companyID } = requireRole("superadmin", "admin", "manager");
-    return { version: await railTariffService.relayout(companyID, versionId, layout) };
+  async ({ versionId, layout, seenAt }: RailTariffLayoutRequest): Promise<RailTariffVersionResponse> => {
+    const actor = requireRole("superadmin", "admin", "manager");
+    return { version: await railTariffService.relayout(actor, versionId, layout, seenAt) };
   },
 );
+
+interface RailTariffApproveRequest {
+  versionId: string;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
+}
 
 // Approves a draft without errors (manager): it prices from its start date; active versions whose
 // dates it covers give way, and keep pricing the days before and after it (lib/versionGiveWay).
 export const railTariffApprove = api(
   { expose: true, auth: true, method: "POST", path: "/tariffs/rail/versions/:versionId/approve" },
-  async ({ versionId }: VersionRequest): Promise<RailTariffVersionResponse> => {
+  async ({ versionId, seenAt }: RailTariffApproveRequest): Promise<RailTariffVersionResponse> => {
     const actor = requireRole("superadmin", "admin", "manager");
-    return { version: await railTariffService.approve(actor, versionId) };
+    return { version: await railTariffService.approve(actor, versionId, seenAt) };
   },
 );
 
@@ -69,14 +77,16 @@ interface RailTariffDatesRequest {
   validFrom: string & MaxLen<10>;
   /** The last day it prices, YYYY-MM-DD; null for no end */
   validTo: (string & MaxLen<10>) | null;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
 }
 
 // Changes an approved version's dates (manager); they must not overlap another active version of the tariff.
 export const railTariffDates = api(
   { expose: true, auth: true, method: "POST", path: "/tariffs/rail/versions/:versionId/dates" },
-  async ({ versionId, ...dates }: RailTariffDatesRequest): Promise<RailTariffVersionResponse> => {
+  async ({ versionId, seenAt, ...dates }: RailTariffDatesRequest): Promise<RailTariffVersionResponse> => {
     const actor = requireRole("superadmin", "admin", "manager");
-    return { version: await railTariffService.setDates(actor, versionId, dates) };
+    return { version: await railTariffService.setDates(actor, versionId, dates, seenAt) };
   },
 );
 
@@ -84,12 +94,18 @@ interface OkResponse {
   ok: boolean;
 }
 
+interface RailTariffDiscardRequest {
+  versionId: string;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
+}
+
 // Throws a draft away (manager).
 export const railTariffDiscard = api(
   { expose: true, auth: true, method: "POST", path: "/tariffs/rail/versions/:versionId/discard" },
-  async ({ versionId }: VersionRequest): Promise<OkResponse> => {
+  async ({ versionId, seenAt }: RailTariffDiscardRequest): Promise<OkResponse> => {
     const { companyID } = requireRole("superadmin", "admin", "manager");
-    await railTariffService.discard(companyID, versionId);
+    await railTariffService.discard(companyID, versionId, seenAt);
     return { ok: true };
   },
 );

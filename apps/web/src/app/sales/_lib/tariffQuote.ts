@@ -31,9 +31,6 @@ export function withTariffValidity(line: CostLine, validTo: string | null | unde
   return next;
 }
 
-/** A postcode written in an address: three and two digits, with or without a space between. */
-export const ADDRESS_POSTCODE = /(?:^|\D)(\d{3}) ?(\d{2})(?!\d)/;
-
 /** An amount in the quote's currency; null when there is no rate for the currency. */
 export type ToQuoteCurrency = (amount: number, currency: string) => number | null;
 
@@ -118,13 +115,13 @@ export function offerBoxes(quote: SalesQuoteData, prices: readonly ContainerPric
  * of that type (containerType) at its price, even when the sizes cost the same or there is only one,
  * as its rate is that size's and stays with it when another size is added; a price for some of the
  * type's container lines is charged for the boxes of those (containerLines). Only the first keeps the
- * pairing with a selling line the picked line had. A line for all of the quote's containers needs
- * no count in its description: the quotation says it from the cargo as it is then.
+ * pairing with a selling line the picked line had. The description names the size, never how many: that
+ * is the line's quantity, and the quotation says it from the cargo as it is then.
  */
 export function containerFreightLines(base: CostLine, description: string, boxes: readonly PricedBoxes[], quote: SalesQuoteData): CostLine[] {
   const whole = boxes.length === 1 && boxes[0]!.qty === quoteContainerCount(quote);
   return boxes.map((l, i) => {
-    const sized = withRate({ ...base, description: whole ? description : `${description} - ${l.qty} × ${l.type}`, basis: "container", containerType: l.type }, l.price, l.qty);
+    const sized = withRate({ ...base, description: whole ? description : `${description} - ${l.type}`, basis: "container", containerType: l.type }, l.price, l.qty);
     if (l.only) sized.containerLines = l.only;
     else delete sized.containerLines;
     if (i > 0) delete sized.pairId;
@@ -137,7 +134,7 @@ export function containerFreightLines(base: CostLine, description: string, boxes
  * words: a box charged the same freight by more than one line, and a box no line prices (its container
  * line was added, or its tariff not picked yet). Lines from tariffs picked before a line kept its boxes
  * each count every box of their type, so two of them are told of too. And a line left with no box at all,
- * its container line having been deleted. Empty when each box is priced once.
+ * its container line having been deleted or given another type. Empty when each box is priced once.
  */
 export function containerCoverageWarnings(data: SalesQuoteData): string[] {
   const freights = new Map<string, CostLine[]>();
@@ -148,8 +145,9 @@ export function containerCoverageWarnings(data: SalesQuoteData): string[] {
   }
   const cargo = pricedCargoLines(data).map((i) => data.containers![i]!);
   return [...freights.values()].flatMap((lines) => {
-    // Charges typed beside each other for every box (two kinds of one charge) are the user's own.
-    const counted = lines.some((l) => l.containerLines) ? lines : lines.filter((l) => l.tariffRef);
+    // Charges typed beside each other for every box (two kinds of one charge) are the user's own; one
+    // typed beside a tariff's is counted, as the tariff prices all of its boxes.
+    const counted = lines.some((l) => l.containerLines || l.tariffRef) ? lines : [];
     const type = containerType(lines[0]!.containerType);
     const charge = lines[0]!.type;
     const pricedBy = (c: QuoteContainerLine) => counted.filter((l) => !l.containerLines || (!!c.id && l.containerLines.includes(c.id))).length;
@@ -157,13 +155,29 @@ export function containerCoverageWarnings(data: SalesQuoteData): string[] {
     const boxes = (some: QuoteContainerLine[]) => `${some.reduce((n, c) => n + Math.floor(Number(c.qty)), 0)} × ${type}`;
     const twice = ofType.filter((c) => pricedBy(c) > 1);
     const without = ofType.filter((c) => counted.length > 0 && pricedBy(c) === 0);
-    const left = lines.some((l) => l.containerLines && !ofType.some((c) => !!c.id && l.containerLines!.includes(c.id)));
+    const left = lines.some((l) => (l.containerLines ? !ofType.some((c) => !!c.id && l.containerLines!.includes(c.id)) : !!l.tariffRef && !ofType.length));
     return [
       ...(left ? [`${charge} is priced for ${type} containers the quote no longer has: remove the line, or pick its tariff again`] : []),
       ...(twice.length ? [`${charge} is charged more than once for ${boxes(twice)}: ${Math.max(...twice.map(pricedBy))} lines count the same containers`] : []),
       ...(without.length ? [`${charge} is not priced for ${boxes(without)}: its tariff was picked for the other containers`] : []),
     ];
   });
+}
+
+/**
+ * The surcharges of an ocean tariff left on the quote without the freight they came with, in words: a
+ * line of the pick was removed and the rest stayed. Empty when every pick has its freight.
+ */
+export function surchargesWithoutFreight(data: SalesQuoteData): string[] {
+  const picks = new Map<string, CostLine[]>();
+  for (const line of data.buyingLines ?? []) {
+    if (!hasTariffRef(line, "ocean:")) continue;
+    const key = `${line.tariffRef}|${line.pickId ?? ""}`;
+    picks.set(key, [...(picks.get(key) ?? []), line]);
+  }
+  return [...picks.values()]
+    .filter((lines) => !lines.some((l) => isChargeLine(l, "ocean_freight")))
+    .map((lines) => `${lines.map((l) => l.description?.trim() || l.type).join(", ")} of the ${lines[0]!.supplier?.trim() || "ocean"} tariff ${lines.length === 1 ? "is" : "are"} on the quote without its ocean freight`);
 }
 
 /** The buying lines after a pick, and where they changed, so the rows' React keys can follow. */
@@ -179,7 +193,7 @@ export interface TariffPick {
 }
 
 /** A new id for the lines of one pick of a tariff. */
-const newPickId = (): string => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `pick-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+export const newPickId = (): string => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `pick-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 /**
  * The other lines the pick on line `index` made (their indexes): those sharing its pickId. A line priced

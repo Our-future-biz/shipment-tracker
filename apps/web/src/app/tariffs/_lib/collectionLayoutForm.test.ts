@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { surchargeText, weightToText, volumeToText } from "./collectionTariffs";
+import { signedMoney, surchargeText, volumeAsWeightText, weightToText, volumeToText } from "./collectionTariffs";
 import { cleanCollectionLayout, collectionLayoutProblems, countryCodesText, newMatrix, newZone, parseCountryCodes, withZoneBy } from "./collectionLayoutForm";
 
 // A TOPTRANS-like layout: one CZ table of two km zones, zones by distance from its own lists.
@@ -39,7 +39,13 @@ const LAYOUT: interfaces.CollectionLayout = {
 describe("country codes", () => {
   it("reads and writes them as people type them", () => {
     expect(countryCodesText({ "1": "CZ", "2": "SK" })).toBe("1=CZ, 2=SK");
-    expect(parseCountryCodes(" 1 = cz; 2=SK, x, 3=Czechia")).toEqual({ "1": "CZ", "2": "SK" });
+    expect(parseCountryCodes(" 1 = cz; 2=SK, ")).toEqual({ "1": "CZ", "2": "SK" });
+  });
+
+  it("keeps and names a part that is none, whose postcodes would get the default country", () => {
+    const countryCodes = parseCountryCodes("1=CZ, 3=pol, x");
+    expect(countryCodesText(countryCodes)).toBe("1=CZ, 3=POL, x");
+    expect(collectionLayoutProblems({ ...LAYOUT, regions: { ...LAYOUT.regions!, countryCodes } })).toEqual(['Country codes: "3=POL", "x" not read; write what the column holds and its country, e.g. 1=CZ']);
   });
 });
 
@@ -89,6 +95,13 @@ describe("collectionLayoutProblems", () => {
     ["no region list", { regions: null }, "postcode → region list"],
     ["an oversize surcharge without its length", { surcharges: [{ ...LAYOUT.surcharges[0]!, overLengthCm: null }] }, "the length"],
     ["a currency that is no code", { currency: "Kč" }, "currency"],
+    ["a kg per m³ of 0", { kgPerCbm: 0 }, "kg per m³ is more than 0"],
+    ["too many km within a region", { sameRegionKm: 1001 }, "from 0 to 1,000"],
+    ["a row past a sheet's end", { distances: { ...LAYOUT.distances!, firstDataRow: 2_000_000 } }, "The distance list: a row is a number"],
+    ["too many tables", { matrices: Array.from({ length: 11 }, () => LAYOUT.matrices[0]!) }, "At most 10 price tables"],
+    ["more surcharges than the server takes", { surcharges: Array.from({ length: 201 }, () => LAYOUT.surcharges[0]!) }, "At most 200 surcharges"],
+    ["a zone too far", { matrices: [{ ...LAYOUT.matrices[0]!, zones: [{ ...LAYOUT.matrices[0]!.zones[0]!, kmTo: 5001 }] }] }, "at most 5,000 km"],
+    ["a % out of range", { surcharges: [{ ...LAYOUT.surcharges[0]!, percent: -101 }] }, "from −100 to 1,000"],
   ])("names %s", (_, change, text) => {
     expect(collectionLayoutProblems({ ...LAYOUT, ...change }).join(" | ")).toContain(text);
   });
@@ -104,7 +117,25 @@ describe("how a tariff reads", () => {
   it("names its weight rows, volumes and surcharges", () => {
     expect(weightToText(1500)).toBe("up to 1,500 kg");
     expect(volumeToText(0.12)).toBe("≤ 0.12 m³");
+    // A limit is shown as it decides, not rounded into the next band.
+    expect(volumeToText(0.125)).toBe("≤ 0.125 m³");
     expect(surchargeText(LAYOUT.surcharges[0]!, "CZK")).toBe("Oversize: +50 % for a piece over 350 cm");
     expect(surchargeText({ kind: "flat", label: "Handling", overLengthCm: null, percent: null, amount: 50 }, "CZK")).toBe("Handling: 50 CZK per consignment");
+  });
+
+  it("writes a discount with a minus", () => {
+    expect(surchargeText({ kind: "percent", label: "Discount", overLengthCm: null, percent: -5, amount: null }, "CZK")).toBe("Discount: −5 %");
+    expect(signedMoney(-16, "CZK")).toBe("− 16 CZK");
+    expect(signedMoney(1250.5, "CZK")).toBe("+ 1,250.50 CZK");
+  });
+
+  it("says how a volume counts in every table", () => {
+    const byColumn = { label: "CZ → CZ", volumeTo: "C" };
+    const byFactor = { label: "CZ → SK", volumeTo: null };
+    expect(volumeAsWeightText({ kgPerCbm: null, matrices: [byColumn] })).toBe("By the tables' volume column");
+    expect(volumeAsWeightText({ kgPerCbm: 333, matrices: [byColumn, byFactor] })).toBe("CZ → CZ: by the volume column; other tables: 333 kg per m³");
+    expect(volumeAsWeightText({ kgPerCbm: null, matrices: [byColumn, byFactor] })).toBe("CZ → CZ: by the volume column; other tables: not counted");
+    expect(volumeAsWeightText({ kgPerCbm: 333, matrices: [byFactor] })).toBe("333 kg per m³");
+    expect(volumeAsWeightText({ kgPerCbm: null, matrices: [byFactor] })).toBe("Not counted");
   });
 });

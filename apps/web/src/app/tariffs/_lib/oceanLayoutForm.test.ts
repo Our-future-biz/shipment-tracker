@@ -7,13 +7,12 @@ import {
   newSurcharge,
   newTable,
   oceanLayoutProblems,
-  parseCountries,
+  parseCodes,
   parsePortCodes,
-  parsePorts,
   portCodesText,
   withoutTable,
 } from "./oceanLayoutForm";
-import { equipmentOf, placeCodeOf, portsOf, surchargeScopeText } from "./oceanTariffs";
+import { equipmentOf, placeCodeOf, portPlaceText, portsOf, surchargeScopeText } from "./oceanTariffs";
 
 const TABLE: interfaces.OceanTable = {
   label: "Far East direct calls",
@@ -48,16 +47,47 @@ const LAYOUT: interfaces.OceanLayout = {
 };
 
 describe("typed lists", () => {
-  it("reads countries and ports, each once, leaving out what they are not", () => {
-    expect(parseCountries("cn, hk; tw cn Japan")).toEqual(["CN", "HK", "TW"]);
-    expect(parsePorts("ngapp nglos, 123 NGAPP x")).toEqual(["NGAPP", "NGLOS"]);
+  it("reads countries and ports, each once, and keeps a word that is no code to be named", () => {
+    expect(parseCodes("cn, hk; tw cn Japan")).toEqual(["CN", "HK", "TW", "JAPAN"]);
+    expect(parseCodes("ngapp nglos, 123 NGAPP")).toEqual(["NGAPP", "NGLOS", "123"]);
+    expect(parseCodes(" , ")).toEqual([]);
     expect(codesText(["CN", "HK"])).toBe("CN, HK");
   });
 
   it("reads port codes as name = UN/LOCODE lines, and writes them back the same way", () => {
-    const text = "HAM = deham\nKoper=SIKOP\nbroken line\nRTM = 123";
-    expect(parsePortCodes(text)).toEqual({ HAM: "DEHAM", Koper: "SIKOP" });
+    expect(parsePortCodes("HAM = deham\n\nKoper=SIKOP")).toEqual({ HAM: "DEHAM", Koper: "SIKOP" });
     expect(portCodesText({ HAM: "DEHAM", Koper: "SIKOP" })).toBe("HAM = DEHAM\nKoper = SIKOP");
+  });
+});
+
+describe("a typed word that is no code", () => {
+  const surcharge = LAYOUT.surcharges[0]!;
+
+  it("stays in the port codes as typed, and is named", () => {
+    const portCodes = parsePortCodes("HAM: DEHAM\nRTM = 123\nKoper = KOPER\nBRV = DEBRV");
+    expect(portCodesText(portCodes)).toBe("HAM: DEHAM\nRTM = 123\nKoper = KOPER\nBRV = DEBRV");
+    expect(oceanLayoutProblems({ ...LAYOUT, portCodes })).toEqual(['Port codes: "HAM: DEHAM", "RTM = 123", "Koper = KOPER" not read; write a line as HAM = DEHAM']);
+  });
+
+  it("is named in a surcharge's and a table's countries and ports, also a code of a country there is not", () => {
+    expect(oceanLayoutProblems({ ...LAYOUT, surcharges: [{ ...surcharge, countries: ["CHINA", "UK"] }] })).toEqual(['EBS: "CHINA", "UK" are not a country code in use, e.g. CN or GB']);
+    expect(oceanLayoutProblems({ ...LAYOUT, surcharges: [{ ...surcharge, ports: ["SGSIN", "BUSAN"] }] })).toEqual(['EBS: "BUSAN" is not a port\'s UN/LOCODE, e.g. DEHAM']);
+    expect(oceanLayoutProblems({ ...LAYOUT, tables: [{ ...TABLE, podCountries: ["XX"] }] })).toEqual(['Far East direct calls, Port of Discharge countries: "XX" is not a country code in use, e.g. CN or GB']);
+  });
+
+  it("names a country that is both let in and left out", () => {
+    expect(oceanLayoutProblems({ ...LAYOUT, surcharges: [{ ...surcharge, countries: ["CN", "HK"], exceptCountries: ["CN"] }] })).toEqual(['EBS: CN is both in "only for" and in "except"']);
+  });
+});
+
+describe("the server's limits", () => {
+  const surcharge = LAYOUT.surcharges[0]!;
+
+  it("are said in the form's words", () => {
+    expect(oceanLayoutProblems({ ...LAYOUT, surcharges: [{ ...surcharge, amount: 2_000_000 }] })).toEqual(["EBS: the amount is from 0 to 1,000,000"]);
+    expect(oceanLayoutProblems({ ...LAYOUT, tables: [{ ...TABLE, lastDataRow: 2_000_000 }] })).toEqual(["Far East direct calls: a row is a number from 1 to 1,048,576"]);
+    expect(oceanLayoutProblems({ ...LAYOUT, conditions: Array.from({ length: 201 }, (_, i) => `Term ${i}`) })).toEqual(["At most 200 conditions, one per line (now 201)"]);
+    expect(oceanLayoutProblems({ ...LAYOUT, tables: [{ ...TABLE, currencyFixed: "XYZ" }] })).toEqual(["Far East direct calls: XYZ is not a currency the app can convert"]);
   });
 });
 
@@ -88,7 +118,7 @@ describe("cleanOceanLayout", () => {
   it("keeps the ports of loading as a column or as text, upper-cases letters and codes, drops tables a surcharge cannot name", () => {
     const clean = cleanOceanLayout({
       ...LAYOUT,
-      tables: [{ ...TABLE, pol: "b", polFixed: "HAM / RTM", pod: " c", currency: null, currencyFixed: "usd", podCountries: ["cn", "x"] }],
+      tables: [{ ...TABLE, pol: "b", polFixed: "HAM / RTM", pod: " c", currency: null, currencyFixed: "usd", podCountries: ["cn"] }],
       surcharges: [{ ...LAYOUT.surcharges[0]!, code: " ebs ", currency: "usd", tables: [0, 3] }],
       conditions: ["Freight prepaid only ", " "],
     });
@@ -119,12 +149,26 @@ describe("oceanLayoutProblems", () => {
       "Far East direct calls: every price column needs its column",
       "Far East direct calls: two price columns are for the same container",
       "Every surcharge needs a name and a code",
+      "A surcharge: type the amount",
       "A surcharge: the currency is a 3-letter code, e.g. USD",
     ]);
   });
 });
 
+describe("price columns without a column yet", () => {
+  it("are not two prices in one column", () => {
+    const empty = { ...TABLE.prices[0]!, column: "" };
+    expect(oceanLayoutProblems({ ...LAYOUT, tables: [{ ...TABLE, prices: [empty, { ...empty, equipment: "40DC" }] }] })).toEqual(["Far East direct calls: every price column needs its column"]);
+  });
+});
+
 describe("ports and places", () => {
+  it("names the place a port was picked to be, where it is known", () => {
+    const place = { code: "BEANR", name: "Antwerpen", countryCode: "BE" } as interfaces.OceanPlace;
+    expect(portPlaceText({ name: "ANR", code: "BEANR", candidates: [place] })).toBe("Antwerpen (BEANR)");
+    expect(portPlaceText({ name: "ANR", code: "BEANR", candidates: [] })).toBe("ANR (BEANR)");
+  });
+
   it("reads the code of a picked place", () => {
     expect(placeCodeOf("Hamburg (DEHAM)")).toBe("DEHAM");
     expect(placeCodeOf("Hamburg")).toBeNull();

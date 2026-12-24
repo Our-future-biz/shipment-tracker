@@ -2,16 +2,13 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { CollectionLayout } from "../interfaces/interfaces";
 import { askLayout } from "../lib/anthropic";
 import { parseCollectionLayout, tidyCollectionLayout } from "../lib/collectionLayout";
-import { sheetExcerpt, type Sheet } from "../lib/sheet";
+import { MAX_AI_SHEETS, sheetExcerpt, type Sheet } from "../lib/sheet";
 
 // The AI reads where a first / last mile haulier's tariff file keeps each part - the price tables
 // (weight rows × zone columns, one per country), how a zone is found (the distance between the two
 // ends from the tariff's own postcode → region and region → km lists, or the customer's postcode
 // area), how volume counts as weight, the surcharges and terms - from every sheet, hidden ones and
 // a calculator's formulas included. It never copies prices: the code reads every figure.
-
-// The most sheets shown to the AI; a calculator workbook has around ten.
-const MAX_SHEETS = 15;
 
 const PROMPT = `You read first / last mile hauliers' tariffs: Excel price lists for collecting and delivering LCL and air consignments (parcels, pallets) between a freight forwarder's hub and its customers. You describe where the file keeps each part, so a program can read every figure exactly. You never copy prices.
 Call record_layout once. The model every tariff is read into:
@@ -120,7 +117,7 @@ const LAYOUT_TOOL: Anthropic.Tool = {
 
 /** The text the AI is given: each sheet's excerpt with its formulas, and the haulier's previous layout when there is one. */
 function collectionRequestText(sheets: Sheet[], previous: CollectionLayout | null): string {
-  const parts = sheets.slice(0, MAX_SHEETS).map((sheet) => sheetExcerpt(sheet, { formulas: true }));
+  const parts = sheets.slice(0, MAX_AI_SHEETS).map((sheet) => sheetExcerpt(sheet, { formulas: true }));
   if (previous) parts.push(`The haulier's previous tariff was read with this layout:\n${JSON.stringify(previous)}`);
   return parts.join("\n\n");
 }
@@ -132,7 +129,8 @@ export async function readCollectionLayout(sheets: Sheet[], previous: Collection
     system: PROMPT,
     tool: LAYOUT_TOOL,
     text: collectionRequestText(sheets, previous),
-    maxTokens: 6000,
+    // As for ocean: a tariff can name up to 200 surcharges.
+    maxTokens: 16000,
     parse: (input) => parseCollectionLayout(tidyCollectionLayout(input)),
   });
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Checkbox, Input, InputNumber, Select, Tooltip } from "antd";
+import { Button, Checkbox, Input, Select, Tooltip } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import type { OceanLayout } from "@/hooks/useOceanTariffs";
@@ -12,17 +12,20 @@ import {
   CHARGE_OPTIONS,
   CONDITION_OPTIONS,
   EQUIPMENT_KIND_OPTIONS,
+  MAX_SURCHARGES,
+  MAX_TABLES,
   codesText,
   newPriceColumn,
   newSurcharge,
   newTable,
-  parseCountries,
+  parseCodes,
   parsePortCodes,
-  parsePorts,
   portCodesText,
   withoutTable,
 } from "../../_lib/oceanLayoutForm";
 import { OCEAN_EQUIPMENT } from "../../_lib/oceanTariffs";
+import { SheetRowInput } from "../../_components/SheetRowInput";
+import { TariffLinksField } from "../../_components/TariffLinksField";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 
 type Table = interfaces.OceanTable;
@@ -56,7 +59,7 @@ export const OceanVersionLayoutForm = ({ form, onChange, preview, disabled }: Oc
     <div className="flex flex-col gap-4">
       <SubTitle>Tariff</SubTitle>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr] gap-3">
-        <Field label="Name">
+        <Field label="Name the AI suggests" hint="A new tariff is named so; rename a tariff on its shipping line's page.">
           <Input aria-label="Name" value={form.name} maxLength={200} disabled={disabled} onChange={(e) => set("name", e.target.value)} />
         </Field>
         <DayField label="Valid from" value={form.validFrom} disabled={disabled} onChange={(v) => set("validFrom", v)} />
@@ -78,13 +81,13 @@ export const OceanVersionLayoutForm = ({ form, onChange, preview, disabled }: Oc
                 <Select aria-label={`${name} sheet`} value={t.sheet} disabled={disabled} options={sheetOptions} onChange={(v: string) => setTable(i, { sheet: v })} />
               </Field>
               <Field label="Headings row">
-                <InputNumber aria-label={`${name} headings row`} min={1} precision={0} value={t.headerRow} disabled={disabled} onChange={(v) => v != null && setTable(i, { headerRow: v })} className="!w-full" />
+                <SheetRowInput label={`${name} headings row`} value={t.headerRow} disabled={disabled} onChange={(v) => v != null && setTable(i, { headerRow: v })} />
               </Field>
               <Field label="First rate row">
-                <InputNumber aria-label={`${name} first rate row`} min={1} precision={0} value={t.firstDataRow} disabled={disabled} onChange={(v) => v != null && setTable(i, { firstDataRow: v })} className="!w-full" />
+                <SheetRowInput label={`${name} first rate row`} value={t.firstDataRow} disabled={disabled} onChange={(v) => v != null && setTable(i, { firstDataRow: v })} />
               </Field>
               <Field label="Last rate row">
-                <InputNumber aria-label={`${name} last rate row`} min={1} precision={0} placeholder="to the end" value={t.lastDataRow} disabled={disabled} onChange={(v) => setTable(i, { lastDataRow: v ?? null })} className="!w-full" />
+                <SheetRowInput label={`${name} last rate row`} value={t.lastDataRow} placeholder="to the end" disabled={disabled} onChange={(v) => setTable(i, { lastDataRow: v })} />
               </Field>
               <Tooltip title="Remove this table">
                 <Button type="text" size="small" icon={<DeleteOutlined />} aria-label={`Remove ${name.toLowerCase()}`} disabled={disabled || form.tables.length === 1} onClick={() => onChange(withoutTable(form, i))} />
@@ -99,7 +102,8 @@ export const OceanVersionLayoutForm = ({ form, onChange, preview, disabled }: Oc
                   options={optional}
                   showSearch
                   optionFilterProp="label"
-                  onChange={(v: string) => setTable(i, { pol: v || null, polFixed: v ? null : (t.polFixed ?? "") })}
+                  // What was typed stays for a change of mind; it is not sent while a column is chosen (cleanOceanLayout).
+                  onChange={(v: string) => setTable(i, v ? { pol: v } : { pol: null, polFixed: t.polFixed ?? "" })}
                 />
               </Field>
               {!t.pol && (
@@ -121,7 +125,7 @@ export const OceanVersionLayoutForm = ({ form, onChange, preview, disabled }: Oc
                   options={optional}
                   showSearch
                   optionFilterProp="label"
-                  onChange={(v: string) => setTable(i, { currency: v || null, currencyFixed: v ? null : (t.currencyFixed ?? "USD") })}
+                  onChange={(v: string) => setTable(i, v ? { currency: v } : { currency: null, currencyFixed: t.currencyFixed ?? "USD" })}
                 />
               </Field>
               {!t.currency && (
@@ -133,13 +137,13 @@ export const OceanVersionLayoutForm = ({ form, onChange, preview, disabled }: Oc
                 <Select aria-label={`${name} note column`} value={t.note ?? NONE} disabled={disabled} options={optional} showSearch optionFilterProp="label" onChange={(v: string) => setTable(i, { note: v || null })} />
               </Field>
               <Field label="Port of Discharge countries" hint="To tell ports of one name apart, e.g. CN, HK; empty for any">
-                <TypedList value={t.podCountries} format={codesText} parse={parseCountries} onChange={(podCountries) => setTable(i, { podCountries })} label={`${name} Port of Discharge countries`} placeholder="CN, HK" disabled={disabled} />
+                <TypedList value={t.podCountries} format={codesText} parse={parseCodes} onChange={(podCountries) => setTable(i, { podCountries })} label={`${name} Port of Discharge countries`} placeholder="CN, HK" disabled={disabled} />
               </Field>
             </div>
             <div className="flex flex-col gap-2">
               <div className={LABEL_TEXT}>Price columns</div>
               {t.prices.map((p, k) => (
-                <div key={k} className="grid grid-cols-[1.4fr_120px_1fr_32px] gap-2 items-center">
+                <div key={k} className="grid grid-cols-[minmax(0,1fr)_110px_32px] sm:grid-cols-[minmax(0,1.4fr)_120px_minmax(0,1fr)_32px] gap-2 items-center">
                   <Select
                     aria-label={`${name} price ${k + 1} column`}
                     size="small"
@@ -159,7 +163,7 @@ export const OceanVersionLayoutForm = ({ form, onChange, preview, disabled }: Oc
                     options={EQUIPMENT_OPTIONS}
                     onChange={(v: interfaces.OceanEquipment) => setPrice(i, k, { equipment: v })}
                   />
-                  <Input aria-label={`${name} price ${k + 1} heading`} size="small" placeholder="Heading, e.g. 40' HQ" value={p.label} maxLength={100} disabled={disabled} onChange={(e) => setPrice(i, k, { label: e.target.value })} />
+                  <Input className="order-last col-span-full sm:order-none sm:col-span-1" aria-label={`${name} price ${k + 1} heading`} size="small" placeholder="Heading, e.g. 40' HQ" value={p.label} maxLength={100} disabled={disabled} onChange={(e) => setPrice(i, k, { label: e.target.value })} />
                   <Button
                     type="text"
                     size="small"
@@ -180,7 +184,7 @@ export const OceanVersionLayoutForm = ({ form, onChange, preview, disabled }: Oc
         );
       })}
       <div>
-        <Button size="small" icon={<PlusOutlined />} disabled={disabled} onClick={() => set("tables", [...form.tables, newTable(form, sheetNames[0] ?? "")])}>
+        <Button size="small" icon={<PlusOutlined />} disabled={disabled || form.tables.length >= MAX_TABLES} onClick={() => set("tables", [...form.tables, newTable(form, sheetNames[0] ?? "")])}>
           Add rate table
         </Button>
       </div>
@@ -204,7 +208,7 @@ export const OceanVersionLayoutForm = ({ form, onChange, preview, disabled }: Oc
                   <Input aria-label={`${name} name`} size="small" placeholder="Emergency Bunker Surcharge" value={s.name} maxLength={200} disabled={disabled} onChange={(e) => setSurcharge(i, { name: e.target.value })} />
                 </Field>
                 <Field label="Amount">
-                  <DecimalInput aria-label={`${name} amount`} size="small" min={0} value={s.amount} disabled={disabled} onChange={(v) => setSurcharge(i, { amount: v ?? 0 })} className="!w-full" />
+                  <DecimalInput aria-label={`${name} amount`} size="small" min={0} placeholder="0" value={Number.isNaN(s.amount) ? null : s.amount} disabled={disabled} onChange={(v) => setSurcharge(i, { amount: v ?? Number.NaN })} className="!w-full" />
                 </Field>
                 <Field label="Currency">
                   <Input aria-label={`${name} currency`} size="small" value={s.currency} maxLength={3} disabled={disabled} onChange={(e) => setSurcharge(i, { currency: e.target.value.toUpperCase() })} />
@@ -236,27 +240,29 @@ export const OceanVersionLayoutForm = ({ form, onChange, preview, disabled }: Oc
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <Field label="Only for Port of Discharge countries">
-                  <TypedList value={s.countries} format={codesText} parse={parseCountries} onChange={(countries) => setSurcharge(i, { countries })} label={`${name} countries`} placeholder="any" size="small" disabled={disabled} />
+                  <TypedList value={s.countries} format={codesText} parse={parseCodes} onChange={(countries) => setSurcharge(i, { countries })} label={`${name} countries`} placeholder="any" size="small" disabled={disabled} />
                 </Field>
                 <Field label="Except Port of Discharge countries">
-                  <TypedList value={s.exceptCountries} format={codesText} parse={parseCountries} onChange={(exceptCountries) => setSurcharge(i, { exceptCountries })} label={`${name} except countries`} placeholder="none" size="small" disabled={disabled} />
+                  <TypedList value={s.exceptCountries} format={codesText} parse={parseCodes} onChange={(exceptCountries) => setSurcharge(i, { exceptCountries })} label={`${name} except countries`} placeholder="none" size="small" disabled={disabled} />
                 </Field>
                 <Field label="Only for Ports of Discharge" hint="UN/LOCODEs, e.g. NGAPP, NGLOS">
-                  <TypedList value={s.ports} format={codesText} parse={parsePorts} onChange={(ports) => setSurcharge(i, { ports })} label={`${name} Ports of Discharge`} placeholder="any" size="small" disabled={disabled} />
+                  <TypedList value={s.ports} format={codesText} parse={parseCodes} onChange={(ports) => setSurcharge(i, { ports })} label={`${name} Ports of Discharge`} placeholder="any" size="small" disabled={disabled} />
                 </Field>
                 <Field label="Except Ports of Discharge">
-                  <TypedList value={s.exceptPorts} format={codesText} parse={parsePorts} onChange={(exceptPorts) => setSurcharge(i, { exceptPorts })} label={`${name} except Ports of Discharge`} placeholder="none" size="small" disabled={disabled} />
+                  <TypedList value={s.exceptPorts} format={codesText} parse={parseCodes} onChange={(exceptPorts) => setSurcharge(i, { exceptPorts })} label={`${name} except Ports of Discharge`} placeholder="none" size="small" disabled={disabled} />
                 </Field>
               </div>
             </div>
           );
         })}
         <div>
-          <Button size="small" icon={<PlusOutlined />} disabled={disabled} onClick={() => set("surcharges", [...form.surcharges, newSurcharge()])}>
+          <Button size="small" icon={<PlusOutlined />} disabled={disabled || form.surcharges.length >= MAX_SURCHARGES} onClick={() => set("surcharges", [...form.surcharges, newSurcharge()])}>
             Add surcharge
           </Button>
         </div>
       </div>
+
+      <TariffLinksField value={form.links} onChange={(links) => set("links", links)} disabled={disabled} />
 
       <ConditionsField value={form.conditions} onChange={(v) => set("conditions", v)} hint="One per line: what the rates include and the tariff's terms." disabled={disabled} />
     </div>

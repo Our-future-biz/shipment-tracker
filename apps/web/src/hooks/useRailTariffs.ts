@@ -3,7 +3,7 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
-import { useSupplierTariffCache, useSupplierTariffOffers, type VersionDatesChange } from "./useSupplierTariffs";
+import { useSupplierTariffCache, useSupplierTariffOffers, type SeenVersion, type VersionDatesChange } from "./useSupplierTariffs";
 
 // Rail operators' tariffs (Tariffs → Rail Operators): the operators, their tariffs and versions,
 // one version's layout, findings and rows, and the manager's actions on a draft.
@@ -75,16 +75,17 @@ export const fetchRailTariffSource = (id: string) => api.tariffs.railTariffSourc
 
 // The manager's actions. Each one refreshes every rail tariff query (useSupplierTariffCache).
 export const useRailTariffActions = () => {
-  const { refresh, keep } = useSupplierTariffCache<RailTariffVersionDetail>(railTariffKeys.all, railTariffKeys.version);
+  const { refresh, keep, refused, shownAt, discarded } = useSupplierTariffCache<RailTariffVersionDetail>(railTariffKeys.all, railTariffKeys.version);
 
   const upload = useMutation({ mutationFn: (req: RailTariffUpload) => api.tariffs.railTariffUpload(req).then((r) => keep(r.version)) });
   const relayout = useMutation({
-    mutationFn: ({ id, layout }: { id: string; layout: RailLayout }) => api.tariffs.railTariffLayout(id, { layout }).then((r) => keep(r.version)),
+    mutationFn: ({ id, layout }: { id: string; layout: RailLayout }) => api.tariffs.railTariffLayout(id, { layout, seenAt: shownAt(id) }).then((r) => keep(r.version)),
+    onError: refused,
   });
-  const approve = useMutation({ mutationFn: (id: string) => api.tariffs.railTariffApprove(id).then((r) => keep(r.version)) });
-  const setDates = useMutation({ mutationFn: ({ id, ...dates }: VersionDatesChange) => api.tariffs.railTariffDates(id, dates).then((r) => keep(r.version)) });
-  const discard = useMutation({ mutationFn: (id: string) => api.tariffs.railTariffDiscard(id), onSuccess: refresh });
-  const update = useMutation({ mutationFn: ({ id, ...fields }: RailTariffUpdate) => api.tariffs.railTariffUpdate(id, fields), onSuccess: refresh });
+  const approve = useMutation({ mutationFn: ({ id, seenAt }: SeenVersion) => api.tariffs.railTariffApprove(id, { seenAt }).then((r) => keep(r.version)), onError: refused });
+  const setDates = useMutation({ mutationFn: ({ id, ...dates }: VersionDatesChange) => api.tariffs.railTariffDates(id, dates).then((r) => keep(r.version)), onError: refused });
+  const discard = useMutation({ mutationFn: ({ id, seenAt }: SeenVersion) => api.tariffs.railTariffDiscard(id, { seenAt }), onSuccess: discarded, onError: refused });
+  const update = useMutation({ mutationFn: ({ id, ...fields }: RailTariffUpdate) => api.tariffs.railTariffUpdate(id, fields), onSuccess: refresh, onError: refused });
 
   return {
     upload: upload.mutateAsync,

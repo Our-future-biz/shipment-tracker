@@ -87,6 +87,104 @@ describe("readSheets", () => {
     await expect(readSheets(Buffer.from("not a zip at all"), "tariff.xlsx")).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining(".xlsx") });
   });
 
+  it("says a password-protected workbook is one", async () => {
+    const locked = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0]), Buffer.alloc(100), Buffer.from("EncryptedPackage", "utf16le")]);
+    await expect(readSheets(locked, "tariff.xlsx")).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("password") });
+  });
+
+  it("gives a figure merged across columns to each of them, a title only to the first", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Prices");
+    ws.addRow(["Ocean freight 2026"]);
+    ws.mergeCells("A1:C1");
+    ws.addRow(["Shanghai", 735]);
+    ws.getCell("B2").numFmt = "[$CHF] #,##0";
+    ws.mergeCells("B2:C2");
+    const [sheet] = await readSheets(Buffer.from(await wb.xlsx.writeBuffer()), "tariff.xlsx");
+    expect(sheet!.rows.get(1)).toEqual({ A: "Ocean freight 2026" });
+    expect(sheet!.rows.get(2)).toEqual({ A: "Shanghai", B: 735, C: 735 });
+    expect(sheet!.currencies?.get(2)).toEqual({ B: "CHF", C: "CHF" });
+  });
+
+  it("keeps a number merged across a title row in its first cell, also over two rows", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Prices");
+    ws.getCell("A1").value = 2027;
+    ws.mergeCells("A1:E2");
+    ws.addRow([5, 182]);
+    ws.mergeCells("B3:C3");
+    const [sheet] = await readSheets(Buffer.from(await wb.xlsx.writeBuffer()), "tariff.xlsx");
+    expect([1, 2, 3].map((r) => sheet!.rows.get(r))).toEqual([{ A: 2027 }, { A: 2027 }, { A: 5, B: 182, C: 182 }]);
+  });
+
+  it("reads a formula's 0, marks crossed-out and commented cells, and shows figures as Excel does", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Prices");
+    ws.getCell("A1").value = { formula: "B1-B1", result: 0 };
+    ws.getCell("B1").value = { formula: "C1*1.1", result: 880.0000000000001 };
+    ws.getCell("C1").value = 1000;
+    ws.getCell("C1").numFmt = '#,##0 "Kč"';
+    ws.getCell("D1").value = 0.12;
+    ws.getCell("D1").numFmt = "0.0%";
+    ws.getCell("E1").value = 850;
+    ws.getCell("E1").font = { strike: true };
+    ws.getCell("F1").value = 900;
+    ws.getCell("F1").note = "Only in January";
+    ws.getCell("G1").value = { richText: [{ text: "1000", font: { strike: true } }, { text: " 900" }] };
+    const [sheet] = await readSheets(Buffer.from(await wb.xlsx.writeBuffer()), "tariff.xlsx");
+    expect(sheet!.rows.get(1)).toMatchObject({ A: 0, G: " 900" });
+    expect([...sheet!.crossedOut!.get(1)!]).toEqual(["E", "G"]);
+    expect([...sheet!.commented!.get(1)!]).toEqual(["F"]);
+    expect(sheetPreview(sheet!).rows[0]!.cells).toMatchObject({ A: "0", B: "880", C: "1000 CZK", D: "12%", E: "850" });
+    expect(sheetExcerpt(sheet!)).toContain("C=1000 [CZK] | D=12%");
+  });
+
+  it("says when the rows are only on a hidden sheet", async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet("Front");
+    wb.addWorksheet("Prices", { state: "hidden" }).addRow(["Brno", 781]);
+    const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+    await expect(readSheets(buffer, "tariff.xlsx")).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining('hidden sheet ("Prices")') });
+    expect(await readSheets(buffer, "tariff.xlsx", { hidden: true })).toHaveLength(1);
+  });
+
+  it("takes a CSV's separator from the table, not from a title above it", async () => {
+    const [semi] = await readSheets(Buffer.from("Hamburg, Bremerhaven, Koper, all in, 2026\nPlace;20';40'\nBrno;781,5;1133\nZlin;800;1200,5\n"), "rail.csv");
+    expect(semi!.rows.get(3)).toEqual({ A: "Brno", B: "781,5", C: "1133" });
+    const [comma] = await readSheets(Buffer.from("Place,20,40,Note\nBrno,781,1133,a;b\nZlin,800,1200,c;d\n"), "rail.csv");
+    expect(comma!.rows.get(2)).toEqual({ A: "Brno", B: "781", C: "1133", D: "a;b" });
+    const [decimals] = await readSheets(Buffer.from("1,5;2,5\n3,5;4,5\n"), "rail.csv");
+    expect(decimals!.rows.get(1)).toEqual({ A: "1,5", B: "2,5" });
+  });
+
+  it("takes a quote inside a CSV cell for the character it is", async () => {
+    const [sheet] = await readSheets(Buffer.from('Brno;závora 40" vlevo;781\nZlin;;800\n"Praha ""CFS""" ;"a\nb";900\n"40" box;x;950\n'), "rail.csv");
+    expect(sheet!.rows.get(1)).toEqual({ A: "Brno", B: 'závora 40" vlevo', C: "781" });
+    expect(sheet!.rows.get(2)).toEqual({ A: "Zlin", C: "800" });
+    expect(sheet!.rows.get(3)).toEqual({ A: 'Praha "CFS"', B: "a\nb", C: "900" });
+    expect(sheet!.rows.get(4)).toEqual({ A: '"40" box', B: "x", C: "950" });
+  });
+
+  it("reads a CSV in UTF-16, and a workbook renamed to .csv", async () => {
+    const text = "Místo\tCena\nÚstí\t559\n";
+    const le = Buffer.from(`\ufeff${text}`, "utf16le");
+    for (const buffer of [le, Buffer.from(text, "utf16le"), Buffer.from(le).swap16()]) {
+      expect((await readSheets(buffer, "rail.csv"))[0]!.rows.get(2)).toEqual({ A: "Ústí", B: "559" });
+    }
+    expect((await readSheets(await workbookBuffer(), "tariff.csv"))[0]!.name).toBe("26Road");
+    await expect(readSheets(Buffer.from([0x61, 0x3b, 0x62, 0x0a, 0x61, 0x3b, 0x62, 0]), "rail.csv")).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("tells a Mac's CSV from a Windows one", async () => {
+    // "Žďár;5", "Plzeň;6" and "Ústí;7" in Mac OS Central European, lines ending as on a Mac.
+    const mac = Buffer.from([0xeb, 0x93, 0x87, 0x72, 0x3b, 0x35, 0x0d, 0x50, 0x6c, 0x7a, 0x65, 0xcb, 0x3b, 0x36, 0x0d, 0xf2, 0x73, 0x74, 0x92, 0x3b, 0x37]);
+    expect([...(await readSheets(mac, "rail.csv"))[0]!.rows.values()].map((r) => r.A)).toEqual(["Žďár", "Plzeň", "Ústí"]);
+    // "Brno;781 €" and "Žďár – Město;5" in Windows-1250.
+    const windows = Buffer.from([0x42, 0x72, 0x6e, 0x6f, 0x3b, 0x37, 0x38, 0x31, 0x20, 0x80, 0x0d, 0x0a, 0x8e, 0xef, 0xe1, 0x72, 0x20, 0x96, 0x20, 0x4d, 0xec, 0x73, 0x74, 0x6f, 0x3b, 0x35]);
+    const [sheet] = await readSheets(windows, "rail.csv");
+    expect([sheet!.rows.get(1)!.B, sheet!.rows.get(2)!.A]).toEqual(["781 €", "Žďár – Město"]);
+  });
+
   it("refuses a workbook whose zip directory declares far more than a tariff unpacks to, before unpacking it", async () => {
     const buffer = await workbookBuffer();
     const limits = { maxEntries: 5000, maxBytes: MAX_UNPACKED_BYTES };

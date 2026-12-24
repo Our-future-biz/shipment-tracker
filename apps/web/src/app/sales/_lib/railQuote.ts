@@ -2,8 +2,10 @@ import type { controllers, interfaces } from "@/lib/api/client";
 import { containerType } from "@/lib/cargo";
 import { formatPostcode } from "@/lib/postcode";
 import { TARIFF_PORTS, portsText } from "@/app/tariffs/_lib/railTariffs";
-import { ADDRESS_POSTCODE, containerFreightLines, hasTariffRef, isChargeLine, offerBoxes, pricedCargoLines, tariffRefVersionId, TRADE_DIRECTION_FIRST, tradeDirectionOf, withTariffLines, withTariffValidity, type OfferBoxes, type TariffPick } from "./tariffQuote";
-import type { CostLine, SalesQuoteData } from "./types";
+import { addressCountry, addressPostcodeDigits, placeCountry, placeTown } from "./tariffAddress";
+import { inputNumber, linesInQuoteCurrency, pickedBoxes, pickedLine } from "./tariffPick";
+import { containerFreightLines, hasTariffRef, isChargeLine, pricedCargoLines, tariffRefVersionId, TRADE_DIRECTION_FIRST, tradeDirectionOf, withTariffLines, withTariffValidity, type OfferBoxes, type TariffPick, type ToQuoteCurrency } from "./tariffQuote";
+import type { CostLine, PricedInputs, SalesQuoteData } from "./types";
 
 // Pure helpers of rail tariffs on a quote (Pricing → "Tariffs available" on an inland container
 // haulage line): the route the tariffs are asked for, as the quote gives it and the user corrects
@@ -43,10 +45,6 @@ export interface RailRoute {
 }
 
 const LOCODE = /\(([A-Z]{2})([A-Z0-9]{3})\)\s*$/;
-// The code a place of Origin / Destination is written with (lib/places.ts): a UN/LOCODE, an ocean
-// terminal's (its port's UN/LOCODE and the SMDG code) or an inland terminal's ("DE-IT116"), all
-// starting with the country.
-const PLACE_CODE = /\s*\(([A-Z]{2})(?:[A-Z0-9]{3}(?:[A-Z0-9]{2,6})?|-(?:DP|IT|RR)[0-9]{1,4})\)\s*$/;
 
 // "Hamburg (DEHAM)" → "DEHAM", if it is one of the ports tariffs are for.
 function tariffPortOf(value: string | undefined): interfaces.TariffPortCode | null {
@@ -58,22 +56,23 @@ function tariffPortOf(value: string | undefined): interfaces.TariffPortCode | nu
 /**
  * The route as the quote gives it. An import runs from the port of discharge to the delivery
  * address, an export from the pickup address to the port of loading. The inland place is the
- * postcode in that address, else the town of Destination (import) or Origin (export); the
- * country is that town's. The day the prices are valid on is today (another can be picked in the
- * drawer). The containers are those
- * of Cargo details, with their cargo weight per box.
+ * postcode in that address, else the town of Destination (import) or Origin (export). Its country
+ * is the one written in the address, else that town's, else the one the postcode is of: Slovak
+ * postcodes start with 0, 8 or 9, Czech ones never do. The day the prices are valid on is today
+ * (another can be picked in the drawer). The containers are those of Cargo details, with their
+ * cargo weight per box.
  */
 export function railRouteOf(data: SalesQuoteData, today: string): RailRoute {
   const direction: interfaces.RailDirection = data.direction === "Export" ? "export" : "import";
   const address = (direction === "import" ? data.delivery : data.pickup) ?? "";
   const town = (direction === "import" ? data.destination : data.origin) ?? "";
-  const postcode = ADDRESS_POSTCODE.exec(address);
-  const country = PLACE_CODE.exec(town)?.[1] ?? "CZ";
+  const postcode = addressPostcodeDigits(address);
+  const country = addressCountry(address) ?? placeCountry(town) ?? (/^[089]/.test(postcode ?? "") ? "SK" : "CZ");
   return {
     port: tariffPortOf(direction === "import" ? data.pod : data.pol),
     direction,
     directionChosen: tradeDirectionOf(data) !== null,
-    place: postcode ? formatPostcode(`${postcode[1]}${postcode[2]}`, country) : town.replace(PLACE_CODE, "").trim(),
+    place: postcode ? formatPostcode(postcode, country) : placeTown(town),
     country,
     date: today,
     containers: railContainersOf(data),
@@ -97,6 +96,7 @@ export function railRouteProblem(route: RailRoute): string | null {
   if (!route.containers.length) return "Add the containers in Cargo details first";
   if (!route.port) return `Choose the ${railPortLabel(route.direction)} (tariffs are for ${portsText(TARIFF_PORTS.map((p) => p.code))})`;
   if (!route.place.trim()) return "Type the inland place or its postcode";
+  if (!/^[A-Z]{2}$/.test(route.country)) return "Type the country as its 2-letter code, e.g. CZ";
   return null;
 }
 
@@ -104,6 +104,21 @@ export function railRouteProblem(route: RailRoute): string | null {
 export function railOffersRequest(route: RailRoute): controllers.RailOffersRequest | null {
   if (railRouteProblem(route) || !route.port) return null;
   return { port: route.port, direction: route.direction, place: route.place.trim(), country: route.country, date: route.date, containers: route.containers };
+}
+
+/**
+ * What a rail tariff is asked for, as the lines priced from it remember it (CostLine.pricedInputs): the
+ * port, the place (a postcode as 5 digits), its country, and the boxes with the cargo in each,
+ * "1x20' DC@9000, 2x40' HC@12000". Twin of the server's.
+ */
+export function inputsOfRailRoute(route: RailRoute): PricedInputs {
+  const place = route.place.trim();
+  return {
+    port: route.port ?? "",
+    place: /^\d{3} ?\d{2}$/.test(place) ? place.replace(" ", "") : place,
+    country: route.country.trim().toUpperCase(),
+    boxes: route.containers.map((c) => `${c.qty}x${c.type}@${inputNumber(c.cargoKg) || "0"}`).sort().join(", "),
+  };
 }
 
 const portName = (code: string) => TARIFF_PORTS.find((p) => p.code === code)?.name ?? code;
@@ -116,14 +131,14 @@ export function railDescription(offer: Pick<RailOffer, "place" | "via">, port: s
 
 /**
  * The buying lines a picked offer makes of the line it was picked on: the operator becomes the
- * supplier, the offer's currency the line's, and every line is tagged with the tariff row and keeps
- * its last valid day (tariffRecheck tariffValidityWarning). One line per container or one per
- * container type (containerFreightLines).
+ * supplier, the offer's currency the line's, and every line is tagged with the tariff row, keeps its
+ * last valid day (tariffRecheck tariffValidityWarning) and remembers what the tariff was asked for
+ * (inputsOfRailRoute). One line per container or one per container type (containerFreightLines).
  */
-function railOfferLines(line: CostLine, offer: RailOffer, port: string, direction: interfaces.RailDirection, quote: SalesQuoteData, { boxes }: OfferBoxes): CostLine[] {
+function railOfferLines(line: CostLine, offer: RailOffer, route: RailRoute, quote: SalesQuoteData, { boxes }: OfferBoxes): CostLine[] {
   const base: CostLine = withTariffValidity(
     {
-      ...line,
+      ...pickedLine(line, inputsOfRailRoute(route), route.date),
       supplier: offer.supplierName,
       supplierCustomerId: offer.supplierCustomerId,
       currency: offer.currency,
@@ -131,18 +146,22 @@ function railOfferLines(line: CostLine, offer: RailOffer, port: string, directio
     },
     offer.validTo,
   );
-  return containerFreightLines(base, railDescription(offer, port, direction), boxes, quote);
+  return containerFreightLines(base, railDescription(offer, route.port ?? "", route.direction), boxes, quote);
 }
 
 /**
  * The buying lines with an offer put on line `index`: its lines take that line's place, and lines
  * the earlier pick on it made (tariffQuote pickLinesOf) go, so picking again replaces them and no line
- * another pick priced from the same tariff row. `whole`: the offer is for all of the quote's containers
- * (an approved new rate), so every line of the old tariff row goes. `cargoLines`: the places of the
- * container lines the offer was asked for (RailRoute), all of them when absent.
+ * another pick priced from the same tariff row. `route`: what the offer was asked for, with the
+ * container lines it is for. `whole`: the offer is for all of the quote's containers (an approved new
+ * rate), so every line of the old tariff row goes.
  */
-export function withRailOffer(lines: CostLine[], index: number, offer: RailOffer, port: string, direction: interfaces.RailDirection, quote: SalesQuoteData, options: { whole?: boolean; cargoLines?: number[] } = {}): TariffPick {
-  const priced = offerBoxes(quote, offer.lines, options.cargoLines ?? pricedCargoLines(quote));
-  const pick = withTariffLines(lines, index, RAIL_REF_PREFIX, (picked) => railOfferLines(picked, offer, port, direction, quote, priced), { whole: options.whole });
+export function withRailOffer(lines: CostLine[], index: number, offer: RailOffer, route: RailRoute, quote: SalesQuoteData, options: { whole?: boolean } = {}): TariffPick {
+  const priced = pickedBoxes(quote, offer.lines, route.cargoLines ?? pricedCargoLines(quote));
+  const pick = withTariffLines(lines, index, RAIL_REF_PREFIX, (picked) => railOfferLines(picked, offer, route, quote, priced), { whole: options.whole });
   return priced.containers ? { ...pick, containers: priced.containers } : pick;
 }
+
+/** An offer's total in the quote's currency, as its buying lines add up to; null when there is no rate. */
+export const railInQuoteCurrency = (offer: Pick<RailOffer, "lines" | "currency">, quoteCurrency: string, toQuoteCurrency: ToQuoteCurrency): number | null =>
+  linesInQuoteCurrency(offer.lines.map((l) => ({ ...l, currency: offer.currency })), [], quoteCurrency, toQuoteCurrency);

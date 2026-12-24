@@ -4,12 +4,22 @@ import { useState, type ReactNode } from "react";
 import { Select } from "antd";
 import { useDebounced } from "@/hooks/useDebounced";
 import { useSalesQuoteList } from "@/hooks/useSalesQuoteList";
-import type { SalesQuote } from "../_lib/salesQuote";
+import { isSalesQuoteRef, plainQuoteRef, type SalesQuote } from "../_lib/salesQuote";
 import { routeEnds } from "../_lib/printQuote";
 import { QuoteRoute } from "./QuoteRoute";
 
 // How many quotes the picker lists at a time: the newest ones that match what was typed.
 const PICKER_LIMIT = 20;
+// And for a whole reference typed: its copies carry it too (QCZ…001-2, -3, …) and are newer, so more is
+// asked for and the quote of that very reference stands first (exactFirst).
+const REFERENCE_LIMIT = 200;
+
+/** The quotes found, with the one whose reference was typed whole first - with or without the letters of its Freight Mode. */
+export function exactFirst<T extends { quoteNumber: string }>(quotes: readonly T[], typed: string): T[] {
+  const wanted = plainQuoteRef(typed.toUpperCase());
+  const exact = quotes.filter((q) => plainQuoteRef(q.quoteNumber) === wanted);
+  return exact.length ? [...exact, ...quotes.filter((q) => !exact.includes(q))] : [...quotes];
+}
 
 /** The quote a picker shows as picked. One picked earlier is known by its reference alone - what a task or another record keeps of it. */
 export type PickedQuote = Pick<SalesQuote, "quoteNumber"> & Partial<Pick<SalesQuote, "data">>;
@@ -68,8 +78,8 @@ export function QuotePicker({
   const [typed, setTyped] = useState("");
   // The request waits until typing pauses: every search reads through the company's quotes.
   const search = useDebounced(typed, 300).trim();
-  const { quotes, total, isLoading, isError } = useSalesQuoteList({ search: search || undefined, limit: PICKER_LIMIT, statuses, customerId });
-  const found = quotes.filter((quote) => quote.quoteNumber !== exclude);
+  const { quotes, total, isLoading, isError } = useSalesQuoteList({ search: search || undefined, limit: isSalesQuoteRef(search.toUpperCase()) ? REFERENCE_LIMIT : PICKER_LIMIT, statuses, customerId });
+  const found = exactFirst(quotes, search).filter((quote) => quote.quoteNumber !== exclude);
   // While a search is typed or on its way, the rows of the one before are not offered as its answer
   // (SH30-0519), as in the shipments' picker.
   const searching = isLoading || typed.trim() !== search;

@@ -1,10 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Checkbox, DatePicker, Switch } from "antd";
+import { Checkbox, Switch } from "antd";
 import { Table } from "@/components/Table";
 import type { ColumnsType } from "antd/es/table";
-import dayjs from "dayjs";
 import { GeoSelect } from "@/components/GeoSelect";
 import { useDebounced } from "@/hooks/useDebounced";
 import { useOceanOffers } from "@/hooks/useOceanTariffs";
@@ -14,7 +13,8 @@ import { equipmentLabel, oceanVersionHref } from "@/app/tariffs/_lib/oceanTariff
 import { offerPorts, oceanAllIn, oceanOffersRequest, oceanRouteOf, oceanRouteProblem, type OceanOffer, type OceanRoute } from "../../../_lib/oceanQuote";
 import { rankOffers, viaTerminals, type ToQuoteCurrency } from "../../../_lib/tariffQuote";
 import type { SalesQuoteData } from "../../../_lib/types";
-import { TariffDirectionField, TariffDrawerField } from "./TariffDrawerField";
+import { OfferPort } from "./OfferPort";
+import { TariffDayField, TariffDirectionField, TariffDrawerField } from "./TariffDrawerField";
 import { TariffOffersDrawer } from "./TariffOffersDrawer";
 import { TariffViaFilter } from "./TariffViaFilter";
 import { pickColumn, rankColumn, tariffColumn } from "./tariffOfferColumns";
@@ -73,7 +73,7 @@ export const OceanTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency
   const narrowed = offers.length < ranked.length;
 
   const columns: ColumnsType<OceanOffer> = [
-    rankColumn(),
+    rankColumn(ranked, allIn),
     tariffColumn(
       "Shipping line / tariff",
       (o) => oceanVersionHref(o.supplierCustomerId, o.versionId),
@@ -92,7 +92,7 @@ export const OceanTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency
         const [from, to] = offerPorts(o, asked);
         return (
           <div>
-            {from} <span className="text-slate-400">{o.polCode}</span> → {to} <span className="text-slate-400">{o.podCode}</span>
+            <OfferPort name={from} code={o.polCode} /> → <OfferPort name={to} code={o.podCode} />
             <div className="text-[12px] text-slate-400">{o.via ? `via ${o.via}` : "direct"}</div>
             {o.note && <div className="text-[12px] text-amber-700">{o.note}</div>}
           </div>
@@ -106,7 +106,7 @@ export const OceanTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency
         <div className="flex flex-col gap-0.5 text-[13px] tabular-nums">
           {o.lines.map((l) => (
             <span key={`${l.type}-${l.equipment}`} className="whitespace-nowrap">
-              {l.qty} × {l.type}: {fmtMoney(l.price, o.currency)} <span className="text-slate-400">({equipmentLabel(l.equipment)})</span>
+              {l.qty} × {l.type}: {fmtMoney(l.price, l.currency)} <span className="text-slate-400">({equipmentLabel(l.equipment)})</span>
             </span>
           ))}
         </div>
@@ -159,23 +159,14 @@ export const OceanTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency
   const form = (
     <>
       <div className="grid grid-cols-2 md:grid-cols-[auto_1fr_1fr_150px] gap-3 items-end">
-        <TariffDirectionField direction={route.direction} exportFirst />
+        <TariffDirectionField direction={route.direction} chosen={route.directionChosen !== false} exportFirst />
         <TariffDrawerField label="Port of Loading">
           <GeoSelect kind="place" seaports className="w-full" placeholder="Port of Loading" value={route.pol} onChange={(v) => set({ pol: v })} />
         </TariffDrawerField>
         <TariffDrawerField label="Port of Discharge">
           <GeoSelect kind="place" seaports className="w-full" placeholder="Port of Discharge" value={route.pod} onChange={(v) => set({ pod: v })} />
         </TariffDrawerField>
-        <TariffDrawerField label="Rates valid on">
-          <DatePicker
-            aria-label="Rates valid on"
-            allowClear={false}
-            format="DD.MM.YYYY"
-            value={dayjs(route.date)}
-            onChange={(d) => d && set({ date: d.format("YYYY-MM-DD") })}
-            className="!w-full"
-          />
-        </TariffDrawerField>
+        <TariffDayField label="Rates valid on" date={route.date} onChange={(date) => set({ date })} />
       </div>
       <label className="flex items-center gap-2 text-[13px] text-slate-700 cursor-pointer w-fit">
         <Switch size="small" checked={route.comparePols} onChange={(comparePols) => set({ comparePols })} />

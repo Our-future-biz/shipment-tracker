@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fclBlocks, fclChanges, fclLines, fclOfferGroups, fclProfitBlock, isInAllIn, openingPatch, priceFclBlock, usesFclPricing, withContainerTypes, withFclPricing } from "./fclPricing";
+import { fclBlocks, fclChanges, fclLines, fclOfferGroups, fclProfitBlock, inFclLayout, isInAllIn, openingPatch, priceFclBlock, usesFclPricing, withContainerTypes, withFclPricing } from "./fclPricing";
 import { basisUnits, computeTotals, convertLine } from "./salesQuote";
 import type { CostLine, SalesQuoteData } from "./types";
 
@@ -54,6 +54,17 @@ const quote = (over: Partial<SalesQuoteData> = {}): SalesQuoteData => ({
 
 const block = (data: SalesQuoteData, key: string) => fclBlocks(data).find((b) => b.key === key)!;
 const profits = (data: SalesQuoteData, key: string) => priceFclBlock(data, SHEET, block(data, key)).charges.map((c) => c.profit);
+
+describe("inFclLayout (164)", () => {
+  it("ends with a line in a currency without a rate, the tariff just picked included", () => {
+    const blank: CostLine = { type: "Inland container haulage", chargeCode: "inland_haulage", description: "", currency: "EUR", amount: 0 };
+    const picked = (currency: string) => [perCtr("inland_haulage", "40' HC", 60000, 1, { currency }), perCtr("inland_haulage", "20' DC", 50000, 2, { currency })];
+    expect(inFclLayout(quote({ buyingLines: [blank] }), SHEET)).toBe(true);
+    expect(inFclLayout(quote({ buyingLines: picked("RSD") }), SHEET)).toBe(false);
+    expect(inFclLayout(quote({ buyingLines: picked("EUR") }), SHEET)).toBe(true);
+    expect(inFclLayout(quote({ serviceType: "Sea LCL" }), SHEET)).toBe(false);
+  });
+});
 
 // SA30 finding 45: a new Sea FCL draft made through the API was saved by being opened.
 describe("openingPatch", () => {
@@ -578,6 +589,9 @@ describe("the rate offer of an FCL-priced quote", () => {
     const lines = [perCtr("inland_haulage", "20' DC", 500, 2, { description: "Rail Praha - 3 × 20' DC" })];
     const data = quote({ buyingLines: lines });
     expect(fclOfferGroups(data, fclLines(data, SHEET)!.sellingLines!, usd)[0]!.rows).toEqual([{ label: "Rail Praha", amount: 1000, each: { amount: 500, count: 2 } }]);
+    // As a pick writes it now, with the size and no count.
+    const sized = quote({ buyingLines: [{ ...lines[0]!, description: "Rail Praha - 20' DC" }] });
+    expect(fclOfferGroups(sized, fclLines(sized, SHEET)!.sellingLines!, usd)[0]!.rows[0]!.label).toBe("Rail Praha");
   });
 
   it("keeps the order of Pricing whatever order the lines come in, and has no empty section", () => {

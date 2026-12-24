@@ -1,28 +1,28 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Checkbox, DatePicker, Input, Select } from "antd";
+import { Checkbox, Input, Select } from "antd";
 import { Table } from "@/components/Table";
 import type { ColumnsType } from "antd/es/table";
-import dayjs from "dayjs";
 import { useDebounced } from "@/hooks/useDebounced";
 import { useRailOffers } from "@/hooks/useRailTariffs";
 import type { interfaces } from "@/lib/api/client";
-import { businessToday } from "@/lib/date";
+import { businessToday, formatDate } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
 import { formatPostcode } from "@/lib/postcode";
 import { TARIFF_PORTS, railVersionHref } from "@/app/tariffs/_lib/railTariffs";
-import { railOffersRequest, railPortLabel, railRouteOf, railRouteProblem, type RailOffer, type RailRoute } from "../../../_lib/railQuote";
-import { offerInQuoteCurrency, rankOffers, viaTerminals, type ToQuoteCurrency } from "../../../_lib/tariffQuote";
+import { railInQuoteCurrency, railOffersRequest, railPortLabel, railRouteOf, railRouteProblem, type RailOffer, type RailRoute } from "../../../_lib/railQuote";
+import { rankOffers, viaTerminals, type ToQuoteCurrency } from "../../../_lib/tariffQuote";
 import type { SalesQuoteData } from "../../../_lib/types";
-import { TariffDirectionField, TariffDrawerField } from "./TariffDrawerField";
+import { TariffDayField, TariffDirectionField, TariffDrawerField } from "./TariffDrawerField";
 import { TariffOffersDrawer } from "./TariffOffersDrawer";
 import { TariffViaFilter } from "./TariffViaFilter";
 import { pickColumn, rankColumn, tariffColumn, totalColumn } from "./tariffOfferColumns";
 
 const PORT_OPTIONS = TARIFF_PORTS.map((p) => ({ value: p.code, label: `${p.name} (${p.code})` }));
 
-const tonnes = (kg: number) => `${(kg / 1000).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} t`;
+// To the kilogram, as the weight bands go by it: 14,001 kg is over 14 t.
+const tonnes = (kg: number) => `${(kg / 1000).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 3 })} t`;
 
 // "2 × 20' DC · 12,0 t cargo + 2,3 t tare = 14,3 t gross"
 function containerText(c: interfaces.RailPricedContainer): string {
@@ -78,19 +78,20 @@ export const RailTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency,
   const answering = isFetching || asked !== requested;
   const set = (patch: Partial<RailRoute>) => setRoute((r) => ({ ...r, ...patch }));
 
-  const ranked = rankOffers(result?.offers ?? [], (o) => offerInQuoteCurrency(o, quoteCurrency, toQuoteCurrency));
+  const inQuoteCurrency = (o: RailOffer) => railInQuoteCurrency(o, quoteCurrency, toQuoteCurrency);
+  const ranked = rankOffers(result?.offers ?? [], inQuoteCurrency);
   const offers = viaTerminals(ranked, terminals);
   const narrowed = offers.length < ranked.length;
 
   const columns: ColumnsType<RailOffer> = [
-    rankColumn(),
+    rankColumn(ranked, inQuoteCurrency),
     tariffColumn("Operator / tariff", (o) => railVersionHref(o.supplierCustomerId, o.versionId), undefined, validUntil),
     {
       key: "place",
       title: "Place",
       render: (_, o) => (
         <div>
-          {o.place} <span className="text-slate-400">{formatPostcode(o.postcode)}</span>
+          {o.place} <span className="text-slate-400 whitespace-nowrap">{formatPostcode(o.postcode)}</span>
           {o.note && <div className="text-[12px] text-slate-400">{o.note}</div>}
         </div>
       ),
@@ -118,7 +119,7 @@ export const RailTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency,
         </div>
       ),
     },
-    totalColumn(quoteCurrency, toQuoteCurrency),
+    totalColumn(quoteCurrency, inQuoteCurrency),
     pickColumn((o) => onPick(o, asked), answering),
   ];
 
@@ -127,14 +128,16 @@ export const RailTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency,
 
   const summary = offers.length
     ? `${narrowed ? `${offers.length} of ${ranked.length} options, via ${terminals.filter((t) => offers.some((o) => o.via === t)).join(", ")},` : `${offers.length} ${offers.length === 1 ? "option" : "options"}`} from the most economic to the most expensive; "Use" puts it on the buying line.`
-    : result?.matchedBy === "place"
-      ? `No rail tariff has "${route.place.trim()}" for this ${portLabel} and direction. Places are found by their exact name; try the postcode.`
-      : `No rail tariff prices this route: check the ${portLabel}, the direction and the postcode.`;
+    : result?.notes.length
+      ? `No rail tariff prices these containers on this route: see why above. If that is not it, check the ${portLabel}, the place, the country and the day the prices are to be valid on.`
+      : result?.matchedBy === "place"
+        ? `No rail tariff valid on ${formatDate(asked.date)} has "${asked.place.trim()}" (${asked.country}) for this ${portLabel} and direction. Places are found by their exact name; try the postcode.`
+        : `No rail tariff valid on ${formatDate(asked.date)} prices this route: check the ${portLabel}, the direction, the postcode, the country (${asked.country}) and the day.`;
 
   const form = (
     <>
       <div className="grid grid-cols-2 md:grid-cols-[auto_1fr_1.2fr_64px_150px] gap-3 items-end">
-        <TariffDirectionField direction={route.direction} />
+        <TariffDirectionField direction={route.direction} chosen={route.directionChosen !== false} />
         <TariffDrawerField label={portLabel}>
           <Select aria-label={portLabel} placeholder={portLabel} value={route.port} options={PORT_OPTIONS} onChange={(port: interfaces.TariffPortCode) => set({ port })} />
         </TariffDrawerField>
@@ -144,16 +147,7 @@ export const RailTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency,
         <TariffDrawerField label="Country">
           <Input aria-label="Country" value={route.country} maxLength={2} onChange={(e) => set({ country: e.target.value.toUpperCase() })} />
         </TariffDrawerField>
-        <TariffDrawerField label="Prices valid on">
-          <DatePicker
-            aria-label="Prices valid on"
-            allowClear={false}
-            format="DD.MM.YYYY"
-            value={dayjs(route.date)}
-            onChange={(d) => d && set({ date: d.format("YYYY-MM-DD") })}
-            className="!w-full"
-          />
-        </TariffDrawerField>
+        <TariffDayField label="Prices valid on" date={route.date} onChange={(date) => set({ date })} />
       </div>
 
       <div className="text-[13px] text-slate-700 flex flex-col gap-0.5">
@@ -169,7 +163,8 @@ export const RailTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency,
           );
         })}
         <span className="text-[12px] text-slate-400">
-          Tariffs price by gross weight: the cargo per container from Cargo details plus the container&apos;s tare. A 45&apos; is priced as a 40&apos;.
+          Tariffs price by gross weight: the cargo per container from Cargo details plus the container&apos;s tare. A 45&apos; is
+          priced by the tariff&apos;s own 45&apos; price, or as a 40&apos; where it has none.
         </span>
       </div>
     </>

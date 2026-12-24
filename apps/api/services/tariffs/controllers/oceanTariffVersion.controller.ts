@@ -1,4 +1,4 @@
-import { api, type Query } from "encore.dev/api";
+import { api, APIError, type Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import type { Max, MaxLen, Min, MinLen } from "encore.dev/validate";
 import { requireRole } from "../../../lib/rbac";
@@ -31,10 +31,16 @@ interface OceanRatesRequest {
   limit?: Query<number & Min<1> & Max<500>>;
 }
 
+// Min and Max let a number such as 1.5 through, which the database would fail on.
+function requireWhole(numbers: Record<string, number | undefined>): void {
+  for (const [name, n] of Object.entries(numbers)) if (n !== undefined && !Number.isInteger(n)) throw APIError.invalidArgument(`${name} must be a whole number`);
+}
+
 // A page of a version's rates in table and sheet order.
 export const oceanVersionRates = api(
   { expose: true, auth: true, method: "GET", path: "/tariffs/ocean/versions/:versionId/rates" },
   async ({ versionId, search, table, offset, limit }: OceanRatesRequest): Promise<OceanRatePage> => {
+    requireWhole({ table, offset, limit });
     return oceanTariffService.rates(getAuthData()!.companyID, versionId, { search: search?.trim() || undefined, table, offset: offset ?? 0, limit: limit ?? 100 });
   },
 );
@@ -42,24 +48,26 @@ export const oceanVersionRates = api(
 interface OceanLayoutRequest {
   versionId: string;
   layout: OceanLayout;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
 }
 
 // Reads a draft's file again with a corrected layout (manager).
 export const oceanVersionLayout = api(
   { expose: true, auth: true, method: "POST", path: "/tariffs/ocean/versions/:versionId/layout" },
-  async ({ versionId, layout }: OceanLayoutRequest): Promise<OceanVersionResponse> => {
-    const { companyID } = requireRole("superadmin", "admin", "manager");
-    return { version: await oceanTariffService.relayout(companyID, versionId, layout) };
+  async ({ versionId, layout, seenAt }: OceanLayoutRequest): Promise<OceanVersionResponse> => {
+    const actor = requireRole("superadmin", "admin", "manager");
+    return { version: await oceanTariffService.relayout(actor, versionId, layout, seenAt) };
   },
 );
 
 interface OceanPortSetRequest {
   versionId: string;
   side: "pol" | "pod";
-  /** The port name as the version lists it */
-  name: string & MinLen<1> & MaxLen<200>;
-  /** The UN/LOCODE it means; null leaves its rates out */
-  code: (string & MaxLen<10>) | null;
+  /** The port name as the version lists it. MaxLen counts bytes; drafts read before names were cut to 200 characters hold longer ones. */
+  name: string & MinLen<1> & MaxLen<4000>;
+  /** The UN/LOCODE it means; null leaves its rates out. Its length is checked with its form, so the refusal says what is wrong. */
+  code: string | null;
 }
 
 // Sets what a port name of a draft means (manager): a place picked, or none.
@@ -71,12 +79,18 @@ export const oceanVersionPort = api(
   },
 );
 
+interface OceanApproveRequest {
+  versionId: string;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
+}
+
 // Approves a draft without errors and with every port matched (manager).
 export const oceanVersionApprove = api(
   { expose: true, auth: true, method: "POST", path: "/tariffs/ocean/versions/:versionId/approve" },
-  async ({ versionId }: OceanVersionRequest): Promise<OceanVersionResponse> => {
+  async ({ versionId, seenAt }: OceanApproveRequest): Promise<OceanVersionResponse> => {
     const actor = requireRole("superadmin", "admin", "manager");
-    return { version: await oceanTariffService.approve(actor, versionId) };
+    return { version: await oceanTariffService.approve(actor, versionId, seenAt) };
   },
 );
 
@@ -86,23 +100,31 @@ interface OceanDatesRequest {
   validFrom: string & MaxLen<10>;
   /** The last day it prices, YYYY-MM-DD; null for no end */
   validTo: (string & MaxLen<10>) | null;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
 }
 
 // Changes an approved version's dates (manager); they must not overlap another active version of the tariff.
 export const oceanVersionDates = api(
   { expose: true, auth: true, method: "POST", path: "/tariffs/ocean/versions/:versionId/dates" },
-  async ({ versionId, ...dates }: OceanDatesRequest): Promise<OceanVersionResponse> => {
+  async ({ versionId, seenAt, ...dates }: OceanDatesRequest): Promise<OceanVersionResponse> => {
     const actor = requireRole("superadmin", "admin", "manager");
-    return { version: await oceanTariffService.setDates(actor, versionId, dates) };
+    return { version: await oceanTariffService.setDates(actor, versionId, dates, seenAt) };
   },
 );
+
+interface OceanDiscardRequest {
+  versionId: string;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
+}
 
 // Throws a draft away (manager).
 export const oceanVersionDiscard = api(
   { expose: true, auth: true, method: "POST", path: "/tariffs/ocean/versions/:versionId/discard" },
-  async ({ versionId }: OceanVersionRequest): Promise<void> => {
+  async ({ versionId, seenAt }: OceanDiscardRequest): Promise<void> => {
     const { companyID } = requireRole("superadmin", "admin", "manager");
-    await oceanTariffService.discard(companyID, versionId);
+    await oceanTariffService.discard(companyID, versionId, seenAt);
   },
 );
 

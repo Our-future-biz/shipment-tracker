@@ -1,19 +1,182 @@
 import { containerType } from "@/lib/cargo";
 import { formatDate } from "@/lib/date";
-import { isCollectionLine } from "./collectionQuote";
-import { isOceanLine } from "./oceanQuote";
-import { isRailLine } from "./railQuote";
-import { tradeDirectionOf } from "./tariffQuote";
-import { computeCargo, isContainerQuote } from "./salesQuote";
+import { collectionFreightOf, collectionRouteOf, inputsOfCollectionRoute, isCollectionLine, type CollectionLeg } from "./collectionQuote";
+import { inputsOfOceanRoute, isOceanLine, oceanRouteOf } from "./oceanQuote";
+import { inputsOfRailRoute, isRailLine, railRouteOf } from "./railQuote";
+import { tradeDirectionOf, type TariffPick } from "./tariffQuote";
+import { computeCargo, isContainerQuote, lineRate } from "./salesQuote";
 import { asksValidity } from "./statusChange";
-import type { CostLine, SalesQuoteData } from "./types";
+import type { CostLine, PricedInputs, QuoteContainerLine, SalesQuoteData } from "./types";
+
+// What a tariff was asked for when a buying line was priced from it (CostLine.pricedInputs, stamped by
+// the route a pick asked) against what the quote asks for now: another port, place, weight, volume,
+// dangerous goods or containers, and the line is marked, and the quote is not sent, until the tariff is
+// picked again, the rate changed by hand, or "Rates still hold" pressed (pricedHeld). Twin of the
+// server's quotes/lib/tariffRoute.ts linesPricedForOther: pricedHeld is compared as text, so both
+// build the same inputs.
+
+type TariffKind = "ocean" | "rail" | "collection";
+
+/** The tariff a buying line is priced from; null for any other line. */
+export const lineTariffKind = (line: CostLine): TariffKind | null => (isOceanLine(line) ? "ocean" : isRailLine(line) ? "rail" : isCollectionLine(line) ? "collection" : null);
+
+// The quote's own route asked for a line's tariff. Our hub and the day are no detail of the quote, and are not among the inputs.
+function routeInputs(kind: TariffKind, data: SalesQuoteData, leg?: CollectionLeg): PricedInputs {
+  if (kind === "collection") return inputsOfCollectionRoute(collectionRouteOf(data, [], "", leg));
+  return kind === "rail" ? inputsOfRailRoute(railRouteOf(data, "")) : inputsOfOceanRoute(oceanRouteOf(data, ""));
+}
+
+/** What the quote asks the tariffs of a kind for now, by the route its drawer opens with; null when the quote's mode has no such tariff. */
+export function tariffInputsOf(kind: TariffKind, data: SalesQuoteData): PricedInputs | null {
+  const priced = kind === "collection" ? collectionFreightOf(data.serviceType) !== null : isContainerQuote(data);
+  return priced ? routeInputs(kind, data) : null;
+}
+
+/** The inputs as one text to compare and to keep (CostLine.pricedHeld): the keys sorted, as JSON. */
+export const inputsKey = (inputs: PricedInputs): string => JSON.stringify(Object.fromEntries(Object.entries(inputs).sort(([a], [b]) => (a < b ? -1 : 1))));
+
+/** The leg a collections line is, as its description says it; a quote can have both. Undefined: the quote's. */
+export function legOfLine(line: CostLine): CollectionLeg | undefined {
+  const description = line.description?.trim();
+  if (description?.startsWith("Delivery ")) return "delivery";
+  return description?.startsWith("Collection ") ? "collection" : undefined;
+}
+
+const chargeOf = (line: CostLine) => line.chargeCode || line.type;
+const chargesBox = (line: CostLine, box: QuoteContainerLine) =>
+  line.containerLines ? !!box.id && line.containerLines.includes(box.id) : !line.containerType || containerType(line.containerType) === containerType(box.type);
+
+/**
+ * The containers the lines of a pick (`pick`, among the quote's buying lines) are for: those its freight
+ * names, when some of it names its own; else all but those only another line of the same charge prices.
+ */
+export function boxesOfPick(pick: readonly CostLine[], data: SalesQuoteData): QuoteContainerLine[] {
+  const buying = data.buyingLines ?? [];
+  const freight = pick.filter((l) => l.basis === "container");
+  const boxes = data.containers ?? [];
+  if (!freight.length) return boxes;
+  const own = (box: QuoteContainerLine) => freight.some((l) => chargesBox(l, box));
+  if (freight.some((l) => l.containerLines)) return boxes.filter(own);
+  const others = buying.filter((l) => !pick.includes(l) && l.basis === "container" && freight.some((f) => chargeOf(f) === chargeOf(l)));
+  return boxes.filter((box) => own(box) || !others.some((l) => chargesBox(l, box)));
+}
+
+/** What the quote asks a line's tariff for now: for the containers of its pick, or the leg it is; null for a line of no tariff. */
+export function lineInputsNow(line: CostLine, data: SalesQuoteData): PricedInputs | null {
+  const kind = lineTariffKind(line);
+  if (!kind) return null;
+  if (kind === "collection") return routeInputs(kind, data, legOfLine(line));
+  const pick = (data.buyingLines ?? []).filter((l) => l.tariffRef === line.tariffRef && (l.pickId ?? "") === (line.pickId ?? ""));
+  return routeInputs(kind, { ...data, containers: boxesOfPick(pick, data) });
+}
+
+/** The indexes of the buying lines priced from a tariff for other details than the quote has now, which nobody said still hold. */
+export function linesPricedForOther(data: SalesQuoteData): number[] {
+  return (data.buyingLines ?? []).flatMap((l, i) => {
+    const now = l.pricedInputs && lineInputsNow(l, data);
+    if (!now) return [];
+    const key = inputsKey(now);
+    return key !== inputsKey(l.pricedInputs!) && key !== l.pricedHeld ? [i] : [];
+  });
+}
+
+/** Why the quote can't be sent for its lines priced for other details, in the server's words (tariffRecheckGateMessage); null when none is. */
+export const tariffRecheckBlock = (data: SalesQuoteData): string | null =>
+  linesPricedForOther(data).length
+    ? "A buying line's tariff price was picked for other details of the quote - pick the tariff again in Pricing, or confirm that the rates still hold, before the quote goes out"
+    : null;
+
+/** The buying lines with those at `indexes` kept as priced ("Rates still hold"), for what the quote asks now. */
+export function withRatesHeld(lines: CostLine[], indexes: readonly number[], data: SalesQuoteData): CostLine[] {
+  const now = { ...data, buyingLines: lines };
+  return stampPricedFor(lines, indexes, data).map((l, i) => {
+    const inputs = indexes.includes(i) && l.pricedInputs ? lineInputsNow(l, now) : null;
+    return inputs ? { ...l, pricedHeld: inputsKey(inputs) } : l;
+  });
+}
+
+const PLACE_INPUTS = ["port", "pol", "pod", "place", "postcode", "country"];
+const POSTCODE = /^\d{5}$/;
+
+// The names of the inputs that differ.
+const differing = (was: PricedInputs, now: PricedInputs) => [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((name) => (was[name] ?? "") !== (now[name] ?? ""));
+
+/**
+ * A pick just made, held (pricedHeld) where all that differs from the quote is a place typed under Tariffs
+ * available that the quote does not say itself: no postcode in its address, or only the name of the town.
+ * Marked for it, the line could not be cleared by picking again. It is marked once the quote's own place changes.
+ */
+export function withTypedPlaceHeld(pick: TariffPick, quote: SalesQuoteData): TariffPick {
+  const data = { ...quote, ...(pick.containers ? { containers: pick.containers } : {}), buyingLines: pick.lines };
+  const lines = pick.lines.map((l, i) => {
+    const now = i >= pick.at && i < pick.at + pick.count && l.pricedInputs ? lineInputsNow(l, data) : null;
+    if (!now) return l;
+    const was = l.pricedInputs!;
+    const unsaid = (name: string) => PLACE_INPUTS.includes(name) && (!now[name] || (name === "place" && POSTCODE.test(was[name] ?? "") && !POSTCODE.test(now[name]!)));
+    const other = differing(was, now);
+    // The country goes with the place it is of.
+    const placeUnsaid = other.some((name) => (name === "place" || name === "postcode") && unsaid(name));
+    const typed = other.length > 0 && other.every((name) => unsaid(name) || (name === "country" && placeUnsaid));
+    return typed ? { ...l, pricedHeld: inputsKey(now) } : l;
+  });
+  return { ...pick, lines };
+}
+
+/** Whether a line at `indexes` that a tariff wrote the route of names another place than the quote has now: "Rates still hold" keeps its text. */
+export function namesOldPlace(data: SalesQuoteData, indexes: readonly number[]): boolean {
+  return indexes.some((i) => {
+    const line = data.buyingLines?.[i];
+    const now = line?.pricedInputs && lineInputsNow(line, data);
+    return !!now && !!line!.description?.includes("→") && differing(line!.pricedInputs!, now).some((name) => PLACE_INPUTS.includes(name));
+  });
+}
+
+// The inputs as people call them, in the order they are told.
+const INPUT_NAMES: Record<string, string> = {
+  mode: "freight mode",
+  port: "port",
+  pol: "Port of Loading",
+  pod: "Port of Discharge",
+  place: "inland place",
+  postcode: "postcode",
+  country: "country",
+  dangerous: "dangerous goods",
+  boxes: "containers",
+  weight: "weight",
+  cbm: "volume",
+  longest: "longest piece",
+};
+const INPUT_UNITS: Record<string, string> = { weight: " kg", cbm: " m³", longest: " cm" };
+
+function inputText(name: string, value: string | undefined): string {
+  if (!value) return "none";
+  if (name === "dangerous") return value === "true" ? "yes" : "no";
+  if (name === "mode") return value === "sea_lcl" ? "Sea LCL" : "Air";
+  if (name === "boxes") return value.split(", ").map((b) => b.replace(/^(\d+)x/, "$1 × ").replace(/@0$/, "").replace(/@([\d.]+)$/, " with $1 kg")).join(", ");
+  return `${value}${INPUT_UNITS[name] ?? ""}`;
+}
+
+/** What changed since the lines at `indexes` were priced, each said once: "Port of Discharge: priced for NZAKL, now NZTRG". */
+export function recheckReasons(data: SalesQuoteData, indexes: readonly number[]): string[] {
+  const reasons = indexes.flatMap((i) => {
+    const line = data.buyingLines?.[i];
+    const now = line?.pricedInputs && lineInputsNow(line, data);
+    if (!now) return [];
+    const was = line!.pricedInputs!;
+    return Object.keys(INPUT_NAMES)
+      .filter((name) => (was[name] ?? "") !== (now[name] ?? ""))
+      .map((name) => `${INPUT_NAMES[name]!.replace(/^./, (c) => c.toUpperCase())}: priced for ${inputText(name, was[name])}, now ${inputText(name, now[name])}`);
+  });
+  return [...new Set(reasons)];
+}
 
 // A buying line priced from a tariff that prices by weight - rail (each container's cargo weight)
 // and collections (the shipment's gross weight) - remembers the cargo weight it was priced for
 // (pricedFor). When the weight in Cargo details changes afterwards, Pricing marks the line and asks
 // for the rate to be checked again, until the tariff is picked again, the rate is changed by hand,
 // or the user says it still holds. Ocean tariffs price by container type, not weight: their lines
-// are not marked.
+// are not marked. This is the mark of lines priced before all they were asked for was kept
+// (pricedInputs, above); a line that has those goes by them, and only they hold the sending.
 
 /** The cargo weight a tariff priced by: each container type's cargo weight per box on a full-container quote, else the gross weight. */
 export function cargoWeightKey(data: SalesQuoteData): string {
@@ -84,28 +247,34 @@ export function otherDirectionBlock(data: SalesQuoteData): string | null {
   } — pick the tariff again under Tariffs available, or remove the line${lines.length === 1 ? "" : "s"}`;
 }
 
-/** The indexes of the buying lines priced for another cargo weight than the quote has now. */
+/** The indexes of the buying lines priced for another cargo weight than the quote has now, of those from before their inputs were kept. */
 export function linesToRecheck(data: SalesQuoteData): number[] {
   const key = cargoWeightKey(data);
-  return (data.buyingLines ?? []).flatMap((l, i) => (pricedByWeight(l) && l.pricedFor !== undefined && l.pricedFor !== key ? [i] : []));
+  return (data.buyingLines ?? []).flatMap((l, i) => (!l.pricedInputs && pricedByWeight(l) && l.pricedFor !== undefined && l.pricedFor !== key ? [i] : []));
 }
 
+const rateOf = (line: CostLine) => `${lineRate(line)} ${line.currency}`;
+
 /**
- * The buying lines after an edit, with a line to recheck whose rate was changed by hand marked as
- * priced for today's weight: whoever changed it has checked it. Null when none was.
+ * The buying lines after an edit in Pricing, with a tariff's line whose rate, currency, basis or charge
+ * was changed by hand marked as such (priceByHand: "Override", and the overnight check keeps it). A rate
+ * changed has been checked too: a line to recheck is priced for what the quote asks now.
  */
-export function rechecked(before: readonly CostLine[], after: CostLine[], data: SalesQuoteData): CostLine[] | null {
-  const key = cargoWeightKey(data);
-  let changed = false;
+export function withHandPrices(before: readonly CostLine[], after: CostLine[], data: SalesQuoteData): CostLine[] {
+  const checked: number[] = [];
   const lines = after.map((l, i) => {
-    if (!pricedByWeight(l) || l.pricedFor === undefined || l.pricedFor === key) return l;
+    if (!lineTariffKind(l)) return l;
     // The same line before: at the same place while no line came or went, else by its pair.
     const was = before.length === after.length ? before[i] : before.find((b) => !!b.pairId && b.pairId === l.pairId);
-    if (!was || (Number(was.amount) === Number(l.amount) && was.unitPrice === l.unitPrice)) return l;
-    changed = true;
-    return { ...l, pricedFor: key };
+    if (!was || was.tariffRef !== l.tariffRef) return l;
+    const sameBasis = (was.basis ?? "lumpsum") === (l.basis ?? "lumpsum");
+    if (rateOf(was) === rateOf(l) && sameBasis && chargeOf(was) === chargeOf(l)) return l;
+    if (sameBasis && lineRate(was) !== lineRate(l)) checked.push(i);
+    return { ...l, priceByHand: true };
   });
-  return changed ? lines : null;
+  const now = { ...data, buyingLines: lines };
+  const marked = [...linesToRecheck(now), ...linesPricedForOther(now)];
+  return withRatesHeld(lines, checked.filter((i) => marked.includes(i)), now);
 }
 
 /**
@@ -136,7 +305,10 @@ function describedLeg(line: CostLine): "import" | "export" | null {
 // not a block (owner's answer Q12, User Council 20 Nov 2026). Lines priced before the day was kept
 // are not known.
 
-const tariffKindOf = (line: CostLine): string | null => (isOceanLine(line) ? "ocean" : isRailLine(line) ? "rail" : isCollectionLine(line) ? "collections" : null);
+const tariffKindOf = (line: CostLine): string | null => {
+  const kind = lineTariffKind(line);
+  return kind === "collection" ? "collections" : kind;
+};
 
 /** The tariff the quote's buying holds the shortest by: its last valid day, supplier and kind; null when no line keeps a day. */
 export function earliestTariffValidity(data: Pick<SalesQuoteData, "buyingLines">): { validTo: string; supplier: string; kind: string } | null {

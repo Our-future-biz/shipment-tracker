@@ -22,14 +22,19 @@ vi.mock("../repositories/tariff.repository", () => ({
     oceanPicks: vi.fn(),
     oceanCandidates: vi.fn(),
     oceanRoute: vi.fn(),
+    sameFile: vi.fn(),
+    changesOf: vi.fn(async () => []),
+    replaceDraft: vi.fn(),
   },
 }));
 
+import ExcelJS from "exceljs";
 import { auth, customers } from "~encore/clients";
 import type { OceanData, OceanLayout, OceanPlace } from "../interfaces/interfaces";
 import { tariffRepository, type OceanRateWithPorts } from "../repositories/tariff.repository";
 import type { OceanPortRecord, TariffRecord, TariffVersionRecord } from "../schemas/tariff.schema";
 import { readOceanLayout } from "../services/oceanLayoutReader.service";
+import { tariffFileBucket } from "../storage/tariffFileBucket";
 import { findingsAfterPick, oceanTariffService } from "../services/oceanTariff.service";
 
 const COMPANY = "company-1";
@@ -82,7 +87,7 @@ const upload = (extra: Partial<Parameters<typeof oceanTariffService.upload>[1]> 
   oceanTariffService.upload(ACTOR, { supplierCustomerId: OOCL.id, directions: ["export"], fileName: "OOCL.csv", fileBase64: Buffer.from(CSV).toString("base64"), ...extra });
 
 const version = (over: Partial<TariffVersionRecord> = {}): TariffVersionRecord =>
-  ({ id: VERSION_ID, tariffId: TARIFF_ID, versionNo: 1, status: "draft", validFrom: "2026-05-01", validTo: "2026-05-31", currency: "USD", layout: LAYOUT, findings: [], preview: [], createdAt: new Date(), ...over }) as TariffVersionRecord;
+  ({ id: VERSION_ID, tariffId: TARIFF_ID, versionNo: 1, status: "draft", validFrom: "2026-05-01", validTo: "2026-05-31", currency: "USD", layout: LAYOUT, findings: [], preview: [], createdAt: new Date(), updatedAt: new Date(), ...over }) as TariffVersionRecord;
 const port = (over: Partial<OceanPortRecord> = {}): OceanPortRecord => ({
   id: "77777777-7777-4777-8777-777777777777",
   companyId: COMPANY,
@@ -96,7 +101,7 @@ const port = (over: Partial<OceanPortRecord> = {}): OceanPortRecord => ({
   ...over,
 });
 const tariff = (over: Partial<TariffRecord> = {}): TariffRecord =>
-  ({ id: TARIFF_ID, companyId: COMPANY, supplierCustomerId: OOCL.id, mode: "ocean", name: "OOCL Export FAK", ports: [], directions: ["export"], freightModes: [], layout: null, ...over }) as TariffRecord;
+  ({ id: TARIFF_ID, companyId: COMPANY, supplierCustomerId: OOCL.id, mode: "ocean", name: "OOCL Export FAK", ports: [], directions: ["export"], freightModes: [], layout: null, updatedAt: new Date(), ...over }) as TariffRecord;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -104,7 +109,7 @@ beforeEach(() => {
   vi.mocked(readOceanLayout).mockResolvedValue(LAYOUT);
   // The place list: HAM and RTM are known codes; Shanghai has one place, Fuzhou two.
   placeLookup.mockImplementation(async ({ codes, names }) => ({
-    byCode: codes.filter((c) => ["DEHAM", "NLRTM", "CNFOC"].includes(c)).map((c) => place(c, c)),
+    byCode: codes.filter((c) => ["DEHAM", "NLRTM", "CNFOC", "KRPUS", "DEBRV"].includes(c)).map((c) => place(c, c)),
     candidates: names.map((n) => (n.name === "Shanghai" ? [place("CNSHA", "Shanghai")] : n.name === "Fuzhou" ? [place("CNFOC", "Fuzhou"), place("CNFZH", "Fuzhou")] : [])),
   }));
   repo.createDraft.mockResolvedValue(version());
@@ -139,11 +144,105 @@ describe("upload", () => {
 
   it("takes over the ports a user picked on the tariff's earlier versions", async () => {
     repo.get.mockResolvedValue(tariff());
-    repo.oceanPicks.mockResolvedValue([{ side: "pod", name: "Fuzhou", code: "CNFOC", status: "manual" }]);
+    repo.oceanPicks.mockResolvedValue([{ side: "pod", name: "Fuzhou", countryHint: null, code: "CNFOC", status: "manual" }]);
     await upload({ tariffId: TARIFF_ID });
     expect(repo.oceanPicks).toHaveBeenCalledWith(COMPANY, TARIFF_ID);
     const { ports } = repo.createDraft.mock.calls[0]![3] as OceanData;
     expect(ports.find((p) => p.name === "Fuzhou")).toMatchObject({ code: "CNFOC", status: "manual" });
+  });
+
+  const read = async (layout: Partial<OceanLayout>, csv = CSV) => {
+    vi.mocked(readOceanLayout).mockResolvedValue({ ...LAYOUT, ...layout });
+    await upload({ fileBase64: Buffer.from(csv).toString("base64") });
+    const [, , fields, data] = repo.createDraft.mock.calls.at(-1)!;
+    return { fields, ports: (data as OceanData).ports, layout: fields.layout as OceanLayout };
+  };
+
+  it("matches a surcharge's ports written by name, and stops approval for one it cannot", async () => {
+    const bkf = { ...LAYOUT.surcharges[1]!, name: "Booking fee [only for ports: Pusan]", condition: "always" as const };
+    const table = { ...LAYOUT.tables[0]!, podCountries: ["CN", "KR"] };
+    const known = await read({ tables: [table], surcharges: [bkf] });
+    expect(known.layout.surcharges[0]).toMatchObject({ name: "Booking fee", ports: ["KRPUS"] });
+    expect(known.fields.findings!.map((f) => f.code)).toEqual(["ports_pending"]);
+    const unknown = await read({ surcharges: [{ ...bkf, name: "Booking fee", ports: ["LAGOS"] }] });
+    expect(unknown.layout.surcharges[0]).toMatchObject({ name: "Booking fee [only for ports: LAGOS]", ports: [] });
+    expect(unknown.fields.findings!.find((f) => f.code === "surcharge_limit")).toMatchObject({ level: "error", count: 1 });
+  });
+
+  it.each([
+    // [what the new file writes, the earlier pick, taken over?]
+    ["Tripoli, Libya", { countryHint: "LB", code: "LBKYE" }, false],
+    ["Tripoli, Libya", { countryHint: null, code: "LBKYE" }, false],
+    ["Tripoli, Libya", { countryHint: "LB", code: null }, false],
+    ["Tripoli, Lebanon", { countryHint: "LB", code: "LBKYE" }, true],
+    ["Tripoli, Lebanon", { countryHint: null, code: "LBKYE" }, true],
+    ["Tripoli, China", { countryHint: null, code: "HKHKG" }, true],
+    // Picked knowing the country the file names: a place listed under its own code (Puerto Rico).
+    ["Tripoli, US", { countryHint: "US", code: "PRSJU" }, true],
+    // A state: the same name in another one is another port.
+    ["Tripoli, ME", { countryHint: null, code: "USPDX" }, false],
+    ["Tripoli, OR", { countryHint: null, code: "USPDX" }, true],
+  ])("takes a pick over to %s only when it can be of that port (%j)", async (written, pick, taken) => {
+    placeLookup.mockImplementation(async ({ codes, names }) => ({
+      byCode: codes.filter((c) => c === "USPDX" || c === "DEHAM").map((c) => ({ ...place(c, c), subdivisionName: c === "USPDX" ? "Oregon" : null })),
+      candidates: names.map(() => []),
+    }));
+    const status = pick.code ? ("manual" as const) : ("skipped" as const);
+    repo.oceanPicks.mockResolvedValue([{ side: "pod", name: "Tripoli", ...pick, status }]);
+    await upload({ tariffId: TARIFF_ID, fileBase64: Buffer.from(`POL;POD;20;40\nHAM;${written};1;2\n`).toString("base64") });
+    const { ports } = repo.createDraft.mock.calls.at(-1)![3] as OceanData;
+    expect(ports.find((p) => p.side === "pod")).toMatchObject(taken ? { code: pick.code, status } : { code: null, status: "pending" });
+  });
+
+  it("does not take a pick of a country the file named over to a table of another country", async () => {
+    repo.oceanPicks.mockResolvedValue([{ side: "pod", name: "Fuzhou", countryHint: "LB", code: "LBKYE", status: "manual" }]);
+    await upload({ tariffId: TARIFF_ID });
+    const { ports } = repo.createDraft.mock.calls.at(-1)![3] as OceanData;
+    expect(ports.find((p) => p.name === "Fuzhou")).toMatchObject({ code: null, status: "pending" });
+  });
+
+  it("reads every port written before one country, and names what it leaves out", async () => {
+    placeLookup.mockImplementation(async ({ codes, names }) => {
+      const known = [
+        { ...place("CNNBO", "Ningbo"), subdivisionName: "Zhejiang Sheng" },
+        { ...place("CNSGH", "Shanghai"), subdivisionName: "Shanghai Shi" },
+        { ...place("CNQIN", "Qingdao"), subdivisionName: "Shandong Sheng" },
+        { ...place("CNSAD", "Shandong"), subdivisionName: "Beijing Shi" },
+        place("DEHAM", "Hamburg"),
+        place("DEBRV", "Bremerhaven"),
+      ];
+      return { byCode: known.filter((p) => codes.includes(p.code)), candidates: names.map((n) => known.filter((p) => p.name === n.name)) };
+    });
+    const { fields, ports } = await read({}, `POL;POD;20;40\nHAM;"Ningbo, Shanghai, China";1;2\nHAM;"Qingdao, Shandong, China";3;4\nHAM;"Fuqing, Shanghai, Fujian, China";5;6\nHAM;"Hamburg, Bremerhaven, Germany";7;8\n`);
+    expect(ports.filter((p) => p.side === "pod").map((p) => [p.name, p.code])).toEqual([["Ningbo", "CNNBO"], ["Shanghai", "CNSGH"], ["Qingdao", "CNQIN"], ["Fuqing", null], ["Hamburg", "DEHAM"], ["Bremerhaven", "DEBRV"]]);
+    const left = fields.findings!.find((f) => f.code === "port_left_out");
+    expect(left).toMatchObject({ level: "warning", rows: [3, 4] });
+    expect(left!.message).toContain("Shandong, Shanghai, Fujian");
+    expect(fields.rowCount).toBe(6);
+  });
+
+  it("knows a UN/LOCODE written instead of a name, and names a carrier code's candidate as its port", async () => {
+    const { ports } = await read({}, "POL;POD;20;40\nDEBRV;Fuzhou;1;2\n");
+    expect(ports[0]).toMatchObject({ name: "DEBRV", code: "DEBRV", status: "matched" });
+    expect(ports[1]!.candidates[0]).toMatchObject({ code: "CNFOC", name: "Fuzhou", subdivisionName: "carrier code for Fuzhou port CNFZH" });
+  });
+
+  it("warns of a file of more sheets than the AI is shown, not of one of just as many", async () => {
+    const warned = async (count: number) => {
+      const wb = new ExcelJS.Workbook();
+      for (let i = 1; i <= count; i++) wb.addWorksheet(`S${i}`).addRow(["x"]);
+      await upload({ fileName: "OOCL.xlsx", fileBase64: Buffer.from(await wb.xlsx.writeBuffer()).toString("base64") });
+      return repo.createDraft.mock.lastCall![2].findings!.find((f) => f.code === "sheets_not_shown");
+    };
+    expect(await warned(22)).toMatchObject({ level: "warning", message: expect.stringContaining("has 22 sheets and the AI was shown the first 20") });
+    expect(await warned(20)).toBeUndefined();
+  });
+
+  it("shows the first rows of a table far down the sheet, and every column it uses", async () => {
+    const rows = Array.from({ length: 60 }, () => "HAM;Shanghai;1;2").join("\n");
+    const { fields } = await read({ tables: [{ ...LAYOUT.tables[0]!, headerRow: 50, firstDataRow: 51 }] }, `POL;POD;20;40\n${rows}\nHAM;Shanghai;1;2;3;note\n`);
+    expect(fields.preview![0]!.rows.map((r) => r.rowNo).slice(40)).toEqual([50, 51, 52, 62]);
+    expect(fields.preview![0]!.rows.at(-1)!.cells).toMatchObject({ E: "3", F: "note" });
   });
 
   it("refuses a new tariff without import / export before asking the AI, and another kind of tariff", async () => {
@@ -151,6 +250,32 @@ describe("upload", () => {
     repo.get.mockResolvedValue(tariff({ mode: "rail" }));
     await expect(upload({ tariffId: TARIFF_ID })).rejects.toMatchObject({ code: "not_found" });
     expect(readOceanLayout).not.toHaveBeenCalled();
+  });
+});
+
+describe("reading a draft again", () => {
+  beforeEach(() => {
+    vi.mocked(tariffFileBucket.download).mockResolvedValue(Buffer.from(CSV));
+    repo.getVersion.mockResolvedValue(version({ sourceKey: "k", sourceFileName: "OOCL.csv" }));
+    repo.replaceDraft.mockResolvedValue(version());
+  });
+
+  it("keeps the version's own picks before those of a newer draft", async () => {
+    repo.oceanPorts.mockResolvedValue([port({ code: "CNFZH" })]);
+    repo.oceanPicks.mockResolvedValue([{ side: "pod", name: "Fuzhou", countryHint: null, code: "CNFZG", status: "manual" }]);
+    await oceanTariffService.relayout(ACTOR, VERSION_ID, LAYOUT, "2026-05-01T10:00:00.000Z");
+    const call = repo.replaceDraft.mock.calls[0]!;
+    expect((call[3] as OceanData).ports.find((p) => p.name === "Fuzhou")).toMatchObject({ code: "CNFZH", status: "manual" });
+    expect(call.at(-1)).toBe("2026-05-01T10:00:00.000Z");
+  });
+
+  it("refuses port codes the place list does not have, naming each and where it is", async () => {
+    const layout = { ...LAYOUT, portCodes: { ...LAYOUT.portCodes, KOP: "KOPER" }, surcharges: [{ ...LAYOUT.surcharges[0]!, exceptPorts: ["LAGOS"] }] };
+    await expect(oceanTariffService.relayout(ACTOR, VERSION_ID, layout)).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: expect.stringContaining("KOPER (Port codes: KOP), LAGOS (Surcharge 1: Except Ports of Discharge)"),
+    });
+    expect(repo.replaceDraft).not.toHaveBeenCalled();
   });
 });
 
@@ -169,12 +294,13 @@ describe("ports and approval", () => {
 
   it("works the findings out from those stored: a relayout's errors stay, only the ports-pending one follows the count", async () => {
     const error = { level: "error" as const, code: "bad_price", message: "A price is not a number", count: 2, rows: [4, 9] };
-    const pendingBefore = { level: "warning" as const, code: "ports_pending", message: "3", count: 3, rows: [] };
+    const pendingBefore = { level: "error" as const, code: "ports_pending", message: "3", count: 3, rows: [] };
     // The totals count problem rows: the error's two, the port names left.
     expect(findingsAfterPick([error, pendingBefore], 0)).toEqual({ findings: [error], totals: { errors: 2, warnings: 0 } });
     const after = findingsAfterPick([error, pendingBefore], 1);
     expect(after.findings).toEqual([error, expect.objectContaining({ code: "ports_pending", count: 1 })]);
-    expect(after.totals).toEqual({ errors: 2, warnings: 1 });
+    expect(after.totals).toEqual({ errors: 3, warnings: 0 });
+    expect(after.findings[1]!.message).toBe("1 port name is not matched to a place yet: pick it (or leave it out) before approving");
   });
 
   it("refuses a code that is no UN/LOCODE without asking the place list", async () => {
@@ -207,14 +333,14 @@ describe("ports and approval", () => {
 
   it("waits with approval while a port is still to pick", async () => {
     repo.pendingOceanPorts.mockResolvedValue(3);
-    await expect(oceanTariffService.approve(ACTOR, VERSION_ID)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("3 port names") });
+    await expect(oceanTariffService.approve(ACTOR, VERSION_ID)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("3 port names are") });
     expect(repo.approve).not.toHaveBeenCalled();
   });
 
   it("changes an approved version's dates with who changed them, and refuses dates that are none or end before they start", async () => {
     repo.setDates.mockResolvedValue({ ok: true, version: version({ status: "active" }) });
     await oceanTariffService.setDates(ACTOR, VERSION_ID, { validFrom: " 2026-05-01 ", validTo: "" });
-    expect(repo.setDates).toHaveBeenCalledWith(COMPANY, VERSION_ID, { validFrom: "2026-05-01", validTo: null }, "Jana Nová");
+    expect(repo.setDates).toHaveBeenCalledWith(COMPANY, VERSION_ID, { validFrom: "2026-05-01", validTo: null }, { userId: "user-1", name: "Jana Nová" }, undefined);
 
     repo.setDates.mockClear();
     await expect(oceanTariffService.setDates(ACTOR, VERSION_ID, { validFrom: "2026-02-30", validTo: null })).rejects.toMatchObject({ code: "invalid_argument" });
@@ -296,6 +422,37 @@ describe("offers", () => {
     const result = await ask({ comparePols: true, containers: [{ type: "40' DC", qty: 1 }, { type: "40' FR", qty: 1 }] });
     expect(repo.oceanRoute).toHaveBeenCalledWith(COMPANY, [VERSION_ID], "CNSHA", null);
     expect(result.notes[0]).toContain("40' FR is not in the shipping lines' tariffs");
+  });
+
+  it("gives each line its place among the containers asked, and names special equipment once", async () => {
+    const result = await ask({ containers: [{ type: "20' OT", qty: 1 }, { type: "40' DC", qty: 2 }, { type: "20' OT", qty: 3 }] });
+    expect(result.offers[0]!.lines.map((l) => [l.index, l.type, l.currency])).toEqual([[1, "40' DC", "USD"]]);
+    expect(result.notes.filter((n) => n.includes("20' OT"))).toHaveLength(1);
+  });
+
+  it.each([
+    [{ inUse: false }, 'is marked "Not in use" in the Customer Database'],
+    [{ approvalStatus: "pending" }, "is waiting for approval in the Customer Database"],
+  ])("does not offer the rates of a line held back (%j), and says why", async (over, why) => {
+    vi.mocked(customers._internalCompaniesWithRole).mockResolvedValue({ companies: [{ ...OOCL, ...over } as typeof OOCL] });
+    const result = await ask();
+    expect(result.offers).toEqual([]);
+    expect(result.refusals).toEqual([{ tariffId: TARIFF_ID, reason: `OOCL (Deutschland) GmbH ${why}` }]);
+    expect(result.refused).toContain(why);
+    expect(result.notes.some((n) => n.includes(why))).toBe(true);
+  });
+
+  it("writes the day of a missing tariff as DD.MM.YYYY", async () => {
+    repo.oceanCandidates.mockResolvedValue([]);
+    repo.oceanRoute.mockResolvedValue([]);
+    expect((await ask()).notes).toEqual(["No approved export tariff of a shipping line is valid on 15.05.2026"]);
+  });
+
+  it("shows on the list whether a line's prices are offered", async () => {
+    repo.list.mockResolvedValue([]);
+    repo.versionsOf.mockResolvedValue([]);
+    vi.mocked(customers._internalCompaniesWithRole).mockResolvedValue({ companies: [{ ...OOCL, inUse: false, approvalStatus: "pending" } as typeof OOCL] });
+    expect((await oceanTariffService.lines(COMPANY))[0]).toMatchObject({ inUse: false, approvalStatus: "pending" });
   });
 
   it("refuses a port that is no UN/LOCODE, a day that does not exist, and no containers", async () => {

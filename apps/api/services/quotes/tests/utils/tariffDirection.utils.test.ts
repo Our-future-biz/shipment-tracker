@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keepWaitingTariffUpdates, tariffDirectionGateMessage, tariffUpdateGateMessage } from "../../utils/tariffDirection.utils";
+import { keepWaitingTariffUpdates, tariffDirectionGateMessage, tariffUpdateGateMessage, withoutRoadUpdates } from "../../utils/tariffDirection.utils";
 
 const rail = (pricedDirection?: string) => ({ tariffRef: "rail:v1", chargeCode: "inland_haulage", ...(pricedDirection ? { pricedDirection } : {}) });
 const ocean = (pricedDirection?: string) => ({ tariffRef: "ocean:v2", chargeCode: "ocean_freight", ...(pricedDirection ? { pricedDirection } : {}) });
@@ -57,5 +57,28 @@ describe("keepWaitingTariffUpdates (SAL#10)", () => {
     const withRoad = { tariffUpdates: [road] };
     expect(keepWaitingTariffUpdates({ sellingLines: [{ tariffRef: "trucking:t1" }] }, withRoad).tariffUpdates).toEqual([road]);
     expect(keepWaitingTariffUpdates({ sellingLines: [] }, withRoad).tariffUpdates).toBeUndefined();
+  });
+});
+
+// System-30 mock test run, fault 70: two deliveries from one tariff each have a rate of their own.
+describe("a new rate for one pick of a tariff", () => {
+  const line = (pickId: string, tariffRef = "collection:v1") => ({ tariffRef, pickId });
+  const update = (pickId: string) => ({ oldRef: "collection:v1", kind: "collection", pickId });
+
+  it("waits for its own line only, and stays when a save loses it", () => {
+    expect(tariffUpdateGateMessage({ tariffUpdates: [update("a")], buyingLines: [line("a", "collection:v2"), line("b")] })).toBeNull();
+    const stored = { tariffUpdates: [update("a"), update("b")] };
+    // "a" was approved, "b" was left out by the page.
+    expect(keepWaitingTariffUpdates({ buyingLines: [line("a", "collection:v2"), line("b")] }, stored).tariffUpdates).toEqual([update("b")]);
+    expect(keepWaitingTariffUpdates({ tariffUpdates: [update("a")], buyingLines: [line("a"), line("b")] }, stored).tariffUpdates).toEqual([update("a"), update("b")]);
+  });
+});
+
+describe("withoutRoadUpdates", () => {
+  it("settles what waits or is missing for road transport, and nothing else", () => {
+    const road = { kind: "road" };
+    const rail = { kind: "rail" };
+    expect(withoutRoadUpdates({ tariffUpdates: [road, rail], tariffMissing: [road, rail] })).toEqual({ tariffUpdates: [rail], tariffMissing: [rail] });
+    expect(withoutRoadUpdates({})).toEqual({});
   });
 });

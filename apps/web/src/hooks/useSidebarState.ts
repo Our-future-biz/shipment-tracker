@@ -14,6 +14,14 @@ export const NARROW = "(max-width: 767px)";
  */
 export const startsFolded = (narrow: boolean, foldedWhenWide: boolean): boolean => narrow || foldedWhenWide;
 
+/**
+ * Whether a key pressed is the menu's shortcut "[". On a Czech keyboard it is typed with the right Alt, which
+ * Windows reports as Ctrl and Alt together, or with Option on a Mac: a "[" that came with Alt is the letter
+ * itself. Ctrl or Cmd alone with it is another program's shortcut (Cmd+[ goes back in a browser).
+ */
+export const isMenuShortcut = (e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">): boolean =>
+  e.key === "[" && !e.metaKey && (!e.ctrlKey || e.altKey);
+
 export function useSidebarState() {
   const [collapsed, setCollapsed] = useState(false);
 
@@ -41,7 +49,7 @@ export function useSidebarState() {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "[" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (isMenuShortcut(e)) {
         const tag = (e.target as HTMLElement)?.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
         toggle();

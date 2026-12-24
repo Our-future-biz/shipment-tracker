@@ -85,12 +85,24 @@ export function apiErrorMessage(err: unknown): string {
 }
 
 // Encore refuses a text longer than its MaxLen before the endpoint runs, in its decoder's words:
-// "unable to decode request body: ... length too long (got 308, expected at most 300) at line 1
-// column 325". Shown as a sentence instead (CDB#16); every other message stays the server's own.
-// Its figures are bytes, not the characters a field counts (a Czech letter takes two), so the
-// sentence names none.
-const TOO_LONG = /^unable to decode request body\b[\s\S]*\blength too long \(got \d+, expected at most \d+\)/i;
-export const TOO_LONG_MESSAGE = "A text is too long for the server (a letter with a diacritic counts twice). Shorten it and try again.";
+// "unable to decode request body: companyName: length too long (got 308, expected at most 300) at line 1
+// column 325", or "unable to decode query string: search: length too long ...". Shown as a sentence
+// instead (CDB#16), naming the field where people know it by a name; every other message stays the server's
+// own. Its figures for a text are bytes, not the characters a field counts (a Czech letter takes two), so
+// the sentence names none.
+const TOO_LONG = /^unable to decode (?:request body|query string)\b(?:[\s\S]*?([\w.[\]]+):)?\s*length too long \(got \d+, expected at most (\d+)\)/i;
+const tooLongMessage = (what: string) => `${what} is too long for the server (a letter with a diacritic counts twice). Shorten it and try again.`;
+export const TOO_LONG_MESSAGE = tooLongMessage("A text");
+
+const TEXT_FIELDS: Record<string, string> = {
+  companyName: "The company name",
+  fileName: "The file's name",
+  name: "The name",
+  search: "The searched text",
+};
+
+// The same words refuse a list with too many entries: there the figure is their number.
+const LIST_FIELDS: Record<string, string> = { containers: "container lines" };
 
 // A request over the endpoint's `bodyLimit` (a large file) is refused in the server's own technical words.
 const TOO_LARGE = /\blength limit exceeded\b|\bbody too large\b|\bpayload too large\b/i;
@@ -98,7 +110,11 @@ export const TOO_LARGE_MESSAGE = "This is too large for the server: send a small
 
 function plainDecodeError(message: string): string | null {
   if (TOO_LARGE.test(message)) return TOO_LARGE_MESSAGE;
-  return TOO_LONG.test(message) ? TOO_LONG_MESSAGE : null;
+  const tooLong = TOO_LONG.exec(message);
+  if (!tooLong) return null;
+  const field = tooLong[1]?.split(".").at(-1) ?? "";
+  if (Object.hasOwn(LIST_FIELDS, field)) return `Too many ${LIST_FIELDS[field]} at once: at most ${tooLong[2]} are taken.`;
+  return Object.hasOwn(TEXT_FIELDS, field) ? tooLongMessage(TEXT_FIELDS[field]!) : TOO_LONG_MESSAGE;
 }
 
 // The server's word that what was asked for does not exist: an answer, where any other failure

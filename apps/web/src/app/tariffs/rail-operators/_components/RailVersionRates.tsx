@@ -1,20 +1,26 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Input, Select, type TableColumnsType } from "antd";
 import { Table } from "@/components/Table";
 import { SearchOutlined } from "@ant-design/icons";
 import { EMPTY_CELL } from "@/components/EmptyCell";
+import { LoadFailed } from "@/components/LoadFailed";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useDebounced } from "@/hooks/useDebounced";
-import { useRailRates, type RailRate, type RailTariffVersionDetail } from "@/hooks/useRailTariffs";
+import { useTariffReread } from "@/hooks/useTariffReread";
+import { railTariffKeys, useRailRates, type RailRate, type RailTariffVersionDetail } from "@/hooks/useRailTariffs";
 import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import { formatNumber, formatQty } from "@/lib/number";
 import { bandText } from "../../_lib/railTariffs";
+import { emptyRowsText } from "../../_lib/ratesPage";
+import { useRatesPaging } from "../../_components/useRatesPaging";
 
 const PAGE_SIZE = 50;
 const SEARCH_DELAY_MS = 300;
+// The server takes 200 bytes, and a letter with an accent is two.
+const SEARCH_MAX_LENGTH = 100;
 
 const textOr = (value: string) => value || EMPTY_CELL;
 
@@ -32,17 +38,37 @@ export const RailVersionRates = ({ version }: RailVersionRatesProps) => {
   const filter = useMemo(() => ({ search: debouncedSearch, via, offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE }), [debouncedSearch, via, page]);
   const { page: result, isLoading, isFetching, error } = useRailRates(version.id, filter);
   const rates = result?.rates ?? [];
-  const hasDates = rates.some((r) => r.validFrom || r.validTo);
+  const filtered = !!debouncedSearch || !!via;
+  // Whether rows have dates of their own is the file's matter, not of the page shown.
+  const hasDates = !!(version.layout.columns.validFrom || version.layout.columns.validTo);
+
+  // A terminal the file read again no longer names would filter every row out.
+  if (via && result && !isFetching && !result.vias.includes(via)) setVia("");
+
+  const reread = useTariffReread();
+  const handleReread = useCallback(() => reread([...railTariffKeys.all, "rates", version.id], railTariffKeys.version(version.id)), [reread, version.id]);
+  const pagination = useRatesPaging({
+    version,
+    result,
+    isFetching,
+    filtered,
+    fits: ({ rates: read }) => read.every((r) => Object.keys(r.prices).every((code) => version.bandCodes.includes(code))),
+    onReread: handleReread,
+    page,
+    onPage: setPage,
+    pageSize: PAGE_SIZE,
+  });
 
   const columns = useMemo<TableColumnsType<RailRate>>(() => {
     const bands: TableColumnsType<RailRate> = version.layout.bands.map((band, i) => {
       const code = version.bandCodes[i] ?? "";
+      const reads = bandText(band);
       return {
         key: `band-${band.column}`,
         title: (
           <div className="leading-tight text-right">
             <div>{band.label}</div>
-            <div className="text-[11px] font-normal text-slate-400 whitespace-nowrap">{bandText(band)}</div>
+            {reads !== band.label.trim() && <div className="text-[10px] font-normal normal-case text-slate-400 whitespace-nowrap">{reads}</div>}
           </div>
         ),
         align: "right",
@@ -65,12 +91,18 @@ export const RailVersionRates = ({ version }: RailVersionRatesProps) => {
           );
         },
       },
-      { key: "place", title: "Place", render: (_, r) => <span className="font-medium text-slate-900">{r.place}</span> },
+      {
+        key: "place",
+        title: "Place",
+        // Stays in view when the table is moved sideways: the prices are of this place.
+        fixed: "left",
+        render: (_, r) => <span className="block max-w-[140px] sm:max-w-[260px] [overflow-wrap:anywhere] font-medium text-slate-900">{r.place}</span>,
+      },
       { key: "region", title: "Region", render: (_, r) => textOr(r.region) },
       { key: "via", title: "Via", render: (_, r) => textOr(r.via) },
       { key: "depot", title: "Empty depot", render: (_, r) => textOr(r.emptyDepot) },
       ...bands,
-      { key: "note", title: "Note", render: (_, r) => (r.note ? <span className="text-xs text-slate-500">{r.note}</span> : EMPTY_CELL) },
+      { key: "note", title: "Note", render: (_, r) => (r.note ? <span className="block max-w-[360px] [overflow-wrap:anywhere] text-xs text-slate-500">{r.note}</span> : EMPTY_CELL) },
       ...(hasDates
         ? ([
             { key: "from", title: "Valid from", render: (_, r) => (r.validFrom ? formatDate(r.validFrom) : EMPTY_CELL) },
@@ -83,7 +115,7 @@ export const RailVersionRates = ({ version }: RailVersionRatesProps) => {
   return (
     <SectionCard
       title={`Prices (${version.currency})`}
-      extra={<CountChip count={result && (debouncedSearch || via) ? `${formatNumber(result.total)} of ${formatNumber(version.rowCount)}` : formatNumber(version.rowCount)} />}
+      extra={<CountChip count={result && filtered ? `${formatNumber(result.total)} of ${formatNumber(version.rowCount)}` : formatNumber(version.rowCount)} />}
       bodyClassName="p-0"
     >
       <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-slate-100">
@@ -93,11 +125,12 @@ export const RailVersionRates = ({ version }: RailVersionRatesProps) => {
           placeholder="Search place, postcode, region, note…"
           aria-label="Search prices"
           value={search}
+          maxLength={SEARCH_MAX_LENGTH}
           onChange={(e) => {
             setSearch(e.target.value);
             setPage(1);
           }}
-          className="!w-72"
+          className="!w-80 max-w-full"
         />
         <Select
           allowClear
@@ -111,7 +144,7 @@ export const RailVersionRates = ({ version }: RailVersionRatesProps) => {
           }}
           className="w-44"
         />
-        {error && <span className="text-xs text-red-600">Could not load the prices: {apiErrorMessage(error)}</span>}
+        {error && <LoadFailed what="the prices" error={apiErrorMessage(error)} onRetry={handleReread} />}
       </div>
       <Table<RailRate>
         size="small"
@@ -120,15 +153,8 @@ export const RailVersionRates = ({ version }: RailVersionRatesProps) => {
         dataSource={rates}
         loading={isLoading || isFetching}
         scroll={{ x: "max-content" }}
-        locale={{ emptyText: debouncedSearch || via ? "No rows match." : "No rows were read." }}
-        pagination={{
-          current: page,
-          pageSize: PAGE_SIZE,
-          total: result?.total ?? 0,
-          showSizeChanger: false,
-          showTotal: (total, [from, to]) => `${from}–${to} of ${formatNumber(total)}`,
-          onChange: setPage,
-        }}
+        locale={{ emptyText: emptyRowsText({ read: !!result, failed: !!error, filtered }, "prices") }}
+        pagination={pagination}
       />
     </SectionCard>
   );

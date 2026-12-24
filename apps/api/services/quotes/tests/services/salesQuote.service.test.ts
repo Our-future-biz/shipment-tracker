@@ -13,6 +13,7 @@ vi.mock("~encore/clients", () => ({
   loadingPlanner: { _internalPlansMoveQuote: vi.fn() },
   sales: { termsList: vi.fn() },
   shipments: { _internalShipmentsNamingQuote: vi.fn(), _internalShipmentsMoveQuote: vi.fn(), _internalQuoteReferencesByJob: vi.fn(), _internalCoLoadingNextSailings: vi.fn() },
+  tariffs: { _quoteTariffRefs: vi.fn(async () => ({ checks: [] })) },
   trucking: { _internalTruckingRate: vi.fn(), _internalTruckingMarginFloor: vi.fn(), _internalTruckingNamingQuote: vi.fn() },
 }));
 vi.mock("../../topics", () => ({ quoteRenamed: { publish: vi.fn() } }));
@@ -26,6 +27,8 @@ vi.mock("../../repositories/quoteGuardrail.repository", () => ({ quoteGuardrailR
 vi.mock("../../repositories/quoteInquiry.repository", () => ({ quoteInquiryRepository: { recordWarehouse: vi.fn(), listWarehouse: vi.fn(), warehouseAnswersFor: vi.fn(), withdrawOpenOf: vi.fn(), moveOpen: vi.fn(), pendingOf: vi.fn(async () => null), markWarehouseSeen: vi.fn() } }));
 // A rep's question waiting about a margin is closed by a direct approval (tested in marginInquiry.service.test).
 vi.mock("../../services/marginInquiry.service", () => ({ marginInquiryService: { closeByDirectApproval: vi.fn() } }));
+// The check of a quote's tariffs a revision runs (tested in tariffOvernight.service.test).
+vi.mock("../../services/tariffOvernight.service", () => ({ checkQuote: vi.fn(async () => false) }));
 vi.mock("../../repositories/salesQuote.repository", () => ({
   salesQuoteRepository: {
     adoptions: vi.fn(),
@@ -50,7 +53,7 @@ vi.mock("../../repositories/salesQuote.repository", () => ({
 }));
 
 import log from "encore.dev/log";
-import { auth, customers, fx, loadingPlanner, sales, shipments, trucking } from "~encore/clients";
+import { auth, customers, fx, loadingPlanner, sales, shipments, tariffs, trucking } from "~encore/clients";
 import type { Actor } from "../../../../lib/rbac";
 import { quoteAttachmentRepository } from "../../repositories/quoteAttachment.repository";
 import { quoteCommentRepository } from "../../repositories/quoteComment.repository";
@@ -61,6 +64,7 @@ import type { SalesQuoteRecord } from "../../schemas/quote.schema";
 import type { PricedSide, RateLevelResult } from "../../../trucking/interfaces/interfaces";
 import type { QuoteRoadInput } from "../../interfaces/interfaces";
 import { salesQuoteService, type SalesQuoteListRequest } from "../../services/salesQuote.service";
+import { checkQuote } from "../../services/tariffOvernight.service";
 import { SHIPPING_TERMS_FIRST } from "../../utils/shippingTerms.utils";
 import { quoteInquiryRepository } from "../../repositories/quoteInquiry.repository";
 import { PROTECTED_KEYS } from "../../utils/quoteDocument.utils";
@@ -604,6 +608,18 @@ describe("create and duplicate", () => {
     expect(item).toMatchObject({ quoteNumber: `${REF}-3`, status: "draft", ownerUserId: U_MARTIN });
   });
 
+  // Fault 15: the copy has the old prices, so the new rate waits in it too.
+  it("copies a new tariff rate that waits, also when the caller leaves it out", async () => {
+    const update = { oldRef: "ocean:v1:r1", kind: "ocean" };
+    stored = quote({ data: { ...(quote().data as object), tariffUpdates: [update], tariffUnchecked: ["ocean:v1:r1"] } });
+    const copied = async (fields: Record<string, unknown>) => {
+      await salesQuoteService.duplicate(martin, REF, fields);
+      return repository.createVariantOf.mock.lastCall![4](REF).data;
+    };
+    expect(await copied({ buyingLines: [{ type: "Ocean freight", tariffRef: "ocean:v1:r1" }] })).toMatchObject({ tariffUpdates: [update], tariffUnchecked: ["ocean:v1:r1"] });
+    expect(await copied({ origin: "Brno" })).not.toHaveProperty("tariffUpdates");
+  });
+
   it("is not found when the quote to duplicate does not exist", async () => {
     stored = null;
     await expect(salesQuoteService.duplicate(martin, REF, {})).rejects.toMatchObject({ code: "not_found" });
@@ -752,6 +768,37 @@ describe("save", () => {
     expect(repository.saveDocument.mock.lastCall![2].data).toEqual({ buyingLines: [{ ...line, tariffValidTo: "2026-11-30" }] });
   });
 
+  // System-30 mock test run, fault 196: who approved a new tariff rate, and when.
+  it("tells the history of a new tariff rate it approves", async () => {
+    const line = { type: "Ocean freight", description: "Ocean freight", currency: "USD", amount: 1200, tariffRef: "ocean:v1:r1" };
+    const update = { oldRef: "ocean:v1:r1", kind: "ocean", newVersionId: "v2", newRateId: "r2", supplierName: "OOCL", was: [{ currency: "USD", amount: 1200 }], now: [{ currency: "USD", amount: 1350 }] };
+    stored = quote({ data: { ...(quote().data as object), buyingLines: [line], tariffUpdates: [update] } });
+    repository.saveDocument.mockResolvedValue(quote({ dataVersion: 4 }));
+    await salesQuoteService.save(martin, REF, { buyingLines: [{ ...line, tariffRef: "ocean:v2:r2", amount: 1350 }] }, 3);
+    expect(repository.saveDocument.mock.lastCall![4]).toEqual({
+      entries: [{ kind: "tariff", at: NOW.toISOString(), user: "martin@forwarder.cz", userId: U_MARTIN, comment: 'New rate of the OOCL tariff behind "Ocean freight" approved: was 1,200 USD, now 1,350 USD' }],
+    });
+  });
+
+  it("stores the day a tariff extended since the night has now, not the noted one", async () => {
+    const line = { type: "Ocean freight", currency: "USD", amount: 1200, tariffRef: "ocean:v1:r1" };
+    stored = quote({ data: { ...(quote().data as object), buyingLines: [{ ...line, tariffValidTo: "2026-12-31" }] } });
+    repository.saveDocument.mockResolvedValue(quote({ dataVersion: 4 }));
+    vi.mocked(tariffs._quoteTariffRefs).mockResolvedValueOnce({ checks: [{ ref: "ocean:v1:r1", valid: true, tariffId: "t1", validTo: "2027-06-30" }] } as never);
+    await salesQuoteService.save(martin, REF, { buyingLines: [{ ...line, tariffValidTo: "2027-06-30" }] }, 3);
+    expect(repository.saveDocument.mock.lastCall![2].data).toEqual({ buyingLines: [{ ...line, tariffValidTo: "2027-06-30" }] });
+  });
+
+  // Fault 76: the end of a tariff moved since the night noted it on the lines.
+  it("answers with the last valid day of the quote's tariffs as it is now, and as stored when they can't be read", async () => {
+    const line = { type: "Ocean freight", currency: "USD", amount: 1200, tariffRef: "ocean:v1:r1", tariffValidTo: "2027-06-30" };
+    stored = quote({ data: { ...(quote().data as object), buyingLines: [line] } });
+    vi.mocked(tariffs._quoteTariffRefs).mockResolvedValueOnce({ checks: [{ ref: "ocean:v1:r1", valid: true, tariffId: "t1", validTo: "2026-12-31" }] } as never);
+    await expect(salesQuoteService.get(martin, REF)).resolves.toMatchObject({ data: { buyingLines: [{ tariffValidTo: "2026-12-31" }] } });
+    vi.mocked(tariffs._quoteTariffRefs).mockRejectedValueOnce(new Error("down"));
+    await expect(salesQuoteService.get(martin, REF)).resolves.toMatchObject({ data: { buyingLines: [{ tariffValidTo: "2027-06-30" }] } });
+  });
+
   it("keeps the whole document of a quote that went out as stored, its details as well as its prices", async () => {
     for (const status of ["quoted", "feedback", "won", "lost", "replaced"]) {
       stored = quote({ status });
@@ -864,6 +911,22 @@ describe("revise", () => {
     expect((data as { timeline: unknown[] }).timeline).toEqual([
       { kind: "status", status: "revised", at: NOW.toISOString(), user: "marie@forwarder.cz", userId: U_MANAGER, comment: `Revision of ${REF}` },
     ]);
+  });
+
+  // Fault 71: a tariff replaced while the quote was with the customer.
+  it("checks the tariffs behind the revision as it is made, and says so when they can't be read", async () => {
+    stored = sent();
+    vi.mocked(checkQuote).mockImplementationOnce(async () => {
+      stored = { ...sent(), quoteNumber: `${REF}-R2`, status: "revised", data: { ...(sent().data as object), tariffUpdates: [{ oldRef: "ocean:v1:r1" }] } } as SalesQuoteRecord;
+      return true;
+    });
+    const result = await salesQuoteService.revise(manager, REF, 3);
+    expect(checkQuote).toHaveBeenCalledWith({ companyId: martin.companyID, quoteNumber: `${REF}-R2` }, "2026-10-10", NOW);
+    expect(result.revision.data).toMatchObject({ tariffUpdates: [{ oldRef: "ocean:v1:r1" }] });
+    expect(result).not.toHaveProperty("warning");
+    stored = sent();
+    vi.mocked(checkQuote).mockRejectedValueOnce(new Error("down"));
+    await expect(salesQuoteService.revise(manager, REF, 3)).resolves.toMatchObject({ warning: expect.stringContaining("could not be checked") });
   });
 
   it("numbers a revision of a revision from the same quote", async () => {
@@ -1040,6 +1103,19 @@ describe("transition", () => {
     });
     expect(repository.writeLifecycle).not.toHaveBeenCalled();
     await expect(salesQuoteService.transition(martin, REF, { to: "lost", lostReason: "Price: too high" })).resolves.toMatchObject({ changed: true });
+  });
+
+  // Decision 4 of the system-30 mock test run: the address changed after the tariff was picked.
+  it("refuses a send while a line's tariff was picked for other details of the quote, and says so beforehand", async () => {
+    const data = { reference: REF, quoteStatus: "draft", salesOwner: "martin@forwarder.cz", timeline: [], shippingTerms: "Standard", serviceType: "Air", pickup: "10115 Berlin, Germany", direction: "Export", weight: 100 };
+    const buyingLines = [{ type: "Collection", tariffRef: "collection:v1", pricedInputs: { postcode: "25261", country: "CZ", weight: "100", cbm: "", longest: "", mode: "air" } }];
+    stored = quote({ data: { ...data, buyingLines } });
+    const message = expect.stringMatching(/^A buying line's tariff price was picked for other details of the quote/);
+    await expect(salesQuoteService.get(martin, REF)).resolves.toMatchObject({ sendBlocked: message });
+    await expect(salesQuoteService.transition(martin, REF, { to: "ready_to_send" })).rejects.toMatchObject({ code: "failed_precondition", message });
+    expect(repository.writeLifecycle).not.toHaveBeenCalled();
+    stored = quote({ data: { ...data, pickup: "252 61 Dobrovíz, CZ", buyingLines } });
+    await expect(salesQuoteService.get(martin, REF)).resolves.not.toMatchObject({ sendBlocked: message });
   });
 
   it("records the user id alone when the name cannot be resolved", async () => {

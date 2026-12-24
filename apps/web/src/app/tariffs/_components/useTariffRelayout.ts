@@ -2,6 +2,7 @@
 
 import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
+import { countText } from "../_lib/railTariffs";
 
 interface ReadCounts {
   errorCount: number;
@@ -16,7 +17,7 @@ export const useTariffRelayout = <L, V extends ReadCounts>(relayout: (req: { id:
   return async (id: string, layout: L): Promise<V> => {
     try {
       const read = await relayout({ id, layout });
-      toast.success(`Read again: ${readText(read)}, ${read.errorCount} errors, ${read.warningCount} warnings`);
+      toast.success(`Read again: ${readText(read)}, ${countText(read.errorCount, "error")}, ${countText(read.warningCount, "warning")}`);
       return read;
     } catch (e) {
       toast.error(`Could not read the file again: ${apiErrorMessage(e)}`);

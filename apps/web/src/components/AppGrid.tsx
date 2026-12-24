@@ -55,6 +55,9 @@ function compareOf<T>(col: AppGridColumn<T> | undefined): ((a: T, b: T) => numbe
 const PAGE_SIZE_OPTIONS = [50, 100, 150, 200];
 
 
+/** In place of the rows when a search or the column filters leave none of them. */
+const NOTHING_MATCHES = "Nothing matches the search or the filters.";
+
 // The rows as a CSV file (lib/csv guards cells a spreadsheet would run as formulas), named
 // with today's date on the company's calendar.
 function exportCsv<T>(rows: T[], cols: AppGridColumn<T>[], filePrefix: string) {
@@ -102,7 +105,7 @@ interface AppGridProps<T> {
   exportFilePrefix: string;
   /** Hide the CSV export (toolbar + bulk bar). */
   hideExport?: boolean;
-  /** In place of the rows when there are none: the words, or why they could not be read (LoadFailed). */
+  /** In place of the rows when there are none at all: the words, or why they could not be read (LoadFailed). While they load, or when a search hides them, the grid says that itself. */
   emptyText?: ReactNode;
   /** Changes to this reset paging (e.g. an outside filter). */
   resetKey?: unknown;
@@ -304,6 +307,9 @@ export function AppGrid<T extends object>({
   );
 
   const totalRows = filtered.length;
+  // Not "nothing here yet" (or a count of 0) before the rows are read, nor when there are rows that a search or a filter hides.
+  const firstLoad = !!loading && rows.length === 0;
+  const noRowsText = firstLoad ? "Loading…" : rows.length > 0 ? NOTHING_MATCHES : emptyText;
   const pageCount = Math.max(1, Math.ceil(totalRows / pageSize));
   const safePage = Math.min(currentPage, pageCount);
   const paged = useMemo(() => sorted.slice((safePage - 1) * pageSize, safePage * pageSize), [sorted, safePage, pageSize]);
@@ -350,7 +356,7 @@ export function AppGrid<T extends object>({
       <div className={`flex flex-wrap items-center justify-between gap-3 ${CARD} px-4 py-3`}>
         <div className="flex items-center gap-3 shrink-0">{actions}</div>
         {/* Search sits in the middle of the toolbar, actions left, the rest right. "/" focuses it. */}
-        <div className="flex flex-1 basis-[220px] justify-center min-w-[200px]">
+        <div className="flex flex-1 basis-[220px] justify-center min-w-0 sm:min-w-[200px]">
           <Input
             ref={searchRef}
             placeholder={searchPlaceholder}
@@ -490,7 +496,7 @@ export function AppGrid<T extends object>({
                     })
                   : undefined
               }
-              locale={{ emptyText }}
+              locale={{ emptyText: noRowsText }}
             />
           </SortableContext>
         </DndContext>
@@ -514,7 +520,7 @@ export function AppGrid<T extends object>({
             total={totalRows}
             showSizeChanger={false}
             onChange={setCurrentPage}
-            showTotal={(total, range) => `${range[0]}-${range[1]} of ${total} entries`}
+            showTotal={(total, range) => (firstLoad ? "" : `${range[0]}-${range[1]} of ${total} entries`)}
           />
         </div>
       </div>

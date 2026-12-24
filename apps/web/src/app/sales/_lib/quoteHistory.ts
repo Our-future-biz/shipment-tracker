@@ -26,6 +26,8 @@ const WHAT: Readonly<Record<string, string>> = {
   // The ask, the answer and a withdrawal alike: the line's detail says which (not all "approved").
   margin_approval: "Margin approval",
   warehouse_inquiry: "Warehouse",
+  // The overnight check's changes, and a new rate approved.
+  tariff: "Tariff",
 };
 
 /**

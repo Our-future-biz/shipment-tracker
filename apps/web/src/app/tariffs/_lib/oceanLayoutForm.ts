@@ -1,4 +1,5 @@
 import type { interfaces } from "@/lib/api/client";
+import { currencyProblem, isCountryCode, isLocode, quoted, rowProblem, termsProblems } from "./commonLayoutForm";
 
 // Pure helpers of the "How the file was read" form of a shipping line's tariff draft: what each
 // choice means, the blank parts the form adds, the lists typed as text (countries, ports, port
@@ -35,38 +36,41 @@ export const EQUIPMENT_KIND_OPTIONS: { value: "dry" | "reefer"; label: string }[
 ];
 
 const isLetter = (s: string | null | undefined) => !!s && /^[A-Za-z]{1,3}$/.test(s.trim());
-const isLocode = (s: string) => /^[A-Z]{2}[A-Z0-9]{3}$/.test(s);
+
+// The most of each a layout has (the server's limits, services/tariffs/lib/oceanLayout).
+export const MAX_TABLES = 40;
+export const MAX_SURCHARGES = 200;
+const MAX_CONDITIONS = 200;
+const MAX_PORT_CODES = 300;
+const MAX_TABLE_COUNTRIES = 60;
+const MAX_SURCHARGE_CODES = 80;
+const MAX_SURCHARGE_AMOUNT = 1_000_000;
 
 /** ["CN", "HK"] → "CN, HK" */
 export const codesText = (codes: readonly string[]) => codes.join(", ");
 
-/** "cn, hk; tw" → ["CN", "HK", "TW"]: 2-letter country codes, each once; anything else left out. */
-export function parseCountries(text: string): string[] {
-  const codes = text.split(/[\s,;]+/).map((s) => s.trim().toUpperCase());
-  return [...new Set(codes.filter((c) => /^[A-Z]{2}$/.test(c)))];
+/**
+ * "cn, hk; tw" → ["CN", "HK", "TW"]: a list of codes, each once. A word that is no code stays in the list and
+ * oceanLayoutProblems names it: a surcharge "only for China" whose China just went would be for every country.
+ */
+export function parseCodes(text: string): string[] {
+  return [...new Set(text.split(/[\s,;]+/).filter(Boolean).map((s) => s.toUpperCase()))];
 }
 
-/** "ngapp, nglos" → ["NGAPP", "NGLOS"]: UN/LOCODEs, each once; anything else left out. */
-export function parsePorts(text: string): string[] {
-  const codes = text.split(/[\s,;]+/).map((s) => s.trim().toUpperCase());
-  return [...new Set(codes.filter(isLocode))];
-}
-
-/** {"HAM": "DEHAM"} → "HAM = DEHAM", one per line. */
+/** {"HAM": "DEHAM"} → "HAM = DEHAM", one per line; a line kept without a code as it was typed. */
 export const portCodesText = (codes: Record<string, string>) =>
   Object.entries(codes)
-    .map(([written, code]) => `${written} = ${code}`)
+    .map(([written, code]) => (code ? `${written} = ${code}` : written))
     .join("\n");
 
-/** "HAM = DEHAM" lines → {"HAM": "DEHAM"}; a line without a name and a UN/LOCODE is left out. */
+/** "HAM = DEHAM" lines → {"HAM": "DEHAM"}. A line that is not one stays too ("HAM: DEHAM" with no code), for oceanLayoutProblems to name. */
 export function parsePortCodes(text: string): Record<string, string> {
   const codes: Record<string, string> = {};
   for (const line of text.split(/\n/)) {
     const at = line.lastIndexOf("=");
-    if (at < 0) continue;
-    const written = line.slice(0, at).trim();
-    const code = line.slice(at + 1).trim().toUpperCase();
-    if (written && isLocode(code)) codes[written] = code;
+    const written = (at < 0 ? line : line.slice(0, at)).trim();
+    const code = at < 0 ? "" : line.slice(at + 1).trim().toUpperCase();
+    if (written || code) codes[written] = code;
   }
   return codes;
 }
@@ -113,10 +117,11 @@ export function newPriceColumn(table: Table): PriceColumn {
   return { column: "", equipment, label: "" };
 }
 
+/** A new surcharge. Its amount is not a number until one is typed: a 0 put there went in front of the typed figure. */
 export const newSurcharge = (): Surcharge => ({
   name: "",
   code: "",
-  amount: 0,
+  amount: Number.NaN,
   currency: "USD",
   basis: "teu",
   equipment: [],
@@ -155,7 +160,7 @@ export function cleanOceanLayout(layout: Layout): Layout {
         currencyFixed: currency ? null : upperOrNull(t.currencyFixed),
         note: upperOrNull(t.note),
         prices: t.prices.map((p) => ({ column: upper(p.column), equipment: p.equipment, label: p.label.trim() || p.equipment })),
-        podCountries: parseCountries(t.podCountries.join(",")),
+        podCountries: parseCodes(t.podCountries.join(",")),
       };
     }),
     surcharges: layout.surcharges.map((s) => ({
@@ -170,6 +175,15 @@ export function cleanOceanLayout(layout: Layout): Layout {
   };
 }
 
+/** Why a list of countries or ports cannot be sent, as the end of a sentence; null when it can. */
+function codesProblem(codes: readonly string[], isCode: (code: string) => boolean, what: string, max: number): string | null {
+  const wrong = codes.filter((c) => !isCode(c));
+  if (wrong.length) return `${quoted(wrong)} ${wrong.length === 1 ? "is" : "are"} not ${what}`;
+  return codes.length > max ? `at most ${max} codes in a list` : null;
+}
+const COUNTRY_WORDS = "a country code in use, e.g. CN or GB";
+const PORT_WORDS = "a port's UN/LOCODE, e.g. DEHAM";
+
 /** What keeps the form from being sent, in words; empty when it can be. The server checks the rest. */
 export function oceanLayoutProblems(layout: Layout): string[] {
   const problems: string[] = [];
@@ -177,27 +191,59 @@ export function oceanLayoutProblems(layout: Layout): string[] {
   if (!layout.name.trim()) add("The layout needs a name");
   if (layout.validFrom && layout.validTo && layout.validTo < layout.validFrom) add("The validity ends before it starts");
   if (!layout.tables.length) add("Add at least one rate table");
+  if (layout.tables.length > MAX_TABLES) add(`At most ${MAX_TABLES} rate tables`);
 
   for (const t of layout.tables) {
     const name = t.label.trim() || "A rate table";
     if (!t.label.trim()) add("Every rate table needs a name");
     if (!t.sheet) add(`${name}: choose its sheet`);
+    const row = rowProblem([t.headerRow, t.firstDataRow, t.lastDataRow]);
+    if (row) add(`${name}: ${row}`);
     if (!(t.firstDataRow > t.headerRow)) add(`${name}: the first rate row must come after the headings row`);
     if (t.lastDataRow !== null && t.lastDataRow < t.firstDataRow) add(`${name}: the last rate row comes before the first`);
     if (!isLetter(t.pol) && !(t.polFixed ?? "").trim()) add(`${name}: choose the column of the Ports of Loading, or type them`);
     if (!isLetter(t.pod)) add(`${name}: choose the column of the Ports of Discharge`);
-    if (!isLetter(t.currency) && !/^[A-Za-z]{3}$/.test((t.currencyFixed ?? "").trim())) add(`${name}: choose the currency column, or type the currency (e.g. USD)`);
+    if (!isLetter(t.currency)) {
+      const typed = (t.currencyFixed ?? "").trim();
+      if (!/^[A-Za-z]{3}$/.test(typed)) add(`${name}: choose the currency column, or type the currency (e.g. USD)`);
+      else {
+        const currency = currencyProblem(typed, "USD");
+        if (currency) add(`${name}: ${currency}`);
+      }
+    }
+    const countries = codesProblem(t.podCountries, isCountryCode, COUNTRY_WORDS, MAX_TABLE_COUNTRIES);
+    if (countries) add(`${name}, Port of Discharge countries: ${countries}`);
     if (!t.prices.length) add(`${name}: add at least one price column`);
     if (t.prices.some((p) => !isLetter(p.column))) add(`${name}: every price column needs its column`);
-    if (new Set(t.prices.map((p) => p.column.trim().toUpperCase())).size !== t.prices.length) add(`${name}: a column is used for two prices`);
+    const chosen = t.prices.map((p) => p.column.trim().toUpperCase()).filter(Boolean);
+    if (new Set(chosen).size !== chosen.length) add(`${name}: a column is used for two prices`);
     if (new Set(t.prices.map((p) => p.equipment)).size !== t.prices.length) add(`${name}: two price columns are for the same container`);
   }
 
+  const portCodes = Object.entries(layout.portCodes);
+  const wrongLines = portCodes.filter(([written, code]) => !written || !isLocode(code)).map(([written, code]) => (code ? `${written} = ${code}` : written).trim());
+  if (wrongLines.length) add(`Port codes: ${quoted(wrongLines)} not read; write a line as HAM = DEHAM`);
+  if (portCodes.length > MAX_PORT_CODES) add(`At most ${MAX_PORT_CODES} port codes`);
+
+  if (layout.surcharges.length > MAX_SURCHARGES) add(`At most ${MAX_SURCHARGES} surcharges`);
   for (const s of layout.surcharges) {
     const name = s.code.trim() || s.name.trim() || "A surcharge";
     if (!s.name.trim() || !s.code.trim()) add("Every surcharge needs a name and a code");
-    if (!(s.amount >= 0)) add(`${name}: the amount must be 0 or more`);
-    if (!/^[A-Za-z]{3}$/.test(s.currency.trim())) add(`${name}: the currency is a 3-letter code, e.g. USD`);
+    if (Number.isNaN(s.amount)) add(`${name}: type the amount`);
+    else if (!(s.amount >= 0 && s.amount <= MAX_SURCHARGE_AMOUNT)) add(`${name}: the amount is from 0 to 1,000,000`);
+    const currency = currencyProblem(s.currency, "USD");
+    if (currency) add(`${name}: ${currency}`);
+    for (const list of [s.countries, s.exceptCountries]) {
+      const problem = codesProblem(list, isCountryCode, COUNTRY_WORDS, MAX_SURCHARGE_CODES);
+      if (problem) add(`${name}: ${problem}`);
+    }
+    for (const list of [s.ports, s.exceptPorts]) {
+      const problem = codesProblem(list, isLocode, PORT_WORDS, MAX_SURCHARGE_CODES);
+      if (problem) add(`${name}: ${problem}`);
+    }
+    const both = [...s.countries.filter((c) => s.exceptCountries.includes(c)), ...s.ports.filter((p) => s.exceptPorts.includes(p))];
+    if (both.length) add(`${name}: ${both.join(", ")} is both in "only for" and in "except"`);
   }
+  termsProblems(layout, MAX_CONDITIONS).forEach(add);
   return problems;
 }

@@ -11,6 +11,8 @@ interface TariffOffersDrawerProps {
   form: ReactNode;
   /** What keeps the route from being asked for; nothing else is shown below the form then */
   problem: string | null;
+  /** What can be done about it here, e.g. a Retry button */
+  problemAction?: ReactNode;
   error: Error | null;
   /** Why some tariffs have no offer, and what is missing */
   notes: readonly string[] | undefined;
@@ -28,19 +30,19 @@ interface TariffOffersDrawerProps {
 
 // The frame of a "Tariffs available" drawer on a buying line (rail, collections, ocean): the route
 // to correct, why it cannot be asked for yet or what went wrong, the tariffs' notes, and the offers.
-export const TariffOffersDrawer = ({ open, onClose, width, form, problem, error, notes, isLoading, isFetching, answered, filter, summary, children }: TariffOffersDrawerProps) => (
+export const TariffOffersDrawer = ({ open, onClose, width, form, problem, problemAction, error, notes, isLoading, isFetching, answered, filter, summary, children }: TariffOffersDrawerProps) => (
   <Drawer open={open} onClose={onClose} width={width} destroyOnHidden title="Tariffs available">
     <div className="flex flex-col gap-4">
       {form}
 
-      {problem && <Alert type="info" showIcon message={problem} />}
+      {problem && <Alert type="info" showIcon message={problem} action={problemAction} />}
       {error && <Alert type="error" showIcon message={sentence(`Could not look up the tariffs — ${apiErrorMessage(error)}`)} />}
       {!problem && !!notes?.length && (
         <Alert
           type="warning"
           showIcon
           message={
-            <ul className="m-0 pl-4">
+            <ul className="m-0 list-disc pl-5">
               {notes.map((n) => (
                 <li key={n}>{n}</li>
               ))}

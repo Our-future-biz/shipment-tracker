@@ -2,15 +2,12 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { RailLayout } from "../interfaces/interfaces";
 import { askLayout } from "../lib/anthropic";
 import { parseRailLayout, tidyAiLayout } from "../lib/railLayout";
-import { sheetExcerpt, type Sheet } from "../lib/sheet";
+import { MAX_AI_SHEETS, sheetExcerpt, type Sheet } from "../lib/sheet";
 
 // The AI reads how a rail tariff's sheet is laid out - which row holds the headings, what each
 // column means, the price columns' container lengths and weights, validity and terms - from
 // the top rows and a sample of the rest. It never copies prices: the code reads every row with the
 // layout, so no figure can be retyped wrongly.
-
-// The most sheets shown to the AI; a tariff file rarely has more than one or two.
-const MAX_SHEETS = 5;
 
 const PROMPT = `You read suppliers' rail tariffs: Excel price lists of container rail transport between sea ports and inland places. You describe how the sheet is laid out, so a program can read every price row exactly. You never copy prices.
 Call record_layout once. Rules:
@@ -84,7 +81,7 @@ const LAYOUT_TOOL: Anthropic.Tool = {
 
 /** The text the AI is given: each sheet's excerpt, and the supplier's previous layout when there is one. */
 function layoutRequestText(sheets: Sheet[], previous: RailLayout | null): string {
-  const parts = sheets.slice(0, MAX_SHEETS).map((sheet) => sheetExcerpt(sheet));
+  const parts = sheets.slice(0, MAX_AI_SHEETS).map((sheet) => sheetExcerpt(sheet));
   if (previous) parts.push(`The supplier's previous tariff was read with this layout:\n${JSON.stringify(previous)}`);
   return parts.join("\n\n");
 }
@@ -96,7 +93,8 @@ export async function readRailLayout(sheets: Sheet[], previous: RailLayout | nul
     system: PROMPT,
     tool: LAYOUT_TOOL,
     text: layoutRequestText(sheets, previous),
-    maxTokens: 4000,
+    // A tariff of 100 price columns, the most a layout takes, needs about 7,000.
+    maxTokens: 8000,
     parse: (input) => parseRailLayout(tidyAiLayout(input)),
   });
 }

@@ -5,13 +5,14 @@ import { oceanTariffService, type OceanOffersQuery } from "../services/oceanTari
 import { railTariffService, type RailOffersQuery } from "../services/railTariff.service";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { collectionOfferSummary, oceanOfferSummary, railOfferSummary, type QuoteOfferSummary } from "../lib/quoteOfferSummary";
+import type { CollectionFreightMode, RailDirection, TariffPortCode } from "../interfaces/interfaces";
 import { isUuid } from "../../../lib/uuid";
 
 // What the overnight tariff check of quotes (services/quotes) asks of the tariffs. Internal only, and
 // for the company the check calls as (its auth data, as every service call the offers make needs it).
 
 interface TariffRefsRequest {
-  /** YYYY-MM-DD the tariffs must be valid on */
+  /** YYYY-MM-DD the tariffs must still be valid on */
   date: string;
   /** The tariffRef of buying lines: "ocean:<versionId>:<rateId>", "rail:<versionId>:<rateId>", "collection:<versionId>" */
   refs: string[];
@@ -19,7 +20,12 @@ interface TariffRefsRequest {
 
 interface TariffRefCheck {
   ref: string;
+  /** Its price holds on the day, or starts to later (startsLater): its last day has not passed */
   valid: boolean;
+  /** The price starts after the day, as on a quote priced for a date to come */
+  startsLater: boolean;
+  /** The first day the line's price holds: the version's, or a rail rate's own when it starts later; null when the version is gone */
+  validFrom: string | null;
   /** The tariff the version belongs to; null when the version is gone */
   tariffId: string | null;
   /**
@@ -28,6 +34,13 @@ interface TariffRefCheck {
    * quote's lines keep the date the check reads here (quotes lib/tariffOvernight, tariffValidTo).
    */
   validTo: string | null;
+  /**
+   * What the tariff is for now: a rail tariff's ports, import / export, a collections tariff's freight. A line
+   * priced before one of them was taken off the tariff is told by it. Empty when the version is gone.
+   */
+  ports: TariffPortCode[];
+  directions: RailDirection[];
+  freightModes: CollectionFreightMode[];
 }
 
 /** Whether each tariffRef is still valid on the day (its version, and a rail rate's own dates), and its last valid day. */
@@ -50,7 +63,18 @@ export const _quoteTariffRefs = api(
         const rate = kind === "rail" && rateId ? validRates.get(rateId) : undefined;
         // As a rail offer gives it (railTariff.service offers): the earlier of the rate's and the version's.
         const validTo = [version?.validTo, rate?.validTo].filter((d): d is string => !!d).sort()[0] ?? null;
-        return { ref, tariffId: version?.tariffId ?? null, validTo, valid: !!version?.valid && (kind !== "rail" || !rateId || !!rate) };
+        const validFrom = [version?.validFrom, rate?.validFrom].filter((d): d is string => !!d).sort().at(-1) ?? null;
+        return {
+          ref,
+          tariffId: version?.tariffId ?? null,
+          validTo,
+          valid: !!version?.valid && (kind !== "rail" || !rateId || !!rate),
+          startsLater: !!version?.startsLater || !!rate?.startsLater,
+          validFrom,
+          ports: version?.ports ?? [],
+          directions: version?.directions ?? [],
+          freightModes: version?.freightModes ?? [],
+        };
       }),
     };
   },
@@ -64,16 +88,32 @@ interface QuoteOffersRequest {
 
 interface QuoteOffersResponse {
   offers: QuoteOfferSummary[];
-  /** Why the tariffs refused to price the route (a port without rail tariffs, a consignment out of range); null when they did not */
+  /** Why the tariffs refused to price the route (a port without rail tariffs, a consignment out of range, our hub not set); null when they did not */
   refused: string | null;
+  /** The tariffs that serve the route but gave no offer, each with why; another tariff's offer does not make a reason go away */
+  refusals: TariffRefusal[];
+}
+
+/** A tariff that serves a route but gave no offer for it, and why. */
+interface TariffRefusal {
+  tariffId: string;
+  reason: string;
+}
+
+/** What a kind of tariff answers for a route; the reasons are left out by a kind that tells none. */
+interface RouteAnswer<T> {
+  offers: T[];
+  refused?: string | null;
+  refusals?: TariffRefusal[];
 }
 
 // A route the tariffs refuse has no offers, and says why: the check then keeps the quote's lines.
-async function offersOr<T>(ask: () => Promise<T[]>): Promise<{ offers: T[]; refused: string | null }> {
+async function offersOr<T>(ask: () => Promise<RouteAnswer<T>>, summary: (offer: T) => QuoteOfferSummary): Promise<QuoteOffersResponse> {
   try {
-    return { offers: await ask(), refused: null };
+    const { offers, refused = null, refusals = [] } = await ask();
+    return { offers: offers.map(summary), refused, refusals };
   } catch (err) {
-    if (err instanceof APIError && err.code === ErrCode.InvalidArgument) return { offers: [], refused: err.message };
+    if (err instanceof APIError && err.code === ErrCode.InvalidArgument) return { offers: [], refused: err.message, refusals: [] };
     throw err;
   }
 }
@@ -83,18 +123,9 @@ export const _quoteTariffOffers = api(
   { expose: false, auth: true, method: "POST", path: "/internal/tariffs/quote-offers" },
   async ({ ocean, rail, collection }: QuoteOffersRequest): Promise<QuoteOffersResponse> => {
     const companyId = getAuthData()!.companyID;
-    if (ocean) {
-      const { offers, refused } = await offersOr(async () => (await oceanTariffService.offers(companyId, ocean)).offers);
-      return { offers: offers.map(oceanOfferSummary), refused };
-    }
-    if (rail) {
-      const { offers, refused } = await offersOr(async () => (await railTariffService.offers(companyId, rail)).offers);
-      return { offers: offers.map(railOfferSummary), refused };
-    }
-    if (collection) {
-      const { offers, refused } = await offersOr(async () => (await collectionTariffService.offers(companyId, collection)).offers);
-      return { offers: offers.map(collectionOfferSummary), refused };
-    }
-    return { offers: [], refused: "no route was given" };
+    if (ocean) return offersOr(() => oceanTariffService.offers(companyId, ocean), oceanOfferSummary);
+    if (rail) return offersOr(() => railTariffService.offers(companyId, rail), railOfferSummary);
+    if (collection) return offersOr(() => collectionTariffService.offers(companyId, collection), collectionOfferSummary);
+    return { offers: [], refused: "no route was given", refusals: [] };
   },
 );

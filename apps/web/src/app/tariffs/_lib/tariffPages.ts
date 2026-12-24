@@ -18,5 +18,8 @@ export const TARIFF_PAGES = {
   shippingLines: { label: "Shipping Lines", path: "/tariffs/shipping-lines", description: "Shipping lines and their tariffs." },
 } satisfies Record<string, TariffPage>;
 
+/** The section an address under Tariffs belongs to: a supplier's page, a version's. */
+export const tariffSectionOf = (href: string): TariffPage | null => TARIFF_NAV.find((p) => href === p.path || href.startsWith(`${p.path}/`)) ?? null;
+
 // The Tariffs submenu of the sidebar.
 export const TARIFF_NAV: TariffPage[] = Object.values(TARIFF_PAGES);

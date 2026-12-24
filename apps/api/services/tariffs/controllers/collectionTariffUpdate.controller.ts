@@ -6,16 +6,19 @@ import { collectionTariffService, type CollectionTariffFields } from "../service
 
 interface CollectionTariffUpdateRequest {
   tariffId: string;
-  name: string & MinLen<1> & MaxLen<200>;
+  /** Kept to 200 characters. MaxLen counts bytes, and a letter with a diacritic is two. */
+  name: string & MinLen<1> & MaxLen<800>;
   /** At least one */
   freightModes: CollectionFreightMode[] & MaxLen<2>;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
 }
 
 // Changes a tariff's name and what it collects and delivers (manager).
 export const collectionTariffUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/tariffs/collections/tariffs/:tariffId" },
-  async ({ tariffId, ...fields }: CollectionTariffUpdateRequest): Promise<CollectionTariffFields> => {
-    const { companyID } = requireRole("superadmin", "admin", "manager");
-    return collectionTariffService.update(companyID, tariffId, fields);
+  async ({ tariffId, seenAt, ...fields }: CollectionTariffUpdateRequest): Promise<CollectionTariffFields> => {
+    const actor = requireRole("superadmin", "admin", "manager");
+    return collectionTariffService.update(actor, tariffId, fields, seenAt);
   },
 );

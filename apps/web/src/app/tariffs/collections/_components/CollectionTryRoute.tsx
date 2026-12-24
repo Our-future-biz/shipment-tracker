@@ -1,15 +1,15 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Alert, Button, Input } from "antd";
+import { Alert, Button, Input, InputNumber } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import { CalculatorOutlined } from "@ant-design/icons";
 import { SectionCard } from "@/components/SectionCard";
 import { useCollectionHubs, useCollectionTariffActions, type CollectionTariffVersionDetail, type CollectionTry } from "@/hooks/useCollectionTariffs";
 import { apiErrorMessage } from "@/lib/api";
-import { fmtMoney } from "@/lib/money";
+import { fmtMoney, volumeInputParser } from "@/lib/money";
 import { formatQty } from "@/lib/number";
-import { postcodeText } from "../../_lib/collectionTariffs";
+import { measureText, postcodeText, signedMoney } from "../../_lib/collectionTariffs";
 import { Field } from "../../_components/TariffFormParts";
 
 const Line = ({ label, children, strong }: { label: string; children: ReactNode; strong?: boolean }) => (
@@ -18,6 +18,14 @@ const Line = ({ label, children, strong }: { label: string; children: ReactNode;
     <span className="text-right tabular-nums">{children}</span>
   </div>
 );
+
+/** An answer, with the route and version it was asked for. */
+interface Tried {
+  routeKey: string;
+  version: CollectionTariffVersionDetail;
+  result: CollectionTry | null;
+  failed: string | null;
+}
 
 const digits = (text: string) => text.replace(/\s/g, "");
 
@@ -34,26 +42,25 @@ export const CollectionTryRoute = ({ version }: { version: CollectionTariffVersi
   const [weightKg, setWeightKg] = useState<number | null>(null);
   const [cbm, setCbm] = useState<number | null>(null);
   const [longestCm, setLongestCm] = useState<number | null>(null);
-  const [result, setResult] = useState<CollectionTry | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  // A price worked out with the version as it was: once the version is read again it is gone.
-  const [pricedWith, setPricedWith] = useState(version);
-  if (version !== pricedWith) {
-    setPricedWith(version);
-    setResult(null);
-    setFailed(null);
-  }
+  const [tried, setTried] = useState<Tried | null>(null);
 
   const from = hubPostcode ?? (hub ? postcodeText(hub.postcode) : "");
   const ready = /^\d{5}$/.test(digits(customerPostcode)) && (version.layout.zoneBy === "postcode" || /^\d{5}$/.test(digits(from))) && ((weightKg ?? 0) > 0 || (cbm ?? 0) > 0);
 
+  const route = { hubPostcode: digits(from), customerPostcode: digits(customerPostcode), weightKg, cbm, longestCm };
+  const routeKey = JSON.stringify(route);
+  // An answer stands only for the route and the version it was asked for: once either changes it is gone,
+  // also one that arrives after the change.
+  const shown = tried && tried.routeKey === routeKey && tried.version === version ? tried : null;
+  const result = shown?.result ?? null;
+  const failed = shown?.failed ?? null;
+
   const handleTry = async () => {
-    setFailed(null);
+    setTried(null);
     try {
-      setResult(await tryRoute({ id: version.id, hubPostcode: digits(from), customerPostcode: digits(customerPostcode), weightKg, cbm, longestCm }));
+      setTried({ routeKey, version, result: await tryRoute({ id: version.id, ...route }), failed: null });
     } catch (e) {
-      setResult(null);
-      setFailed(apiErrorMessage(e));
+      setTried({ routeKey, version, result: null, failed: apiErrorMessage(e) });
     }
   };
 
@@ -61,7 +68,7 @@ export const CollectionTryRoute = ({ version }: { version: CollectionTariffVersi
   return (
     <SectionCard title="Try a route">
       <p className="mt-0 mb-3 text-[13px] text-slate-700">Price a consignment with this version as a quote would, and compare it with the haulier&apos;s own calculator.</p>
-      <div className="grid grid-cols-2 md:grid-cols-[1fr_1fr_110px_100px_120px_auto] gap-3 items-end">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_110px_100px_120px_auto] gap-3 items-end [overflow-wrap:anywhere]">
         <Field label={hub?.label ? `Our hub (${hub.label})` : "Our hub's postcode"}>
           <Input aria-label="Our hub's postcode" placeholder="252 61" value={from} maxLength={6} onChange={(e) => setHubPostcode(e.target.value)} />
         </Field>
@@ -72,7 +79,7 @@ export const CollectionTryRoute = ({ version }: { version: CollectionTariffVersi
           <DecimalInput aria-label="Weight kg" min={0} value={weightKg} onChange={setWeightKg} className="!w-full" />
         </Field>
         <Field label="m³">
-          <DecimalInput aria-label="Volume m³" min={0} step={0.1} value={cbm} onChange={setCbm} className="!w-full" />
+          <InputNumber<number> aria-label="Volume m³" min={0} step={0.1} parser={volumeInputParser} value={cbm} onChange={setCbm} className="!w-full" />
         </Field>
         <Field label="Longest piece cm">
           <DecimalInput aria-label="Longest piece cm" min={0} value={longestCm} onChange={setLongestCm} className="!w-full" />
@@ -96,13 +103,13 @@ export const CollectionTryRoute = ({ version }: { version: CollectionTariffVersi
           <Line label="Table">{price.matrixLabel}</Line>
           <Line label={price.distanceKm !== null ? "Distance" : "Zone"}>{price.distanceKm !== null ? `${formatQty(price.distanceKm)} km → ${price.zoneLabel}` : price.zoneLabel}</Line>
           <Line label="Chargeable weight">
-            {formatQty(price.chargeableKg)} kg <span className="text-slate-400">({price.chargeableBy === "volume" ? "by volume" : "by weight"})</span>
+            {measureText(price.chargeableKg)} kg <span className="text-slate-400">({price.chargeableBy === "volume" ? "by volume" : "by weight"})</span>
           </Line>
           <Line label="Weight band">{price.bandLabel}</Line>
           <Line label="Price">{fmtMoney(price.price, price.currency)}</Line>
           {price.surcharges.map((s) => (
             <Line key={s.label} label={s.label}>
-              + {fmtMoney(s.amount, price.currency)}
+              {signedMoney(s.amount, price.currency)}
             </Line>
           ))}
           <Line label="Total" strong>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isChargeLine, offerTerminals, pickLinesOf, rankOffers, tariffRefVersionId, viaTerminals, withTariffLines } from "./tariffQuote";
-import type { CostLine } from "./types";
+import { containerCoverageWarnings, isChargeLine, offerTerminals, pickLinesOf, rankOffers, surchargesWithoutFreight, tariffRefVersionId, viaTerminals, withTariffLines } from "./tariffQuote";
+import type { CostLine, SalesQuoteData } from "./types";
 
 const line = (over: Partial<CostLine> = {}): CostLine => ({ type: "Other", chargeCode: "other", description: "", currency: "EUR", amount: 0, ...over });
 
@@ -76,5 +76,29 @@ describe("tariff lines", () => {
     expect(b!.pickId).toBeTruthy();
     expect(b2!.pickId).toBe(b!.pickId);
     expect(pick.lines[0]!.pickId).toBeUndefined();
+  });
+});
+
+describe("what a tariff's lines leave to look at", () => {
+  const freight = (over: Partial<CostLine> = {}) => line({ type: "Ocean freight", chargeCode: "ocean_freight", basis: "container", containerType: "40' HC", qty: 1, unitPrice: 1900, amount: 1900, ...over });
+  const quote = (type: string, buyingLines: CostLine[]): SalesQuoteData => ({ serviceType: "Sea FCL", containers: [{ id: "a", type, qty: 1 }], buyingLines });
+  const tariff = { tariffRef: "ocean:v1:r1", pickId: "p", supplier: "MSC" };
+
+  it("counts a freight typed beside a tariff's for the same containers (66), not two typed ones", () => {
+    expect(containerCoverageWarnings(quote("40' HC", [freight(tariff), freight()]))).toEqual([expect.stringContaining("is charged more than once for 1 × 40' HC")]);
+    expect(containerCoverageWarnings(quote("40' HC", [freight(), freight()]))).toEqual([]);
+    expect(containerCoverageWarnings(quote("40' HC", [freight(tariff)]))).toEqual([]);
+  });
+
+  it("tells of a tariff's line whose container type the quote no longer has (69)", () => {
+    expect(containerCoverageWarnings(quote("40' DC", [freight(tariff)]))).toEqual([expect.stringContaining("priced for 40' HC containers the quote no longer has")]);
+    expect(containerCoverageWarnings(quote("40' DC", [freight()]))).toEqual([]);
+  });
+
+  it("tells of surcharges left without their ocean freight (194)", () => {
+    const baf = line({ type: "BAF", chargeCode: "fcl_baf", description: "BAF – Bunker", amount: 300, ...tariff });
+    expect(surchargesWithoutFreight(quote("40' HC", [freight(tariff), baf]))).toEqual([]);
+    expect(surchargesWithoutFreight(quote("40' HC", [freight({ ...tariff, pickId: "other" }), baf]))).toEqual(["BAF – Bunker of the MSC tariff is on the quote without its ocean freight"]);
+    expect(surchargesWithoutFreight(quote("40' HC", [line({ type: "BAF" })]))).toEqual([]);
   });
 });

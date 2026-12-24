@@ -14,8 +14,8 @@ interface RailOffersRequest {
   country?: string & MaxLen<10>;
   /** YYYY-MM-DD the prices must be valid on */
   date: string & MaxLen<10>;
-  /** At most 20 lines */
-  containers: RailOfferContainer[] & MaxLen<20>;
+  /** At most 20 lines are priced; more get the service's own answer saying so */
+  containers: RailOfferContainer[] & MaxLen<500>;
 }
 
 // What the rail tariffs ask for a quote's containers on its route, cheapest first (Sales →

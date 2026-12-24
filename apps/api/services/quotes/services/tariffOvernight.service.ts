@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { appMeta } from "encore.dev";
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
@@ -14,22 +15,24 @@ import {
   actionForLapsed,
   applyTariffActions,
   isTariffCheckable,
-  cargoLinesOf,
-  offersRequestOf,
+  notServedReason,
+  picksOf,
+  pricedForStart,
+  requestOfPick,
   roadActionFor,
   roadPricingOf,
   roadRatingDay,
   TARIFF_CHECK_AUTHOR_ID,
+  TARIFF_CHECK_AUTHOR_NAME,
   TARIFF_CHECK_STATUSES,
-  tariffKindOf,
   tariffRefsOf,
-  unaskableReason,
+  withPickIds,
   type OffersAsked,
   type RoadRated,
   type TariffAction,
-  type TariffKind,
 } from "../lib/tariffOvernight";
 import { carryKeys } from "../utils/quoteDocument.utils";
+import { applyTransition, pricingEntry, stateOf, type LifecycleContext } from "../utils/quoteLifecycle.utils";
 
 // Checks the tariffs behind every quote not yet sent, and every revision of a Won quote (its prices
 // are open), once a night (lib/tariffOvernight says what becomes of each). What changes is told in the quote's Sales chat, tagging its owner, which also
@@ -83,55 +86,87 @@ async function roadAction(quote: SalesQuoteRecord, data: Record<string, unknown>
   return roadActionFor(pricing, rated, ids.every((id) => valid.includes(id)));
 }
 
+// Writes what the check changed, with its lines of the history - and, when transport was left without a
+// valid price, a quote Ready to Send back to Draft: nobody sends it without looking. Only while the quote
+// is the version read and its prices are still open.
+async function saveChanges(quote: SalesQuoteRecord, next: Record<string, unknown>, { history, leftWithout, today, at }: { history: string[]; leftWithout: boolean; today: string; at: Date }): Promise<{ backToDraft: boolean } | null> {
+  const ctx: LifecycleContext = { at, today, userId: TARIFF_CHECK_AUTHOR_ID, userEmail: TARIFF_CHECK_AUTHOR_NAME };
+  return salesQuoteRepository.withLockedQuote(quote.companyId, quote.quoteNumber, async (locked, tx) => {
+    if (locked.dataVersion !== quote.dataVersion || !isTariffCheckable(locked.status, locked.data)) return null;
+    const before = quote.data as Record<string, unknown>;
+    const state = stateOf(locked);
+    const back = leftWithout && state.status === "ready_to_send" ? applyTransition(state, { to: "draft", comment: "Transport was left without a valid tariff price" }, ctx) : null;
+    const moved = back?.changed ? back : null;
+    await salesQuoteRepository.writeLifecycle(tx, locked, {
+      state: moved?.state ?? state,
+      entries: [...history.map((line) => pricingEntry("tariff", line, ctx)), ...(moved ? [moved.entry] : [])],
+      document: Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== before[key])),
+      drop: Object.keys(before).filter((key) => !(key in next)),
+    });
+    return { backToDraft: !!moved };
+  });
+}
+
 /** Checks one quote, read again now; whether it was changed. */
-export async function checkQuote(found: { companyId: string; quoteNumber: string }, today: string): Promise<boolean> {
+export async function checkQuote(found: { companyId: string; quoteNumber: string }, today: string, at = new Date()): Promise<boolean> {
   // As it is now, not as it was when the run found it: it may have been sent, decided or edited since.
   // Not sent yet, or the revision of a Won quote: a Won quote that is no revision is never touched.
   const quote = await salesQuoteRepository.loadSales(found.companyId, found.quoteNumber);
   if (!quote || !isTariffCheckable(quote.status, quote.data)) return false;
-  const data = quote.data as Record<string, unknown>;
+  const data = withPickIds(quote.data as Record<string, unknown>, randomUUID);
   const authData = authOf(quote);
   const refs = tariffRefsOf(data);
   const { checks } = refs.length ? await tariffs._quoteTariffRefs({ date: today, refs }, { authData }) : { checks: [] };
 
-  // Each kind of tariff is asked once for the quote's route and the containers its lines were picked
-  // for (cargoLinesOf); null when the route can't be asked.
-  const asked = new Map<string, OffersAsked | null>();
-  const offersFor = async (kind: TariffKind, ref: string) => {
-    const only = cargoLinesOf(data, ref);
-    const key = `${kind}|${only?.join() ?? "all"}`;
-    if (!asked.has(key)) {
-      const request = offersRequestOf(kind, data, today, only);
-      asked.set(key, request ? await tariffs._quoteTariffOffers({ ...request }, { authData }) : null);
-    }
-    return asked.get(key)!;
+  // Picks that ask the same are asked once.
+  const answers = new Map<string, Promise<OffersAsked>>();
+  const offersFor = (request: Record<string, unknown>) => {
+    const key = JSON.stringify(request);
+    const answer = answers.get(key) ?? tariffs._quoteTariffOffers({ ...request }, { authData });
+    answers.set(key, answer);
+    return answer;
   };
 
   const actions: TariffAction[] = [];
-  for (const { ref, valid, tariffId, validTo } of checks) {
-    const kind = tariffKindOf(ref)!;
-    actions.push(valid ? { ref, do: "keep", validTo } : actionForLapsed(ref, data, tariffId, await offersFor(kind, ref), unaskableReason(kind)));
+  for (const { ref, valid, tariffId, startsLater, validFrom, validTo, ports, directions, freightModes } of checks) {
+    for (const pick of picksOf(data, ref)) {
+      // A tariff that only starts later holds lines priced for that time; its start may also have been
+      // moved after they were priced, which leaves them without a price for today.
+      const pricedFor = valid && startsLater && validFrom ? pricedForStart(data, pick, validFrom) : null;
+      if (valid && (pricedFor === null || pricedFor === "later")) {
+        const reason = notServedReason(data, pick, { ports, directions, freightModes });
+        actions.push(reason ? { ...pick, do: "unchecked", reason, stillValid: true } : { ...pick, do: "keep", validTo });
+        continue;
+      }
+      const ask = requestOfPick(data, pick, today);
+      const action = "request" in ask ? actionForLapsed(pick, data, tariffId, await offersFor(ask.request)) : actionForLapsed(pick, data, tariffId, null, ask.reason);
+      // Lines that do not say which day they were priced for may be for the later one: without a rate for today they stay.
+      actions.push(pricedFor === "unknown" && action.do !== "swap" && action.do !== "update" ? { ...pick, do: "keep", validTo } : action);
+    }
   }
   const road = await roadAction(quote, data, today, authData);
   if (road) actions.push(road);
   if (!actions.length) return false;
 
-  const { data: next, messages, changed, stampsOnly } = applyTariffActions(data, actions);
+  const { data: next, messages, changed, stampsOnly, history, leftWithout } = applyTariffActions(data, actions);
   if (!changed) return false;
   // Written only while the quote is the version read above and its prices are still open. A night
   // that only notes a still-valid tariff's last valid day on its lines - every quote priced before
   // the day was kept, the first night after the deploy - makes no new version (mock council S2-6):
   // a colleague's page left open with unsaved edits is not refused as "changed meanwhile" for it.
-  // Their save keeps the day it noted on each line of the tariff the page sends without one, or with
-  // a later one (lib/tariffOvernight keepNotedValidTo, system-21 mock council review of M4).
-  const saved = await salesQuoteRepository.saveDocument(
-    quote.companyId,
-    quote.quoteNumber,
-    { data: next, carry: [...TARIFF_CHECK_CARRY] },
-    { dataVersion: quote.dataVersion },
-    { statuses: TARIFF_CHECK_STATUSES, wonRevision: true, keepVersion: stampsOnly },
-  );
+  // Their save puts the day the tariffs have then on its lines, or keeps the noted one when they can't
+  // be read (lib/tariffOvernight keepNotedValidTo, system-21 mock council review of M4).
+  const saved = stampsOnly
+    ? await salesQuoteRepository.saveDocument(
+        quote.companyId,
+        quote.quoteNumber,
+        { data: next, carry: [...TARIFF_CHECK_CARRY] },
+        { dataVersion: quote.dataVersion },
+        { statuses: TARIFF_CHECK_STATUSES, wonRevision: true, keepVersion: true },
+      )
+    : await saveChanges(quote, next, { history, leftWithout, today, at });
   if (!saved) return false;
+  if ("backToDraft" in saved && saved.backToDraft) messages.push("The quote went from Ready to Send back to Draft.");
   if (messages.length) {
     await quoteCommentRepository.createForCompany(quote.companyId, {
       threadRef: quoteThreadOf(quote.quoteNumber),

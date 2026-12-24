@@ -37,8 +37,10 @@ export const SECTION_FIELDS: Record<SectionKey, (keyof SalesQuoteData)[]> = {
   // A Sea LCL quote's Co-Loading service is picked in Routing (Council Outlay 14, C7): it goes with the route.
   routing: ["origin", "destination", "pol", "pod", "pickup", "delivery", "routingBlank", "coLoadingServiceId"],
   cargo: ["commodity", "stackable", "dangerous", "adr", "packages", "containers", "reefer", "oog", "weight", "cbm"],
-  // Rates are not copied: the copy is priced at today's ČNB rates until it is sent.
-  pricing: ["buyingLines", "sellingLines", "currency", "fclPricing"],
+  // Rates are not copied: the copy is priced at today's ČNB rates until it is sent. A new tariff rate
+  // that waits for approval, and transport left without a price, go with the lines they are about -
+  // and what the user was told of it, or the overnight check would tell the copy again.
+  pricing: ["buyingLines", "sellingLines", "currency", "fclPricing", "tariffUpdates", "tariffMissing", "tariffUnchecked"],
   terms: ["shippingTerms", "shippingIncludes", "shippingExcludes", "shippingSubjectTo"],
 };
 

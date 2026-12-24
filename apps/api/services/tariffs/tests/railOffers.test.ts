@@ -52,6 +52,16 @@ describe("bandFor", () => {
     expect(bandFor(BANDS, BRNO, one("40' DC", null))).toMatchObject({ ok: true, code: "40ft-27t" });
   });
 
+  it("prices a 45' by the tariff's own price for it, else as a 40'", () => {
+    const bands = [...BANDS, band("45'", 45, 45, null)];
+    const box = one("45' HQ", 20_000);
+    expect(bandFor(bands, { ...BRNO, "45ft-any": 990 }, box)).toMatchObject({ ok: true, code: "45ft-any", price: 990 });
+    expect(bandFor(bands, BRNO, box)).toMatchObject({ ok: true, code: "40ft-27t", price: 1133 });
+    // A 40' stays a 40', and one price for both lengths is no price of the 45' alone.
+    expect(bandFor(bands, { ...BRNO, "45ft-any": 990 }, one("40' HC", 20_000))).toMatchObject({ code: "40ft-27t" });
+    expect(bandFor([band("40'/45'", 40, 45, null)], { "40-45ft-any": 1200 }, box)).toMatchObject({ ok: true, price: 1200 });
+  });
+
   it("refuses a container heavier than every band, and a length the row has no price for", () => {
     expect(bandFor(BANDS, BRNO, one("40' HC", 31_000))).toEqual({ ok: false, reason: "heavy" }); // 35 t
     expect(bandFor(BANDS, { "20ft-14t": 781 }, one("40' DC", 10_000))).toEqual({ ok: false, reason: "length" });

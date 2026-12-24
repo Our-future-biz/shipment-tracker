@@ -6,16 +6,19 @@ import { oceanTariffService, type OceanTariffFields } from "../services/oceanTar
 
 interface OceanTariffUpdateRequest {
   tariffId: string;
-  name: string & MinLen<1> & MaxLen<200>;
+  /** Kept to 200 characters. MaxLen counts bytes, and a letter with a diacritic is two. */
+  name: string & MinLen<1> & MaxLen<800>;
   /** Import, export or both */
   directions: RailDirection[] & MaxLen<2>;
+  /** The updatedAt the page showed: refused when it changed since */
+  seenAt?: string & MaxLen<40>;
 }
 
 // Changes a tariff's name and import / export (manager).
 export const oceanTariffUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/tariffs/ocean/tariffs/:tariffId" },
-  async ({ tariffId, ...fields }: OceanTariffUpdateRequest): Promise<OceanTariffFields> => {
-    const { companyID } = requireRole("superadmin", "admin", "manager");
-    return oceanTariffService.update(companyID, tariffId, fields);
+  async ({ tariffId, seenAt, ...fields }: OceanTariffUpdateRequest): Promise<OceanTariffFields> => {
+    const actor = requireRole("superadmin", "admin", "manager");
+    return oceanTariffService.update(actor, tariffId, fields, seenAt);
   },
 );

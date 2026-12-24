@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isInlandHaulageLine, railContainersOf, railDescription, railOffersRequest, railRouteOf, railRouteProblem, railVersionId, withRailOffer, type RailOffer } from "./railQuote";
+import { inputsOfRailRoute, isInlandHaulageLine, railContainersOf, railInQuoteCurrency, railDescription, railOffersRequest, railRouteOf, railRouteProblem, railVersionId, withRailOffer, type RailOffer } from "./railQuote";
 import { withLineBasis } from "./salesQuote";
 import { TRADE_DIRECTION_FIRST } from "./tariffQuote";
 import type { CostLine, SalesQuoteData } from "./types";
@@ -40,6 +40,8 @@ const offer = (over: Partial<RailOffer> = {}): RailOffer => ({
   ...over,
 });
 
+const ROUTE = railRouteOf(QUOTE, TODAY);
+
 const haulage: CostLine = { type: "Inland container haulage", chargeCode: "inland_haulage", description: "Inland container haulage", supplier: "", currency: "EUR", amount: 0, value: 2, basis: "container" };
 
 describe("railRouteOf", () => {
@@ -65,6 +67,18 @@ describe("railRouteOf", () => {
     const inland = railRouteOf({ ...QUOTE, delivery: "", destination: "Duisburg DIT (DE-IT116)" }, TODAY);
     expect(inland).toMatchObject({ place: "Duisburg DIT", country: "DE" });
     expect(railRouteOf({ ...QUOTE, delivery: "", destination: "Wien Freudenau (ATVIEWFR)" }, TODAY)).toMatchObject({ place: "Wien Freudenau", country: "AT" });
+  });
+
+  it("asks for the town of an inland terminal, not for the terminal", () => {
+    expect(railRouteOf({ ...QUOTE, delivery: "", destination: "Praha Uhrineves, Praha 10 (CZ-IT326)" }, TODAY)).toMatchObject({ place: "Praha", country: "CZ" });
+  });
+
+  it("takes the country from the address, then from the place, then by a Slovak postcode", () => {
+    const to = (delivery: string, destination: string) => railRouteOf({ ...QUOTE, delivery, destination }, TODAY);
+    expect(to("Mlynské nivy 1, 811 01 Bratislava, Slovakia", "")).toMatchObject({ place: "81101", country: "SK" });
+    expect(to("Mlynské nivy 1, 811 01 Bratislava", "")).toMatchObject({ country: "SK" });
+    expect(to("Hafenstr. 1, 10115 Berlin", "Berlin (DEBER)")).toMatchObject({ place: "10115", country: "DE" });
+    expect(to("Hudcova 76, 612 00 Brno", "")).toMatchObject({ place: "612 00", country: "CZ" });
   });
 
   it("leaves the port open when the quote's port has no rail tariffs", () => {
@@ -111,7 +125,7 @@ describe("railDescription", () => {
 
 describe("withRailOffer", () => {
   it("prices the line per container of its size, with the operator as supplier", () => {
-    const pick = withRailOffer([haulage], 0, offer(), "DEHAM", "import", QUOTE);
+    const pick = withRailOffer([haulage], 0, offer(), ROUTE, QUOTE);
     expect(pick).toMatchObject({ at: 0, count: 1, removed: [] });
     expect(pick.lines[0]).toMatchObject({
       chargeCode: "inland_haulage",
@@ -138,33 +152,64 @@ describe("withRailOffer", () => {
       total: 2943,
     });
     const quote = { ...QUOTE, containers: [...QUOTE.containers!, { qty: 1, type: "40' HC", weight: 20000 }] };
-    const pick = withRailOffer([{ ...haulage, pairId: "p1" }, { ...haulage, chargeCode: "other", description: "Other" }], 0, mixed, "DEHAM", "import", quote);
+    const pick = withRailOffer([{ ...haulage, pairId: "p1" }, { ...haulage, chargeCode: "other", description: "Other" }], 0, mixed, railRouteOf(quote, TODAY), quote);
     expect(pick).toMatchObject({ at: 0, count: 2 });
     expect(pick.lines.map((l) => [l.description, l.basis, l.containerType, l.qty, l.unit, l.unitPrice, l.amount, l.pairId])).toEqual([
-      ["Rail Hamburg → Brno via Cetr - 2 × 20' DC", "container", "20' DC", 2, "20' DC", 905, 1810, "p1"],
-      ["Rail Hamburg → Brno via Cetr - 1 × 40' HC", "container", "40' HC", 1, "40' HC", 1133, 1133, undefined],
+      ["Rail Hamburg → Brno via Cetr - 20' DC", "container", "20' DC", 2, "20' DC", 905, 1810, "p1"],
+      ["Rail Hamburg → Brno via Cetr - 40' HC", "container", "40' HC", 1, "40' HC", 1133, 1133, undefined],
       ["Other", "container", undefined, undefined, undefined, undefined, 0, undefined],
     ]);
   });
 
   it("makes a line per container of the type when the offer does not price every container of the quote", () => {
     const quote = { ...QUOTE, containers: [...QUOTE.containers!, { qty: 1, type: "" }] };
-    const pick = withRailOffer([haulage], 0, offer(), "DEHAM", "import", quote);
+    const pick = withRailOffer([haulage], 0, offer(), railRouteOf(quote, TODAY), quote);
     expect(pick.lines.map((l) => [l.basis, l.containerType, l.qty, l.unitPrice, l.amount])).toEqual([["container", "20' DC", 2, 905, 1810]]);
   });
 
   it("replaces the lines an earlier pick on the line made", () => {
     const earlier = { ...haulage, tariffRef: "rail:version-1:old", pickId: "a" };
     const lines = [earlier, { ...haulage, chargeCode: "other" }, { ...earlier, description: "second size" }];
-    const pick = withRailOffer(lines, 2, offer(), "DEHAM", "import", QUOTE);
+    const pick = withRailOffer(lines, 2, offer(), ROUTE, QUOTE);
     expect(pick.removed).toEqual([0]);
     expect(pick.at).toBe(1);
     expect(pick.lines.map((l) => l.chargeCode)).toEqual(["other", "inland_haulage"]);
   });
 
   it("keeps the tariff's last valid day on its lines", () => {
-    const pick = withRailOffer([haulage], 0, offer(), "DEHAM", "import", QUOTE);
+    const pick = withRailOffer([haulage], 0, offer(), ROUTE, QUOTE);
     expect(pick.lines.map((l) => l.tariffValidTo)).toEqual(["2026-12-31"]);
+  });
+});
+
+describe("what a rail line remembers of its pick", () => {
+  it("is what the tariff was asked for, the drawer's corrections included, and no word on the price before", () => {
+    const quote = { ...QUOTE, containers: [{ qty: 2, type: "40' HC", weight: 12000.5 }, { qty: 1, type: "20' DC" }] };
+    expect(inputsOfRailRoute(railRouteOf(quote, TODAY))).toEqual({ port: "DEHAM", place: "60200", country: "CZ", boxes: "1x20' DC@0, 2x40' HC@12000.5" });
+    const pick = withRailOffer([{ ...haulage, pricedHeld: "{}", priceByHand: true }], 0, offer(), { ...ROUTE, port: "DEWVN", place: " Ostrava " }, QUOTE);
+    expect(pick.lines[0]!.pricedInputs).toEqual({ port: "DEWVN", place: "Ostrava", country: "CZ", boxes: "2x20' DC@12000" });
+    expect(pick.lines[0]).not.toHaveProperty("pricedHeld");
+    expect(pick.lines[0]).not.toHaveProperty("priceByHand");
+  });
+
+  it("names the container lines it is for when another type was left out", () => {
+    const quote = { ...QUOTE, containers: [{ qty: 1, type: "40' HC", weight: 9000 }, ...QUOTE.containers!] };
+    const all = railRouteOf(quote, TODAY);
+    const pick = withRailOffer([haulage], 0, offer(), { ...all, containers: all.containers.slice(1), cargoLines: [1] }, quote);
+    expect(pick.lines[0]!.containerLines).toEqual([pick.containers![1]!.id]);
+    expect(pick.lines[0]!.pricedInputs!.boxes).toBe("2x20' DC@12000");
+    expect(pick.containers![0]!.id).toBeUndefined();
+  });
+});
+
+describe("railInQuoteCurrency", () => {
+  it("rounds each line by itself, as the quote adds them up", () => {
+    const line = (type: string, price: number) => ({ type, qty: 1, bandCode: "b", bandLabel: "b", price, amount: price });
+    const toEur = (amount: number) => Math.round(amount * 0.333 * 100) / 100;
+    // 0.333 + 0.333 = 0.67 at once, 0.33 + 0.33 = 0.66 as two lines.
+    expect(railInQuoteCurrency(offer({ currency: "CZK", lines: [line("20' DC", 1), line("40' HC", 1)] }), "EUR", toEur)).toBe(0.66);
+    expect(railInQuoteCurrency(offer(), "EUR", () => null)).toBe(1810);
+    expect(railInQuoteCurrency(offer({ currency: "RSD" }), "EUR", () => null)).toBeNull();
   });
 });
 
@@ -182,12 +227,12 @@ describe("a rail tariff for two container lines of the same type (X-01)", () => 
   const recounted = (data: SalesQuoteData) => ({ ...data, ...withLineBasis(data) }).buyingLines!.map((l) => l.amount);
 
   it("charges each box once: 3 × 650, not 6", () => {
-    const { lines } = withRailOffer([haulage], 0, priced([[2, 650], [1, 650]]), "DEHAM", "import", TWO);
+    const { lines } = withRailOffer([haulage], 0, priced([[2, 650], [1, 650]]), railRouteOf(TWO, TODAY), TWO);
     expect(recounted({ ...TWO, buyingLines: lines })).toEqual([1950]);
   });
 
   it("charges the heavier line's own band for its box only", () => {
-    const pick = withRailOffer([haulage], 0, priced([[2, 650], [1, 800]]), "DEHAM", "import", TWO);
+    const pick = withRailOffer([haulage], 0, priced([[2, 650], [1, 800]]), railRouteOf(TWO, TODAY), TWO);
     const data = { ...TWO, containers: pick.containers, buyingLines: pick.lines };
     expect(recounted(data)).toEqual([1300, 800]);
   });

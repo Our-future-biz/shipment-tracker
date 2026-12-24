@@ -41,6 +41,9 @@ export const PORT_STATUS_TEXT: Record<interfaces.OceanPortStatus, string> = {
 /** "Hamburg (DEHAM)" for a matched port, the name alone otherwise. */
 export const portText = (name: string, code: string | null) => (code ? `${name} (${code})` : name);
 
+/** A matched port with the name of the place it means where that is known, else as the tariff writes it. */
+export const portPlaceText = (p: Pick<interfaces.OceanPort, "name" | "code" | "candidates">) => portText(p.candidates.find((c) => c.code === p.code)?.name ?? p.name, p.code);
+
 /** The quote charge a surcharge goes on, in words. */
 export const SURCHARGE_CHARGE_TEXT: Record<interfaces.OceanSurchargeCharge, string> = {
   fcl_baf: "BAF",

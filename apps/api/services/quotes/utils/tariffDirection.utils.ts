@@ -1,3 +1,4 @@
+import { linesPricedForOther } from "../lib/tariffRoute";
 import { isPlainObject } from "./quoteDocument.utils";
 
 // A rail or ocean tariff is for import, export or both (Tariffs), and prices a quote only in the
@@ -16,10 +17,25 @@ const directionOf = (data: Record<string, unknown>): "import" | "export" | null 
   return direction === "Import" ? "import" : direction === "Export" ? "export" : null;
 };
 
-/** A road pricing settles a road rate that waited: the document keys that say so; none when nothing waited. */
-export function withoutRoadUpdates(data: Record<string, unknown>): { tariffUpdates?: unknown[] } {
-  if (!Array.isArray(data.tariffUpdates)) return {};
-  return { tariffUpdates: data.tariffUpdates.filter((u) => !isPlainObject(u) || u.kind !== "road") };
+/**
+ * A road pricing settles a road rate that waited, and the notice that the road transport was left without
+ * a price: the document keys that say so; none when there was neither.
+ */
+export function withoutRoadUpdates(data: Record<string, unknown>): { tariffUpdates?: unknown[]; tariffMissing?: unknown[] } {
+  const withoutRoad = (list: unknown[]) => list.filter((u) => !isPlainObject(u) || u.kind !== "road");
+  return {
+    ...(Array.isArray(data.tariffUpdates) ? { tariffUpdates: withoutRoad(data.tariffUpdates) } : {}),
+    ...(Array.isArray(data.tariffMissing) ? { tariffMissing: withoutRoad(data.tariffMissing) } : {}),
+  };
+}
+
+// Whether a new rate still waits in a document: a buying line is priced from the old one - of the update's
+// own pick, when it is for one (pickId) - or, for a road rate, the quote has road lines.
+function waitsIn(data: Record<string, unknown>): (update: Record<string, unknown>) => boolean {
+  const linesOf = (side: unknown) => (Array.isArray(side) ? side.filter(isPlainObject) : []);
+  const buying = linesOf(data.buyingLines);
+  const hasRoadLine = [...buying, ...linesOf(data.sellingLines)].some((line) => text(line.tariffRef).startsWith("trucking:"));
+  return (u) => (u.kind === "road" ? hasRoadLine : buying.some((l) => text(l.tariffRef) === text(u.oldRef) && (!text(u.pickId) || text(l.pickId) === text(u.pickId))));
 }
 
 /**
@@ -30,10 +46,7 @@ export function withoutRoadUpdates(data: Record<string, unknown>): { tariffUpdat
  */
 export function tariffUpdateGateMessage(data: unknown): string | null {
   if (!isPlainObject(data) || !Array.isArray(data.tariffUpdates)) return null;
-  const linesOf = (side: unknown) => (Array.isArray(side) ? side.filter(isPlainObject) : []);
-  const buyingRefs = new Set(linesOf(data.buyingLines).map((line) => text(line.tariffRef)));
-  const hasRoadLine = [...linesOf(data.buyingLines), ...linesOf(data.sellingLines)].some((line) => text(line.tariffRef).startsWith("trucking:"));
-  const waiting = data.tariffUpdates.filter(isPlainObject).filter((u) => (u.kind === "road" ? hasRoadLine : buyingRefs.has(text(u.oldRef))));
+  const waiting = data.tariffUpdates.filter(isPlainObject).filter(waitsIn(data));
   if (!waiting.length) return null;
   return `${waiting.length === 1 ? "A tariff has" : `${waiting.length} tariffs have`} a new rate — approve it in Pricing, or pick another tariff, before the quote goes out`;
 }
@@ -48,14 +61,20 @@ export function tariffUpdateGateMessage(data: unknown): string | null {
 export function keepWaitingTariffUpdates(incoming: Record<string, unknown>, stored: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(stored.tariffUpdates)) return incoming;
   const sent = Array.isArray(incoming.tariffUpdates) ? incoming.tariffUpdates : [];
-  const sentRefs = new Set(sent.filter(isPlainObject).map((u) => text(u.oldRef)));
-  const linesOf = (side: unknown) => (Array.isArray(side) ? side.filter(isPlainObject) : []);
-  const buyingRefs = new Set(linesOf(incoming.buyingLines).map((line) => text(line.tariffRef)));
-  const hasRoadLine = [...linesOf(incoming.buyingLines), ...linesOf(incoming.sellingLines)].some((line) => text(line.tariffRef).startsWith("trucking:"));
-  const kept = stored.tariffUpdates
-    .filter(isPlainObject)
-    .filter((u) => !sentRefs.has(text(u.oldRef)) && (u.kind === "road" ? hasRoadLine : buyingRefs.has(text(u.oldRef))));
+  const keyOf = (u: Record<string, unknown>) => `${text(u.oldRef)}#${text(u.pickId)}`;
+  const sentKeys = new Set(sent.filter(isPlainObject).map(keyOf));
+  const waits = waitsIn(incoming);
+  const kept = stored.tariffUpdates.filter(isPlainObject).filter((u) => !sentKeys.has(keyOf(u)) && waits(u));
   return kept.length ? { ...incoming, tariffUpdates: [...sent, ...kept] } : incoming;
+}
+
+/**
+ * Why the quote can't go out for a buying line whose tariff was asked for other details than the quote has
+ * now - another port, address, cargo or containers (lib/tariffRoute linesPricedForOther); null when none is.
+ */
+export function tariffRecheckGateMessage(data: unknown): string | null {
+  if (!isPlainObject(data) || !linesPricedForOther(data).length) return null;
+  return "A buying line's tariff price was picked for other details of the quote - pick the tariff again in Pricing, or confirm that the rates still hold, before the quote goes out";
 }
 
 /** Why the quote can't go out for its lines priced in another Trade Direction than it has now; null when none is. */

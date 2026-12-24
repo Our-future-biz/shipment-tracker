@@ -20,7 +20,7 @@ vi.mock("~encore/clients", () => ({
   trucking: { _internalTruckingRate: vi.fn(), _internalTruckingVersionsValid: vi.fn() },
 }));
 vi.mock("../../repositories/salesQuote.repository", () => ({
-  salesQuoteRepository: { unsentWithTariffLines: vi.fn(), loadSales: vi.fn(), saveDocument: vi.fn() },
+  salesQuoteRepository: { unsentWithTariffLines: vi.fn(), loadSales: vi.fn(), saveDocument: vi.fn(), withLockedQuote: vi.fn(), writeLifecycle: vi.fn() },
 }));
 vi.mock("../../repositories/quoteComment.repository", () => ({ quoteCommentRepository: { createForCompany: vi.fn() } }));
 
@@ -29,8 +29,8 @@ import { tariffs, trucking } from "~encore/clients";
 import { quoteCommentRepository } from "../../repositories/quoteComment.repository";
 import { salesQuoteRepository } from "../../repositories/salesQuote.repository";
 import type { SalesQuoteRecord } from "../../schemas/quote.schema";
-import { checkQuote, runTariffCheck, TARIFF_CHECK_CARRY, TARIFF_CHECK_PAGE } from "../../services/tariffOvernight.service";
-import { TARIFF_CHECK_AUTHOR_ID, TARIFF_CHECK_STATUSES } from "../../lib/tariffOvernight";
+import { checkQuote, runTariffCheck, TARIFF_CHECK_PAGE } from "../../services/tariffOvernight.service";
+import { TARIFF_CHECK_AUTHOR_ID } from "../../lib/tariffOvernight";
 
 const repository = vi.mocked(salesQuoteRepository);
 const tariffApi = vi.mocked(tariffs);
@@ -54,7 +54,14 @@ const data = {
 };
 
 const record = (over: Partial<SalesQuoteRecord> = {}) =>
-  ({ id: "q1", companyId: COMPANY, quoteNumber: "QCZ20261101001", status: "draft", dataVersion: 7, ownerUserId: "u-owner", customerId: null, data, ...over }) as unknown as SalesQuoteRecord;
+  ({ id: "q1", companyId: COMPANY, quoteNumber: "QCZ20261101001", status: "draft", dataVersion: 7, ownerUserId: "u-owner", ownerLabel: "", substatus: null, lostReason: null, lostComment: null, validUntil: null, firstSentAt: null, customerId: null, data, ...over }) as unknown as SalesQuoteRecord;
+
+/** What the tariffs say of a tariff's reference; a tariff for everything unless told otherwise. */
+const check = (over: object) => ({ ref: OLD, tariffId: "t1", startsLater: false, validFrom: "2026-01-01", ports: [], directions: [], freightModes: [], ...over }) as never;
+/** The quote as it is when the check locks it to write; as it was read unless a test changes it. */
+let locked: SalesQuoteRecord | null;
+/** What the check wrote. */
+const written = () => repository.writeLifecycle.mock.calls[0]![2] as { state: { status: string }; entries: { kind: string; comment?: string; user?: string }[]; document: Record<string, unknown>; drop: string[] };
 
 const found = { id: "q1", companyId: COMPANY, quoteNumber: "QCZ20261101001" };
 const authData = { userID: TARIFF_CHECK_AUTHOR_ID, companyID: COMPANY, role: "user" };
@@ -63,10 +70,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   repository.loadSales.mockResolvedValue(record());
   repository.saveDocument.mockImplementation(async () => record({ dataVersion: 8 }));
-  tariffApi._quoteTariffRefs.mockResolvedValue({ checks: [{ ref: OLD, valid: false, tariffId: "t1", validTo: "2026-10-31" }] });
+  locked = null;
+  repository.withLockedQuote.mockImplementation(async (_company, _number, change) => change(locked ?? (await repository.loadSales.mock.results.at(-1)!.value), {} as never));
+  tariffApi._quoteTariffRefs.mockResolvedValue({ checks: [check({ valid: false, validTo: "2026-10-31" })] });
   tariffApi._quoteTariffOffers.mockResolvedValue({
     offers: [{ versionId: "v2", rateId: "r2", tariffId: "t1", supplierName: "OOCL", via: "", validTo: "2026-12-31", totals: [{ currency: "USD", amount: 1350 }], lines: [{ containerType: "40' DC", currency: "USD", amount: 1350 }] }],
     refused: null,
+    refusals: [],
   });
 });
 
@@ -78,7 +88,7 @@ describe("the overnight tariff check of a quote", () => {
   });
 
   it("gives the lines of a tariff still valid its end date as it is now, and saves nothing when it is the same", async () => {
-    tariffApi._quoteTariffRefs.mockResolvedValue({ checks: [{ ref: OLD, valid: true, tariffId: "t1", validTo: "2027-01-31" }] });
+    tariffApi._quoteTariffRefs.mockResolvedValue({ checks: [check({ valid: true, validTo: "2027-01-31" })] });
     await expect(checkQuote(found, TODAY)).resolves.toBe(true);
     expect(tariffApi._quoteTariffOffers).not.toHaveBeenCalled();
     expect((repository.saveDocument.mock.calls[0]![2].data.buyingLines as { tariffValidTo?: string }[])[0]!.tariffValidTo).toBe("2027-01-31");
@@ -99,31 +109,55 @@ describe("the overnight tariff check of a quote", () => {
     expect(repository.saveDocument).not.toHaveBeenCalled();
   });
 
-  it("saves only the version it read and only while the quote is not sent, keeping the keys only the server writes as stored", async () => {
+  it("writes only what it changed, with a line of history, and tells the owner", async () => {
     await expect(checkQuote(found, TODAY)).resolves.toBe(true);
-    const [company, quoteNumber, save, expected, options] = repository.saveDocument.mock.calls[0]!;
-    expect([company, quoteNumber, expected, options]).toEqual([COMPANY, found.quoteNumber, { dataVersion: 7 }, { statuses: TARIFF_CHECK_STATUSES, wonRevision: true, keepVersion: false }]);
-    expect(save.carry).toEqual([...TARIFF_CHECK_CARRY]);
-    expect(save.carry).toEqual(expect.arrayContaining(["quoteStatus", "timeline", "salesOwner", "validUntil", "fx"]));
-    // The road pricing and its margin approval are the check's own to move.
-    expect(save.carry).not.toContain("roadPricing");
-    expect(save.carry).not.toContain("marginApproval");
-    expect(save.data.tariffUpdates).toHaveLength(1);
+    expect(repository.withLockedQuote.mock.calls[0]!.slice(0, 2)).toEqual([COMPANY, found.quoteNumber]);
+    expect(Object.keys(written().document)).toEqual(["tariffUpdates"]);
+    expect(written().state.status).toBe("draft");
+    expect(written().entries).toEqual([expect.objectContaining({ kind: "tariff", user: "Tariff check", comment: expect.stringContaining("waits for approval: was 1,200 USD, now 1,350 USD") })]);
+    expect(repository.saveDocument).not.toHaveBeenCalled();
     expect(chat.createForCompany).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ authorId: TARIFF_CHECK_AUTHOR_ID, mentionedUserIds: ["u-owner"] }));
   });
 
-  it("tells nobody when the save found the quote changed, sent or gone", async () => {
-    repository.saveDocument.mockResolvedValue(null);
+  it("writes nothing and tells nobody when the quote was changed, sent or gone meanwhile", async () => {
+    for (const now of [record({ dataVersion: 8 }), record({ status: "quoted" })]) {
+      locked = now;
+      await expect(checkQuote(found, TODAY)).resolves.toBe(false);
+    }
+    repository.withLockedQuote.mockResolvedValue(null);
     await expect(checkQuote(found, TODAY)).resolves.toBe(false);
+    expect(repository.writeLifecycle).not.toHaveBeenCalled();
     expect(chat.createForCompany).not.toHaveBeenCalled();
   });
 
-  it("keeps the lines of a route the tariffs refuse, and says so", async () => {
-    tariffApi._quoteTariffOffers.mockResolvedValue({ offers: [], refused: "Choose the ports of loading and discharge (UN/LOCODE places)" });
+  it("puts a quote Ready to Send back to Draft when transport is left without a price, and only then (decision 9)", async () => {
+    repository.loadSales.mockResolvedValue(record({ status: "ready_to_send" }));
+    // A new rate that waits holds the quote by itself.
     await checkQuote(found, TODAY);
-    const save = repository.saveDocument.mock.calls[0]![2];
-    expect(save.data.buyingLines).toEqual(data.buyingLines);
-    expect(save.data.tariffUnchecked).toEqual([OLD]);
+    expect(written().state.status).toBe("ready_to_send");
+    repository.writeLifecycle.mockClear();
+    tariffApi._quoteTariffOffers.mockResolvedValue({ offers: [], refused: null, refusals: [] });
+    await checkQuote(found, TODAY);
+    expect(written().state.status).toBe("draft");
+    expect(written().entries.map((e) => e.kind)).toEqual(["tariff", "status"]);
+    expect(written().document).toMatchObject({ buyingLines: [], tariffMissing: [{ ref: OLD, why: "removed" }] });
+    expect(chat.createForCompany.mock.lastCall![1].message).toContain("The quote went from Ready to Send back to Draft.");
+  });
+
+  it("asks each of two deliveries from one tariff for its own place, and the same question once", async () => {
+    const ref = "collection:22222222-2222-4222-8222-222222222222";
+    const line = (postcode: string) => ({ type: "Delivery", description: "Delivery A → B", currency: "CZK", amount: 280, tariffRef: ref, pricedInputs: { postcode, country: "CZ" } });
+    repository.loadSales.mockResolvedValue(record({ data: { serviceType: "Sea LCL", direction: "Import", delivery: "602 00 Brno", weight: 500, cbm: 1, buyingLines: [line("16000"), line("60200"), line("60200")], sellingLines: [] } }));
+    tariffApi._quoteTariffRefs.mockResolvedValue({ checks: [check({ ref, valid: false, validTo: "2026-10-31" })] });
+    await checkQuote(found, TODAY);
+    expect(tariffApi._quoteTariffOffers.mock.calls.map(([r]) => r.collection!.customerPostcode)).toEqual(["16000", "60200"]);
+  });
+
+  it("keeps the lines of a route the tariffs refuse, and says so", async () => {
+    tariffApi._quoteTariffOffers.mockResolvedValue({ offers: [], refused: "Choose the ports of loading and discharge (UN/LOCODE places)", refusals: [] });
+    await checkQuote(found, TODAY);
+    expect(written().document).not.toHaveProperty("buyingLines");
+    expect(written().document.tariffUnchecked).toEqual([OLD]);
     expect(chat.createForCompany.mock.calls[0]![1].message).toContain("Choose the ports of loading and discharge");
   });
 
@@ -131,7 +165,43 @@ describe("the overnight tariff check of a quote", () => {
     repository.loadSales.mockResolvedValue(record({ data: { ...data, direction: undefined } }));
     await checkQuote(found, TODAY);
     expect(tariffApi._quoteTariffOffers).not.toHaveBeenCalled();
-    expect(repository.saveDocument.mock.calls[0]![2].data.buyingLines).toEqual(data.buyingLines);
+    expect(written().document).not.toHaveProperty("buyingLines");
+  });
+});
+
+// Approving another version until 30 June moves the start of this one to 1 July, after it priced the quote.
+describe("a tariff that only starts later", () => {
+  const priced = (pricedOn?: string) =>
+    repository.loadSales.mockResolvedValue(record({ data: { ...data, buyingLines: data.buyingLines.map((l) => ({ ...l, tariffValidTo: "2027-12-31", ...(pricedOn ? { pricedOn } : {}) })) } }));
+  const noOffer = () => tariffApi._quoteTariffOffers.mockResolvedValue({ offers: [], refused: null, refusals: [] });
+  beforeEach(() => {
+    tariffApi._quoteTariffRefs.mockResolvedValue({ checks: [check({ valid: true, startsLater: true, validFrom: "2027-07-01", validTo: "2027-12-31" })] });
+  });
+
+  it("holds lines priced for a day from its start on, and asks nothing", async () => {
+    for (const day of ["2027-07-01", "2027-08-15"]) {
+      priced(day);
+      await expect(checkQuote(found, TODAY)).resolves.toBe(false);
+    }
+    expect(tariffApi._quoteTariffOffers).not.toHaveBeenCalled();
+  });
+
+  it("is lapsed for lines priced for a day before it: today's rate waits, or they are removed", async () => {
+    priced("2026-11-01");
+    await expect(checkQuote(found, TODAY)).resolves.toBe(true);
+    expect(written().document.tariffUpdates).toEqual([expect.objectContaining({ newVersionId: "v2" })]);
+    repository.writeLifecycle.mockClear();
+    noOffer();
+    await checkQuote(found, TODAY);
+    expect(written().document.buyingLines).toEqual([]);
+  });
+
+  it("has lines that do not say their day take today's rate, and stay when there is none", async () => {
+    priced();
+    await expect(checkQuote(found, TODAY)).resolves.toBe(true);
+    expect(written().document.tariffUpdates).toHaveLength(1);
+    noOffer();
+    await expect(checkQuote(found, TODAY)).resolves.toBe(false);
   });
 });
 
@@ -139,7 +209,8 @@ describe("the revision of a Won quote", () => {
   it("is checked as an open quote, its save let through for a Won quote's revision only", async () => {
     repository.loadSales.mockResolvedValue(record({ status: "won", data: { ...data, wonRevisionOf: "QCZ20261020001" } }));
     await expect(checkQuote(found, TODAY)).resolves.toBe(true);
-    expect(repository.saveDocument.mock.calls[0]![4]).toMatchObject({ statuses: TARIFF_CHECK_STATUSES, wonRevision: true });
+    // It stays Won.
+    expect(written().state.status).toBe("won");
   });
 
   it("is told apart from a Won quote that is no revision, which is never touched", async () => {
@@ -209,20 +280,20 @@ describe("a road quote", () => {
     rateToday(3100);
     truckingApi._internalTruckingVersionsValid.mockResolvedValue({ valid: ["sv1", "bv1"] });
     await expect(checkQuote(found, TODAY)).resolves.toBe(true);
-    const saved = repository.saveDocument.mock.calls[0]![2].data;
+    const saved = written().document;
     expect(saved.buyingLines).toEqual([expect.objectContaining({ amount: 3100, supplier: "Haulier", supplierCustomerId: HAULIER, tariffRef: "trucking:bv1:EXPRESS" })]);
     expect(saved.sellingLines).toEqual(roadData.sellingLines);
     expect(saved.roadPricing).toMatchObject({ buy: { total: 3100 }, sell: { total: 4250 } });
     expect(saved).not.toHaveProperty("tariffUpdates");
-    expect(chat.createForCompany.mock.calls[0]![1].message).toContain("Buying was CZK 3000.00, now CZK 3100.00");
+    expect(chat.createForCompany.mock.calls[0]![1].message).toContain("Buying was 3,000 CZK, now 3,100 CZK");
   });
 
   it("holds it for approval once a version it was priced on has lapsed", async () => {
     rateToday(3100);
     truckingApi._internalTruckingVersionsValid.mockResolvedValue({ valid: ["sv1"] });
     await expect(checkQuote(found, TODAY)).resolves.toBe(true);
-    const saved = repository.saveDocument.mock.calls[0]![2].data;
-    expect(saved.buyingLines).toEqual(roadData.buyingLines);
+    const saved = written().document;
+    expect(saved).not.toHaveProperty("buyingLines");
     expect(saved.tariffUpdates).toEqual([expect.objectContaining({ kind: "road", buyNow: [{ currency: "CZK", amount: 3100 }] })]);
   });
 });

@@ -13,7 +13,7 @@ import { DayField } from "./TariffFormParts";
 interface TariffVersionDatesModalProps {
   open: boolean;
   onClose: () => void;
-  version: { id: string; validFrom: string | null; validTo: string | null };
+  version: { id: string; updatedAt: string; validFrom: string | null; validTo: string | null };
   /** "v2", for the title and the toast */
   label: string;
   /** The tariff's name, under the title */
@@ -28,12 +28,15 @@ interface TariffVersionDatesModalProps {
 export function TariffVersionDatesModal({ open, onClose, version, label, tariffName, setDates, isSaving }: TariffVersionDatesModalProps) {
   const toast = useToast();
   const [draft, setDraft] = useState({ validFrom: version.validFrom, validTo: version.validTo });
-  const problem = datesProblem(draft, version);
+  // The version as it was when the dialog opened: its dates changed meanwhile are not put back unseen.
+  const [opened] = useState(version);
+  const outdated = !isSaving && version.updatedAt !== opened.updatedAt;
+  const problem = outdated ? "This version changed meanwhile. Close this window and open it again" : datesProblem(draft, opened);
 
   const handleSave = async () => {
     if (!draft.validFrom) return;
     try {
-      await setDates({ id: version.id, validFrom: draft.validFrom, validTo: draft.validTo });
+      await setDates({ id: version.id, validFrom: draft.validFrom, validTo: draft.validTo, seenAt: opened.updatedAt });
       toast.success(`Dates of ${label} changed`);
       onClose();
     } catch (e) {

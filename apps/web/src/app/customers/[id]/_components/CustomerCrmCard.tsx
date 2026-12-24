@@ -1,16 +1,20 @@
 "use client";
 
+import { useState } from "react";
 import { Select } from "antd";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { SectionCard } from "@/components/SectionCard";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import type { interfaces } from "@/lib/api/client";
 import { useToast } from "@/lib/toast";
 import { CUSTOMER_LABELS, CUSTOMER_STATUSES, customerRoleOptions } from "../../_lib/constants";
+import { tariffsLostWarning } from "../../_lib/supplierTariffs";
 import { SUPPLIER_STATUS_OPTIONS, isSupplierOnly, supplierStatusValue } from "@/lib/supplierStatus";
 import { CustomerInfoRow } from "./CustomerInfoRow";
 import { EditableText } from "./EditableText";
 import { SELECT_PROPS, SELECT_WRAPPER_CLASS } from "./inlineSelect";
 import { useCustomerEdits } from "./useCustomerEdits";
+import { isTariffRole, useSupplierTariffs } from "./useSupplierTariffs";
 import { useCanManageCustomers } from "@/lib/auth/AuthContext";
 
 const toOptions = (values: readonly string[]) => values.map((value) => ({ value, label: value }));
@@ -32,6 +36,18 @@ export function CustomerCrmCard({ customer }: CustomerCrmCardProps) {
 
   const roleOptions = customerRoleOptions();
   const supplierOnly = isSupplierOnly(shown.roles);
+  const tariffs = useSupplierTariffs(customer);
+  // The roles picked without one that valid tariffs are kept under, until the user confirms; and the roles they were picked from.
+  const [toConfirm, setToConfirm] = useState<{ picked: interfaces.CustomerRole[]; from: interfaces.CustomerRole[] } | null>(null);
+
+  // What stops being offered when only `picked` stay; "" when nothing does. A role added a moment ago
+  // (not on the loaded customer yet) is taken back without a word.
+  const lostWith = (picked: interfaces.CustomerRole[]): string => {
+    const removed = customer.roles.filter((role) => isTariffRole(role) && !picked.includes(role));
+    if (!removed.length) return "";
+    const lost = tariffs.summaries.filter((t) => removed.includes(t.role));
+    return tariffsLostWarning(lost.flatMap((t) => t.validTariffs), lost.length === removed.length);
+  };
 
   // A company always has at least one role, so the last one cannot be removed.
   const handleRolesChange = (picked: interfaces.CustomerRole[]) => {
@@ -39,7 +55,17 @@ export function CustomerCrmCard({ customer }: CustomerCrmCardProps) {
       toast.error("A company needs at least one role");
       return;
     }
-    save({ roles: picked });
+    if (lostWith(picked)) setToConfirm({ picked, from: shown.roles });
+    else save({ roles: picked });
+  };
+
+  const handleConfirmRoles = () => {
+    if (!toConfirm) return;
+    const { picked, from } = toConfirm;
+    setToConfirm(null);
+    // A colleague's role read in while the question was open is not on the list picked: it would go without a word.
+    if (from.length !== shown.roles.length || from.some((role) => !shown.roles.includes(role))) toast.error("The roles changed meanwhile: check them and choose again");
+    else save({ roles: picked });
   };
 
   return (
@@ -98,6 +124,16 @@ export function CustomerCrmCard({ customer }: CustomerCrmCardProps) {
           label="Website"
         />
       </CustomerInfoRow>
+
+      <ConfirmModal
+        open={!!toConfirm}
+        onClose={() => setToConfirm(null)}
+        onConfirm={handleConfirmRoles}
+        title="Remove the supplier role"
+        description={`${toConfirm ? lostWith(toConfirm.picked) : ""} The tariffs stay on file and are offered again when the role is given back.`.trim()}
+        confirmLabel="Remove role"
+        danger
+      />
     </SectionCard>
   );
 }

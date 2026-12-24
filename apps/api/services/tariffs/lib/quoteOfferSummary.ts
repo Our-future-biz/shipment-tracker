@@ -41,7 +41,7 @@ export function oceanOfferSummary(o: OceanOffer): QuoteOfferSummary {
     via: o.via,
     validTo: o.validTo,
     totals: o.totals,
-    lines: [...o.lines.map((l) => boxLine(l.type, l.price, l.qty, o.currency)), ...o.surcharges.map((s) => ({ containerType: null, currency: s.currency, amount: s.total }))],
+    lines: [...o.lines.map((l) => boxLine(l.type, l.price, l.qty, l.currency)), ...o.surcharges.map((s) => ({ containerType: null, currency: s.currency, amount: s.total }))],
   };
 }
 

@@ -1,29 +1,36 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Input, Select, type TableColumnsType } from "antd";
 import { Table } from "@/components/Table";
 import { SearchOutlined } from "@ant-design/icons";
 import { EMPTY_CELL } from "@/components/EmptyCell";
+import { LoadFailed } from "@/components/LoadFailed";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useDebounced } from "@/hooks/useDebounced";
-import { useOceanRates, type OceanRateView, type OceanTariffVersionDetail } from "@/hooks/useOceanTariffs";
+import { useTariffReread } from "@/hooks/useTariffReread";
+import { oceanTariffKeys, useOceanRates, type OceanRateView, type OceanTariffVersionDetail } from "@/hooks/useOceanTariffs";
 import { apiErrorMessage } from "@/lib/api";
 import { formatNumber, formatQty } from "@/lib/number";
 import { equipmentLabel, equipmentOf } from "../../_lib/oceanTariffs";
+import { emptyRowsText } from "../../_lib/ratesPage";
+import { useRatesPaging } from "../../_components/useRatesPaging";
 
 const PAGE_SIZE = 100;
 const SEARCH_DELAY_MS = 300;
+// The server takes 200 bytes, and a letter with an accent is two.
+const SEARCH_MAX_LENGTH = 100;
 
-const Port = ({ name, code }: { name: string; code: string | null }) => (
+// A port of a rate: its code, or why it has none - a manager left the name out, or it is still to pick.
+const Port = ({ name, code, leftOut }: { name: string; code: string | null; leftOut: boolean }) => (
   <span className="whitespace-nowrap">
     <span className="font-medium text-slate-900">{name}</span>
-    {code ? <span className="ml-1.5 text-xs text-slate-400 tabular-nums">{code}</span> : <span className="ml-1.5 text-xs text-amber-600">not matched</span>}
+    {code ? <span className="ml-1.5 text-xs text-slate-400 tabular-nums">{code}</span> : leftOut ? <span className="ml-1.5 text-xs text-slate-400">left out</span> : <span className="ml-1.5 text-xs text-amber-600">not matched</span>}
   </span>
 );
 
 interface OceanVersionRatesProps {
-  version: Pick<OceanTariffVersionDetail, "id" | "layout" | "rowCount">;
+  version: Pick<OceanTariffVersionDetail, "id" | "layout" | "ports" | "rowCount">;
 }
 
 // A version's rates as the code read them: one per port of loading → port of discharge, a price per
@@ -40,26 +47,54 @@ export const OceanVersionRates = ({ version }: OceanVersionRatesProps) => {
   const tables = version.layout.tables;
   const filtered = !!debouncedSearch || table !== null;
 
+  // The table chosen may be gone after the file was read again, and with one table left there is no list to undo the choice in.
+  if (table !== null && (tables.length < 2 || !tables[table])) setTable(null);
+
+  const reread = useTariffReread();
+  const handleReread = useCallback(() => reread([...oceanTariffKeys.all, "rates", version.id], oceanTariffKeys.version(version.id)), [reread, version.id]);
+  const equipment = useMemo(() => equipmentOf(tables), [tables]);
+  const pagination = useRatesPaging({
+    version,
+    result,
+    isFetching,
+    filtered,
+    fits: ({ rates: read }) => read.every((r) => r.table < tables.length && Object.keys(r.prices).every((e) => equipment.some((x) => x === e))),
+    onReread: handleReread,
+    page,
+    onPage: setPage,
+    pageSize: PAGE_SIZE,
+  });
+
   const columns = useMemo<TableColumnsType<OceanRateView>>(() => {
-    const prices: TableColumnsType<OceanRateView> = equipmentOf(tables).map((e) => ({
+    const prices: TableColumnsType<OceanRateView> = equipment.map((e) => ({
       key: `price-${e}`,
       title: equipmentLabel(e),
       align: "right",
-      render: (_, r) => (r.prices[e] != null ? <span className="tabular-nums">{formatQty(r.prices[e]!)}</span> : EMPTY_CELL),
+      render: (_, r) =>
+        r.prices[e] != null ? (
+          <span className="tabular-nums whitespace-nowrap">
+            {formatQty(r.prices[e]!)}
+            {/* A price in another currency than its row's says so itself. */}
+            {r.currencies?.[e] && r.currencies[e] !== r.currency && <span className="ml-1 font-medium text-slate-900">{r.currencies[e]}</span>}
+          </span>
+        ) : (
+          EMPTY_CELL
+        ),
     }));
+    const leftOut = new Set(version.ports.filter((p) => p.status === "skipped").map((p) => `${p.side}:${p.name}`));
     return [
       { key: "row", title: "Row", width: 64, render: (_, r) => <span className="text-slate-400 tabular-nums">{r.rowNo}</span> },
       ...(tables.length > 1
         ? ([{ key: "table", title: "Table", render: (_, r) => <span className="text-xs text-slate-500">{tables[r.table]?.label ?? "—"}</span> }] satisfies TableColumnsType<OceanRateView>)
         : []),
-      { key: "pol", title: "Port of Loading", render: (_, r) => <Port name={r.polName} code={r.polCode} /> },
-      { key: "pod", title: "Port of Discharge", render: (_, r) => <Port name={r.podName} code={r.podCode} /> },
+      { key: "pol", title: "Port of Loading", render: (_, r) => <Port name={r.polName} code={r.polCode} leftOut={leftOut.has(`pol:${r.polName}`)} /> },
+      { key: "pod", title: "Port of Discharge", render: (_, r) => <Port name={r.podName} code={r.podCode} leftOut={leftOut.has(`pod:${r.podName}`)} /> },
       { key: "via", title: "Via", render: (_, r) => r.via || EMPTY_CELL },
       ...prices,
       { key: "currency", title: "Currency", render: (_, r) => r.currency },
-      { key: "note", title: "Note", render: (_, r) => (r.note ? <span className="text-xs text-slate-500">{r.note}</span> : EMPTY_CELL) },
+      { key: "note", title: "Note", render: (_, r) => (r.note ? <span className="block max-w-[360px] [overflow-wrap:anywhere] text-xs text-slate-500">{r.note}</span> : EMPTY_CELL) },
     ];
-  }, [tables]);
+  }, [tables, equipment, version.ports]);
 
   return (
     <SectionCard
@@ -74,6 +109,7 @@ export const OceanVersionRates = ({ version }: OceanVersionRatesProps) => {
           placeholder="Search port, via, port code…"
           aria-label="Search rates"
           value={search}
+          maxLength={SEARCH_MAX_LENGTH}
           onChange={(e) => {
             setSearch(e.target.value);
             setPage(1);
@@ -95,7 +131,7 @@ export const OceanVersionRates = ({ version }: OceanVersionRatesProps) => {
             className="w-56"
           />
         )}
-        {error && <span className="text-xs text-red-600">Could not load the rates: {apiErrorMessage(error)}</span>}
+        {error && <LoadFailed what="the rates" error={apiErrorMessage(error)} onRetry={handleReread} />}
       </div>
       <Table<OceanRateView>
         size="small"
@@ -104,15 +140,8 @@ export const OceanVersionRates = ({ version }: OceanVersionRatesProps) => {
         dataSource={rates}
         loading={isLoading || isFetching}
         scroll={{ x: "max-content" }}
-        locale={{ emptyText: filtered ? "No rates match." : "No rates were read." }}
-        pagination={{
-          current: page,
-          pageSize: PAGE_SIZE,
-          total: result?.total ?? 0,
-          showSizeChanger: false,
-          showTotal: (total, [from, to]) => `${from}–${to} of ${formatNumber(total)}`,
-          onChange: setPage,
-        }}
+        locale={{ emptyText: emptyRowsText({ read: !!result, failed: !!error, filtered }, "rates") }}
+        pagination={pagination}
       />
     </SectionCard>
   );

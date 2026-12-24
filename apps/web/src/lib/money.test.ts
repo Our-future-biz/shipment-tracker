@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amountEdited, amountFilledIn, amountInBox, amountTypingAllowed, decimalInputText, money, normaliseAmount, normalizeMoneyInput, num, parseMoney, round2, sumRounded } from "./money";
+import { amountEdited, amountFilledIn, amountInBox, amountTypingAllowed, decimalInputText, money, normaliseAmount, normalizeMoneyInput, num, parseMoney, round2, sumRounded, volumeInputText } from "./money";
 
 describe("num", () => {
   it.each([
@@ -195,11 +195,41 @@ describe("decimalInputText", () => {
     expect(decimalInputText("999,500", 0, 100)).toBe("999500");
   });
 
+  it("reads a figure typed behind the 0 the field held as the figure itself", () => {
+    expect(decimalInputText("01,250")).toBe("1250");
+    expect(decimalInputText("01,250", 0)).toBe("1250");
+    expect(decimalInputText("-01,250")).toBe("-1250");
+    // A decimal figure and a figure of nothing but decimals stay what they were.
+    expect(decimalInputText("0,125")).toBe("0.125");
+    expect(decimalInputText("01,25")).toBe("01.25");
+    expect(decimalInputText("007")).toBe("007");
+  });
+
   it("lets a half-typed number and an emptied field be", () => {
     expect(decimalInputText("")).toBe("");
     expect(decimalInputText(undefined)).toBe("");
     expect(decimalInputText("12,")).toBe("12.");
     expect(decimalInputText("-")).toBe("-");
+  });
+});
+
+describe("volumeInputText", () => {
+  it("reads a lone comma as the decimal mark, whatever follows it", () => {
+    expect(volumeInputText("1,250")).toBe("1.250");
+    expect(volumeInputText("0,96")).toBe("0.96");
+    expect(volumeInputText(",5")).toBe(".5");
+  });
+
+  it("leaves the unit out, and reads no figure where there are two", () => {
+    expect(volumeInputText("2,5 m3")).toBe("2.5");
+    expect(volumeInputText("10,5 m³")).toBe("10.5");
+    expect(volumeInputText("2,5 x 3")).toBe("NaN");
+  });
+
+  it("reads anything else as every decimal field does", () => {
+    expect(volumeInputText("1,250.5")).toBe("1250.5");
+    expect(volumeInputText("12 500")).toBe("12500");
+    expect(volumeInputText("")).toBe("");
   });
 });
 

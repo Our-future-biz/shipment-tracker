@@ -1,11 +1,25 @@
 import type { ReactNode } from "react";
 import { LINK_CLASS } from "@/components/linkClass";
+import { Pill } from "@/components/Pill";
 import { LABEL_TEXT } from "@/styles/ui";
+import { notOfferedMark, type SupplierStanding } from "../_lib/railTariffs";
 
 // How the Tariffs pages write a missing value, a fact of a layout and a layout's terms.
 
 /** A word in grey for what is not there: "none", "—". */
 export const muted = (text: string) => <span className="text-slate-400">{text}</span>;
+
+/** Beside a supplier whose prices are not offered on quotes: why, as the Customer Database has it. Nothing beside any other. */
+export const NotOfferedPill = ({ supplier }: { supplier: SupplierStanding }) => {
+  const mark = notOfferedMark(supplier);
+  return (
+    mark && (
+      <Pill tone="slate" title={`${mark} in the Customer Database: its prices are not offered on quotes`}>
+        {mark}
+      </Pill>
+    )
+  );
+};
 
 interface FactProps {
   label: string;

@@ -23,9 +23,11 @@ import { useCustomerCameFrom } from "../../_lib/customerCameFrom";
 import { useCustomerListHref } from "../../_lib/customerListHref";
 import { canDeleteCustomerRecords } from "../../_lib/customerPermissions";
 import { useAuth, useCanManageCustomers } from "@/lib/auth/AuthContext";
-import { EMPTY_COMPANY_NAME, renamedCompany } from "../../_lib/companyName";
+import { EMPTY_COMPANY_NAME, companyNameTooLong, renamedCompany } from "../../_lib/companyName";
 import { EditableText } from "./EditableText";
 import { useCustomerEdits } from "./useCustomerEdits";
+import { useSupplierTariffs } from "./useSupplierTariffs";
+import { tariffsLostWarning } from "../../_lib/supplierTariffs";
 import { apiErrorMessage, apiFileUrl } from "@/lib/api";
 import { Pill } from "@/components/Pill";
 import { CARD, ICON_BTN, PAGE_TITLE } from "@/styles/ui";
@@ -50,6 +52,9 @@ export function CustomerHeader({ customer }: CustomerHeaderProps) {
   const { deleteCustomer, uploadLogo, deleteLogo } = useCustomer(customer.id);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // Its valid tariffs go out of the offers with it: asked for only once the delete is asked about.
+  const tariffs = useSupplierTariffs(deleteOpen ? customer : null);
+  const tariffWarning = tariffsLostWarning(tariffs.summaries.flatMap((t) => t.validTariffs), !tariffs.isLoading && !tariffs.isError);
   // The name shipments, quotes and invoices copy: a manager renames the company (the server refuses anyone else).
   const { shown, save } = useCustomerEdits(customer);
   const renameLocked = useCanManageCustomers() ? undefined : `Only a manager can rename the ${noun}`;
@@ -58,6 +63,11 @@ export function CustomerHeader({ customer }: CustomerHeaderProps) {
     const companyName = renamedCompany(typed);
     if (!companyName) {
       toast.error(EMPTY_COMPANY_NAME);
+      return;
+    }
+    const tooLong = companyNameTooLong(companyName);
+    if (tooLong) {
+      toast.error(tooLong);
       return;
     }
     save({ companyName });
@@ -200,7 +210,7 @@ export function CustomerHeader({ customer }: CustomerHeaderProps) {
         onClose={() => setDeleteOpen(false)}
         onConfirm={handleDelete}
         title={`Delete ${noun}`}
-        description={`Delete ${customer.companyName}? It is hidden from everyone together with its contacts, addresses, sites, invoices, documents and notes. It can't be deleted while it has shipments, open quotes or open trips, still owes an invoice, or an invoice from it is not paid yet. The record stays in the database: restore it under Customer Database → Deleted.`}
+        description={`Delete ${customer.companyName}? It is hidden from everyone together with its contacts, addresses, sites, invoices, documents and notes. It can't be deleted while it has shipments, open quotes or open trips, still owes an invoice, or an invoice from it is not paid yet. The record stays in the database: restore it under Customer Database → Deleted.${tariffWarning ? ` ${tariffWarning}` : ""}`}
         confirmLabel="Delete"
         danger
         loading={deleting}

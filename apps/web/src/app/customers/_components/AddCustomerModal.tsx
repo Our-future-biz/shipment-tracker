@@ -6,7 +6,7 @@ import { AutoComplete, Button, Checkbox, Form, Input, Modal, Select } from "antd
 import type { InputRef, RefSelectProps } from "antd";
 import { CheckCircleFilled, InfoCircleOutlined, SearchOutlined } from "@ant-design/icons";
 import { useDebounced } from "@/hooks/useDebounced";
-import { api, ErrCode, isAPIError } from "@/lib/api";
+import { api, apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { SearchSelect } from "@/components/SearchSelect";
 import { COUNTRY_OPTIONS, COUNTRY_SEARCH } from "@/components/countryOptions";
@@ -14,6 +14,7 @@ import { useToast } from "@/lib/toast";
 import { ContactPhoneInput, phoneRules } from "../[id]/_components/ContactPhoneInput";
 import { CustomerInfoRow } from "../[id]/_components/CustomerInfoRow";
 import { CONTACT_ROLES, customerRoleOptions } from "../_lib/constants";
+import { companyNameTooLong } from "../_lib/companyName";
 import { ICO_LENGTH, lookupFieldOf, lookupStepOf, MIN_NAME_LENGTH, nameSearchHelpOf } from "../_lib/companyLookup";
 import { useCanManageCustomers } from "@/lib/auth/AuthContext";
 import { NewCustomerSalesOwner } from "./NewCustomerSalesOwner";
@@ -64,10 +65,15 @@ const NO_ROLES: interfaces.CustomerRole[] = [];
 // unavailable"). The fixed text covers failures without such a message: no connection, or a
 // reply that did not come from the API (the client then reports the code "unknown").
 function errorMessage(err: unknown, fallback: string): string {
-  return isAPIError(err) && err.code !== ErrCode.Unknown && err.message ? err.message : fallback;
+  return isAPIError(err) && err.code !== ErrCode.Unknown && err.message ? apiErrorMessage(err) : fallback;
 }
 
 const required = (message: string) => [{ required: true, whitespace: true, message }];
+
+const refuseTooLongName = (_: unknown, value?: string) => {
+  const refusal = companyNameTooLong(value ?? "");
+  return refusal ? Promise.reject(new Error(refusal)) : Promise.resolve();
+};
 
 export function AddCustomerModal({
   open,
@@ -452,7 +458,7 @@ export function AddCustomerModal({
           <Form.Item
             name="companyName"
             label={<RequiredLabel>Company name</RequiredLabel>}
-            rules={required("Company name is required")}
+            rules={[...required("Company name is required"), { validator: refuseTooLongName }]}
           >
             <Input ref={companyNameRef} autoFocus />
           </Form.Item>

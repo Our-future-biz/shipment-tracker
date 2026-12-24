@@ -57,10 +57,20 @@ export function lineRemovals(side: LineSide, index: number, other: number, both:
   return removals;
 }
 
+/** What a buying line remembers of the tariff it was priced from is not its selling line's: taken off `copy`. */
+export function withoutPricedNotes(copy: CostLine): CostLine {
+  const next: CostLine = { ...copy };
+  delete next.pricedInputs;
+  delete next.pricedOn;
+  delete next.pricedHeld;
+  delete next.priceByHand;
+  return next;
+}
+
 /** Copies of the buying lines for selling, each pair sharing an id (the buying lines get theirs). */
 export function pairedCopies(buying: readonly CostLine[]): { buying: CostLine[]; selling: CostLine[] } {
   const withIds = buying.map((l) => (l.pairId ? l : { ...l, pairId: newPairId() }));
-  return { buying: withIds, selling: withIds.map((l) => ({ ...l, supplier: undefined })) };
+  return { buying: withIds, selling: withIds.map((l) => ({ ...withoutPricedNotes(l), supplier: undefined })) };
 }
 
 /**

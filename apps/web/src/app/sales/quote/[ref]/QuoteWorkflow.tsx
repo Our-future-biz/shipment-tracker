@@ -97,43 +97,60 @@ import { PdfPreviewModal } from "./_components/PdfPreviewModal";
 import { EmailQuoteModal } from "./_components/EmailQuoteModal";
 import { AddToSellingDialog } from "./_components/AddToSellingDialog";
 import { RemoveBothDialog } from "./_components/RemoveBothDialog";
-import { buyingBasis, buyingQuantity, counterpartIndex, lineRemovals, newPairId, offerToSelling, pairedCopies, type LineRemoval, type LineSide } from "../../_lib/costPairs";
+import { buyingBasis, buyingQuantity, counterpartIndex, lineRemovals, offerToSelling, pairedCopies, type LineRemoval, type LineSide } from "../../_lib/costPairs";
 import { CostLinesEditor } from "./_components/CostLinesEditor";
 import { FclPricingEditor } from "./_components/FclPricingEditor";
 import { FclTruckingBlock } from "./_components/FclTruckingBlock";
-import { fclChanges, fclProfitBlock, openingPatch, usesFclPricing, withContainerTypes, withFclPricing } from "../../_lib/fclPricing";
+import { fclChanges, fclProfitBlock, inFclLayout, openingPatch, usesFclPricing, withContainerTypes, withFclPricing } from "../../_lib/fclPricing";
 import { deletedTermsBlock, fittingTemplate, templateTerms, termsDifferFromTemplate } from "../../_lib/shippingTerms";
 import { containerSendBlock, leftPriceBlock } from "../../_lib/containerGate";
 import { incompleteBlock } from "../../_lib/quotedGate";
 import { editBlockedText } from "../../_lib/quoteEdit";
 import {
+  legOfLine,
   legsForOtherDirection,
   linesForOtherDirection,
+  linesPricedForOther,
   linesToRecheck,
+  namesOldPlace,
   NO_VALIDITY_ADVICE,
   noValidityWarning,
   otherDirectionBlock,
-  rechecked,
+  recheckReasons,
   stampDirection,
   stampPricedFor,
   TARIFF_VALIDITY_ADVICE,
+  tariffRecheckBlock,
   tariffValidityWarning,
+  withHandPrices,
   withPricedForNow,
+  withRatesHeld,
+  withTypedPlaceHeld,
 } from "../../_lib/tariffRecheck";
 import {
   approvalLineOf,
   approvedOceanRate,
+  collectionRouteFor,
+  isLineOfUpdate,
+  keepHeld,
   isOfferOfUpdate,
   linesWaitingForRate,
+  oceanRouteFor,
+  railRouteFor,
   roadForToday,
   routeOfUpdate,
   tariffUpdateBlock,
   tariffUpdateChange,
   tariffUpdateSelling,
+  updateKey,
   waitingTariffUpdates,
   withApprovedRate,
   withoutTariffUpdate,
+  withPriceKept,
 } from "../../_lib/tariffUpdates";
+import { isStrayClick } from "../../_lib/strayClick";
+import { linesUnchecked, missingAfterPick, missingTitle, shownTariffMissing, withoutMissing } from "../../_lib/tariffMissing";
+import { markupOf, sellingAfterOffer, sellingAfterPick, sellingQuestionOf, sellingRepriced, soldOf, withPickSettings, withSold } from "../../_lib/pickSelling";
 import { QuoteAddressField } from "./_components/QuoteAddressField";
 import { QuoteContactField } from "./_components/QuoteContactField";
 import { QuoteRatesEditor } from "./_components/QuoteRatesEditor";
@@ -156,7 +173,7 @@ import { RailTariffsDrawer } from "./_components/RailTariffsDrawer";
 import { useRailOffers } from "@/hooks/useRailTariffs";
 import { railVersionHref } from "@/app/tariffs/_lib/railTariffs";
 import { isInlandHaulageLine, isRailLine, railOffersRequest, railRouteOf, railVersionId, withRailOffer, type RailOffer, type RailRoute } from "../../_lib/railQuote";
-import { containerCoverageWarnings, type TariffPick } from "../../_lib/tariffQuote";
+import { containerCoverageWarnings, newPickId, surchargesWithoutFreight, type TariffPick } from "../../_lib/tariffQuote";
 import { CollectionTariffsDrawer } from "./_components/CollectionTariffsDrawer";
 import { useCollectionHubs, useCollectionOffers } from "@/hooks/useCollectionTariffs";
 import { collectionVersionHref } from "@/app/tariffs/_lib/collectionTariffs";
@@ -180,7 +197,6 @@ import {
   oceanOffersRequest,
   oceanRouteOf,
   oceanVersionId,
-  sellingAfterOceanPick,
   withOceanOffer,
   type OceanOffer,
   type OceanRoute,
@@ -233,7 +249,7 @@ const CONTACT_FOLLOWS_TITLE = "From the contact in the Customer Database - chang
 // The offer of a lapsed tariff's new rate, asked for again as of today, with the route it was asked for.
 type ApprovedOffer =
   | { kind: "ocean"; offer: OceanOffer; route: OceanRoute }
-  | { kind: "rail"; offer: RailOffer; port: string; direction: RailRoute["direction"]; cargoLines?: number[] }
+  | { kind: "rail"; offer: RailOffer; route: RailRoute }
   | { kind: "collection"; offer: CollectionOffer; route: CollectionRoute };
 
 // The line a lapsed tariff's new rate goes on (approvalLineOf): its ocean freight, its inland
@@ -359,7 +375,9 @@ export function QuoteWorkflow() {
   // The template chosen under Shipping terms while the user is asked whether its text may replace
   // what the quote says; null when no question is open.
   // A buying line that just got its amount (and its place), offered to selling as well with a markup.
-  const [toSelling, setToSelling] = useState<{ line: CostLine; index: number } | null>(null);
+  // `change`: it is sold already, by the selling line at that place, and only its price is asked about.
+  // `others`: the places of the lines the same pick of a tariff made, offered with it.
+  const [toSelling, setToSelling] = useState<{ line: CostLine; index: number; others?: number[]; change?: { selling: number; before: CostLine } } | null>(null);
   // The buying line "Tariffs available" was opened from: for rail, collections, or ocean freight.
   const [railLine, setRailLine] = useState<number | null>(null);
   const [collectionLine, setCollectionLine] = useState<number | null>(null);
@@ -433,9 +451,6 @@ export function QuoteWorkflow() {
     if (changesCustomer(draft, editable)) pickedCustomer.current = null;
     const own = withCustomerUnit(draft, editable);
     if (!Object.keys(own).length) return;
-    // A rate marked to recheck that is changed by hand has been checked.
-    const checked = own.buyingLines && rechecked(draft.buyingLines ?? [], own.buyingLines, { ...draft, ...own });
-    if (checked) own.buyingLines = checked;
     // Rates are not copied onto the quote here: a draft is priced at today's ČNB fixing and the
     // server stores the rates when the quote is sent.
     // A selling line has its buying line's basis, and a line charged per W/M or per container the
@@ -677,8 +692,11 @@ export function QuoteWorkflow() {
     const fcl = fclLayout ? withFclPricing(draft, exchange.rates, exchange, { open: !quoteClosed }) : null;
     return fcl && { ...draft, ...fcl };
   }, [fclLayout, draft, exchange, quoteClosed]);
-  // Buying lines priced by a tariff for another cargo weight than Cargo details has now: marked, to recheck.
-  const recheck = locked ? [] : linesToRecheck(draft);
+  // Buying lines priced from a tariff for other details than the quote has now (port, place, cargo,
+  // containers, dangerous goods): marked, and the quote is not sent until they are priced again or said to hold.
+  const pricedForOther = locked ? [] : linesPricedForOther(draft);
+  // And those from before a line kept its details, priced for another cargo weight: marked, to recheck.
+  const recheck = locked ? [] : [...pricedForOther, ...linesToRecheck(draft)];
   // And those priced from a tariff in another Trade Direction than the quote has now: picked again before sending.
   const otherDirection = locked ? [] : linesForOtherDirection(draft);
   // And a collection or delivery leg priced before the Trade Direction changed: warned of, not blocked.
@@ -688,10 +706,15 @@ export function QuoteWorkflow() {
   const basisMisfits = locked ? [] : basisMismatches(draft);
   // And containers the tariff lines charge more than once, or not at all: warned of, not blocked.
   const coverage = locked ? [] : containerCoverageWarnings(draft);
+  // And an ocean tariff's surcharges left without their freight: warned of, not blocked.
+  const surchargesLeft = locked ? [] : surchargesWithoutFreight(draft);
+  // And transport the overnight check took off, or kept without a price for today.
+  const missingTransport = locked ? [] : shownTariffMissing(draft);
+  const unchecked = locked ? [] : linesUnchecked(draft);
   // And those whose lapsed tariff has a new rate waiting for approval.
   const waitingUpdates = locked ? [] : waitingTariffUpdates(draft);
   const waitingRate = locked ? [] : linesWaitingForRate(draft);
-  const toRecheck = (index: number) => recheck.includes(index) || otherLeg.includes(index) || otherDirection.includes(index) || waitingRate.includes(index);
+  const toRecheck = (index: number) => recheck.includes(index) || otherLeg.includes(index) || otherDirection.includes(index) || waitingRate.includes(index) || unchecked.includes(index);
   // A warehouse approval from before the server put its fee to Pricing: the lines are added as the
   // quote opens (once per answer; autosave stores them). Not on a quote whose pricing is closed.
   const missingFee = quote && !locked ? missingWarehouseFee(draft) : null;
@@ -734,10 +757,10 @@ export function QuoteWorkflow() {
   }, [saveRefused, contactLinked, reloadContacts]);
   // How many rail tariff offers the quote's route has, for the "Tariffs available" button of its
   // inland container haulage lines; asked only while there is such a line to price.
-  const railCount = useRailOffers(!locked && (draft.buyingLines ?? []).some(isInlandHaulageLine) ? railOffersRequest(railRouteOf(draft, businessToday())) : null);
+  const railCount = useRailOffers(!locked && containerQuote && (draft.buyingLines ?? []).some(isInlandHaulageLine) ? railOffersRequest(railRouteOf(draft, businessToday())) : null);
   // The same for the collections tariffs, on an inland collection / delivery line of a Sea LCL or
   // air quote; our hubs give the route its other end (asked only on such a quote).
-  const collectionHubs = useCollectionHubs({ enabled: !!collectionFreightOf(draft.serviceType) }).hubs;
+  const { hubs: collectionHubs, isLoading: hubsLoading, error: hubsError, refetch: refetchHubs } = useCollectionHubs({ enabled: !!collectionFreightOf(draft.serviceType) });
   const collectionCount = useCollectionOffers(
     !locked && collectionFreightOf(draft.serviceType) && (draft.buyingLines ?? []).some(isInlandCollectionLine)
       ? collectionOffersRequest(collectionRouteOf(draft, collectionHubs, businessToday()))
@@ -750,7 +773,11 @@ export function QuoteWorkflow() {
   // Where the route's places are: the quotation says it, as Routing does.
   const routeWhere = useRouteWhere(draft);
   // What an approved rate puts on the quote, as the page was last drawn (see approveTariffUpdate).
-  const putApprovedRateNow = useRef<(update: TariffUpdate, found: ApprovedOffer) => void>(() => undefined);
+  const putApprovedRateNow = useRef<(update: TariffUpdate, found: ApprovedOffer, keepPrice: boolean) => void>(() => undefined);
+  // When a new rate was last put on the quote, and where it was clicked: the second click of a double
+  // click on "Approve new rate" is not taken (isStrayClick).
+  const rateApproved = useRef<{ at: number; from: { clientX: number; clientY: number } | null }>({ at: -Infinity, from: null });
+  const lastPricingClick = useRef<{ clientX: number; clientY: number } | null>(null);
   // Why the quotation would not print as things are; null when it would.
   const unprintable = () => quoteDocument(ref, draft, exchange, company, people, routeWhere).blocked;
   const printNow = () => {
@@ -996,9 +1023,6 @@ export function QuoteWorkflow() {
     const warning = decided ? null : noValidityWarning(draft);
     return warning && `${warning}. ${NO_VALIDITY_ADVICE}`;
   };
-  const tariffValidityAlert = tariffValidity && (
-    <Alert type="warning" showIcon message="The quote is valid longer than its tariff" description={`${tariffValidity}. ${TARIFF_VALIDITY_ADVICE}`} />
-  );
 
   const airFreight = draft.serviceType === "Air";
   // By sea (FCL, LCL, Break Bulk), Origin offers the ocean terminals when the CY terms (Shipment
@@ -1032,10 +1056,17 @@ export function QuoteWorkflow() {
         supplierSendBlock(draft.buyingLines ?? [], (id) => supplierDirectory.byId.get(id), supplierApprovals.byId) ??
         otherDirectionBlock(draft) ??
         tariffUpdateBlock(draft) ??
+        tariffRecheckBlock(draft) ??
         customerSendBlock(draft.customerId, supplierApprovals.byId) ??
         heavyPiecesSendBlock(draft) ??
         (wonRevision ? null : containerSendBlock(draft)) ??
         (exchange.isLoading ? null : fclProfitBlock(fclView ?? draft, exchange.rates, exchange))));
+  // Said by the warnings of Pricing that don't hold the quote - not while anything else does.
+  const stillSent = sendBlocked ? "" : " The quote can still be sent.";
+  // Not on a quote that went out: its Valid until is locked, and there is nothing left to do about it.
+  const tariffValidityAlert = tariffValidity && !quoteClosed && (
+    <Alert type="warning" showIcon message="The quote is valid longer than its tariff" description={`${tariffValidity}. ${stillSent ? TARIFF_VALIDITY_ADVICE : TARIFF_VALIDITY_ADVICE.replace(" The quote can still be sent.", "")}`} />
+  );
   // E-mailing sends the quote only where Export PDF would close it - one that has not gone out yet
   // - and on the revision of a Won quote, whose new prices go to the customer. A quote that went
   // out is e-mailed again as it was sent, whatever its margin says now.
@@ -1092,17 +1123,23 @@ export function QuoteWorkflow() {
   // Ocean freight line of a Sea FCL quote (shipping lines' tariffs), with how many offers the
   // quote's route has once that is known.
   const tariffKindOf = (line: CostLine): "rail" | "collection" | "ocean" | null => {
-    if (isInlandHaulageLine(line)) return "rail";
+    // The rail tariffs price the containers of a Sea FCL quote; another has none.
+    if (isInlandHaulageLine(line) && containerQuote) return "rail";
     if (isInlandCollectionLine(line) && collectionFreightOf(draft.serviceType)) return "collection";
     if (isOceanFreightLine(line) && draft.serviceType === "Sea FCL") return "ocean";
     return null;
+  };
+  // Our hubs could not be read: they are asked for again as the drawer opens, which says how it goes.
+  const openCollections = (index: number) => {
+    if (hubsError) void refetchHubs();
+    setCollectionLine(index);
   };
   const buyingAction = (line: CostLine, index: number) => {
     if (locked) return null;
     const kind = tariffKindOf(line);
     if (!kind) return null;
     const count = { rail: railCount, collection: collectionCount, ocean: oceanCount }[kind].result?.offers.length;
-    const open = { rail: setRailLine, collection: setCollectionLine, ocean: setOceanLine }[kind];
+    const open = { rail: setRailLine, collection: openCollections, ocean: setOceanLine }[kind];
     return (
       <button
         type="button"
@@ -1128,70 +1165,107 @@ export function QuoteWorkflow() {
     const named = pick.containers ? { containers: pick.containers } : {};
     set({ ...also, ...named, buyingLines: stampDirection(stampPricedFor(pick.lines, picked, draft), picked, draft) });
   };
+  // "Rates still hold": the lines keep their price and their text, which can still name the old place.
+  const keepRates = () => {
+    set({ buyingLines: withRatesHeld(draft.buyingLines ?? [], recheck, draft) });
+    if (namesOldPlace(draft, pricedForOther)) toast.warning("Rates kept. The lines still name the old route: correct their text in Buying and Selling if the customer should see the new one.");
+  };
+  // What a pick on `before` leaves to ask of selling: to sell the line too, as when an amount is typed on
+  // one that had none, or - it is sold already - whether its price follows the new buying. In the
+  // FCL layout the selling is made from the buying, and nothing is asked - unless the pick itself ends
+  // the layout, by a currency without a rate: the selling lines it made are then left as they were.
+  const askSelling = (before: CostLine | undefined, pick: TariffPick) => {
+    if (inFclLayout({ ...draft, buyingLines: pick.lines }, exchange.rates, exchange)) return;
+    const asked = sellingQuestionOf(before, pick, sellingLines, !!fclView);
+    if (!asked) return;
+    if ("change" in asked) return setToSelling({ line: pick.lines[asked.line]!, index: asked.line, change: { selling: asked.change, before: before! } });
+    const [index, ...others] = asked.add;
+    if (index !== undefined) setToSelling({ line: pick.lines[index]!, index, others });
+  };
   // An offer picked under "Tariffs available" goes on the line it was opened from (see
-  // withRailOffer); the rows keep their React keys. As when an amount is typed on a line that had
-  // none, selling is then offered the line. Nothing is put on a quote closed meanwhile.
+  // withRailOffer), its profit and pairing kept (withPickSettings); the rows keep their React keys. The
+  // line that sells it takes the new route in its text, as long as the text was the tariff's
+  // (sellingAfterOffer). Nothing is put on a quote closed meanwhile.
   const pickRailOffer = (offer: RailOffer, route: RailRoute) => {
     if (locked || railLine === null || !route.port) return;
     const before = buyingLines[railLine];
-    const pick = withRailOffer(buyingLines, railLine, offer, route.port, route.direction, draft, { cargoLines: route.cargoLines });
-    putPick(pick);
+    const pick = withTypedPlaceHeld(withPickSettings(withRailOffer(buyingLines, railLine, offer, route, draft), buyingLines, railLine), draft);
+    const selling = sellingAfterOffer(sellingLines, buyingLines, railLine, pick);
+    putPick(pick, { ...missingAfterPick(draft, "rail", before, pick.lines[pick.at], pick.lines), ...(selling ? { sellingLines: selling } : {}) });
     setRailLine(null);
     toast.success(`Priced from ${offer.supplierName}: ${fmtMoney(offer.total, offer.currency)}`);
-    const first = pick.lines[pick.at];
-    if (!fclLayout && pick.count === 1 && first && !(Number(before?.amount) > 0) && offerToSelling(first, sellingLines)) setToSelling({ line: first, index: pick.at });
+    askSelling(before, pick);
   };
   // A collections offer replaces the line it was opened from with one lump sum (see
-  // withCollectionOffer), so every row keeps its key; selling is offered it as for rail.
+  // withCollectionOffer), so every row keeps its key; selling follows as for rail. Its pickId tells it
+  // from another delivery priced from the same tariff.
   const pickCollectionOffer = (offer: CollectionOffer, route: CollectionRoute) => {
     if (locked || collectionLine === null) return;
     const before = buyingLines[collectionLine];
-    const lines = stampDirection(stampPricedFor(withCollectionOffer(buyingLines, collectionLine, offer, route), [collectionLine], draft), [collectionLine], draft);
-    updateLines("buyingLines", lines);
+    const put = withCollectionOffer(buyingLines, collectionLine, offer, route).map((l, i) => (i === collectionLine ? { ...l, pickId: l.pickId ?? newPickId() } : l));
+    const { lines: held } = withTypedPlaceHeld({ lines: put, removed: [], at: collectionLine, count: 1 }, draft);
+    const lines = stampDirection(stampPricedFor(held, [collectionLine], draft), [collectionLine], draft);
+    const priced = lines[collectionLine];
+    const selling = sellingAfterPick(sellingLines, before, priced);
+    set({ ...missingAfterPick(draft, "collection", before, priced, lines), buyingLines: lines, ...(selling ? { sellingLines: selling } : {}) });
     setCollectionLine(null);
     toast.success(`Priced from ${offer.supplierName}: ${fmtMoney(offer.total, offer.currency)}`);
-    const priced = lines[collectionLine];
-    if (!fclLayout && priced && !(Number(before?.amount) > 0) && offerToSelling(priced, sellingLines)) setToSelling({ line: priced, index: collectionLine });
+    askSelling(before, { lines, removed: [], at: collectionLine, count: 1 });
   };
   // An ocean offer puts its freight and a line per surcharge in the place of the line it was opened
-  // from (see withOceanOffer); the rows keep their React keys, and selling is offered the freight.
+  // from (see withOceanOffer); the rows keep their React keys, and selling follows the freight.
   const pickOceanOffer = (offer: OceanOffer, route: OceanRoute) => {
     if (locked || oceanLine === null) return;
     const before = buyingLines[oceanLine];
-    const pick = withOceanOffer(buyingLines, oceanLine, offer, route, draft);
+    const pick = withTypedPlaceHeld(withPickSettings(withOceanOffer(buyingLines, oceanLine, offer, route, draft), buyingLines, oceanLine), draft);
     // Its selling line drops the old text with the shipping line's name too (mock council S2-4).
-    const selling = sellingAfterOceanPick(sellingLines, before, pick.lines[pick.at]);
-    putPick(pick, selling ? { sellingLines: selling } : {});
+    const selling = sellingAfterOffer(sellingLines, buyingLines, oceanLine, pick);
+    putPick(pick, { ...missingAfterPick(draft, "ocean", before, pick.lines[pick.at], pick.lines), ...(selling ? { sellingLines: selling } : {}) });
     setOceanLine(null);
     const surcharges = offer.surcharges.length ? ` and ${offer.surcharges.length} ${offer.surcharges.length === 1 ? "surcharge" : "surcharges"}` : "";
-    toast.success(`Priced from ${offer.supplierName}: ${fmtMoney(offer.freight, offer.currency)} freight${surcharges}`);
-    const freight = pick.lines[pick.at];
-    if (!fclLayout && freight && !(Number(before?.amount) > 0) && offerToSelling(freight, sellingLines)) setToSelling({ line: freight, index: pick.at });
+    // A tariff can price a 20' in USD and a 40' in EUR: then the sums per currency, surcharges in them.
+    const mixed = new Set(offer.lines.map((l) => l.currency)).size > 1;
+    toast.success(
+      `Priced from ${offer.supplierName}: ${
+        mixed ? `${offer.totals.map((t) => fmtMoney(t.amount, t.currency)).join(" + ")} in all, freight${surcharges}` : `${fmtMoney(offer.freight, offer.currency)} freight${surcharges}`
+      }`,
+    );
+    askSelling(before, pick);
   };
 
   // What approving a lapsed tariff's new rate puts on the quote once its offer is here (see
   // approveTariffUpdate). Nothing is put on a quote closed meanwhile, or not the user's to change.
-  const putApprovedRate = (update: TariffUpdate, found: ApprovedOffer) => {
+  // `keepPrice`: only the tariff behind the lines moves on, their price agreed by hand stays.
+  const putApprovedRate = (update: TariffUpdate, found: ApprovedOffer, keepPrice: boolean) => {
     if (locked) return;
     const at = approvalLineOf(buyingLines, update, approvalFreightOf(update.kind));
     if (at < 0) return toast.error(`No buying line is priced from the old ${update.supplierName} rate any more`);
-    const old = buyingLines.filter((l) => l.tariffRef === update.oldRef);
+    const old = buyingLines.filter((l) => isLineOfUpdate(l, update));
     const settled = { tariffUpdates: withoutTariffUpdate(draft, update) };
-    if (found.kind === "ocean") {
+    // One pick of the tariff among others: its lines alone are replaced.
+    const whole = !update.pickId;
+    if (keepPrice) {
+      set({ ...settled, buyingLines: withPriceKept(buyingLines, update, found.offer, found.route.date) });
+    } else if (found.kind === "ocean") {
       // Its selling line drops the shipping line's name with the old text, as on a pick (mock council S2-4).
-      const { pick, sellingLines: selling } = approvedOceanRate(draft, at, found.offer, found.route, old);
+      const { pick, sellingLines: selling } = approvedOceanRate(draft, at, found.offer, found.route, old, whole);
       putPick(pick, selling ? { ...settled, sellingLines: selling } : settled);
     } else if (found.kind === "rail") {
-      putPick(withApprovedRate(withRailOffer(buyingLines, at, found.offer, found.port, found.direction, draft, { whole: true, cargoLines: found.cargoLines }), old), settled);
+      const pick = withApprovedRate(withRailOffer(buyingLines, at, found.offer, found.route, draft, { whole }), old);
+      const selling = sellingAfterOffer(sellingLines, buyingLines, at, pick);
+      putPick(pick, selling ? { ...settled, sellingLines: selling } : settled);
     } else {
       // One leg is re-priced at a time: while another line (the other leg) is still priced from the old
       // rate, the new rate goes on waiting for it - the server keeps it for that line anyway
       // (keepWaitingTariffUpdates), and the page must go on showing what the send gate names.
-      const repriced = stampDirection(stampPricedFor(withCollectionOffer(buyingLines, at, found.offer, found.route), [at], draft), [at], draft);
-      const stillOld = repriced.some((l) => l.tariffRef === update.oldRef);
-      set({ ...(stillOld ? {} : settled), buyingLines: repriced });
+      const offered = withCollectionOffer(buyingLines, at, found.offer, found.route).map((l, i) => (i === at ? keepHeld([buyingLines[at]!], [l])[0]! : l));
+      const repriced = stampDirection(stampPricedFor(offered, [at], draft), [at], draft);
+      const stillOld = repriced.some((l) => isLineOfUpdate(l, update));
+      const selling = sellingAfterPick(sellingLines, buyingLines[at], repriced[at]);
+      set({ ...(stillOld ? {} : settled), buyingLines: repriced, ...(selling ? { sellingLines: selling } : {}) });
     }
-    toast.success(`New ${update.supplierName} rate approved`);
+    rateApproved.current = { at: Date.now(), from: lastPricingClick.current };
+    toast.success(keepPrice ? `The agreed price stays, on the new ${update.supplierName} tariff` : `New ${update.supplierName} rate approved`);
   };
   putApprovedRateNow.current = putApprovedRate;
 
@@ -1203,11 +1277,13 @@ export function QuoteWorkflow() {
   // once the offer is here, not as it was when the button was pressed: the page as last drawn puts
   // it there (putApprovedRateNow), so what was typed while it was asked for stays, and the old lines
   // are looked for where they are by then.
-  const approveTariffUpdate = async (update: TariffUpdate) => {
+  const approveTariffUpdate = async (update: TariffUpdate, keepPrice = false) => {
     const today = businessToday();
     if (update.kind === "road") {
-      if (locked || !draft.roadPricing) return;
-      setApprovingRate(update.oldRef);
+      if (locked) return;
+      // A copied quote has the road lines, and not the pricing they came from.
+      if (!draft.roadPricing) return void toast.error("This quote was copied without its road pricing: price it again under Road transport, or remove the road lines");
+      setApprovingRate(updateKey(update));
       const refused = await priceRoad(
         { serviceLevel: draft.roadPricing.serviceLevel, haulierCustomerId: draft.roadPricing.buy?.haulierCustomerId ?? null },
         roadForToday(draft.road ?? roadInputDefaults(draft), today),
@@ -1216,31 +1292,33 @@ export function QuoteWorkflow() {
       if (refused) toast.error(refused);
       return;
     }
-    if (locked || approvalLineOf(buyingLines, update, approvalFreightOf(update.kind)) < 0) {
+    const line = buyingLines[approvalLineOf(buyingLines, update, approvalFreightOf(update.kind))];
+    if (locked || !line) {
       if (!locked) toast.error(`No buying line is priced from the old ${update.supplierName} rate any more`);
       return;
     }
     const gone = () => toast.error(`The new ${update.supplierName} rate is no longer offered for this route: pick a tariff under Tariffs available`);
-    setApprovingRate(update.oldRef);
+    setApprovingRate(updateKey(update));
+    // Asked for the place the line was priced for, as the overnight check asked, and the quote's cargo now.
     try {
       if (update.kind === "ocean") {
-        const route = routeOfUpdate(oceanRouteOf(draft, today), draft, update);
+        const route = routeOfUpdate(oceanRouteFor(oceanRouteOf(draft, today), line.pricedInputs), draft, update);
         const request = oceanOffersRequest(route);
         const offer = request && (await api.tariffs.oceanOffers(request)).offers.find((o) => isOfferOfUpdate(o, update));
         if (!offer) return gone();
-        putApprovedRateNow.current(update, { kind: "ocean", offer, route });
+        putApprovedRateNow.current(update, { kind: "ocean", offer, route: oceanRouteFor(route, line.pricedInputs, offer) }, keepPrice);
       } else if (update.kind === "rail") {
-        const route = routeOfUpdate(railRouteOf(draft, today), draft, update);
+        const route = routeOfUpdate(railRouteFor(railRouteOf(draft, today), line.pricedInputs), draft, update);
         const request = railOffersRequest(route);
         const offer = request && (await api.tariffs.railOffers(request)).offers.find((o) => isOfferOfUpdate(o, update));
         if (!offer || !route.port) return gone();
-        putApprovedRateNow.current(update, { kind: "rail", offer, port: route.port, direction: route.direction, cargoLines: route.cargoLines });
+        putApprovedRateNow.current(update, { kind: "rail", offer, route }, keepPrice);
       } else {
-        const route = collectionRouteOf(draft, collectionHubs, today);
+        const route = collectionRouteFor(collectionRouteOf(draft, collectionHubs, today, legOfLine(line)), line.pricedInputs);
         const request = collectionOffersRequest(route);
         const offer = request && (await api.tariffs.collectionOffers(request)).offers.find((o) => isOfferOfUpdate(o, update));
         if (!offer) return gone();
-        putApprovedRateNow.current(update, { kind: "collection", offer, route });
+        putApprovedRateNow.current(update, { kind: "collection", offer, route }, keepPrice);
       }
     } catch (err) {
       toast.error(`Could not approve the new rate: ${apiErrorMessage(err)}`);
@@ -1791,7 +1869,17 @@ export function QuoteWorkflow() {
       content: (
         // A supplier is taken from the Customer Database only; one that is not there is added (and waits for a manager).
         <NewSupplierFromQuote.Provider value={locked ? null : ref}>
-        <div className="flex flex-col gap-3">
+        <div
+          className="flex flex-col gap-3"
+          onClickCapture={(e) => {
+            if (isStrayClick(e, rateApproved.current.from, Date.now() - rateApproved.current.at)) {
+              e.stopPropagation();
+              e.preventDefault();
+            } else {
+              lastPricingClick.current = { clientX: e.clientX, clientY: e.clientY };
+            }
+          }}
+        >
           <div className={`${CARD} flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5`}>
             <span className={LABEL_TEXT}>Currency</span>
             <Select
@@ -1818,14 +1906,35 @@ export function QuoteWorkflow() {
           )}
           {waitingUpdates.map((update) => (
             <Alert
-              key={update.oldRef}
+              key={updateKey(update)}
               type="warning"
               showIcon
               message={update.kind === "road" ? `The road tariff "${update.supplierName}" has a new rate` : `The ${update.supplierName} tariff has a new rate`}
-              description={`${tariffUpdateChange(update)} ${update.kind === "road" ? "" : "The old tariff is no longer valid. "}${tariffUpdateSelling(update, fclLayout)} The quote can't be sent until you approve this or pick another tariff.`}
+              description={`${tariffUpdateChange(update, buyingLines)} ${update.kind === "road" ? "" : "The old tariff is no longer valid. "}${tariffUpdateSelling(update, fclLayout)} The quote can't be sent until you approve this or pick another tariff.`}
               action={
-                <Button size="small" type="primary" loading={approvingRate === update.oldRef} onClick={() => void approveTariffUpdate(update)}>
-                  Approve new rate
+                <div className="flex flex-col items-end gap-1">
+                  <Button size="small" type="primary" loading={approvingRate === updateKey(update)} onClick={() => void approveTariffUpdate(update)}>
+                    Approve new rate
+                  </Button>
+                  {update.byHand && (
+                    <Button size="small" disabled={approvingRate !== null} onClick={() => void approveTariffUpdate(update, true)}>
+                      Keep the agreed price
+                    </Button>
+                  )}
+                </div>
+              }
+            />
+          ))}
+          {missingTransport.map((missing) => (
+            <Alert
+              key={`${missing.kind}-${missing.ref}-${missing.pickId ?? ""}-${missing.name}`}
+              type="warning"
+              showIcon
+              message={missingTitle(missing)}
+              description={`${missing.reason}. ${missing.why === "removed" ? "The quote has no price for it, in buying or selling: price it again, or dismiss this if it is not needed." : "Check its rate: pick the tariff again under Tariffs available, or dismiss this if it holds."}${stillSent}`}
+              action={
+                <Button size="small" onClick={() => set({ tariffMissing: withoutMissing(draft, missing) })}>
+                  Dismiss
                 </Button>
               }
             />
@@ -1843,7 +1952,7 @@ export function QuoteWorkflow() {
               type="warning"
               showIcon
               message="The Trade Direction changed since the collection / delivery was priced"
-              description={`${otherLeg.map((i) => `"${draft.buyingLines![i]!.description}"`).join(", ")} ${otherLeg.length === 1 ? "was" : "were"} priced for the other Trade Direction. An export is collected from the pickup address, an import delivered to the delivery address: pick the tariff again under Tariffs available, or remove the line on both sides. The quote can still be sent.`}
+              description={`${otherLeg.map((i) => `"${draft.buyingLines![i]!.description}"`).join(", ")} ${otherLeg.length === 1 ? "was" : "were"} priced for the other Trade Direction. An export is collected from the pickup address, an import delivered to the delivery address: pick the tariff again under Tariffs available, or remove the line on both sides.${stillSent}`}
               action={
                 <Button size="small" onClick={() => set({ buyingLines: stampDirection(draft.buyingLines ?? [], otherLeg, draft) })}>
                   The line still holds
@@ -1861,7 +1970,7 @@ export function QuoteWorkflow() {
                   {basisMisfits.map((text) => (
                     <div key={text}>{text}.</div>
                   ))}
-                  <div>Choose another Basis for {basisMisfits.length === 1 ? "it" : "them"} if that is not meant. The quote can still be sent.</div>
+                  <div>Choose another Basis for {basisMisfits.length === 1 ? "it" : "them"} if that is not meant.{stillSent}</div>
                 </>
               }
             />
@@ -1877,9 +1986,24 @@ export function QuoteWorkflow() {
                     <div key={text}>{text}.</div>
                   ))}
                   <div>
-                    Pick the tariff again under Tariffs available with only its containers ticked, or remove the line that is not meant.{" "}
-                    {!wonRevision && leftPriceBlock(draft) ? "Until then the quote cannot be sent." : "The quote can still be sent."}
+                    Pick the tariff again under Tariffs available with only its containers ticked, or remove the line that is not meant.
+                    {!wonRevision && leftPriceBlock(draft) ? " Until then the quote cannot be sent." : stillSent}
                   </div>
+                </>
+              }
+            />
+          )}
+          {surchargesLeft.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              message="Surcharges are left without their ocean freight"
+              description={
+                <>
+                  {surchargesLeft.map((text) => (
+                    <div key={text}>{text}.</div>
+                  ))}
+                  <div>Remove them too, or add an Ocean freight line and pick the tariff again.{stillSent}</div>
                 </>
               }
             />
@@ -1889,10 +2013,20 @@ export function QuoteWorkflow() {
             <Alert
               type="warning"
               showIcon
-              message="The cargo weight changed since these rates were priced"
-              description="Recheck the buying rates marked in yellow against the new cargo weight: pick the tariff again under Tariffs available, or change the rate."
+              message={pricedForOther.length > 0 ? "These rates were priced for other details than the quote has" : "The cargo changed since these rates were priced"}
+              description={
+                <>
+                  {recheckReasons(draft, pricedForOther).map((text) => (
+                    <div key={text}>{text}.</div>
+                  ))}
+                  <div>
+                    Recheck the buying rates marked in yellow: pick the tariff again under Tariffs available, change the rate, or confirm that it holds.
+                    {pricedForOther.length > 0 && " The quote can't be sent until then."}
+                  </div>
+                </>
+              }
               action={
-                <Button size="small" onClick={() => set({ buyingLines: stampPricedFor(draft.buyingLines ?? [], recheck, draft) })}>
+                <Button size="small" onClick={keepRates}>
                   Rates still hold
                 </Button>
               }
@@ -1905,7 +2039,7 @@ export function QuoteWorkflow() {
                 quote={fclView}
                 sheet={exchange.rates}
                 live={exchange}
-                onChange={set}
+                onChange={(c) => set(c.buyingLines ? { ...c, buyingLines: withHandPrices(fclView.buyingLines ?? [], c.buyingLines, draft) } : c)}
                 lineTag={buyingTag}
                 lineAction={buyingAction}
               />
@@ -1928,7 +2062,7 @@ export function QuoteWorkflow() {
                 quote={draft}
                 sheet={exchange.rates}
                 live={exchange}
-                onChange={(l) => updateLines("buyingLines", l)}
+                onChange={(l) => updateLines("buyingLines", withHandPrices(draft.buyingLines ?? [], l, draft))}
                 lineTag={buyingTag}
                 lineAction={buyingAction}
                 lineWarn={toRecheck}
@@ -2577,6 +2711,8 @@ export function QuoteWorkflow() {
         open={collectionLine !== null}
         quote={draft}
         hubs={collectionHubs}
+        hubsState={hubsLoading ? "loading" : hubsError ? "failed" : "ready"}
+        onRetryHubs={() => void refetchHubs()}
         quoteCurrency={totals.currency}
         toQuoteCurrency={toQuoteCurrency}
         validUntil={shownValidity}
@@ -2601,14 +2737,21 @@ export function QuoteWorkflow() {
       {toSelling && (
         <AddToSellingDialog
           line={toSelling.line}
+          others={toSelling.others?.flatMap((i) => buyingLines[i] ?? [])}
+          replaced={toSelling.change ? [] : soldOf(buyingLines, sellingLines, [toSelling.index, ...(toSelling.others ?? [])])}
+          change={
+            toSelling.change && sellingLines[toSelling.change.selling]
+              ? { selling: sellingLines[toSelling.change.selling]!, markup: markupOf(toSelling.change.before, sellingLines[toSelling.change.selling]!) }
+              : undefined
+          }
           onClose={() => setToSelling(null)}
-          onAdd={(line) => {
-            // The two lines share a pairId, so removing one later offers to remove the other.
-            const pairId = buyingLines[toSelling.index]?.pairId ?? newPairId();
-            set({
-              buyingLines: buyingLines.map((l, j) => (j === toSelling.index ? { ...l, pairId } : l)),
-              sellingLines: [...sellingLines, { ...line, pairId }],
-            });
+          onAdd={(sold) => {
+            if (toSelling.change) {
+              const at = toSelling.change.selling;
+              updateLines("sellingLines", sellingLines.map((l, j) => (j === at ? sellingRepriced(l, sold[0]!) : l)));
+            } else {
+              set(withSold(buyingLines, sellingLines, [toSelling.index, ...(toSelling.others ?? [])], sold));
+            }
             setToSelling(null);
           }}
         />
@@ -2866,27 +3009,36 @@ interface SupplierTariffTagProps {
 
 // The mark of a buying line priced from a supplier's tariff on Tariffs (rail, collections, ocean);
 // it opens the tariff version the line came from, in a new tab.
+// "Override" says its price was changed by hand since.
 function SupplierTariffTag({ line, label, versionId, versionHref }: SupplierTariffTagProps) {
-  if (!versionId || !line.supplierCustomerId) return <Pill tone="slate">{label}</Pill>;
   return (
-    <a href={versionHref(line.supplierCustomerId, versionId)} target="_blank" rel="noreferrer" title={`Open the ${label.toLowerCase()} this line was priced from`}>
-      <Pill tone="slate" className="hover:bg-slate-200">
-        {label} ↗
-      </Pill>
-    </a>
+    <>
+      {!versionId || !line.supplierCustomerId ? (
+        <Pill tone="slate">{label}</Pill>
+      ) : (
+        <a href={versionHref(line.supplierCustomerId, versionId)} target="_blank" rel="noreferrer" title={`Open the ${label.toLowerCase()} this line was priced from`}>
+          <Pill tone="slate" className="hover:bg-slate-200">
+            {label} ↗
+          </Pill>
+        </a>
+      )}
+      {line.priceByHand && <OverridePill />}
+    </>
   );
 }
+
+const OverridePill = () => (
+  <Pill tone="amber" title="Changed by hand since it was priced from the tariff">
+    Override
+  </Pill>
+);
 
 // The marks of a cost line priced from a tariff: its version, and "Override" once it was changed by hand.
 function TariffTag({ tag }: { tag: LineTariffTag }) {
   return (
     <>
       <Pill tone="slate">{tag.label}</Pill>
-      {tag.override && (
-        <Pill tone="amber" title="Changed by hand since it was priced from the tariff">
-          Override
-        </Pill>
-      )}
+      {tag.override && <OverridePill />}
     </>
   );
 }

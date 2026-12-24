@@ -16,6 +16,7 @@ export interface PricingRow {
 
 /** Why a tariff cannot price a consignment. */
 export type PricingRefusal =
+  | "no_rows" // the table has no weight rows
   | "no_weight" // no weight is known, and no volume the tariff counts as weight
   | "too_heavy" // heavier than the table's last row
   | "too_big" // more volume than the table's volume column goes to
@@ -41,11 +42,14 @@ export function volumeKg(rows: PricingRow[], kgPerCbm: number | null, cbm: numbe
 /** The price table for the customer's country; -1 when the tariff has none. */
 export const matrixFor = (layout: CollectionLayout, country: string) => layout.matrices.findIndex((m) => m.country === country);
 
+/** A zone's code as it is compared: "a" and "A" name the same zone. */
+export const zoneKey = (zone: string) => zone.trim().toUpperCase();
+
 /** The zone column of a table for a distance (the first that reaches it) or a zone code; -1 when none. */
 export function zoneFor(layout: CollectionLayout, matrix: number, at: { km: number } | { zone: string }): number {
   const zones = layout.matrices[matrix]?.zones ?? [];
   if ("km" in at) return zones.findIndex((z) => z.kmTo !== null && at.km <= z.kmTo);
-  return zones.findIndex((z) => z.zone === at.zone);
+  return zones.findIndex((z) => zoneKey(z.zone ?? "") === zoneKey(at.zone));
 }
 
 /** The price of a consignment in a table's zone, with the surcharges that apply to it. */
@@ -58,6 +62,7 @@ export function priceIn(
   distanceKm: number | null,
 ): Pricing {
   const rows = rates.filter((r) => r.matrix === matrix).sort((a, b) => a.weightToKg - b.weightToKg);
+  if (!rows.length) return { ok: false, reason: "no_rows" };
   const real = consignment.weightKg ?? 0;
   if (real <= 0 && !(consignment.cbm && consignment.cbm > 0)) return { ok: false, reason: "no_weight" };
   const byVolume = volumeKg(rows, layout.kgPerCbm, consignment.cbm ?? 0);

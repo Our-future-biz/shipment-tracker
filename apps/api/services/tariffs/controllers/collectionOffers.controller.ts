@@ -10,6 +10,10 @@ interface CollectionOffersRequest {
   hubPostcode?: string & MaxLen<20>;
   /** The customer's postcode */
   customerPostcode: string & MaxLen<20>;
+  /** ISO country of the customer's address; CZ or SK by the postcode when left out */
+  customerCountry?: string & MaxLen<100>;
+  /** collection: from the customer to our hub; delivery (when left out): from our hub to the customer */
+  leg?: "collection" | "delivery";
   /** YYYY-MM-DD the prices must be valid on */
   date: string & MaxLen<10>;
   /** Real weight in kg; null when not known */

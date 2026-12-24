@@ -12,9 +12,10 @@ const anthropicApiKey = secret("ANTHROPIC_API_KEY");
 const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6";
 
 // One reading may take minutes for a large rate document (16,000 tokens at a slow 40 a second). An
-// upload waits at most this long per attempt, and tries once more: not the SDK's default of 10
-// minutes tried three times.
-const TIMEOUT_MS = 7 * 60_000;
+// upload waits at most this long altogether, a second try after a short failure included: not the
+// SDK's default of 10 minutes tried three times.
+const TIMEOUT_MINUTES = 7;
+const TIMEOUT_MS = TIMEOUT_MINUTES * 60_000;
 // About 175,000 tokens: what fits the model's context window with the instructions and the answer.
 export const MAX_REQUEST_CHARS = 700_000;
 
@@ -41,24 +42,45 @@ export interface LayoutQuestion<T> {
   parse: (input: unknown) => T;
 }
 
+// The answers to a key that is missing, not valid, not allowed or out of credit, and to a model that does not
+// exist: trying again cannot help. The missing key and the credit are told by their text alone.
+const SETUP_STATUSES = [401, 402, 403, 404];
+const SETUP_PROBLEM = /could not resolve authentication|credit balance/i;
+
+// Why the AI gave no answer, as the user is told: it took too long, its set-up is wrong, or a passing failure.
+function unanswered(err: unknown, timedOut: boolean): APIError {
+  if (timedOut) {
+    return APIError.unavailable(`The AI did not finish reading the file in ${TIMEOUT_MINUTES} minutes. Remove the sheets the tariff does not need, or try the upload again later.`);
+  }
+  const { status, message } = err as { status?: number; message?: string };
+  if ((status !== undefined && SETUP_STATUSES.includes(status)) || SETUP_PROBLEM.test(message ?? "")) {
+    return APIError.failedPrecondition("The AI that reads tariff files is not set up correctly (its key is missing, not valid or out of credit). Trying again will not help: tell your administrator.");
+  }
+  return APIError.unavailable("The AI could not read the tariff file just now. Try the upload again in a moment.");
+}
+
 /** The layout the AI reads from a tariff file; refused when the file is too large to show it, the AI is unreachable or answers something unusable. */
 export async function askLayout<T>(q: LayoutQuestion<T>): Promise<T> {
   if (q.text.length > MAX_REQUEST_CHARS) {
     throw APIError.invalidArgument("The file is too large for the AI to read its layout. Remove the sheets the tariff does not need and upload it again.");
   }
+  const deadline = AbortSignal.timeout(TIMEOUT_MS);
   let message: Anthropic.Message;
   try {
-    message = await getClient().messages.create({
-      model: MODEL,
-      max_tokens: q.maxTokens,
-      system: `${q.system}\n${DATA_NOT_INSTRUCTIONS}`,
-      tools: [q.tool],
-      tool_choice: { type: "tool", name: q.tool.name },
-      messages: [{ role: "user", content: q.text }],
-    });
+    message = await getClient().messages.create(
+      {
+        model: MODEL,
+        max_tokens: q.maxTokens,
+        system: `${q.system}\n${DATA_NOT_INSTRUCTIONS}`,
+        tools: [q.tool],
+        tool_choice: { type: "tool", name: q.tool.name },
+        messages: [{ role: "user", content: q.text }],
+      },
+      { signal: deadline },
+    );
   } catch (err) {
     log.error(err, `${q.kind}: AI layout read failed`, { model: MODEL });
-    throw APIError.unavailable("The AI could not read the tariff file just now. Try the upload again in a moment.");
+    throw unanswered(err, deadline.aborted);
   }
   log.info(`${q.kind}: AI layout read`, { model: MODEL, inputTokens: message.usage.input_tokens, outputTokens: message.usage.output_tokens, stopReason: message.stop_reason });
   // A description cut off at the token limit is incomplete, whatever part of it would parse.
@@ -70,7 +92,8 @@ export async function askLayout<T>(q: LayoutQuestion<T>): Promise<T> {
   try {
     return q.parse(call.input);
   } catch (err) {
-    log.warn(err, `${q.kind}: AI layout not usable`, { input: JSON.stringify(call.input).slice(0, 3000) });
-    throw APIError.unavailable(`The AI's reading of the file was not usable (${err instanceof Error ? err.message : "unknown problem"}). Try the upload again.`);
+    // Its parts and their size only: what it holds is the supplier's prices and terms, which no log keeps.
+    log.warn(`${q.kind}: AI layout not usable`, { problem: err instanceof Error ? err.name : "unknown", parts: Object.keys((call.input ?? {}) as object).join(", "), chars: JSON.stringify(call.input ?? null).length });
+    throw APIError.unavailable(`The AI's reading of the file was not usable (${err instanceof Error ? err.message : "unknown problem"}). Try the upload again; if it says the same, the file has to be changed or split.`);
   }
 }

@@ -5,16 +5,26 @@ import {
   cargoWeightKey,
   earliestTariffValidity,
   endsBeforeQuote,
+  inputsKey,
+  legOfLine,
   legsForOtherDirection,
+  lineInputsNow,
   linesForOtherDirection,
+  linesPricedForOther,
   linesToRecheck,
+  namesOldPlace,
   noValidityWarning,
   otherDirectionBlock,
-  rechecked,
+  recheckReasons,
   stampDirection,
   stampPricedFor,
+  tariffInputsOf,
+  tariffRecheckBlock,
   tariffValidityWarning,
+  withHandPrices,
   withPricedForNow,
+  withRatesHeld,
+  withTypedPlaceHeld,
 } from "./tariffRecheck";
 import type { CostLine, SalesQuoteData } from "./types";
 
@@ -47,9 +57,12 @@ describe("a rate to recheck", () => {
   it("is checked once its rate is changed by hand, not by another edit", () => {
     const priced = stampPricedFor([rail, typed], [0], fcl(20000));
     const now = fcl(24000);
-    expect(rechecked(priced, priced.map((l, i) => (i === 1 ? { ...l, description: "x" } : l)), now)).toBeNull();
-    const after = rechecked(priced, priced.map((l, i) => (i === 0 ? { ...l, amount: 1200 } : l)), now)!;
+    const other = withHandPrices(priced, priced.map((l, i) => (i === 1 ? { ...l, description: "x" } : l)), now);
+    expect(linesToRecheck({ ...now, buyingLines: other })).toEqual([0]);
+    expect(other.some((l) => l.priceByHand)).toBe(false);
+    const after = withHandPrices(priced, priced.map((l, i) => (i === 0 ? { ...l, amount: 1200 } : l)), now);
     expect(linesToRecheck({ ...now, buyingLines: after })).toEqual([]);
+    expect(after[0]!.priceByHand).toBe(true);
   });
 
   it("is never a line priced before the weight was remembered - until the quote is opened, which takes it as priced for today's weight", () => {
@@ -163,5 +176,134 @@ describe("a quote valid longer than its tariffs (Q12)", () => {
     // An open tariff, or a quote with no Valid until yet: nothing to mark.
     expect(endsBeforeQuote(null, "2026-12-15")).toBe(false);
     expect(endsBeforeQuote("2026-11-30", null)).toBe(false);
+  });
+});
+
+describe("a rate priced for other details than the quote has (owner's decision 4)", () => {
+  const fclQuote: SalesQuoteData = {
+    serviceType: "Sea FCL",
+    direction: "Export",
+    pol: "Hamburg, Germany (DEHAM)",
+    pod: "Auckland, New Zealand (NZAKL)",
+    pickup: "Vídeňská 1, 602 00 Brno",
+    containers: [{ id: "a", qty: 2, type: "40' HC", weight: 12000 }],
+  };
+  // A quote with this line picked for all it asks at that time.
+  const pricedFor = (data: SalesQuoteData, line: CostLine): SalesQuoteData => ({ ...data, buyingLines: [{ ...line, pricedInputs: lineInputsNow(line, data)! }] });
+  const freight: CostLine = { ...ocean, basis: "container", containerType: "40' HC", pickId: "k1" };
+
+  it("is an ocean rate once a port, the dangerous goods or the containers change", () => {
+    const quote = pricedFor(fclQuote, freight);
+    expect(linesPricedForOther(quote)).toEqual([]);
+    expect(tariffRecheckBlock(quote)).toBeNull();
+    expect(linesPricedForOther({ ...quote, pod: "Tauranga, New Zealand (NZTRG)" })).toEqual([0]);
+    expect(linesPricedForOther({ ...quote, dangerous: true })).toEqual([0]);
+    expect(linesPricedForOther({ ...quote, containers: [{ id: "a", qty: 5, type: "40' HC", weight: 12000 }] })).toEqual([0]);
+    // Its tariff does not price by weight.
+    expect(linesPricedForOther({ ...quote, containers: [{ id: "a", qty: 2, type: "40' HC", weight: 9000 }] })).toEqual([]);
+    expect(tariffRecheckBlock({ ...quote, dangerous: true })).toBe(
+      "A buying line's tariff price was picked for other details of the quote - pick the tariff again in Pricing, or confirm that the rates still hold, before the quote goes out",
+    );
+  });
+
+  it("is a rail rate once its address, port or cargo weight changes", () => {
+    const quote = pricedFor(fclQuote, { ...rail, basis: "container", containerType: "40' HC" });
+    expect(linesPricedForOther(quote)).toEqual([]);
+    expect(linesPricedForOther({ ...quote, pickup: "Nádražní 1, 702 00 Ostrava" })).toEqual([0]);
+    expect(linesPricedForOther({ ...quote, pol: "Bremerhaven, Germany (DEBRV)" })).toEqual([0]);
+    expect(linesPricedForOther({ ...quote, containers: [{ id: "a", qty: 2, type: "40' HC", weight: 20000 }] })).toEqual([0]);
+  });
+
+  it("is a collections rate once the volume changes, by the address of its own leg", () => {
+    const lcl: SalesQuoteData = { serviceType: "Sea LCL", direction: "Export", pickup: "602 00 Brno", delivery: "702 00 Ostrava", packages: [{ qty: 1, type: "Pallets", length: 120, width: 80, height: 25, weight: 300 }] };
+    const delivery: CostLine = { type: "Delivery", description: "Delivery 252 61 → 702 00", currency: "CZK", amount: 459, tariffRef: "collection:v1" };
+    const quote = pricedFor(lcl, delivery);
+    expect(linesPricedForOther(quote)).toEqual([]);
+    expect(linesPricedForOther({ ...quote, pickup: "110 00 Praha" })).toEqual([]);
+    expect(linesPricedForOther({ ...quote, delivery: "110 00 Praha" })).toEqual([0]);
+    expect(linesPricedForOther({ ...quote, packages: [{ ...lcl.packages![0]!, height: 100 }] })).toEqual([0]);
+  });
+
+  it("is priced for its own containers when another line prices the rest", () => {
+    const containers = [{ id: "a", qty: 2, type: "40' HC" }, { id: "b", qty: 1, type: "40' HC" }];
+    const one: CostLine = { ...freight, containerLines: ["a"] };
+    const two: CostLine = { ...freight, tariffRef: "ocean:v2:o2", pickId: "k2", containerLines: ["b"] };
+    const base = { ...fclQuote, containers, buyingLines: [one, two] };
+    const quote = { ...base, buyingLines: [one, two].map((l) => ({ ...l, pricedInputs: lineInputsNow(l, base)! })) };
+    expect(quote.buyingLines.map((l) => l.pricedInputs.boxes)).toEqual(["2x40' HC", "1x40' HC"]);
+    expect(linesPricedForOther({ ...quote, containers: [containers[0]!, { ...containers[1]!, qty: 3 }] })).toEqual([1]);
+  });
+
+  it("holds once the user says so, for what the quote asks then", () => {
+    const quote = pricedFor(fclQuote, freight);
+    const moved = { ...quote, pod: "Tauranga, New Zealand (NZTRG)" };
+    const held = { ...moved, buyingLines: withRatesHeld(moved.buyingLines!, [0], moved) };
+    expect(held.buyingLines[0]!.pricedHeld).toBe(inputsKey(lineInputsNow(freight, moved)!));
+    expect(linesPricedForOther(held)).toEqual([]);
+    expect(linesPricedForOther({ ...held, dangerous: true })).toEqual([0]);
+    // Back to what it was priced for, it is right again.
+    expect(linesPricedForOther({ ...held, pod: quote.pod })).toEqual([]);
+  });
+
+  describe("with a place typed under Tariffs available", () => {
+    const pickFor = (data: SalesQuoteData, line: CostLine, typed: Record<string, string>) =>
+      withTypedPlaceHeld({ lines: [{ ...line, pricedInputs: { ...lineInputsNow(line, data)!, ...typed } }], removed: [], at: 0, count: 1 }, data).lines;
+    const lcl: SalesQuoteData = { serviceType: "Sea LCL", direction: "Import", destination: "Brno (CZBRQ)", packages: [{ qty: 1, type: "Pallets", length: 120, width: 80, height: 25, weight: 300 }] };
+    const delivery: CostLine = { type: "Delivery", description: "Delivery 252 61 → 602 00", currency: "CZK", amount: 459, tariffRef: "collection:v1" };
+    const train: CostLine = { ...rail, basis: "container", containerType: "40' HC" };
+
+    it("is not marked while the quote has no postcode of its own", () => {
+      const quote = { ...lcl, buyingLines: pickFor(lcl, delivery, { postcode: "60200", country: "CZ" }) };
+      expect(linesPricedForOther(quote)).toEqual([]);
+      expect(tariffRecheckBlock(quote)).toBeNull();
+      expect(linesPricedForOther({ ...quote, delivery: "Vídeňská 1, 602 00 Brno" })).toEqual([]);
+      expect(linesPricedForOther({ ...quote, delivery: "Nádražní 1, 702 00 Ostrava" })).toEqual([0]);
+      const byName = { ...fclQuote, pickup: "", origin: "Brno (CZBRQ)" };
+      expect(linesPricedForOther({ ...byName, buyingLines: pickFor(byName, train, { place: "60200" }) })).toEqual([]);
+    });
+
+    it("is marked where the quote says another place, or anything else differs", () => {
+      const elsewhere = { ...lcl, delivery: "Nádražní 1, 702 00 Ostrava" };
+      expect(linesPricedForOther({ ...elsewhere, buyingLines: pickFor(elsewhere, delivery, { postcode: "60200" }) })).toEqual([0]);
+      expect(linesPricedForOther({ ...lcl, buyingLines: pickFor(lcl, delivery, { postcode: "60200", weight: "999" }) })).toEqual([0]);
+      const byName = { ...fclQuote, pickup: "", origin: "Brno (CZBRQ)" };
+      expect(linesPricedForOther({ ...byName, buyingLines: pickFor(byName, train, { place: "Ostrava" }) })).toEqual([0]);
+    });
+  });
+
+  it("knows a collections line's leg by its description, also after a space", () => {
+    expect(legOfLine({ ...rail, description: " Delivery 252 61 → 602 00" })).toBe("delivery");
+  });
+
+  it("names the old place once kept for another one, not for another weight", () => {
+    const quote = pricedFor(fclQuote, { ...rail, basis: "container", containerType: "40' HC" });
+    expect(namesOldPlace({ ...quote, pickup: "Nádražní 1, 702 00 Ostrava" }, [0])).toBe(true);
+    expect(namesOldPlace({ ...quote, containers: [{ id: "a", qty: 2, type: "40' HC", weight: 20000 }] }, [0])).toBe(false);
+  });
+
+  it("is checked by a rate typed over it, not by another currency", () => {
+    const quote = { ...pricedFor(fclQuote, freight), dangerous: true };
+    const typedOver = (patch: Partial<CostLine>) => withHandPrices(quote.buyingLines!, [{ ...quote.buyingLines![0]!, ...patch }], quote);
+    expect(linesPricedForOther({ ...quote, buyingLines: typedOver({ unitPrice: 950, amount: 1900 }) })).toEqual([]);
+    expect(typedOver({ currency: "EUR" })[0]!.priceByHand).toBe(true);
+    expect(linesPricedForOther({ ...quote, buyingLines: typedOver({ currency: "EUR" }) })).toEqual([0]);
+  });
+
+  it("says what changed, a container type without a word of weight (201)", () => {
+    const quote = pricedFor(fclQuote, { ...rail, basis: "container", containerType: "40' HC" });
+    expect(recheckReasons({ ...quote, containers: [{ id: "a", qty: 2, type: "40' DC", weight: 12000 }] }, [0])).toEqual(["Containers: priced for 2 × 40' HC with 12000 kg, now 2 × 40' DC with 12000 kg"]);
+    const sea = pricedFor(fclQuote, freight);
+    expect(recheckReasons({ ...sea, pod: "Tauranga, New Zealand (NZTRG)" }, [0])).toEqual(["Port of Discharge: priced for NZAKL, now NZTRG"]);
+  });
+
+  it("is not known for a line from before its details were kept", () => {
+    expect(linesPricedForOther({ ...fclQuote, dangerous: true, buyingLines: [freight] })).toEqual([]);
+  });
+
+  it("has inputs only where the quote's mode has such a tariff", () => {
+    expect(tariffInputsOf("ocean", fclQuote)).toMatchObject({ pol: "DEHAM", pod: "NZAKL", boxes: "2x40' HC" });
+    expect(tariffInputsOf("collection", fclQuote)).toBeNull();
+    expect(tariffInputsOf("rail", { serviceType: "Sea LCL" })).toBeNull();
+    expect(inputsKey({ b: "2", a: "1" })).toBe(inputsKey({ a: "1", b: "2" }));
   });
 });

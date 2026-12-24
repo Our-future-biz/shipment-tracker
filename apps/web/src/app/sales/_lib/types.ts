@@ -85,7 +85,35 @@ export interface TariffUpdate {
   // On a road quote with a haulier: its buying price.
   buyWas?: { currency: string; amount: number }[];
   buyNow?: { currency: string; amount: number }[];
+  // The pick (CostLine.pickId) the rate is for, when more picks of one tariff row are on the quote.
+  pickId?: string;
+  // The terminal of the old and of the new rate, when they differ.
+  viaWas?: string;
+  viaNow?: string;
+  // A line of the old rate was agreed by hand (CostLine.priceByHand): `was` is that price, not the tariff's.
+  byHand?: boolean;
 }
+
+/** Transport the overnight tariff check left without a valid price; shown in Pricing until it is priced or dismissed. Twin in the API's lib/tariffOvernight. */
+export interface TariffMissing {
+  // The tariffRef of the lines: removed ones, or those kept without a price for today.
+  ref: string;
+  // The pick of that tariff it is about (CostLine.pickId); absent for lines from before picks were told apart.
+  pickId?: string;
+  kind: "ocean" | "rail" | "collection" | "road";
+  // The description of the line, e.g. "Delivery Dobrovíz → Brno".
+  name: string;
+  // removed: its lines were taken off the quote; unchecked: kept, but today's rate is not known.
+  why: "removed" | "unchecked";
+  // In words, for the user.
+  reason: string;
+}
+
+/**
+ * What a tariff was asked for when a line was priced from it, by name: rail - port, place, country,
+ * boxes; ocean - pol, pod, dangerous, boxes; collections - postcode, country, weight, cbm, longest, mode.
+ */
+export type PricedInputs = Record<string, string>;
 
 export interface CostLine {
   // The label of the charge ("Road freight"); quotes saved before the catalogue hold only this.
@@ -121,6 +149,17 @@ export interface CostLine {
   // A line priced from a tariff that prices by weight (rail, collections): the cargo weight it was
   // priced for (tariffRecheck.ts), so a later change of the weight asks for the rate to be checked.
   pricedFor?: string;
+  // A line priced from a tariff: what the tariff was asked for (tariffRecheck.ts tariffInputsOf). When the
+  // quote now asks for something else, the line is marked and the quote can't be sent until the tariff is
+  // picked again, the rate changed by hand, or "Rates still hold" pressed. Absent: priced before it was kept.
+  pricedInputs?: PricedInputs;
+  // The day the prices of that tariff were asked for, YYYY-MM-DD: the drawer's "valid on" day, or the day a
+  // new rate was approved. The overnight check tells a price picked for a later day from one replaced since.
+  pricedOn?: string;
+  // What the quote asked for (tariffRecheck.ts inputsKey) when the user said the rate still holds for it.
+  pricedHeld?: string;
+  // The price of a line from a tariff was changed by hand: shown as "Override", kept by the overnight check.
+  priceByHand?: boolean;
   // A line priced from a tariff for one direction (rail, ocean): the quote's Trade Direction it was
   // priced in (tariffRecheck.ts). A tariff prices only the directions it is for, so a later change of
   // the Trade Direction asks for the tariff to be picked again. A collections line keeps it too: its leg
@@ -193,7 +232,7 @@ export interface QuoteFx {
 export interface TimelineEntry {
   // What the line records. A line written before kinds existed has none and is a status change;
   // only status changes carry a status.
-  kind?: "status" | "validity" | "owner" | "follow_up" | "shipment" | "deleted" | "road_price" | "margin_approval" | "warehouse_inquiry";
+  kind?: "status" | "validity" | "owner" | "follow_up" | "shipment" | "deleted" | "road_price" | "margin_approval" | "warehouse_inquiry" | "tariff";
   status?: QuoteStatus;
   at: string;
   // Who made the change, by e-mail; older entries hold the display name, and entries written
@@ -327,6 +366,8 @@ export interface SalesQuoteData {
   // The lapsed tariffs (tariffRef) the overnight check could not ask today's rates for, and has told
   // the user about once in the chat; their lines are kept. Written by the server's check only.
   tariffUnchecked?: string[];
+  // Transport the overnight check left without a valid price (removed, or kept unchecked).
+  tariffMissing?: TariffMissing[];
   buyingLines?: CostLine[];
   sellingLines?: CostLine[];
   // Quoted as an all-in rate: the customer's document shows the selling total as one price, without

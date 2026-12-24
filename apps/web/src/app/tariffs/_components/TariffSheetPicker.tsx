@@ -47,8 +47,8 @@ export const TariffSheetPicker = ({ preview, defaultSheet, marksOf }: TariffShee
       </div>
       <TariffSheetPreview
         preview={previewSheet(preview, shownSheet)}
-        headerRow={marks?.headerRow ?? 0}
-        firstDataRow={marks?.firstDataRow ?? 0}
+        headerRow={marks?.headerRow ?? null}
+        firstDataRow={marks?.firstDataRow ?? null}
         priceColumns={marks?.priceColumns ?? []}
       />
     </div>

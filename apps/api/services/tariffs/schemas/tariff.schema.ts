@@ -110,6 +110,29 @@ export const tariffVersionTable = pgTable(
   ],
 );
 
+// Who changed a tariff's name, ports, directions or freight, or a version's dates, and when: one row
+// per change, in words as the pages show it. Written with the change, in its transaction; never edited.
+export const tariffChangeTable = pgTable(
+  "tariff_change",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    ...tenantColumns,
+    tariffId: uuid("tariff_id").notNull(),
+    /** The version whose dates changed; null for a change of the tariff itself */
+    versionId: uuid("version_id"),
+    changedByUserId: uuid("changed_by_user_id"),
+    /** Display name */
+    changedBy: text("changed_by").notNull().default(""),
+    what: text("what").notNull(),
+  },
+  (table) => [
+    tenantIndex("tariff_change", table),
+    index("tariff_change_tariff_idx").on(table.tariffId, table.createdAt),
+    foreignKey({ name: "tariff_change_tariff_fk", columns: [table.tariffId], foreignColumns: [tariffTable.id] }).onDelete("cascade"),
+  ],
+);
+
 // One inland place of a rail tariff version with its prices: one sheet row. Derived from the file,
 // so a draft's rows are replaced as a whole when its layout is corrected; they go with their
 // version. Prices are one jsonb map (band code → amount): a row is always read with all of them.
@@ -259,6 +282,8 @@ export const oceanRateTable = pgTable(
     via: text("via").notNull().default(""),
     currency: text("currency").notNull(),
     prices: jsonb("prices").$type<Partial<Record<OceanEquipment, number>>>().notNull(),
+    /** The currency of the prices in another one than the row's, by equipment; null when there is none */
+    currencies: jsonb("currencies").$type<Partial<Record<OceanEquipment, string>>>(),
     note: text("note").notNull().default(""),
   },
   (table) => [
@@ -298,6 +323,7 @@ export const oceanPortTable = pgTable(
 export type TariffRecord = typeof tariffTable.$inferSelect;
 export type TariffVersionRecord = typeof tariffVersionTable.$inferSelect;
 export type NewTariffVersionRecord = typeof tariffVersionTable.$inferInsert;
+export type TariffChangeRecord = typeof tariffChangeTable.$inferSelect;
 export type RailRateRecord = typeof railRateTable.$inferSelect;
 export type NewRailRateRecord = typeof railRateTable.$inferInsert;
 export type CollectionRateRecord = typeof collectionRateTable.$inferSelect;

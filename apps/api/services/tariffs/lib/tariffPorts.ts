@@ -6,6 +6,15 @@ import type { RailDirection, TariffPortCode } from "../interfaces/interfaces";
 
 /** The ports a tariff can be for, in the order they are offered. */
 export const TARIFF_PORT_CODES: readonly TariffPortCode[] = ["BEANR", "NLRTM", "DEHAM", "DEBRV", "DEWVN", "SIKOP"];
+/** Their names, as the pages show them. */
+export const TARIFF_PORT_NAMES: Record<TariffPortCode, string> = {
+  BEANR: "Antwerp",
+  NLRTM: "Rotterdam",
+  DEHAM: "Hamburg",
+  DEBRV: "Bremerhaven",
+  DEWVN: "Wilhelmshaven",
+  SIKOP: "Koper",
+};
 export const RAIL_DIRECTIONS: readonly RailDirection[] = ["import", "export"];
 
 const inOrder = <T extends string>(all: readonly T[], chosen: Iterable<string>): T[] => {

@@ -59,6 +59,10 @@ const needsAdoption = sql<boolean>`(SELECT d.status IS NOT NULL AND (
 // per item.
 const textArray = (keys: string[]) => sql`ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb))`;
 
+// Lines added to the end of a quote's history, joined to what the document is written with. A history that is no list starts anew.
+const withHistory = (entries: readonly TimelineEntry[]) => sql`|| jsonb_build_object('timeline', (CASE WHEN jsonb_typeof(${quoteTable.data}->'timeline') = 'array' THEN ${quoteTable.data}->'timeline' ELSE '[]'::jsonb END)
+            || coalesce(${JSON.stringify(entries)}::jsonb, '[]'::jsonb))`;
+
 // The document with its owner mirror (data.salesOwner, a key only the server writes) set to
 // `label`; a document that is no object is left as it is.
 const documentIsObject = sql`jsonb_typeof(${quoteTable.data}) = 'object'`;
@@ -517,8 +521,7 @@ class SalesQuoteRepository extends TenantRepository<typeof quoteTable> {
         dataVersion: sql`${quoteTable.dataVersion} + ${write.document ? 1 : 0}`,
         data: sql`((CASE WHEN jsonb_typeof(${quoteTable.data}) = 'object' THEN ${quoteTable.data} ELSE '{}'::jsonb END) - ${textArray([...mirror.remove, ...(write.drop ?? [])])})
           || coalesce(${JSON.stringify(set)}::jsonb, '{}'::jsonb)
-          || jsonb_build_object('timeline', (CASE WHEN jsonb_typeof(${quoteTable.data}->'timeline') = 'array' THEN ${quoteTable.data}->'timeline' ELSE '[]'::jsonb END)
-            || coalesce(${JSON.stringify(write.entries)}::jsonb, '[]'::jsonb))`,
+          ${withHistory(write.entries)}`,
       })
       .where(and(eq(quoteTable.id, quote.id), eq(quoteTable.companyId, quote.companyId)))
       .returning();
@@ -545,11 +548,14 @@ class SalesQuoteRepository extends TenantRepository<typeof quoteTable> {
       statuses,
       wonRevision = false,
       keepVersion = false,
+      entries = [],
     }: {
       statuses?: readonly string[];
       wonRevision?: boolean;
       /** A write nobody needs to see at once (the overnight note of a tariff's last valid day): the version and the time of the last change stay (mock council S2-6). */
       keepVersion?: boolean;
+      /** Lines the quote's history gets with this save (a new tariff rate approved in the editor) */
+      entries?: readonly TimelineEntry[];
     } = {},
   ): Promise<SalesQuoteRecord | null> {
     const carry = textArray(save.carry);
@@ -560,7 +566,7 @@ class SalesQuoteRepository extends TenantRepository<typeof quoteTable> {
         data: sql`(${JSON.stringify(save.data)}::jsonb - ${carry})
           || coalesce((SELECT jsonb_object_agg(e.key, e.value)
               FROM jsonb_each(CASE WHEN jsonb_typeof(${quoteTable.data}) = 'object' THEN ${quoteTable.data} ELSE '{}'::jsonb END) e
-              WHERE e.key = ANY(${carry})), '{}'::jsonb)`,
+              WHERE e.key = ANY(${carry})), '{}'::jsonb)${entries.length ? withHistory(entries) : sql``}`,
         ...(keepVersion ? {} : { dataVersion: sql`${quoteTable.dataVersion} + 1`, updatedAt: new Date() }),
       })
       .where(statuses ? and(live, inStatuses(statuses, wonRevision)) : live)

@@ -7,6 +7,7 @@ import {
   collectionRouteOf,
   collectionRouteProblem,
   collectionVersionId,
+  inputsOfCollectionRoute,
   isCollectionLine,
   isInlandCollectionLine,
   longestPieceCm,
@@ -24,7 +25,7 @@ const HUBS = [
 const QUOTE: SalesQuoteData = {
   direction: "Import",
   serviceType: "Sea LCL",
-  delivery: "Průmyslová 12, 602 00 Brno",
+  delivery: "Průmyslová 12, 602 00 Brno, Czechia",
   pickup: "Hlavní 1, 110 00 Praha",
   readyDate: "2026-11-15",
   packages: [
@@ -79,6 +80,7 @@ describe("collectionRouteOf", () => {
       leg: "delivery",
       hubPostcode: "252 61",
       customerPostcode: "602 00",
+      customerCountry: "CZ",
       date: TODAY,
       weightKg: 800,
       cbm: 3.792,
@@ -97,19 +99,37 @@ describe("collectionRouteOf", () => {
   });
 });
 
+describe("the country of the customer's address", () => {
+  it("is asked for with the postcode: 10115 Berlin is no 101 15 Praha", () => {
+    const berlin = collectionRouteOf({ ...QUOTE, delivery: "Invalidenstr. 1, 10115 Berlin, Germany" }, HUBS, TODAY);
+    expect(collectionOffersRequest(berlin)).toMatchObject({ customerPostcode: "10115", customerCountry: "DE" });
+    expect(collectionRouteOf({ ...QUOTE, delivery: "Invalidenstr. 1, 10115 Berlin", destination: "Berlin (DEBER)" }, HUBS, TODAY).customerCountry).toBe("DE");
+  });
+
+  it("is left to the server when the quote doesn't say it, and refused when it is no code", () => {
+    const unknown = collectionRouteOf({ ...QUOTE, delivery: "Hudcova 76, 612 00 Brno" }, HUBS, TODAY);
+    expect(collectionOffersRequest(unknown)).not.toHaveProperty("customerCountry");
+    expect(collectionRouteProblem({ ...unknown, customerCountry: "C" })).toContain("2-letter code");
+  });
+});
+
 describe("collectionRouteProblem", () => {
   const route = collectionRouteOf(QUOTE, HUBS, TODAY);
 
   it("asks for the freight, our hub, the customer's postcode and a weight or volume, in that order", () => {
     expect(collectionRouteProblem({ ...route, freightMode: null })).toContain("Sea LCL and air");
-    expect(collectionRouteProblem({ ...route, hubPostcode: "" })).toContain("hub");
+    expect(collectionRouteProblem({ ...route, hubPostcode: "" })).toContain("a manager sets it");
+    // Hubs that could not be loaded are not a manager's to set (108).
+    expect(collectionRouteProblem({ ...route, hubPostcode: "" }, "failed")).toMatch(/could not be loaded/);
+    expect(collectionRouteProblem({ ...route, hubPostcode: "" }, "loading")).toMatch(/Loading/);
+    expect(collectionRouteProblem(route, "failed")).toBeNull();
     expect(collectionRouteProblem({ ...route, customerPostcode: "602" })).toContain("delivery postcode");
     expect(collectionRouteProblem({ ...route, weightKg: null, cbm: null })).toContain("weight or the volume");
     expect(collectionRouteProblem({ ...route, weightKg: null })).toBeNull();
   });
 
   it("sends the postcodes as 5 digits", () => {
-    expect(collectionOffersRequest(route)).toEqual({ freightMode: "sea_lcl", hubPostcode: "25261", customerPostcode: "60200", date: TODAY, weightKg: 800, cbm: 3.792, longestCm: 380 });
+    expect(collectionOffersRequest(route)).toEqual({ freightMode: "sea_lcl", leg: "delivery", hubPostcode: "25261", customerPostcode: "60200", customerCountry: "CZ", date: TODAY, weightKg: 800, cbm: 3.792, longestCm: 380 });
     expect(collectionOffersRequest({ ...route, hubPostcode: "" })).toBeNull();
   });
 });
@@ -148,6 +168,16 @@ describe("collectionDescription", () => {
 
   it("uses the postcodes and the zone for a tariff by postcode area", () => {
     expect(collectionDescription(offer({ hubPlace: "", customerPlace: "", distanceKm: null, zoneLabel: "Zone 3" }), route)).toBe("Delivery 252 61 → 602 00 · Zone 3 · up to 1,000 kg");
+    // However they were typed in the drawer.
+    expect(collectionDescription(offer({ hubPlace: "", customerPlace: "" }), { ...route, hubPostcode: "25261", customerPostcode: "60 200" })).toContain("Delivery 252 61 → 602 00 ·");
+  });
+});
+
+describe("inputsOfCollectionRoute", () => {
+  it("is the customer's end and the consignment as plain numbers, for the leg asked", () => {
+    const route = collectionRouteOf({ ...QUOTE, packages: [], weight: 800, cbm: 2 }, HUBS, TODAY);
+    expect(inputsOfCollectionRoute({ ...route, weightKg: 800.12345 })).toEqual({ postcode: "60200", country: "CZ", weight: "800.123", cbm: "2", longest: "", mode: "sea_lcl" });
+    expect(inputsOfCollectionRoute(collectionRouteOf(QUOTE, HUBS, TODAY, "collection"))).toMatchObject({ postcode: "11000" });
   });
 });
 
@@ -169,10 +199,16 @@ describe("withCollectionOffer", () => {
       basis: "lumpsum",
       pairId: "p1",
       tariffRef: "collection:version-1",
+      pricedInputs: { postcode: "60200", country: "CZ", weight: "800", cbm: "3.792", longest: "380", mode: "sea_lcl" },
+      pricedOn: route.date,
     });
     expect(isCollectionLine(lines[0]!)).toBe(true);
     expect(collectionVersionId(lines[0]!)).toBe("version-1");
     expect(lines[1]!.chargeCode).toBe("other");
+  });
+
+  it("remembers the weight it was asked for in the drawer, not the quote's", () => {
+    expect(withCollectionOffer([collectionLine], 0, offer(), { ...route, weightKg: 900 })[0]!.pricedInputs!.weight).toBe("900");
   });
 
   it("replaces an earlier pick on the line", () => {

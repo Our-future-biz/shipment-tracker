@@ -14,8 +14,8 @@ interface OceanOffersRequest {
   comparePols: boolean;
   /** YYYY-MM-DD the rates must be valid on */
   date: string & MaxLen<10>;
-  /** The quote's container lines, at most 20 */
-  containers: OceanOfferContainer[] & MaxLen<20>;
+  /** The quote's container lines: at most 20 are priced; more get the service's own answer saying so */
+  containers: OceanOfferContainer[] & MaxLen<500>;
   /** Dangerous goods: IMO surcharges apply */
   dangerous: boolean;
 }

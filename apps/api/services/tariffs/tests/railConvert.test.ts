@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import type { RailBand, RailLayout } from "../interfaces/interfaces";
-import { bandCode, convertRail, findingTotals, postcodeRange } from "../lib/railConvert";
+import { Findings, ambiguousReading, bandCode, convertRail, findingTotals, parsePrice, postcodeRange, postcodeRanges, usualPriceOf } from "../lib/railConvert";
 import type { CellValue, Sheet } from "../lib/sheet";
 
 const band = (column: string, label: string, minLengthFt: number, maxLengthFt: number, maxGrossTonnes: number | null): RailBand => ({
@@ -78,7 +78,75 @@ describe("postcodeRange", () => {
   });
 });
 
+describe("postcodeRanges", () => {
+  it("reads every range a note names", () => {
+    expect(postcodeRanges("11000", "ZIP 10000-19900, 250 00 – 259 99 and 27300")).toEqual([
+      { from: "10000", to: "19900" },
+      { from: "25000", to: "25999" },
+      { from: "27300", to: "27300" },
+    ]);
+    expect(postcodeRanges("", "ZIP 10000-19900; PSČ 30000-32600")).toHaveLength(2);
+    expect(postcodeRanges("60200", "ZIP 19900-10000")).toEqual([{ from: "60200", to: "60200" }]);
+    // A weight or a price after the range is no postcode.
+    for (const note of ["ZIP 10000-19900, 24000 kg max", "ZIP 10000-19900, 24000 CZK", "ZIP 10000-19900 + 12000 €"]) expect(postcodeRanges("", note), note).toEqual([{ from: "10000", to: "19900" }]);
+  });
+});
+
+describe("parsePrice", () => {
+  const amount = (v: CellValue, usual?: number) => {
+    const cell = parsePrice(v, usual);
+    return cell.kind === "price" ? cell.amount : cell.kind;
+  };
+
+  it("reads three digits after one separator as thousands, unless the figure or the table's usual price says otherwise", () => {
+    expect(amount("946,500")).toBe(946_500);
+    expect(amount("946,500", 900)).toBe(946.5);
+    expect(amount("946.500", 900)).toBe(946.5);
+    expect(amount("946.500", 800_000)).toBe(946_500);
+    expect(amount("1,046", 946.5)).toBe(1046);
+    expect(amount("-1,046", 946.5)).toBe(-1046);
+    expect(amount("0,850")).toBe(0.85);
+    expect(amount("0.850")).toBe(0.85);
+    expect(amount("1,046,500")).toBe(1_046_500);
+    expect(amount("1.046,500")).toBe(1046.5);
+  });
+
+  it("takes no container heading for a price, and knows Czech and German for on request", () => {
+    expect(["20'", "40' HC", "20 DC", "100 kr"].map((v) => amount(v))).toEqual(["text", "text", "text", "text"]);
+    expect(["na dotaz", "Na dotaz", "auf Anfrage", "on request", "n/a"].map((v) => amount(v))).toEqual(["none", "none", "none", "none", "none"]);
+  });
+
+  it("takes a table's usual price from those that read one way only", () => {
+    expect(usualPriceOf(["946,500", "900,50", 1100, "on request", 0, undefined])).toBe(1000.25);
+    expect(usualPriceOf(["946,500", "20'", undefined])).toBeNull();
+  });
+
+  it("says of every price that reads two ways how it was read", () => {
+    expect(ambiguousReading("1,046", 946.5)).toContain('"1,046" as 1046');
+    expect(ambiguousReading("946,500", 900)).toContain('"946,500" as 946.50');
+    expect(["0,850", "1.046,50", "1.046,-", "1,046,500", 1046].map((v) => ambiguousReading(v, null))).toEqual([null, null, null, null, null]);
+  });
+});
+
+describe("Findings", () => {
+  it("keeps the same problem of two tables apart by its message", () => {
+    const found = new Findings();
+    found.add("warning", "price_missing", "CZ: no price in column C", 4, "C");
+    found.add("warning", "price_missing", "SK: no price in column C", 9, "C");
+    found.add("warning", "price_missing", "SK: no price in column C", 10, "C");
+    expect(found.list().map((f) => [f.message, f.rows])).toEqual([
+      ["CZ: no price in column C", [4]],
+      ["SK: no price in column C", [9, 10]],
+    ]);
+  });
+});
+
 describe("convertRail", () => {
+  const codesOf = (rows: Record<number, Record<string, CellValue | undefined>>, over: Partial<RailLayout> = {}, sheet: Partial<Sheet> = {}) => {
+    const result = convertRail({ ...sheetOf(rows), ...sheet }, { ...LAYOUT, ...over });
+    return { rows: result.rows, codes: result.findings.map((f) => f.code), findings: result.findings };
+  };
+
   it("reads every price row: terminals split, postcode range, dates and prices by band", () => {
     const sheet = sheetOf({
       1: { A: "Rail/Road Price List 2026" },
@@ -217,6 +285,100 @@ describe("convertRail", () => {
     expect(rows).toEqual([]);
     expect(findings.filter((f) => f.level === "error").map((f) => f.code).sort()).toEqual(["no_bands", "no_rows", "validity_missing"]);
     expect(findings.find((f) => f.code === "no_end_date")?.level).toBe("warning");
+  });
+
+  it("stops a price in another currency than the tariff's, written with it or shown by its cell's format", () => {
+    const written = codesOf({ 4: { ...ROW_OK, E: "800 USD" }, 5: { ...ROW_OK, C: "Brno", E: "746 EUR" } });
+    expect(written.findings).toEqual([expect.objectContaining({ level: "error", code: "price_currency", column: "E", rows: [4], message: expect.stringContaining("in USD, but the tariff is in EUR") })]);
+    const formatted = codesOf({ 4: ROW_OK }, {}, { currencies: new Map([[4, { E: "CZK", F: "EUR" }]]) });
+    expect(formatted.findings).toEqual([expect.objectContaining({ level: "error", code: "price_currency", column: "E" })]);
+  });
+
+  it("reads a country by its name or code, takes the default only for an empty cell and stops an unknown one", () => {
+    const { rows, findings } = codesOf({
+      4: { ...ROW_OK, A: "Slovensko" },
+      5: { ...ROW_OK, A: "SVK", C: "Nitra" },
+      6: { ...ROW_OK, A: undefined },
+      7: { ...ROW_OK, A: "Neverland" },
+    });
+    expect(rows.map((r) => r.country)).toEqual(["SK", "SK", "CZ"]);
+    expect(findings).toEqual([expect.objectContaining({ level: "error", code: "country_unknown", rows: [7], message: expect.stringContaining('"Neverland"') })]);
+  });
+
+  it("reads a price that reads two ways as the one closer to the table's others, always with a warning", () => {
+    const priceOf = (E: string, others: Record<string, CellValue | undefined>) => {
+      const { rows, findings } = codesOf({ 4: { A: "CZ", B: "36235", C: "Abertamy", E, ...others } });
+      return [rows[0]!.prices["20ft-14t"], findings.find((f) => f.code === "price_ambiguous")?.message];
+    };
+    expect(priceOf("946,500", {})).toEqual([946_500, expect.stringContaining("as thousands")]);
+    expect(priceOf("1,046", { F: "946,50" })).toEqual([1046, expect.stringContaining("as thousands")]);
+    expect(priceOf("946,500", { F: "950,5" })).toEqual([946.5, expect.stringContaining("with decimals")]);
+  });
+
+  it("reads SR and CR as Czech price lists mean them, and no repeated heading in feet as prices", () => {
+    const feet = Object.fromEntries(BANDS.map((b, i) => [b.column, ["20 ft", "40 ft.", "45 ft HC"][i % 3]!]));
+    const { rows } = codesOf({ 4: { ...ROW_OK, A: "SR" }, 5: { ...ROW_OK, A: "ČR", C: "Brno" }, 6: { ...ROW_OK, A: "CR", C: "Zlin" }, 7: { A: "CZ", C: "Destination", ...feet } });
+    expect(rows.map((r) => [r.place, r.country])).toEqual([["Abertamy", "SK"], ["Brno", "CZ"], ["Zlin", "CZ"]]);
+  });
+
+  it("leaves out the headings of a second table, repeated headings and places priced on request", () => {
+    const heading = Object.fromEntries(BANDS.map((b) => [b.column, b.label]));
+    const onRequest = Object.fromEntries(BANDS.map((b) => [b.column, "na dotaz"]));
+    const { rows, findings } = codesOf({ 4: ROW_OK, 5: { A: "Country", C: "Destination", ...heading }, 6: { C: "POD", E: "20'", F: "40'" }, 7: { A: "CZ", C: "Zlin", ...onRequest } });
+    expect(rows.map((r) => r.rowNo)).toEqual([4]);
+    expect(findings).toEqual([expect.objectContaining({ code: "row_without_prices", rows: [5, 6, 7] })]);
+  });
+
+  it("stops a place that is an Excel error, and reads one elsewhere as empty", () => {
+    const { rows, findings } = codesOf({ 4: { ...ROW_OK, C: "#REF!" }, 5: { ...ROW_OK, D: "#N/A" } });
+    expect(rows.map((r) => [r.rowNo, r.via])).toEqual([[5, ""]]);
+    expect(findings.map((f) => [f.level, f.code, f.count])).toEqual([
+      ["error", "place_error", 1],
+      ["warning", "cell_error", 1],
+    ]);
+  });
+
+  it("gives a row once for each postcode range of its note", () => {
+    const { rows, codes } = codesOf({ 4: { ...ROW_OK, L: "ZIP 36000-36299, 43000-43999" } });
+    expect(rows.map((r) => [r.rowNo, r.postcodeFrom, r.postcodeTo])).toEqual([
+      [4, "36000", "36299"],
+      [4, "43000", "43999"],
+    ]);
+    expect(codes).toEqual([]);
+  });
+
+  it("gives leading zeros back only where postcodes have 5 digits", () => {
+    const { rows, codes } = codesOf({ 4: { ...ROW_OK, A: "DE", B: 1067 }, 5: { ...ROW_OK, A: "AT", B: 1010 } });
+    expect(rows.map((r) => [r.postcode, r.postcodeFrom])).toEqual([
+      ["01067", "01067"],
+      ["1010", null],
+    ]);
+    expect(codes).toEqual(["postcode_unreadable"]);
+  });
+
+  it("takes a row for repeated by its postcodes and days, not by how they are written", () => {
+    expect(codesOf({ 4: { ...ROW_OK, B: 60200 }, 5: { ...ROW_OK, B: "602 00" } }).codes).toEqual(["duplicate_row"]);
+    // One after the other: to the end of June, from July on.
+    expect(codesOf({ 4: { ...ROW_OK, N: "30.06.2026" }, 5: { ...ROW_OK, M: "01.07.2026" } }).codes).toEqual([]);
+    expect(codesOf({ 4: { ...ROW_OK, C: "Brno" }, 5: { ...ROW_OK, C: "Brno-střed" }, 6: { ...ROW_OK, C: "Brnoky" } }).findings).toEqual([
+      expect.objectContaining({ code: "similar_row", rows: [5] }),
+    ]);
+  });
+
+  it("warns on a row that ends before it starts, and on crossed-out and commented prices", () => {
+    expect(codesOf({ 4: { ...ROW_OK, M: "01.09.2026", N: "01.03.2026" } }).codes).toEqual(["row_validity_reversed"]);
+    const marked = codesOf({ 4: ROW_OK }, {}, { crossedOut: new Map([[4, new Set(["E"])]]), commented: new Map([[4, new Set(["F", "C"])]]) });
+    expect(marked.findings.map((f) => [f.code, f.column])).toEqual([
+      ["price_crossed_out", "E"],
+      ["price_comment", "F"],
+    ]);
+  });
+
+  it("writes the usual level of prices to the cent", () => {
+    const rows: Record<number, Record<string, CellValue>> = {};
+    for (let r = 4; r < 9; r++) rows[r] = { ...ROW_OK, C: `Place ${r}`, E: 1010.15 };
+    rows[9] = { ...ROW_OK, C: "Typo", E: 10101.5 };
+    expect(codesOf(rows).findings.find((f) => f.code === "price_outlier")!.message).toContain("(median 1,010.15)");
   });
 
   it("keeps the first 20 rows of a problem and counts them all", () => {

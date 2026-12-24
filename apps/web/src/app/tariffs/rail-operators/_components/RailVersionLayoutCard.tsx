@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Button } from "antd";
 import type { RailLayout, RailTariffVersionDetail } from "@/hooks/useRailTariffs";
-import { formatDate } from "@/lib/date";
+import { versionValidityText } from "../../_lib/commonLayoutForm";
 import { COLUMN_FIELDS, cleanLayout, columnHeadings, columnLabel, layoutProblems, previewSheet } from "../../_lib/railLayoutForm";
 import { bandText } from "../../_lib/railTariffs";
 import { TariffLayoutCard } from "../../_components/TariffLayoutCard";
@@ -36,7 +36,7 @@ export const RailVersionLayoutCard = ({ version, editable, isRelayouting, onRela
     renderForm={(form, onChange) => (
       <RailVersionLayoutForm form={form} onChange={onChange} sheetNames={version.preview.map((p) => p.name)} headings={headingsOf(version, form)} disabled={isRelayouting} />
     )}
-    readOnly={<ReadOnlyLayout layout={version.layout} headings={headingsOf(version, version.layout)} />}
+    readOnly={<ReadOnlyLayout layout={version.layout} validity={versionValidityText(version)} headings={headingsOf(version, version.layout)} />}
     renderSheet={(shown) => <RailSheetRows version={version} shown={shown} />}
   />
 );
@@ -64,8 +64,7 @@ const RailSheetRows = ({ version, shown }: { version: RailTariffVersionDetail; s
 };
 
 // The layout as text, for those who cannot change it.
-const ReadOnlyLayout = ({ layout, headings }: { layout: RailLayout; headings: Map<string, string> }) => {
-  const validity = layout.validFrom || layout.validTo ? `${formatDate(layout.validFrom) || "…"} – ${formatDate(layout.validTo) || "open"}` : "Not given";
+const ReadOnlyLayout = ({ layout, validity, headings }: { layout: RailLayout; validity: string; headings: Map<string, string> }) => {
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">

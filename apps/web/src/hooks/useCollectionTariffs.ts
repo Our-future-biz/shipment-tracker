@@ -3,7 +3,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
-import { useSupplierTariffCache, useSupplierTariffOffers, type VersionDatesChange } from "./useSupplierTariffs";
+import { useSupplierTariffCache, useSupplierTariffOffers, type SeenVersion, type VersionDatesChange } from "./useSupplierTariffs";
 
 // First / last mile hauliers' tariffs (Tariffs → Last / First Mile Collections): the hauliers, their
 // tariffs and versions, one version's layout, findings and tables, our hubs, a manager's actions on
@@ -51,7 +51,7 @@ export const useCollectionTariffVersion = (id: string) => {
 /** Our hubs, one per freight mode that has one. With `enabled: false` nothing is asked (a quote that has no collection to price). */
 export const useCollectionHubs = ({ enabled = true } = {}) => {
   const query = useQuery({ queryKey: collectionTariffKeys.hubs(), queryFn: () => api.tariffs.collectionHubList().then((r) => r.hubs), enabled });
-  return { hubs: query.data ?? [], isLoading: query.isLoading, error: query.error };
+  return { hubs: query.data ?? [], isLoading: query.isLoading, error: query.error, refetch: query.refetch };
 };
 
 // Every haulier's price for a consignment (Sales → Pricing): nothing is asked while `req` is null.
@@ -63,17 +63,18 @@ export const fetchCollectionTariffSource = (id: string) => api.tariffs.collectio
 
 // The manager's actions. Each one refreshes every collections query (useSupplierTariffCache).
 export const useCollectionTariffActions = () => {
-  const { refresh, keep } = useSupplierTariffCache<CollectionTariffVersionDetail>(collectionTariffKeys.all, collectionTariffKeys.version);
+  const { refresh, keep, refused, shownAt, discarded } = useSupplierTariffCache<CollectionTariffVersionDetail>(collectionTariffKeys.all, collectionTariffKeys.version);
 
   const upload = useMutation({ mutationFn: (req: CollectionUpload) => api.tariffs.collectionUpload(req).then((r) => keep(r.version)) });
   const relayout = useMutation({
-    mutationFn: ({ id, layout }: { id: string; layout: CollectionLayout }) => api.tariffs.collectionVersionLayout(id, { layout }).then((r) => keep(r.version)),
+    mutationFn: ({ id, layout }: { id: string; layout: CollectionLayout }) => api.tariffs.collectionVersionLayout(id, { layout, seenAt: shownAt(id) }).then((r) => keep(r.version)),
+    onError: refused,
   });
-  const approve = useMutation({ mutationFn: (id: string) => api.tariffs.collectionVersionApprove(id).then((r) => keep(r.version)) });
-  const setDates = useMutation({ mutationFn: ({ id, ...dates }: VersionDatesChange) => api.tariffs.collectionVersionDates(id, dates).then((r) => keep(r.version)) });
-  const discard = useMutation({ mutationFn: (id: string) => api.tariffs.collectionVersionDiscard(id), onSuccess: refresh });
-  const update = useMutation({ mutationFn: ({ id, ...fields }: CollectionTariffUpdate) => api.tariffs.collectionTariffUpdate(id, fields), onSuccess: refresh });
-  const setHub = useMutation({ mutationFn: (hub: CollectionHub) => api.tariffs.collectionHubSet(hub), onSuccess: refresh });
+  const approve = useMutation({ mutationFn: ({ id, seenAt }: SeenVersion) => api.tariffs.collectionVersionApprove(id, { seenAt }).then((r) => keep(r.version)), onError: refused });
+  const setDates = useMutation({ mutationFn: ({ id, ...dates }: VersionDatesChange) => api.tariffs.collectionVersionDates(id, dates).then((r) => keep(r.version)), onError: refused });
+  const discard = useMutation({ mutationFn: ({ id, seenAt }: SeenVersion) => api.tariffs.collectionVersionDiscard(id, { seenAt }), onSuccess: discarded, onError: refused });
+  const update = useMutation({ mutationFn: ({ id, ...fields }: CollectionTariffUpdate) => api.tariffs.collectionTariffUpdate(id, fields), onSuccess: refresh, onError: refused });
+  const setHub = useMutation({ mutationFn: (hub: CollectionHub) => api.tariffs.collectionHubSet(hub), onSuccess: refresh, onError: refused });
   const tryRoute = useMutation({ mutationFn: ({ id, ...route }: CollectionTryRequest) => api.tariffs.collectionVersionTry(id, route) });
 
   return {

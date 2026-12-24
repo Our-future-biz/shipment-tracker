@@ -1,10 +1,10 @@
 "use client";
 
 import type { CollectionLayout, CollectionTariffVersionDetail } from "@/hooks/useCollectionTariffs";
-import { formatDate } from "@/lib/date";
 import { formatQty } from "@/lib/number";
 import { cleanCollectionLayout, collectionLayoutProblems } from "../../_lib/collectionLayoutForm";
-import { ZONE_BY_TEXT, surchargeText } from "../../_lib/collectionTariffs";
+import { versionValidityText } from "../../_lib/commonLayoutForm";
+import { ZONE_BY_TEXT, surchargeText, volumeAsWeightText } from "../../_lib/collectionTariffs";
 import { TariffLayoutCard } from "../../_components/TariffLayoutCard";
 import { TariffSheetPicker } from "../../_components/TariffSheetPicker";
 import { Fact, LayoutTerms } from "../../_components/TariffText";
@@ -32,7 +32,7 @@ export const CollectionVersionLayoutCard = ({ version, editable, isRelayouting, 
     clean={cleanCollectionLayout}
     problemsOf={collectionLayoutProblems}
     renderForm={(form, onChange) => <CollectionVersionLayoutForm form={form} onChange={onChange} preview={version.preview} disabled={isRelayouting} />}
-    readOnly={<ReadOnlyLayout layout={version.layout} />}
+    readOnly={<ReadOnlyLayout layout={version.layout} validity={versionValidityText(version)} />}
     renderSheet={(shown) => (
       <TariffSheetPicker
         preview={version.preview}
@@ -47,19 +47,13 @@ export const CollectionVersionLayoutCard = ({ version, editable, isRelayouting, 
 );
 
 // The layout as text, for those who cannot change it.
-const ReadOnlyLayout = ({ layout }: { layout: CollectionLayout }) => {
-  const validity = layout.validFrom || layout.validTo ? `${formatDate(layout.validFrom) || "…"} – ${formatDate(layout.validTo) || "open"}` : "Not given";
-  const volume = layout.matrices.some((m) => m.volumeTo)
-    ? "By the tables' volume column"
-    : layout.kgPerCbm
-      ? `${formatQty(layout.kgPerCbm)} kg per m³`
-      : "Not counted";
+const ReadOnlyLayout = ({ layout, validity }: { layout: CollectionLayout; validity: string }) => {
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Fact label="Currency">{layout.currency}</Fact>
         <Fact label="Validity">{validity}</Fact>
-        <Fact label="Volume as weight">{volume}</Fact>
+        <Fact label="Volume as weight">{volumeAsWeightText(layout)}</Fact>
         {layout.zoneBy === "distance" && <Fact label="Within one region">{layout.sameRegionKm !== null ? `${formatQty(layout.sameRegionKm)} km` : "—"}</Fact>}
       </div>
       <Fact label="Price column found">{ZONE_BY_TEXT[layout.zoneBy]}</Fact>

@@ -94,6 +94,12 @@ describe("pairedCopies", () => {
     expect(buying[1]!.pairId).toBe("keep");
     expect(selling[1]!.pairId).toBe("keep");
   });
+
+  it("leaves what the buying line remembers of its tariff's pick off the copy", () => {
+    const { buying, selling } = pairedCopies([line({ pricedInputs: { pol: "DEHAM" }, pricedOn: "2026-12-24", pricedHeld: "x", priceByHand: true })]);
+    expect(buying[0]).toMatchObject({ pricedInputs: { pol: "DEHAM" }, pricedHeld: "x", priceByHand: true });
+    for (const key of ["pricedInputs", "pricedOn", "pricedHeld", "priceByHand"]) expect(selling[0]).not.toHaveProperty(key);
+  });
 });
 
 describe("buyingQuantity", () => {

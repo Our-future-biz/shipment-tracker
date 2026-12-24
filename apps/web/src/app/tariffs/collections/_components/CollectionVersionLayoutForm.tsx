@@ -1,13 +1,15 @@
 "use client";
 
-import { Button, Input, InputNumber, Select, Tooltip } from "antd";
+import { Button, Input, Select, Tooltip } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import type { CollectionLayout } from "@/hooks/useCollectionTariffs";
 import type { interfaces } from "@/lib/api/client";
 import { sheetColumnOptions } from "../../_lib/railLayoutForm";
 import { ConditionsField, DayField, Field, SubTitle, TypedList } from "../../_components/TariffFormParts";
-import { SURCHARGE_KIND_OPTIONS, ZONE_BY_OPTIONS, countryCodesText, newMatrix, newSurcharge, newZone, parseCountryCodes, withZoneBy } from "../../_lib/collectionLayoutForm";
+import { MAX_MATRICES, MAX_SURCHARGES, MAX_ZONES, SURCHARGE_KIND_OPTIONS, ZONE_BY_OPTIONS, countryCodesText, newMatrix, newSurcharge, newZone, parseCountryCodes, withZoneBy } from "../../_lib/collectionLayoutForm";
+import { SheetRowInput } from "../../_components/SheetRowInput";
+import { TariffLinksField } from "../../_components/TariffLinksField";
 import { LABEL_TEXT } from "@/styles/ui";
 
 type Matrix = interfaces.CollectionMatrix;
@@ -35,10 +37,10 @@ const RegionListFields = ({ value: regions, onChange, preview, sheetOptions, dis
         <Select aria-label="Region list sheet" value={regions.sheet} disabled={disabled} options={sheetOptions} onChange={(v: string) => setRegions({ sheet: v })} />
       </Field>
       <Field label="First row">
-        <InputNumber aria-label="Region list first row" min={1} precision={0} value={regions.firstDataRow} disabled={disabled} onChange={(v) => v != null && setRegions({ firstDataRow: v })} className="!w-full" />
+        <SheetRowInput label="Region list first row" value={regions.firstDataRow} disabled={disabled} onChange={(v) => v != null && setRegions({ firstDataRow: v })} />
       </Field>
       <Field label="Last row">
-        <InputNumber aria-label="Region list last row" min={1} precision={0} placeholder="to the end" value={regions.lastDataRow} disabled={disabled} onChange={(v) => setRegions({ lastDataRow: v ?? null })} className="!w-full" />
+        <SheetRowInput label="Region list last row" value={regions.lastDataRow} placeholder="to the end" disabled={disabled} onChange={(v) => setRegions({ lastDataRow: v })} />
       </Field>
       <Field label="Default country">
         <Input aria-label="Region list default country" value={regions.defaultCountry} maxLength={2} disabled={disabled} onChange={(e) => setRegions({ defaultCountry: e.target.value.toUpperCase() })} />
@@ -80,10 +82,10 @@ const DistanceListFields = ({ value: distances, onChange, preview, sheetOptions,
         <Select aria-label="Distance list sheet" value={distances.sheet} disabled={disabled} options={sheetOptions} onChange={(v: string) => setDistances({ sheet: v })} />
       </Field>
       <Field label="First row">
-        <InputNumber aria-label="Distance list first row" min={1} precision={0} value={distances.firstDataRow} disabled={disabled} onChange={(v) => v != null && setDistances({ firstDataRow: v })} className="!w-full" />
+        <SheetRowInput label="Distance list first row" value={distances.firstDataRow} disabled={disabled} onChange={(v) => v != null && setDistances({ firstDataRow: v })} />
       </Field>
       <Field label="Last row">
-        <InputNumber aria-label="Distance list last row" min={1} precision={0} placeholder="to the end" value={distances.lastDataRow} disabled={disabled} onChange={(v) => setDistances({ lastDataRow: v ?? null })} className="!w-full" />
+        <SheetRowInput label="Distance list last row" value={distances.lastDataRow} placeholder="to the end" disabled={disabled} onChange={(v) => setDistances({ lastDataRow: v })} />
       </Field>
       <Field label="From region column">
         <Select aria-label="From region column" value={distances.fromRegion || undefined} placeholder="Column" disabled={disabled} options={columns} onChange={(v: string) => setDistances({ fromRegion: v })} />
@@ -108,10 +110,10 @@ const AreaListFields = ({ value: areas, onChange, preview, sheetOptions, disable
         <Select aria-label="Areas sheet" value={areas.sheet} disabled={disabled} options={sheetOptions} onChange={(v: string) => setAreas({ sheet: v })} />
       </Field>
       <Field label="First row">
-        <InputNumber aria-label="Areas first row" min={1} precision={0} value={areas.firstDataRow} disabled={disabled} onChange={(v) => v != null && setAreas({ firstDataRow: v })} className="!w-full" />
+        <SheetRowInput label="Areas first row" value={areas.firstDataRow} disabled={disabled} onChange={(v) => v != null && setAreas({ firstDataRow: v })} />
       </Field>
       <Field label="Last row">
-        <InputNumber aria-label="Areas last row" min={1} precision={0} placeholder="to the end" value={areas.lastDataRow} disabled={disabled} onChange={(v) => setAreas({ lastDataRow: v ?? null })} className="!w-full" />
+        <SheetRowInput label="Areas last row" value={areas.lastDataRow} placeholder="to the end" disabled={disabled} onChange={(v) => setAreas({ lastDataRow: v })} />
       </Field>
       <Field label="Default country">
         <Input aria-label="Areas default country" value={areas.defaultCountry} maxLength={2} disabled={disabled} onChange={(e) => setAreas({ defaultCountry: e.target.value.toUpperCase() })} />
@@ -159,7 +161,7 @@ export const CollectionVersionLayoutForm = ({ form, onChange, preview, disabled 
     <div className="flex flex-col gap-4">
       <SubTitle>Tariff</SubTitle>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <Field label="Name">
+        <Field label="Name the AI suggests" hint="A new tariff is named so; rename a tariff on its haulier's page.">
           <Input aria-label="Name" value={form.name} maxLength={200} disabled={disabled} onChange={(e) => set("name", e.target.value)} />
         </Field>
         <Field label="Currency">
@@ -177,7 +179,7 @@ export const CollectionVersionLayoutForm = ({ form, onChange, preview, disabled 
             onChange={(v: interfaces.CollectionZoneBy) => onChange(withZoneBy(form, v, sheetNames[0] ?? ""))}
           />
         </Field>
-        <Field label="kg per m³" hint="Only when the tariff turns volume into weight by a factor; leave empty when a table has a volume column">
+        <Field label="kg per m³" hint="Only when the tariff turns volume into weight by a factor; used by the tables without a volume column">
           <DecimalInput aria-label="kg per m³" min={0} value={form.kgPerCbm} disabled={disabled} onChange={(v) => set("kgPerCbm", v ?? null)} className="!w-full" />
         </Field>
         {byDistance && (
@@ -203,13 +205,13 @@ export const CollectionVersionLayoutForm = ({ form, onChange, preview, disabled 
                 <Select aria-label={`Table ${i + 1} sheet`} value={m.sheet} disabled={disabled} options={sheetOptions} onChange={(v: string) => setMatrix(i, { sheet: v })} />
               </Field>
               <Field label="Headings row">
-                <InputNumber aria-label={`Table ${i + 1} headings row`} min={1} precision={0} value={m.headerRow} disabled={disabled} onChange={(v) => v != null && setMatrix(i, { headerRow: v })} className="!w-full" />
+                <SheetRowInput label={`Table ${i + 1} headings row`} value={m.headerRow} disabled={disabled} onChange={(v) => v != null && setMatrix(i, { headerRow: v })} />
               </Field>
               <Field label="First price row">
-                <InputNumber aria-label={`Table ${i + 1} first price row`} min={1} precision={0} value={m.firstDataRow} disabled={disabled} onChange={(v) => v != null && setMatrix(i, { firstDataRow: v })} className="!w-full" />
+                <SheetRowInput label={`Table ${i + 1} first price row`} value={m.firstDataRow} disabled={disabled} onChange={(v) => v != null && setMatrix(i, { firstDataRow: v })} />
               </Field>
               <Field label="Last price row">
-                <InputNumber aria-label={`Table ${i + 1} last price row`} min={1} precision={0} placeholder="to the end" value={m.lastDataRow} disabled={disabled} onChange={(v) => setMatrix(i, { lastDataRow: v ?? null })} className="!w-full" />
+                <SheetRowInput label={`Table ${i + 1} last price row`} value={m.lastDataRow} placeholder="to the end" disabled={disabled} onChange={(v) => setMatrix(i, { lastDataRow: v })} />
               </Field>
               <Tooltip title="Remove this table">
                 <Button type="text" size="small" icon={<DeleteOutlined />} aria-label={`Remove table ${i + 1}`} disabled={disabled || form.matrices.length === 1} onClick={() => set("matrices", form.matrices.filter((_, j) => j !== i))} />
@@ -234,7 +236,7 @@ export const CollectionVersionLayoutForm = ({ form, onChange, preview, disabled 
             <div className="flex flex-col gap-2">
               <div className={LABEL_TEXT}>Zone columns</div>
               {m.zones.map((z, k) => (
-                <div key={k} className="grid grid-cols-[1.4fr_1fr_110px_32px] gap-2 items-center">
+                <div key={k} className="grid grid-cols-[minmax(0,1fr)_110px_32px] sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_110px_32px] gap-2 items-center">
                   <Select
                     aria-label={`Table ${i + 1} zone ${k + 1} column`}
                     size="small"
@@ -246,7 +248,7 @@ export const CollectionVersionLayoutForm = ({ form, onChange, preview, disabled 
                     optionFilterProp="label"
                     onChange={(v: string) => setZone(i, k, { column: v })}
                   />
-                  <Input aria-label={`Table ${i + 1} zone ${k + 1} heading`} size="small" placeholder="Heading" value={z.label} maxLength={100} disabled={disabled} onChange={(e) => setZone(i, k, { label: e.target.value })} />
+                  <Input className="order-last col-span-full sm:order-none sm:col-span-1" aria-label={`Table ${i + 1} zone ${k + 1} heading`} size="small" placeholder="Heading" value={z.label} maxLength={100} disabled={disabled} onChange={(e) => setZone(i, k, { label: e.target.value })} />
                   {byDistance ? (
                     <DecimalInput
                       aria-label={`Table ${i + 1} zone ${k + 1} km`}
@@ -272,7 +274,7 @@ export const CollectionVersionLayoutForm = ({ form, onChange, preview, disabled 
                 </div>
               ))}
               <div>
-                <Button size="small" icon={<PlusOutlined />} disabled={disabled} onClick={() => setMatrix(i, { zones: [...m.zones, newZone(m, form.zoneBy)] })}>
+                <Button size="small" icon={<PlusOutlined />} disabled={disabled || m.zones.length >= MAX_ZONES} onClick={() => setMatrix(i, { zones: [...m.zones, newZone(m, form.zoneBy)] })}>
                   Add zone column
                 </Button>
               </div>
@@ -281,7 +283,7 @@ export const CollectionVersionLayoutForm = ({ form, onChange, preview, disabled 
         );
       })}
       <div>
-        <Button size="small" icon={<PlusOutlined />} disabled={disabled} onClick={() => set("matrices", [...form.matrices, newMatrix(form, sheetNames[0] ?? "")])}>
+        <Button size="small" icon={<PlusOutlined />} disabled={disabled || form.matrices.length >= MAX_MATRICES} onClick={() => set("matrices", [...form.matrices, newMatrix(form, sheetNames[0] ?? "")])}>
           Add price table
         </Button>
       </div>
@@ -332,11 +334,13 @@ export const CollectionVersionLayoutForm = ({ form, onChange, preview, disabled 
           </div>
         ))}
         <div>
-          <Button size="small" icon={<PlusOutlined />} disabled={disabled} onClick={() => set("surcharges", [...form.surcharges, newSurcharge()])}>
+          <Button size="small" icon={<PlusOutlined />} disabled={disabled || form.surcharges.length >= MAX_SURCHARGES} onClick={() => set("surcharges", [...form.surcharges, newSurcharge()])}>
             Add surcharge
           </Button>
         </div>
       </div>
+
+      <TariffLinksField value={form.links} onChange={(links) => set("links", links)} disabled={disabled} />
 
       <ConditionsField value={form.conditions} onChange={(v) => set("conditions", v)} hint="One per line: what the prices include, delivery times and the tariff's terms." disabled={disabled} />
     </div>

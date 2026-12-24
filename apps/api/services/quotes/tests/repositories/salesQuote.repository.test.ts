@@ -710,6 +710,14 @@ describe("saveDocument", () => {
     expect(rendered(fake.state.updates[0]!.where).params).toEqual([COMPANY, "QCZ20261010001", 1]);
   });
 
+  it("adds the lines given to the stored history (a new tariff rate approved)", async () => {
+    const entries = [{ kind: "tariff" as const, at: "2026-10-10T10:00:00.000Z", comment: "New rate approved" }];
+    await salesQuoteRepository.saveDocument(COMPANY, "QCZ20261010001", { data, carry }, { dataVersion: 1 }, { entries });
+    const { set } = fake.state.updates[0]!;
+    expect(jsonParams(set.data)).toEqual([data, carry, carry, entries]);
+    expect(rendered(set.data).sql).toMatch(/'\{\}'::jsonb\)\|\| jsonb_build_object\('timeline', \(CASE WHEN jsonb_typeof\("quote"\."data"->'timeline'\) = 'array'/);
+  });
+
   it("writes live sales quotes only, and only the version named", async () => {
     await salesQuoteRepository.saveDocument(COMPANY, "QCZ20261010001", { data, carry }, { dataVersion: 4 });
     expect(rendered(fake.state.updates[0]!.where)).toMatchObject({

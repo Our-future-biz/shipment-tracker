@@ -59,10 +59,13 @@ describe("a supplier's Needs attention", () => {
   });
 
   it("names a role with no tariff that prices today, and tariffs whose last covered day is within 30 days", () => {
-    const tariff = { role: "rail_operator" as const, label: "Rail tariffs", href: "", tariffCount: 2, activeCount: 1, coveredUntil: "2026-12-31" };
+    const tariff = { role: "rail_operator" as const, label: "Rail tariffs", href: "", tariffCount: 2, activeCount: 1, coveredUntil: "2026-12-31", nextFrom: null, validTariffs: [] };
     expect(keys({ tariffs: [tariff] })).toEqual([]);
     expect(keys({ tariffs: [{ ...tariff, activeCount: 0 }] })).toEqual(["no-tariff-rail_operator"]);
     expect(keys({ tariffs: [{ ...tariff, coveredUntil: "2026-12-04" }] })).toEqual(["tariff-ending-rail_operator"]);
+    const detail = (nextFrom: string | null) => buildSupplierAttention(input({ tariffs: [{ ...tariff, coveredUntil: "2026-11-30", nextFrom }] }))[0]!.detail;
+    expect(detail(null)).toBe("Its rail tariffs end on 30.11.2026, with no version after them.");
+    expect(detail("2026-12-15")).toBe("Its rail tariffs end on 30.11.2026, the next approved version only starts on 15.12.2026.");
     // One version ends soon but another carries on after it, or one never ends: no ending (R8).
     expect(keys({ tariffs: [{ ...tariff, coveredUntil: "2027-03-31" }] })).toEqual([]);
     expect(keys({ tariffs: [{ ...tariff, coveredUntil: null }] })).toEqual([]);

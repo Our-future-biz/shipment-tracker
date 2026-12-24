@@ -3,7 +3,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Button, Input, Spin, Tooltip } from "antd";
+import { Alert, Button, Input, Spin, Tooltip } from "antd";
 import { Table } from "@/components/Table";
 import type { ColumnsType } from "antd/es/table";
 import { EditOutlined, UploadOutlined } from "@ant-design/icons";
@@ -20,17 +20,21 @@ import { useCanManageTariffs } from "@/lib/auth/AuthContext";
 import { businessToday, formatDate, formatDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { CARD, HINT, LABEL_TEXT, PAGE_TITLE } from "@/styles/ui";
-import { STATUS_CHIP, pricesOn, validityText, versionLabel } from "../_lib/railTariffs";
-import { muted } from "./TariffText";
+import { STATUS_CHIP, countText, newestVersionText, notOfferedMark, pricingNote, sameTariffFields, validityText, versionLabel, type SupplierStanding } from "../_lib/railTariffs";
+import { TariffChanges } from "./TariffChanges";
+import { NotOfferedPill, muted } from "./TariffText";
 
 /** A tariff of a supplier, with its versions newest first. */
 interface SupplierTariff {
   id: string;
   name: string;
   versions: SupplierTariffVersion[];
+  updatedAt: string;
+  /** Newest first */
+  changes: interfaces.TariffChange[];
 }
 
-interface Supplier {
+interface Supplier extends SupplierStanding {
   companyName: string;
   ico: string;
   city: string;
@@ -51,12 +55,15 @@ function versionColumns(customerId: string, today: string, versionHref: (custome
     {
       key: "status",
       title: "Status",
-      render: (_, v) => (
-        <span className="inline-flex items-center gap-1.5">
-          <Pill tone={STATUS_CHIP[v.status].tone}>{STATUS_CHIP[v.status].label}</Pill>
-          {v.status === "active" && !pricesOn(v, today) && muted((v.validFrom ?? "") > today ? "starts later" : "ended")}
-        </span>
-      ),
+      render: (_, v) => {
+        const note = pricingNote(v, today);
+        return (
+          <span className="inline-flex items-center gap-1.5">
+            <Pill tone={STATUS_CHIP[v.status].tone}>{STATUS_CHIP[v.status].label}</Pill>
+            {note && muted(note)}
+          </span>
+        );
+      },
     },
     { key: "validity", title: "Valid", render: (_, v) => validityText(v) },
     { key: "rows", title: rowsTitle, align: "right", render: (_, v) => v.rowCount.toLocaleString("en-US") },
@@ -66,8 +73,8 @@ function versionColumns(customerId: string, today: string, versionHref: (custome
       render: (_, v) =>
         v.errorCount || v.warningCount ? (
           <span className="flex gap-2 text-[13px]">
-            {v.errorCount > 0 && <span className="font-semibold text-red-600">{v.errorCount} errors</span>}
-            {v.warningCount > 0 && <span className="text-amber-600">{v.warningCount} warnings</span>}
+            {v.errorCount > 0 && <span className="font-semibold text-red-600">{countText(v.errorCount, "error")}</span>}
+            {v.warningCount > 0 && <span className="text-amber-600">{countText(v.warningCount, "warning")}</span>}
           </span>
         ) : (
           muted("none")
@@ -91,7 +98,7 @@ interface TariffEdit<T extends SupplierTariff, F extends object> {
   /** What keeps the fields from being saved, in words; null when they can be */
   problem: (fields: F) => string | null;
   renderFields: (fields: F, onChange: (fields: F) => void, disabled: boolean) => ReactNode;
-  save: (tariff: { id: string; name: string } & F) => Promise<unknown>;
+  save: (tariff: { id: string; name: string; seenAt: string } & F) => Promise<unknown>;
   isSaving: boolean;
   /** Under the fields: "The tariff's versions and prices stay as they are." */
   footnote: string;
@@ -102,12 +109,16 @@ export interface TariffUploadSlot {
   open: boolean;
   onClose: () => void;
   onUploaded: (versionId: string) => void;
+  /** Each tariff's newest version in words, by tariff id: what tells two tariffs of one name apart */
+  versionTexts: Record<string, string>;
 }
 
 interface Editing<F> {
   id: string;
   name: string;
   fields: F;
+  /** The tariff as it was when the dialog opened */
+  saved: { name: string; fields: F; updatedAt: string };
 }
 
 interface TariffSupplierViewProps<T extends SupplierTariff, F extends object> {
@@ -169,7 +180,7 @@ export function TariffSupplierView<T extends SupplierTariff, F extends object>({
     return (
       <div className="p-10 text-center text-slate-500">
         {isNotFound(error)
-          ? `This company is not a ${noun}. Give it the ${CUSTOMER_ROLE_LABELS[role]} role in its Customer Database page first.`
+          ? `There is no ${noun} at this address. If the company is in your Customer Database, give it the ${CUSTOMER_ROLE_LABELS[role]} role on its page there first.`
           : `Could not load the ${noun}: ${apiErrorMessage(error)}.`}{" "}
         <Link href={section.path} className={LINK_CLASS}>
           Back to {section.label}
@@ -178,13 +189,27 @@ export function TariffSupplierView<T extends SupplierTariff, F extends object>({
     );
   }
 
+  const notOffered = notOfferedMark(supplier);
   const columns = versionColumns(customerId, businessToday(), versionHref, rowsTitle);
-  const editProblem = editing && (!editing.name.trim() ? "Give the tariff a name" : edit.problem(editing.fields));
+  // Changed by someone else since the dialog opened: saving would put their change back.
+  const outdated = editing && !edit.isSaving && tariffs.find((t) => t.id === editing.id)?.updatedAt !== editing.saved.updatedAt;
+  const editProblem =
+    editing &&
+    (outdated
+      ? "This tariff changed meanwhile. Close this window and open it again"
+      : !editing.name.trim()
+        ? "Give the tariff a name"
+        : (edit.problem(editing.fields) ?? (sameTariffFields(editing, editing.saved) ? "Nothing changed yet" : null)));
+
+  const handleEdit = (tariff: T) => {
+    const saved = { name: tariff.name, fields: edit.fieldsOf(tariff), updatedAt: tariff.updatedAt };
+    setEditing({ id: tariff.id, name: saved.name, fields: saved.fields, saved });
+  };
 
   const handleSave = async () => {
     if (!editing || editProblem) return;
     try {
-      await edit.save({ id: editing.id, name: editing.name.trim(), ...editing.fields });
+      await edit.save({ id: editing.id, name: editing.name.trim(), seenAt: editing.saved.updatedAt, ...editing.fields });
       setEditing(null);
       toast.success("Tariff saved");
     } catch (e) {
@@ -198,7 +223,10 @@ export function TariffSupplierView<T extends SupplierTariff, F extends object>({
         <BackLink href={section.path}>{section.label}</BackLink>
         <div className="flex flex-wrap items-start gap-2 mt-1">
           <div className="min-w-0 flex-1">
-            <h1 className={PAGE_TITLE}>{supplier.companyName}</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className={`${PAGE_TITLE} min-w-0 break-words`}>{supplier.companyName}</h1>
+              <NotOfferedPill supplier={supplier} />
+            </div>
             <div className="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-1">
               <span>{CUSTOMER_ROLE_LABELS[role]}</span>
               {supplier.ico && <span>· IČO {supplier.ico}</span>}
@@ -218,6 +246,9 @@ export function TariffSupplierView<T extends SupplierTariff, F extends object>({
       </div>
 
       <div className="px-6 py-5 max-w-[1400px] mx-auto flex flex-col gap-5">
+        {notOffered && (
+          <Alert type="warning" showIcon message={`${notOffered} in the Customer Database: the prices of this ${noun} are not offered on quotes.`} />
+        )}
         {tariffs.length === 0 && (
           <div className={`${CARD} px-6 py-14 text-center text-slate-500 text-[13px]`}>
             No tariffs yet. {canManage ? uploadHint : "A manager uploads them."}
@@ -235,7 +266,7 @@ export function TariffSupplierView<T extends SupplierTariff, F extends object>({
                     type="text"
                     icon={<EditOutlined />}
                     aria-label={`Edit ${tariff.name}`}
-                    onClick={() => setEditing({ id: tariff.id, name: tariff.name, fields: edit.fieldsOf(tariff) })}
+                    onClick={() => handleEdit(tariff)}
                   />
                 </Tooltip>
               )
@@ -249,9 +280,19 @@ export function TariffSupplierView<T extends SupplierTariff, F extends object>({
               columns={columns}
               dataSource={tariff.versions}
               pagination={false}
+              // Scrolls inside its card where it does not fit: it never widens the page, nor a dialog opened over it.
+              scroll={{ x: "max-content" }}
               onRow={(v) => ({ onClick: () => router.push(versionHref(customerId, v.id)), className: "cursor-pointer" })}
               locale={{ emptyText: "No versions" }}
             />
+            {tariff.changes.length > 0 && (
+              <details className="px-4 py-2.5 border-t border-slate-100 text-[13px]">
+                <summary className="cursor-pointer text-slate-500">Changes ({tariff.changes.length})</summary>
+                <div className="mt-2">
+                  <TariffChanges changes={tariff.changes} />
+                </div>
+              </details>
+            )}
           </SectionCard>
         ))}
       </div>
@@ -262,6 +303,7 @@ export function TariffSupplierView<T extends SupplierTariff, F extends object>({
           {renderUpload({
             open: uploadOpen,
             onClose: () => setUploadOpen(false),
+            versionTexts: Object.fromEntries(tariffs.map((t) => [t.id, newestVersionText(t.versions)])),
             onUploaded: (versionId) => {
               setUploadOpen(false);
               router.push(versionHref(customerId, versionId));

@@ -3,12 +3,13 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Tooltip } from "antd";
+import { Alert, Tooltip } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
 import { btnPrimary } from "@/components/buttons";
 import { LINK_CLASS } from "@/components/linkClass";
+import { LoadFailed } from "@/components/LoadFailed";
 import { AddCustomerModal } from "@/app/customers/_components/AddCustomerModal";
 import { CUSTOMER_ROLE_LABELS } from "@/app/customers/_lib/constants";
 import { useCustomers } from "@/hooks/useCustomers";
@@ -16,14 +17,16 @@ import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { useCanManageTariffs } from "@/lib/auth/AuthContext";
 import { formatDate } from "@/lib/date";
+import { useToast } from "@/lib/toast";
 import { PAGE_TITLE } from "@/styles/ui";
-import { muted } from "./TariffText";
+import { notOfferedMark, type SupplierStanding } from "../_lib/railTariffs";
+import { NotOfferedPill, muted } from "./TariffText";
 import { SupplierRatingStars } from "@/app/customers/_components/SupplierRatingStars";
 import { ratingRank } from "@/app/trucking/_lib/haulierRating";
 import { SectionBackLink } from "@/components/SectionBackLink";
 
 /** A supplier as a Tariffs section lists it: the Customer Database company and its tariffs at a glance. */
-interface TariffSupplierRow {
+interface TariffSupplierRow extends SupplierStanding {
   customerId: string;
   companyName: string;
   ico: string;
@@ -51,12 +54,16 @@ function supplierColumns<T extends TariffSupplierRow>(nameTitle: string, href: (
     {
       key: "company",
       title: nameTitle,
-      text: (s) => s.companyName,
+      // The mark too, so a search or a filter finds the marked ones.
+      text: (s) => [s.companyName, notOfferedMark(s)].filter(Boolean).join(" · "),
       sorter: (a, b) => byText(a.companyName, b.companyName),
       render: (_, s) => (
-        <Link href={href(s.customerId)} onClick={(e) => e.stopPropagation()} className={`font-semibold ${LINK_CLASS}`}>
-          {s.companyName}
-        </Link>
+        <span className="inline-flex items-center gap-2">
+          <Link href={href(s.customerId)} onClick={(e) => e.stopPropagation()} className={`font-semibold ${LINK_CLASS}`}>
+            {s.companyName}
+          </Link>
+          <NotOfferedPill supplier={s} />
+        </span>
       ),
     },
     {
@@ -77,14 +84,15 @@ function supplierColumns<T extends TariffSupplierRow>(nameTitle: string, href: (
     {
       key: "active",
       title: "Pricing today",
-      text: (s) => String(s.activeCount),
+      // As shown, so a search or a filter for "none" finds them.
+      text: (s) => (s.activeCount ? String(s.activeCount) : "none"),
       sorter: (a, b) => a.activeCount - b.activeCount,
       render: (_, s) => (s.activeCount ? s.activeCount : muted("none")),
     },
     {
       key: "until",
       title: "Covered to",
-      text: coveredText,
+      text: (s) => coveredText(s) || "—",
       sorter: (a, b) => coveredKey(a).localeCompare(coveredKey(b)),
       render: (_, s) => (s.coveredUntil ? formatDate(s.coveredUntil) : muted(coveredText(s) || "—")),
     },
@@ -100,7 +108,7 @@ function supplierColumns<T extends TariffSupplierRow>(nameTitle: string, href: (
 
 /** A text column of what a section's suppliers' tariffs are for (ports, directions, freight). */
 export function forColumn<T extends TariffSupplierRow>(key: string, title: string, text: (row: T) => string): AppGridColumn<T> {
-  return { key, title, text, sorter: (a, b) => byText(text(a), text(b)), render: (_, row) => text(row) || muted("—") };
+  return { key, title, text: (row) => text(row) || "—", sorter: (a, b) => byText(text(a), text(b)), render: (_, row) => text(row) || muted("—") };
 }
 
 interface TariffSuppliersViewProps<T extends TariffSupplierRow> {
@@ -149,6 +157,7 @@ export function TariffSuppliersView<T extends TariffSupplierRow>({
   above,
 }: TariffSuppliersViewProps<T>) {
   const router = useRouter();
+  const toast = useToast();
   const queryClient = useQueryClient();
   const canManage = useCanManageTariffs();
   // Only the create calls: the dialog needs no customer list.
@@ -156,17 +165,25 @@ export function TariffSuppliersView<T extends TariffSupplierRow>({
   const [addOpen, setAddOpen] = useState(false);
   const roleLabel = CUSTOMER_ROLE_LABELS[role];
 
-  const handleCreated = (customerId: string) => {
+  const readAgain = () => void queryClient.invalidateQueries({ queryKey });
+
+  const handleCreated = (customerId: string, customer: interfaces.CustomerItem) => {
     setAddOpen(false);
-    void queryClient.invalidateQueries({ queryKey });
+    readAgain();
+    // The role was unticked in the dialog: the company has no page here.
+    if (!customer.roles.includes(role)) {
+      toast.info(`${customer.companyName} was added to the Customer Database without the ${roleLabel} role, so it is not listed here.`);
+      return;
+    }
     router.push(href(customerId));
   };
 
-  const emptyText = error
-    ? `Could not load the ${plural}: ${apiErrorMessage(error)}.`
-    : canManage
+  const loadFailed = error ? <LoadFailed what={`the ${plural}`} error={apiErrorMessage(error)} onRetry={readAgain} /> : null;
+  const emptyText =
+    loadFailed ??
+    (canManage
       ? `No ${plural} yet. Add one, or give a company the ${roleLabel} role in its Customer Database page.`
-      : `No ${plural} yet. A manager adds them.`;
+      : `No ${plural} yet. A manager adds them.`);
 
   return (
     <div className="bg-slate-50 min-h-full px-8 py-6">
@@ -177,6 +194,8 @@ export function TariffSuppliersView<T extends TariffSupplierRow>({
           <h1 className={PAGE_TITLE}>{title}</h1>
         </div>
         {above}
+        {/* Rows read before stay on screen when they can't be read again: said here, as the grid only shows it in place of rows. */}
+        {loadFailed && suppliers.length > 0 && <Alert type="warning" showIcon message="This list may be out of date" description={loadFailed} />}
         <AppGrid<T>
           searchPlaceholder={searchPlaceholder}
           columns={supplierColumns(nameTitle, href, forColumns)}

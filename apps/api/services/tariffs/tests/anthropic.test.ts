@@ -12,6 +12,7 @@ vi.mock("@anthropic-ai/sdk", () => ({
 }));
 
 import type Anthropic from "@anthropic-ai/sdk";
+import log from "encore.dev/log";
 import { MAX_REQUEST_CHARS, askLayout } from "../lib/anthropic";
 
 const TOOL: Anthropic.Tool = { name: "record_layout", description: "Records the layout.", input_schema: { type: "object", properties: {} } };
@@ -55,6 +56,37 @@ describe("askLayout", () => {
     await expect(ask()).rejects.toMatchObject({ code: "unavailable" });
     create.mockResolvedValueOnce(reply({ content: [{ type: "text", text: "I cannot", citations: null }] }));
     await expect(ask()).rejects.toMatchObject({ code: "unavailable", message: expect.stringContaining("did not describe") });
+  });
+
+  it("says that trying again cannot help when the key is missing, not valid or out of credit", async () => {
+    const refused = (status: number, message: string) => Object.assign(new Error(message), { status });
+    for (const err of [refused(401, "invalid x-api-key"), refused(400, "Your credit balance is too low"), new Error("Could not resolve authentication method.")]) {
+      create.mockRejectedValueOnce(err);
+      await expect(ask()).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("not set up correctly") });
+    }
+    create.mockRejectedValueOnce(refused(529, "overloaded"));
+    await expect(ask()).rejects.toMatchObject({ code: "unavailable", message: expect.stringContaining("in a moment") });
+  });
+
+  it("gives up once its whole time is over, the second try included", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort());
+    create.mockRejectedValueOnce(new Error("Request was aborted."));
+    await expect(ask()).rejects.toMatchObject({ code: "unavailable", message: expect.stringContaining("did not finish reading the file in 7 minutes") });
+    expect(timeout).toHaveBeenCalledWith(7 * 60_000);
+    expect(create.mock.calls[0]![1]).toEqual({ signal: expect.any(AbortSignal) });
+    timeout.mockRestore();
+  });
+
+  it("keeps the supplier's prices and terms out of the log", async () => {
+    create.mockResolvedValueOnce(reply({ content: [{ type: "tool_use", id: "t1", name: "record_layout", input: { conditions: ["Fuel 1234 EUR"] } }] as never }));
+    await expect(
+      ask(undefined, () => {
+        throw new Error("conditions: Fuel 1234 EUR");
+      }),
+    ).rejects.toMatchObject({ code: "unavailable" });
+    const logged = JSON.stringify(vi.mocked(log.warn).mock.calls);
+    expect(logged).toContain("conditions");
+    expect(logged).not.toContain("1234");
   });
 
   it("names the first problem of a layout its rules refuse", async () => {

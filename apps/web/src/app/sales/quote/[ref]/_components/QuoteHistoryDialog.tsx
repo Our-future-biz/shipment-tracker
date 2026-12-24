@@ -19,7 +19,7 @@ interface QuoteHistoryDialogProps {
 }
 
 // What History in the quote's toolbar opens, for everybody who may open the quote: every change
-// its history records - status, validity, Quoted by, follow-ups, shipments, pricing - newest first,
+// its history records - status, validity, Quoted by, follow-ups, shipments, approvals, the tariff check - newest first,
 // with when and who (by e-mail, as every person is shown; "System" for what nobody asked for).
 export function QuoteHistoryDialog({ quoteNumber, data, onClose }: QuoteHistoryDialogProps) {
   const { users } = useUsers();
@@ -30,7 +30,7 @@ export function QuoteHistoryDialog({ quoteNumber, data, onClose }: QuoteHistoryD
       open
       onClose={onClose}
       title={`History of ${quoteNumber}`}
-      subtitle="Every change recorded on the quote, newest first"
+      subtitle="Status, validity, owner, follow-ups, shipments, approvals and what the tariff check changed, newest first"
       size="reading"
       footer={<Button onClick={onClose}>Close</Button>}
     >

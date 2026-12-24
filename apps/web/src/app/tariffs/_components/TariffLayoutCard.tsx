@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { Button } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { SectionCard } from "@/components/SectionCard";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import type { interfaces } from "@/lib/api/client";
 import { LAYOUT_SOURCE_LABEL } from "../_lib/railTariffs";
+import { LayoutUnsavedContext, TARIFF_LAYOUT_SCREEN } from "./tariffLayoutUnsaved";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -33,21 +35,35 @@ interface TariffLayoutCardProps<L> {
 // everyone else sees it as text. The file's first rows sit below.
 export function TariffLayoutCard<L>({ version, editable, isRelayouting, onRelayout, intro, clean, problemsOf, renderForm, readOnly, renderSheet }: TariffLayoutCardProps<L>) {
   const [form, setForm] = useState<L>(version.layout);
+  // The layout the form started from: another one read meanwhile must not be overwritten unseen.
+  const [base, setBase] = useState<L>(version.layout);
+  const startFrom = (layout: L) => {
+    setForm(layout);
+    setBase(layout);
+  };
 
   // The version as read (set while rendering): a newer one replaces the form only while nothing is edited here.
   const [seen, setSeen] = useState(version);
   if (version !== seen) {
     setSeen(version);
-    if (same(form, seen.layout)) setForm(version.layout);
+    if (same(form, seen.layout) || same(form, version.layout)) startFrom(version.layout);
   }
 
   const dirty = editable && !same(form, version.layout);
-  const problems = dirty ? problemsOf(form) : [];
+  const outdated = dirty && !isRelayouting && !same(base, version.layout);
+  const problems = !dirty ? [] : outdated ? ["This draft was read again meanwhile. Reset to see how it reads now, then make your changes again"] : problemsOf(form);
+
+  useUnsavedGuard(dirty, TARIFF_LAYOUT_SCREEN);
+  const reportUnsaved = useContext(LayoutUnsavedContext);
+  useEffect(() => {
+    reportUnsaved(dirty);
+    return () => reportUnsaved(false);
+  }, [dirty, reportUnsaved]);
 
   const handleRelayout = async () => {
     try {
       const read = await onRelayout(clean(form));
-      setForm(read.layout);
+      startFrom(read.layout);
     } catch {
       // onRelayout has told the user why; the form keeps their changes.
     }
@@ -63,7 +79,7 @@ export function TariffLayoutCard<L>({ version, editable, isRelayouting, onRelayo
             <Button type="primary" icon={<ReloadOutlined />} loading={isRelayouting} disabled={!dirty || problems.length > 0} onClick={handleRelayout}>
               Read the file again with this layout
             </Button>
-            <Button onClick={() => setForm(version.layout)} disabled={!dirty || isRelayouting}>
+            <Button onClick={() => startFrom(version.layout)} disabled={!dirty || isRelayouting}>
               Reset
             </Button>
             {dirty && !problems.length && <span className="text-xs text-amber-700">Unsaved changes</span>}

@@ -155,6 +155,10 @@ export function roundCents(amount: number): number {
 // A figure whose one comma may separate thousands: up to three digits, the comma, exactly three digits ("1,250").
 const THOUSANDS_FIGURE = /^-?[1-9]\d{0,2},\d{3}$/;
 
+// The digits and separators of a typed figure. A 0 in front of a whole figure is one the field held before the
+// typing ("0" and then "1,250"): it counts for nothing, and kept it hid the thousands ("01,250" read as 1.25).
+const figureTyped = (typed: string) => typed.replace(/[^\d.,-]+/g, "").replace(/^(-?)0+(?=[1-9]\d{0,2},\d{3}$)/, "$1");
+
 // Amounts are typed with a decimal comma ("1234,56") but shown with comma thousands ("12,345"), so a
 // comma is the decimal mark when it follows a dot, or when it is the only comma and the text cannot
 // be a thousands figure. That figure has one shape - up to three digits, the comma, exactly three
@@ -167,7 +171,7 @@ const THOUSANDS_FIGURE = /^-?[1-9]\d{0,2},\d{3}$/;
 export function normalizeMoneyInput(text: string | undefined): string {
   const typed = withPlainMinus(text ?? "");
   if (/\d[^\d]*[^\d\s.,'’-][^\d]*\d/.test(typed) || (!/\d/.test(typed) && /\p{L}/u.test(typed))) return "NaN";
-  const cleaned = typed.replace(/[^\d.,-]+/g, "");
+  const cleaned = figureTyped(typed);
   const lastComma = cleaned.lastIndexOf(",");
   if (lastComma === -1) return cleaned;
   const lastDot = cleaned.lastIndexOf(".");
@@ -192,12 +196,27 @@ export const moneyInputParser = (text: string | undefined) => normalizeMoneyInpu
 export function decimalInputText(text: string | undefined, min?: number, max?: number): string {
   const normal = normalizeMoneyInput(text);
   if (normal === "NaN") return normal;
-  const cleaned = withPlainMinus(text ?? "").replace(/[^\d.,-]+/g, "");
+  const cleaned = figureTyped(withPlainMinus(text ?? ""));
   if (!THOUSANDS_FIGURE.test(cleaned)) return normal;
   const fits = (n: number) => (min === undefined || n >= min) && (max === undefined || n <= max);
   const decimal = cleaned.replace(",", ".");
   return !fits(Number(normal)) && fits(Number(decimal)) ? decimal : normal;
 }
+
+/**
+ * What a volume field reads in the typed text: cubic metres are written with decimals, often three, so a lone
+ * comma is always the decimal mark ("1,250" is 1.25 m³). Anything else as decimalInputText.
+ */
+export function volumeInputText(text: string | undefined): string {
+  // The unit's own 3 ("2,5 m3") is no digit of the figure.
+  const figure = (text ?? "").replace(/\s*(?:m3|m³|cbm)\s*$/i, "");
+  if (normalizeMoneyInput(figure) === "NaN") return "NaN";
+  const cleaned = figure.replace(/[^\d.,-]+/g, "");
+  return /^\d*,\d+$/.test(cleaned) ? cleaned.replace(",", ".") : decimalInputText(figure, 0);
+}
+
+// For antd InputNumber's `parser`, as moneyInputParser.
+export const volumeInputParser = (text: string | undefined) => volumeInputText(text) as unknown as number;
 
 /** "1,250 CZK", "1,250.50 EUR" (cents only when there are some); "—" for none. */
 export function formatAmount(amount: number | null | undefined, currency: string): string {

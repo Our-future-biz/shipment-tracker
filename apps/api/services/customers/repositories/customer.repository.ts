@@ -109,6 +109,9 @@ const NO_ANSWER = {
   approvalAnswerSeenAt: null,
 };
 
+/** The registration number, in whatever case either was typed: registers write theirs in capitals. */
+const sameNumber = (ico: string) => sql`upper(${customerTable.ico}) = upper(${ico}::text)`;
+
 class CustomerRepository extends TenantRepository<typeof customerTable> {
   constructor() {
     super(db, customerTable, "customer");
@@ -289,7 +292,8 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
 
   /**
    * The live customer of the company with this registration number in this country (lib/registerNumber):
-   * the same number of another country's register is another company.
+   * the same number of another country's register is another company. The case it was typed in does not
+   * count ("hrb 4001" is "HRB 4001"); of two kept so from before, the one written the same comes first.
    */
   async findByIco(ico: string, country: string, companyId: string): Promise<CustomerRecord | null> {
     const [row] = await this.db
@@ -298,9 +302,10 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
       .where(and(
         eq(customerTable.companyId, companyId),
         eq(customerTable.country, registerCountry(country)),
-        eq(customerTable.ico, ico),
+        sameNumber(ico),
         isNull(customerTable.deletedAt),
       ))
+      .orderBy(desc(sql`${customerTable.ico} = ${ico}`))
       .limit(1);
     return row ?? null;
   }
@@ -317,7 +322,7 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
       .where(and(
         eq(customerTable.companyId, companyId),
         eq(customerTable.country, registerCountry(country)),
-        eq(customerTable.ico, ico),
+        sameNumber(ico),
         isNotNull(customerTable.deletedAt),
       ))
       .orderBy(desc(customerTable.deletedAt))

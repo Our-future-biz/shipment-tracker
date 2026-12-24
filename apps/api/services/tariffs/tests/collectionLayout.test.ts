@@ -36,15 +36,18 @@ describe("parseCollectionLayout", () => {
   });
 
   it.each([
-    ["zones by distance without the region list", { regions: null }, "regions"],
-    ["zones by distance without the distance list", { distances: null }, "regions"],
-    ["zones by postcode without the areas", { zoneBy: "postcode" }, "areas"],
-    ["a zone whose km is not further than the one before", { matrices: [{ ...AI_ANSWER.matrices[0], zones: [...zones("EF"), { column: "G", label: "x", kmTo: 150, zone: null }] }] }, "matrices"],
-    ["a zone column listed twice", { matrices: [{ ...AI_ANSWER.matrices[0], zones: [...zones("E"), { column: "E", label: "x", kmTo: 900, zone: null }] }] }, "matrices.0.zones"],
-    ["a price row above the headings", { matrices: [{ ...AI_ANSWER.matrices[0], firstDataRow: 10 }] }, "matrices.0.firstDataRow"],
-    ["an oversize surcharge without its length", { surcharges: [{ kind: "oversize", label: "x", overLengthCm: null, percent: 50, amount: null }] }, "surcharges.0"],
-    ["a flat surcharge without its amount", { surcharges: [{ kind: "flat", label: "x", overLengthCm: null, percent: null, amount: null }] }, "surcharges.0"],
-    ["no price table", { matrices: [] }, "matrices"],
+    ["zones by distance without the region list", { regions: null }, "Postcode → region list and the distance list are both needed"],
+    ["zones by distance without the distance list", { distances: null }, "Postcode → region list and the distance list are both needed"],
+    ["zones by postcode without the areas", { zoneBy: "postcode" }, "Postcode areas are needed"],
+    ["a zone whose km is not further than the one before", { matrices: [{ ...AI_ANSWER.matrices[0], zones: [...zones("EF"), { column: "G", label: "x", kmTo: 150, zone: null }] }] }, "Price tables need the km"],
+    ["a zone column listed twice", { matrices: [{ ...AI_ANSWER.matrices[0], zones: [...zones("E"), { column: "E", label: "x", kmTo: 900, zone: null }] }] }, "Table 1 zones name the same column twice"],
+    ["a price row above the headings", { matrices: [{ ...AI_ANSWER.matrices[0], firstDataRow: 10 }] }, "Table 1 first price row must come after"],
+    ["an oversize surcharge without its length", { surcharges: [{ kind: "oversize", label: "x", overLengthCm: null, percent: 50, amount: null }] }, "Surcharge 1 needs a length"],
+    ["a flat surcharge without its amount", { surcharges: [{ kind: "flat", label: "x", overLengthCm: null, percent: null, amount: null }] }, "Surcharge 1 needs its amount"],
+    ["no price table", { matrices: [] }, "Price tables"],
+    ["a % too large", { surcharges: [{ kind: "percent", label: "x", overLengthCm: null, percent: 5000, amount: null }] }, "Surcharge 1 percent must be at most"],
+    ["a zone column that is no letter", { matrices: [{ ...AI_ANSWER.matrices[0], zones: [{ column: "1", label: "x", kmTo: 100, zone: null }] }] }, "Table 1 zone 1 column must be a column letter"],
+    ["a list's column that is no letter", { distances: { ...AI_ANSWER.distances, km: "" } }, "Distance list km column must be a column letter"],
   ])("refuses %s, naming where", (_, change, where) => {
     expect(() => parseCollectionLayout({ ...AI_ANSWER, ...change })).toThrow(expect.objectContaining({ code: "invalid_argument", message: expect.stringContaining(where) }));
   });
@@ -71,6 +74,15 @@ describe("tidyCollectionLayout", () => {
     expect(layout.regions).toMatchObject({ defaultCountry: "CZ", place: null });
     expect(layout.surcharges).toEqual([{ kind: "percent", label: "Fuel", overLengthCm: null, percent: 12, amount: null }]);
     expect(layout.links).toEqual([{ label: "Web", url: "https://www.toptrans.cz" }]);
+  });
+});
+
+describe("many surcharges", () => {
+  const fees = (n: number) => tidyCollectionLayout({ ...AI_ANSWER, surcharges: Array.from({ length: n }, (_, i) => ({ kind: "flat", label: `Fee ${i + 1}`, amount: 10 })) });
+
+  it("are all kept up to 200, and refuse the layout above", () => {
+    expect(parseCollectionLayout(fees(200)).surcharges).toHaveLength(200);
+    expect(() => parseCollectionLayout(fees(201))).toThrow("The tariff layout is not usable: Surcharges list more than 200 surcharges");
   });
 });
 

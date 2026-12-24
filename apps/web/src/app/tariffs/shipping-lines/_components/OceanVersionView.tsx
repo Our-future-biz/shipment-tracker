@@ -1,7 +1,7 @@
 "use client";
 
 import { fetchOceanTariffSource, useOceanTariffActions, useOceanTariffVersion } from "@/hooks/useOceanTariffs";
-import { formatNumber } from "@/lib/number";
+import { countText } from "../../_lib/railTariffs";
 import { shippingLineHref } from "../../_lib/oceanTariffs";
 import { TariffVersionView } from "../../_components/TariffVersionView";
 import { useTariffRelayout } from "../../_components/useTariffRelayout";
@@ -22,7 +22,7 @@ interface OceanVersionViewProps {
 export const OceanVersionView = ({ customerId, versionId }: OceanVersionViewProps) => {
   const { version, isLoading, error } = useOceanTariffVersion(versionId);
   const { relayout, isRelayouting, approve, isApproving, setDates, isSettingDates, discard, isDiscarding } = useOceanTariffActions();
-  const handleRelayout = useTariffRelayout(relayout, (read) => `${formatNumber(read.rowCount)} rates, ${read.pendingPorts} ports to pick`);
+  const handleRelayout = useTariffRelayout(relayout, (read) => `${countText(read.rowCount, "rate")}, ${countText(read.pendingPorts, "port")} to pick`);
 
   return (
     <TariffVersionView
@@ -32,8 +32,8 @@ export const OceanVersionView = ({ customerId, versionId }: OceanVersionViewProp
       backHref={shippingLineHref(customerId)}
       supplierLabel="Shipping line"
       titleChips={(v) => <DirectionChips directions={v.tariff.directions} />}
-      rowsText={(v) => `${formatNumber(v.rowCount)} rates`}
-      moreFacts={(v) => v.pendingPorts > 0 && <span className="text-amber-700">{v.pendingPorts} ports to pick</span>}
+      rowsText={(v) => countText(v.rowCount, "rate")}
+      moreFacts={(v) => v.pendingPorts > 0 && <span className="text-amber-700">{countText(v.pendingPorts, "port")} to pick</span>}
       approveBlockedBy={(v) => (v.pendingPorts > 0 ? "Pick the ports still to match first" : null)}
       actions={{ approve, isApproving, setDates, isSettingDates, discard, isDiscarding, fetchSource: fetchOceanTariffSource }}
       discardDescription="The draft and everything read from it are thrown away. Upload the file again to start over."
