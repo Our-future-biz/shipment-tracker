@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CUSTOMS_OFFICES, customsProcedureLocked, namesCustomsOffice } from "./customsOffices";
+import { CUSTOMS_OFFICES, customsProcedureLocked, dropsCustomsOffice, namesCustomsOffice } from "./customsOffices";
 // The server keeps the same list and refuses an office not on it (shipments lib/customsOfficeList).
 import { CUSTOMS_OFFICES as SERVER_OFFICES } from "../../../api/services/shipments/lib/customsOfficeList";
 
@@ -21,6 +21,18 @@ describe("namesCustomsOffice", () => {
     expect(namesCustomsOffice("T1")).toBe(true);
     expect(namesCustomsOffice(" t1 ")).toBe(true);
     for (const other of ["SCP", "JSD", "C-Goods", "", null, undefined]) expect(namesCustomsOffice(other)).toBe(false);
+  });
+});
+
+describe("dropsCustomsOffice (CU30 #24)", () => {
+  const job = { customsProcedure: "T1", customsOffice: "CZ100000 Celní úřad v Brně, Brno" };
+  it("is a T1 with its office chosen given another procedure, or none", () => {
+    for (const next of ["IM4", "", "C-Goods"]) expect(dropsCustomsOffice("customsProcedure", next, job)).toBe(true);
+  });
+  it("is nothing to ask about without an office, staying T1, or for another field", () => {
+    expect(dropsCustomsOffice("customsProcedure", "IM4", { ...job, customsOffice: "" })).toBe(false);
+    expect(dropsCustomsOffice("customsProcedure", "T1", job)).toBe(false);
+    expect(dropsCustomsOffice("mrn", "", job)).toBe(false);
   });
 });
 

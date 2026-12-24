@@ -218,7 +218,9 @@ export const useWarehouseContainer = (id: string | undefined) => {
     mutationFn: (movementIds: string[]) => w.warehouseContainerReorder(id!, { movementIds }).then(withContainer),
   });
   const stamp = useMutation({
-    mutationFn: (input: { kind: ContainerStampKind; seal?: string; plate?: string; overrideReason?: string }) => w.warehouseContainerStamp(id!, input).then(withContainer),
+    mutationFn: (input: { kind: ContainerStampKind; seal?: string; plate?: string; overrideReason?: string; issuesSeen?: string[] }) => w.warehouseContainerStamp(id!, input).then(withContainer),
+    // Refused: the gate-out read the houses' shipments first, so what holds the box may have changed.
+    onError: () => void queryClient.invalidateQueries({ queryKey: containerKey(id ?? "") }),
   });
   const setStuffed = useMutation({
     mutationFn: ({ movementId, stuffed }: { movementId: string; stuffed: boolean }) => w.warehouseContainerSetStuffed(id!, movementId, { stuffed }).then(withContainer),

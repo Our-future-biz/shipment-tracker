@@ -18,7 +18,7 @@ const HEAD = "#eef2ff";
 const UNICODE_FACE = "DejaVuSans";
 
 /** Column widths in mm, in the order of LOAD_LIST_COLUMNS; they add up to the page's width. */
-const WIDTHS = [8, 24, 22, 30, 30, 10, 16, 17, 18, 26, 16, 14, 20, 26] as const;
+const WIDTHS = [8, 24, 22, 28, 28, 10, 16, 17, 18, 26, 20, 14, 20, 26] as const;
 const RIGHT = new Set([0, 5, 7, 8]);
 
 export interface PdfFonts {

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Dropdown, Input } from "antd";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Badge, Input, Popover } from "antd";
 import { BellOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
@@ -326,6 +326,8 @@ export function NotificationBell() {
   const { waiting: importInstructions } = useImportInstructionsWaiting();
   const [approvalChat, setApprovalChat] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const bellRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   // "Unread" is what still needs attention; "All" keeps the recent notices in reach after
   // they have been opened. Mentions exist here only while unread.
   const [view, setView] = useState<"unread" | "all">("unread");
@@ -735,8 +737,28 @@ export function NotificationBell() {
   const rowClass = "block w-full text-left px-4 py-2.5 border-b border-slate-100 last:border-b-0 bg-white hover:bg-slate-50 cursor-pointer";
   const headingClass = `px-4 py-2 border-b border-slate-200 bg-slate-50 ${LABEL_TEXT}`;
 
+  // The panel is drawn at the end of the page, away from the bell: opening it takes the keyboard there, and leaving it
+  // (Escape, or Tab past its first or last control) closes it and gives the keyboard back to the bell.
+  const handlePanelKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const controls = [...e.currentTarget.querySelectorAll<HTMLElement>("button:not([tabindex='-1']), input")];
+    const at = controls.indexOf(document.activeElement as HTMLElement);
+    const leaves = e.key === "Tab" && (e.shiftKey ? at <= 0 : at === controls.length - 1);
+    if (e.key !== "Escape" && !leaves) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setOpen(false);
+    bellRef.current?.focus();
+  };
+
   const panel = (
-    <div className="w-80 max-h-96 overflow-y-auto rounded-xl bg-white shadow-lg border border-slate-200">
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-label="Notifications"
+      tabIndex={-1}
+      onKeyDown={handlePanelKey}
+      className="w-80 max-w-[calc(100vw-16px)] max-h-96 overflow-y-auto rounded-xl bg-white shadow-lg border border-slate-200 outline-none"
+    >
       <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-4 py-2 border-b border-slate-200 bg-white">
         <span className="text-[13px] font-semibold text-slate-900">Notifications</span>
         <span className="flex rounded-md bg-slate-100 p-0.5">
@@ -1206,9 +1228,25 @@ export function NotificationBell() {
 
   return (
     <>
-      <Dropdown open={open} onOpenChange={setOpen} trigger={["click"]} placement="bottomRight" popupRender={() => panel}>
+      <Popover
+        open={open}
+        onOpenChange={setOpen}
+        afterOpenChange={(isOpen) => isOpen && panelRef.current?.focus()}
+        trigger="click"
+        // Only a centred popover is moved back into the window when it does not fit beside the bell (antd): on a phone.
+        placement="bottom"
+        arrow={false}
+        // Over the messages that stay (antd: 2010 and 2050): opened, the panel is what is read.
+        zIndex={2060}
+        destroyOnHidden
+        classNames={{ body: "!p-0 !bg-transparent !shadow-none" }}
+        content={panel}
+      >
         <button
+          ref={bellRef}
           type="button"
+          aria-haspopup="dialog"
+          aria-expanded={open}
           aria-label={total ? `Notifications — ${total} unread` : "Notifications"}
           className={`${ICON_BTN_GHOST} !w-9 !h-9`}
         >
@@ -1216,7 +1254,7 @@ export function NotificationBell() {
             <BellOutlined className="text-[18px]" />
           </Badge>
         </button>
-      </Dropdown>
+      </Popover>
       <ApprovalChatDrawer threadId={approvalChat} onClose={() => setApprovalChat(null)} />
     </>
   );

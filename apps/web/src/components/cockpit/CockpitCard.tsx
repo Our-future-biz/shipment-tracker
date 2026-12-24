@@ -174,8 +174,10 @@ export function CockpitCard<R extends object>({
         </span>
         <span className={look.window}>{window}</span>
       </div>
-      {/* No header row: the card's own header already says what the list is. */}
+      {/* No header row: the card's own header already says what the list is. On a phone the second column (the
+          signals) goes under the first and the third (cockpit-rows, globals.css). */}
       <Table<R>
+        className="cockpit-rows"
         size="small"
         rowKey={rowKey}
         showHeader={false}
@@ -189,6 +191,7 @@ export function CockpitCard<R extends object>({
             ? () => (
                 <button type="button" onClick={onShowAll} className={look.showAll(tone)}>
                   {linkLabel}
+                  {total > VISIBLE_ROWS && ` (${total - VISIBLE_ROWS} more)`}
                 </button>
               )
             : undefined

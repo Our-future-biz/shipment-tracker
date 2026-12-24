@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customsUnloadProblem, customsUnloadRequest, houseBoxSealShown, isCustomsUnloadHow, kgWords, papersSealNow, sealDiffers, sealNoticeWords, sealShown, type CustomsUnloadDraft } from "./containerSeam";
+import { asksForReason, customsUnloadProblem, customsUnloadRequest, houseBoxSealShown, isCustomsUnloadHow, issueSentence, issuesShown, kgWords, papersSealNow, sealDiffers, sealNoticeWords, sealShown, type CustomsUnloadDraft } from "./containerSeam";
 
 // Owl Council 2, C7: the customs step before an import box is stripped, as the dialog asks it.
 
@@ -95,5 +95,21 @@ describe("a seal that did not reach the master job", () => {
   it("shows the server's own sentence, and a warehouse hand is told to pass it on", () => {
     expect(sealNoticeWords(notice, false)).toBe(notice);
     expect(sealNoticeWords(` ${notice} `, true)).toBe(`${notice} Tell the office.`);
+  });
+});
+
+describe("the gate-out the server refused", () => {
+  it("asks a manager for the reason where the server does, not for a refusal nobody passes", () => {
+    expect(asksForReason("The container cannot leave yet — WCZ1: its shipment could not be read just now. Give the reason it leaves anyway (at least 5 characters).")).toBe(true);
+    expect(asksForReason("The container cannot leave yet — The VGM is not sent. A manager can let it go with a reason.")).toBe(false);
+    expect(asksForReason("WCZ1 is on hold")).toBe(false);
+    expect(issueSentence("not cleared for export (Paperwork Verified)")).toBe("Not cleared for export (Paperwork Verified)");
+  });
+
+  it("sends with the reason what the dialog showed: the page's list, or the last refusal in place of it", () => {
+    expect(issuesShown(["The VGM is not sent"], "")).toEqual(["The VGM is not sent"]);
+    // A lost connection says nothing of the issues: the page's own list was the one shown.
+    expect(issuesShown(["The VGM is not sent"], "Failed to fetch")).toEqual(["The VGM is not sent"]);
+    expect(issuesShown(["The VGM is not sent"], "The container cannot leave yet — WCZ1: no export MRN. Give the reason …")).toEqual(["The container cannot leave yet — WCZ1: no export MRN. Give the reason …"]);
   });
 });

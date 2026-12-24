@@ -28,6 +28,8 @@ export interface SearchGroup {
   total: number;
   isLoading: boolean;
   isError: boolean;
+  /** What of this kind could not be looked through although the rest answered ("Customs invoice numbers"). */
+  notRead?: string;
   /** The list page that shows all of them, searched for the same text, if there is one. */
   allHref?: string;
 }

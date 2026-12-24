@@ -9,6 +9,7 @@ const repo = vi.hoisted(() => ({
   answer: vi.fn(),
   reopen: vi.fn(),
   markSeen: vi.fn(),
+  closeOvertaken: vi.fn(),
 }));
 const shipments = vi.hoisted(() => ({ getByIdForCompany: vi.fn() }));
 const service = vi.hoisted(() => ({ update: vi.fn() }));
@@ -21,6 +22,7 @@ vi.mock("../../services/shipment.service", () => ({ shipmentService: service }))
 const comments = vi.hoisted(() => ({ postCustomsOfficeRequestNotice: vi.fn() }));
 vi.mock("../../services/comment.service", () => ({ commentService: comments }));
 
+import { selfClosedComment } from "../../lib/selfClosed";
 import { customsOfficeRequestService as requests } from "../../services/customsOfficeRequest.service";
 
 const SHIPMENT = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
@@ -103,6 +105,12 @@ describe("asking to change a Customs Office", () => {
     }
   });
 
+  it("first ends one that waits about an office the shipment no longer has", async () => {
+    await requests.ask(user, SHIPMENT, { toOffice: TO, reason: "Wrong office" });
+    expect(repo.closeOvertaken).toHaveBeenCalledWith(expect.objectContaining({ id: SHIPMENT, customsOffice: FROM }), null);
+    expect(repo.closeOvertaken.mock.invocationCallOrder[0]).toBeLessThan(repo.create.mock.invocationCallOrder[0]!);
+  });
+
   it("refuses a second request while one waits", async () => {
     repo.create.mockResolvedValue(null);
     await expect(requests.ask(user, SHIPMENT, { toOffice: TO, reason: "Wrong office" })).rejects.toThrow("already waiting");
@@ -143,6 +151,26 @@ describe("answering a request", () => {
     expect(repo.reopen).toHaveBeenCalledWith(ID, "c1");
   });
 
+  it("ends the request given back to waiting when the shipment has overtaken it, and says so", async () => {
+    service.update.mockRejectedValue(new Error("write failed"));
+    const now = shipment({ customsOffice: "CZ200000 Celní úřad v Liberci, Liberec" });
+    shipments.getByIdForCompany.mockResolvedValueOnce(shipment()).mockResolvedValueOnce(now);
+    repo.closeOvertaken.mockResolvedValueOnce(true);
+    await expect(requests.decide(manager, ID, { approve: true })).rejects.toThrow("has ended by itself");
+    expect(repo.closeOvertaken).toHaveBeenCalledWith(now, null);
+    expect(repo.reopen.mock.invocationCallOrder[0]).toBeLessThan(repo.closeOvertaken.mock.invocationCallOrder[0]!);
+    // When that can't be looked at, the first failure is what is said.
+    shipments.getByIdForCompany.mockResolvedValueOnce(shipment()).mockRejectedValueOnce(new Error("away"));
+    await expect(requests.decide(manager, ID, { approve: true })).rejects.toThrow("write failed");
+  });
+
+  it("never stores a typed comment as one the app gave, and shows such a one without its mark", async () => {
+    await requests.decide(manager, ID, { approve: false, comment: selfClosedComment("Copied text") });
+    expect(repo.answer).toHaveBeenCalledWith(ID, "c1", expect.objectContaining({ comment: "Copied text" }));
+    repo.latestForShipment.mockResolvedValueOnce(request({ status: "approved", comment: selfClosedComment("Marie changed the Customs Office directly on the shipment") }));
+    expect((await requests.latest(user, SHIPMENT))!.comment).toBe("Marie changed the Customs Office directly on the shipment");
+  });
+
   it("rejected, needs a reason and leaves the shipment alone", async () => {
     await expect(requests.decide(manager, ID, { approve: false, comment: " " })).rejects.toThrow("Say why");
     const item = await requests.decide(manager, ID, { approve: false, comment: "Ruzyně is right" });
@@ -157,6 +185,12 @@ describe("answering a request", () => {
       await expect(requests.decide(manager, ID, { approve: true })).rejects.toThrow("has changed since");
     }
     expect(repo.answer).not.toHaveBeenCalled();
+  });
+
+  it("is a yes with nothing left to write when the shipment has the office asked for already", async () => {
+    shipments.getByIdForCompany.mockResolvedValue(shipment({ customsOffice: TO }));
+    await expect(requests.decide(manager, ID, { approve: true })).resolves.toMatchObject({ status: "approved" });
+    expect(service.update).not.toHaveBeenCalled();
   });
 
   it("does not answer twice", async () => {

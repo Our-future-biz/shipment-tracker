@@ -3,17 +3,20 @@
 import Link from "next/link";
 import { ContainerOutlined, EnvironmentOutlined, InboxOutlined, SwapOutlined, TruckOutlined } from "@ant-design/icons";
 import { PartyContactLink } from "@/app/shipments/[jobNumber]/_components/PartyContactLink";
-import { DetailCard } from "@/app/shipments/[jobNumber]/ShipmentDetailContent";
+import { DetailCard, modeLabel } from "@/app/shipments/[jobNumber]/ShipmentDetailContent";
 import { type ShipmentItem } from "@/hooks/useShipments";
 import { useJobPickupSection } from "@/hooks/useJobPickupSection";
 import { truckingLines } from "./_lib/truckingLines";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
-import { CUSTOMS_DOCUMENT_TYPES } from "@/lib/documentTypes";
-import { customsDeadlineAt } from "@/lib/customsDeadline";
+import { CUSTOMS_DOCUMENT_TYPES, documentTypeLabel } from "@/lib/documentTypes";
+import { customsOverdue } from "@/lib/customsDeadline";
+import { useNow } from "@/hooks/useNow";
+import { fmtNum } from "@/lib/cargo";
+import { amountFilledIn, num } from "@/lib/money";
 import { RECEIVED_TICKS } from "@/lib/customsReceived";
 import { CUSTOMS_CONTAINERS_ID } from "@/app/shipments/[jobNumber]/tabs/CustomsTab";
-import { COLS2, LABEL, ROW, VALUE } from "@/app/shipments/[jobNumber]/_components/detailStyles";
+import { COLS2, FACT_VALUE, LABEL, ROW, VALUE } from "@/app/shipments/[jobNumber]/_components/detailStyles";
 import { KPI_TONE_CLASS } from "@/components/KpiTile";
 import { CopyButton } from "@/components/CopyButton";
 import { EMPTY, HINT, LABEL_TEXT, LINK, PAGE_TITLE, REF, TD, TH } from "@/styles/ui";
@@ -61,7 +64,6 @@ function InfoRow({ label, children }: { label: string; children?: React.ReactNod
 
 /** A party's name, linked to its customer page when the shipment has it linked. */
 function PartyName({ name, customerId }: { name: string; customerId?: string | null }) {
-  if (!name) return null;
   return customerId ? (
     <Link href={`/customers/${customerId}`} className={`${LINK} font-medium`}>
       {name}
@@ -111,12 +113,13 @@ interface FactProps {
 }
 
 // One fact of the header: a small caps label over its value, as in the shipment header
-// (ShipmentFacts). Nothing wraps: a value too long for its column is cut, with the full text on hover.
+// (ShipmentFacts). On a wide screen nothing wraps: a value too long for its column is cut, with the full
+// text on hover. Below xl it wraps, so a deadline keeps its time on a phone and a tablet (CU30 N5).
 function Fact({ label, className = "", children }: FactProps) {
   return (
     <div className={`min-w-0 ${className}`}>
-      <div className={`${LABEL_TEXT} whitespace-nowrap truncate`} title={label}>{label}</div>
-      <div className="mt-0.5 min-h-[22px] flex items-center whitespace-nowrap overflow-hidden text-[13px] font-medium text-slate-900 min-w-0">{children}</div>
+      <div className={`${LABEL_TEXT} whitespace-nowrap max-xl:whitespace-normal truncate`} title={label}>{label}</div>
+      <div className={FACT_VALUE}>{children}</div>
     </div>
   );
 }
@@ -134,17 +137,15 @@ const text = (v: string | null | undefined, className = "") => (v ? <span classN
 export function CustomsFacts({ shipment }: { shipment: ShipmentItem }) {
   const job = shipment.jobNumber ?? shipment.id;
   const urgent = shipment.customsPriority === "Urgent";
-  // A deadline that has passed is shown in red until customs has released the shipment.
-  const deadlineAt = customsDeadlineAt(shipment.customsDeadline);
-  const overdue =
-    urgent && shipment.customsStatus !== "Customs Cleared/Released" && !!deadlineAt && deadlineAt.isBefore(Date.now());
+  // A deadline that has passed is shown in red until customs has released the shipment, also when it passes on an open page.
+  const overdue = customsOverdue(shipment, useNow());
   const received = shipment.documentTypes ?? [];
   const missing = CUSTOMS_DOCUMENT_TYPES.filter((t) => !received.includes(t));
   // The documents follow the uploads: a paper copy ticked as received by hand still has to be
   // uploaded before customs can review it, and the list says so.
   const tickedOnPaper = (type: string) =>
     Object.entries(RECEIVED_TICKS).some(([field, ticked]) => ticked === type && shipment[field as keyof ShipmentItem] === "yes");
-  const missingList = missing.map((t) => (tickedOnPaper(t) ? `${t} (on paper, to upload)` : t)).join(", ");
+  const missingList = missing.map((t) => (tickedOnPaper(t) ? `${documentTypeLabel(t)} (on paper, to upload)` : documentTypeLabel(t))).join(", ");
   const pod = shipment.pod;
 
   return (
@@ -186,7 +187,7 @@ export function CustomsFacts({ shipment }: { shipment: ShipmentItem }) {
           dash
         )}
       </Fact>
-      <Fact label="Port of Discharge">
+      <Fact label={modeLabel("pod", "Port of Discharge", shipment)}>
         <span className="min-w-0">{pod ? <span className="block truncate" title={pod}>{pod}</span> : dash}</span>
       </Fact>
       <Fact label="ETA Estimated">
@@ -218,7 +219,9 @@ export function CustomsShipmentInfo({ shipment }: { shipment: ShipmentItem }) {
     c.pieces,
     c.packageType,
     c.grossWeight,
-    [c.commercialInvoiceValue, c.currency].filter(Boolean).join(" "),
+    // Written as in Invoice Value ("12,500 USD"); a line with no value shows none, not its currency alone.
+    // One with no currency says so: Invoice Value counts it as USD.
+    amountFilledIn(c.commercialInvoiceValue) ? `${fmtNum(num(c.commercialInvoiceValue))} ${c.currency?.trim() || "(no currency)"}` : "",
   ]);
   const containers = (shipment.containers ?? []).map((c) => [
     c.containerNumber,
@@ -246,7 +249,7 @@ export function CustomsShipmentInfo({ shipment }: { shipment: ShipmentItem }) {
         <div className={COLS2}>
           <div>
             <InfoRow label="Shipper">
-              <PartyName name={shipment.shipper} customerId={shipment.shipperId} />
+              {shipment.shipper && <PartyName name={shipment.shipper} customerId={shipment.shipperId} />}
             </InfoRow>
             <InfoRow label="Contact">
               {shipment.shipperContact && shipment.shipperId ? (
@@ -259,7 +262,7 @@ export function CustomsShipmentInfo({ shipment }: { shipment: ShipmentItem }) {
           </div>
           <div>
             <InfoRow label="Consignee">
-              <PartyName name={shipment.consignee} customerId={shipment.consigneeId} />
+              {shipment.consignee && <PartyName name={shipment.consignee} customerId={shipment.consigneeId} />}
             </InfoRow>
             <InfoRow label="Contact">
               {shipment.consigneeContact && shipment.consigneeId ? (

@@ -12,11 +12,11 @@ const EMAILS = vi.hoisted((): Record<string, string> => ({
   "33333333-3333-4333-8333-333333333333": "other@firm.cz",
 }));
 vi.mock("../../../../lib/companyUsers", () => ({ userEmailOf: vi.fn(async (id: string) => EMAILS[id] ?? "") }));
-vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: { getByIdForCompany: vi.fn() } }));
+vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: { getByIdForCompany: vi.fn(), writeTurn: vi.fn() } }));
 vi.mock("../../repositories/shipmentImportInstruction.repository", () => ({
-  shipmentImportInstructionRepository: { latest: vi.fn(), latestApproved: vi.fn(), byHash: vi.fn(), replaceOpen: vi.fn(), cancelOpen: vi.fn(), submit: vi.fn(), decide: vi.fn(), reopen: vi.fn(), waitingFor: vi.fn() },
+  shipmentImportInstructionRepository: { latest: vi.fn(), latestApproved: vi.fn(), byHash: vi.fn(), replaceOpen: vi.fn(), cancelOpen: vi.fn(), submit: vi.fn(), decide: vi.fn(), waitingFor: vi.fn() },
 }));
-vi.mock("../../services/attachment.service", () => ({ attachmentService: { addFromModule: vi.fn() } }));
+vi.mock("../../services/attachment.service", () => ({ attachmentService: { addTogether: vi.fn() } }));
 // The shipment edit rule as the shipment service applies it (lib/shipmentEditRule).
 vi.mock("../../services/shipment.service", async () => {
   const rule = await import("../../lib/shipmentEditRule");
@@ -39,6 +39,9 @@ import { attachmentService } from "../../services/attachment.service";
 import { importInstructionsService as service } from "../../services/importInstructions.service";
 import { shipmentService } from "../../services/shipment.service";
 
+const TX = { fake: "tx" } as never;
+const storeRecord = vi.fn();
+const ALONG = [undefined, undefined, { alongside: expect.any(Function) }] as const;
 const repository = vi.mocked(shipmentImportInstructionRepository);
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const ID = "6f1c2b9e-1d3a-4c5b-8e7f-0a1b2c3d4e5f";
@@ -69,7 +72,11 @@ beforeEach(() => {
   repository.replaceOpen.mockResolvedValue(row());
   repository.submit.mockResolvedValue(row({ status: "submitted" }));
   repository.decide.mockResolvedValue(row({ status: "approved" }));
-  repository.reopen.mockResolvedValue(undefined);
+  // The file's record is written by the work it is handed; the shipment's update runs what goes along with it.
+  storeRecord.mockResolvedValue(undefined);
+  vi.mocked(attachmentService.addTogether).mockImplementation(async (_s, _c, _f, _u, work) => work(storeRecord));
+  vi.mocked(shipmentRepository.writeTurn).mockImplementation(async (_s, _c, work) => work(TX));
+  vi.mocked(shipmentService.update).mockImplementation(async (_s, _c, _d, _u, _r, _o, _h, extras) => (await extras?.alongside?.(TX)) as never);
   vi.mocked(customers.customerGet).mockResolvedValue({ customer: { ico: "12345678", dic: "CZ12345678", registeredAddress: "Seat 1" } } as never);
   vi.mocked(customers.addressList).mockResolvedValue({ data: [{ types: ["Billing"], street: "Bill 2", postalCode: "11000", city: "Praha", country: "CZ" }] } as never);
   vi.mocked(invoicing.invoiceProfileGet).mockResolvedValue({ profile: { companyName: "Austromar s.r.o." } } as never);
@@ -225,20 +232,21 @@ describe("answering", () => {
   it("fills empty fields only, as the one answering, and files the PDF", async () => {
     vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValue(shipment({ hsCode: "9999" }));
     await service.approve(ID, pic, answers, NOW);
-    expect(shipmentService.update).toHaveBeenCalledWith(ID, COMPANY, { customsProcedure: "JSD" }, PIC, "user");
-    expect(attachmentService.addFromModule).toHaveBeenCalledWith(ID, COMPANY, expect.objectContaining({ documentType: "Import Instructions", fileType: "application/pdf", fileName: "Import Instructions CZ00000041.pdf" }), PIC);
+    expect(shipmentService.update).toHaveBeenCalledWith(ID, COMPANY, { customsProcedure: "JSD" }, PIC, "user", ...ALONG);
+    expect(attachmentService.addTogether).toHaveBeenCalledWith(ID, COMPANY, expect.objectContaining({ documentType: "Import Instructions", fileType: "application/pdf", fileName: "Import Instructions CZ00000041.pdf", sourceRef: "import-instructions:r1" }), PIC, expect.any(Function));
+    expect(storeRecord).toHaveBeenCalledExactlyOnceWith(TX);
   });
 
   it("gives the job the delivery contact, telephone and notes, where it has none (E5)", async () => {
     vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValue(shipment({ hsCode: "9999" }));
     await service.approve(ID, pic, { ...(answers as object), deliveryContact: "Petr", deliveryPhone: "+420 602", deliveryNotes: "Mon-Fri 8-14" } as never, NOW);
-    expect(shipmentService.update).toHaveBeenCalledWith(ID, COMPANY, { customsProcedure: "JSD", consigneeContact: "Petr", deliveryPhone: "+420 602", deliveryNotes: "Mon-Fri 8-14" }, PIC, "user");
+    expect(shipmentService.update).toHaveBeenCalledWith(ID, COMPANY, { customsProcedure: "JSD", consigneeContact: "Petr", deliveryPhone: "+420 602", deliveryNotes: "Mon-Fri 8-14" }, PIC, "user", ...ALONG);
   });
 
   it("never names the form's contact beside another phone the job keeps: the pair on the job stays one (M5, system-21 review)", async () => {
     vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValue(shipment({ hsCode: "9999", deliveryPhone: "+420 111" }));
     await service.approve(ID, pic, { ...(answers as object), deliveryContact: "Petr", deliveryPhone: "+420 602", deliveryNotes: "Mon-Fri 8-14" } as never, NOW);
-    expect(shipmentService.update).toHaveBeenCalledWith(ID, COMPANY, { customsProcedure: "JSD", deliveryNotes: "Mon-Fri 8-14" }, PIC, "user");
+    expect(shipmentService.update).toHaveBeenCalledWith(ID, COMPANY, { customsProcedure: "JSD", deliveryNotes: "Mon-Fri 8-14" }, PIC, "user", ...ALONG);
   });
 
   it("refuses an account that reads as none when the duty is paid from it", async () => {
@@ -252,7 +260,7 @@ describe("answering", () => {
   it("reads the shipment again before it writes: a field filled in meanwhile stays", async () => {
     vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValueOnce(shipment()).mockResolvedValueOnce(shipment({ hsCode: "7777" }));
     await service.approve(ID, pic, answers, NOW);
-    expect(shipmentService.update).toHaveBeenCalledWith(ID, COMPANY, { customsProcedure: "JSD" }, PIC, "user");
+    expect(shipmentService.update).toHaveBeenCalledWith(ID, COMPANY, { customsProcedure: "JSD" }, PIC, "user", ...ALONG);
   });
 
   it("keeps what the customer sent, stores what was approved beside it, and refuses an edit that leaves it incomplete", async () => {
@@ -267,13 +275,34 @@ describe("answering", () => {
     await service.approve(ID, pic, { ...(answers as object), tariffCode: "1234" } as never, NOW);
     const [printed, meta] = vi.mocked(importInstructionsPdf).mock.calls[0]!;
     expect(printed).toMatchObject({ tariffCode: "8431", name: "Jan" });
-    expect(meta).toMatchObject({ reference: "CZ00000041", approvedBy: "pic@firm.cz", changes: [{ field: "tariffCode", label: "Customs tariff code", sent: "8431", approved: "1234" }] });
+    expect(meta).toMatchObject({ reference: "CZ00000041", confirmedAt: "09.11.2026 11:00", approvedBy: "pic@firm.cz", changes: [{ field: "tariffCode", label: "Customs tariff code", sent: "8431", approved: "1234" }] });
   });
 
-  it("goes back to waiting when the shipment can't be written", async () => {
+  it("still waits, and stores nothing, when the shipment can't be written", async () => {
     vi.mocked(shipmentService.update).mockRejectedValueOnce(new Error("locked"));
     await expect(service.approve(ID, pic, answers, NOW)).rejects.toThrow("locked");
-    expect(repository.reopen).toHaveBeenCalledWith("r1");
+    expect(repository.decide).not.toHaveBeenCalled();
+    expect(storeRecord).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing on the shipment when the PDF can't be stored", async () => {
+    vi.mocked(attachmentService.addTogether).mockRejectedValueOnce(new Error("storage down"));
+    await expect(service.approve(ID, pic, answers, NOW)).rejects.toThrow("storage down");
+    expect(shipmentService.update).not.toHaveBeenCalled();
+    expect(repository.decide).not.toHaveBeenCalled();
+  });
+
+  it("decides and files the PDF in the write turn of the fields, and in its own when there is nothing to fill", async () => {
+    await service.approve(ID, pic, answers, NOW);
+    expect(repository.decide).toHaveBeenCalledExactlyOnceWith("r1", expect.objectContaining({ status: "approved" }), NOW, TX);
+    expect(shipmentRepository.writeTurn).not.toHaveBeenCalled();
+    vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValue(shipment({ customsProcedure: "JSD", hsCode: "8431" }));
+    vi.mocked(shipmentService.update).mockClear();
+    await service.approve(ID, pic, answers, NOW);
+    expect(shipmentService.update).not.toHaveBeenCalled();
+    expect(shipmentRepository.writeTurn).toHaveBeenCalledOnce();
+    expect(repository.decide).toHaveBeenCalledTimes(2);
+    expect(storeRecord).toHaveBeenCalledTimes(2);
   });
 
   it("rejects with a reason, and nothing reaches the shipment", async () => {
@@ -282,13 +311,14 @@ describe("answering", () => {
     await service.reject(ID, pic, "Wrong procedure", NOW);
     expect(repository.decide).toHaveBeenCalledWith("r1", { status: "rejected", by: "pic@firm.cz", reason: "Wrong procedure" }, NOW);
     expect(shipmentService.update).not.toHaveBeenCalled();
-    expect(attachmentService.addFromModule).not.toHaveBeenCalled();
+    expect(attachmentService.addTogether).not.toHaveBeenCalled();
   });
 
   it("refuses a second answer", async () => {
     repository.decide.mockResolvedValue(null as never);
     await expect(service.approve(ID, pic, answers)).rejects.toMatchObject({ code: "failed_precondition" });
-    expect(shipmentService.update).not.toHaveBeenCalled();
+    // Refused inside the write turn, so nothing of it lands.
+    expect(storeRecord).not.toHaveBeenCalled();
     repository.latest.mockResolvedValue(row({ status: "approved" }));
     await expect(service.reject(ID, pic, "too late")).rejects.toMatchObject({ code: "failed_precondition" });
   });

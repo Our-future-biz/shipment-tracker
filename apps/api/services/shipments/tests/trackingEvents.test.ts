@@ -61,6 +61,8 @@ describe("the date rule: set, propose or leave alone", () => {
     expect(effectChanges(effect, shipment({ actualArrival: "2026-11-05" }))).toBe(false);
     const cleared = effectOf("customs_released", "user", shipment(), "2026-11-05");
     expect(effectChanges(cleared, shipment({ customsStatus: CUSTOMS_CLEARED }))).toBe(false);
+    // Released once, its paperwork fallen back since: the shipment doesn't show it.
+    expect(effectChanges(cleared, shipment({ customsStatus: CUSTOMS_CLEARED }), "Paperwork Verification Pending")).toBe(true);
   });
 });
 

@@ -51,6 +51,29 @@ export const mrnCopiedFromShipment = (by: string | null | undefined): boolean =>
 };
 export const COPIED_MRN_NO_TRANSIT = "Copied from the shipment's clearance: it is no onward transit document — for cargo leaving under a T1 a manager records that T1's MRN here";
 
+/**
+ * Transit goods (T1) whose release / departure MRN, typed at the gate, is the number they arrived under (the
+ * server's arrivalMrnReused): the arriving T1 is no onward document, so it is not saved so and passes no Customs line.
+ * Outbound cargo only: an export record's MRN is its export MRN, not a number it arrived under.
+ */
+export const arrivalMrnReused = (m: { visit?: string; customsMode?: string; mrn?: string | null; departureMrn?: string | null; departureMrnBy?: string | null }): boolean =>
+  m.visit === "výdej" && m.customsMode === "T1" && validMrn(m.departureMrn) && cleanMrn(m.departureMrn) === cleanMrn(m.mrn) && !mrnCopiedFromShipment(m.departureMrnBy);
+export const ARRIVAL_MRN_REUSED =
+  "The release / departure MRN is the same number as the arrival MRN — the T1 the goods came under is no onward document; record the MRN of the document they leave under";
+
+/** Why the number typed in one of the two MRN fields is not saved ("" when it is): its format, then the other field's number. */
+export const mrnFieldProblem = (
+  m: { visit: string; customsMode: string; mrn: string; departureMrn?: string; departureMrnBy?: string; handling?: string },
+  field: "mrn" | "departureMrn",
+  typed: string,
+): string => {
+  const problem = mrnProblem(typed);
+  if (problem || m.handling === "Domestic" || cleanMrn(typed) === cleanMrn(m[field])) return problem;
+  // A departure MRN typed here is the gate's own, whoever recorded the one before it.
+  const after = field === "mrn" ? { ...m, mrn: typed } : { ...m, departureMrn: typed, departureMrnBy: "" };
+  return arrivalMrnReused(after) ? ARRIVAL_MRN_REUSED : "";
+};
+
 export interface CustomsPatch {
   customsMode?: string;
   mrn?: string;

@@ -28,7 +28,7 @@ import {
 } from "@/lib/columnConfig";
 import { loadTypeLabel } from "@/lib/enums";
 import { masterJobModeOf } from "../_lib/masterJobWords";
-import { LABEL } from "@/app/shipments/[jobNumber]/_components/detailStyles";
+import { LABEL, WRAP_NARROW } from "@/app/shipments/[jobNumber]/_components/detailStyles";
 import { EMPTY, LINK, REF } from "@/styles/ui";
 import { useMasterJob, type MasterJobItem, type MasterJobUpdate } from "@/hooks/useMasterJobs";
 import type { interfaces } from "@/lib/api/client";
@@ -65,7 +65,7 @@ function ContainerNumberLinkRow({ value, href }: { value: string; href: string }
     <div className={ROW}>
       <span className={LABEL}>Container Number</span>
       {value ? (
-        <div className="flex-1 min-w-0 truncate">
+        <div className={`flex-1 min-w-0 truncate ${WRAP_NARROW}`}>
           {/* A tab switch, as the tab strip does it: no new history entry. */}
           <Link href={href} replace title="Open Container Details" className={`${LINK} ${REF} font-medium`}>
             {value}

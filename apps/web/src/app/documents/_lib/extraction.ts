@@ -1,6 +1,7 @@
 import type { controllers, interfaces } from "@/lib/api/client";
 import { CURRENCIES } from "@/lib/enums";
-import { extractContainerNumbers } from "@/lib/container";
+import { extractContainerNumbers, normalizeContainerNumber } from "@/lib/container";
+import { cleanMrn } from "@/lib/mrn";
 import { CONTAINER_TYPES, PACK_TYPES } from "@/lib/cargo";
 import { DROPDOWN_OPTIONS } from "@/lib/columnConfig";
 import { fold } from "@/lib/fold";
@@ -166,6 +167,31 @@ export function parseContainerNumbers(raw?: string): string[] {
   return extractContainerNumbers(raw);
 }
 
+// A part of a container field meant as a container number but misread or mistyped ("MSKU9O55139").
+const looksLikeContainer = (part: string) => /^[A-Z]{3}[A-Z0-9]{7,9}$/.test(part);
+// The start of a container number with digits missing: every owner code ends in U, J or Z ("MSKU12345").
+const isCutContainer = (part: string) => /^[A-Z]{3}[UJZ](?=[A-Z]*\d)[A-Z0-9]{1,8}$/.test(part);
+
+/**
+ * What of a container field is meant as a container number and is none (a digit missing, misread or too many):
+ * parseContainerNumbers leaves it out, so it has to be said. A size, a seal, a weight or a mark beside a whole number is
+ * no such part; digits alone or after one to three letters are one only where the field holds no whole number.
+ */
+export function incompleteContainers(raw?: string): string[] {
+  const holdsWhole = parseContainerNumbers(raw).length > 0;
+  return (raw ?? "").split(/[,;\n]+/).flatMap((entry) =>
+    entry.split("/").flatMap((text, _i, sides) => {
+      const part = normalizeContainerNumber(text);
+      if (/[A-Z]{4}[\s.-]*\d{8,}/i.test(text)) return [part];
+      const beside = part.split(/[A-Z]{4}[0-9]{7}/);
+      if (beside.length > 1) return beside.filter(isCutContainer);
+      if (holdsWhole && /^[A-Z]{0,3}\d+$/.test(part)) return [];
+      const bareDigits = sides.length === 1 && /^[A-Z]{0,4}\d{5,}$/.test(part) && !part.startsWith("SEAL");
+      return looksLikeContainer(part) || isCutContainer(part) || bareDigits ? [part] : [];
+    }),
+  );
+}
+
 // Build container rows from parsed numbers and their seals, when read (type/weight/etc. are filled
 // in later in the Container Details tab).
 export function containerRowsFromNumbers(numbers: string[], seals: string[] = []): interfaces.ContainerLine[] {
@@ -249,17 +275,17 @@ export function containersAfterReading(
   return [...kept, ...containerRowsFromNumbers(added, added.map(sealFor))];
 }
 
-/** The seals on file that differ from the ones read for the same containers, for the review's Existing Value. */
-export function sealsOnFileThatDiffer(existing: interfaces.ContainerLine[], readNumbers: string | undefined, raw: string): string {
+/**
+ * The seals on file beside the ones read for the same containers, for the review's Existing Value: the ones the
+ * reading would change. When it changes none and every container has its seal, they are the ones read, as read.
+ */
+export function sealsOnFileBeside(existing: interfaces.ContainerLine[], readNumbers: string | undefined, raw: string): string {
   const targets = sealContainers(readNumbers, containerNumbersOnFile(existing));
   const seals = sealsOf(targets, raw) ?? [];
-  return existing
-    .filter((c) => {
-      const read = seals[targets.indexOf(c.containerNumber.trim())];
-      return !!c.sealNumber && !!read && read !== c.sealNumber;
-    })
-    .map((c) => c.sealNumber)
-    .join(", ");
+  const onFile = targets.map((n) => existing.find((c) => c.containerNumber.trim() === n)?.sealNumber ?? "");
+  const differing = onFile.filter((seal, i) => !!seal && !!seals[i] && seal !== seals[i]);
+  if (differing.length > 0) return differing.join(", ");
+  return seals.some(Boolean) && seals.every((seal, i) => seal === onFile[i]) ? raw.trim() : "";
 }
 
 /** A record with this seal, right after its container numbers. */
@@ -451,6 +477,51 @@ export function baseCreatePayload(email: string | undefined, freightMode: string
   };
 }
 
+// ─── A value read beside the one on file ───────────────────────────
+
+/** The labels whose value is stored as a date: a shipment's, a master job's and a booking's. */
+export const DATE_LABELS: ReadonlySet<string> = new Set(["Estimated Departure", "Estimated Arrival", "ETS", "ETA", "Cargo Closing", "VGM Closing", "SI Closing"]);
+
+/**
+ * A weight or volume as typed ("8,45", "10.8", "1 250.5") as a plain decimal, or null when it is no clear
+ * number: a lone comma before three digits ("1,250") could be either 1.25 or 1250, so it is not guessed.
+ */
+export function plainFigure(text: string): string | null {
+  const s = text.replace(/[\s\u00a0\u202f]/g, "");
+  if (/^-?\d+([.]\d+)?$/.test(s)) return s;
+  if (/^-?\d+,\d+$/.test(s) && !/^-?[1-9]\d{0,2},\d{3}$/.test(s)) return s.replace(",", ".");
+  if (/^-?\d{1,3}(,\d{3})+\.\d+$/.test(s)) return s.replace(/,/g, "");
+  return null;
+}
+
+// One value in the form it is stored, so the same value written two ways compares as one.
+function comparable(label: string, value: string): string {
+  const text = value.trim();
+  if (label === "MRN Number") return cleanMrn(text);
+  if (label === "Total Weight In Tons" || label === "Total Volume In CBM") {
+    // An unclear figure ("1,250") stays as it is read: the write asks for it to be corrected, so it is the same as none.
+    const figure = plainFigure(text);
+    return figure === null ? text : String(Number(Number(figure).toFixed(4)));
+  }
+  if (label === "PCS") return text.replace(/[^\d.]/g, "") || text;
+  if (label === "HS Code") return text.replace(/\D/g, "") || text;
+  if (!DATE_LABELS.has(label) || (isClosing(label) && closingHourUnclear(text))) return text;
+  const day = toIsoDate(text);
+  return day ? closingText(day, isClosing(label) ? closingHour(text) : "") : text;
+}
+
+/** Whether the record holds the value read already ("12.5" and "12.500" are one weight); containers: every one read is on file. */
+export function sameAsOnFile(label: string, read: string, onFile: string): boolean {
+  if (!read.trim() || !onFile.trim()) return false;
+  if (label !== "Container Number") return comparable(label, read) === comparable(label, onFile);
+  const known = parseContainerNumbers(onFile);
+  return incompleteContainers(read).length === 0 && parseContainerNumbers(read).every((n) => known.includes(n));
+}
+
+/** Whether writing the value read would replace another one on file. Containers are only ever added, so they never clash. */
+export const conflictsWithFile = (label: string, read: string, onFile: string): boolean =>
+  onFile !== "" && label !== "Container Number" && !sameAsOnFile(label, read, onFile);
+
 // Build the review field list for the shipment destination, detecting conflicts
 // against a lookup of existing values keyed by extracted label.
 export function buildFields(
@@ -459,7 +530,7 @@ export function buildFields(
 ): ExtractedField[] {
   return Object.entries(normalized).map(([column, extractedValue]) => {
     const existingValue = existingFor(column);
-    const hasConflict = existingValue !== "" && existingValue !== extractedValue;
+    const hasConflict = conflictsWithFile(column, extractedValue, existingValue);
     return { column, extractedValue, existingValue, hasConflict, approved: !hasConflict };
   });
 }
@@ -566,9 +637,6 @@ export function bookingExistingValue(masterJob: interfaces.MasterJobItem | undef
   return time ? closingText(value, masterJob[time]) : value;
 }
 
-/** Booking labels the master job stores as dates ("YYYY-MM-DD"). */
-const BOOKING_DATE_LABELS = new Set(["ETS", "ETA", "Cargo Closing", "VGM Closing", "SI Closing"]);
-
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 /** Whether day and month could be swapped ("05/04/2027"): with dots it is day.month, with slashes or dashes it may be either. */
@@ -606,7 +674,7 @@ export function bookingToMasterJobUpdate(approved: Record<string, string>): cont
   for (const [label, field] of Object.entries(BOOKING_TO_MASTER_JOB)) {
     const value = (approved[label] ?? "").trim();
     if (!value) continue;
-    out[field] = BOOKING_DATE_LABELS.has(label) ? toIsoDate(value) : value;
+    out[field] = DATE_LABELS.has(label) ? toIsoDate(value) : value;
     // An hour of an earlier closing never stays beside a new date.
     const time = CLOSING_TIMES[label];
     if (time) out[time] = closingHour(value);

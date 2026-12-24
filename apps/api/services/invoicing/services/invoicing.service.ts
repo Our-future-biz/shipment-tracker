@@ -28,6 +28,7 @@ import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import { userEmailOf } from "../../../lib/companyUsers";
 import { constraintOf } from "../../../lib/db/errors";
 import { definedOnly, toDecimal } from "../lib/amounts";
+import { BILLING_CURRENCIES } from "../lib/billingCurrencies";
 import { assertMaxChars } from "../../../lib/textLength";
 import { movedOn } from "../lib/lineWas";
 import { splitAmount } from "../lib/costSplit";
@@ -475,9 +476,6 @@ async function costsQuoteOf(quoteRef: string | undefined): Promise<CostsQuoteIte
     return null;
   }
 }
-
-/** The currencies the app invoices in (the web's CURRENCIES, lib/enums). */
-const BILLING_CURRENCIES = new Set(["CZK", "USD", "EUR", "GBP", "CHF", "CNY", "JPY"]);
 
 /** A billing currency picked on the job: one of those the app invoices in, not whatever was sent (fault 43); the one it has already stays. */
 function billingCurrencyOf(value: string | undefined, current: string | undefined): string | undefined {

@@ -9,7 +9,7 @@ import { failingShipments, notFound, shipmentData } from "./shipmentFakes";
 vi.mock("~encore/clients", async () => {
   const { getShipment } = await import("./shipmentFakes");
   return {
-    shipments: { shipmentUpdate: vi.fn(async () => ({})), shipmentGet: vi.fn(getShipment) },
+    shipments: { shipmentUpdate: vi.fn(async () => ({})), shipmentGet: vi.fn(getShipment), _internalCustomsClearedBy: vi.fn(async () => ({ name: "Eva Nova" })) },
     invoicing: (await import("./shipmentFakes")).invoicingFake,
     auth: (await import("./authFake")).authFake([]),
   };
@@ -94,6 +94,44 @@ describe("import in one request", () => {
   it("refuses an empty or too large import", async () => {
     await expect(warehouseImportService.importShipments(randomUUID(), user, [])).rejects.toThrow(/at least one/);
     await expect(warehouseImportService.importShipments(randomUUID(), user, Array.from({ length: MAX_IMPORT + 1 }, () => randomUUID()))).rejects.toThrow(/At most/);
+  });
+});
+
+// Screen test of 6-warehouse: the gate said "no release MRN recorded" of a cleared shipment until the first follow.
+describe("a cleared shipment brought in", () => {
+  const MRN = "26CZ51000012345678";
+  const bring = async (s: Parameters<typeof shipmentData.set>[1]) => {
+    const c = randomUUID();
+    const id = randomUUID();
+    shipmentData.set(id, { customsStatus: "Customs Cleared/Released", mrn: MRN, ...s });
+    const [r] = await warehouseImportService.importShipments(c, user, [id]);
+    return { c, id: r!.movementId!, m: await gateMovementService.get(r!.movementId!, c) };
+  };
+  const customs = (m: { releaseGates: { g: string; s: string; note: string }[] }) => m.releaseGates.find((g) => g.g === "Customs");
+
+  it("has its release MRN from the start, as the follow would copy it, and the follow has nothing left to do", async () => {
+    const { c, id, m } = await bring({ mrn: ` ${MRN.toLowerCase()} ` });
+    expect(m).toMatchObject({ departureMrn: MRN, departureMrnBy: "Eva Nova (Shipments)" });
+    expect(customs(m)).toMatchObject({ s: "OK", note: expect.stringContaining(MRN) });
+    expect(m.events).toEqual([expect.objectContaining({ kind: "created" }), expect.objectContaining({ kind: "customsFromShipment", label: `Release MRN from shipment: ${MRN}`, detail: "cleared by Eva Nova (Shipments)" })]);
+    await gateMovementService.followShipments(c, { id, force: true });
+    expect((await gateMovementService.get(id, c)).events).toHaveLength(2);
+    // Export cargo: the same number is its export MRN.
+    expect((await bring({ tradeDirection: "Export" })).m).toMatchObject({ visit: "příjem", departureMrn: MRN });
+  });
+
+  it("takes none of a shipment not cleared, with no valid MRN, or domestic", async () => {
+    expect((await bring({ customsStatus: "Under Customs Clearance" })).m.departureMrn).toBe("");
+    expect((await bring({ mrn: "26CZ5100" })).m.departureMrn).toBe("");
+    expect((await bring({ tradeDirection: "Domestic" })).m.departureMrn).toBe("");
+  });
+
+  it("the copy is no transit document: a T1 whose customs falls back still waits", async () => {
+    const { c, id, m } = await bring({ customsProcedure: "T1" });
+    expect(m).toMatchObject({ customsMode: "T1", departureMrn: MRN });
+    shipmentData.set(m.shipmentId!, { customsProcedure: "T1", mrn: MRN, customsStatus: "Under Customs Clearance" });
+    await gateMovementService.followShipments(c, { id, force: true });
+    expect(customs(await gateMovementService.get(id, c))).toMatchObject({ s: "Pending" });
   });
 });
 

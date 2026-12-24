@@ -31,11 +31,11 @@ interface OwnerNameProps {
 }
 
 // The owner by name, as people are shown wherever the app has the name (owner decision, User
-// Council x4/S16); the e-mail on hover.
+// Council x4/S16); the name with the e-mail on hover.
 function OwnerName({ email, name }: OwnerNameProps) {
   const shown = name?.trim() || email;
   return (
-    <span className="flex items-center gap-2 min-w-0" title={shown !== email ? email : undefined}>
+    <span className="flex items-center gap-2 min-w-0" title={shown !== email ? `${shown} · ${email}` : undefined}>
       <span
         aria-hidden
         className="flex shrink-0 items-center justify-center w-6 h-6 rounded-full bg-indigo-50 text-indigo-600 text-[10px] font-bold"

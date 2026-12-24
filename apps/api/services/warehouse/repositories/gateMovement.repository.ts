@@ -3,6 +3,7 @@ import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
 import { gateMovementTable, type GateEvent, type GateMovementRecord, type NewGateMovementRecord } from "../schemas/gateMovement.schema";
 import { warehouseTaskTable } from "../schemas/warehouseTask.schema";
+import { CANCELLED_GATE, CANCELLED_LINE, dropCancelledLineSql, hasCancelledLineSql } from "../services/cancelledJob";
 import { dropPickupLineSql, hasPickupLineSql, linkedOutboundCond, linkedToShipmentCond, PICKUP_PIN_GATE, pickupPinLine, setPickupLineSql } from "../services/pickupPin";
 import { DOMESTIC } from "../services/direction";
 import { STORAGE_REOPENED_EVENT, STORAGE_SETTLED_GATE } from "../services/storageSettled";
@@ -543,6 +544,36 @@ class GateMovementRepository {
       .update(t)
       .set({ releaseGates: dropPickupLineSql, events: sql`${t.events} || ${JSON.stringify([event])}::jsonb`, updatedAt: new Date() })
       .where(and(liveRow(companyId), id ? byId(id) : undefined, isNull(t.impRelease), hasPickupLineSql, sql`NOT ${linkedOutboundCond}`));
+  }
+
+  // The record's job is cancelled in Shipments: its line goes on the release gates (services/cancelledJob), logged. A
+  // supervisor override in force was given before the job was cancelled: it is cleared with it, as when a line the
+  // release waits for comes on (ensurePickupLine); so is a request still waiting for its second person, who would
+  // confirm it for a job that is cancelled by now. Released and departed records are never touched.
+  async addCancelledLine(id: string, companyId: string, event: GateEvent, checkedAt: Date): Promise<GateMovementRecord | null> {
+    const t = gateMovementTable;
+    const cleared = overrideClearedByLine(CANCELLED_GATE, event.at, event.by, "is checked now: the job was cancelled");
+    return this.conditionalUpdate(
+      id,
+      companyId,
+      { releaseGates: sql`${t.releaseGates} || jsonb_build_array(${JSON.stringify(CANCELLED_LINE)}::jsonb)`, overridden: false, overrideRequest: null, shipmentCheckedAt: checkedAt },
+      sql`CASE WHEN ${t.overridden} OR ${t.overrideRequest} IS NOT NULL THEN ${JSON.stringify([event, cleared])}::jsonb ELSE ${JSON.stringify([event])}::jsonb END`,
+      sql`${t.impRelease} IS NULL AND ${t.leftAt} IS NULL AND NOT ${hasCancelledLineSql}`,
+    );
+  }
+
+  // The job was taken up again, or the record left it: the line goes, logged. An override in force was given for the
+  // cancelled job (addCancelledLine cleared any before it): it goes with the line.
+  async dropCancelledLine(id: string, companyId: string, event: GateEvent): Promise<GateMovementRecord | null> {
+    const t = gateMovementTable;
+    const cleared = overrideClearedByLine(CANCELLED_GATE, event.at, event.by, "is gone: it was given while the job was cancelled");
+    return this.conditionalUpdate(
+      id,
+      companyId,
+      { releaseGates: dropCancelledLineSql, overridden: false },
+      sql`CASE WHEN ${t.overridden} THEN ${JSON.stringify([event, cleared])}::jsonb ELSE ${JSON.stringify([event])}::jsonb END`,
+      sql`${t.impRelease} IS NULL AND ${hasCancelledLineSql}`,
+    );
   }
 
   // The row was linked to another shipment: a Pick-up PIN line verified against the old

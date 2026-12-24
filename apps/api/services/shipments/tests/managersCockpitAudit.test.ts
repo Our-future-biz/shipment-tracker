@@ -255,7 +255,7 @@ describe("the tables beside the history", () => {
 
   it("words a document approved for customs by who uploaded it", () => {
     const row = { shipmentId: "id-1", jobNumber: "CZ00000001", fileName: "invoice-77.pdf", documentType: "Invoice", reviewedById: "u-boss", reviewedAt: at("2026-11-16") };
-    expect(ownApprovalEntries([row], USERS)).toEqual([{ key: "own_document_approval", shipmentId: "id-1", jobNumber: "CZ00000001", who: "boss@firma.cz", at: at("2026-11-16"), what: "Approved for customs their own upload · Invoice · invoice-77.pdf" }]);
+    expect(ownApprovalEntries([row], USERS)).toEqual([{ key: "own_document_approval", shipmentId: "id-1", jobNumber: "CZ00000001", who: "boss@firma.cz", at: at("2026-11-16"), what: "Approved for customs their own upload · Commercial Invoice · invoice-77.pdf" }]);
     expect(ownApprovalEntries([{ ...row, documentType: "" }], null)[0]).toMatchObject({ who: "", what: "Approved for customs their own upload · invoice-77.pdf" });
   });
 

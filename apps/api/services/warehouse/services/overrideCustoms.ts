@@ -85,7 +85,31 @@ export interface TransitInputs {
  * (Q18 (b)), and without the MRN the Customs line holds as before.
  */
 export const transitPassesCustoms = (m: TransitInputs): boolean =>
-  m.visit === "výdej" && TRANSIT_MODES.includes(m.customsMode ?? "") && validMrn(m.departureMrn) && !mrnCopiedFromShipment(m.departureMrnBy);
+  m.visit === "výdej" && TRANSIT_MODES.includes(m.customsMode ?? "") && validMrn(m.departureMrn) && !mrnCopiedFromShipment(m.departureMrnBy) && !arrivalMrnReused(m);
+
+/**
+ * Transit goods (T1) whose release / departure MRN, typed at the gate, is the very number they arrived under
+ * (mock test CU30-2017 / 2174: it passed the Customs line though no onward transit was opened). The arriving
+ * T1's number passes nothing, in whichever field it stands. Compared as stored clean (cleanMrn), so blanks and
+ * small letters hide nothing. An MRN copied from the shipment is left out: nobody here typed it, and it passes
+ * no T1 line anyway (mrnCopiedFromShipment). Outbound cargo only: an export record's `mrn` is its export MRN, not
+ * a number it arrived under.
+ */
+export const arrivalMrnReused = (m: Pick<TransitInputs, "visit" | "customsMode" | "mrn" | "departureMrn" | "departureMrnBy">): boolean =>
+  m.visit === "výdej" && TRANSIT_MODES.includes(m.customsMode ?? "") && validMrn(m.departureMrn) && cleanMrn(m.departureMrn) === cleanMrn(m.mrn) && !mrnCopiedFromShipment(m.departureMrnBy);
+
+export const ARRIVAL_MRN_REUSED =
+  "The release / departure MRN is the same number as the arrival MRN — the T1 the goods came under is no onward document; record the MRN of the document they leave under";
+
+/**
+ * Why a save that leaves the record so is refused, or null: whichever of the two MRNs, the procedure or the
+ * direction it changes. A record stored so before the rule is still saved in its other fields (nothing of these changes) and
+ * may be put right; its release is held (releaseGatesFor). `after`: the record as it will be stored.
+ */
+export function reusedMrnRefusal(before: Pick<TransitInputs, "visit" | "customsMode" | "mrn" | "departureMrn">, after: Pick<TransitInputs, "visit" | "customsMode" | "mrn" | "departureMrn" | "departureMrnBy">): string | null {
+  const changed = before.visit !== after.visit || before.customsMode !== after.customsMode || cleanMrn(before.mrn) !== cleanMrn(after.mrn) || cleanMrn(before.departureMrn) !== cleanMrn(after.departureMrn);
+  return changed && arrivalMrnReused(after) ? ARRIVAL_MRN_REUSED : null;
+}
 
 /**
  * Where a release / departure MRN came from, read from who recorded it (Test Council S3-03): the customs
@@ -117,10 +141,11 @@ export const MRN_FROM_SHIPMENT_LIKE = `% (${MRN_FROM_SHIPMENT})`;
 /**
  * Outbound cargo whose customs status says cleared, with no MRN of the declaration that released
  * it (Owl Council 2, C3: "cleared" was a status set by hand, with no document behind it). Its
- * Customs line waits for that MRN. Union goods, a T2L and a carnet have none to name.
+ * Customs line waits for that MRN. Union goods, a T2L and a carnet have none to name. T1 goods whose
+ * release MRN is the number they arrived under have none either (arrivalMrnReused).
  */
 export const clearedNeedsMrn = (m: TransitInputs): boolean =>
-  m.visit === "výdej" && !NO_MRN_MODES.includes(m.customsMode ?? "") && !validMrn(m.departureMrn);
+  m.visit === "výdej" && !NO_MRN_MODES.includes(m.customsMode ?? "") && (!validMrn(m.departureMrn) || arrivalMrnReused(m));
 
 export const CLEARED_NEEDS_MRN = "Cleared, but no release MRN recorded — record the MRN of the declaration the goods were released under";
 
@@ -143,8 +168,9 @@ export function releaseGatesFor<G extends { g: string; s: string; note?: string 
   if (m.visit !== "výdej" || !gates.some((x) => x.g === CUSTOMS_GATE)) return gates;
   return gates.map((x) => {
     if (x.g !== CUSTOMS_GATE) return x;
-    if (x.s !== "OK") return transitPassesCustoms(m) ? ({ ...x, s: "OK", note: transitCustomsNote(m) } as G) : x;
-    if (clearedNeedsMrn(m)) return { ...x, s: "Pending", note: CLEARED_NEEDS_MRN } as G;
+    const reused = arrivalMrnReused(m);
+    if (x.s !== "OK") return transitPassesCustoms(m) ? ({ ...x, s: "OK", note: transitCustomsNote(m) } as G) : reused ? ({ ...x, note: ARRIVAL_MRN_REUSED } as G) : x;
+    if (clearedNeedsMrn(m)) return { ...x, s: "Pending", note: reused ? ARRIVAL_MRN_REUSED : CLEARED_NEEDS_MRN } as G;
     return validMrn(m.departureMrn) ? ({ ...x, note: clearedCustomsNote(m) } as G) : x;
   });
 }

@@ -1,0 +1,44 @@
+import { getFieldValue, type ShipmentItem } from "@/hooks/useShipments";
+import { COLUMN_MAP, cellMatchesFilter, shownDate } from "@/lib/columnConfig";
+import { isReceivedTick, receivedValue } from "@/lib/customsReceived";
+import { loadTypeLabel } from "@/lib/enums";
+import { personText, type PeopleNames } from "@/lib/personNames";
+import { statusLabel } from "@/lib/shipmentStatus";
+
+// The Shipments list's cells as text: what its column filters match and its CSV file holds.
+
+// A date column: its cells show 22.12.2026, the stored date is 2026-12-22. Customs Deadline is kept as a text, a
+// date and its time.
+export const isDateColumn = (key: string): boolean => COLUMN_MAP.get(key)?.type === "date" || key === "customsDeadline";
+
+// A cell as text, for filtering and export: the Customs "received" ticks read Yes / No
+// (what the tick shows), an air Full Load Single Shipment, Handled By and Holiday Cover the person's
+// name with the e-mail kept in brackets, so a filter finds them by either (mock test S21-061), a date
+// as its cell shows it, every other column its own value.
+export function cellText(shipment: ShipmentItem, key: string, names: PeopleNames): string {
+  if (isReceivedTick(key)) return receivedValue(shipment, key) ? "Yes" : "No";
+  if (key === "personInCharge" || key === "holidayCover") return personText(getFieldValue(shipment, key), names);
+  if (key === "commercialInvoiceValue" && shipment.civByCurrency) return shipment.civByCurrency;
+  if (key === "status") return statusLabel(shipment.status);
+  if (key === "loadType") return loadTypeLabel(shipment.loadType, shipment.freightMode);
+  if (isDateColumn(key)) return shownDate(getFieldValue(shipment, key));
+  return getFieldValue(shipment, key);
+}
+
+// Whether a row passes a column filter: by what the cell shows, and by the stored value where that reads
+// otherwise - a status with its direction, a date as 2026-12-22.
+export function passesFilter(shipment: ShipmentItem, { key, value }: { key: string; value: string }, names: PeopleNames): boolean {
+  const stored = key === "status" ? shipment.status : isDateColumn(key) ? getFieldValue(shipment, key) : null;
+  return cellMatchesFilter(cellText(shipment, key, names), stored, value);
+}
+
+/** The rows as a CSV file's lines: the titles of the columns shown (respects the column view and order), then a line per shipment. */
+export function csvRows(rows: ShipmentItem[], visibleKeys: string[], names: PeopleNames): string[][] {
+  const cols = visibleKeys
+    .map((k) => COLUMN_MAP.get(k))
+    .filter((c): c is NonNullable<typeof c> => !!c && c.type !== "popup");
+  return [cols.map((c) => c.title), ...rows.map((s) => cols.map((c) => cellText(s, c.key, names)))];
+}
+
+/** The file's name: the list it comes from (a view on another page by its own key: "customs") and the day. */
+export const csvFileName = (viewKey: string | undefined, day: string): string => `${viewKey ?? "shipments"}-${day}.csv`;

@@ -255,8 +255,11 @@ interface EditableCellProps {
   /** columnConfig key (e.g. "shippingLine") — decides text vs dropdown. */
   fieldKey: string;
   value?: string | null;
-  /** `links` come with a picked contact: its id, under the field that keeps it (customerPicContactId). */
-  onCommit: (fieldKey: string, value: string, links?: ContactLinks) => void;
+  /**
+   * `links` come with a picked contact: its id, under the field that keeps it (customerPicContactId).
+   * `saw`: the value the edit was opened on, which a save may be held to (useShipments heldTo).
+   */
+  onCommit: (fieldKey: string, value: string, links?: ContactLinks, saw?: string) => void;
   /** Render a multi-line textarea (used by address blocks). */
   multiline?: boolean;
   /** Text shown when the value is empty. */
@@ -360,6 +363,9 @@ function EditableCellBody({
     [];
   const options = fieldKey === "status" ? offeredStatuses(columnOptions, cancelOk, value) : columnOptions;
   const original = value ?? "";
+  // The value the edit was opened on. The shipment can be read again while the field is open: what the user
+  // changed is judged by what they saw, so leaving the field untouched never puts the old value back.
+  const openedOn = useRef(original);
   // Statuses read without [IMP]/[EXP]/[DOM] once the list holds one direction only; with several
   // (no Trade Direction yet) the suffix is what tells the "Billing"s apart.
   const statusLabels =
@@ -374,6 +380,7 @@ function EditableCellBody({
   const startEditing = () => {
     if (locked) return;
     cancelledRef.current = false;
+    openedOn.current = original;
     setProblem("");
     setDraft(original);
     setEditing(true);
@@ -381,13 +388,14 @@ function EditableCellBody({
 
   const commit = (typed: string) => {
     // An MRN in another form is not sent: the field stays open and says what is wrong (Esc leaves it as it was).
-    if (fieldKey === "mrn" && typed !== original && mrnProblem(typed)) {
+    const saw = openedOn.current;
+    if (fieldKey === "mrn" && typed !== saw && mrnProblem(typed)) {
       setProblem(mrnProblem(typed));
       return;
     }
-    const next = fieldKey === "mrn" && typed !== original ? cleanMrn(typed) : typed;
+    const next = fieldKey === "mrn" && typed !== saw ? cleanMrn(typed) : typed;
     setEditing(false);
-    if (next !== original) onCommit(fieldKey, next);
+    if (next !== saw) onCommit(fieldKey, next, undefined, saw);
   };
 
   // A contact is the person picked: the same name of another contact is a change too.

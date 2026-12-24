@@ -390,6 +390,17 @@ describe("recorded events on the timeline", () => {
     expect(row(t, "loaded")).toBeUndefined();
   });
 
+  it("reads the customs row off the last release written, not the first one or the latest day", () => {
+    const t = build({
+      customsStatus: CUSTOMS_CLEARED,
+      events: [
+        event("customs_released", "2026-11-04", { createdAt: new Date("2026-11-04T08:00:00Z") }),
+        event("customs_released", "2026-11-03", { createdAt: new Date("2026-11-04T12:00:00Z") }),
+      ],
+    });
+    expect(row(t, "customs")).toMatchObject({ actual: "2026-11-03", recorded: { at: "2026-11-04T12:00:00.000Z" } });
+  });
+
   it("marks customs cleared with the day and the hour of its event", () => {
     const t = build({ customsStatus: CUSTOMS_CLEARED, events: [event("customs_released", "2026-11-04", { occurredAt: new Date("2026-11-04T13:05:00Z") })] });
     expect(row(t, "customs")).toMatchObject({ state: "done", actual: "2026-11-04", actualTime: "14:05" });

@@ -132,9 +132,9 @@ export function SentMarks({ ownerId, messageApi }: { ownerId: string; messageApi
         {SENT_MARKS.map((mark, i) => {
           const parsed = parseActionData(section[mark.key]);
           return (
-            <li key={mark.key} className={`flex items-center gap-3 min-h-[40px] py-1.5 ${rowLine(i, SENT_MARKS.length + 1)}`}>
+            <li key={mark.key} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 min-h-[40px] py-1.5 ${rowLine(i, SENT_MARKS.length + 1)}`}>
               <span className={`${LABEL_TEXT} w-[120px] shrink-0`}>{mark.label}</span>
-              <span className="flex-1 min-w-0">
+              <span className="flex-1 basis-[150px] min-w-0">
                 {parsed ? (
                   <>
                     <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-emerald-700">

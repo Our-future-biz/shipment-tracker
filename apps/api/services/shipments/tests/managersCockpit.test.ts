@@ -2536,7 +2536,7 @@ describe("the cockpit", () => {
 
   describe("the audit line", () => {
     it("is handed through as it was read, whatever the page is narrowed to; null when it could not be read", () => {
-      const audit = { days: 7, items: [{ key: "deleted", count: 2 }, { key: "requests_decided", count: 12, approvalRate: 0.5 }] };
+      const audit = { days: 7, asOf: "2026-11-23T08:00:00.000Z", items: [{ key: "deleted", count: 2 }, { key: "requests_decided", count: 12, approvalRate: 0.5 }] };
       expect(cockpit([job()], { audit, mode: "air", handledBy: "eva@firma.cz", reports: "mine", reportEmails: new Set() }).audit).toEqual(audit);
       expect(cockpit([job()]).audit).toBeNull();
     });

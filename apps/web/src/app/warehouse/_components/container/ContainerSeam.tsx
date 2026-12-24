@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Button, Input, Modal, Radio } from "antd";
+import { Alert, Button, Input, Modal, Radio } from "antd";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
 import { CONTAINER_STAMP_LABEL, closeIssuesOf, containerKind, containerStampWrites } from "@/app/warehouse/_lib/containerPlan";
 import type { CustomsUnloadRequest, useWarehouseContainer, WarehouseContainer } from "@/hooks/useWarehouseRecords";
@@ -14,7 +14,7 @@ import { Badge, errorMessage } from "@/app/warehouse/gate-log/_lib/gate";
 import { btnDefault, btnPrimary } from "@/app/warehouse/gate-log/_components/job/fields";
 import { ReasonModal } from "@/app/warehouse/gate-log/_components/job/ReleaseGatesPanel";
 import { MRN_PLACEHOLDER } from "@/app/warehouse/gate-log/_lib/customsMrn";
-import { CUSTOMS_UNLOAD_HOWS, CUSTOMS_UNLOAD_LABEL, customsUnloadProblem, customsUnloadRequest, isCustomsUnloadHow, kgWords, papersSealNow, sealDiffers, sealShown, type CustomsUnloadDraft } from "@/app/warehouse/_lib/containerSeam";
+import { asksForReason, CUSTOMS_UNLOAD_HOWS, CUSTOMS_UNLOAD_LABEL, customsUnloadProblem, customsUnloadRequest, isCustomsUnloadHow, issuesShown, kgWords, papersSealNow, sealDiffers, sealShown, type CustomsUnloadDraft } from "@/app/warehouse/_lib/containerSeam";
 import { Card } from "../tabs/shared";
 
 // Where the box meets the warehouse (Owl Council 2, step 10): the customs step before an import box
@@ -314,6 +314,7 @@ export function SealPlateModal({
   kind,
   manager,
   saving,
+  refused = "",
   onClose,
   onSubmit,
 }: {
@@ -321,8 +322,10 @@ export function SealPlateModal({
   kind: "close" | "gateOut";
   manager: boolean;
   saving: boolean;
+  /** The server's refusal of the last try: it may name what the page did not know (a shipment that could not be read, customs taken back). */
+  refused?: string;
   onClose: () => void;
-  onSubmit: (v: { seal?: string; plate?: string; overrideReason?: string }) => void;
+  onSubmit: (v: { seal?: string; plate?: string; overrideReason?: string; issuesSeen?: string[] }) => void;
 }) {
   const [value, setValue] = useState(kind === "close" ? c.seal : c.plate);
   const [reason, setReason] = useState("");
@@ -331,22 +334,27 @@ export function SealPlateModal({
   // What the export box may not leave without (Owl Council 2, C5 / C13): a manager lets it go with a reason.
   // The close is held the same way by a stuffed house that is no longer on the box's sailing (Test Council S5-05).
   const issues = exportOut ? c.gateOutIssues : close ? closeIssuesOf(c) : [];
-  const held = issues.length > 0 && (!manager || reason.trim().length < 5);
+  // A manager is asked for the reason also when only the server found something (CU30-2275): else there was no field for it.
+  const overridable = issues.length > 0 || asksForReason(refused);
+  const held = overridable && (!manager || reason.trim().length < 5);
+  const why = overridable && manager ? { overrideReason: reason.trim(), issuesSeen: issuesShown(issues, refused) } : {};
   return (
     <Modal
       open
       title={`${CONTAINER_STAMP_LABEL[kind]} — ${c.number}`}
-      okText={issues.length && manager ? (close ? "Close it anyway" : "Let it leave anyway") : CONTAINER_STAMP_LABEL[kind]}
+      okText={overridable && manager ? (close ? "Close it anyway" : "Let it leave anyway") : CONTAINER_STAMP_LABEL[kind]}
       okButtonProps={{ disabled: (close && !value.trim()) || held, danger: exportOut }}
       confirmLoading={saving}
       onCancel={onClose}
-      onOk={() => onSubmit(close ? { seal: value.trim(), ...(issues.length ? { overrideReason: reason.trim() } : {}) } : { plate: value.trim(), ...(issues.length ? { overrideReason: reason.trim() } : {}) })}
+      onOk={() => onSubmit(close ? { seal: value.trim(), ...why } : { plate: value.trim(), ...why })}
       destroyOnHidden
     >
-      {issues.length > 0 && (
+      {(overridable || refused) && (
         <div className="mb-3">
-          <GateOutIssues issues={issues} manager={manager} what={close ? "close" : "leave"} />
-          {manager && (
+          {refused && <Alert type="error" showIcon message={refused} />}
+          {/* A refusal that names them all stands for the page's list; a lost connection's does not. */}
+          {issues.length > 0 && !issues.every((i) => refused.includes(i)) && <GateOutIssues issues={issues} manager={manager} what={close ? "close" : "leave"} />}
+          {manager && overridable && (
             <label className="mt-2 flex flex-col gap-1">
               <span className={LABEL_TEXT}>{close ? "Why it is closed anyway (required)" : "Why it leaves anyway (required)"}</span>
               <Input.TextArea aria-label={close ? "Why the container is closed anyway" : "Why the container leaves anyway"} autoSize={{ minRows: 2, maxRows: 4 }} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />

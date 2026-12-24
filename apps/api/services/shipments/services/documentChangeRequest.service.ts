@@ -7,12 +7,16 @@ import type { FileContent } from "../../../lib/fileContent";
 import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
 import type { DocumentChangeRequestItem } from "../interfaces/interfaces";
+import type { Tx } from "../db/db";
 import { attachmentContentUrl, companyOfDocumentChangeToken, documentChangeContentUrl } from "../lib/contentToken";
 import { canManageDocuments } from "../lib/documentRules";
+import { DOCUMENT_REPLACED_FIELD, documentName, verdictWords } from "../lib/documentHistory";
+import { typedComment, withoutMark } from "../lib/selfClosed";
 import { DocumentNoLongerApproved, documentChangeRequestRepository as requests, type DocumentChangeRequestRow } from "../repositories/documentChangeRequest.repository";
 import { shipmentAttachmentRepository as attachments } from "../repositories/shipmentAttachment.repository";
 import { attachmentBucket } from "../storage/attachmentBucket";
 import { commentService } from "./comment.service";
+import { documentTurn } from "./documentTurn";
 import { shipmentService } from "./shipment.service";
 
 const MAX_TEXT = 1000;
@@ -43,7 +47,7 @@ const toItem = (r: DocumentChangeRequestRow): DocumentChangeRequestItem => ({
   requestedAt: iso(r.requestedAt),
   decidedByName: r.decidedByName,
   decidedAt: r.decidedAt ? iso(r.decidedAt) : null,
-  comment: r.comment,
+  comment: withoutMark(r.comment),
   answerSeenAt: r.answerSeenAt ? iso(r.answerSeenAt) : null,
 });
 
@@ -85,37 +89,49 @@ class DocumentChangeRequestService {
     if (bytes.length === 0) throw APIError.invalidArgument("Attach the new file");
     // A deleted shipment's documents are not shown, so nothing is asked about them either.
     await shipmentService.requireLive(shipmentId, actor.companyID);
-    const document = isUuid(attachmentId) ? await attachments.getForShipment(attachmentId, shipmentId, actor.companyID) : null;
-    if (!document) throw APIError.notFound("Document not found");
-    if (document.customsStatus !== "approved") throw APIError.failedPrecondition("Only a document customs has approved needs a request");
+    const askable = async (tx?: Tx) => {
+      const document = isUuid(attachmentId) ? await attachments.getForShipment(attachmentId, shipmentId, actor.companyID, tx) : null;
+      if (!document) throw APIError.notFound("Document not found");
+      if (document.customsStatus !== "approved") throw APIError.failedPrecondition("Only a document customs has approved needs a request");
+      return document;
+    };
+    await askable();
     const waiting = "A request to change this document is already waiting";
     if (await requests.isWaiting(attachmentId, actor.companyID)) throw APIError.alreadyExists(waiting);
 
+    const requestedByName = await nameOf(actor.userID);
     const newStorageKey = `${shipmentId}/${randomUUID()}`;
     await attachmentBucket.upload(newStorageKey, bytes, { contentType: input.fileType || "application/octet-stream" });
-    // The file goes up first; a request that then can't be stored takes it away again.
-    const created = await requests.create({
-      companyId: actor.companyID,
-      shipmentId,
-      attachmentId,
-      fileName: document.fileName,
-      documentType: document.documentType,
-      newFileName: input.fileName,
-      newFileType: input.fileType,
-      // The size of what was stored, not what the browser said.
-      newFileSize: bytes.length,
-      newStorageKey,
-      reason,
-      requestedById: actor.userID,
-      requestedByName: await nameOf(actor.userID),
+    // The file goes up first; a request that then can't be stored takes it away again. The document is read again in the
+    // shipment's write turn: one deleted, or whose approval was taken back, meanwhile would leave a request nobody can grant.
+    const created = await documentTurn(shipmentId, actor.companyID, actor.userID, async (tx) => {
+      const document = await askable(tx);
+      const row = await requests.create(
+        {
+          companyId: actor.companyID,
+          shipmentId,
+          attachmentId,
+          fileName: document.fileName,
+          documentType: document.documentType,
+          newFileName: input.fileName,
+          newFileType: input.fileType,
+          // The size of what was stored, not what the browser said.
+          newFileSize: bytes.length,
+          newStorageKey,
+          reason,
+          requestedById: actor.userID,
+          requestedByName,
+        },
+        tx,
+      );
+      if (!row) throw APIError.alreadyExists(waiting);
+      return row;
     }).catch(async (err: unknown) => {
-      await discard(newStorageKey, attachmentId);
+      // A refusal stored nothing. After any other failure the request may stand all the same: its file is then left.
+      const held = err instanceof APIError ? false : await requests.holdsFile(newStorageKey, actor.companyID).catch(() => true);
+      if (!held) await discard(newStorageKey, attachmentId);
       throw err;
     });
-    if (!created) {
-      await discard(newStorageKey, attachmentId);
-      throw APIError.alreadyExists(waiting);
-    }
     // The shipment's chat and the managers' notifications are told. The request itself is what
     // counts, and it is on the Approvals tab either way, so a message that can't be posted doesn't undo it.
     try {
@@ -148,15 +164,16 @@ class DocumentChangeRequestService {
    */
   async decide(actor: Actor, id: string, input: { approve: boolean; comment?: string }): Promise<DocumentChangeRequestItem> {
     if (!canManageDocuments(actor.role)) throw APIError.permissionDenied("Only a manager answers these requests");
-    const comment = (input.comment ?? "").trim();
+    const comment = typedComment(input.comment);
     if (comment.length > MAX_TEXT) throw APIError.invalidArgument(`The comment is too long (at most ${MAX_TEXT} characters)`);
     if (!input.approve && comment.length < MIN_REASON) throw APIError.invalidArgument("Say why the request is rejected");
 
     const request = isUuid(id) ? await requests.get(id, actor.companyID) : null;
     if (!request) throw APIError.notFound("Request not found");
     if (request.status !== "pending") throw APIError.failedPrecondition("This request has already been answered");
+    let document = null;
     if (input.approve) {
-      const document = await attachments.getForShipment(request.attachmentId, request.shipmentId, actor.companyID);
+      document = await attachments.getForShipment(request.attachmentId, request.shipmentId, actor.companyID);
       if (document?.customsStatus !== "approved") throw APIError.failedPrecondition(DOCUMENT_CHANGED);
     }
 
@@ -164,20 +181,36 @@ class DocumentChangeRequestService {
     let answered;
     if (input.approve) {
       try {
-        answered = await requests.approveWithSwap(
-          id,
-          actor.companyID,
-          decision,
-          { attachmentId: request.attachmentId, shipmentId: request.shipmentId },
-          {
-            fileName: request.newFileName,
-            fileSize: request.newFileSize,
-            fileType: request.newFileType,
-            storageKey: request.newStorageKey,
-            documentType: request.documentType,
-            uploadedById: request.requestedById,
-          },
-        );
+        const approvedBy = document?.customsReviewedById ? await nameOf(document.customsReviewedById) : "";
+        answered = await documentTurn(request.shipmentId, actor.companyID, actor.userID, async (tx, note) => {
+          // The new file takes the type the document has now: it may have been re-typed, and approved again, since it was
+          // asked about. When it is gone, the swap below says why.
+          const current = await attachments.getForShipment(request.attachmentId, request.shipmentId, actor.companyID, tx);
+          const documentType = current?.documentType ?? request.documentType;
+          const swapped = await requests.approveWithSwap(
+            id,
+            actor.companyID,
+            decision,
+            { attachmentId: request.attachmentId, shipmentId: request.shipmentId },
+            {
+              fileName: request.newFileName,
+              fileSize: request.newFileSize,
+              fileType: request.newFileType,
+              storageKey: request.newStorageKey,
+              documentType,
+              uploadedById: request.requestedById,
+            },
+            tx,
+          );
+          if (swapped && current) {
+            await note(
+              DOCUMENT_REPLACED_FIELD,
+              `${documentName(current)}: ${verdictWords(current, approvedBy)}`,
+              `${documentName({ fileName: request.newFileName, documentType })}, asked by ${request.requestedByName || "a colleague"}: ${request.reason}`,
+            );
+          }
+          return swapped;
+        });
       } catch (err) {
         if (err instanceof DocumentNoLongerApproved) throw APIError.failedPrecondition(DOCUMENT_CHANGED);
         throw err;

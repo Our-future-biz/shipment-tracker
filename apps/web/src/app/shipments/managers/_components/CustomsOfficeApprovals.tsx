@@ -3,6 +3,7 @@
 import { useCustomsOfficeApprovals } from "@/hooks/useCustomsOfficeRequests";
 import { useDocumentChangeApprovals } from "@/hooks/useDocumentChangeRequests";
 import { apiFileUrl } from "@/lib/api";
+import { documentTypeLabel } from "@/lib/documentTypes";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { HINT, LINK } from "@/styles/ui";
 import { ApprovalsCard } from "@/components/cockpit/ApprovalsCard";
@@ -39,7 +40,7 @@ export function CustomsOfficeApprovals() {
         what={(r) => (
           <>
             <div className={HINT}>
-              {r.documentType ? `${r.documentType} · ` : ""}From:{" "}
+              {r.documentType ? `${documentTypeLabel(r.documentType)} · ` : ""}From:{" "}
               {r.status === "pending" ? (
                 <a href={apiFileUrl(r.fileUrl)} target="_blank" rel="noreferrer" className={LINK} onClick={filePreview.previewOnClick({ fileName: r.fileName, contentUrl: r.fileUrl })}>
                   {r.fileName}

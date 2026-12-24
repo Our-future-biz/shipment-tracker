@@ -11,6 +11,7 @@ import { customerToldWords, remeasureSettled, useShipmentAlerts, type RemeasureI
 import { remeasurementHref } from "@/lib/warehouseLinks";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { formatDateTime } from "@/lib/date";
+import { documentTypeLabel } from "@/lib/documentTypes";
 import { BTN_GHOST, BTN_SM, HINT } from "@/styles/ui";
 import { CustomsPill } from "./docsShared";
 import { ShipmentChatDrawer, initials, shipmentChatQuery, toneFor, type ChatMessage } from "../../_components/ChatPanel";
@@ -58,18 +59,20 @@ export function NotificationsTab({ shipment, onOpen }: NotificationsTabProps) {
                   <button
                     type="button"
                     onClick={() => onOpen("documents")}
-                    className="w-full flex items-center gap-4 px-3 py-3 text-left rounded-md hover:bg-slate-50 border-0 bg-transparent cursor-pointer"
+                    className={ALERT_LINK}
                   >
                     <CustomsPill status={item.doc.customsStatus} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[14px] text-slate-900">
+                    <span className={ALERT_TEXT}>
+                      <span className="block break-words text-[14px] text-slate-900">
                         Customs {item.doc.customsStatus} <span className="font-semibold">{item.doc.fileName}</span>
                       </span>
-                      <span className={`block truncate ${HINT}`}>
-                        {[item.doc.documentType, item.doc.customsReviewedByName, formatDateTime(item.doc.customsReviewedAt)].filter(Boolean).join(" · ")}
+                      {/* Why, in customs' own words: wrapped, not cut. */}
+                      {item.doc.customsNote && <span className="block text-[13px] text-slate-700 break-words">{item.doc.customsNote}</span>}
+                      <span className={`block break-words ${HINT}`}>
+                        {[documentTypeLabel(item.doc.documentType), item.doc.customsReviewedByName, formatDateTime(item.doc.customsReviewedAt)].filter(Boolean).join(" · ")}
                       </span>
                     </span>
-                    <span className="shrink-0 flex items-center gap-1.5 text-[13px] font-semibold text-indigo-600">
+                    <span className={OPEN_IN}>
                       Open in Documents <RightOutlined className="text-[10px]" />
                     </span>
                   </button>
@@ -91,9 +94,11 @@ const figures = (f: RemeasureInformed["shipment"]) =>
     `${f.volumeCbm > 0 ? f.volumeCbm.toFixed(3) : "—"} CBM`,
   ].join(" · ");
 
-const ALERT_ROW = "w-full flex items-center gap-4 px-3 py-3 text-left rounded-md";
+// Where the card is narrow (a phone, two cards side by side) the text keeps a readable width and "Open in …" goes under it.
+const ALERT_ROW = "w-full flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-3 text-left rounded-md";
+const ALERT_TEXT = "min-w-0 flex-1 basis-[180px]";
 const ALERT_LINK = `${ALERT_ROW} hover:bg-slate-50 border-0 bg-transparent cursor-pointer`;
-const OPEN_IN = "shrink-0 flex items-center gap-1.5 text-[13px] font-semibold text-indigo-600";
+const OPEN_IN = "ml-auto shrink-0 flex items-center gap-1.5 text-[13px] font-semibold text-indigo-600";
 
 // One Inform Operations whose remeasured figures differ: by how much, from what to what, who told
 // and when. It opens Cargo Details, where the warehouse's remeasured lines (Warehouse's job section)
@@ -118,7 +123,7 @@ function RemeasuredAlert({ informed, toTellId, shipmentId, onOpen }: { informed:
       >
         Remeasured
       </span>
-      <span className="min-w-0 flex-1">
+      <span className={ALERT_TEXT}>
         {/* Wrapped, not cut: the difference is the alert. */}
         <span className={`block text-[14px] ${settled ? "text-slate-500" : "text-slate-900"}`}>
           Warehouse measured <span className="font-semibold">{informed.difference}</span>

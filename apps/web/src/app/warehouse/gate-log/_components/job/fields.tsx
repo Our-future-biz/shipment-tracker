@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Dayjs } from "dayjs";
 import { DatePicker, Input, Select, TimePicker } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import { decimalInputText } from "@/lib/money";
@@ -33,7 +34,7 @@ export function Section({
       <div className={`${CARD_BAR} rounded-t-xl`}>
         {icon && <span className={CARD_ICON}>{icon}</span>}
         <h3 className={CARD_TITLE}>{title}</h3>
-        {extra && <div className={`ml-auto flex items-center gap-2 ${HINT}`}>{extra}</div>}
+        {extra && <div className={`ml-auto flex flex-wrap items-center justify-end gap-2 ${HINT}`}>{extra}</div>}
       </div>
       <div className={bodyClassName || "p-4"}>{children}</div>
     </section>
@@ -41,9 +42,10 @@ export function Section({
 }
 
 export function FieldRow({ label, children, tall, id }: { label: string; children: ReactNode; tall?: boolean; id?: string }) {
+  // On a phone the label stands above its value: beside it, a whole MRN did not fit (CU30-2131).
   return (
-    <div id={id} className={`flex gap-2.5 py-1 text-[13px] border-b border-slate-100 last:border-b-0 ${tall ? "items-start" : "items-center"}`}>
-      <span className={`w-[140px] shrink-0 ${LABEL_TEXT} ${tall ? "pt-1.5" : ""}`}>{label}</span>
+    <div id={id} className={`flex max-sm:flex-col gap-2.5 max-sm:gap-0.5 py-1 text-[13px] border-b border-slate-100 last:border-b-0 ${tall ? "items-start" : "items-center"} max-sm:items-stretch`}>
+      <span className={`sm:w-[140px] shrink-0 ${LABEL_TEXT} ${tall ? "sm:pt-1.5" : ""}`}>{label}</span>
       <div className="flex-1 min-w-0">{children}</div>
     </div>
   );
@@ -79,7 +81,7 @@ export function InlineText({
 }) {
   const [draft, setDraft] = useDraft(value);
   const problem = phone ? czechPhoneProblem(draft) : check ? check(draft) : "";
-  return (
+  const input = (
     <Input
       size="small"
       variant="borderless"
@@ -94,6 +96,14 @@ export function InlineText({
       onPressEnter={(e) => e.currentTarget.blur()}
     />
   );
+  // A phone has no tooltip: why the text is not saved stands under the field.
+  if (!check) return input;
+  return (
+    <>
+      {input}
+      {problem && <span className="block text-[11px] text-red-600">{problem}</span>}
+    </>
+  );
 }
 
 // Gate stamp split in two: the day and the clock time of the same timestamp. Both look
@@ -102,7 +112,38 @@ export { parseStamp };
 
 const pickerClass = `${inlineClass} tabular-nums font-medium [&_input]:!text-[13px]`;
 
-export function InlineDate({ value, onSave, className = "" }: { value: string; onSave: (v: string) => void; className?: string }) {
+/**
+ * A picked day or time as it is saved: shown at once, sent once - Enter hands it over twice, on the key and as the
+ * field is left - and put back to what is stored when the save is answered without it (refused): the picker keeps
+ * a pick of its own otherwise, and an empty field went on showing a refused day.
+ */
+function usePicked(value: string, format: string, onSave: (v: string) => void | Promise<unknown>) {
+  const [draft, setDraft] = useDraft(value);
+  const stored = useRef(value);
+  const sending = useRef<string | null>(null);
+  useEffect(() => {
+    stored.current = value;
+  }, [value]);
+  const shown = parseStamp(draft);
+  const pick = (d: Dayjs | null) => {
+    const v = d ? d.format(format) : "";
+    if (v === (sending.current ?? parseStamp(value)?.format(format) ?? "")) return;
+    sending.current = v;
+    setDraft(d ? d.format("DD.MM.YYYY HH:mm") : "");
+    void Promise.resolve(onSave(v))
+      .catch(() => undefined)
+      .finally(() => {
+        // A later pick is on its way: its own answer settles the field.
+        if (sending.current !== v) return;
+        sending.current = null;
+        setDraft(stored.current);
+      });
+  };
+  return { shown, pick };
+}
+
+export function InlineDate({ value, onSave, className = "" }: { value: string; onSave: (v: string) => void | Promise<unknown>; className?: string }) {
+  const { shown, pick } = usePicked(value, "YYYY-MM-DD", onSave);
   return (
     <DatePicker
       size="small"
@@ -111,14 +152,15 @@ export function InlineDate({ value, onSave, className = "" }: { value: string; o
       allowClear
       placeholder="—"
       suffixIcon={null}
-      value={parseStamp(value)}
+      value={shown}
       className={`${pickerClass} w-[120px] ${className}`}
-      onChange={(d) => onSave(d ? d.format("YYYY-MM-DD") : "")}
+      onChange={pick}
     />
   );
 }
 
-export function InlineTime({ value, onSave, className = "" }: { value: string; onSave: (v: string) => void; className?: string }) {
+export function InlineTime({ value, onSave, className = "" }: { value: string; onSave: (v: string) => void | Promise<unknown>; className?: string }) {
+  const { shown, pick } = usePicked(value, "HH:mm", onSave);
   return (
     <TimePicker
       size="small"
@@ -128,9 +170,9 @@ export function InlineTime({ value, onSave, className = "" }: { value: string; o
       allowClear
       placeholder="—"
       suffixIcon={null}
-      value={parseStamp(value)}
+      value={shown}
       className={`${pickerClass} w-[86px] ${className}`}
-      onChange={(d) => onSave(d ? d.format("HH:mm") : "")}
+      onChange={pick}
     />
   );
 }
@@ -208,7 +250,7 @@ export function InlineSelect<T extends string>({ value, options, onSave, width =
       placeholder="—"
       allowClear={clearable}
       popupMatchSelectWidth={false}
-      style={{ width }}
+      style={{ width, maxWidth: "100%" }}
       className={`${inlineClass} [&_.ant-select-selection-item]:!font-medium`}
       options={all.map((o) => ({ value: o, label: labels ? labels(o) : o }))}
       onChange={(v) => onSave(v ?? "")}
@@ -239,7 +281,7 @@ export function InlineUser({
       value={value}
       placeholder={placeholder}
       popupMatchSelectWidth={false}
-      style={{ width }}
+      style={{ width, maxWidth: "100%" }}
       className={`${inlineClass} [&_.ant-select-selection-item]:!font-medium`}
       onChange={(email) => email !== value && onSave(email)}
     />

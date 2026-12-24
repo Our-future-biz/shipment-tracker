@@ -25,6 +25,8 @@ export function NewCustomerSalesOwner({ picked, onPick, disabled }: NewCustomerS
   const { users, isLoading } = useUsers();
   const { departments, isLoading: departmentsLoading } = useDepartments();
   const loading = isLoading || departmentsLoading;
+  // Shown by name, as on the customer's card; the e-mail where there is none.
+  const options = userIdOptions(salesOwnerChoices(user?.id, isManager, users)).map((o) => ({ ...o, title: o.name?.trim() || o.label }));
   const shown = picked !== undefined ? picked : loading ? undefined : defaultSalesOwner(user, users, departments);
 
   return (
@@ -47,7 +49,8 @@ export function NewCustomerSalesOwner({ picked, onPick, disabled }: NewCustomerS
         placeholder="Nobody"
         filterOption={matchesUserOption}
         value={shown ?? undefined}
-        options={userIdOptions(salesOwnerChoices(user?.id, isManager, users))}
+        options={options}
+        labelRender={({ label, value }) => options.find((o) => o.value === value)?.title ?? label}
         optionRender={(option) => <UserOptionLabel label={option.label} name={option.data.name} />}
         onChange={(userId?: string) => onPick(userId ?? null)}
       />

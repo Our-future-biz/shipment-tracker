@@ -78,6 +78,41 @@ export function searchTokens(text: string): string[] {
 export const foldSql = (text: SQL): SQL =>
   sql`replace(lower(translate(regexp_replace(normalize(${text}, NFD), ${COMBINING_MARKS}, '', 'g'), ${FOLD_FROM}, ${FOLD_TO})), ${FINAL_SIGMA}, ${SIGMA})`;
 
+/**
+ * Whether `text` folded holds `word` (as searchTokens gives it): the same answer as `foldSql(text) LIKE '%word%'`, many
+ * times cheaper on long tables of rows. Folding writes every row anew; a word of ASCII characters is instead looked
+ * for in the text as it is stored, each letter in every way that folds to it, with any accents written after it.
+ */
+export const foldedHolds = (text: SQL, word: string): SQL => {
+  const pattern = storedPattern(word.replace(/\\([\\%_])/g, "$1"));
+  return pattern === undefined ? sql`${foldSql(text)} LIKE ${`%${word}%`}` : sql`${text} ~ ${pattern}`;
+};
+
+// The characters that fold to an ASCII one, by that one. Beyond U+2FFF there is none, and none folds to an ASCII
+// character and something more (textSearch.test.ts goes through all of Unicode).
+let writings: Map<string, string> | undefined;
+export const LAST_WRITING = 0x2fff;
+function writingsOf(ascii: string): string {
+  if (!writings) {
+    writings = new Map();
+    for (let code = 1; code <= LAST_WRITING; code++) {
+      const letter = String.fromCharCode(code);
+      const folded = foldDiacritics(letter);
+      if (/^[\x01-\x7f]$/.test(folded)) writings.set(folded, (writings.get(folded) ?? "") + letter);
+    }
+  }
+  return writings.get(ascii) ?? ascii;
+}
+
+/** The regular expression of a folded ASCII word as it may be stored; undefined for a word with any other character. */
+export function storedPattern(word: string): string | undefined {
+  if (!/^[\x21-\x7e]+$/.test(word)) return undefined;
+  return Array.from(word, (c) => {
+    const written = writingsOf(c);
+    return written.length > 1 ? `[${written}]` : /[0-9]/.test(c) ? c : `\\${c}`;
+  }).join(`${COMBINING_MARKS}*`);
+}
+
 // Postgres takes at most 100 arguments in one function call, and concat_ws spends one of them on
 // its separator. A grid that shows most of its columns searches in more than that, so the columns
 // are joined in groups and the groups joined again.

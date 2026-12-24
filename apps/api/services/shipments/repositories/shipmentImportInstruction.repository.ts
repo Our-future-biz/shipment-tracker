@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
-import { db } from "../db/db";
+import { db, type Tx } from "../db/db";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { shipmentTable } from "../schemas/shipment.schema";
 import { shipmentImportInstructionTable as t, type ShipmentImportInstructionRecord } from "../schemas/shipmentImportInstruction.schema";
@@ -75,24 +75,20 @@ class ShipmentImportInstructionRepository {
 
   /**
    * An answer to a form that still waits; null when somebody answered first. What the customer sent stays
-   * as it is: an approval keeps what was approved beside it.
+   * as it is: an approval keeps what was approved beside it. In `tx` when given.
    */
   async decide(
     id: string,
     decision: { status: "approved" | "rejected"; by: string; reason: string; approvedAnswers?: ImportInstructionAnswers },
     now: Date,
+    tx?: Tx,
   ): Promise<ShipmentImportInstructionRecord | null> {
-    const [row] = await db
+    const [row] = await (tx ?? db)
       .update(t)
       .set({ status: decision.status, decidedBy: decision.by, decidedAt: now, reason: decision.reason, approvedAnswers: decision.approvedAnswers ?? null })
       .where(and(eq(t.id, id), eq(t.status, "submitted")))
       .returning();
     return row ?? null;
-  }
-
-  /** Back to waiting: an approval that could not be carried out. */
-  async reopen(id: string): Promise<void> {
-    await db.update(t).set({ status: "submitted", decidedBy: "", decidedAt: null, reason: "", approvedAnswers: null }).where(and(eq(t.id, id), inArray(t.status, ["approved"])));
   }
 
   /**

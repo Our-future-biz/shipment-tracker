@@ -3,6 +3,7 @@ import log from "encore.dev/log";
 import { customers } from "~encore/clients";
 import { appUrl } from "../../../lib/appUrl";
 import { userEmailOf } from "../../../lib/companyUsers";
+import { businessDay, businessTime } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import type { ImportInstructionAnswers, ImportInstructionState, ImportInstructionWaiting, PublicImportInstructionForm } from "../interfaces/importInstructions";
 import { hashLinkToken, looksLikeLinkToken, newLinkToken } from "../lib/customerLink";
@@ -10,6 +11,8 @@ import { isListedCustomsOffice } from "../lib/customsOffice";
 import { IMPORT_DOCUMENT_TYPE, IMPORT_LINK_DAYS, IMPORT_LINK_INVALID, answersProblem, approvedDutyPaidBy, changedAnswers, fieldsToFill, importInstructionsUrl, mayAskImportInstructions, normalizeAnswers } from "../lib/importInstructions";
 import { importInstructionsPdf } from "../lib/importInstructionsPdf";
 import { DETAILS_REFUSAL, isDetailsManager, isOpenToPerson } from "../lib/shipmentEditRule";
+import { czDay } from "../lib/trackingEvents";
+import type { Tx } from "../db/db";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentImportInstructionRepository as repository } from "../repositories/shipmentImportInstruction.repository";
 import type { ShipmentImportInstructionRecord } from "../schemas/shipmentImportInstruction.schema";
@@ -34,6 +37,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_REASON = 3;
 const invalid = () => APIError.notFound(IMPORT_LINK_INVALID);
 
+/** The moment as the app and the customer's page show it: Prague's day and time. */
+const confirmedText = (at: Date) => `${czDay(businessDay(at))} ${businessTime(at)}`;
 const iso = (at: Date | null) => at?.toISOString() ?? null;
 const addressText = (a: { street: string; postalCode: string; city: string; country: string }) => [a.street, [a.postalCode, a.city].filter(Boolean).join(" "), a.country].filter(Boolean).join(", ");
 
@@ -155,25 +160,31 @@ class ImportInstructionsService {
     const by = await userEmailOf(actor.userID);
     const pdf = await importInstructionsPdf(sent, {
       reference: shipment.jobNumber,
-      confirmedAt: (row.submittedAt ?? now).toISOString().slice(0, 16).replace("T", " "),
+      confirmedAt: confirmedText(row.submittedAt ?? now),
       approvedBy: by,
       changes: changedAnswers(sent, answers),
     });
-    if (!(await repository.decide(row.id, { status: "approved", by, reason: "", approvedAnswers: answers }, now))) throw APIError.failedPrecondition("These Import Instructions no longer wait for an answer");
-    try {
+    // The decision, the fields and the PDF are one: whatever fails, the form waits on and the shipment is as it was.
+    const file = {
+      fileName: `Import Instructions ${shipment.jobNumber}.pdf`,
+      fileType: "application/pdf",
+      contentBase64: Buffer.from(pdf).toString("base64"),
+      documentType: IMPORT_DOCUMENT_TYPE,
+      sourceRef: `import-instructions:${row.id}`,
+    };
+    await attachmentService.addTogether(shipmentId, actor.companyID, file, actor.userID, async (storeRecord) => {
+      let decided = false;
+      const decide = async (tx: Tx) => {
+        if (!(await repository.decide(row.id, { status: "approved", by, reason: "", approvedAnswers: answers }, now, tx))) throw APIError.failedPrecondition("These Import Instructions no longer wait for an answer");
+        await storeRecord(tx);
+        decided = true;
+      };
       // Read again just before the write: a field filled in meanwhile stays as it was filled.
       const fill = fieldsToFill(await this.requireShipment(shipmentId, actor.companyID), answers);
-      if (Object.keys(fill).length) await shipmentService.update(shipmentId, actor.companyID, fill, actor.userID, actor.role);
-      await attachmentService.addFromModule(
-        shipmentId,
-        actor.companyID,
-        { fileName: `Import Instructions ${shipment.jobNumber}.pdf`, fileType: "application/pdf", contentBase64: Buffer.from(pdf).toString("base64"), documentType: IMPORT_DOCUMENT_TYPE, sourceRef: `import-instructions:${row.id}` },
-        actor.userID,
-      );
-    } catch (err) {
-      await repository.reopen(row.id);
-      throw err;
-    }
+      if (Object.keys(fill).length) await shipmentService.update(shipmentId, actor.companyID, fill, actor.userID, actor.role, undefined, undefined, { alongside: decide });
+      // Nothing to write on the shipment.
+      if (!decided) await shipmentRepository.writeTurn(shipmentId, actor.companyID, decide);
+    });
   }
 
   /** Nothing reaches the shipment; a new link can be created. */

@@ -9,6 +9,9 @@ import { INVOICE_KEYS } from "./useInvoiceQueue";
 import { customerShipmentFinancialsKeys } from "./useCustomerShipmentFinancials";
 import { CO_LOADING_KEY } from "./useCoLoadingServices";
 import { api } from "@/lib/api";
+import { saveProblem } from "@/lib/changedMeanwhile";
+import { namesCustomsOffice } from "@/lib/customsOffices";
+import { dropFromPlaces } from "@/lib/listPlace";
 import { atdEditWarning } from "@/app/shipments/[jobNumber]/tabs/tracking/milestoneFollowUp";
 import { COLUMNS, COLUMN_MAP, getComputedValue, COMPUTED_COLUMNS, dateTimeUpdate, joinDateTime } from "@/lib/columnConfig";
 import type { interfaces, controllers } from "@/lib/api/client";
@@ -110,6 +113,20 @@ export interface ShipmentQueryParams {
 // Fields that trigger automation when changed
 const AUTOMATION_FIELDS = new Set(["department", "status", "holidayCover"]);
 
+// The fields customs works with, on whichever screen: a save of one goes with the value the user saw, so
+// the server refuses to write over what a colleague saved meanwhile (a release, an MRN).
+const CUSTOMS_FIELDS = new Set(["customsStatus", "customsProcedure", "customsOffice", "mrn", "csRecvInvoice", "csRecvPacking", "cargoOrigin"]);
+
+/**
+ * The values a field's save is held to (`expected`), or none for a field that is not customs'. `saw`: the
+ * value the user saw. Leaving T1 clears the Customs Office on the server: that is held to the one shown.
+ */
+export function heldTo(fieldKey: string, value: string, saw: string, shipment?: ShipmentItem): Record<string, string> | undefined {
+  if (!CUSTOMS_FIELDS.has(fieldKey)) return undefined;
+  const dropsOffice = fieldKey === "customsProcedure" && !!shipment && !namesCustomsOffice(value);
+  return { [fieldKey]: saw, ...(dropsOffice ? { customsOffice: shipment.customsOffice ?? "" } : {}) };
+}
+
 /** Mutation key of every shipment write, so a reader can wait for writes of shipments only. */
 export const SHIPMENT_WRITE_KEY = ["shipment-write"] as const;
 
@@ -199,6 +216,8 @@ export function invalidateAfterShipmentUpdate(queryClient: QueryClient, data: co
   queryClient.invalidateQueries({ queryKey: INVOICE_KEYS.queueAll });
   // A sales quote remembers the shipment that carries its number.
   if (data.salesNumber !== undefined) invalidateQuoteLists(queryClient);
+  // Only an import has Import Instructions (hooks/useImportInstructions).
+  if (data.tradeDirection !== undefined) queryClient.invalidateQueries({ queryKey: ["import-instructions"] });
   // A master job shows its houses' container numbers (a Full Load its containers too).
   if (data.containers !== undefined) queryClient.invalidateQueries({ queryKey: ["master-jobs"] });
   // A Co-Loading box counts its shipments' cargo and leaves a cancelled one out.
@@ -320,7 +339,8 @@ export const useShipmentMutations = () => {
   // queue and the Co-Loading box it was in.
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.shipments.shipmentDelete(id),
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
+      dropFromPlaces(id);
       invalidateCustomerViews();
       invalidateDerivedViews();
       invalidateQuoteViews();
@@ -345,9 +365,10 @@ export const useShipmentMutations = () => {
   // Update a single field (handles API field vs extra field routing). `loaded` is the shipment as
   // the caller shows it; without it the shipment is looked up in whatever shipments are cached
   // (the list on screen, a shipment page), so an edit of any shown row knows its old value.
-  // `links` go with the value: the id of the record it names (a picked contact's id).
+  // `links` go with the value: the id of the record it names (a picked contact's id). `saw`: the value the
+  // edit was opened on, when the shipment may have been read again since; else the shipment's.
   const updateField = useCallback(
-    (shipmentId: string, fieldKey: string, value: string, loaded?: ShipmentItem, links?: controllers.ShipmentUpdateRequest) => {
+    (shipmentId: string, fieldKey: string, value: string, loaded?: ShipmentItem, links?: controllers.ShipmentUpdateRequest, saw?: string) => {
       const col = COLUMN_MAP.get(fieldKey);
       if (!col) return;
 
@@ -357,7 +378,8 @@ export const useShipmentMutations = () => {
 
       if (!col.apiField) return;
 
-      const edit = { ...dateTimeUpdate(col, value), ...links } as controllers.ShipmentUpdateRequest;
+      const expected = shipment || saw !== undefined ? heldTo(fieldKey, value, saw ?? oldValue, shipment) : undefined;
+      const edit = { ...dateTimeUpdate(col, value), ...links, ...(expected ? { expected } : {}) } as controllers.ShipmentUpdateRequest;
       // An ATD typed in its column is checked as Record an event checks it, once saved (mock council S7-4).
       const atdCheck = value !== oldValue ? atdEditWarning(fieldKey, value, shipment) : "";
       // The automations of a watched field run on a change that was saved, never on one refused.
@@ -374,7 +396,7 @@ export const useShipmentMutations = () => {
       // second edit made before the first was saved would lose the first one's answer.
       updateMutation.mutateAsync({ id: shipmentId, data: edit }).then(saved, (err) => {
         // The edit is rolled back on failure; say why (e.g. a customs status the paperwork does not allow yet).
-        message.error(err instanceof Error && err.message ? err.message : `Could not save ${col.title}`);
+        message.error(saveProblem(err, col.title, value, { customsOffice: "Customs Office" }));
       });
     },
     [updateMutation, queryClient, message],
@@ -451,6 +473,8 @@ export const useShipments = (params: ShipmentQueryParams = {}) => {
     // The last request failed; rows read earlier may still be listed.
     isError: query.isError,
     error: query.error,
+    /** The search could not look among the customs invoices' numbers just now: a list says so. */
+    customsInvoicesNotRead: !!search && !query.isError && !!query.data?.customsInvoicesNotRead,
     refetch: query.refetch,
     ...mutations,
   };

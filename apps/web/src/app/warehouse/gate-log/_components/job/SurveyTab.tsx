@@ -210,7 +210,7 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
           </Button>
           <Segmented
             size="small"
-            className="ml-auto"
+            className="ml-auto max-w-full [&_.ant-segmented-group]:flex-wrap"
             aria-label="Survey pass"
             value={phase}
             options={PHASE_OPTIONS}

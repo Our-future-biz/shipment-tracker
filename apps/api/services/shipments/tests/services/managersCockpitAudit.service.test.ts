@@ -183,10 +183,13 @@ describe("the audit line, kept in memory", () => {
     history.changesSince.mockResolvedValue([change("deletedAt", null, "x"), change("deletedAt", null, "y", { shipmentId: "id-2" })]);
     expect(await managersAuditLine(COMPANY, later(1), USERS)).toEqual(first);
     expect(await managersAuditLine(COMPANY, later(4.99), USERS)).toEqual(first);
+    // It says when it was read, not when it was asked for.
+    expect(first.audit!.asOf).toBe(NOW.toISOString());
     expect(sent()).toBe(6);
     const fresh = await managersAuditLine(COMPANY, later(5), USERS);
     expect(sent()).toBe(12);
     expect(countsOf(fresh.audit).deleted).toBe(2);
+    expect(fresh.audit!.asOf).toBe(later(5).toISOString());
     // The window of the new read ends at its own moment.
     expect(history.changesSince).toHaveBeenLastCalledWith(COMPANY, new Date(SINCE.getTime() + 5 * MINUTE), historyAsk(), AUDIT_READ_LIMIT + 1);
   });
@@ -288,12 +291,12 @@ describe("the rows behind a count", () => {
     expect(history.changesSince).not.toHaveBeenCalled();
 
     attachments.ownApprovalsSince.mockResolvedValue([{ shipmentId: "id-1", jobNumber: "CZ00000001", fileName: "invoice.pdf", documentType: "Invoice", reviewedById: "u-boss", reviewedAt: at("2026-11-16") }]);
-    expect((await managersAuditRows(COMPANY, "own_document_approval", NOW, USERS)).rows.map((r) => [r.who, r.what])).toEqual([["boss@firma.cz", "Approved for customs their own upload · Invoice · invoice.pdf"]]);
+    expect((await managersAuditRows(COMPANY, "own_document_approval", NOW, USERS)).rows.map((r) => [r.who, r.what])).toEqual([["boss@firma.cz", "Approved for customs their own upload · Commercial Invoice · invoice.pdf"]]);
 
     documentRequests.decidedSince.mockResolvedValue([documentRequest("rejected", { comment: "Keep the approved one", decidedAt: at("2026-11-17") })]);
     officeRequests.decidedSince.mockResolvedValue([officeRequest("approved")]);
     expect((await managersAuditRows(COMPANY, "requests_decided", NOW, USERS)).rows.map((r) => [r.who, r.what])).toEqual([
-      ["Boss", "Change of an approved document (Invoice) · rejected: Keep the approved one"],
+      ["Boss", "Change of an approved document (Commercial Invoice) · rejected: Keep the approved one"],
       ["Boss", "Customs Office CZ510201 → CZ510202 · approved"],
     ]);
     expect(releaseRequests.decidedSince).not.toHaveBeenCalled();

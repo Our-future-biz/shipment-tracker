@@ -34,6 +34,8 @@ const line = (...parts: (string | null | undefined | false)[]) => parts.filter(B
 interface Found<T> {
   items: T[];
   total: number;
+  /** The shipments could not be looked for by their customs invoice's number. */
+  customsInvoicesNotRead?: boolean;
 }
 
 // What each kind is called, how it is fetched and how one of it reads as a row.
@@ -208,19 +210,26 @@ function useSourceGroup<T>(source: Source<T>, q: string, limit: number, allowed 
     queryKey: ["global-search", source.kind, q, limit],
     queryFn: () => source.fetch(q, limit),
     enabled,
-    staleTime: 30_000,
+    // An answer that could not search everything is asked again the next time, not kept for the half minute.
+    staleTime: ({ state }) => (state.data?.customsInvoicesNotRead ? 0 : 30_000),
+    // Nor does the same text typed again ask anew, so while the text stands it is asked by itself until it is whole.
+    refetchInterval: ({ state }) => (state.status === "error" || state.data?.customsInvoicesNotRead ? 5_000 : false),
     // Keep the last answer while the next text is asked, so the list doesn't blink empty.
     placeholderData: (prev) => prev,
   });
-  const data = enabled ? query.data : undefined;
+  // Asked again after a failure: it stays "Not searched" until an answer comes, and doesn't blink as loading each time.
+  const failed = query.isError || (query.errorUpdateCount > 0 && (query.isPending || query.isPlaceholderData));
+  // Then the answer for the text before is not shown as this one's.
+  const data = enabled && !(failed && query.isPlaceholderData) ? query.data : undefined;
   return {
     kind: source.kind,
     label: source.label,
     hits: (data?.items ?? []).map(source.hit),
     total: data?.total ?? 0,
     // Still asking: nothing yet, or only the answer for the text before.
-    isLoading: enabled && (query.isPending || (query.isFetching && query.isPlaceholderData)),
-    isError: enabled && query.isError,
+    isLoading: enabled && !failed && (query.isPending || (query.isFetching && query.isPlaceholderData)),
+    isError: enabled && failed,
+    notRead: data?.customsInvoicesNotRead ? "Customs invoice numbers" : undefined,
     allHref: enabled && source.allHref ? source.allHref(q) : undefined,
   };
 }

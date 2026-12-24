@@ -9,6 +9,7 @@ import type {
 import type { HouseCtx } from "./houses";
 import { containerKind, LEGACY_LINK, tallyReceives } from "./containerRules";
 import { CUSTOMS_CLEARED } from "./customs";
+import { arrivalMrnReused, cleanMrn, mrnCopiedFromShipment, validMrn } from "./overrideCustoms";
 import { positionLifecycle } from "./lifecycle";
 import { exportReceiptOf, receiptOf } from "./positionReceipt";
 import { isDomestic, releasePlate } from "./direction";
@@ -91,6 +92,26 @@ const lineState = (l: StockLineRecord | null): LineState =>
 // (no colli, no tally count) is still open and must be discharged when the position leaves.
 const entryState = (e: BondedEntryRecord | null): EntryState =>
   !e ? "none" : e.voidedReason ? "voided" : e.dischargedAt ? "discharged" : "open";
+
+/**
+ * The entry is still open, as a reader sees it: an automatic one until it is discharged or voided (its colli may be
+ * 0 - a position made blank); a hand-made one while colli are left under customs, or, written with no colli at all,
+ * until its discharge is filled in (CU30-2119 / 2101: both read "Discharged" from the first moment). The SQL twin
+ * is bondedOpenSql (repositories/warehouseStock.repository).
+ */
+export const bondedOpen = (e: { source?: string | null; voidedReason?: string | null; dischargedAt?: Date | null; balance: number; pieces: number; discharge?: string | null }): boolean =>
+  !e.voidedReason && !e.dischargedAt && (e.source === "auto" || e.balance > 0 || (e.pieces === 0 && !(e.discharge ?? "").trim()));
+
+/** The position's MRN as the register holds it: an MRN clean; an older record's text as it was typed, in capitals. */
+const registerMrn = (mrn: string): string => (validMrn(mrn) ? cleanMrn(mrn) : cleanMrn(mrn) && mrn.trim().toUpperCase());
+
+/**
+ * The MRN of the document the goods left under, as a customs document of the discharge: the declaration that cleared
+ * them, or a transit's own number typed at the gate - never an uncleared copy from the shipment, nor the number they
+ * arrived under (overrideCustoms). "" when there is none.
+ */
+export const departureDocument = (m: Pick<StockSyncMovement, "visit" | "customsMode" | "customsStatus" | "mrn" | "departureMrn" | "departureMrnBy">): string =>
+  validMrn(m.departureMrn) && !arrivalMrnReused(m) && (m.customsStatus === CUSTOMS_CLEARED || !mrnCopiedFromShipment(m.departureMrnBy)) ? cleanMrn(m.departureMrn) : "";
 
 const PROCEDURE: Record<Exclude<CustomsRegime, "">, string> = {
   "Temporary storage": "Temporary storage (UCC art. 147–149)",
@@ -296,6 +317,7 @@ export function planStockSync(s: StockSyncState, opts: StockSyncOptions): StockS
   let eAfter: EntryState = eBefore;
   let entryPlan: StockSyncPlan["entry"] = null;
   const deadline = customsDeadline(regime, receiptDay);
+  const positionMrn = registerMrn(m.mrn);
   if (inStock && !left && regime) {
     eAfter = "open";
     const follow: Partial<NewBondedEntryRecord> = {
@@ -312,12 +334,13 @@ export function planStockSync(s: StockSyncState, opts: StockSyncOptions): StockS
     };
     if (!entry) {
       if (s.manualEntry) eAfter = "none";
-      else entryPlan = { insert: { ...follow, companyId: m.companyId, movementId: m.id, source: "auto", mrn: m.mrn.trim().toUpperCase(), balance: pieces } };
+      else entryPlan = { insert: { ...follow, companyId: m.companyId, movementId: m.id, source: "auto", mrn: positionMrn, balance: pieces } };
     } else {
       entryPlan = {
         update: {
           ...follow,
-          ...(!entry.mrn && m.mrn.trim() ? { mrn: m.mrn.trim().toUpperCase() } : {}),
+          // The position's MRN counts: a corrected one replaces the number written before (CU30-2105); none there keeps the entry's.
+          ...(positionMrn && positionMrn !== entry.mrn ? { mrn: positionMrn } : {}),
           ...(eBefore !== "open" ? { balance: pieces, dischargedAt: null, dischargeRef: "", discharge: "", voidedReason: "" } : { balance: pieces }),
         },
       };
@@ -329,7 +352,8 @@ export function planStockSync(s: StockSyncState, opts: StockSyncOptions): StockS
     } else {
       eAfter = "discharged";
       const at = left ? new Date(left) : now;
-      const docs = [entry.mrn || m.mrn.trim().toUpperCase(), m.customsDocs.trim()].filter(Boolean).join(" · ");
+      // The document they left under counts too: an export T1 with its onward MRN read as left with none (N10).
+      const docs = [...new Set([positionMrn || entry.mrn, departureDocument(m), m.customsDocs.trim()])].filter(Boolean).join(" · ");
       const how = left
         ? leftReason
         : m.customsStatus === CUSTOMS_CLEARED
@@ -338,7 +362,7 @@ export function planStockSync(s: StockSyncState, opts: StockSyncOptions): StockS
       // The reference is the customs document only (MRN, customs docs): empty when there is none,
       // so it can be filled in afterwards; how the goods left stays in the discharge text.
       const dischargeRef = docs.slice(0, 500);
-      entryPlan = { update: { balance: 0, dischargedAt: at, dischargeRef, discharge: `${pragueDate(at)} · ${[docs, how].filter(Boolean).join(" · ")}`.slice(0, 500) } };
+      entryPlan = { update: { ...(positionMrn && positionMrn !== entry.mrn ? { mrn: positionMrn } : {}), balance: 0, dischargedAt: at, dischargeRef, discharge: `${pragueDate(at)} · ${[docs, how].filter(Boolean).join(" · ")}`.slice(0, 500) } };
     }
   }
 

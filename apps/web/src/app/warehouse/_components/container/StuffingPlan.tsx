@@ -10,6 +10,7 @@ import { useToast } from "@/lib/toast";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
 import { dropHouse, HOUSE_MATCH_LABEL, houseMatch, housePapers, matchedFirst, moveHouse, overFill, planCandidates, planTotals } from "@/app/warehouse/_lib/containerPlan";
+import { issueSentence } from "@/app/warehouse/_lib/containerSeam";
 import { stageLabel, stageTone } from "@/app/warehouse/_lib/lifecycle";
 import { Badge, errorMessage, nf } from "@/app/warehouse/gate-log/_lib/gate";
 import { btnPrimary } from "@/app/warehouse/gate-log/_components/job/fields";
@@ -136,6 +137,12 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
                         {h.positionRef || h.gateRef}
                       </Link>
                       <DangerousMark house={h} className="ml-1.5" />
+                      {/* Said while the house can still be left out (CU30-2274): it goes in as before, the gate-out asks for it. */}
+                      {(h.customsIssues ?? []).map((issue) => (
+                        <div key={issue} className="max-w-[260px] text-[11px] font-semibold text-amber-700">
+                          {issueSentence(issue)}
+                        </div>
+                      ))}
                       {h.addedBy === "migration" && <div className="text-[10px] text-slate-400">from the old register</div>}
                     </td>
                     <td className={TD}>{h.customer || <span className={EMPTY}>—</span>}</td>

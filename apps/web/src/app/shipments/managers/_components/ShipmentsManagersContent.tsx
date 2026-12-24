@@ -131,7 +131,7 @@ const cardColumns = (signal: SignalFamily | null, menu: RowMenuOf): ColumnsType<
         {jobLink(r)}
         <span className="flex flex-wrap items-center gap-1.5 max-w-full">
           {modeChip(r)}
-          {isMasterJob(r) ? masterJobChip : r.status && <StatusBadge status={r.status} className="max-w-full truncate" />}
+          {isMasterJob(r) ? masterJobChip : r.status && <StatusBadge status={r.status} className="max-w-full !whitespace-normal" />}
         </span>
       </div>
     ),
@@ -142,7 +142,7 @@ const cardColumns = (signal: SignalFamily | null, menu: RowMenuOf): ColumnsType<
     render: (_: unknown, r) => (
       <div className="flex flex-col gap-1 min-w-0">
         {tagList(r, signal, CARD_TAG_LIMIT)}
-        <div className="text-[12px] text-slate-500 truncate">
+        <div className="text-[12px] text-slate-500 whitespace-normal break-words">
           {r.customer && `${r.customer} · `}
           {/* The row's tag already says "Nobody in Handled By". */}
           <PersonText value={r.handledBy} />

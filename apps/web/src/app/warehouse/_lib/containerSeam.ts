@@ -93,3 +93,16 @@ export const sealNoticeWords = (notice: string, hand: boolean): string => (hand 
 
 /** "1,062 kg" */
 export const kgWords = (kg: number | null | undefined) => (kg === null || kg === undefined ? "—" : `${kg.toLocaleString("en-GB", { maximumFractionDigits: 1 })} kg`);
+
+/** A house's customs issue as a line of its own ("not cleared for export (…)" -> "Not cleared …"). */
+export const issueSentence = (issue: string): string => issue.charAt(0).toUpperCase() + issue.slice(1);
+
+/** The server's refusal of a close or a gate-out asks a manager for the reason (api services/containerSeam gateOutRefusal, closeRefusal). */
+export const asksForReason = (refusal: string): boolean => /give the reason/i.test(refusal);
+
+/**
+ * What the close / gate-out dialog shows a manager who gives the reason, sent with it: the last refusal that asks for
+ * the reason, as it names every issue the server found, else the page's own list (a lost connection names none). An issue
+ * found since is refused once more (server's allSeen).
+ */
+export const issuesShown = (issues: readonly string[], refused: string): string[] => (asksForReason(refused) ? [refused] : [...issues]);

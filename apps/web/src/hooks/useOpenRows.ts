@@ -65,7 +65,8 @@ export function useOpenRows(table: string) {
       }, 0);
     },
     onRowKeyDown: (idx: number) => (e: React.KeyboardEvent) => {
-      if (e.key !== "Enter") return;
+      // An Enter that picked a value in an open list (or opened one) is the picker's: the row stays open.
+      if (e.key !== "Enter" || e.defaultPrevented) return;
       // Blurring the field fires its own onBlur, which saves it.
       (e.target as HTMLElement).blur?.();
       close(idx);

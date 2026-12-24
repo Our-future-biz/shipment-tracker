@@ -113,6 +113,17 @@ describe("movements and bonded register", () => {
     await expect(svc.deleteBonded(entry.id, c, user, "user")).rejects.toMatchObject({ code: "permission_denied" });
     expect(await svc.updateBonded(entry.id, c, { balance: 0, discharge: "2026-08-20 · 40 00 release" }, user, "manager")).toMatchObject({ status: "Discharged" });
     await expect(svc.createBonded(c, { mrn: " " })).rejects.toThrow(/required/);
+    // Mock test CU30-2107: an MRN's format is asked, as on the position; the entry's other fields still save.
+    await expect(svc.createBonded(c, { mrn: "26CZ5100001234A7", entryDate: "2026-08-13", pieces: 3 })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(svc.updateBonded(entry.id, c, { mrn: "nonsense" }, user, "manager")).rejects.toMatchObject({ code: "invalid_argument" });
+    // An entry stored before the check opens and saves with the number it has.
+    await db.execute(sql`UPDATE warehouse_bonded_entry SET mrn = '26CZ5100001234A7' WHERE id = ${entry.id}`);
+    expect(await svc.updateBonded(entry.id, c, { mrn: "26CZ5100001234A7", consignee: "ACME" }, user, "manager")).toMatchObject({ mrn: "26CZ5100001234A7", consignee: "ACME" });
+    // CU30-2101: written with no colli, it is in stock until its discharge is filled in - in the open list too.
+    const none = await svc.createBonded(c, { mrn: "26CZ510000005555A1", entryDate: "2026-08-13", pieces: 0 });
+    expect(none).toMatchObject({ balance: 0, status: "In stock" });
+    expect((await svc.listBonded(c)).find((b) => b.id === none.id)).toMatchObject({ status: "In stock" });
+    expect(await svc.updateBonded(none.id, c, { discharge: "2026-08-20 · 40 00 release" }, user, "manager")).toMatchObject({ status: "Discharged" });
   });
 });
 

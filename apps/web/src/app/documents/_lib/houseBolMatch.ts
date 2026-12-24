@@ -1,4 +1,4 @@
-import type { ExtractedField } from "./extraction";
+import { conflictsWithFile, type ExtractedField } from "./extraction";
 
 // Documents → Shipments, "Create new shipment": before a reading creates a job, the server is asked whether a
 // live shipment has the House B/L read already. When one has, the user is shown that shipment and approves it
@@ -34,7 +34,7 @@ export function asksHouseBol(houseBol: string, newJobChosenFor: string): boolean
 export function besideShipment(fields: readonly ExtractedField[], existingFor: (label: string) => string, ownBl = false): ExtractedField[] {
   return fields.map((f) => {
     const existingValue = existingFor(f.column);
-    const hasConflict = existingValue !== "" && existingValue !== f.extractedValue;
+    const hasConflict = conflictsWithFile(f.column, f.extractedValue, existingValue);
     const keepsTick = ownBl && isBlFigure(f.column);
     return { ...f, existingValue, hasConflict, approved: hasConflict && !keepsTick ? false : f.approved };
   });
@@ -116,7 +116,7 @@ export function afterHouseBolEdit(before: readonly ExtractedField[], after: Extr
   if (!sameHouseBol(targetHouseBol, houseBolOf(before)) || sameHouseBol(targetHouseBol, houseBolOf(after))) return after;
   return after.map((f) => {
     if (!isBlFigure(f.column)) return f;
-    const hasConflict = f.existingValue !== "" && f.existingValue !== f.extractedValue;
+    const hasConflict = conflictsWithFile(f.column, f.extractedValue, f.existingValue);
     return { ...f, hasConflict, approved: hasConflict ? false : f.approved };
   });
 }

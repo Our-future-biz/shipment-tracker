@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo } from "react";
+import { useAnswersArrived } from "@/hooks/useAnswersArrived";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { bellRead } from "@/lib/bellRead";
 import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api/client";
 import { fileToBase64 } from "@/lib/files";
-import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
+import { ALL_ATTACHMENTS_KEY, shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
 
 export type DocumentChangeRequestItem = interfaces.DocumentChangeRequestItem;
 
@@ -21,13 +22,20 @@ const keys = {
   shipment: (shipmentId: string) => ["document-change-requests", shipmentId] as const,
 };
 
+/** One shipment's requests, newest first. */
+export const documentRequestsQuery = (shipmentId: string) => ({
+  queryKey: keys.shipment(shipmentId),
+  queryFn: async () => (await api.shipments.documentChangeRequestsOfShipment(shipmentId)).requests,
+});
+
 /** The Customs module's documents: each one's newest request, and asking for a change. */
 export const useDocumentChangeRequests = (shipmentId: string, enabled: boolean) => {
   const queryClient = useQueryClient();
   const query = useQuery({
-    queryKey: keys.shipment(shipmentId),
-    queryFn: async () => (await api.shipments.documentChangeRequestsOfShipment(shipmentId)).requests,
+    ...documentRequestsQuery(shipmentId),
     enabled: enabled && !!shipmentId,
+    // As the documents themselves (useShipmentAttachments).
+    refetchOnMount: "always",
   });
   const newestOf = useMemo(() => {
     const map = new Map<string, DocumentChangeRequestItem>();
@@ -56,7 +64,10 @@ export const useDocumentChangeApprovals = () => {
   const query = useQuery({
     queryKey: keys.list,
     queryFn: async () => (await api.shipments.documentChangeRequestList()).requests,
-    refetchInterval: 60_000,
+    // A colleague may answer or ask any moment: read as the tab opens and is come back to, and while it is open.
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    refetchInterval: 20_000,
   });
   const decide = useMutation({
     mutationFn: ({ id, approve, comment }: { id: string; shipmentId: string; approve: boolean; comment: string }) =>
@@ -87,9 +98,14 @@ export const useDocumentChangeAnswers = () => {
     queryKey: keys.answers,
     queryFn: async () => (await bellRead("documentChangeAnswers", () => api.shipments.documentChangeRequestAnswers())).answers,
   });
+  // The page the asker has open shows the request, the document and its status as they are after the answer.
+  const refreshPages = useAnswersArrived(query.data, [keys.list, ALL_ATTACHMENTS_KEY, ["shipments"]]);
   const seen = useMutation({
     mutationFn: (id: string) => api.shipments.documentChangeRequestSeen(id),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.answers }),
+    onSettled: () => {
+      refreshPages();
+      return queryClient.invalidateQueries({ queryKey: keys.answers });
+    },
   });
   return { answers: query.data ?? [], hasLoaded: query.data !== undefined, seen };
 };

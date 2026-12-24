@@ -40,7 +40,7 @@ import { serverStampOffer, serverStampWaits } from "../_lib/serverStamp";
 import { CountStepper, Chip, FloorCard, NeedsConnection, bigDanger, bigDefault, bigDefaultLink, bigPrimary, bigPrimaryLink } from "./floorUi";
 import { DangerousMark } from "@/app/warehouse/_components/container/DangerousMark";
 import { CustomsUnloadModal, SealPlateModal } from "@/app/warehouse/_components/container/ContainerSeam";
-import { sealNoticeWords, sealShown } from "@/app/warehouse/_lib/containerSeam";
+import { issueSentence, sealNoticeWords, sealShown } from "@/app/warehouse/_lib/containerSeam";
 
 // A container on the phone (scan its number): an import container's stripping tally — tick each
 // house off as it comes out (pieces counted, condition, location), or mark it short / not arrived
@@ -65,6 +65,8 @@ export function FloorContainer({ id }: { id: string }) {
   const [confirm, setConfirm] = useState<"gateIn" | "strippingStart" | null>(null);
   // The close or the gate-out being stamped on the phone (a warehouse hand's only way to stamp them).
   const [sealing, setSealing] = useState<"close" | "gateOut" | null>(null);
+  // Why the server refused it: shown in its dialog, with the manager's reason field.
+  const [refused, setRefused] = useState("");
   const { user } = useAuth();
   const hand = isWarehouseHand(user);
   // A second tap while the first stamp is on its way would send a second write.
@@ -92,7 +94,7 @@ export function FloorContainer({ id }: { id: string }) {
   };
 
   // The close and the gate-out: sent now or not at all, as on the container page.
-  const stampNow = async (k: "close" | "gateOut", extra: { seal?: string; plate?: string; overrideReason?: string }) => {
+  const stampNow = async (k: "close" | "gateOut", extra: { seal?: string; plate?: string; overrideReason?: string; issuesSeen?: string[] }) => {
     try {
       const res = await containerApi.stamp.mutateAsync({ kind: k, ...extra });
       if (res.outcome === "done") toast.success(`${CONTAINER_STAMP_LABEL[k]} stamped`);
@@ -100,9 +102,13 @@ export function FloorContainer({ id }: { id: string }) {
       // The seal could not go back to the master job at the close: the server's sentence, and what to do is the office's.
       if (res.outcome === "done" && res.notice) toast.warning(sealNoticeWords(res.notice, hand));
       setSealing(null);
+      setRefused("");
     } catch (e) {
-      if (!q.noteNetworkError(e)) toast.error(errorMessage(e, `Failed to stamp ${CONTAINER_STAMP_LABEL[k]}`));
-      else toast.warning(`${CONTAINER_STAMP_LABEL[k]} needs a connection — not stamped. Try again when back online.`);
+      if (!q.noteNetworkError(e)) {
+        const said = errorMessage(e, `Failed to stamp ${CONTAINER_STAMP_LABEL[k]}`);
+        setRefused(said);
+        toast.error(said);
+      } else toast.warning(`${CONTAINER_STAMP_LABEL[k]} needs a connection — not stamped. Try again when back online.`);
     }
   };
 
@@ -224,7 +230,7 @@ export function FloorContainer({ id }: { id: string }) {
       )}
 
       {sealing && (
-        <SealPlateModal c={c} kind={sealing} manager={isManager(user)} saving={containerApi.stamp.isPending} onClose={() => setSealing(null)} onSubmit={(v) => void stampNow(sealing, v)} />
+        <SealPlateModal c={c} kind={sealing} manager={isManager(user)} saving={containerApi.stamp.isPending} refused={refused} onClose={() => { setSealing(null); setRefused(""); }} onSubmit={(v) => void stampNow(sealing, v)} />
       )}
 
       {confirm && (
@@ -449,6 +455,11 @@ function StuffList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                 <span className="block truncate text-[13px] text-slate-500">
                   {h.customer || "—"} · {nf(h.pieces)} colli · {nf(h.weightKg)} kg
                 </span>
+                {(h.customsIssues ?? []).map((issue) => (
+                  <span key={issue} className="block text-[13px] font-semibold text-amber-700">
+                    {issueSentence(issue)}
+                  </span>
+                ))}
                 {h.stuffedAt && <span className="block text-[13px] text-slate-500">{pending ? "Waiting to send" : `Stuffed ${by(h.stuffedAt, h.stuffedBy)}`}</span>}
               </span>
               <button

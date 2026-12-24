@@ -90,7 +90,7 @@ const cardColumns = (signal: SignalFamily | null): ColumnsType<OpsMoneyRow> => [
         {jobLink(r)}
         <span className="flex flex-wrap items-center gap-1.5 max-w-full">
           {modeChip(r)}
-          {statusChip(r, "max-w-full truncate")}
+          {statusChip(r, "max-w-full !whitespace-normal")}
         </span>
       </div>
     ),
@@ -101,7 +101,7 @@ const cardColumns = (signal: SignalFamily | null): ColumnsType<OpsMoneyRow> => [
     render: (_: unknown, r) => (
       <div className="flex flex-col gap-1 min-w-0">
         {tagList(r, signal, CARD_TAG_LIMIT)}
-        <div className="text-[12px] text-slate-500 truncate">
+        <div className="text-[12px] text-slate-500 whitespace-normal break-words">
           {r.customer && `${r.customer} · `}
           {handledBy(r)}
         </div>

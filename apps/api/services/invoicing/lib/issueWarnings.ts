@@ -43,9 +43,10 @@ export interface DutyLineFacts {
 }
 
 // A duty or import VAT line: the duty-advancement charge, or a text naming the duty ("duty", "duties", Czech "clo",
-// "cla") or the import VAT ("import VAT", "DPH z dovozu"). Not a bare "VAT" or "DPH": every invoice line's VAT is
-// named so, and a freight line "incl. VAT" is no duty (system-21 mock council review).
-const DUTY_TEXT = /\b(duty|duties|clo|cla|import\s+vat|dph\s+z\s+dovozu)\b/i;
+// "cla", "celní poplatek") or the import VAT ("import VAT", "DPH z dovozu", "DPH při dovozu"), with or without the
+// Czech accents. Not a bare "VAT" or "DPH": every invoice line's VAT is named so, and a freight line "incl. VAT" is no
+// duty (system-21 mock council review). Nor "duty-free" (a duty-free storage).
+const DUTY_TEXT = /\b(duty(?![-\s]?free\b)|duties|clo|cla|import\s+vat|dph\s+(z|p[rř]i)\s+dovozu|celn[ií]\s+poplat(ek|ky))\b/i;
 const isDutyLine = (l: DutyLineFacts) => l.category === "duty_advancement" || DUTY_TEXT.test(l.description);
 
 /**

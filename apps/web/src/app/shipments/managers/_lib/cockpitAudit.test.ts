@@ -58,6 +58,8 @@ describe("Shipments → Managers: what the audit line calls its figures", () => 
 
   it("labels the line with the days the server counted", () => {
     expect(auditLineLabel({ days: 7 })).toBe("Audit · last 7 days");
+    // Read at its own time, on Prague's clock: the server keeps the line for some minutes.
+    expect(auditLineLabel({ days: 7, asOf: "2026-11-19T13:05:00.000Z" })).toBe("Audit · last 7 days · as of 14:05");
   });
 });
 
@@ -174,6 +176,10 @@ describe("Shipments → Managers: the audit rows' keys", () => {
   it("keeps the rows as they are, in the server's order", () => {
     const rows = [row(), row({ shipmentId: "s2", jobNumber: "CZ00000054" })];
     expect(auditListRows(rows).map(({ key: _key, ...rest }) => rest)).toEqual(rows);
+  });
+
+  it("names a tick taken back by its task", () => {
+    expect(auditListRows([row({ what: 'Tick "imp_customs_cleared" taken back: wrong job' })])[0]!.what).toBe('Tick "Cargo customs cleared" taken back: wrong job');
   });
 
   it("gives two rows that are the same in every field keys of their own", () => {

@@ -50,7 +50,7 @@ import { positionRemeasurementHref } from "@/lib/warehouseLinks";
 import { ReweighSection, kgText } from "./ReweighSection";
 import { ChargesToBillCard } from "@/components/finance/ChargesToBillCard";
 import { CUSTOMS_FROM_SHIPMENT, customsFromShipment, evidenceLocked, isLooseImport, MIN_REASON, NOT_ARRIVED_NO_RELEASE, notArrived, reweighMissing, type PinCheckResult } from "../../_lib/steps";
-import { COPIED_MRN_NO_TRANSIT, CUSTOMS_MANAGER_ONLY, CUSTOMS_REASON_MIN, MRN_CHECK_CHAR_HINT, MRN_PLACEHOLDER, cleanMrn, customsChangeNeedsManager, departureMrnReadOnly, hasDepartureMrn, mrnCheckCharOk, mrnCopiedFromShipment, mrnProblem, showsDepartureMrn, type CustomsPatch } from "../../_lib/customsMrn";
+import { ARRIVAL_MRN_REUSED, COPIED_MRN_NO_TRANSIT, CUSTOMS_MANAGER_ONLY, CUSTOMS_REASON_MIN, MRN_CHECK_CHAR_HINT, MRN_PLACEHOLDER, arrivalMrnReused, cleanMrn, customsChangeNeedsManager, departureMrnReadOnly, hasDepartureMrn, mrnCheckCharOk, mrnCopiedFromShipment, mrnFieldProblem, showsDepartureMrn, type CustomsPatch } from "../../_lib/customsMrn";
 import { ownerChangeNeedsManager, ownerManagerHint, shipmentOwnerHint, shipmentOwnerOf } from "../../_lib/owner";
 import { legGateTime, nextCheck, settledChecks, type GateFieldChange, type GateLegChange } from "../../_lib/transportLegs";
 import {
@@ -559,7 +559,7 @@ export function OverviewTab({
 
           {/* ============ gate checklist ============ */}
           <Section title="Gate checklist" icon={<CheckSquareOutlined />}>
-            <div className="grid grid-cols-5 gap-2">
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
               {CHECKS.map((c) => {
                 const locked = c.key === "vgm" && vgmLocked;
                 const st = locked ? "g" : (checkOf(c.key) ?? "n");
@@ -872,7 +872,7 @@ function CustomsDocuments({ m, save }: { m: GateMovement; save: Save }) {
         {managersOnly({ mrn: "" }) ? (
           readOnly(m.mrn)
         ) : (
-          <InlineText key={`mrn-${shown}`} value={m.mrn} mono placeholder={MRN_PLACEHOLDER} check={mrnProblem} onSave={(v) => change({ mrn: cleanMrn(v) })} />
+          <InlineText key={`mrn-${shown}`} value={m.mrn} mono placeholder={MRN_PLACEHOLDER} check={(v) => mrnFieldProblem(m, "mrn", v)} onSave={(v) => change({ mrn: cleanMrn(v) })} />
         )}
         {/* A hint only, nothing is held for it (Test Council S3-Q3). */}
         {!mrnCheckCharOk(m.mrn) && <span className="block text-[11px] text-amber-700">{MRN_CHECK_CHAR_HINT}</span>}
@@ -890,13 +890,15 @@ function CustomsDocuments({ m, save }: { m: GateMovement; save: Save }) {
                 value={m.departureMrn ?? ""}
                 mono
                 placeholder={MRN_PLACEHOLDER}
-                check={mrnProblem}
+                check={(v) => mrnFieldProblem(m, "departureMrn", v)}
                 onSave={(v) => change({ departureMrn: cleanMrn(v) })}
               />
             )}
             {!mrnCheckCharOk(m.departureMrn) && <span className="text-[11px] text-amber-700">{MRN_CHECK_CHAR_HINT}</span>}
             {/* Copied from the shipment's clearance, it passes no Customs line as a transit document (Test Council S3-03). */}
             {!!m.departureMrn && m.customsMode === "T1" && mrnCopiedFromShipment(m.departureMrnBy) && <span className="text-[11px] text-amber-700">{COPIED_MRN_NO_TRANSIT}</span>}
+            {/* Stored so before it was refused: the Customs line holds until the right document is recorded (CU30-2174). */}
+            {arrivalMrnReused(m) && m.handling !== "Domestic" && <span className="text-[11px] text-red-600">{ARRIVAL_MRN_REUSED}</span>}
             <span className={HINT}>
               {m.departureMrn
                 ? `The document the goods leave under${m.departureMrnBy ? ` · recorded by ${m.departureMrnBy}` : ""}`

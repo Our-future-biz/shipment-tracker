@@ -16,6 +16,7 @@ vi.mock("../../db/db", async () => {
   return { db: drizzle(client as never) };
 });
 
+import { SELF_CLOSED_MARK } from "../../lib/selfClosed";
 import { customsOfficeRequestRepository } from "../../repositories/customsOfficeRequest.repository";
 import { documentChangeRequestRepository } from "../../repositories/documentChangeRequest.repository";
 import { shipmentAttachmentRepository } from "../../repositories/shipmentAttachment.repository";
@@ -199,15 +200,17 @@ describe("the audit line's other tables", () => {
     await customsOfficeRequestRepository.decidedSince(COMPANY, SINCE, 5001);
     const office = sent();
     expect(office.text).toContain(
-      'where ("customs_office_request"."company_id" = $1 and "customs_office_request"."deleted_at" is null and "customs_office_request"."status" <> $2 and "customs_office_request"."decided_at" >= $3) order by "customs_office_request"."decided_at" desc limit $4',
+      'where ("customs_office_request"."company_id" = $1 and "customs_office_request"."deleted_at" is null and "customs_office_request"."status" <> $2 and "customs_office_request"."decided_at" >= $3 and "customs_office_request"."comment" not like $4) order by "customs_office_request"."decided_at" desc limit $5',
     );
-    expect(office.values).toEqual([COMPANY, "pending", SINCE.toISOString(), 5001]);
+    // Not one that ended by itself: no manager decided it.
+    expect(office.values).toEqual([COMPANY, "pending", SINCE.toISOString(), `${SELF_CLOSED_MARK}%`, 5001]);
     fake.queries.length = 0;
     await documentChangeRequestRepository.decidedSince(COMPANY, SINCE, 5001);
     const document = sent();
     expect(document.text).toContain(
-      'where ("document_change_request"."company_id" = $1 and "document_change_request"."deleted_at" is null and "document_change_request"."status" <> $2 and "document_change_request"."decided_at" >= $3) order by "document_change_request"."decided_at" desc limit $4',
+      'where ("document_change_request"."company_id" = $1 and "document_change_request"."deleted_at" is null and "document_change_request"."status" <> $2 and "document_change_request"."decided_at" >= $3 and "document_change_request"."comment" not like $4) order by "document_change_request"."decided_at" desc limit $5',
     );
+    expect(document.values).toEqual([COMPANY, "pending", SINCE.toISOString(), `${SELF_CLOSED_MARK}%`, 5001]);
     // The shipment is joined for its number, not asked whether it is deleted.
     for (const text of [office.text, document.text]) expect(text).not.toContain('"shipment"."deleted_at"');
   });

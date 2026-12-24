@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Alert, Button } from "antd";
 import { XIcon } from "@phosphor-icons/react";
@@ -9,6 +9,7 @@ import { useShipments, type ShipmentItem } from "@/hooks/useShipments";
 import { useToast } from "@/lib/toast";
 import { quoteHref } from "@/app/sales/_lib/quoteHref";
 import { ShipmentsTable } from "./ShipmentsTable";
+import { CustomsInvoicesNotSearched } from "@/components/CustomsInvoicesNotSearched";
 import { CreateShipmentWizard } from "./CreateShipmentWizard";
 import { MasterJobDialog, linkEach, linkedCount } from "./MasterJobDialog";
 import { apiErrorMessage } from "@/lib/api";
@@ -18,6 +19,7 @@ import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { myJobsOf, myJobsWaiting } from "../_lib/myJobs";
 import { listAddresses } from "../_lib/rememberedFilters";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { replaceQuery } from "@/lib/urlParams";
 import { HINT } from "@/styles/ui";
 
 // Search/status live in the URL (?q= / ?status=), written by the table's toolbar and read
@@ -49,7 +51,7 @@ export const ShipmentsView = () => {
   const jobsOf = myJobsOf(searchParams, user?.email);
   // Until the user is loaded, no request: one without jobsOf would list every job first (review of S9-1).
   const waitingForUser = myJobsWaiting(searchParams, user?.email);
-  const { shipments, total, isLoading: listLoading, isError, createShipment, linkMasterJob, isCreating } = useShipments({
+  const { shipments, total, isLoading: listLoading, isSearching, isError, customsInvoicesNotRead, refetch, createShipment, linkMasterJob, isCreating } = useShipments({
     search,
     searchColumns: searchColumnsFor(searchParams, shownColumns),
     statusBucket,
@@ -58,27 +60,22 @@ export const ShipmentsView = () => {
     ...addressRequest,
     enabled: !waitingForUser,
   });
-  const isLoading = listLoading || waitingForUser;
+  const isLoading = listLoading || waitingForUser || (isSearching && shipments.length === 0);
   // An address changed by hand over the table is no new arrival at the list (_lib/rememberedFilters).
-  const replaceQuery = (params: URLSearchParams) => {
+  const writeAddress = (params: URLSearchParams) => {
     const qs = params.toString();
-    const href = qs ? `${pathname}?${qs}` : pathname;
-    listAddresses.wrote(href);
-    router.replace(href, { scroll: false });
+    listAddresses.wrote(qs ? `${pathname}?${qs}` : pathname);
+    replaceQuery(pathname, params);
   };
   // A chip's ×: its parameter leaves the address, everything else in it stays.
-  const clearAddressFilter = (param: AddressFilterParam) => replaceQuery(withoutAddressFilter(searchParams, param));
+  const clearAddressFilter = (param: AddressFilterParam) => writeAddress(withoutAddressFilter(searchParams, param));
   const toast = useToast();
   const [createOpen, setCreateOpen] = useState(false);
   const [masterJobOpen, setMasterJobOpen] = useState(false);
   // Shipments ticked in the table when "Link to Master Job" was pressed.
   const [masterJobPreselected, setMasterJobPreselected] = useState<string[]>([]);
-  // The grid keeps its ticks through a search, so a ticked shipment may no longer be in the loaded
-  // list: every one seen is remembered, and the dialog gets those ticked along with the list.
-  const seenShipments = useRef(new Map<string, ShipmentItem>());
-  useEffect(() => {
-    for (const s of shipments) seenShipments.current.set(s.id, s);
-  }, [shipments]);
+  // The grid keeps its ticks through a search and an opened shipment, so a ticked shipment may no longer be
+  // in the loaded list: the dialog gets those ticked, as the grid last saw them, along with the list.
   const [masterJobTickedAway, setMasterJobTickedAway] = useState<ShipmentItem[]>([]);
   const masterJobShipments = useMemo(
     () => (masterJobTickedAway.length ? [...shipments, ...masterJobTickedAway.filter((t) => !shipments.some((s) => s.id === t.id))] : shipments),
@@ -122,7 +119,7 @@ export const ShipmentsView = () => {
   };
 
   return (
-    <div className="bg-slate-50 min-h-full px-8 py-6">
+    <div className="bg-slate-50 min-h-full px-4 md:px-8 py-6">
       <div className="max-w-[1400px] mx-auto">
       <ShipmentsTable
         shipments={shipments}
@@ -132,6 +129,7 @@ export const ShipmentsView = () => {
         onVisibleColumnsChange={setShownColumns}
         notice={
           <>
+            <CustomsInvoicesNotSearched show={customsInvoicesNotRead} onRetry={() => void refetch()} />
             {chips.length > 0 && (
               // The filters the address holds and no control on the page shows: why the list is short, and the way out.
               <div role="group" aria-label="Filters on this list" className="flex flex-wrap items-center gap-2">
@@ -163,7 +161,7 @@ export const ShipmentsView = () => {
                 className="!mb-3"
                 message={`Searching every field for “${searchParams.get("q")?.trim()}”, as the main search does, so some shipments match in fields that aren't shown as columns.`}
                 action={
-                  <Button size="small" onClick={() => replaceQuery(shownColumnsParams(searchParams))}>
+                  <Button size="small" onClick={() => writeAddress(shownColumnsParams(searchParams))}>
                     Search shown columns only
                   </Button>
                 }
@@ -172,9 +170,9 @@ export const ShipmentsView = () => {
           </>
         }
         onCreateClick={() => setCreateOpen(true)}
-        onAddMasterJob={(ids) => {
+        onAddMasterJob={(ids, ticked) => {
           setMasterJobPreselected(ids);
-          setMasterJobTickedAway(ids.flatMap((id) => seenShipments.current.get(id) ?? []));
+          setMasterJobTickedAway(ticked);
           setMasterJobOpen(true);
         }}
       />

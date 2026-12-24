@@ -224,6 +224,13 @@ export function fmtNum(n: number): string {
     : n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 }
 
+/** A number kept as text with thousands separators, its own decimals left as they are ("1152.125" → "1,152.125"); any other text as it is. */
+export function withThousands(value: string): string {
+  const [whole = "", decimals] = value.split(".");
+  if (!/^\d+(\.\d+)?$/.test(value)) return value;
+  return whole.replace(/\B(?=(\d{3})+$)/g, ",") + (decimals === undefined ? "" : `.${decimals}`);
+}
+
 /**
  * A figure rounded to `decimals` as the server rounds what it stores and compares (remeasureAccept
  * acceptedTotals, roundedFigures: Math.round of x · 10ⁿ) - not as the browser formats a number, which

@@ -1,7 +1,7 @@
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { eq, and, desc, gte, isNull, isNotNull, asc, inArray, ne, or, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
-import { db } from "../db/db";
+import { db, type Tx } from "../db/db";
 import {
   shipmentAttachmentTable,
   type NewShipmentAttachmentRecord,
@@ -21,6 +21,22 @@ export type AttachmentUpdate = Partial<
 class ShipmentAttachmentRepository extends TenantRepository<typeof shipmentAttachmentTable> {
   constructor() {
     super(db, shipmentAttachmentTable, "shipment_attachment");
+  }
+
+  /** The base create - inside a write turn when `tx` is given. */
+  override async createForCompany(companyId: string, data: Omit<NewShipmentAttachmentRecord, "companyId">, tx?: Tx): Promise<ShipmentAttachmentRecord> {
+    const [row] = await (tx ?? this.db).insert(shipmentAttachmentTable).values({ ...data, companyId }).returning();
+    return row!;
+  }
+
+  /** The base soft delete - inside a write turn when `tx` is given. */
+  override async softDeleteForCompany(id: string, companyId: string, tx?: Tx): Promise<ShipmentAttachmentRecord | null> {
+    const [row] = await (tx ?? this.db)
+      .update(shipmentAttachmentTable)
+      .set({ deletedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(shipmentAttachmentTable.id, id), eq(shipmentAttachmentTable.companyId, companyId), isNull(shipmentAttachmentTable.deletedAt)))
+      .returning();
+    return row ?? null;
   }
 
   async listByShipmentId(shipmentId: string, companyId: string): Promise<ShipmentAttachmentRecord[]> {
@@ -54,9 +70,9 @@ class ShipmentAttachmentRepository extends TenantRepository<typeof shipmentAttac
    * Document types present on each shipment, with their customs review — powers the Customs
    * "received" ticks and the customs status that follows the paperwork.
    */
-  async documentTypesByShipmentIds(shipmentIds: string[], companyId: string) {
+  async documentTypesByShipmentIds(shipmentIds: string[], companyId: string, tx?: Tx) {
     if (shipmentIds.length === 0) return [];
-    return this.db
+    return (tx ?? this.db)
       .select({
         shipmentId: shipmentAttachmentTable.shipmentId,
         documentType: shipmentAttachmentTable.documentType,
@@ -131,8 +147,8 @@ class ShipmentAttachmentRepository extends TenantRepository<typeof shipmentAttac
   }
 
   /** One file of a shipment (also checks the file belongs to that shipment). */
-  async getForShipment(id: string, shipmentId: string, companyId: string): Promise<ShipmentAttachmentRecord | null> {
-    const [row] = await this.db
+  async getForShipment(id: string, shipmentId: string, companyId: string, tx?: Tx): Promise<ShipmentAttachmentRecord | null> {
+    const [row] = await (tx ?? this.db)
       .select()
       .from(shipmentAttachmentTable)
       .where(
@@ -157,8 +173,9 @@ class ShipmentAttachmentRepository extends TenantRepository<typeof shipmentAttac
     companyId: string,
     data: AttachmentUpdate,
     { unlessApproved = false }: { unlessApproved?: boolean } = {},
+    tx?: Tx,
   ): Promise<ShipmentAttachmentRecord | null> {
-    const [row] = await this.db
+    const [row] = await (tx ?? this.db)
       .update(shipmentAttachmentTable)
       .set({ ...data, updatedAt: new Date() })
       .where(
@@ -218,9 +235,9 @@ class ShipmentAttachmentRepository extends TenantRepository<typeof shipmentAttac
     return rows.length > 0;
   }
 
-  /** Adds a handed-over file unless one with its `sourceRef` is there; whether it did. */
-  async addOnce(row: NewShipmentAttachmentRecord): Promise<boolean> {
-    const added = await this.db.insert(shipmentAttachmentTable).values(row).onConflictDoNothing().returning({ id: shipmentAttachmentTable.id });
+  /** Adds a handed-over file unless one with its `sourceRef` is there; whether it did. In `tx` when given. */
+  async addOnce(row: NewShipmentAttachmentRecord, tx?: Tx): Promise<boolean> {
+    const added = await (tx ?? this.db).insert(shipmentAttachmentTable).values(row).onConflictDoNothing().returning({ id: shipmentAttachmentTable.id });
     return added.length > 0;
   }
 

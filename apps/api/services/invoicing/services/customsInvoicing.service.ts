@@ -1,9 +1,12 @@
 import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
+import { shipments } from "~encore/clients";
 import { assertShipmentExists } from "../../../lib/shipmentRefs";
 import { definedOnly, toDecimal } from "../lib/amounts";
+import { BILLING_CURRENCIES } from "../lib/billingCurrencies";
 import { customsInvoiceLineRepository, customsInvoiceRepository } from "../repositories/customsInvoice.repository";
 import type { CustomsInvoiceLineRecord } from "../schemas/customsInvoice.schema";
-import type { CustomsInvoiceLineInput, CustomsInvoiceLineItem, CustomsInvoicingItem } from "../interfaces/interfaces";
+import type { CustomsInvoiceLineInput, CustomsInvoiceLineItem, CustomsInvoiceLineShown, CustomsInvoicingItem } from "../interfaces/interfaces";
 
 // Invoicing tab of a shipment opened in Customs: lines of Category, Currency and Value,
 // and one Issued Invoice Number for the whole shipment.
@@ -24,9 +27,50 @@ function lineChanges(input: CustomsInvoiceLineInput) {
     category: input.category?.trim(),
     currency: input.currency?.trim().toUpperCase(),
     value: toDecimal(input.value, "value"),
-    sortOrder: input.sortOrder,
   });
 }
+
+/** One of the currencies the app invoices in; the one a line has already stays. */
+function assertCurrency(code: string | undefined, current?: string): void {
+  if (code === undefined || BILLING_CURRENCIES.has(code) || code === current) return;
+  throw APIError.invalidArgument(`${code || "Nothing"} is not a currency the app invoices in`);
+}
+
+type LinePart = keyof CustomsInvoiceLineShown;
+const LINE_PARTS: readonly LinePart[] = ["category", "currency", "value"];
+
+/** The same part of a line however it was stored or sent: a value as a number ("12.5" is "12.50"), nothing is null or "". */
+function samePart(part: LinePart, a: string | null | undefined, b: string | null | undefined): boolean {
+  const [x, y] = [(a ?? "").trim(), (b ?? "").trim()];
+  return part === "value" && x !== "" && y !== "" ? Number(x) === Number(y) : x === y;
+}
+
+/**
+ * Refuses a change of a part someone else changed since the page showed it: the later save would put it over theirs
+ * unseen. A part that already holds what is being saved is no conflict (the same save sent again after a lost answer).
+ */
+function assertAsShown(now: CustomsInvoiceLineRecord, shown: CustomsInvoiceLineShown, changes: ReturnType<typeof lineChanges>): void {
+  const moved = LINE_PARTS.filter(
+    (p) => changes[p] !== undefined && shown[p] !== undefined && !samePart(p, now[p], shown[p]) && !samePart(p, now[p], changes[p]),
+  );
+  if (moved.length) throw APIError.aborted(`the ${moved.join(" and ")} was changed meanwhile by someone else, so yours was not saved`);
+}
+
+/** The job numbers of other shipments with this number, to warn of it. Never stops the read or the save it goes with. */
+async function numberAlsoOn(shipmentId: string, companyId: string, issuedInvoiceNumber: string): Promise<string[]> {
+  if (!issuedInvoiceNumber.trim()) return [];
+  try {
+    const ids = await customsInvoiceRepository.othersWithNumber(shipmentId, companyId, issuedInvoiceNumber);
+    if (!ids.length) return [];
+    return (await shipments._internalShipmentBasics({ ids })).shipments.map((s) => s.jobNumber);
+  } catch (err) {
+    log.warn(err, "the other shipments with a customs invoice number could not be read", { shipmentId });
+    return [];
+  }
+}
+
+/** Jobs found by a customs invoice number at most: more only while a number is still being typed. */
+export const CUSTOMS_INVOICE_JOB_LIMIT = 200;
 
 class CustomsInvoicingService {
   async get(shipmentId: string, companyId: string): Promise<CustomsInvoicingItem> {
@@ -34,18 +78,31 @@ class CustomsInvoicingService {
       customsInvoiceLineRepository.listLines(shipmentId, companyId),
       customsInvoiceRepository.getInvoice(shipmentId, companyId),
     ]);
-    return { lines: lines.map(toItem), issuedInvoiceNumber: invoice?.issuedInvoiceNumber ?? "" };
+    const issuedInvoiceNumber = invoice?.issuedInvoiceNumber ?? "";
+    return { lines: lines.map(toItem), issuedInvoiceNumber, numberAlsoOn: await numberAlsoOn(shipmentId, companyId, issuedInvoiceNumber) };
   }
 
   async addLine(shipmentId: string, companyId: string, input: CustomsInvoiceLineInput): Promise<CustomsInvoiceLineItem> {
     const values = { shipmentId, ...lineChanges(input) };
+    assertCurrency(values.currency);
     await assertShipmentExists(shipmentId);
     const line = await customsInvoiceLineRepository.addLine(companyId, values);
     return toItem(line);
   }
 
-  async updateLine(shipmentId: string, lineId: string, companyId: string, input: CustomsInvoiceLineInput): Promise<CustomsInvoiceLineItem> {
-    const line = await customsInvoiceLineRepository.updateLine(lineId, companyId, shipmentId, lineChanges(input));
+  /** `shown`: what the page showed of the parts it sends; one that is something else by now is not written over. */
+  async updateLine(
+    shipmentId: string,
+    lineId: string,
+    companyId: string,
+    input: CustomsInvoiceLineInput,
+    shown: CustomsInvoiceLineShown = {},
+  ): Promise<CustomsInvoiceLineItem> {
+    const changes = lineChanges(input);
+    const line = await customsInvoiceLineRepository.updateLine(lineId, companyId, shipmentId, changes, (now) => {
+      assertCurrency(changes.currency, now.currency);
+      assertAsShown(now, shown, changes);
+    });
     if (!line) throw APIError.notFound("Line not found");
     return toItem(line);
   }
@@ -55,10 +112,27 @@ class CustomsInvoicingService {
     if (!line) throw APIError.notFound("Line not found");
   }
 
-  async setIssuedInvoiceNumber(shipmentId: string, companyId: string, issuedInvoiceNumber: string): Promise<string> {
+  /** The jobs whose customs invoice number holds the text (the shipments search); a word with no figure is no number. */
+  async jobsWithNumber(companyId: string, q: string): Promise<string[]> {
+    if (!/\d/.test(q)) return [];
+    return customsInvoiceRepository.jobsWithNumber(companyId, q, CUSTOMS_INVOICE_JOB_LIMIT);
+  }
+
+  /** `shown`: the number the page showed; when it is another one by now, it is not written over. */
+  async setIssuedInvoiceNumber(
+    shipmentId: string,
+    companyId: string,
+    issuedInvoiceNumber: string,
+    shown?: string,
+  ): Promise<{ issuedInvoiceNumber: string; numberAlsoOn: string[] }> {
     if (!(await customsInvoiceRepository.getInvoice(shipmentId, companyId))) await assertShipmentExists(shipmentId);
-    const row = await customsInvoiceRepository.upsertInvoice(shipmentId, companyId, issuedInvoiceNumber.trim());
-    return row.issuedInvoiceNumber;
+    const typed = issuedInvoiceNumber.trim();
+    const row = await customsInvoiceRepository.upsertInvoice(shipmentId, companyId, typed, (now) => {
+      if (shown !== undefined && now !== shown.trim() && now !== typed) {
+        throw APIError.aborted("the number was changed meanwhile by someone else, so yours was not saved");
+      }
+    });
+    return { issuedInvoiceNumber: row.issuedInvoiceNumber, numberAlsoOn: await numberAlsoOn(shipmentId, companyId, row.issuedInvoiceNumber) };
   }
 }
 

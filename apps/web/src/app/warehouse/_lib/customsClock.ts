@@ -89,7 +89,7 @@ export function movementCustomsClock(m: CustomsClockFields, today: string = busi
 }
 
 /** The counter is running and needs action: 10 days left or fewer, or overdue. */
-export const customsDue = (c: Pick<CustomsClock, "state">) => c.state === "warning" || c.state === "overdue";
+export const customsDue = (c: { state: string }) => c.state === "warning" || c.state === "overdue";
 
 /** Sort value: least time left first (overdue below zero); without a deadline or control last. */
 export const customsClockSort = (c: { state: string; daysLeft: number | null }) =>

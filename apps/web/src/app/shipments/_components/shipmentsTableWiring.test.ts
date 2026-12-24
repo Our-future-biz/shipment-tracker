@@ -14,6 +14,29 @@ describe("the Shipments list's columns", () => {
     }
   });
 
+  // CU30 N31, N4: the chat cell, raised over the warning cell, showed through the sticky header (z-index 3).
+  it("keeps the unread badge over the warning cell by lowering that cell, and pins nothing on a phone", () => {
+    expect(table).not.toContain("!z-[3]");
+    expect(pinned("__alert")).toContain("!z-[1]");
+    expect(table).toMatch(/if \(narrow\) \{\s+for \(const c of cols\) \{\s+c\.fixed = undefined;/);
+    expect(table).toContain("fixed: !narrow");
+  });
+
+  // CU30 #64, N2, N33.
+  it("opens a shipment by a real link, searches for what was typed and changes the address without a navigation", () => {
+    expect(table).toMatch(/<Link\s+href=\{rowHref\(detailHref, record\.id, listQuery\)\}/);
+    expect(table).not.toContain("router.push(");
+    expect(table).toContain("defaultActiveFirstOption={false}");
+    // Only what happens on arrival (the remembered filters, a mention's ?chat=) goes through the router.
+    expect(table.match(/router\.replace\(/g)).toHaveLength(2);
+  });
+
+  it("puts the cursor in the name of a filter template as its window opens", () => {
+    const dialog = table.slice(table.indexOf('title="Save filter template"'), table.indexOf('placeholder="Template name"'));
+    expect(dialog).toContain("afterOpenChange={templateNameFocus.afterOpenChange}");
+    expect(dialog).toContain("ref={templateNameFocus.ref}");
+  });
+
   it("wraps a column's title by a class, with no inline style, and keeps it wrapping once the column is dragged", () => {
     expect(table).toMatch(/onHeaderCell: \(\) => \(\{ id: col\.key, className: "!whitespace-normal" \}\)/);
     expect(table).not.toMatch(/whiteSpace:/);

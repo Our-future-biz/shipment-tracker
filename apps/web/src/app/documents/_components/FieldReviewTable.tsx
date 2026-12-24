@@ -4,8 +4,9 @@ import { Checkbox, Input, Tag } from "antd";
 import { Table } from "@/components/Table";
 import { Pill } from "@/components/Pill";
 import { EMPTY } from "@/styles/ui";
-import { fieldName, parseContainerNumbers, SEAL_LABEL, sealContainers, sealNote, type ExtractedField } from "../_lib/extraction";
+import { fieldName, parseContainerNumbers, sameAsOnFile, SEAL_LABEL, sealContainers, sealNote, type ExtractedField } from "../_lib/extraction";
 import { GeoFlag, GeoSelect } from "@/components/GeoSelect";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { LABEL_GEO_FIELDS } from "@/lib/places";
 
 interface FieldReviewTableProps {
@@ -25,6 +26,10 @@ interface FieldReviewTableProps {
    * booking or pre-alert read onto a sea master job lists the seaports first too (mock council S4-Q3 / R18).
    */
   freightMode?: string;
+  /** Whether this person may not write a field: it is shown, and can't be ticked or changed. */
+  closed?: (column: string) => boolean;
+  /** What has to be known of a field before it is written ("" for nothing). */
+  noteFor?: (column: string) => string;
 }
 
 /**
@@ -51,7 +56,11 @@ export function FieldReviewTable({
   accent = "indigo",
   containersOnFile = [],
   freightMode: recordFreightMode = "",
+  closed = () => false,
+  noteFor = () => "",
 }: FieldReviewTableProps) {
+  // On a phone each field is one block, its name, value and value on file under each other: side by side only the names fitted.
+  const narrow = useNarrowWindow();
   const valueClass = accent === "amber" ? "text-amber-600" : "text-indigo-600";
   // The same colour for a place in its picker (antd colours the chosen item itself).
   const geoClass = accent === "amber" ? "[&_.ant-select-selection-item]:text-amber-600" : "[&_.ant-select-selection-item]:text-indigo-600";
@@ -66,132 +75,142 @@ export function FieldReviewTable({
 
   type Row = (typeof rows)[number];
 
-  const columns = [
-    {
-      title: "",
-      width: 44,
-      render: (_: unknown, row: Row) => (
-        <Checkbox checked={row.approved} onChange={() => onToggle(row.index)} />
-      ),
-    },
-    {
-      title: "Field",
-      dataIndex: "column",
-      width: 220,
-      render: (v: string) => <span className="font-medium text-slate-700">{fieldName(v)}</span>,
-    },
-    {
-      title: "Extracted Value",
-      dataIndex: "extractedValue",
-      render: (v: string, row: Row) => {
-        // Places and countries the AI could not match to the database are flagged; when the
-        // value can be edited, it is picked from the database.
-        const geoKind = LABEL_GEO_FIELDS[row.column];
-        const value = geoKind ? (
-          editable ? (
-            <span className="flex items-center">
-              <GeoSelect
-                kind={geoKind}
-                seaports={seaportsFirst(row.column, freightMode)}
-                size="small"
-                className={`w-full max-w-[320px] ${geoClass}`}
-                value={v}
-                onChange={(next) => onEdit?.(row.index, next)}
-              />
-              <GeoFlag kind={geoKind} value={v} />
-            </span>
-          ) : (
-            <span className={`tabular-nums ${valueClass}`}>
-              {v}
-              <GeoFlag kind={geoKind} value={v} />
-            </span>
-          )
-        ) : editable ? (
-          <Input
+  const valueOf = (row: Row) => {
+    const v = row.extractedValue;
+    // Places and countries the AI could not match to the database are flagged; when the
+    // value can be edited, it is picked from the database.
+    const geoKind = LABEL_GEO_FIELDS[row.column];
+    const open = editable && !closed(row.column);
+    const value = geoKind ? (
+      open ? (
+        <span className="flex items-center">
+          <GeoSelect
+            kind={geoKind}
+            seaports={seaportsFirst(row.column, freightMode)}
             size="small"
-            variant="borderless"
+            className={`w-full max-w-[320px] ${geoClass}`}
             value={v}
-            className={`tabular-nums ${valueClass}`}
-            onChange={(e) => onEdit?.(row.index, e.target.value)}
+            onChange={(next) => onEdit?.(row.index, next)}
           />
-        ) : (
-          <span className={`tabular-nums ${valueClass}`}>{v}</span>
-        );
-        // Which container each seal goes on, or why it can't be filed yet.
-        const note =
-          row.column !== SEAL_LABEL || !v.trim()
-            ? null
-            : row.approved && sealStranded
-              ? { text: "Tick Container Number too: the seal goes on its container", warn: true }
-              : sealNote(sealTargets, v, { byRowOrder: sealsByRowOrder });
-        const noted = note ? (
-          <div>
-            {value}
-            <div className={`mt-0.5 text-[11px] leading-snug ${note.warn ? "text-amber-600" : "text-slate-500"}`}>{note.text}</div>
-          </div>
-        ) : (
-          value
-        );
-        if (!row.choices || !onPick) return noted;
-        // The files read together disagree: each value with the files it came from, to pick one.
-        return (
-          <div>
-            {noted}
-            <div className="mt-1 flex flex-wrap gap-1">
-              {row.choices.map((c) => (
-                <Tag.CheckableTag
-                  key={c.value}
-                  checked={c.value === v}
-                  onChange={() => onPick(row.index, c.value)}
-                  className="!text-[11px] !border !border-slate-200"
-                >
-                  {c.value} <span className="opacity-60">· {c.sources.join(", ")}</span>
-                </Tag.CheckableTag>
-              ))}
+          <GeoFlag kind={geoKind} value={v} />
+        </span>
+      ) : (
+        <span className={`tabular-nums ${valueClass}`}>
+          {v}
+          <GeoFlag kind={geoKind} value={v} />
+        </span>
+      )
+    ) : open ? (
+      // A value longer than its box (an MRN on a tablet, a long name) wraps instead of being cut; a field holds one line all the same.
+      <Input.TextArea
+        size="small"
+        variant="borderless"
+        autoSize
+        value={v}
+        aria-label={fieldName(row.column)}
+        className={`tabular-nums ${narrow ? "!px-0" : ""} ${valueClass}`}
+        onPressEnter={(e) => e.preventDefault()}
+        onChange={(e) => onEdit?.(row.index, e.target.value.replace(/\n+/g, " "))}
+      />
+    ) : (
+      <span className={`tabular-nums [overflow-wrap:anywhere] ${valueClass}`}>{v}</span>
+    );
+    // Which container each seal goes on, or why it can't be filed yet.
+    const note =
+      row.column !== SEAL_LABEL || !v.trim()
+        ? null
+        : row.approved && sealStranded
+          ? { text: "Tick Container Number too: the seal goes on its container", warn: true }
+          : sealNote(sealTargets, v, { byRowOrder: sealsByRowOrder });
+    const toKnow = sameAsOnFile(row.column, v, row.existingValue) ? "" : noteFor(row.column);
+    const noted = note || toKnow ? (
+      <div>
+        {value}
+        {note && <div className={`mt-0.5 text-[11px] leading-snug ${note.warn ? "text-amber-600" : "text-slate-500"}`}>{note.text}</div>}
+        {toKnow && <div className="mt-0.5 text-[11px] leading-snug text-amber-600">{toKnow}</div>}
+      </div>
+    ) : (
+      value
+    );
+    if (!row.choices || !onPick || closed(row.column)) return noted;
+    // The files read together disagree: each value with the files it came from, to pick one.
+    return (
+      <div>
+        {noted}
+        <div className="mt-1 flex flex-wrap gap-1">
+          {row.choices.map((c) => (
+            <Tag.CheckableTag
+              key={c.value}
+              checked={c.value === v}
+              onChange={() => onPick(row.index, c.value)}
+              className="!text-[11px] !border !border-slate-200"
+            >
+              {c.value} <span className="opacity-60">· {c.sources.join(", ")}</span>
+            </Tag.CheckableTag>
+          ))}
+        </div>
+      </div>
+    );
+  };
+  const existingOf = (row: Row) =>
+    row.existingValue ? <span className="tabular-nums text-slate-500 [overflow-wrap:anywhere]">{row.existingValue}</span> : <span className={`italic ${EMPTY}`}>empty</span>;
+  const statusOf = (row: Row) => {
+    if (row.hasConflict) return <Pill tone="amber">Conflict</Pill>;
+    if (row.choices) return <Pill tone="amber">Files differ</Pill>;
+    return sameAsOnFile(row.column, row.extractedValue, row.existingValue) ? <Pill tone="slate">Same</Pill> : <Pill tone="green">New</Pill>;
+  };
+  const tick = {
+    title: "",
+    width: narrow ? 36 : 44,
+    render: (_: unknown, row: Row) => (
+      <Checkbox checked={row.approved} disabled={closed(row.column)} onChange={() => onToggle(row.index)} aria-label={`Write ${fieldName(row.column)}`} />
+    ),
+  };
+
+  const columns = narrow
+    ? [
+        tick,
+        {
+          title: "Field",
+          render: (_: unknown, row: Row) => (
+            <div className="min-w-0 break-words">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="font-medium text-slate-700">{fieldName(row.column)}</span>
+                {showExisting && statusOf(row)}
+              </div>
+              {valueOf(row)}
+              {showExisting && <div className="mt-0.5 text-[11px] text-slate-500">On file: {existingOf(row)}</div>}
             </div>
-          </div>
-        );
-      },
-    },
-    ...(showExisting
-      ? [
-          {
-            title: "Existing Value",
-            dataIndex: "existingValue",
-            render: (v: string) =>
-              v ? (
-                <span className="tabular-nums text-slate-500">{v}</span>
-              ) : (
-                <span className={`italic ${EMPTY}`}>empty</span>
-              ),
-          },
-          {
-            title: "Status",
-            width: 110,
-            render: (_: unknown, row: Row) =>
-              row.hasConflict ? (
-                <Pill tone="amber">Conflict</Pill>
-              ) : row.choices ? (
-                <Pill tone="amber">Files differ</Pill>
-              ) : (
-                <Pill tone="green">New</Pill>
-              ),
-          },
-        ]
-      : []),
-  ];
+          ),
+        },
+      ]
+    : [
+        tick,
+        {
+          title: "Field",
+          width: 220,
+          render: (_: unknown, row: Row) => <span className="font-medium text-slate-700">{fieldName(row.column)}</span>,
+        },
+        { title: "Extracted Value", render: (_: unknown, row: Row) => valueOf(row) },
+        ...(showExisting
+          ? [
+              { title: "Existing Value", render: (_: unknown, row: Row) => existingOf(row) },
+              { title: "Status", width: 110, render: (_: unknown, row: Row) => statusOf(row) },
+            ]
+          : []),
+      ];
 
   return (
     <Table
       size="small"
       pagination={false}
       dataSource={rows}
-      // On a phone the table scrolls inside its card instead of running out of it.
-      scroll={{ x: showExisting ? 680 : 480 }}
+      // In a window too narrow for its columns the table scrolls inside its card instead of running out of it.
+      scroll={narrow ? undefined : { x: showExisting ? 680 : 480 }}
       columns={columns}
       onRow={(row) => ({
         onClick: () => {
-          if (!editable) onToggle(row.index);
+          if (!editable && !closed(row.column)) onToggle(row.index);
         },
         className: editable ? "" : "cursor-pointer",
       })}

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
-import { buildRowData, getFieldValue, invalidateAfterMasterJobLink, invalidateAfterShipmentUpdate, refreshShipmentCopies, relinkCargo, type ShipmentItem } from "./useShipments";
+import { buildRowData, getFieldValue, heldTo, invalidateAfterMasterJobLink, invalidateAfterShipmentUpdate, refreshShipmentCopies, relinkCargo, type ShipmentItem } from "./useShipments";
 
 /** The keys a write marked stale, as the query client was asked. */
 function invalidatedBy(write: (queryClient: QueryClient) => unknown): unknown[] {
@@ -10,6 +10,22 @@ function invalidatedBy(write: (queryClient: QueryClient) => unknown): unknown[] 
   return invalidate.mock.calls.map(([filters]) => filters?.queryKey);
 }
 
+describe("the value a customs save is held to (CU30 #58)", () => {
+  const job = { id: "j1", customsProcedure: "T1", customsOffice: "CZ100000" } as unknown as ShipmentItem;
+  it("is what the user saw, an empty field as empty text", () => {
+    expect(heldTo("mrn", "26CZ51000012345678", "", job)).toEqual({ mrn: "" });
+    expect(heldTo("customsStatus", "Under Customs Clearance", "Paperwork Verified", job)).toEqual({ customsStatus: "Paperwork Verified" });
+  });
+  it("is the Customs Office too when leaving T1 clears it", () => {
+    expect(heldTo("customsProcedure", "IM4", "T1", job)).toEqual({ customsProcedure: "T1", customsOffice: "CZ100000" });
+    expect(heldTo("customsProcedure", "T1", "IM4", job)).toEqual({ customsProcedure: "IM4" });
+  });
+  it("is nothing for the fields of the other departments, saved as before", () => {
+    expect(heldTo("shipper", "Alfa", "Beta", job)).toBeUndefined();
+    expect(heldTo("status", "Arrived [IMP]", "", job)).toBeUndefined();
+  });
+});
+
 describe("what a shipment write leaves stale", () => {
   it("an edit: the Invoicing queue too, which lists the jobs with their status, customer and dates", () => {
     const keys = invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, { status: "Arrived [IMP]" }));
@@ -17,6 +33,9 @@ describe("what a shipment write leaves stale", () => {
     // the master jobs only when the containers change
     expect(keys).not.toContainEqual(["master-jobs"]);
     expect(invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, { containers: [] }))).toContainEqual(["master-jobs"]);
+    // the Import Instructions only when the direction changes: only an import has them
+    expect(keys).not.toContainEqual(["import-instructions"]);
+    expect(invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, { tradeDirection: "Import" }))).toContainEqual(["import-instructions"]);
   });
 
   it("an edit: Co-Loading marked stale, and read again on screen when it moves a box (cargo, status)", () => {

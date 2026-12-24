@@ -25,14 +25,14 @@ export function CoLoadingServiceShipments({ serviceName, closed }: { serviceName
   const statusBucket = searchParams.get("status") ?? "all";
   // The search looks only in the columns the table shows.
   const [searchColumns, setSearchColumns] = useState<string[]>();
-  const { shipments: all, total, isLoading, isError } = useShipments({ search, searchColumns, statusBucket, serviceName });
+  const { shipments: all, total, isLoading, isSearching, isError } = useShipments({ search, searchColumns, statusBucket, serviceName });
   const shipments = useMemo(() => all.filter((s) => isServiceShipment(s.serviceName, serviceName)), [all, serviceName]);
 
   return (
     <ShipmentsTable
       shipments={shipments}
       cap={{ shown: all.length, total }}
-      isLoading={isLoading}
+      isLoading={isLoading || (isSearching && shipments.length === 0)}
       isError={isError}
       onVisibleColumnsChange={setSearchColumns}
       // One set of columns for every service: what a user picks shows on each of them.

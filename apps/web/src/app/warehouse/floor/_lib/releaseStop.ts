@@ -18,3 +18,8 @@ export function floorReleaseStopText(message: string, manager: boolean, hand = f
   if (hand) return { why: message.trim(), next: "" };
   return { why: stopWhy(message), next: manager ? "Release it with a reason on the full gate job" : "Ask a manager to release it on the full gate job" };
 }
+
+/** A WH release whose shipment could not be read: said over the hand-over dialog, which stays open to try again; a manager gives the reason on the full gate job. */
+export function floorNotReadText(message: string, manager: boolean): string {
+  return manager ? `${stopWhy(message)} Or release it with a reason on the full gate job.` : message;
+}

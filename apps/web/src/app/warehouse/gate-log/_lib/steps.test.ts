@@ -14,6 +14,7 @@ import {
   isLooseImport,
   leavesByRelease,
   isQueueableStamp,
+  jobCancelled,
   pinCheckMessage,
   reasonReady,
   receiptMissing,
@@ -449,5 +450,19 @@ describe("cargo that has not arrived (its release cannot be asked for)", () => {
     expect(notArrived({ ...inbound, gateIn: at })).toBe(false);
     expect(notArrived({ ...inbound, expDraft: at })).toBe(false);
     expect(notArrived({ ...inbound, expReceipt: at })).toBe(false);
+  });
+});
+
+describe("a job cancelled in Shipments", () => {
+  it("is told while its cargo is here", () => {
+    const releaseGates = [{ g: "Job not cancelled", s: "Blocked" }];
+    const lifecycle = { steps: [{ stage: "arrived", done: true }, { stage: "received", done: true }] };
+    expect(jobCancelled({ releaseGates, lifecycle })).toBe(true);
+    // Never received: no cargo here to ask about (the release line holds it all the same).
+    expect(jobCancelled({ releaseGates, lifecycle: { steps: [{ stage: "arrived", done: true }, { stage: "received", done: false }] } })).toBe(false);
+    expect(jobCancelled({ releaseGates })).toBe(false);
+    expect(jobCancelled({ releaseGates, lifecycle, impRelease: "2026-12-20T10:00:00.000Z" })).toBe(false);
+    expect(jobCancelled({ releaseGates, lifecycle, leftAt: "2026-12-20T10:00:00.000Z" })).toBe(false);
+    expect(jobCancelled({ lifecycle, releaseGates: [{ g: "Customs", s: "Pending" }] })).toBe(false);
   });
 });

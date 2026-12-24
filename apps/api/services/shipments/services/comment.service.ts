@@ -321,8 +321,10 @@ class CommentService {
     if (!keepsFiles) {
       for (const fileId of await shipmentAttachmentRepository.listIdsByCommentId(id, companyId)) {
         try {
-          await attachmentService.delete(shipmentId, fileId, companyId);
+          await attachmentService.delete(shipmentId, fileId, companyId, userId);
         } catch (e) {
+          // Deleted or replaced by someone else a moment ago: nothing left to take along.
+          if (e instanceof APIError && e.code === ErrCode.NotFound) continue;
           if (!(e instanceof APIError) || e.code !== ErrCode.FailedPrecondition) throw e;
           keepsFiles = true;
         }

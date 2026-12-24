@@ -10,6 +10,7 @@ import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
 import { COCKPIT_JOB_LIMIT } from "../../lib/cockpitThresholds";
 import { freightKindOf } from "../../lib/trackingEvents";
 import { shipmentRepository } from "../../repositories/shipment.repository";
+import { shipmentAttachmentTable } from "../../schemas/shipmentAttachment.schema";
 import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 import { shipmentClaimTable } from "../../schemas/shipmentClaim.schema";
 import { shipmentCustomerNoticeTable } from "../../schemas/shipmentCustomerNotice.schema";
@@ -155,14 +156,24 @@ describe("the tiles the cockpit opens the list with", () => {
     const soon = await newJob(companyId, { customsPriority: "Urgent", customsDeadline: wall(20) });
     const passed = await newJob(companyId, { customsPriority: "Urgent", customsDeadline: wall(-30), customsStatus: "Documents Pending" });
     await newJob(companyId, { customsPriority: "Urgent", customsDeadline: wall(30) });
-    await newJob(companyId, { customsPriority: "Urgent", customsDeadline: wall(-30), customsStatus: "Customs Cleared/Released" });
+    // Released, and its paperwork still bears it out: not urgent. Once a new document waits for review, the
+    // shipment shows "Paperwork Verification Pending" again and is urgent once more, in the list and the cockpit.
+    const release = async (documents: { documentType: string; customsStatus: "" | "approved" | "declined" }[]) => {
+      const job = await newJob(companyId, { customsPriority: "Urgent", customsDeadline: wall(-30), customsStatus: "Customs Cleared/Released" });
+      const papers = [{ documentType: "Invoice", customsStatus: "approved" as const }, { documentType: "Packing list", customsStatus: "approved" as const }, ...documents];
+      await db.insert(shipmentAttachmentTable).values(papers.map((p) => ({ companyId, shipmentId: job.id, fileName: "file.pdf", ...p })));
+      return job;
+    };
+    await release([]);
+    await release([{ documentType: "Invoice", customsStatus: "declined" }]);
+    const takenBack = await release([{ documentType: "Invoice", customsStatus: "" }]);
     await newJob(companyId, { customsPriority: "Urgent", customsDeadline: "soon" });
     await newJob(companyId, { customsPriority: "Standard", customsDeadline: wall(1) });
     // The Customs page keeps an invoiced job on its urgent list; the cockpit reads active jobs only.
     const invoiced = await newJob(companyId, { customsPriority: "Urgent", customsDeadline: wall(1), invoicingStatus: "Invoiced" });
-    expect(await listed(companyId, { customs: "urgent" })).toEqual(ids([soon, passed, invoiced]));
-    expect(await listed(companyId, { customs: "urgent", tile: "active" })).toEqual(ids([soon, passed]));
-    expect((await cockpit(companyId)).tiles.customsUrgent).toBe(2);
+    expect(await listed(companyId, { customs: "urgent" })).toEqual(ids([soon, passed, takenBack, invoiced]));
+    expect(await listed(companyId, { customs: "urgent", tile: "active" })).toEqual(ids([soon, passed, takenBack]));
+    expect((await cockpit(companyId)).tiles.customsUrgent).toBe(3);
   });
 
   it("not released: with the active tile, the Invoicing page's unbilled arrivals are the jobs the cockpit counts", async () => {

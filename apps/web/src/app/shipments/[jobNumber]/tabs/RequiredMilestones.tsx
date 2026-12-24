@@ -47,7 +47,7 @@ export function RequiredMilestones({
     const body = (
       <>
         <span
-          className={`block truncate text-center text-[13px] leading-4 mb-1.5 ${
+          className={`block truncate max-md:whitespace-normal max-md:min-h-8 text-center text-[13px] leading-4 mb-1.5 ${
             done ? "text-slate-700" : `text-slate-900 font-medium ${picks ? "group-hover:text-indigo-700" : ""}`
           }`}
         >
@@ -94,13 +94,13 @@ export function RequiredMilestones({
   };
   return (
     <div>
-      <div className="flex items-center gap-2 mb-2.5">
+      <div className="flex max-md:flex-wrap items-center gap-x-2 gap-y-1 mb-2.5">
         <h3 id="req-docs-title" className={`m-0 ${LABEL_TEXT}`}>
           Required documents
         </h3>
         {!loading && (
           <>
-            <span className="text-[12px] font-medium text-indigo-600 tabular-nums">
+            <span className="shrink-0 whitespace-nowrap text-[12px] font-medium text-indigo-600 tabular-nums">
               {have} / {required.length}
             </span>
             <span className={`ml-auto text-[13px] font-medium ${left ? "text-amber-700" : "text-emerald-700"}`}>

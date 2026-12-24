@@ -129,10 +129,11 @@ describe("what an export box may not leave without (C5, C13)", () => {
     expect(exportGateOutIssues(sentVgm, [house({ customsMode: "T1", departureMrn: "", customsStatus: "Under Customs Clearance" })])).toEqual(["WCZ1: no export MRN"]);
   });
 
+  // (The two copied cases below pinned "no export MRN": the line now says why the MRN on the position does not count, CU30-2199.)
   it("does not take an MRN copied from the shipment as a T1 house's transit document (S3-03)", () => {
     const t1 = { customsMode: "T1", customsStatus: "Under Customs Clearance" };
-    expect(exportGateOutIssues(sentVgm, [house({ ...t1, departureMrnBy: "Shipments" })])).toEqual(["WCZ1: no export MRN"]);
-    expect(exportGateOutIssues(sentVgm, [house({ ...t1, departureMrnBy: "Jana Nová (Shipments)" })])).toEqual(["WCZ1: no export MRN"]);
+    expect(exportGateOutIssues(sentVgm, [house({ ...t1, departureMrnBy: "Shipments" })])).toEqual([expect.stringMatching(/^WCZ1: no transit MRN — the one copied from the shipment/)]);
+    expect(exportGateOutIssues(sentVgm, [house({ ...t1, departureMrnBy: "Jana Nová (Shipments)" })])).toEqual([expect.stringMatching(/^WCZ1: no transit MRN/)]);
     // A valid MRN typed at the gate passes, in either field.
     expect(exportGateOutIssues(sentVgm, [house({ ...t1, departureMrnBy: "Shipments", mrn: MRN })])).toEqual([]);
     expect(exportGateOutIssues(sentVgm, [house({ ...t1, departureMrnBy: "Eva Clerk" })])).toEqual([]);

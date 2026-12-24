@@ -1,4 +1,4 @@
-import { parseContainerNumbers, SEAL_LABEL, sealsOf } from "./extraction";
+import { incompleteContainers, parseContainerNumbers, SEAL_LABEL, sealsOf } from "./extraction";
 
 /** One file read into Shipments: its name and the fields read from it, by label. */
 export interface FileRead {
@@ -56,12 +56,14 @@ function mergeSeals(reads: FileRead[], containers: string[]): ReadChoice[] {
 export function mergeReads(reads: FileRead[]): MergedReads {
   const byLabel = new Map<string, ReadChoice[]>();
   const containers: string[] = [];
+  const incomplete = new Set<string>();
   for (const { source, values } of reads) {
     for (const [label, raw] of Object.entries(values)) {
       const value = raw.trim();
       if (!value) continue;
       if (label === "Container Number") {
         for (const n of parseContainerNumbers(value)) if (!containers.includes(n)) containers.push(n);
+        for (const part of incompleteContainers(value)) incomplete.add(part);
         continue;
       }
       if (label === SEAL_LABEL) continue;
@@ -83,7 +85,8 @@ export function mergeReads(reads: FileRead[]): MergedReads {
     values[label] = first.value;
     if (others.length > 0) choices[label] = [first, ...others];
   }
-  if (containers.length > 0) values["Container Number"] = containers.join(", ");
+  // One read incompletely stays in the review, which asks for it to be corrected.
+  if (containers.length > 0) values["Container Number"] = [...new Set([...containers, ...incomplete])].join(", ");
   const [seal, ...otherSeals] = mergeSeals(reads, containers);
   if (seal) values[SEAL_LABEL] = seal.value;
   if (seal && otherSeals.length > 0) choices[SEAL_LABEL] = [seal, ...otherSeals];

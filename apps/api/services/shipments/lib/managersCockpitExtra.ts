@@ -369,13 +369,13 @@ const AFTER_VERIFIED: readonly string[] = [UNDER_CLEARANCE, CUSTOMS_CLEARED];
 /**
  * The customs status a shipment shows, as services/shipment.service customsStatusFor decides it
  * (rule for rule; that function is private to the service). It follows the paperwork: waiting
- * until an invoice and a packing list are uploaded; verified once each has an approved document
- * and none of them waits for review; pending in between. A step set by hand (Under Customs
+ * until an invoice and a packing list are uploaded (one customs declined does not count); verified
+ * once each has an approved document and none of them waits for review; pending in between. A step set by hand (Under Customs
  * Clearance, Customs Cleared/Released) shows only while the paperwork stays verified - so the
  * stored column alone does not say what the shipment shows.
  */
 export function shownCustomsStatus(stored: string, documents: readonly Pick<DocumentFact, "documentType" | "customsStatus">[]): string {
-  const ofType = (type: string) => documents.filter((d) => d.documentType === type);
+  const ofType = (type: string) => documents.filter((d) => d.documentType === type && d.customsStatus !== "declined");
   if (!CUSTOMS_DOCUMENT_TYPES.every((type) => ofType(type).length > 0)) return PAPERWORK_WAITING;
   const verified = CUSTOMS_DOCUMENT_TYPES.every((type) => {
     const docs = ofType(type);

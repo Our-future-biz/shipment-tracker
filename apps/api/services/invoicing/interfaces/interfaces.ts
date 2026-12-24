@@ -466,13 +466,21 @@ export interface CustomsInvoiceLineItem {
 export interface CustomsInvoicingItem {
   lines: CustomsInvoiceLineItem[];
   issuedInvoiceNumber: string;
+  /** Job numbers of other shipments with the same Issued Invoice Number (a few of them): a warning only */
+  numberAlsoOn: string[];
 }
 
 export interface CustomsInvoiceLineInput {
   category?: string;
   currency?: string;
   value?: string;
-  sortOrder?: number;
+}
+
+/** What the page showed of the parts of a customs line it changes; "" for an empty value */
+export interface CustomsInvoiceLineShown {
+  category?: string;
+  currency?: string;
+  value?: string;
 }
 
 /** Issuer details printed on invoices (Settings → Organization → Invoicing details) */

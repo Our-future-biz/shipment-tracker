@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { Button, Input, Modal } from "antd";
 import { UploadOutlined } from "@ant-design/icons";
@@ -9,6 +9,8 @@ import { useFilePreview, type PreviewSource } from "@/hooks/useFilePreview";
 import { PreviewButton } from "@/components/PreviewButton";
 import { useToast } from "@/lib/toast";
 import { api, apiErrorMessage, apiFileUrl } from "@/lib/api";
+import { documentTypeLabel } from "@/lib/documentTypes";
+import { tooLargeToSend } from "@/lib/files";
 import { formatFileSize } from "./docsShared";
 import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";
 
@@ -31,14 +33,22 @@ export function ChangeAfterApprovalModal({ document, documentSource, saving, onS
   const preview = useFilePreview();
   const [file, setFile] = useState<File | null>(null);
   const [reason, setReason] = useState("");
+  // The server stores no empty file, nor one larger than its requests: said here, before anything is sent.
+  const fileProblem = !file ? "" : file.size === 0 ? "This file is empty: choose the right one" : tooLargeToSend(file);
+  // Held here too: the second click of a double-click comes before `saving` is drawn.
+  const sending = useRef(false);
   const send = () => {
-    if (!file) return;
+    if (!file || fileProblem || sending.current) return;
+    sending.current = true;
     onSend(document.id, file, reason.trim())
       .then(() => {
         toast.success("Request sent for a manager's approval");
         onClose();
       })
-      .catch((e) => toast.error(`Could not send the request: ${apiErrorMessage(e)}`));
+      .catch((e) => {
+        sending.current = false;
+        toast.error(`Could not send the request: ${apiErrorMessage(e)}`);
+      });
   };
 
   return (
@@ -48,7 +58,12 @@ export function ChangeAfterApprovalModal({ document, documentSource, saving, onS
         open
         title="Change after approval"
         okText="Send request"
-        okButtonProps={{ disabled: !file || reason.trim().length < 3, loading: saving }}
+        okButtonProps={{ disabled: !file || !!fileProblem || reason.trim().length < 3, loading: saving }}
+        // On its way it can't be called back: the window stays until the answer comes.
+        cancelButtonProps={{ disabled: saving }}
+        closable={!saving}
+        maskClosable={!saving}
+        keyboard={!saving}
         onOk={send}
         onCancel={onClose}
         destroyOnHidden
@@ -66,7 +81,7 @@ export function ChangeAfterApprovalModal({ document, documentSource, saving, onS
             ) : (
               document.fileName
             )}
-            {document.documentType ? ` · ${document.documentType}` : ""}
+            {document.documentType ? ` · ${documentTypeLabel(document.documentType)}` : ""}
           </p>
           {documentSource && <PreviewButton fileName={document.fileName} onClick={() => void preview.open(documentSource)} />}
         </div>
@@ -94,6 +109,11 @@ export function ChangeAfterApprovalModal({ document, documentSource, saving, onS
             </span>
           )}
         </div>
+        {fileProblem && (
+          <p role="alert" className="-mt-2 mb-3 text-[12px] text-red-700">
+            {fileProblem}
+          </p>
+        )}
         <label className={`block ${LABEL_TEXT} mb-1`}>Why does it have to change?</label>
         <Input.TextArea rows={3} maxLength={1000} value={reason} aria-label="Why does it have to change?" onChange={(e) => setReason(e.target.value)} />
       </Modal>

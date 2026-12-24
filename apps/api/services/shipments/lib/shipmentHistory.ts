@@ -2,12 +2,14 @@ import type { ShipmentHistoryEntry } from "../interfaces/interfaces";
 import { CLAIM_HISTORY } from "./cargoClaim";
 import { ABSENCE_COVER_ACTOR, ABSENCE_COVER_FIELD } from "./absenceCover";
 import { CUTOFF_DISMISSED_FIELD } from "./cutoffDismissals";
+import { CUSTOMS_STATUS_BY_DOCUMENTS_FIELD, DOCUMENT_DELETED_FIELD, DOCUMENT_REPLACED_FIELD, DOCUMENT_REVIEW_FIELD } from "./documentHistory";
 import { HAND_OVER_FIELD } from "./handOver";
 import { NUDGE_FIELD } from "./nudge";
 import { RELEASE_REQUEST_FIELD } from "./releaseRequest";
 import { PREPAYMENT_UNCHECKED_FIELD } from "./releaseUnchecked";
 import { REMEASURE_ACCEPTED, REMEASURE_COSTS_CHECKED } from "./remeasureAccept";
 import { REMEASURE_CUSTOMER_TOLD, REMEASURE_INFORMED } from "./remeasureNotice";
+import { TRACKING_KINDS, isTrackingKind } from "./trackingEvents";
 
 // A job's history as a manager reads it (Council Outlay 11, step 6): every row of shipment_audit,
 // the newest first, with who and when. The API keeps no catalogue of the job's field labels - the
@@ -38,6 +40,10 @@ const OWN_LABELS: Record<string, string> = {
   [REMEASURE_CUSTOMER_TOLD]: "Remeasurement: customer told",
   paymentOverride: "Released before payment",
   [PREPAYMENT_UNCHECKED_FIELD]: "Prepayment not checked",
+  [DOCUMENT_REVIEW_FIELD]: "Customs' review of a document",
+  [DOCUMENT_REPLACED_FIELD]: "Approved document replaced",
+  [DOCUMENT_DELETED_FIELD]: "Approved document deleted",
+  [CUSTOMS_STATUS_BY_DOCUMENTS_FIELD]: "Customs Status, following the documents",
   freeTime: "Free time",
   // services/truckingQuoteLines QUOTE_LINE_REPLACED_FIELD (kept as text here: lib never imports a service).
   quoteLineReplacedByTrucking: "Quote line replaced by Trucking",
@@ -54,7 +60,10 @@ const OWN_PREFIXES: readonly { prefix: string; label: string }[] = [
 export function historyLabel(field: string): string | null {
   if (field in OWN_LABELS) return OWN_LABELS[field]!;
   const own = OWN_PREFIXES.find((p) => field.startsWith(p.prefix));
-  return own ? `${own.label}: ${field.slice(own.prefix.length)}` : null;
+  if (!own) return null;
+  const key = field.slice(own.prefix.length);
+  // An event by its name; a task by its key, which the web's checklist names.
+  return `${own.label}: ${isTrackingKind(key) ? TRACKING_KINDS[key].label : key}`;
 }
 
 /** A value as the page gets it: whole up to HISTORY_VALUE_MAX characters, cut with "…" beyond. */

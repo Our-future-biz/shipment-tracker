@@ -16,9 +16,9 @@ export const attachmentDelete = api(
   { expose: true, auth: true, method: "DELETE", path: "/shipments/:shipmentId/attachments/:attachmentId" },
   async (req: AttachmentDeleteRequest): Promise<AttachmentDeleteResponse> => {
     // Anyone can add a document; only a manager, an admin or a superadmin can delete one.
-    const { companyID, role } = getAuthData()!;
+    const { companyID, role, userID } = getAuthData()!;
     if (!canManageDocuments(role)) throw APIError.permissionDenied("Only a manager can delete a document");
-    await attachmentService.delete(req.shipmentId, req.attachmentId, companyID);
+    await attachmentService.delete(req.shipmentId, req.attachmentId, companyID, userID);
     return { ok: true };
   },
 );

@@ -1,0 +1,32 @@
+import { describe, expect, it } from "vitest";
+import type { ShipmentItem } from "@/hooks/useShipments";
+import { NO_NAMES } from "@/lib/personNames";
+import { csvFileName, csvRows, passesFilter } from "./listCells";
+
+const job = (over: Partial<ShipmentItem>) => ({ id: "1", jobNumber: "CZ00000001", ...over }) as ShipmentItem;
+
+describe("the CSV file of a list (CU30 #63)", () => {
+  it("is named after the list it comes from", () => {
+    expect(csvFileName(undefined, "2026-12-24")).toBe("shipments-2026-12-24.csv");
+    expect(csvFileName("customs", "2026-12-24")).toBe("customs-2026-12-24.csv");
+  });
+
+  it("holds the dates as the list shows them, the empty ones empty", () => {
+    const rows = csvRows(
+      [job({ customsDeadline: "2026-12-24 10:00", estimatedArrival: "2026-12-22" }), job({ customsDeadline: "", estimatedArrival: "" })],
+      ["jobNumber", "customsDeadline", "estimatedArrival"],
+      NO_NAMES,
+    );
+    expect(rows[0]).toHaveLength(3);
+    expect(rows[1]).toEqual(["CZ00000001", "24.12.2026 10:00", "22.12.2026"]);
+    expect(rows[2]).toEqual(["CZ00000001", "", ""]);
+  });
+});
+
+describe("a column filter", () => {
+  it("finds a date as it is shown and as it is stored", () => {
+    const s = job({ customsDeadline: "2026-12-24 10:00" });
+    for (const value of ["24.12.2026", "2026-12-24"]) expect(passesFilter(s, { key: "customsDeadline", value }, NO_NAMES)).toBe(true);
+    expect(passesFilter(s, { key: "customsDeadline", value: "25.12.2026" }, NO_NAMES)).toBe(false);
+  });
+});

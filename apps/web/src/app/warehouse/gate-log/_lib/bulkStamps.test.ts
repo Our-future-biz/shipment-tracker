@@ -4,6 +4,7 @@ import { skippedText, skippingPaymentStops } from "./bulkStamps";
 // The server's refusals, as the client throws them: a failed precondition with its sentence.
 const refusal = (message: string) => Object.assign(new Error(message), { code: "failed_precondition" });
 const STOP = "The WH release can't be stamped: the job is on prepayment and not paid - FV2026001 (1,200.00 EUR left to pay). As a manager you can release it all the same: give a reason (at least 3 characters)";
+const NOT_READ = "The shipment could not be read just now, so customs and the B/L were not checked again — try again in a moment. As a manager you can release it all the same: give a reason (at least 3 characters)";
 const UNCHECKED = "Whether the job is paid could not be checked: try again in a moment. A manager can release it with a reason";
 
 // The bulk runner as the Gate Log calls it (tabs/shared runBulk): one call per row, failures kept with their reason.
@@ -81,8 +82,16 @@ describe("a bulk WH release reads each shipment again first", () => {
     expect(stamped).toEqual(["A", "D"]);
     expect(bulk.whyOf("B")).toBe("shipmentNotRead");
     expect(skippedText(["WCZ1"], (r) => r, () => "shipmentNotRead")).toBe(
-      "WCZ1: the shipment could not be read just now, so customs and the B/L were not checked again - try again in a moment, or open the job",
+      "WCZ1: the shipment could not be read just now, so customs and the B/L were not checked again - try again in a moment, or open the job to release it with a reason",
     );
+    // A user has no reason to give: the job itself answers the same.
+    expect(skippedText(["WCZ1"], (r) => r, () => "shipmentNotRead", false)).toMatch(/ - try again in a moment$/);
+  });
+
+  it("skips a row whose shipment did not answer when the release itself read it", async () => {
+    const bulk = skippingPaymentStops("impRelease", async () => { throw refusal(NOT_READ); }, async () => true);
+    expect(bulk.split(await runAll(["A"], bulk.run))).toEqual({ done: [], failed: [], skipped: ["A"] });
+    expect(bulk.whyOf("A")).toBe("shipmentNotRead");
   });
 
   it("asks nothing before any other stamp", async () => {

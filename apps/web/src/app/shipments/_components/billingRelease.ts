@@ -8,8 +8,8 @@ import { freightKindOf, getTasksForDirection } from "../[jobNumber]/_components/
 // Setting Shipment Status "Billing" releases the job to Invoicing → To bill (owner's decisions, 2026-10-14 and
 // 2026-11-17). The User Council found nothing told operations so, and that the release asked for nothing (O11): the
 // owner's answer Q9 (b) is to warn - never to block - with a short list of what the job still lacks, from facts the
-// app already has: the Costs tab's lines, the tax date, the B/L number of a sea job, the task list, the required
-// documents. The grid's status cell and the shipment's page show it in one dialog (BillingReleaseDialog). Pure, so
+// app already has: the Costs tab's lines, the tax date, the customs release, the B/L number of a sea job, the task
+// list, the required documents. The grid's status cell and the shipment's page show it in one dialog (BillingReleaseDialog). Pure, so
 // it is unit-tested.
 
 /** The hint on the "Billing" option of a Shipment Status list. */
@@ -41,6 +41,10 @@ type ReleaseShipment = Pick<
   | "houseBolNumber"
   | "masterBolNumber"
   | "documentTypes"
+  | "customsStatus"
+  | "mrn"
+  | "customsDeadline"
+  | "customsProcedure"
   | "dangerous"
   | "cargoDimensions"
 >;
@@ -78,6 +82,17 @@ function taxDateGap(s: ReleaseShipment): string | null {
   return blank(s.actualArrival) ? "No ATA (the invoice's tax date)" : null;
 }
 
+/**
+ * That customs has not released the goods yet. Asked of every job but a Trucking one, which has customs only when it
+ * names an MRN or a customs deadline (as the managers' cockpit reads it: goesThroughCustoms), and not of C-Goods:
+ * Community goods, which customs does not clear. Said, never held against it.
+ */
+function customsGap(s: ReleaseShipment): string | null {
+  if ((s.customsProcedure ?? "").trim().toLowerCase() === "c-goods") return null;
+  if (isDeliveryDated(s) && blank(s.mrn) && blank(s.customsDeadline)) return null;
+  return s.customsStatus === "Customs Cleared/Released" ? null : `Not cleared by customs${s.customsStatus ? `: ${s.customsStatus}` : ""}`;
+}
+
 /** What the job still lacks before billing, in the order a clerk would look; empty when nothing is. */
 export function billingGaps({ shipment, selling, buying, ticked }: BillingReleaseFacts): string[] {
   const gaps: string[] = [];
@@ -90,6 +105,8 @@ export function billingGaps({ shipment, selling, buying, ticked }: BillingReleas
   }
   const taxDate = taxDateGap(shipment);
   if (taxDate) gaps.push(taxDate);
+  const customs = customsGap(shipment);
+  if (customs) gaps.push(customs);
   if (freightKindOf(shipment.tradeDirection, shipment.freightMode, shipment.department) === "sea" && blank(shipment.houseBolNumber) && blank(shipment.masterBolNumber)) {
     gaps.push("No B/L number");
   }

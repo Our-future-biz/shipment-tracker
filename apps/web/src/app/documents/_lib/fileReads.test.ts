@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { READ_FILE_MAX_BYTES, readEachFile, readFileProblem } from "./fileReads";
+import { fileTypeProblem, READ_FILE_MAX_BYTES, readEachFile, readFileProblem } from "./fileReads";
 
 describe("a file read on its own", () => {
   it("is read while its base64 request stays within the server's 50 MB", () => {
@@ -50,5 +50,15 @@ describe("several files read for one review", () => {
   it("leaves out a file no longer among those to read", async () => {
     const { reads } = await readEachFile([{ uid: "a" }], async () => "new", new Map([["gone", "old"]]));
     expect([...reads.keys()]).toEqual(["a"]);
+  });
+});
+
+// CU30-2384: a dropped .docx was taken and read as a document with nothing in it.
+describe("fileTypeProblem", () => {
+  it("takes PDF, JPG and PNG by their ending only", () => {
+    expect(["a.pdf", "A.PDF", "b.jpg", "b.jpeg", "c.png"].map(fileTypeProblem)).toEqual([null, null, null, null, null]);
+    expect(fileTypeProblem("poznamka.docx")).toContain("poznamka.docx is not a PDF, JPG or PNG file");
+    expect(fileTypeProblem("scan")).not.toBeNull();
+    expect(fileTypeProblem("a.pdf.exe")).not.toBeNull();
   });
 });

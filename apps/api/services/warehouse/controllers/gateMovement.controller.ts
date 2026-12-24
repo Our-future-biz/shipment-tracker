@@ -193,6 +193,11 @@ interface GateStampRequest {
    * At most 500 characters (the service says so): MaxLen counts bytes, and a Czech letter takes two.
    */
   paymentOverrideReason?: string & MaxLen<2000>;
+  /**
+   * A manager's reason (at least 3, at most 500 characters) to WH-release a linked record whose shipment could not be
+   * read just before it: refused without it, and recorded with the release on the record's history. Not used when it was read.
+   */
+  shipmentUnreadReason?: string & MaxLen<2000>;
   /** The WH receipt of inbound cargo (expReceipt): the colli counted, the condition and the location (Owl Council 2, W5). */
   receipt?: { pieces?: number | null; condition?: string; location?: string };
   /** Who takes the cargo at the WH release (Owl Council 2, C12): asked of every WH release. */
@@ -212,10 +217,10 @@ interface GateStampResponse {
 
 export const gateMovementStamp = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/gate/:id/stamp" },
-  async ({ id, kind, recordedAt, clientRequestId, paymentOverrideReason, receipt, handover }: GateStampRequest): Promise<GateStampResponse> => {
+  async ({ id, kind, recordedAt, clientRequestId, paymentOverrideReason, shipmentUnreadReason, receipt, handover }: GateStampRequest): Promise<GateStampResponse> => {
     const { companyID, userID, role } = getAuthData()!;
-    // Every WH release says who took the cargo (C12): the driver, the plate, the ID's last digits, the signature.
-    return gateMovementService.stampWithOutcome(id, companyID, userID, kind, role, { recordedAt, clientRequestId, paymentOverrideReason, receipt, handover, requireHandover: kind === "impRelease" });
+    // Every WH release reads its shipment first (customs, the B/L, a cancelled job), and says who took the cargo (C12): the driver, the plate, the ID's last digits, the signature.
+    return gateMovementService.stampWithOutcome(id, companyID, userID, kind, role, { recordedAt, clientRequestId, paymentOverrideReason, shipmentUnreadReason, receipt, handover, requireHandover: kind === "impRelease", freshShipment: kind === "impRelease" });
   },
 );
 

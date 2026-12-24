@@ -11,9 +11,11 @@ import { useFilePreview } from "@/hooks/useFilePreview";
 import { PreviewButton } from "@/components/PreviewButton";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { LoadFailed } from "@/components/LoadFailed";
-import { fileToBase64, formatFileSize } from "@/lib/files";
-import { useShipmentAttachments, type AttachmentItem } from "@/hooks/useShipmentAttachments";
-import { guessDocumentType } from "@/lib/documentTypes";
+import { READING_SHIPMENT, deleteDocumentQuestion } from "@/lib/documentQuestions";
+import { useDocumentQuestion } from "@/hooks/useDocumentQuestion";
+import { fileToBase64, formatFileSize, tooLargeToSend } from "@/lib/files";
+import { useShipmentAttachments } from "@/hooks/useShipmentAttachments";
+import { documentTypeLabel, guessDocumentType } from "@/lib/documentTypes";
 import { ExtBadge } from "@/app/shipments/[jobNumber]/tabs/docsShared";
 import { HINT, ICON_BTN_GHOST, LINK } from "@/styles/ui";
 
@@ -22,6 +24,17 @@ import { HINT, ICON_BTN_GHOST, LINK } from "@/styles/ui";
 
 // A drag that carries files (not selected text or a link).
 const isFileDrag = (e: DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
+
+/** What was added and as what: the types guessed from the names, which the Documents tab puts right. */
+export function addedMessage(guessed: readonly string[]): string {
+  if (guessed.length === 1) {
+    return guessed[0]
+      ? `Added as ${documentTypeLabel(guessed[0])}, guessed from the file name. Not right? Change the type in the Documents tab`
+      : "Document added with no type: choose it in the Documents tab";
+  }
+  const untyped = guessed.filter((t) => !t).length;
+  return `${guessed.length} documents added, their types guessed from the file names${untyped ? ` (${untyped} with none)` : ""}. Check them in the Documents tab`;
+}
 
 export function DocumentsPanel({ shipmentId }: { shipmentId: string }) {
   // Anyone can add a document; only a manager, an admin or a superadmin can delete one.
@@ -37,38 +50,46 @@ export function DocumentsPanel({ shipmentId }: { shipmentId: string }) {
   const files = attachments.filter((a) => a.fileName.toLowerCase().includes(search.trim().toLowerCase()));
 
   // The file is removed from storage too, so Delete asks first (as in the Documents tab).
-  const [confirmDelete, setConfirmDelete] = useState<AttachmentItem | null>(null);
+  const { asked: confirmDelete, ask: askDelete, close: closeDelete, reading: deleteReading } = useDocumentQuestion(shipmentId);
   const remove = useMutation({
     mutationFn: (id: string) => api.shipments.attachmentDelete(shipmentId, id),
     onSuccess: refresh,
-    onError: () => messageApi.error("Could not delete the document"),
+    onError: (e) => messageApi.error(`Could not delete the document: ${apiErrorMessage(e)}`),
   });
 
-  // The document type is guessed from the file name; it can be corrected in the Documents tab
-  // until customs has reviewed the document.
+  // The document type is guessed from the file name, and the message says so: it can be corrected in the
+  // Documents tab until customs has reviewed the document.
   const upload = async (list: FileList | File[] | null) => {
     const picked = Array.from(list ?? []);
     if (picked.length === 0) return;
     setUploading(true);
-    let failed = 0;
+    const failed: string[] = [];
+    const guessed: string[] = [];
     for (const file of picked) {
+      const tooLarge = tooLargeToSend(file);
+      if (tooLarge) {
+        failed.push(`${file.name}: ${tooLarge}`);
+        continue;
+      }
+      const documentType = guessDocumentType(file.name);
       try {
         await api.shipments.attachmentCreate(shipmentId, {
           fileName: file.name,
           fileSize: file.size,
           fileType: file.type || "application/octet-stream",
           contentBase64: await fileToBase64(file),
-          documentType: guessDocumentType(file.name) || "",
+          documentType,
         });
+        guessed.push(documentType);
       } catch (err) {
         console.error("Attachment upload failed", file.name, err);
-        failed += 1;
+        failed.push(`${file.name}: ${apiErrorMessage(err)}`);
       }
     }
     await refresh();
     setUploading(false);
-    if (failed) messageApi.error(failed === picked.length ? "Upload failed" : `${failed} of ${picked.length} files failed`);
-    else messageApi.success(picked.length === 1 ? "Document added" : `${picked.length} documents added`);
+    if (failed.length) messageApi.error(failed.length === 1 ? failed[0]! : `${failed.length} of ${picked.length} files failed. ${failed[0]}`);
+    else messageApi.success(addedMessage(guessed));
   };
 
   return (
@@ -144,7 +165,7 @@ export function DocumentsPanel({ shipmentId }: { shipmentId: string }) {
                 </a>
                 <div className={`${HINT} truncate`}>
                   {formatFileSize(f.fileSize)}
-                  {f.documentType ? ` · ${f.documentType}` : ""}
+                  {f.documentType ? ` · ${documentTypeLabel(f.documentType)}` : ""}
                   {f.uploadedByName ? ` · ${f.uploadedByName}` : ""}
                 </div>
               </div>
@@ -165,7 +186,7 @@ export function DocumentsPanel({ shipmentId }: { shipmentId: string }) {
                 <button
                   type="button"
                   aria-label={`Delete ${f.fileName}`}
-                  onClick={() => setConfirmDelete(f)}
+                  onClick={() => void askDelete(f)}
                   // Shown on hover, and also when reached with the keyboard.
                   className={`${ICON_BTN_GHOST} opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:!text-red-600`}
                 >
@@ -187,12 +208,14 @@ export function DocumentsPanel({ shipmentId }: { shipmentId: string }) {
           open={!!confirmDelete}
           danger
           title="Delete document?"
-          description={confirmDelete ? `"${confirmDelete.fileName}" will be deleted, the file with it. It cannot be brought back.` : ""}
+          description={confirmDelete?.around ? deleteDocumentQuestion(confirmDelete.document, confirmDelete.around) : confirmDelete ? READING_SHIPMENT : ""}
           confirmLabel="Delete"
-          onClose={() => setConfirmDelete(null)}
+          loading={deleteReading}
+          onClose={closeDelete}
           onConfirm={() => {
-            if (confirmDelete) remove.mutate(confirmDelete.id);
-            setConfirmDelete(null);
+            if (!confirmDelete?.around) return;
+            remove.mutate(confirmDelete.document.id);
+            closeDelete();
           }}
         />
     </>

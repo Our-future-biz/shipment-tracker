@@ -11,8 +11,9 @@ import {
 } from "../repositories/warehouseStock.repository";
 import { customsClock, type CustomsRegime } from "./warehouseStockCustoms";
 import { previewStockSync, syncStockForMovements } from "./warehouseStockSync";
-import { isBareDischargeHow } from "./warehouseStockPlan";
+import { bondedOpen, isBareDischargeHow } from "./warehouseStockPlan";
 import { isManager, userName } from "./users";
+import { cleanMrn, mrnFormatRefusal } from "./overrideCustoms";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import type {
   warehouseBondedEntryTable,
@@ -45,6 +46,7 @@ export const AUTO_LINE_EDITABLE = ["location", "status", "consol", "marks"] as c
 // "Not cleared": import cargo customs has not cleared yet (warehouseStockPlan stockCustomsValue).
 export const STOCK_CUSTOMS = ["Free circulation", "Not cleared", "T1 bonded", "Temporary storage", "Customs warehouse", "Export cleared"];
 const CLOSED_STATUSES = CLOSED_LINE_STATUSES;
+const MANUAL_ENTRY_MANAGER = "A hand-made customs entry is changed by a manager only";
 const FOLLOWS_GATE = "follows the gate record — change it on the position (gate job)";
 export const MOVEMENT_TYPES = ["Receipt", "Put-away", "Transfer", "Pick", "Load", "Adjustment", "Rework"];
 
@@ -231,7 +233,7 @@ export function bondedItem(r: BondedIn, now = new Date()): WarehouseBondedEntryI
     ...fields
   } = r;
   const voided = !!r.voidedReason;
-  const open = !voided && !dischargedAt && r.balance > 0;
+  const open = bondedOpen(r);
   const today = pragueDate(now);
   const start = enteredAt ? pragueDate(enteredAt) : isIsoDate(r.entryDate) ? r.entryDate : null;
   const stop = dischargedAt ? pragueDate(dischargedAt) : open ? null : pragueDate(r.updatedAt);
@@ -256,14 +258,26 @@ export function bondedItem(r: BondedIn, now = new Date()): WarehouseBondedEntryI
   };
 }
 
-function bondedFields(given: WarehouseBondedEntryInput) {
-  const { movementId: _m, ...rest } = given;
+/**
+ * The MRN typed on a customs entry, as it is stored: an MRN's format, checked as on the position (CU30-2107: any text
+ * was kept). One sent back as it is stored is left as it is - so an older entry's text does not stop a change of its other fields.
+ */
+function entryMrn(sent: string | undefined, stored = ""): string | undefined {
+  if (sent === undefined || sent.trim().toUpperCase() === stored.trim().toUpperCase()) return undefined;
+  const refusal = mrnFormatRefusal("MRN", sent);
+  if (refusal) throw APIError.invalidArgument(refusal);
+  return cleanMrn(sent);
+}
+
+function bondedFields(given: WarehouseBondedEntryInput, storedMrn = "") {
+  const { movementId: _m, mrn: sentMrn, ...rest } = given;
   const input = emptyNumbers(rest, ["pieces", "weightKg"], ["balance"]);
   checkDate(input.entryDate, "Entry date");
   checkNotNegative(input.pieces, "Colli");
   checkNotNegative(input.weightKg, "Gross weight");
   checkNotNegative(input.balance, "Balance");
-  return { ...input, ...(input.mrn !== undefined ? { mrn: input.mrn.trim().toUpperCase() } : {}) };
+  const mrn = entryMrn(sentMrn, storedMrn);
+  return { ...input, ...(mrn !== undefined ? { mrn } : {}) };
 }
 
 class WarehouseStockService {
@@ -473,7 +487,7 @@ class WarehouseStockService {
   // A manual entry linked to a position may wait for its MRN; one not linked needs it.
   async createBonded(companyId: string, input: WarehouseBondedEntryInput) {
     const pos = await this.pickedPosition(companyId, input.movementId);
-    if (!pos && !input.mrn?.trim()) throw APIError.invalidArgument("MRN is required (or pick the position, and add the MRN later)");
+    if (!pos && !cleanMrn(input.mrn)) throw APIError.invalidArgument("MRN is required (or pick the position, and add the MRN later)");
     // A new entry starts with its whole quantity under customs control.
     const fields = bondedFields({ ...input, ...(pos ? { job: pos.job } : {}), balance: input.balance ?? input.pieces ?? 0 });
     const row = await bondedEntryRepository.createForCompany(companyId, {
@@ -502,6 +516,11 @@ class WarehouseStockService {
   async updateBonded(id: string, companyId: string, input: WarehouseBondedEntryInput, userId = "", role = "user") {
     const cur = await bondedEntryRepository.getByIdForCompany(id, companyId);
     if (!cur) throw notFound("Bonded entry");
+    // Asked before the change is logged on the position, so a refused save leaves no History line.
+    if (cur.source !== "auto") {
+      if (!isManager(role)) throw APIError.permissionDenied(MANUAL_ENTRY_MANAGER);
+      entryMrn(input.mrn, cur.mrn);
+    }
     await this.manualEntryChange(cur, companyId, userId, role, "changed");
     let patch: Partial<typeof warehouseBondedEntryTable.$inferInsert>;
     if (cur.source === "auto") {
@@ -512,10 +531,9 @@ class WarehouseStockService {
       }
       if (input.movementId !== undefined && (input.movementId || null) !== cur.movementId) throw APIError.failedPrecondition(`The position ${FOLLOWS_GATE}`);
       patch = {};
-      const mrn = input.mrn?.trim().toUpperCase();
-      if (mrn !== undefined && mrn !== cur.mrn) {
+      if (input.mrn !== undefined && input.mrn.trim().toUpperCase() !== cur.mrn) {
         if (cur.mrn) throw APIError.failedPrecondition(`The MRN is recorded (${cur.mrn}) — correct it on the position`);
-        patch.mrn = mrn;
+        patch.mrn = entryMrn(input.mrn, cur.mrn);
       }
       const ref = input.dischargeRef?.trim();
       if (ref !== undefined && ref !== cur.dischargeRef) {
@@ -527,13 +545,13 @@ class WarehouseStockService {
       }
     } else {
       const pos = input.movementId !== undefined ? await this.pickedPosition(companyId, input.movementId) : undefined;
-      patch = bondedFields(pos ? { ...input, job: pos.job } : input);
+      patch = bondedFields(pos ? { ...input, job: pos.job } : input, cur.mrn);
       if (pos !== undefined) {
         patch.movementId = pos?.movementId ?? null;
         patch.taskId = pos?.taskId ?? null;
       }
       const linkedAfter = pos !== undefined ? !!pos : !!cur.movementId;
-      if (!linkedAfter && patch.mrn !== undefined && !patch.mrn) throw APIError.invalidArgument("MRN is required (or pick the position)");
+      if (!linkedAfter && input.mrn !== undefined && !(patch.mrn ?? cleanMrn(cur.mrn))) throw APIError.invalidArgument("MRN is required (or pick the position)");
     }
     if (!(await bondedEntryRepository.updateForCompany(id, companyId, patch))) throw notFound("Bonded entry");
     return this.bondedById(id, companyId);

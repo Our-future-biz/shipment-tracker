@@ -73,3 +73,8 @@ describe("mergeReads", () => {
     expect(values["Seal Number"]).toBe("S1, S2");
   });
 });
+
+it("keeps a container number read incompletely, so the review asks for it (CU30-2428)", () => {
+  const { values } = mergeReads([{ source: "a.pdf", values: { "Container Number": "MSKU1234565; MSKU12345" } }]);
+  expect(values["Container Number"]).toBe("MSKU1234565, MSKU12345");
+});

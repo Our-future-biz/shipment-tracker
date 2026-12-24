@@ -73,16 +73,16 @@ export function TopNav() {
 
         <NotificationBell />
 
-        {/* User menu */}
-        <Dropdown menu={{ items: userMenuItems }} trigger={["click"]} placement="bottomRight">
-          <div className="flex items-center gap-2 cursor-pointer px-2.5 py-1.5 rounded-md hover:bg-slate-50">
-            <div className="w-8 h-8 bg-indigo-100 text-indigo-700 rounded-full flex items-center justify-center text-[12px] font-semibold">
+        {/* User menu: opened, it lies over the messages that stay (antd: 2050), as the bell's panel does. */}
+        <Dropdown menu={{ items: userMenuItems }} trigger={["click"]} placement="bottomRight" autoFocus overlayClassName="!z-[2060]">
+          <button type="button" aria-label={`User menu: ${user?.displayName ?? "User"}`} className="flex items-center gap-2 cursor-pointer px-2.5 py-1.5 rounded-md border-0 bg-transparent hover:bg-slate-50">
+            <span className="w-8 h-8 bg-indigo-100 text-indigo-700 rounded-full flex items-center justify-center text-[12px] font-semibold">
               {initials ?? <UserOutlined />}
-            </div>
+            </span>
             <span className="hidden md:inline text-[13px] text-slate-700 font-medium">
               {user?.displayName ?? "User"}
             </span>
-          </div>
+          </button>
         </Dropdown>
       </div>
 

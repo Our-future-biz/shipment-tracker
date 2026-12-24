@@ -254,10 +254,13 @@ export function effectOf(kind: TrackingKind, source: TrackingSource, shipment: S
   return { mode, field, value: field === "customsStatus" ? null : day };
 }
 
-/** Whether applying the effect would change anything. */
-export function effectChanges(effect: EventEffect, shipment: ShipmentRecord): boolean {
+/**
+ * Whether applying the effect would change anything. The customs status is the one the shipment shows
+ * (`shownCustomsStatus`): one released before its paperwork fell back is still stored as released.
+ */
+export function effectChanges(effect: EventEffect, shipment: ShipmentRecord, shownCustomsStatus = shipment.customsStatus): boolean {
   if (!effect.field) return false;
-  const current = shipment[effect.field as keyof ShipmentRecord];
+  const current = effect.field === "customsStatus" ? shownCustomsStatus : shipment[effect.field as keyof ShipmentRecord];
   return effect.field === "customsStatus" ? current !== CUSTOMS_CLEARED : current !== effect.value;
 }
 

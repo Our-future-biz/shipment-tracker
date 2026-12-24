@@ -6,8 +6,23 @@ import type { interfaces } from "@/lib/api/client";
 // system-21). Read from the approved form, so nothing is copied onto the job and nothing is guessed
 // when no form was approved.
 
+type Approved = Pick<interfaces.ImportInstructionState, "status" | "approvedAnswers"> | null | undefined;
+
+/**
+ * The Customs tab's line of an approved form that leaves the clearance to the customer's own broker, or asks for
+ * another procedure than those the job's field knows: whoever clears must not start on goods the customer clears
+ * themself. Null for any other form.
+ */
+export function clearanceLine(state: Approved): string | null {
+  const answers = state?.status === "approved" ? state.approvedAnswers : null;
+  const named = answers?.otherProcedure?.trim() ?? "";
+  if (answers?.procedure === "own_broker") return `By the customer's own broker${named ? `: ${named}` : ""} - not by us (Import Instructions)`;
+  if (answers?.procedure === "other") return `Another procedure${named ? `: ${named}` : ", not named"} (Import Instructions)`;
+  return null;
+}
+
 /** The Customs tab's "Duty and VAT" line; null when no approved form says who pays them. */
-export function dutyVatLine(state: Pick<interfaces.ImportInstructionState, "status" | "approvedAnswers"> | null | undefined): string | null {
+export function dutyVatLine(state: Approved): string | null {
   const answers = state?.status === "approved" ? state.approvedAnswers : null;
   // Asked only under a) free circulation; a form of another procedure keeps no answer (S3-7).
   if (!answers || answers.procedure !== "free_circulation") return null;

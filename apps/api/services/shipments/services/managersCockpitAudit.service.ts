@@ -18,6 +18,7 @@ import {
   type DecidedRow,
 } from "../lib/managersCockpitAudit";
 import { unlimited, type Limit } from "../lib/readLimiter";
+import { documentTypeLabel } from "../lib/requiredDocuments";
 import { customsOfficeRequestRepository } from "../repositories/customsOfficeRequest.repository";
 import { documentChangeRequestRepository } from "../repositories/documentChangeRequest.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
@@ -137,7 +138,7 @@ async function readRequests(companyId: string, since: Date, run: Limit): Promise
   const document = taken(documents);
   const office = taken(offices);
   const rows: DecidedRow[] = [
-    ...document.rows.flatMap((r) => (r.decidedAt ? [{ shipmentId: r.shipmentId, jobNumber: r.jobNumber ?? "", status: r.status, decidedByName: r.decidedByName, decidedAt: r.decidedAt, asked: `Change of an approved document (${r.documentType || r.fileName})`, comment: r.comment }] : [])),
+    ...document.rows.flatMap((r) => (r.decidedAt ? [{ shipmentId: r.shipmentId, jobNumber: r.jobNumber ?? "", status: r.status, decidedByName: r.decidedByName, decidedAt: r.decidedAt, asked: `Change of an approved document (${documentTypeLabel(r.documentType) || r.fileName})`, comment: r.comment }] : [])),
     ...office.rows.flatMap((r) => (r.decidedAt ? [{ shipmentId: r.shipmentId, jobNumber: r.jobNumber ?? "", status: r.status, decidedByName: r.decidedByName, decidedAt: r.decidedAt, asked: `Customs Office ${r.fromOffice} → ${r.toOffice}`, comment: r.comment }] : [])),
   ];
   return { entries: decidedEntries("requests_decided", rows), cut: document.cut || office.cut };
@@ -192,7 +193,7 @@ async function readLine(companyId: string, now: Date, emailOf: Users, run: Limit
   const read = parts.filter(([, rows]) => rows !== null);
   if (read.length === 0) return { audit: null, notKnown: [AUDIT_PARTS.all], whole: false };
   return {
-    audit: auditLine(read.flatMap(([, rows]) => rows!.entries), read.flatMap(([, , keys]) => keys)),
+    audit: { ...auditLine(read.flatMap(([, rows]) => rows!.entries), read.flatMap(([, , keys]) => keys)), asOf: now.toISOString() },
     notKnown: [
       ...parts.filter(([, rows]) => rows === null).map(([name]) => name),
       ...(history && emailOf === null ? [AUDIT_PARTS.ownCreditCheck] : []),

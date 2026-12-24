@@ -4,6 +4,7 @@
 // posts it.
 
 import { canChangeCustomsOffice } from "./customsOffice";
+import { documentTypeLabel } from "./requiredDocuments";
 
 export interface NoticeUser {
   id: string;
@@ -49,7 +50,7 @@ export function documentChangeNotice(
 ): CustomsOfficeNotice {
   const lines = [
     "Change of an approved document requested, waiting for a manager's approval.",
-    `Document: ${request.fileName}${request.documentType ? ` (${request.documentType})` : ""}`,
+    `Document: ${request.fileName}${request.documentType ? ` (${documentTypeLabel(request.documentType)})` : ""}`,
     `New file: ${request.newFileName}`,
     `Reason: ${request.reason}`,
   ];

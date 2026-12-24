@@ -9,7 +9,7 @@ interface ListCapNoticeProps {
   total: number;
   /** What the rows are, plural ("shipments"). */
   noun: string;
-  /** How to reach the older rows, when "search or filter" is not how this page finds them. */
+  /** How to reach the older rows, when the search is not how this page finds them, or not the only way. */
   hint?: string;
 }
 
@@ -18,7 +18,7 @@ interface ListCapNoticeProps {
  * for one that does not exist. Column filters, sorting and counts on the page cover only the rows
  * shown. Nothing when the list holds them all.
  */
-export function ListCapNotice({ shown, total, noun, hint = "search or filter to find older ones" }: ListCapNoticeProps) {
+export function ListCapNotice({ shown, total, noun, hint = "search to find older ones; column filters look only through these" }: ListCapNoticeProps) {
   if (total <= shown) return null;
   return (
     <Alert

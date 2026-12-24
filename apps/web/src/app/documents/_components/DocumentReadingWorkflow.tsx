@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   Alert,
   Button,
@@ -76,13 +76,14 @@ import {
   bookingToMasterJobUpdate,
   buildFields,
   withBookingEquipment,
+  conflictsWithFile,
   containerNumbersOnFile,
   containerRowsFromNumbers,
   containersAfterReading,
   SEAL_LABEL,
   sealContainers,
   sealNote,
-  sealsOnFileThatDiffer,
+  sealsOnFileBeside,
   withMblSeals,
   customerNamed,
   type CustomerRef,
@@ -119,7 +120,7 @@ import { documentNumber, numberedFileName, savedDocumentName, suggestedDocumentT
 import { mergeReads } from "../_lib/mergeReads";
 import { readingNotes } from "../_lib/readingNotes";
 import { changedSinceReview, checkReview, isWritten, listsSeen, mblDoubts, valuesSeen } from "../_lib/reviewCheck";
-import { readEachFile, readFileProblem } from "../_lib/fileReads";
+import { fileTypeProblem, readEachFile, readFileProblem } from "../_lib/fileReads";
 import {
   houseRefusedAsMade,
   changedMblLabels,
@@ -133,12 +134,15 @@ import {
   otherHousesMbls,
   type MadeAlready,
 } from "../_lib/preAlertMadeAlready";
+import { createOrSay, fileOnce, showsWrite, WriteUnclearError, writeOrReadAgain } from "../_lib/lostAnswer";
+import { customsNotRead, isDetailLabel, partyFilled, shownFromLines, withoutDetails, writeOutcome } from "../_lib/writeOutcome";
 import { missingWm, splitAddsToOwnPart, splitLines, splitPosts, type SplitMethod } from "../_lib/masterInvoice";
 import { MasterInvoiceShipments, type MasterInvoiceShipment } from "./MasterInvoiceShipments";
 import { InvoiceLinesPreview, InvoiceLinesTable } from "./InvoiceLinesTable";
 import { InvoiceHeaderFields } from "./InvoiceHeaderFields";
 import { anyToSplit, blsOfOthers, creditAmount, creditLines, invoiceDocumentDetails, invoiceLinesInvalid, invoicePostLines, lineAmount, linesIncludeVat, looksLikeCreditNote, matchLine, netProblem, namesBls, type BlShipment, type InvoiceLineDraft } from "../_lib/invoiceLines";
 import { shipmentFreight } from "@/lib/freightTons";
+import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
 import { apInvoiceHref } from "@/lib/accountsPayable";
 import { masterJobModeOf } from "@/app/master-jobs/_lib/masterJobWords";
 
@@ -165,7 +169,7 @@ const DESTINATION_HINT: Record<Destination, string> = {
   quote: "Read a customer's request (inquiry email, rate request, packing list) into a Sales quote: customer, route, cargo and readiness date. Prices are not read.",
   masterjob: "Extract multiple shipments from a pre-alert and create them under a Master Job (MCZ); each House B/L's pages are saved to its shipment's documents.",
   booking: "Read a carrier's booking confirmation into a new or an existing Master Job (MCZ); its details also reach the master job's shipments.",
-  customs: "Read the MRN Number, Shipper, Consignee, Total Weight and Container Numbers from a customs declaration into one shipment.",
+  customs: "Read the MRN Number, Shipper, Consignee, Total Weight and Container Numbers from a customs declaration into one shipment. Customs Procedure and Customs Office are not read: set them on its Customs tab.",
 };
 
 function recordToFields(record: Record<string, string>): ExtractedField[] {
@@ -188,12 +192,16 @@ function existingShipmentValue(shipment: ShipmentItem, apiField: string): string
 }
 
 // What a shipment a Shipments read is written into holds for one of the read's fields (`values`: the read's
-// values by label): seals only where they differ from the containers' on file.
+// values by label): the seals on file as sealsOnFileBeside sets them beside the ones read.
 function shipmentValueFor(target: ShipmentItem, label: string, values: Record<string, string>): string {
-  if (label === SEAL_LABEL) return sealsOnFileThatDiffer(target.containers ?? [], values["Container Number"], values[SEAL_LABEL] ?? "");
+  if (label === SEAL_LABEL) return sealsOnFileBeside(target.containers ?? [], values["Container Number"], values[SEAL_LABEL] ?? "");
+  if (label === "Container Number") return containerNumbersOnFile(target.containers ?? []).join(", ");
   const apiField = SHIPMENT_FIELD_MAP[label];
   return apiField ? existingShipmentValue(target, apiField) : "";
 }
+
+const LOOK_FOR_SHIPMENT = "Look for it in Shipments before writing again.";
+const filedAlreadyNote = (name: string, record: string) => `The same file was in ${record}'s documents already: ${name} was not filed again.`;
 
 // What a shipment holds for a field of a customs document.
 function customsValueFor(target: ShipmentItem, label: string): string {
@@ -300,7 +308,7 @@ export function DocumentReadingWorkflow() {
   const [textInput, setTextInput] = useState("");
 
   // Shipment review
-  const [fields, setFields] = useState<ExtractedField[]>([]);
+  const [readFields, setFields] = useState<ExtractedField[]>([]);
   const [extractionMethod, setExtractionMethod] = useState("");
   const [shipmentMode, setShipmentMode] = useState<TargetMode>("existing");
   // The shipments picked as targets, as the server search found them: any of the company's, not
@@ -315,8 +323,12 @@ export function DocumentReadingWorkflow() {
   // The House B/L Write could not ask the server about, and why: no new job is created until the user writes
   // again or creates one anyway (review of system-23).
   const [houseBolUnchecked, setHouseBolUnchecked] = useState<{ houseBol: string; error: string } | null>(null);
-  // The fields the last write put onto the shipment itself, and whether the B/L's figures went to its Warehouse.
+  // The fields the last write changed on the shipment (or master job) itself, and whether the B/L's figures went to its Warehouse.
   const [shipmentWritten, setShipmentWritten] = useState({ fields: 0, blDetails: false });
+  // What the last write did beside the fields ticked, or did not do.
+  const [writeNotes, setWriteNotes] = useState<string[]>([]);
+  // The shipment as it was before a write nobody could say was saved: writing again counts from it.
+  const beforeLostWrite = useRef<ShipmentItem | null>(null);
   const [committedJobNumber, setCommittedJobNumber] = useState("");
   // A file read into Shipments is also saved to the shipment's documents, named after its
   // document number. The user approves the name and type on Review; until they edit them
@@ -330,6 +342,11 @@ export function DocumentReadingWorkflow() {
   const [bookingMcz, setBookingMcz] = useState("");
   // Customs reads always go to one existing shipment (by Internal Reference).
   const [customsShipment, setCustomsShipment] = useState<ShipmentItem | null>(null);
+  // The shipment there is already that the read is written into. Of a colleague's, this person writes only the
+  // departments' own fields (lib/shipmentEditRule): the rest is shown and left out, or the server would refuse it all.
+  const writeTarget = destination === "customs" ? customsShipment : destination === "shipment" && shipmentMode === "existing" ? targetShipment : null;
+  const detailsClosed = !!writeTarget && !canChangeShipmentDetails(user, writeTarget);
+  const fields = useMemo(() => (detailsClosed ? withoutDetails(readFields) : readFields), [detailsClosed, readFields]);
 
   // Invoicing review
   const [invoiceData, setInvoiceData] = useState<InvoiceExtracted>({});
@@ -750,10 +767,7 @@ export function DocumentReadingWorkflow() {
     if (invoiceToMaster && splitDone)
       return `Invoice split over ${splitDone.written.length} shipment${splitDone.written.length !== 1 ? "s" : ""} of ${invoiceMcz}`;
     if (destination === "invoicing") return `Invoice data written to ${committedJobNumber || "shipment"}`;
-    if (destination === "booking")
-      return `${approvedCount} field${approvedCount !== 1 ? "s" : ""} written to ${committedJobNumber}`;
-    if (destination === "customs")
-      return `${approvedCount} field${approvedCount !== 1 ? "s" : ""} written to ${committedJobNumber}`;
+    if (destination === "booking" || destination === "customs") return shipmentWrittenTitle(shipmentWritten.fields, committedJobNumber, false);
     if (destination === "quote") return quoteReading.doneTitle;
     if (shipmentMode === "new") return `New shipment ${committedJobNumber} created`;
     // The B/L's figures that went to its Warehouse tab are not counted as written to the shipment (review of system-23).
@@ -768,6 +782,9 @@ export function DocumentReadingWorkflow() {
   // Its Master B/L taken from the houses (none read): said on the summary, as it was not on a Master B/L page -
   // as kept when the master job was made with it or found by it (review of system-22).
   const housesMblLine = housesMblNote(batchJob?.housesMbl);
+  // Everything ticked was on the record already, or does not show there (writeNotes says which).
+  const nothingChanged =
+    (destination === "customs" || destination === "booking" || (destination === "shipment" && shipmentMode === "existing")) && shipmentWritten.fields === 0 && !shipmentWritten.blDetails;
   const successSubtitle =
     destination === "masterjob"
       ? [
@@ -794,16 +811,25 @@ export function DocumentReadingWorkflow() {
           ]
             .filter(Boolean)
             .join(" ")
-      : savedDocNames.length > 0
-        ? `The extracted data has been saved, and ${savedDocNames.join(", ")} ${savedDocNames.length === 1 ? "is" : "are"} in the ${destination === "booking" ? "master job" : "shipment"}'s documents.`
-        : "The extracted data has been saved.";
+      : [
+          nothingChanged ? "" : "The extracted data has been saved.",
+          savedDocNames.length > 0
+            ? `${savedDocNames.join(", ")} ${savedDocNames.length === 1 ? "is" : "are"} in the ${destination === "booking" ? "master job" : "shipment"}'s documents.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
 
   // ─── Input handling ──────────────────────────────────────────────
+  const refuseFile = (reason: string) => setRefusedFiles((prev) => (prev.includes(reason) ? prev : [...prev, reason]));
+  // With several files taken, the drop field leaves one of another kind out before beforeUpload sees it: named here.
+  const nameUnreadableDrops = (e: DragEvent) => Array.from(e.dataTransfer.files, (f) => fileTypeProblem(f.name)).forEach((reason) => reason && refuseFile(reason));
   const beforeUpload = (file: File) => {
-    // Each file is read in a request of its own; a pre-alert's files go in one, whose total is checked (MASTER_FILES_MAX_BYTES).
-    const tooLarge = destination === "masterjob" ? null : readFileProblem(file);
-    if (tooLarge) {
-      setRefusedFiles((prev) => (prev.includes(tooLarge) ? prev : [...prev, tooLarge]));
+    // A file dropped can be of any kind. Each is read in a request of its own; a pre-alert's files go in one, whose
+    // total is checked (MASTER_FILES_MAX_BYTES).
+    const refused = fileTypeProblem(file.name) ?? (destination === "masterjob" ? null : readFileProblem(file));
+    if (refused) {
+      refuseFile(refused);
       return false;
     }
     if (destination === "masterjob" || destination === "shipment" || destination === "invoicing") {
@@ -907,6 +933,8 @@ export function DocumentReadingWorkflow() {
     setStep("extracting");
     setError(null);
     setNotes([]);
+    setWriteNotes([]);
+    beforeLostWrite.current = null;
     setRefusedFiles([]);
     // A new read starts from its own name and type, not ones edited for an earlier file.
     setSaveDocument(true);
@@ -1023,15 +1051,8 @@ export function DocumentReadingWorkflow() {
         const target = customsShipment && (await shipmentNow(customsShipment));
         setCustomsShipment(target);
         setFields(
-          buildFields(result.extracted, (label) => (target ? customsValueFor(target, label) : "")).map((f) => {
-            // Container numbers are only ever added, so they never clash with the ones on file;
-            // a weight differing only in decimals (12.5 vs 12.500) is the same weight.
-            const sameWeight =
-              f.column === "Total Weight In Tons" && parseFloat(f.extractedValue) === parseFloat(f.existingValue);
-            const hasConflict = f.column === "Container Number" || sameWeight ? false : f.hasConflict;
-            // Only the MRN is ticked up front; everything else waits for the user to tick it.
-            return { ...f, hasConflict, approved: f.column === "MRN Number" && !hasConflict };
-          }),
+          // Only the MRN is ticked up front; everything else waits for the user to tick it.
+          buildFields(result.extracted, (label) => (target ? customsValueFor(target, label) : "")).map((f) => ({ ...f, approved: f.column === "MRN Number" && !f.hasConflict })),
         );
         setNotes(readingNotes(result));
         setExtractionMethod(result.method);
@@ -1084,12 +1105,24 @@ export function DocumentReadingWorkflow() {
   // ─── Field toggles ───────────────────────────────────────────────
   const toggleField = (i: number) =>
     setFields((prev) => prev.map((f, idx) => (idx === i ? { ...f, approved: !f.approved } : f)));
+  // The review with one value changed, set beside the value on file again. The seals on file are the ones that differ
+  // from those read for the same containers, so an edit of either is compared anew.
+  const withValue = (prev: readonly ExtractedField[], i: number, value: string): ExtractedField[] => {
+    const next = prev.map((f, idx) => (idx === i ? { ...f, extractedValue: value } : f));
+    const values = Object.fromEntries(next.map((f) => [f.column, f.extractedValue]));
+    const target = destination === "shipment" && shipmentMode === "existing" ? targetShipment : null;
+    return next.map((f, idx) => {
+      const seals = f.column === SEAL_LABEL && !!target;
+      if (idx !== i && !seals) return f;
+      const existingValue = seals ? shipmentValueFor(target, SEAL_LABEL, values) : f.existingValue;
+      return { ...f, existingValue, hasConflict: conflictsWithFile(f.column, f.extractedValue, existingValue) };
+    });
+  };
   // A House B/L edited away from the shipment's own sets the B/L's figures against its values again (review of system-23).
-  const editField = (i: number, value: string) =>
-    setFields((prev) => afterHouseBolEdit(prev, prev.map((f, idx) => (idx === i ? { ...f, extractedValue: value } : f)), targetHouseBol));
+  const editField = (i: number, value: string) => setFields((prev) => afterHouseBolEdit(prev, withValue(prev, i, value), targetHouseBol));
   // A value picked from the ones the files gave is meant to be written, so it is ticked.
   const pickField = (i: number, value: string) =>
-    setFields((prev) => afterHouseBolEdit(prev, prev.map((f, idx) => (idx === i ? { ...f, extractedValue: value, approved: true } : f)), targetHouseBol));
+    setFields((prev) => afterHouseBolEdit(prev, withValue(prev, i, value).map((f, idx) => (idx === i ? { ...f, approved: true } : f)), targetHouseBol));
   const setAll = (approved: boolean) => setFields((prev) => prev.map((f) => ({ ...f, approved })));
 
   // One write of the read at a time: its button shows it is working, and a second click while it runs
@@ -1153,11 +1186,25 @@ export function DocumentReadingWorkflow() {
       const savedText = current.houseBlFigures;
       const figures = blFiguresOver(approved, readHouseBlFigures(savedText, houseBol), houseBol);
       const value = JSON.stringify({ houseBol, ...figures, readAt: new Date().toISOString() });
-      await api.shipments.shipmentHouseBlFiguresSet(shipmentId, { value, expected: savedText });
+      await writeOrReadAgain(
+        { what: "the House B/L's Colli, weight and volume", on: `${jobNumber}'s Warehouse tab` },
+        {
+          write: async () => {
+            await api.shipments.shipmentHouseBlFiguresSet(shipmentId, { value, expected: savedText });
+            return value;
+          },
+          read: async () => (await api.shipments.shipmentGet(shipmentId)).shipment.houseBlFigures,
+          landed: (now) => now === value,
+        },
+      );
       queryClient.invalidateQueries({ queryKey: ["shipments"] });
       toast.success(`The House B/L's Colli, weight and volume are ${jobNumber}'s Bill Of Lading Details in its Warehouse tab.`);
       return "written";
     } catch (err) {
+      if (err instanceof WriteUnclearError) {
+        toast.warning(`${err.message} ${fieldsWritten ? "The other fields were written." : "The document was not saved to it. Write again."}`);
+        return "refused";
+      }
       if (!fieldsWritten) {
         toast.error(`Nothing was written to ${jobNumber}, and the document was not saved to it: ${apiErrorMessage(err)}`);
         return "refused";
@@ -1173,6 +1220,34 @@ export function DocumentReadingWorkflow() {
     if (!answer) return false;
     setFields(answer.fields);
     toast.warning(`Nothing was written: ${answer.changed.join(", ")} changed meanwhile. The review shows the value on file now; tick the fields to write and write again.`);
+    return true;
+  };
+
+  // Writes the approved `values` to a shipment and gives it as it is after. With the answer lost it is read again: it
+  // goes on with what is there, and never says that nothing was written when nobody knows.
+  const writeToShipment = async (target: ShipmentItem, data: controllers.ShipmentUpdateRequest, values: Record<string, string>, shownOn: (shipment: ShipmentItem, label: string) => string) => {
+    try {
+      const now = await writeOrReadAgain(
+        { what: "the fields", on: target.jobNumber },
+        {
+          write: async () => (await updateShipment({ id: target.id, data: { ...data, ...listsSeen(data, target), expected: valuesSeen(data, target), fromReading: true } })).shipment,
+          read: async () => (await api.shipments.shipmentGet(target.id)).shipment,
+          landed: (read) => showsWrite(values, (label) => shownOn(target, label), (label) => shownOn(read, label)),
+        },
+      );
+      const before = beforeLostWrite.current?.id === target.id ? beforeLostWrite.current : target;
+      beforeLostWrite.current = null;
+      return { now, before };
+    } catch (err) {
+      if (err instanceof WriteUnclearError && beforeLostWrite.current?.id !== target.id) beforeLostWrite.current = target;
+      throw err;
+    }
+  };
+
+  // Its Handled By changed since the review was shown and this person may no longer change its details: the review leaves them out now.
+  const heldAsClosed = (target: ShipmentItem, approved: Record<string, string>): boolean => {
+    if (detailsClosed || canChangeShipmentDetails(user, target) || !Object.keys(approved).some(isDetailLabel)) return false;
+    toast.warning(`Nothing was written: ${target.jobNumber}'s Handled By changed meanwhile. The review shows what you can write; write again.`);
     return true;
   };
 
@@ -1214,6 +1289,8 @@ export function DocumentReadingWorkflow() {
     let blFor: Record<string, string> | null = null;
     // The fields written onto the shipment itself, for the success line.
     let onShipment = 0;
+    let written = 0;
+    let said: string[] = [];
     try {
       if (shipmentMode === "existing") {
         // Read as it is now: its containers and cargo lines are sent back whole, so a copy from
@@ -1225,7 +1302,7 @@ export function DocumentReadingWorkflow() {
         // The seals on file are shown against the ones read, so an edited reading is no change on file.
         const valueNow = (label: string) =>
           label === SEAL_LABEL && shipmentValueFor(target, label, values) === shipmentValueFor(seen, label, values) ? shown(label) : shipmentValueFor(target, label, values);
-        if (heldAsChanged(valueNow)) return setTargetShipment(target);
+        if (heldAsChanged(valueNow) || heldAsClosed(target, approved)) return setTargetShipment(target);
         // The shipment's own House B/L, as the review holds it now: its Colli, Total Weight and Total Volume stay;
         // the B/L's go to the Warehouse.
         const bl = blDetailsOf(target.houseBolNumber, houseBolOf(fields), approved);
@@ -1246,7 +1323,17 @@ export function DocumentReadingWorkflow() {
         data = withPackageType(data, forShipment["Type Of Packages"], target.cargoItems ?? []);
         // The job number as the write left it: its letters follow a Load Type the read wrote. Only the B/L's
         // figures ticked: nothing goes onto the shipment itself.
-        jobNumber = Object.keys(data).length > 0 ? (await updateShipment({ id: targetShipmentId, data: { ...data, ...listsSeen(data, target), expected: valuesSeen(data, target), fromReading: true } })).shipment.jobNumber : target.jobNumber;
+        const { now, before } =
+          Object.keys(data).length > 0 ? await writeToShipment(target, data, forShipment, (shipment, label) => shipmentValueFor(shipment, label, values)) : { now: target, before: target };
+        jobNumber = now.jobNumber;
+        const outcome = writeOutcome(
+          forShipment,
+          (label) => shipmentValueFor(before, label, values),
+          (label) => shipmentValueFor(now, label, values),
+          { before: before.containers ?? [], after: now.containers ?? [], numbersRead: values["Container Number"] },
+        );
+        written = outcome.written.length;
+        said = [...outcome.notes, ...partyFilled(before, now)];
       } else {
         // Asked again as the review has it now (edited, or a shipment made since the read): a House B/L on a
         // shipment is shown to approve or not, and no new job is created until the user answers. One that could
@@ -1265,22 +1352,27 @@ export function DocumentReadingWorkflow() {
         }
         // Created with everything read in one write: a refused value leaves no half-made shipment behind. Named by its
         // House B/L, the server refuses a second shipment of it (409), also for two people at once.
-        const { shipment: created } = await createShipment({
-          ...(await newShipmentOf(fields, approved, "")),
-          fromHouseBol: (asked && approved["House BoL Number"]) || undefined,
-        });
+        const request = { ...(await newShipmentOf(fields, approved, "")), fromHouseBol: (asked && approved["House BoL Number"]) || undefined };
+        const { shipment: created } = await createOrSay(() => createShipment(request), "the shipment", LOOK_FOR_SHIPMENT);
         shipmentId = created.id;
         jobNumber = created.jobNumber;
         // The new job's House B/L is the one read: its figures are on the job and its Bill Of Lading Details too.
         if (blDetailsOf(undefined, houseBol, approved).details) blFor = approved;
         onShipment = Object.keys(approved).length;
+        written = onShipment;
+        said = partyFilled(null, created);
       }
       setCommittedJobNumber(jobNumber);
       const blDetails = blFor ? await writeBlDetails(shipmentId, jobNumber, blFor, onShipment > 0) : "none";
       // The only thing to write was refused (a colleague's shipment): its document is not saved there either.
       if (blDetails === "refused" && onShipment === 0) return;
-      setShipmentWritten({ fields: onShipment, blDetails: blDetails === "written" });
+      setShipmentWritten({ fields: written, blDetails: blDetails === "written" });
+      setWriteNotes(said);
     } catch (err) {
+      if (err instanceof WriteUnclearError) {
+        queryClient.invalidateQueries({ queryKey: ["shipments"] });
+        return toast.warning(shipmentMode === "new" ? err.message : `${err.message} No document was saved to it. Write again.`);
+      }
       return toast.error(
         shipmentMode === "new" ? `The shipment was not created: ${apiErrorMessage(err)}` : `Nothing was written to the shipment, and no document was saved to it: ${apiErrorMessage(err)}`,
       );
@@ -1307,18 +1399,29 @@ export function DocumentReadingWorkflow() {
     if (!doc) return null;
     const name = doc.name;
     try {
-      const { attachment } = await api.shipments.attachmentCreate(shipmentId, {
-        fileName: name,
-        fileSize: doc.size,
-        fileType: doc.type || "application/octet-stream",
-        contentBase64: doc.base64,
-        documentType: doc.documentType,
+      const { document: attachment, already } = await fileOnce(doc, {
+        list: async () => (await api.shipments.attachmentList(shipmentId)).attachments,
+        create: async () =>
+          (
+            await api.shipments.attachmentCreate(shipmentId, {
+              fileName: name,
+              fileSize: doc.size,
+              fileType: doc.type || "application/octet-stream",
+              contentBase64: doc.base64,
+              documentType: doc.documentType,
+            })
+          ).attachment,
       });
+      if (already) setWriteNotes((prev) => [...prev, filedAlreadyNote(name, jobNumber || "the shipment")]);
       queryClient.invalidateQueries({ queryKey: ["shipments"] });
       queryClient.invalidateQueries({ queryKey: shipmentAttachmentsKey(shipmentId) });
       return attachment.id;
-    } catch {
-      toast.error(`${fieldsWritten ? "The fields were written, but " : ""}${name} could not be saved to ${jobNumber || "the shipment"}. Add it on its Documents tab.`);
+    } catch (err) {
+      if (err instanceof WriteUnclearError) {
+        toast.warning(`${name}: ${err.message}. Look at ${jobNumber || "the shipment"}'s Documents tab before adding it again.`);
+        return null;
+      }
+      toast.error(`${fieldsWritten ? "The fields were written, but " : ""}${name} could not be saved to ${jobNumber || "the shipment"}: ${apiErrorMessage(err)}. Add it on its Documents tab.`);
       return null;
     }
   };
@@ -1328,15 +1431,26 @@ export function DocumentReadingWorkflow() {
     if (!docToSave || !saveDocument) return false;
     const name = docName.trim();
     try {
-      await api.shipments.masterJobDocumentCreate(masterJobId, {
-        fileName: name,
-        fileType: docToSave.type || "application/octet-stream",
-        contentBase64: docToSave.base64,
-        documentType: docType,
+      const { already } = await fileOnce({ ...docToSave, name, documentType: docType }, {
+        list: async () => (await api.shipments.masterJobDocumentList(masterJobId)).documents,
+        create: async () =>
+          (
+            await api.shipments.masterJobDocumentCreate(masterJobId, {
+              fileName: name,
+              fileType: docToSave.type || "application/octet-stream",
+              contentBase64: docToSave.base64,
+              documentType: docType,
+            })
+          ).document,
       });
+      if (already) setWriteNotes((prev) => [...prev, filedAlreadyNote(name, mczNumber)]);
       queryClient.invalidateQueries({ queryKey: masterJobDocumentsKey(masterJobId) });
       return true;
     } catch (err) {
+      if (err instanceof WriteUnclearError) {
+        toast.warning(`${name}: ${err.message}. Look at ${mczNumber}'s Documents tab before adding it again.`);
+        return false;
+      }
       toast.error(`The fields were written, but ${name} could not be saved to ${mczNumber}: ${apiErrorMessage(err)}. Add it on its Documents tab.`);
       return false;
     }
@@ -1493,7 +1607,7 @@ export function DocumentReadingWorkflow() {
     try {
       // Read as it is now: its containers are sent back whole, so a copy from before would drop the rows added since.
       const { shipment: target } = await api.shipments.shipmentGet(customsShipmentId);
-      if (heldAsChanged((label) => customsValueFor(target, label))) return setCustomsShipment(target);
+      if (heldAsChanged((label) => customsValueFor(target, label)) || heldAsClosed(target, approved)) return setCustomsShipment(target);
       const data = await withPartyLinks(toShipmentUpdate(approved), async () => target, keptPartyDetails);
       if (approved["MRN Number"]) data.mrn = approved["MRN Number"];
       // Add only the containers the shipment doesn't have yet (never replace).
@@ -1503,11 +1617,20 @@ export function DocumentReadingWorkflow() {
         parseContainerNumbers(approved["Container Number"]).filter((n) => !known.has(n)),
       );
       if (added.length > 0) data.containers = [...existing, ...added];
-      await updateShipment({ id: customsShipmentId, data: { ...data, ...listsSeen(data, target), expected: valuesSeen(data, target), fromReading: true } });
+      const { now, before } = await writeToShipment(target, data, approved, customsValueFor);
+      const outcome = writeOutcome(
+        approved,
+        (label) => customsValueFor(before, label),
+        (label) => customsValueFor(now, label),
+        { before: before.containers ?? [], after: now.containers ?? [] },
+      );
+      setShipmentWritten({ fields: outcome.written.length, blDetails: false });
+      setWriteNotes([...outcome.notes, ...partyFilled(before, now), ...(now.customsProcedure?.trim() && now.customsOffice?.trim() ? [] : [customsNotRead(now)])]);
       setCommittedJobNumber(target.jobNumber);
       setSavedDocNames((await saveReadDocument(customsShipmentId, target.jobNumber)) ? [docName.trim()] : []);
       setStep("committed");
     } catch (err) {
+      if (err instanceof WriteUnclearError) return toast.warning(`${err.message} The document was not saved to it. Write again.`);
       toast.error(`Nothing was written to the shipment, and the document was not saved to it: ${apiErrorMessage(err)}`);
     }
   };
@@ -1524,14 +1647,23 @@ export function DocumentReadingWorkflow() {
     try {
       const data = { ...bookingToMasterJobUpdate(approved), fromReading: true };
       let target: MasterJobItem;
+      let before: MasterJobItem | undefined;
       if (bookingMasterJob) {
         const { masterJob: now } = await api.shipments.masterJobGet(bookingMasterJob.id);
         if (heldAsChanged((label) => bookingExistingValue(now, label))) return;
+        before = now;
         // The master job saves its details onto its shipments too (masterJobSync).
-        target = (await updateMasterJob.mutateAsync({ id: now.id, data: { ...data, expected: valuesSeen(data, now) } })).masterJob;
+        target = await writeOrReadAgain(
+          { what: "the fields", on: now.mczNumber },
+          {
+            write: async () => (await updateMasterJob.mutateAsync({ id: now.id, data: { ...data, expected: valuesSeen(data, now) } })).masterJob,
+            read: async () => (await api.shipments.masterJobGet(now.id)).masterJob,
+            landed: (read) => showsWrite(approved, (label) => bookingExistingValue(now, label), (label) => bookingExistingValue(read, label)),
+          },
+        );
       } else {
         // Made with everything read in one write, so a refused value leaves no empty master job behind.
-        const made = await createMasterJob.mutateAsync(data);
+        const made = await createOrSay(() => createMasterJob.mutateAsync(data), "the master job", "Look for it in Master Jobs before writing again.");
         target = made.masterJob;
         if (made.reused) {
           // Its Master B/L has a master job already: that one is reviewed, beside the values it has.
@@ -1542,12 +1674,23 @@ export function DocumentReadingWorkflow() {
         }
       }
       const mczNumber = target.mczNumber;
+      const outcome = writeOutcome(
+        approved,
+        (label) => bookingExistingValue(before, label),
+        (label) => bookingExistingValue(target, label),
+      );
+      setShipmentWritten({ fields: outcome.written.length, blDetails: false });
+      setWriteNotes(outcome.notes);
       setCommittedJobNumber(mczNumber);
       setSavedDocNames((await saveToMasterJob(target.id, mczNumber)) ? [docName.trim()] : []);
       setStep("committed");
     } catch (err) {
+      if (err instanceof WriteUnclearError) return toast.warning(`${err.message} The document was not saved.`);
       toast.error(`The booking was not written, and its document was not saved: ${apiErrorMessage(err)}`);
     } finally {
+      // Written or not, or nobody knows: the lists show the master jobs, and their shipments, as they are.
+      refreshMasterJobs();
+      queryClient.invalidateQueries({ queryKey: ["shipments"] });
       setBookingSaving(false);
     }
   };
@@ -1869,7 +2012,7 @@ export function DocumentReadingWorkflow() {
     if (await saveReadDocument(existingHouse.id, existingHouse.number, { ...docToSave, name: docName.trim() || docToSave.name, documentType: docType }, false)) {
       setHouseDocSaved((prev) => new Set(prev).add(existingHouse.id));
       setMasterDocsSaved((n) => n + 1);
-      toast.success(`Saved to ${existingHouse.number}.`);
+      toast.success(`The document is in ${existingHouse.number}'s documents.`);
     }
     setSavingHouseDoc(false);
   };
@@ -1917,15 +2060,14 @@ export function DocumentReadingWorkflow() {
       mczNumber = job.mczNumber;
       // Created on its master job with everything read, in one write: refused, nothing half-made is left. Named by
       // its House B/L, the server refuses a second shipment of it (409), also for two clicks at once.
-      const { shipment } = await createShipment({
-        ...(await newShipmentOf(masterFields, approved, "Sea Freight")),
-        fromHouseBol: approved["House BoL Number"] || undefined,
-        masterJobId: job.id,
-      });
+      const request = { ...(await newShipmentOf(masterFields, approved, "Sea Freight")), fromHouseBol: approved["House BoL Number"] || undefined, masterJobId: job.id };
+      const { shipment } = await createOrSay(() => createShipment(request), "the shipment", LOOK_FOR_SHIPMENT);
       madeEmpty.current = null;
       refreshMasterJobs();
       if (!mblFiled) await fileMblToMasterJob(job);
       const jobNumber = shipment.jobNumber;
+      const filled = partyFilled(null, shipment).map((note) => `${jobNumber}: ${note}`);
+      if (filled.length > 0) setWriteNotes((prev) => [...prev, ...filled]);
       if (await saveReadDocument(shipment.id, jobNumber)) setMasterDocsSaved((n) => n + 1);
       setMasterCreatedJobs((prev) => [...prev, jobNumber]);
       advanceMaster();
@@ -1938,6 +2080,10 @@ export function DocumentReadingWorkflow() {
         return toast.warning(apiErrorMessage(err));
       }
       if (letGoOfDeletedJob(err, mczNumber)) return;
+      if (err instanceof WriteUnclearError) {
+        queryClient.invalidateQueries({ queryKey: ["shipments"] });
+        return toast.warning(err.message);
+      }
       toast.error(`The shipment was not created: ${apiErrorMessage(err)}`);
     }
   };
@@ -1977,6 +2123,7 @@ export function DocumentReadingWorkflow() {
     setNewJobForHouseBol("");
     setHouseBolUnchecked(null);
     setShipmentWritten({ fields: 0, blDetails: false });
+    setWriteNotes([]);
     setCommittedJobNumber("");
     quoteReading.reset();
     setCustomsShipment(null);
@@ -2043,6 +2190,16 @@ export function DocumentReadingWorkflow() {
 
   // The shipments the master job's invoice goes to: by its lines once they are placed, else the ticked ones.
   const postedTo = new Set(postsLines ? (linesPreview ?? []).map((l) => l.shipmentId) : invoiceTicked);
+  // Said before the document is read and again on the review.
+  const closedNote = detailsClosed && (
+    <Alert
+      className="my-3"
+      type="warning"
+      showIcon
+      message={`You can write only ${destination === "customs" ? "the MRN Number" : "the Commercial Invoice Value"} to ${writeTarget.jobNumber}`}
+      description="Its other details are changed by the user in its Handled By or Holiday Cover, or by a manager. They are shown on the review and left out of the write."
+    />
+  );
   const invoiceHoldAlerts = (
     <>
       <ReadingNotes notes={notes} />
@@ -2121,6 +2278,7 @@ export function DocumentReadingWorkflow() {
                 <>
                   <ShipmentPicker value={targetShipment} onChange={setTargetShipment} />
                   <CancelledNote jobs={cancelledOf(targetShipment)} />
+                  {closedNote}
                 </>
               ) : (
                 // No number shown: the server gives it when the job is stored, and it can still change with
@@ -2188,6 +2346,7 @@ export function DocumentReadingWorkflow() {
               <div className={`${LABEL_TEXT} mb-1.5`}>Internal Reference (required)</div>
               <ShipmentPicker value={customsShipment} onChange={setCustomsShipment} />
               <CancelledNote jobs={cancelledOf(customsShipment)} />
+              {closedNote}
             </div>
           )}
 
@@ -2279,6 +2438,7 @@ export function DocumentReadingWorkflow() {
             <Upload.Dragger
               accept=".pdf,.jpg,.jpeg,.png"
               beforeUpload={beforeUpload}
+              onDrop={nameUnreadableDrops}
               showUploadList={false}
               multiple={severalFiles}
               maxCount={severalFiles ? undefined : 1}
@@ -2388,7 +2548,7 @@ export function DocumentReadingWorkflow() {
       {/* ─── STEP: Review — shipment / customs / booking ─── */}
       {step === "review" && (destination === "shipment" || destination === "customs" || destination === "booking") && (
         <SectionCard
-          title={`${fields.length} fields extracted`}
+          title={`${fields.length} field${fields.length !== 1 ? "s" : ""} extracted`}
           extra={
             <>
               {extractionMethod && <Pill tone="slate">{extractionMethod}</Pill>}
@@ -2429,6 +2589,8 @@ export function DocumentReadingWorkflow() {
           )}
           <ReadingNotes notes={notes} />
           <CancelledNote jobs={destination === "customs" ? cancelledOf(customsShipment) : destination === "shipment" && shipmentMode === "existing" ? cancelledOf(targetShipment) : []} />
+          {closedNote}
+          {destination === "customs" && customsShipment && <ReadingNotes notes={[customsNotRead(customsShipment)]} tone="info" />}
           {blOfTarget && (
             <Alert
               className="mb-3"
@@ -2473,6 +2635,9 @@ export function DocumentReadingWorkflow() {
             containersOnFile={shipmentMode === "existing" ? containerNumbersOnFile(targetShipment?.containers ?? []) : []}
             // A booking read onto a master job names no Freight Mode: the master job's (mock council R18).
             freightMode={destination === "booking" && bookingMasterJob ? masterJobModeOf(bookingMasterJob) : undefined}
+            closed={detailsClosed ? isDetailLabel : undefined}
+            // The figures of the shipment's own House B/L go to its Warehouse tab, and there they show.
+            noteFor={writeTarget && !detailsClosed && !blOfTarget ? (label) => shownFromLines(writeTarget, label) : undefined}
           />
           {shipmentDocViews.map((d) => (
             <SaveDocumentBox
@@ -3063,6 +3228,7 @@ export function DocumentReadingWorkflow() {
             subTitle={
               <>
                 {successSubtitle}
+                <ReadingNotes notes={writeNotes} tone="info" />
                 {destination === "masterjob" && <ReadingNotes notes={pipelineNotes} />}
                 {mblLeftOut.length > 0 && batchJobShown && (
                   <Alert

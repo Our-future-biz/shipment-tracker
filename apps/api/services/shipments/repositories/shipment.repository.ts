@@ -20,7 +20,8 @@ import { coLoadingSettingTable } from "../schemas/coLoadingSetting.schema";
 import { containerTable } from "../schemas/container.schema";
 import { shipmentClaimTable } from "../schemas/shipmentClaim.schema";
 import { shipmentEventOutboxTable } from "../schemas/shipmentEventOutbox.schema";
-import { containsAllWords, escapeLike, foldDiacritics, foldSql } from "../../../lib/db/textSearch";
+import { escapeLike, foldDiacritics, foldSql } from "../../../lib/db/textSearch";
+import { CUSTOMS_STATUS_UNRELEASED, NOT_SHOWN_RELEASED, isShownColumn, jobsShowing } from "./shipmentShownSearch";
 import { JOB_NUMBER_PATTERN, referenceSearchDigits } from "../../../lib/jobNumber";
 import type { PeopleRewrite, ShipmentPeople } from "../lib/people";
 import type { LinkedPersonField, UserIdField, UserLinkPlan } from "../lib/userLinks";
@@ -139,13 +140,14 @@ export function personNameMatch(columns: readonly PgColumn[], names: SearchPeopl
  * The text of the grid columns the user has chosen, as the Shipments search looks in it: a
  * shipment column as stored, a date as the grid shows it (DD.MM.YYYY), the master job's MCZ
  * and the containers' numbers and seals (a person column also by the user's name: searchMatch).
- * A column worked out in the browser (weeks, totals, profit) or an unknown key is left out; the
- * Internal Reference is always searched.
+ * Left out: the columns whose shown value comes from the job's rows and documents (searchMatch asks
+ * for them by jobsShowing), one worked out in the browser (weeks, profit) and an unknown key;
+ * the Internal Reference is always searched.
  */
 export function searchedColumns(keys: string[]): (PgColumn | SQL)[] {
   const text: (PgColumn | SQL)[] = [shipmentTable.jobNumber];
   for (const key of new Set(keys)) {
-    if (key === "jobNumber") continue;
+    if (key === "jobNumber" || isShownColumn(key)) continue;
     const related = Object.hasOwn(RELATED_TEXT, key) ? RELATED_TEXT[key] : undefined;
     if (related) {
       text.push(related);
@@ -157,6 +159,11 @@ export function searchedColumns(keys: string[]): (PgColumn | SQL)[] {
     // every job of the company's people shares (group recheck S22-019).
     if (PERSON_SEARCH_COLUMNS.has(key)) {
       text.push(personSearchText(column));
+      continue;
+    }
+    // A date and its time kept as text: also as the grid shows it (22.12.2026 10:00).
+    if (key === "customsDeadline") {
+      text.push(column, sql`regexp_replace(${column}, '^([0-9]{4})-([0-9]{2})-([0-9]{2})', '\\3.\\2.\\1')`);
       continue;
     }
     const type = column.getSQLType();
@@ -199,24 +206,26 @@ const personEmailMatch = (word: string, columns: readonly PgColumn[] = PERSON_CO
  * users' `names` (the Shipments list; the main search sends none), a word also finds a chosen
  * person column - or, searching all fields, Handled By and Holiday Cover, their stored text
  * searched as well but for an e-mail's domain (personSearchText) unless the word is an e-mail
- * typed (personEmailMatch) - by the user's name the grid shows (mock council S7-5).
+ * typed (personEmailMatch) - by the user's name the grid shows (mock council S7-5). A column whose
+ * value comes from the job's rows and documents is searched as it shows (shipmentShownSearch), read
+ * from the rows of `companyId`; all fields take the cargo rows' descriptions and HS codes in.
  */
-export function searchMatch(search: string, columnKeys?: string[], names?: SearchPeopleNames): SQL | undefined {
+export function searchMatch(companyId: string, search: string, columnKeys?: string[], names?: SearchPeopleNames): SQL | undefined {
   const chosen = !!columnKeys?.length;
   const people = !names ? [] : chosen ? [...new Set(columnKeys)].filter((key) => PERSON_SEARCH_COLUMNS.has(key)).map((key) => SHIPMENT_COLUMNS[key]!) : PERSON_COLUMNS;
   const text = chosen ? searchedColumns(columnKeys) : names ? [...SEARCHED_TEXT, ...PERSON_TEXT] : SEARCHED_TEXT;
   const chosenPeople = chosen ? [...new Set(columnKeys)].filter((key) => PERSON_SEARCH_COLUMNS.has(key)).map((key) => SHIPMENT_COLUMNS[key]!) : [];
-  const orWord = (word: string) => {
-    const matches = [
-      sameJobNumber(word),
-      names ? personNameMatch(people, names, word) : undefined,
-      // Chosen columns: an e-mail typed is looked for in the chosen person columns only.
-      chosen ? personEmailMatch(word, chosenPeople) : names ? personEmailMatch(word) : undefined,
-    ].filter((x): x is SQL => !!x);
-    return matches.length > 1 ? sql`(${sql.join(matches, sql` OR `)})` : matches[0];
-  };
-  return containsAllWords(text, search, orWord);
+  return jobsShowing(companyId, search, text, chosen ? columnKeys : undefined, (word) => [
+    sameJobNumber(word),
+    names ? personNameMatch(people, names, word) : undefined,
+    // Chosen columns: an e-mail typed is looked for in the chosen person columns only.
+    chosen ? personEmailMatch(word, chosenPeople) : names ? personEmailMatch(word) : undefined,
+  ]);
 }
+
+/** What the search finds in the shipments, or by the ids another service found; nothing searched stays nothing. */
+const orFoundIds = (match: SQL | undefined, ids: readonly string[] | undefined): SQL | undefined =>
+  match && ids?.length ? or(match, inArray(shipmentTable.id, [...ids])) : match;
 
 const TODAY = sql`(now() AT TIME ZONE 'Europe/Prague')::date`;
 
@@ -451,13 +460,14 @@ const WAREHOUSE_PREDICATES = {
 /**
  * Customs page filters. "urgent": an Urgent shipment whose deadline (a Prague wall time,
  * "YYYY-MM-DD HH:mm") falls within the next 24 hours or has passed, and that customs has
- * not released yet. A malformed deadline is skipped rather than failing the query.
+ * not released yet, as the list shows it: a document added after the release takes it back
+ * (shipmentShownSearch). A malformed deadline is skipped rather than failing the query.
  */
 const CUSTOMS_DEADLINE_AT = sql`CASE WHEN ${shipmentTable.customsDeadline} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$'
   THEN to_timestamp(${shipmentTable.customsDeadline}, 'YYYY-MM-DD HH24:MI')::timestamp END`;
 const CUSTOMS_PREDICATES = {
   urgent: sql`${shipmentTable.customsPriority} = 'Urgent'
-    AND ${shipmentTable.customsStatus} <> 'Customs Cleared/Released'
+    AND ${NOT_SHOWN_RELEASED}
     AND ${NOT_CANCELLED}
     AND ${CUSTOMS_DEADLINE_AT} < (now() AT TIME ZONE 'Europe/Prague') + interval '24 hours'`,
 } as const;
@@ -500,6 +510,8 @@ export interface ShipmentListFilters {
   searchColumns?: string[];
   /** The users' names by e-mail, when a person column or all fields are searched (searchMatch). */
   searchPeopleNames?: SearchPeopleNames;
+  /** Jobs the search finds by what another service keeps of them (their customs invoice's number). */
+  foundIds?: readonly string[];
   limit: number;
   offset: number;
   sortDirection: "asc" | "desc";
@@ -1219,12 +1231,14 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       if (predicate) clauses.push(predicate);
     }
     // Every word typed, anywhere in these columns, without regard to diacritics or case.
-    if (f.search) {
-      const match = searchMatch(f.search, f.searchColumns, f.searchPeopleNames);
-      if (match) clauses.push(match);
-    }
-    const where = and(...clauses);
+    const match = f.search ? orFoundIds(searchMatch(companyId, f.search, f.searchColumns, f.searchPeopleNames), f.foundIds) : undefined;
+    const where = and(...clauses, match);
     const direction = f.sortDirection === "asc" ? asc : desc;
+    if (match) {
+      const { ids, total } = await this.searchPage(where, direction, f.limit, f.offset);
+      const rows = ids.length ? await this.db.select().from(shipmentTable).where(this.stillLive(companyId, ids)).orderBy(direction(shipmentTable.createdAt), direction(shipmentTable.id)) : [];
+      return { data: rows, total };
+    }
 
     const [rows, [{ value: total }]] = await Promise.all([
       this.db.select().from(shipmentTable).where(where).orderBy(direction(shipmentTable.createdAt), direction(shipmentTable.id)).limit(f.limit).offset(f.offset),
@@ -1236,38 +1250,62 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
   /**
    * The main search (the top bar): the company's live shipments the Shipments search finds by
    * these words (searchMatch over SEARCHED_TEXT), the newest `limit` of them and how many in all.
-   * The same company and deleted rules as listFiltered, which the Shipments list reads.
+   * `foundIds`: the jobs another service found by it (their customs invoice's number). The same company
+   * and deleted rules as listFiltered, which the Shipments list reads.
    */
-  async searchMain(companyId: string, search: string, limit: number) {
-    const match = searchMatch(search);
+  async searchMain(companyId: string, search: string, limit: number, foundIds?: readonly string[]) {
+    const match = orFoundIds(searchMatch(companyId, search), foundIds);
     if (!match) return { rows: [], total: 0 };
-    const where = and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), match);
-    const [rows, [{ value: total }]] = await Promise.all([
-      this.db
-        .select({
-          id: shipmentTable.id,
-          jobNumber: shipmentTable.jobNumber,
-          customer: shipmentTable.customer,
-          customerId: shipmentTable.customerId,
-          pol: shipmentTable.pol,
-          pod: shipmentTable.pod,
-          status: shipmentTable.status,
-          tradeDirection: shipmentTable.tradeDirection,
-          freightMode: shipmentTable.freightMode,
-          // With the direction and the mode, how the job travels (lib/jobPorts): not in the answer.
-          department: shipmentTable.department,
-          etd: shipmentTable.estimatedDeparture,
-          eta: shipmentTable.estimatedArrival,
-        })
-        .from(shipmentTable)
-        .where(where)
-        .orderBy(desc(shipmentTable.createdAt), desc(shipmentTable.id))
-        .limit(limit),
-      this.db.select({ value: count() }).from(shipmentTable).where(where),
-    ]);
-    return { rows, total: Number(total) };
+    const { ids, total } = await this.searchPage(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), match), desc, limit, 0);
+    if (!ids.length) return { rows: [], total };
+    const rows = await this.db
+      .select({
+        id: shipmentTable.id,
+        jobNumber: shipmentTable.jobNumber,
+        customer: shipmentTable.customer,
+        customerId: shipmentTable.customerId,
+        pol: shipmentTable.pol,
+        pod: shipmentTable.pod,
+        status: shipmentTable.status,
+        tradeDirection: shipmentTable.tradeDirection,
+        freightMode: shipmentTable.freightMode,
+        // With the direction and the mode, how the job travels (lib/jobPorts): not in the answer.
+        department: shipmentTable.department,
+        etd: shipmentTable.estimatedDeparture,
+        eta: shipmentTable.estimatedArrival,
+      })
+      .from(shipmentTable)
+      .where(this.stillLive(companyId, ids))
+      .orderBy(desc(shipmentTable.createdAt), desc(shipmentTable.id));
+    return { rows, total };
   }
 
+  /**
+   * One page of a search and how many jobs it finds in all, in one statement: the search reads the company's
+   * rows, so it is not run a second time for the count (but for a page past the last one, which has no row to say it).
+   *
+   * Without JIT, for this transaction only: the planner cannot tell how few jobs a search finds, so on a large
+   * company it compiles the statement first, which takes longer than running it.
+   */
+  private async searchPage(where: SQL | undefined, direction: typeof asc, limit: number, offset: number): Promise<{ ids: string[]; total: number }> {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT set_config('jit', 'off', true)`);
+      const page = await tx
+        .select({ id: shipmentTable.id, total: sql<number>`count(*) OVER ()` })
+        .from(shipmentTable)
+        .where(where)
+        .orderBy(direction(shipmentTable.createdAt), direction(shipmentTable.id))
+        .limit(limit)
+        .offset(offset);
+      if (page.length || !offset) return { ids: page.map((row) => row.id), total: Number(page[0]?.total ?? 0) };
+      const [{ value: total }] = await tx.select({ value: count() }).from(shipmentTable).where(where);
+      return { ids: [], total: Number(total) };
+    });
+  }
+
+  private stillLive(companyId: string, ids: string[]): SQL | undefined {
+    return and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), inArray(shipmentTable.id, ids));
+  }
 
   /**
    * Counts for the Shipments overview tiles, computed in SQL over the whole
@@ -1506,7 +1544,8 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       isfDeadline: shipmentTable.isfDeadline,
       isfDeadlineTime: shipmentTable.isfDeadlineTime,
       customsPriority: shipmentTable.customsPriority,
-      customsStatus: shipmentTable.customsStatus,
+      // A release a later document took back is none (customsUrgency), as the Customs page's urgent filter reads it.
+      customsStatus: CUSTOMS_STATUS_UNRELEASED,
       customsDeadline: shipmentTable.customsDeadline,
       bookingConfirmation: shipmentTable.bookingConfirmation,
       claim: shipmentTable.claim,
@@ -1603,7 +1642,7 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       isfDeadline: shipmentTable.isfDeadline,
       isfDeadlineTime: shipmentTable.isfDeadlineTime,
       customsPriority: shipmentTable.customsPriority,
-      customsStatus: shipmentTable.customsStatus,
+      customsStatus: CUSTOMS_STATUS_UNRELEASED,
       customsDeadline: shipmentTable.customsDeadline,
       bookingConfirmation: shipmentTable.bookingConfirmation,
       claim: shipmentTable.claim,

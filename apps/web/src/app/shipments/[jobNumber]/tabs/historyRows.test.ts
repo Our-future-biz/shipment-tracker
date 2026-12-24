@@ -24,6 +24,49 @@ describe("a job's history", () => {
     expect(historyValue("", "loadType", { freightMode: "Air Freight" })).toBe("");
   });
 
+  it("reads a deadline and a hand-ticked document as the rest of the app shows them", () => {
+    expect(historyValue("2026-12-24 11:00", "customsDeadline")).toBe("24.12.2026 11:00");
+    expect(historyValue("yes", "csRecvInvoice")).toBe("Yes");
+    expect(historyValue("no", "csRecvPacking")).toBe("No");
+    expect(historyValue("", "csRecvPacking")).toBe("");
+    expect(historyValue("no", "customerReference")).toBe("no");
+  });
+
+  it("reads commercial invoices as their numbers and values", () => {
+    expect(historyValue(JSON.stringify([{ invoiceNumber: "TEST-INV-1", value: "100", currency: "USD" }]))).toBe("TEST-INV-1, 100 USD");
+    expect(historyValue(JSON.stringify([{ invoiceNumber: "A", value: "", currency: "EUR" }, { invoiceNumber: "", value: "5", currency: "" }]))).toBe("1. A\n2. 5");
+  });
+
+  it("names a tick taken back by its task, in the words of the job's mode", () => {
+    const tick = entry({ field: "task:exp_booked_line", label: "Task tick taken back: exp_booked_line" });
+    expect(historyLabel(tick)).toBe("Task tick taken back: Booked with shipping line");
+    expect(historyLabel(tick, { freightMode: "Air Freight", tradeDirection: "Export" })).toBe("Task tick taken back: Booked with airline");
+    expect(historyLabel(entry({ field: "task:gone", label: "Task tick taken back: gone" }))).toBe("Task tick taken back: gone");
+  });
+
+  it("keeps a row for each tick of a document, set and unset within minutes", () => {
+    const at = (min: number) => new Date(Date.UTC(2026, 10, 19, 13, min)).toISOString();
+    const rows = historyRows([
+      {
+        entries: [
+          entry({ id: "2", field: "csRecvInvoice", oldValue: "yes", newValue: "no", changedAt: at(1) }),
+          entry({ id: "1", field: "csRecvInvoice", oldValue: "", newValue: "yes", changedAt: at(0) }),
+        ],
+        namesKnown: true,
+      },
+    ]);
+    expect(rows.map((r) => [r.from, r.to])).toEqual([["Yes", "No"], ["", "Yes"]]);
+  });
+
+  it("shows what was typed and taken out again within minutes, not a row of nothing to nothing", () => {
+    const at = (min: number) => new Date(Date.UTC(2026, 10, 19, 13, min)).toISOString();
+    const save = (id: string, oldValue: string, newValue: string, min: number) => entry({ id, field: "commercialInvoice", oldValue, newValue, changedAt: at(min) });
+    const read = (entries: interfaces.ShipmentHistoryEntry[]) => historyRows([{ entries, namesKnown: true }]).map((r) => [r.from, r.to]);
+    expect(read([save("3", "INV-1", "", 3), save("2", "INV", "INV-1", 1), save("1", "", "INV", 0)])).toEqual([["INV-1", ""], ["", "INV-1"]]);
+    // Typed anew in between: what stood there last shows.
+    expect(read([save("4", "B", "", 4), save("3", "", "B", 3), save("2", "A", "", 2), save("1", "", "A", 1)])).toEqual([["B", ""], ["", "B"]]);
+  });
+
   it("names a change by the server's label, else the column's title, else the key", () => {
     expect(historyLabel(entry({ field: "claimStatus", label: "Cargo claim (Damaged): status" }))).toBe("Cargo claim (Damaged): status");
     expect(historyLabel(entry())).toBe("ETA Estimated");

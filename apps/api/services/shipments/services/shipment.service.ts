@@ -19,10 +19,11 @@ import { containerRepository } from "../repositories/container.repository";
 import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { cargoDimensionRepository } from "../repositories/cargoDimension.repository";
 import { commercialInvoiceRepository } from "../repositories/commercialInvoice.repository";
+import { customsOfficeRequestRepository } from "../repositories/customsOfficeRequest.repository";
 import { carrierCodeOf } from "../lib/carriers";
 import { changedRefusal, changedSince, shipmentMrn, tidyText } from "../lib/writtenValues";
 import { linkedHouseData, syncedShipmentData } from "../lib/masterJobSync";
-import { EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf, ticksFromChanges, unticksFromChanges, type TrackingSource } from "../lib/trackingEvents";
+import { CUSTOMS_CLEARED, EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf, ticksFromChanges, unticksFromChanges, type TrackingSource } from "../lib/trackingEvents";
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
 import { invalidContainerNumber, invoiceValueByCurrency, isValidContainerNumber, matchContainerRows, normalizeContainerNumber, projectCargo } from "../lib/cargoProjection";
@@ -476,6 +477,27 @@ async function searchPeopleNamesFor(filters: Pick<ShipmentListFilters, "search" 
   return names;
 }
 
+// The jobs a search finds by the number of their customs invoice, which Invoicing keeps: asked only for text with a
+// figure in it, as such a number has. When Invoicing doesn't answer, or not in time, the search goes on
+// without them: undefined, so that the answer can say so.
+const CUSTOMS_INVOICE_SEARCH_MS = 1500;
+async function customsInvoiceJobIds(companyId: string, search: string | undefined): Promise<string[] | undefined> {
+  const q = search?.trim() ?? "";
+  if (!/\d/.test(q)) return [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${CUSTOMS_INVOICE_SEARCH_MS} ms`)), CUSTOMS_INVOICE_SEARCH_MS);
+  });
+  try {
+    return (await Promise.race([invoicing._internalCustomsInvoiceJobs({ q }, asCompany(companyId)), late])).shipmentIds;
+  } catch (err) {
+    log.warn(err, "customs invoice numbers not read; the search goes on without them");
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // The API shape of an enriched shipment: dates as ISO strings, no tenant/soft-delete columns.
 // A sea job's POL / POD holding a carrier code saved before the pickers named it as its port reads
 // "Shanghai (CNSHA)", not "Shanghai Hongqiao International Apt (CNSHA)": shown so, stored as it is
@@ -677,15 +699,20 @@ const PAPERWORK_VERIFIED = "Paperwork Verified";
 /** The steps after the paperwork, set by hand. */
 const AFTER_VERIFIED = ["Under Customs Clearance", "Customs Cleared/Released"];
 
+/** The documents that stand for their type: one customs declined does not, until it is replaced. */
+const receivedDocuments = <T extends { customsStatus: string }>(documents: readonly T[]): T[] => documents.filter((d) => d.customsStatus !== "declined");
+
 /**
  * Where the commercial paperwork stands: waiting until both an invoice and a packing list
  * are uploaded; verified once each has an approved document and none of them is still
  * waiting for review; pending in between. A declined document stays on record without
- * blocking — the approved replacement counts. Only uploads count: a paper copy ticked as
- * received by hand still has to be uploaded to be reviewed.
+ * blocking and without counting: with nothing else of its type the shipment waits for a new
+ * one. Only uploads count: a paper copy ticked as received by hand still has to be uploaded
+ * to be reviewed.
  */
 function paperworkStatus(documents: ShipmentDocument[]): string {
-  const ofType = (type: string) => documents.filter((d) => d.documentType === type);
+  const received = receivedDocuments(documents);
+  const ofType = (type: string) => received.filter((d) => d.documentType === type);
   if (!COMMERCIAL_PAPERWORK.every((t) => ofType(t).length > 0)) return WAITING_FOR_PAPERWORK;
   const verified = COMMERCIAL_PAPERWORK.every((t) => {
     const docs = ofType(t);
@@ -721,7 +748,9 @@ function normalizeCustomsPriority(data: Record<string, unknown>, after: (key: st
     return;
   }
   const deadline = after("customsDeadline") ?? "";
-  if (deadline && !isCustomsDeadline(deadline)) {
+  // Without one the shipment would be Urgent and never among the urgent ones of the next 24 hours.
+  if (!deadline) throw APIError.invalidArgument("An Urgent shipment needs its customs deadline");
+  if (!isCustomsDeadline(deadline)) {
     throw APIError.invalidArgument('customsDeadline must be a date and time as "YYYY-MM-DD HH:mm"');
   }
 }
@@ -996,7 +1025,7 @@ class ShipmentService {
     filters: ShipmentListFilters,
     /** The instant tile=attention is judged on, for a caller that names it (tests); now, without it. */
     now?: Date,
-  ): Promise<{ pagination: { total: number; offset: number; limit: number }; data: ShipmentItem[]; lateChargesNotRead?: boolean }> {
+  ): Promise<{ pagination: { total: number; offset: number; limit: number }; data: ShipmentItem[]; lateChargesNotRead?: boolean; customsInvoicesNotRead?: boolean }> {
     // The Overview tile "Needs Attention" opens the jobs of the URGENT card: the rule names them
     // once for this page of the list (lib/needsAttention), and the query filters by their ids.
     const attentionIds = filters.tile === ATTENTION_TILE ? await needsAttentionService.urgentIds(companyId, now) : undefined;
@@ -1008,8 +1037,12 @@ class ShipmentService {
     // from To bill with only a log line), so the queue can warn above itself.
     const lateChargesNotRead = withLateCharges && named === undefined;
     // A search in Handled By or Holiday Cover finds the name the grid shows too, not only the stored e-mail (mock council S7-5).
-    const searchPeopleNames = await searchPeopleNamesFor(filters);
-    const result = await shipmentRepository.listFiltered(companyId, { ...filters, attentionIds, lateChargeIds: named?.lateChargeIds, creditedJobIds: named?.creditedJobIds, searchPeopleNames });
+    // A job is found by its customs invoice's number too, whichever columns are searched: no column shows it (CU30 #113).
+    const [searchPeopleNames, foundIds] = await Promise.all([
+      searchPeopleNamesFor(filters),
+      customsInvoiceJobIds(companyId, filters.search),
+    ]);
+    const result = await shipmentRepository.listFiltered(companyId, { ...filters, attentionIds, lateChargeIds: named?.lateChargeIds, creditedJobIds: named?.creditedJobIds, searchPeopleNames, foundIds });
 
     // The MCZ numbers of the page's master jobs, read in one query.
     const masterJobIds = [...new Set(result.data.flatMap((s) => (s.masterJobId ? [s.masterJobId] : [])))];
@@ -1062,7 +1095,7 @@ class ShipmentService {
         ),
         masterJobMczNumber: s.masterJobId ? mczMap.get(s.masterJobId) || null : null,
         licensePlate: platesByShipment.get(s.id) ?? "",
-        documentTypes: (docsByShipment.get(s.id) ?? []).map((d) => d.documentType),
+        documentTypes: receivedDocuments(docsByShipment.get(s.id) ?? []).map((d) => d.documentType),
         customsStatus: customsStatusFor(s.customsStatus, docsByShipment.get(s.id) ?? []),
         lastEvent: lastEventOf(s, latestEvents.get(s.id) ?? null),
       }),
@@ -1074,12 +1107,14 @@ class ShipmentService {
       pagination: { total: result.total, offset: filters.offset, limit: filters.limit },
       data: enriched,
       ...(lateChargesNotRead ? { lateChargesNotRead: true } : {}),
+      ...(foundIds ? {} : { customsInvoicesNotRead: true }),
     };
   }
 
   /** The main search (the top bar): the newest live shipments the Shipments search finds, and how many in all. */
   async searchMain(companyId: string, search: string, limit: number): Promise<SearchShipmentsResponse> {
-    const { rows, total } = await shipmentRepository.searchMain(companyId, search, limit);
+    const foundIds = await customsInvoiceJobIds(companyId, search);
+    const { rows, total } = await shipmentRepository.searchMain(companyId, search, limit, foundIds);
     return {
       items: rows.map((r) => ({
         id: r.id,
@@ -1096,6 +1131,7 @@ class ShipmentService {
         eta: r.eta ?? null,
       })),
       total,
+      ...(foundIds ? {} : { customsInvoicesNotRead: true }),
     };
   }
 
@@ -1165,7 +1201,10 @@ class ShipmentService {
     for (const fact of eventsFromChanges(existing, changes, { byPerson, origin, today: businessDay(new Date()) })) {
       const same = await shipmentTrackingEventRepository.findSameDay(shipmentId, companyId, fact.kind, fact.occurredOn, tx);
       const anotherMrn = fact.kind === "mrn_issued" && same?.note !== fact.note;
-      if (!same || anotherMrn) {
+      // So is a second release on the day of the first (taken back in between): it has its own person and time.
+      // Of two saves of one release at the same moment the later finds the shipment released already.
+      const releasedAgain = fact.kind === "customs_released" && !!same && (await shipmentRepository.getInTurn(tx, shipmentId, companyId))?.customsStatus !== CUSTOMS_CLEARED;
+      if (!same || anotherMrn || releasedAgain) {
         await shipmentTrackingEventRepository.add({ ...fact, companyId, shipmentId, recordedById: userId }, tx);
       }
       const closes = EXCEPTIONS_CLOSED_BY[fact.kind];
@@ -1220,7 +1259,7 @@ class ShipmentService {
       ...enrich(shipment, containers, cargoItems, cargoDimensions, commercialInvoices),
       masterJobMczNumber,
       licensePlate: plates.get(id) ?? "",
-      documentTypes: documents.map((d) => d.documentType),
+      documentTypes: receivedDocuments(documents).map((d) => d.documentType),
       customsStatus: customsStatusFor(shipment.customsStatus, documents),
       lastEvent: lastEventOf(shipment, (await shipmentTrackingEventRepository.latestPerShipment([id], companyId)).get(id) ?? null),
     });
@@ -1786,8 +1825,9 @@ class ShipmentService {
     // A write of the status the shipment already shows changes nothing; any other value
     // that is not one of those manual steps is refused rather than silently dropped.
     let shownCustomsStatus = existing.customsStatus;
+    let documents: ShipmentDocument[] = [];
     if ("customsStatus" in shipmentData) {
-      const documents = await this.documentsOf(id, companyId);
+      documents = await this.documentsOf(id, companyId);
       const wanted = shipmentData.customsStatus ?? "";
       shownCustomsStatus = customsStatusFor(existing.customsStatus, documents);
       if (wanted === shownCustomsStatus) {
@@ -1912,6 +1952,10 @@ class ShipmentService {
 
     const overrideBy = extras.houseBolOverride ? await this.actorOf(userId) : "";
 
+    // A waiting request to change the Customs Office this write overtakes ends with it: named after who writes.
+    const movesOffice = !!existing.customsOffice && ["customsOffice", "customsProcedure"].some((key) => key in written && written[key] !== before[key]);
+    const officeChangedBy = movesOffice ? ((await userNamesOf([userId])).get(userId) ?? "") : "";
+
     let pushesOwed = false;
     const updated = await shipmentRepository.writeTurn(id, companyId, async (tx) => {
       if (stillHolds) {
@@ -1925,6 +1969,13 @@ class ShipmentService {
         if (!current) throw APIError.notFound("Shipment not found");
         const rows = await this.detailRowLists(tx, id, companyId);
         const shown: Record<string, unknown> = enrich(current, rows.containers, rows.cargoItems, rows.cargoDimensions, rows.commercialInvoices);
+        // The user saw the status the paperwork gives, not the one stored. That one moves by itself with the
+        // documents, so a page still showing an earlier one is no reason to refuse; a step set by hand is.
+        if ("customsStatus" in data) {
+          const now = customsStatusFor(current.customsStatus, documents);
+          const saw = extras.expected.customsStatus ?? "";
+          shown.customsStatus = AFTER_VERIFIED.includes(now) || AFTER_VERIFIED.includes(saw) ? now : saw;
+        }
         const shownAs = (field: string, value: string) => (field === "pol" || field === "pod" ? jobPortText(value, current) : value);
         const changed = changedSince(extras.expected, { ...data, ...shipmentData }, shown, shownAs);
         if (changed.length > 0) throw APIError.aborted(changedRefusal(existing.jobNumber)).withDetails({ changed });
@@ -1975,6 +2026,7 @@ class ShipmentService {
       await this.writeTrackingFacts(tx, existing, shipmentData, userId, role !== undefined, origin);
       if (Object.keys(shipmentData).length === 0) return null;
       const saved = await shipmentRepository.updateForCompany(id, companyId, shipmentData, tx);
+      if (saved && movesOffice) await customsOfficeRequestRepository.closeOvertaken(saved, { id: userId, name: officeChangedBy }, tx);
       if (saved && extras.houseBolOverride) await this.recordOverride(tx, saved, "house_bol", extras.houseBolOverride, userId, overrideBy);
       // A request to a manager still waiting for a release this write makes - by whoever, the app too - has
       // nothing left to ask, and an approval of it nobody used must not let a later release through (a Warehouse

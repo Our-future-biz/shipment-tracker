@@ -7,6 +7,7 @@ import { ABSENCE_COVER_FIELD } from "../../lib/absenceCover";
 import { CUTOFF_DISMISSED_FIELD } from "../../lib/cutoffDismissals";
 import { NUDGE_FIELD } from "../../lib/nudge";
 import { RELEASE_REQUEST_FIELD, answeredLine, askedLine } from "../../lib/releaseRequest";
+import { selfClosedComment } from "../../lib/selfClosed";
 import { customsOfficeRequestRepository } from "../../repositories/customsOfficeRequest.repository";
 import { documentChangeRequestRepository } from "../../repositories/documentChangeRequest.repository";
 import { shipmentRepository } from "../../repositories/shipment.repository";
@@ -291,6 +292,8 @@ describe("the audit line's other tables", () => {
     await documentRequest({ status: "approved", decidedAt: at("2026-11-12 10:00"), decidedByName: "Boss" });
     await documentRequest({ status: "rejected", decidedAt: at("2026-11-16 10:00"), decidedByName: "Boss", comment: "No" });
     await documentRequest({ status: "approved", decidedAt: at("2026-11-10 10:00") });
+    // Ended by itself: no manager's decision.
+    await documentRequest({ status: "rejected", decidedAt: at("2026-11-15 10:00"), decidedByName: "Boss", comment: selfClosedComment("Closed by itself: Boss deleted the document meanwhile") });
     await documentRequest({});
     const documents = await documentChangeRequestRepository.decidedSince(companyId, SINCE, 100);
     expect(documents.map((r) => [r.jobNumber, r.status, r.decidedByName, r.comment])).toEqual([
@@ -303,6 +306,7 @@ describe("the audit line's other tables", () => {
       db.insert(customsOfficeRequestTable).values({ companyId, shipmentId: job.id, fromOffice: "CZ510201", toOffice: "CZ510202", reason: "Nearer", requestedById: USER, ...over });
     await officeRequest({ status: "approved", decidedAt: at("2026-11-13 10:00"), decidedByName: "Boss" });
     await officeRequest({ status: "rejected", decidedAt: at("2026-11-09 10:00") });
+    await officeRequest({ status: "approved", decidedAt: at("2026-11-14 10:00"), decidedByName: "Boss", comment: selfClosedComment("Boss changed the Customs Office directly on the shipment") });
     await officeRequest({});
     const offices = await customsOfficeRequestRepository.decidedSince(companyId, SINCE, 100);
     expect(offices.map((r) => [r.jobNumber, r.status, r.fromOffice, r.toOffice])).toEqual([[job.jobNumber, "approved", "CZ510201", "CZ510202"]]);

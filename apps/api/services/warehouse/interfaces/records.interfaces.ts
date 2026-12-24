@@ -99,6 +99,8 @@ export interface WarehouseContainerHouse {
   overridden: boolean;
   /** The position is archived. */
   archived: boolean;
+  /** What customs (or its cancelled job) still asks of a house of an export container, in words; [] when nothing or it is an import box. Said only: the gate-out checks it. */
+  customsIssues: string[];
 }
 
 /** Pieces / kg / cbm of the houses against the capacity of the equipment type. */

@@ -42,6 +42,10 @@ describe("what the job still lacks", () => {
       houseBolNumber: "",
       masterBolNumber: "",
       documentTypes: [],
+      customsStatus: "Waiting For Commercial Paperwork",
+      mrn: "",
+      customsDeadline: "",
+      customsProcedure: "",
       dangerous: "No",
       cargoDimensions: [],
     },
@@ -56,6 +60,7 @@ describe("what the job still lacks", () => {
       "No selling charge with a value on the Costs tab",
       "1 buying line without a real cost or supplier invoice",
       "No ATD (the invoice's tax date)",
+      "Not cleared by customs: Waiting For Commercial Paperwork",
       "No B/L number",
       `${exportTasks} of ${exportTasks} tasks not ticked`,
       "Documents missing: Commercial Invoice, Packing list, Bill of Lading, Booking confirmation, Customs document, CMR / POD",
@@ -69,6 +74,7 @@ describe("what the job still lacks", () => {
           ...bare.shipment,
           actualDeparture: "2026-11-20",
           masterBolNumber: "HLCUHAM123",
+          customsStatus: "Customs Cleared/Released",
           documentTypes: ["Invoice", "Packing list", "Bill of Lading", "Booking confirmation", "Customs document", "CMR / POD"],
         },
         // A line of no value is no charge, but the freight is; blank quantity counts as 1.
@@ -95,6 +101,19 @@ describe("what the job still lacks", () => {
     expect(only({ tradeDirection: "Domestic", plannedDeliveryDate: "2026-11-20" })).toEqual(["Not delivered yet: the invoice's tax date is the planned delivery, 20.11.2026"]);
     expect(only({ department: "Road Department", actualDeparture: "2026-11-20" })).toEqual(["No delivery date (the invoice's tax date): record Delivered on the Tracking tab"]);
     expect(only({ actualDeparture: "2026-11-20" })).toEqual([]);
+  });
+
+  it("says that customs has not cleared the job; of a Trucking job only when it has customs", () => {
+    const customs = (shipment: Partial<BillingReleaseFacts["shipment"]>) =>
+      billingGaps({ shipment: { ...bare.shipment, ...shipment }, selling: null, buying: null, ticked: null }).filter((g) => g.includes("customs"));
+    expect(customs({ customsStatus: "Under Customs Clearance" })).toEqual(["Not cleared by customs: Under Customs Clearance"]);
+    expect(customs({ customsStatus: "Customs Cleared/Released" })).toEqual([]);
+    // Community goods: customs does not clear them, whatever the status still reads.
+    for (const customsProcedure of ["C-Goods", " c-goods "]) expect(customs({ customsProcedure })).toEqual([]);
+    expect(customs({ customsProcedure: "T1" })).toHaveLength(1);
+    expect(customs({ tradeDirection: "Domestic" })).toEqual([]);
+    expect(customs({ department: "Road Department" })).toEqual([]);
+    expect(customs({ department: "Road Department", mrn: "26CZ510000123456A7" })).toHaveLength(1);
   });
 
   it("asks a B/L number of a sea job only", () => {

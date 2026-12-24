@@ -66,6 +66,11 @@ describe("the load list PDF's headings and facts (COL-1824, COL-1873)", () => {
     expect(twoLines(["a", "b,", "c"])).toEqual(["a", "b..."]);
   });
 
+  it("prints a whole HS code of ten digits on one line", () => {
+    const list = loadListOf(sailing, "Import", [{ id: "s1", jobNumber: "CZLCL00000001", hsCode: "8471300000" }], [row], "2026-11-25");
+    expect(drawn(buildLoadListPdf(list))).toContain("(8471300000) Tj");
+  });
+
   it("wraps every heading into its column, in two lines at most", () => {
     const doc = buildLoadListPdf(loadListOf(sailing, "Import", [], [row], "2026-11-25"));
     doc.setFont("helvetica", "bold");

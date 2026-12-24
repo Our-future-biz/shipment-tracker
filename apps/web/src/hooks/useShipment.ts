@@ -1,6 +1,7 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage, isNotFound } from "@/lib/api";
 import { isUuid } from "@/lib/uuid";
 import type { ShipmentItem } from "./useShipments";
@@ -30,6 +31,12 @@ export function useShipment(id: string | undefined, list?: LoadedList) {
     queryKey: shipmentDetailKey(id ?? ""),
     queryFn: () => api.shipments.shipmentGet(id!),
     enabled: isId && !list?.isLoading && !listed,
+    // Read again each time it is opened, as its documents are: opened a second time within a minute, the shipment
+    // said what it was before a colleague's verdict or release. The copy held shows until the answer comes.
+    staleTime: 0,
+    // Read again on coming back to the window, as its documents are (useShipmentAttachments): a colleague's
+    // upload changes its status too, and the two would contradict each other until a reload (CU30 #90).
+    refetchOnWindowFocus: "always",
     // "Not found" is an answer, not a failure worth asking about again.
     retry: (failures, err) => !isNotFound(err) && failures < 1,
   });
@@ -48,4 +55,19 @@ export function useShipment(id: string | undefined, list?: LoadedList) {
     error: !shipment && !notFound && query.isError ? apiErrorMessage(query.error) : null,
     reload: query.refetch,
   };
+}
+
+/** Reads one shipment as it is now, outside any screen; "gone" when there is none (deleted meanwhile), undefined when it can't be read. */
+export function useReadShipment(): (id: string) => Promise<ShipmentItem | "gone" | undefined> {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (id) =>
+      queryClient
+        .fetchQuery({ queryKey: shipmentDetailKey(id), queryFn: () => api.shipments.shipmentGet(id), staleTime: 0, retry: (failures, err) => !isNotFound(err) && failures < 1 })
+        .then(
+          (answer) => answer.shipment,
+          (err) => (isNotFound(err) ? ("gone" as const) : undefined),
+        ),
+    [queryClient],
+  );
 }

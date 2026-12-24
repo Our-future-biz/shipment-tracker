@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ExtractedField } from "./extraction";
-import { changedSinceReview, checkReview, mblDoubts, plainFigure, valuesSeen } from "./reviewCheck";
+import { plainFigure, type ExtractedField } from "./extraction";
+import { changedSinceReview, checkReview, mblDoubts, valuesSeen } from "./reviewCheck";
 
 const field = (column: string, extractedValue: string, more: Partial<ExtractedField> = {}): ExtractedField => ({
   column,
@@ -114,4 +114,24 @@ describe("a closing's hour that was not clear to the reader", () => {
       expect(problems[0], text).toContain("The hour in");
     }
   });
+});
+
+describe("a container number that is not whole beside one that is (CU30-2428)", () => {
+  const problems = (value: string) => checkReview([field("Container Number", value)]).problems;
+
+  it("is said, never left out without a word", () => {
+    expect(problems("MSKU1234565; MSKU12345")[0]).toContain('"MSKU12345"');
+    for (const value of ["MSKU1234565 MSKU12345", "MSKU12345, MSKU1234565", "1234567", "ML12345678", "MSKU12345651", "MSKU1234565/MSKU1O345"]) expect(problems(value), value).toHaveLength(1);
+  });
+
+  it("is not a size, a seal or a mark beside the number", () => {
+    for (const value of ["MSKU1234565, ML12345678", "MSKU1234565, 40HC, 24500", "SML1234567; MSKU1234565", "MSKU1234565 40HC", "MSKU1234565/SEAL12345", "MSKU1234565/1234567", "MSKU 123456-5, 40' HC", "MSKU1234565;"]) expect(problems(value), value).toEqual([]);
+  });
+});
+
+it("does not hold a write whose values are on the record meanwhile: its own, the answer lost (CU30 screen test 16)", () => {
+  const fields = [field("MRN Number", "26CZ51000087654321"), field("Total Weight In Tons", "12,5", { existingValue: "3" })];
+  const now: Record<string, string> = { "MRN Number": "26CZ51000087654321", "Total Weight In Tons": "12.5" };
+  expect(changedSinceReview(fields, (label) => now[label] ?? "")).toBeNull();
+  expect(changedSinceReview(fields, (label) => ({ ...now, "MRN Number": "26CZ51000011111111" })[label] ?? "")?.changed).toHaveLength(1);
 });

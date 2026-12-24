@@ -8,7 +8,8 @@ import { useGateLog, useGateMovement, type GateMovement, type GateStampKind, use
 import { useToast } from "@/lib/toast";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { releaseStopOf } from "@/lib/paymentWarnings";
-import { floorReleaseStopText } from "../_lib/releaseStop";
+import { floorNotReadText, floorReleaseStopText } from "../_lib/releaseStop";
+import { shipmentNotReadOf } from "@/app/warehouse/gate-log/_lib/shipmentNotRead";
 import { businessToday, formatDateTime } from "@/lib/date";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { HandoverModal, type HandoverInput } from "@/app/warehouse/_components/HandoverModal";
@@ -151,9 +152,10 @@ export function FloorPosition({ id }: { id: string }) {
           for (const w of sentStampWords(step.label, res.outcome, res.notice, handover ? `${step.label} stamped — released to ${handover.driver}` : undefined)) toast[w.tone](w.text);
         } catch (e) {
           const stop = step.kind === "impRelease" ? releaseStopOf(e) : null;
-          // A refusal of the hand-over itself (another truck, no signature) keeps the dialog open to correct it.
+          // A refusal of the hand-over itself (another truck, no signature), or a shipment not read just now, keeps the dialog open to correct it.
           if (!stop && handover && !q.noteNetworkError(e)) {
-            toast.error(errorMessage(e, `Failed to stamp ${step.label}`));
+            const notRead = shipmentNotReadOf(e);
+            toast.error(notRead ? floorNotReadText(notRead, isManager(user)) : errorMessage(e, `Failed to stamp ${step.label}`));
             keepOpen = true;
             throw e;
           }

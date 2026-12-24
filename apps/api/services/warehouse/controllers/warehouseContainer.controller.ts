@@ -81,6 +81,11 @@ interface ContainerStampRequest extends OfflineFields {
    * cleared - Owl Council 2, C5 / C13): a manager's reason lets the box go anyway, kept in its history.
    */
   overrideReason?: string & MaxLen<2000>; // bytes; the service counts the characters
+  /**
+   * What the page showed the manager when the reason was given: the issues it listed, or the last refusal's sentence.
+   * An issue not among them is refused once more with the full list. Left out (an older page): not checked.
+   */
+  issuesSeen?: string[];
 }
 
 // Container stamps, in strict order. The export gate-out releases every stuffed house (storage
@@ -88,9 +93,9 @@ interface ContainerStampRequest extends OfflineFields {
 // connection (never from the offline queue).
 export const warehouseContainerStamp = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/containers/:id/stamp" },
-  async ({ id, kind, seal, plate, recordedAt, clientRequestId, overrideReason }: ContainerStampRequest): Promise<ContainerActionResponse> => {
+  async ({ id, kind, seal, plate, recordedAt, clientRequestId, overrideReason, issuesSeen }: ContainerStampRequest): Promise<ContainerActionResponse> => {
     const { companyID, userID, role } = getAuthData()!;
-    return containerService.stamp(id, companyID, userID, role, kind, { seal, plate, recordedAt, clientRequestId, overrideReason });
+    return containerService.stamp(id, companyID, userID, role, kind, { seal, plate, recordedAt, clientRequestId, overrideReason, issuesSeen, freshShipments: true });
   },
 );
 

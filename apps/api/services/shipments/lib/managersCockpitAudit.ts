@@ -4,6 +4,7 @@ import { APPROVAL_RATE_MIN_DECIDED, AUDIT_DAYS, AUDIT_LIST_LIMIT } from "./cockp
 import { CUTOFF_DISMISSED_FIELD } from "./cutoffDismissals";
 import { CANCELLED_STATUS, isCreditApproval } from "./fieldDefaults";
 import { HAND_OVER_FIELD } from "./handOver";
+import { documentTypeLabel } from "./requiredDocuments";
 import { personEmail } from "./shipmentEditRule";
 
 // The audit line of Shipments → Managers (Council Outlay 11, D23): what happened in the company
@@ -251,7 +252,7 @@ export function ownApprovalEntries(rows: readonly OwnApprovalRow[], emailOf: Rea
     jobNumber: r.jobNumber,
     who: emailOf?.get(r.reviewedById) ?? "",
     at: r.reviewedAt,
-    what: `Approved for customs their own upload · ${[text(r.documentType), text(r.fileName)].filter(Boolean).join(" · ")}`,
+    what: `Approved for customs their own upload · ${[documentTypeLabel(text(r.documentType)), text(r.fileName)].filter(Boolean).join(" · ")}`,
   }));
 }
 
@@ -294,7 +295,7 @@ const RATED: readonly AuditKey[] = ["requests_decided", "release_requests_decide
  * key that is not in `known` could not be read and gets no item (not known is not zero, D29).
  * A decided-requests item carries its approval rate from APPROVAL_RATE_MIN_DECIDED decisions on.
  */
-export function auditLine(entries: readonly AuditEntry[], known: readonly AuditKey[]): OpsCockpitAudit {
+export function auditLine(entries: readonly AuditEntry[], known: readonly AuditKey[]): Omit<OpsCockpitAudit, "asOf"> {
   const items = AUDIT_KEYS.filter((key) => known.includes(key)).map((key): OpsCockpitAuditItem => {
     const mine = entries.filter((e) => e.key === key);
     const rated = RATED.includes(key) && mine.length >= APPROVAL_RATE_MIN_DECIDED;

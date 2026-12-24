@@ -198,3 +198,18 @@ describe("the warehouse dates", () => {
     expect(COLUMN_MAP.get("etaWarehouse")!.readonly).toBeFalsy();
   });
 });
+
+// CU30 #67: the list and the opened shipment's header say the same about a passed deadline.
+describe("Customs Deadline", () => {
+  const urgent = { customsPriority: "Urgent", customsStatus: "Under Customs Clearance", status: "Customs Clearance Pending [IMP]" };
+  const style = (value: string, row: Record<string, string>) => getCellConditionalStyle("customsDeadline", value, row);
+
+  it("is red once it has passed, until customs released the goods", () => {
+    expect(style("2020-01-02 10:00", urgent)?.color).toBe("#dc2626");
+    expect(style("2999-01-02 10:00", urgent)).toBeNull();
+    expect(style("2020-01-02 10:00", { ...urgent, customsStatus: "Customs Cleared/Released" })).toBeNull();
+    expect(style("2020-01-02 10:00", { ...urgent, customsPriority: "Standard" })).toBeNull();
+    expect(style("2020-01-02 10:00", { ...urgent, status: "Cancelled Shipment" })).toBeNull();
+    expect(style("", urgent)).toBeNull();
+  });
+});

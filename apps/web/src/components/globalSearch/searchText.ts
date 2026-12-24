@@ -16,9 +16,9 @@ export function cutSearchText(text: string): string {
 
 /**
  * What the search says when some kinds of records could not be asked, by name: without it a kind that failed
- * reads as one nothing was found in. "" when every kind answered.
+ * reads as one nothing was found in - or some part of a kind (its `notRead`). "" when all was looked through.
  */
-export function notSearchedText(groups: readonly { label: string; isError: boolean }[]): string {
-  const failed = groups.filter((g) => g.isError).map((g) => g.label);
+export function notSearchedText(groups: readonly { label: string; isError: boolean; notRead?: string }[]): string {
+  const failed = groups.flatMap((g) => (g.isError ? [g.label] : g.notRead ? [g.notRead] : []));
   return failed.length ? `Not searched: ${failed.join(", ")} — the search there failed, try again.` : "";
 }

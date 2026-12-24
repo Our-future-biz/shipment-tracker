@@ -18,7 +18,7 @@ import { SENDING_STALE_MS } from "./emailSupplier.service";
 import { BONDED_DOCUMENT_DAYS, FLOOR_WRITE_LOST_DAYS, RELEASED_CHARGEABLE_DAYS, STALE_PENDING_MINUTES, SUPPLIER_EMAIL_DAYS } from "./cockpitThresholds";
 import { correctionNeeded, FLOOR_WRITE_LOST_EVENT } from "./correction";
 import { warehouseStockService } from "./warehouseStock.service";
-import { isBareDischargeHow, leftPhysically } from "./warehouseStockPlan";
+import { departureDocument, isBareDischargeHow, leftPhysically } from "./warehouseStockPlan";
 
 const DAY = 86_400_000;
 
@@ -105,7 +105,7 @@ class ManagersCockpitService {
     const truckingNotSent = new Map<string, string[]>();
     for (const r of truckingFailed) truckingNotSent.set(r.movementId, [...(truckingNotSent.get(r.movementId) ?? []), GATE_EVENT_WHAT[r.event.kind] ?? r.event.kind]);
     const held = new Set(await gateExceptionRepository.openMovementIds(companyId, ids));
-    const leftWithoutDocument = await this.leftWithoutDocument(companyId, now);
+    const leftWithoutDocument = await this.leftWithoutDocument(companyId, now, rows);
     const matters = (m: GateMovementRow) =>
       (!m.impRelease && !m.leftAt) ||
       unsent.has(m.id) ||
@@ -140,10 +140,14 @@ class ManagersCockpitService {
   // Bonded entries whose goods left (WH release, or stuffed in a container that went out) under
   // temporary storage or T1 transit, discharged lately, with no MRN and no customs document: the
   // gate record id → the regime.
-  private async leftWithoutDocument(companyId: string, now: Date): Promise<Map<string, string>> {
+  // Goods that left under their own onward MRN did not leave without one, also where the entry was discharged
+  // before its reference named it (N10).
+  private async leftWithoutDocument(companyId: string, now: Date, rows: readonly GateMovementRow[]): Promise<Map<string, string>> {
     const out = new Map<string, string>();
+    const documented = new Set(rows.filter((m) => departureDocument(m)).map((m) => m.id));
     for (const e of await warehouseStockService.listBonded(companyId)) {
       if (e.status !== "Discharged" || !e.movementId || !within(e.dischargedAt, BONDED_DOCUMENT_DAYS, now)) continue;
+      if (documented.has(e.movementId)) continue;
       if (e.regime !== "Temporary storage" && e.regime !== "Transit T1") continue;
       if (e.mrn.trim() || (e.dischargeRef.trim() && !isBareDischargeHow(e.dischargeRef)) || !leftPhysically(e.discharge)) continue;
       out.set(e.movementId, e.regime);

@@ -12,8 +12,12 @@ vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (
 
 import { db } from "../../db/db";
 import { containerRepository } from "../../repositories/container.repository";
+import { shipmentRepository } from "../../repositories/shipment.repository";
+import { shipmentImportInstructionRepository } from "../../repositories/shipmentImportInstruction.repository";
 import { shipmentTrackingEventRepository } from "../../repositories/shipmentTrackingEvent.repository";
 import { shipmentTable } from "../../schemas/shipment.schema";
+import { shipmentAttachmentTable } from "../../schemas/shipmentAttachment.schema";
+import { shipmentImportInstructionTable } from "../../schemas/shipmentImportInstruction.schema";
 import { shipmentCustomerLinkTable } from "../../schemas/shipmentCustomerLink.schema";
 import { shipmentTrackingEventTable } from "../../schemas/shipmentTrackingEvent.schema";
 import { customerLinkService } from "../../services/customerLink.service";
@@ -99,6 +103,40 @@ describe("a delete while Invoicing numbers an invoice", () => {
   });
 });
 
+describe("customs released, taken back and released again the same day", () => {
+  it("keeps an event for each release, the second with its own person", async () => {
+    const s = await newShipment({ customsStatus: "Under Customs Clearance" });
+    await db.insert(shipmentAttachmentTable).values(
+      ["Invoice", "Packing list"].map((documentType) => ({ companyId: s.companyId, shipmentId: s.id, fileName: "x.pdf", documentType, customsStatus: "approved" as const })),
+    );
+    const second = randomUUID();
+    const setStatus = (customsStatus: string, userId: string) => shipmentService.update(s.id, s.companyId, { customsStatus } as never, userId, "admin");
+    await setStatus("Customs Cleared/Released", USER);
+    await setStatus("Under Customs Clearance", USER);
+    await setStatus("Customs Cleared/Released", second);
+    const released = (await eventsOf(s.id)).filter((e) => e.kind === "customs_released");
+    expect(released.map((e) => e.recordedById).sort()).toEqual([USER, second].sort());
+  });
+});
+
+describe("an approval of Import Instructions that fails before its end", () => {
+  it("leaves the form waiting: the decision is part of the write turn", async () => {
+    const s = await newShipment();
+    const [form] = await db
+      .insert(shipmentImportInstructionTable)
+      .values({ companyId: s.companyId, shipmentId: s.id, tokenHash: randomUUID(), status: "submitted", prefill: {}, createdByUserId: USER, expiresAt: new Date(Date.now() + 86_400_000) })
+      .returning();
+    await expect(
+      shipmentRepository.writeTurn(s.id, s.companyId, async (tx) => {
+        expect(await shipmentImportInstructionRepository.decide(form!.id, { status: "approved", by: "TEST", reason: "", approvedAnswers: {} as never }, NOW, tx)).not.toBeNull();
+        throw new Error("the document could not be stored");
+      }),
+    ).rejects.toThrow("the document could not be stored");
+    const [after] = await db.select().from(shipmentImportInstructionTable).where(eq(shipmentImportInstructionTable.id, form!.id));
+    expect(after).toMatchObject({ status: "submitted", decidedAt: null, approvedAnswers: null });
+  });
+});
+
 describe("a proposed date decided twice at once", () => {
   it("takes one decision; the other finds it decided", async () => {
     const s = await newShipment();
@@ -135,6 +173,19 @@ describe("the same fact recorded twice at once (a double submit)", () => {
     const [first, second] = await Promise.all([record(), record()]);
     expect(first.id).toBe(second.id);
     expect(await eventsOf(s.id)).toMatchObject([{ kind: "arrived", occurredOn: "2026-11-05", place: "Charleston", effect: "applied" }]);
+  });
+
+  it("is a new one once the exception was closed, itself stored once", async () => {
+    const s = await newShipment();
+    const hold = () => trackingService.record(s.id, s.actor, { kind: "hold", occurredOn: "2026-11-05", note: "X-ray" }, NOW);
+    const closed = await hold();
+    await trackingService.resolve(s.id, closed.id, s.actor);
+    const [first, second] = await Promise.all([hold(), hold()]);
+    expect(first.id).toBe(second.id);
+    expect(first.id).not.toBe(closed.id);
+    const rows = await eventsOf(s.id);
+    expect(rows).toHaveLength(2);
+    expect(rows.filter((e) => !e.resolvedAt)).toHaveLength(1);
   });
 });
 

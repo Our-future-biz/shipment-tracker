@@ -41,9 +41,9 @@ const fake = vi.hoisted(() => {
             state.reads.push({ fields, where, orderBy });
             // A read is awaited as it is, or cut first.
             return Object.assign(Promise.resolve(state.found), {
-              limit: async (limit: number) => {
+              limit: (limit: number) => {
                 state.limits.push(limit);
-                return state.found;
+                return Object.assign(Promise.resolve(state.found), { offset: async () => state.found });
               },
             });
           },
@@ -113,6 +113,7 @@ const fake = vi.hoisted(() => {
 vi.mock("../../db/db", () => ({ db: fake.db }));
 vi.mock("../../repositories/shipmentRefCounter.repository", () => ({ shipmentRefCounterRepository: fake.counter }));
 
+import { storedPattern } from "../../../../lib/db/textSearch";
 import { LETTERED_SALES_REFERENCE, PLAIN_SALES_REFERENCE_REPLACEMENT, SALES_REFERENCE_PATTERN } from "../../../../lib/salesReference";
 import {
   INVOICING_FILTERS_WITH_LATE_CHARGES,
@@ -440,52 +441,55 @@ describe("a person searched by the name the grid shows (mock council S7-5)", () 
   });
 
   it("searching all fields: Handled By and Holiday Cover too, by their stored text and by the user's name", () => {
-    const { sql: text, params } = sent(searchMatch("Malá", undefined, names));
+    const { sql: text, params } = sent(searchMatch(COMPANY, "Malá", undefined, names));
     for (const column of ["person_in_charge", "holiday_cover"]) {
       expect(text).toContain(`split_part(split_part("shipment"."${column}", ' — ', 1), '@', 1)`);
       expect(text).toContain(`split_part("shipment"."${column}", ' — ', 2)`);
     }
     expect(text).toContain(`${EMAIL_OF("person_in_charge")}`);
-    expect(params).toContain("%mala%");
+    expect(params).toContain(storedPattern("mala"));
     expect(params).toContain("eva.mala@cto.cz");
     // The main search sends no names: as before, no person columns.
-    expect(sent(searchMatch("Malá")).sql).not.toContain("person_in_charge");
+    expect(sent(searchMatch(COMPANY, "Malá")).sql).not.toContain("person_in_charge");
   });
 
   it("searching all fields: never a person's whole stored e-mail, so its domain finds no job (Shipments review)", () => {
     // "logistics" of "…@cto-logistics.cz" would find every job its people handle.
-    const { sql: text } = sent(searchMatch("logistics", undefined, names));
+    const { sql: text } = sent(searchMatch(COMPANY, "logistics", undefined, names));
     // A column joined into the searched text is one of concat_ws's arguments, after ", ".
     expect(text).not.toMatch(/, "shipment"\."(person_in_charge|holiday_cover)"[,)]/);
     expect(text).not.toContain('normalize("shipment"."person_in_charge"');
     expect(text).toContain(`split_part(split_part("shipment"."person_in_charge", ' — ', 1), '@', 1)`);
     // An e-mail typed, "@" and all, is looked for in the whole stored text: that word alone.
-    const typed = sent(searchMatch("jan@firma Shanghai", undefined, names));
+    const typed = sent(searchMatch(COMPANY, "jan@firma Shanghai", undefined, names));
     expect(typed.sql).toContain(`normalize("shipment"."person_in_charge", NFD)`);
     expect(typed.sql).toContain(`normalize("shipment"."holiday_cover", NFD)`);
-    expect(typed.params.filter((p) => p === "%jan@firma%")).toHaveLength(3);
-    expect(typed.params.filter((p) => p === "%shanghai%")).toHaveLength(1);
+    // The shipment's text and the cargo rows' (every word is), and the two person columns.
+    expect(typed.params.filter((p) => p === storedPattern("jan@firma"))).toHaveLength(2);
+    expect(typed.params.filter((p) => p === "%jan@firma%")).toHaveLength(2);
+    expect(typed.params.filter((p) => p === storedPattern("shanghai"))).toHaveLength(2);
+    expect(typed.params).not.toContain("%shanghai%");
     // Chosen columns: an e-mail typed looks in the chosen person columns only.
-    expect(sent(searchMatch("jan@firma", ["pol"], names)).sql).not.toContain("person_in_charge");
-    const chosenTyped = sent(searchMatch("jan@firma", ["personInCharge"], names));
+    expect(sent(searchMatch(COMPANY, "jan@firma", ["pol"], names)).sql).not.toContain("person_in_charge");
+    const chosenTyped = sent(searchMatch(COMPANY, "jan@firma", ["personInCharge"], names));
     expect(chosenTyped.sql).toContain(`normalize("shipment"."person_in_charge", NFD)`);
     expect(chosenTyped.sql).not.toContain("holiday_cover");
   });
 
   it("searching chosen columns: a person column's e-mail domain finds no job either (group recheck S22-019)", () => {
-    const { sql: text } = sent(searchMatch("logistics", ["personInCharge", "holidayCover", "pol"], names));
+    const { sql: text } = sent(searchMatch(COMPANY, "logistics", ["personInCharge", "holidayCover", "pol"], names));
     expect(text).not.toMatch(/, "shipment"\."(person_in_charge|holiday_cover)"[,)]/);
     expect(text).not.toContain('normalize("shipment"."person_in_charge"');
     expect(text).toContain(`split_part(split_part("shipment"."person_in_charge", ' — ', 1), '@', 1)`);
   });
 
   it("searching chosen columns: only the chosen person columns by the name; others not at all", () => {
-    const chosen = sent(searchMatch("Malá", ["personInCharge", "pol"], names)).sql;
+    const chosen = sent(searchMatch(COMPANY, "Malá", ["personInCharge", "pol"], names)).sql;
     expect(chosen).toContain(`${EMAIL_OF("person_in_charge")}`);
     expect(chosen).not.toContain("holiday_cover");
-    expect(sent(searchMatch("Malá", ["pol"], names)).sql).not.toContain("split_part");
+    expect(sent(searchMatch(COMPANY, "Malá", ["pol"], names)).sql).not.toContain("split_part");
     // A reference word keeps its number match beside the name.
-    const both = sent(searchMatch("czfcl00000023", ["personInCharge"], new Map([["x@cto.cz", "CZFCL00000023 desk"]]))).sql;
+    const both = sent(searchMatch(COMPANY, "czfcl00000023", ["personInCharge"], new Map([["x@cto.cz", "CZFCL00000023 desk"]]))).sql;
     expect(both).toContain("substring(");
     expect(both).toContain("split_part");
   });
@@ -495,25 +499,26 @@ describe("searchMatch", () => {
   const DIGITS = `substring("shipment"."job_number" from '^CZ(?:PROJECT|RAIL|ROAD|AIR|FCL|LCL|BB)?([0-9]+)$')`;
 
   it("finds a word written as a reference also by its number, whatever the letters, and digits still being typed by the numbers they start", () => {
-    const { sql, params } = sent(searchMatch("czfcl00000023 Shanghai", ["pol"]));
+    const { sql, params } = sent(searchMatch(COMPANY, "czfcl00000023 Shanghai", ["pol"]));
     // The reference word: in the text, or the number after any letters.
-    const word = params.indexOf("%czfcl00000023%") + 1;
-    expect(sql).toContain(`LIKE $${word} OR ${DIGITS} LIKE $${word + 1})`);
+    const word = params.indexOf(storedPattern("czfcl00000023")) + 1;
+    expect(word).toBeGreaterThan(0);
+    expect(sql).toContain(`shown.text ~ $${word} OR ${DIGITS} LIKE $${word + 1})`);
     expect(params[word]).toBe("00000023%");
     // Any other word only in the text.
-    expect(params.at(-1)).toBe("%shanghai%");
+    expect(params.at(-1)).toBe(storedPattern("shanghai"));
     expect(sql.match(/substring\(/g)).toHaveLength(1);
   });
 
   it("looks for no number in a word that is no reference: plain digits, a quote's CZQ…", () => {
-    for (const search of ["00000023", "CZQ00000023", "QCZ20261010001"]) expect(sent(searchMatch(search)).sql).not.toContain("substring(");
-    expect(searchMatch("   ")).toBeUndefined();
+    for (const search of ["00000023", "CZQ00000023", "QCZ20261010001"]) expect(sent(searchMatch(COMPANY, search)).sql).not.toContain("substring(");
+    expect(searchMatch(COMPANY, "   ")).toBeUndefined();
   });
 
   it("searches a grid that shows every column: no call gets more than the 100 arguments Postgres takes", () => {
     const keys = Object.keys(getTableColumns(shipmentTable)).concat("masterJob", "containerNumber", "sealNumber");
     expect(searchedColumns(keys).length).toBeGreaterThan(100);
-    const text = sent(searchMatch("czlcl00000035", keys)).sql;
+    const text = sent(searchMatch(COMPANY, "czlcl00000035", keys)).sql;
     // The arguments of each concat_ws: its commas outside any inner brackets or quotes, plus one.
     const argCounts = [...text.matchAll(/concat_ws\(/g)].map((m) => {
       let depth = 1, quoted = false, args = 1;
@@ -532,6 +537,77 @@ describe("searchMatch", () => {
     // Every column is still in the text that is searched.
     expect(text).toContain('"shipment"."house_bol_number"');
     expect(text).toContain('string_agg("container"."seal_number"');
+  });
+});
+
+// The columns whose shown value comes from the job's rows and documents. What they find in real rows
+// is tests/db/shownSearch; here, that the stored value alone is never what is searched, and that every
+// read of the rows stays in the company.
+describe("searchMatch in the columns worked out from the job's rows", () => {
+  const SHOWN = ["cargoDescription", "hsCode", "typeOfPackages", "pcs", "totalWeightTons", "totalVolumeCbm", "containerTypeSummary", "totalTeu", "commercialInvoiceValue", "customsStatus", "csRecvInvoice", "csRecvPacking"];
+
+  it("keeps every one of them out of the plain text", () => {
+    expect(sent(sql.join(searchedColumns(SHOWN), sql`, `)).sql).toBe('"shipment"."job_number"');
+  });
+
+  it("reads each table of rows once, whatever the words, within the company, and only its live rows", () => {
+    for (const word of ["1200", "1200 paperwork yes usd 45"]) {
+      const { sql: text, params } = sent(searchMatch(COMPANY, word, SHOWN));
+      const reads = text.match(/FROM "(cargo_item|cargo_dimension|container|commercial_invoice|shipment_attachment)" WHERE "\1"\."company_id" = \$\d+ AND "\1"\."deleted_at" IS NULL/g) ?? [];
+      expect(reads.length).toBeGreaterThan(0);
+      expect(text.match(/FROM "(cargo_item|cargo_dimension|container|commercial_invoice|shipment_attachment)"/g)).toHaveLength(reads.length);
+      expect(new Set(reads.map((read) => read.split('"')[1])).size).toBe(reads.length);
+      // And the shipments themselves.
+      expect(params.filter((p) => p === COMPANY)).toHaveLength(reads.length + 1);
+    }
+  });
+
+  it("asks for a customs status by the words it shows", () => {
+    const status = (word: string) => sent(searchMatch(COMPANY, word, ["customsStatus"])).sql;
+    for (const word of ["waiting", "pending", "released"]) expect(status(word)).toContain('FROM "shipment_attachment"');
+    // A word in no status asks for nothing but the text; a typed % is a % and in none of them.
+    expect(status("shanghai")).not.toContain("shipment_attachment");
+    expect(status("%")).not.toContain("shipment_attachment");
+  });
+
+  it("asks for Yes and No of a received tick, by hand or from the documents", () => {
+    const tick = (word: string) => sent(searchMatch(COMPANY, word, ["csRecvInvoice"])).sql;
+    for (const word of ["yes", "no"]) {
+      expect(tick(word)).toContain(`CASE WHEN "shipment"."cs_recv_invoice" IN ('yes', 'no') THEN "shipment"."cs_recv_invoice"`);
+      expect(tick(word)).toContain('FROM "shipment_attachment"');
+    }
+    expect(tick("maybe")).not.toContain("cs_recv_invoice");
+  });
+
+  it("reads no rows of figures for a word that is none", () => {
+    expect(sent(searchMatch(COMPANY, "shanghai", ["totalWeightTons", "totalVolumeCbm", "totalTeu"])).sql).not.toContain("cargo_dimension");
+    expect(sent(searchMatch(COMPANY, "1,200", ["totalWeightTons"])).sql).toContain('FROM "cargo_dimension"');
+  });
+
+  it("finds a page and how many there are in all by one search, without compiling the statement first", async () => {
+    fake.state.steps.length = 0;
+    fake.state.found = [{ ...FIRST, total: "7" }];
+    const page = { search: "stroje", limit: 5, offset: 0, sortDirection: "desc" as const };
+    await expect(shipmentRepository.listFiltered(COMPANY, page)).resolves.toEqual({ data: fake.state.found, total: 7 });
+    expect(fake.state.steps).toEqual(["begin", "tx lock", "tx read", "commit", "db read"]);
+    expect(sent(fake.state.locks.at(-1)).sql).toBe("SELECT set_config('jit', 'off', true)");
+    // The rows themselves are read by their ids.
+    expect(sent(fake.state.reads.at(-1)!.where)).toEqual({ sql: `(${LIVE} and "shipment"."id" in ($2))`, params: [COMPANY, FIRST.id] });
+  });
+
+  it("counts apart only for a page past the last one, which has no row to say it", async () => {
+    fake.state.steps.length = 0;
+    fake.state.found = [];
+    fake.state.total = "7";
+    await expect(shipmentRepository.listFiltered(COMPANY, { search: "stroje", limit: 5, offset: 10, sortDirection: "desc" })).resolves.toEqual({ data: [], total: 7 });
+    expect(fake.state.steps).toEqual(["begin", "tx lock", "tx read", "tx count", "commit"]);
+    await expect(shipmentRepository.searchMain(COMPANY, "stroje", 5)).resolves.toEqual({ rows: [], total: 0 });
+  });
+
+  it("finds the customs deadline as stored and as the grid shows it", () => {
+    expect(sent(sql.join(searchedColumns(["customsDeadline"]), sql`, `)).sql).toBe(
+      `"shipment"."job_number", "shipment"."customs_deadline", regexp_replace("shipment"."customs_deadline", '^([0-9]{4})-([0-9]{2})-([0-9]{2})', '\\3.\\2.\\1')`,
+    );
   });
 });
 

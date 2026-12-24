@@ -223,7 +223,9 @@ export function buildTracking({ shipment, customsStatus, audit, events, notices,
     const column = spec.actual ? dayOf(shipment[spec.actual]) : null;
     const ofKind = spec.event ? standing.filter((e) => e.kind === spec.event) : [];
     // The shipment's date is the truth where it has one; an event then only adds the hour and who.
-    const event = spec.actual ? (ofKind.find((e) => e.occurredOn === column) ?? null) : (ofKind[0] ?? null);
+    // Customs' status is the one of the last release written, whatever day it was given.
+    const [latest] = customs ? [...ofKind].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()) : ofKind;
+    const event = spec.actual ? (ofKind.find((e) => e.occurredOn === column) ?? null) : (latest ?? null);
     let actual = spec.actual ? column : (event?.occurredOn ?? null);
     let detail = spec.noteAsDetail ? text(event?.note) : "";
     let done = !!actual;

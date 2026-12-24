@@ -7,6 +7,7 @@ import { copiedDangerous, refreshedDangerous, type CopiedDangerous } from "./cop
 import { CUSTOMS_CLEARED, customsLine, isCustomsStatus, setCustomsLineSql } from "./customs";
 import { cleanMrn, copiedMrnFollows } from "./overrideCustoms";
 import { clearedBy } from "./customsClearedBy";
+import { CANCELLED_GATE, jobIsCancelled } from "./cancelledJob";
 import { BL_GATE, blFollowsShipment, blLineDiffers, blLineFromShipment, setBlLineSql, type BlFacts } from "./releaseLines";
 import { overrideClearedByLine } from "./releaseProof";
 import { partiesChange } from "./gateParties";
@@ -277,6 +278,18 @@ export async function followCustoms(
         changed.set(m.id, row);
         m.dangerousGoods = row.dangerousGoods;
         m.unNumber = row.unNumber;
+      }
+    }
+    // The job cancelled in Shipments with its cargo still here (CU30-2920): said on the release gates until it is taken
+    // up again (cancelledJob); a manager's override lets the cargo go.
+    if (f.ok && jobIsCancelled(f.shipment.status) !== m.releaseGates.some((x) => x.g === CANCELLED_GATE)) {
+      const row = jobIsCancelled(f.shipment.status)
+        ? await gateMovementRepository.addCancelledLine(m.id, companyId, { kind: "jobCancelledFromShipment", label: "Job cancelled in Shipments — cargo on hold", at: at.toISOString(), by: "Shipments" }, at)
+        : await gateMovementRepository.dropCancelledLine(m.id, companyId, { kind: "jobCancelledFromShipment", label: "Job no longer cancelled in Shipments", at: at.toISOString(), by: "Shipments" });
+      if (row) {
+        changed.set(m.id, row);
+        m.releaseGates = row.releaseGates;
+        m.overridden = row.overridden;
       }
     }
     // The B/L line of an import record follows the shipment's originals / telex release / delivery

@@ -18,18 +18,33 @@ const LINE = rgb(0.8, 0.82, 0.86);
 
 interface Meta {
   reference: string;
-  /** YYYY-MM-DD HH:mm, UTC. */
+  /** The day and time as printed, Prague's. */
   confirmedAt: string;
   approvedBy: string;
   /** What the reviewer changed of the customer's answers; [] when nothing. */
   changes: ImportInstructionChange[];
 }
 
-function wrap(text: string, size: number, width: number, font: PDFFont): string[] {
+/** A word longer than the line in pieces that fit it (a long code, an address with no spaces). */
+function pieces(word: string, size: number, width: number, font: PDFFont): string[] {
+  if (font.widthOfTextAtSize(word, size) <= width) return [word];
+  const out: string[] = [];
+  let piece = "";
+  for (const char of word) {
+    if (piece && font.widthOfTextAtSize(piece + char, size) > width) {
+      out.push(piece);
+      piece = "";
+    }
+    piece += char;
+  }
+  return [...out, piece];
+}
+
+export function wrap(text: string, size: number, width: number, font: PDFFont): string[] {
   const lines: string[] = [];
   for (const paragraph of text.split(/\r?\n/)) {
     let line = "";
-    for (const word of paragraph.split(/\s+/)) {
+    for (const word of paragraph.split(/\s+/).flatMap((w) => pieces(w, size, width, font))) {
       const next = line ? `${line} ${word}` : word;
       if (font.widthOfTextAtSize(next, size) <= width || !line) line = next;
       else {
@@ -124,7 +139,7 @@ export async function importInstructionsPdf(a: ImportInstructionAnswers, meta: M
   gap(8);
   field("Confirmed by", a.name);
   field("Telephone", a.telephone);
-  field("Confirmed online on (UTC)", meta.confirmedAt);
+  field("Confirmed online on", meta.confirmedAt);
   field("Approved by", meta.approvedBy);
   if (meta.changes.length) {
     heading(`Changed on approval by ${meta.approvedBy || "the reviewer"}`);

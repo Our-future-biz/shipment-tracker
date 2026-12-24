@@ -1,5 +1,6 @@
 import type { GeoKind } from "./places";
 import { CANCELLED_STATUS, LOAD_TYPES, LOAD_TYPE_FILTER_OPTIONS, STATUS_COLORS } from "./enums";
+import { customsOverdue } from "./customsDeadline";
 import { fold } from "./fold";
 import { INCOTERMS } from "./incoterms";
 import { formatDate, formatDateTime } from "./date";
@@ -623,6 +624,11 @@ export function getCellConditionalStyle(
   if (key === "customsPriority") {
     if (value === "Standard") return { backgroundColor: "rgba(34, 197, 94, 0.12)" };
     if (value === "Urgent") return { backgroundColor: "rgba(244, 63, 94, 0.15)", color: "#dc2626", fontWeight: 700 };
+  }
+
+  // Customs Deadline — passed and customs not done yet: red, as on the shipment opened in Customs
+  if (key === "customsDeadline" && customsOverdue({ ...rowData, customsDeadline: value }, new Date())) {
+    return { color: "#dc2626", fontWeight: 700 };
   }
 
   // Required-fill fields: red when blank, green when filled

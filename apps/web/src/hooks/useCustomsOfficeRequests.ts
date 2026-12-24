@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { bellRead } from "@/lib/bellRead";
+import { useAnswersArrived } from "@/hooks/useAnswersArrived";
 import { useBellBeat } from "@/hooks/useBellBeat";
 import type { interfaces } from "@/lib/api/client";
 
@@ -42,7 +43,10 @@ export const useCustomsOfficeApprovals = () => {
   const query = useQuery({
     queryKey: keys.list,
     queryFn: async () => (await api.shipments.customsOfficeRequestList()).requests,
-    refetchInterval: 60_000,
+    // A colleague may answer or ask any moment: read as the tab opens and is come back to, and while it is open.
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    refetchInterval: 20_000,
   });
   const decide = useMutation({
     mutationFn: ({ id, ...answer }: { id: string; shipmentId: string; approve: boolean; comment: string }) =>
@@ -73,9 +77,14 @@ export const useCustomsOfficeAnswers = () => {
     queryKey: keys.answers,
     queryFn: async () => (await bellRead("customsOfficeAnswers", () => api.shipments.customsOfficeRequestAnswers())).answers,
   });
+  // The page the asker has open shows the request and the office as they are after the answer.
+  const refreshPages = useAnswersArrived(query.data, [["customs-office-request"], ["shipments"]]);
   const seen = useMutation({
     mutationFn: (id: string) => api.shipments.customsOfficeRequestSeen(id),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.answers }),
+    onSettled: () => {
+      refreshPages();
+      return queryClient.invalidateQueries({ queryKey: keys.answers });
+    },
   });
   return { answers: query.data ?? [], hasLoaded: query.data !== undefined, seen };
 };

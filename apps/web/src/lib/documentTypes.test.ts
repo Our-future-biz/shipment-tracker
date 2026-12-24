@@ -90,6 +90,13 @@ describe("the safety paperwork of dangerous goods", () => {
   });
 });
 
+describe("guessDocumentType: an invoice", () => {
+  it.each(["INV-2026-14.pdf", "inv.pdf", "2026_inv_7.pdf", "INV2026014.pdf", "Invoice 77.pdf", "commercial-invoices.pdf", "Faktura.pdf", "faktura_77.pdf", "faktury 12.pdf", "fakturu.pdf"])("%s", (name) =>
+    expect(guessDocumentType(name)).toBe("Invoice"),
+  );
+  it.each(["inventura 2026.xlsx", "investice.pdf", "invitation.pdf", "inverter.pdf", "fakturace.docx", "fakturační údaje.pdf"])("not %s", (name) => expect(guessDocumentType(name)).toBe(""));
+});
+
 describe("the documents that stand for each required type", () => {
   const file = (documentType: string, customsStatus: string, fileName = "a.pdf") => ({ documentType, customsStatus, fileName });
 

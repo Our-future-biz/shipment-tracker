@@ -6,6 +6,7 @@ import { iso } from "../../../lib/db/serialize";
 import { isUuid } from "../../../lib/uuid";
 import type { CustomsOfficeRequestItem } from "../interfaces/interfaces";
 import { canChangeCustomsOffice, isListedCustomsOffice } from "../lib/customsOffice";
+import { typedComment, withoutMark } from "../lib/selfClosed";
 import { customsOfficeRequestRepository as requests, type CustomsOfficeRequestRow } from "../repositories/customsOfficeRequest.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { commentService } from "./comment.service";
@@ -33,7 +34,7 @@ const toItem = (r: CustomsOfficeRequestRow): CustomsOfficeRequestItem => ({
   requestedAt: iso(r.requestedAt),
   decidedByName: r.decidedByName,
   decidedAt: r.decidedAt ? iso(r.decidedAt) : null,
-  comment: r.comment,
+  comment: withoutMark(r.comment),
   answerSeenAt: r.answerSeenAt ? iso(r.answerSeenAt) : null,
 });
 
@@ -72,6 +73,8 @@ class CustomsOfficeRequestService {
       throw APIError.failedPrecondition("Only a T1 shipment with its Customs Office chosen needs a request");
     }
     if (toOffice === shipment.customsOffice) throw APIError.invalidArgument("That is already the shipment's Customs Office");
+    // One asked about an office the shipment no longer has (from before such requests ended by themselves) is not in the way.
+    await requests.closeOvertaken(shipment, null);
 
     const created = await requests.create({
       companyId: actor.companyID,
@@ -115,17 +118,20 @@ class CustomsOfficeRequestService {
    */
   async decide(actor: Actor, id: string, input: { approve: boolean; comment?: string }): Promise<CustomsOfficeRequestItem> {
     if (!canChangeCustomsOffice(actor.role)) throw APIError.permissionDenied("Only a manager answers these requests");
-    const comment = (input.comment ?? "").trim();
+    const comment = typedComment(input.comment);
     if (comment.length > MAX_TEXT) throw APIError.invalidArgument(`The comment is too long (at most ${MAX_TEXT} characters)`);
     if (!input.approve && comment.length < MIN_REASON) throw APIError.invalidArgument("Say why the request is rejected");
 
     const request = isUuid(id) ? await requests.get(id, actor.companyID) : null;
     if (!request) throw APIError.notFound("Request not found");
     if (request.status !== "pending") throw APIError.failedPrecondition("This request has already been answered");
+    let alreadyThere = false;
     if (input.approve) {
       const shipment = await shipmentRepository.getByIdForCompany(request.shipmentId, actor.companyID);
       if (!shipment) throw APIError.notFound("Shipment not found");
-      assertStillAsked(shipment, request.fromOffice);
+      // Changed to the office asked for meanwhile: nothing is left to write, and the answer is a yes.
+      alreadyThere = isT1(shipment.customsProcedure) && shipment.customsOffice === request.toOffice;
+      if (!alreadyThere) assertStillAsked(shipment, request.fromOffice);
       // asked before the office left the list
       if (!isListedCustomsOffice(request.toOffice)) throw APIError.failedPrecondition("That office is no longer on the list: reject the request instead");
     }
@@ -139,7 +145,7 @@ class CustomsOfficeRequestService {
     });
     if (!answered) throw APIError.failedPrecondition("This request has already been answered");
 
-    if (input.approve) {
+    if (input.approve && !alreadyThere) {
       try {
         // Only while the shipment still has the office that was asked about: checked again in its
         // write turn, as an edit made since the check above (or since the look-up of who answers)
@@ -149,10 +155,27 @@ class CustomsOfficeRequestService {
         );
       } catch (err) {
         await requests.reopen(id, actor.companyID);
+        if (await this.endIfOvertaken(request.shipmentId, actor.companyID)) {
+          throw APIError.failedPrecondition("The shipment's Customs Office or procedure was changed meanwhile, so this request has ended by itself");
+        }
         throw err;
       }
     }
     return toItem({ ...answered, jobNumber: request.jobNumber, customer: request.customer });
+  }
+
+  /**
+   * A request given back to waiting, on a shipment changed while its answer was being written: that change found no
+   * request waiting to end, so it is ended here. A failure is only logged - the next request, or change, ends it.
+   */
+  private async endIfOvertaken(shipmentId: string, companyId: string): Promise<boolean> {
+    try {
+      const shipment = await shipmentRepository.getByIdForCompany(shipmentId, companyId);
+      return !!shipment && (await requests.closeOvertaken(shipment, null));
+    } catch (err) {
+      log.warn(err, "customs office request: a reopened request could not be checked against its shipment", { shipmentId });
+      return false;
+    }
   }
 
   /** The bell: answers to the user's own requests, not opened yet or opened in the last 7 days. */

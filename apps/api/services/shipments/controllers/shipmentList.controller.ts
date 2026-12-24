@@ -50,6 +50,8 @@ interface ShipmentListResponse {
    * so the list is without them (mock council S5-2). Left out otherwise.
    */
   lateChargesNotRead?: boolean;
+  /** The jobs could not be looked for by their customs invoice's number just now (Invoicing did not answer). Left out otherwise. */
+  customsInvoicesNotRead?: boolean;
 }
 
 export const shipmentList = api(

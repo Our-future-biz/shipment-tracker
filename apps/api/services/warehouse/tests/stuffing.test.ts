@@ -11,6 +11,7 @@ import { warehouseRecordsService as records } from "../services/warehouseRecords
 import { warehouseImportService } from "../services/warehouseImport.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
+import { failingShipments, shipmentData } from "./shipmentFakes";
 import { letUnload, readyToLeave } from "./seamHelpers";
 
 const { shipmentUpdate } = vi.hoisted(() => ({ shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})) }));
@@ -198,6 +199,36 @@ describe("export stuffing plan", () => {
     expect((await containerService.setStuffed(box.id, c, user, a.id, true, req)).outcome).toBe("done");
     expect((await containerService.setStuffed(box.id, c, user, a.id, true, req)).outcome).toBe("already_done");
     expect((await containerService.setStuffed(box.id, c, user, a.id, true, { clientRequestId: randomUUID() })).outcome).toBe("done_by_someone_else");
+  });
+
+  // Mock test CU30-2257 / 2275 / 2300: an uncleared T2L, and customs taken back after the close, left in the box unseen.
+  it("reads the houses' shipments before the box leaves; an uncleared T2L, or a shipment not read, needs a manager's reason", async () => {
+    const { c, box, houses } = await exportContainer(1);
+    const a = houses[0]!;
+    await containerService.addPositions(box.id, c, user, [a.id]);
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await containerService.setStuffed(box.id, c, user, a.id, true);
+    await containerService.stamp(box.id, c, user, "user", "close", { seal: "S1" });
+    await gateMovementRepository.update(a.id, c, { customsMode: "T2L" });
+    await readyToLeave(box.id, c, user);
+    expect((await containerService.detail(box.id, c)).positions[0]!.customsIssues).toEqual([]);
+    failingShipments.set(a.shipmentId, new Error("shipments unavailable"));
+    try {
+      await expect(containerService.stamp(box.id, c, user, "user", "gateOut", { freshShipments: true })).rejects.toThrow(/could not be read just now/);
+    } finally {
+      failingShipments.delete(a.shipmentId);
+    }
+    shipmentData.set(a.shipmentId, { customsStatus: "Under Customs Clearance" });
+    await expect(containerService.stamp(box.id, c, user, "user", "gateOut", { freshShipments: true })).rejects.toThrow(/not cleared for export \(Under Customs Clearance\)/);
+    const shown = await containerService.detail(box.id, c);
+    expect(shown.positions[0]!.customsIssues).toEqual(["not cleared for export (Under Customs Clearance)"]);
+    expect(shown.gateOutIssues).toEqual([expect.stringMatching(/not cleared for export/)]);
+    // A reason given on a page that showed none of it is refused once, with the list; the refusal seen, it goes.
+    const reason = { freshShipments: true, overrideReason: "customs agreed by phone" };
+    const refused = await containerService.stamp(box.id, c, user, "manager", "gateOut", { ...reason, issuesSeen: ["The VGM is not sent"] }).catch((e: Error) => e.message);
+    expect(refused).toMatch(/not cleared for export.*Give the reason it leaves anyway/);
+    const out = await containerService.stamp(box.id, c, user, "manager", "gateOut", { ...reason, issuesSeen: [refused as string] });
+    expect(out.container.status).toBe("Gone out");
   });
 
   it("does not let a house put on hold after it was stuffed leave with the container", async () => {

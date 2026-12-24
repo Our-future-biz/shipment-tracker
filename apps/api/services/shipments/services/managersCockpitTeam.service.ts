@@ -4,6 +4,7 @@ import { companyAbsences } from "../../../lib/cockpitPeople";
 import { companyUsersWithReportsTo } from "../../../lib/companyUsers";
 import { ABSENCE_COVER_FIELD } from "../lib/absenceCover";
 import { CUTOFF_DISMISSED_FIELD } from "../lib/cutoffDismissals";
+import { DOCUMENT_HISTORY_FIELDS } from "../lib/documentHistory";
 import { teamFactsOf, touchCandidates, touchReadFrom, type MentionFact, type ReleaseRequestFact, type TeamFacts, type TeamJob, type TodoFact } from "../lib/managersCockpitTeam";
 import { NUDGE_FIELD } from "../lib/nudge";
 import { unlimited, type Limit } from "../lib/readLimiter";
@@ -42,9 +43,10 @@ export type { TeamFacts, TeamJob } from "../lib/managersCockpitTeam";
  * Nor is what the absence-cover job writes (m16): it sets a Holiday Cover while somebody is away
  * and clears it when they are back - its own line and the Holiday Cover change of the same save
  * (services/absenceCover.service), or a job nobody touched would read as touched on both days.
+ * Nor are the lines about its documents (lib/documentHistory): most are customs' or a manager's verdicts.
  */
 export const NOT_A_TOUCH: NotATouch = {
-  fields: [NUDGE_FIELD, CUTOFF_DISMISSED_FIELD, ABSENCE_COVER_FIELD],
+  fields: [NUDGE_FIELD, CUTOFF_DISMISSED_FIELD, ABSENCE_COVER_FIELD, ...DOCUMENT_HISTORY_FIELDS],
   lines: { field: RELEASE_REQUEST_FIELD, startsWith: [...ANSWERED_LINE_STARTS, ...APPROVAL_WITHDRAWN_LINE_STARTS] },
   writtenWith: NUDGE_FIELD,
   savedWith: [ABSENCE_COVER_FIELD],

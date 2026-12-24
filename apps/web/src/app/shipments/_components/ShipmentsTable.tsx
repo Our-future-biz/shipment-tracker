@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DraggableHeaderCell } from "@/components/DraggableHeaderCell";
 import { partyUpdate } from "@/app/shipments/_lib/parties";
 import { invoiceCellMode } from "@/app/shipments/_lib/commercialInvoices";
 import { useQuery } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
-import { Input, Select, Drawer, Tooltip, Popover, Pagination, Badge, AutoComplete, Modal, Button, Checkbox } from "antd";
+import { Input, Select, Drawer, Tooltip, Popover, Pagination, Badge, AutoComplete, Modal, Button, Checkbox, type InputRef } from "antd";
 import { Table } from "@/components/Table";
 import { SearchOutlined, PlusOutlined, FileTextOutlined, FilterOutlined, CloseOutlined, DownloadOutlined, MessageOutlined, WarningFilled } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
@@ -25,12 +25,13 @@ import {
   horizontalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { getFieldValue, buildRowData, useShipmentMutations, type ShipmentItem } from "@/hooks/useShipments";
-import { useShipment } from "@/hooks/useShipment";
+import { useReadShipment, useShipment } from "@/hooks/useShipment";
 import { ListCapNotice } from "@/components/ListCapNotice";
 import Link from "next/link";
 import { canChangeShipmentDetails, canChangeShipmentField, isApprovedByLocked, isCreditCheckLocked, SALES_REFERENCE_LOCKED_HINT, salesReferenceLocked, WAREHOUSE_DATE_FIELDS, WAREHOUSE_DATES_BY_WAREHOUSE } from "@/lib/shipmentEditRule";
-import { CUSTOMS_PROCEDURE_LOCKED_HINT, customsProcedureLocked } from "@/lib/customsOffices";
-import { COLUMNS, COLUMN_MAP, cellMatchesFilter, getCellConditionalStyle, getFilteredStatusOptions, getRowConditionalStyle, getShipmentUrgency, gridFilterOptions, isFixedColumn, shownDate, withFixedColumns, type CellStyle } from "@/lib/columnConfig";
+import { LeaveT1Modal } from "./LeaveT1Modal";
+import { CUSTOMS_PROCEDURE_LOCKED_HINT, customsProcedureLocked, dropsCustomsOffice } from "@/lib/customsOffices";
+import { COLUMNS, COLUMN_MAP, getCellConditionalStyle, getFilteredStatusOptions, getRowConditionalStyle, getShipmentUrgency, gridFilterOptions, isFixedColumn, shownDate, withFixedColumns, type CellStyle } from "@/lib/columnConfig";
 import { useAuth, useCanChangeCustomsOffice } from "@/lib/auth/AuthContext";
 import { useColumnView } from "@/hooks/useColumnView";
 import { DEFAULT_SHIPMENT_COLUMNS, SHIPMENT_DEFAULTS_VERSION } from "@/hooks/useColumnPrefs";
@@ -38,7 +39,7 @@ import { NewDefaultColumnsNotice } from "@/components/NewDefaultColumnsNotice";
 import { MY_JOBS_PARAM, asksMyJobs, withMyJobs } from "@/app/shipments/_lib/myJobs";
 import { resizableColumns, useColumnWidths } from "@/hooks/useColumnWidths";
 import { FadeText } from "@/components/FadeText";
-import { CELL_PADDING_CLASS, PINNED_ICON_WIDTHS, TICK_BOX_WIDTH, shipmentsTableWidth } from "@/app/shipments/_lib/listLayout";
+import { CELL_PADDING_CLASS, PINNED_ICON_WIDTHS, TICK_BOX_WIDTH, UNPINNED_ICON_WIDTH, shipmentsTableWidth } from "@/app/shipments/_lib/listLayout";
 import { useFilterTemplates } from "@/hooks/useFilterTemplates";
 import { useMessages, useToast } from "@/lib/toast";
 import { RECEIVED_TICKS, isReceivedTick, receivedFollowsDocuments, receivedValue, toggledReceivedOverride } from "@/lib/customsReceived";
@@ -57,9 +58,14 @@ import { typedSearchParams } from "@/app/shipments/_lib/allFieldsSearch";
 import { addressFiltersKey } from "@/app/shipments/_lib/addressFilters";
 import { keepsToItsAddress, listAddresses, rememberedAfter, type RememberedFilters } from "@/app/shipments/_lib/rememberedFilters";
 import { rowHref } from "@/app/shipments/_lib/rowHref";
+import { cellText, csvFileName, csvRows, isDateColumn, passesFilter } from "@/app/shipments/_lib/listCells";
+import { forgetPlace, keepPlace, opensHere, pageFor, placeIn, type ListPlace } from "@/lib/listPlace";
+import { writeFiltersToSearchParams } from "@/lib/filterSearchParams";
+import { replaceQuery } from "@/lib/urlParams";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { CustomerCell } from "./CustomerCell";
 import { PersonCell } from "./PersonCell";
-import { personText, type PeopleNames } from "@/lib/personNames";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { CancelReasonDialog } from "./CancelReasonDialog";
 import { asksCancelReason, cancelOffered, cancelUpdate } from "./cancelReason";
@@ -67,12 +73,11 @@ import { asksBillingRelease } from "./billingRelease";
 import { BillingReleaseDialog } from "./BillingReleaseDialog";
 import { GreenCreditCheck } from "@/components/finance/GreenCreditConfirm";
 import { checksCreditOnGreen } from "@/lib/paymentWarnings";
-import { statusLabel } from "@/lib/shipmentStatus";
 import { CANCELLED_STATUS, loadTypeLabel } from "@/lib/enums";
 import { downloadCsv } from "@/lib/csv";
-import { selectedRows } from "./selectedRows";
+import { rowsToExport, selectedRows } from "./selectedRows";
 import { businessToday } from "@/lib/date";
-import { BTN, BTN_GHOST, BTN_PRIMARY, BTN_SM, CARD, EMPTY, HINT, ICON_BTN, ICON_BTN_GHOST, LINK, PAGE_TITLE } from "@/styles/ui";
+import { BTN, BTN_GHOST, BTN_PRIMARY, BTN_SM, BTN_WRAPS, CARD, EMPTY, HINT, ICON_BTN, ICON_BTN_GHOST, LINK, PAGE_TITLE } from "@/styles/ui";
 
 // --- Props ---
 
@@ -83,8 +88,8 @@ export interface ShipmentsTableProps {
   isError?: boolean;
   /** Left out, there is no New Shipment button. */
   onCreateClick?: () => void;
-  /** Opens the Master Job dialog; the rows ticked in the table come pre-selected. Left out, there is no button. */
-  onAddMasterJob?: (selectedShipmentIds: string[]) => void;
+  /** Opens the Master Job dialog; the rows ticked in the table come pre-selected, also those a search has since taken off the list. Left out, there is no button. */
+  onAddMasterJob?: (selectedShipmentIds: string[], selected: ShipmentItem[]) => void;
   /**
    * Set when the table is shown as a view of the shipments on another page (e.g. Warehouse):
    * the page gets this title instead of "Shipments", no overview tiles, and keeps its own
@@ -150,51 +155,12 @@ const PAGE_SIZE_OPTIONS = [50, 100, 150, 200];
 // Cells that open the shipment's Container Details tab.
 const CONTAINER_LINK_COLUMNS = new Set(["containerNumber", "containerTypeSummary", "totalTeu"]);
 
-// A date column: its cells show 22.12.2026, the stored date is 2026-12-22. Customs Deadline is kept as a text, a
-// date and its time.
-const isDateColumn = (key: string): boolean => COLUMN_MAP.get(key)?.type === "date" || key === "customsDeadline";
-
 // The value a cell is coloured by: what it shows. Invoice Value shows the commercial invoices' totals per
 // currency (civByCurrency) once there are any, and the single typed field is then empty: coloured by that,
 // a filled cell came out red (QA SHP-0085).
 function colourValue(shipment: ShipmentItem, key: string): string {
   if (key === "commercialInvoiceValue" && shipment.civByCurrency) return shipment.civByCurrency;
   return getFieldValue(shipment, key);
-}
-
-// A cell as text, for filtering and export: the Customs "received" ticks read Yes / No
-// (what the tick shows), an air Full Load Single Shipment, Handled By and Holiday Cover the person's
-// name with the e-mail kept in brackets, so a filter finds them by either (mock test S21-061), every
-// other column its own value.
-function cellText(shipment: ShipmentItem, key: string, names: PeopleNames): string {
-  if (isReceivedTick(key)) return receivedValue(shipment, key) ? "Yes" : "No";
-  if (key === "personInCharge" || key === "holidayCover") return personText(getFieldValue(shipment, key), names);
-  if (key === "commercialInvoiceValue" && shipment.civByCurrency) return shipment.civByCurrency;
-  if (key === "status") return statusLabel(shipment.status);
-  if (key === "loadType") return loadTypeLabel(shipment.loadType, shipment.freightMode);
-  return getFieldValue(shipment, key);
-}
-
-// Whether a row passes a column filter: by what the cell shows, and by the stored value where that reads
-// otherwise - a status with its direction, a date as 2026-12-22.
-function passesFilter(shipment: ShipmentItem, { key, value }: ColFilter, names: PeopleNames): boolean {
-  if (isDateColumn(key)) {
-    const date = getFieldValue(shipment, key);
-    return cellMatchesFilter(shownDate(date), date, value);
-  }
-  return cellMatchesFilter(cellText(shipment, key, names), key === "status" ? shipment.status : null, value);
-}
-
-// Export the given shipments to a CSV of the currently visible columns (respects
-// the column view + order).
-function exportShipmentsCsv(rows: ShipmentItem[], visibleKeys: string[], names: PeopleNames): void {
-  const cols = visibleKeys
-    .map((k) => COLUMN_MAP.get(k))
-    .filter((c): c is NonNullable<typeof c> => !!c && c.type !== "popup");
-  const headers = cols.map((c) => c.title);
-  const body = rows.map((s) => cols.map((c) => cellText(s, c.key, names)));
-  // The shared writer: same encoding, and cells that would run as a spreadsheet formula are escaped.
-  downloadCsv(`shipments-${businessToday()}.csv`, [headers, ...body]);
 }
 
 const MAX_RECENT_SEARCHES = 5;
@@ -248,6 +214,13 @@ export const ShipmentsTable = ({
     [appRouter],
   );
   const pathname = usePathname();
+  // A control's change of the address, made without a navigation: with the network off that one fails and
+  // the browser's own error page takes the list's place (CU30 N33).
+  const writeAddress = (params: URLSearchParams) => {
+    const qs = params.toString();
+    listAddresses.wrote(qs ? `${pathname}?${qs}` : pathname);
+    replaceQuery(pathname, params);
+  };
   const searchParams = useSearchParams();
   const { user, token } = useAuth();
   const canChangeOffice = useCanChangeCustomsOffice();
@@ -282,8 +255,7 @@ export const ShipmentsTable = ({
 
   const onSearchChange = (value: string) => {
     setSearch(value);
-    const qs = typedSearchParams(searchParams, value).toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    writeAddress(typedSearchParams(searchParams, value));
   };
 
   // The last few searches, offered when the search box is clicked into. A search counts
@@ -326,8 +298,7 @@ export const ShipmentsTable = ({
     const params = new URLSearchParams(searchParams.toString());
     if (value && value !== "all") params.set("status", value);
     else params.delete("status");
-    const qs = params.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    writeAddress(params);
   };
 
   // Overview tile is URL-backed (?tile=) like search/status, and narrows the same
@@ -337,8 +308,7 @@ export const ShipmentsTable = ({
     const params = new URLSearchParams(searchParams.toString());
     if (value) params.set("tile", value);
     else params.delete("tile");
-    const qs = params.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    writeAddress(params);
   };
 
   // "My jobs" (?mine=1, _lib/myJobs): the Shipments list narrowed to the jobs the signed-in user
@@ -347,8 +317,7 @@ export const ShipmentsTable = ({
   const myJobs = !viewKey && asksMyJobs(searchParams);
   const setMyJobs = (on: boolean) => {
     persist({ mine: on });
-    const qs = withMyJobs(searchParams, on).toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    writeAddress(withMyJobs(searchParams, on));
   };
 
   // The view's quick filter (?quick=), applied here over the rows the page was given.
@@ -358,12 +327,15 @@ export const ShipmentsTable = ({
     const params = new URLSearchParams(searchParams.toString());
     if (value && value !== "all") params.set("quick", value);
     else params.delete("quick");
-    const qs = params.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    writeAddress(params);
   };
 
-  const [pageSize, setPageSize] = useState(50);
-  const [currentPage, setCurrentPage] = useState(1);
+  // Back from a shipment opened in this list: on the page it was left on, with the same rows ticked.
+  const placeKey = `${pathname}:${user?.id ?? "anon"}`;
+  const [leftAt] = useState(() => placeIn(placeKey));
+  useEffect(() => forgetPlace(placeKey), [placeKey]);
+  const [pageSize, setPageSize] = useState(leftAt?.pageSize ?? 50);
+  const [chosenPage, setChosenPage] = useState({ page: leftAt?.page ?? 1, signature: leftAt?.signature ?? "" });
   const [docsShipment, setDocsShipment] = useState<ShipmentItem | null>(null);
   // Shipment whose Commercial Invoices dialog is open, as it was clicked. The dialog gets its fresh row
   // while the list has one, else this one: after a save that failed, the list read again may not have
@@ -372,6 +344,8 @@ export const ShipmentsTable = ({
   const [chatShipment, setChatShipment] = useState<Pick<ShipmentItem, "id" | "jobNumber"> | null>(null);
   // A row whose status is being set to Cancelled Shipment: the reason is asked first (D22).
   const [cancelling, setCancelling] = useState<ShipmentItem | null>(null);
+  // A T1 job being given another procedure: the loss of its Customs Office is asked about first (CU30 #24).
+  const [leavingT1, setLeavingT1] = useState<{ shipment: ShipmentItem; value: string; saw?: string } | null>(null);
   // A job being set to Billing, and the Billing status picked: what it still lacks is shown first (O11 / Q9 b).
   const [releasing, setReleasing] = useState<{ shipment: ShipmentItem; status: string } | null>(null);
   // Credit Checks being set to Green: asked first when the customer has a credit warning, as on the shipment. One after
@@ -407,9 +381,9 @@ export const ShipmentsTable = ({
     refetchInterval: 30000,
   });
   const unreadBy = useMemo(() => new Map((unreadData?.unread ?? []).map((u) => [u.shipmentId, u.unread])), [unreadData]);
-  const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
-  // The ticked shipments as last seen, so a tick kept across searches still exports (SHP-0138).
-  const selectedSeen = useRef(new Map<string, ShipmentItem>());
+  const [selectedKeys, setSelectedKeys] = useState<React.Key[]>(leftAt?.selected ?? []);
+  // The ticked shipments as last seen, so a tick kept across searches still goes to the Master Job dialog (SHP-0138).
+  const selectedSeen = useRef(leftAt?.seen ?? new Map<string, ShipmentItem>());
   const handleSelectionChange = (keys: React.Key[], rows: ShipmentItem[]) => {
     for (const row of rows) if (row) selectedSeen.current.set(row.id, row);
     setSelectedKeys(keys);
@@ -491,7 +465,7 @@ export const ShipmentsTable = ({
     const urlHasColumnFilters = Array.from(params.keys()).some((k) => k.startsWith("f."));
     const storedFilters = (stored.filters ?? []).filter((f) => f.key);
     if (!urlHasColumnFilters && storedFilters.length > 0) {
-      storedFilters.forEach((f) => params.set(`f.${f.key}`, f.value));
+      writeFiltersToSearchParams(params, storedFilters);
       setFilters(storedFilters);
       changed = true;
     }
@@ -506,14 +480,8 @@ export const ShipmentsTable = ({
     setFilters(next);
     persist({ filters: next });
     const params = new URLSearchParams(searchParams.toString());
-    Array.from(params.keys()).forEach((k) => {
-      if (k.startsWith("f.")) params.delete(k);
-    });
-    next.forEach((f) => {
-      if (f.key) params.set(`f.${f.key}`, f.value);
-    });
-    const qs = params.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    // One parameter per filter, so two on the same column both survive a reload.
+    writeAddress(writeFiltersToSearchParams(params, next.filter((f) => f.key)));
   };
 
   // With no filters the panel still opens on one empty row (column + value), ready to fill in; it
@@ -532,6 +500,7 @@ export const ShipmentsTable = ({
     useFilterTemplates(viewKey);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [templateNameOpen, setTemplateNameOpen] = useState(false);
+  const templateNameFocus = useFocusOnOpen<InputRef>();
   const [templateName, setTemplateName] = useState("");
   // Template waiting for the user to confirm its deletion.
   const [filterTemplateToDelete, setFilterTemplateToDelete] = useState<{ id: string; name: string } | null>(null);
@@ -596,6 +565,17 @@ export const ShipmentsTable = ({
     return m;
   }, [filtered]);
 
+  // Where the list is now, kept when a shipment is opened from it (a new tab leaves the list as it is).
+  const placeNow = useRef<ListPlace | null>(null);
+  const keepPlaceOnOpen = useCallback(
+    (e: React.MouseEvent, shipmentId: string) => {
+      if (placeNow.current && opensHere(e)) keepPlace(placeKey, placeNow.current, pathname, shipmentId);
+    },
+    [placeKey, pathname],
+  );
+  // On a phone nothing is pinned: the reference and the icons would take the whole width (CU30 N4).
+  const narrow = useNarrowWindow();
+
   // Columns \u2014 driven by the user's selection, in the saved (draggable) order.
   const columns: ColumnsType<ShipmentItem> = useMemo(() => {
     const cols: ColumnsType<ShipmentItem> = visible
@@ -632,16 +612,19 @@ export const ShipmentsTable = ({
         if (col.key === "jobNumber") {
           return (
             <ShipmentHoverCard shipment={record} jobNumberColor={cellStyle?.color}>
-              <span
-                onClick={() => router.push(rowHref(detailHref, record.id, listQuery))}
+              {/* A link, so it also opens in a new tab and with the keyboard. Not read ahead: a list has up to 200. */}
+              <Link
+                href={rowHref(detailHref, record.id, listQuery)}
+                prefetch={false}
+                onClick={(e) => keepPlaceOnOpen(e, record.id)}
                 // cf-own-color: the department's colour is the legend's meaning, so a red (OBL waiting)
                 // row doesn't turn it red (mock council S9-3), as the deadline triangle keeps its own (c2).
-                className={`tabular-nums cursor-pointer ${cellLinkClass(cellStyle?.color)} ${cellStyle?.fontWeight ? "" : "font-bold"} ${cellStyle?.color ? "cf-own-color" : ""}`}
+                className={`tabular-nums ${cellLinkClass(cellStyle?.color)} ${cellStyle?.fontWeight ? "" : "font-bold"} ${cellStyle?.color ? "cf-own-color" : ""}`}
                 // Conditional formatting rules set these per row; without one the classes apply.
                 style={{ color: cellStyle?.color, fontWeight: cellStyle?.fontWeight, ...(cellStyle?.color ? { "--cf-own-color": cellStyle.color } : {}) } as React.CSSProperties}
               >
                 {record.jobNumber || "\u2014"}
-              </span>
+              </Link>
             </ShipmentHoverCard>
           );
         }
@@ -680,13 +663,15 @@ export const ShipmentsTable = ({
         // Container Number / Type / Total TEU \u2192 open the shipment's Container Details tab.
         if (CONTAINER_LINK_COLUMNS.has(col.key)) {
           return val ? (
-            <button
-              onClick={(e) => { e.stopPropagation(); router.push(`/shipments/${record.id}?tab=container`); }}
-              className={`${cellLinkClass(textStyle?.color)} font-medium bg-transparent border-none p-0 cursor-pointer text-left`}
+            <Link
+              href={`/shipments/${record.id}?tab=container`}
+              prefetch={false}
+              onClick={(e) => keepPlaceOnOpen(e, record.id)}
+              className={`${cellLinkClass(textStyle?.color)} font-medium`}
               style={textStyle}
             >
               {val}
-            </button>
+            </Link>
           ) : (
             <span className={EMPTY}>{"\u2014"}</span>
           );
@@ -695,13 +680,15 @@ export const ShipmentsTable = ({
         // 22 Nov), as Container Number opens Container Details. Bold once some are filled in.
         if (col.key === "dimensionsSummary") {
           return (
-            <button
-              onClick={(e) => { e.stopPropagation(); router.push(`/shipments/${record.id}?tab=cargo`); }}
-              className={`${cellLinkClass(textStyle?.color)} ${(record.cargoDimensions ?? []).some((l) => !dimensionLineIsEmpty(l)) ? "font-bold" : "font-medium"} bg-transparent border-none p-0 cursor-pointer`}
+            <Link
+              href={`/shipments/${record.id}?tab=cargo`}
+              prefetch={false}
+              onClick={(e) => keepPlaceOnOpen(e, record.id)}
+              className={`${cellLinkClass(textStyle?.color)} ${(record.cargoDimensions ?? []).some((l) => !dimensionLineIsEmpty(l)) ? "font-bold" : "font-medium"}`}
               style={textStyle}
             >
               Click for Preview
-            </button>
+            </Link>
           );
         }
         // Party columns \u2014 linked to the customer database (search from 3 characters).
@@ -817,7 +804,7 @@ export const ShipmentsTable = ({
               customerId={record.customerId ?? null}
               contactId={record.customerPicContactId ?? null}
               emailSubject={shipmentEmailSubject(record)}
-              onCommit={(fieldKey, value, links) =>
+              onCommit={(fieldKey, value, links, saw) =>
                 // Cancelling asks why first; the status and the reason then go in one write. Billing warns first of
                 // what the job still lacks.
                 asksCancelReason(fieldKey, value, record.status)
@@ -826,7 +813,9 @@ export const ShipmentsTable = ({
                     ? setReleasing({ shipment: record, status: value })
                     : checksCreditOnGreen(fieldKey, value, record.customerId)
                     ? setGreens((waiting) => [...waiting.filter((g) => g.shipment.id !== record.id), { shipment: record, value }])
-                    : updateField(record.id, fieldKey, value, record, links)
+                    : dropsCustomsOffice(fieldKey, value, record)
+                    ? setLeavingT1({ shipment: record, value, saw })
+                    : updateField(record.id, fieldKey, value, record, links, saw)
               }
               placeholder={"\u2014"}
               dateTimeBoxes={false}
@@ -870,9 +859,9 @@ export const ShipmentsTable = ({
       // triangle on the right matches the gap to the documents icon on the left.
       width: PINNED_ICON_WIDTHS.chat,
       fixed: "right",
-      // The unread badge hangs over the right edge of this narrow cell; the raised z-index
-      // keeps it above the opaque fixed cell of the warning triangle next to it.
-      onCell: () => ({ className: "!pl-0 !pr-0.5 !z-[3]" }),
+      // The unread badge hangs over the right edge of this narrow cell, above the opaque fixed cell of the
+      // warning triangle next to it: that one is lowered, as this one raised would show through the sticky header.
+      onCell: () => ({ className: "!pl-0 !pr-0.5" }),
       render: (_: unknown, record: ShipmentItem) => {
         const unread = unreadBy.get(record.id) ?? 0;
         return (
@@ -897,7 +886,7 @@ export const ShipmentsTable = ({
       title: "",
       width: PINNED_ICON_WIDTHS.alert,
       fixed: "right",
-      onCell: () => ({ className: "!pl-0 !pr-1.5" }),
+      onCell: () => ({ className: "!pl-0 !pr-1.5 !z-[1]" }),
       render: (_: unknown, record: ShipmentItem) => {
         const { level, reason, readyStatus } = getShipmentUrgency(buildRowData(record));
         const tone = level === "critical" ? TRIANGLE_TONES.critical : level === "warning" ? TRIANGLE_TONES.warning : TRIANGLE_TONES.none;
@@ -918,10 +907,17 @@ export const ShipmentsTable = ({
       },
     });
 
+    if (narrow) {
+      for (const c of cols) {
+        c.fixed = undefined;
+        if (String(c.key).startsWith("__")) c.width = UNPINNED_ICON_WIDTH;
+      }
+    }
+
     // Each titled column's width can be dragged (not the icon columns). The table is drawn fixed-layout: a dragged
     // column's title still wraps and its cells keep their own look (review of system-22).
     return resizableColumns(cols, { widthOf, resizeProps }, { fixedLayout: true });
-  }, [user, canChangeOffice, visible, leadColumn, viewReadonly, rowInfo, router, updateField, updateShipment, message, unreadBy, detailHref, listQuery, widthOf, resizeProps]);
+  }, [user, canChangeOffice, visible, leadColumn, viewReadonly, rowInfo, updateField, updateShipment, message, unreadBy, detailHref, listQuery, widthOf, resizeProps, keepPlaceOnOpen, narrow]);
 
   // The table as wide as its columns' widths together (the dragged ones included), drawn with a fixed
   // layout: each column keeps its width instead of growing with a long customer or port, so the default
@@ -930,6 +926,11 @@ export const ShipmentsTable = ({
     () => shipmentsTableWidth(columns.filter((c) => !String(c.key).startsWith("__")).map((c) => Number(c.width) || 0)),
     [columns],
   );
+
+  // The first page whenever the result set or page size changes - also when a filter the address holds
+  // (Handled By, mode, Trade Direction, customs, invoicing) is set, changed or cleared by its chip.
+  const signature = JSON.stringify([search, statusFilter, quick, filterSignature(filters), pageSize, activeTile, addressFiltersKey(searchParams), myJobs]);
+  const currentPage = pageFor(chosenPage, signature);
 
   // Client-side pagination (custom bottom bar so the size selector sits on the left).
   const totalRows = filtered.length;
@@ -940,13 +941,31 @@ export const ShipmentsTable = ({
     [filtered, safePage, pageSize],
   );
 
-  // Reset to the first page whenever the result set or page size changes - also when a filter the
-  // address holds (Handled By, mode, Trade Direction, customs, invoicing) is set, changed or
-  // cleared by its chip.
-  const linkFilters = addressFiltersKey(searchParams);
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [search, statusFilter, quick, activeFilters, pageSize, activeTile, linkFilters, myJobs]);
+  placeNow.current = { page: currentPage, pageSize, signature, selected: selectedKeys, seen: selectedSeen.current };
+
+  // The ticked rows as a file: one the list doesn't hold now is read anew.
+  const readShipment = useReadShipment();
+  const [exporting, setExporting] = useState(false);
+  const exportSelected = async () => {
+    setExporting(true);
+    try {
+      const { rows, gone, missing } = await rowsToExport(selectedKeys, shipments, readShipment);
+      if (rows.length) exportCsv(rows);
+      // Say so rather than leave a ticked shipment out without a word (SHP-0138).
+      if (gone.length > 0) {
+        setSelectedKeys((keys) => keys.filter((key) => !gone.includes(String(key))));
+        for (const id of gone) selectedSeen.current.delete(id);
+        toast.warning(`${gone.length} of the ${selectedKeys.length} selected no longer ${gone.length === 1 ? "exists and was" : "exist and were"} taken off the selection.`);
+      }
+      if (missing > 0) toast.warning(`${missing} of the ${selectedKeys.length} selected could not be read, so not exported. Export again to retry.`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const capped = !!cap && cap.total > cap.shown;
+  // The shared writer: same encoding, and cells that would run as a spreadsheet formula are escaped.
+  const exportCsv = (rows: ShipmentItem[]) => downloadCsv(csvFileName(viewKey, businessToday()), csvRows(rows, visible, peopleNames));
 
   return (
     <div className="flex flex-col gap-5">
@@ -992,11 +1011,11 @@ export const ShipmentsTable = ({
           {onAddMasterJob && (
             <button
               onClick={() => {
-                onAddMasterJob(selectedKeys.map(String));
+                onAddMasterJob(selectedKeys.map(String), selectedRows(selectedKeys, shipments, selectedSeen.current).rows);
                 // The dialog takes the selection over from here.
                 setSelectedKeys([]);
               }}
-              className={BTN}
+              className={`${BTN} ${BTN_WRAPS}`}
             >
               Link to Master Job
             </button>
@@ -1009,7 +1028,9 @@ export const ShipmentsTable = ({
             onSelect={(value) => rememberSearch(value)}
             onBlur={() => rememberSearch(search)}
             options={recentOptions.length > 0 ? [{ label: "Recent searches", options: recentOptions }] : []}
-            className="w-60"
+            className="w-60 max-w-full"
+            // Enter searches for what was typed, not for a recent search that holds it.
+            defaultActiveFirstOption={false}
           >
             <Input
               placeholder="Search shipments..."
@@ -1058,7 +1079,7 @@ export const ShipmentsTable = ({
               if (!templateNameOpen && !filterTemplateToDelete) setFiltersOpen(next);
             }}
             content={
-              <div className="w-[430px] -m-1">
+              <div className="w-[430px] max-w-[calc(100vw-56px)] -m-1">
                 <div className="flex items-center gap-3 px-1 pb-2.5 mb-2.5 border-b border-slate-100">
                   <span className="text-[13px] font-semibold text-slate-900 shrink-0">Filter by column</span>
                   <Select
@@ -1191,8 +1212,11 @@ export const ShipmentsTable = ({
             onResetColumns={resetColumns}
           />
           <button
-            onClick={() => exportShipmentsCsv(filtered, visible, peopleNames)}
-            title="Export the filtered shipments (visible columns) to CSV"
+            onClick={() => {
+              exportCsv(filtered);
+              if (capped) toast.info(`The file holds ${filtered.length.toLocaleString("en-US")} of the newest ${cap.shown.toLocaleString("en-US")} shipments. Older ones are not in it.`);
+            }}
+            title={capped ? "Export the shipments listed here (visible columns) to CSV; older ones, not listed, are left out" : "Export the filtered shipments (visible columns) to CSV"}
             className={BTN}
           >
             <DownloadOutlined />
@@ -1208,12 +1232,8 @@ export const ShipmentsTable = ({
           <Button
             size="small"
             icon={<DownloadOutlined />}
-            onClick={() => {
-              const { rows, missing } = selectedRows(selectedKeys, shipments, selectedSeen.current);
-              exportShipmentsCsv(rows, visible, peopleNames);
-              // Say so rather than leave a ticked shipment out without a word (SHP-0138).
-              if (missing > 0) toast.warning(`${missing} of the ${selectedKeys.length} selected could not be exported: show them in the list and export again`);
-            }}
+            loading={exporting}
+            onClick={() => void exportSelected()}
           >
             Export CSV
           </Button>
@@ -1238,7 +1258,19 @@ export const ShipmentsTable = ({
         </NewDefaultColumnsNotice>
       )}
       {notice}
-      {cap && <ListCapNotice shown={cap.shown} total={cap.total} noun="shipments" />}
+      {cap && (
+        <ListCapNotice
+          shown={cap.shown}
+          total={cap.total}
+          noun="shipments"
+          // What looks through every shipment and what only through the rows here, so an older one is not taken for one that does not exist.
+          hint={
+            quickColumn
+              ? `the search looks through all of them; ${COLUMN_MAP.get(quickColumn)?.title}, the column filters and Export CSV cover only these`
+              : `the search and the status look through all of them; the column filters and Export CSV cover only these`
+          }
+        />
+      )}
 
       {/* Table */}
       <div className={`shipments-table ${CARD} overflow-clip`}>
@@ -1256,7 +1288,7 @@ export const ShipmentsTable = ({
                 selectedRowKeys: selectedKeys,
                 onChange: handleSelectionChange,
                 preserveSelectedRowKeys: true,
-                fixed: true,
+                fixed: !narrow,
                 columnWidth: TICK_BOX_WIDTH,
               }}
               tableLayout="fixed"
@@ -1270,6 +1302,11 @@ export const ShipmentsTable = ({
               locale={{
                 emptyText: isError ? (
                   <span role="alert" className="text-red-600">Could not load the shipments, so this is not a real result. Try again in a moment.</span>
+                ) : isLoading ? (
+                  // Nothing is known yet: it does not say that there are none.
+                  "Loading the shipments…"
+                ) : capped && shipments.length > 0 ? (
+                  `None of the newest ${cap.shown.toLocaleString("en-US")} shipments match. The older ones were not looked through: use the search for them.`
                 ) : (
                   "No shipments found"
                 ),
@@ -1312,7 +1349,7 @@ export const ShipmentsTable = ({
             pageSize={pageSize}
             total={totalRows}
             showSizeChanger={false}
-            onChange={setCurrentPage}
+            onChange={(page) => setChosenPage({ page, signature })}
             showTotal={(total, range) => `${range[0]}-${range[1]} of ${total} entries`}
           />
         </div>
@@ -1354,9 +1391,10 @@ export const ShipmentsTable = ({
         okButtonProps={{ disabled: !templateName.trim() }}
         onOk={submitTemplateName}
         onCancel={() => setTemplateNameOpen(false)}
+        afterOpenChange={templateNameFocus.afterOpenChange}
       >
         <Input
-          autoFocus
+          ref={templateNameFocus.ref}
           placeholder="Template name"
           maxLength={60}
           value={templateName}
@@ -1395,6 +1433,18 @@ export const ShipmentsTable = ({
             // The status with its reason, in one write (the status's automations run as for any change).
             updateField(cancelling.id, "status", CANCELLED_STATUS, cancelling, cancelUpdate(reason));
             setCancelling(null);
+          }}
+        />
+      )}
+
+      {leavingT1 && (
+        <LeaveT1Modal
+          office={leavingT1.shipment.customsOffice}
+          procedure={leavingT1.value}
+          onClose={() => setLeavingT1(null)}
+          onConfirm={() => {
+            updateField(leavingT1.shipment.id, "customsProcedure", leavingT1.value, leavingT1.shipment, undefined, leavingT1.saw);
+            setLeavingT1(null);
           }}
         />
       )}

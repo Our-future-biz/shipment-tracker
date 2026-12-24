@@ -244,13 +244,17 @@ describe("shownCustomsStatus: the shipment's own rule", () => {
     expect(shownCustomsStatus("", [doc("Invoice", "approved")])).toBe(PAPERWORK_WAITING);
     // A step set by hand does not show without the paperwork.
     expect(shownCustomsStatus("Customs Cleared/Released", [doc("Packing list")])).toBe(PAPERWORK_WAITING);
+    // A declined document does not count until it is replaced: there is nothing of its type to verify (CU30 #14).
+    expect(shownCustomsStatus("", [doc("Invoice", "declined"), doc("Packing list", "declined")])).toBe(PAPERWORK_WAITING);
+    expect(shownCustomsStatus("", [doc("Invoice", "approved"), doc("Packing list", "declined")])).toBe(PAPERWORK_WAITING);
   });
 
   it("is pending until each has an approved document and none waits for review", () => {
     expect(shownCustomsStatus("", [doc("Invoice"), doc("Packing list")])).toBe(PAPERWORK_PENDING);
-    expect(shownCustomsStatus("", [doc("Invoice", "approved"), doc("Packing list", "declined")])).toBe(PAPERWORK_PENDING);
     expect(shownCustomsStatus("", [doc("Invoice", "approved"), doc("Invoice"), doc("Packing list", "approved")])).toBe(PAPERWORK_PENDING);
     expect(shownCustomsStatus(UNDER_CLEARANCE, [doc("Invoice", "approved"), doc("Packing list")])).toBe(PAPERWORK_PENDING);
+    // The replacement of a declined one waits for review.
+    expect(shownCustomsStatus("", [doc("Invoice", "declined"), doc("Invoice"), doc("Packing list", "approved")])).toBe(PAPERWORK_PENDING);
   });
 
   it("is verified then, a declined document beside the approved one not blocking, and shows a step set by hand", () => {

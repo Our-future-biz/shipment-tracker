@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseCreatePayload, bookingToMasterJobUpdate, containerNumbersOnFile, containersAfterReading, currencyOptions, currencyProblem, customerNamed, fieldName, keepsPartyLink, keptPartyDetails, mblContainers, mblDefaultTicks, mblToMasterJobUpdate, normalizeExtracted, partyLinks, readCurrency, sealNote, sealsOf, sealsOnFileThatDiffer, withMblSeals, type ShipmentPartyDetails } from "./extraction";
+import { baseCreatePayload, bookingToMasterJobUpdate, containerNumbersOnFile, conflictsWithFile, containersAfterReading, currencyOptions, currencyProblem, customerNamed, fieldName, keepsPartyLink, keptPartyDetails, mblContainers, mblDefaultTicks, mblToMasterJobUpdate, normalizeExtracted, partyLinks, readCurrency, sameAsOnFile, sealNote, sealsOf, sealsOnFileBeside, withMblSeals, type ShipmentPartyDetails } from "./extraction";
 
 const acme = { id: "k1", companyName: "Acme Logistics s.r.o." };
 const zelezny = { id: "k2", companyName: "Železný a syn" };
@@ -162,7 +162,7 @@ describe("seal numbers read with containers", () => {
     expect(containerNumbersOnFile(onFile)).toEqual([A]);
     // One seal and one numbered container: it goes there, and the seal it replaces shows as on file.
     expect(containersAfterReading(onFile, { addNumbers: false, seals: "S1" }).map((c) => c.sealNumber)).toEqual(["", "S1"]);
-    expect(sealsOnFileThatDiffer(onFile, undefined, "S1")).toBe("OLD");
+    expect(sealsOnFileBeside(onFile, undefined, "S1")).toBe("OLD");
   });
 
   it("warns when seals are paired with the shipment's rows by their order because the document names no container", () => {
@@ -197,10 +197,19 @@ describe("seal numbers read with containers", () => {
     expect(containersAfterReading([line(A), line(B)], { addNumbers: false, seals: "S1" }).map((c) => c.sealNumber)).toEqual(["", ""]);
   });
 
+  it("shows the seals on file that are the ones read (CU30-2402)", () => {
+    expect(sealsOnFileBeside([line(A, "S1")], A, "S1")).toBe("S1");
+    expect(sealsOnFileBeside([line(B, "S2"), line(A, "S1")], `${A}, ${B}`, "S1,S2")).toBe("S1,S2");
+    expect(sealsOnFileBeside([line(A, "S1")], undefined, "S1")).toBe("S1");
+    // One of them belongs to a container not on file yet.
+    expect(sealsOnFileBeside([line(A, "S1")], `${A}, ${B}`, "S1, S2")).toBe("");
+    expect(sealsOnFileBeside([line(A)], A, "")).toBe("");
+  });
+
   it("names only the seals on file that the reading would change", () => {
     const onFile = [line(A, "S1"), line(B)];
-    expect(sealsOnFileThatDiffer(onFile, `${A}, ${B}`, "S1, S2")).toBe("");
-    expect(sealsOnFileThatDiffer([line(A, "OLD"), line(B)], `${A}, ${B}`, "S1, S2")).toBe("OLD");
+    expect(sealsOnFileBeside(onFile, `${A}, ${B}`, "S1, S2")).toBe("");
+    expect(sealsOnFileBeside([line(A, "OLD"), line(B)], `${A}, ${B}`, "S1, S2")).toBe("OLD");
   });
 
   it("gives a House B/L without a seal the Master B/L's for the same container", () => {
@@ -278,5 +287,29 @@ describe("a booking's closing with its hour (DR30, fault 27)", () => {
       siClosing: "2026-11-19",
       siClosingTime: "",
     });
+  });
+});
+
+describe("a value read beside the one on file (CU30-2402, CU30-2410)", () => {
+  it("is the same however it is written", () => {
+    expect(sameAsOnFile("MRN Number", "26cz 51000087654321", "26CZ51000087654321")).toBe(true);
+    expect(sameAsOnFile("Total Weight In Tons", "12.500", "12.5")).toBe(true);
+    expect(sameAsOnFile("Total Weight In Tons", "12,5", "12.5")).toBe(true);
+    // Could be 1250 too, and the write refuses it: never "Same", so never ticked by itself.
+    expect(sameAsOnFile("Total Weight In Tons", "1,250", "1.25")).toBe(false);
+    expect(conflictsWithFile("Total Volume In CBM", "1,250", "1.25")).toBe(true);
+    expect(sameAsOnFile("Total Weight In Tons", "1,250.5", "1250.5")).toBe(true);
+    expect(sameAsOnFile("Estimated Arrival", "05.04.2027", "2027-04-05")).toBe(true);
+    expect(sameAsOnFile("VGM Closing", "20.11.2026 9:30", "2026-11-20 09:30")).toBe(true);
+    expect(sameAsOnFile("VGM Closing", "20.11.2026 17.00", "2026-11-20")).toBe(false);
+    expect(sameAsOnFile("Shipper", "", "")).toBe(false);
+  });
+
+  it("clashes when it is another, containers never", () => {
+    expect(conflictsWithFile("Shipper", "ACME", "Beta")).toBe(true);
+    expect(conflictsWithFile("Shipper", "ACME", "")).toBe(false);
+    expect(conflictsWithFile("Container Number", "MSKU1234565", "TCLU7654320")).toBe(false);
+    expect(sameAsOnFile("Container Number", "MSKU 123456-5", "TCLU7654320, MSKU1234565")).toBe(true);
+    expect(sameAsOnFile("Container Number", "MSKU1234565, CAIU1112223", "MSKU1234565")).toBe(false);
   });
 });

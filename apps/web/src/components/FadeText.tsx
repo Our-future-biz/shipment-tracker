@@ -24,6 +24,7 @@ interface FadeTextProps {
 /**
  * One line of text that stops at the edge of its field instead of running into the next one.
  * When it does not fit, its end fades out, and keeping the cursor on it for 1 s shows it all.
+ * In a narrow field row (a phone, a tablet, half a card of a laptop) it takes more lines instead.
  */
 export function FadeText({ children, full, plainFull, className, style, title }: FadeTextProps) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -47,6 +48,8 @@ export function FadeText({ children, full, plainFull, className, style, title }:
     <Tooltip title={overflows ? (full ?? (plainFull ? text : children)) : null} mouseEnterDelay={1} placement="topLeft">
       <span
         ref={ref}
+        // For a field row, which lets its value take more lines where the row is narrow (detailStyles ROW).
+        data-fade=""
         className={`block min-w-0 overflow-hidden whitespace-nowrap ${overflows ? FADE : ""} ${className ?? ""}`}
         style={style}
         title={overflows ? undefined : title}

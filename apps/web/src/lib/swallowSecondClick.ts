@@ -1,0 +1,20 @@
+/** How long after the first click a second one still belongs to the same double-click. */
+const DOUBLE_CLICK_MS = 500;
+
+/**
+ * Keeps the second click of a double-click from what lies under a dialog that the first one closed: it switched the
+ * tab under the button (CU30, screen test). Called as the first click is handled; a separate click goes through.
+ */
+export function swallowSecondClick(target: Pick<Window, "addEventListener" | "removeEventListener"> = window): void {
+  const swallow = (e: Event) => {
+    // `detail` counts the clicks of one double-click; a click of its own starts at 1 again, from the keyboard at 0.
+    if ((e as MouseEvent).detail < 2) return;
+    e.stopPropagation();
+    e.preventDefault();
+  };
+  const events = ["mousedown", "click", "dblclick"] as const;
+  for (const name of events) target.addEventListener(name, swallow, true);
+  setTimeout(() => {
+    for (const name of events) target.removeEventListener(name, swallow, true);
+  }, DOUBLE_CLICK_MS);
+}

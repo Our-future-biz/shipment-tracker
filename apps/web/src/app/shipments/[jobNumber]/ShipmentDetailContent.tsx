@@ -87,7 +87,7 @@ import { SalesQuoteLink } from "./_components/SalesQuoteLink";
 import type { controllers } from "@/lib/api/client";
 import { TasksPanel } from "./_components/TasksPanel";
 import { ShipmentFacts, ShipmentProgress } from "./_components/ShipmentSummary";
-import { CARD, CARD_BODY, COLS2, EMPTY, HEADER_BTN, LABEL, LABEL_TOP, LABEL_W, REF_KEYS, REF_VALUE, ROW, ROW_TOP, VALUE } from "./_components/detailStyles";
+import { CARD, CARD_BODY, COLS1, COLS2, EMPTY, HEADER_BTN, LABEL, LABEL_TOP, LABEL_W, REF_KEYS, REF_VALUE, ROW, ROW_SOURCE, ROW_TOP, VALUE, WRAP_NARROW } from "./_components/detailStyles";
 import {
   BTN_PRIMARY,
   BTN_SM,
@@ -102,6 +102,7 @@ import {
 } from "@/styles/ui";
 import { MasterJobDialog, linkEach, linkedCount } from "../_components/MasterJobDialog";
 import { CancelReasonDialog } from "../_components/CancelReasonDialog";
+import { CancelledNotice } from "@/components/CancelledNotice";
 import { asksCancelReason, cancelOffered, cancelUpdate, isCancelled } from "../_components/cancelReason";
 import { asksBillingRelease } from "../_components/billingRelease";
 import { BillingReleaseDialog } from "../_components/BillingReleaseDialog";
@@ -138,8 +139,10 @@ import {
 import { warehouseReleaseHref } from "@/lib/warehouseLinks";
 import { invalidateReleaseRequests, readReleaseRequests, useReleasePass } from "@/hooks/useReleaseRequests";
 
-/** `links` go with a value that names a record: a picked contact's id. */
-export type CommitFn = (fieldKey: string, value: string, links?: ContactLinks) => void;
+/** `links` go with a value that names a record: a picked contact's id. `saw`: the value the edit was opened on. */
+export type CommitFn = (fieldKey: string, value: string, links?: ContactLinks, saw?: string) => void;
+// A row's name in the words of the job's freight mode, for the Customs section's header.
+export { modeLabel } from "./freightModeFields";
 
 /* ── Tabs ── */
 // `managers`: shown to a manager, an admin and a superadmin only.
@@ -411,7 +414,7 @@ function MemberRow({
       <span className={LABEL.replace(LABEL_W, labelW)}>{label}</span>
       {fieldKey === "approvedBy" && approvedByLocked ? (
         <span
-          className="flex-1 min-w-0 truncate text-[13px] text-slate-900"
+          className={`flex-1 min-w-0 truncate ${WRAP_NARROW} text-[13px] text-slate-900`}
           title={[email, "The credit check is approved: only a manager can change or delete this"].filter(Boolean).join(" · ")}
         >
           {name || "—"}
@@ -509,7 +512,7 @@ function InvoiceRow({
         onKeyDown={(e) => {
           if (e.key === "Enter") setOpen(true);
         }}
-        className={`flex-1 min-w-0 truncate rounded px-1 -mx-1 cursor-pointer hover:bg-slate-100 transition-colors ${
+        className={`flex-1 min-w-0 truncate ${WRAP_NARROW} rounded px-1 -mx-1 cursor-pointer hover:bg-slate-100 transition-colors ${
           value ? "text-slate-900" : EMPTY
         }`}
         style={value ? styleFor?.(fieldKey, value) : fillOnly(styleFor?.(fieldKey, ""))}
@@ -518,7 +521,7 @@ function InvoiceRow({
       </span>
       {source && (
         <span
-          className={`${HINT} shrink-0 whitespace-nowrap`}
+          className={ROW_SOURCE}
           title={
             civ?.from === "lines"
               ? "No commercial invoice is entered: this is the total of the lines' values in Cargo Details. A double-click enters the invoices."
@@ -588,7 +591,7 @@ function ContainerNumberLinkRow({ value, onOpen }: { value: string; onOpen: () =
     <div className={ROW}>
       <span className={LABEL}>Container Number</span>
       {value ? (
-        <div className="flex-1 min-w-0 truncate">
+        <div className={`flex-1 min-w-0 truncate ${WRAP_NARROW}`}>
           <button
             type="button"
             onClick={onOpen}
@@ -696,7 +699,7 @@ export function DetailCard({
       {paired && pairedLeft && pairedRight && shownColumns.length === 2 ? (
         <PairedColumns className="" left={fieldsOf(pairedLeft).map(pairedCell)} right={fieldsOf(pairedRight).map(pairedCell)} />
       ) : (
-        <div className={shownColumns.length > 1 ? COLS2 : ""}>
+        <div className={shownColumns.length > 1 ? COLS2 : COLS1}>
           {shownColumns.map((col, i) => (
             <div key={i} className="min-w-0">
               {fieldsOf(col).map((f) => (
@@ -824,10 +827,10 @@ function OpeningHoursRow({
           onDoubleClick={editable ? () => setEditing(true) : undefined}
         >
           <span className={`${LOCKED_BOX} w-full`}>
-            <span className="flex items-center gap-3 min-w-0">
-              <span className={from ? "" : "text-slate-400"}>{from || "Start time"}</span>
+            <span className="flex items-center gap-3 min-w-0 whitespace-nowrap">
+              <span className={from ? "" : "text-slate-400"}>{from || "Start"}</span>
               <span className="text-slate-300">→</span>
-              <span className={to ? "" : "text-slate-400"}>{to || "End time"}</span>
+              <span className={to ? "" : "text-slate-400"}>{to || "End"}</span>
             </span>
             <ClockCircleOutlined className="text-slate-300 text-[12px]" />
           </span>
@@ -1044,7 +1047,7 @@ function CargoRow({
           {value || "—"}
         </span>
         {field.fromLines && (
-          <span className={`ml-1.5 shrink-0 whitespace-nowrap ${HINT}`} title={FROM_LINES_TITLE}>
+          <span className={ROW_SOURCE} title={FROM_LINES_TITLE}>
             {FROM_LINES_HINT}
           </span>
         )}
@@ -1363,15 +1366,15 @@ export function ShipmentDetailContent() {
   // The shipment goes along: it need not be among the rows the list hook knows.
   // At user level only the Person in Charge and the Holiday Cover change the details (the server holds to the same).
   const detailsEditable = canChangeShipmentDetails(user, shipment);
-  const commitField: CommitFn = (fieldKey, value, links) => updateField(shipment.id, fieldKey, value, shipment, links);
+  const commitField: CommitFn = (fieldKey, value, links, saw) => updateField(shipment.id, fieldKey, value, shipment, links, saw);
   // Setting the status to Cancelled Shipment asks why first (D22): the status and the reason then go in one write.
   // Setting it to Billing warns first of what the job still lacks (O11 / Q9 b); the user may set it all the same.
-  const handleCommit: CommitFn = (fieldKey, value, links) =>
+  const handleCommit: CommitFn = (fieldKey, value, links, saw) =>
     asksCancelReason(fieldKey, value, shipment.status)
       ? setCancelAsk("cancel")
       : asksBillingRelease(fieldKey, value, shipment.status)
         ? setBillingAsk(value)
-        : commitField(fieldKey, value, links);
+        : commitField(fieldKey, value, links, saw);
   const confirmCancelReason = (reason: string) => {
     if (cancelAsk === "cancel") commitField("status", CANCELLED_STATUS, cancelUpdate(reason));
     else void saveShipment({ cancelReason: reason });
@@ -1588,19 +1591,7 @@ export function ShipmentDetailContent() {
           />
         )}
         {/* A cancelled job says why on every tab (D22); the reason is changed in the Shipment Overview card. */}
-        {isCancelled(shipment.status) && (
-          <Alert
-            type="warning"
-            showIcon
-            className="mb-4"
-            message="This shipment is cancelled"
-            description={
-              <span className="whitespace-pre-line break-words">
-                {shipment.cancelReason?.trim() || "No reason was given: it was cancelled before a reason was asked for."}
-              </span>
-            }
-          />
-        )}
+        <CancelledNotice shipment={shipment} />
         {activeTab === "details" && (
           <DetailsGuard editable={detailsEditable}>
           <div className="space-y-4">
@@ -1873,8 +1864,9 @@ export function ShipmentDetailContent() {
                 cardId="dates"
                 columns={[KEY_DATES_L, KEY_DATES_R]}
                 paired
-                // Wider labels so "Closing Date (Cargo Closing)" and "Actual Departure Week" keep to one line.
-                className="lg:[--lw:196px]"
+                // Wider labels so "Closing Date (Cargo Closing)" and "Actual Departure Week" keep to one line; not on a
+                // small laptop, where the date boxes beside them would run out of their column.
+                className="lg:[--lw:148px] 2xl:[--lw:196px]"
                 shipment={shipment}
                 onCommit={handleCommit}
                 styleFor={styleFor}
@@ -2044,7 +2036,7 @@ export function ShipmentDetailContent() {
             </div>
 
             {/* ── SIDEBAR ── cargo handling, the task list, then the checks */}
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 xl:self-stretch xl:content-start gap-4 items-start [--lw:118px]">
+            <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-1 xl:self-stretch xl:content-start gap-4 items-start [--lw:118px]">
               {/* CARGO HANDLING — what the cargo needs, ahead of the tasks */}
               <DetailCard
                 icon={<WarningOutlined />}

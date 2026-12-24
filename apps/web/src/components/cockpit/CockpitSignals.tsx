@@ -139,8 +139,8 @@ export function ShowingOnly({ label, children }: { label: string; children: Reac
 
 export function FilterChip({ label, onClear, thing = "job" }: { label: string; onClear: () => void; thing?: string }) {
   return (
-    <span className="inline-flex max-w-full items-center gap-1 h-7 pl-2.5 pr-1 rounded-lg border border-indigo-200 bg-indigo-50 text-[12px] font-medium text-indigo-700">
-      <span className="truncate">{label}</span>
+    <span className="inline-flex max-w-full items-center gap-1 min-h-7 py-0.5 pl-2.5 pr-1 rounded-lg border border-indigo-200 bg-indigo-50 text-[12px] font-medium text-indigo-700">
+      <span className="min-w-0 break-words">{label}</span>
       <button
         type="button"
         onClick={onClear}

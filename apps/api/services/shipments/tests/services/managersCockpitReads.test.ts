@@ -259,6 +259,6 @@ describe("one answer of Shipments → Managers, every statement of it", () => {
     expect(db.state.sent).toHaveLength(23);
     expect(callsMade()).toEqual([]);
     expect(db.state.peak).toBe(5);
-    expect(c.audit).toEqual({ days: 7, items: expect.any(Array) });
+    expect(c.audit).toEqual({ days: 7, asOf: expect.any(String), items: expect.any(Array) });
   });
 });

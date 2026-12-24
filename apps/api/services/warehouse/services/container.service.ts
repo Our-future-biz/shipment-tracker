@@ -28,7 +28,7 @@ import type {
   WarehouseMasterJobBox,
 } from "../interfaces/records.interfaces";
 import { isUuid } from "../../../lib/uuid";
-import { isArmed } from "./gateMovement.service";
+import { gateMovementService, isArmed } from "./gateMovement.service";
 import {
   containerKind,
   containerStatus,
@@ -56,6 +56,8 @@ import {
   customsUnloadRefusal,
   DUNNAGE_MAX_KG,
   exportGateOutIssues,
+  exportHouseFacts,
+  exportHouseIssues,
   GATE_OUT_OVERRIDE_EVENT,
   GATE_OUT_OVERRIDE_NOTICE,
   gateOutMissingFor,
@@ -353,6 +355,8 @@ export function containerItem(
       openExceptions: ctx.exceptions.filter((e) => e.movementId === m.id && e.status === "open").length,
       overridden: !!m.overridden,
       archived: !!m.deletedAt,
+      // What customs still asks of a house planned or stuffed in an export box: said while it can still be left out (CU30-2274).
+      customsIssues: kind === "export" && !m.leftAt && !m.deletedAt ? exportHouseIssues(exportHouseFacts(ref(m), m)) : [],
     });
   }
   const linkedIds = new Set(ctx.links.map((l) => l.movementId));
@@ -363,7 +367,7 @@ export function containerItem(
     { tareKg: c.tareKg, dunnageKg, vgmSentAt, vgmSentBy, vgmSentKg },
     stuffedRows.map((m) => ({ movementId: m.id, ref: ref(m), gateKg: m.weightKg, reweighKg: ctx.reweighs.find((r) => r.movementId === m.id)?.weighedKg ?? null })),
   );
-  const stuffedFacts = stuffedRows.map((m) => ({ ref: ref(m), handling: m.handling, customsMode: m.customsMode, customsStatus: m.customsStatus, departureMrn: m.departureMrn, mrn: m.mrn }));
+  const stuffedFacts = stuffedRows.map((m) => exportHouseFacts(ref(m), m));
   // Houses no longer on the box's sailing or its Master Job's line (Test Council S5-05), while the box is still here.
   const bookingIssues =
     kind === "export" && !gateOutAt && ctx.sailings ? sailingIssues(houseBookings(ctx.links, ctx.movements, ctx.sailings), lineOf(c, ctx.masterJobs), (masterJobId && ctx.masterJobs?.get(masterJobId)?.mczNumber) || c.masterJob) : [];
@@ -671,6 +675,14 @@ class ContainerService {
     return sailings ? { sailings, masterJobs } : null;
   }
 
+  /** The stuffed houses of an export box still here follow their shipments now; the ids of those not read. */
+  private async followStuffed(id: string, companyId: string): Promise<Set<string>> {
+    const c = await containerRepository.findById(id, companyId);
+    if (!c || c.gateOutAt || !c.closedAt || containerKind(c.direction) !== "export") return new Set();
+    const links = await containerPositionRepository.listForContainers([id], companyId);
+    return gateMovementService.followHousesBeforeGateOut(companyId, links.filter((l) => l.stuffedAt).map((l) => l.movementId));
+  }
+
   private stampBlocked(c: WarehouseContainerRecord, links: ContainerPositionRecord[], kind: ContainerStampKind): string | null {
     const kindOf = containerKind(c.direction);
     switch (kind) {
@@ -709,7 +721,7 @@ class ContainerService {
     userId: string,
     role: string,
     kind: ContainerStampKind,
-    opts: ContainerActionOptions & { seal?: string; plate?: string; overrideReason?: string } = {},
+    opts: ContainerActionOptions & { seal?: string; plate?: string; overrideReason?: string; /** What the manager was shown when giving the reason (allSeen). */ issuesSeen?: string[]; /** The gate-out reads the stuffed houses' shipments first (CU30-2275). */ freshShipments?: boolean } = {},
   ): Promise<{ container: WarehouseContainerItem; outcome: ContainerOutcome; notice: string }> {
     if (!CONTAINER_STAMP_KINDS.includes(kind)) throw APIError.invalidArgument(`Unknown container stamp "${kind}"`);
     const overrideReason = (opts.overrideReason ?? "").trim();
@@ -729,6 +741,9 @@ class ContainerService {
     // Where the box's houses are booked now (Test Council S5-05), asked before the locks are taken: Co-Loading is
     // another service. Null when it is not asked, or could not be: the stamp then goes by its other checks alone.
     const booked = kind === "close" || kind === "gateOut" ? await this.bookedNow(id, companyId) : null;
+    // The stuffed houses follow their shipments before an export box leaves, as a position does before its WH release:
+    // also before the locks. One whose shipment did not answer is among what a manager lets the box go without.
+    const notRead = kind === "gateOut" && opts.freshShipments ? await this.followStuffed(id, companyId) : new Set<string>();
     // What a manager let the box leave without (S5-14): told to each house and its shipment too.
     let gateOutOverride: { issues: string[]; reason: string } | null = null;
     const result = await db.transaction(async (tx) => {
@@ -763,7 +778,7 @@ class ContainerService {
               .map((x) => x.issue)
           : [];
       if (kind === "close" && offSailing.length) {
-        const refusal = closeRefusal(offSailing, isManager(role), overrideReason);
+        const refusal = closeRefusal(offSailing, isManager(role), overrideReason, opts.issuesSeen);
         if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
         if (refusal) throw APIError.failedPrecondition(refusal.refused);
         extraEvents.push({ kind: CLOSE_OVERRIDE_EVENT, label: `Closed with: ${offSailing.join("; ")}`.slice(0, 500), at: now.toISOString(), by, detail: overrideReason });
@@ -799,11 +814,11 @@ class ContainerService {
         const issues = [
           ...exportGateOutIssues(
             vgm,
-            stuffed.map((m) => ({ ref: ref(m), handling: m.handling, customsMode: m.customsMode, customsStatus: m.customsStatus, departureMrn: m.departureMrn, departureMrnBy: m.departureMrnBy, mrn: m.mrn })),
+            stuffed.map((m) => ({ ...exportHouseFacts(ref(m), m), notRead: notRead.has(m.id) })),
           ),
           ...offSailing,
         ];
-        const refusal = gateOutRefusal(issues, isManager(role), overrideReason);
+        const refusal = gateOutRefusal(issues, isManager(role), overrideReason, opts.issuesSeen);
         if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
         if (refusal) throw APIError.failedPrecondition(refusal.refused);
         if (issues.length) {

@@ -1,4 +1,5 @@
 import { CUSTOMS_OFFICES } from "./customsOfficeList";
+import { selfClosedComment } from "./selfClosed";
 
 const isT1 = (procedure: string | null | undefined) => (procedure ?? "").trim().toUpperCase() === "T1";
 
@@ -30,6 +31,28 @@ export function customsOfficeForProcedure(procedure: string | null | undefined, 
 export const CUSTOMS_OFFICE_MANAGER_ROLES = ["superadmin", "admin", "manager"] as const;
 
 export const canChangeCustomsOffice = (role: string): boolean => (CUSTOMS_OFFICE_MANAGER_ROLES as readonly string[]).includes(role);
+
+/**
+ * How a request still waiting ends once the shipment is no longer what was asked about (a manager changed the office or
+ * the procedure on the shipment itself): granted when the office asked for is the one it has now, else closed with why.
+ * Null while the request still stands. `by`: who changed it, "" when that is not known. The comment is marked as one
+ * the app gave by itself (lib/selfClosed).
+ */
+export function overtakenAnswer(
+  request: { fromOffice: string; toOffice: string },
+  shipment: { customsProcedure: string; customsOffice: string },
+  by: string,
+): { status: "approved" | "rejected"; comment: string } | null {
+  const who = by ? `${by} changed` : "Somebody changed";
+  if (!isT1(shipment.customsProcedure)) {
+    const to = shipment.customsProcedure.trim();
+    return { status: "rejected", comment: selfClosedComment(`Closed by itself: ${who} the Customs Procedure${to ? ` to ${to}` : ""} meanwhile, so the shipment has no Customs Office`) };
+  }
+  const office = shipment.customsOffice.trim();
+  if (office === request.fromOffice.trim()) return null;
+  if (office === request.toOffice.trim()) return { status: "approved", comment: selfClosedComment(`${who} the Customs Office directly on the shipment`) };
+  return { status: "rejected", comment: selfClosedComment(`Closed by itself: ${who} the Customs Office${office ? ` to ${office}` : ""} meanwhile`) };
+}
 
 /**
  * Why this user may not make this edit, or null when they may. A chosen office is fixed for a

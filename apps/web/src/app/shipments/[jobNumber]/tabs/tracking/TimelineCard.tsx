@@ -129,7 +129,7 @@ function MilestoneRow({ m, shownState, customerView, taxDateWords, onOpen, onTel
         <td className={`${TD} !align-top text-[13px] text-slate-700`}>
           {m.key === "customs" && !m.recorded ? (
             <span className={CELL_LINE}>Follows the paperwork</span>
-          ) : m.actual || m.planned ? (
+          ) : m.actual || m.planned || m.recorded ? (
             <RecordedBy recorded={m.recorded} />
           ) : (
             <span className={EMPTY}>—</span>

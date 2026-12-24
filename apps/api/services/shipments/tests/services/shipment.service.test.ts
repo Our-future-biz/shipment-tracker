@@ -8,7 +8,7 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } })
 vi.mock("~encore/clients", () => ({
   auth: { usersList: vi.fn(), userLookup: vi.fn(), departmentList: vi.fn() },
   customers: { customerUpdate: vi.fn(), customerGet: vi.fn(), addressList: vi.fn(), contactList: vi.fn() },
-  invoicing: { invoicingImportQuote: vi.fn(), openInvoiceCount: vi.fn(), _internalShipmentBillingStart: vi.fn(), _internalInvoicedShipments: vi.fn(), _internalChargeCount: vi.fn(), _internalPaidSupplierInvoices: vi.fn(), _internalReleaseCheck: vi.fn(), _internalLateChargeShipments: vi.fn() },
+  invoicing: { invoicingImportQuote: vi.fn(), openInvoiceCount: vi.fn(), _internalShipmentBillingStart: vi.fn(), _internalInvoicedShipments: vi.fn(), _internalChargeCount: vi.fn(), _internalPaidSupplierInvoices: vi.fn(), _internalReleaseCheck: vi.fn(), _internalLateChargeShipments: vi.fn(), _internalCustomsInvoiceJobs: vi.fn(async () => ({ shipmentIds: [] })) },
   quotes: { salesQuoteGet: vi.fn(), _internalSalesQuoteData: vi.fn() },
   // Warehouse's pick-up plates and job section (none, unless a test says so).
   warehouse: { _internalPickupPlates: vi.fn(), _internalJobSection: vi.fn() },
@@ -84,6 +84,7 @@ vi.mock("../../services/coLoadingSailing.service", () => ({
 vi.mock("../../services/quoteLinks.service", () => ({ quoteLinksService: { syncReference: vi.fn(), markDirty: vi.fn() } }));
 vi.mock("../../services/shipmentEvents.service", () => ({ deliverShipmentEvents: vi.fn(async () => ({ sent: 1, retry: 0, failed: 0 })) }));
 vi.mock("../../repositories/shipmentReleaseOverride.repository", () => ({ shipmentReleaseOverrideRepository: { create: vi.fn() } }));
+vi.mock("../../repositories/customsOfficeRequest.repository", () => ({ customsOfficeRequestRepository: { closeOvertaken: vi.fn() } }));
 vi.mock("../../repositories/shipmentCutoffDismissal.repository", () => ({ shipmentCutoffDismissalRepository: { liveByShipmentIds: vi.fn(async () => []) } }));
 vi.mock("../../repositories/shipmentReleaseRequest.repository", () => ({ shipmentReleaseRequestRepository: { usablePass: vi.fn(), use: vi.fn(), closeUnused: vi.fn(async () => ({ waiting: 0, approved: 0 })) } }));
 vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({ shipmentPushOutboxRepository: { enqueue: vi.fn(), claimDue: vi.fn(), markSent: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn() } }));
@@ -114,6 +115,7 @@ import { addDays, businessDay } from "../../../../lib/businessDate";
 import { opsDay } from "../../lib/managersCockpit";
 import { shipmentPushOutboxRepository } from "../../repositories/shipmentPushOutbox.repository";
 import { shipmentReleaseOverrideRepository } from "../../repositories/shipmentReleaseOverride.repository";
+import { customsOfficeRequestRepository } from "../../repositories/customsOfficeRequest.repository";
 import { shipmentCutoffDismissalRepository } from "../../repositories/shipmentCutoffDismissal.repository";
 import { shipmentReleaseRequestRepository } from "../../repositories/shipmentReleaseRequest.repository";
 import { PAYMENT_UNCHECKED } from "../../lib/prepaymentStop";
@@ -1248,6 +1250,30 @@ describe("what a change is worth on the Tracking tab", () => {
     expect(events.add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "mrn_issued", note: "26CZ1234567890ABC2" }), TX);
   });
 
+  describe("a release of customs on the day of an earlier one", () => {
+    const released = { customsStatus: "Customs Cleared/Released" };
+    beforeEach(() => {
+      vi.mocked(shipmentAttachmentRepository.documentTypesByShipmentIds).mockResolvedValue([
+        { shipmentId: SHIPMENT, documentType: "Invoice", customsStatus: "approved" },
+        { shipmentId: SHIPMENT, documentType: "Packing list", customsStatus: "approved" },
+      ] as never);
+      stored.set(SHIPMENT, row({ tradeDirection: "Import", customsStatus: "Under Customs Clearance" }));
+      events.findSameDay.mockResolvedValue({ id: "e1", recordedById: "somebody-else" } as never);
+    });
+
+    it("is a fact of its own, with the person of the second release", async () => {
+      await update(released, "admin");
+      expect(events.add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "customs_released", recordedById: USER }), TX);
+    });
+
+    it("is stored once of two saves at the same moment", async () => {
+      // The other save released it between this one's read and its write turn.
+      repository.getInTurn.mockResolvedValueOnce(row(released));
+      await update(released, "admin");
+      expect(events.add).not.toHaveBeenCalled();
+    });
+  });
+
   it("closes the exceptions the fact ends", async () => {
     await update({ actualArrival: "2026-11-05" }, "admin");
     expect(events.resolveOpen).toHaveBeenCalledWith(SHIPMENT, COMPANY, ["delayed", "rolled"], USER, TX);
@@ -1314,6 +1340,101 @@ describe("the customs status changed by hand", () => {
     await shipmentService.update(SHIPMENT, COMPANY, { customsStatus: "Customs Cleared/Released" } as never, USER, "admin");
     const line = vi.mocked(shipmentAuditRepository.create).mock.calls.map(([entry]) => entry).find((entry) => entry.field === "customsStatus");
     expect(line).toMatchObject({ oldValue: shown, newValue: "Customs Cleared/Released" });
+  });
+});
+
+describe("a customs save from an old page (CU30 #58)", () => {
+  const docs = (...statuses: string[]) =>
+    vi.mocked(shipmentAttachmentRepository.documentTypesByShipmentIds).mockResolvedValue(
+      ["Invoice", "Packing list"].map((documentType, i) => ({ shipmentId: SHIPMENT, documentType, customsStatus: statuses[i] ?? "approved" })) as never,
+    );
+  const save = (data: Record<string, unknown>, expected: Record<string, string>) =>
+    shipmentService.update(SHIPMENT, COMPANY, data as never, USER, "admin", undefined, undefined, { expected });
+
+  it("takes the first step from the status the paperwork gives, whatever is stored", async () => {
+    docs();
+    // The page may still show what the paperwork gave before the last approval.
+    for (const saw of ["Paperwork Verified", "Paperwork Verification Pending", ""]) {
+      for (const customsStatus of ["", "Waiting For Commercial Paperwork"]) {
+        stored.set(SHIPMENT, row({ customsStatus }));
+        await save({ customsStatus: "Under Customs Clearance" }, { customsStatus: saw });
+        expect(stored.get(SHIPMENT)).toMatchObject({ customsStatus: "Under Customs Clearance" });
+      }
+    }
+  });
+
+  it("is refused when a colleague took the status a step back since", async () => {
+    docs();
+    stored.set(SHIPMENT, row({ customsStatus: "Paperwork Verified" }));
+    await expect(save({ customsStatus: "Customs Cleared/Released" }, { customsStatus: "Under Customs Clearance" })).rejects.toMatchObject({
+      details: { changed: [{ field: "customsStatus", now: "Paperwork Verified" }] },
+    });
+  });
+
+  it("does not write over a colleague's release, and says what the status is now", async () => {
+    docs();
+    stored.set(SHIPMENT, row({ customsStatus: "Customs Cleared/Released" }));
+    await expect(save({ customsStatus: "Under Customs Clearance" }, { customsStatus: "Paperwork Verified" })).rejects.toMatchObject({
+      code: "aborted",
+      details: { changed: [{ field: "customsStatus", now: "Customs Cleared/Released" }] },
+    });
+    expect(stored.get(SHIPMENT)).toMatchObject({ customsStatus: "Customs Cleared/Released" });
+  });
+
+  it("is refused when leaving T1 would drop an office a colleague chose since", async () => {
+    stored.set(SHIPMENT, row({ customsProcedure: "T1", customsOffice: "CZ100000 Celní úřad v Brně, Brno" }));
+    await expect(save({ customsProcedure: "IM4" }, { customsProcedure: "T1", customsOffice: "" })).rejects.toMatchObject({
+      details: { changed: [{ field: "customsOffice", now: "CZ100000 Celní úřad v Brně, Brno" }] },
+    });
+  });
+});
+
+describe("a Customs Office changed on the shipment itself while a request waits (CU30 #25)", () => {
+  const T1 = { customsProcedure: "T1", customsOffice: "CZ100000 Celní úřad v Brně, Brno" };
+  const ended = vi.mocked(customsOfficeRequestRepository.closeOvertaken);
+
+  it("ends the request in the same write, in the name of who changed it", async () => {
+    vi.mocked(auth.userLookup).mockResolvedValue({ users: [{ id: USER, name: "Marie Malá" }] } as never);
+    for (const [change, now] of [
+      [{ customsOffice: "CZ200000 Celní úřad v Liberci, Liberec" }, { customsOffice: "CZ200000 Celní úřad v Liberci, Liberec" }],
+      [{ customsProcedure: "SCP" }, { customsProcedure: "SCP", customsOffice: "" }],
+    ]) {
+      ended.mockClear();
+      stored.set(SHIPMENT, row(T1));
+      await shipmentService.update(SHIPMENT, COMPANY, change as never, USER, "manager");
+      expect(ended).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: SHIPMENT, ...now }), { id: USER, name: "Marie Malá" }, TX);
+    }
+  });
+
+  it("is left alone by any other write, the first office chosen among them", async () => {
+    ended.mockClear();
+    stored.set(SHIPMENT, row(T1));
+    await shipmentService.update(SHIPMENT, COMPANY, { customsProcedure: "T1", mrn: "" } as never, USER, "manager");
+    stored.set(SHIPMENT, row({ customsProcedure: "T1", customsOffice: "" }));
+    await shipmentService.update(SHIPMENT, COMPANY, { customsOffice: T1.customsOffice } as never, USER, "user");
+    expect(ended).not.toHaveBeenCalled();
+  });
+});
+
+describe("the documents a shipment has (CU30 #14)", () => {
+  it("are without the ones customs declined, and with both declined it waits for paperwork again", async () => {
+    stored.set(SHIPMENT, row());
+    vi.mocked(shipmentAttachmentRepository.documentTypesByShipmentIds).mockResolvedValue([
+      { shipmentId: SHIPMENT, documentType: "Invoice", customsStatus: "declined" },
+      { shipmentId: SHIPMENT, documentType: "Packing list", customsStatus: "declined" },
+      { shipmentId: SHIPMENT, documentType: "Bill of Lading", customsStatus: "" },
+    ] as never);
+    expect(await shipmentService.getById(SHIPMENT, COMPANY)).toMatchObject({ documentTypes: ["Bill of Lading"], customsStatus: "Waiting For Commercial Paperwork" });
+  });
+});
+
+describe("Urgent without a customs deadline (CU30 #70)", () => {
+  it("is refused, with the deadline it is saved", async () => {
+    stored.set(SHIPMENT, row({ customsPriority: "Standard", customsDeadline: "" }));
+    const save = (data: Record<string, unknown>) => shipmentService.update(SHIPMENT, COMPANY, data as never, USER, "admin");
+    await expect(save({ customsPriority: "Urgent" })).rejects.toMatchObject({ code: "invalid_argument", message: "An Urgent shipment needs its customs deadline" });
+    await save({ customsPriority: "Urgent", customsDeadline: "2026-12-28 10:00" });
+    expect(stored.get(SHIPMENT)).toMatchObject({ customsPriority: "Urgent", customsDeadline: "2026-12-28 10:00" });
   });
 });
 
@@ -3203,6 +3324,62 @@ describe("the main search in shipments", () => {
     } as never);
     const { items } = await shipmentService.searchMain(COMPANY, "shanghai", 5);
     expect(items.map((i) => i.pol)).toEqual(["Shanghai Hongqiao International Apt (CNSHA)", "Shanghai Hongqiao International Apt (CNSHA)", "Shanghai (CNSHA)"]);
+  });
+});
+
+// A customs invoice's number is kept by Invoicing: the search asks it for the jobs.
+describe("a job searched by its customs invoice's number", () => {
+  const jobs = vi.mocked(invoicing._internalCustomsInvoiceJobs);
+  beforeEach(() => {
+    jobs.mockReset().mockResolvedValue({ shipmentIds: ["s9"] } as never);
+    vi.mocked(shipmentRepository.searchMain).mockReset().mockResolvedValue({ rows: [], total: 0 } as never);
+  });
+
+  it("is asked of Invoicing for the company, and handed to the main search", async () => {
+    await shipmentService.searchMain(COMPANY, " FV-2026-17 ", 5);
+    expect(jobs).toHaveBeenCalledWith({ q: "FV-2026-17" }, { authData: { userID: "", companyID: COMPANY, role: "user" } });
+    expect(shipmentRepository.searchMain).toHaveBeenCalledWith(COMPANY, " FV-2026-17 ", 5, ["s9"]);
+  });
+
+  it("is not asked for a text without a figure, and the search goes on when Invoicing doesn't answer", async () => {
+    await shipmentService.searchMain(COMPANY, "shanghai", 5);
+    expect(jobs).not.toHaveBeenCalled();
+    jobs.mockRejectedValueOnce(new Error("invoicing restarting"));
+    await expect(shipmentService.searchMain(COMPANY, "FV17", 5)).resolves.toEqual({ items: [], total: 0, customsInvoicesNotRead: true });
+    expect(shipmentRepository.searchMain).toHaveBeenLastCalledWith(COMPANY, "FV17", 5, undefined);
+  });
+
+  it("goes with a list search, in all fields or in the columns shown", async () => {
+    const page = { offset: 0, limit: 50, sortDirection: "desc" as const };
+    repository.listFiltered.mockResolvedValue({ data: [], total: 0 } as never);
+    vi.mocked(masterJobRepository.mczNumbersByIds).mockResolvedValue(new Map() as never);
+    for (const read of [containerRepository, cargoItemRepository, cargoDimensionRepository, commercialInvoiceRepository]) vi.mocked(read.listByShipmentIds).mockResolvedValue([]);
+    vi.mocked(shipmentAttachmentRepository.documentTypesByShipmentIds).mockResolvedValue([]);
+    await shipmentService.list(COMPANY, { ...page, search: "FV17" });
+    expect(repository.listFiltered).toHaveBeenLastCalledWith(COMPANY, expect.objectContaining({ foundIds: ["s9"] }));
+    await shipmentService.list(COMPANY, { ...page, search: "FV17", searchColumns: ["pol"] });
+    expect(jobs).toHaveBeenCalledTimes(2);
+    expect(repository.listFiltered).toHaveBeenLastCalledWith(COMPANY, expect.objectContaining({ searchColumns: ["pol"], foundIds: ["s9"] }));
+    // The answer says when they were not searched, and nothing of it otherwise - also for a text without a figure.
+    expect(await shipmentService.list(COMPANY, { ...page, search: "FV17" })).not.toHaveProperty("customsInvoicesNotRead");
+    expect(await shipmentService.list(COMPANY, { ...page, search: "shanghai" })).not.toHaveProperty("customsInvoicesNotRead");
+    jobs.mockRejectedValueOnce(new Error("invoicing restarting"));
+    expect(await shipmentService.list(COMPANY, { ...page, search: "FV17" })).toMatchObject({ data: [], customsInvoicesNotRead: true });
+  });
+
+  it("is waited for a second and a half at most: then the search goes on without it", async () => {
+    vi.useFakeTimers();
+    try {
+      jobs.mockReturnValueOnce(new Promise(() => {}) as never);
+      const answer = shipmentService.searchMain(COMPANY, "FV17", 5);
+      await vi.advanceTimersByTimeAsync(1400);
+      expect(shipmentRepository.searchMain).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      await expect(answer).resolves.toEqual({ items: [], total: 0, customsInvoicesNotRead: true });
+      expect(shipmentRepository.searchMain).toHaveBeenCalledWith(COMPANY, "FV17", 5, undefined);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

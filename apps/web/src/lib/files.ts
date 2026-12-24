@@ -3,6 +3,16 @@ export function withoutEmptyFiles<T extends { size: number }>(picked: readonly T
   return { files: picked.filter((f) => f.size > 0), empty: picked.filter((f) => f.size === 0) };
 }
 
+/**
+ * The largest file the server takes, 37 MB: its requests end at 50 MB (the documents' `bodyLimit`), and a file
+ * travels in one as base64, a third longer than it is.
+ */
+export const MAX_FILE_BYTES = 37 * 1024 * 1024;
+
+/** Why a file is not worth sending, "" when it is. */
+export const tooLargeToSend = (file: { size: number }): string =>
+  file.size > MAX_FILE_BYTES ? `The file is ${formatFileSize(file.size)}; the largest that can be sent is ${formatFileSize(MAX_FILE_BYTES)}. Make it smaller or split it` : "";
+
 /** The browser could not read a chosen file: it was moved, deleted or changed on the disk since. */
 export class FileUnreadableError extends Error {
   constructor() {

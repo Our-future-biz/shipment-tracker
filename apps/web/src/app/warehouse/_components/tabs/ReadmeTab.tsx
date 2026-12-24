@@ -5,6 +5,7 @@ import { SectionCard } from "@/components/SectionCard";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { EMPTY, TD, TH } from "@/styles/ui";
 import { GLOSSARY, TERMS } from "../../_lib/glossary";
+import { CANCELLED_GATE } from "../../gate-log/_lib/steps";
 import { isSlimScope, readmeDockParts, readmeReportParts } from "../../_lib/slimScope";
 
 // Read me of the Warehouse module, shown in the "?" help drawer: how the module works today,
@@ -271,7 +272,8 @@ export function ReadmeTab() {
             <b>Customs</b> is not ticked by hand: it follows the customs status and is OK only at &ldquo;Customs Cleared/Released&rdquo; — and, for outbound
             cargo, only once the <b>Release / departure MRN</b> is recorded: the MRN of the declaration that released the goods (it is taken from the shipment
             when the shipment carries it). Outbound cargo under transit (customs mode T1) with that MRN recorded passes the line without being cleared: it
-            leaves under its onward transit document. The <b>Arrival MRN</b> — the document the goods came in under — passes nothing, and a T2L is not a
+            leaves under its onward transit document. The <b>Arrival MRN</b> — the document the goods came in under — passes nothing, also
+            when the same number is typed as the departure MRN, and a T2L is not a
             transit document. Every MRN has 18 characters. On a position linked to a shipment a manager changes the customs procedure or a recorded MRN,
             with a reason.
           </li>
@@ -287,6 +289,10 @@ export function ReadmeTab() {
             A prepayment customer&apos;s job with nothing priced on it is stopped at the WH release like an unpaid one. A manager can set the real time of a
             release stamped late (at most 24 hours before the stamp). Once the cargo has left, its photos and surveys are changed by a manager only, with a
             reason.
+          </li>
+          <li>
+            A job cancelled in Shipments while its cargo is here gets the line <b>{CANCELLED_GATE}</b>, which holds the release: a manager lets the cargo go with a
+            supervisor override. The line goes when the job is taken up again. The {TERMS.whRelease} reads the shipment first, and waits while it cannot be read.
           </li>
           <li>The empty return line never holds the release.</li>
           <li>

@@ -82,6 +82,9 @@ describe("dutyVatWarning", () => {
   it("knows the import VAT by its name, in Czech too", () => {
     expect(dutyVatWarning("us", [freight, { category: "", description: "DPH z dovozu" }])).toBeNull();
     expect(dutyVatWarning("us", [freight, { category: "", description: "Cla" }])).toBeNull();
+    for (const description of ["DPH při dovozu", "DPH pri dovozu", "Celní poplatek", "Celní poplatky JSD"]) {
+      expect(dutyVatWarning("us", [freight, { category: "", description }])).toBeNull();
+    }
     expect(dutyVatWarning("us", [freight, { category: "", description: "Customs duties" }])).toBeNull();
   });
 
@@ -94,6 +97,9 @@ describe("dutyVatWarning", () => {
 
   it("does not take a word that only contains duty or clo for a duty line", () => {
     expect(dutyVatWarning("us", [{ category: "", description: "Closing fee" }, { category: "", description: "Dutyfree handling" }])).toMatch(/no duty or VAT line/);
+    for (const description of ["Duty-free storage", "Duty free storage", "Celní odbavení"]) {
+      expect(dutyVatWarning("us", [{ category: "", description }])).toMatch(/no duty or VAT line/);
+    }
   });
 });
 

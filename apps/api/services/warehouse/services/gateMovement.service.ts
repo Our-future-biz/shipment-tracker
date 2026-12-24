@@ -17,6 +17,7 @@ import { nextWalkInRef, WALK_IN_DIRECTIONS, WALK_IN_STATUS, walkInDirection, wal
 import type { Tx } from "../repositories/warehouseSection.repository";
 import type { GateDockSlot, GateExceptionItem, GateMovementInput, GateMovementItem, GatePickupInfo, GateReweighItem, GateSurveyInput } from "../interfaces/gate.interfaces";
 import { EXCEPTION_GATE, exceptionHold, noOpenExceptionSql } from "./osd";
+import { CANCELLED_FROM_SHIPMENT, CANCELLED_GATE, cancelledHold, JOB_CANCELLED } from "./cancelledJob";
 import { DEFAULT_FREE_DAYS, isIsoDate, movementStorage, pragueDate, pragueDayStart, storageNote, type StorageInfo } from "./storage";
 import { reopenStorageLine } from "./storageSettled.service";
 import { isStorageGrewNote, STORAGE_SETTLED_GATE } from "./storageSettled";
@@ -62,6 +63,8 @@ import { deliverGateEvents, enqueueGateEvents } from "./gateEvents.service";
 import { arrivesOnPickupRun, gateInIsArrival, gateInLabel, stampDeparts } from "./gateEvents";
 import { fromTrip, protectTripLegs, tripFiguresOf } from "./tripSource";
 import {
+  ARRIVAL_MRN_REUSED,
+  arrivalMrnReused,
   cleanMrn,
   customsChangeRefusal,
   customsHolds,
@@ -74,6 +77,7 @@ import {
   mrnFormatRefusal,
   NO_MRN_MODES,
   releaseGatesFor,
+  reusedMrnRefusal,
   MRN_FROM_SHIPMENT,
   MRN_FROM_SHIPMENT_LIKE,
   transitPassesCustoms,
@@ -284,6 +288,16 @@ export function isArmed(m: Pick<GateMovementRow, "status" | "overridden" | "rele
   // Cargo of a shipment released against its pick-up PIN needs the PIN line OK, even if the line is gone.
   if (m.pickupShipmentId && !gates.some((x) => x.g === PICKUP_PIN_GATE && x.s === "OK")) return false;
   return !gates.some((x) => x.s !== "OK" && !/empty return/i.test(x.g));
+}
+
+/** Why the release box is not armed: the lines still open, by name, and what can be done about them. */
+function notArmed(m: Parameters<typeof isArmed>[0]): string {
+  const gates = releaseGatesFor(m, m.releaseGates);
+  const open = gates.filter((x) => x.s !== "OK" && !/empty return/i.test(x.g)).map((x) => x.g);
+  const lines = open.length ? `: still open ${open.join(", ")}` : "";
+  // An override never clears Customs: sending someone to it would be a dead end.
+  const way = customsHolds(gates) ? "Customs must clear the cargo first; a supervisor override does not clear Customs." : "Use supervisor override only with reason.";
+  return `Release box NOT armed${lines} — gate must refuse. ${way}`;
 }
 
 // Need attention = outgoing cargo (výdej) that cannot be released yet, or outgoing cargo
@@ -506,12 +520,12 @@ const LEFT_NO_RELEASE = "The cargo has left in its container — there is nothin
 const LEFT_NO_MRN = "The cargo has left — its MRN is no longer asked for here";
 // The release gates of a position whose direction changes (before any stamp): the defaults of the
 // new handling, keeping the lines that follow something else — the "No open exceptions" hold of an
-// open exception and the Pick-up PIN line (dropped or added right after, as the link says).
+// open exception, the line of a cancelled job and the Pick-up PIN line (dropped or added right after, as the link says).
 // Built on the stored gates in SQL, so an exception opened meanwhile keeps its hold. `linked`: the
 // record is linked to a shipment after the save (its B/L line follows the shipment's note).
 export const rebuiltGatesSql = (handling: string, operationType: string, customsStatus: string, linked: boolean) =>
   sql`${JSON.stringify(defaultReleaseGates(handling, operationType, customsStatus, { linked }))}::jsonb || COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(${t.releaseGates}) x
-    WHERE x->>'g' IN (${EXCEPTION_GATE}, ${PICKUP_PIN_GATE})), '[]'::jsonb)`;
+    WHERE x->>'g' IN (${EXCEPTION_GATE}, ${PICKUP_PIN_GATE}, ${CANCELLED_GATE})), '[]'::jsonb)`;
 // Short waits (30 ms each) a PIN check makes for a try held by a parallel right PIN.
 const PIN_BUSY_WAITS = 10;
 const json = (v: unknown) => sql`${JSON.stringify(v)}::jsonb`;
@@ -530,8 +544,11 @@ const inList = (values: readonly string[]) => sql.join(values.map((x) => sql`${x
 // An MRN copied from the shipment's clearance is no onward transit document (Test Council S3-03): the twin of
 // mrnCopiedFromShipment, read from who recorded it.
 const mrnFromShipmentSql = sql`(btrim(${t.departureMrnBy}) = ${MRN_FROM_SHIPMENT} OR btrim(${t.departureMrnBy}) LIKE ${MRN_FROM_SHIPMENT_LIKE})`;
-const transitPassesSql = sql`(${t.visit} = 'výdej' AND ${t.customsMode} IN (${inList(TRANSIT_MODES)}) AND ${departureMrnOkSql} AND NOT ${mrnFromShipmentSql})`;
-const clearedNeedsMrnSql = sql`(${t.visit} = 'výdej' AND ${t.customsMode} NOT IN (${inList(NO_MRN_MODES)}) AND NOT ${departureMrnOkSql} AND EXISTS (
+// The twin of arrivalMrnReused: a T1's departure MRN typed at the gate that is the number the goods arrived under.
+// The arrival MRN of an older record may be stored with blanks or small letters, so it is cleaned here as cleanMrn does.
+const mrnReusedSql = sql`(${t.customsMode} IN (${inList(TRANSIT_MODES)}) AND ${departureMrnOkSql} AND upper(translate(${t.mrn}, ${MRN_BLANKS}, '')) = ${t.departureMrn} AND NOT ${mrnFromShipmentSql})`;
+const transitPassesSql = sql`(${t.visit} = 'výdej' AND ${t.customsMode} IN (${inList(TRANSIT_MODES)}) AND ${departureMrnOkSql} AND NOT ${mrnFromShipmentSql} AND NOT ${mrnReusedSql})`;
+const clearedNeedsMrnSql = sql`(${t.visit} = 'výdej' AND ${t.customsMode} NOT IN (${inList(NO_MRN_MODES)}) AND (NOT ${departureMrnOkSql} OR ${mrnReusedSql}) AND EXISTS (
   SELECT 1 FROM jsonb_array_elements(${t.releaseGates}) x
   WHERE COALESCE(x->>'g', '') = 'Customs' AND COALESCE(x->>'s', '') = 'OK'))`;
 /** Exported for the database tests only: the release's own check, the twin of isArmed. */
@@ -575,10 +592,29 @@ function checkedMrns(patch: { mrn?: string; departureMrn?: string }, stored: { m
   }
 }
 
+/** A T1 record is not saved with its arrival MRN as the release / departure MRN, whichever field the save changes. `by`: who records a departure MRN sent now. */
+function refuseReusedMrn(before: { visit: string; customsMode: string; mrn: string; departureMrn: string; departureMrnBy: string; handling: string }, patch: { visit?: string; customsMode?: string; mrn?: string; departureMrn?: string; handling?: string }, by: string): void {
+  if (isDomestic(patch.handling ?? before.handling)) return;
+  const refusal = reusedMrnRefusal(before, {
+    visit: patch.visit ?? before.visit,
+    customsMode: patch.customsMode ?? before.customsMode,
+    mrn: patch.mrn ?? before.mrn,
+    departureMrn: patch.departureMrn ?? before.departureMrn,
+    departureMrnBy: patch.departureMrn !== undefined ? by : before.departureMrnBy,
+  });
+  if (refusal) throw APIError.invalidArgument(refusal);
+}
+
 function refuseCustomsChange(refusal: ReturnType<typeof customsChangeRefusal>): void {
   if (!refusal) return;
   throw "denied" in refusal ? APIError.permissionDenied(refusal.denied) : APIError.invalidArgument(refusal.refused);
 }
+/** The answer of a WH release whose shipment did not answer just before it (as the bulk release leaves such a record out). */
+export const SHIPMENT_NOT_READ = "The shipment could not be read just now, so customs and the B/L were not checked again — try again in a moment";
+/** What a manager's release of such a record needs: a reason, as an export box with a house not read does (containerSeam gateOutRefusal). */
+const UNREAD_REASON_MIN = 3;
+/** The WH release a manager let go though its shipment could not be read: said on the record's history, with the reason. */
+export const SHIPMENT_NOT_READ_EVENT = "shipmentNotRead";
 const NOT_RECEIVED_YET = "The cargo has not arrived yet — stamp the gate-in or the WH receipt before the WH release";
 const isManagerRole = (role: string) => role === "manager" || role === "admin" || role === "superadmin";
 // Free days above the default are storage given away: only a manager gives them (Council Outlay 5,
@@ -637,8 +673,10 @@ function stampBlocked(m: GateMovementRow, kind: StampKind, ctx: StampContext = {
       // A consol box's house nobody built as one: its container number is no receipt (Owl Council 2, W1).
       if (tallyMissing(m, !!ctx.house)) return tallyFirst(m.containerNumber);
       if (!m.overridden && exceptionHold(m.releaseGates)) return "On hold — an open damage / short / over exception must be resolved before the WH release";
+      if (!m.overridden && cancelledHold(m.releaseGates)) return JOB_CANCELLED;
+      if (customsHolds(releaseGatesFor(m, m.releaseGates)) && arrivalMrnReused(m)) return ARRIVAL_MRN_REUSED;
       if (m.overridden && customsHolds(releaseGatesFor(m, m.releaseGates))) return HELD_BY_CUSTOMS;
-      return isArmed(m) ? null : "Release box NOT armed — gate must refuse. Use supervisor override only with reason.";
+      return isArmed(m) ? null : notArmed(m);
     case "expDraft":
       if (m.expDraft) return "Draft receipt already created";
       return isDomestic(m.handling) ? DOMESTIC_NO_RECEIPT : null;
@@ -674,6 +712,13 @@ export interface StampOptions {
    */
   handover?: HandoverInput;
   requireHandover?: boolean;
+  /**
+   * The WH release of a linked record reads its shipment first, as the bulk release does (CU30-2194): customs taken
+   * back a moment ago held nothing until the 5-minute follow. A shipment that cannot be read stops the release, unless
+   * a manager gives the reason it goes on (`shipmentUnreadReason`), kept in the record's history.
+   */
+  freshShipment?: boolean;
+  shipmentUnreadReason?: string;
   /** A survey save: the saving person's role, and a manager's reason to save over a pass of cargo that has left (services/evidenceLock). */
   role?: string;
   evidenceReason?: string;
@@ -695,6 +740,8 @@ interface ReleaseDecision {
    * record, and as "Prepayment not checked" on the shipment.
    */
   unchecked?: UncheckedCause | null;
+  /** Let go by a manager though the shipment could not be read just before it, and why; "" otherwise. */
+  unread?: string;
 }
 
 // A stamp request with an id that finds its stamp already there: the same request came before
@@ -882,6 +929,21 @@ class GateMovementService {
   }
 
   /**
+   * The houses of an export container about to leave follow their shipments now, as a record does before its WH
+   * release (CU30-2275: customs taken back after the close let the box out). Returns the ids of the records whose
+   * shipment could not be read.
+   */
+  async followHousesBeforeGateOut(companyId: string, ids: string[]): Promise<Set<string>> {
+    const notRead = new Set<string>();
+    const rows = (await gateMovementRepository.findByIdsAny(ids, companyId)).filter((m) => !m.deletedAt && m.shipmentId);
+    if (!rows.length) return notRead;
+    const authData = await shipmentReader(companyId);
+    const changed = await followCustoms(rows, companyId, { maxAgeMs: 0, limit: rows.length, force: true, budgetMs: 10_000, authData, notRead });
+    await this.stockAfterFollow(companyId, [...changed.keys()]);
+    return notRead;
+  }
+
+  /**
    * A manager's catch-up of every linked open record with its shipment, and the records the Customs or the B/L
    * line still holds after it (Test Council S3-Q4, answer (b): run once right after a deploy that changes what
    * those lines read; the held list is what the Persons in Charge check - a release MRN, or the originals /
@@ -1004,6 +1066,7 @@ class GateMovementService {
     const customsStatus = data.customsStatus ?? CUSTOMS_STATUSES[0]!;
     const now = new Date();
     checkedMrns(data, null);
+    refuseReusedMrn({ visit: data.visit ?? "příjem", customsMode: "", mrn: "", departureMrn: "", departureMrnBy: "", handling }, { customsMode, mrn: data.mrn, departureMrn: data.departureMrn }, "");
 
     let gateRef = data.gateRef?.trim() ?? "";
     if (!gateRef && data.warehouseTaskId) {
@@ -1179,6 +1242,7 @@ class GateMovementService {
     const linkedNow = (shipmentId: string | null | undefined, handling: string) => !!shipmentId && !isDomestic(handling);
     const customsContext = { linked: linkedNow(m.shipmentId, m.handling) || linkedNow(shipmentAfter, patch.handling ?? m.handling), isManager: isManagerRole(role), reason: customsChangeReason };
     refuseCustomsChange(customsChangeRefusal(m, patch, customsContext));
+    refuseReusedMrn(m, patch, patch.updatedBy ?? "");
     if (patch.departureMrn !== undefined) patch.departureMrnBy = patch.departureMrn ? patch.updatedBy : "";
     // Unlinking the position, linking it elsewhere or flipping its direction would take a
     // shipment's cargo out of the pick-up PIN check (and out of the shipment's updates). Before the
@@ -1298,6 +1362,7 @@ class GateMovementService {
       const linkedBefore = linkedNow(before.shipmentId, before.handling);
       const linksNow = !linkedBefore && linkedNow(shipmentLocked, patch.handling ?? before.handling);
       refuseCustomsChange(customsChangeRefusal(before, patch, { ...customsContext, linked: linkedBefore || linksNow }));
+      refuseReusedMrn(before, patch, editBy);
       // A record of its own linked in this save carries what was typed on it while it had none (review of Test Council
       // system-26): a procedure, a status or an owner only a manager sets on a linked record makes the link a manager's.
       if (linksNow && !isManagerRole(role)) {
@@ -1472,6 +1537,10 @@ class GateMovementService {
       }
     });
     if (plateLater || dangerousTold || (receiptDayMoved && m.shipmentId) || dayOwed) await deliverDue(id);
+    // Off the cancelled job it was linked to: that job's line goes; the follow asks the one it is linked to now.
+    if (taskChanged && shipmentAfter !== m.shipmentId && m.releaseGates.some((x) => x.g === CANCELLED_GATE)) {
+      await gateMovementRepository.dropCancelledLine(id, companyId, { kind: "jobCancelledFromShipment", label: `${CANCELLED_GATE} line removed — no longer linked to the cancelled job`, at: new Date().toISOString(), by: patch.updatedBy });
+    }
     // Direction or task link changed: the Pick-up PIN line follows (until the release).
     if (patch.visit !== undefined || patch.warehouseTaskId !== undefined) {
       const at = new Date().toISOString();
@@ -1797,6 +1866,7 @@ class GateMovementService {
   ): Promise<{ movement: GateMovementItem; outcome: StampOutcome; notice: string }> {
     const requestId = checkRequestId(opts.clientRequestId);
     assertMaxChars(opts.paymentOverrideReason, 500, "The reason");
+    assertMaxChars(opts.shipmentUnreadReason, 500, "The reason");
     if (opts.recordedAt && kind === "impRelease") {
       throw APIError.failedPrecondition("WH release needs a connection — it is checked against the release gates when it is stamped");
     }
@@ -1806,8 +1876,22 @@ class GateMovementService {
     if (kind === "impRelease" && (await reopenStorageLine(m))) m = await this.load(id, companyId);
     const known = requestId ? stampConflict(m, kind, requestId) : null;
     if (known) return { movement: await this.get(id, companyId), ...known };
+    let read = true;
+    if (kind === "impRelease" && opts.freshShipment && m.shipmentId && !m.impRelease) {
+      ({ read } = await this.followBeforeRelease(companyId, id));
+      m = await this.load(id, companyId);
+      // Reading the shipment takes a moment: the same request, or a colleague's, may have stamped it meanwhile.
+      const meanwhile = requestId ? stampConflict(m, kind, requestId) : null;
+      if (meanwhile) return { movement: await this.get(id, companyId), ...meanwhile };
+    }
     const blocked = stampBlocked(m, kind, await this.stampContext(m, companyId));
     if (blocked) throw APIError.failedPrecondition(blocked);
+    // Not "unavailable": the phone takes that for its own lost connection and drops the signed hand-over.
+    const unread = read ? "" : (opts.shipmentUnreadReason ?? "").trim();
+    if (!read && !isManagerRole(role)) throw APIError.failedPrecondition(SHIPMENT_NOT_READ);
+    if (!read && unread.length < UNREAD_REASON_MIN) {
+      throw APIError.failedPrecondition(`${SHIPMENT_NOT_READ}. As a manager you can release it all the same: give a reason (at least ${UNREAD_REASON_MIN} characters)`);
+    }
     // Who takes the cargo (C12): asked before the money, so a refusal of the truck says that first.
     let announced: string[] = [];
     let noted: string[] = [];
@@ -1848,7 +1932,7 @@ class GateMovementService {
         if (!released) unchecked = verdictOf.unchecked ?? null;
       }
     }
-    return this.stampWritten(id, companyId, userId, kind, role, opts, m, requestId, { paymentOverride, released, unchecked, announced, noted });
+    return this.stampWritten(id, companyId, userId, kind, role, opts, m, requestId, { paymentOverride, released, unchecked, announced, noted, unread });
   }
 
   // The stamp's own write, once its gates and the prepayment stop let it through (stampWithOutcome). A release on
@@ -1937,7 +2021,7 @@ class GateMovementService {
     opts: StampOptions,
     m: Awaited<ReturnType<GateMovementService["load"]>>,
     requestId: string | undefined,
-    { paymentOverride, released, unchecked, announced = [], noted = [] }: ReleaseDecision,
+    { paymentOverride, released, unchecked, announced = [], noted = [], unread = "" }: ReleaseDecision,
   ) {
     const now = new Date();
     const at = opts.recordedAt ? acceptRecordedAt(opts.recordedAt, now, { ...stampNotBefore(m, kind), requestId }) : now;
@@ -2012,6 +2096,7 @@ class GateMovementService {
             // the word that Shipments released the job first (Y6).
             [
               own,
+              ...(unread ? [{ kind: SHIPMENT_NOT_READ_EVENT, label: `WH release: the shipment could not be read, customs and the B/L not checked again - reason: ${unread}`, at: at.toISOString(), by }] : []),
               ...(paymentOverride ? [gateOverrideEvent(paymentOverride, at.toISOString(), by)] : []),
               ...(released ? [releasedInShipmentsEvent(released, at.toISOString(), by)] : []),
               ...(unchecked ? [paymentUncheckedEvent(at.toISOString(), by, unchecked)] : []),
@@ -2291,6 +2376,7 @@ class GateMovementService {
     if (gate.trim().toLowerCase() === EXCEPTION_GATE.toLowerCase()) {
       throw APIError.invalidArgument(`The ${EXCEPTION_GATE} line follows the exceptions — resolve the exception to clear it`);
     }
+    if (gate.trim().toLowerCase() === CANCELLED_GATE.toLowerCase()) throw APIError.invalidArgument(CANCELLED_FROM_SHIPMENT);
     const m = await this.load(id, companyId);
     if (m.impRelease) throw APIError.failedPrecondition("Movement is already released");
     // The B/L line of a linked import record follows its shipment, as Customs does (Owl Council 2, W4).

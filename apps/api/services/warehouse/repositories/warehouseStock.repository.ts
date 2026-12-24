@@ -144,21 +144,24 @@ class StockMovementRepository extends TenantRepository<typeof warehouseStockMove
   }
 }
 
+// The entry is open: the twin of bondedOpen (services/warehouseStockPlan). Its columns are never null.
+const bondedOpenSql = sql`(${be.voidedReason} = '' AND ${be.dischargedAt} IS NULL
+  AND (${be.source} = 'auto' OR ${be.balance} > 0 OR (${be.pieces} = 0 AND btrim(${be.discharge}) = '')))`;
+
 class BondedEntryRepository extends TenantRepository<typeof warehouseBondedEntryTable> {
   constructor() {
     super(db, warehouseBondedEntryTable, "warehouse_bonded_entry");
   }
 
   /**
-   * Live entries with their position: every open one (not voided, not discharged, pieces left under
-   * customs - a customs-warehouse entry may sit for months), and the newest of the others. With
+   * Live entries with their position: every open one (bondedOpenSql - a customs-warehouse entry may sit for months), and the newest of the others. With
    * `id`, that one entry.
    */
   async listWithPosition(companyId: string, opts: { id?: string } = {}): Promise<(BondedEntryRecord & PositionLink)[]> {
     const live = and(eq(be.companyId, companyId), isNull(be.deletedAt));
     if (opts.id) return this.withPosition(and(live, eq(be.id, opts.id))!);
-    const open = and(live, eq(be.voidedReason, ""), isNull(be.dischargedAt), sql`${be.balance} > 0`)!;
-    const rest = and(live, or(sql`${be.voidedReason} <> ''`, isNotNull(be.dischargedAt), sql`${be.balance} <= 0`))!;
+    const open = and(live, bondedOpenSql)!;
+    const rest = and(live, sql`NOT ${bondedOpenSql}`)!;
     const [o, r] = await Promise.all([this.withPosition(open), this.withPosition(rest, CLOSED_SHOWN)]);
     return [...o, ...r];
   }
@@ -194,7 +197,7 @@ class BondedEntryRepository extends TenantRepository<typeof warehouseBondedEntry
     const [row] = await tx
       .select({ id: be.id })
       .from(be)
-      .where(and(eq(be.companyId, companyId), eq(be.movementId, movementId), eq(be.source, "manual"), isNull(be.deletedAt), sql`${be.balance} > 0`))
+      .where(and(eq(be.companyId, companyId), eq(be.movementId, movementId), eq(be.source, "manual"), isNull(be.deletedAt), bondedOpenSql))
       .limit(1);
     return !!row;
   }

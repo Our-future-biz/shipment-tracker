@@ -141,6 +141,8 @@ export const useGateMovement = (id: string | undefined) => {
   const stamp = useMutation({
     mutationFn: (input: GateStampKind | controllers.GateStampRequest) => api.warehouse.gateMovementStamp(id!, typeof input === "string" ? { kind: input } : input),
     onSuccess: onGateEvent,
+    // A WH release reads the shipment first: refused, the record may stand on other customs or B/L lines than shown.
+    onError: () => void queryClient.invalidateQueries({ queryKey: gateKeys.one(id), exact: true }),
   });
   const requestRelease = useMutation({
     mutationFn: () => api.warehouse.gateMovementRequestRelease(id!),
@@ -220,8 +222,9 @@ export const useGateMovement = (id: string | undefined) => {
   // writes it on the server (opening or discharging the bonded entry), then the row is read back.
   const refreshCustoms = useMutation({
     mutationFn: async () => {
-      await api.warehouse.gateMovementFollow({ id: id!, force: true });
-      return api.warehouse.gateMovementGet(id!);
+      const followed = await api.warehouse.gateMovementFollow({ id: id!, force: true });
+      // `read` false: the shipment did not answer, so nothing was read - the caller says so.
+      return { ...(await api.warehouse.gateMovementGet(id!)), read: followed.read !== false };
     },
     onSuccess: onGateEvent,
   });

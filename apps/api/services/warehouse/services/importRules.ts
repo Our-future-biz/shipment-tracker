@@ -4,7 +4,7 @@
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Shipments' status of a cancelled job (CANCELLED_STATUS in the shipments service). */
-const CANCELLED_SHIPMENT = "Cancelled Shipment";
+export const CANCELLED_SHIPMENT = "Cancelled Shipment";
 
 /** What the import reads of a shipment to carry it over. */
 export interface CarriedShipment {

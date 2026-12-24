@@ -8,7 +8,7 @@ import { loadTypeLabel } from "@/lib/enums";
 import { StatusBadge } from "@/components/StatusBadge";
 import { CopyButton } from "@/components/CopyButton";
 import { CUSTOMS_CLEARED, getActiveStage, getTasksForDirection } from "./taskDefinitions";
-import { EMPTY } from "./detailStyles";
+import { EMPTY, FACT_VALUE } from "./detailStyles";
 import { SEA_STAGES, currentStageOf, modeLabel, progressStagesFor, type ProgressStage } from "../freightModeFields";
 import { CARD, LABEL_TEXT, LINK, PAGE_TITLE, REF } from "@/styles/ui";
 
@@ -18,14 +18,15 @@ interface FactProps {
   children: React.ReactNode;
 }
 
-// One fact of the summary: a small caps label over its value. Nothing in the summary ever wraps
-// (Martin's rule): label and value keep to one line each and are cut with "…" if a column is too
-// narrow; the label's full text shows on hover.
+// One fact of the summary: a small caps label over its value. On a wide screen nothing in the summary
+// ever wraps (Martin's rule): label and value keep to one line each and are cut with "…" if a column is
+// too narrow; the label's full text shows on hover. Below xl, where the columns are too narrow for a
+// status or a name and a tablet has no hover, they wrap instead (CU30 N5).
 function Fact({ label, className = "", children }: FactProps) {
   return (
     <div className={`min-w-0 ${className}`}>
-      <div className={`${LABEL_TEXT} whitespace-nowrap truncate`} title={label}>{label}</div>
-      <div className="mt-0.5 min-h-[22px] flex items-center whitespace-nowrap overflow-hidden text-[13px] font-medium text-slate-900 min-w-0">{children}</div>
+      <div className={`${LABEL_TEXT} whitespace-nowrap max-xl:whitespace-normal truncate`} title={label}>{label}</div>
+      <div className={FACT_VALUE}>{children}</div>
     </div>
   );
 }
@@ -126,7 +127,8 @@ export function ShipmentProgress({ shipment }: { shipment: ShipmentItem }) {
   const factAt: Record<number, string> = {
     2: shipment.actualDeparture ? `ATD ${formatDate(shipment.actualDeparture)}` : "",
     3: shipment.actualArrival ? `ATA ${formatDate(shipment.actualArrival)}` : "",
-    4: shipment.customsStatus === CUSTOMS_CLEARED ? CUSTOMS_CLEARED : "",
+    // Only once the stage is done: an export is cleared before it sails, which says nothing of its stage (getStageFromFacts).
+    4: shipment.customsStatus === CUSTOMS_CLEARED && activeIndex > 4 ? CUSTOMS_CLEARED : "",
     5: shipment.actualDeliveryDate ? `Delivered ${formatDate(shipment.actualDeliveryDate)}` : "",
   };
   const factOf = Object.fromEntries(stages.map((s) => [s.label, factAt[s.index] ?? ""]));

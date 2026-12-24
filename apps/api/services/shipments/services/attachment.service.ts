@@ -2,10 +2,15 @@ import { randomUUID } from "node:crypto";
 import log from "encore.dev/log";
 import { APIError } from "encore.dev/api";
 import { invoicing } from "~encore/clients";
+import type { Tx } from "../db/db";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import type { ShipmentAttachmentRecord } from "../schemas/shipmentAttachment.schema";
 import { attachmentBucket } from "../storage/attachmentBucket";
+import { DOCUMENT_DELETED_FIELD, DOCUMENT_REVIEW_FIELD, documentName, reviewLine, verdictWords } from "../lib/documentHistory";
 import { APPROVED_DOCUMENT_REFUSAL, canManageDocuments, documentReviewRefusal, ownUploadApprovalRefusal } from "../lib/documentRules";
+import { documentTypeLabel, isReviewedDocumentType } from "../lib/requiredDocuments";
+import { selfClosedComment } from "../lib/selfClosed";
+import { documentChangeRequestRepository } from "../repositories/documentChangeRequest.repository";
 import { userNames } from "../../../lib/userNames";
 import { withSuperadminNames } from "../../../lib/superadminNames";
 import { attachmentContentUrl, companyOfContentToken } from "../lib/contentToken";
@@ -13,6 +18,7 @@ import { iso, isoOrNull } from "../../../lib/db/serialize";
 import { isUuid } from "../../../lib/uuid";
 import type { FileContent } from "../../../lib/fileContent";
 import type { AttachmentCustomsStatus, AttachmentFileLink, AttachmentItem } from "../interfaces/interfaces";
+import { documentTurn, type NoteHistory } from "./documentTurn";
 import { shipmentService } from "./shipment.service";
 import { moduleUploader } from "../lib/moduleUploader";
 
@@ -47,8 +53,27 @@ export interface NewAttachment {
 /** What a handed-over file's name starts with once its module replaced it (a Trucking POD, Owl Council 3, T5). */
 export const REPLACED_PREFIX = "REPLACED – ";
 
-/** The names one document shows: who uploaded it and who reviewed it for customs. */
-const namesOf = async (row: ShipmentAttachmentRecord) => withSuperadminNames(await userNames(), [row.uploadedById, row.customsReviewedById]);
+/** The names one document shows - who uploaded it and who reviewed it for customs - and those of `others`. */
+const namesOf = async (row: Pick<ShipmentAttachmentRecord, "uploadedById" | "customsReviewedById">, ...others: string[]) =>
+  withSuperadminNames(await userNames(), [row.uploadedById, row.customsReviewedById, ...others]);
+
+/** The longest reason a declined document takes (as a request's: services/documentChangeRequest). */
+const MAX_REASON = 1000;
+
+const nameIn = (names: Map<string, string>, id: string | null): string => (id && names.get(id)) || "";
+
+/** The history's line of a verdict given, taken back, or cleared with the document's type. */
+const noteReview = async (note: NoteHistory, before: ShipmentAttachmentRecord, after: ShipmentAttachmentRecord, names: Map<string, string>): Promise<void> => {
+  const { oldValue, newValue } = reviewLine(before, after, nameIn(names, before.customsReviewedById));
+  await note(DOCUMENT_REVIEW_FIELD, oldValue, newValue);
+};
+
+/** What somebody is told whose verdict comes after another's they had not seen. */
+function changedMeanwhile(now: ShipmentAttachmentRecord, names: Map<string, string>, unsaved: "answer" | "change of its type"): string {
+  const who = (now.customsReviewedById && names.get(now.customsReviewedById)) || "Somebody";
+  const did = now.customsStatus === "approved" ? `${who} has approved it` : now.customsStatus === "declined" ? `${who} has declined it${now.customsNote ? ` (${now.customsNote})` : ""}` : "its review was taken back";
+  return `This document was judged meanwhile: ${did}. Your ${unsaved} was not saved - look at the document again`;
+}
 
 class AttachmentService {
   async list(shipmentId: string, companyId: string): Promise<AttachmentItem[]> {
@@ -81,16 +106,22 @@ class AttachmentService {
     const storageKey = `${shipmentId}/${randomUUID()}`;
     await attachmentBucket.upload(storageKey, bytes, { contentType: file.fileType || "application/octet-stream" });
     try {
-      const row = await shipmentAttachmentRepository.createForCompany(companyId, {
-        shipmentId,
-        fileName: file.fileName,
-        // The size of what was stored, not what the browser said.
-        fileSize: bytes.length,
-        fileType: file.fileType,
-        storageKey,
-        documentType: file.documentType,
-        uploadedById,
-      });
+      const row = await documentTurn(shipmentId, companyId, uploadedById, (tx) =>
+        shipmentAttachmentRepository.createForCompany(
+          companyId,
+          {
+            shipmentId,
+            fileName: file.fileName,
+            // The size of what was stored, not what the browser said.
+            fileSize: bytes.length,
+            fileType: file.fileType,
+            storageKey,
+            documentType: file.documentType,
+            uploadedById,
+          },
+          tx,
+        ),
+      );
       return toItem(row, await namesOf(row));
     } catch (err) {
       await attachmentBucket
@@ -115,19 +146,66 @@ class AttachmentService {
     const bytes = Buffer.from(file.contentBase64, "base64");
     const storageKey = `${shipmentId}/${randomUUID()}`;
     await attachmentBucket.upload(storageKey, bytes, { contentType: file.fileType || "application/octet-stream" });
-    const created = await shipmentAttachmentRepository.addOnce({
-      companyId,
-      shipmentId,
-      fileName: file.fileName,
-      fileSize: bytes.length,
-      fileType: file.fileType,
-      storageKey,
-      documentType: file.documentType,
-      uploadedById,
-      sourceRef: file.sourceRef,
-    });
+    const { fileName, fileType, documentType, sourceRef } = file;
+    let created: boolean;
+    try {
+      created = await documentTurn(shipmentId, companyId, uploadedById, (tx) =>
+        shipmentAttachmentRepository.addOnce({ companyId, shipmentId, fileName, fileSize: bytes.length, fileType, storageKey, documentType, uploadedById, sourceRef }, tx),
+      );
+    } catch (err) {
+      if (await this.recordStands(shipmentId, companyId, sourceRef, storageKey)) {
+        log.warn(err, "a handed-over file was stored, what follows it failed", { shipmentId, sourceRef });
+        return { created: true };
+      }
+      throw err;
+    }
     if (!created) await attachmentBucket.remove(storageKey).catch((err: unknown) => log.warn(err, "a duplicate handed-over file was not removed", { storageKey }));
     return { created };
+  }
+
+  /**
+   * After a failed write of a file's record: whether the record stands all the same (the commit went through, its answer
+   * did not). When it does not, the stored bytes go again; when that can't be read, they are left rather than taken from
+   * under it.
+   */
+  private async recordStands(shipmentId: string, companyId: string, sourceRef: string, storageKey: string): Promise<boolean> {
+    const stored = await shipmentAttachmentRepository.findBySourceRef(shipmentId, companyId, sourceRef).catch(() => undefined);
+    if (stored?.storageKey === storageKey) return true;
+    if (stored !== undefined) {
+      await attachmentBucket
+        .remove(storageKey)
+        .catch((removeErr: unknown) => log.warn(removeErr, "an attachment's bytes were left after a failed save", { storageKey }));
+    }
+    return false;
+  }
+
+  /**
+   * A file that belongs to one decision, stored together with it or not at all: the bytes first, then `work`, which
+   * writes the file's record with `storeRecord` in its own transaction. When that comes to nothing the bytes go again;
+   * a failure after its commit is only logged, as what was decided stands.
+   */
+  async addTogether(
+    shipmentId: string,
+    companyId: string,
+    file: { fileName: string; fileType: string; contentBase64: string; documentType: string; sourceRef: string },
+    uploadedById: string,
+    work: (storeRecord: (tx: Tx) => Promise<void>) => Promise<void>,
+  ): Promise<void> {
+    const bytes = Buffer.from(file.contentBase64, "base64");
+    const storageKey = `${shipmentId}/${randomUUID()}`;
+    await attachmentBucket.upload(storageKey, bytes, { contentType: file.fileType || "application/octet-stream" });
+    const { fileName, fileType, documentType, sourceRef } = file;
+    try {
+      await work(async (tx) => {
+        await shipmentAttachmentRepository.addOnce({ companyId, shipmentId, fileName, fileSize: bytes.length, fileType, storageKey, documentType, uploadedById, sourceRef }, tx);
+      });
+    } catch (err) {
+      if (await this.recordStands(shipmentId, companyId, sourceRef, storageKey)) {
+        log.warn(err, "a decision and its file were stored, what follows them failed", { shipmentId, sourceRef });
+        return;
+      }
+      throw err;
+    }
   }
 
   /** A handed-over file was replaced in its module (a Trucking POD): its name starts "REPLACED – ", once. Whether one was marked. */
@@ -158,25 +236,45 @@ class AttachmentService {
   /**
    * Set the business document type (Invoice, Packing list, …). A regular user (`role` given) can't
    * re-type an approved document: customs approved it as that type, and the shipment's paperwork
-   * status reads the approvals per type.
+   * status reads the approvals per type. Re-typed by a manager, or declined, it waits for review again: the
+   * verdict was on what it was then, and the history keeps it. `expected`: the verdict the person saw - one given or
+   * taken back meanwhile refuses the change, as it would go without anybody having read it.
    */
-  async classify(shipmentId: string, id: string, companyId: string, documentType: string, role?: string): Promise<AttachmentItem> {
+  async classify(
+    shipmentId: string,
+    id: string,
+    companyId: string,
+    documentType: string,
+    userId: string,
+    role?: string,
+    expected?: AttachmentCustomsStatus,
+  ): Promise<AttachmentItem> {
     // A deleted shipment's documents are not shown, so they are not changed either.
     await shipmentService.requireLive(shipmentId, companyId);
     const guarded = role !== undefined && !canManageDocuments(role);
-    const row = await shipmentAttachmentRepository.updateReview(id, shipmentId, companyId, { documentType }, { unlessApproved: guarded });
-    if (!row) {
-      const current = guarded ? await shipmentAttachmentRepository.getForShipment(id, shipmentId, companyId) : null;
-      if (current?.customsStatus === "approved") throw APIError.permissionDenied(APPROVED_DOCUMENT_REFUSAL);
-      throw APIError.notFound("Attachment not found");
-    }
-    return toItem(row, await namesOf(row));
+    const seen = await shipmentAttachmentRepository.getForShipment(id, shipmentId, companyId);
+    if (!seen) throw APIError.notFound("Attachment not found");
+    const names = await namesOf(seen);
+    const outcome = await documentTurn(shipmentId, companyId, userId, async (tx, note) => {
+      const current = await shipmentAttachmentRepository.getForShipment(id, shipmentId, companyId, tx);
+      if (!current) throw APIError.notFound("Attachment not found");
+      if (expected !== undefined && current.customsStatus !== expected && current.documentType !== documentType) return { meanwhile: current };
+      const judged = current.documentType !== documentType && current.customsStatus !== "";
+      const cleared = judged ? { customsStatus: "" as const, customsNote: "", customsReviewedAt: null, customsReviewedById: null } : {};
+      const saved = await shipmentAttachmentRepository.updateReview(id, shipmentId, companyId, { documentType, ...cleared }, { unlessApproved: guarded }, tx);
+      if (!saved) throw current.customsStatus === "approved" ? APIError.permissionDenied(APPROVED_DOCUMENT_REFUSAL) : APIError.notFound("Attachment not found");
+      if (judged) await noteReview(note, current, saved, names);
+      return { row: saved };
+    });
+    if (outcome.meanwhile) throw APIError.aborted(changedMeanwhile(outcome.meanwhile, await namesOf(outcome.meanwhile), "change of its type"));
+    return toItem(outcome.row, names);
   }
 
   /**
    * Customs review. status "" clears the review back to pending; "declined"
    * keeps the reason so operations can see what to fix. A regular user (`role` given) leaves an
    * approved document as it is, and does not approve a document they uploaded themselves.
+   * `expected`: the verdict the person saw - one somebody else gave meanwhile is not written over.
    */
   async review(
     shipmentId: string,
@@ -186,45 +284,66 @@ class AttachmentService {
     note: string,
     userId: string,
     role?: string,
+    expected?: AttachmentCustomsStatus,
   ): Promise<AttachmentItem> {
     await shipmentService.requireLive(shipmentId, companyId);
+    const reason = status === "declined" ? note.trim() : "";
+    if (reason.length > MAX_REASON) throw APIError.invalidArgument(`The reason is too long (at most ${MAX_REASON} characters)`);
+    const seen = await shipmentAttachmentRepository.getForShipment(id, shipmentId, companyId);
+    if (!seen) throw APIError.notFound("Attachment not found");
+    const names = await namesOf(seen, userId);
     // A regular user leaves an approved document as it is: no undoing it, and approving it again
     // would only put their name and a new time on customs' approval (and a new note in the bell).
     const guarded = role !== undefined && !canManageDocuments(role);
-    if (guarded) {
-      const current = await shipmentAttachmentRepository.getForShipment(id, shipmentId, companyId);
+    // In the shipment's write turn, so of two verdicts at the same moment the second is given knowing the first.
+    const outcome = await documentTurn(shipmentId, companyId, userId, async (tx, history) => {
+      const current = await shipmentAttachmentRepository.getForShipment(id, shipmentId, companyId, tx);
       if (!current) throw APIError.notFound("Attachment not found");
-      const refusal = documentReviewRefusal(current.customsStatus, status, role);
-      if (refusal) throw APIError.permissionDenied(refusal);
-      if (current.customsStatus === "approved") return toItem(current, await namesOf(current));
-      // Four eyes: a regular user does not approve their own upload (lib/documentRules).
-      const own = ownUploadApprovalRefusal(current, status, userId, role);
-      if (own) throw APIError.permissionDenied(own);
-    }
-    const clear = status === "";
-    const row = await shipmentAttachmentRepository.updateReview(
-      id,
-      shipmentId,
-      companyId,
-      {
-        customsStatus: status,
-        customsNote: status === "declined" ? note : "",
-        customsReviewedAt: clear ? null : new Date(),
-        customsReviewedById: clear ? null : userId,
-      },
-      { unlessApproved: guarded },
-    );
-    // Approved by someone else between the read and the write.
-    if (!row && guarded) throw APIError.permissionDenied(APPROVED_DOCUMENT_REFUSAL);
-    if (!row) throw APIError.notFound("Attachment not found");
-    return toItem(row, await namesOf(row));
+      if (guarded) {
+        const refusal = documentReviewRefusal(current.customsStatus, status, role);
+        if (refusal) throw APIError.permissionDenied(refusal);
+      }
+      // Already so: the one who said it first, and when, stay on it.
+      if (current.customsStatus === status && current.customsNote === reason) return { row: current };
+      if (expected !== undefined && current.customsStatus !== expected) return { meanwhile: current };
+      if (guarded) {
+        // Four eyes: a regular user does not approve their own upload (lib/documentRules).
+        const own = ownUploadApprovalRefusal(current, status, userId, role);
+        if (own) throw APIError.permissionDenied(own);
+      }
+      const clear = status === "";
+      if (!clear && !isReviewedDocumentType(current.documentType)) {
+        throw APIError.failedPrecondition(
+          current.documentType ? `Customs does not review a document of the type ${documentTypeLabel(current.documentType)}` : "Choose the document's type first: customs reviews it as that type",
+        );
+      }
+      const row = await shipmentAttachmentRepository.updateReview(
+        id,
+        shipmentId,
+        companyId,
+        {
+          customsStatus: status,
+          customsNote: reason,
+          customsReviewedAt: clear ? null : new Date(),
+          customsReviewedById: clear ? null : userId,
+        },
+        { unlessApproved: guarded },
+        tx,
+      );
+      if (!row) throw guarded ? APIError.permissionDenied(APPROVED_DOCUMENT_REFUSAL) : APIError.notFound("Attachment not found");
+      await noteReview(history, current, row, names);
+      return { row };
+    });
+    if (outcome.meanwhile) throw APIError.aborted(changedMeanwhile(outcome.meanwhile, await namesOf(outcome.meanwhile), "answer"));
+    return toItem(outcome.row, outcome.row.customsReviewedById && !names.has(outcome.row.customsReviewedById) ? await namesOf(outcome.row) : names);
   }
 
   /**
    * The record goes first, so the list never shows a document whose file is gone; the stored
-   * bytes follow (a failure there is only logged: the object may already be gone).
+   * bytes follow (a failure there is only logged: the object may already be gone). One customs had
+   * approved leaves a line in the history, and a request to change it ends: there is nothing left to change.
    */
-  async delete(shipmentId: string, id: string, companyId: string): Promise<void> {
+  async delete(shipmentId: string, id: string, companyId: string, userId: string): Promise<void> {
     await shipmentService.requireLive(shipmentId, companyId);
     const row = await shipmentAttachmentRepository.getForShipment(id, shipmentId, companyId);
     if (!row) throw APIError.notFound("Attachment not found");
@@ -235,10 +354,23 @@ class AttachmentService {
         `This is the document of supplier invoice ${invoice.invoiceNumber}, which is ${invoice.paid ? "paid" : "approved"}: it stays. ${invoice.paid ? "Take the payment and the approval back" : "Take the approval back"} on Finance → Accounts Payable first`,
       );
     }
-    await shipmentAttachmentRepository.softDeleteForCompany(id, companyId);
-    if (row.storageKey) {
+    const names = await namesOf(row, userId);
+    const closed = await documentTurn(shipmentId, companyId, userId, async (tx, note) => {
+      const deleted = await shipmentAttachmentRepository.softDeleteForCompany(id, companyId, tx);
+      // A colleague deleted it, or a manager's answer replaced it, meanwhile: a replaced file is kept, so no bytes go here.
+      if (!deleted) throw APIError.notFound("Attachment not found");
+      if (deleted.customsStatus === "approved") await note(DOCUMENT_DELETED_FIELD, `${documentName(deleted)}: ${verdictWords(deleted, nameIn(names, deleted.customsReviewedById))}`, null);
+      const by = names.get(userId) ?? "";
+      return documentChangeRequestRepository.closeOfDeleted(tx, id, companyId, {
+        decidedById: userId,
+        decidedByName: by,
+        decidedAt: new Date(),
+        comment: selfClosedComment(`Closed by itself: ${by || "a manager"} deleted the document meanwhile`),
+      });
+    });
+    for (const storageKey of [row.storageKey, ...closed.map((request) => request.newStorageKey)].filter(Boolean)) {
       await attachmentBucket
-        .remove(row.storageKey)
+        .remove(storageKey)
         .catch((err: unknown) => log.warn(err, "attachment file could not be removed from storage", { attachmentId: id }));
     }
   }

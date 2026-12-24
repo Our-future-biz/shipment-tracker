@@ -34,6 +34,7 @@ import {
   shipmentWeightKg,
   withShipmentStackability,
   withoutTypedVolumeWhenSized,
+  withThousands,
 } from "./cargo";
 import type { CargoDimensionLine, CargoItemLine, DeclaredFigures } from "./cargo";
 import { containerTypeFrom } from "@/app/documents/_lib/extraction";
@@ -493,5 +494,14 @@ describe("cargoPanelCheck", () => {
     const blankItem = { ...item("A", "", ""), cargoDescription: "" };
     expect(cargoItemIsEmpty(blankItem)).toBe(true);
     expect(cargoPanelCheck({ panel: { dims: [blankDim], items: [blankItem] }, all, declared: figures("2", "200", "2"), houseBl: null }).matched).toBeNull();
+  });
+});
+
+describe("withThousands (CU30 #84)", () => {
+  it("separates the thousands and leaves the decimals as they are", () => {
+    expect(["1152", "1234567.1255", "12.5", "999", "1000.0", "1152.1234"].map(withThousands)).toEqual(["1,152", "1,234,567.1255", "12.5", "999", "1,000.0", "1,152.1234"]);
+  });
+  it("leaves any other text alone", () => {
+    expect(["", "about 1200", "1,152"].map(withThousands)).toEqual(["", "about 1200", "1,152"]);
   });
 });

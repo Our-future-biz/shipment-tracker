@@ -6,9 +6,11 @@ import { CheckCircleFilled, CopyOutlined, EyeOutlined, LinkOutlined } from "@ant
 import type { Messages } from "@/lib/toast";
 import { ImportInstructionsFields, completeAnswers, type ImportAnswers } from "@/components/ImportInstructionsFields";
 import { useImportInstructions } from "@/hooks/useImportInstructions";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { formatDate, formatDateTime } from "@/lib/date";
+import { nameOf } from "@/lib/personNames";
 import { BTN_BAR, BTN_BAR_PRIMARY, HINT, LABEL_TEXT } from "@/styles/ui";
 
 type State = interfaces.ImportInstructionState;
@@ -27,7 +29,8 @@ const COMPARED: { key: keyof interfaces.ImportInstructionShipmentValues; label: 
 // Import Instructions in Shipments → Warehouse → Push to customers: the link for the customer, and once
 // it is filled in the preview in which whoever may change the shipment's details (its Person in Charge,
 // its Holiday Cover or a manager) edits, approves or rejects. An approved form shows what was approved,
-// and what the customer had sent of each answer changed before approving.
+// and what the customer had sent of each answer changed before approving; a rejected one what the customer
+// had sent, with the reason.
 export function ImportInstructionsRow({ shipmentId, className, messageApi }: { shipmentId: string; className: string; messageApi: Messages }) {
   const { state, askable, canAsk, createLink, cancelLink, approve, reject } = useImportInstructions(shipmentId);
   const [url, setUrl] = useState("");
@@ -48,9 +51,10 @@ export function ImportInstructionsRow({ shipmentId, className, messageApi }: { s
     );
 
   return (
-    <li className={`flex items-center gap-3 min-h-[40px] py-1.5 ${className}`}>
+    <li className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 min-h-[40px] py-1.5 ${className}`}>
       <span className={`${LABEL_TEXT} w-[120px] shrink-0`}>Import Instructions</span>
-      <span className="flex-1 min-w-0">
+      {/* The status keeps a readable width: where the buttons don't fit beside it, they go under it. */}
+      <span className="flex-1 basis-[150px] min-w-0">
         {status === "open" && <span className="text-[13px] font-medium text-slate-700">Link created · valid until {formatDate(state!.expiresAt)}</span>}
         {status === "submitted" && <span className="text-[13px] font-medium text-amber-700">Completed by {state!.answers?.name || "the customer"} · waiting for approval</span>}
         {status === "approved" && (
@@ -61,12 +65,12 @@ export function ImportInstructionsRow({ shipmentId, className, messageApi }: { s
         {status === "rejected" && (
           <>
             <span className="text-[13px] font-medium text-red-600">Rejected {state!.decidedAt ? formatDate(state!.decidedAt) : ""}</span>
-            <span className={`block truncate ${HINT}`} title={state!.reason}>{state!.reason}</span>
+            <span className={`block break-words ${HINT}`}>{state!.reason}</span>
           </>
         )}
         {!status && <span className="text-[13px] text-slate-400">{state?.expired ? "The link expired" : "Not sent"}</span>}
       </span>
-      {(status === "submitted" || status === "approved") && (
+      {(status === "submitted" || status === "approved" || (status === "rejected" && state!.answers)) && (
         <button type="button" className={status === "submitted" && state!.canAnswer ? BTN_BAR_PRIMARY : BTN_BAR} onClick={() => setReviewing(true)}>
           <EyeOutlined /> {status === "submitted" && state!.canAnswer ? "Review" : "View"}
         </button>
@@ -136,6 +140,8 @@ function ReviewModal({ state, readOnly, busy, onClose, onApprove, onReject }: Re
   const [form] = Form.useForm<ImportAnswers>();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
+  // Kept by e-mail, shown by name (lib/personNames).
+  const decidedBy = nameOf(state.decidedBy, usePeopleNames());
 
   const handleApprove = async () => {
     try {
@@ -164,14 +170,15 @@ function ReviewModal({ state, readOnly, busy, onClose, onApprove, onReject }: Re
     <Modal open title="Import Instructions" onCancel={onClose} footer={footer} width={760} maskClosable={false} destroyOnHidden>
       <div className={`${HINT} mb-3`}>
         {state.submittedAt ? `Completed ${formatDateTime(state.submittedAt)}` : ""}
-        {state.decidedBy ? ` · approved by ${state.decidedBy}` : ""}
+        {decidedBy ? ` · ${state.status === "rejected" ? "rejected" : "approved"} by ${decidedBy}` : ""}
       </div>
+      {state.status === "rejected" && state.reason && <Alert type="error" showIcon className="!mb-3" message={`Rejected: ${state.reason}`} />}
       {state.changes.length > 0 && (
         <Alert
           type="warning"
           showIcon
           className="!mb-3"
-          message={`Changed on approval${state.decidedBy ? ` by ${state.decidedBy}` : ""}: below is what was approved. The customer had sent:`}
+          message={`Changed on approval${decidedBy ? ` by ${decidedBy}` : ""}: below is what was approved. The customer had sent:`}
           description={
             <dl className="m-0 grid grid-cols-[150px_1fr] gap-y-1 text-[13px]">
               {state.changes.map((c) => (

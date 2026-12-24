@@ -10,6 +10,8 @@ export type AttachmentItem = interfaces.AttachmentItem;
 
 /** One cache entry per shipment for its documents, shared by every panel and tab that lists them. */
 export const shipmentAttachmentsKey = (shipmentId: string) => ["shipment-attachments", shipmentId];
+/** Every shipment's documents at once, for what does not know which one changed. */
+export const ALL_ATTACHMENTS_KEY = ["shipment-attachments"] as const;
 
 /** The files' links last an hour, so the list is read again every half hour (and on coming back to the page). */
 const LINK_REFRESH_MS = 30 * 60 * 1000;
@@ -24,6 +26,8 @@ export const useShipmentAttachments = (shipmentId: string) => {
     enabled: !!shipmentId,
     refetchInterval: LINK_REFRESH_MS,
     refetchOnWindowFocus: true,
+    // Read again each time a tab or panel with the documents opens: a colleague may have added or judged one a moment ago.
+    refetchOnMount: "always",
   });
 
   // A document added, removed or reviewed also changes the shipment row: its customs status

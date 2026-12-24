@@ -21,6 +21,12 @@ export const TICK_BOX_WIDTH = 44;
 export const PINNED_ICON_WIDTHS = { docs: 30, chat: 24, alert: 28 } as const;
 
 /**
+ * Each of them on a phone, where nothing is pinned: an unpinned cell has the list's CELL_PADDING, which the
+ * 22 px icon needs beside its own width.
+ */
+export const UNPINNED_ICON_WIDTH = 36;
+
+/**
  * The table's room at 1440 px: 1440 − 260 (side menu) − 2 × 32 (page sides) − 2 (card border), as
  * measured in the app (the table's visible area runs from x 293 to 1407).
  */

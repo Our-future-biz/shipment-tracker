@@ -1,7 +1,9 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, sql, desc } from "drizzle-orm";
+import { containsAllWords } from "../../../lib/db/textSearch";
 import { TenantRepository, type InsertForCompany } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { billingCurrencyLock } from "./billingCurrencyLock.repository";
+import { invoiceNumberKey } from "../lib/invoiceLines";
 import {
   customsInvoiceLineTable,
   customsInvoiceTable,
@@ -41,27 +43,50 @@ class CustomsInvoiceLineRepository extends TenantRepository<typeof customsInvoic
       .orderBy(asc(customsInvoiceLineTable.sortOrder), asc(customsInvoiceLineTable.createdAt));
   }
 
-  /** A new line, under the shipment's billing-currency lock (shared): a currency following a new customer waits for it. */
-  async addLine(companyId: string, values: InsertForCompany<typeof customsInvoiceLineTable>): Promise<CustomsInvoiceLineRecord> {
+  /**
+   * A new line, after the last one there is, under the shipment's billing-currency lock (shared): a currency
+   * following a new customer waits for it.
+   */
+  async addLine(companyId: string, values: Omit<InsertForCompany<typeof customsInvoiceLineTable>, "sortOrder">): Promise<CustomsInvoiceLineRecord> {
     return db.transaction(async (tx) => {
       await billingCurrencyLock(tx, companyId, values.shipmentId, "shared");
-      const [row] = await tx.insert(customsInvoiceLineTable).values({ ...values, companyId }).returning();
+      const [last] = await tx
+        .select({ next: sql<number>`coalesce(max(${customsInvoiceLineTable.sortOrder}), -1)::int + 1` })
+        .from(customsInvoiceLineTable)
+        .where(
+          and(
+            eq(customsInvoiceLineTable.companyId, companyId),
+            eq(customsInvoiceLineTable.shipmentId, values.shipmentId),
+            isNull(customsInvoiceLineTable.deletedAt),
+          ),
+        );
+      const [row] = await tx
+        .insert(customsInvoiceLineTable)
+        .values({ ...values, companyId, sortOrder: last?.next ?? 0 })
+        .returning();
       return row!;
     });
   }
 
+  /** The line changed; `check` sees it as it is now, under its lock, and throws to refuse the change. */
   async updateLine(
     id: string,
     companyId: string,
     shipmentId: string,
     data: Partial<NewCustomsInvoiceLineRecord>,
+    check: (now: CustomsInvoiceLineRecord) => void,
   ): Promise<CustomsInvoiceLineRecord | null> {
-    const [row] = await this.db
-      .update(customsInvoiceLineTable)
-      .set({ ...data, updatedAt: new Date() })
-      .where(lineOf(id, companyId, shipmentId))
-      .returning();
-    return row ?? null;
+    return db.transaction(async (tx) => {
+      const [now] = await tx.select().from(customsInvoiceLineTable).where(lineOf(id, companyId, shipmentId)).for("update");
+      if (!now) return null;
+      check(now);
+      const [row] = await tx
+        .update(customsInvoiceLineTable)
+        .set({ ...data, updatedAt: new Date() })
+        .where(lineOf(id, companyId, shipmentId))
+        .returning();
+      return row ?? null;
+    });
   }
 
   async softDeleteLine(id: string, companyId: string, shipmentId: string): Promise<CustomsInvoiceLineRecord | null> {
@@ -96,17 +121,62 @@ class CustomsInvoiceRepository extends TenantRepository<typeof customsInvoiceTab
     return this.getByColumnForCompany(customsInvoiceTable.shipmentId, shipmentId, companyId);
   }
 
-  // One statement, so two saves at once can't both insert and trip the unique key.
-  async upsertInvoice(shipmentId: string, companyId: string, issuedInvoiceNumber: string): Promise<CustomsInvoiceRecord> {
-    const [row] = await this.db
-      .insert(customsInvoiceTable)
-      .values({ companyId, shipmentId, issuedInvoiceNumber })
-      .onConflictDoUpdate({
-        target: [customsInvoiceTable.companyId, customsInvoiceTable.shipmentId],
-        set: { issuedInvoiceNumber, updatedAt: new Date(), deletedAt: null },
-      })
-      .returning();
-    return row!;
+  /** The jobs whose number holds every word of `text`, whatever its case, the newest first, at most `limit`. */
+  async jobsWithNumber(companyId: string, text: string, limit: number): Promise<string[]> {
+    const match = containsAllWords([customsInvoiceTable.issuedInvoiceNumber], text);
+    if (!match) return [];
+    const rows = await this.db
+      .select({ shipmentId: customsInvoiceTable.shipmentId })
+      .from(customsInvoiceTable)
+      .where(and(eq(customsInvoiceTable.companyId, companyId), isNull(customsInvoiceTable.deletedAt), match))
+      .orderBy(desc(customsInvoiceTable.createdAt))
+      .limit(limit);
+    return rows.map((r) => r.shipmentId);
+  }
+
+  /**
+   * The shipment's number; `check` sees the one it has now ("" for none), under the row's lock, and throws to refuse
+   * the change. The row is made first when there is none, so two first saves at once wait for each other too.
+   */
+  async upsertInvoice(
+    shipmentId: string,
+    companyId: string,
+    issuedInvoiceNumber: string,
+    check: (now: string) => void,
+  ): Promise<CustomsInvoiceRecord> {
+    const mine = and(eq(customsInvoiceTable.companyId, companyId), eq(customsInvoiceTable.shipmentId, shipmentId));
+    return db.transaction(async (tx) => {
+      await tx
+        .insert(customsInvoiceTable)
+        .values({ companyId, shipmentId })
+        .onConflictDoNothing({ target: [customsInvoiceTable.companyId, customsInvoiceTable.shipmentId] });
+      const [now] = await tx.select().from(customsInvoiceTable).where(mine).for("update");
+      check(now && !now.deletedAt ? now.issuedInvoiceNumber : "");
+      const [row] = await tx
+        .update(customsInvoiceTable)
+        .set({ issuedInvoiceNumber, updatedAt: new Date(), deletedAt: null })
+        .where(mine)
+        .returning();
+      return row!;
+    });
+  }
+
+  /** Other shipments of the company with this number, compared without spaces and in capitals: the first few. */
+  async othersWithNumber(shipmentId: string, companyId: string, issuedInvoiceNumber: string): Promise<string[]> {
+    const rows = await this.db
+      .select({ shipmentId: customsInvoiceTable.shipmentId })
+      .from(customsInvoiceTable)
+      .where(
+        and(
+          eq(customsInvoiceTable.companyId, companyId),
+          ne(customsInvoiceTable.shipmentId, shipmentId),
+          isNull(customsInvoiceTable.deletedAt),
+          sql`upper(regexp_replace(${customsInvoiceTable.issuedInvoiceNumber}, '[[:space:]]+', '', 'g')) = ${invoiceNumberKey(issuedInvoiceNumber)}`,
+        ),
+      )
+      .orderBy(asc(customsInvoiceTable.createdAt))
+      .limit(5);
+    return rows.map((r) => r.shipmentId);
   }
 
   async softDeleteForShipment(shipmentId: string, companyId: string): Promise<void> {

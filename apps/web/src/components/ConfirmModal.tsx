@@ -1,6 +1,7 @@
 "use client";
 
 import { Modal, Button } from "antd";
+import { swallowSecondClick } from "@/lib/swallowSecondClick";
 import { MODAL_TITLE } from "@/styles/ui";
 
 interface ConfirmModalProps {
@@ -62,11 +63,21 @@ export function ConfirmModal({
         </div>
       </div>
       <div className="flex justify-end gap-2 mt-5">
-        <Button onClick={onClose}>{cancelLabel}</Button>
+        <Button
+          onClick={() => {
+            swallowSecondClick();
+            onClose();
+          }}
+        >
+          {cancelLabel}
+        </Button>
         <Button
           type="primary"
           danger={danger}
-          onClick={onConfirm}
+          onClick={() => {
+            swallowSecondClick();
+            onConfirm();
+          }}
           loading={loading}
         >
           {confirmLabel}

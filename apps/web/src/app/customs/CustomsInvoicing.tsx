@@ -1,24 +1,31 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Spin } from "antd";
 import { useToast } from "@/lib/toast";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { apiErrorMessage } from "@/lib/api";
+import { isLeavingApp } from "@/lib/confirmLeave";
 import { CURRENCIES } from "@/lib/enums";
 import { AppCard } from "@/components/AppCard";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { PreviewButton } from "@/components/PreviewButton";
 import { GridHeader, GridInput, GridSelect } from "@/app/invoicing/_components/gridControls";
 import { type ShipmentItem } from "@/hooks/useShipments";
-import { type CustomsInvoiceLineItem, useCustomsInvoicing } from "@/hooks/useCustomsInvoicing";
+import { unsavedField, useCustomsInvoicing } from "@/hooks/useCustomsInvoicing";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { EMPTY, HINT, ICON_BTN_GHOST, INPUT, LABEL_TEXT } from "@/styles/ui";
 import { CustomsInvoicePreview } from "./CustomsInvoicePreview";
-import { amountEdited, money, normaliseAmount } from "@/lib/money";
-import { type CustomsInvoiceLine, totalsByCurrency } from "./_lib/customsInvoice";
+import { amountInBox, money, normaliseAmount } from "@/lib/money";
+import { alsoOnText, customsInvoiceDocument, type CustomsInvoiceDocument, totalsByCurrency } from "./_lib/customsInvoice";
+import { type CustomsDraft, type CustomsDrafts, draftKey, draftState, savedText, withoutDrafts } from "./_lib/customsDrafts";
 
 // Offered in the Category field; any other text can be typed in as well.
 const CUSTOMS_CATEGORIES = ["Customs clearance", "Duty", "VAT", "T1 document", "Other"];
 
 const TEMPLATE = "grid-cols-[minmax(180px,2fr)_84px_minmax(110px,1fr)_32px]";
+// On a phone a line takes two rows, the category above the rest: all four beside each other are wider than the card.
+const PHONE_TEMPLATE = "max-md:grid-cols-[84px_minmax(0,1fr)_32px]";
 
 // The category field, in the look of the grid's own fields beside it (GridInput, GridSelect): INPUT.
 const inputClass = `${INPUT} w-full`;
@@ -30,111 +37,209 @@ interface LineRow {
   value: string;
 }
 
-type LineDraft = Partial<Omit<LineRow, "id">>;
+const LABELS = { category: "Category", currency: "Currency", value: "Value" };
+const labelOf = ({ field }: CustomsDraft) => (field === "number" ? "Issued Invoice Number" : LABELS[field.part]);
+const shownText = ({ field }: CustomsDraft, text: string) => (field !== "number" && field.part === "value" ? amountInBox(text) : text) || "empty";
 
-const toRow = (l: CustomsInvoiceLineItem): LineRow => ({ id: l.id, category: l.category, currency: l.currency, value: l.value ?? "" });
+interface DraftNoteProps {
+  draft: CustomsDraft | undefined;
+  /** What is saved in the field now. */
+  now: string | undefined;
+  onTakeTheirs: () => void;
+  onSaveMine: () => void;
+}
+
+// Under a field whose text is not saved: what someone else saved meanwhile, to choose from, or a way to save it again.
+function DraftNote({ draft, now, onTakeTheirs, onSaveMine }: DraftNoteProps) {
+  if (!draft || now === undefined) return null;
+  const state = draftState(draft, now);
+  if (state === "changed") {
+    return (
+      <div role="alert" className="py-1 text-[13px] text-amber-700 flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
+        {labelOf(draft)} was changed meanwhile by someone else. Saved now: {shownText(draft, now)}. Yours, not saved: {shownText(draft, draft.text)}.
+        <Button size="small" onClick={onTakeTheirs}>
+          Keep the saved one
+        </Button>
+        <Button size="small" onClick={onSaveMine}>
+          Save mine
+        </Button>
+      </div>
+    );
+  }
+  if (state === "ready" && draft.left) {
+    return (
+      <div role="alert" className="py-1 text-[13px] text-red-600 flex flex-wrap items-center gap-2">
+        {labelOf(draft)} is not saved.
+        <Button size="small" onClick={onSaveMine}>
+          Save again
+        </Button>
+      </div>
+    );
+  }
+  return null;
+}
 
 interface CustomsInvoicingProps {
   shipment: ShipmentItem;
 }
 
 // Invoicing tab of a shipment opened in Customs: lines of Category, Currency and Value,
-// and one Issued Invoice Number for the whole shipment. Each field saves when it is left.
+// and one Issued Invoice Number for the whole shipment. Each field saves on its own when it is left.
 // What is being typed is kept as a draft over the saved lines, so a save or refetch of
-// another line never overwrites it.
+// another field never overwrites it (_lib/customsDrafts).
 export function CustomsInvoicing({ shipment }: CustomsInvoicingProps) {
   const toast = useToast();
-  const { lines, issuedInvoiceNumber, isLoading, loadError, retry, isRetrying, addLine, isAdding, updateLine, deleteLine, setIssuedInvoiceNumber } =
+  const { invoicing, current, loadError, refreshError, retry, isRetrying, addLine, isAdding, updateLine, deleteLine, isDeleting, setIssuedInvoiceNumber, readNow } =
     useCustomsInvoicing(shipment.id);
 
-  const [drafts, setDrafts] = useState<Record<string, LineDraft>>({});
-  const [numberDraft, setNumberDraft] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<CustomsDrafts>({});
+  const [toDelete, setToDelete] = useState<LineRow | null>(null);
+  const [doc, setDoc] = useState<CustomsInvoiceDocument | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [isOpening, setIsOpening] = useState(false);
 
-  const rows = useMemo(() => lines.map((l) => ({ ...toRow(l), ...drafts[l.id] })), [lines, drafts]);
-  const issuedNumber = numberDraft ?? issuedInvoiceNumber;
+  // The drafts as they are this moment: a field changed and left in one go, or a save answered, is not drawn yet.
+  const latest = useRef<CustomsDrafts>({});
+  const changeDrafts = (next: CustomsDrafts) => {
+    latest.current = next;
+    setDrafts(next);
+  };
+  const setDraft = (draft: CustomsDraft) => changeDrafts({ ...latest.current, [draftKey(draft.field)]: draft });
+  const dropDraft = (key: string) => changeDrafts(withoutDrafts(latest.current, (d) => draftKey(d.field) === key));
 
-  const dropDraft = (id: string) =>
-    setDrafts((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== id)));
+  const isOpen = useRef(true);
+  // One save of a field at a time: what is typed meanwhile is sent after it, against what it saved.
+  const saving = useRef(new Map<string, { text: string; done: Promise<void> }>());
 
-  // After a save, forget only the draft fields that still hold what was sent: anything typed
-  // in the meantime (e.g. the value, while the category was saving) stays.
-  const settleDraft = (id: string, sent: LineDraft) =>
-    setDrafts((prev) => {
-      const draft = prev[id];
-      if (!draft) return prev;
-      const left = Object.fromEntries(
-        Object.entries(draft).filter(([field, v]) => v !== sent[field as keyof LineDraft]),
-      ) as LineDraft;
-      const others = Object.fromEntries(Object.entries(prev).filter(([key]) => key !== id));
-      return Object.keys(left).length ? { ...others, [id]: left } : others;
-    });
-
-  const handleFieldChange = (id: string, field: keyof LineDraft, value: string) =>
-    setDrafts((prev) => ({ ...prev, [id]: { ...prev[id], [field]: value } }));
-
-  // Only a changed line is written back; an amount that can't be read is not sent.
-  const handleLineCommit = (row: LineRow) => {
-    const saved = lines.find((l) => l.id === row.id);
-    if (!saved) return;
-    const value = normaliseAmount(row.value);
-    if (value === null) {
-      toast.error(`"${row.value}" is not an amount — use e.g. 1 250,50`);
-      return;
+  const send = async (key: string, draft: CustomsDraft): Promise<void> => {
+    const { field, text, seen } = draft;
+    try {
+      if (field === "number") await setIssuedInvoiceNumber({ text, seen });
+      else {
+        const sent = field.part === "value" ? (normaliseAmount(text) ?? "") : text;
+        await updateLine({ id: field.lineId, part: field.part, text: sent, seen, label: labelOf(draft), typed: text });
+      }
+      const typed = latest.current[key];
+      if (!typed) return;
+      if (typed.text === text) dropDraft(key);
+      else setDraft({ ...typed, seen: savedText(current(), field) ?? typed.seen });
+    } catch {
+      // Why is said by the hook; the text stays, marked as not saved.
+      const typed = latest.current[key];
+      if (typed) setDraft({ ...typed, left: true });
     }
-    const sent: LineDraft = { category: row.category, currency: row.currency, value: row.value };
-    const before = toRow(saved);
-    // The amount is compared, not its text: "1250,50" is the stored 1250.50.
-    if (before.category === row.category && before.currency === row.currency && !amountEdited(row.value, before.value)) {
-      settleDraft(row.id, sent);
-      return;
-    }
-    updateLine({ id: row.id, category: row.category, currency: row.currency, value })
-      .then(() => settleDraft(row.id, sent))
-      .catch(() => {});
   };
 
-  const handleNumberCommit = () => {
-    if (numberDraft === null) return;
-    if (numberDraft.trim() === issuedInvoiceNumber) {
-      setNumberDraft(null);
+  // A field that was left. Only what the person changed is sent; an amount that can't be read is not.
+  const commit = async (key: string): Promise<void> => {
+    const running = saving.current.get(key);
+    if (running) {
+      await running.done;
+      const typed = latest.current[key];
+      return typed && typed.text !== running.text ? commit(key) : undefined;
+    }
+    const draft = latest.current[key];
+    if (!draft) return;
+    const now = savedText(current(), draft.field);
+    if (now === undefined) {
+      dropDraft(key);
+      toast.error(`${unsavedField(labelOf(draft), draft.text)}: the line was deleted meanwhile by someone else`);
       return;
     }
-    setIssuedInvoiceNumber(numberDraft)
-      .then(() => setNumberDraft(null))
-      .catch(() => {});
+    const state = draftState(draft, now);
+    if (state === "same") return dropDraft(key);
+    if (state !== "ready") {
+      setDraft({ ...draft, left: true });
+      // The choice is offered under the field; with the tab gone, it is said with what was typed.
+      if (state === "changed" && !isOpen.current) toast.error(`${unsavedField(labelOf(draft), draft.text)}: it was changed meanwhile by someone else`);
+      if (state === "unreadable") toast.error(`"${draft.text}" is not an amount — use e.g. 1 250,50`);
+      return;
+    }
+    const done = send(key, draft).finally(() => saving.current.delete(key));
+    saving.current.set(key, { text: draft.text, done });
+    await done;
   };
 
-  // Lines with an amount that reads as a number; the rest are left out of totals and preview.
-  const amountOf = (r: LineRow) => {
-    const v = normaliseAmount(r.value);
-    return v ? Number(v) : null;
+  const handleChange = (field: CustomsDraft["field"], text: string) => {
+    const before = latest.current[draftKey(field)];
+    setDraft({ ...before, field, text, seen: before?.seen ?? savedText(current(), field) ?? "" });
+  };
+  const handleLeave = (field: CustomsDraft["field"]) => void commit(draftKey(field));
+
+  const noteFor = (field: CustomsDraft["field"]) => {
+    const key = draftKey(field);
+    const now = savedText(invoicing, field);
+    return (
+      <DraftNote
+        key={key}
+        draft={drafts[key]}
+        now={now}
+        onTakeTheirs={() => dropDraft(key)}
+        // The person has seen what is there now, and writes over it.
+        onSaveMine={() => {
+          const draft = latest.current[key];
+          if (!draft || now === undefined) return;
+          setDraft({ ...draft, seen: now });
+          void commit(key);
+        }}
+      />
+    );
   };
 
+  const unsaved = Object.values(drafts).filter((d) => {
+    const now = savedText(invoicing, d.field);
+    return now !== undefined && draftState(d, now) !== "same";
+  });
+  // What could not be saved is lost only when the person says so.
+  useUnsavedGuard(unsaved.some((d) => d.left), "customs-invoicing");
+  // A reload or closing asks also about what is being typed or is on its way.
+  const hasUnsaved = unsaved.length > 0;
+  useEffect(() => {
+    if (!hasUnsaved) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      if (isLeavingApp()) return;
+      e.preventDefault();
+      // Older browsers need a return value to show the question.
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [hasUnsaved]);
+
+  // The browser's Back takes the tab away without the field being left first: what was typed is saved then.
+  const saveTyped = useRef(() => {});
+  saveTyped.current = () => {
+    for (const [key, draft] of Object.entries(latest.current)) if (!draft.left) void commit(key);
+  };
+  useEffect(() => {
+    isOpen.current = true;
+    return () => {
+      isOpen.current = false;
+      saveTyped.current();
+    };
+  }, []);
+
+  const rows = useMemo<LineRow[]>(
+    () =>
+      (invoicing?.lines ?? []).map((l) => {
+        const text = (part: keyof typeof LABELS) => drafts[draftKey({ lineId: l.id, part })]?.text ?? l[part] ?? "";
+        return { id: l.id, category: text("category"), currency: text("currency"), value: text("value") };
+      }),
+    [invoicing, drafts],
+  );
+
+  // An amount that can't be read is left out of the totals.
   const totals = useMemo(
     () =>
       totalsByCurrency(
         rows.flatMap((r) => {
-          const n = amountOf(r);
-          return n === null ? [] : [{ category: r.category, currency: r.currency, value: n }];
+          const v = normaliseAmount(r.value);
+          return v ? [{ category: r.category, currency: r.currency, value: Number(v) }] : [];
         }),
       ),
     [rows],
   );
-
-  // What the preview shows: every line that has anything filled in, a missing value as 0.
-  const previewLines: CustomsInvoiceLine[] = rows
-    .filter((r) => r.category.trim() !== "" || r.value.trim() !== "")
-    .map((r) => ({ category: r.category, currency: r.currency, value: amountOf(r) ?? 0 }));
   const unreadable = rows.filter((r) => normaliseAmount(r.value) === null).length;
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <Spin />
-      </div>
-    );
-  }
 
   if (loadError) {
     return (
@@ -151,22 +256,73 @@ export function CustomsInvoicing({ shipment }: CustomsInvoicingProps) {
     );
   }
 
-  // An amount that can't be read is never printed as 0.00 (fault 93): it is put right first.
-  const openPreview = () => {
-    if (unreadable) toast.error(`${unreadable === 1 ? "An amount" : `${unreadable} amounts`} can't be read: correct the value marked red, then preview`);
-    else setPreviewOpen(true);
+  if (!invoicing) {
+    return (
+      <div className="flex items-center justify-center py-20">
+        <Spin />
+      </div>
+    );
+  }
+
+  const readDocument = async () => {
+    const now = await readNow();
+    return customsInvoiceDocument(now.invoicing, now.shipment);
   };
+
+  // The preview shows what is saved, read at this moment: never what is only typed here, nor an older reading.
+  const openPreview = async () => {
+    setIsOpening(true);
+    try {
+      await Promise.all(Object.keys(latest.current).map(commit));
+      if (Object.keys(latest.current).length > 0) {
+        toast.error("Something on this tab is not saved: correct it or save it again, then preview");
+        return;
+      }
+      setDoc(await readDocument());
+      setPreviewOpen(true);
+    } catch (e) {
+      toast.error(`Could not read the customs invoice for the preview: ${apiErrorMessage(e)}`);
+    } finally {
+      setIsOpening(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!toDelete) return;
+    try {
+      await deleteLine(toDelete.id);
+      changeDrafts(withoutDrafts(latest.current, (d) => d.field !== "number" && d.field.lineId === toDelete.id));
+    } catch {
+      // Why is said by the hook.
+    }
+    setToDelete(null);
+  };
+
+  const issuedNumber = drafts.number?.text ?? invoicing.issuedInvoiceNumber;
+  const alsoOn = invoicing.numberAlsoOn ?? [];
 
   return (
     <div className="flex flex-col gap-5">
+      {refreshError && (
+        <Alert
+          type="error"
+          showIcon
+          message={`Could not read the customs invoicing again, what is shown may be old: ${refreshError}`}
+          action={
+            <Button size="small" loading={isRetrying} onClick={retry}>
+              Retry
+            </Button>
+          }
+        />
+      )}
       <AppCard
         title="Customs Invoicing"
         extra={
           <div className="flex items-center gap-2">
-            {/* The app's eye. The invoice is drawn by the app from the lines here (drafts too), not a
-                stored file, so it opens its own preview (CustomsInvoicePreview), not the file preview. */}
-            <PreviewButton fileName="the customs invoice" onClick={openPreview} />
-            <Button size="small" icon={<PlusOutlined />} loading={isAdding} onClick={() => addLine({ currency: "CZK", sortOrder: rows.length })}>
+            {/* The app's eye. The invoice is drawn by the app from the saved lines, not a stored file,
+                so it opens its own preview (CustomsInvoicePreview), not the file preview. */}
+            <PreviewButton fileName="the customs invoice" disabled={isOpening} onClick={() => void openPreview()} />
+            <Button size="small" icon={<PlusOutlined />} loading={isAdding} onClick={() => addLine({ currency: "CZK" })}>
               Add line
             </Button>
           </div>
@@ -181,46 +337,50 @@ export function CustomsInvoicing({ shipment }: CustomsInvoicingProps) {
                 <option key={c} value={c} />
               ))}
             </datalist>
-            <GridHeader template={TEMPLATE} columns={["Category", "Cur.", "Value", ""]} />
+            <div className="max-md:hidden">
+              <GridHeader template={TEMPLATE} columns={["Category", "Cur.", "Value", ""]} />
+            </div>
             {rows.map((row) => (
-              <div key={row.id} className={`grid ${TEMPLATE} items-center gap-1 py-[2px] border-b border-slate-100`}>
-                <input
-                  type="text"
-                  list="customs-invoice-categories"
-                  value={row.category}
-                  onChange={(e) => handleFieldChange(row.id, "category", e.target.value)}
-                  onBlur={() => handleLineCommit(row)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                  }}
-                  placeholder="Choose or type a category"
-                  className={inputClass}
-                />
-                <GridSelect
-                  value={row.currency}
-                  options={CURRENCIES}
-                  onChange={(v) => {
-                    handleFieldChange(row.id, "currency", v);
-                    handleLineCommit({ ...row, currency: v });
-                  }}
-                />
-                <GridInput
-                  value={row.value}
-                  onChange={(v) => handleFieldChange(row.id, "value", v)}
-                  onBlur={() => handleLineCommit(row)}
-                  placeholder="0.00"
-                  className={normaliseAmount(row.value) === null ? "!border-red-400 !text-red-600" : ""}
-                />
-                <button
-                  type="button"
-                  aria-label="Delete line"
-                  onClick={() => {
-                    deleteLine(row.id, { onSuccess: () => dropDraft(row.id) });
-                  }}
-                  className={`${ICON_BTN_GHOST} hover:!text-red-600 hover:!bg-red-50`}
-                >
-                  <DeleteOutlined />
-                </button>
+              <div key={row.id} className="py-[2px] max-md:py-2 border-b border-slate-100">
+                <div className={`grid ${TEMPLATE} ${PHONE_TEMPLATE} items-center gap-1`}>
+                  <input
+                    type="text"
+                    list="customs-invoice-categories"
+                    value={row.category}
+                    onChange={(e) => handleChange({ lineId: row.id, part: "category" }, e.target.value)}
+                    onBlur={() => handleLeave({ lineId: row.id, part: "category" })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                    }}
+                    placeholder="Choose or type a category"
+                    className={`${inputClass} max-md:col-span-3`}
+                  />
+                  <GridSelect
+                    value={row.currency}
+                    // A currency the app doesn't offer is shown as it is, not as the first one of the list.
+                    options={(CURRENCIES as readonly string[]).includes(row.currency) ? CURRENCIES : [row.currency, ...CURRENCIES]}
+                    onChange={(v) => {
+                      handleChange({ lineId: row.id, part: "currency" }, v);
+                      handleLeave({ lineId: row.id, part: "currency" });
+                    }}
+                  />
+                  <GridInput
+                    value={row.value}
+                    onChange={(v) => handleChange({ lineId: row.id, part: "value" }, v)}
+                    onBlur={() => handleLeave({ lineId: row.id, part: "value" })}
+                    placeholder="0.00"
+                    className={normaliseAmount(row.value) === null ? "!border-red-400 !text-red-600" : ""}
+                  />
+                  <button
+                    type="button"
+                    aria-label="Delete line"
+                    onClick={() => setToDelete(row)}
+                    className={`${ICON_BTN_GHOST} hover:!text-red-600 hover:!bg-red-50`}
+                  >
+                    <DeleteOutlined />
+                  </button>
+                </div>
+                {(["category", "currency", "value"] as const).map((part) => noteFor({ lineId: row.id, part }))}
               </div>
             ))}
           </section>
@@ -229,18 +389,21 @@ export function CustomsInvoicing({ shipment }: CustomsInvoicingProps) {
 
       <AppCard title="Issued Invoice">
         <div className="flex items-center gap-3 flex-wrap">
-          <label className={LABEL_TEXT}>Issued Invoice Number:</label>
+          <label htmlFor="customs-issued-number" className={LABEL_TEXT}>
+            Issued Invoice Number:
+          </label>
           <input
+            id="customs-issued-number"
             value={issuedNumber}
-            onChange={(e) => setNumberDraft(e.target.value)}
-            onBlur={handleNumberCommit}
+            onChange={(e) => handleChange("number", e.target.value)}
+            onBlur={() => handleLeave("number")}
             onKeyDown={(e) => {
               if (e.key === "Enter") (e.target as HTMLInputElement).blur();
             }}
             placeholder="—"
             className={`${INPUT} w-56`}
           />
-          <div className="ml-auto flex items-center gap-4 text-[13px]">
+          <div className="ml-auto flex items-center gap-4 flex-wrap text-[13px]">
             <span className="text-slate-500">Total:</span>
             {totals.length === 0 ? (
               <span className={EMPTY}>—</span>
@@ -258,15 +421,32 @@ export function CustomsInvoicing({ shipment }: CustomsInvoicingProps) {
             )}
           </div>
         </div>
+        {noteFor("number")}
+        {alsoOn.length > 0 && !drafts.number && <div className="pt-2 text-[13px] text-amber-700">{alsoOnText(alsoOn)}</div>}
       </AppCard>
 
-      <CustomsInvoicePreview
-        open={previewOpen}
-        shipment={shipment}
-        issuedNumber={issuedNumber.trim()}
-        lines={previewLines}
-        onClose={() => setPreviewOpen(false)}
+      <ConfirmModal
+        open={!!toDelete}
+        danger
+        title="Delete this line?"
+        description={
+          toDelete ? `${toDelete.category.trim() || "No category"}, ${toDelete.value.trim() ? `${toDelete.currency} ${amountInBox(toDelete.value)}` : "no value"}. It can't be brought back.` : ""
+        }
+        confirmLabel="Delete"
+        loading={isDeleting}
+        onConfirm={() => void handleDelete()}
+        onClose={() => setToDelete(null)}
       />
+
+      {doc && (
+        <CustomsInvoicePreview
+          open={previewOpen}
+          doc={doc}
+          readAgain={readDocument}
+          onChanged={setDoc}
+          onClose={() => setPreviewOpen(false)}
+        />
+      )}
     </div>
   );
 }

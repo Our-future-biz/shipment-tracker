@@ -2,6 +2,7 @@ import type { interfaces } from "@/lib/api/client";
 import { COLUMNS } from "@/lib/columnConfig";
 import { businessDateTime, formatDate } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
+import { taskLabel } from "../_components/taskDefinitions";
 import { modeLabel, type JobMode } from "../freightModeFields";
 
 // The History tab's rows (Council Outlay 11, step 6): a job's shipment_audit entries as a manager
@@ -41,13 +42,22 @@ const keyInWords = (field: string): string =>
         .replace(/^./, (c) => c.toUpperCase())
     : field;
 
+/** The start of the key a tick taken back is kept under; the task's key follows. */
+const TASK_FIELD = "task:";
+
+/** A tick taken back, by its task's name: the server's label knows the task by its key only. "" for any other entry. */
+const tickLabel = (field: string, job?: JobMode): string => {
+  const task = field.startsWith(TASK_FIELD) ? taskLabel(field.slice(TASK_FIELD.length), job) : null;
+  return task ? `Task tick taken back: ${task}` : "";
+};
+
 /**
  * What changed, in words: the server's own label (a claim, a hand-over…), else the list's or the column's title, else
  * the key in words. The lists come first: "cargoDimensions" is also the field behind the column "Dimensions". A field
  * the job page names by the job's freight mode (`job`) is named so here too: an air job's vessel is its Flight.
  */
 export const historyLabel = (entry: Pick<Entry, "field" | "label">, job?: JobMode): string =>
-  entry.label?.trim() || LIST_TITLES[entry.field] || modeLabel(entry.field, FIELD_TITLES.get(entry.field) ?? "", job) || keyInWords(entry.field);
+  tickLabel(entry.field, job) || entry.label?.trim() || LIST_TITLES[entry.field] || modeLabel(entry.field, FIELD_TITLES.get(entry.field) ?? "", job) || keyInWords(entry.field);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -59,6 +69,8 @@ export const idOnly = (entry: Pick<Entry, "field" | "oldValue" | "newValue">): b
   /Id$/.test(entry.field) && [entry.oldValue, entry.newValue].every((v) => !(v ?? "").trim() || UUID.test((v ?? "").trim()));
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** A day and an hour of the wall clock, as Customs Deadline is kept. */
+const DAY_TIME = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/;
 const MOMENT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
 type Item = Record<string, unknown>;
@@ -129,6 +141,9 @@ const cargoLine = (c: Item): string =>
     text(c.commercialInvoiceValue) && `value ${[text(c.commercialInvoiceValue), text(c.currency)].filter(Boolean).join(" ")}`,
   ]);
 
+/** A commercial invoice: "INV-1, 100 USD". */
+const invoiceLine = (i: Item): string => join([text(i.invoiceNumber), text(i.value) && [text(i.value), text(i.currency)].filter(Boolean).join(" ")]);
+
 /** A measured total (remeasurement): "1 colli, 500 kg, 6.292 m³". */
 const totalsLine = (t: Item): string =>
   join([
@@ -152,6 +167,7 @@ function itemLine(o: Item): string {
   if ("lengthCm" in o || "weightPerPcKg" in o) return dimensionLine(o);
   if ("containerNumber" in o || "teu" in o) return containerLine(o);
   if ("cargoDescription" in o || "hsCode" in o) return cargoLine(o);
+  if ("invoiceNumber" in o && "value" in o) return invoiceLine(o);
   if ("colli" in o || "weightKg" in o || "volumeCbm" in o) return totalsLine(o);
   return otherLine(o);
 }
@@ -175,6 +191,10 @@ function recordValue(v: string): string | null {
   return isItem(parsed) ? itemLine(parsed) || "none" : null;
 }
 
+/** The fields a document's receipt is ticked by hand in, kept as "yes" or "no". */
+const YES_NO_FIELDS: ReadonlySet<string> = new Set(["csRecvInvoice", "csRecvPacking"]);
+const YES_NO: Readonly<Record<string, string>> = { yes: "Yes", no: "No" };
+
 /**
  * A value as the row shows it: a day as DD.MM.YYYY, a moment on Prague's clock, a list (cargo lines,
  * containers…) a line per row, a computed weight or volume of `field` rounded, anything else as stored;
@@ -185,7 +205,10 @@ export function historyValue(value: string | null | undefined, field?: string, j
   const v = (value ?? "").trim();
   if (field === "loadType") return loadTypeLabel(v, job?.freightMode);
   if (field === "totalWeightTons" && v && Number.isFinite(Number(v))) return String(Number((Number(v) * 1000).toFixed(3)));
+  if (field && YES_NO_FIELDS.has(field)) return YES_NO[v] ?? v;
   if (DAY.test(v)) return formatDate(v);
+  const dayTime = DAY_TIME.exec(v);
+  if (dayTime) return `${formatDate(dayTime[1])} ${dayTime[2]}`;
   if (MOMENT.test(v)) return businessDateTime(v) || v;
   return recordValue(v) ?? (field && FIGURE_FIELDS.has(field) && DECIMALS.test(v) ? figure(v) : (value ?? ""));
 }
@@ -233,13 +256,13 @@ export interface HistoryRow {
 export const ONE_EDIT_MS = 5 * 60 * 1000;
 
 // What is typed box by box, whose saves merge: a free-text or number column, and the job's lists of
-// detail rows. A dropdown, a status, a date, a person or a money field keeps a row per save, so a job
+// detail rows. A dropdown, a tick, a status, a date, a person or a money field keeps a row per save, so a job
 // set to Cancelled and back within minutes says so (mock council S7-3).
 const MONEY_FIELDS: ReadonlySet<string> = new Set(["commercialInvoiceValue", "buying", "selling"]);
 const TYPED_FIELDS: ReadonlySet<string> = (() => {
   const typed = new Set<string>(Object.keys(LIST_TITLES));
   for (const col of COLUMNS) {
-    if (col.type !== "text" || MONEY_FIELDS.has(col.key)) continue;
+    if (col.type !== "text" || MONEY_FIELDS.has(col.key) || YES_NO_FIELDS.has(col.key)) continue;
     typed.add(col.key);
     if (col.apiField) typed.add(col.apiField);
   }
@@ -249,37 +272,32 @@ const TYPED_FIELDS: ReadonlySet<string> = (() => {
 /** Whether saves of this field, close together, are one change: a typed field's (TYPED_FIELDS). */
 export const mergesSaves = (field: string): boolean => TYPED_FIELDS.has(field);
 
+/** A run of saves of one field, newest first, as one row - or two when it ends where it began (historyRows). */
+function mergedRun(run: readonly HistoryRow[]): HistoryRow[] {
+  const newest = run[0];
+  if (!newest) return [];
+  const merged = { ...newest, from: run.at(-1)!.from, cut: run.some((r) => r.cut) };
+  return run.length > 1 && merged.from === merged.to ? [newest, ...mergedRun(run.slice(1))] : [merged];
+}
+
 /**
  * The rows of the pages read so far, newest first, each page's entries with what it says of the names.
  * An id-only entry is left out; a run of saves of the same field by the same person, each within
- * ONE_EDIT_MS of the next, is one row: what it was before the first, what it became after the last.
+ * ONE_EDIT_MS of the next, is one row: what it was before the first, what it became after the last. A run that
+ * ends where it began (typed and taken out again) keeps its last save as a row of its own, so what was there shows.
  * `job` names its fields by its freight mode (historyLabel).
  */
 export function historyRows(pages: readonly Pick<interfaces.ShipmentHistoryPage, "entries" | "namesKnown">[], job?: JobMode): HistoryRow[] {
   const rows: HistoryRow[] = [];
   // When each entry was made, by its id: a "customer told" names the remeasurement it answers by that entry's id.
   const madeAt = new Map(pages.flatMap((page) => page.entries.map((e) => [e.id, e.changedAt] as const)));
-  let newer: { entry: Entry; row: HistoryRow } | null = null;
+  // The entry before this one, and the saves gathered so far for one row, newest first.
+  let newer: Entry | null = null;
+  let run: HistoryRow[] = [];
+  const closeRun = () => rows.push(...mergedRun(run));
   for (const page of pages) {
     for (const e of page.entries) {
       if (idOnly(e)) continue;
-      // Newest first, so `e` is the older one: the same field by the same person just before the row above joins it.
-      // Only typed fields merge: an entry the server labels is an event of its own (a claim, a struck tracking
-      // event, a task tick, a nudge…) and keeps its row.
-      if (
-        newer &&
-        mergesSaves(e.field) &&
-        !e.label?.trim() &&
-        !newer.entry.label?.trim() &&
-        newer.entry.field === e.field &&
-        newer.entry.userId === e.userId &&
-        Date.parse(newer.entry.changedAt) - Date.parse(e.changedAt) <= ONE_EDIT_MS
-      ) {
-        newer.row.from = historyValue(e.oldValue, e.field, job);
-        newer.row.cut = newer.row.cut || e.cut;
-        newer = { entry: e, row: newer.row };
-        continue;
-      }
       const { who, hint } = historyWho(e, page.namesKnown);
       const row: HistoryRow = {
         id: e.id,
@@ -291,9 +309,27 @@ export function historyRows(pages: readonly Pick<interfaces.ShipmentHistoryPage,
         whoHint: hint,
         when: businessDateTime(e.changedAt),
       };
-      rows.push(row);
-      newer = { entry: e, row };
+      // Newest first, so `e` is the older one: the same field by the same person just before the row above joins it.
+      // Only typed fields merge: an entry the server labels is an event of its own (a claim, a struck tracking
+      // event, a task tick, a nudge…) and keeps its row.
+      if (
+        newer &&
+        mergesSaves(e.field) &&
+        !e.label?.trim() &&
+        !newer.label?.trim() &&
+        newer.field === e.field &&
+        newer.userId === e.userId &&
+        Date.parse(newer.changedAt) - Date.parse(e.changedAt) <= ONE_EDIT_MS
+      ) {
+        run.push(row);
+        newer = e;
+        continue;
+      }
+      closeRun();
+      run = [row];
+      newer = e;
     }
   }
+  closeRun();
   return rows;
 }

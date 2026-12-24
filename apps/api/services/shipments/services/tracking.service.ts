@@ -129,8 +129,12 @@ type RecordedFact = Pick<
   "occurredOn" | "place" | "containerNumber" | "note" | "source" | "recordedById" | "effect" | "effectField" | "effectValue"
 > & { occurredAt: Date | null };
 
-/** The same record of the same person once more - a double submit: everything it gives is already stored. */
+/**
+ * The same record of the same person once more - a double submit: everything it gives is already stored. An
+ * exception closed since is over: the same one again is a new one.
+ */
 const isRepeat = (e: ShipmentTrackingEventRecord, r: RecordedFact) =>
+  !e.resolvedAt &&
   e.occurredOn === r.occurredOn &&
   (e.occurredAt?.getTime() ?? null) === (r.occurredAt?.getTime() ?? null) &&
   e.place === r.place &&
@@ -208,7 +212,10 @@ class TrackingService {
     await this.assertMayRecord(shipment, kind, actor);
 
     const effect = effectOf(kind, "user", shipment, input.occurredOn);
-    if (effect.mode === "apply" && effectChanges(effect, shipment)) await this.applyField(shipment, effect.field, effect.value, actor);
+    // A release is held against the status the shipment shows: with its paperwork fallen back the update refuses it
+    // and says why, as it does on a shipment never released.
+    const shownCustoms = effect.field === "customsStatus" ? await shipmentService.customsStatusOf(shipment, companyId) : undefined;
+    if (effect.mode === "apply" && effectChanges(effect, shipment, shownCustoms)) await this.applyField(shipment, effect.field, effect.value, actor);
 
     const details = {
       occurredAt: time ? businessInstant(input.occurredOn, time) : null,

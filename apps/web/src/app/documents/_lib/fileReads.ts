@@ -7,6 +7,12 @@ import { formatFileSize } from "@/lib/files";
 // takes up to 50 MB (extraction controllers' bodyLimit), the file name and the rest included.
 export const READ_FILE_MAX_BYTES = 37 * 1024 * 1024;
 
+// By the name's ending, as the server tells what a file is (extraction detectMediaType).
+const READABLE = /\.(pdf|jpe?g|png)$/i;
+
+/** Why a file dropped or picked is no kind the reading takes, or null when it is one. */
+export const fileTypeProblem = (name: string): string | null => (READABLE.test(name) ? null : `${name} is not a PDF, JPG or PNG file. Save it as PDF and add it again.`);
+
 /** Why a file can't be read in a request of its own, or null when it can. */
 export function readFileProblem(file: { name: string; size: number }): string | null {
   if (file.size <= READ_FILE_MAX_BYTES) return null;

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { defaultReleaseGates, gateMovementService, isArmed, needsAttention } from "../services/gateMovement.service";
+import { armedSql, defaultReleaseGates, gateMovementService, isArmed, needsAttention } from "../services/gateMovement.service";
 import { warehouseTaskRepository } from "../repositories/warehouseTask.repository";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { warehouseImportService } from "../services/warehouseImport.service";
@@ -761,6 +761,18 @@ describe("gate movement flow", () => {
     await overrideByTwo(arrival.id, c, "papers checked");
     await gateMovementService.stamp(arrival.id, c, user, "gateIn");
     await expect(gateMovementService.stamp(arrival.id, c, user, "impRelease")).rejects.toThrow(/Held by Customs/);
+
+    // ... nor typed again as the departure MRN (mock test CU30-2017 / 2174), from either field; one stored so before
+    // the rule is held by the page and the release's SQL alike, and its other fields still save.
+    await expect(gateMovementService.update(arrival.id, c, user, { departureMrn: "26CZ510000001234A7" })).rejects.toThrow(/same number as the arrival MRN/);
+    const reused = await gateMovementService.create(c, user, { gateRef: "WCZ2026112019", visit: "výdej", handling: "Import", customsMode: "T1", departureMrn: "26CZ510000001234A7", loadInDate: received() });
+    await expect(gateMovementService.update(reused.id, c, user, { mrn: "26cz510000001234a7" })).rejects.toThrow(/same number as the arrival MRN/);
+    await gateMovementRepository.update(reused.id, c, { mrn: " 26cz510000001234a7", releaseGates: notCustoms(defaultReleaseGates("Import", "LCL consolidation", "Paperwork Verified")) });
+    expect((await gateMovementService.get(reused.id, c)).armed).toBe(false);
+    const [asSql] = await db.select({ armed: armedSql }).from(gateMovementTable).where(eq(gateMovementTable.id, reused.id));
+    expect(asSql!.armed).toBe(false);
+    await expect(gateMovementService.stamp(reused.id, c, user, "impRelease")).rejects.toThrow(/same number as the arrival MRN/);
+    expect((await gateMovementService.update(reused.id, c, user, { colli: 3 })).colli).toBe(3);
 
     // A T2L proves Union status; it is no transit document: with an MRN it still waits for customs.
     const t2 = await gateMovementService.create(c, user, { gateRef: "WCZ2026112018", visit: "výdej", handling: "Import", customsMode: "T2L", departureMrn: "26CZ510000009999A1", loadInDate: received() });

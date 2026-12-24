@@ -9416,7 +9416,6 @@ export namespace controllers {
         category?: string
         currency?: string
         value?: string
-        sortOrder?: number
     }
 
     export interface AddSellingRequest {
@@ -9681,6 +9680,7 @@ export namespace controllers {
      */
     export interface AttachmentClassifyRequest {
         documentType: string
+        expected?: interfaces.AttachmentCustomsStatus
     }
 
     export interface AttachmentClassifyResponse {
@@ -9726,7 +9726,11 @@ export namespace controllers {
      */
     export interface AttachmentReviewRequest {
         status: interfaces.AttachmentCustomsStatus
+        /**
+         * Why it is declined, at most 1,000 characters (the service says so); more than this never gets that far.
+         */
         note?: string
+        expected?: interfaces.AttachmentCustomsStatus
     }
 
     export interface AttachmentReviewResponse {
@@ -10448,6 +10452,12 @@ export namespace controllers {
          * Also the close and the gate-out of a box with a stuffed house no longer on its sailing (Test Council S5-05).
          */
         overrideReason?: string
+
+        /**
+         * What the page showed the manager when the reason was given: the issues it listed, or the last refusal's sentence.
+         * An issue not among them is refused once more with the full list. Left out: not checked.
+         */
+        issuesSeen?: string[]
     }
 
     export interface ContainerStuffedRequest {
@@ -11986,6 +11996,12 @@ export namespace controllers {
          * refused without it (services/releasePayment), and recorded with it on the record's history.
          */
         paymentOverrideReason?: string
+
+        /**
+         * A manager's reason (at least 3, at most 500 characters) to WH-release a linked record whose shipment could not be
+         * read just before it: refused without it, and recorded with the release on the record's history. Not used when it was read.
+         */
+        shipmentUnreadReason?: string
 
         /**
          * The WH receipt of inbound cargo (expReceipt): the colli counted, the condition and the location (Owl Council 2, W5).
@@ -14437,10 +14453,18 @@ export namespace controllers {
 
     export interface SetIssuedInvoiceNumberRequest {
         issuedInvoiceNumber: string
+        /**
+         * The number the page showed: when it is another one by now, nothing is saved (code aborted). Not stored.
+         */
+        expected?: string
     }
 
     export interface SetIssuedInvoiceNumberResponse {
         issuedInvoiceNumber: string
+        /**
+         * Job numbers of other shipments with the same number (a few of them): a warning only.
+         */
+        numberAlsoOn: string[]
     }
 
     export interface SettingsRequest {
@@ -14917,6 +14941,10 @@ export namespace controllers {
          * so the list is without them (mock council S5-2). Left out otherwise.
          */
         lateChargesNotRead?: boolean
+        /**
+         * The jobs could not be looked for by their customs invoice's number just now (Invoicing did not answer). Left out otherwise.
+         */
+        customsInvoicesNotRead?: boolean
     }
 
     export interface ShipmentManagersAuditRequest {
@@ -17036,6 +17064,11 @@ export namespace controllers {
         category?: string
         currency?: string
         value?: string
+        /**
+         * What the page showed of the fields it sends, "" for an empty value: when one holds something else by now,
+         * nothing is saved (code aborted). Not stored.
+         */
+        expected?: interfaces.CustomsInvoiceLineShown
     }
 
     export interface UpdateMasterJobCostRequest {
@@ -22410,6 +22443,19 @@ export namespace interfaces {
     export interface CustomsInvoicingItem {
         lines: CustomsInvoiceLineItem[]
         issuedInvoiceNumber: string
+        /**
+         * Job numbers of other shipments with the same Issued Invoice Number (a few of them): a warning only
+         */
+        numberAlsoOn: string[]
+    }
+
+    /**
+     * What the page showed of the parts of a customs line it changes; "" for an empty value
+     */
+    export interface CustomsInvoiceLineShown {
+        category?: string
+        currency?: string
+        value?: string
     }
 
     /**
@@ -27227,6 +27273,10 @@ export namespace interfaces {
      */
     export interface OpsCockpitAudit {
         days: number
+        /**
+         * ISO time the line was read: kept for some minutes, it can be older than the cockpit's own `asOf`.
+         */
+        asOf: string
         /**
          * Every key whose part could be read, 0 for none; a key that is missing was not read and is named in `notKnown`.
          */
@@ -32049,6 +32099,11 @@ export namespace interfaces {
          * How many shipments match in all.
          */
         total: number
+
+        /**
+         * The jobs could not be looked for by their customs invoice's number just now (Invoicing did not answer). Left out otherwise.
+         */
+        customsInvoicesNotRead?: boolean
     }
 
     /**
@@ -32820,7 +32875,7 @@ export namespace interfaces {
 
         csRecvPacking: CustomsReceivedOverride
         /**
-         * Business document types present on the shipment (Invoice, Packing list, …).
+         * Business document types present on the shipment (Invoice, Packing list, …); one customs declined is not.
          */
         documentTypes: string[]
 
@@ -36096,6 +36151,11 @@ export namespace interfaces {
          * Open damage / short / over exceptions (the cargo is on hold).
          */
         openExceptions: number
+
+        /**
+         * What customs still asks of a house planned or stuffed in an export box ("not cleared for export (Customs Declared)"); [] when nothing, or it is an import box or has left.
+         */
+        customsIssues: string[]
 
         /**
          * A supervisor override lets the cargo move although exceptions are open (not on hold).

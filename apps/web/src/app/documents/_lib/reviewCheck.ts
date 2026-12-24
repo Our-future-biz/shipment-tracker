@@ -1,13 +1,25 @@
 import type { controllers, interfaces } from "@/lib/api/client";
-import { isValidContainerNumber, normalizeContainerNumber } from "@/lib/container";
+import { isValidContainerNumber } from "@/lib/container";
 import { cleanMrn, mrnProblem } from "@/lib/mrn";
-import { ambiguousDay, closingHour, closingHourUnclear, fieldName, isClosing, toIsoDate, type ExtractedField } from "./extraction";
+import {
+  ambiguousDay,
+  closingHour,
+  closingHourUnclear,
+  conflictsWithFile,
+  DATE_LABELS,
+  fieldName,
+  incompleteContainers,
+  isClosing,
+  parseContainerNumbers,
+  plainFigure,
+  sameAsOnFile,
+  toIsoDate,
+  type ExtractedField,
+} from "./extraction";
 
 // The approved values of a review, checked before anything is created or written: a value the record would
 // refuse, or keep wrongly, is said on the review while it can still be corrected.
 
-/** The labels whose value is stored as a date: a shipment's, a master job's and a booking's. */
-const DATE_LABELS = new Set(["Estimated Departure", "Estimated Arrival", "ETS", "ETA", "Cargo Closing", "VGM Closing", "SI Closing"]);
 const FIGURE_LABELS = new Set(["Total Weight In Tons", "Total Volume In CBM"]);
 /** From here a weight in tons is far more often kilograms typed as tons, so it is asked about. */
 const TONS_TO_CONFIRM = 100;
@@ -24,27 +36,10 @@ export interface CheckedReview {
 /** Whether a field is written: ticked, and with a value (only spaces are none). */
 export const isWritten = (f: Pick<ExtractedField, "approved" | "extractedValue">): boolean => f.approved && !!f.extractedValue.trim();
 
-/**
- * A weight or volume as typed ("8,45", "10.8", "1 250.5") as a plain decimal, or null when it is no clear
- * number: a lone comma before three digits ("1,250") could be either 1.25 or 1250, so it is not guessed.
- */
-export function plainFigure(text: string): string | null {
-  const s = text.replace(/[\s\u00a0\u202f]/g, "");
-  if (/^-?\d+([.]\d+)?$/.test(s)) return s;
-  if (/^-?\d+,\d+$/.test(s) && !/^-?[1-9]\d{0,2},\d{3}$/.test(s)) return s.replace(",", ".");
-  if (/^-?\d{1,3}(,\d{3})+\.\d+$/.test(s)) return s.replace(/,/g, "");
-  return null;
-}
-
-// A part of a container field meant as a container number but misread or mistyped ("MSKU9O55139").
-const looksLikeContainer = (part: string) => /^[A-Z]{3}[A-Z0-9]{7,9}$/.test(part);
-
 function containerProblem(value: string): string | null {
-  const parts = value.split(/[,;/\n]+/).map(normalizeContainerNumber).filter(Boolean);
-  const wrong = parts.filter((p) => !/[A-Z]{4}[0-9]{7}/.test(p) && looksLikeContainer(p));
-  const none = !parts.some((p) => /[A-Z]{4}[0-9]{7}/.test(p));
-  const bad = wrong[0] ?? (none ? parts[0] : undefined);
-  return bad && !isValidContainerNumber(bad) ? `Container Number "${bad}" must be 4 letters followed by 7 digits (e.g. MSKU1234567).` : null;
+  // Every number has to be whole: one that is not would be left out without a word (parseContainerNumbers).
+  const bad = incompleteContainers(value)[0] ?? parseContainerNumbers(value).find((n) => !isValidContainerNumber(n));
+  return bad ? `Container Number "${bad}" must be 4 letters followed by 7 digits (e.g. MSKU1234567).` : null;
 }
 
 // One value as it is written, or why it can't be.
@@ -115,9 +110,10 @@ export function changedSinceReview(
   const next = fields.map((f) => {
     if (!isWritten(f)) return f;
     const existingValue = existingNow(f.column);
-    if (existingValue === f.existingValue) return f;
+    // The value read is there meanwhile (this person's own write, its answer lost): there is nothing to write over.
+    if (existingValue === f.existingValue || sameAsOnFile(f.column, f.extractedValue, existingValue)) return f;
     changed.push(fieldName(f.column));
-    const hasConflict = existingValue !== "" && existingValue !== f.extractedValue.trim();
+    const hasConflict = conflictsWithFile(f.column, f.extractedValue, existingValue);
     return { ...f, existingValue, hasConflict, approved: hasConflict ? false : f.approved };
   });
   return changed.length > 0 ? { fields: next, changed } : null;

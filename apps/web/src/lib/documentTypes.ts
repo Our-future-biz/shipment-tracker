@@ -54,14 +54,16 @@ export const requiredDocumentTypes = (dangerous: boolean): readonly string[] =>
 
 /**
  * Best-effort type guess from a file name, offered to the user as a
- * pre-filled suggestion — never applied silently.
+ * pre-filled suggestion; the side panel adds files with it and says so. A wrong one is put right in the
+ * Documents tab until customs has judged the document.
  */
 export function guessDocumentType(fileName: string): string {
   // A short word stands apart from letters and digits only: "_" parts it too (CMR_88.pdf, MBL_910.pdf: SHP-0891).
   const n = fileName.toLowerCase();
   if (/((^|[^a-z])m?sds([^a-z]|$)|safety.?data.?sheet)/.test(n)) return "MSDS";
   if (/((^|[^a-z])dgd([^a-z]|$)|dangerous.?goods|(^|[^a-z])imo.?decl)/.test(n)) return "Dangerous Goods Declaration";
-  if (/(^|[^a-z])(inv|invoice|faktura)/.test(n)) return "Invoice";
+  // Not every word that starts so: an inventura or investice, and fakturace or fakturační údaje, are no invoice.
+  if (/(^|[^a-z])(inv([^a-z]|$)|invoic|faktur([auy](?![a-zá-ž])|ou))/.test(n)) return "Invoice";
   if (/(packing|balic|pack.?list)/.test(n)) return "Packing list";
   if (/(bill.?of.?lading|(^|[^a-z0-9])bol([^a-z0-9]|$)|(^|[^a-z0-9])hbl([^a-z0-9]|$)|(^|[^a-z0-9])mbl([^a-z0-9]|$)|konosament)/.test(n)) return "Bill of Lading";
   if (/(booking|rezervac)/.test(n)) return "Booking confirmation";

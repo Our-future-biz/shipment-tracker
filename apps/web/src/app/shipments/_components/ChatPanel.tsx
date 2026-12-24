@@ -9,7 +9,10 @@ import { api, apiErrorMessage, apiFileUrl } from "@/lib/api";
 import { useFilePreview, type PreviewSource } from "@/hooks/useFilePreview";
 import { LoadFailed } from "@/components/LoadFailed";
 import { PreviewButton } from "@/components/PreviewButton";
-import { useAuth, useCanDeleteAnyChatMessage } from "@/lib/auth/AuthContext";
+import { useAuth, useCanDeleteAnyChatMessage, useCanManageDocuments } from "@/lib/auth/AuthContext";
+import { ConfirmModal } from "@/components/ConfirmModal";
+import { messageFilesQuestion } from "@/hooks/useDocumentQuestion";
+import { READING_SHIPMENT } from "@/lib/documentQuestions";
 import { useUsers } from "@/hooks/useUsers";
 import { offeredUsers } from "@/lib/people";
 import { useToast } from "@/lib/toast";
@@ -55,6 +58,8 @@ export interface ChatSource {
   list: () => Promise<ChatMessage[]>;
   send: (input: { message: string; files: File[]; mentionedUserIds: string[] }) => Promise<unknown>;
   remove: (id: string) => Promise<unknown>;
+  /** What goes with a message's files when it is deleted, said before; left out where they stay. */
+  filesQuestion?: (files: ChatMessage["attachments"]) => Promise<string>;
   strike: (id: string) => Promise<unknown>;
   markRead: () => Promise<unknown>;
   /** Other lists to refresh: after a message was sent (with files or not), deleted, or the chat read. */
@@ -148,6 +153,8 @@ export const shipmentChatQuery = (shipmentId: string) => ({
 // A shipment's chat: its messages, files kept as ordinary shipment documents.
 export const ChatPanel = ({ shipmentId }: { shipmentId: string }) => {
   const queryClient = useQueryClient();
+  // Only then the server deletes a message's files with it: they are the shipment's documents, customs' approval and all.
+  const filesGo = useCanManageDocuments();
   const source = useMemo<ChatSource>(
     () => ({
       key: shipmentChatQuery(shipmentId).queryKey,
@@ -168,18 +175,22 @@ export const ChatPanel = ({ shipmentId }: { shipmentId: string }) => {
         return api.shipments.commentCreate(shipmentId, { message, attachmentIds, mentionedUserIds });
       },
       remove: (id) => api.shipments.commentDelete(shipmentId, id),
+      filesQuestion: filesGo ? (sent) => messageFilesQuestion(queryClient, shipmentId, sent) : undefined,
       strike: (id) => api.shipments.commentStrike(shipmentId, id),
       markRead: () => api.shipments.commentMarkRead(shipmentId),
       refresh: (what) => {
         // Reading clears both the unread badge and any mention notifications for this shipment.
         if (what === "read") queryClient.invalidateQueries({ queryKey: ["shipment-comments"] });
         if (what === "sent" || what === "sentFiles") queryClient.invalidateQueries({ queryKey: ["shipment-comments", "unread"] });
-        // A message's files are shipment documents too, so the document lists change with it.
-        if (what === "sentFiles" || what === "deleted") queryClient.invalidateQueries({ queryKey: shipmentAttachmentsKey(shipmentId) });
+        // A message's files are shipment documents too, so the document lists change with it, and the shipment's Customs Status.
+        if (what === "sentFiles" || what === "deleted") {
+          queryClient.invalidateQueries({ queryKey: shipmentAttachmentsKey(shipmentId) });
+          queryClient.invalidateQueries({ queryKey: ["shipments"] });
+        }
       },
       emptyText: "No messages yet — write the first update for this shipment.",
     }),
-    [shipmentId, queryClient],
+    [shipmentId, queryClient, filesGo],
   );
   return <ChatThread source={source} />;
 };
@@ -253,13 +264,23 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
       // The message's files go with it.
       source.refresh?.("deleted");
     },
-    onError: (e) => toast.error(e instanceof Error && e.message ? e.message : "Failed to delete message"),
+    onError: (e) => toast.error(`Failed to delete message: ${apiErrorMessage(e)}`),
   });
+
+  // A message whose files go with it, as it is asked about; `text` is null while the shipment is read.
+  const [removing, setRemoving] = useState<{ id: string; text: string | null } | null>(null);
+  const askRemove = async (c: Comment) => {
+    const opened = { id: c.id, text: null };
+    setRemoving(opened);
+    const text = await source.filesQuestion!(c.attachments);
+    // Not when it was closed, or another message asked about, meanwhile.
+    setRemoving((now) => (now === opened ? { id: c.id, text } : now));
+  };
 
   const strikeComment = useMutation({
     mutationFn: (commentId: string) => source.strike(commentId),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: source.key }),
-    onError: (e) => toast.error(e instanceof Error && e.message ? e.message : "Failed to cross out the message"),
+    onError: (e) => toast.error(`Failed to cross out the message: ${apiErrorMessage(e)}`),
   });
 
   const comments = useMemo(() => data ?? [], [data]);
@@ -399,11 +420,13 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
   const LINE_ACTION = "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity text-slate-300 bg-transparent border-none cursor-pointer p-0";
 
   // Within its 2 minutes the writer's Delete takes one click, as in any messenger; the rest can't be
-  // taken back that easily, so they ask first.
+  // taken back that easily, so they ask first. So does one whose files go with it: customs may have approved them.
   const lineActions = (c: Comment, isMe: boolean) => {
     const pullBack = isMe && now - Date.parse(c.createdAt) <= CHAT_PULL_BACK_MS;
+    const filesGo = c.attachments.length > 0 && !!source.filesQuestion;
+    const onDelete = filesGo ? () => void askRemove(c) : pullBack ? () => deleteComment.mutate(c.id) : undefined;
     const deleteIcon = (
-      <button type="button" aria-label="Delete message" title="Delete" onClick={pullBack ? () => deleteComment.mutate(c.id) : undefined} className={`${LINE_ACTION} hover:text-red-600`}>
+      <button type="button" aria-label="Delete message" title="Delete" onClick={onDelete} className={`${LINE_ACTION} hover:text-red-600`}>
         <DeleteOutlined className="text-[11px]" />
       </button>
     );
@@ -416,7 +439,7 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
             </button>
           </Popconfirm>
         )}
-        {pullBack
+        {pullBack || (filesGo && canDeleteAny)
           ? deleteIcon
           : canDeleteAny && (
               <Popconfirm title="Delete this message?" okText="Delete" okButtonProps={{ danger: true }} onConfirm={() => deleteComment.mutate(c.id)}>
@@ -488,6 +511,16 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
   return (
     <div className="flex flex-col h-full bg-white">
       {filePreview.modal}
+      <ConfirmModal
+        open={!!removing}
+        danger
+        title="Delete this message?"
+        description={removing?.text ?? READING_SHIPMENT}
+        confirmLabel="Delete"
+        loading={!!removing && (removing.text === null || deleteComment.isPending)}
+        onClose={() => setRemoving(null)}
+        onConfirm={() => removing && deleteComment.mutate(removing.id, { onSettled: () => setRemoving(null) })}
+      />
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-1.5">
         {isLoading && <p className={`${HINT} text-center py-4`}>Loading…</p>}
         {!isLoading && comments.length === 0 && (

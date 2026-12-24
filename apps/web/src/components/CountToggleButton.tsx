@@ -22,7 +22,7 @@ export function CountToggleButton({ label, count, active, onToggle, title }: Cou
       onClick={onToggle}
       aria-pressed={active}
       title={title}
-      className={`flex items-center gap-2 shrink-0 h-8 pl-3 pr-1 rounded-lg border text-[13px] font-bold uppercase tracking-wide cursor-pointer transition-colors ${
+      className={`flex items-center gap-2 shrink-0 max-w-full min-h-8 text-left pl-3 pr-1 rounded-lg border text-[13px] font-bold uppercase tracking-wide cursor-pointer transition-colors ${
         active ? "border-red-600 bg-red-50 text-red-700" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900"
       }`}
     >

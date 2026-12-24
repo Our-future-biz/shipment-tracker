@@ -65,6 +65,8 @@ export function ContainerDetail({ id }: { id: string }) {
   const c = api.container;
   const [form, setForm] = useState<ContainerFormMode | null>(null);
   const [stamping, setStamping] = useState<ContainerStampKind | null>(null);
+  // Why the server refused the close or the gate-out: shown in its dialog, with the manager's reason field.
+  const [refused, setRefused] = useState("");
   const [voiding, setVoiding] = useState<ContainerStampKind | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -93,7 +95,7 @@ export function ContainerDetail({ id }: { id: string }) {
   const lastDone = [...steps].reverse().find((s) => s.at);
   const by = (k: ContainerStampKind) => [...c.events].reverse().find((e) => e.kind === k)?.by ?? "";
 
-  const doStamp = async (k: ContainerStampKind, extra: { seal?: string; plate?: string; overrideReason?: string } = {}) => {
+  const doStamp = async (k: ContainerStampKind, extra: { seal?: string; plate?: string; overrideReason?: string; issuesSeen?: string[] } = {}) => {
     try {
       const res = await api.stamp.mutateAsync({ kind: k, ...extra });
       if (res.outcome === "done") toast.success(`${CONTAINER_STAMP_LABEL[k]} stamped — logged on the container${k === "gateOut" && kind === "export" ? " and its houses" : ""}`);
@@ -101,8 +103,11 @@ export function ContainerDetail({ id }: { id: string }) {
       // The seal could not go back to the Master Job at the close: the server's sentence says why and what to do; it is offered again in the header.
       if (res.outcome === "done" && res.notice) toast.warning(sealNoticeWords(res.notice, false));
       setStamping(null);
+      setRefused("");
     } catch (e) {
-      toast.error(errorMessage(e, `Failed to stamp ${CONTAINER_STAMP_LABEL[k]}`));
+      const said = errorMessage(e, `Failed to stamp ${CONTAINER_STAMP_LABEL[k]}`);
+      setRefused(said);
+      toast.error(said);
     }
   };
 
@@ -267,7 +272,8 @@ export function ContainerDetail({ id }: { id: string }) {
       {stamping === "gateIn" || stamping === "strippingStart" ? (
         <ConfirmModal
           open
-          onClose={() => setStamping(null)}
+          // A failed stamp's refusal is this dialog's: it is not shown in the next one.
+          onClose={() => { setStamping(null); setRefused(""); }}
           onConfirm={() => doStamp(stamping)}
           title={CONTAINER_STAMP_LABEL[stamping]}
           description={`Stamp the ${CONTAINER_STAMP_LABEL[stamping].toLowerCase()} on ${c.number}? The stamp is logged with the time and who; only a manager can void it. ${containerStampWrites(c, stamping)}`}
@@ -276,7 +282,7 @@ export function ContainerDetail({ id }: { id: string }) {
         />
       ) : null}
       {(stamping === "close" || stamping === "gateOut") && (
-        <SealPlateModal c={c} kind={stamping} manager={manager} saving={api.stamp.isPending} onClose={() => setStamping(null)} onSubmit={(v) => doStamp(stamping, v)} />
+        <SealPlateModal c={c} kind={stamping} manager={manager} saving={api.stamp.isPending} refused={refused} onClose={() => { setStamping(null); setRefused(""); }} onSubmit={(v) => doStamp(stamping, v)} />
       )}
 
       <ReasonModal

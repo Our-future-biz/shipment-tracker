@@ -68,5 +68,9 @@ export const customsProcedureLocked = (
   canChangeOffice: boolean,
 ): boolean => namesCustomsOffice(procedure) && !!(office ?? "").trim() && !canChangeOffice;
 
+/** Whether this change of the Customs Procedure clears the chosen Customs Office (the server's customsOfficeForProcedure): asked first. */
+export const dropsCustomsOffice = (fieldKey: string, next: string, shipment: { customsProcedure?: string | null; customsOffice?: string | null }): boolean =>
+  fieldKey === "customsProcedure" && namesCustomsOffice(shipment.customsProcedure) && !!(shipment.customsOffice ?? "").trim() && !namesCustomsOffice(next);
+
 /** What a fixed Customs Procedure says when the pointer rests on it. */
 export const CUSTOMS_PROCEDURE_LOCKED_HINT = "Only a manager can change the procedure once the Customs Office is chosen";

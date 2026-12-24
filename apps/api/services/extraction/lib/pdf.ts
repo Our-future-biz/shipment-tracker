@@ -57,6 +57,20 @@ export async function needsPassword(fileBase64: string): Promise<boolean> {
   }
 }
 
+/**
+ * Why no reading can help a PDF, or null when one may: it opens only with a password, or not at all. The quick
+ * reader is asked first and mends most faults; only what it can't open is tried with the other one.
+ */
+export async function unreadablePdf(fileBase64: string): Promise<"locked" | "damaged" | null> {
+  try {
+    await loadParser(Buffer.from(fileBase64, "base64"));
+    return null;
+  } catch (err) {
+    if (err instanceof PasswordException) return "locked";
+    return (await opensAsPdf(fileBase64)) ? null : "damaged";
+  }
+}
+
 async function loadParser(buffer: Buffer): Promise<PDFParse> {
   const parser = new PDFParse({ data: new Uint8Array(buffer) });
   // pdf-parse v2 types mark load() as private but it's the public API

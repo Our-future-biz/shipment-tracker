@@ -7,6 +7,7 @@ import { useCanManageDocuments } from "@/lib/auth/AuthContext";
 import { useDocumentChangeRequests } from "@/hooks/useDocumentChangeRequests";
 import { ChangeAfterApprovalModal, ChangeRequestNote } from "./ChangeAfterApprovalModal";
 import {
+  EditOutlined,
   InboxOutlined,
   FileTextOutlined,
   SearchOutlined,
@@ -17,7 +18,10 @@ import { api, apiErrorMessage, apiFileUrl } from "@/lib/api";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { PreviewButton } from "@/components/PreviewButton";
 import { isDangerousShipment } from "@/lib/cargo";
-import { fileToBase64 } from "@/lib/files";
+import { READING_SHIPMENT, deleteDocumentQuestion } from "@/lib/documentQuestions";
+import { useDocumentQuestion } from "@/hooks/useDocumentQuestion";
+import { useShipment } from "@/hooks/useShipment";
+import { fileToBase64, tooLargeToSend } from "@/lib/files";
 import { formatFileSize, docPlural, ExtBadge, CustomsPill } from "./docsShared";
 import { RequiredMilestones } from "./RequiredMilestones";
 import type { ShipmentItem } from "@/hooks/useShipments";
@@ -45,6 +49,7 @@ import {
   CARD_ICON,
   CARD_TITLE,
   EMPTY,
+  ICON_BTN_GHOST,
   INPUT,
   LINK,
   TD,
@@ -97,6 +102,8 @@ const clearedWhenDone = (list: PendingFile[]) => (list.every((p) => p.status ===
 interface ClassifyInput {
   id: string;
   documentType: string;
+  /** Customs' verdict the row showed: one given meanwhile is not taken away unseen. */
+  expected: AttachmentFile["customsStatus"];
 }
 const CLASSIFY = ["attachment-classify"];
 
@@ -141,7 +148,9 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
   };
 
   // The file is removed from storage too, so Delete asks first.
-  const [confirmDelete, setConfirmDelete] = useState<AttachmentFile | null>(null);
+  // The shipment is read again as the tab opens, as its documents are: its Customs Status follows them.
+  useShipment(shipment.id);
+  const { asked: confirmDelete, ask: askDelete, close: closeDelete, reading: deleteReading } = useDocumentQuestion(shipment.id);
   const deleteAttachment = useMutation({
     mutationFn: (attachmentId: string) => api.shipments.attachmentDelete(shipment.id, attachmentId),
     onError: (e) => toast.error(apiErrorMessage(e)),
@@ -159,6 +168,12 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
     setPending((list) => list.map((x) => (ids.has(x.id) ? { ...x, status: "saving" } : x)));
     const failed: string[] = [];
     for (const p of lines) {
+      const tooLarge = tooLargeToSend(p.file);
+      if (tooLarge) {
+        failed.push(`${p.name}: ${tooLarge}`);
+        setStatus(p.id, "waiting");
+        continue;
+      }
       try {
         const contentBase64 = await fileToBase64(p.file);
         await api.shipments.attachmentCreate(shipment.id, {
@@ -173,7 +188,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
         // Surface the real reason (size limit, network, server) instead of a
         // generic failure — a silent no-op is impossible to diagnose.
         console.error("Attachment upload failed", p.name, err);
-        failed.push(`${p.name}: ${err instanceof Error ? err.message : "unknown error"}`);
+        failed.push(`${p.name}: ${apiErrorMessage(err)}`);
         // Back to waiting, so the user can retry without re-picking.
         setStatus(p.id, "waiting");
       }
@@ -190,13 +205,18 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
   };
 
   // Assign a business document type. Separate from upload so a file can be
-  // re-classified later without re-uploading it.
+  // re-classified later without re-uploading it, while customs has not judged it.
+  const [retyping, setRetyping] = useState<string | null>(null);
   const classify = useMutation({
     mutationKey: CLASSIFY,
-    mutationFn: ({ id, documentType }: ClassifyInput) =>
-      api.shipments.attachmentClassify(shipment.id, id, { documentType }),
+    mutationFn: ({ id, documentType, expected }: ClassifyInput) =>
+      api.shipments.attachmentClassify(shipment.id, id, { documentType, expected }),
     onSuccess: refreshDocuments,
-    onError: () => toast.error("Could not save the document type"),
+    // Refused as customs judged it meanwhile, say: the row then shows that, and no pencil.
+    onError: (e) => {
+      toast.error(`Could not save the document type: ${apiErrorMessage(e)}`);
+      return refreshDocuments();
+    },
   });
   // Every type still being saved, not only the one picked last: two files may be typed one right after the other.
   const classifying = useMutationState({
@@ -255,12 +275,14 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
         open={!!confirmDelete}
         danger
         title="Delete document?"
-        description={confirmDelete ? `"${confirmDelete.fileName}" will be deleted, the file with it. It cannot be brought back.` : ""}
+        description={confirmDelete?.around ? deleteDocumentQuestion(confirmDelete.document, confirmDelete.around) : confirmDelete ? READING_SHIPMENT : ""}
         confirmLabel="Delete"
-        onClose={() => setConfirmDelete(null)}
+        loading={deleteReading}
+        onClose={closeDelete}
         onConfirm={() => {
-          if (confirmDelete) deleteAttachment.mutate(confirmDelete.id);
-          setConfirmDelete(null);
+          if (!confirmDelete?.around) return;
+          deleteAttachment.mutate(confirmDelete.document.id);
+          closeDelete();
         }}
       />
       {/* Add documents, with no title bar (Browse says it): Browse, the drop strip (a click on it
@@ -455,11 +477,12 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
           )}
           {/* relative: the box holds the sr-only heads of its table, which otherwise widen the page on a narrow screen. */}
           <div className="relative overflow-x-auto">
-            <table className="w-full table-fixed border-separate border-spacing-0 min-w-[720px]">
+            <table className="w-full table-fixed border-separate border-spacing-0 min-w-[860px]">
               <thead>
                 <tr>
-                  <th scope="col" className={`${TH} w-[34%]`}>File</th>
-                  <th scope="col" className={TH}>Document type</th>
+                  {/* The file takes what the others leave (222px at least): the type stays readable, and its list usable, at any width. */}
+                  <th scope="col" className={TH}>File</th>
+                  <th scope="col" className={`${TH} w-[196px]`}>Document type</th>
                   <th scope="col" className={`${TH} w-[136px]`}>Customs</th>
                   <th scope="col" className={`${TH} w-[150px]`}>Uploaded by</th>
                   <th scope="col" className={`${TH} w-[92px]`}>Date</th>
@@ -515,13 +538,46 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
                             </div>
                           </td>
                           <td className={TD}>
-                            {/* The type is chosen before a file is added and is fixed from then on; a wrong
-                                one is put right by deleting the file and adding it again. Only a file with
-                                no type or an old, unknown one still gets the picker, so it can be filed.
+                            {/* The type is chosen (or guessed) as a file is added; a wrong one is put right with
+                                the pencil until customs has judged the document - its verdict is on that type.
+                                A file with no type or an old, unknown one has the picker open, so it can be filed.
                                 The Select follows the saved value, so a failed save snaps back. */}
-                            {isKnownDocumentType(file.documentType) ? (
-                              <span className="block truncate whitespace-nowrap text-[13px] text-slate-700" title={documentTypeLabel(file.documentType)}>
-                                {documentTypeLabel(file.documentType)}
+                            {isKnownDocumentType(file.documentType) && retyping === file.id && !file.customsStatus ? (
+                              <Select<string>
+                                size="small"
+                                autoFocus
+                                defaultOpen
+                                aria-label={`Document type of ${file.fileName}`}
+                                value={file.documentType}
+                                options={DOCUMENT_TYPES.map((t) => ({ value: t, label: documentTypeLabel(t) }))}
+                                onChange={(v) => {
+                                  classify.mutate({ id: file.id, documentType: v, expected: file.customsStatus });
+                                  setRetyping(null);
+                                }}
+                                onBlur={() => setRetyping(null)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Escape") setRetyping(null);
+                                }}
+                                className="w-full max-w-[180px]"
+                              />
+                            ) : isKnownDocumentType(file.documentType) ? (
+                              <span className="flex items-center gap-1 min-w-0">
+                                <span className="min-w-0 truncate whitespace-nowrap text-[13px] text-slate-700" title={documentTypeLabel(typeBeingSaved(file.id) ?? file.documentType)}>
+                                  {documentTypeLabel(typeBeingSaved(file.id) ?? file.documentType)}
+                                </span>
+                                {!file.customsStatus && (
+                                  <Tooltip title="Change the type">
+                                    <button
+                                      type="button"
+                                      aria-label={`Change the type of ${file.fileName}`}
+                                      disabled={typeBeingSaved(file.id) !== null}
+                                      onClick={() => setRetyping(file.id)}
+                                      className={ICON_BTN_GHOST}
+                                    >
+                                      <EditOutlined aria-hidden />
+                                    </button>
+                                  </Tooltip>
+                                )}
                               </span>
                             ) : (
                               // No value: the stored type is unknown, so it shows as the placeholder until one is picked.
@@ -532,7 +588,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
                                 value={typeBeingSaved(file.id)}
                                 placeholder={file.documentType || "Select type"}
                                 options={DOCUMENT_TYPES.map((t) => ({ value: t, label: documentTypeLabel(t) }))}
-                                onChange={(v) => classify.mutate({ id: file.id, documentType: v })}
+                                onChange={(v) => classify.mutate({ id: file.id, documentType: v, expected: file.customsStatus })}
                                 disabled={typeBeingSaved(file.id) !== null}
                                 loading={typeBeingSaved(file.id) !== null}
                                 className="w-full max-w-[180px]"
@@ -582,7 +638,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
                               <RowActionsMenu
                                 label={`Actions for ${file.fileName}`}
                                 onDownload={() => void filePreview.download(previewSource(file))}
-                                onDelete={canManageDocuments ? () => setConfirmDelete(file) : undefined}
+                                onDelete={canManageDocuments ? () => void askDelete(file) : undefined}
                               />
                             </div>
                           </td>

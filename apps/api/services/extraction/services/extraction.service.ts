@@ -2,8 +2,9 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { askAi, MODEL, replyText } from "../lib/anthropic";
-import { fileProblem, isPicture, pdfProblem } from "../lib/fileProblem";
-import { needsPassword, opensAsPdf, extractTextFromPdf, isImageType, isPdfType, detectMediaType } from "../lib/pdf";
+import { pdfProblem } from "../lib/fileProblem";
+import { needsPassword, opensAsPdf, extractTextFromPdf, isImageType } from "../lib/pdf";
+import { asSentence, LOCKED_PDF, readableMediaType } from "../lib/readableFile";
 import { textReadingUsable } from "../lib/fields";
 import { filterExtracted, parseFirstObjectFromResponse, parseJsonFromResponse, parseJsonObjectFromResponse, SHIPMENT_DOCUMENT_FIELDS, BOOKING_FIELDS, INVOICE_FIELDS, INVOICE_HEADER_FIELDS, QUOTE_FIELDS, CUSTOMS_FIELDS, TRACKING_FIELDS } from "../lib/fields";
 import { SHIPMENT_PROMPT, BOOKING_PROMPT, INVOICE_PROMPT, INVOICE_HEADER_PROMPT, QUOTE_PROMPT, CUSTOMS_PROMPT, TRACKING_PROMPT } from "../lib/prompts";
@@ -123,13 +124,10 @@ async function readWithin(
   return { extracted: again.extracted, shortened: true };
 }
 
-const asSentence = (reason: string): string => reason.charAt(0).toUpperCase() + reason.slice(1);
-
 /** A reading of a document, saying whether it was read again the shorter way (see readWithin). */
 async function readDocument(
   fileBase64: string,
   fileName: string,
-  mediaType: string,
   systemPrompt: string,
   validFields: string[],
   userPrompt: string,
@@ -139,14 +137,8 @@ async function readDocument(
   shorter?: ShorterReading,
 ): Promise<ExtractionResult & { shortened: boolean }> {
   const reading = { systemPrompt, validFields, maxTokens };
-  // A picture named otherwise, or a broken one, is said for what it is: the AI would only refuse it.
-  if (isImageType(mediaType)) {
-    const file = fileProblem(fileBase64, mediaType);
-    if ("reason" in file) throw APIError.invalidArgument(asSentence(file.reason));
-    mediaType = file.mediaType;
-  } else if (isPdfType(mediaType) && isPicture(fileBase64)) {
-    throw APIError.invalidArgument(asSentence(pdfProblem(fileBase64)));
-  }
+  // A picture named otherwise, a broken one or another type is said for what it is: the AI would only refuse it.
+  const mediaType = readableMediaType(fileBase64, fileName);
   const viaVision = (prompt: string, fields: string[], tokens: number) => extractViaVision(fileBase64, mediaType, prompt, fields, userPrompt, tokens);
 
   // Image files → go straight to vision
@@ -156,35 +148,30 @@ async function readDocument(
   }
 
   // PDF → try text extraction first
-  if (isPdfType(mediaType)) {
-    const buffer = Buffer.from(fileBase64, "base64");
-    const pdfText = await extractTextFromPdf(buffer);
+  const buffer = Buffer.from(fileBase64, "base64");
+  const pdfText = await extractTextFromPdf(buffer);
 
-    if (pdfText.length >= 20) {
-      const viaText = (prompt: string, fields: string[], tokens: number) => extractViaText(pdfText, prompt, fields, userPrompt, tokens);
-      const { extracted, shortened } = await readWithin(viaText, reading, shorter);
-      // A scan may carry only a stamp as text (a recipient's "REF NO."): the document itself is the image.
-      if (textReadingUsable(extracted, requiredFields)) {
-        return { extracted, fieldCount: Object.keys(extracted).length, method: "text", fileName, shortened, ...(pdfText.length > MAX_DOCUMENT_TEXT ? { textCut: true } : {}) };
-      }
+  if (pdfText.length >= 20) {
+    const viaText = (prompt: string, fields: string[], tokens: number) => extractViaText(pdfText, prompt, fields, userPrompt, tokens);
+    const { extracted, shortened } = await readWithin(viaText, reading, shorter);
+    // A scan may carry only a stamp as text (a recipient's "REF NO."): the document itself is the image.
+    if (textReadingUsable(extracted, requiredFields)) {
+      return { extracted, fieldCount: Object.keys(extracted).length, method: "text", fileName, shortened, ...(pdfText.length > MAX_DOCUMENT_TEXT ? { textCut: true } : {}) };
     }
-
-    // Fallback: send PDF as image to vision (Claude can read PDFs directly)
-    const { extracted, shortened } = await readWithin(viaVision, reading, shorter).catch(async (err: unknown) => {
-      // The AI refuses a damaged or a locked PDF as it does when it is busy: which of them it is, is told apart here.
-      if (!(await opensAsPdf(fileBase64))) throw APIError.invalidArgument(asSentence(pdfProblem(fileBase64)));
-      throw (await needsPassword(fileBase64)) ? APIError.invalidArgument("The PDF is locked with a password: save it without one and read it again") : err;
-    });
-    return { extracted, fieldCount: Object.keys(extracted).length, method: "vision", fileName, shortened };
   }
 
-  return { extracted: {}, fieldCount: 0, method: "text", fileName, shortened: false };
+  // Fallback: send PDF as image to vision (Claude can read PDFs directly)
+  const { extracted, shortened } = await readWithin(viaVision, reading, shorter).catch(async (err: unknown) => {
+    // The AI refuses a damaged or a locked PDF as it does when it is busy: which of them it is, is told apart here.
+    if (!(await opensAsPdf(fileBase64))) throw APIError.invalidArgument(asSentence(pdfProblem(fileBase64)));
+    throw (await needsPassword(fileBase64)) ? APIError.invalidArgument(LOCKED_PDF) : err;
+  });
+  return { extracted, fieldCount: Object.keys(extracted).length, method: "vision", fileName, shortened };
 }
 
 export async function extractFromDocument(
   fileBase64: string,
   fileName: string,
-  mediaType: string,
   systemPrompt: string,
   validFields: string[],
   userPrompt: string,
@@ -192,7 +179,7 @@ export async function extractFromDocument(
   /** Fields a reading of the PDF's text layer must find to be kept; without them the page is read as an image. */
   requiredFields: string[] = [],
 ): Promise<ExtractionResult> {
-  const read = await readDocument(fileBase64, fileName, mediaType, systemPrompt, validFields, userPrompt, maxTokens, requiredFields);
+  const read = await readDocument(fileBase64, fileName, systemPrompt, validFields, userPrompt, maxTokens, requiredFields);
   const { shortened: _shortened, ...result } = read;
   return result;
 }
@@ -253,8 +240,7 @@ async function asQuoteFields(done: ExtractionResult): Promise<ExtractionResult> 
 }
 
 export async function extractShipmentFromFile(fileBase64: string, fileName: string): Promise<ExtractionResult> {
-  const mediaType = detectMediaType(fileName);
-  return asShipment(await extractFromDocument(fileBase64, fileName, mediaType, SHIPMENT_PROMPT, SHIPMENT_DOCUMENT_FIELDS, "Extract all shipping data from this document."));
+  return asShipment(await extractFromDocument(fileBase64, fileName, SHIPMENT_PROMPT, SHIPMENT_DOCUMENT_FIELDS, "Extract all shipping data from this document."));
 }
 
 // Room for an invoice's charge rows. One that lists more than fit is read again for its header
@@ -272,41 +258,32 @@ function asInvoice({ shortened, ...result }: ExtractionResult & { shortened: boo
 }
 
 export async function extractInvoiceFromFile(fileBase64: string, fileName: string): Promise<ExtractionResult> {
-  const mediaType = detectMediaType(fileName);
   return asInvoice(
-    await readDocument(fileBase64, fileName, mediaType, INVOICE_PROMPT, INVOICE_FIELDS, "Extract invoice/cost data from this document.", INVOICE_MAX_TOKENS, ["total_amount"], INVOICE_HEADER_READING),
+    await readDocument(fileBase64, fileName, INVOICE_PROMPT, INVOICE_FIELDS, "Extract invoice/cost data from this document.", INVOICE_MAX_TOKENS, ["total_amount"], INVOICE_HEADER_READING),
   );
 }
 
 export async function extractQuoteFromFile(fileBase64: string, fileName: string): Promise<ExtractionResult> {
-  const mediaType = detectMediaType(fileName);
-  // A type the reader cannot open is refused by name, not answered as a document with nothing in it.
-  if (!isImageType(mediaType) && !isPdfType(mediaType)) {
-    throw APIError.invalidArgument("This file type cannot be read - only PDF, JPG and PNG files can. Save the email as PDF or paste its text.");
-  }
   return asQuoteFields(
-    await extractFromDocument(fileBase64, fileName, mediaType, QUOTE_PROMPT, QUOTE_FIELDS, "Extract the customer's request from this document."),
+    await extractFromDocument(fileBase64, fileName, QUOTE_PROMPT, QUOTE_FIELDS, "Extract the customer's request from this document."),
   );
 }
 
 export async function extractBookingFromFile(fileBase64: string, fileName: string): Promise<ExtractionResult> {
-  const mediaType = detectMediaType(fileName);
   return cleaned(
     await withCanonicalPlaces(
-      extractFromDocument(fileBase64, fileName, mediaType, BOOKING_PROMPT, BOOKING_FIELDS, "Extract the booking details from this booking confirmation."),
+      extractFromDocument(fileBase64, fileName, BOOKING_PROMPT, BOOKING_FIELDS, "Extract the booking details from this booking confirmation."),
     ),
   );
 }
 
 export async function extractTrackingFromFile(fileBase64: string, fileName: string): Promise<ExtractionResult> {
-  const mediaType = detectMediaType(fileName);
-  return asNotice(await extractFromDocument(fileBase64, fileName, mediaType, TRACKING_PROMPT, TRACKING_FIELDS, "Extract what this notice says about the cargo."));
+  return asNotice(await extractFromDocument(fileBase64, fileName, TRACKING_PROMPT, TRACKING_FIELDS, "Extract what this notice says about the cargo."));
 }
 
 export async function extractCustomsFromFile(fileBase64: string, fileName: string): Promise<ExtractionResult> {
-  const mediaType = detectMediaType(fileName);
   // The default room: a scan read as an image takes more of it than the few fields suggest.
-  return cleaned(await extractFromDocument(fileBase64, fileName, mediaType, CUSTOMS_PROMPT, CUSTOMS_FIELDS, "Extract the MRN number and shipment data from this customs document."));
+  return cleaned(await extractFromDocument(fileBase64, fileName, CUSTOMS_PROMPT, CUSTOMS_FIELDS, "Extract the MRN number and shipment data from this customs document."));
 }
 
 // A customer's e-mail, with its signature and the mail it answers, is longer than a line of shipping data.

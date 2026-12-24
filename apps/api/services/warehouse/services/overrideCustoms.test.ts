@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  ARRIVAL_MRN_REUSED,
+  arrivalMrnReused,
   CLEARED_NEEDS_MRN,
   cleanMrn,
   clearedNeedsMrn,
@@ -18,6 +20,7 @@ import {
   mrnFormatRefusal,
   mrnRecorded,
   releaseGatesFor,
+  reusedMrnRefusal,
   transitPassesCustoms,
   validMrn,
 } from "./overrideCustoms";
@@ -241,5 +244,44 @@ describe("a whitespace-only MRN is no MRN (review of mock council C1)", () => {
       const ch = String.fromCharCode(c);
       expect(MRN_BLANKS.includes(ch), `U+${c.toString(16)}`).toBe(ch.trim() === "");
     }
+  });
+});
+
+// Mock test CU30-2017 / 2174: the arrival MRN typed again as the departure MRN passed the T1's Customs line.
+describe("the number a T1 arrived under is no onward document", () => {
+  const same = { ...t1, mrn: MRN };
+
+  it("does not pass the Customs line, however the arrival MRN is written, cleared or not", () => {
+    expect(arrivalMrnReused(same)).toBe(true);
+    expect(arrivalMrnReused({ ...same, mrn: " 26cz 5100 0012 3456 78 " })).toBe(true);
+    expect(transitPassesCustoms(same)).toBe(false);
+    expect(releaseGatesFor(same, gates)[1]).toEqual({ g: "Customs", s: "Pending", note: ARRIVAL_MRN_REUSED });
+    const cleared = gates.map((g) => (g.g === "Customs" ? { ...g, s: "OK" as const } : g));
+    expect(clearedNeedsMrn(same)).toBe(true);
+    expect(releaseGatesFor(same, cleared)[1]).toEqual({ g: "Customs", s: "Pending", note: ARRIVAL_MRN_REUSED });
+  });
+
+  it("says nothing of two different numbers, an empty one, or another procedure", () => {
+    expect(arrivalMrnReused(t1)).toBe(false);
+    expect(arrivalMrnReused({ ...t1, mrn: "", departureMrn: "" })).toBe(false);
+    expect(arrivalMrnReused({ ...same, customsMode: "SCP" })).toBe(false);
+    expect(arrivalMrnReused({ ...same, customsMode: "T2L" })).toBe(false);
+    // Copied from the shipment, not typed: it passes no T1 line anyway.
+    expect(arrivalMrnReused({ ...same, departureMrnBy: "Shipments" })).toBe(false);
+    // An export record's one MRN is its export MRN, not a number it arrived under.
+    expect(arrivalMrnReused({ ...same, visit: "příjem" })).toBe(false);
+  });
+
+  it("refuses the save from either field or the procedure, and lets an older record change its other fields", () => {
+    const none = { visit: "výdej", customsMode: "T1", mrn: MRN, departureMrn: "" };
+    const other = "26CZ51000099999999";
+    expect(reusedMrnRefusal(none, { ...none, departureMrn: ` ${MRN.toLowerCase()} ` })).toBe(ARRIVAL_MRN_REUSED);
+    expect(reusedMrnRefusal({ ...none, mrn: other, departureMrn: MRN }, { ...none, departureMrn: MRN })).toBe(ARRIVAL_MRN_REUSED);
+    expect(reusedMrnRefusal({ ...none, customsMode: "SCP", departureMrn: MRN }, { ...none, departureMrn: MRN })).toBe(ARRIVAL_MRN_REUSED);
+    expect(reusedMrnRefusal({ ...none, departureMrn: MRN }, { ...none, departureMrn: MRN })).toBeNull();
+    expect(reusedMrnRefusal({ ...none, departureMrn: MRN }, { ...none, departureMrn: other })).toBeNull();
+    const inbound = { ...none, visit: "příjem", departureMrn: MRN };
+    expect(reusedMrnRefusal(none, inbound)).toBeNull();
+    expect(reusedMrnRefusal(inbound, { ...none, departureMrn: MRN })).toBe(ARRIVAL_MRN_REUSED);
   });
 });

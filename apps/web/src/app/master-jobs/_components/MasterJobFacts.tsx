@@ -29,8 +29,8 @@ function Fact({ label, className = "", children }: FactProps) {
 
 const dash = <span className={EMPTY}>—</span>;
 
-/** A plain value that fades out instead of widening its column. */
-const text = (v: string | null | undefined) => (v ? <span className="truncate" title={v}>{v}</span> : dash);
+/** A plain value that is cut instead of widening its column; below xl, where the columns are narrow, it wraps, as in ShipmentFacts. */
+const text = (v: string | null | undefined) => (v ? <span className="truncate max-xl:whitespace-normal max-xl:break-words" title={v}>{v}</span> : dash);
 
 interface MasterJobFactsProps {
   masterJob: MasterJobItem;

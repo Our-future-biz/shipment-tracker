@@ -314,7 +314,7 @@ export interface ShipmentItem extends ShipmentStep6Fields {
   /** Manual override of the Customs "received" ticks. */
   csRecvInvoice: CustomsReceivedOverride;
   csRecvPacking: CustomsReceivedOverride;
-  /** Business document types present on the shipment (Invoice, Packing list, …). */
+  /** Business document types present on the shipment (Invoice, Packing list, …); one customs declined is not. */
   documentTypes: string[];
   equipmentDelivery: string;
   releaseReference: string;
@@ -1534,6 +1534,8 @@ export interface OpsCockpitAuditItem {
 /** The audit line: the company's last `days` days, whatever mode, direction or person the page is narrowed to. */
 export interface OpsCockpitAudit {
   days: number;
+  /** ISO time the line was read: kept for some minutes, it can be older than the cockpit's own `asOf`. */
+  asOf: string;
   /** Every key whose part could be read, 0 for none; a key that is missing was not read and is named in `notKnown`. */
   items: OpsCockpitAuditItem[];
 }
@@ -1806,6 +1808,8 @@ export interface SearchShipmentsResponse {
   items: SearchShipmentItem[];
   /** How many shipments match in all. */
   total: number;
+  /** The jobs could not be looked for by their customs invoice's number just now (Invoicing did not answer). Left out otherwise. */
+  customsInvoicesNotRead?: boolean;
 }
 
 /** GET /search/master-jobs: the typed text and how many rows to give. */

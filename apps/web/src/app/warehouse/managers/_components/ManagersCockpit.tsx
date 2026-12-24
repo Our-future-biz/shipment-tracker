@@ -73,7 +73,7 @@ const refColumn = {
       <Link href={rowHref(r)} className={`${REF} font-bold ${LINK}`}>
         {r.ref}
       </Link>
-      {r.sub && <div className={`tabular-nums ${HINT} truncate`}>{r.sub}</div>}
+      {r.sub && <div className={`tabular-nums ${HINT} whitespace-normal break-words`}>{r.sub}</div>}
     </div>
   ),
 };

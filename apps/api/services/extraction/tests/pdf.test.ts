@@ -5,7 +5,7 @@ import { PDFDocument, PDFHexString, StandardFonts } from "pdf-lib";
 // the other extraction tests do.
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
 
-import { extractTextFromPdf, mergePagesToPdf, needsPassword, opensAsPdf, ProtectedPdfError, splitPdfToPages, TooManyPagesError } from "../lib/pdf";
+import { extractTextFromPdf, mergePagesToPdf, needsPassword, opensAsPdf, ProtectedPdfError, splitPdfToPages, TooManyPagesError, unreadablePdf } from "../lib/pdf";
 
 // A PDF of `count` pages, each page `width` points wide so the pages can be told apart.
 async function pdf(widths: number[]): Promise<string> {
@@ -38,9 +38,22 @@ describe("a PDF locked with a password", () => {
     const file = await locked();
     expect(await opensAsPdf(file)).toBe(true);
     expect(await needsPassword(file)).toBe(true);
+    expect(await unreadablePdf(file)).toBe("locked");
+    expect(await unreadablePdf(Buffer.from("%PDF-1.4 broken").toString("base64"))).toBe("damaged");
     await expect(splitPdfToPages(file)).rejects.toThrow(ProtectedPdfError);
     expect(await needsPassword(await pdf([100]))).toBe(false);
     expect(await needsPassword(Buffer.from("%PDF-1.4 broken").toString("base64"))).toBe(false);
+  });
+});
+
+describe("a PDF that is merely unusual", () => {
+  it("passes: bytes before its header, its end cut off, a broken table of its parts", async () => {
+    const whole = Buffer.from(await pdf([100, 200]), "base64");
+    const doc = await PDFDocument.load(whole);
+    const plain = Buffer.from(await doc.save({ useObjectStreams: false }));
+    const text = plain.toString("latin1");
+    const files = [whole, Buffer.concat([Buffer.from("X-Mail: scan\r\n\r\n"), plain]), plain.subarray(0, text.lastIndexOf("startxref")), Buffer.from(text.replace(/startxref\n\d+/, "startxref\n9"), "latin1")];
+    for (const file of files) expect(await unreadablePdf(file.toString("base64"))).toBeNull();
   });
 });
 

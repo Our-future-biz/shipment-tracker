@@ -25,6 +25,7 @@ import { DEFAULT_CHECKLIST, defaultReleaseGates, gateMovementService, isDomestic
 import { PICKUP_PIN_GATE } from "./pickupPin";
 import { customsModeOf } from "./shipmentProcedure";
 import { EXCEPTION_GATE } from "./osd";
+import { CANCELLED_GATE } from "./cancelledJob";
 import { isManager, userName } from "./users";
 import { syncStockForMovement } from "./warehouseStockSync";
 import { copiedCargo, copiedDangerous, importedDangerous, refreshedDangerous } from "./copiedCargo";
@@ -147,9 +148,24 @@ const shown = (v: unknown) => {
   return t.length > 60 ? `${t.slice(0, 57)}…` : t;
 };
 
-// The gate record of a shipment's position, as it is stored.
-export function linkedRecord(companyId: string, task: Pick<WarehouseTaskRecord, "id" | "taskId">, s: Partial<Shipment>, by: string, now: Date): NewGateMovementRecord {
+/**
+ * The declaration's MRN a new record takes from its cleared shipment, by the follow's own rule (shipmentFollow): the
+ * release MRN of outbound cargo, the export MRN of export cargo; "" when there is none. Being a copy it passes no T1
+ * line and is never the reused arrival MRN (overrideCustoms), as when the follow brings it.
+ */
+const mrnFromShipment = (g: Pick<ReturnType<typeof gateFieldsFromShipment>, "visit" | "handling" | "customsStatus">, s: Partial<Shipment>): string =>
+  (g.visit === "výdej" || g.handling === "Export") && g.customsStatus === CUSTOMS_CLEARED && copiedMrnFollows({}, s.mrn) ? cleanMrn(s.mrn) : "";
+
+/** Who cleared the shipment, asked only when a new record takes its MRN (before the transaction: Shipments is another service). */
+const mrnByOf = (s: Shipment) => (mrnFromShipment(gateFieldsFromShipment(s), s) ? clearedBy(s.id) : Promise.resolve(MRN_FROM_SHIPMENT));
+
+// The gate record of a shipment's position, as it is stored. `mrnBy`: who cleared the shipment (mrnByOf).
+export function linkedRecord(companyId: string, task: Pick<WarehouseTaskRecord, "id" | "taskId">, s: Partial<Shipment>, by: string, now: Date, mrnBy = MRN_FROM_SHIPMENT): NewGateMovementRecord {
   const g = gateFieldsFromShipment(s);
+  const mrn = mrnFromShipment(g, s);
+  const mrnEvent: GateEvent[] = mrn
+    ? [{ kind: "customsFromShipment", label: `${g.visit === "výdej" ? "Release" : "Export"} MRN from shipment: ${mrn}`, at: now.toISOString(), by: "Shipments", detail: `cleared by ${mrnBy}` }]
+    : [];
   const event: GateEvent = {
     kind: "created",
     label: `Created from shipment ${s.jobNumber || "—"} as ${task.taskId}`,
@@ -182,13 +198,18 @@ export function linkedRecord(companyId: string, task: Pick<WarehouseTaskRecord, 
     // The shipment's dangerous-goods mark and the UN numbers its cargo lines name (Owl Council 2, T8).
     ...importedDangerous(copiedDangerous(s)),
     ...carriedOver,
+    // Cleared already: with its MRN from the start, not from the first follow after it.
+    ...(mrn ? { departureMrn: mrn, departureMrnBy: mrnBy } : {}),
     transportLegs: normalizeLegs([]),
     checklist: DEFAULT_CHECKLIST,
     // Import rows are outbound and linked to the task's shipment: they wait for the pick-up PIN.
-    releaseGates: defaultReleaseGates(g.handling, g.operationType, g.customsStatus, { pickupPin: g.handling === "Import", linked: true }),
+    // The B/L line reads the shipment from the start, as the follow keeps it: it named originals to an air job until then.
+    releaseGates: defaultReleaseGates(g.handling, g.operationType, g.customsStatus, { pickupPin: g.handling === "Import", linked: true }).map((x) =>
+      x.g === BL_GATE && blFollowsShipment({ shipmentId: task.id, handling: g.handling }) ? blLineFromShipment(s) : x,
+    ),
     // …and that PIN stays required even if the task link goes away (see pickupShipmentId).
     pickupShipmentId: g.handling === "Import" ? (s.id ?? null) : null,
-    events: [event, ...carriedEvent],
+    events: [event, ...mrnEvent, ...carriedEvent],
     updatedBy: by,
     shipmentCheckedAt: now,
   };
@@ -224,12 +245,13 @@ class WarehouseImportService {
   // shipment already in the warehouse keeps its position (created: false); if that position
   // never had a gate record, it gets one now.
   async importOne(companyId: string, by: string, s: Shipment, now = new Date()) {
+    const mrnBy = await mrnByOf(s);
     try {
       return await db.transaction(async (tx) => {
         const { task, created } = await warehouseTaskRepository.createInTx(tx, companyId, s.id, now);
         let movementId: string | null;
         if (created || !(await gateMovementRepository.taskHasMovement(task.id, companyId, tx))) {
-          movementId = (await gateMovementRepository.create(linkedRecord(companyId, task, s, by, now), tx)).id;
+          movementId = (await gateMovementRepository.create(linkedRecord(companyId, task, s, by, now, mrnBy), tx)).id;
           // Carried over as received: its stock line opens with it (nothing to do otherwise).
           if (carriedReceivedDay(s)) await syncStockForMovement(tx, companyId, movementId, { by, why: "carried over from the Warehouse" });
         } else {
@@ -423,6 +445,9 @@ class WarehouseImportService {
         // An exceptions hold stays: it follows the open exceptions, not the operation type.
         const hold = m.releaseGates.find((g) => g.g === EXCEPTION_GATE);
         if (hold) gates.push(hold);
+        // So does the line of a cancelled job: the follow sets and clears it (cancelledJob).
+        const cancelled = m.releaseGates.find((g) => g.g === CANCELLED_GATE);
+        if (cancelled) gates.push(cancelled);
       }
     }
     if (customsStatus !== m.customsStatus && !isDomestic(m.handling)) {
@@ -440,12 +465,14 @@ class WarehouseImportService {
       }
     }
     // An earlier copy follows a corrected MRN; one recorded at the gate is kept (Test Council S3-03).
-    if (!m.impRelease && m.visit === "výdej" && copiedMrnFollows(m, shipment.mrn) && customsStatus === CUSTOMS_CLEARED) {
+    // Export cargo the same, as the automatic follow does: it is the MRN the container's gate-out asks for (CU30-2061).
+    if (!m.impRelease && (m.visit === "výdej" || m.handling === "Export") && copiedMrnFollows(m, shipment.mrn) && customsStatus === CUSTOMS_CLEARED) {
       changes.departureMrn = cleanMrn(shipment.mrn);
       // A person's refresh names who cleared it, as the customs follow does (WC-1558).
       changes.departureMrnBy = auto ? MRN_FROM_SHIPMENT : await clearedBy(m.shipmentId);
-      names.push("release MRN");
-      details.push(`release MRN: ${cleanMrn(m.departureMrn) || "—"} → ${changes.departureMrn}`);
+      const which = m.visit === "výdej" ? "release" : "export";
+      names.push(`${which} MRN`);
+      details.push(`${which} MRN: ${cleanMrn(m.departureMrn) || "—"} → ${changes.departureMrn}`);
     }
     if (gates !== m.releaseGates) changes.releaseGates = gates;
 
@@ -502,10 +529,11 @@ class WarehouseImportService {
         continue;
       }
       const now = new Date();
+      const mrnBy = await mrnByOf(f.shipment);
       const made = await db.transaction(async (tx) => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`warehouse_ref:${companyId}`}))`);
         if (await gateMovementRepository.taskHasMovement(task.id, companyId, tx)) return false;
-        await gateMovementRepository.create(linkedRecord(companyId, task, f.shipment, by, now), tx);
+        await gateMovementRepository.create(linkedRecord(companyId, task, f.shipment, by, now, mrnBy), tx);
         return true;
       });
       if (made) created++;

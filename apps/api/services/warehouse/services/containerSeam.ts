@@ -1,4 +1,5 @@
 import { CUSTOMS_CLEARED } from "./customs";
+import { cancelledHold } from "./cancelledJob";
 import { cleanMrn, mrnCopiedFromShipment, NO_MRN_MODES, TRANSIT_MODES, validMrn } from "./overrideCustoms";
 import { normalizeContainerNumber } from "../../../lib/containerNumber";
 
@@ -185,6 +186,48 @@ export interface ExportHouseFacts {
   departureMrnBy?: string | null;
   /** ... else the one typed on the position at the gate. */
   mrn: string;
+  /** Its job is cancelled in Shipments, and no supervisor override lets the cargo go (cancelledJob). */
+  cancelled?: boolean;
+  /** Its shipment was asked just before the gate-out and did not answer (the stamp only). */
+  notRead?: boolean;
+}
+
+/** What the gate-out checks of a stuffed house, as the container's page and the stamp both read it. */
+export const exportHouseFacts = (
+  ref: string,
+  m: { handling: string; customsMode: string; customsStatus: string; departureMrn: string; departureMrnBy: string; mrn: string; overridden: boolean; releaseGates: { g: string; s: string }[] },
+): ExportHouseFacts => ({
+  ref,
+  handling: m.handling,
+  customsMode: m.customsMode,
+  customsStatus: m.customsStatus,
+  departureMrn: m.departureMrn,
+  departureMrnBy: m.departureMrnBy,
+  mrn: m.mrn,
+  cancelled: !m.overridden && cancelledHold(m.releaseGates),
+});
+
+/**
+ * What a house may not leave in an export box without, in words; [] when nothing. Domestic goods have no customs,
+ * and a carnet travels on its own document. Union goods and a T2L have no MRN to name, but they leave only once
+ * customs cleared them, as at the building's own exit (overrideCustoms NO_MRN_MODES; CU30-2257 / 2259: they were
+ * asked nothing at all, and an uncleared one left unseen).
+ */
+export function exportHouseIssues(h: Omit<ExportHouseFacts, "ref">): string[] {
+  const out: string[] = [];
+  if (h.cancelled) out.push("its job is cancelled in Shipments");
+  if (h.notRead) out.push("its shipment could not be read just now, so its customs status was not checked again");
+  if (h.handling === "Domestic" || h.customsMode === "ATA Carnet") return out;
+  const transit = (TRANSIT_MODES as readonly string[]).includes(h.customsMode);
+  if (!(NO_MRN_MODES as readonly string[]).includes(h.customsMode)) {
+    const copied = transit && mrnCopiedFromShipment(h.departureMrnBy) && !!cleanMrn(h.departureMrn);
+    const mrn = (copied ? "" : cleanMrn(h.departureMrn)) || cleanMrn(h.mrn);
+    if (!mrn) out.push(copied ? "no transit MRN — the one copied from the shipment is no transit document; record the T1's MRN on the position" : "no export MRN");
+    else if (!validMrn(mrn)) out.push(`the export MRN "${mrn}" is not a valid MRN`);
+  }
+  // A house in transit (T1) leaves under its transit document; the others once customs cleared them for export.
+  if (!transit && h.customsStatus !== CUSTOMS_CLEARED) out.push(`not cleared for export (${h.customsStatus || "no customs status"})`);
+  return out;
 }
 
 /**
@@ -200,29 +243,26 @@ export function exportGateOutIssues(vgm: ContainerVgm, houses: readonly ExportHo
   const out: string[] = [];
   if (!vgm.sent) out.push("The VGM is not sent");
   else if (vgm.sentDiffers) out.push(`The VGM was sent as ${vgm.sent.kg.toLocaleString("en-GB")} kg; the box now weighs ${vgm.vgmKg === null ? "an unknown figure" : `${vgm.vgmKg.toLocaleString("en-GB")} kg`} — send it again`);
-  for (const h of houses) {
-    if (h.handling === "Domestic" || (NO_MRN_MODES as readonly string[]).includes(h.customsMode)) continue;
-    const transit = (TRANSIT_MODES as readonly string[]).includes(h.customsMode);
-    const mrn = (transit && mrnCopiedFromShipment(h.departureMrnBy) ? "" : cleanMrn(h.departureMrn)) || cleanMrn(h.mrn);
-    if (!mrn) out.push(`${h.ref}: no export MRN`);
-    else if (!validMrn(mrn)) out.push(`${h.ref}: the export MRN "${mrn}" is not a valid MRN`);
-    // A house in transit (T1) leaves under its transit document; the others once customs cleared them for export.
-    if (!transit && h.customsStatus !== CUSTOMS_CLEARED) {
-      out.push(`${h.ref}: not cleared for export (${h.customsStatus || "no customs status"})`);
-    }
-  }
+  for (const h of houses) out.push(...exportHouseIssues(h).map((issue) => `${h.ref}: ${issue}`));
   return out;
 }
 
 export const GATE_OUT_REASON_MIN = 5;
 export const GATE_OUT_OVERRIDE_EVENT = "gateOutOverride";
 
-/** Why the export box may not leave with these issues, by this person with this reason, or null. */
-export function gateOutRefusal(issues: readonly string[], isManager: boolean, reason: string | undefined): { denied: string } | { refused: string } | null {
+/**
+ * Whether the manager's page showed every one of these issues: `seen` holds the lines it showed, or the last refusal's
+ * whole sentence, which names them all. An issue only the fresh read found is no part of the reason given. Not sent
+ * (a page from before the field) counts as seen.
+ */
+export const allSeen = (issues: readonly string[], seen: readonly string[] | undefined): boolean => !seen || issues.every((i) => seen.some((s) => s.includes(i)));
+
+/** Why the export box may not leave with these issues, by this person with this reason, or null. `seen`: allSeen. */
+export function gateOutRefusal(issues: readonly string[], isManager: boolean, reason: string | undefined, seen?: readonly string[]): { denied: string } | { refused: string } | null {
   if (!issues.length) return null;
   const list = issues.join("; ");
   if (!isManager) return { denied: `The container cannot leave yet — ${list}. A manager can let it go with a reason.` };
-  if ((reason ?? "").trim().length < GATE_OUT_REASON_MIN) return { refused: `The container cannot leave yet — ${list}. Give the reason it leaves anyway (at least ${GATE_OUT_REASON_MIN} characters).` };
+  if ((reason ?? "").trim().length < GATE_OUT_REASON_MIN || !allSeen(issues, seen)) return { refused: `The container cannot leave yet — ${list}. Give the reason it leaves anyway (at least ${GATE_OUT_REASON_MIN} characters).` };
   return null;
 }
 
@@ -320,11 +360,11 @@ export function sailingIssues(houses: readonly HouseBooking[], line: readonly st
   return out;
 }
 
-/** Why the export box may not be closed with these issues, by this person with this reason, or null. */
-export function closeRefusal(issues: readonly string[], isManager: boolean, reason: string | undefined): { denied: string } | { refused: string } | null {
+/** Why the export box may not be closed with these issues, by this person with this reason, or null. `seen`: allSeen. */
+export function closeRefusal(issues: readonly string[], isManager: boolean, reason: string | undefined, seen?: readonly string[]): { denied: string } | { refused: string } | null {
   if (!issues.length) return null;
   const list = issues.join("; ");
   if (!isManager) return { denied: `The container cannot be closed yet — ${list}. Take the house out, or a manager closes it with a reason.` };
-  if ((reason ?? "").trim().length < GATE_OUT_REASON_MIN) return { refused: `The container cannot be closed yet — ${list}. Give the reason it is closed anyway (at least ${GATE_OUT_REASON_MIN} characters).` };
+  if ((reason ?? "").trim().length < GATE_OUT_REASON_MIN || !allSeen(issues, seen)) return { refused: `The container cannot be closed yet — ${list}. Give the reason it is closed anyway (at least ${GATE_OUT_REASON_MIN} characters).` };
   return null;
 }

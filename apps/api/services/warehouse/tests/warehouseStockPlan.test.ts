@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planStockSync, stockCustomsValue, type StockSyncState } from "../services/warehouseStockPlan";
+import { bondedOpen, departureDocument, planStockSync, stockCustomsValue, type StockSyncState } from "../services/warehouseStockPlan";
 import type { BondedEntryRecord, StockLineRecord, StockSyncMovement } from "../repositories/warehouseStock.repository";
 import type { HouseCtx } from "../services/houses";
 
@@ -288,6 +288,41 @@ describe("bonded register from the gate", () => {
     expect(done.entryChange).toBe("open->discharged");
     expect(done.entry?.update).toMatchObject({ dischargedAt: T1, dischargeRef: "26CZ510000001234A7 · T1 26CZ…" });
     expect(done.entry?.update?.discharge).toContain("WH release");
+  });
+
+  // Mock test CU30-2105: the entry kept the first number, also in its discharge reference.
+  it("a corrected arrival MRN reaches the open entry and the discharge; one taken away keeps the entry's", () => {
+    const entry = entryFrom(planStockSync(state(t1), by));
+    const other = "26CZ510000009999A1";
+    expect(planStockSync(state({ ...t1, mrn: other }, { entry }), by).entry?.update).toMatchObject({ mrn: other });
+    expect(planStockSync(state({ ...t1, mrn: "" }, { entry }), by).entry?.update ?? {}).not.toHaveProperty("mrn");
+    expect(planStockSync(state({ ...t1, mrn: other, impRelease: T1 }, { entry }), by).entry?.update).toMatchObject({ mrn: other, dischargeRef: `${other} · T1 26CZ…` });
+  });
+
+  // N10: a T1 gone in its container under its onward MRN stood in the cockpit as left with no document.
+  it("the discharge names the MRN the goods left under, never one that does not count", () => {
+    const onward = "26CZ510000007777A1";
+    const bare = { ...t1, mrn: "", customsDocs: "", departureMrn: onward, departureMrnBy: "Eva" };
+    const entry = entryFrom(planStockSync(state(bare), by));
+    expect(planStockSync(state({ ...bare, impRelease: T1 }, { entry }), by).entry?.update).toMatchObject({ dischargeRef: onward });
+    expect(departureDocument({ ...bare, departureMrnBy: "Shipments" })).toBe("");
+    expect(departureDocument({ ...bare, departureMrnBy: "Shipments", customsStatus: "Customs Cleared/Released" })).toBe(onward);
+    expect(departureDocument({ ...bare, mrn: onward })).toBe("");
+    expect(departureDocument({ ...bare, visit: "příjem", mrn: onward })).toBe(onward);
+    expect(departureDocument({ ...bare, departureMrn: "T1 follows" })).toBe("");
+  });
+
+  // Mock test CU30-2119 / 2101: an entry of 0 colli read "Discharged" from the first moment.
+  it("an entry of 0 colli is open until it is discharged", () => {
+    const auto = { source: "auto", voidedReason: "", dischargedAt: null, balance: 0, pieces: 0, discharge: "" };
+    expect(bondedOpen(auto)).toBe(true);
+    expect(bondedOpen({ ...auto, dischargedAt: T1 })).toBe(false);
+    expect(bondedOpen({ ...auto, voidedReason: "wrong house" })).toBe(false);
+    const manual = { ...auto, source: "manual" };
+    expect(bondedOpen(manual)).toBe(true);
+    expect(bondedOpen({ ...manual, discharge: "2026-10-05 · 40 00 release" })).toBe(false);
+    expect(bondedOpen({ ...manual, pieces: 5 })).toBe(false);
+    expect(bondedOpen({ ...manual, pieces: 5, balance: 2 })).toBe(true);
   });
 
   it("a bonded storage operation is a customs warehouse: no deadline; MRN filled in later", () => {

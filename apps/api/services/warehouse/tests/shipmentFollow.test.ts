@@ -305,6 +305,131 @@ describe("customs status follows the shipment", () => {
     await expect(gateMovementService.followBeforeRelease(c, own.id)).resolves.toEqual({ changed: 0, read: true });
   });
 
+  // Mock test CU30-2194: customs taken back a moment before held nothing until the 5-minute follow.
+  it("the WH release reads the shipment first: customs taken back hold it, and it waits while the shipment cannot be read", async () => {
+    const { c, s, id } = await linked("Customs Cleared/Released");
+    const m = (await gateMovementRepository.findById(id, c))!;
+    const ready = { releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678", departureMrnBy: "Eva", loadInDate: pragueDate(new Date()), receivedAt: new Date() };
+    await gateMovementRepository.update(id, c, ready);
+    shipmentData.set(s, { customsStatus: "Under Customs Clearance", telexReleaseReceivedDate: "2026-11-24" });
+    await expect(gateMovementService.stamp(id, c, user, "impRelease", "user", { freshShipment: true })).rejects.toThrow(/NOT armed: still open Customs — .*Customs must clear the cargo first/);
+    shipmentData.set(s, { customsStatus: "Customs Cleared/Released", telexReleaseReceivedDate: "2026-11-24" });
+    failingShipments.set(s, new Error("shipments unavailable"));
+    try {
+      await gateMovementRepository.update(id, c, { ...ready, customsStatus: "Customs Cleared/Released" });
+      await expect(gateMovementService.stamp(id, c, user, "impRelease", "user", { freshShipment: true })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/could not be read just now.*try again in a moment$/) });
+      // A reason is a manager's only; a manager is asked for one, and it is not a lost connection to the phone.
+      await expect(gateMovementService.stamp(id, c, user, "impRelease", "user", { freshShipment: true, shipmentUnreadReason: "papers seen" })).rejects.toThrow(/try again in a moment$/);
+      await expect(gateMovementService.stamp(id, c, user, "impRelease", "manager", { freshShipment: true })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/As a manager you can release it all the same: give a reason/) });
+    } finally {
+      failingShipments.delete(s);
+    }
+    expect((await gateMovementService.get(id, c)).impRelease).toBeNull();
+    expect((await gateMovementService.stamp(id, c, user, "impRelease", "user", { freshShipment: true })).impRelease).not.toBeNull();
+  });
+
+  it("a manager releases a record whose shipment cannot be read with a reason, recorded with the release; not when it was read", async () => {
+    const release = async (fails: boolean) => {
+      const { c, s, id } = await linked("Customs Cleared/Released");
+      const m = (await gateMovementRepository.findById(id, c))!;
+      await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678", departureMrnBy: "Eva", loadInDate: pragueDate(new Date()), receivedAt: new Date() });
+      shipmentData.set(s, { customsStatus: "Customs Cleared/Released", telexReleaseReceivedDate: "2026-11-24" });
+      if (fails) failingShipments.set(s, new Error("shipments unavailable"));
+      try {
+        return await gateMovementService.stamp(id, c, user, "impRelease", "manager", { freshShipment: true, shipmentUnreadReason: "papers seen by phone" });
+      } finally {
+        failingShipments.delete(s);
+      }
+    };
+    const unread = await release(true);
+    expect(unread.impRelease).not.toBeNull();
+    expect(unread.events.filter((e) => e.kind === "shipmentNotRead")).toEqual([expect.objectContaining({ label: expect.stringMatching(/could not be read.*reason: papers seen by phone$/) })]);
+    const read = await release(false);
+    expect(read.impRelease).not.toBeNull();
+    expect(read.events.some((e) => e.kind === "shipmentNotRead")).toBe(false);
+  });
+
+  // Mock test CU30-2920 / 2923: cargo of a job cancelled in Shipments was released with nothing shown.
+  it("puts a cancelled job on the release gates, takes it off when the job is taken up again, and an override lets the cargo go", async () => {
+    const { c, s, id } = await linked("Customs Cleared/Released");
+    const line = (m: { releaseGates: { g: string; s: string }[] }) => m.releaseGates.find((g) => g.g === "Job not cancelled");
+    const read = async () => (await gateMovementService.followShipments(c, { id, force: true }), gateMovementService.get(id, c));
+    expect(line(await read())).toBeUndefined();
+    shipmentData.set(s, { customsStatus: "Customs Cleared/Released", status: "Cancelled Shipment", telexReleaseReceivedDate: "2026-11-24" });
+    const held = await read();
+    expect(line(held)).toMatchObject({ s: "Blocked" });
+    // (The telex came with the same read: the B/L line follows it after, with an event of its own.)
+    expect(held.events.filter((e) => e.kind === "jobCancelledFromShipment")).toEqual([expect.objectContaining({ label: "Job cancelled in Shipments — cargo on hold", by: "Shipments" })]);
+    // Read again: one line only. Never ticked by hand.
+    expect((await read()).releaseGates.filter((g) => g.g === "Job not cancelled")).toHaveLength(1);
+    await expect(gateMovementService.setReleaseGate(id, c, user, "Job not cancelled", true)).rejects.toThrow(/follows the shipment/);
+    shipmentData.set(s, { customsStatus: "Customs Cleared/Released", telexReleaseReceivedDate: "2026-11-24" });
+    expect(line(await read())).toBeUndefined();
+
+    shipmentData.set(s, { customsStatus: "Customs Cleared/Released", status: "Cancelled Shipment", telexReleaseReceivedDate: "2026-11-24" });
+    const again = await read();
+    await gateMovementRepository.update(id, c, {
+      releaseGates: again.releaseGates.map((g) => (g.g === "Job not cancelled" ? g : { ...g, s: "OK" as const })),
+      departureMrn: "26CZ51000012345678",
+      departureMrnBy: "Eva",
+      loadInDate: pragueDate(new Date()),
+      receivedAt: new Date(),
+    });
+    await expect(gateMovementService.stamp(id, c, user, "impRelease")).rejects.toThrow(/cancelled in Shipments/);
+    await gateMovementService.override(id, c, user, "back to the customer");
+    expect((await gateMovementService.stamp(id, c, user, "impRelease", "user", { freshShipment: true })).impRelease).not.toBeNull();
+  });
+
+  it("a request waiting for its second person ends when the job is cancelled: it can no longer be confirmed for it", async () => {
+    const { c, s, id } = await linked("Customs Cleared/Released");
+    const asked = await gateMovementService.override(id, c, user, "telex confirmed by phone");
+    expect(asked.overrideRequest).toMatchObject({ reason: "telex confirmed by phone" });
+    shipmentData.set(s, { customsStatus: "Customs Cleared/Released", status: "Cancelled Shipment" });
+    await gateMovementService.followShipments(c, { id, force: true });
+    const held = await gateMovementService.get(id, c);
+    expect(held.overrideRequest).toBeNull();
+    expect(held.events.filter((e) => e.kind === "overrideCleared")).toHaveLength(1);
+    // The second person now asks anew, as for any other override.
+    expect((await gateMovementService.override(id, c, randomUUID(), "agreed")).overridden).toBe(false);
+  });
+
+  it("the same WH release sent twice is an answer, also when the first one stamps while the second reads the shipment", async () => {
+    const { c, id } = await linked("Customs Cleared/Released");
+    const m = (await gateMovementRepository.findById(id, c))!;
+    await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678", departureMrnBy: "Eva", loadInDate: pragueDate(new Date()), receivedAt: new Date() });
+    const clientRequestId = randomUUID();
+    const reading = vi.spyOn(gateMovementService, "followBeforeRelease").mockImplementationOnce(async () => {
+      await gateMovementService.stampWithOutcome(id, c, user, "impRelease", "user", { clientRequestId });
+      return { changed: 0, read: true };
+    });
+    try {
+      const second = await gateMovementService.stampWithOutcome(id, c, user, "impRelease", "user", { clientRequestId, freshShipment: true });
+      expect(second.outcome).toBe("already_stamped");
+      expect(second.movement.impRelease).not.toBeNull();
+    } finally {
+      reading.mockRestore();
+    }
+  });
+
+  it("an override given while the job was cancelled goes with its line when the job is taken up again, logged", async () => {
+    const { c, s, id } = await linked("Customs Cleared/Released");
+    const read = async (status?: string) => {
+      shipmentData.set(s, { customsStatus: "Customs Cleared/Released", ...(status ? { status } : {}) });
+      await gateMovementService.followShipments(c, { id, force: true });
+      return gateMovementService.get(id, c);
+    };
+    const cleared = (m: { events: { kind: string; label: string }[] }) => m.events.filter((e) => e.kind === "overrideCleared").map((e) => e.label);
+    await read("Cancelled Shipment");
+    await gateMovementRepository.update(id, c, { overridden: true });
+    const again = await read();
+    expect(again.releaseGates.some((g) => g.g === "Job not cancelled")).toBe(false);
+    expect(again.overridden).toBe(false);
+    expect(cleared(again)).toEqual([expect.stringMatching(/Job not cancelled is gone: it was given while the job was cancelled/)]);
+    // With no override in force nothing is said of one.
+    await read("Cancelled Shipment");
+    expect(cleared(await read())).toHaveLength(1);
+  });
+
   it("does not let a slow Shipments hold up the list", async () => {
     const { c, id } = await linked();
     shipmentGet.mockImplementation(() => new Promise(() => {}));

@@ -9,7 +9,7 @@ import type { interfaces } from "@/lib/api/client";
 import { CURRENCIES } from "@/lib/cargo";
 import { normaliseAmount } from "@/lib/money";
 import { tabOutOfList } from "@/lib/tabOutOfList";
-import { invoiceLinesToSave, invoiceTotalsByCurrency, isEmptyInvoiceLine } from "@/app/shipments/_lib/commercialInvoices";
+import { currencyWarning, invoiceLinesToSave, invoiceTotalsByCurrency, isEmptyInvoiceLine } from "@/app/shipments/_lib/commercialInvoices";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 
 // The Invoice Number(s) / Invoice Value cells open this: the shipment's commercial
@@ -73,6 +73,7 @@ export function CommercialInvoicesModal({
     setLines((r) => (r.length > 1 ? r.filter((_, j) => j !== idx) : [emptyLine()]));
   };
   const totals = invoiceTotalsByCurrency(lines);
+  const warnings = [...new Set(lines.map(currencyWarning).filter(Boolean))];
 
   const save = async () => {
     if (!shipment || saving) return;
@@ -140,7 +141,10 @@ export function CommercialInvoicesModal({
             size="small"
             className="w-full [&_input]:!text-center"
             value={l.currency}
-            placeholder="USD"
+            // Not "USD": in grey it looked picked, and the invoice was saved without a currency.
+            placeholder="Select..."
+            aria-label="Currency"
+            status={currencyWarning(l) ? "warning" : undefined}
             options={currencyOptions(l.currency)}
             onKeyDown={tabOutOfList}
             onChange={(v) => patch(idx, { currency: (v ?? "").toUpperCase() })}
@@ -157,6 +161,13 @@ export function CommercialInvoicesModal({
         <span className="col-span-2 text-center tabular-nums">{totals || "—"}</span>
         <span />
       </div>
+      {warnings.length > 0 && (
+        <div role="status" className="mt-2 text-[13px] text-amber-700">
+          {warnings.map((w) => (
+            <div key={w}>{w}</div>
+          ))}
+        </div>
+      )}
       {error && (
         <div role="alert" className="mt-2 text-[13px] font-semibold text-red-600">
           {error}

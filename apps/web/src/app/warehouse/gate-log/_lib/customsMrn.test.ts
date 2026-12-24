@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanMrn, customsChangeNeedsManager, departureMrnReadOnly, hasDepartureMrn, mrnCellText, mrnCheckCharOk, mrnCopiedFromShipment, mrnMissing, mrnProblem, MRN_HINT, MRN_MISSING, showsDepartureMrn, validMrn } from "./customsMrn";
+import { ARRIVAL_MRN_REUSED, arrivalMrnReused, cleanMrn, customsChangeNeedsManager, departureMrnReadOnly, hasDepartureMrn, mrnCellText, mrnCheckCharOk, mrnCopiedFromShipment, mrnFieldProblem, mrnMissing, mrnProblem, MRN_HINT, MRN_MISSING, showsDepartureMrn, validMrn } from "./customsMrn";
 
 // Owl Council 2, C1: the web's copy of the server's MRN rules (api overrideCustoms.test.ts holds the same cases).
 
@@ -128,5 +128,25 @@ describe("an MRN's check character and where a release MRN came from", () => {
     expect(mrnCopiedFromShipment("Eva Clerk")).toBe(false);
     expect(mrnCopiedFromShipment("")).toBe(false);
     expect(mrnCopiedFromShipment(undefined)).toBe(false);
+  });
+});
+
+describe("the arrival MRN typed as the departure MRN of a T1 (CU30-2017)", () => {
+  const m = { visit: "výdej", customsMode: "T1", handling: "Import", mrn: "26CZ51000012345678", departureMrn: "", departureMrnBy: "" };
+
+  it("is told in the field, from either side, and nothing is said of another number or procedure", () => {
+    expect(mrnFieldProblem(m, "departureMrn", " 26cz 51000012345678")).toBe(ARRIVAL_MRN_REUSED);
+    expect(mrnFieldProblem({ ...m, mrn: "", departureMrn: m.mrn }, "mrn", m.mrn)).toBe(ARRIVAL_MRN_REUSED);
+    expect(mrnFieldProblem(m, "departureMrn", "26CZ51000099999999")).toBe("");
+    expect(mrnFieldProblem(m, "departureMrn", "")).toBe("");
+    expect(mrnFieldProblem(m, "departureMrn", "26CZ5100001234A7")).toBe(MRN_HINT);
+    expect(mrnFieldProblem({ ...m, customsMode: "SCP" }, "departureMrn", m.mrn)).toBe("");
+    // An export record's MRN is its export MRN, not a number it arrived under.
+    expect(mrnFieldProblem({ ...m, visit: "příjem", handling: "Export" }, "departureMrn", m.mrn)).toBe("");
+  });
+
+  it("knows a record stored so", () => {
+    expect(arrivalMrnReused({ ...m, departureMrn: m.mrn })).toBe(true);
+    expect(arrivalMrnReused({ ...m, departureMrn: m.mrn, departureMrnBy: "Shipments" })).toBe(false);
   });
 });

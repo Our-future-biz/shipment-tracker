@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_FORMAT_PROBLEM, answerText, approvedDutyPaidBy, answersProblem, changedAnswers, needsClassification, otherProcedureLabel, fieldsToFill, importInstructionsUrl, isAccountNumber, mayAskImportInstructions, normalizeAnswers, shipmentProcedureOf } from "../lib/importInstructions";
-import { importInstructionsPdf } from "../lib/importInstructionsPdf";
+import { importInstructionsPdf, wrap } from "../lib/importInstructionsPdf";
 import type { ImportInstructionAnswers } from "../interfaces/importInstructions";
 
 const answers = (over: Partial<ImportInstructionAnswers> = {}): ImportInstructionAnswers =>
@@ -189,6 +189,13 @@ describe("the link and the PDF", () => {
   it("makes a PDF, with Czech letters", async () => {
     const bytes = await importInstructionsPdf(answers({ description: "Žluťoučký kůň ".repeat(40), deliveryAddress: "Dock 1", deliveryNotes: "Po-Pá 8-14, rampa" }), { reference: "CZ00000041", confirmedAt: "2026-11-09 10:00", approvedBy: "boss@firm.cz", changes: [] });
     expect(Buffer.from(bytes.subarray(0, 5)).toString()).toBe("%PDF-");
+  });
+
+  it("breaks a word longer than the line, so none of it runs off the page", () => {
+    // Every letter as wide as the size.
+    const font = { widthOfTextAtSize: (t: string, size: number) => t.length * size } as never;
+    expect(wrap("see ABCDEFGHIJKL now", 1, 5, font)).toEqual(["see", "ABCDE", "FGHIJ", "KL", "now"]);
+    expect(wrap("a b\n\nc", 1, 5, font)).toEqual(["a b", "", "c"]);
   });
 
   it("makes a PDF with the answers changed on approval", async () => {

@@ -8,6 +8,7 @@ import { AskManagerToRelease, ReleaseStopAlert } from "@/components/finance/Rele
 import { CheckCircleOutlined, DownOutlined, PrinterOutlined, ReloadOutlined, RightOutlined } from "@ant-design/icons";
 import { useGateMovement, useStampMovement, type GateMovement, type GateStampKind } from "@/hooks/useGateLog";
 import { releaseStopOf } from "@/lib/paymentWarnings";
+import { shipmentNotReadOf } from "../../_lib/shipmentNotRead";
 import { useToast } from "@/lib/toast";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDateTime } from "@/lib/date";
@@ -23,7 +24,7 @@ import { dockSlotText } from "@/app/warehouse/_lib/worklist";
 import { missingRecordText } from "@/app/warehouse/_lib/loadFailure";
 import { errorMessage, hasAnyStamp, isManager, nf, requiredSurveyPhase } from "../../_lib/gate";
 import { unsurveyedTargets } from "../../_lib/surveyEvidence";
-import { cargoLeg, gateSteps, isOutbound, MIN_REASON, releaseConfirmText, stampConfirmText, stampPrecheck, voidBlocked, voidsGateOutToo, type GateStep } from "../../_lib/steps";
+import { cargoLeg, gateSteps, isOutbound, jobCancelled, MIN_REASON, releaseConfirmText, stampConfirmText, stampPrecheck, voidBlocked, voidsGateOutToo, type GateStep } from "../../_lib/steps";
 import { PrintLabelsModal } from "../PrintLabelsModal";
 import { btnDefault, btnPrimary } from "./fields";
 import { OverviewTab, RECEIVED_DATE_ID } from "./OverviewTab";
@@ -45,6 +46,10 @@ import { BackLink } from "@/components/BackLink";
 // The job's tab lives in the URL (?tab=survey), so refresh, Back and shared links keep it.
 const TABS = ["overview", "survey", "shipman", "history"] as const;
 type Tab = (typeof TABS)[number];
+/** A WH release the server refused until a manager gives a reason: its sentence, and what was sent with it. */
+type HeldRelease = { label: string; message: string; handover?: HandoverInput; given: Pick<controllers.GateStampRequest, "paymentOverrideReason" | "shipmentUnreadReason"> };
+// The shipment did not answer: what is on the page is what was read before (N50).
+const SHIPMENT_NOT_READ_NOW = "The shipment could not be read just now — the customs status shown is the one read before. Try again in a moment.";
 // The Gate Log list, now a tab of the Warehouse page.
 const GATE_LOG_HREF = "/warehouse?tab=gatelog";
 
@@ -156,7 +161,7 @@ function StatusCards({ m, onRefreshCustoms, refreshing }: { m: GateMovement; onR
 function StepItem({ step, onPick, onVoid, voidReason }: { step: GateStep; onPick: () => void; onVoid?: () => void; voidReason?: string | null }) {
   if (step.state === "done") {
     const tag = (
-      <Badge tone={step.legacy ? "" : "g"} className={`${step.legacy ? "opacity-70" : ""} ${onVoid ? "cursor-pointer" : ""}`}>
+      <Badge tone={step.legacy ? "" : "g"} className={`max-w-full flex-wrap !whitespace-normal ${step.legacy ? "opacity-70" : ""} ${onVoid ? "cursor-pointer" : ""}`}>
         {!step.legacy && <CheckCircleOutlined />}
         <span className="font-semibold">{step.label}</span> <span className="tabular-nums">{formatDateTime(step.at)}</span>
         {step.by ? ` · ${step.by}` : ""}
@@ -166,7 +171,7 @@ function StepItem({ step, onPick, onVoid, voidReason }: { step: GateStep; onPick
     if (!onVoid)
       return (
         <Tooltip title={step.note}>
-          <span className="inline-flex">{tag}</span>
+          <span className="inline-flex max-w-full">{tag}</span>
         </Tooltip>
       );
     return (
@@ -184,7 +189,7 @@ function StepItem({ step, onPick, onVoid, voidReason }: { step: GateStep; onPick
           ],
         }}
       >
-        <span className="inline-flex" title={step.note}>
+        <span className="inline-flex max-w-full" title={step.note}>
           {tag}
         </span>
       </Dropdown>
@@ -247,8 +252,10 @@ export function GateJobView({ id }: { id: string }) {
   const [voidStep, setVoidStep] = useState<GateStep | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
   const [confirmStamp, setConfirmStamp] = useState<{ kind: GateStampKind; label: string } | null>(null);
-  // A WH release the prepayment stop refused, waiting for a manager's reason.
-  const [paymentStop, setPaymentStop] = useState<{ label: string; message: string; handover?: HandoverInput } | null>(null);
+  // A WH release the prepayment stop refused, waiting for a manager's reason; and one whose shipment could not be read.
+  // One may follow the other, so each keeps the hand-over and the reason already given.
+  const [paymentStop, setPaymentStop] = useState<HeldRelease | null>(null);
+  const [unreadStop, setUnreadStop] = useState<HeldRelease | null>(null);
   // The same refusal of a user's WH release: told why, and offered to ask a manager.
   const [userStop, setUserStop] = useState<{ label: string; message: string } | null>(null);
   const { stamp: stampMovement, refresh: refreshAfterStamp } = useStampMovement();
@@ -321,7 +328,9 @@ export function GateJobView({ id }: { id: string }) {
       // reason, asked for next with the server's sentence; a user is told why, as for any refusal.
       const stop = kind === "impRelease" ? releaseStopOf(e) : null;
       // A user is offered "Ask a manager to release" beside the refusal - the same request as in Shipments (P17).
-      if (stop && manager) setPaymentStop({ label, message: stop.message, handover });
+      const notRead = kind === "impRelease" && manager ? shipmentNotReadOf(e) : null;
+      if (stop && manager) setPaymentStop({ label, message: stop.message, handover, given: {} });
+      else if (notRead) setUnreadStop({ label, message: notRead, handover, given: {} });
       else if (stop && m.shipmentId) setUserStop({ label, message: stop.message });
       else {
         toast.error(errorMessage(e, `Failed to stamp ${label}`));
@@ -338,12 +347,18 @@ export function GateJobView({ id }: { id: string }) {
     setConfirmStamp(null);
   };
   // The WH release again, with the manager's reason: recorded on the record's history with the release.
-  const releaseWithReason = async (label: string, reason: string) => {
+  const releaseWithReason = async ({ label, handover, given: before }: HeldRelease, reason: Partial<HeldRelease["given"]>) => {
+    const given = { ...before, ...reason };
     try {
-      await stampMovement(m.id, { kind: "impRelease", paymentOverrideReason: reason, ...(paymentStop?.handover ? { handover: paymentStop.handover } : {}) });
+      await stampMovement(m.id, { kind: "impRelease", ...given, ...(handover ? { handover } : {}) });
       void refreshAfterStamp();
       toast.success(`${label} stamped with your reason`);
     } catch (e) {
+      // The other stop comes next, with a reason of its own: its dialog takes over.
+      const stop = releaseStopOf(e);
+      if (stop && !given.paymentOverrideReason) return setPaymentStop({ label, message: stop.message, handover, given });
+      const notRead = shipmentNotReadOf(e);
+      if (notRead && !given.shipmentUnreadReason) return setUnreadStop({ label, message: notRead, handover, given });
       toast.error(errorMessage(e, `Failed to stamp ${label}`));
       // Rethrown so the dialog stays open with the reason typed (ReasonModal).
       throw e;
@@ -540,6 +555,19 @@ export function GateJobView({ id }: { id: string }) {
             description={manager ? "Archived records are kept and can be restored. Nothing can be changed here until then." : "Archived records are kept; a manager can restore it. Nothing can be changed here."}
           />
         )}
+        {!archived && jobCancelled(m) && (
+          <Alert
+            className="mt-3"
+            type="error"
+            showIcon
+            message="This job is cancelled in Shipments"
+            description={
+              m.overridden
+                ? "A supervisor override lets the cargo leave."
+                : "Its cargo is still here. Ask what is to happen with it before it is loaded or released: a manager lets it go with a supervisor override and a reason."
+            }
+          />
+        )}
         {!archived && upd && (
           <Alert
             className="mt-3"
@@ -630,7 +658,7 @@ export function GateJobView({ id }: { id: string }) {
           refreshing={refreshCustoms.isPending}
           onRefreshCustoms={
             m.shipmentId && !m.impRelease && !archived
-              ? () => refreshCustoms.mutateAsync().catch((e) => toast.error(errorMessage(e, "Failed to read the shipment")))
+              ? () => refreshCustoms.mutateAsync().then((res) => (res.read ? undefined : toast.warning(SHIPMENT_NOT_READ_NOW))).catch((e) => toast.error(errorMessage(e, "Failed to read the shipment")))
               : undefined
           }
         />
@@ -789,7 +817,18 @@ export function GateJobView({ id }: { id: string }) {
         danger
         minLength={MIN_REASON}
         onClose={() => setPaymentStop(null)}
-        onSubmit={(reason) => releaseWithReason(paymentStop?.label ?? "WH release", reason).then(() => setPaymentStop(null))}
+        onSubmit={(reason) => releaseWithReason(paymentStop!, { paymentOverrideReason: reason })}
+      />
+
+      <ReasonModal
+        open={!!unreadStop}
+        title={`${unreadStop?.label ?? "WH release"} — shipment not read`}
+        hint={`${unreadStop?.message ?? ""}. The shipment is asked once more: if it answers, the release is checked as usual; if not, the reason is recorded with the release, with your name.`}
+        okText="Release with a reason"
+        danger
+        minLength={MIN_REASON}
+        onClose={() => setUnreadStop(null)}
+        onSubmit={(reason) => releaseWithReason(unreadStop!, { shipmentUnreadReason: reason })}
       />
 
       <Modal

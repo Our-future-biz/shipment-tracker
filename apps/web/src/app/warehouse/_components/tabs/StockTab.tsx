@@ -16,13 +16,14 @@ import {
   type Zone,
 } from "@/hooks/useWarehouseRecords";
 import { formatDate, formatDateTime } from "@/lib/date";
+import { MRN_PLACEHOLDER, cleanMrn, mrnProblem } from "@/lib/mrn";
 import type { interfaces } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast";
 import { useGateLog } from "@/hooks/useGateLog";
 import { Badge, PACKINGS, errorMessage, isManager } from "@/app/warehouse/gate-log/_lib/gate";
 import { CustomsDeadlineChip } from "@/app/warehouse/_lib/customsDeadline";
-import { customsClockSort } from "@/app/warehouse/_lib/customsClock";
+import { customsClockSort, customsDue } from "@/app/warehouse/_lib/customsClock";
 import { stockSyncText } from "@/app/warehouse/_lib/stockSync";
 import { useStockSync } from "@/hooks/useStockSync";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
@@ -689,9 +690,12 @@ function Ageing() {
 
 // ---------- Bonded register ----------
 
-const bondedFields = (positions: { value: string; label: string }[]): FieldDef[] => [
+// An MRN's format, as the server asks it; a number stored before the check is kept while it is not changed.
+const mrnCheck = (stored = "") => (v: string) => (cleanMrn(v) === cleanMrn(stored) ? null : mrnProblem(v) || null);
+
+const bondedFields = (positions: { value: string; label: string }[], storedMrn = ""): FieldDef[] => [
   { name: "movementId", label: "Position", type: "select", options: positions, placeholder: "WCZ ref · Job no. — pick the position", full: true },
-  { name: "mrn", label: "MRN", placeholder: "26CZ5100001234A7 — required when no position is picked" },
+  { name: "mrn", label: "MRN", placeholder: `${MRN_PLACEHOLDER} — required when no position is picked`, validate: mrnCheck(storedMrn) },
   { name: "job", label: "House job (only when no position)" },
   { name: "consignee", label: "Consignee" },
   { name: "procedure", label: "Procedure" },
@@ -708,7 +712,7 @@ const bondedFields = (positions: { value: string; label: string }[]): FieldDef[]
 // (the server's isBareDischargeHow, warehouseStockPlan.ts).
 const bareDischargeHow = (ref: string) => /^(WH release|Left in container|customs cleared\/released|no longer under customs control)/i.test(ref.trim());
 const autoBondedFields = (e: BondedEntry): FieldDef[] => [
-  ...(e.mrn ? [] : [{ name: "mrn", label: "MRN", placeholder: "26CZ5100001234A7" }]),
+  ...(e.mrn ? [] : [{ name: "mrn", label: "MRN", placeholder: MRN_PLACEHOLDER, validate: mrnCheck() }]),
   ...(e.dischargedAt && (!e.dischargeRef || bareDischargeHow(e.dischargeRef))
     ? [{ name: "dischargeRef", label: "Discharge reference", placeholder: "Customs document of the discharge", full: true }]
     : []),
@@ -776,7 +780,7 @@ function Bonded() {
         <Kpi label="Under customs control" value={open.length} sub={`${nf(open.reduce((s, b) => s + b.balance, 0))} colli`} tone="amber" />
         <Kpi
           label="Deadline ≤ 10 days"
-          value={open.filter((b) => b.customsClock.state === "warning").length}
+          value={open.filter((b) => customsDue(b.customsClock)).length}
           sub="place under a customs procedure"
           tone="amber"
         />
@@ -812,7 +816,7 @@ function Bonded() {
         <RecordFormModal<interfaces.WarehouseBondedEntryInput>
           open
           title={editing.entry ? `${editing.entry.mrn ? `MRN ${editing.entry.mrn}` : editing.entry.job} · ${sourceLabel(editing.entry.source)}` : "New manual bonded entry"}
-          fields={auto ? autoFields : bondedFields(positions)}
+          fields={auto ? autoFields : bondedFields(positions, editing.entry?.mrn)}
           note={
             auto
               ? autoFields.length

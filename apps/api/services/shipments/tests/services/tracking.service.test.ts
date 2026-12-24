@@ -215,6 +215,24 @@ describe("recording an event", () => {
     expect(events.resolveOpen).toHaveBeenCalledWith("s1", "c1", ["hold"], "u1", TX);
   });
 
+  it("refuses a release the paperwork no longer allows, though the shipment is stored as released", async () => {
+    shipments.getByIdForCompany.mockResolvedValue({ ...shipment, customsStatus: CUSTOMS_CLEARED });
+    service.customsStatusOf.mockResolvedValue("Paperwork Verification Pending");
+    service.update.mockRejectedValueOnce(APIError.failedPrecondition("The customs status follows the paperwork until the invoice and packing list are approved"));
+    await expect(record({ kind: "customs_released", taskKey: "imp_customs_cleared" })).rejects.toThrow("follows the paperwork");
+    expect(events.add).not.toHaveBeenCalled();
+    expect(taskRows.upsert).not.toHaveBeenCalled();
+  });
+
+  it("records a release of a shipment that shows released without writing the status again", async () => {
+    shipments.getByIdForCompany.mockResolvedValue({ ...shipment, customsStatus: CUSTOMS_CLEARED });
+    service.customsStatusOf.mockResolvedValue(CUSTOMS_CLEARED);
+    events.latestOfKind.mockResolvedValue(null);
+    await record({ kind: "customs_released" });
+    expect(service.update).not.toHaveBeenCalled();
+    expect(events.add).toHaveBeenCalled();
+  });
+
   it("adds its details to the bare fact the write just stored, rather than a second one", async () => {
     events.findSameDay.mockResolvedValue({ id: "bare", note: "", place: "", containerNumber: "", occurredAt: null, source: "master_job" });
     const row = await record({ occurredTime: "14:30", place: "Charleston" });
@@ -322,6 +340,18 @@ describe("recording an event", () => {
     }
     expect(events.add).toHaveBeenCalledTimes(2);
     expect(comments.postExceptionNotice).toHaveBeenCalledTimes(2);
+  });
+
+  it("stores an exception recorded again once the same one was closed, and tells the chat", async () => {
+    const closed = { id: "closed", kind: "hold", occurredOn: "2026-11-05", occurredAt: null, place: "", containerNumber: "", note: "X-ray", source: "user", recordedById: "u1", effect: "none", effectField: "", effectValue: null, externalId: "", resolvedAt: new Date("2026-11-05T10:00:00Z") };
+    events.findSameDay.mockResolvedValue(closed);
+    await expect(record({ kind: "hold", note: "X-ray" })).resolves.toMatchObject({ id: "new" });
+    expect(comments.postExceptionNotice).toHaveBeenCalledTimes(1);
+    // Sent twice, the second finds the new one, still open.
+    events.findSameDay.mockResolvedValue({ ...closed, id: "new", resolvedAt: null });
+    await expect(record({ kind: "hold", note: "X-ray" })).resolves.toMatchObject({ id: "new" });
+    expect(events.add).toHaveBeenCalledTimes(1);
+    expect(comments.postExceptionNotice).toHaveBeenCalledTimes(1);
   });
 });
 

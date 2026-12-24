@@ -1,7 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { customsOfficeForProcedure, customsOfficeLockRefusal, customsOfficeRefusal } from "../lib/customsOffice";
+import { selfClosedComment } from "../lib/selfClosed";
+import { customsOfficeForProcedure, customsOfficeLockRefusal, customsOfficeRefusal, overtakenAnswer } from "../lib/customsOffice";
 
 const OFFICE = "CZ100000 Celní úřad v Brně, Brno";
+
+describe("overtakenAnswer: a request the shipment has overtaken", () => {
+  const asked = { fromOffice: OFFICE, toOffice: "CZ200000 Liberec" };
+  const now = (customsOffice: string, customsProcedure = "T1") => ({ customsOffice, customsProcedure });
+
+  it("still stands while the shipment has the office it was asked about", () => {
+    expect(overtakenAnswer(asked, now(OFFICE), "Marie")).toBeNull();
+  });
+
+  it("is granted when the office asked for is the one there now", () => {
+    expect(overtakenAnswer(asked, now("CZ200000 Liberec"), "Marie")).toEqual({ status: "approved", comment: selfClosedComment("Marie changed the Customs Office directly on the shipment") });
+  });
+
+  it("is closed with why when it is another office, or none", () => {
+    expect(overtakenAnswer(asked, now("CZ300000 Plzeň"), "Marie")).toEqual({ status: "rejected", comment: selfClosedComment("Closed by itself: Marie changed the Customs Office to CZ300000 Plzeň meanwhile") });
+    expect(overtakenAnswer(asked, now("", "SCP"), "")).toEqual({ status: "rejected", comment: selfClosedComment("Closed by itself: Somebody changed the Customs Procedure to SCP meanwhile, so the shipment has no Customs Office") });
+  });
+});
 
 describe("customsOfficeLockRefusal", () => {
   const chosen = { customsProcedure: "T1", customsOffice: OFFICE };

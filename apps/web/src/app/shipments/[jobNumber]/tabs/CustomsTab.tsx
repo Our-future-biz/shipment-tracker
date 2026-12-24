@@ -4,9 +4,9 @@ import { useDocumentChangeRequests } from "@/hooks/useDocumentChangeRequests";
 import { useAuth, useCanManageDocuments } from "@/lib/auth/AuthContext";
 import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
 import { ChangeAfterApprovalModal, ChangeRequestNote } from "./ChangeAfterApprovalModal";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { DatePicker, Input, Modal, Select, TimePicker, Tooltip } from "antd";
+import { DatePicker, Input, Modal, Select, TimePicker, Tooltip, type GetRef } from "antd";
 import { useToast } from "@/lib/toast";
 import dayjs, { type Dayjs } from "dayjs";
 import {
@@ -18,25 +18,33 @@ import {
   DownloadOutlined,
 } from "@ant-design/icons";
 import { api, apiErrorMessage, apiFileUrl } from "@/lib/api";
+import { saveProblem } from "@/lib/changedMeanwhile";
+import { customsDeadlineAt, customsDeadlineWarning, customsOverdue } from "@/lib/customsDeadline";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
+import { useNow } from "@/hooks/useNow";
 import { ownUploadApprovalRefusal } from "@/lib/documentRules";
+import { READING_SHIPMENT, takeBackQuestion } from "@/lib/documentQuestions";
+import { useDocumentQuestion } from "@/hooks/useDocumentQuestion";
+import { useShipment } from "@/hooks/useShipment";
 import { useFilePreview } from "@/hooks/useFilePreview";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { PreviewButton } from "@/components/PreviewButton";
-import { useShipmentMutations, type ShipmentItem } from "@/hooks/useShipments";
+import { getFieldValue, useShipmentMutations, type ShipmentItem } from "@/hooks/useShipments";
 import { DetailCard, RoRow, makeStyleFor, type CommitFn } from "../ShipmentDetailContent";
-import { fmtNum, isDangerousShipment, shipmentWeightKg } from "@/lib/cargo";
+import { fmtNum, isDangerousShipment, shipmentWeightKg, withThousands } from "@/lib/cargo";
 import { formatDateTime } from "@/lib/date";
 import { useShipmentAttachments, type AttachmentItem } from "@/hooks/useShipmentAttachments";
 import type { interfaces } from "@/lib/api/client";
 import { FileCell, CustomsPill, docPlural } from "./docsShared";
 import { CustomerLinkField } from "../_components/CustomerLinkField";
 import { EditableCell } from "../_components/EditableCell";
-import { customsTabGroups, documentGroupOf, isReviewedDocumentType, receivedDocumentsByType } from "@/lib/documentTypes";
+import { customsTabGroups, documentGroupOf, documentTypeLabel, isReviewedDocumentType, receivedDocumentsByType } from "@/lib/documentTypes";
 import { LABEL, ROW } from "../_components/detailStyles";
 import { NOT_FOR_CUSTOMS, RequiredMilestones } from "./RequiredMilestones";
 import { LoadFailed } from "@/components/LoadFailed";
 import { CountChip } from "@/components/SectionCard";
 import { useImportInstructions } from "@/hooks/useImportInstructions";
-import { dutyVatLine } from "./dutyVat";
+import { clearanceLine, dutyVatLine } from "./dutyVat";
 import { BTN, BTN_DANGER, CARD, CARD_BAR, CARD_ICON, CARD_TITLE, EMPTY, HINT, ICON_BTN_GHOST, LABEL_TEXT, LINK, TH } from "@/styles/ui";
 
 // Statuses the server derives from the paperwork; while one of them shows, the field is locked.
@@ -191,23 +199,83 @@ const DEADLINE_FORMAT = "YYYY-MM-DD HH:mm";
 type CustomsPriority = interfaces.CustomsPriority;
 const PRIORITIES: CustomsPriority[] = ["Standard", "Urgent"];
 
+/** The names of the fields a priority or a principal party is held to, for a save refused because one was changed meanwhile. */
+const HELD_LABELS = { customsPriority: "Customs Priority", customsDeadline: "Customs Deadline", principalPartyId: "Principal Party" };
+
+/** What the deadline dialog holds: the date and time picked, and the priority and deadline shown as it opened. */
+interface DeadlineAsk {
+  date: Dayjs | null;
+  time: Dayjs | null;
+  saw: { customsPriority: string; customsDeadline: string };
+}
+
+/** What was typed in the dialog's Date or Time and is not (yet) one: it is never saved as what stood there before. */
+interface UnreadText {
+  date?: string;
+  time?: string;
+}
+
+/** Why the deadline can't be confirmed yet. */
+const deadlineMissing = ({ date, time }: UnreadText): string =>
+  date
+    ? `"${date}" is not a date: type it as 28.12.2026 or pick it.`
+    : time
+      ? `"${time}" is not a time: type it as 14:30 or pick it.`
+      : "Pick both the date and the time.";
+
+/** The deadline picked, as it is stored; "" until both the date and the time are. */
+const askedDeadline = (asking: DeadlineAsk | null): string =>
+  asking?.date && asking.time ? asking.date.hour(asking.time.hour()).minute(asking.time.minute()).format(DEADLINE_FORMAT) : "";
+
 // Customs Priority shows its coloured dot all the time, so an urgent shipment stands out;
 // like the other fields it is changed after a double-click. Switching to Urgent asks for the
 // deadline first and only takes effect once it is confirmed. Sits at the top of the right column.
 function CustomsPriorityRow({
   value,
   deadline,
+  overdue,
   onChange,
 }: {
   value: CustomsPriority | "";
   deadline: string;
-  onChange: (priority: CustomsPriority, deadline: string) => void;
+  /** The deadline has passed and customs is not done: it is shown in red, as in the header (customsOverdue). */
+  overdue: boolean;
+  /** `saw`: the priority and deadline the change was decided on. */
+  onChange: (priority: CustomsPriority, deadline: string, saw: DeadlineAsk["saw"]) => void;
 }) {
   const [editing, setEditing] = useState(false);
   // Deadline being picked in the dialog; null while the dialog is closed.
-  const [asking, setAsking] = useState<{ date: Dayjs | null; time: Dayjs | null } | null>(null);
-  const complete = !!asking?.date && !!asking.time;
+  const [asking, setAsking] = useState<DeadlineAsk | null>(null);
+  const [unread, setUnread] = useState<UnreadText>({});
+  const isUnread = unread.date !== undefined || unread.time !== undefined;
+  const picked = isUnread ? "" : askedDeadline(asking);
+  // A value read or picked at once, not only when the field is left: Confirm may be clicked straight away.
+  const take = (part: "date" | "time", value: Dayjs | null) => {
+    setUnread((u) => ({ ...u, [part]: undefined }));
+    setAsking((a) => (a ? { ...a, [part]: value } : a));
+  };
+  // What is typed counts as unread until the field reads it (take). Left unread, the field would show the value
+  // from before again, as if that were what is confirmed: it is emptied instead.
+  const typing = (part: "date" | "time", format: string) => ({
+    onChangeCapture: (e: React.FormEvent) => {
+      const typed = (e.target as HTMLInputElement).value;
+      setUnread((u) => ({ ...u, [part]: typed === (asking?.[part]?.format(format) ?? "") ? undefined : typed }));
+    },
+    onBlur: () => {
+      if (unread[part] !== undefined) setAsking((a) => (a ? { ...a, [part]: null } : a));
+    },
+  });
+  const warning = customsDeadlineWarning(picked, new Date());
   const current = value || "Standard";
+  const saw = useRef<DeadlineAsk["saw"]>({ customsPriority: value, customsDeadline: deadline });
+  const startEditing = () => {
+    saw.current = { customsPriority: value, customsDeadline: deadline };
+    setEditing(true);
+  };
+  const focus = useFocusOnOpen<GetRef<typeof DatePicker>>();
+  // Whether the calendar or the list of times is open: Esc then closes that, not the dialog with what was picked.
+  const [dateOpen, setDateOpen] = useState(false);
+  const [timeOpen, setTimeOpen] = useState(false);
   return (
     <div className={ROW}>
       <span className={LABEL}>Customs Priority</span>
@@ -221,10 +289,14 @@ function CustomsPriorityRow({
           onSelect={(next) => {
             setEditing(false);
             if (next === "Urgent") {
-              const known = deadline ? dayjs(deadline) : null;
-              setAsking({ date: known, time: known });
+              // A stored deadline that is no date (old data) is picked anew.
+              const known = customsDeadlineAt(deadline) ? dayjs(deadline) : null;
+              setDateOpen(false);
+              setTimeOpen(false);
+              setUnread({});
+              setAsking({ date: known, time: known, saw: saw.current });
             }
-            else if (next !== current) onChange(next, "");
+            else if (next !== current) onChange(next, "", saw.current);
           }}
           onBlur={() => setEditing(false)}
           options={PRIORITIES.map((o) => ({ value: o, label: priorityLabel(o) }))}
@@ -234,11 +306,19 @@ function CustomsPriorityRow({
         <div
           className="flex-1 min-w-0 cursor-pointer rounded px-1 -mx-1 hover:bg-slate-100"
           title="Double-click to edit"
-          onDoubleClick={() => setEditing(true)}
+          role="button"
+          tabIndex={0}
+          onDoubleClick={startEditing}
+          // Reached with the keyboard too, as the Invoice rows are.
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            startEditing();
+          }}
         >
           {priorityLabel(current)}
           {current === "Urgent" && deadline && (
-            <span className="font-medium text-slate-900"> — {formatDateTime(deadline)}</span>
+            <span className={`font-medium ${overdue ? "text-red-600" : "text-slate-900"}`}> — {formatDateTime(deadline)}</span>
           )}
         </div>
       )}
@@ -248,41 +328,71 @@ function CustomsPriorityRow({
         title="Urgent — customs deadline"
         okText="Confirm"
         cancelText="Cancel"
-        width={380}
+        // Wide enough that the calendar and the time list, opened under their fields on the left, do not
+        // cover the buttons on the right.
+        width={560}
         // Near the top of the window, so the calendar and the time list have room to open
         // below their fields instead of flipping up over the dialog.
         className="!top-[72px]"
         destroyOnHidden
-        okButtonProps={{ disabled: !complete }}
+        okButtonProps={{ disabled: !picked }}
         onOk={() => {
-          if (!asking?.date || !asking.time) return;
-          const at = asking.date.hour(asking.time.hour()).minute(asking.time.minute());
-          onChange("Urgent", at.format(DEADLINE_FORMAT));
+          if (!asking || !picked) return;
+          onChange("Urgent", picked, asking.saw);
           setAsking(null);
         }}
         onCancel={() => setAsking(null)}
+        afterOpenChange={focus.afterOpenChange}
       >
         <p className="mt-0 mb-2 text-[13px] text-slate-700">By when does customs have to clear this shipment?</p>
-        <div className="flex gap-2">
-          <DatePicker
-            format="DD.MM.YYYY"
-            placeholder="Date"
-            aria-label="Customs deadline date"
-            value={asking?.date ?? null}
-            onChange={(date) => setAsking((a) => (a ? { ...a, date } : a))}
-            placement="bottomLeft"
-            className="flex-1"
-          />
-          <TimePicker
-            format="HH:mm"
-            placeholder="Time"
-            aria-label="Customs deadline time"
-            value={asking?.time ?? null}
-            onChange={(time) => setAsking((a) => (a ? { ...a, time } : a))}
-            needConfirm
-            placement="bottomLeft"
-            className="w-[120px]"
-          />
+        <div
+          className="flex gap-2 max-w-[320px]"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && (dateOpen || timeOpen)) e.stopPropagation();
+          }}
+        >
+          <div className="flex-1 min-w-0" {...typing("date", "DD.MM.YYYY")}>
+            <DatePicker
+              ref={focus.ref}
+              onOpenChange={setDateOpen}
+              format="DD.MM.YYYY"
+              placeholder="Date"
+              aria-label="Customs deadline date"
+              value={asking?.date ?? null}
+              onChange={(date) => take("date", date)}
+              onCalendarChange={(date) => take("date", Array.isArray(date) ? (date[0] ?? null) : date)}
+              placement="bottomLeft"
+              className="w-full"
+            />
+          </div>
+          <div className="w-[120px]" {...typing("time", "HH:mm")}>
+            <TimePicker
+              format="HH:mm"
+              placeholder="Time"
+              aria-label="Customs deadline time"
+              value={asking?.time ?? null}
+              onChange={(time) => take("time", time)}
+              // A time picked in the list counts at once, with no OK to press first.
+              needConfirm={false}
+              onCalendarChange={(time) => take("time", Array.isArray(time) ? (time[0] ?? null) : time)}
+              onOpenChange={setTimeOpen}
+              placement="bottomLeft"
+              className="w-full"
+            />
+          </div>
+        </div>
+        {/* On a phone the room under the fields is kept for the open calendar or list, so it does not cover the buttons. */}
+        <div className="max-md:min-h-[380px]">
+          {!picked && (
+            <p role="status" className={`mt-2 mb-0 ${unread.date || unread.time ? "text-[13px] text-amber-700" : HINT}`}>
+              {deadlineMissing(unread)}
+            </p>
+          )}
+          {warning && (
+            <p role="status" className="mt-2 mb-0 text-[13px] text-amber-700">
+              {warning}
+            </p>
+          )}
         </div>
       </Modal>
     </div>
@@ -317,6 +427,7 @@ export function CustomsTab({
     [shipment],
   );
   const styleFor = useMemo(() => makeStyleFor(cardShipment), [cardShipment]);
+  const now = useNow();
 
   // The server sets the status from the paperwork: waiting until the invoice and the packing
   // list are uploaded, pending until they are approved, then verified. Only from there on is
@@ -337,34 +448,49 @@ export function CustomsTab({
   const leftColumn = detailsEditable ? leftFields : leftFields.map((f) => (f.key === "cargoOrigin" ? { ...f, ro: true } : f));
   const rightColumn = customsRightColumn(canReview, civOnLeft);
   // Who pays the duty and VAT, from the approved Import Instructions: "paid by us" is invoiced to
-  // the customer, so customs and billing read it here (R3). Only an import is asked.
-  const importInstructions = useImportInstructions(shipment.id, { enabled: section !== "documents" && /^(imp|$)/i.test((shipment.tradeDirection ?? "").trim()) });
-  const dutyVat = dutyVatLine(importInstructions.state);
+  // the customer, so customs and billing read it here (R3) - and whether the customer has their own broker
+  // clear the goods. Only an import is asked: the answer read before a change to export is not shown.
+  const isImport = /^(imp|$)/i.test((shipment.tradeDirection ?? "").trim());
+  const importInstructions = useImportInstructions(shipment.id, { enabled: section !== "documents" && isImport });
+  const instructed = isImport ? importInstructions.state : null;
+  const dutyVat = dutyVatLine(instructed);
+  const clearance = clearanceLine(instructed);
 
   const { attachments, isLoading: documentsLoading, isLoadingError: documentsFailed, error: documentsError, refetch: reloadDocuments, refresh: refreshDocuments, previewSource } = useShipmentAttachments(shipment.id);
   // The required documents, as on the shipment's Documents tab: on the Customs section's Documents tab.
   const receivedByType = useMemo(() => receivedDocumentsByType(attachments), [attachments]);
 
-  const [declining, setDeclining] = useState<string | null>(null);
+  // The reasons being typed, one per document whose Decline was opened: what is done to another document leaves them.
+  const [declines, setDeclines] = useState<Record<string, string>>({});
+  const closeDecline = (id: string) => setDeclines((open) => Object.fromEntries(Object.entries(open).filter(([key]) => key !== id)));
+  // The shipment is read again as the tab opens, as its documents are: its Customs Status follows them. What it reads
+  // is what the page around passes here.
+  useShipment(shipment.id);
+  // The document whose verdict Change is about to take back, while that is asked about: with the shipment as it is then.
+  const { asked: takingBack, ask: askTakeBack, close: closeTakeBack, reading: takeBackReading } = useDocumentQuestion(shipment.id);
   // A regular user changes an approved document by a request for a manager's approval, with the new file.
   const canManageDocuments = useCanManageDocuments();
   const changeRequests = useDocumentChangeRequests(shipment.id, !!canReview && section !== "details");
   const [changing, setChanging] = useState<AttachmentItem | null>(null);
-  const [note, setNote] = useState("");
 
   // Customs can only approve or decline — the document type itself is set in the
   // Documents tab, so operations stays the owner of classification.
   const review = useMutation({
-    mutationFn: ({ id, status, reason }: { id: string; status: interfaces.AttachmentCustomsStatus; reason?: string }) =>
-      api.shipments.attachmentReview(shipment.id, id, { status, note: reason ?? "" }),
-    onSuccess: () => {
-      // Approving or declining the paperwork moves the shipment's customs status too.
-      refreshDocuments();
-      setDeclining(null);
-      setNote("");
+    // `document`: as it was shown - a verdict somebody else gave meanwhile is not written over.
+    mutationFn: ({ document, status, reason }: { document: AttachmentItem; status: interfaces.AttachmentCustomsStatus; reason?: string }) =>
+      api.shipments.attachmentReview(shipment.id, document.id, { status, note: reason ?? "", expected: document.customsStatus }),
+    onSuccess: (_answer, { document }) => {
+      closeDecline(document.id);
+      // Approving or declining the paperwork moves the shipment's customs status too. Waited for: the
+      // buttons stay blocked until the list shows the verdict.
+      return refreshDocuments();
     },
     // The server's own words: a regular user's approval of their own upload is refused with the reason (D19).
-    onError: (err) => toast.error(`Could not save the review: ${apiErrorMessage(err)}`),
+    onError: (err) => {
+      toast.error(`Could not save the review: ${apiErrorMessage(err)}`);
+      return refreshDocuments();
+    },
+    onSettled: closeTakeBack,
   });
 
   // Memoised so the `?? []` fallback does not hand the memo below a new array
@@ -385,7 +511,16 @@ export function CustomsTab({
         title={canReview ? "Customs Overview" : "Customs"}
         columns={[leftColumn, rightColumn]}
         renderAfter={{
-          ...(dutyVat ? { customsProcedure: <RoRow label="Duty and VAT" value={dutyVat} wrap /> } : {}),
+          ...(clearance || dutyVat
+            ? {
+                customsProcedure: (
+                  <>
+                    {clearance && <RoRow label="Clearance" value={clearance} wrap />}
+                    {dutyVat && <RoRow label="Duty and VAT" value={dutyVat} wrap />}
+                  </>
+                ),
+              }
+            : {}),
           ...(canReview
             ? {
                 jobNumber: (
@@ -397,9 +532,17 @@ export function CustomsTab({
                       name={shipment.principalParty}
                       customerId={shipment.principalPartyId}
                       onChange={(principalParty, principalPartyId) =>
-                        updateShipment({ id: shipment.id, data: { principalParty, principalPartyId } }).catch(() =>
-                          toast.error("Could not save the principal party"),
-                        )
+                        updateShipment({
+                          id: shipment.id,
+                          data: {
+                            principalParty,
+                            principalPartyId,
+                            // A linked party is held to its link: its name follows the Customer Database by itself.
+                            expected: shipment.principalPartyId
+                              ? { principalPartyId: shipment.principalPartyId }
+                              : { principalPartyId: "", principalParty: shipment.principalParty ?? "" },
+                          },
+                        }).catch((err) => toast.error(saveProblem(err, "Principal Party", principalParty, HELD_LABELS)))
                       }
                     />
                   </>
@@ -421,10 +564,11 @@ export function CustomsTab({
             <CustomsPriorityRow
               value={shipment.customsPriority}
               deadline={shipment.customsDeadline}
-              // Priority and deadline are saved together, so there is never an Urgent without one.
-              onChange={(customsPriority, customsDeadline) =>
-                updateShipment({ id: shipment.id, data: { customsPriority, customsDeadline } }).catch(() =>
-                  toast.error("Could not save the priority"),
+              overdue={customsOverdue(shipment, now)}
+              // Priority and deadline are saved together: the server refuses an Urgent without one.
+              onChange={(customsPriority, customsDeadline, saw) =>
+                updateShipment({ id: shipment.id, data: { customsPriority, customsDeadline, expected: saw } }).catch((err) =>
+                  toast.error(saveProblem(err, "Customs Priority", [customsPriority, formatDateTime(customsDeadline)].filter(Boolean).join(" — "), HELD_LABELS)),
                 )
               }
             />
@@ -434,7 +578,11 @@ export function CustomsTab({
           totalVolumeCbm: <RoRow label="Total Weight In KG" value={weightKg(cardShipment)} />,
         }}
         // In the Customs section the container number is a link, in the place of the plain field.
-        renderField={canReview ? { containerNumber: <ContainerNumberRow value={shipment.containerNumber} /> } : undefined}
+        renderField={{
+          // With thousands separators, as the weight and the pieces beside it.
+          totalVolumeCbm: <RoRow label="Total Volume In CBM" value={withThousands(getFieldValue(cardShipment, "totalVolumeCbm"))} />,
+          ...(canReview ? { containerNumber: <ContainerNumberRow value={shipment.containerNumber} /> } : {}),
+        }}
       />
       )}
 
@@ -451,6 +599,18 @@ export function CustomsTab({
           onClose={() => setChanging(null)}
         />
       )}
+      <ConfirmModal
+        open={!!takingBack}
+        danger
+        title={takingBack?.document.customsStatus === "declined" ? "Take the decline back?" : "Take the approval back?"}
+        description={takingBack?.around ? takeBackQuestion(takingBack.document, takingBack.around) : takingBack ? READING_SHIPMENT : ""}
+        confirmLabel="Take back"
+        loading={review.isPending || takeBackReading}
+        onClose={closeTakeBack}
+        onConfirm={() => {
+          if (takingBack?.around && !review.isPending) review.mutate({ document: takingBack.document, status: "" });
+        }}
+      />
       {/* Right below the Customs section's tabs: which required documents are in, read-only here,
           without the booking confirmation and the CMR / POD, which customs does not need. */}
       {section === "documents" && (
@@ -539,8 +699,8 @@ export function CustomsTab({
                         {/* Document type - .type-static, v Customs jen ke cteni */}
                         <td className={`px-4 align-top ${DOC_CELL}`}>
                           {d.documentType ? (
-                            <span className="block truncate text-[13px] leading-8 text-slate-700" title={d.documentType}>
-                              {d.documentType}
+                            <span className="block truncate text-[13px] leading-8 text-slate-700" title={documentTypeLabel(d.documentType)}>
+                              {documentTypeLabel(d.documentType)}
                             </span>
                           ) : (
                             <Tooltip title="Set the type in the Documents tab">
@@ -589,7 +749,8 @@ export function CustomsTab({
                                   )
                                 ) : canReview ? (
                                   <button
-                                    onClick={() => review.mutate({ id: d.id, status: "" })}
+                                    onClick={() => void askTakeBack(d)}
+                                    disabled={review.isPending}
                                     className={BTN}
                                   >
                                     Change
@@ -623,7 +784,8 @@ export function CustomsTab({
                                   </span>
                                 ) : (
                                   <button
-                                    onClick={() => review.mutate({ id: d.id, status: "approved" })}
+                                    onClick={() => review.mutate({ document: d, status: "approved" })}
+                                    disabled={review.isPending}
                                     className={`${BTN} w-full`}
                                   >
                                     <CheckOutlined className="text-[14px] text-emerald-600" />
@@ -635,9 +797,9 @@ export function CustomsTab({
                                     // Decline takes the place of Change once the review is reset, so the
                                     // second click of a double-click on Change would land here.
                                     if (e.detail > 1) return;
-                                    setDeclining(d.id);
-                                    setNote("");
+                                    setDeclines((open) => ({ ...open, [d.id]: open[d.id] ?? "" }));
                                   }}
+                                  disabled={review.isPending}
                                   className={BTN}
                                 >
                                   <CloseOutlined className="text-[14px] text-red-600" />
@@ -672,7 +834,7 @@ export function CustomsTab({
                       </tr>
 
                       {/* tr.cs-note - duvod zamitnuti v rozbalenem radku pod dokumentem */}
-                      {(declining === d.id || (d.customsStatus === "declined" && d.customsNote)) && (
+                      {((!d.customsStatus && declines[d.id] !== undefined) || (d.customsStatus === "declined" && d.customsNote)) && (
                         <tr className="cs-note">
                           <td colSpan={columns.length} className="px-4 pb-3.5 pt-0 border-b border-slate-100 bg-slate-50">
                             <label className={`block mb-1 ${DECLINE_LABEL}`}>
@@ -681,28 +843,28 @@ export function CustomsTab({
                                 Visible to the operations team in the Documents tab
                               </span>
                             </label>
-                            {declining === d.id ? (
+                            {!d.customsStatus ? (
                               <>
                                 <textarea
                                   autoFocus
                                   rows={2}
-                                  value={note}
-                                  onChange={(e) => setNote(e.target.value)}
+                                  maxLength={1000}
+                                  aria-label={`Reason for decline of ${d.fileName}`}
+                                  value={declines[d.id] ?? ""}
+                                  onChange={(e) => setDeclines((open) => ({ ...open, [d.id]: e.target.value }))}
                                   placeholder="What is wrong with the document…"
                                   className="w-full max-w-[620px] text-[13px] text-slate-900 border border-red-600 rounded-lg px-2.5 py-2 bg-white outline-none resize-y focus:ring-2 focus:ring-red-100"
                                 />
                                 <div className="flex gap-2 mt-2">
                                   <button
-                                    onClick={() => review.mutate({ id: d.id, status: "declined", reason: note })}
+                                    onClick={() => review.mutate({ document: d, status: "declined", reason: declines[d.id] })}
+                                    disabled={review.isPending}
                                     className={BTN_DANGER}
                                   >
                                     Save decline
                                   </button>
                                   <button
-                                    onClick={() => {
-                                      setDeclining(null);
-                                      setNote("");
-                                    }}
+                                    onClick={() => closeDecline(d.id)}
                                     className={BTN}
                                   >
                                     Cancel
@@ -729,7 +891,7 @@ export function CustomsTab({
                     : documents.length === 0 && documentsFailed
                     ? <LoadFailed what="the documents" error={apiErrorMessage(documentsError)} onRetry={() => void reloadDocuments()} />
                     : documents.length === 0
-                    ? `No ${group.title.toLowerCase()} yet — files marked ${group.types.join(" or ")} in the Documents tab show up here.`
+                    ? `No ${group.title.toLowerCase()} yet — files marked ${group.types.map(documentTypeLabel).join(" or ")} in the Documents tab show up here.`
                     : `No file matches “${search}”.`}
                 </div>
               )}
@@ -737,7 +899,7 @@ export function CustomsTab({
 
             {/* .cs-foot */}
             <div className={`px-4 py-2.5 border-t border-slate-200 bg-slate-50 ${HINT}`}>
-              {group.types.join(" and ")} documents. Types are set in the Documents tab
+              {group.types.map(documentTypeLabel).join(" and ")} documents. Types are set in the Documents tab
               {!reviewed ? "." : canReview ? " — customs can only approve or decline." : "; they are approved or declined in the Customs section."}
             </div>
           </div>

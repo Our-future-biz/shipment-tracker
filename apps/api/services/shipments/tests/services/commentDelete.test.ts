@@ -54,7 +54,7 @@ describe("deleting a chat message with a file", () => {
       vi.clearAllMocks();
       files.listIdsByCommentId.mockResolvedValue(["f1"]);
       await commentService.delete("s1", "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c91", "c1", "u1", role);
-      expect(attachmentService.delete).toHaveBeenCalledWith("s1", "f1", "c1");
+      expect(attachmentService.delete).toHaveBeenCalledWith("s1", "f1", "c1", "u1");
       expect(files.unlinkFromComment).not.toHaveBeenCalled();
     }
   });

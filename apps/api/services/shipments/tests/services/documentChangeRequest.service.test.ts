@@ -4,6 +4,7 @@ const repo = vi.hoisted(() => ({
   create: vi.fn(),
   get: vi.fn(),
   isWaiting: vi.fn(),
+  holdsFile: vi.fn(),
   listForShipment: vi.fn(),
   listForManagers: vi.fn(),
   answersFor: vi.fn(),
@@ -30,7 +31,13 @@ vi.mock("../../services/comment.service", () => ({ commentService: comments }));
 const shipments = vi.hoisted(() => ({ requireLive: vi.fn() }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: shipments }));
 
+// The write turn (services/documentTurn): its work runs at once, with this stand-in for the transaction.
+const TX = vi.hoisted(() => ({ fake: "tx" }));
+const note = vi.hoisted(() => vi.fn());
+vi.mock("../../services/documentTurn", () => ({ documentTurn: async (_shipment: string, _company: string, _user: string, work: (tx: unknown, note: unknown) => Promise<unknown>) => work(TX, note) }));
+
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
+import { selfClosedComment } from "../../lib/selfClosed";
 import { documentChangeRequestService as requests } from "../../services/documentChangeRequest.service";
 
 const SHIPMENT = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
@@ -70,6 +77,7 @@ beforeEach(() => {
   shipments.requireLive.mockResolvedValue(undefined);
   attachments.getForShipment.mockResolvedValue(doc());
   repo.isWaiting.mockResolvedValue(false);
+  repo.holdsFile.mockResolvedValue(false);
   repo.create.mockImplementation(async (values) => request(values));
   repo.get.mockResolvedValue(request());
   repo.answer.mockImplementation(async (_id, _company, answer) => request(answer));
@@ -82,6 +90,7 @@ describe("asking to change an approved document", () => {
     expect(bucket.upload).toHaveBeenCalledTimes(1);
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ attachmentId: DOC, fileName: "old.pdf", documentType: "Invoice", newFileName: "new.pdf", reason: "Wrong invoice", requestedById: user.userID, requestedByName: "Jan Novák" }),
+      TX,
     );
     expect(item.newFileUrl).toBe("/new");
     expect(attachments.softDeleteForCompany).not.toHaveBeenCalled();
@@ -97,7 +106,7 @@ describe("asking to change an approved document", () => {
     // "ABC" as base64 is three bytes; the browser said ten.
     await requests.ask(user, SHIPMENT, DOC, input);
     expect(bucket.upload).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^${SHIPMENT}/`)), Buffer.from("ABC"), { contentType: "application/pdf" });
-    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ newFileSize: 3 }));
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ newFileSize: 3 }), TX);
   });
 
   it("asks nothing about a deleted shipment's document, before anything is stored", async () => {
@@ -127,6 +136,29 @@ describe("asking to change an approved document", () => {
     expect(bucket.remove).toHaveBeenCalledTimes(1);
     expect(comments.postDocumentChangeNotice).not.toHaveBeenCalled();
   });
+
+  it("reads the document again in the shipment's write turn: one gone or no longer approved gets no request, and the file goes", async () => {
+    for (const [meanwhile, refusal] of [[null, "Document not found"], [doc({ customsStatus: "" }), "Only a document customs has approved"]] as const) {
+      bucket.remove.mockClear();
+      attachments.getForShipment.mockResolvedValueOnce(doc()).mockResolvedValueOnce(meanwhile);
+      await expect(requests.ask(user, SHIPMENT, DOC, input)).rejects.toThrow(refusal);
+      expect(attachments.getForShipment).toHaveBeenLastCalledWith(DOC, SHIPMENT, "c1", TX);
+      expect(bucket.remove).toHaveBeenCalledWith(bucket.upload.mock.lastCall![0]);
+    }
+    expect(repo.create).not.toHaveBeenCalled();
+    expect(repo.holdsFile).not.toHaveBeenCalled();
+  });
+
+  it("after a write that broke, takes the file away only when no request holds it", async () => {
+    repo.create.mockRejectedValue(new Error("connection lost"));
+    await expect(requests.ask(user, SHIPMENT, DOC, input)).rejects.toThrow("connection lost");
+    expect(bucket.remove).toHaveBeenCalledTimes(1);
+    repo.holdsFile.mockResolvedValueOnce(true);
+    await expect(requests.ask(user, SHIPMENT, DOC, input)).rejects.toThrow("connection lost");
+    repo.holdsFile.mockRejectedValueOnce(new Error("still away"));
+    await expect(requests.ask(user, SHIPMENT, DOC, input)).rejects.toThrow("connection lost");
+    expect(bucket.remove).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("answering a request", () => {
@@ -145,9 +177,27 @@ describe("answering a request", () => {
       expect.objectContaining({ decidedById: manager.userID, comment: "" }),
       { attachmentId: DOC, shipmentId: SHIPMENT },
       { fileName: "new.pdf", fileSize: 10, fileType: "application/pdf", storageKey: "key", documentType: "Invoice", uploadedById: user.userID },
+      TX,
     );
+    // The history keeps both files, who asked and why.
+    expect(note).toHaveBeenCalledWith("documentReplaced", "old.pdf (Commercial Invoice): approved", "new.pdf (Commercial Invoice), asked by Jan: Wrong invoice");
     expect(repo.answer).not.toHaveBeenCalled();
     expect(bucket.remove).not.toHaveBeenCalled();
+  });
+
+  it("gives the new file the type the document has now, not the one it had when it was asked about", async () => {
+    attachments.getForShipment.mockResolvedValue(doc({ documentType: "Packing list" }));
+    await requests.decide(manager, ID, { approve: true });
+    expect(repo.approveWithSwap.mock.calls[0]![4]).toMatchObject({ documentType: "Packing list" });
+    expect(note).toHaveBeenCalledWith("documentReplaced", "old.pdf (Packing list): approved", "new.pdf (Packing list), asked by Jan: Wrong invoice");
+  });
+
+  it("never stores a typed comment as one the app gave, and shows such a one without its mark", async () => {
+    const item = await requests.decide(manager, ID, { approve: false, comment: selfClosedComment("Closed by itself: copied") });
+    expect(repo.answer).toHaveBeenCalledWith(ID, "c1", expect.objectContaining({ comment: "Closed by itself: copied" }));
+    expect(item.comment).toBe("Closed by itself: copied");
+    repo.answersFor.mockResolvedValueOnce([request({ status: "rejected", comment: selfClosedComment("Closed by itself: Marie deleted the document meanwhile") })]);
+    expect((await requests.myAnswers(user))[0]!.comment).toBe("Closed by itself: Marie deleted the document meanwhile");
   });
 
   it("rejected, needs a reason, drops the new file and leaves the document alone", async () => {
@@ -174,6 +224,7 @@ describe("answering a request", () => {
     await expect(requests.decide(manager, ID, { approve: true })).rejects.toThrow("already been answered");
     repo.approveWithSwap.mockResolvedValueOnce(null);
     await expect(requests.decide(manager, ID, { approve: true })).rejects.toThrow("already been answered");
+    expect(note).not.toHaveBeenCalled();
     repo.answer.mockResolvedValueOnce(null);
     await expect(requests.decide(manager, ID, { approve: false, comment: "It is right" })).rejects.toThrow("already been answered");
     expect(bucket.remove).not.toHaveBeenCalled();

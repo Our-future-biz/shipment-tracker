@@ -19,5 +19,7 @@ describe("notSearchedText", () => {
     const group = (label: string, isError: boolean) => ({ label, isError });
     expect(notSearchedText([group("Shipments", false), group("Invoices & Credit Notes", true)])).toBe("Not searched: Invoices & Credit Notes — the search there failed, try again.");
     expect(notSearchedText([group("Shipments", false)])).toBe("");
+    // A kind that answered but for a part of it names the part.
+    expect(notSearchedText([{ ...group("Shipments", false), notRead: "Customs invoice numbers" }])).toBe("Not searched: Customs invoice numbers — the search there failed, try again.");
   });
 });

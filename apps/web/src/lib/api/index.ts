@@ -1,6 +1,7 @@
 import Client, { APIError, ErrCode, isAPIError } from "./client";
 import { withActingCompany } from "@/lib/actingCompany";
 import { keepReturnPath } from "@/lib/auth/returnTo";
+import { FileUnreadableError } from "@/lib/files";
 import { SESSION_CHANGED_MESSAGE, dropSessionToken, pageSessionChanged, reportPageSessionChange, sessionToken, tokenUser } from "@/lib/auth/pageSession";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4001";
@@ -77,6 +78,8 @@ export const clientForBody = (body: unknown): Client =>
 // server could not be reached, when there is none: no connection, or a reply that did not come
 // from the API, for which the client reports the code "unknown" and a text not worth showing.
 export function apiErrorMessage(err: unknown): string {
+  // Not the server's doing: the file chosen can't be read any more, and the message says what to do.
+  if (err instanceof FileUnreadableError) return err.message;
   if (!isAPIError(err) || err.code === ErrCode.Unknown || !err.message) return "the server could not be reached";
   return plainDecodeError(err.message) ?? err.message;
 }
@@ -89,7 +92,12 @@ export function apiErrorMessage(err: unknown): string {
 const TOO_LONG = /^unable to decode request body\b[\s\S]*\blength too long \(got \d+, expected at most \d+\)/i;
 export const TOO_LONG_MESSAGE = "A text is too long for the server (a letter with a diacritic counts twice). Shorten it and try again.";
 
+// A request over the endpoint's `bodyLimit` (a large file) is refused in the server's own technical words.
+const TOO_LARGE = /\blength limit exceeded\b|\bbody too large\b|\bpayload too large\b/i;
+export const TOO_LARGE_MESSAGE = "This is too large for the server: send a smaller file, or split it.";
+
 function plainDecodeError(message: string): string | null {
+  if (TOO_LARGE.test(message)) return TOO_LARGE_MESSAGE;
   return TOO_LONG.test(message) ? TOO_LONG_MESSAGE : null;
 }
 

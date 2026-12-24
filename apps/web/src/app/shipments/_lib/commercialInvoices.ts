@@ -1,6 +1,7 @@
 import type { interfaces } from "@/lib/api/client";
 import { notAnAmount } from "@/components/costFields";
-import { normaliseAmount, parseMoney } from "@/lib/money";
+import { CURRENCIES } from "@/lib/cargo";
+import { amountFilledIn, normaliseAmount, parseMoney } from "@/lib/money";
 
 // The commercial invoices of a shipment (number, value, currency), as their dialog adds them up
 // and saves them. A value is an amount as the cost fields read one: "12,500.00" and "12 500,00" are
@@ -8,7 +9,16 @@ import { normaliseAmount, parseMoney } from "@/lib/money";
 
 type CommercialInvoiceLine = interfaces.CommercialInvoiceLine;
 
-export const isEmptyInvoiceLine = (l: CommercialInvoiceLine) => !l.invoiceNumber.trim() && !l.value.trim() && !l.currency;
+/** A line with no number and no value: a currency alone is no invoice, so it is neither counted nor saved. */
+export const isEmptyInvoiceLine = (l: CommercialInvoiceLine) => !l.invoiceNumber.trim() && !l.value.trim();
+
+/** What to check about a line's currency before saving ("" when nothing): a warning, never a stop. */
+export function currencyWarning(l: CommercialInvoiceLine): string {
+  if (isEmptyInvoiceLine(l)) return "";
+  const currency = l.currency.trim().toUpperCase();
+  if (currency) return CURRENCIES.some((c) => c.code === currency) ? "" : `${currency} is not a currency in the list: check it.`;
+  return amountFilledIn(l.value) ? `${l.value.trim()} has no currency: it is saved and shown without one.` : "";
+}
 
 /** "12,500.00 USD · 3,000.00 EUR" — one figure per currency; a value without one stands alone. A value that is no amount counts nothing. */
 export function invoiceTotalsByCurrency(lines: CommercialInvoiceLine[]): string {

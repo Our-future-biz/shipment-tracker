@@ -1,8 +1,8 @@
 import { api } from "encore.dev/api";
-import type { MaxLen, Min } from "encore.dev/validate";
+import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { customsInvoicingService } from "../services/customsInvoicing.service";
-import type { CustomsInvoiceLineItem, CustomsInvoicingItem } from "../interfaces/interfaces";
+import type { CustomsInvoiceLineItem, CustomsInvoiceLineShown, CustomsInvoicingItem } from "../interfaces/interfaces";
 
 // Invoicing tab of a shipment opened in Customs.
 
@@ -22,7 +22,6 @@ interface AddCustomsLineRequest {
   category?: string & MaxLen<200>;
   currency?: string & MaxLen<3>;
   value?: string & MaxLen<20>;
-  sortOrder?: number & Min<0>;
 }
 
 interface CustomsLineResponse {
@@ -42,12 +41,17 @@ interface UpdateCustomsLineRequest {
   category?: string & MaxLen<200>;
   currency?: string & MaxLen<3>;
   value?: string & MaxLen<20>;
+  /**
+   * What the page showed of the fields it sends, "" for an empty value: when one holds something else by now,
+   * nothing is saved (code aborted). Not stored.
+   */
+  expected?: CustomsInvoiceLineShown;
 }
 
 export const customsInvoicingUpdateLine = api(
   { expose: true, auth: true, method: "PATCH", path: "/customs-invoicing/:shipmentId/lines/:lineId" },
-  async ({ shipmentId, lineId, ...input }: UpdateCustomsLineRequest): Promise<CustomsLineResponse> => {
-    return { line: await customsInvoicingService.updateLine(shipmentId, lineId, getAuthData()!.companyID, input) };
+  async ({ shipmentId, lineId, expected, ...input }: UpdateCustomsLineRequest): Promise<CustomsLineResponse> => {
+    return { line: await customsInvoicingService.updateLine(shipmentId, lineId, getAuthData()!.companyID, input, expected) };
   },
 );
 
@@ -71,16 +75,20 @@ export const customsInvoicingDeleteLine = api(
 interface SetIssuedInvoiceNumberRequest {
   shipmentId: string;
   issuedInvoiceNumber: string & MaxLen<100>;
+  /** The number the page showed: when it is another one by now, nothing is saved (code aborted). Not stored. */
+  expected?: string;
 }
 
 interface SetIssuedInvoiceNumberResponse {
   issuedInvoiceNumber: string;
+  /** Job numbers of other shipments with the same number (a few of them): a warning only. */
+  numberAlsoOn: string[];
 }
 
 export const customsInvoicingSetNumber = api(
   { expose: true, auth: true, method: "PUT", path: "/customs-invoicing/:shipmentId/number" },
   async (req: SetIssuedInvoiceNumberRequest): Promise<SetIssuedInvoiceNumberResponse> => {
     const companyId = getAuthData()!.companyID;
-    return { issuedInvoiceNumber: await customsInvoicingService.setIssuedInvoiceNumber(req.shipmentId, companyId, req.issuedInvoiceNumber) };
+    return customsInvoicingService.setIssuedInvoiceNumber(req.shipmentId, companyId, req.issuedInvoiceNumber, req.expected);
   },
 );

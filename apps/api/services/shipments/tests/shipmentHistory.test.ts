@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { HISTORY_VALUE_MAX, absenceCoverSaves, historyEntry, historyLabel, historyLimit, historyValue } from "../lib/shipmentHistory";
+import { TRACKING_KINDS } from "../lib/trackingEvents";
 
 // A job's history as a manager reads it: the app's own entries labelled, a field of the job by its key.
 
@@ -15,8 +16,13 @@ describe("a history entry's label", () => {
     expect(historyLabel("handOver")).toBe("Handed over by a manager");
     expect(historyLabel("deletedAt")).toBe("Shipment deleted");
     expect(historyLabel("absenceCover")).toBe("Holiday Cover while away");
+    expect(historyLabel("documentReview")).toBe("Customs' review of a document");
+    expect(historyLabel("documentReplaced")).toBe("Approved document replaced");
+    expect(historyLabel("documentDeleted")).toBe("Approved document deleted");
+    expect(historyLabel("customsStatusByDocuments")).toBe("Customs Status, following the documents");
     expect(historyLabel("task:pod")).toBe("Task tick taken back: pod");
-    expect(historyLabel("trackingEvent:arrived")).toBe("Tracking event: arrived");
+    expect(historyLabel("trackingEvent:hold")).toBe(`Tracking event: ${TRACKING_KINDS.hold.label}`);
+    expect(historyLabel("trackingEvent:no_longer_a_kind")).toBe("Tracking event: no_longer_a_kind");
   });
 
   it("is none for a field of the job: the web labels it", () => {

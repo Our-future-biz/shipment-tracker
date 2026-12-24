@@ -4,7 +4,9 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { Spin } from "antd";
 import { useCustomer } from "@/hooks/useCustomers";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { flagOf } from "@/lib/countries";
+import { emailBehind, nameOf } from "@/lib/personNames";
 import { CustomerAccountTypeBadge } from "@/app/customers/_components/CustomerAccountTypeBadge";
 import { EMPTY, HINT } from "@/styles/ui";
 import { HoverCard } from "./HoverCard";
@@ -13,6 +15,12 @@ interface CustomerHoverCardProps {
   /** The customer (Customer Database id). */
   customerId: string;
   children: ReactNode;
+}
+
+// The owner by name, the e-mail on hover. Of its own, so the names are read only by a card that is open.
+function OwnerName({ owner }: { owner: string }) {
+  const names = usePeopleNames();
+  return <span title={emailBehind(owner, names) || undefined}>{nameOf(owner, names)}</span>;
 }
 
 // A small card of a customer for a quick look while working on a job (name, account type,
@@ -49,7 +57,7 @@ export function CustomerHoverCard({ customerId, children }: CustomerHoverCardPro
             {customer.registeredAddress || customer.city || <span className={EMPTY}>—</span>}
           </dd>
           <dt className="text-slate-500">Sales Owner</dt>
-          <dd className="m-0 text-slate-900 break-all">{customer.salesOwner || <span className={EMPTY}>—</span>}</dd>
+          <dd className="m-0 min-w-0 text-slate-900 break-words">{customer.salesOwner ? <OwnerName owner={customer.salesOwner} /> : <span className={EMPTY}>—</span>}</dd>
           <dt className="text-slate-500">Payment Terms</dt>
           <dd className="m-0 text-slate-900">{customer.paymentTerms || <span className={EMPTY}>—</span>}</dd>
         </dl>

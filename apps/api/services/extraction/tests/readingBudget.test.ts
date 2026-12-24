@@ -16,6 +16,16 @@ describe("the hourly reading budget", () => {
     expect(() => chargeReading("reader-1", PAGES_PER_HOUR - 1, start + 60 * 60 * 1000)).not.toThrow();
   });
 
+  it("leaves room for another reading once one is taken off again", () => {
+    const start = 1_000_000;
+    chargeReading("reader-4", PAGES_PER_HOUR - 1, start);
+    const takeOff = chargeReading("reader-4", 1, start);
+    takeOff();
+    takeOff();
+    expect(() => chargeReading("reader-4", 1, start)).not.toThrow();
+    expect(() => chargeReading("reader-4", 1, start)).toThrow("Reading limit reached");
+  });
+
   it("refuses one read bigger than the whole budget", () => {
     expect(() => chargeReading("reader-3", PAGES_PER_HOUR + 1)).toThrow("Reading limit reached");
   });

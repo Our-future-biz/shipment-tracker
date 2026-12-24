@@ -143,6 +143,14 @@ describe("the error shown for a refused request", () => {
     expect(apiErrorMessage(err)).toBe("A text is too long for the server (a letter with a diacritic counts twice). Shorten it and try again.");
   });
 
+  it("says that a file can't be read any more, and that a request is too large", async () => {
+    const { APIError, ErrCode, TOO_LARGE_MESSAGE, apiErrorMessage } = await loadPage();
+    const { FileUnreadableError } = await import("@/lib/files");
+    const unreadable = new FileUnreadableError();
+    expect(apiErrorMessage(unreadable)).toBe(unreadable.message);
+    expect(apiErrorMessage(new APIError(400, { code: ErrCode.InvalidArgument, message: "unable to decode request body: length limit exceeded" }))).toBe(TOO_LARGE_MESSAGE);
+  });
+
   it("keeps every other message as the server wrote it", async () => {
     const { APIError, ErrCode, apiErrorMessage } = await loadPage();
     expect(apiErrorMessage(new APIError(404, { code: ErrCode.NotFound, message: "quote QCZ1 not found" }))).toBe("quote QCZ1 not found");

@@ -140,6 +140,13 @@ export function getTasksForDirection(tradeDirection?: string | null, freightMode
     .map((t) => (words[t.key] ? { ...t, label: words[t.key]!, description: words[t.key]! } : t));
 }
 
+/** A task's name by its key, in the words of how the job travels; null for a key that is no task. */
+export function taskLabel(key: string, job?: { tradeDirection?: string | null; freightMode?: string | null; department?: string | null }): string | null {
+  const task = [...IMPORT_TASKS, ...EXPORT_TASKS].find((t) => t.key === key);
+  if (!task) return null;
+  return TASK_WORDS[freightKindOf(job?.tradeDirection, job?.freightMode, job?.department)]?.[key] ?? task.label;
+}
+
 /**
  * Ticks that say nothing of where the cargo is: Billed ticks itself when the job is invoiced, and a
  * prepayment is invoiced before the cargo sails. They don't move the bar on (an invoice issued on a

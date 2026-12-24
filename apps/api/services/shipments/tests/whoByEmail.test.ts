@@ -18,6 +18,7 @@ vi.mock("../repositories/coverBell.repository", () => ({ coverBellRepository: { 
 vi.mock("../repositories/masterJobDocument.repository", () => ({ masterJobDocumentRepository: { listByMasterJobId: vi.fn() } }));
 vi.mock("../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: vi.fn() } }));
 vi.mock("../repositories/shipment.repository", () => ({ shipmentRepository: { getByIdForCompany: vi.fn() } }));
+vi.mock("../repositories/documentChangeRequest.repository", () => ({ documentChangeRequestRepository: {} }));
 vi.mock("../repositories/shipmentCustomerLink.repository", () => ({ shipmentCustomerLinkRepository: { liveOf: vi.fn() } }));
 vi.mock("../repositories/container.repository", () => ({ containerRepository: {} }));
 vi.mock("../repositories/shipmentTrackingEvent.repository", () => ({ shipmentTrackingEventRepository: {} }));

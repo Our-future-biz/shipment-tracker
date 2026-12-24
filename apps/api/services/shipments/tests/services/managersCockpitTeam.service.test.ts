@@ -82,7 +82,7 @@ describe("what is no touch of a job (A15)", () => {
   const startsAnAnswer = (line: string) => NOT_A_TOUCH.lines.startsWith.some((start) => line.startsWith(start));
 
   it("is what a manager does from Shipments → Managers: a nudge with its to-do and chat line, a cut-off dismissed or taken back", () => {
-    expect(NOT_A_TOUCH.fields).toEqual(["nudge", "cutoffDismissed", "absenceCover"]);
+    expect(NOT_A_TOUCH.fields).toEqual(["nudge", "cutoffDismissed", "absenceCover", "documentReview", "documentReplaced", "documentDeleted", "customsStatusByDocuments"]);
     expect(NOT_A_TOUCH.writtenWith).toBe("nudge");
   });
 

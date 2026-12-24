@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { navLabelOf } from "@/components/AppSidebar";
+import { pageShown } from "@/lib/pageShown";
 
 // A record's page (a customer, a shipment) is opened from all over the app, so it remembers where
 // the user came from and offers the way back beside its own list. The page is noted as it is
@@ -126,6 +127,7 @@ export function CameFromTracker() {
   useEffect(() => {
     const href = search ? `${pathname}?${search}` : pathname;
     for (const store of STORES) store.track(lastHref, href);
+    pageShown(href);
     lastHref = href;
   }, [pathname, search]);
   return null;

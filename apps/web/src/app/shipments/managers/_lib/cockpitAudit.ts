@@ -1,3 +1,5 @@
+import { businessTime } from "@/lib/date";
+import { taskLabel } from "../../[jobNumber]/_components/taskDefinitions";
 import type { ManagersAuditRow } from "@/hooks/useShipmentsManagersAudit";
 import type { OpsCockpitAudit } from "@/hooks/useShipmentsManagersCockpit";
 
@@ -69,8 +71,14 @@ export function auditFigures(audit: Pick<OpsCockpitAudit, "items"> | null | unde
   return (audit?.items ?? []).filter((item) => item.count > 0).map((item) => ({ key: item.key, label: auditLabel(item.key), count: item.count, rubberStamp: rubberStamp(item.approvalRate) }));
 }
 
-/** The line's label: "Audit · last 7 days". */
-export const auditLineLabel = (audit: Pick<OpsCockpitAudit, "days">): string => `Audit · last ${audit.days} days`;
+/**
+ * The line's label: "Audit · last 7 days · as of 14:05". The server keeps the line for some minutes, so it says its
+ * own time (Prague's) beside the page's "Updated".
+ */
+export const auditLineLabel = (audit: Pick<OpsCockpitAudit, "days"> & { asOf?: string }): string => {
+  const at = businessTime(audit.asOf);
+  return `Audit · last ${audit.days} days${at ? ` · as of ${at}` : ""}`;
+};
 
 /** What the dialog says under its title: how many rows, and that only the newest are listed when there were more. */
 export function auditListNote(list: { rows: readonly unknown[]; capped: boolean }): string {
@@ -81,12 +89,15 @@ export function auditListNote(list: { rows: readonly unknown[]; capped: boolean 
 /** A row of the dialog's table, with the key the table tells its rows apart by. */
 export type AuditListRow = ManagersAuditRow & { key: string };
 
+/** What happened, a tick taken back named by its task: the server knows a task by its key only. */
+const auditWhat = (what: string): string => what.replace(/^Tick "([^"]+)"/, (all: string, key: string) => `Tick "${taskLabel(key) ?? key}"`);
+
 /**
  * The dialog's rows, each with a key of its own. The server's rows have no id, and two can be the
  * same in every field - one job, one person, the same thing twice within the same instant - so the
  * key starts with the row's place in the list, which no two rows share.
  */
-export const auditListRows = (rows: readonly ManagersAuditRow[]): AuditListRow[] => rows.map((row, index) => ({ ...row, key: `${index}:${row.shipmentId}:${row.at}` }));
+export const auditListRows = (rows: readonly ManagersAuditRow[]): AuditListRow[] => rows.map((row, index) => ({ ...row, what: auditWhat(row.what), key: `${index}:${row.shipmentId}:${row.at}` }));
 
 /** The figure whose rows can be acted on from the list: a missed cut-off dismissed is taken back there (N3) - from the
  * job's dismissals as they stand now, since one dismissed when it was the job's only signal leaves no card row to do it from. */

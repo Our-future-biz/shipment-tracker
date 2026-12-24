@@ -1,4 +1,5 @@
 import { releaseStopOf } from "@/lib/paymentWarnings";
+import { shipmentNotReadOf } from "./shipmentNotRead";
 
 // The Gate Log's bulk stamps (GateLogView STAMP_ACTIONS) take no reason. A WH release of a job on prepayment that is
 // not paid is stopped by the server (api warehouse services/releasePayment), and its sentence then asks a
@@ -40,6 +41,12 @@ export function skippingPaymentStops<T>(kind: string, stamp: (row: T) => Promise
         why.set(row, stop.kind);
         return;
       }
+      // Read a moment ago, but not when the release itself read it.
+      if (kind === "impRelease" && shipmentNotReadOf(err)) {
+        skipped.push(row);
+        why.set(row, "shipmentNotRead");
+        return;
+      }
       throw err;
     }
   };
@@ -60,17 +67,18 @@ const WHY_WORDS: Record<SkipWhy, string> = {
 /**
  * The lines that name the skipped rows, by why they were held and what the one stamping can do (n29):
  * "WCZ1, WCZ2: on prepayment and not paid - open the job to release it with a reason" for a manager, "… - open
- * the job to ask a manager" for a user.
+ * the job to ask a manager" for a user. A shipment not read: a manager's release of the job takes a reason too.
  */
 export function skippedText<T>(skipped: readonly T[], label: (row: T) => string, whyOf: (row: T) => SkipWhy = () => "unpaid", manager = true): string {
   const next = manager ? "open the job to release it with a reason" : "open the job to ask a manager";
+  const again = manager ? "try again in a moment, or open the job to release it with a reason" : "try again in a moment";
   return (["unpaid", "unchecked", "shipmentNotRead"] as const)
     .map((why) => {
       const rows = skipped.filter((r) => whyOf(r) === why);
       if (rows.length === 0) return "";
       const names = rows.slice(0, 5).map((r) => label(r) || "—");
       if (rows.length > names.length) names.push(`… and ${rows.length - names.length} more`);
-      return `${names.join(", ")}: ${WHY_WORDS[why]} - ${why === "shipmentNotRead" ? "try again in a moment, or open the job" : next}`;
+      return `${names.join(", ")}: ${WHY_WORDS[why]} - ${why === "shipmentNotRead" ? again : next}`;
     })
     .filter(Boolean)
     .join(". ");
