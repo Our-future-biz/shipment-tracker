@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import dayjs from "dayjs";
 import customParseFormat from "dayjs/plugin/customParseFormat";
-import { addDays, businessDateTime, businessDay, businessDayOf, businessMoment, businessTime, SHORT_DATE_FORMATS } from "./date";
+import { addDays, businessDateTime, businessDay, businessDayOf, businessMoment, businessTime, formatNoticeTime, SHORT_DATE_FORMATS } from "./date";
 
 describe("SHORT_DATE_FORMATS", () => {
   // antd's picker reads a typed day strictly, one format after the other.
@@ -29,6 +29,7 @@ describe("company-calendar dates and times (Prague)", () => {
     expect(businessTime("2026-01-14T12:05:00Z")).toBe("13:05");
     expect(businessDateTime("2026-10-14T23:30:00Z")).toBe("15.10.2026 01:30");
     expect(businessTime(null)).toBe("");
+    expect(formatNoticeTime("2026-10-14T23:30:00Z")).toBe("15.10.2026 01:30");
   });
 
   it("gives the moment of a Prague wall time, in summer and winter time", () => {

@@ -6,6 +6,8 @@ import type { Place } from "../../../lib/geo/place";
 import { isAirportCode, searchAirports, type Airport } from "../../../lib/geo/airports";
 import { isTerminalCode, searchInlandTerminals, searchTerminals, type InlandTerminal, type Terminal } from "../../../lib/geo/terminals";
 import { ENGLISH_PLACE_NAMES } from "../../../lib/geo/placeAliases";
+import { branchCountryCode } from "../lib/branchCountry";
+import { announcementService } from "./announcement.service";
 import { requireUnitName, writesChange } from "../lib/orgUnitChange";
 import { locationPickRepository } from "../repositories/locationPick.repository";
 import { pickCode, type PickCounts } from "../../../lib/geo/picks";
@@ -87,7 +89,7 @@ const toBranchInfo = (b: BranchRow): BranchInfo => ({
   id: b.id,
   name: b.name,
   country: b.country,
-  countryCode: b.countryCode,
+  countryCode: branchCountryCode(b),
   locationId: b.locationId,
   city: b.city,
 });
@@ -128,7 +130,7 @@ const isRecordId = (id: number): boolean => Number.isInteger(id) && id > 0 && id
 type BranchCity = Awaited<ReturnType<typeof locationRepository.getById>> | null;
 
 /** A branch's country and city as one value, to compare. */
-const placeKey = (b: { countryCode: string | null; locationId: number | null }): string => `${(b.countryCode ?? "").trim().toUpperCase()}:${b.locationId ?? ""}`;
+const placeKey = (b: { country?: string; countryCode: string | null; locationId: number | null }): string => `${(branchCountryCode(b) ?? "").trim().toUpperCase()}:${b.locationId ?? ""}`;
 
 /**
  * The name an edit writes, or null when it leaves the stored one: the user did not change it (`shown`, what the
@@ -220,7 +222,7 @@ class OrgUnitService {
   async updateBranch(id: string, companyId: string, input: BranchInput & { expected?: BranchShown }): Promise<BranchInfo> {
     const { expected } = input;
     const city = await this.cityOf(input);
-    const row = await guardDuplicate("branch", () =>
+    const { stored, row } = await guardDuplicate("branch", () =>
       inOrgUnitTurn(companyId, async (units) => {
         const stored = await units.branches.getByIdForCompany(id, companyId);
         if (!stored) throw APIError.notFound("Branch not found");
@@ -228,11 +230,23 @@ class OrgUnitService {
         // The city belongs to its country, so the two are changed, or left alone, together.
         const placeChanged = !expected || writesChange(placeKey(input), placeKey(expected), placeKey(stored), "this branch");
         const patch = { ...(name !== null && { name }), ...(placeChanged && (await this.branchPlace(companyId, input, city, units))) };
-        return Object.keys(patch).length ? units.branches.updateForCompany(id, companyId, patch) : stored;
+        return { stored, row: Object.keys(patch).length ? await units.branches.updateForCompany(id, companyId, patch) : stored };
       }),
     );
     if (!row) throw APIError.notFound("Branch not found");
+    // Its people now see the notices for the new country: the old ones are not put on them to confirm.
+    if (branchCountryCode(row) !== branchCountryCode(stored)) await announcementService.waiveEarlierAtBranch(companyId, stored);
     return toBranchInfo(row);
+  }
+
+  /** How many noticeboard posts, for both this branch and its country, its users stop seeing once it is in `countryCode`. */
+  async countNoticesLostByMove(id: string, companyId: string, countryCode: string): Promise<number> {
+    const branch = await branchRepository.getByIdForCompany(id, companyId);
+    if (!branch) throw APIError.notFound("Branch not found");
+    const to = requireText(countryCode, "countryCode").toUpperCase();
+    const from = branchCountryCode(branch);
+    if (!from || from === to) return 0;
+    return branchRepository.countNoticesLostByMove(companyId, id, from, to);
   }
 
   async listLocations(countryCode: string): Promise<LocationInfo[]> {

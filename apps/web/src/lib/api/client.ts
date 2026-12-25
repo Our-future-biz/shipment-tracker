@@ -193,6 +193,7 @@ export namespace auth {
             this.branchCreate = this.branchCreate.bind(this)
             this.branchDelete = this.branchDelete.bind(this)
             this.branchList = this.branchList.bind(this)
+            this.branchMoveNotices = this.branchMoveNotices.bind(this)
             this.branchUpdate = this.branchUpdate.bind(this)
             this.columnTemplatesDelete = this.columnTemplatesDelete.bind(this)
             this.columnTemplatesList = this.columnTemplatesList.bind(this)
@@ -309,11 +310,11 @@ export namespace auth {
         }
 
         /**
-         * The reader has opened this post; it stops counting as unread for them.
+         * The reader confirms this post; it stops counting as unread for them.
          */
-        public async announcementMarkRead(id: string): Promise<controllers.OkResponse> {
+        public async announcementMarkRead(id: string, params: controllers.AnnouncementMarkReadRequest): Promise<controllers.OkResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/auth/announcements/${encodeURIComponent(id)}/read`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/auth/announcements/${encodeURIComponent(id)}/read`, JSON.stringify(params))
             return await resp.json() as controllers.OkResponse
         }
 
@@ -326,10 +327,10 @@ export namespace auth {
             return await resp.json() as services.AnnouncementReadReceipts
         }
 
-        public async announcementUpdate(id: string, params: controllers.AnnouncementUpdateRequest): Promise<controllers.OkResponse> {
+        public async announcementUpdate(id: string, params: controllers.AnnouncementUpdateRequest): Promise<controllers.AnnouncementUpdateResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PATCH", `/auth/announcements/${encodeURIComponent(id)}`, JSON.stringify(params))
-            return await resp.json() as controllers.OkResponse
+            return await resp.json() as controllers.AnnouncementUpdateResponse
         }
 
         public async authLogin(params: controllers.AuthLoginRequest): Promise<controllers.AuthLoginResponse> {
@@ -377,6 +378,20 @@ export namespace auth {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/auth/branches`)
             return await resp.json() as controllers.BranchListResponse
+        }
+
+        /**
+         * Asked before a branch is saved in another country.
+         */
+        public async branchMoveNotices(id: string, params: controllers.BranchMoveNoticesRequest): Promise<controllers.BranchMoveNoticesResponse> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                countryCode: params.countryCode,
+            })
+
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/auth/branches/${encodeURIComponent(id)}/move-notices`, undefined, {query})
+            return await resp.json() as controllers.BranchMoveNoticesResponse
         }
 
         public async branchUpdate(id: string, params: controllers.BranchUpdateRequest): Promise<controllers.BranchResponse> {
@@ -9579,6 +9594,11 @@ export namespace controllers {
         title: string
 
         body?: string
+        /**
+         * A uuid the page makes for the notice being written: sent again with the same one (the first answer was
+         * lost on the way), the notice already stored is given back instead of a second one posted.
+         */
+        postKey?: string
     }
 
     export interface AnnouncementCreateResponse {
@@ -9592,12 +9612,39 @@ export namespace controllers {
     export interface AnnouncementListResponse {
         viewer: services.NoticeboardViewer
         announcements: services.AnnouncementInfo[]
+        /**
+         * How many there are for the reader in all; the list holds only the newest 400.
+         */
+        total: number
+    }
+
+    export interface AnnouncementMarkReadRequest {
+        /** The announcedAt of the text the reader had open: refused when everyone was asked to read it again since. */
+        announcedAt?: string
     }
 
     export interface AnnouncementUpdateRequest {
         severity?: string
         title?: string
         body?: string
+        /**
+         * The updatedAt of the notice as the editor has it open: refused when a colleague changed it since. Left out
+         * (a page loaded before this was sent), nothing is compared.
+         */
+        seenUpdatedAt?: string
+
+        /**
+         * The notice becomes unread for everyone again and the bell announces it anew.
+         */
+        readAgain?: boolean
+    }
+
+    export interface AnnouncementUpdateResponse {
+        ok: boolean
+        /**
+         * The version this edit made: what a further save of the same dialog sends as seenUpdatedAt.
+         */
+        updatedAt: string
     }
 
     export interface ApprovalChatAddPersonRequest {
@@ -9877,6 +9924,20 @@ export namespace controllers {
 
     export interface BranchListResponse {
         branches: services.BranchInfo[]
+    }
+
+    export interface BranchMoveNoticesRequest {
+        /**
+         * The country the branch would be moved to.
+         */
+        countryCode: string
+    }
+
+    export interface BranchMoveNoticesResponse {
+        /**
+         * Noticeboard posts for both the branch and its present country, which its users stop seeing after the move.
+         */
+        notices: number
     }
 
     export interface BranchResponse {
@@ -37434,6 +37495,18 @@ export namespace services {
         authorName: string
         createdAt: string
         updatedAt: string
+        /**
+         * When it was last announced: when posted, or when an edit asked everyone to read it again. The bell
+         * announces a post once for each value.
+         */
+        announcedAt: string
+
+        /**
+         * When its text or priority was last changed after posting, and by whom; null when never.
+         */
+        editedAt: string | null
+
+        editedByName: string | null
         canEdit: boolean
         /**
          * Posted by someone else and not opened by the reader yet.
@@ -37454,10 +37527,12 @@ export namespace services {
     export interface AnnouncementReadReceipts {
         read: {
             name: string
+            email: string
             readAt: string
         }[]
         unread: {
             name: string
+            email: string
         }[]
     }
 
@@ -37662,6 +37737,10 @@ export namespace services {
         country: string | null
         countryCode: string | null
         reportsToName: string | null
+        /**
+         * Whether the reader's role, as it is now, lets them post.
+         */
+        canPost: boolean
     }
 
     export interface OceanOffersResult {

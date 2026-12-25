@@ -1857,8 +1857,9 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
   /**
    * What the dashboard reads of the company's live shipments, newest first: only the columns it
    * counts and lists (not whole ~150-column rows), and none whose status is in `excludedStatuses`.
+   * All of them: a limit would leave the oldest, the likeliest overdue, out of the counts unsaid.
    */
-  async dashboardRows(companyId: string, excludedStatuses: string[], limit = 5000) {
+  async dashboardRows(companyId: string, excludedStatuses: string[]) {
     return this.db
       .select({
         id: shipmentTable.id,
@@ -1867,15 +1868,19 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
         consignee: shipmentTable.consignee,
         status: shipmentTable.status,
         estimatedDeparture: shipmentTable.estimatedDeparture,
+        actualDeparture: shipmentTable.actualDeparture,
         estimatedArrival: shipmentTable.estimatedArrival,
+        actualArrival: shipmentTable.actualArrival,
         closingDate: shipmentTable.closingDate,
         cargoReadinessDate: shipmentTable.cargoReadinessDate,
         pickupDate: shipmentTable.pickupDate,
+        // "Picked up" stands on the job's timeline; one only proposed or dismissed is no fact (lib/managersCockpit
+        // timelineFactsOf). The shipment's columns are named in full: drizzle would write a bare "id" here, the event's own.
+        pickedUp: sql<boolean>`EXISTS (SELECT 1 FROM ${shipmentTrackingEventTable} picked WHERE picked.shipment_id = "shipment"."id" AND picked.company_id = "shipment"."company_id" AND picked.kind = 'picked_up' AND picked.effect NOT IN ('proposed', 'dismissed') AND picked.deleted_at IS NULL)`,
       })
       .from(shipmentTable)
       .where(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), or(isNull(shipmentTable.status), notInArray(shipmentTable.status, excludedStatuses))))
-      .orderBy(desc(shipmentTable.createdAt))
-      .limit(limit);
+      .orderBy(desc(shipmentTable.createdAt));
   }
 }
 

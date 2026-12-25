@@ -1,20 +1,23 @@
 import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
 import { countryName } from "../../../lib/geo/format";
+import { branchCountryCode } from "../lib/branchCountry";
 import { isAdminLevel } from "../../../lib/rbac";
+import { isUniqueViolation } from "../../../lib/db/errors";
 import { assertMaxChars } from "../../../lib/textLength";
+import { isUuid } from "../../../lib/uuid";
 import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
-import { announcementRepository } from "../repositories/announcement.repository";
+import { announcementRepository, BOARD_LIMIT } from "../repositories/announcement.repository";
 import { announcementAttachmentRepository } from "../repositories/announcementAttachment.repository";
 import { departmentRepository, branchRepository, countryRepository } from "../repositories/orgUnit.repository";
 import { userRepository } from "../repositories/user.repository";
 import type { AnnouncementRecord } from "../schemas/announcement.schema";
-import { MAX_ATTACHMENT_BYTES, parseAttachmentDataUrl } from "../lib/attachmentDataUrl";
-import { type AnnouncementScope, type AudienceLists, audienceCountryCodes, audienceLabel, isAddressedTo } from "../lib/announcementAudience";
+import { isProgramFile, MAX_ATTACHMENT_BYTES, parseAttachmentDataUrl } from "../lib/attachmentDataUrl";
+import { type Addressee, type AnnouncementScope, type AudienceLists, audienceCountryCodes, audienceLabel, isAddressedTo } from "../lib/announcementAudience";
 
 export { ANNOUNCEMENT_SCOPES, type AnnouncementScope } from "../lib/announcementAudience";
 
 export const ANNOUNCEMENT_SEVERITIES = ["info", "warning", "critical"] as const;
-
 
 export interface AnnouncementAttachmentInfo {
   id: string;
@@ -52,6 +55,12 @@ export interface AnnouncementInfo {
   authorName: string;
   createdAt: string;
   updatedAt: string;
+  // When it was last announced: when posted, or when an edit asked everyone to read it again. The bell
+  // announces a post once for each value.
+  announcedAt: string;
+  // When its text or priority was last changed after posting, and by whom; null when never.
+  editedAt: string | null;
+  editedByName: string | null;
   canEdit: boolean;
   // Posted by someone else and not opened by the reader yet.
   unread: boolean;
@@ -62,8 +71,8 @@ export interface AnnouncementInfo {
 
 // Who a post is addressed to and how far it has got: its audience split by whether they opened it.
 export interface AnnouncementReadReceipts {
-  read: { name: string; readAt: string }[];
-  unread: { name: string }[];
+  read: { name: string; email: string; readAt: string }[];
+  unread: { name: string; email: string }[];
 }
 
 // Where the reader sits, so the UI can caption each board and preselect targets.
@@ -76,6 +85,8 @@ export interface NoticeboardViewer {
   countryCode: string | null;
   // The manager the reader reports to, by name; null for none.
   reportsToName: string | null;
+  // Whether the reader's role, as it is now, lets them post.
+  canPost: boolean;
 }
 
 interface Actor {
@@ -100,13 +111,22 @@ interface AnnouncementInput {
   severity?: string;
   title: string;
   body?: string;
+  postKey?: string;
 }
 
 interface AnnouncementPatch {
   severity?: string;
   title?: string;
   body?: string;
+  seenUpdatedAt?: string;
+  readAgain?: boolean;
 }
+
+/**
+ * How old a notice is before someone who only now comes to see it - by joining the company, or by moving to
+ * another department or branch - is not asked to confirm it any more.
+ */
+const EARLIER_DAYS = 14;
 
 // Lengths are bounded by the request validators; a title of only spaces still counts as none.
 function checkTitle(value: string | undefined): string {
@@ -122,24 +142,37 @@ function checkSeverity(severity: string): string {
   return severity;
 }
 
-const postNotFound = () => APIError.notFound("Post not found");
+const postNotFound = () => APIError.notFound("The notice was deleted, or is no longer addressed to you");
+const changedMeanwhile = () =>
+  APIError.failedPrecondition("The notice was changed after you opened it here. Copy what you wrote, close the window and open Edit again to start from the current text");
+// The same audience reads the same on every notice, in whatever order its parts were picked.
+const inOrder = (names: string[]) => names.sort((a, b) => a.localeCompare(b, "cs"));
 const unique = (values: readonly string[]) => [...new Set(values.filter(Boolean))];
+/** Where someone of this department and branch sits; the branch gives the country. */
+const seatOf = (departmentId: string | null, branch: { id: string; country: string | null; countryCode: string | null } | null | undefined): Addressee => ({
+  departmentId,
+  branchId: branch?.id ?? null,
+  country: branch?.country ?? null,
+  countryCode: branch ? branchCountryCode(branch) : null,
+});
 const attachmentNotFound = () => APIError.notFound("Attachment not found");
 
 class AnnouncementService {
-  async list(actor: Actor): Promise<{ viewer: NoticeboardViewer; announcements: AnnouncementInfo[] }> {
-    const viewer = await this.#viewer(actor);
+  async list(actor: Actor): Promise<{ viewer: NoticeboardViewer; announcements: AnnouncementInfo[]; total: number }> {
+    const { viewer, member } = await this.#viewer(actor);
     const admin = isAdminLevel(actor.role);
-    // Mirrors the role gate on the write endpoints, so the buttons only show where they work.
-    const canPost = admin || actor.role === "manager";
-    const rows = await announcementRepository.listForAudience(actor.companyID, {
+    const { canPost } = viewer;
+    const audience = {
       all: admin,
       userId: actor.userID,
       departmentId: viewer.departmentId,
       branchId: viewer.branchId,
       country: viewer.country,
       countryCode: viewer.countryCode,
-    });
+    };
+    const rows = await announcementRepository.listForAudience(actor.companyID, audience);
+    // Counted only when the list is full: until then it holds them all.
+    const total = rows.length < BOARD_LIMIT ? rows.length : await announcementRepository.countForAudience(actor.companyID, audience);
     const attachments = await announcementAttachmentRepository.listMeta(
       actor.companyID,
       rows.map((r) => r.id),
@@ -152,11 +185,8 @@ class AnnouncementService {
     const announcements = rows.map((r) => ({
       id: r.id,
       scope: r.scope,
-      target:
-        r.scope === "audience"
-          ? audienceLabel([names.countries(r.countryCodes), names.branches(r.branchIds), names.departments(r.departmentIds)])
-          : audienceLabel([r.country, r.branchName, r.departmentName]),
-      countryCodes: audienceCountryCodes(r),
+      target: r.scope === "audience" ? names.label(r) : audienceLabel([r.country, r.branchName, r.departmentName]),
+      countryCodes: audienceCountryCodes({ ...r, branchCountryCode: branchCountryCode({ country: r.branchCountry, countryCode: r.branchCountryCode }) }, names.branchCountries),
       branchIds: r.scope === "audience" ? r.branchIds : r.branchId ? [r.branchId] : [],
       departmentIds: r.scope === "audience" ? r.departmentIds : r.departmentId ? [r.departmentId] : [],
       severity: r.severity,
@@ -166,14 +196,18 @@ class AnnouncementService {
       authorName: r.authorName || r.authorEmail,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
+      announcedAt: r.announcedAt.toISOString(),
+      editedAt: r.editedAt?.toISOString() ?? null,
+      editedByName: r.editedAt ? r.editorName || r.editorEmail : null,
       canEdit: admin || (canPost && r.authorId === actor.userID),
       // Admins see every board, but a post counts as unread only for the people it is addressed
-      // to — the same audience its read receipts count.
-      unread: r.authorId !== actor.userID && !r.readAt && isAddressedTo(r, viewer),
-      readAt: r.readAt ? new Date(r.readAt).toISOString() : null,
+      // to — the same audience its read receipts count. So a superadmin working as another company
+      // has none to confirm there: they are not one of its people.
+      unread: member && r.authorId !== actor.userID && !r.readAt && isAddressedTo(r, viewer),
+      readAt: r.readAt && !r.waived ? new Date(r.readAt).toISOString() : null,
       attachments: attachmentsByPost.get(r.id) ?? [],
     }));
-    return { viewer, announcements };
+    return { viewer, announcements, total };
   }
 
   // Returns the new post's id and whom it went to, worded as on the board.
@@ -181,32 +215,64 @@ class AnnouncementService {
     assertMaxChars(input.title, 200, "The title");
     assertMaxChars(input.body, 20000, "The text");
     const title = checkTitle(input.title);
+    const postKey = input.postKey || null;
+    if (postKey && !isUuid(postKey)) throw APIError.invalidArgument("postKey must be a uuid");
+    const alreadyPosted = () => (postKey ? announcementRepository.findByPostKey(actor.companyID, actor.userID, postKey) : null);
+    // Before the audience is checked: a branch it was posted to may have been removed since.
+    const before = await alreadyPosted();
+    if (before) return { id: before.id, target: (await this.#audienceNames(actor.companyID, [before])).label(before) };
     const { label, ...columns } = await this.#resolveTarget(actor.companyID, input);
-    const row = await announcementRepository.createForCompany(actor.companyID, {
-      ...columns,
-      severity: checkSeverity(input.severity ?? "info"),
-      title,
-      body: input.body?.trim() ?? "",
-      authorId: actor.userID,
-    });
-    return { id: row.id, target: label };
+    try {
+      const row = await announcementRepository.createForCompany(actor.companyID, {
+        ...columns,
+        severity: checkSeverity(input.severity ?? "info"),
+        title,
+        body: input.body?.trim() ?? "",
+        authorId: actor.userID,
+        postKey,
+      });
+      return { id: row.id, target: label };
+    } catch (err) {
+      // The same press sent twice at once: the other one stored it.
+      const twin = isUniqueViolation(err) ? await alreadyPosted() : null;
+      if (twin) return { id: twin.id, target: label };
+      throw err;
+    }
   }
 
-  async update(actor: Actor, id: string, patch: AnnouncementPatch): Promise<void> {
+  // Returns the version the edit made. An edit that changes nothing leaves the notice as it was.
+  async update(actor: Actor, id: string, patch: AnnouncementPatch): Promise<{ updatedAt: string }> {
     assertMaxChars(patch.title, 200, "The title");
     assertMaxChars(patch.body, 20000, "The text");
-    await this.#editable(actor, id);
-    const changes: AnnouncementPatch = {};
+    const existing = await this.#editable(actor, id);
+    const seenUpdatedAt = patch.seenUpdatedAt ? new Date(patch.seenUpdatedAt) : undefined;
+    if (seenUpdatedAt && Number.isNaN(seenUpdatedAt.getTime())) throw APIError.invalidArgument("seenUpdatedAt must be a time");
+    const changes: Pick<AnnouncementPatch, "title" | "body" | "severity"> = {};
     if (patch.title !== undefined) changes.title = checkTitle(patch.title);
     if (patch.body !== undefined) changes.body = patch.body.trim();
     if (patch.severity !== undefined) changes.severity = checkSeverity(patch.severity);
-    if (!(await announcementRepository.updateForCompany(id, actor.companyID, changes))) throw postNotFound();
+    const changed = (Object.keys(changes) as (keyof typeof changes)[]).some((key) => changes[key] !== existing[key]);
+    const readAgain = !!patch.readAgain;
+    if (seenUpdatedAt && seenUpdatedAt.getTime() !== existing.updatedAt.getTime()) {
+      // The same save sent again, as the answer to the first one was lost: all it asks for is stored already.
+      const stored = !changed && (!readAgain || existing.announcedAt > seenUpdatedAt);
+      if (!stored) throw changedMeanwhile();
+      return { updatedAt: existing.updatedAt.toISOString() };
+    }
+    if (!changed && !readAgain) return { updatedAt: existing.updatedAt.toISOString() };
+    const edited = changed ? { ...changes, editedAt: new Date(), editedById: actor.userID } : {};
+    const row = await announcementRepository.saveEdit(id, actor.companyID, edited, { seenUpdatedAt, readAgain });
+    // Changed or deleted between the check above and the write.
+    if (!row) throw (await announcementRepository.getByIdForCompany(id, actor.companyID)) ? changedMeanwhile() : postNotFound();
+    return { updatedAt: row.updatedAt.toISOString() };
   }
 
   async addAttachment(actor: Actor, id: string, input: AnnouncementAttachmentInput): Promise<AnnouncementAttachmentInfo> {
     await this.#editable(actor, id);
     const fileName = input.fileName.trim();
     if (!fileName) throw APIError.invalidArgument("fileName is required");
+    assertMaxChars(fileName, 255, "The file's name");
+    if (isProgramFile(fileName)) throw APIError.invalidArgument("Programs and scripts can't be sent with a notice");
     // The type and size come from the content itself, not from what the client claims.
     const content = parseAttachmentDataUrl(input.fileData);
     if (!content) throw APIError.invalidArgument("fileData must be a base64 data URL");
@@ -237,9 +303,14 @@ class AnnouncementService {
     return { fileName: attachment.fileName, fileType: attachment.fileType, fileData: attachment.fileData };
   }
 
-  // The reader has opened this post.
-  async markRead(actor: Actor, id: string): Promise<void> {
-    if (!(await this.#visible(actor, id))) throw postNotFound();
+  // The reader confirms the post, as announced at `seenAnnouncedAt`: one they were asked to read again meanwhile
+  // is not confirmed by a Read pressed under the text before it.
+  async markRead(actor: Actor, id: string, seenAnnouncedAt?: string): Promise<void> {
+    const post = await this.#visible(actor, id);
+    if (!post) throw postNotFound();
+    if (seenAnnouncedAt && new Date(seenAnnouncedAt).getTime() !== post.announcedAt.getTime()) {
+      throw APIError.failedPrecondition("The notice was changed meanwhile and is to be read again");
+    }
     await announcementRepository.markRead(id, actor.userID);
   }
 
@@ -259,21 +330,17 @@ class AnnouncementService {
     const branchById = new Map(branches.map((b) => [b.id, b]));
     const addressed = (u: (typeof users)[number]) => {
       const branch = u.branchId ? branchById.get(u.branchId) : undefined;
-      return isAddressedTo(post, {
-        departmentId: u.departmentId,
-        branchId: branch?.id ?? null,
-        country: branch?.country ?? null,
-        countryCode: branch?.countryCode ?? null,
-      });
+      return isAddressedTo(post, seatOf(u.departmentId, branch));
     };
-    const readAt = new Map(reads.map((r) => [r.userId, r.readAt]));
+    const readAt = new Map(reads.filter((r) => !r.waived).map((r) => [r.userId, r.readAt]));
+    const waived = new Set(reads.filter((r) => r.waived).map((r) => r.userId));
     const audience = users
-      .filter((u) => u.id !== post.authorId && (u.role !== WAREHOUSE_ROLE || readAt.has(u.id)) && addressed(u))
-      .map((u) => ({ name: u.displayName || u.email, readAt: readAt.get(u.id) }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .filter((u) => u.id !== post.authorId && !waived.has(u.id) && (u.role !== WAREHOUSE_ROLE || readAt.has(u.id)) && addressed(u))
+      .map((u) => ({ name: u.displayName || u.email, email: u.email, readAt: readAt.get(u.id) }))
+      .sort((a, b) => a.name.localeCompare(b.name, "cs"));
     return {
-      read: audience.filter((u) => u.readAt).map((u) => ({ name: u.name, readAt: u.readAt!.toISOString() })),
-      unread: audience.filter((u) => !u.readAt).map((u) => ({ name: u.name })),
+      read: audience.filter((u) => u.readAt).map((u) => ({ name: u.name, email: u.email, readAt: u.readAt!.toISOString() })),
+      unread: audience.filter((u) => !u.readAt).map((u) => ({ name: u.name, email: u.email })),
     };
   }
 
@@ -282,12 +349,45 @@ class AnnouncementService {
     if (!(await announcementRepository.softDeleteForCompany(id, actor.companyID))) throw postNotFound();
   }
 
-  // Whether the post is live and on a board the reader sees — the same rule as list().
-  async #visible(actor: Actor, id: string): Promise<boolean> {
+  /**
+   * Someone joined the company or its noticeboard, or moved to another department or branch (`before`: where they
+   * sat). The older notices they only now come to see are not put on them to confirm one by one; the last two
+   * weeks' are. Never holds up the change of the user it goes with.
+   */
+  async waiveEarlier(companyId: string, userId: string, before: { departmentId: string | null; branchId: string | null } | null): Promise<void> {
+    await this.#waiveEarlier(companyId, async () => {
+      const branch = before?.branchId ? await branchRepository.getByIdForCompany(before.branchId, companyId) : null;
+      return [{ userId, sat: before && seatOf(before.departmentId, branch) }];
+    });
+  }
+
+  /** The same for everyone at a branch that moved to another country (`before`: the branch as it was). */
+  async waiveEarlierAtBranch(companyId: string, before: { id: string; country: string | null; countryCode: string | null }): Promise<void> {
+    await this.#waiveEarlier(companyId, async () => {
+      const users = await userRepository.listByCompany(companyId);
+      return users.filter((u) => u.branchId === before.id).map((u) => ({ userId: u.id, sat: seatOf(u.departmentId, before) }));
+    });
+  }
+
+  async #waiveEarlier(companyId: string, readers: () => Promise<{ userId: string; sat: Addressee | null }[]>): Promise<void> {
+    try {
+      const posts = await announcementRepository.listAnnouncedBefore(companyId, new Date(Date.now() - EARLIER_DAYS * 24 * 60 * 60 * 1000));
+      if (!posts.length) return;
+      for (const { userId, sat } of await readers()) {
+        const isNew = posts.filter((p) => !sat || !isAddressedTo(p, sat));
+        await announcementRepository.waive(companyId, userId, isNew.map((p) => p.id));
+      }
+    } catch (err) {
+      log.warn(err, "noticeboard: the earlier notices were not waived", { companyId });
+    }
+  }
+
+  // The post, when it is live and on a board the reader sees — the same rule as list().
+  async #visible(actor: Actor, id: string): Promise<AnnouncementRecord | null> {
     const post = await announcementRepository.getByIdForCompany(id, actor.companyID);
-    if (!post) return false;
-    if (isAdminLevel(actor.role) || post.scope === "company" || post.authorId === actor.userID) return true;
-    return isAddressedTo(post, await this.#viewer(actor));
+    if (!post) return null;
+    if (isAdminLevel(actor.role) || post.scope === "company" || post.authorId === actor.userID) return post;
+    return isAddressedTo(post, (await this.#viewer(actor)).viewer) ? post : null;
   }
 
   // Authors manage their own posts; company admins manage every post. Returns the post.
@@ -295,7 +395,7 @@ class AnnouncementService {
     const existing = await announcementRepository.getByIdForCompany(id, actor.companyID);
     if (!existing) throw postNotFound();
     if (!isAdminLevel(actor.role) && existing.authorId !== actor.userID) {
-      throw APIError.permissionDenied("You can only change your own posts");
+      throw APIError.permissionDenied("You can only change your own notices");
     }
     return existing;
   }
@@ -329,7 +429,7 @@ class AnnouncementService {
         if (chosenCountries.some((c) => !c)) throw APIError.invalidArgument("Choose the organization's own countries");
         const chosenBranches = branchIds.map((id) => branches.find((b) => b.id === id));
         if (chosenBranches.some((b) => !b)) throw APIError.invalidArgument("Choose the organization's own branches");
-        const outside = chosenBranches.find((b) => codes.length > 0 && !codes.includes(b!.countryCode ?? ""));
+        const outside = chosenBranches.find((b) => codes.length > 0 && !codes.includes(branchCountryCode(b!) ?? ""));
         if (outside) throw APIError.invalidArgument(`${outside.name} is not in the countries chosen`);
         const chosenDepartments = departmentIds.map((id) => departments.find((d) => d.id === id));
         if (chosenDepartments.some((d) => !d)) throw APIError.invalidArgument("Choose the organization's own departments");
@@ -339,7 +439,7 @@ class AnnouncementService {
           countryCodes: chosenCountries.map((c) => c!.code),
           branchIds: chosenBranches.map((b) => b!.id),
           departmentIds: chosenDepartments.map((d) => d!.id),
-          label: audienceLabel([chosenCountries.map((c) => c!.name), chosenBranches.map((b) => b!.name), chosenDepartments.map((d) => d!.name)]),
+          label: audienceLabel([chosenCountries, chosenBranches, chosenDepartments].map((units) => inOrder(units.map((u) => u!.name)))),
         };
       }
       case "department": {
@@ -391,27 +491,34 @@ class AnnouncementService {
     ];
     // One whose row is not there at all keeps its id or code, so the post still says whom it was for. A
     // country edited into another one leaves no row under its old code: the app's own list names it.
-    const named = (map: Map<string, string>) => (keys: readonly string[]) => keys.map((k) => map.get(k) ?? k);
-    const namedCountries = (codes: readonly string[]) => codes.map((code) => countries.get(code) ?? countryName(code) ?? code);
-    return { countries: namedCountries, branches: named(branches), departments: named(departments) };
+    const named = (map: Map<string, string>) => (keys: readonly string[]) => inOrder(keys.map((k) => map.get(k) ?? k));
+    const namedCountries = (codes: readonly string[]) => inOrder(codes.map((code) => countries.get(code) ?? countryName(code) ?? code));
+    const branchCountries = new Map(lists[1].map((b) => [b.id, branchCountryCode(b)]));
+    const label = (r: AudienceLists) => audienceLabel([namedCountries(r.countryCodes), named(branches)(r.branchIds), named(departments)(r.departmentIds)]);
+    return { label, branchCountries };
   }
 
-  async #viewer(actor: Actor): Promise<NoticeboardViewer> {
+  // Where the reader sits, and whether they are one of the company's people (`member`): a superadmin working
+  // as another company is not.
+  async #viewer(actor: Actor): Promise<{ viewer: NoticeboardViewer; member: boolean }> {
     const user = await userRepository.getByIdInCompany(actor.userID, actor.companyID);
     const [department, branch, manager] = await Promise.all([
       user?.departmentId ? departmentRepository.getByIdForCompany(user.departmentId, actor.companyID) : null,
       user?.branchId ? branchRepository.getByIdForCompany(user.branchId, actor.companyID) : null,
       user?.reportsToUserId ? userRepository.getByIdInCompany(user.reportsToUserId, actor.companyID) : null,
     ]);
-    return {
+    const viewer = {
       departmentId: department?.id ?? null,
       departmentName: department?.name ?? null,
       branchId: branch?.id ?? null,
       branchName: branch?.name ?? null,
       country: branch?.country ?? null,
-      countryCode: branch?.countryCode ?? null,
+      countryCode: branch ? branchCountryCode(branch) : null,
       reportsToName: manager ? manager.displayName || manager.email : null,
+      // Mirrors the role gate on the write endpoints, so the buttons only show where they work.
+      canPost: isAdminLevel(actor.role) || actor.role === "manager",
     };
+    return { viewer, member: !!user };
   }
 }
 

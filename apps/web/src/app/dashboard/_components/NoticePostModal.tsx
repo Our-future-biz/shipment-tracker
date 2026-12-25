@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Modal, Form, Input, Select, Button } from "antd";
+import { Modal, Form, Input, Button, Checkbox } from "antd";
 import { CloseOutlined, ExclamationCircleFilled, InfoCircleFilled, LockOutlined, PaperClipOutlined, TeamOutlined } from "@ant-design/icons";
 import type { ReactNode } from "react";
-import { formatFileSize } from "@/lib/files";
-import { apiErrorMessage } from "@/lib/api";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
+import { isSecondClick } from "@/lib/swallowSecondClick";
+import { FileUnreadableError, formatFileSize } from "@/lib/files";
+import { apiErrorMessage, isAPIError } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -13,12 +15,14 @@ import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { useBranches, useCountries, useDepartments } from "@/hooks/useOrgUnits";
 import { useReadAudienceAgain } from "@/hooks/useUserOrgUnits";
 import { useUsers } from "@/hooks/useUsers";
-import type { Announcement, NewAnnouncementInput, UpdateAnnouncementInput } from "@/hooks/useNoticeboard";
+import type { Announcement, AnnouncementAttachment, NewAnnouncementInput, UpdateAnnouncementInput } from "@/hooks/useNoticeboard";
 import { SEVERITIES } from "../_lib/boards";
 import { branchesInCountries, branchOptions } from "../_lib/branches";
+import { checkFiles, droppedFolders } from "../_lib/noticeFiles";
 import { noticeReach } from "../_lib/noticeReach";
 import { fileIcon } from "./NoticeAttachmentList";
 import { OrgUnitsLoadFailed } from "./OrgUnitsLoadFailed";
+import { UnitsSelect } from "./UnitsSelect";
 
 // A new post, or an existing post being edited.
 export type NoticePostTarget = "new" | { post: Announcement };
@@ -28,12 +32,16 @@ interface NoticePostModalProps {
   target: NoticePostTarget | null;
   onClose: () => void;
   onCreate: (input: NewAnnouncementInput) => Promise<{ id: string; target: string }>;
-  onUpdate: (args: { id: string; input: UpdateAnnouncementInput }) => Promise<unknown>;
-  onAddAttachment: (args: { id: string; file: File }) => Promise<unknown>;
+  onUpdate: (args: { id: string; input: UpdateAnnouncementInput }) => Promise<{ updatedAt: string }>;
+  onAddAttachment: (args: { id: string; file: File }) => Promise<{ attachment: AnnouncementAttachment }>;
   onRemoveAttachment: (attachmentId: string) => Promise<unknown>;
+  /** What to add to "Notice posted": why it is not on the board now, "" when it is. */
+  whyNotShown: (id: string) => string;
 }
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
+// The server's limits.
+const MAX_TITLE = 200;
+const MAX_BODY = 20000;
 
 // Each audience field is some of the organization's own entries (several may be picked, owner's answer
 // 22 Nov), or ALL for every one of them.
@@ -74,6 +82,30 @@ export function noticeUnsaved(v: Partial<NoticeFormValues>, stored: Partial<Noti
   const changed = (key: "title" | "body" | "severity") => (v[key] ?? "").trim() !== (stored[key] ?? "").trim();
   return documentsChanged || changed("title") || changed("body") || changed("severity") || !!(v.countryCodes?.length || v.branchIds?.length || v.departmentIds?.length);
 }
+
+/** What an edit sends: only what differs from what is stored, so it never puts back a text a colleague has changed. */
+export function changedFields(v: Pick<NoticeFormValues, "severity" | "title" | "body">, stored: Partial<NoticeFormValues>): UpdateAnnouncementInput {
+  const changes: UpdateAnnouncementInput = {};
+  for (const key of ["severity", "title", "body"] as const) if ((v[key] ?? "").trim() !== (stored[key] ?? "").trim()) changes[key] = v[key] ?? "";
+  return changes;
+}
+
+/** Whether a save failed without the server refusing it: it may be stored. */
+export const answerLost = (err: unknown): boolean => !isAPIError(err) || err.status >= 500;
+
+const priorityRank = (severity: string | undefined) => SEVERITIES.findIndex((s) => s.value === severity);
+/** Whether the priority goes up (Info, Warning, Critical): those who have read it should then hear of it again. */
+export const isRaised = (from: string | undefined, to: string | undefined): boolean => !!from && !!to && priorityRank(to) > priorityRank(from);
+
+/** A text longer than the server takes is said, and never cut short on its own. */
+const atMost = (max: number, label: string) => ({
+  validator: (_: unknown, value?: string) => {
+    const over = (value ?? "").length - max;
+    return over > 0 ? Promise.reject(new Error(`${label} is ${over} character${over === 1 ? "" : "s"} too long (at most ${max})`)) : Promise.resolve();
+  },
+});
+/** The count of characters, once the limit comes near. */
+const counted = (max: number) => ({ max, show: ({ count }: { count: number }) => (count > max * 0.8 ? `${count} / ${max}` : "") });
 
 /** A field's picks after a change: "All" picked clears the others, and one picked after "All" takes its place. */
 export function allOrSome(next: string[] | undefined, prev: string[] | undefined): string[] {
@@ -158,7 +190,17 @@ function PriorityPills({ id, value, onChange, disabled }: { id?: string; value?:
   );
 }
 
-function DocumentRow({ fileName, fileType, fileSize, disabled, onRemove }: { fileName: string; fileType: string; fileSize: number; disabled: boolean; onRemove: () => void }) {
+interface DocumentRowProps {
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  /** Sent already, by a save that did not get all of them through. */
+  uploaded?: boolean;
+  disabled: boolean;
+  onRemove: () => void;
+}
+
+function DocumentRow({ fileName, fileType, fileSize, uploaded, disabled, onRemove }: DocumentRowProps) {
   return (
     <li className="flex items-center gap-3 rounded-lg bg-slate-50 px-3 py-2">
       <span className="shrink-0 text-[20px] leading-none">{fileIcon(fileName, fileType)}</span>
@@ -166,19 +208,22 @@ function DocumentRow({ fileName, fileType, fileSize, disabled, onRemove }: { fil
         <span title={fileName} className="block truncate text-[13px] font-medium text-slate-900">
           {fileName}
         </span>
-        <span className={`block ${HINT}`}>{formatFileSize(fileSize)}</span>
+        <span className={`block ${HINT}`}>
+          {formatFileSize(fileSize)}
+          {uploaded && " · Uploaded"}
+        </span>
       </span>
       <Button type="text" size="small" icon={<CloseOutlined />} aria-label={`Remove ${fileName}`} disabled={disabled} onClick={onRemove} />
     </li>
   );
 }
 
-export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAttachment, onRemoveAttachment }: NoticePostModalProps) {
+export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAttachment, onRemoveAttachment, whyNotShown }: NoticePostModalProps) {
   const toast = useToast();
   const { user } = useAuth();
-  const { departments } = useDepartments();
+  const { departments, isLoading: departmentsLoading } = useDepartments();
   const { branches, isLoading: branchesLoading, error: branchesError } = useBranches();
-  const { countries } = useCountries();
+  const { countries, isLoading: countriesLoading } = useCountries();
   const { users, loaded: usersLoaded } = useUsers();
   const readAudienceAgain = useReadAudienceAgain();
   // "No colleague is in this audience" is judged by lists that may be minutes old: read again for a new post.
@@ -204,6 +249,17 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
   // A new post that saved but whose documents did not: a retry must not post it twice.
   const [createdId, setCreatedId] = useState<string | null>(null);
   const removedDone = useRef(new Set<string>());
+  // Documents that got through although others did not: listed on, so nobody adds them a second time.
+  const [uploaded, setUploaded] = useState<AnnouncementAttachment[]>([]);
+  // The key a new post is sent with, kept for a retry: when only the answer of the first try was lost, the
+  // server gives back the notice it stored instead of posting it twice. Another audience is another notice.
+  const attempt = useRef<{ postKey?: string; audience: string } | null>(null);
+  // A new post whose last word from the server never came: it may be on the board all the same.
+  const [maybePosted, setMaybePosted] = useState(false);
+  // Whether everyone is to read an edited notice again; null until the author says, it then goes by the priority.
+  const [readAgainChoice, setReadAgainChoice] = useState<boolean | null>(null);
+  // Branches taken out of the field because a country was picked they are not in.
+  const [droppedBranches, setDroppedBranches] = useState<string[]>([]);
   const [dragOver, setDragOver] = useState(false);
   // Whom a new post went to, shown once its audience can no longer be changed.
   const [createdFor, setCreatedFor] = useState<string | null>(null);
@@ -231,29 +287,116 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
   // What the notice holds on the server, once a save went through without all of its documents.
   const [saved, setSaved] = useState<Partial<NoticeFormValues> | null>(null);
 
-  const keptAttachments = (editing?.attachments ?? []).filter((a) => !removedIds.includes(a.id));
+  // The version of the notice this dialog works from: a colleague's change since then stops the save.
+  const version = useRef(editing?.updatedAt);
+
+  const keptAttachments = [...(editing?.attachments ?? []), ...uploaded].filter((a) => !removedIds.includes(a.id));
 
   const hasDocuments = keptAttachments.length + newFiles.length > 0;
+  const documentsChanged = newFiles.length > 0 || removedIds.some((id) => !removedDone.current.has(id));
+
+  const values = Form.useWatch((all) => all as Partial<NoticeFormValues>, form);
+  const readAgain = !!editing && (readAgainChoice ?? isRaised((saved ?? initialValues).severity, values?.severity));
+  const unsaved = !!target && !!values && (noticeUnsaved(values, saved ?? initialValues, documentsChanged) || (!!editing && readAgainChoice === true));
+  // Reloading or leaving the page asks too.
+  useUnsavedGuard(unsaved, "notice");
 
   // Nothing may change under a running save: it works from what was in the dialog when it started.
   // Cancel, Esc and a click beside the dialog ask first when something written would be lost.
   const handleClose = () => {
     if (saving) return;
-    const documentsChanged = newFiles.length > 0 || removedIds.some((id) => !removedDone.current.has(id));
-    if (noticeUnsaved(form.getFieldsValue(), saved ?? initialValues, documentsChanged)) setConfirmDiscard(true);
+    if (unsaved) setConfirmDiscard(true);
     else onClose();
   };
 
   // Picked files wait here; they are uploaded together with the notice.
-  const addFiles = (picked: File[]) => {
-    for (const file of picked.filter((f) => f.size === 0)) toast.error(`${file.name} is empty`);
-    for (const file of picked.filter((f) => f.size > MAX_FILE_SIZE)) toast.error(`${file.name} is larger than 10 MB`);
-    setNewFiles((files) => [...files, ...picked.filter((f) => f.size > 0 && f.size <= MAX_FILE_SIZE)]);
+  const addFiles = (picked: File[], folders?: string[]) => {
+    const { files: taken, refused } = checkFiles(picked, folders);
+    // One message for all of them.
+    if (refused.length) toast.error(`Not added: ${refused.join("; ")}`);
+    if (taken.length) setNewFiles((files) => [...files, ...taken]);
   };
+  // A file may be dropped anywhere on the page while the dialog is open: beside the button the browser would
+  // open it in place of the app, and what was written would be gone.
+  const dropped = useRef<(data: DataTransfer) => void>(() => {});
+  useEffect(() => {
+    dropped.current = (data) => {
+      if (!saving) addFiles([...data.files], droppedFolders(data));
+    };
+  });
+  const isOpen = !!target;
+  useEffect(() => {
+    if (!isOpen) return;
+    const holdsFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    const over = (e: DragEvent) => {
+      if (!holdsFiles(e)) return;
+      e.preventDefault();
+      setDragOver(true);
+    };
+    const leave = (e: DragEvent) => {
+      // Out of the window, not from one element to the next.
+      if (!e.relatedTarget) setDragOver(false);
+    };
+    const drop = (e: DragEvent) => {
+      if (!holdsFiles(e)) return;
+      e.preventDefault();
+      setDragOver(false);
+      dropped.current(e.dataTransfer!);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, [isOpen]);
 
   // Whom the audience reaches; null while the lists it is judged by are not there, when nothing is said.
   const reachOf = (v: Pick<NoticeFormValues, "countryCodes" | "branchIds" | "departmentIds">) =>
     usersLoaded && !branchesLoading && !branchesError ? noticeReach(noticeAudience(v), user?.id, users, branches) : null;
+
+  // Removes and uploads the documents; one that fails never stops the others. What failed and why, in words, or null.
+  const saveDocuments = async (id: string): Promise<string | null> => {
+    const notRemoved: string[] = [];
+    const notAdded: string[] = [];
+    await Promise.all(
+      removedIds
+        .filter((attachmentId) => !removedDone.current.has(attachmentId))
+        .map(async (attachmentId) => {
+          try {
+            await onRemoveAttachment(attachmentId);
+          } catch (err) {
+            // Already gone (removed in another tab, say) is what was wanted; anything else is a failure.
+            if ((err as { status?: number }).status !== 404) {
+              const name = [...(editing?.attachments ?? []), ...uploaded].find((a) => a.id === attachmentId)?.fileName ?? "a document";
+              notRemoved.push(`${name} (${apiErrorMessage(err)})`);
+              return;
+            }
+          }
+          removedDone.current.add(attachmentId);
+        }),
+    );
+    // One at a time: each document is its own request with its own size limit; uploaded
+    // ones leave the queue so a retry only sends what is still missing.
+    for (const file of newFiles) {
+      try {
+        const { attachment } = await onAddAttachment({ id, file });
+        setUploaded((done) => [...done, attachment]);
+        setNewFiles((files) => files.filter((f) => f !== file));
+      } catch (err) {
+        notAdded.push(`${file.name} (${err instanceof FileUnreadableError ? err.message : apiErrorMessage(err)})`);
+      }
+    }
+    if (!notRemoved.length && !notAdded.length) return null;
+    return [
+      notRemoved.length && `Could not remove: ${notRemoved.join(", ")}. Press Save to try again.`,
+      notAdded.length && `Could not add: ${notAdded.join(", ")}. Press Save to try again, or take ${notAdded.length === 1 ? "it" : "them"} off the list.`,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
 
   // `audienceConfirmed`: the yes to "Send to all?" or "Post to nobody?" is given.
   const handleSubmit = async (audienceConfirmed = false) => {
@@ -284,45 +427,39 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
       let id = editing?.id ?? createdId;
       if (id) {
         // Also a retry after the notice was posted without its documents: send what the form says now.
-        await onUpdate({ id, input: { severity: v.severity, title: v.title, body: v.body ?? "" } });
+        const changes = changedFields(v, saved ?? initialValues);
+        if (Object.keys(changes).length || readAgain) {
+          version.current = (await onUpdate({ id, input: { ...changes, readAgain, seenUpdatedAt: version.current } })).updatedAt;
+        }
       } else {
-        const created = await onCreate({ ...noticeTarget(v), severity: v.severity, title: v.title, body: v.body ?? "" });
+        const audience = JSON.stringify(noticeTarget(v));
+        const again = attempt.current?.audience === audience;
+        // A page opened over plain http (a phone on the office network) has no randomUUID: it posts without a key.
+        const { postKey } = (attempt.current = again ? attempt.current! : { postKey: "randomUUID" in crypto ? crypto.randomUUID() : undefined, audience });
+        const text = { severity: v.severity, title: v.title, body: v.body ?? "" };
+        const created = await onCreate({ ...noticeTarget(v), ...text, postKey });
         id = created.id;
+        // It may be the one the first try stored, with the text as it was then.
+        if (again) version.current = (await onUpdate({ id, input: text })).updatedAt;
         setCreatedId(id);
         // Worded by the server, the same as the post will show on the board.
         setCreatedFor(created.target);
       }
       noticeSaved = true;
       setSaved({ severity: v.severity, title: v.title, body: v.body });
-      await Promise.all(
-        removedIds
-          .filter((attachmentId) => !removedDone.current.has(attachmentId))
-          .map(async (attachmentId) => {
-            try {
-              await onRemoveAttachment(attachmentId);
-            } catch (err) {
-              // Already gone (removed in another tab, say) is what was wanted; anything else is a failure.
-              if ((err as { status?: number }).status !== 404) throw err;
-            }
-            removedDone.current.add(attachmentId);
-          }),
-      );
-      // One at a time: each document is its own request with its own size limit; uploaded
-      // ones leave the queue so a retry only sends what is still missing.
-      for (const file of newFiles) {
-        await onAddAttachment({ id, file });
-        setNewFiles((files) => files.filter((f) => f !== file));
+      setReadAgainChoice(null);
+      const failed = await saveDocuments(id);
+      if (failed) {
+        toast.error(`The notice is ${editing ? "saved" : "posted"}, but not all of its documents. ${failed}`);
+        return;
       }
-      toast.success(editing ? "Notice updated" : "Notice posted");
+      toast.success(`${editing ? "Notice updated" : "Notice posted"}${whyNotShown(id)}`);
       onClose();
     } catch (err) {
-      toast.error(
-        noticeSaved
-          ? `The notice is ${editing ? "saved" : "posted"}, but not all of its documents — try again or remove the document (${apiErrorMessage(err)})`
-          : `Failed to save the notice: ${apiErrorMessage(err)}`,
-      );
+      toast.error(noticeSaved ? `The notice is saved, but something went wrong after that: ${apiErrorMessage(err)}` : `Failed to save the notice: ${apiErrorMessage(err)}`);
       // It may be refused for a unit a colleague has just removed: no longer offered, and marked where it was picked.
       if (!noticeSaved) readAudienceAgain();
+      if (!noticeSaved && !locked && answerLost(err)) setMaybePosted(true);
     } finally {
       submitting.current = false;
       setSaving(false);
@@ -364,24 +501,19 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
       const branchIds = (all.branchIds ?? []).filter((b) => b !== ALL);
       const kept = branchesInCountries(branches, branchIds, countries);
       if (kept.length !== branchIds.length) form.setFieldValue("branchIds", kept);
-    }
+      setDroppedBranches(branchIds.filter((id) => !kept.includes(id)).map(unitName));
+    } else if (changed.branchIds) setDroppedBranches([]);
   };
-  // The three audience fields: several picked show as the first and "+ N", so each keeps its one line.
-  const audienceSelect = {
-    mode: "multiple",
-    showSearch: true,
-    optionFilterProp: "label",
-    maxTagCount: "responsive",
-    // The fields are a third of the dialog wide; the list may be wider than its field.
-    popupMatchSelectWidth: false,
-    // Picked, and no longer in the list: antd itself goes on showing the name it had.
-    labelRender: ({ label, value }: { label?: ReactNode; value?: string | number }) => (value === ALL || listedName(String(value)) ? label : REMOVED),
-  } as const;
+  const branchesLabel = countryCodes.length ? "All branches in these countries" : "All branches";
+  // The name of what is picked; one no longer in the list is said to be removed.
+  const pickedName = (allLabel: string) => (key: string) => (key === ALL ? allLabel : unitName(key));
 
   return (
     <Modal
       open={!!target}
-      onCancel={handleClose}
+      onCancel={(e) => {
+        if (!isSecondClick(e)) handleClose();
+      }}
       closable={!saving}
       maskClosable={!saving}
       keyboard={!saving}
@@ -404,16 +536,6 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
             type="button"
             disabled={saving}
             onClick={() => fileInput.current?.click()}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragOver(false);
-              if (!saving) addFiles([...e.dataTransfer.files]);
-            }}
             className={`flex min-w-0 max-w-[320px] flex-1 items-center gap-3 rounded-lg border border-dashed px-3 py-2.5 text-left cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
               dragOver ? "border-indigo-400 bg-indigo-50" : "border-slate-300 bg-white hover:border-indigo-400 hover:bg-slate-50"
             }`}
@@ -421,7 +543,7 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
             <PaperClipOutlined className="shrink-0 !text-[20px] !text-slate-500" />
             <span className="min-w-0">
               <span className="block text-[13px] font-medium text-slate-900">Add documents</span>
-              <span className={`block truncate ${HINT}`}>PDF, DOC, XLS, PNG and more · Max 10 MB each</span>
+              <span className={`block ${HINT}`}>PDF, DOC, XLS, PNG and more · Max 10 MB each</span>
             </span>
           </button>
           <div className="flex shrink-0 gap-2">
@@ -429,7 +551,7 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
               Cancel
             </Button>
             <Button type="primary" loading={saving} onClick={() => void handleSubmit()}>
-              {editing ? "Save" : "Post"}
+              {locked ? "Save" : "Post"}
             </Button>
           </div>
         </div>
@@ -457,7 +579,14 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
               normalize={allOrSome}
               rules={[{ required: true, type: "array", min: 1, message: "Choose countries, or All" }]}
             >
-              <Select {...audienceSelect} placeholder="Choose countries" options={withAll("All countries", countries.map((c) => ({ value: c.code, label: c.name })))} />
+              <UnitsSelect
+                // The fields are a third of the dialog wide; the list may be wider than its field.
+                popupMatchSelectWidth={false}
+                placeholder="Choose countries"
+                loading={countriesLoading}
+                nameOf={pickedName("All countries")}
+                options={withAll("All countries", countries.map((c) => ({ value: c.code, label: c.name })))}
+              />
             </Form.Item>
             <Form.Item
               name="branchIds"
@@ -466,10 +595,12 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
               normalize={allOrSome}
               rules={[{ required: true, type: "array", min: 1, message: "Choose branches, or All" }]}
             >
-              <Select
-                {...audienceSelect}
+              <UnitsSelect
+                popupMatchSelectWidth={false}
                 placeholder="Choose branches"
-                options={withAll(countryCodes.length ? "All branches in these countries" : "All branches", branchOptions(branches, countryCodes))}
+                loading={branchesLoading}
+                nameOf={pickedName(branchesLabel)}
+                options={withAll(branchesLabel, branchOptions(branches, countryCodes))}
               />
             </Form.Item>
             <Form.Item
@@ -479,9 +610,20 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
               normalize={allOrSome}
               rules={[{ required: true, type: "array", min: 1, message: "Choose departments, or All" }]}
             >
-              <Select {...audienceSelect} placeholder="Choose departments" options={withAll("All departments", departments.map((d) => ({ value: d.id, label: d.name })))} />
+              <UnitsSelect
+                popupMatchSelectWidth={false}
+                placeholder="Choose departments"
+                loading={departmentsLoading}
+                nameOf={pickedName("All departments")}
+                options={withAll("All departments", departments.map((d) => ({ value: d.id, label: d.name })))}
+              />
             </Form.Item>
             <OrgUnitsLoadFailed className="col-span-full mb-4" />
+            {droppedBranches.length > 0 && (
+              <p role="status" className="col-span-full mt-0 mb-4 text-[13px] font-medium text-amber-700">
+                Taken out of Branch, as not in the countries chosen: {droppedBranches.join(", ")}.
+              </p>
+            )}
             {reachWarning && (
               <p role="status" className="col-span-full mt-0 mb-4 text-[13px] font-medium text-amber-700">
                 {reachWarning}
@@ -492,12 +634,20 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
         <Form.Item name="severity" label={fieldLabel("Priority")} className="!mb-4">
           <PriorityPills disabled={saving} />
         </Form.Item>
-        <Form.Item name="title" label={fieldLabel("Title")} className="!mb-4" rules={[{ required: true, whitespace: true, message: "Title is required" }]}>
-          <Input placeholder="e.g. Port congestion in Hamburg" maxLength={200} />
+        <Form.Item name="title" label={fieldLabel("Title")} className="!mb-4" rules={[{ required: true, whitespace: true, message: "Title is required" }, atMost(MAX_TITLE, "The title")]}>
+          <Input placeholder="e.g. Port congestion in Hamburg" count={counted(MAX_TITLE)} />
         </Form.Item>
-        <Form.Item name="body" label={fieldLabel("Details")} className="!mb-4">
-          <Input.TextArea autoSize={{ minRows: 3, maxRows: 10 }} placeholder="Everything people need to know." maxLength={20000} />
+        <Form.Item name="body" label={fieldLabel("Details")} className="!mb-4" rules={[atMost(MAX_BODY, "The text")]}>
+          <Input.TextArea autoSize={{ minRows: 3, maxRows: 10 }} placeholder="Everything people need to know." count={counted(MAX_BODY)} />
         </Form.Item>
+        {editing && (
+          <div className="mb-4">
+            <Checkbox checked={readAgain} disabled={saving} onChange={(e) => setReadAgainChoice(e.target.checked)}>
+              Ask everyone to read it again
+            </Checkbox>
+            <span className={`block pl-6 ${HINT}`}>It becomes unread for all and the bell tells of it anew. Without this, those who have read it hear nothing of the change.</span>
+          </div>
+        )}
         {/* Documents wait here and are uploaded together with the notice. */}
         {hasDocuments && (
           <ul className="mb-4 mt-0 p-0 list-none flex flex-col gap-1.5">
@@ -507,6 +657,7 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
                 fileName={a.fileName}
                 fileType={a.fileType}
                 fileSize={a.fileSize}
+                uploaded={uploaded.includes(a)}
                 disabled={saving}
                 onRemove={() => setRemovedIds((ids) => [...ids, a.id])}
               />
@@ -550,7 +701,11 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
       <ConfirmModal
         open={confirmDiscard}
         title={locked ? "Discard your changes?" : "Discard this notice?"}
-        description={locked ? "What you changed since the last save will be lost." : "It has not been posted. What you wrote and chose will be lost."}
+        description={
+          locked
+            ? "What you changed since the last save will be lost."
+            : `${maybePosted ? "The server gave no answer, so it may have been posted all the same: look at the board." : "It has not been posted."} What you wrote and chose will be lost.`
+        }
         confirmLabel="Discard"
         cancelLabel="Keep writing"
         danger

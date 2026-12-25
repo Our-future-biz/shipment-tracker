@@ -12,6 +12,7 @@ vi.mock("../repositories/orgUnit.repository", () => ({
 }));
 vi.mock("../repositories/user.repository", () => ({ userRepository: {} }));
 vi.mock("../repositories/locationPick.repository", () => ({ locationPickRepository: {} }));
+vi.mock("../services/announcement.service", () => ({ announcementService: {} }));
 
 import { orgUnitService } from "../services/orgUnit.service";
 import { CARRIER_PORT_CODES, CARRIER_PORT_NAMES, carrierCodeWhere, carrierPortsNamed, seaPortText } from "../../../lib/geo/carrierPorts";

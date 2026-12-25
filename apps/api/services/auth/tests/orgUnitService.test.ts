@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const org = vi.hoisted(() => ({
   departments: { getByIdForCompany: vi.fn(), updateForCompany: vi.fn(), createForCompany: vi.fn(), softDeleteForCompany: vi.fn() },
-  branches: { getByIdForCompany: vi.fn(), updateForCompany: vi.fn(), createForCompany: vi.fn(), softDeleteForCompany: vi.fn(), countInCountry: vi.fn() },
+  branches: { getByIdForCompany: vi.fn(), updateForCompany: vi.fn(), createForCompany: vi.fn(), softDeleteForCompany: vi.fn(), countInCountry: vi.fn(), countNoticesLostByMove: vi.fn() },
   countries: { getByIdForCompany: vi.fn(), updateForCompany: vi.fn(), findByCode: vi.fn(), softDeleteForCompany: vi.fn() },
   users: { clearDepartment: vi.fn(), clearBranch: vi.fn() },
   locations: { getById: vi.fn(), listByCountry: vi.fn() },
@@ -16,6 +16,9 @@ vi.mock("../repositories/orgUnit.repository", () => ({
   inOrgUnitTurn: (_companyId: string, work: (units: typeof org) => unknown) => work(org),
 }));
 vi.mock("../repositories/locationPick.repository", () => ({ locationPickRepository: {} }));
+
+const board = vi.hoisted(() => ({ waiveEarlierAtBranch: vi.fn() }));
+vi.mock("../services/announcement.service", () => ({ announcementService: board }));
 
 import { orgUnitService } from "../services/orgUnit.service";
 
@@ -32,6 +35,15 @@ beforeEach(() => {
   org.branches.updateForCompany.mockImplementation(saved(BRANCH));
   org.countries.findByCode.mockImplementation(async (_c: string, code: string) => (code === "CZ" ? { code, name: "Czechia" } : code === "DE" ? { code, name: "Germany" } : null));
   org.locations.getById.mockImplementation(async (id: number) => ({ 7: { id, countryCode: "CZ", name: "Brno" }, 8: { id, countryCode: "CZ", name: "Praha" }, 9: { id, countryCode: "DE", name: "Hamburg" } })[id] ?? null);
+});
+
+describe("a branch moved to another country", () => {
+  it("does not put the older notices for that country on its people; any other change leaves them alone", async () => {
+    await orgUnitService.updateBranch("b1", COMPANY, { ...SHOWN, name: "Moravia", locationId: 8, expected: SHOWN });
+    expect(board.waiveEarlierAtBranch).not.toHaveBeenCalled();
+    await expect(orgUnitService.updateBranch("b1", COMPANY, { ...SHOWN, countryCode: "DE", locationId: 9, expected: SHOWN })).resolves.toMatchObject({ countryCode: "DE" });
+    expect(board.waiveEarlierAtBranch).toHaveBeenCalledWith(COMPANY, BRANCH);
+  });
 });
 
 describe("a department's or a branch's name", () => {
@@ -113,4 +125,31 @@ it("Lesotho can be picked", async () => {
   org.branches.countInCountry.mockResolvedValue(0);
   org.countries.updateForCompany.mockImplementation(saved({ id: "k1" }));
   await expect(orgUnitService.updateCountry("k1", COMPANY, { code: "LS" })).resolves.toEqual({ id: "k1", code: "LS", name: "Lesotho" });
+});
+
+describe("the posts a branch's users stop seeing when it moves to another country", () => {
+  it("are counted between its stored country and the new one", async () => {
+    org.branches.countNoticesLostByMove.mockResolvedValue(2);
+    await expect(orgUnitService.countNoticesLostByMove("b1", COMPANY, "de")).resolves.toBe(2);
+    expect(org.branches.countNoticesLostByMove).toHaveBeenCalledWith(COMPANY, "b1", "CZ", "DE");
+  });
+
+  it("are none when it stays in its country, or is in none that is known", async () => {
+    await expect(orgUnitService.countNoticesLostByMove("b1", COMPANY, "CZ")).resolves.toBe(0);
+    org.branches.getByIdForCompany.mockResolvedValue({ ...BRANCH, country: "Nowhere", countryCode: null });
+    await expect(orgUnitService.countNoticesLostByMove("b1", COMPANY, "DE")).resolves.toBe(0);
+    expect(org.branches.countNoticesLostByMove).not.toHaveBeenCalled();
+  });
+
+  it("are counted from the country's name for a branch saved before countries had codes", async () => {
+    org.branches.getByIdForCompany.mockResolvedValue({ ...BRANCH, countryCode: null });
+    org.branches.countNoticesLostByMove.mockResolvedValue(1);
+    await expect(orgUnitService.countNoticesLostByMove("b1", COMPANY, "DE")).resolves.toBe(1);
+    expect(org.branches.countNoticesLostByMove).toHaveBeenCalledWith(COMPANY, "b1", "CZ", "DE");
+  });
+
+  it("are not told of another company's branch", async () => {
+    org.branches.getByIdForCompany.mockResolvedValue(null);
+    await expect(orgUnitService.countNoticesLostByMove("b1", COMPANY, "DE")).rejects.toMatchObject({ code: "not_found" });
+  });
 });

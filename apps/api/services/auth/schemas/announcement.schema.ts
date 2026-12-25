@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, uuid, bigint, timestamp, index, check, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, text, uuid, bigint, boolean, timestamp, index, uniqueIndex, check, primaryKey } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantIndex } from "../../../lib/db/defaults";
 import { companyTable } from "./company.schema";
 import { userTable } from "./user.schema";
@@ -31,6 +31,13 @@ export const announcementTable = pgTable(
     title: text("title").notNull(),
     body: text("body").notNull().default(""),
     authorId: uuid("author_id").notNull().references(() => userTable.id),
+    // When it was last announced: when posted, or when an edit asked everyone to read it again.
+    announcedAt: timestamp("announced_at", { withTimezone: true }).notNull().defaultNow(),
+    // Who last changed its text or priority after it was posted, and when; null when nobody did.
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    editedById: uuid("edited_by_id").references(() => userTable.id),
+    // Made by the page for one press of Post: the same press sent twice (its answer lost) stores one notice.
+    postKey: uuid("post_key"),
   },
   (table) => [
     ...defaultTableIndexes("announcement", table),
@@ -39,12 +46,14 @@ export const announcementTable = pgTable(
     index("announcement_author_id_idx").on(table.authorId),
     index("announcement_department_id_idx").on(table.departmentId),
     index("announcement_branch_id_idx").on(table.branchId),
+    index("announcement_edited_by_id_idx").on(table.editedById),
+    uniqueIndex("announcement_post_key_unique").on(table.companyId, table.authorId, table.postKey),
     check("announcement_scope_check", sql`${table.scope} IN ('company', 'audience', 'department', 'branch', 'country')`),
     check("announcement_severity_check", sql`${table.severity} IN ('info', 'warning', 'critical')`),
   ],
 );
 
-// One row per (post, reader) once the reader has opened the post; no row means unread.
+// One row per (post, reader) once the reader has confirmed the post, or need not (`waived`); no row means unread.
 export const announcementReadTable = pgTable(
   "announcement_read",
   {
@@ -55,6 +64,9 @@ export const announcementReadTable = pgTable(
       .notNull()
       .references(() => userTable.id, { onDelete: "cascade" }),
     readAt: timestamp("read_at", { withTimezone: true }).notNull().defaultNow(),
+    // An old post the reader only came to see by joining the company or moving within it: not asked to
+    // confirm it, and in nobody's count.
+    waived: boolean("waived").notNull().default(false),
   },
   (table) => [
     primaryKey({ columns: [table.announcementId, table.userId] }),

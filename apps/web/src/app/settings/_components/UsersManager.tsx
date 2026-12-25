@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { Button, Modal, Form, Input, Select } from "antd";
 import { LoadFailed } from "@/components/LoadFailed";
+import { SearchSelect } from "@/components/SearchSelect";
 import { Table } from "@/components/Table";
 import { PlusOutlined, EditOutlined, StopOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
@@ -13,6 +14,7 @@ import { WarningConfirm } from "@/components/finance/ReleasePaymentWarning";
 import { useHandledByCount } from "@/hooks/useShipmentManagerActions";
 import { useAbsences } from "@/hooks/useAbsences";
 import { businessToday } from "@/lib/date";
+import { foldIncludesWords } from "@/lib/fold";
 import { sortedUsers, userMatches } from "@/lib/people";
 import { handledByJobsHref, handledByWarning, HANDLED_BY_COUNT_NOT_READ, HANDLES_NO_JOB } from "@/lib/managerActions";
 import { Badge, type Tone } from "@/components/Badge";
@@ -46,6 +48,8 @@ interface UnitOption {
   value: string;
   label: string;
 }
+// The departments and branches are found by any part of their name, without accents too.
+const findUnit = (input: string, option?: UnitOption) => foldIncludesWords(option?.label ?? "", input);
 const UNIT_LOADING = "Loading…";
 const UNIT_NOT_READ = "Could not be loaded";
 const UNIT_REMOVED = "(removed)";
@@ -166,10 +170,10 @@ export function UsersManager({
       <>
         {unitsLoadFailed && <div className="mb-3">{unitsLoadFailed}</div>}
         <Form.Item name="departmentId" label="Department">
-          <Select options={withCurrent(withCurrent(departmentOptions, department, departmentState), user?.departmentId, departmentState)} loading={orgUnits.departmentsLoading} allowClear placeholder="Not assigned" />
+          <SearchSelect<string, UnitOption> filterOption={findUnit} options={withCurrent(withCurrent(departmentOptions, department, departmentState), user?.departmentId, departmentState)} loading={orgUnits.departmentsLoading} allowClear placeholder="Not assigned" />
         </Form.Item>
         <Form.Item name="branchId" label="Branch">
-          <Select options={withCurrent(withCurrent(branchOptions, branch, branchState), user?.branchId, branchState)} loading={orgUnits.branchesLoading} allowClear placeholder="Not assigned" />
+          <SearchSelect<string, UnitOption> filterOption={findUnit} options={withCurrent(withCurrent(branchOptions, branch, branchState), user?.branchId, branchState)} loading={orgUnits.branchesLoading} allowClear placeholder="Not assigned" />
         </Form.Item>
       </>
     );

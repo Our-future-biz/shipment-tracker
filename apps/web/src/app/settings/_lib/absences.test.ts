@@ -7,11 +7,14 @@ import {
   comingAbsences,
   coverAwayWarning,
   coverHint,
+  coverMark,
   coverText,
   createRequest,
   czDay,
   draftOf,
   isAwayOn,
+  isDraftChanged,
+  typedDay,
   updateRequest,
   userIdOf,
   type UserAbsence,
@@ -83,6 +86,11 @@ describe("absences: which are in force and which to come", () => {
     expect(awaySummary([now], "u-jana", "2026-11-21")).toBeNull();
     expect(awaySummary([], "u-jana", "2026-11-21")).toBeNull();
   });
+
+  it("says no cover when the one named was deactivated since", () => {
+    const left = absence({ coverUserId: "u-gone", coverName: null, coverEmail: null });
+    expect(awaySummary([left], "u-jana", "2026-11-24")?.cover).toBe("no cover");
+  });
 });
 
 describe("absences: the form", () => {
@@ -95,23 +103,23 @@ describe("absences: the form", () => {
 
   it("asks for both days, in order, at most a year and a day long", () => {
     const ok = { ...EMPTY_DRAFT, fromDate: "2026-11-24", toDate: "2026-11-28" };
-    expect(absenceProblem(ok, "u-jana", users)).toBeNull();
-    expect(absenceProblem({ ...ok, fromDate: "" }, "u-jana", users)).toBe("Pick the first day away");
-    expect(absenceProblem({ ...ok, toDate: "" }, "u-jana", users)).toBe("Pick the last day away");
-    expect(absenceProblem({ ...ok, toDate: "2026-11-23" }, "u-jana", users)).toBe("An absence cannot end before it starts");
+    expect(absenceProblem(ok, "u-jana", users, "2026-11-19")).toBeNull();
+    expect(absenceProblem({ ...ok, fromDate: "" }, "u-jana", users, "2026-11-19")).toBe("Pick the first day away");
+    expect(absenceProblem({ ...ok, toDate: "" }, "u-jana", users, "2026-11-19")).toBe("Pick the last day away");
+    expect(absenceProblem({ ...ok, toDate: "2026-11-23" }, "u-jana", users, "2026-11-19")).toBe("An absence cannot end before it starts");
     // One day is an absence too.
-    expect(absenceProblem({ ...ok, toDate: "2026-11-24" }, "u-jana", users)).toBeNull();
-    expect(absenceProblem({ ...ok, toDate: "2027-11-25" }, "u-jana", users)).toBe("An absence can be at most 366 days long");
-    expect(absenceProblem({ ...ok, toDate: "2027-11-24" }, "u-jana", users)).toBeNull();
+    expect(absenceProblem({ ...ok, toDate: "2026-11-24" }, "u-jana", users, "2026-11-19")).toBeNull();
+    expect(absenceProblem({ ...ok, toDate: "2027-11-25" }, "u-jana", users, "2026-11-19")).toBe("An absence can be at most 366 days long");
+    expect(absenceProblem({ ...ok, toDate: "2027-11-24" }, "u-jana", users, "2026-11-19")).toBeNull();
   });
 
   it("wants the cover to be another user of the company, and the note not too long", () => {
     const ok = { ...EMPTY_DRAFT, fromDate: "2026-11-24", toDate: "2026-11-28" };
-    expect(absenceProblem({ ...ok, coverEmail: "petr@cto.cz" }, "u-jana", users)).toBeNull();
-    expect(absenceProblem({ ...ok, coverEmail: "jana@cto.cz" }, "u-jana", users)).toBe("The cover cannot be the person who is away");
-    expect(absenceProblem({ ...ok, coverEmail: "gone@cto.cz" }, "u-jana", users)).toBe("The cover must be an active user of the company");
-    expect(absenceProblem({ ...ok, note: "x".repeat(501) }, "u-jana", users)).toBe("The note is too long (at most 500 characters)");
-    expect(absenceProblem({ ...ok, note: "x".repeat(500) }, "u-jana", users)).toBeNull();
+    expect(absenceProblem({ ...ok, coverEmail: "petr@cto.cz" }, "u-jana", users, "2026-11-19")).toBeNull();
+    expect(absenceProblem({ ...ok, coverEmail: "jana@cto.cz" }, "u-jana", users, "2026-11-19")).toBe("The cover cannot be the person who is away");
+    expect(absenceProblem({ ...ok, coverEmail: "gone@cto.cz" }, "u-jana", users, "2026-11-19")).toBe("The cover must be an active user of the company");
+    expect(absenceProblem({ ...ok, note: "x".repeat(501) }, "u-jana", users, "2026-11-19")).toBe("The note is too long (at most 500 characters)");
+    expect(absenceProblem({ ...ok, note: "x".repeat(500) }, "u-jana", users, "2026-11-19")).toBeNull();
   });
 
   it("leaves the user out of one's own absence, and names them for somebody else's", () => {
@@ -156,5 +164,57 @@ describe("absences: a cover who is away too (K24)", () => {
     expect(coverAwayWarning(draft, "Jana", [{ fromDate: "2026-11-16", toDate: "2026-11-22" }, { fromDate: "2026-11-28", toDate: "2026-11-30" }])).toBeNull();
     expect(coverAwayWarning(draft, "Jana", [])).toBeNull();
     expect(coverAwayWarning({ fromDate: "2026-11-23", toDate: "" }, "Jana", [{ fromDate: "2026-11-20", toDate: "2026-11-24" }])).toBeNull();
+  });
+});
+
+describe("absences: days typed and days past", () => {
+  const ok = { ...EMPTY_DRAFT, fromDate: "2026-11-24", toDate: "2026-11-28" };
+
+  it("reads a day typed with or without the zeros, and keeps any other text as it is", () => {
+    expect(typedDay("5.1.2027")).toBe("2027-01-05");
+    expect(typedDay("05.01.2027 ")).toBe("2027-01-05");
+    for (const text of ["", "5.1.27", "31.2.2027", "tomorrow"]) expect(typedDay(text)).toBe(text);
+  });
+
+  it("never sends a typed text that is no day: it says so", () => {
+    expect(absenceProblem({ ...ok, toDate: "5.1.27" }, "u-jana", users, "2026-11-19")).toBe('"5.1.27" is not a date: write the last day away like 5.1.2027');
+    expect(absenceProblem({ ...ok, fromDate: "2026-02-31" }, "u-jana", users, "2026-11-19")).toContain('"2026-02-31" is not a date');
+  });
+
+  it("refuses an absence all in the past, but not one begun before today, nor shortening one to past days of its own", () => {
+    const past = { ...ok, fromDate: "2026-11-10", toDate: "2026-11-18" };
+    expect(absenceProblem(past, "u-jana", users, "2026-11-19")).toContain("already over");
+    expect(absenceProblem({ ...past, toDate: "2026-11-19" }, "u-jana", users, "2026-11-19")).toBeNull();
+    expect(absenceProblem(past, "u-jana", users, "2026-11-19", absence({ fromDate: "2026-11-10" }))).toBeNull();
+    expect(absenceProblem(past, "u-jana", users, "2026-11-19", absence({ fromDate: "2026-11-16" }))).toContain("already over");
+    expect(absenceProblem(past, "u-jana", users, "2026-11-19", absence())).toContain("already over");
+  });
+
+  it("knows whether closing would lose something", () => {
+    const a = absence({ note: "Spa" });
+    expect(isDraftChanged({ ...EMPTY_DRAFT }, null)).toBe(false);
+    expect(isDraftChanged({ ...EMPTY_DRAFT, toDate: "5.1." }, null)).toBe(true);
+    expect(isDraftChanged(draftOf(a), a)).toBe(false);
+    expect(isDraftChanged({ ...draftOf(a), note: "" }, a)).toBe(true);
+  });
+});
+
+describe("absences: the cover against the users", () => {
+  const covered = absence({ coverUserId: "u-petr", coverEmail: "petr@cto.cz" });
+
+  it("lets a kept cover pass while the users are not loaded, and says why another can't", () => {
+    expect(absenceProblem(draftOf(covered), "u-jana", null, "2026-11-19", covered)).toBeNull();
+    expect(updateRequest(draftOf(covered), [], covered)).not.toHaveProperty("coverUserId");
+    expect(updateRequest({ ...draftOf(covered), coverEmail: "" }, [], covered).coverUserId).toBeNull();
+    expect(absenceProblem(draftOf(covered), "u-jana", null, "2026-11-19")).toContain("list of users is not loaded");
+  });
+
+  it("marks who is away on the same days, and closes only the absent person", () => {
+    const days = { fromDate: "2026-11-23", toDate: "2026-11-25" };
+    const all = [absence({ userId: "u-petr" })];
+    expect(coverMark(days, "u-jana", "U-JANA", all)).toMatchObject({ disabled: true });
+    expect(coverMark(days, "u-jana", "u-petr", all)).toEqual({ text: "Away too: 24.11.2026–25.11.2026", disabled: false });
+    expect(coverMark({ fromDate: "2026-12-01", toDate: "2026-12-02" }, "u-jana", "u-petr", all)).toBeNull();
+    expect(coverMark({ fromDate: "2026-11-23", toDate: "" }, "u-jana", "u-petr", all)).toBeNull();
   });
 });

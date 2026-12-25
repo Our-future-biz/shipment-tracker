@@ -46,6 +46,22 @@ describe("the session a page works in", () => {
     expect(localStorage.getItem("auth_token")).toBe("token-of-ann");
   });
 
+  it("keeps for the login page that the session ended by itself, until a sign-in or a sign-out", async () => {
+    vi.stubGlobal("sessionStorage", fakeStorage());
+    localStorage.setItem("auth_token", "token-of-ann");
+    const page = await loadPage();
+    page.dropSessionToken({ pageStays: true });
+    expect(page.sessionEndedNoted()).toBe(false);
+    page.noteSessionEnded();
+    const login = await loadPage();
+    expect(login.sessionEndedNoted()).toBe(true);
+    login.startSession("token-of-ann");
+    expect(login.sessionEndedNoted()).toBe(false);
+    login.noteSessionEnded();
+    login.dropSessionToken();
+    expect(login.sessionEndedNoted()).toBe(false);
+  });
+
   it("drops its token when its session ends, but not one another tab signed in with since", async () => {
     localStorage.setItem("auth_token", "token-of-ann");
     const page = await loadPage();

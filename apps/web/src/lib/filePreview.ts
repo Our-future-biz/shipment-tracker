@@ -68,6 +68,13 @@ const CSV_EXTENSIONS = ["csv", "tsv"];
 const DOCX_EXTENSIONS = ["docx", "docm", "dotx"];
 const XLSX_EXTENSIONS = ["xlsx", "xlsm", "xltx"];
 
+// Not HEIC and TIFF: only some browsers draw them.
+const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"];
+
+/** Whether files of this name's kind are shown here: one that isn't is then not what its name says, or damaged. */
+export const isShownByName = (fileName: string) =>
+  ["pdf", ...IMAGE_EXTENSIONS, ...TEXT_EXTENSIONS, ...CSV_EXTENSIONS, ...DOCX_EXTENSIONS, ...XLSX_EXTENSIONS].includes(extensionOf(fileName));
+
 /** Text saved as UTF-16 (Excel's "Unicode Text", some XML) starts with its byte order mark. */
 const isUtf16 = (b: Uint8Array) => startsWith(b, [0xff, 0xfe]) || startsWith(b, [0xfe, 0xff]);
 

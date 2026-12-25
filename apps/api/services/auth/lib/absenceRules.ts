@@ -23,10 +23,17 @@ export const NOT_YOUR_ABSENCE = "You can only record or change your own absences
 export const ABSENCE_DAYS_BAD = "From and To must be days, written as YYYY-MM-DD";
 export const ABSENCE_ENDS_BEFORE = "An absence cannot end before it starts";
 export const ABSENCE_TOO_LONG = `An absence can be at most ${MAX_ABSENCE_DAYS} days long`;
+export const ABSENCE_OVER = "An absence that is already over can't be recorded: the last day away must be today or later";
 export const COVER_IS_ABSENT = "The cover cannot be the person who is away";
 export const COVER_NOT_USER = "The cover must be an active user of the company";
 export const ABSENT_NOT_USER = "The person away must be an active user of the company";
 export const ABSENCE_NOTE_TOO_LONG = `The note is too long (at most ${MAX_ABSENCE_NOTE} characters)`;
+
+/** The first and the last day away (YYYY-MM-DD), both included. */
+export interface AbsenceDays {
+  fromDate: string;
+  toDate: string;
+}
 
 // The same user: ids compared as the database compares uuids (without regard to case).
 const sameId = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -47,6 +54,16 @@ export function absenceDaysRefusal(from: string, to: string): string | null {
   return null;
 }
 
+/**
+ * Why days that are all before `today` (Prague) are refused; null when they are not. The lists show absences from
+ * today on, so one recorded after it was over would be seen by nobody. `before`: the days the absence had before
+ * the change - it may still be shortened to past days of its own (back earlier than planned), not moved to others.
+ */
+export function absenceOverRefusal(days: AbsenceDays, today: string, before?: AbsenceDays): string | null {
+  if (days.toDate >= today || (before && days.fromDate >= before.fromDate && days.toDate <= before.toDate)) return null;
+  return ABSENCE_OVER;
+}
+
 /** Why the cover can't cover; null when it can (or none is named). `coverIsUser`: a live person of the company. */
 export function coverRefusal(absentUserId: string, coverUserId: string | null, coverIsUser: boolean): string | null {
   if (!coverUserId) return null;
@@ -55,10 +72,8 @@ export function coverRefusal(absentUserId: string, coverUserId: string | null, c
 }
 
 /** An absence as the overlap check reads it. */
-export interface AbsenceSpan {
+export interface AbsenceSpan extends AbsenceDays {
   id: string;
-  fromDate: string;
-  toDate: string;
 }
 
 /** The first of `others` (live absences of the same user) that shares a day with from–to; the absence itself (`selfId`) left out. */
@@ -69,8 +84,13 @@ export function overlapOf(others: readonly AbsenceSpan[], from: string, to: stri
 /** "19.11.2026" of a YYYY-MM-DD day. */
 export const czDay = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;
 
-/** The refusal of an absence that overlaps another of the same user. */
-export const overlapRefusal = (who: string, other: AbsenceSpan) => `${who || "This user"} is already away ${czDay(other.fromDate)}–${czDay(other.toDate)}: change that absence instead`;
+/** The refusal of an absence that overlaps another of the same user. One already over is in no list to be changed there: the days are to be. */
+export const overlapRefusal = (who: string, other: AbsenceSpan, today: string) => {
+  const days = `${czDay(other.fromDate)}–${czDay(other.toDate)}`;
+  return other.toDate < today
+    ? `${who || "This user"} was already away ${days} and that absence is over: pick a first day after ${czDay(other.toDate)}`
+    : `${who || "This user"} is already away ${days}: change that absence instead`;
+};
 
 /** The list's first day by default: ABSENCE_LIST_PAST_DAYS before today. */
 export const listSinceDefault = (today: string) => addDays(today, -ABSENCE_LIST_PAST_DAYS);

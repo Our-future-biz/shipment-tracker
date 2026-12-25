@@ -13,8 +13,15 @@ describe("notice read state wiring", () => {
 
   it("the detail is locked only while unread: a read notice closes with Escape or a click outside too", () => {
     const modal = source("NoticeDetailModal.tsx");
-    expect(modal).toMatch(/keyboard=\{!shown\?\.unread\}/);
-    expect(modal).toMatch(/maskClosable=\{!shown\?\.unread\}/);
+    expect(modal).toMatch(/const locked = !!shown\?\.unread && failedId !== shown\.id/);
+    expect(modal).toMatch(/keyboard=\{!locked\}/);
+    expect(modal).toMatch(/maskClosable=\{!locked\}/);
+  });
+
+  it("a notice whose Read could not be recorded may be left, still unread (DA30, fault 3)", () => {
+    const modal = source("NoticeDetailModal.tsx");
+    expect(modal).toMatch(/catch \(err\) \{\s*setFailedId\(shown\.id\)/);
+    expect(modal).toMatch(/shown\.unread && !locked && <Button onClick=\{onClose\}>Close/);
   });
 
   it("the detail says Read only for a notice the reader has read", () => {

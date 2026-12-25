@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeText, delimiterOf, extensionOf, formatSheetCell, parseDelimited, previewTypeOf, sniffBytes } from "./filePreview";
+import { decodeText, delimiterOf, extensionOf, formatSheetCell, isShownByName, parseDelimited, previewTypeOf, sniffBytes } from "./filePreview";
 
 const bytes = (...b: number[]) => new Uint8Array(b);
 const text = (s: string) => new TextEncoder().encode(s);
@@ -146,5 +146,12 @@ describe("Excel cells", () => {
     expect(formatSheetCell(true)).toBe("TRUE");
     expect(formatSheetCell(new Date(Number.NaN))).toBe("");
     expect(formatSheetCell(null)).toBe("");
+  });
+});
+
+describe("isShownByName", () => {
+  it("tells a kind the preview shows from one it never does", () => {
+    for (const name of ["a.pdf", "A.PDF", "scan.jpg", "a.docx", "a.xlsx", "a.csv", "a.txt"]) expect(isShownByName(name)).toBe(true);
+    for (const name of ["a.zip", "a.msg", "a.doc", "photo.heic", "scan.tiff", "noextension", ""]) expect(isShownByName(name)).toBe(false);
   });
 });

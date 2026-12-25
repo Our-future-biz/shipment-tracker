@@ -2,15 +2,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The Encore runtime isn't loaded under vitest; the repositories are stand-ins.
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
+vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => null }));
 const posts = vi.hoisted(() => ({
   createForCompany: vi.fn(),
   listForAudience: vi.fn(),
   getByIdForCompany: vi.fn(),
   listReads: vi.fn(),
+  countForAudience: vi.fn(),
+  findByPostKey: vi.fn(),
+  saveEdit: vi.fn(),
+  listAnnouncedBefore: vi.fn(),
+  waive: vi.fn(),
+  markRead: vi.fn(),
 }));
-vi.mock("../repositories/announcement.repository", () => ({ announcementRepository: posts }));
-vi.mock("../repositories/announcementAttachment.repository", () => ({ announcementAttachmentRepository: { listMeta: vi.fn(async () => []) } }));
+vi.mock("../repositories/announcement.repository", () => ({ announcementRepository: posts, BOARD_LIMIT: 2 }));
+const files = vi.hoisted(() => ({ listMeta: vi.fn(async () => []), createForCompany: vi.fn() }));
+vi.mock("../repositories/announcementAttachment.repository", () => ({ announcementAttachmentRepository: files }));
 const org = vi.hoisted(() => ({
   countries: { listByName: vi.fn(), namesByCodes: vi.fn() },
   branches: { listByName: vi.fn(), namesByIds: vi.fn(), getByIdForCompany: vi.fn(), listForCompany: vi.fn() },
@@ -96,7 +104,7 @@ describe("whom an audience notice is for", () => {
       country: null,
       countryCode: null,
     });
-    expect(created.target).toBe("Czechia, Germany · Brno, Munich · LCL, FCL");
+    expect(created.target).toBe("Czechia, Germany · Brno, Munich · FCL, LCL");
   });
 
   it("refuses a country, branch or department the organization doesn't have (or has removed)", async () => {
@@ -142,6 +150,11 @@ describe("the board names an audience notice's countries, branches and departmen
     authorId: manager.userID,
     createdAt: new Date("2026-11-22T10:00:00Z"),
     updatedAt: new Date("2026-11-22T10:00:00Z"),
+    announcedAt: new Date("2026-11-22T10:00:00Z"),
+    editedAt: null,
+    editorName: null,
+    editorEmail: null,
+    waived: null,
     authorName: "Eva",
     authorEmail: "eva@firma.cz",
     departmentName: null,
@@ -164,7 +177,7 @@ describe("the board names an audience notice's countries, branches and departmen
     org.branches.namesByIds.mockResolvedValue([{ id: BRNO, name: "Brno" }]);
     org.departments.namesByIds.mockResolvedValue([{ id: FCL, name: "FCL" }]);
     const { announcements } = await announcementService.list(manager);
-    expect(announcements[0]!.target).toBe(`Austria, Czechia · Brno · FCL, ${ELSEWHERE}`);
+    expect(announcements[0]!.target).toBe(`Austria, Czechia · Brno · ${ELSEWHERE}, FCL`);
     // Looked up once for the whole list, by the keys the notices carry, for the reader's company.
     expect(org.countries.namesByCodes).toHaveBeenCalledWith(COMPANY, ["AT", "CZ"]);
     expect(org.branches.namesByIds).toHaveBeenCalledWith(COMPANY, [BRNO]);
@@ -183,7 +196,8 @@ describe("the board names an audience notice's countries, branches and departmen
 
   it("looks nothing up when no notice on the board is an audience one", async () => {
     posts.listForAudience.mockResolvedValue([{ ...audiencePost, scope: "company", countryCodes: [], branchIds: [], departmentIds: [] }]);
-    const { announcements } = await announcementService.list(manager);
+    const { announcements, total } = await announcementService.list(manager);
+    expect(total).toBe(1);
     expect(announcements[0]!.target).toBe("All");
     expect(org.countries.namesByCodes).not.toHaveBeenCalled();
     expect(org.branches.namesByIds).not.toHaveBeenCalled();
@@ -219,6 +233,197 @@ describe("who has read a notice", () => {
     const receipts = await announcementService.readReceipts(manager, "post-1");
     expect(receipts.read.map((r) => r.name)).toEqual(["jana", "moved"]);
     expect(receipts.unread.map((r) => r.name)).toEqual(["petr"]);
+  });
+
+  it("does not count who need not confirm it, sorts the Czech way and tells namesakes apart by e-mail (DA30, faults 30, 31, 53)", async () => {
+    posts.getByIdForCompany.mockResolvedValue({ id: "post-1", scope: "company", authorId: manager.userID, countryCodes: [], branchIds: [], departmentIds: [] });
+    org.branches.listForCompany.mockResolvedValue([]);
+    users.listByCompany.mockResolvedValue([user("Chládek"), user("Hana"), user("Cyril"), user("Čech"), user("Nový")]);
+    posts.listReads.mockResolvedValue([{ userId: "Nový", readAt, waived: true }]);
+    const receipts = await announcementService.readReceipts(manager, "post-1");
+    expect(receipts.unread.map((r) => r.name)).toEqual(["Cyril", "Čech", "Hana", "Chládek"]);
+    expect(receipts.unread[0]!.email).toBe("Cyril@firma.cz");
+    expect(receipts.read).toEqual([]);
+  });
+});
+
+describe("the same press of Post sent twice (DA30, fault 39)", () => {
+  const postKey = "77777777-7777-4777-8777-777777777777";
+
+  it("gives back the notice already stored", async () => {
+    posts.findByPostKey.mockResolvedValue({ id: "stored", scope: "company", countryCodes: [], branchIds: [], departmentIds: [] });
+    expect(await post({ scope: "company", postKey })).toEqual({ id: "stored", target: "All" });
+    expect(posts.findByPostKey).toHaveBeenCalledWith(COMPANY, manager.userID, postKey);
+    expect(posts.createForCompany).not.toHaveBeenCalled();
+  });
+
+  it("also when the branch it went to was removed since", async () => {
+    posts.findByPostKey.mockResolvedValue({ id: "stored", scope: "audience", countryCodes: [], branchIds: [BRNO], departmentIds: [] });
+    org.branches.listByName.mockResolvedValue([]);
+    org.branches.namesByIds.mockResolvedValue([BRANCHES[0]]);
+    org.countries.namesByCodes.mockResolvedValue([]);
+    org.departments.namesByIds.mockResolvedValue([]);
+    expect(await post({ scope: "audience", branchIds: [BRNO], postKey })).toEqual({ id: "stored", target: "Brno" });
+  });
+
+  it("also when both arrive at once, and stores a first one with its key", async () => {
+    posts.findByPostKey.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "twin" });
+    posts.createForCompany.mockRejectedValue(Object.assign(new Error("duplicate"), { code: "23505" }));
+    expect(await post({ scope: "company", postKey })).toEqual({ id: "twin", target: "All" });
+    expect(stored()).toMatchObject({ postKey });
+    await expect(post({ scope: "company", postKey: "nonsense" })).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+});
+
+describe("editing a notice (DA30, faults 9, 10 and 50)", () => {
+  const opened = new Date("2026-12-01T10:00:00.123Z");
+  const current = { id: "post-1", authorId: manager.userID, title: "Port closed", body: "Until Monday", severity: "info", updatedAt: opened };
+  const saved = new Date("2026-12-02T10:00:00Z");
+  beforeEach(() => {
+    posts.getByIdForCompany.mockResolvedValue(current);
+    posts.saveEdit.mockResolvedValue({ ...current, updatedAt: saved });
+  });
+  const edit = (patch: Record<string, unknown>) => announcementService.update(manager, "post-1", patch);
+
+  it("notes who changed it and when, and hands back the new version", async () => {
+    expect(await edit({ title: "Port open", seenUpdatedAt: opened.toISOString() })).toEqual({ updatedAt: saved.toISOString() });
+    expect(posts.saveEdit).toHaveBeenCalledWith("post-1", COMPANY, { title: "Port open", editedAt: expect.any(Date), editedById: manager.userID }, { seenUpdatedAt: opened, readAgain: false });
+  });
+
+  it("is refused once somebody else changed it, before the write or during it", async () => {
+    await expect(edit({ title: "Port open", seenUpdatedAt: "2026-12-01T09:00:00.000Z" })).rejects.toThrow("changed after you opened it");
+    expect(posts.saveEdit).not.toHaveBeenCalled();
+    posts.saveEdit.mockResolvedValue(null);
+    await expect(edit({ title: "Port open", seenUpdatedAt: opened.toISOString() })).rejects.toThrow("changed after you opened it");
+    posts.getByIdForCompany.mockResolvedValueOnce(current).mockResolvedValueOnce(null);
+    await expect(edit({ title: "Port open" })).rejects.toThrow("The notice was deleted");
+  });
+
+  it("takes the same save sent again, its first answer lost, for the one already stored", async () => {
+    const seenUpdatedAt = "2026-12-01T09:00:00.000Z";
+    await expect(edit({ title: "Port closed", seenUpdatedAt })).resolves.toEqual({ updatedAt: opened.toISOString() });
+    posts.getByIdForCompany.mockResolvedValue({ ...current, announcedAt: new Date(opened) });
+    await expect(edit({ title: "Port closed", readAgain: true, seenUpdatedAt })).resolves.toEqual({ updatedAt: opened.toISOString() });
+    // Asked for by nobody yet: the text is the same, but it was not announced since.
+    posts.getByIdForCompany.mockResolvedValue({ ...current, announcedAt: new Date("2026-12-01T08:00:00.000Z") });
+    await expect(edit({ title: "Port closed", readAgain: true, seenUpdatedAt })).rejects.toThrow("changed after you opened it");
+    expect(posts.saveEdit).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing when nothing changed, and only announces it again when that is all that is asked", async () => {
+    expect(await edit({ title: " Port closed ", body: "Until Monday", severity: "info" })).toEqual({ updatedAt: opened.toISOString() });
+    expect(posts.saveEdit).not.toHaveBeenCalled();
+    await edit({ title: "Port closed", readAgain: true });
+    expect(posts.saveEdit).toHaveBeenCalledWith("post-1", COMPANY, {}, { seenUpdatedAt: undefined, readAgain: true });
+  });
+});
+
+describe("what the board says about each reader", () => {
+  const row = {
+    id: "post-1", scope: "company", departmentId: null, branchId: null, country: null, countryCode: null, countryCodes: [], branchIds: [], departmentIds: [],
+    severity: "info", title: "Port closed", body: "", authorId: "eva", authorName: "Eva", authorEmail: "eva@firma.cz", departmentName: null, branchName: null, branchCountryCode: null,
+    createdAt: new Date("2026-12-01T10:00:00Z"), updatedAt: new Date("2026-12-01T10:00:00Z"), announcedAt: new Date("2026-12-01T10:00:00Z"),
+    editedAt: null, editorName: null, editorEmail: null, readAt: null, waived: null,
+  };
+
+  it("asks one of the company's people to confirm it, not a superadmin working as that company (DA30, fault 73)", async () => {
+    posts.listForAudience.mockResolvedValue([row]);
+    expect((await announcementService.list(manager)).announcements[0]!.unread).toBe(true);
+    users.getByIdInCompany.mockResolvedValue(null);
+    expect((await announcementService.list({ ...manager, role: "superadmin" })).announcements[0]).toMatchObject({ unread: false, readAt: null });
+  });
+
+  it("does not ask about an earlier notice, and doesn't call it read either (DA30, fault 53)", async () => {
+    posts.listForAudience.mockResolvedValue([{ ...row, readAt: new Date(), waived: true }]);
+    expect((await announcementService.list(manager)).announcements[0]).toMatchObject({ unread: false, readAt: null });
+  });
+
+  it("names who edited it, counts them all only for a full list, and says whether the role may post", async () => {
+    posts.listForAudience.mockResolvedValue([{ ...row, editedAt: new Date("2026-12-02T10:00:00Z"), editorName: "", editorEmail: "adam@firma.cz" }, row]);
+    posts.countForAudience.mockResolvedValue(431);
+    const board = await announcementService.list(manager);
+    expect(board.announcements[0]).toMatchObject({ editedByName: "adam@firma.cz", editedAt: "2026-12-02T10:00:00.000Z" });
+    expect(board).toMatchObject({ total: 431, viewer: { canPost: true } });
+    posts.listForAudience.mockResolvedValue([row]);
+    expect(await announcementService.list({ ...manager, role: "user" })).toMatchObject({ total: 1, viewer: { canPost: false } });
+    expect(posts.countForAudience).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts an older post for one branch in that branch's country, also when it is saved without its code", async () => {
+    posts.listForAudience.mockResolvedValue([{ ...row, scope: "branch", branchId: BRNO, branchName: "Brno", branchCountry: "Czechia", branchCountryCode: null }]);
+    expect((await announcementService.list(manager)).announcements[0]).toMatchObject({ target: "Brno", countryCodes: ["CZ"] });
+  });
+
+  it("takes the country of a branch saved without its code from the name (DA30, fault 55)", async () => {
+    posts.listForAudience.mockResolvedValue([]);
+    users.getByIdInCompany.mockResolvedValue({ departmentId: null, branchId: BRNO, reportsToUserId: null });
+    org.branches.getByIdForCompany.mockResolvedValue({ id: BRNO, name: "Brno", country: "Czechia", countryCode: null });
+    expect((await announcementService.list(manager)).viewer.countryCode).toBe("CZ");
+  });
+});
+
+describe("a Read", () => {
+  it("counts for the text it was pressed under, not for one everyone was asked to read again since", async () => {
+    const announcedAt = new Date("2026-12-02T10:00:00.123Z");
+    posts.getByIdForCompany.mockResolvedValue({ id: "post-1", scope: "company", authorId: "eva", announcedAt });
+    await expect(announcementService.markRead(manager, "post-1", "2026-12-01T10:00:00.000Z")).rejects.toThrow("changed meanwhile and is to be read again");
+    expect(posts.markRead).not.toHaveBeenCalled();
+    await announcementService.markRead(manager, "post-1", announcedAt.toISOString());
+    // A page loaded before the time was sent.
+    await announcementService.markRead(manager, "post-1");
+    expect(posts.markRead).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the older notices of somebody new (DA30, fault 53)", () => {
+  const old = (id: string, departmentIds: string[]) => ({ id, scope: "audience", countryCodes: [], branchIds: [], departmentIds });
+
+  it("waives those they did not see before, all of them for a new user", async () => {
+    posts.listAnnouncedBefore.mockResolvedValue([old("all", []), old("fcl", [FCL]), old("lcl", [LCL])]);
+    await announcementService.waiveEarlier(COMPANY, "jana", null);
+    expect(posts.waive).toHaveBeenLastCalledWith(COMPANY, "jana", ["all", "fcl", "lcl"]);
+    await announcementService.waiveEarlier(COMPANY, "jana", { departmentId: FCL, branchId: null });
+    expect(posts.waive).toHaveBeenLastCalledWith(COMPANY, "jana", ["lcl"]);
+    const before = posts.listAnnouncedBefore.mock.calls[0]![1] as Date;
+    expect(Math.round((Date.now() - before.getTime()) / 86_400_000)).toBe(14);
+  });
+
+  it("waives at a moved branch those for its new country, for its own people only", async () => {
+    const inCountry = (id: string, countryCodes: string[]) => ({ ...old(id, []), countryCodes });
+    posts.listAnnouncedBefore.mockResolvedValue([inCountry("cz", ["CZ"]), inCountry("de", ["DE"]), old("fcl", [FCL])]);
+    users.listByCompany.mockResolvedValue([
+      { id: "jana", branchId: BRNO, departmentId: FCL },
+      { id: "petr", branchId: BRNO, departmentId: null },
+      { id: "hans", branchId: MUNICH, departmentId: null },
+    ]);
+    await announcementService.waiveEarlierAtBranch(COMPANY, BRANCHES[0]!);
+    expect(posts.waive.mock.calls).toEqual([
+      [COMPANY, "jana", ["de"]],
+      [COMPANY, "petr", ["de", "fcl"]],
+    ]);
+  });
+
+  it("never fails the change of the user it goes with", async () => {
+    posts.listAnnouncedBefore.mockRejectedValue(new Error("lost the database"));
+    await expect(announcementService.waiveEarlier(COMPANY, "jana", null)).resolves.toBeUndefined();
+  });
+});
+
+describe("a document of a notice", () => {
+  const attach = (fileName: string) =>
+    announcementService.addAttachment(manager, "post-1", { fileName, fileType: "", fileSize: 3, fileData: "data:;base64,YWJj" } as never);
+
+  it("may have a name of 255 letters, whatever their size, and no more (DA30, fault 41)", async () => {
+    posts.getByIdForCompany.mockResolvedValue({ id: "post-1", authorId: manager.userID });
+    files.createForCompany.mockResolvedValue({ id: "file-1", fileName: "", fileType: "", fileSize: 3 });
+    await attach("ž".repeat(251) + ".pdf");
+    expect(files.createForCompany).toHaveBeenCalled();
+    await expect(attach("ž".repeat(252) + ".pdf")).rejects.toThrow("The file's name is too long");
+  });
+
+  it("is never a program (DA30, fault 42)", async () => {
+    posts.getByIdForCompany.mockResolvedValue({ id: "post-1", authorId: manager.userID });
+    for (const name of ["setup.exe", "Invoice.pdf.SCR", "run.bat "]) await expect(attach(name)).rejects.toThrow("Programs and scripts");
   });
 });
 

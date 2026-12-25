@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   ABSENCE_DAYS_BAD,
   ABSENCE_ENDS_BEFORE,
+  ABSENCE_OVER,
   ABSENCE_TOO_LONG,
   COVER_IS_ABSENT,
   COVER_NOT_USER,
   MAX_ABSENCE_DAYS,
   absenceDaysRefusal,
   absenceLength,
+  absenceOverRefusal,
   coverRefusal,
   listSinceDefault,
   mayChangeAbsenceOf,
@@ -36,6 +38,18 @@ describe("the days of an absence", () => {
     expect(absenceDaysRefusal("2026-01-01", "2027-01-01")).toBeNull();
     expect(absenceLength("2026-01-01", "2027-01-01")).toBe(MAX_ABSENCE_DAYS);
     expect(absenceDaysRefusal("2026-01-01", "2027-01-02")).toBe(ABSENCE_TOO_LONG);
+  });
+
+  it("reach today or later when recorded; an absence may still be shortened to past days of its own", () => {
+    const today = "2026-11-18";
+    const days = (fromDate: string, toDate: string) => ({ fromDate, toDate });
+    expect(absenceOverRefusal(days("2026-11-10", "2026-11-17"), today)).toBe(ABSENCE_OVER);
+    expect(absenceOverRefusal(days("2026-11-10", "2026-11-18"), today)).toBeNull();
+    const before = days("2026-11-16", "2026-11-25");
+    expect(absenceOverRefusal(days("2026-11-16", "2026-11-17"), today, before)).toBeNull();
+    expect(absenceOverRefusal(days("2026-11-17", "2026-11-17"), today, before)).toBeNull();
+    expect(absenceOverRefusal(days("2026-03-02", "2026-03-06"), today, before)).toBe(ABSENCE_OVER);
+    expect(absenceOverRefusal(days("2026-11-10", "2026-11-17"), today, before)).toBe(ABSENCE_OVER);
   });
 
   it("list from 30 days back by default", () => {
@@ -73,7 +87,9 @@ describe("two absences of one user", () => {
   });
 
   it("are refused naming the one already there", () => {
-    expect(overlapRefusal("Jan Novák", spans[0]!)).toBe("Jan Novák is already away 23.11.2026–27.11.2026: change that absence instead");
-    expect(overlapRefusal("", spans[0]!)).toBe("This user is already away 23.11.2026–27.11.2026: change that absence instead");
+    expect(overlapRefusal("Jan Novák", spans[0]!, "2026-11-27")).toBe("Jan Novák is already away 23.11.2026–27.11.2026: change that absence instead");
+    expect(overlapRefusal("", spans[0]!, "2026-11-27")).toBe("This user is already away 23.11.2026–27.11.2026: change that absence instead");
+    // One that is over is shown nowhere, so it can't be changed: the message says so.
+    expect(overlapRefusal("Jan Novák", spans[0]!, "2026-11-28")).toBe("Jan Novák was already away 23.11.2026–27.11.2026 and that absence is over: pick a first day after 27.11.2026");
   });
 });

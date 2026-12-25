@@ -108,3 +108,11 @@ export function businessDateTime(at: string | Date | null | undefined): string {
   const p = Object.fromEntries(pragueDayTime.formatToParts(d).map((x) => [x.type, x.value]));
   return `${p.day}.${p.month}.${p.year} ${p.hour}:${p.minute}`;
 }
+
+/**
+ * "05.03.2026 14:05" — when a notice was posted, read or edited. The Dashboard and the bell both show it through
+ * here, on the company's clock, so a notice has one time wherever the reader's computer is set.
+ */
+export function formatNoticeTime(iso: string): string {
+  return businessDateTime(iso);
+}

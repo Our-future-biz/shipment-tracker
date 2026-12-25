@@ -6,7 +6,8 @@ import { API_BASE } from "@/lib/api";
 import { actingCompanyId, clearActingCompany, withActingCompany } from "@/lib/actingCompany";
 import { confirmLeaveApp } from "@/lib/confirmLeave";
 import { forgetReturnPath, rememberUser } from "@/lib/auth/returnTo";
-import { dropSessionToken, actingCompanyRefused, sessionCheckOutcome, sessionToken, startSession } from "@/lib/auth/pageSession";
+import { signIn } from "@/lib/auth/signIn";
+import { dropSessionToken, actingCompanyRefused, clearSessionEndedNote, noteSessionEnded, sessionCheckOutcome, sessionToken, startSession } from "@/lib/auth/pageSession";
 
 
 export interface AuthUser {
@@ -37,6 +38,11 @@ interface AuthContextValue {
   serverUnreachable: boolean;
   /** Checks the stored session again. */
   retrySession: () => void;
+  /**
+   * Reads the signed-in user again, for a role changed while the page is open. Quiet: no loading state, and a
+   * read that fails or is refused changes nothing.
+   */
+  refreshUser: () => Promise<void>;
   loginError: string | null;
   isLoggingIn: boolean;
   login: (email: string, password: string) => Promise<void>;
@@ -50,6 +56,7 @@ const AuthContext = createContext<AuthContextValue>({
   isLoading: true,
   serverUnreachable: false,
   retrySession: () => {},
+  refreshUser: async () => {},
   loginError: null,
   isLoggingIn: false,
   login: async () => {},
@@ -107,7 +114,11 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       .then(async (res) => {
         const outcome = sessionCheckOutcome(res.status);
         // The server refused the token: the session is over, and the login page opens.
-        if (outcome === "ended") return dropSessionToken();
+        if (outcome === "ended") {
+          dropSessionToken();
+          noteSessionEnded();
+          return;
+        }
         // The server answered with an error of its own (starting up, down): the token is kept.
         if (outcome === "unreachable") return setServerUnreachable(true);
         const data = await res.json();
@@ -115,6 +126,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         // more): the server answered the user's own, and the choice is dropped.
         if (actingCompanyId() && !data.company?.switched) clearActingCompany();
         rememberUser(data.user.id);
+        clearSessionEndedNote();
         setUser(data.user);
         setCompany(data.company ?? null);
         setToken(savedToken);
@@ -145,20 +157,31 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     setRestoreTry((n) => n + 1);
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    const current = sessionToken();
+    if (!current) return;
+    try {
+      const res = await fetch(`${API_BASE}/auth/me`, { headers: withActingCompany(new Headers({ Authorization: `Bearer ${current}` })) });
+      // Only a request of a page ends its session (lib/api); this read just says nothing then.
+      if (sessionCheckOutcome(res.status) !== "valid") return;
+      const data = await res.json();
+      // Signed out, or in again, meanwhile: the answer is no longer this session's.
+      if (sessionToken() !== current) return;
+      // As on a restore: no superadmin any more, so the server answers the user's own company.
+      if (actingCompanyId() && !data.company?.switched) clearActingCompany();
+      // The same values keep the same objects, so an answer with nothing new draws nothing again.
+      setUser((user) => (JSON.stringify(user) === JSON.stringify(data.user) ? user : data.user));
+      setCompany((company) => (JSON.stringify(company) === JSON.stringify(data.company ?? null) ? company : (data.company ?? null)));
+    } catch {
+      // No answer: what is known stays.
+    }
+  }, []);
+
   const login = useCallback(async (email: string, password: string) => {
     setLoginError(null);
     setIsLoggingIn(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.message || data.error || "Invalid email or password");
-      }
-      const data = await res.json();
+      const data = await signIn<{ token: string; user: AuthUser }>(`${API_BASE}/auth/login`, email, password);
       // A new session starts in the user's own company, whatever was chosen in this browser before.
       // This page signs its requests with the new token from now on; other tabs are loaded again.
       clearActingCompany();
@@ -198,7 +221,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, company, token, isLoading, serverUnreachable, retrySession, loginError, isLoggingIn, login, logout }}>
+    <AuthContext.Provider value={{ user, company, token, isLoading, serverUnreachable, retrySession, refreshUser, loginError, isLoggingIn, login, logout }}>
       {children}
     </AuthContext.Provider>
   );

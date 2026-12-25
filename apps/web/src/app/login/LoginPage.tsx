@@ -1,13 +1,17 @@
 "use client";
 
+import { useState } from "react";
 import { Form, Input, Button, Alert } from "antd";
 import { LockOutlined, MailOutlined } from "@ant-design/icons";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { sessionEndedNoted } from "@/lib/auth/pageSession";
 import { CARD, HINT, LABEL_TEXT, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 
 export const LoginPage = () => {
   const { login, loginError, isLoggingIn } = useAuth();
   const [form] = Form.useForm();
+  // Why this page opened, when nobody signed out.
+  const [sessionEnded] = useState(sessionEndedNoted);
 
   const handleSubmit = async (values: { email: string; password: string }) => {
     try {
@@ -31,6 +35,10 @@ export const LoginPage = () => {
           </h1>
           <div className={PAGE_SUBTITLE}>Sign in to your account</div>
         </div>
+
+        {sessionEnded && !loginError && (
+          <Alert message="You were signed out because your sign-in is no longer valid. Please sign in again." type="info" showIcon className="mb-5" />
+        )}
 
         {loginError && (
           <Alert

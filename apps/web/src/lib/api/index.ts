@@ -2,7 +2,7 @@ import Client, { APIError, ErrCode, isAPIError } from "./client";
 import { withActingCompany } from "@/lib/actingCompany";
 import { keepReturnPath } from "@/lib/auth/returnTo";
 import { FileUnreadableError } from "@/lib/files";
-import { SESSION_CHANGED_MESSAGE, dropSessionToken, pageSessionChanged, reportPageSessionChange, sessionToken, tokenUser } from "@/lib/auth/pageSession";
+import { SESSION_CHANGED_MESSAGE, dropSessionToken, noteSessionEnded, pageSessionChanged, reportPageSessionChange, sessionToken, tokenUser } from "@/lib/auth/pageSession";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4001";
 
@@ -25,6 +25,7 @@ function endSession(token: string): void {
   endedToken = token;
   dropSessionToken({ pageStays: true });
   if (window.location.pathname.startsWith("/login")) return;
+  noteSessionEnded();
   keepReturnPath(window.location.pathname + window.location.search, tokenUser(token) ?? "");
   window.location.href = "/login";
 }

@@ -30,6 +30,37 @@ let pageToken: string | null | undefined = typeof window === "undefined" ? undef
 // leaves nothing typed to keep: the page is loaded again into the next session, as before.
 let endedUser: string | null = null;
 
+// Kept in the tab, as the login page is often another page load: the session the page had ended by itself
+// (the server refused its token), so the login page says so. A sign-out, or a session again, takes it away.
+const ENDED_KEY = "session_ended";
+
+/** Notes that the server ended this page's session; called after dropSessionToken. */
+export function noteSessionEnded(): void {
+  try {
+    sessionStorage.setItem(ENDED_KEY, "1");
+  } catch {
+    // Storage refused: the login page opens without the reason.
+  }
+}
+
+/** Whether the login page opened because the session ended by itself. */
+export function sessionEndedNoted(): boolean {
+  try {
+    return sessionStorage.getItem(ENDED_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** The page has a session, or was signed out on purpose. */
+export function clearSessionEndedNote(): void {
+  try {
+    sessionStorage.removeItem(ENDED_KEY);
+  } catch {
+    // Storage refused: nothing was noted.
+  }
+}
+
 /**
  * The user a token is of: the `sub` of its payload, read without checking the signature - only the
  * server trusts a token, this only tells whether the token another tab stored is the same person's.
@@ -62,6 +93,7 @@ export function sessionToken(): string | null {
 export function startSession(token: string): void {
   pageToken = token;
   endedUser = null;
+  clearSessionEndedNote();
   try {
     localStorage.setItem(KEY, token);
     tokenShared = true;
@@ -81,6 +113,7 @@ export function dropSessionToken({ pageStays = false }: { pageStays?: boolean } 
   const mine = sessionToken();
   endedUser = pageStays ? (tokenUser(mine) ?? endedUser) : null;
   pageToken = null;
+  clearSessionEndedNote();
   try {
     if (localStorage.getItem(KEY) === mine) localStorage.removeItem(KEY);
   } catch {
@@ -155,6 +188,7 @@ export function pageSessionChanged(): boolean {
     pageToken = token;
     tokenShared = true;
     endedUser = null;
+    clearSessionEndedNote();
   }
   return !sessionStillStored(
     { token: sessionToken(), company: actingCompanyId() },

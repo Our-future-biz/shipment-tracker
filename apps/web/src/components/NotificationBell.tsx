@@ -1,21 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Badge, Input, Popover } from "antd";
 import { BellOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { endedNoticePopups, newNotices, noticePopupKey } from "@/lib/bellNotices";
 import { bellRead } from "@/lib/bellRead";
 import { useBellBeat } from "@/hooks/useBellBeat";
 import { useWarehouseHandovers } from "@/hooks/useWarehouseHandovers";
-import { confirmLeave } from "@/lib/confirmLeave";
+import { confirmLeave, isOpenPage } from "@/lib/confirmLeave";
 import { useToast } from "@/lib/toast";
 import { useNoticeboard } from "@/hooks/useNoticeboard";
 import { useFxAlerts, useInvalidateFx } from "@/hooks/useFx";
 import { NoticeSeverityTag } from "@/app/dashboard/_components/NoticeSeverityTag";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { businessDateTime, formatDate } from "@/lib/date";
+import { businessDateTime, formatDate, formatNoticeTime } from "@/lib/date";
 import { fmtMoney, formatAmount } from "@/lib/money";
 import { quoteChatHref } from "@/app/sales/_lib/quoteHref";
 import { salesManagersHref } from "@/app/sales/_lib/tabs";
@@ -25,6 +26,7 @@ import { useSellingAmountBell, type SellingAmountRequest } from "@/hooks/useSell
 import { useCreditNoteRequestBell, type CreditNoteRequest } from "@/hooks/useCreditNoteRequests";
 import { useInvoiceChangeRequestBell, type InvoiceChangeRequestItem } from "@/hooks/useInvoiceChangeRequests";
 import { useSupplierInvoiceNotices, type PayableNotice } from "@/hooks/useSupplierInvoiceNotices";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { INVOICE_FIX_LABELS } from "@/app/invoicing/_lib/invoiceFixes";
 import { useSalesPermissions } from "@/hooks/useSalesPermissions";
@@ -204,6 +206,8 @@ const matchesAll = (q: string, ...fields: (string | null | undefined)[]) => {
   return words.every((w) => hay.includes(w));
 };
 
+const DASHBOARD = "/dashboard";
+const noticeHref = (id: string) => `${DASHBOARD}?notice=${id}`;
 const NOTICE_TOAST_TYPE: Record<string, "info" | "warning" | "error"> = { info: "info", warning: "warning", critical: "error" };
 
 // What the signed-in user has not looked at yet: noticeboard posts from colleagues, chat
@@ -213,7 +217,10 @@ const NOTICE_TOAST_TYPE: Record<string, "info" | "warning" | "error"> = { info: 
 // another 7 days in the "Last 7 days" view, and the search box looks through what is shown.
 export function NotificationBell() {
   const router = useRouter();
-  const toast = useToast();
+  const { notify, dismiss } = useToast();
+  // At the bottom of the page: they come unasked, and at the top they lay over the page's own buttons and search
+  // (a click on Post Notice met the pop-up instead).
+  const toast = useMemo(() => ({ notify: (popup: Parameters<typeof notify>[0]) => notify({ placement: "bottomRight", ...popup }) }), [notify]);
   // Everything below is read on one beat, as one request (lib/bellRead).
   useBellBeat(["shipment-comments", "mentions"], 15_000);
   const { data: mentionData } = useQuery({
@@ -251,7 +258,13 @@ export function NotificationBell() {
   const { data: fxAlertData } = useFxAlerts(isAdmin);
   const invalidateFx = useInvalidateFx();
   const fxAlerts = isAdmin ? (fxAlertData?.alerts ?? []) : [];
-  const { announcements, viewer, hasLoaded: noticesLoaded } = useNoticeboard();
+  const { announcements, viewer, hasLoaded: noticesLoaded, isError: noticesError, loadError: noticesErrorText, reload: reloadNotices } = useNoticeboard();
+  // Kept until the noticeboard is here: each new try (one a beat) clears the query's error while it runs, and the
+  // bell would say "Nothing new." until it fails again.
+  const [noticesFailure, setNoticesFailure] = useState<string | null>(null);
+  const failure = noticesLoaded ? null : noticesError ? (noticesErrorText ?? "") : noticesFailure;
+  if (failure !== noticesFailure) setNoticesFailure(failure);
+  const noticesFailed = failure !== null;
   // The warehouse answered a quote inquiry this user sent; it leaves the bell once opened.
   const { answers: warehouseAnswers, hasLoaded: answersLoaded, seen: answerSeen } = useWarehouseInquiryAnswers();
   // A manager answered this user's request to change a Customs Office; it leaves the bell once opened.
@@ -326,6 +339,29 @@ export function NotificationBell() {
   const { waiting: importInstructions } = useImportInstructionsWaiting();
   const [approvalChat, setApprovalChat] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  // The panel is not an antd menu, so it does not close itself when a row is chosen.
+  // A screen with unsaved changes is left only after asking; a row is marked as read (`read`) once it is.
+  // Answers false when the user stays.
+  const go = useCallback(
+    (href: string, read?: () => void): boolean => {
+      if (!confirmLeave(href)) return false;
+      read?.();
+      setOpen(false);
+      router.push(href);
+      return true;
+    },
+    [router],
+  );
+  const goToNotice = useCallback(
+    (id: string): boolean => {
+      if (!isOpenPage(DASHBOARD)) return go(noticeHref(id));
+      // It opens over the Dashboard, which is not left: a notice being written there stays, and stays guarded.
+      setOpen(false);
+      router.replace(noticeHref(id));
+      return true;
+    },
+    [go, router],
+  );
   const bellRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   // "Unread" is what still needs attention; "All" keeps the recent notices in reach after
@@ -632,37 +668,46 @@ export function NotificationBell() {
   }, [fxAlertData, toast, invalidateFx]);
 
   // The notices this tab has accounted for; null until the list first arrives. Only ones not
-  // seen before are announced — by id, so a notice whose timestamp is older than one already
-  // received still counts. A list that failed to load at first does not replay its history as
-  // "new", nor does a board the reader has just been added to: a change of their department,
-  // branch or country starts from a new baseline.
-  const seenNotices = useRef<Set<string> | null>(null);
+  // seen before are announced — by id and announcing, so a notice whose timestamp is older than one
+  // already received still counts, and so does one everybody is asked to read again. A list that
+  // failed to load at first does not replay its history as "new", nor does a board the reader has
+  // just been added to: a change of their department, branch or country starts from a new baseline.
+  const seenNotices = useRef<Map<string, string> | null>(null);
+  const noticePopups = useRef(new Set<string>());
   const audience = viewer ? `${viewer.departmentId}|${viewer.branchId}|${viewer.country}` : "";
   const lastAudience = useRef<string | null>(null);
   useEffect(() => {
     if (!noticesLoaded) return;
-    const seen = seenNotices.current;
-    const baseline = seen === null || lastAudience.current !== audience;
-    lastAudience.current = audience;
-    const fresh = baseline ? [] : announcements.filter((a) => a.unread && !seen.has(a.id));
-    seenNotices.current = new Set([...(baseline ? [] : seen), ...announcements.map((a) => a.id)]);
-    for (const a of fresh) {
-      toast.notify({
-        title: `New notice: ${a.title}`,
-        description: `${a.authorName} · ${a.target}`,
-        type: NOTICE_TOAST_TYPE[a.severity] ?? "info",
-      });
+    // The list changes only with the server's answer: a refresh that failed takes no pop-up away.
+    for (const key of endedNoticePopups(noticePopups.current, announcements)) {
+      dismiss(key);
+      noticePopups.current.delete(key);
     }
-  }, [announcements, audience, noticesLoaded, toast]);
-
-  // The panel is not an antd menu, so it does not close itself when a row is chosen.
-  // A screen with unsaved changes is left only after asking; a row is marked as read (`read`) once it is.
-  const go = (href: string, read?: () => void) => {
-    if (!confirmLeave(href)) return;
-    read?.();
-    setOpen(false);
-    router.push(href);
-  };
+    const { seen, popups, more } = newNotices(lastAudience.current === audience ? seenNotices.current : null, announcements);
+    seenNotices.current = seen;
+    lastAudience.current = audience;
+    popups.forEach(({ notice, again }, i) => {
+      const key = noticePopupKey(notice);
+      noticePopups.current.add(key);
+      toast.notify({
+        key,
+        title: `${again ? "Notice to read again" : "New notice"}: ${notice.title}`,
+        description: (
+          <>
+            {notice.authorName} · {notice.target}
+            {/* On the newest, which lies on top of the others. */}
+            {more > 0 && i === popups.length - 1 && (
+              <span className="mt-1 block text-slate-500">
+                {more} more new notice{more === 1 ? " is" : "s are"} waiting in the bell.
+              </span>
+            )}
+          </>
+        ),
+        type: NOTICE_TOAST_TYPE[notice.severity] ?? "info",
+        onOpen: () => goToNotice(notice.id),
+      });
+    });
+  }, [announcements, audience, noticesLoaded, toast, dismiss, goToNotice]);
 
   // The badge counts what is unread, whatever the view or the search.
   const total =
@@ -1190,14 +1235,20 @@ export function NotificationBell() {
         </button>
       ))}
       {/* Every list shown above counts, the company approval chats and Import Instructions too (CDB#26). */}
-      {importInstructions.length + approvalChats.length + trackingShown.length + truckingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + truckingLineShown + truckingNobodyShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && (
+      {importInstructions.length + approvalChats.length + trackingShown.length + truckingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + truckingLineShown + truckingNobodyShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && !noticesFailed && (
         <p className={`px-4 py-6 text-center ${HINT}`}>
           {query.trim() ? `Nothing matches “${query.trim()}”.` : view === "unread" ? "Nothing new." : `Nothing in the last ${READ_KEEP_DAYS} days.`}
         </p>
       )}
-      {listed.length > 0 && <div className={headingClass}>Noticeboard</div>}
+      {(listed.length > 0 || noticesFailed) && <div className={headingClass}>Noticeboard</div>}
+      {/* Whatever the view or the search: nobody knows what an unread list holds. */}
+      {noticesFailed && (
+        <div className="px-4 py-2.5 border-b border-slate-100 last:border-b-0">
+          <LoadFailed what="the noticeboard" error={failure} onRetry={reloadNotices} />
+        </div>
+      )}
       {listed.map((a) => (
-        <button key={a.id} type="button" onClick={() => go(`/dashboard?notice=${a.id}`)} className={rowClass}>
+        <button key={a.id} type="button" onClick={() => goToNotice(a.id)} className={rowClass}>
           <span className="flex items-center gap-2">
             {a.unread && <span role="img" aria-label="Unread" className="shrink-0 w-2 h-2 rounded-full bg-red-500" />}
             <span className={`min-w-0 flex-1 text-[13px] truncate ${a.unread ? "font-semibold text-slate-900" : "font-medium text-slate-500"}`}>
@@ -1207,7 +1258,7 @@ export function NotificationBell() {
           </span>
           {a.body && <span className={`text-[12px] line-clamp-2 ${a.unread ? "text-slate-700" : "text-slate-400"}`}>{a.body}</span>}
           <span className="block text-[11px] text-slate-400 mt-0.5">
-            {a.authorName} · {a.target} · {formatTime(a.createdAt)}
+            {a.authorName} · {a.target} · {formatNoticeTime(a.createdAt)}
           </span>
         </button>
       ))}
@@ -1230,7 +1281,15 @@ export function NotificationBell() {
     <>
       <Popover
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={(next) => {
+          // It opens on everything unread: an old search would hide what the number on the bell counts. Cleared
+          // here, not on closing, so the list does not change while the panel fades out.
+          if (next) {
+            setView("unread");
+            setQuery("");
+          }
+          setOpen(next);
+        }}
         afterOpenChange={(isOpen) => isOpen && panelRef.current?.focus()}
         trigger="click"
         // Only a centred popover is moved back into the window when it does not fit beside the bell (antd): on a phone.
@@ -1247,10 +1306,11 @@ export function NotificationBell() {
           type="button"
           aria-haspopup="dialog"
           aria-expanded={open}
-          aria-label={total ? `Notifications — ${total} unread` : "Notifications"}
+          aria-label={["Notifications", total ? `${total} unread` : "", noticesFailed ? "the noticeboard could not be loaded" : ""].filter(Boolean).join(" — ")}
           className={`${ICON_BTN_GHOST} !w-9 !h-9`}
         >
-          <Badge count={total} size="small" color="red">
+          {/* Without the noticeboard the number is only a part: "3+", and "!" in place of none. */}
+          <Badge count={noticesFailed ? (total ? `${total}+` : "!") : total} title={noticesFailed ? "The noticeboard could not be loaded" : undefined} size="small" color="red">
             <BellOutlined className="text-[18px]" />
           </Badge>
         </button>

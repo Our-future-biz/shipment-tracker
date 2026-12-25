@@ -6,12 +6,14 @@ import { SignJWT, jwtVerify } from "jose";
 import { isLocked, passwordRefusal, throttleKey, type FailureRule } from "../../../lib/loginRules";
 import { isCompanyRole, isAdminLevel } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
+import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { loginThrottleRepository } from "../repositories/loginThrottle.repository";
 import { userRepository, type UserPatch } from "../repositories/user.repository";
 import { companyRepository } from "../repositories/company.repository";
 import type { AdminContact, UserRef } from "../interfaces/interfaces";
 import { departmentRepository, branchRepository, inOrgUnitTurn, type OrgUnitTurn } from "../repositories/orgUnit.repository";
+import { announcementService } from "./announcement.service";
 import { ownCompanyToLookIn, type LookupCaller } from "../lib/selfLookup";
 
 // The signing key comes from the Encore secret store (set via `encore secret set JWT_SECRET`).
@@ -184,6 +186,7 @@ class AuthService {
     const created = await this.#withPlacement(companyId, input, undefined, (placement, users) =>
       users.create({ ...placement, companyId, email, passwordHash, displayName: input.displayName ?? "", role } as never),
     );
+    await announcementService.waiveEarlier(companyId, created.id, null);
     return this.#toInfo(created);
   }
 
@@ -245,6 +248,9 @@ class AuthService {
     if (!updated) throw userNotFound();
     // A manager made a standard user is no longer whom anybody reports to.
     if (MANAGES.includes(target.role) && !MANAGES.includes(updated.role)) await userRepository.clearReportsTo(companyId, id);
+    // A warehouse account has no noticeboard: made another one, it comes to it as a new user does.
+    if (target.role === WAREHOUSE_ROLE && updated.role !== WAREHOUSE_ROLE) await announcementService.waiveEarlier(companyId, id, null);
+    else if (updated.departmentId !== target.departmentId || updated.branchId !== target.branchId) await announcementService.waiveEarlier(companyId, id, target);
     forgetSession(id);
     return this.#toInfo(updated);
   }

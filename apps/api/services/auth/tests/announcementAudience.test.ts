@@ -34,18 +34,26 @@ describe("isAddressedTo — audience", () => {
 });
 
 describe("audienceCountryCodes", () => {
-  const post = { scope: "audience", country: null, countryCodes: [], branchCountryCode: null };
+  const post = { scope: "audience", country: null, countryCodes: [] as string[], branchIds: [] as string[], branchCountryCode: null };
+  const branches = new Map<string, string | null>([["prg", "CZ"], ["brn", "CZ"], ["ham", "DE"], ["old", null]]);
 
   it("is the post's own countries, or none for all countries", () => {
-    expect(audienceCountryCodes({ ...post, countryCodes: ["CZ", "DE"] })).toEqual(["CZ", "DE"]);
-    expect(audienceCountryCodes(post)).toEqual([]);
-    expect(audienceCountryCodes({ ...post, scope: "department" })).toEqual([]);
+    expect(audienceCountryCodes({ ...post, countryCodes: ["CZ", "DE"] }, branches)).toEqual(["CZ", "DE"]);
+    expect(audienceCountryCodes(post, branches)).toEqual([]);
+    expect(audienceCountryCodes({ ...post, scope: "department" }, branches)).toEqual([]);
   });
 
   it("finds the country of older branch and country posts", () => {
-    expect(audienceCountryCodes({ ...post, scope: "branch", branchCountryCode: "DE" })).toEqual(["DE"]);
-    expect(audienceCountryCodes({ ...post, scope: "country", country: "Germany" })).toEqual(["DE"]);
-    expect(audienceCountryCodes({ ...post, scope: "country", country: "Atlantis" })).toEqual([]);
+    expect(audienceCountryCodes({ ...post, scope: "branch", branchCountryCode: "DE" }, branches)).toEqual(["DE"]);
+    expect(audienceCountryCodes({ ...post, scope: "country", country: "Germany" }, branches)).toEqual(["DE"]);
+    expect(audienceCountryCodes({ ...post, scope: "country", country: "Atlantis" }, branches)).toEqual([]);
+  });
+
+  it("is the countries of the branches a post is only for, unless one's is not known (DA30, fault 23)", () => {
+    expect(audienceCountryCodes({ ...post, branchIds: ["prg", "brn"] }, branches)).toEqual(["CZ"]);
+    expect(audienceCountryCodes({ ...post, branchIds: ["prg", "ham"] }, branches)).toEqual(["CZ", "DE"]);
+    expect(audienceCountryCodes({ ...post, branchIds: ["prg", "old"] }, branches)).toEqual([]);
+    expect(audienceCountryCodes({ ...post, branchIds: ["gone"] }, branches)).toEqual([]);
   });
 });
 

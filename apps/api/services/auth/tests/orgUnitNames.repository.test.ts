@@ -67,3 +67,14 @@ describe("the names of a notice's branches, departments and countries", () => {
     expect(asked.selects).toBe(0);
   });
 });
+
+it("the posts lost by a branch's move are the live ones for both the branch and its country, not for the new one", async () => {
+  await branchRepository.countNoticesLostByMove(COMPANY, BRNO, "CZ", "DE");
+  const { sql, params } = lastWhere();
+  expect(sql).toContain('"announcement"."company_id" = $1');
+  expect(sql).toContain('"announcement"."deleted_at" is null');
+  expect(sql).toContain('"announcement"."branch_ids" @> $3');
+  expect(sql).toContain('"announcement"."country_codes" @> $4');
+  expect(sql).toContain('not "announcement"."country_codes" @> $5');
+  expect(params).toEqual([COMPANY, "audience", `{"${BRNO}"}`, '{"CZ"}', '{"DE"}']);
+});

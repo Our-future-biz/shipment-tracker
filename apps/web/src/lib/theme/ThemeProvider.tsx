@@ -11,10 +11,12 @@ interface ThemeProviderProps {
   children: ReactNode;
 }
 
-// Errors and warnings stay until clicked (lib/toast.ts): at most this many at once, so a run of
-// different ones (a scanner reading unknown codes) cannot cover the top of the screen; the oldest goes.
+// No maxCount: antd drops the oldest over it without a word, and errors and warnings wait for a click. lib/toast.ts
+// keeps the messages to a few at a time, and antd lays more than three pop-ups on each other by itself.
 // They open under the page's header (TopNav, 70 px): one that stays must not lie over the bell and the user menu.
-const STACKED = { maxCount: 5, top: 78 };
+const MESSAGES = { top: 78 };
+// Those at the bottom (the bell's) keep clear of a drawer's or a page's own bar with the Save button.
+const POPUPS = { top: 78, bottom: 80 };
 
 // antd's styles go into the CSS layer "antd", which globals.css puts under Tailwind's utilities:
 // a Tailwind class on an antd component, or a text colour on a link drawn as a button, then wins
@@ -23,7 +25,7 @@ export const ThemeProvider = ({ children }: ThemeProviderProps) => {
   return (
     <StyleProvider layer>
       <ConfigProvider theme={lightTheme} locale={appLocale}>
-        <App message={STACKED} notification={STACKED}>
+        <App message={MESSAGES} notification={POPUPS}>
           {children}
         </App>
       </ConfigProvider>

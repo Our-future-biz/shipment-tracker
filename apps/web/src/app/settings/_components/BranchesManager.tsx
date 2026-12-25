@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Button, Modal, Form, Input } from "antd";
 import type { InputRef } from "antd";
 import { Table } from "@/components/Table";
@@ -14,6 +14,7 @@ import { SearchSelect } from "@/components/SearchSelect";
 import { LoadFailed } from "@/components/LoadFailed";
 import { SectionCard } from "@/components/SectionCard";
 import { useActionDialog } from "@/hooks/useActionDialog";
+import { useBranchMoveNotices } from "@/hooks/useBranchMoveNotices";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { EMPTY } from "@/styles/ui";
 import { useBranches, useCountries, useLocations } from "@/hooks/useOrgUnits";
@@ -22,6 +23,7 @@ import { matchesSearch, sectionTitle, emptyText, savedText } from "../_lib/orgSe
 import { branchValues, fillForm } from "../_lib/openingValues";
 import { cityMatches, cityOption, cityRank, savedCityOption, type CityOption } from "../_lib/citySearch";
 import { ORG_NAME_MAX } from "../_lib/orgNames";
+import { branchMoveText } from "../_lib/branchMove";
 
 // "new" = adding, otherwise the branch being edited.
 type Editing = Branch | "new";
@@ -36,6 +38,9 @@ export function BranchesManager({ search }: BranchesManagerProps) {
   const shown = branches.filter((b) => matchesSearch(search, b.name, b.city, b.country, b.countryCode));
   const edit = useActionDialog<Editing>();
   const remove = useActionDialog<Branch>();
+  const readMoveNotices = useBranchMoveNotices();
+  // The question asked before a branch moves to another country, while it is open.
+  const [moveText, setMoveText] = useState<string | null>(null);
   const [form] = Form.useForm<BranchInput>();
   const focus = useFocusOnOpen<InputRef>();
   const { countries, isLoading: countriesLoading, error: countriesError, refetch: refetchCountries } = useCountries();
@@ -63,11 +68,19 @@ export function BranchesManager({ search }: BranchesManagerProps) {
     edit.open(target);
   };
 
-  const handleSubmit = () =>
+  const handleSubmit = (moveConfirmed = false) =>
     edit.run(async (target) => {
       // antd marks the invalid fields itself; a failed check just stops here.
       const input = await form.validateFields().catch(() => null);
       if (!input) return false;
+      if (target !== "new" && target.countryCode && input.countryCode !== target.countryCode && !moveConfirmed) {
+        const notices = await readMoveNotices(target.id, input.countryCode);
+        if (notices !== 0) {
+          const to = countryOptions.find((c) => c.value === input.countryCode)?.label ?? input.countryCode;
+          setMoveText(branchMoveText(target.name, target.country, to, notices));
+          return false;
+        }
+      }
       try {
         const { branch } =
           target === "new"
@@ -201,13 +214,25 @@ export function BranchesManager({ search }: BranchesManagerProps) {
       </Modal>
 
       <ConfirmModal
+        open={!!moveText}
+        onClose={() => setMoveText(null)}
+        onConfirm={() => {
+          setMoveText(null);
+          void handleSubmit(true);
+        }}
+        title="Move branch to another country"
+        description={moveText ?? ""}
+        confirmLabel="Move"
+      />
+
+      <ConfirmModal
         open={!!remove.target}
         onClose={remove.close}
         onConfirm={() => void handleDelete()}
         loading={remove.busy}
         cancelDisabled={remove.busy}
         title="Remove branch"
-        description={`Remove ${remove.target?.name}? Its users become unassigned and stop seeing its noticeboard posts and those for its country. A branch added later under the same name does not bring its posts back.`}
+        description={`Remove ${remove.target?.name}? Its users become unassigned and stop seeing its notices and those for its country. A branch added later under the same name does not bring its notices back.`}
         confirmLabel="Remove"
         danger
       />

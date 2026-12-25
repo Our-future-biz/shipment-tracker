@@ -527,12 +527,14 @@ export function AppSidebar() {
       >
         {collapsed ? (
           <>
-            <div
+            <button
+              type="button"
               onClick={() => goTo("/dashboard")}
-              className="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center text-white font-bold text-[11px] shrink-0 cursor-pointer"
+              aria-label="Shipment Tracker, to the Dashboard"
+              className={`w-8 h-8 p-0 border-0 bg-indigo-600 rounded-lg flex items-center justify-center text-white font-bold text-[11px] shrink-0 cursor-pointer focus-visible:ring-offset-2 ${FOCUS}`}
             >
               ST
-            </div>
+            </button>
             <button
               onClick={toggle}
               aria-label="Expand sidebar"
@@ -543,12 +545,15 @@ export function AppSidebar() {
           </>
         ) : (
           <>
-            <div className="flex items-center gap-2 cursor-pointer min-w-0 flex-1" onClick={() => goTo("/dashboard")}>
-              <div className="w-9 h-9 bg-indigo-600 rounded-xl flex items-center justify-center text-white font-bold text-[12px] shrink-0">ST</div>
-              <div className="overflow-hidden">
-                <div className="text-[14px] font-semibold text-slate-900 whitespace-nowrap">Shipment Tracker</div>
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => goTo("/dashboard")}
+              aria-label="Shipment Tracker, to the Dashboard"
+              className={`flex items-center gap-2 cursor-pointer min-w-0 flex-1 p-0 border-0 bg-transparent text-left rounded-xl ${FOCUS}`}
+            >
+              <span className="w-9 h-9 bg-indigo-600 rounded-xl flex items-center justify-center text-white font-bold text-[12px] shrink-0">ST</span>
+              <span className="block overflow-hidden text-[14px] font-semibold text-slate-900 whitespace-nowrap">Shipment Tracker</span>
+            </button>
             <button
               onClick={toggle}
               className={ICON_BTN_GHOST}

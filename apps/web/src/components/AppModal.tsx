@@ -1,6 +1,7 @@
 "use client";
 
 import { Modal } from "antd";
+import { isSecondClick } from "@/lib/swallowSecondClick";
 import { HINT, MODAL_TITLE } from "@/styles/ui";
 import type { ReactNode } from "react";
 
@@ -48,9 +49,7 @@ export function AppModal({
     <Modal
       open={open}
       onCancel={(e) => {
-        // The second click of a double-click on the button that opened the dialog lands beside it: not a wish to close it.
-        const secondClick = "detail" in e && e.detail > 1;
-        if (closable && !secondClick) onClose();
+        if (closable && !isSecondClick(e)) onClose();
       }}
       maskClosable={maskClosable && closable}
       closable={closable}

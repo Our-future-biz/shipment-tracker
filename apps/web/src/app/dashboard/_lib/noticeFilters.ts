@@ -31,9 +31,10 @@ const matchesSearch = (n: Announcement, search: string | undefined) => {
 
 // The notices that reach the people the filters describe: a notice for "Czechia" or for "All"
 // reaches Czechia, as does one for "Accounting" left on all countries. Branches filtered for stand for
-// their countries too (`branchCountries`), since people at a branch get that country's notices.
+// their countries (`branchCountries`), since people at a branch get that country's notices - and no other
+// country's, also when more countries are filtered for (DA30, fault 24).
 export function filterNotices(notices: Announcement[], f: NoticeFilters, branchCountries: readonly string[] = []) {
-  const countries = f.countryCodes?.length ? f.countryCodes : branchCountries;
+  const countries = f.branchIds?.length ? branchCountries : f.countryCodes;
   return notices.filter(
     (n) =>
       (!f.severity || n.severity === f.severity) &&

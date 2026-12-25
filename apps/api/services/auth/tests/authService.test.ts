@@ -13,6 +13,8 @@ vi.mock("encore.dev/api", () => ({
 }));
 vi.mock("encore.dev/config", () => ({ secret: () => () => "test-secret" }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => null }));
+const board = vi.hoisted(() => ({ waiveEarlier: vi.fn() }));
+vi.mock("../services/announcement.service", () => ({ announcementService: board }));
 const users = vi.hoisted(() => ({
   getByIdInCompany: vi.fn(),
   softDeleteInCompany: vi.fn(),
@@ -335,5 +337,40 @@ describe("placing a user in a department", () => {
     await authService.updateUser("u2", "c1", admin, { displayName: "Jan N.", departmentId: null });
     expect(users.updateInCompany).toHaveBeenLastCalledWith("u2", "c1", { displayName: "Jan N.", departmentId: null });
     expect(orgUnits.turns).not.toHaveBeenCalled();
+  });
+});
+
+describe("the noticeboard's older notices (DA30, fault 53)", () => {
+  const admin = { userID: "u1", role: "admin" };
+
+  it("are not put on a new user, nor on one moved to another department or branch", async () => {
+    board.waiveEarlier.mockClear();
+    users.findByEmail.mockResolvedValue(null);
+    users.create.mockResolvedValue({ id: "new" });
+    await authService.createUser("c1", admin, { email: "new@firma.cz", password: "Long-enough-9-password" });
+    expect(board.waiveEarlier).toHaveBeenLastCalledWith("c1", "new", null);
+    const before = { id: "u2", role: "user", departmentId: null, branchId: null };
+    users.getByIdInCompany.mockResolvedValue(before);
+    orgUnits.departments.getByIdForCompany.mockResolvedValue({ id: "sales" });
+    orgUnits.users.updateInCompany.mockResolvedValue({ ...before, departmentId: "sales" });
+    await authService.updateUser("u2", "c1", admin, { departmentId: "sales" });
+    expect(board.waiveEarlier).toHaveBeenLastCalledWith("c1", "u2", before);
+  });
+
+  it("are not put on a warehouse account made a user, who had no noticeboard before", async () => {
+    const before = { id: "u2", role: "warehouse", departmentId: null, branchId: null };
+    users.getByIdInCompany.mockResolvedValue(before);
+    users.updateInCompany.mockResolvedValue({ ...before, role: "user" });
+    await authService.updateUser("u2", "c1", admin, { role: "user" });
+    expect(board.waiveEarlier).toHaveBeenLastCalledWith("c1", "u2", null);
+  });
+
+  it("are left alone when only something else about the user changes", async () => {
+    board.waiveEarlier.mockClear();
+    const before = { id: "u2", role: "user", departmentId: null, branchId: null };
+    users.getByIdInCompany.mockResolvedValue(before);
+    users.updateInCompany.mockResolvedValue({ ...before, displayName: "Jana" });
+    await authService.updateUser("u2", "c1", admin, { displayName: "Jana" });
+    expect(board.waiveEarlier).not.toHaveBeenCalled();
   });
 });

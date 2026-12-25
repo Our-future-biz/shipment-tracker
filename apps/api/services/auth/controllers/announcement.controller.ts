@@ -16,6 +16,8 @@ import type {
 interface AnnouncementListResponse {
   viewer: NoticeboardViewer;
   announcements: AnnouncementInfo[];
+  // How many there are for the reader in all; the list holds only the newest 400.
+  total: number;
 }
 
 export const announcementList = api(
@@ -27,13 +29,19 @@ export const announcementList = api(
 
 interface AnnouncementMarkReadRequest {
   id: string;
+  // The announcedAt of the text the reader had open: refused when everyone was asked to read it again since.
+  announcedAt?: string;
 }
 
-// The reader has opened this post; it stops counting as unread for them.
+interface AnnouncementReadReceiptsRequest {
+  id: string;
+}
+
+// The reader confirms this post; it stops counting as unread for them.
 export const announcementMarkRead = api(
   { expose: true, auth: true, method: "POST", path: "/auth/announcements/:id/read" },
   async (req: AnnouncementMarkReadRequest): Promise<OkResponse> => {
-    await announcementService.markRead(requireRole(), req.id);
+    await announcementService.markRead(requireRole(), req.id, req.announcedAt);
     return { ok: true };
   },
 );
@@ -41,7 +49,7 @@ export const announcementMarkRead = api(
 // Who of the post's audience has opened it — for its author and for admins.
 export const announcementReadReceipts = api(
   { expose: true, auth: true, method: "GET", path: "/auth/announcements/:id/read-receipts" },
-  async (req: AnnouncementMarkReadRequest): Promise<AnnouncementReadReceipts> => {
+  async (req: AnnouncementReadReceiptsRequest): Promise<AnnouncementReadReceipts> => {
     return announcementService.readReceipts(requireRole("superadmin", "admin", "manager"), req.id);
   },
 );
@@ -66,6 +74,9 @@ interface AnnouncementCreateRequest {
   // The same limits the post dialog enforces; the whole list is polled, so text stays bounded.
   title: string & MinLen<1> & MaxLen<800>; // bytes; the service counts the characters
   body?: string & MaxLen<80000>; // bytes; the service counts the characters
+  // A uuid the page makes for the notice being written: sent again with the same one (the first answer was
+  // lost on the way), the notice already stored is given back instead of a second one posted.
+  postKey?: string & MaxLen<36>;
 }
 
 interface AnnouncementCreateResponse {
@@ -87,19 +98,29 @@ interface AnnouncementUpdateRequest {
   severity?: string;
   title?: string & MinLen<1> & MaxLen<800>; // bytes; the service counts the characters
   body?: string & MaxLen<80000>; // bytes; the service counts the characters
+  // The updatedAt of the notice as the editor has it open: refused when a colleague changed it since. Left out
+  // (a page loaded before this was sent), nothing is compared.
+  seenUpdatedAt?: string & MaxLen<40>;
+  // The notice becomes unread for everyone again and the bell announces it anew.
+  readAgain?: boolean;
 }
 
 interface OkResponse {
   ok: boolean;
 }
 
+interface AnnouncementUpdateResponse {
+  ok: boolean;
+  // The version this edit made: what a further save of the same dialog sends as seenUpdatedAt.
+  updatedAt: string;
+}
+
 export const announcementUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/auth/announcements/:id" },
-  async (req: AnnouncementUpdateRequest): Promise<OkResponse> => {
+  async (req: AnnouncementUpdateRequest): Promise<AnnouncementUpdateResponse> => {
     const actor = requireRole("superadmin", "admin", "manager");
     const { id, ...patch } = req;
-    await announcementService.update(actor, id, patch);
-    return { ok: true };
+    return { ok: true, ...(await announcementService.update(actor, id, patch)) };
   },
 );
 
@@ -117,7 +138,7 @@ export const announcementDelete = api(
 
 interface AnnouncementAttachmentCreateRequest {
   id: string;
-  fileName: string & MinLen<1> & MaxLen<255>;
+  fileName: string & MinLen<1> & MaxLen<1020>; // bytes; the service counts the characters
   fileType?: string;
   fileSize?: number;
   fileData: string & MinLen<1>; // base64 data URL

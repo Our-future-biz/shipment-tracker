@@ -113,6 +113,25 @@ export const branchUpdate = api(
   },
 );
 
+interface BranchMoveNoticesRequest {
+  id: string;
+  /** The country the branch would be moved to. */
+  countryCode: string;
+}
+interface BranchMoveNoticesResponse {
+  /** Noticeboard posts for both the branch and its present country, which its users stop seeing after the move. */
+  notices: number;
+}
+
+// Asked before a branch is saved in another country.
+export const branchMoveNotices = api(
+  { expose: true, auth: true, method: "GET", path: "/auth/branches/:id/move-notices" },
+  async (req: BranchMoveNoticesRequest): Promise<BranchMoveNoticesResponse> => {
+    const actor = requireRole("superadmin", "admin");
+    return { notices: await orgUnitService.countNoticesLostByMove(req.id, actor.companyID, req.countryCode) };
+  },
+);
+
 export const branchDelete = api(
   { expose: true, auth: true, method: "DELETE", path: "/auth/branches/:id" },
   async (req: OrgUnitDeleteRequest): Promise<OkResponse> => {

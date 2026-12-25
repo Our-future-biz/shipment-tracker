@@ -47,4 +47,8 @@ describe("the noticeboard's audience filters, several of each (owner's answer 22
   it("takes the filtered branches' countries when no country is filtered for", () => {
     expect(titles({ branchIds: ["prg"] }, ["CZ"])).toEqual(["For all", "Czechia", "Prague branch"]);
   });
+
+  it("goes by the branch's own country when more countries are filtered for (DA30, fault 24)", () => {
+    expect(titles({ branchIds: ["prg"], countryCodes: ["CZ", "DE"] }, ["CZ"])).toEqual(["For all", "Czechia", "Prague branch"]);
+  });
 });

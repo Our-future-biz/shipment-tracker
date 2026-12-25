@@ -121,6 +121,12 @@
   color: var(--color-slate-900);
 }
 
+/* A title reached with the Tab key (Enter sorts by it) is marked as the app's other controls are. */
+.ant-table-wrapper .ant-table .ant-table-thead > tr > th:focus-visible {
+  outline: 2px solid var(--color-indigo-500);
+  outline-offset: -2px;
+}
+
 /* In a table that scrolls sideways a title never wrapped (each column as wide as its widest line),
    so its hidden copy keeps to one line too. */
 .ant-table-wrapper .ant-table-scroll-horizontal .ant-table-measure-row > th {

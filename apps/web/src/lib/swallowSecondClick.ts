@@ -18,3 +18,9 @@ export function swallowSecondClick(target: Pick<Window, "addEventListener" | "re
     for (const name of events) target.removeEventListener(name, swallow, true);
   }, DOUBLE_CLICK_MS);
 }
+
+/**
+ * Whether a dialog's wish to close came from the second click of a double-click. The first one opened the dialog,
+ * and the second lands on the grey beside it: not a wish to close it.
+ */
+export const isSecondClick = (e: unknown): boolean => typeof e === "object" && e !== null && "detail" in e && Number(e.detail) > 1;

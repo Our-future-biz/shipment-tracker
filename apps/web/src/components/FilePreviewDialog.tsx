@@ -1,9 +1,9 @@
 "use client";
 
-import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { Modal, Spin } from "antd";
 import { DownloadOutlined, ExportOutlined, FileOutlined, ReloadOutlined } from "@ant-design/icons";
-import { decodeText, extensionOf, formatSheetCell, parseDelimited, type PreviewType, type SheetCell } from "@/lib/filePreview";
+import { decodeText, extensionOf, formatSheetCell, isShownByName, parseDelimited, type PreviewType, type SheetCell } from "@/lib/filePreview";
 import { formatFileSize } from "@/lib/files";
 import { BTN, BTN_PRIMARY, BTN_SM, CHIP, CHIP_ON, EMPTY_STATE, HINT } from "@/styles/ui";
 import { PdfView } from "./PdfView";
@@ -37,15 +37,21 @@ const MAX_ROWS = 1000;
 const MAX_COLUMNS = 60;
 /** Text beyond this is cut (with a note), for the same reason. */
 const MAX_TEXT = 2 * 1024 * 1024;
+/** How long a Word page keeps the focus it was given for a Ctrl or Cmd shortcut. */
+const SHORTCUT_TIME = 2000;
+/** A frame that gets the focus this soon after the Tab key got it from that key, not from a click. */
+const TAB_TIME = 300;
 
 interface FilePreviewDialogProps {
   state: FilePreviewState | null;
   onClose: () => void;
   onDownload: () => void;
   onRetry: () => void;
+  /** Shows the file, by its address, in a browser tab of its own. */
+  onOpenInTab: (url: string) => void;
 }
 
-export function FilePreviewDialog({ state, onClose, onDownload, onRetry }: FilePreviewDialogProps) {
+export function FilePreviewDialog({ state, onClose, onDownload, onRetry, onOpenInTab }: FilePreviewDialogProps) {
   // A file that turned out not to be showable - a picture this browser can't draw (HEIC or TIFF
   // outside Safari), a ".pdf" that is no PDF inside - falls back to the Download card.
   const [unshowable, setUnshowable] = useState<string | null>(null);
@@ -65,6 +71,16 @@ export function FilePreviewDialog({ state, onClose, onDownload, onRetry }: FileP
   useLayoutEffect(() => {
     if (status && document.activeElement === document.body) area.current?.focus({ preventScroll: true });
   }, [status, kind]);
+
+  // The browser's own PDF viewer takes the keys once it is clicked. Where it lets its page be reached, Esc is
+  // listened for there; the focus is never taken from it, as a password may be being typed.
+  const closeOnEsc = (event: SyntheticEvent<HTMLIFrameElement>) => {
+    try {
+      event.currentTarget.contentWindow?.addEventListener("keydown", (e) => e.key === "Escape" && onClose());
+    } catch {
+      // Not reachable in this browser: Esc works again after a click on the bar below.
+    }
+  };
 
   return (
     <Modal
@@ -102,7 +118,7 @@ export function FilePreviewDialog({ state, onClose, onDownload, onRetry }: FileP
           {/* On the narrowest phones the buttons take a second row among themselves. */}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {canOpenInTab && (
-              <button type="button" className={`${BTN} ${BTN_SM}`} onClick={() => window.open(ready.url, "_blank", "noopener")}>
+              <button type="button" className={`${BTN} ${BTN_SM}`} onClick={() => onOpenInTab(ready.url)}>
                 <ExportOutlined aria-hidden />
                 Open in new tab
               </button>
@@ -145,7 +161,7 @@ export function FilePreviewDialog({ state, onClose, onDownload, onRetry }: FileP
               <PdfView
                 blob={state.blob}
                 title={state.fileName}
-                fallback={<iframe src={state.url} title={state.fileName} className="w-full h-full border-0 rounded" />}
+                fallback={<iframe src={state.url} title={state.fileName} onLoad={closeOnEsc} className="w-full h-full border-0 rounded" />}
                 onBroken={giveUp}
               />
             ) : kind === "image" ? (
@@ -160,12 +176,12 @@ export function FilePreviewDialog({ state, onClose, onDownload, onRetry }: FileP
             ) : kind === "xlsx" ? (
               <XlsxView blob={state.blob} />
             ) : kind === "docx" ? (
-              <DocxView blob={state.blob} title={state.fileName} />
+              <DocxView blob={state.blob} title={state.fileName} focusHome={area} />
             ) : (
               <NoPreview
                 fileName={state.fileName}
                 onDownload={onDownload}
-                reason={!cantShow ? undefined : state.type.kind === "image" ? "This browser can't show this picture" : "This file could not be shown"}
+                reason={!cantShow && !isShownByName(state.fileName) ? undefined : state.type.kind === "image" ? "This browser can't show this picture" : "This file could not be shown"}
               />
             )}
           </PreviewBoundary>
@@ -341,7 +357,50 @@ function SheetTable({ rows }: { rows: SheetCell[][] }) {
   );
 }
 
-function DocxView({ blob, title }: { blob: Blob; title: string }) {
+/**
+ * A Word page is sandboxed, so the app can't hear a key pressed in it: once clicked, it would keep Esc to itself.
+ * The focus is taken back to `home` right after the click (what is selected in the page stays selected), and lent
+ * to the page again for a Ctrl or Cmd shortcut, so that a copy still takes the selected text. Whoever goes into
+ * the page by Tab, to scroll it with the keys, stays there.
+ */
+function useFocusBack(frame: RefObject<HTMLIFrameElement | null>, home: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    let tabAt = -Infinity;
+    let byTab = false;
+    let lent = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const takeBack = () => {
+      if (!byTab && !lent && frame.current && document.activeElement === frame.current) home.current?.focus({ preventScroll: true });
+    };
+    // The app's window loses the focus when the frame gets it; by the next turn the frame is the active element.
+    const handleBlur = () => {
+      byTab = performance.now() - tabAt < TAB_TIME;
+      setTimeout(takeBack);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Tab") tabAt = performance.now();
+      if ((event.key !== "Control" && event.key !== "Meta") || document.activeElement !== home.current) return;
+      lent = true;
+      frame.current?.focus({ preventScroll: true });
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        lent = false;
+        takeBack();
+      }, SHORTCUT_TIME);
+    };
+    window.addEventListener("blur", handleBlur);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [frame, home]);
+}
+
+function DocxView({ blob, title, focusHome }: { blob: Blob; title: string; focusHome: RefObject<HTMLElement | null> }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  useFocusBack(frame, focusHome);
   const [html, setHtml] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -380,7 +439,7 @@ function DocxView({ blob, title }: { blob: Blob; title: string }) {
   }, [blob]);
   if (failed) return <Centered><span className="text-[13px] text-slate-600">This Word file could not be read. Download it to open it in Word.</span></Centered>;
   if (!html) return <Loading />;
-  return <iframe sandbox="" srcDoc={html} title={title} className="w-full h-full border-0 rounded bg-white" />;
+  return <iframe ref={frame} sandbox="" srcDoc={html} title={title} className="w-full h-full border-0 rounded bg-white" />;
 }
 
 function Loading() {

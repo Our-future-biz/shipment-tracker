@@ -10,6 +10,11 @@ export const branchOptions = (branches: Branch[], countryCodes: readonly string[
 export const branchesInCountries = (branches: Branch[], branchIds: readonly string[], countryCodes: readonly string[]) =>
   branchIds.filter((id) => !countryCodes.length || countryCodes.includes(branches.find((b) => b.id === id)?.countryCode ?? ""));
 
+// What is picked in a filter without the entries a colleague has removed since: a removed branch no longer stands
+// for its country. `known` false (the list is not there) leaves it as it is.
+export const stillThere = (picked: string[] | undefined, listed: readonly string[], known: boolean): string[] | undefined =>
+  known && picked?.some((key) => !listed.includes(key)) ? picked.filter((key) => listed.includes(key)) : picked;
+
 // The countries the chosen branches are in, each once.
 export const countriesOfBranches = (branches: Branch[], branchIds: readonly string[]) => [
   ...new Set(branchIds.flatMap((id) => branches.find((b) => b.id === id)?.countryCode ?? [])),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Branch } from "@/hooks/useOrgUnits";
-import { branchOptions, branchesInCountries, countriesOfBranches } from "./branches";
+import { branchOptions, branchesInCountries, countriesOfBranches, stillThere } from "./branches";
 
 const branches = [
   { id: "prg", name: "Prague", city: "Praha", countryCode: "CZ" },
@@ -22,5 +22,11 @@ describe("branches for several countries", () => {
 
   it("names the countries of the chosen branches once each", () => {
     expect(countriesOfBranches(branches, ["prg", "brn", "ham"])).toEqual(["CZ", "DE"]);
+  });
+
+  it("drops a filtered branch a colleague has removed, once the list is there (DA30, fault 26)", () => {
+    expect(stillThere(["prg", "gone"], ["prg", "brn"], true)).toEqual(["prg"]);
+    expect(stillThere(["prg", "gone"], [], false)).toEqual(["prg", "gone"]);
+    expect(stillThere(undefined, ["prg"], true)).toBeUndefined();
   });
 });

@@ -51,16 +51,23 @@ export function isAddressedTo(post: AddressedPost, viewer: Addressee): boolean {
   }
 }
 
-// The countries a post reaches, none for every country. Posts from before the "audience" scope carry
+// The countries a post reaches, none for every country. An "audience" post that names branches and no country
+// reaches the countries of those branches (`branchCountries`), so the country filter does not take it for one
+// for all; a branch whose country is not known leaves it open. Posts from before the "audience" scope carry
 // no country code: a branch post is in its branch's country, a country post names its country in
 // words - so the board's country filter can tell them apart from posts for all.
 export function audienceCountryCodes(post: {
   scope: string;
   country: string | null;
   countryCodes: readonly string[];
+  branchIds: readonly string[];
   branchCountryCode: string | null;
-}): string[] {
-  if (post.scope === "audience") return [...post.countryCodes];
+}, branchCountries: ReadonlyMap<string, string | null>): string[] {
+  if (post.scope === "audience") {
+    if (post.countryCodes.length) return [...post.countryCodes];
+    const codes = post.branchIds.map((id) => branchCountries.get(id));
+    return codes.every((c): c is string => !!c) ? [...new Set(codes)] : [];
+  }
   if (post.scope === "branch") return post.branchCountryCode ? [post.branchCountryCode] : [];
   if (post.scope === "country" && post.country) {
     const code = resolveCountryCode(post.country);

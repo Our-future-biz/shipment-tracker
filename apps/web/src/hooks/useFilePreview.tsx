@@ -120,10 +120,16 @@ export function useFilePreview() {
     return key;
   };
 
+  // Files opened in a tab of their own: their addresses stay good, so that tab can be reloaded after the preview is
+  // closed. The browser drops them itself when the app's page is left.
+  const inTabs = useRef(new Set<string>());
   useEffect(() => {
+    const opened = inTabs.current;
     if (state?.status !== "ready" || !state.url.startsWith("blob:")) return;
     const url = state.url;
-    return () => URL.revokeObjectURL(url);
+    return () => {
+      if (!opened.has(url)) URL.revokeObjectURL(url);
+    };
   }, [state]);
 
   // Leaving the page drops a file still loading: no preview of it is made, so no blob is left over.
@@ -203,6 +209,10 @@ export function useFilePreview() {
     <FilePreviewDialog
       state={state}
       onClose={close}
+      onOpenInTab={(url) => {
+        inTabs.current.add(url);
+        window.open(url, "_blank", "noopener");
+      }}
       onRetry={() => shown.current && void open(shown.current)}
       // The bytes already here are saved; only a file that did not load is asked for again.
       onDownload={() => {

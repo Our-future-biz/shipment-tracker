@@ -25,3 +25,9 @@ export function parseAttachmentDataUrl(fileData: string): AttachmentDataUrl | nu
   const padding = payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0;
   return { fileType: (prefix[1] ?? "").toLowerCase(), fileSize: Math.max(0, (payload.length / 4) * 3 - padding) };
 }
+
+// Kinds of file that run something when opened. A notice goes to many people at once, so none is sent with one.
+const PROGRAM_EXTENSIONS = /\.(exe|com|scr|pif|bat|cmd|msi|msix|msp|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|cpl|jar|lnk|reg|app|command|dmg|pkg|sh|apk)$/i;
+
+/** Whether a file is a program or a script by its name; the web app checks the same before uploading. */
+export const isProgramFile = (fileName: string): boolean => PROGRAM_EXTENSIONS.test(fileName.trim());

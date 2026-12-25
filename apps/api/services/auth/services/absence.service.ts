@@ -13,6 +13,7 @@ import {
   MAX_ABSENCE_NOTE,
   NOT_YOUR_ABSENCE,
   absenceDaysRefusal,
+  absenceOverRefusal,
   coverRefusal,
   listSinceDefault,
   mayChangeAbsenceOf,
@@ -71,13 +72,14 @@ class AbsenceService {
     if (!absent) throw APIError.invalidArgument(ABSENT_NOT_USER);
     const fromDate = (input.fromDate ?? "").trim();
     const toDate = (input.toDate ?? "").trim();
-    const days = absenceDaysRefusal(fromDate, toDate);
+    const today = businessDay(new Date());
+    const days = absenceDaysRefusal(fromDate, toDate) ?? absenceOverRefusal({ fromDate, toDate }, today);
     if (days) throw APIError.invalidArgument(days);
     const coverUserId = await this.#cover(actor.companyID, absent.id, input.coverUserId ?? null);
     const note = noteOf(input.note);
     const created = await userAbsenceRepository.lockedForUser(actor.companyID, absent.id, async (tx) => {
       const other = overlapOf(await userAbsenceRepository.spansOfUser(tx, actor.companyID, absent.id), fromDate, toDate);
-      if (other) throw APIError.failedPrecondition(overlapRefusal(absent.displayName || absent.email, other));
+      if (other) throw APIError.failedPrecondition(overlapRefusal(absent.displayName || absent.email, other, today));
       return userAbsenceRepository.create(tx, { companyId: actor.companyID, userId: absent.id, fromDate, toDate, coverUserId, note, createdBy: actor.userID, updatedBy: actor.userID });
     });
     return this.#item(created, await this.#people(actor.companyID), actor);
@@ -91,7 +93,8 @@ class AbsenceService {
     if (!absent) throw APIError.invalidArgument(ABSENT_NOT_USER);
     const fromDate = patch.fromDate !== undefined ? patch.fromDate.trim() : existing.fromDate;
     const toDate = patch.toDate !== undefined ? patch.toDate.trim() : existing.toDate;
-    const days = absenceDaysRefusal(fromDate, toDate);
+    const today = businessDay(new Date());
+    const days = absenceDaysRefusal(fromDate, toDate) ?? absenceOverRefusal({ fromDate, toDate }, today, existing);
     if (days) throw APIError.invalidArgument(days);
     const changes: UserAbsencePatch = { updatedBy: actor.userID, fromDate, toDate };
     // A cover left as it was is not checked again: one who left meanwhile is shown as nobody, not refused.
@@ -101,7 +104,7 @@ class AbsenceService {
     if (patch.note !== undefined) changes.note = noteOf(patch.note);
     const updated = await userAbsenceRepository.lockedForUser(actor.companyID, absent.id, async (tx) => {
       const other = overlapOf(await userAbsenceRepository.spansOfUser(tx, actor.companyID, absent.id), fromDate, toDate, existing.id);
-      if (other) throw APIError.failedPrecondition(overlapRefusal(absent.displayName || absent.email, other));
+      if (other) throw APIError.failedPrecondition(overlapRefusal(absent.displayName || absent.email, other, today));
       return userAbsenceRepository.update(tx, existing.id, actor.companyID, changes);
     });
     if (!updated) throw APIError.notFound(ABSENCE_NOT_FOUND);

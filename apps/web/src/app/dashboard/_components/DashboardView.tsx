@@ -1,19 +1,22 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Input } from "antd";
+import { Button, Input } from "antd";
 import { SearchOutlined } from "@ant-design/icons";
 import { LoadFailed } from "@/components/LoadFailed";
 import { PageHeader } from "@/components/PageHeader";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { ListCapNotice } from "@/components/ListCapNotice";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast";
 import { useNoticeboard } from "@/hooks/useNoticeboard";
 import type { Announcement } from "@/hooks/useNoticeboard";
-import { useBranches } from "@/hooks/useOrgUnits";
-import { countriesOfBranches } from "../_lib/branches";
+import { useBranches, useCountries, useDepartments } from "@/hooks/useOrgUnits";
+import { formatNoticeTime } from "@/lib/date";
+import { countriesOfBranches, stillThere } from "../_lib/branches";
 import { filterNotices, hasFilters } from "../_lib/noticeFilters";
 import type { NoticeFilters } from "../_lib/noticeFilters";
 import { NoticeFiltersBar } from "./NoticeFiltersBar";
@@ -26,14 +29,20 @@ const POSTING_ROLES = ["superadmin", "admin", "manager"];
 
 export function DashboardView() {
   const toast = useToast();
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const {
     announcements,
+    currentAnnouncements,
+    total,
+    viewer,
     hasLoaded,
     isError,
+    isStale,
+    isRefused,
+    loadedAt,
     loadError,
     reload,
     createAnnouncement,
@@ -85,10 +94,34 @@ export function DashboardView() {
   // opening and closing it leaves it unread.
   const handleCloseDetail = () => setOpenId(null);
 
-  const canPost = !!user && POSTING_ROLES.includes(user.role);
-  const [filters, setFilters] = useState<NoticeFilters>({});
-  const { branches } = useBranches();
-  const shownNotices = filterNotices(announcements, filters, countriesOfBranches(branches, filters.branchIds ?? []));
+  // By the role as the server knows it now; until the list is here, by the one the page was opened with.
+  const roleCanPost = !!user && POSTING_ROLES.includes(user.role);
+  // (a server from before it said so counts as "not here").
+  const canPost = viewer?.canPost ?? roleCanPost;
+  // The role was changed while the page is open: the rest of the app (and a warehouse account's own screens)
+  // goes by the user, so the user is read again.
+  const roleChanged = isRefused || (!!user && canPost !== roleCanPost);
+  useEffect(() => {
+    if (roleChanged) void refreshUser();
+  }, [roleChanged, refreshUser]);
+
+  const [chosenFilters, setFilters] = useState<NoticeFilters>({});
+  const [posted, setPosted] = useState(0);
+  const { branches, isLoading: branchesLoading, error: branchesError } = useBranches();
+  const { countries, isLoading: countriesLoading, error: countriesError } = useCountries();
+  const { departments, isLoading: departmentsLoading, error: departmentsError } = useDepartments();
+  const filters: NoticeFilters = {
+    ...chosenFilters,
+    countryCodes: stillThere(chosenFilters.countryCodes, countries.map((c) => c.code), !countriesLoading && !countriesError),
+    branchIds: stillThere(chosenFilters.branchIds, branches.map((b) => b.id), !branchesLoading && !branchesError),
+    departmentIds: stillThere(chosenFilters.departmentIds, departments.map((d) => d.id), !departmentsLoading && !departmentsError),
+  };
+  const matching = (notices: Announcement[]) => filterNotices(notices, filters, countriesOfBranches(branches, filters.branchIds ?? []));
+  const shownNotices = matching(announcements);
+  const whyNotShown = (id: string) => {
+    const notice = currentAnnouncements().find((a) => a.id === id);
+    return notice && !matching([notice]).length ? ". It is not listed now: it does not match the search or filters above the board." : "";
+  };
   const filtered = hasFilters(filters);
   // Until the list has arrived or failed — including while the request is held back offline.
   const isLoading = !hasLoaded && !isError;
@@ -103,13 +136,25 @@ export function DashboardView() {
       await deleteAnnouncement(deleteTarget.id);
       toast.success("Notice deleted");
     } catch (err) {
-      toast.error(`Failed to delete the notice: ${apiErrorMessage(err)}`);
+      // A colleague was faster: it is gone, as was wanted.
+      if ((err as { status?: number }).status === 404) {
+        toast.info("The notice had already been deleted");
+        reload();
+      } else toast.error(`Failed to delete the notice: ${apiErrorMessage(err)}`);
     } finally {
       deleteRunning.current = false;
       setDeleting(false);
       setDeleteOpen(false);
     }
   };
+
+  const emptyText: ReactNode = loadError ? (
+    <LoadFailed what="the notices" error={loadError} onRetry={reload} />
+  ) : filtered ? (
+    "No notices match the search or filters."
+  ) : (
+    "No notices."
+  );
 
   return (
     <div className="bg-slate-50 min-h-full p-6">
@@ -120,20 +165,37 @@ export function DashboardView() {
           title="Noticeboard"
           posts={shownNotices}
           headerExtra={
-            <Input
-              placeholder="Search notices..."
-              aria-label="Search notices"
-              prefix={<SearchOutlined className="text-slate-400" />}
-              value={filters.search}
-              onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))}
-              allowClear
-              // Below 1024 px the header has no room for the set-off: the search takes what is left of the bar.
-              className="!w-80 !ml-112 max-lg:!ml-0 max-lg:!w-full max-lg:max-w-80"
-            />
+            // The set-off before the search gives way first where the header is narrow; below 1024 px it is gone.
+            <div className="flex w-full min-w-0 justify-center max-lg:justify-start">
+              <span aria-hidden className="basis-112 shrink-[999] max-lg:hidden" />
+              <Input
+                placeholder="Search notices..."
+                aria-label="Search notices"
+                prefix={<SearchOutlined className="text-slate-400" />}
+                value={filters.search}
+                onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))}
+                allowClear
+                className="!w-80 min-w-0"
+              />
+            </div>
           }
-          toolbar={<NoticeFiltersBar value={filters} onChange={setFilters} shown={shownNotices.length} total={announcements.length} />}
+          firstPageFor={JSON.stringify([filters, posted])}
+          toolbar={
+            <>
+              {isStale && (
+                <p role="alert" className="mx-2 mt-1 mb-2 text-[13px] text-amber-700">
+                  The notices could not be read again since {formatNoticeTime(new Date(loadedAt).toISOString())}: newer ones may be missing.{" "}
+                  <Button size="small" onClick={reload}>
+                    Retry
+                  </Button>
+                </p>
+              )}
+              <ListCapNotice shown={announcements.length} total={total} noun="notices" hint="older ones are not on the board, and the search does not find them" />
+              <NoticeFiltersBar value={filters} onChange={setFilters} shown={shownNotices.length} total={announcements.length} />
+            </>
+          }
           isLoading={isLoading}
-          emptyText={loadError ? <LoadFailed what="the notices" error={loadError} onRetry={reload} /> : filtered ? "No notices match the search or filters." : "No notices."}
+          emptyText={emptyText}
           showTarget
           canPost={canPost}
           onPost={() => openPostDialog("new")}
@@ -150,13 +212,18 @@ export function DashboardView() {
       <NoticeDetailModal
         post={openPost}
         onClose={handleCloseDetail}
-        onConfirmRead={(post) => markRead(post.id)}
+        onConfirmRead={markRead}
       />
       <NoticePostModal
         key={postDialog.key}
         target={postDialog.target}
         onClose={() => setPostDialog((d) => ({ ...d, target: null }))}
-        onCreate={createAnnouncement}
+        whyNotShown={whyNotShown}
+        onCreate={async (input) => {
+          const created = await createAnnouncement(input);
+          setPosted((n) => n + 1);
+          return created;
+        }}
         onUpdate={updateAnnouncement}
         onAddAttachment={addAttachment}
         onRemoveAttachment={removeAttachment}
@@ -168,6 +235,7 @@ export function DashboardView() {
         }}
         onConfirm={handleDelete}
         loading={deleting}
+        cancelDisabled={deleting}
         title="Delete notice"
         description={`Delete "${deleteTarget?.title}"? It disappears from the board for everyone.`}
         confirmLabel="Delete"

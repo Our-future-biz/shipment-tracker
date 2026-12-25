@@ -5,15 +5,18 @@ import { Button, Modal, Progress } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { CheckOutlined } from "@ant-design/icons";
 import { api, apiErrorMessage } from "@/lib/api";
-import { formatDateTime } from "@/lib/date";
+import { formatNoticeTime } from "@/lib/date";
+import { isSecondClick } from "@/lib/swallowSecondClick";
 import { dataUrlToBlob } from "@/lib/files";
 import { useToast } from "@/lib/toast";
 import { useFilePreview, type PreviewSource } from "@/hooks/useFilePreview";
 import type { Announcement, AnnouncementAttachment } from "@/hooks/useNoticeboard";
 import { NoticeAttachmentList } from "./NoticeAttachmentList";
 import { NoticeSeverityTag } from "./NoticeSeverityTag";
+import { textPieces } from "../_lib/textLinks";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
-import { HINT, LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
+import { HINT, LABEL_TEXT, LINK, MODAL_TITLE } from "@/styles/ui";
 
 interface NoticeDetailModalProps {
   post: Announcement | null;
@@ -31,6 +34,9 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
   if (post && post !== shown) setShown(post);
   // The notice whose Read was just pressed: the button stays busy until the server has recorded it.
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  // The notice whose Read could not be recorded: it may then be left, still unread, rather than hold the page.
+  const [failedId, setFailedId] = useState<string | null>(null);
+  const locked = !!shown?.unread && failedId !== shown.id;
 
   // The notice's documents open in the app's one file preview.
   const filePreview = useFilePreview();
@@ -42,7 +48,7 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
   // Keyed on the notice still drawn during the close animation, so the section does not blink
   // out; only fetched while the dialog is open.
   const receiptsFor = shown?.canEdit ? shown.id : null;
-  const { data: receipts } = useQuery({
+  const { data: receipts, isLoadingError: receiptsFailed, error: receiptsError, refetch: readReceiptsAgain } = useQuery({
     queryKey: ["noticeboard", "read-receipts", receiptsFor],
     queryFn: () => api.auth.announcementReadReceipts(receiptsFor!),
     enabled: !!post && !!receiptsFor,
@@ -78,6 +84,10 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
     }
   };
 
+  // Two colleagues of the same name are told apart by their e-mail.
+  const names = receipts ? [...receipts.read, ...receipts.unread].map((u) => u.name) : [];
+  const nameOf = (u: { name: string; email: string }) => (u.email && u.email !== u.name && names.filter((n) => n === u.name).length > 1 ? `${u.name} (${u.email})` : u.name);
+
   // Who the notice is for, e.g. "Czechia · Prague Office · Accounting", or "All".
   const addressee = shown?.target ?? "";
   const initials = (shown?.authorName ?? "")
@@ -91,17 +101,20 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
     <>
       <Modal
         open={!!post}
-        onCancel={onClose}
+        onCancel={(e) => {
+          if (!isSecondClick(e)) onClose();
+        }}
         // An unread notice is left only by confirming it; any other closes with Close, Escape or a click outside.
         // No close icon either way: the heading has no room for it.
         closable={false}
-        keyboard={!shown?.unread}
-        maskClosable={!shown?.unread}
+        keyboard={!locked}
+        maskClosable={!locked}
         // The reader confirms the notice here (which closes it); once read, a quiet note and a Close button.
         // A notice that needs no confirming (the reader's own, or not addressed to them) has just Close.
         footer={
           shown && (
-            <div className="flex justify-end pt-1">
+            <div className="flex justify-end gap-2 pt-1">
+              {shown.unread && !locked && <Button onClick={onClose}>Close</Button>}
               {shown.unread ? (
                 <Button
                   type="primary"
@@ -113,7 +126,8 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
                       await onConfirmRead(shown);
                       onClose();
                     } catch (err) {
-                      toast.error(`Could not mark the notice as read: ${apiErrorMessage(err)}`);
+                      setFailedId(shown.id);
+                      toast.error(`Could not mark the notice as read: ${apiErrorMessage(err)}. You can close it and confirm it later.`);
                     } finally {
                       setConfirmingId(null);
                     }
@@ -152,9 +166,14 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
                 <span aria-hidden className="shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-indigo-100 text-[10px] font-semibold text-indigo-700">
                   {initials}
                 </span>
-                <span className="min-w-0 truncate">{shown.authorName}</span>
-                <span className="shrink-0">· {formatDateTime(shown.createdAt)}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{shown.authorName}</span>
+                <span className="shrink-0">· {formatNoticeTime(shown.createdAt)}</span>
               </div>
+              {shown.editedAt && (
+                <div className={`mt-1 [overflow-wrap:anywhere] ${HINT}`}>
+                  Edited {formatNoticeTime(shown.editedAt)} by {shown.editedByName}
+                </div>
+              )}
             </div>
           )
         }
@@ -162,7 +181,16 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
         {shown && (
           <article>
             <p className="mt-3 mb-0 text-[14px] leading-relaxed text-slate-700 whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {shown.body || <span className="text-slate-400">No further details.</span>}
+              {!shown.body && <span className="text-slate-400">No further details.</span>}
+              {textPieces(shown.body).map((piece, i) =>
+                piece.href ? (
+                  <a key={i} href={piece.href} target="_blank" rel="noopener noreferrer" className={LINK}>
+                    {piece.text}
+                  </a>
+                ) : (
+                  piece.text
+                ),
+              )}
             </p>
             {shown.attachments.length > 0 && (
               <section className="mt-5 pt-4 border-t border-slate-200">
@@ -181,6 +209,11 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
                   downloadingKeys={downloading}
                 />
               </section>
+            )}
+            {shown.canEdit && receiptsFailed && (
+              <div className="mt-5 pt-4 border-t border-slate-200">
+                <LoadFailed what="who has read it" error={apiErrorMessage(receiptsError)} onRetry={() => void readReceiptsAgain()} />
+              </div>
             )}
             {shown.canEdit && receipts && receipts.read.length + receipts.unread.length === 0 && (
               <p className={`mt-5 mb-0 pt-4 border-t border-slate-200 ${HINT}`}>No colleague is addressed by this notice.</p>
@@ -207,8 +240,8 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
                     <ul className="m-0 p-0 list-none flex flex-wrap gap-1.5">
                       {receipts.unread.map((u, i) => (
                         <li key={i} className="min-w-0">
-                          <Pill tone="amber" className="!whitespace-normal [overflow-wrap:anywhere]">
-                            {u.name}
+                          <Pill tone="amber" title={u.email} className="!whitespace-normal [overflow-wrap:anywhere]">
+                            {nameOf(u)}
                           </Pill>
                         </li>
                       ))}
@@ -221,8 +254,8 @@ export function NoticeDetailModal({ post, onClose, onConfirmRead }: NoticeDetail
                     <ul className="m-0 p-0 list-none flex flex-wrap gap-1.5">
                       {receipts.read.map((u, i) => (
                         <li key={i} className="min-w-0">
-                          <Pill tone="slate" title={`Read ${formatDateTime(u.readAt)}`} className="!whitespace-normal [overflow-wrap:anywhere]">
-                            {u.name}
+                          <Pill tone="slate" title={`${u.email ? `${u.email} · ` : ""}Read ${formatNoticeTime(u.readAt)}`} className="!whitespace-normal [overflow-wrap:anywhere]">
+                            {nameOf(u)}
                           </Pill>
                         </li>
                       ))}

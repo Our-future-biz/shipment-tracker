@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The Encore runtime isn't loaded under vitest; the repositories are stand-ins.
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
@@ -16,7 +16,7 @@ const absences = vi.hoisted(() => ({
 }));
 vi.mock("../repositories/userAbsence.repository", () => ({ userAbsenceRepository: absences }));
 
-import { ABSENCE_NOT_FOUND, ABSENT_NOT_USER, COVER_IS_ABSENT, COVER_NOT_USER, NOT_YOUR_ABSENCE } from "../lib/absenceRules";
+import { ABSENCE_NOT_FOUND, ABSENCE_OVER, ABSENT_NOT_USER, COVER_IS_ABSENT, COVER_NOT_USER, NOT_YOUR_ABSENCE } from "../lib/absenceRules";
 import { absenceService } from "../services/absence.service";
 
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
@@ -47,8 +47,10 @@ const row = (over = {}) => ({
   ...over,
 });
 
+afterEach(() => vi.useRealTimers());
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers({ now: new Date("2026-11-18T10:00:00Z"), toFake: ["Date"] });
   users.getByIdInCompany.mockImplementation(async (id: string) => PEOPLE.find((p) => p.id === id) ?? null);
   users.listByCompany.mockResolvedValue(PEOPLE);
   absences.spansOfUser.mockResolvedValue([]);
@@ -84,6 +86,25 @@ describe("recording an absence", () => {
     absences.spansOfUser.mockResolvedValue([{ id: "other", fromDate: "2026-11-26", toDate: "2026-11-30" }]);
     await expect(absenceService.create(jan, { fromDate: "2026-11-23", toDate: "2026-11-27" })).rejects.toThrow("Jan Novák is already away 26.11.2026–30.11.2026: change that absence instead");
     expect(absences.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("an absence in the past", () => {
+  it("is not recorded once it is all over, but may have begun before today", async () => {
+    await expect(absenceService.create(jan, { fromDate: "2026-11-10", toDate: "2026-11-17" })).rejects.toThrow(ABSENCE_OVER);
+    expect(absences.create).not.toHaveBeenCalled();
+    await expect(absenceService.create(jan, { fromDate: "2026-11-10", toDate: "2026-11-18" })).resolves.toMatchObject({ toDate: "2026-11-18" });
+  });
+
+  it("is not what a coming absence is moved to, but one that has begun may be shortened to it", async () => {
+    await expect(absenceService.update(jan, ABSENCE, { fromDate: "2026-11-10", toDate: "2026-11-17" })).rejects.toThrow(ABSENCE_OVER);
+    absences.getLive.mockResolvedValue(row({ fromDate: "2026-11-16" }));
+    await expect(absenceService.update(jan, ABSENCE, { toDate: "2026-11-17" })).resolves.toMatchObject({ toDate: "2026-11-17" });
+  });
+
+  it("stands in the way of an overlapping one with words that say it is over", async () => {
+    absences.spansOfUser.mockResolvedValue([{ id: "other", fromDate: "2026-11-09", toDate: "2026-11-13" }]);
+    await expect(absenceService.create(jan, { fromDate: "2026-11-13", toDate: "2026-11-20" })).rejects.toThrow("that absence is over: pick a first day after 13.11.2026");
   });
 });
 

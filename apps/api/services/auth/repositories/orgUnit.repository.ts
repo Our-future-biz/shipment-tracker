@@ -1,7 +1,8 @@
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, arrayContains, asc, eq, inArray, isNull, not, or, sql } from "drizzle-orm";
 import { TenantRepository, type AnyDb } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { departmentTable, branchTable, countryTable } from "../schemas/orgUnit.schema";
+import { announcementTable } from "../schemas/announcement.schema";
 import { UserRepository } from "./user.repository";
 import { locationTable } from "../schemas/location.schema";
 import type { Place } from "../../../lib/geo/place";
@@ -45,11 +46,11 @@ class BranchRepository extends TenantRepository<typeof branchTable> {
       .orderBy(asc(branchTable.name));
   }
 
-  // The names of these branches, the removed ones too (as departmentRepository.namesByIds).
+  // The names and countries of these branches, the removed ones too (as departmentRepository.namesByIds).
   async namesByIds(companyId: string, ids: readonly string[]) {
     if (!ids.length) return [];
     return this.db
-      .select({ id: branchTable.id, name: branchTable.name })
+      .select({ id: branchTable.id, name: branchTable.name, country: branchTable.country, countryCode: branchTable.countryCode })
       .from(branchTable)
       .where(and(eq(branchTable.companyId, companyId), inArray(branchTable.id, [...ids])));
   }
@@ -67,6 +68,25 @@ class BranchRepository extends TenantRepository<typeof branchTable> {
             eq(branchTable.countryCode, country.code),
             and(isNull(branchTable.countryCode), sql`lower(${branchTable.country}) = lower(${country.name})`),
           ),
+        ),
+      );
+    return row?.n ?? 0;
+  }
+
+  // Notices for both this branch and the country it is in, which stop reaching it once it is in `to`: a reader has
+  // to be in one of a notice's countries and in one of its branches (lib/announcementAudience isAddressedTo).
+  async countNoticesLostByMove(companyId: string, branchId: string, from: string, to: string): Promise<number> {
+    const [row] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(announcementTable)
+      .where(
+        and(
+          eq(announcementTable.companyId, companyId),
+          isNull(announcementTable.deletedAt),
+          eq(announcementTable.scope, "audience"),
+          arrayContains(announcementTable.branchIds, [branchId]),
+          arrayContains(announcementTable.countryCodes, [from]),
+          not(arrayContains(announcementTable.countryCodes, [to])),
         ),
       );
     return row?.n ?? 0;

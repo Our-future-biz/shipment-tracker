@@ -40,8 +40,9 @@ export function fileToBase64(file: Blob): Promise<string> {
 export function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
+    // Some browsers give a deleted file's bytes as none, without an error.
+    reader.onload = () => (file.size > 0 && !String(reader.result).split(",")[1] ? reject(new FileUnreadableError()) : resolve(String(reader.result)));
+    reader.onerror = () => reject(new FileUnreadableError());
     reader.readAsDataURL(file);
   });
 }

@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { allOrSome, noticeAudience, noticeTarget, noticeUnsaved } from "./NoticePostModal";
+import { APIError, ErrCode } from "@/lib/api";
+import { allOrSome, answerLost, changedFields, isRaised, noticeAudience, noticeTarget, noticeUnsaved } from "./NoticePostModal";
 
 const source = readFileSync(join(__dirname, "NoticePostModal.tsx"), "utf8");
 
@@ -57,7 +58,7 @@ describe("whom a new notice is sent to (review of system-23)", () => {
   });
 
   it("is what Post sends", () => {
-    expect(source).toMatch(/onCreate\(\{ \.\.\.noticeTarget\(v\), severity/);
+    expect(source).toMatch(/onCreate\(\{ \.\.\.noticeTarget\(v\), \.\.\.text, postKey \}\)/);
   });
 });
 
@@ -80,8 +81,10 @@ describe("closing the dialog with something written in it (OR30-0883)", () => {
   });
 
   it("is what Cancel, Esc and a click beside the dialog go through", () => {
-    expect(source).toMatch(/onCancel=\{handleClose\}/);
-    expect(source).toMatch(/if \(noticeUnsaved\([^\n]*\) setConfirmDiscard\(true\)/);
+    expect(source).toMatch(/if \(!isSecondClick\(e\)\) handleClose\(\)/);
+    expect(source).toMatch(/if \(unsaved\) setConfirmDiscard\(true\)/);
+    // Reloading or leaving the page asks too (DA30, fault 5).
+    expect(source).toMatch(/useUnsavedGuard\(unsaved, "notice"\)/);
   });
 });
 
@@ -89,5 +92,31 @@ describe("a notice that would reach nobody (OR30-0880)", () => {
   it("is asked about at Post, never refused", () => {
     expect(source).toMatch(/reachOf\(v\)\?\.nobody\) \{\s*submitting\.current = false;\s*setConfirmNobody\(true\)/);
     expect(source).toMatch(/confirmLabel="Post anyway"/);
+  });
+});
+
+describe("editing a notice (DA30, faults 9 and 10)", () => {
+  const stored = { severity: "warning", title: "Port closed", body: "Until Monday" };
+
+  it("sends only what was changed", () => {
+    expect(changedFields({ ...stored }, stored)).toEqual({});
+    expect(changedFields({ ...stored, body: "" }, stored)).toEqual({ body: "" });
+    expect(changedFields({ ...stored, title: "Port closed ", severity: "info" }, stored)).toEqual({ severity: "info" });
+  });
+
+  it("offers to have it read again by itself when the priority goes up, not down", () => {
+    expect(isRaised("info", "critical")).toBe(true);
+    expect(isRaised("warning", "critical")).toBe(true);
+    expect(isRaised("critical", "warning")).toBe(false);
+    expect(isRaised("info", "info")).toBe(false);
+    expect(isRaised(undefined, "critical")).toBe(false);
+  });
+});
+
+describe("a post whose answer never came", () => {
+  it("may be on the board, unlike one the server refused", () => {
+    expect(answerLost(new TypeError("Failed to fetch"))).toBe(true);
+    expect(answerLost(new APIError(502, { code: ErrCode.Unknown, message: "request failed" }))).toBe(true);
+    expect(answerLost(new APIError(400, { code: ErrCode.InvalidArgument, message: "Choose the organization's own branches" }))).toBe(false);
   });
 });

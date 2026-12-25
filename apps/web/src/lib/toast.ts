@@ -1,14 +1,52 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { App } from "antd";
 import type { ArgsProps, JointContent, MessageInstance } from "antd/es/message/interface";
+import { createStayingMessages } from "@/lib/stayingMessages";
 
 /** Shows an error or a warning. Nothing is handed back: see untilClicked. */
 export type ShowMessage = (content: JointContent) => void;
 
 /** antd's message API with errors and warnings that stay until clicked (useMessages). */
 export type Messages = Omit<MessageInstance, "error" | "warning"> & { error: ShowMessage; warning: ShowMessage };
+
+// This many errors and warnings are on screen at once; the older ones wait (lib/stayingMessages).
+const STAYING_ON_SCREEN = 5;
+const WAITING_KEY = "staying-messages-waiting";
+
+type Staying = ReturnType<typeof createStayingMessages<ArgsProps & { type: "error" | "warning" }>>;
+
+// One for each antd message API (the app has one), shared by every component that shows messages.
+const stayingOf = new WeakMap<MessageInstance, Staying>();
+
+function stayingMessages(message: MessageInstance): Staying {
+  const known = stayingOf.get(message);
+  if (known) return known;
+  const staying: Staying = createStayingMessages({
+    limit: STAYING_ON_SCREEN,
+    show: (key, args) => {
+      void message.open({
+        ...args,
+        key,
+        duration: 0,
+        style: { cursor: "pointer", ...args.style },
+        onClick: (event) => {
+          args.onClick?.(event);
+          staying.remove(key);
+        },
+      });
+    },
+    hide: (key) => message.destroy(key),
+    onWaiting: (count) => {
+      if (!count) return message.destroy(WAITING_KEY);
+      const content = `${count} earlier message${count === 1 ? " is" : "s are"} waiting. Click one away to see the next.`;
+      void message.open({ key: WAITING_KEY, type: "info", content, duration: 0 });
+    },
+  });
+  stayingOf.set(message, staying);
+  return staying;
+}
 
 // An error or a warning stays on screen until the user clicks it, so nobody misses one. The same
 // text shown again is the same box, so a failure that repeats doesn't pile up. Nothing is returned:
@@ -18,24 +56,27 @@ function untilClicked(message: MessageInstance, type: "error" | "warning"): Show
   return (content: JointContent) => {
     const args: ArgsProps =
       content !== null && typeof content === "object" && "content" in content ? (content as ArgsProps) : { content };
-    const key = args.key ?? `${type}:${String(args.content)}`;
-    void message[type]({
-      ...args,
-      key,
-      duration: 0,
-      style: { cursor: "pointer", ...args.style },
-      onClick: (event) => {
-        args.onClick?.(event);
-        message.destroy(key);
-      },
-    });
+    const key = String(args.key ?? `${type}:${String(args.content)}`);
+    stayingMessages(message).add(key, { ...args, type });
   };
 }
+
+// Takes a message away, also one that waits off the screen: it must not come back later.
+const destroyMessage =
+  (message: MessageInstance): MessageInstance["destroy"] =>
+  (key) => {
+    if (key === undefined) stayingMessages(message).clear();
+    else stayingMessages(message).remove(String(key));
+    message.destroy(key);
+  };
 
 /** antd's message API from the App context, its errors and warnings staying until clicked. */
 export function useMessages(): Messages {
   const { message } = App.useApp();
-  return useMemo(() => ({ ...message, error: untilClicked(message, "error"), warning: untilClicked(message, "warning") }), [message]);
+  return useMemo(
+    () => ({ ...message, error: untilClicked(message, "error"), warning: untilClicked(message, "warning"), destroy: destroyMessage(message) }),
+    [message],
+  );
 }
 
 // Hook-based toast that works with antd's App context (no static function warnings)
@@ -60,21 +101,35 @@ export function useToast() {
       title,
       description,
       type = "info",
+      key = `${type}:${title}:${String(description)}`,
+      placement = "topRight",
+      onOpen,
     }: {
       title: string;
-      description: string;
+      /** Plain text, or anything else together with a `key`. */
+      description: ReactNode;
       type?: "success" | "info" | "warning" | "error";
+      /** Which pop-up it is: the same key again is the same one. Its text, unless given. */
+      key?: string;
+      placement?: "topRight" | "bottomRight";
+      /** What a click opens; the pop-up then closes, unless this answers false (the user stayed where they are). */
+      onOpen?: () => boolean;
     }) => {
       const stays = type === "warning" || type === "error";
-      const key = `${type}:${title}:${description}`;
+      const handleClick = () => {
+        if (onOpen?.() !== false) notification.destroy(key);
+      };
       notification[type]({
         key,
         message: title,
         description,
-        placement: "topRight",
+        placement,
         duration: stays ? 0 : 8,
-        ...(stays ? { style: { cursor: "pointer" }, onClick: () => notification.destroy(key) } : {}),
+        ...(stays || onOpen ? { style: { cursor: "pointer" }, onClick: handleClick } : {}),
       });
     },
+
+    /** Takes a pop-up away; one that is not shown is no matter. */
+    dismiss: (key: string): void => notification.destroy(key),
   }), [message, notification]);
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { Modal, Button } from "antd";
-import { swallowSecondClick } from "@/lib/swallowSecondClick";
+import { isSecondClick, swallowSecondClick } from "@/lib/swallowSecondClick";
 import { MODAL_TITLE } from "@/styles/ui";
 
 interface ConfirmModalProps {
@@ -43,7 +43,9 @@ export function ConfirmModal({
   return (
     <Modal
       open={open}
-      onCancel={onDismiss}
+      onCancel={(e) => {
+        if (!isSecondClick(e)) onDismiss();
+      }}
       footer={null}
       width={width}
       closable={false}

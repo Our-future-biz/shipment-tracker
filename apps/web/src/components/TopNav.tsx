@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Dropdown, type MenuProps } from "antd";
 import { CalendarOutlined, LogoutOutlined, UserOutlined } from "@ant-design/icons";
 import { AwayDialog } from "@/app/settings/_components/AwayDialog";
+import { useBusinessToday } from "@/hooks/useBusinessToday";
 import { useNoticeboard } from "@/hooks/useNoticeboard";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { GlobalSearch } from "./globalSearch/GlobalSearch";
@@ -30,7 +31,8 @@ export function TopNav() {
           ...(viewer.reportsToName === undefined ? [] : [{ label: "Reports to", value: viewer.reportsToName ?? "Nobody" }]),
         ]
       : [];
-  const today = new Date().toLocaleDateString("en-US", {
+  // The company's day (Prague), also once midnight passes on an open page; written from its noon, so no time zone moves it.
+  const today = new Date(`${useBusinessToday()}T12:00:00`).toLocaleDateString("en-US", {
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -71,21 +73,23 @@ export function TopNav() {
     },
   ];
 
+  // A name is not required of a user: an empty one shows the icon and "User".
+  const name = user?.displayName.trim() || "User";
   const initials = user?.displayName
-    ?.split(" ")
+    .split(" ")
     .map((n) => n[0])
     .join("")
     .toUpperCase()
     .slice(0, 2);
 
   return (
-    <header className="print:hidden bg-white border-b border-slate-200 flex items-center gap-3 px-4 md:px-8 h-[70px] sticky top-0 z-[100]">
+    <header className="print:hidden bg-white border-b border-slate-200 flex items-center gap-2 md:gap-3 px-4 md:px-8 h-[70px] sticky top-0 z-[100]">
       {/* The main search: everything in the app (GlobalSearch). */}
       <div className="flex-1 min-w-0 max-w-lg">
         <GlobalSearch />
       </div>
 
-      <div className="flex items-center gap-3 ml-auto shrink-0">
+      <div className="flex items-center gap-2 md:gap-3 ml-auto shrink-0">
         {/* Superadmins: the company they work as. */}
         <CompanySwitcher />
 
@@ -96,12 +100,12 @@ export function TopNav() {
 
         {/* User menu: opened, it lies over the messages that stay (antd: 2050), as the bell's panel does. */}
         <Dropdown menu={{ items: userMenuItems }} trigger={["click"]} placement="bottomRight" autoFocus overlayClassName="!z-[2060]">
-          <button type="button" aria-label={`User menu: ${user?.displayName ?? "User"}`} className="flex items-center gap-2 cursor-pointer px-2.5 py-1.5 rounded-md border-0 bg-transparent hover:bg-slate-50">
+          <button type="button" aria-label={`User menu: ${name}`} className="flex items-center gap-2 cursor-pointer px-2.5 py-1.5 rounded-md border-0 bg-transparent hover:bg-slate-50">
             <span className="w-8 h-8 bg-indigo-100 text-indigo-700 rounded-full flex items-center justify-center text-[12px] font-semibold">
-              {initials ?? <UserOutlined />}
+              {initials || <UserOutlined />}
             </span>
             <span className="hidden md:inline text-[13px] text-slate-700 font-medium">
-              {user?.displayName ?? "User"}
+              {name}
             </span>
           </button>
         </Dropdown>

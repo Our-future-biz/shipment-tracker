@@ -42,19 +42,21 @@ export function CompanySwitcher() {
   };
 
   return (
-    <Tooltip title={switched ? "You are working as this company: everything you see and change is its" : "Superadmin: choose the company to work as"}>
+    <Tooltip title={switched ? `You are working as ${company?.name || "this company"}: everything you see and change is its` : "Superadmin: choose the company to work as"}>
+      {/* Up to a small laptop only the icon shows, with the list opening from it: beside the open menu the company's
+          name left the main search no room. A little wider, it stands without its label. */}
       <div
-        className={`flex items-center gap-2 rounded-lg px-2 py-1 border ${switched ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`}
+        className={`relative flex items-center gap-2 rounded-lg px-2 py-1 max-lg:h-8 max-lg:focus-within:ring-2 max-lg:focus-within:ring-indigo-500 border ${switched ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`}
       >
         <SwapOutlined className={switched ? "text-amber-600" : "text-slate-400"} />
-        <span className={`hidden md:inline text-[12px] font-medium whitespace-nowrap ${switched ? "text-amber-700" : "text-slate-500"}`}>Working as</span>
+        <span className={`hidden xl:inline text-[12px] font-medium whitespace-nowrap ${switched ? "text-amber-700" : "text-slate-500"}`}>Working as</span>
         <Select
           size="small"
           variant="borderless"
           showSearch
           optionFilterProp="label"
           aria-label="Company to work as"
-          className="w-[90px] md:w-[200px]"
+          className="lg:w-[120px] xl:w-[200px] max-lg:!absolute max-lg:inset-0 max-lg:!h-full max-lg:opacity-0"
           value={current}
           loading={companies.isLoading}
           options={options}
