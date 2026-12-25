@@ -23,6 +23,8 @@ vi.mock("../repositories/shipmentAbsenceCover.repository", () => ({
     jobsToCover: async () => [],
   },
 }));
+// No master job holds a cover the app set.
+vi.mock("../repositories/masterJobAbsenceCover.repository", () => ({ masterJobAbsenceCoverRepository: { coveredOf: async () => [], setFor: async () => 0 } }));
 // Every job still names the leaver in Handled By and is active: the leaver's cover stays (kept).
 vi.mock("../repositories/shipment.repository", () => ({
   shipmentRepository: {

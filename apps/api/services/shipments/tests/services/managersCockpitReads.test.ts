@@ -63,7 +63,8 @@ vi.mock("../../repositories/documentChangeRequest.repository", () => ({ document
 vi.mock("../../repositories/customsOfficeRequest.repository", () => ({ customsOfficeRequestRepository: db.repository("officeRequest") }));
 vi.mock("../../repositories/shipmentImportInstruction.repository", () => ({ shipmentImportInstructionRepository: db.repository("importInstruction") }));
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: db.repository("history", { lastTouchedSince: () => new Map() }) }));
-vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: db.repository("masterJob", { shipmentCounts: () => new Map() }) }));
+vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: db.repository("masterJob") }));
+vi.mock("../../repositories/masterJobHouseKinds.repository", () => ({ masterJobHouseKindsRepository: db.repository("masterJobHouseKinds", { ofMasterJobs: () => new Map() }) }));
 vi.mock("../../repositories/shipmentNote.repository", () => ({ shipmentNoteRepository: db.repository("note") }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: db.repository("comment") }));
 vi.mock("../../repositories/shipmentReleaseRequest.repository", () => ({ shipmentReleaseRequestRepository: db.repository("releaseRequest") }));
@@ -165,7 +166,7 @@ const EVERY_ANSWER = [
   "importInstruction.liveByShipmentIds",
   "history.latestByShipmentIds",
   "masterJob.cockpitFacts",
-  "masterJob.shipmentCounts",
+  "masterJobHouseKinds.ofMasterJobs",
   // The people around the jobs (services/managersCockpitTeam.service).
   "note.lateByShipmentIds",
   "comment.unreadMentionsByShipmentIds",

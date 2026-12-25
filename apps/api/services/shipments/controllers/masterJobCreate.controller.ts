@@ -15,15 +15,19 @@ interface MasterJobCreateRequest extends MasterJobFields {
    * The Master B/L the master job is for (a pre-alert's reading): when a live master job of the
    * company has it already (letters and digits compared, any case), that one is answered instead of
    * a new one (reused: true); otherwise the new one holds it. Without it an empty master job is made.
+   * At most 100 characters, checked by the service: the type counts bytes (lib/textLength).
    */
-  masterBolNumber?: string & MaxLen<100>;
+  masterBolNumber?: string & MaxLen<400>;
   /**
    * The shipments the new master job is made for (linked to it right after): it starts with each
    * field they all have filled in alike - Freight Mode, Trade Direction and the fields it writes onto
    * its houses, but never their Master B/L - and its number with the letters of that Load Type. Not
-   * read with a Master B/L.
+   * read with a Master B/L. Shipments that could not be linked to it refuse it, with the link's own
+   * details (notLinked), before anything is made.
    */
   fromShipmentIds?: string[] & MaxLen<500>;
+  /** The user said that the cancelled ones among fromShipmentIds go on it too; without it they are asked about (reason "cancelled"). */
+  cancelledConfirmed?: boolean;
   /** The values were read off a document: a blank one is left out. */
   fromReading?: boolean;
 }
@@ -40,7 +44,7 @@ export const masterJobCreate = api(
   { expose: true, auth: true, method: "POST", path: "/master-jobs" },
   async (req: MasterJobCreateRequest): Promise<MasterJobCreateResponse> => {
     const auth = getAuthData()!;
-    const { masterBolNumber, fromShipmentIds, fromReading, ...fields } = req;
-    return masterJobService.createForMasterBol(auth.companyID, masterBolNumber ?? "", auth.userID, fromShipmentIds ?? [], { fields, fromReading });
+    const { masterBolNumber, fromShipmentIds, cancelledConfirmed, fromReading, ...fields } = req;
+    return masterJobService.createForMasterBol(auth.companyID, masterBolNumber ?? "", auth.userID, fromShipmentIds ?? [], { fields, fromReading }, { editor: auth, cancelledConfirmed });
   },
 );

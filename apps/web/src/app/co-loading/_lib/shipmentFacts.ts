@@ -9,19 +9,39 @@ export interface ShipmentFactsWords {
   changes: { field: string; label: string; old: string; next: string }[];
   mismatches: { label: string; shipment: string; sailing: string }[];
   skipped: string | null;
+  /** Skipped as it takes these from its master job, and still going: what differs is shown all the same. */
+  fromMasterJob?: boolean;
 }
 
 /** A copied value as it is shown: a date in the app's way, a text as it is, a dash for nothing. */
 export const factShown = (field: string, value: string): string => (!value ? "—" : field === "estimatedDeparture" || field === "closingDate" ? formatDate(value) || value : value);
 
+/** What the sailing has otherwise, in words: "Vessel: MSC Old, the sailing's is MSC Anna", dates in the app's way. */
+export const changeWords = (changes: ShipmentFactsWords["changes"]): string[] =>
+  changes.map((c) => `${c.label}: ${c.old ? factShown(c.field, c.old) : "empty"}, the sailing's is ${factShown(c.field, c.next)}`);
+
+/** How a sailing's Master Job differs from it, for its card: the ports, the HUB and the ATD (only shown), then what may be written onto it. */
+export const masterJobDiffers = (masterJob: { changes?: ShipmentFactsWords["changes"]; mismatches?: { label: string; masterJob: string; sailing: string }[] }): string[] => [
+  ...(masterJob.mismatches ?? []).map((m) => `${m.label}: ${m.masterJob}, the sailing's is ${m.sailing}`),
+  ...changeWords(masterJob.changes ?? []),
+];
+
+/** The picked shipments that hold another vessel than the sailing's: a new Master Job would start with it, or write over it. */
+export const otherVessels = (facts: readonly (ShipmentFactsWords & { shipmentId: string; jobNumber: string })[], picked: readonly string[]): string[] =>
+  facts.flatMap((f) => {
+    const vessel = picked.includes(f.shipmentId) ? f.changes.find((c) => c.field === "vessel" && c.old) : undefined;
+    return vessel ? [`${f.jobNumber} (${vessel.old})`] : [];
+  });
+
 /**
  * How a shipment differs from its sailing, for the "differs" mark: a port (never copied), then - for
- * a shipment the copy does not leave alone - each field the copy would change, dates in the app's way.
+ * a shipment the copy does not leave alone, or one that takes them from its master job - each field
+ * the sailing has otherwise, dates in the app's way.
  * "" when it agrees.
  */
 export function differsWords(f: ShipmentFactsWords): string {
   const ports = f.mismatches.map((m) => `${m.label}: ${m.shipment}, the sailing's is ${m.sailing}`);
-  const changes = f.skipped ? [] : f.changes.map((c) => `${c.label}: ${c.old ? factShown(c.field, c.old) : "empty"}, the sailing's is ${factShown(c.field, c.next)}`);
+  const changes = f.skipped && !f.fromMasterJob ? [] : changeWords(f.changes);
   return [...ports, ...changes].join(" · ");
 }
 

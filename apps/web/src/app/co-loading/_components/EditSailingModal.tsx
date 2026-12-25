@@ -63,7 +63,7 @@ const formOf = (s: CoLoadingSailing): Form => ({
 // closed. A manager or admin may remove a sailing made by mistake, while it holds nothing. A save
 // refused because a colleague changed the sailing meanwhile reads it again: the form takes their
 // values where nothing was typed, keeps what was, and says what they changed (Test Council S1-10).
-export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved }: { open: boolean; onClose: () => void; sailing: CoLoadingSailing; isManager: boolean; onRemoved?: () => void }) {
+export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved, onFactsSaved }: { open: boolean; onClose: () => void; sailing: CoLoadingSailing; isManager: boolean; onRemoved?: () => void; /** Saved with another vessel, voyage, cut-off or departure date: what its Master Job holds too. */ onFactsSaved?: () => void }) {
   // Once a container has box costs, these move the managers' figures: only they change them (Council Review 7, K13).
   const costed = sailing.costedContainers ?? [];
   const locked = costed.length > 0 && !isManager;
@@ -126,6 +126,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
       await save.mutateAsync({ ...sailingEditOf(sailing, { ...form, containerCount: count, cutoffDate: form.cutoffDate || null, departureDate: form.departureDate || null }), expected: shown });
       message.success(`Sailing ${sailingTitle({ vessel: week ?? form.vessel.trim(), voyage: form.voyage.trim() })} saved`);
       onClose();
+      if ((["vessel", "voyage", "cutoffDate", "departureDate"] as const).some((k) => form[k].trim() !== start[k])) onFactsSaved?.();
     } catch (err) {
       const words = apiErrorMessage(err);
       setError(words);

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { isBadIdError } from "../db/errors";
+import { describe, expect, it, vi } from "vitest";
+import { againOnDeadlock, isBadIdError } from "../db/errors";
 
 const pgError = (code: string, message: string) => Object.assign(new Error(message), { code });
 
@@ -16,5 +16,24 @@ describe("an id that is not a record's id", () => {
     expect(isBadIdError(new Error("type uuid"))).toBe(false);
     expect(isBadIdError(null)).toBe(false);
     expect(isBadIdError("22P02")).toBe(false);
+  });
+});
+
+describe("a transaction Postgres rolled back to break a deadlock", () => {
+  const deadlock = () => new Error("Failed query: update ...", { cause: pgError("40P01", "deadlock detected") });
+
+  it("is run again, twice at most", async () => {
+    const once = vi.fn().mockRejectedValueOnce(deadlock()).mockResolvedValue("written");
+    await expect(againOnDeadlock(once)).resolves.toBe("written");
+    expect(once).toHaveBeenCalledTimes(2);
+    const always = vi.fn().mockImplementation(async () => Promise.reject(deadlock()));
+    await expect(againOnDeadlock(always)).rejects.toThrow("Failed query");
+    expect(always).toHaveBeenCalledTimes(3);
+  });
+
+  it("is not run again for any other error", async () => {
+    const refused = vi.fn().mockRejectedValue(pgError("23505", "duplicate key"));
+    await expect(againOnDeadlock(refused)).rejects.toThrow("duplicate key");
+    expect(refused).toHaveBeenCalledTimes(1);
   });
 });

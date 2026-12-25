@@ -1,5 +1,5 @@
 import { ErrCode, apiErrorMessage, isAPIError } from "./api";
-import { formatDateTime } from "./date";
+import { formatDate, formatDateTime } from "./date";
 
 // A shipment save sent with the values the user saw (`expected`) is refused when somebody changed one of
 // them since: code aborted, with the values as they are now in the answer's details.
@@ -17,7 +17,12 @@ export function changedMeanwhile(err: unknown): ChangedValue[] {
   return Array.isArray(changed) ? changed : [];
 }
 
-const shown = (value: string): string => (value ? `"${/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value) ? formatDateTime(value) : value}"` : "empty");
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_AND_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+
+/** A value in such a message: in quotes, a day and a time as the screens show them, or "empty". */
+export const shown = (value: string): string =>
+  value ? `"${DAY_AND_TIME.test(value) ? formatDateTime(value) : DAY.test(value) ? formatDate(value) : value}"` : "empty";
 
 /**
  * Why a field was not saved. Changed by someone else meanwhile: what it is now, and the value typed here,

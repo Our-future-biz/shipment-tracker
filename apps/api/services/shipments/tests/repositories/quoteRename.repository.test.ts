@@ -17,12 +17,15 @@ const fake = vi.hoisted(() => {
   const tx = {
     select: () => ({
       from: () => ({
+        // Locked in the order of the ids (repositories/rowLocks).
         where: (where: unknown) => ({
-          for: async (lock: string) => {
-            state.steps.push("read");
-            state.reads.push({ where, lock });
-            return state.naming;
-          },
+          orderBy: () => ({
+            for: async (lock: string) => {
+              state.steps.push("read");
+              state.reads.push({ where, lock });
+              return state.naming;
+            },
+          }),
         }),
       }),
     }),

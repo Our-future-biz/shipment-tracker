@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadPreviewSource } from "./useFilePreview";
+import { failureMessage, loadPreviewSource } from "./useFilePreview";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -17,8 +17,17 @@ describe("a stored file opened by its signed link", () => {
     expect(fetched).toHaveBeenCalledTimes(2);
   });
 
-  it("fails when the file is gone from the chat", async () => {
+  it("says it may have been deleted when it is gone from the list read again, not to open it from there", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => answers(url)));
-    await expect(loadPreviewSource({ fileName: "a.pdf", contentUrl: "/x?t=old", refreshUrl: async () => undefined })).rejects.toThrow();
+    for (const gone of [undefined, null]) {
+      const err = await loadPreviewSource({ fileName: "a.pdf", contentUrl: "/x?t=old", refreshUrl: async () => gone }).catch((e: unknown) => e);
+      expect(failureMessage(err)).toBe("The file could not be found. It may have been deleted.");
+    }
+  });
+
+  it("says the link may have expired when no fresh one can be had", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => answers(url)));
+    const err = await loadPreviewSource({ fileName: "a.pdf", contentUrl: "/x?t=old" }).catch((e: unknown) => e);
+    expect(failureMessage(err)).toContain("Its link may have expired");
   });
 });

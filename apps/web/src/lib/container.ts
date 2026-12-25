@@ -8,12 +8,20 @@ export function normalizeContainerNumber(raw?: string | null): string {
 // What a container number field keeps while typing: uppercase letters for the first 4 places,
 // then digits for the next 7; anything else (a digit among the letters, a letter among the
 // digits, separators, a 12th character) is dropped. A pasted "msmu 272727-7" → "MSMU2727277".
-export function containerNumberInput(raw: string): string {
-  let out = "";
-  for (const ch of normalizeContainerNumber(raw)) {
-    if (out.length < 4 ? /[A-Z]/.test(ch) : out.length < 11 && /[0-9]/.test(ch)) out += ch;
+// `before`, what the field held: a letter deleted from a number that has digits already leaves the
+// digits where they are ("MSKU1234565" → "MKU1234565"), so only the letter is typed again.
+export function containerNumberInput(raw: string, before = ""): string {
+  const typed = normalizeContainerNumber(raw);
+  // One lone digit is a new number begun over the old one, not a letter corrected in it.
+  const correcting = /[0-9]/.test(before) && typed.length > 1;
+  let letters = "";
+  let digits = "";
+  for (const ch of typed) {
+    if (/[A-Z]/.test(ch)) {
+      if (letters.length < 4 && !digits) letters += ch;
+    } else if (digits.length < 7 && (letters.length === 4 || correcting)) digits += ch;
   }
-  return out;
+  return letters + digits;
 }
 
 /** Canonical shape: 4 letters + 7 digits. An empty value is allowed (row not filled in yet). */

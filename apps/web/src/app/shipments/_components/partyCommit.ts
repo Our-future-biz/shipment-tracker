@@ -35,6 +35,53 @@ export function partyCommit(
   return { kind: "set", name, customerId: null };
 }
 
+/** A party as a field showed it when it was opened. */
+export interface PartySeen {
+  name: string;
+  customerId?: string | null;
+}
+
+/** Whether a party left in its field is another one than the field was opened on: another name, or another link. */
+export const partyChanged = (party: { name: string; customerId: string | null }, saw: PartySeen): boolean =>
+  party.name !== saw.name.trim() || party.customerId !== (saw.customerId || null);
+
+/**
+ * The companies as the box offers them. The list marks by itself the first option whose value begins with the typed
+ * text, and an arrow key then went on to the second: the value is the id after a line break, which nobody types.
+ */
+export const companyOptions = (companies: readonly PartyCompany[]) => companies.slice(0, 8).map((c) => ({ value: `\n${c.id}`, id: c.id, label: c.companyName }));
+
+/**
+ * Tab out of the box with the list of companies open: the list holds the focus back, and a second press was needed.
+ * With no company marked it is not told of the key, and the text is saved as the box is left; a marked one (`marked`)
+ * is taken by it, and the focus goes on all the same.
+ */
+export function tabOut(e: { stopPropagation: () => void; nativeEvent: { preventDefault: () => void } }, marked: boolean): void {
+  // On the browser's own event: the list is told of the key by another event of React's than this one.
+  if (marked) e.nativeEvent.preventDefault = () => undefined;
+  else e.stopPropagation();
+}
+
+/**
+ * partyCommit for a name whose companies are still to be looked up (`find`). `unread`: they could not be, so the name
+ * is kept as text, and that has to be said.
+ */
+export async function lookUpParty(
+  typed: string,
+  current: PartySeen,
+  find: (name: string) => Promise<readonly PartyCompany[]>,
+  customersOnly: boolean,
+): Promise<{ result: PartyCommit; unread: boolean }> {
+  const name = typed.trim();
+  const known = !name || (name === current.name.trim() && !!current.customerId);
+  const companies = known ? [] : await find(name).catch(() => null);
+  return { result: partyCommit(typed, current, companies ?? [], customersOnly), unread: companies === null };
+}
+
+/** Said when a name was saved as text because the companies could not be read. */
+export const unlinkedNameMessage = (label: string, name: string) =>
+  `${label}: "${name}" was entered as text, with no link to a company: the Customer Database could not be read. Open the field again later to link it.`;
+
 /** The sentence shown when a supplier's name is typed as the Customer (SHP-0168). */
 export const refusedCustomerMessage = (companyName: string) =>
   `${companyName} is not a customer in the Customer Database (it has no Customer role), so it cannot be this shipment's Customer. Give it the Customer role there, or pick a customer.`;

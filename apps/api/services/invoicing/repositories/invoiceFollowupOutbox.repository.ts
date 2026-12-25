@@ -28,6 +28,16 @@ class InvoiceFollowupOutboxRepository extends OutboxRepository<typeof invoiceFol
     return row?.n ?? 0;
   }
 
+  /** Whether a credit of this shipment's still owes taking off the shares of master jobs it has left (payload `dropShares`): not sent yet, or given up. */
+  async owesDroppedShares(companyId: string, shipmentId: string): Promise<boolean> {
+    const [row] = await db
+      .select({ id: o.id })
+      .from(o)
+      .where(and(eq(o.companyId, companyId), eq(o.shipmentId, shipmentId), inArray(o.status, ["pending", "failed"]), isNull(o.deletedAt), sql`${o.payload}->>'dropShares' = 'true'`))
+      .limit(1);
+    return !!row;
+  }
+
   // Takes up to `limit` due rows; with `invoiceId`, only that document's (the send straight after issuing).
   async claimDue(limit: number, invoiceId?: string): Promise<InvoiceFollowupOutboxRecord[]> {
     const ids = await this.claimDueRows(limit, invoiceId ? sql`AND x.invoice_id = ${invoiceId}` : sql``);

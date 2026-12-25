@@ -14,14 +14,27 @@ export const MAIN_SEARCH_MAX_LIMIT = 50;
 /** A number (a container's, a warehouse reference) is looked for from this many characters: a shorter part is in too many. */
 export const MAIN_SEARCH_NUMBER_MIN_LENGTH = 4;
 
+/** A container's number as papers write it, with a dash before its check digit and perhaps one after its letters. */
+const DASHED_CONTAINER = /^([A-Z]{4})?[-–]?([0-9]{6})[-–]?([0-9])$/i;
+
+/**
+ * A searched word that is a container's number written with dashes ("tesu206152-7"), without them,
+ * as the containers keep it - for the searches that look for words; null for any other word.
+ */
+export function undashedContainerNumber(word: string): string | null {
+  return /[-–]/.test(word) && DASHED_CONTAINER.test(word) ? word.replace(DASHED_CONTAINER, "$1$2$3") : null;
+}
+
 /**
  * What a number - a container's, a warehouse reference - is searched for: the text typed, its
  * spaces left out and in capitals ("mscu 123 4567" is MSCU1234567), anywhere in the number, so a
  * part of one finds it too. Both are up to 4 letters and then digits (MSCU1234567, WHCZ2026001),
- * so null for what can't be part of one: shorter than 4 characters, or of any other shape.
+ * so null for what can't be part of one: shorter than 4 characters, or of any other shape. A
+ * container's is read with the dashes papers write it with too (MSCU123456-7, MSCU-123456-7).
  */
 export function mainSearchNumber(q: string): string | null {
-  const text = q.replace(/\s+/g, "").toUpperCase();
+  const typed = q.replace(/\s+/g, "").toUpperCase();
+  const text = undashedContainerNumber(typed) ?? typed;
   return text.length >= MAIN_SEARCH_NUMBER_MIN_LENGTH && /^[A-Z]{0,4}[0-9]*$/.test(text) ? text : null;
 }
 

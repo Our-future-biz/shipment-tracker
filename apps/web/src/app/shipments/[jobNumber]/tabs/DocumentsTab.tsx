@@ -21,7 +21,8 @@ import { isDangerousShipment } from "@/lib/cargo";
 import { READING_SHIPMENT, deleteDocumentQuestion } from "@/lib/documentQuestions";
 import { useDocumentQuestion } from "@/hooks/useDocumentQuestion";
 import { useShipment } from "@/hooks/useShipment";
-import { fileToBase64, tooLargeToSend } from "@/lib/files";
+import { fileToBase64, notAddedMessage, tooLargeToSend } from "@/lib/files";
+import { foldIncludes } from "@/lib/fold";
 import { formatFileSize, docPlural, ExtBadge, CustomsPill } from "./docsShared";
 import { RequiredMilestones } from "./RequiredMilestones";
 import type { ShipmentItem } from "@/hooks/useShipments";
@@ -166,11 +167,11 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
       setPending((list) => list.map((x) => (x.id === id ? { ...x, status } : x)));
     const ids = new Set(lines.map((p) => p.id));
     setPending((list) => list.map((x) => (ids.has(x.id) ? { ...x, status: "saving" } : x)));
-    const failed: string[] = [];
+    const failed: { name: string; reason: string }[] = [];
     for (const p of lines) {
       const tooLarge = tooLargeToSend(p.file);
       if (tooLarge) {
-        failed.push(`${p.name}: ${tooLarge}`);
+        failed.push({ name: p.name, reason: tooLarge });
         setStatus(p.id, "waiting");
         continue;
       }
@@ -188,7 +189,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
         // Surface the real reason (size limit, network, server) instead of a
         // generic failure — a silent no-op is impossible to diagnose.
         console.error("Attachment upload failed", p.name, err);
-        failed.push(`${p.name}: ${apiErrorMessage(err)}`);
+        failed.push({ name: p.name, reason: apiErrorMessage(err) });
         // Back to waiting, so the user can retry without re-picking.
         setStatus(p.id, "waiting");
       }
@@ -198,7 +199,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
     setPending(clearedWhenDone);
 
     if (failed.length > 0) {
-      toast.error(failed[0] ?? "Could not add the document");
+      toast.error(notAddedMessage(failed));
     } else {
       toast.success(lines.length === 1 ? "Document added" : `${lines.length} documents added`);
     }
@@ -226,10 +227,8 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
   const typeBeingSaved = (id: string) => classifying.find((c) => c.id === id)?.documentType ?? null;
 
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return q ? attachments.filter((a) => a.fileName.toLowerCase().includes(q)) : attachments;
-  }, [attachments, search]);
+  // Whatever the accents, and however they are kept: a Mac's file names hold each apart from its letter.
+  const filtered = useMemo(() => attachments.filter((a) => foldIncludes(a.fileName, search)), [attachments, search]);
 
   const byType = useMemo(() => receivedDocumentsByType(attachments), [attachments]);
 

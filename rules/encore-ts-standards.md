@@ -83,12 +83,14 @@ call (`expose: false`) are not held to it.
 export default new Service("customers", { middlewares: [warehouseRoleGuard, badIdGuard] });
 ```
 
-- **An id that is not a record's id.** auth, customers, invoicing, sales and shipments also register `badIdGuard`
-  (`lib/badIdGuard.ts`), after `warehouseRoleGuard`. On an exposed endpoint it answers Postgres's
+- **An id that is not a record's id.** auth, customers, holidays, invoicing, sales and shipments also register `badIdGuard`
+  (`lib/badIdGuard.ts`), after `warehouseRoleGuard`. On every endpoint, internal ones too, it answers Postgres's
   refusal of a text that is not a uuid in a uuid column (22P02, `isBadIdError` in `lib/db/errors.ts`)
   as `notFound("No record has this id")`, as an id of the right form that names nothing is, instead
-  of a 500 that carried the query's text in development. A service whose endpoints take ids in the
-  path without checking their form registers it too.
+  of a 500 that carried the query's text in development. A value Postgres can't take (NUL in a text,
+  a number too large, a text for a number) is answered `invalidArgument` with the reason, and any other
+  failed query is thrown on without its SQL and values, so neither reaches the log. A service whose
+  endpoints take ids in the path without checking their form registers it too.
 
 - **Warehouse** has its own guard instead. There is no company switch: every company works in it.
   A warehouse account reaches only what floor mode calls: the endpoint names in

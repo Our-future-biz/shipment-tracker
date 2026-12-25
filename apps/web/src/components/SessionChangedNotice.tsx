@@ -4,16 +4,26 @@ import { useEffect, useState } from "react";
 import { Button } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { actingCompanyStoredHere, forgetChoiceStoredHere } from "@/lib/actingCompany";
-import { stayAfterAll } from "@/lib/confirmLeave";
-import { onPageSessionChange, pageSessionChanged, pageTakenByAnotherUser } from "@/lib/auth/pageSession";
+import { leaveAppTold, somethingUnsaved, stayAfterAll } from "@/lib/confirmLeave";
+import { noteSessionEnded, onPageSessionChange, onPageSessionEnd, pageSessionChanged, pageTakenByAnotherUser, sessionToken } from "@/lib/auth/pageSession";
 
 // Long enough to read the notice, short enough that nobody works on in a page about to go.
 const RELOAD_AFTER_MS = 2000;
+// With unsaved changes on the page: long enough to note them down (MJ30-3005).
+const RELOAD_UNSAVED_AFTER_MS = 60_000;
 
 // Another user's session starts on their own first page, not on the one the user before left here.
 const reload = () => {
+  // The notice has named the unsaved changes: the browser does not ask about them once more.
+  leaveAppTold();
   if (pageTakenByAnotherUser()) window.location.replace("/dashboard");
   else window.location.reload();
+};
+
+const leaveUnsaved = () => {
+  leaveAppTold();
+  noteSessionEnded();
+  window.location.href = "/login";
 };
 
 /**
@@ -24,15 +34,28 @@ const reload = () => {
  * back from the browser's cache or into view again (it may have missed the change while away), and
  * whenever a request found the session changed. A page left by its own company switch and brought back
  * with Back is one of them: it still shows the company before.
+ *
+ * A session the server ended (a new password, 24 hours) on a page with unsaved changes loads nothing: the
+ * page stays with what is on it, and the same user's sign-in in another tab is its session again (MJ30-2999).
  */
 export function SessionChangedNotice() {
   const [changed, setChanged] = useState(false);
   // The change was this page's own company switch, before Back brought it here again.
   const [switchedHere, setSwitchedHere] = useState(false);
+  // Something typed goes with the page: looked at as the change is found, before the notice takes the cursor out of its field.
+  const [unsaved, setUnsaved] = useState(false);
+  // The session ended while the page holds unsaved changes.
+  const [ended, setEnded] = useState(false);
 
   useEffect(() => {
+    const show = () => {
+      setUnsaved((was) => was || somethingUnsaved());
+      setChanged(true);
+    };
     const check = () => {
-      if (pageSessionChanged()) setChanged(true);
+      if (pageSessionChanged()) show();
+      // The same user signed in again in another tab: the page works on in that session.
+      else if (sessionToken()) setEnded(false);
     };
     const handleStorage = (e: StorageEvent) => {
       if (e.storageArea === localStorage) check();
@@ -53,20 +76,47 @@ export function SessionChangedNotice() {
     window.addEventListener("storage", handleStorage);
     window.addEventListener("pageshow", handlePageShow);
     document.addEventListener("visibilitychange", handleVisibility);
-    const unsubscribe = onPageSessionChange(() => setChanged(true));
+    const unsubscribe = onPageSessionChange(show);
+    const unsubscribeEnd = onPageSessionEnd(() => setEnded(true));
     return () => {
       window.removeEventListener("storage", handleStorage);
       window.removeEventListener("pageshow", handlePageShow);
       document.removeEventListener("visibilitychange", handleVisibility);
       unsubscribe();
+      unsubscribeEnd();
     };
   }, []);
 
   useEffect(() => {
     if (!changed) return;
-    const timer = window.setTimeout(reload, RELOAD_AFTER_MS);
+    const timer = window.setTimeout(reload, unsaved ? RELOAD_UNSAVED_AFTER_MS : RELOAD_AFTER_MS);
     return () => window.clearTimeout(timer);
-  }, [changed]);
+  }, [changed, unsaved]);
+
+  if (ended && !changed) {
+    return (
+      <AppModal
+        open
+        onClose={() => undefined}
+        closable={false}
+        maskClosable={false}
+        title="You were signed out"
+        footer={
+          <>
+            <Button onClick={leaveUnsaved}>Leave without saving</Button>
+            <Button type="primary" href="/login" target="_blank">
+              Sign in in a new tab
+            </Button>
+          </>
+        }
+      >
+        <p className="m-0 text-[13px] text-slate-700 leading-relaxed">
+          Your sign-in is no longer valid, and this page has changes that are not saved. Sign in again as the same user in a new tab and come back
+          here: the changes are still on this page, and you can save them.
+        </p>
+      </AppModal>
+    );
+  }
 
   return (
     <AppModal
@@ -86,6 +136,7 @@ export function SessionChangedNotice() {
         {switchedHere
           ? "This page is of the company you worked as before you switched. It is loaded again to match the company chosen."
           : "Another tab of this browser signed in or out, or chose another company to work as. This page is loaded again to match it."}
+        {unsaved && " It has changes that are not saved, and they will be lost: note them down now. It is loaded again by itself in a minute."}
       </p>
     </AppModal>
   );

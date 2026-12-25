@@ -37,12 +37,59 @@ describe("a date that moved", () => {
     ];
     const out = datesMovedNotices(rows, names, new Set());
     expect(out.map((n) => n.key)).toEqual(["moved:s1:2026-11-03", "moved:s1:2026-11-02", "moved:s2:2026-11-03"]);
-    expect(out[0]!.text).toBe("09.10.2026 → 20.10.2026");
+    expect(out[0]).toMatchObject({ title: "ETD, ETA moved", text: "ETD 09.10.2026 → 16.10.2026 · ETA 09.10.2026 → 20.10.2026", at: "2026-11-03T15:00:00.000Z" });
+  });
+
+  // Mock test MJ30-2877: MBL Details saves field by field, and only the last move was told.
+  it("says each date moved that day from its first day to its last, and who moved them", () => {
+    const at = (hour: string) => new Date(`2026-11-03T${hour}:00:00Z`);
+    const etaAgain = moved({ id: "a3", oldValue: "2026-10-16", newValue: "2026-10-20", changedAt: at("11"), readAt: at("10") });
+    const etd = moved({ id: "a2", field: "estimatedDeparture", oldValue: "2026-09-01", newValue: "2026-09-02", changedAt: at("09"), userId: "u3", readAt: at("10") });
+    const eta = moved({ id: "a1", changedAt: at("08"), readAt: at("10") });
+    const both = new Map([...names, ["u3", "Eva"]]);
+    expect(datesMovedNotices([etaAgain, etd, eta], both, new Set())).toMatchObject([
+      { title: "ETD, ETA moved", text: "ETD 01.09.2026 → 02.09.2026 · ETA 09.10.2026 → 20.10.2026", by: "petr@firma.cz, Eva", unread: true },
+    ]);
+    // Put back where it was: only the ETD moved, before the tab was opened.
+    expect(datesMovedNotices([{ ...etaAgain, newValue: "2026-10-09" }, etd, eta], both, new Set())).toMatchObject([
+      { title: "ETD moved", text: "01.09.2026 → 02.09.2026", by: "Eva", at: "2026-11-03T09:00:00.000Z", unread: false },
+    ]);
+  });
+
+  it("counts more than two dates in the title, and names them all in the text", () => {
+    const rows = ["estimatedDeparture", "estimatedArrival", "etaWarehouse"].map((field) => moved({ id: field, field }));
+    expect(datesMovedNotices(rows, names, new Set())).toMatchObject([
+      { title: "3 dates moved", text: "ETD 09.10.2026 → 16.10.2026 · ETA 09.10.2026 → 16.10.2026 · ETA warehouse 09.10.2026 → 16.10.2026" },
+    ]);
   });
 
   it("is no move for a first filling-in, a clearing or the same day", () => {
     const rows = [moved({ oldValue: null }), moved({ oldValue: "" }), moved({ newValue: null }), moved({ newValue: "2026-10-09" })];
-    expect(datesMovedNotices(rows, names, new Set())).toEqual([]);
+    for (const row of rows) expect(datesMovedNotices([row], names, new Set())).toEqual([]);
+  });
+
+  // Mock test MJ30-2876: the bell went on saying the day the ETA had before it was cleared and typed anew.
+  it("says the day a date holds after it was cleared and filled in again, on the same day or a later one", () => {
+    const refilled = moved({ id: "a3", oldValue: null, newValue: "2027-02-15", changedAt: new Date("2026-11-03T11:00:00Z") });
+    const clearing = moved({ id: "a2", oldValue: "2027-02-03", newValue: null, changedAt: new Date("2026-11-03T10:00:00Z") });
+    const first = moved({ id: "a1", oldValue: "2027-02-01", newValue: "2027-02-03", changedAt: new Date("2026-11-03T09:00:00Z") });
+    // The whole day's move, from the day the ETA had in the morning.
+    expect(datesMovedNotices([refilled, clearing, first], names, new Set()).map((n) => n.text)).toEqual(["01.02.2027 → 15.02.2027"]);
+    const later = { ...refilled, changedAt: new Date("2026-11-04T09:00:00Z") };
+    expect(datesMovedNotices([later, clearing, first], names, new Set()).map((n) => n.text)).toEqual(["03.02.2027 → 15.02.2027"]);
+    // Cleared and not filled in: the earlier move no longer holds.
+    expect(datesMovedNotices([clearing, first], names, new Set())).toEqual([]);
+    // Filled in with the day it had: the move before the clearing still holds.
+    expect(datesMovedNotices([{ ...refilled, newValue: "2027-02-03" }, clearing, first], names, new Set()).map((n) => n.text)).toEqual(["01.02.2027 → 03.02.2027"]);
+  });
+
+  // Mock test MJ30-2877: one save moved the ETD and the ETA, and the bell said either, at random.
+  it("says every date one save moved, whichever was read first", () => {
+    const eta = moved({ id: "a1", oldValue: "2027-01-25", newValue: "2027-02-01" });
+    const etd = moved({ id: "a2", field: "estimatedDeparture", oldValue: "2027-01-10", newValue: "2027-01-11" });
+    for (const rows of [[eta, etd], [etd, eta]]) {
+      expect(datesMovedNotices(rows, names, new Set())).toMatchObject([{ title: "ETD, ETA moved", text: "ETD 10.01.2027 → 11.01.2027 · ETA 25.01.2027 → 01.02.2027" }]);
+    }
   });
 
   it("reaches the sales person from 3 days, or once the customer was told a date", () => {

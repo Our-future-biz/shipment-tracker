@@ -28,7 +28,11 @@ export function unevenSplit(split: Partial<Pick<Split, "onNobody" | "over">>, na
       what: `${nameOf(a.lineId)}: ${amount(a)} is on no shipment.`,
       why: "Every shipment that would carry it is billed and keeps the part it has. Link another shipment, or credit an invoice, and process the split again.",
     })),
-    ...(split.over ?? []).map((a, i) => ({
+    ...(split.over ?? []).map((a, i) => a.outOfSplit ? ({
+      key: `over:${a.lineId}:${i}`,
+      what: `${nameOf(a.lineId)}: taken out of the split, but the billed shipments still carry ${amount(a)} of it.`,
+      why: "They keep the part they were billed with. Credit their invoices and process the split again to take it off them.",
+    }) : ({
       key: `over:${a.lineId}:${i}`,
       what: `${nameOf(a.lineId)}: the billed shipments carry ${amount(a)} more than it now costs.`,
       why: "They keep the part they were billed with. Credit their invoices and process the split again to put it right.",

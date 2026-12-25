@@ -732,7 +732,7 @@ function ContainerDialog({
         ))}
       </div>
       <div className="flex gap-2 pt-3 mt-2 border-t border-slate-100">
-        <Input size="small" placeholder="MSKU1234567" value={number} onChange={(e) => setNumber(containerNumberInput(e.target.value))} onPressEnter={add} />
+        <Input size="small" placeholder="MSKU1234565" value={number} onChange={(e) => setNumber(containerNumberInput(e.target.value, number))} onPressEnter={add} />
         <Select size="small" className="w-[110px] shrink-0" value={type} onChange={setType} options={EQUIPMENT_TYPES.map((t) => ({ value: t, label: t }))} />
         <Button size="small" onClick={add} disabled={!complete}>
           Add

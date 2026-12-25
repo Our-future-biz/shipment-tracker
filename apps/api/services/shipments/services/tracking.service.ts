@@ -7,7 +7,8 @@ import { asCompany } from "../../../lib/internalCall";
 import type { MasterJobTrackingHouse, ShipmentTracking, TrackingReadingPreview, TrackingVesselChange } from "../interfaces/interfaces";
 import { businessDay, businessInstant, isRealYmd } from "../../../lib/businessDate";
 import { assertMaxChars } from "../../../lib/textLength";
-import { MASTER_JOB_SYNCED_FIELDS } from "../lib/masterJobSync";
+import { MASTER_JOB_SYNCED_FIELDS, isBoxFact } from "../lib/masterJobSync";
+import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { normalizeContainerNumber } from "../lib/cargoProjection";
 import {
   CUSTOMS_CLEARED,
@@ -118,6 +119,8 @@ export interface RecordEventInput {
   note?: string;
   /** The checklist tick this event comes with. */
   taskKey?: string;
+  /** The day the shipment has now in the date this sets, as the person was shown it ("" for none): another one by now refuses the recording. */
+  replaces?: string;
 }
 
 /** An event the app stored from a date alone, with nothing added by anyone yet: no source's own. */
@@ -215,7 +218,10 @@ class TrackingService {
     // A release is held against the status the shipment shows: with its paperwork fallen back the update refuses it
     // and says why, as it does on a shipment never released.
     const shownCustoms = effect.field === "customsStatus" ? await shipmentService.customsStatusOf(shipment, companyId) : undefined;
-    if (effect.mode === "apply" && effectChanges(effect, shipment, shownCustoms)) await this.applyField(shipment, effect.field, effect.value, actor);
+    if (effect.mode === "apply" && effectChanges(effect, shipment, shownCustoms)) {
+      if (input.replaces !== undefined && input.replaces !== heldBy(shipment, effect.field)) throw APIError.aborted(changedRefusal(shipment.jobNumber));
+      await this.applyField(shipment, effect.field, effect.value, actor, input.replaces);
+    }
 
     const details = {
       occurredAt: time ? businessInstant(input.occurredOn, time) : null,
@@ -308,12 +314,14 @@ class TrackingService {
     // Vessel and voyage are a source's to set only while the actual departure is empty (D3).
     const setsVessel = !!vesselChange && !shipment.actualDeparture;
     // What goes on the master job goes on every house: held to all of their rules before anything is written.
-    const onMaster = setsVessel || effects.some((e) => e.mode === "apply" && effectChanges(e, shipment) && SYNCED_WITH_MASTER.has(e.field));
+    const behind = await this.wasLeftBehind(shipment);
+    const vesselOnMaster = !!shipment.masterJobId && !behind;
+    const onMaster = (setsVessel && vesselOnMaster) || effects.some((e) => e.mode === "apply" && effectChanges(e, shipment) && SYNCED_WITH_MASTER.has(e.field) && !(behind && isBoxFact(e.field)));
     if (shipment.masterJobId && onMaster) await masterJobService.assertMayChangeEveryHouse(shipment.masterJobId, companyId, this.editorOf(actor));
 
     if (setsVessel) {
       const { vessel, voyage } = vesselChange;
-      if (shipment.masterJobId) await masterJobService.update(shipment.masterJobId, companyId, { vessel, voyage }, actor.userID, this.editorOf(actor));
+      if (shipment.masterJobId && vesselOnMaster) await masterJobService.update(shipment.masterJobId, companyId, { vessel, voyage }, actor.userID, this.editorOf(actor));
       else await shipmentService.update(shipmentId, companyId, { vessel, voyage }, actor.userID, actor.role, undefined, undefined, { expected: { vessel: shipment.vessel, voyage: shipment.voyage } });
     }
     for (const l of freeTimeBoxes) await this.writeFreeTime(shipmentId, actor, l.boxes, { lastFreeDay: l.day });
@@ -570,13 +578,18 @@ class TrackingService {
   // write on the shipment. On a master job it was compared with the house's day just before.
   private async applyField(shipment: ShipmentRecord, field: string, day: string | null, actor: TrackingActor, replaces?: string): Promise<void> {
     const value = field === "customsStatus" ? CUSTOMS_CLEARED : (day ?? "");
-    if (shipment.masterJobId && SYNCED_WITH_MASTER.has(field)) {
+    if (shipment.masterJobId && SYNCED_WITH_MASTER.has(field) && !(isBoxFact(field) && (await this.wasLeftBehind(shipment)))) {
       await masterJobService.update(shipment.masterJobId, actor.companyID, { [field]: value }, actor.userID, this.editorOf(actor));
       return;
     }
     const data = { [field]: value } as ShipmentUpdateData;
     if (replaces !== undefined) await shipmentService.update(shipment.id, actor.companyID, data, actor.userID, actor.role, undefined, undefined, { expected: { [field]: replaces } });
     else await shipmentService.update(shipment.id, actor.companyID, data, actor.userID, actor.role);
+  }
+
+  /** Whether it was not in its master job's box (Short-shipped): its vessel and actual days are then its own (lib/masterJobSync withoutBoxFacts). */
+  private async wasLeftBehind(shipment: ShipmentRecord): Promise<boolean> {
+    return !!shipment.masterJobId && (await coLoadingSailingRepository.leftBehindOf(shipment.masterJobId, shipment.companyId)).has(shipment.id);
   }
 
   private editorOf(actor: TrackingActor): MasterJobEditor {

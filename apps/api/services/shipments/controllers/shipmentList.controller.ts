@@ -11,6 +11,8 @@ interface ShipmentListRequest {
   customerId?: string;
   /** The houses of the master job with this MCZ number */
   masterJobMcz?: string;
+  /** A master job's id: only the shipments that are not on it */
+  notOnMasterJob?: string & MaxLen<40>;
   // Server-side filtering.
   status?: string;
   /** Coarse UI status bucket: active | in-transit | customs | delivered */
@@ -60,6 +62,7 @@ export const shipmentList = api(
     return shipmentService.list(getAuthData()!.companyID, {
       customerId: req.customerId,
       masterJobMcz: req.masterJobMcz?.trim() || undefined,
+      notOnMasterJob: req.notOnMasterJob,
       status: req.status,
       statusBucket: req.statusBucket,
       tile: req.tile,

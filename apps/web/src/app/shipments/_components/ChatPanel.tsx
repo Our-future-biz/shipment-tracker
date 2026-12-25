@@ -15,6 +15,7 @@ import { messageFilesQuestion } from "@/hooks/useDocumentQuestion";
 import { READING_SHIPMENT } from "@/lib/documentQuestions";
 import { useUsers } from "@/hooks/useUsers";
 import { offeredUsers } from "@/lib/people";
+import { formatDate } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { fileToBase64, formatFileSize, withoutEmptyFiles } from "@/lib/files";
 import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
@@ -99,9 +100,9 @@ const dayLabel = (iso: string) => {
   yesterday.setDate(today.getDate() - 1);
   if (d.toDateString() === today.toDateString()) return "Today";
   if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "long", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+  return formatDate(iso);
 };
-const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 // Coloured file-type badge, by extension.
 const FILE_KINDS: { exts: string[]; label: string; tone: string }[] = [

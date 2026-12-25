@@ -17,6 +17,15 @@ export class ProtectedPdfError extends Error {
   }
 }
 
+// The same pages cut out again give the same bytes, so a document read twice is known as the one filed already: a new
+// PDF would otherwise carry the moment it was made.
+async function newPdf(): Promise<PDFDocument> {
+  const doc = await PDFDocument.create();
+  doc.setCreationDate(new Date(0));
+  doc.setModificationDate(new Date(0));
+  return doc;
+}
+
 // Split a multi-page PDF (base64) into an array of single-page PDFs (base64).
 // Each page is a standalone PDF so it can be sent to Claude as its own document
 // block, letting the pipeline classify and extract one page at a time. A PDF with more
@@ -30,7 +39,7 @@ export async function splitPdfToPages(fileBase64: string, maxPages = Number.POSI
   if (count > maxPages) throw new TooManyPagesError(count);
   const pages: string[] = [];
   for (let i = 0; i < count; i++) {
-    const doc = await PDFDocument.create();
+    const doc = await newPdf();
     const [page] = await doc.copyPages(src, [i]);
     doc.addPage(page);
     pages.push(await doc.saveAsBase64());
@@ -81,7 +90,7 @@ async function loadParser(buffer: Buffer): Promise<PDFParse> {
 // Join pages (single-page PDFs, or JPG/PNG images) into one PDF (base64), in the given
 // order. Used to keep the pages of one House B/L together as its own document.
 export async function mergePagesToPdf(pages: { base64: string; mediaType: string }[]): Promise<string> {
-  const doc = await PDFDocument.create();
+  const doc = await newPdf();
   for (const { base64, mediaType } of pages) {
     // A copy of its own: pdf-lib reads a small JPEG from the start of the memory a Buffer shares.
     const bytes = new Uint8Array(Buffer.from(base64, "base64"));

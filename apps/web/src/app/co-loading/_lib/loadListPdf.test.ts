@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+import { jsPDF } from "jspdf";
 import { describe, expect, it } from "vitest";
 import { LOAD_LIST_COLUMNS, loadListOf, manifestsOf } from "./loadList";
-import { buildLoadListPdf, cellLines, CUT_MARK, headingLines, oneLine, twoLines } from "./loadListPdf";
+import { buildLoadListPdf, cellLines, CUT_MARK, headingLines, oneLine, twoLines, WIDTHS } from "./loadListPdf";
 
 // What the PDF draws, as its page content holds it before it is compressed: Helvetica text stands there as written.
 const drawn = (doc: ReturnType<typeof buildLoadListPdf>) => (doc.internal as unknown as { pages: (string[] | undefined)[] }).pages.flatMap((p) => p ?? []).join("\n");
@@ -64,6 +66,17 @@ describe("the load list PDF's headings and facts (COL-1824, COL-1873)", () => {
     expect(twoLines(["one"])).toEqual(["one"]);
     expect(twoLines(["not on a container of the", "master job"])).toEqual(["not on a container of the", "master job"]);
     expect(twoLines(["a", "b,", "c"])).toEqual(["a", "b..."]);
+  });
+
+  it("prints a whole job number on one line, in the face it is printed in too, and fills the page's width", () => {
+    const doc = new jsPDF({ unit: "mm" });
+    doc.addFileToVFS("DejaVuSans.ttf", readFileSync(new URL("../../../../public/fonts/DejaVuSans.ttf", import.meta.url)).toString("base64"));
+    doc.addFont("DejaVuSans.ttf", "DejaVuSans", "normal");
+    doc.setFont("DejaVuSans", "normal");
+    doc.setFontSize(7.5);
+    const column = LOAD_LIST_COLUMNS.indexOf("Shipment");
+    for (const jobNumber of ["CZLCL00000103", "CZROAD00000103", "CZPROJECT00000103"]) expect(doc.splitTextToSize(jobNumber, WIDTHS[column]! - 3)).toEqual([jobNumber]);
+    expect(WIDTHS.reduce<number>((sum, w) => sum + w, 0)).toBe(277);
   });
 
   it("prints a whole HS code of ten digits on one line", () => {

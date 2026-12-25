@@ -77,7 +77,7 @@ export const LINK_PLAIN = `text-indigo-600 hover:text-indigo-700 hover:underline
 /** A heading inside a popover or a panel ("Filter by column"). */
 export const HEADING = "m-0 text-[13px] leading-5 font-semibold text-slate-900";
 /** The line an empty list or table shows ("No documents yet"). */
-export const EMPTY_STATE = "py-8 text-center text-[13px] text-slate-400";
+export const EMPTY_STATE = "py-8 text-center text-[13px] text-slate-500";
 
 const BTN_BASE =
   "inline-flex items-center justify-center gap-1.5 shrink-0 rounded-lg h-8 px-3 text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1";

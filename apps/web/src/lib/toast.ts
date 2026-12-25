@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
+import { createElement, useMemo, type ReactNode } from "react";
 import { App } from "antd";
-import type { ArgsProps, JointContent, MessageInstance } from "antd/es/message/interface";
+import type { ArgsProps, JointContent, MessageInstance, TypeOpen } from "antd/es/message/interface";
 import { createStayingMessages } from "@/lib/stayingMessages";
 
 /** Shows an error or a warning. Nothing is handed back: see untilClicked. */
@@ -14,6 +14,26 @@ export type Messages = Omit<MessageInstance, "error" | "warning"> & { error: Sho
 // This many errors and warnings are on screen at once; the older ones wait (lib/stayingMessages).
 const STAYING_ON_SCREEN = 5;
 const WAITING_KEY = "staying-messages-waiting";
+
+/** A message as a screen reader reads it out by itself: an error or a warning at once, any other when it has a pause. */
+const announced = (content: ReactNode, urgent: boolean): ReactNode =>
+  createElement("span", urgent ? { role: "alert" } : { role: "status", "aria-live": "polite" }, content);
+
+const isArgs = (content: JointContent): content is ArgsProps => content !== null && typeof content === "object" && "content" in content;
+
+/** One of antd's message calls, its message announced. */
+const announcing =
+  (open: TypeOpen): TypeOpen =>
+  (content, ...rest) =>
+    open(isArgs(content) ? { ...content, content: announced(content.content, false) } : announced(content, false), ...rest);
+
+// Says that an error goes away with a click, and takes it away from the keyboard too: the click goes on to the
+// message, which closes. -my-1: it makes the message no higher.
+const closeMark = createElement(
+  "button",
+  { type: "button", "aria-label": "Close message", title: "Close", className: "ml-2 -my-1 cursor-pointer border-0 bg-transparent px-1 text-[16px] leading-6 text-slate-500 hover:text-slate-900" },
+  "×",
+);
 
 type Staying = ReturnType<typeof createStayingMessages<ArgsProps & { type: "error" | "warning" }>>;
 
@@ -28,6 +48,7 @@ function stayingMessages(message: MessageInstance): Staying {
     show: (key, args) => {
       void message.open({
         ...args,
+        content: createElement("span", null, announced(args.content, true), closeMark),
         key,
         duration: 0,
         style: { cursor: "pointer", ...args.style },
@@ -41,7 +62,7 @@ function stayingMessages(message: MessageInstance): Staying {
     onWaiting: (count) => {
       if (!count) return message.destroy(WAITING_KEY);
       const content = `${count} earlier message${count === 1 ? " is" : "s are"} waiting. Click one away to see the next.`;
-      void message.open({ key: WAITING_KEY, type: "info", content, duration: 0 });
+      void message.open({ key: WAITING_KEY, type: "info", content: announced(content, false), duration: 0 });
     },
   });
   stayingOf.set(message, staying);
@@ -54,8 +75,7 @@ function stayingMessages(message: MessageInstance): Staying {
 // awaits it - a confirm dialog whose onOk ends in `.catch(() => toast.error(…))` would spin until then.
 function untilClicked(message: MessageInstance, type: "error" | "warning"): ShowMessage {
   return (content: JointContent) => {
-    const args: ArgsProps =
-      content !== null && typeof content === "object" && "content" in content ? (content as ArgsProps) : { content };
+    const args: ArgsProps = isArgs(content) ? content : { content };
     const key = String(args.key ?? `${type}:${String(args.content)}`);
     stayingMessages(message).add(key, { ...args, type });
   };
@@ -74,7 +94,16 @@ const destroyMessage =
 export function useMessages(): Messages {
   const { message } = App.useApp();
   return useMemo(
-    () => ({ ...message, error: untilClicked(message, "error"), warning: untilClicked(message, "warning"), destroy: destroyMessage(message) }),
+    () => ({
+      ...message,
+      open: (args) => message.open({ ...args, content: announced(args.content, args.type === "error" || args.type === "warning") }),
+      success: announcing(message.success),
+      info: announcing(message.info),
+      loading: announcing(message.loading),
+      error: untilClicked(message, "error"),
+      warning: untilClicked(message, "warning"),
+      destroy: destroyMessage(message),
+    }),
     [message],
   );
 }

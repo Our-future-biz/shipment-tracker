@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copyResultWords, differsWords, factShown } from "./shipmentFacts";
+import { copyResultWords, differsWords, factShown, masterJobDiffers, otherVessels } from "./shipmentFacts";
 
 describe("a sailing's facts beside a shipment's (Council Outlay 14, A3)", () => {
   it("shows a date the app's way, a text as it is, a dash for nothing", () => {
@@ -26,6 +26,24 @@ describe("a sailing's facts beside a shipment's (Council Outlay 14, A3)", () => 
     const skipped = { changes: [{ field: "vessel", label: "Vessel", old: "X", next: "MSC Anna" }], mismatches: [{ label: "Port of Discharge", shipment: "Bremen", sailing: "Hamburg (DEHAM)" }], skipped: "Cancelled." };
     expect(differsWords(skipped)).toBe("Port of Discharge: Bremen, the sailing's is Hamburg (DEHAM)");
     expect(differsWords({ changes: [], mismatches: [], skipped: null })).toBe("");
+  });
+
+  it("says what differs on a shipment that takes its vessel from the master job, though no copy writes it", () => {
+    const changes = [{ field: "vessel", label: "Vessel", old: "MSC Old", next: "MSC Anna" }];
+    expect(differsWords({ changes, mismatches: [], skipped: "In a master job: its vessel and dates come from there.", fromMasterJob: true })).toBe("Vessel: MSC Old, the sailing's is MSC Anna");
+  });
+
+  it("says how the Master Job differs from its sailing", () => {
+    expect(masterJobDiffers({})).toEqual([]);
+    expect(masterJobDiffers({ changes: [{ field: "estimatedDeparture", label: "ETD", old: "", next: "2026-12-10" }], mismatches: [{ label: "HUB", masterJob: "Brno", sailing: "Praha" }] })).toEqual([
+      "HUB: Brno, the sailing's is Praha",
+      "ETD: empty, the sailing's is 10.12.2026",
+    ]);
+  });
+
+  it("names the ticked shipments that hold another vessel, not those that hold none", () => {
+    const of = (shipmentId: string, old: string) => ({ shipmentId, jobNumber: shipmentId.toUpperCase(), changes: [{ field: "vessel", label: "Vessel", old, next: "MSC Anna" }], mismatches: [], skipped: null });
+    expect(otherVessels([of("a", "MSC Old"), of("b", ""), of("c", "MSC Old")], ["a", "b"])).toEqual(["A (MSC Old)"]);
   });
 
   it("says what a copy did, with each refusal and why", () => {

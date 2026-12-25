@@ -28,6 +28,7 @@ import {
   T1_OFFICE_DAYS,
   UNDER_CLEARANCE_WORKING_DAYS,
 } from "./cockpitThresholds";
+import { isCancelledStatus } from "./fieldDefaults";
 import type { OpsSignal } from "./managersCockpit";
 import { sameRemeasuredFigures, type AcceptedFigures } from "./remeasureAccept";
 import type { RemeasureVerdict } from "./remeasureNotice";
@@ -782,14 +783,16 @@ export function masterJobHouseSignals(
 
 /**
  * A Master Job with no shipment linked, MASTER_JOB_NO_HOUSE_DAYS working days from its ETD
- * (workingDaysAhead, D6) and not departed: it becomes a row of its own. `houses`: how many live
- * shipments it has. The service reads the Master Jobs with an ETD up to masterJobWindowEnd.
+ * (workingDaysAhead, D6) and not departed: it becomes a row of its own. `houses`: the statuses of
+ * the live shipments it has - a cancelled one sails with nobody and doesn't count. The service
+ * reads the Master Jobs with an ETD up to masterJobWindowEnd.
  */
-export function masterJobRowSignals(master: MasterJobFact, houses: number, today: string, holidays: readonly string[] = []): ExtraSignal[] {
+export function masterJobRowSignals(master: MasterJobFact, houses: readonly { status: string }[], today: string, holidays: readonly string[] = []): ExtraSignal[] {
   const etd = dayOf(master.estimatedDeparture);
-  if (houses > 0 || !etd || dayOf(master.actualDeparture)) return [];
+  if (houses.some((h) => !isCancelledStatus(h.status)) || !etd || dayOf(master.actualDeparture)) return [];
   if (etd < today || workingDaysAhead(today, etd, holidays) > MASTER_JOB_NO_HOUSE_DAYS) return [];
-  return [signal(false, EXTRA_RANK.masterJob, "master_job", "details", `No shipment linked · ETD ${dueWords(etd, today)}`)];
+  const linked = houses.length > 0 ? "Only cancelled shipments linked" : "No shipment linked";
+  return [signal(false, EXTRA_RANK.masterJob, "master_job", "details", `${linked} · ETD ${dueWords(etd, today)}`)];
 }
 
 /**

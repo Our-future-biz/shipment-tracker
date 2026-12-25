@@ -18,6 +18,7 @@ const repo = vi.hoisted(() => ({
   approvedWithDocument: vi.fn(),
   costLinesOf: vi.fn(),
   masterLinesOf: vi.fn(),
+  shareShipmentsOf: vi.fn(),
   byId: vi.fn(),
   events: vi.fn(),
   decide: vi.fn(),
@@ -199,6 +200,7 @@ beforeEach(() => {
   repo.byId.mockResolvedValue(header());
   repo.costLinesOf.mockResolvedValue([costLine()]);
   repo.masterLinesOf.mockResolvedValue([]);
+  repo.shareShipmentsOf.mockResolvedValue(new Map());
   repo.events.mockResolvedValue([]);
   repo.sync.mockResolvedValue({ touched: [], gained: [] });
   repo.list.mockResolvedValue([header()]);
@@ -486,7 +488,7 @@ describe("markPaid", () => {
 
   it("refuses a day after today, before it was booked, or a second payment", async () => {
     await expect(service.markPaid(manager, INV, 3, "2026-11-18")).rejects.toMatchObject({ message: expect.stringMatching(/after today/) });
-    await expect(service.markPaid(manager, INV, 3, "2026-11-02")).rejects.toMatchObject({ message: expect.stringMatching(/before it was booked \(2026-11-03\)/) });
+    await expect(service.markPaid(manager, INV, 3, "2026-11-02")).rejects.toMatchObject({ message: expect.stringMatching(/before it was booked \(03\.11\.2026\)/) });
     repo.byId.mockResolvedValue(header({ status: "approved", paidOn: "2026-11-10" }));
     await expect(service.markPaid(manager, INV, 3, "2026-11-15")).rejects.toMatchObject({ message: expect.stringMatching(/marked paid already/) });
     expect(repo.decide).not.toHaveBeenCalled();
@@ -820,7 +822,7 @@ describe("beforeLineChange", () => {
 
   it("keeps a paid invoice's lines as paid: no change of what it bills, no unticking Received, no delete", async () => {
     repo.byId.mockResolvedValue(header({ status: "approved", paidOn: "2026-11-10" }));
-    await expect(service.beforeLineChange(actor, line(), { realAmount: "1100.00" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/FV-1 is marked paid \(2026-11-10\)/) });
+    await expect(service.beforeLineChange(actor, line(), { realAmount: "1100.00" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/FV-1 is marked paid \(10\.11\.2026\)/) });
     await expect(service.beforeLineChange(actor, line(), { received: false })).rejects.toMatchObject({ code: "failed_precondition" });
     await expect(service.beforeLineChange(actor, line(), "delete")).rejects.toMatchObject({ code: "failed_precondition" });
     await expect(service.beforeLineChange(actor, line(), { invoiceNumber: "FV-2" })).rejects.toMatchObject({ code: "failed_precondition" });
@@ -933,6 +935,19 @@ describe("beforeLineChange", () => {
       repo.byId.mockResolvedValue(header({ status: "approved" }));
       await service.beforeLineChange(actor, masterLine, values);
       expect(lastDecision().event).toMatchObject({ action: "line_changed", payload: { changed: ["line added"] } });
+    });
+
+    it("can't be moved by a corrected supplier onto a paid invoice of that supplier (MJ30-1626)", async () => {
+      const typo = { ...masterLine, id: "m1", supplierInvoiceId: OTHER_INV, vendor: "TEST Redeerei", invoiceNumber: "FV-1", realAmount: "50.00" } as typeof masterLine;
+      const byName = header({ id: OTHER_INV, supplierKey: "n:test redeerei" });
+      const paid = header({ status: "approved", paidOn: "2026-11-10" });
+      repo.byId.mockImplementation(async (_company: string, id: string) => (id === OTHER_INV ? byName : paid));
+      repo.idOf.mockResolvedValue(INV as never);
+      await expect(service.beforeLineChange(actor, typo, { vendor: "TEST Reederei" })).rejects.toMatchObject({ message: expect.stringMatching(/marked paid already \(10\.11\.2026\)/) });
+      // On an invoice linked to its supplier the line stays whatever its text says: nothing joins anything.
+      const linked = header({ id: OTHER_INV, supplierKey: "c:cust-1" });
+      repo.byId.mockImplementation(async (_company: string, id: string) => (id === OTHER_INV ? linked : paid));
+      await service.beforeLineChange(actor, typo, { vendor: "TEST Reederei" });
     });
 
     it("goes by its supplier text when no sibling's invoice is linked", async () => {
@@ -1111,6 +1126,15 @@ describe("payables (the page)", () => {
     vi.mocked(invoiceRepository.firstBilledOn).mockResolvedValue(new Map([[SHIP_B, "2026-11-15"]]));
     const row = (await service.payables(manager)).invoices.find((i) => i.id === H(6))!;
     expect(row).toMatchObject({ jobBilled: false, jobPartlyBilled: true, arrivedAfterBilling: true, jobs: ["MCZ00000001"], claimJobs: [{ shipmentId: SHIP_B, jobNumber: "CZFCL00000030" }] });
+  });
+
+  it("names a billed shipment that left the master job but still carries its share, with no claim to raise on it (MJ30-2093)", async () => {
+    clients.masterJobBasics.mockResolvedValue({ masterJobs: [{ id: "mj1", mczNumber: "MCZ00000001", personInCharge: "", holidayCover: "", shipmentIds: [SHIP_B] }] });
+    repo.masterLinesOf.mockResolvedValue([costLine({ id: "m6", masterJobId: "mj1", supplierInvoiceId: H(6) })]);
+    repo.shareShipmentsOf.mockResolvedValue(new Map([["m6", [SHIP_A, SHIP_B]]]));
+    const { invoices } = await service.payables(manager);
+    expect(invoices.find((i) => i.id === H(6))).toMatchObject({ claimJobs: [{ shipmentId: SHIP_B, jobNumber: "CZFCL00000030" }], shareJobs: ["CZFCL00000023"], jobs: ["MCZ00000001"] });
+    expect(invoices.find((i) => i.id === H(3))!.shareJobs).toEqual([]);
   });
 
   it("counts neither a refused nor a paid invoice's open claim as one that holds a payment (faults 113, 135)", async () => {
@@ -1342,6 +1366,6 @@ describe("attachDocument", () => {
   it("says it was paid meanwhile when the payment came between the read and the write", async () => {
     repo.byId.mockResolvedValueOnce(header({ status: "approved" })).mockResolvedValueOnce(header({ status: "approved", paidOn: "2026-11-17" }));
     repo.setDocument.mockResolvedValue(false);
-    await expect(service.attachDocument(clerk, INV, doc)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/marked paid \(2026-11-17\)/) });
+    await expect(service.attachDocument(clerk, INV, doc)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/marked paid \(17\.11\.2026\)/) });
   });
 });

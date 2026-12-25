@@ -12,6 +12,16 @@ describe("freightTons (as the web's shipmentFreight)", () => {
     expect(freightTons(dims, {})).toEqual({ tons: 0.3, cbm: 4.5, freightTon: 4.5 });
   });
 
+  it("takes what the containers say, else the cargo lines, over the typed totals", () => {
+    const box = { packages: "", packageType: "", type: "", teu: "", grossWeight: "3 000", volume: "15" };
+    const item = { pieces: "", packageType: "", hsCode: "", cargoDescription: "", grossWeight: "1200" };
+    const typed = { totalWeightTons: "2.5", totalVolumeCbm: "5" };
+    expect(freightTons([], typed, [box], [item])).toEqual({ tons: 3, cbm: 15, freightTon: 15 });
+    expect(freightTons([], typed, [], [item])).toEqual({ tons: 1.2, cbm: 5, freightTon: 5 });
+    const dims = [{ pieces: "1", lengthCm: "", widthCm: "", heightCm: "", weightPerPcKg: "100", volumePerPcM3: "1" }];
+    expect(freightTons(dims, typed, [box], [item])).toEqual({ tons: 0.1, cbm: 1, freightTon: 1 });
+  });
+
   it("falls back to the typed totals, W/M being the greater", () => {
     expect(freightTons([], { totalWeightTons: "12.03", totalVolumeCbm: "4" })).toEqual({ tons: 12.03, cbm: 4, freightTon: 12.03 });
     expect(freightTons([], {}).freightTon).toBe(0);

@@ -1,10 +1,10 @@
 "use client";
 
-import { createContext, useContext, useState, useRef } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { EditableLink } from "@/components/EditableLink";
 import { ConfigProvider, Input, Select, DatePicker, Tooltip } from "antd";
-import { CalendarOutlined, ClockCircleOutlined } from "@ant-design/icons";
+import { CalendarOutlined, ClockCircleOutlined, LockOutlined } from "@ant-design/icons";
 import { LockedBox } from "@/components/LockedBox";
 import type { InputRef } from "antd";
 import dayjs from "dayjs";
@@ -17,7 +17,7 @@ import { UserPicker } from "@/components/UserPicker";
 import { CustomerContactPicker } from "@/components/CustomerContactPicker";
 import { ContactHoverCard } from "@/components/ContactHoverCard";
 import { UnlinkedPersonMark } from "@/app/shipments/_components/UnlinkedPersonMark";
-import { businessToday, formatDate } from "@/lib/date";
+import { addDays, businessToday, formatDate } from "@/lib/date";
 import { offeredStatuses } from "@/app/shipments/_components/cancelReason";
 import { statusLabel } from "@/lib/shipmentStatus";
 import { statusHint } from "../../_components/billingRelease";
@@ -28,7 +28,7 @@ import { personShown } from "@/lib/personNames";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { contactLinks, type ContactLinks } from "@/app/shipments/_lib/parties";
 import { DateTimeEditor } from "./DateTimeEditor";
-import { DATE_INPUT_FORMATS, leaveTypedDay, readTypedDay, typedDateNotSaved, yearOutOfReach } from "./typedDate";
+import { AFTER_TOMORROW_ERROR, DATE_INPUT_FORMATS, FUTURE_DAY_ERROR, leaveTypedDay, readTypedDay, typedDateNotSaved, yearOutOfReach } from "./typedDate";
 
 // Dates are stored as ISO "YYYY-MM-DD" (matches the native date input).
 // Still tolerate legacy "MM/DD/YY" values for display prefill.
@@ -72,7 +72,7 @@ export const fillOnly = (style: React.CSSProperties | undefined): React.CSSPrope
  * day keeps the editor open and says how to type it, where the picker alone did nothing and the old
  * date silently stayed. Escape, or leaving without typing, leaves it as it was.
  */
-function DayEditor({ fieldKey, value, className, onCommit, onClose }: { fieldKey: string; value: string; className?: string; onCommit: (next: string) => void; onClose: () => void }) {
+function DayEditor({ fieldKey, label, value, className, onCommit, onClose }: { fieldKey: string; label: string; value: string; className?: string; onCommit: (next: string) => void; onClose: () => void }) {
   const iso = toInputISO(value);
   const initial = iso ? dayjs(iso) : null;
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +86,7 @@ function DayEditor({ fieldKey, value, className, onCommit, onClose }: { fieldKey
   // Tab confirms in the picker and then closes it: one save, not two.
   const finished = useRef(false);
   const boxRef = useRef<HTMLDivElement>(null);
-  const blocked = PAST_DAY_FIELDS.has(fieldKey) ? (day: string) => dayBlocked(fieldKey, day, businessToday()) : undefined;
+  const blocked = (day: string) => dayBlocked(fieldKey, day, businessToday(), iso) && (ACTUAL_DAY_FIELDS.has(fieldKey) ? AFTER_TOMORROW_ERROR : FUTURE_DAY_ERROR);
   const save = (day: string) => {
     if (finished.current) return;
     finished.current = true;
@@ -132,6 +132,10 @@ function DayEditor({ fieldKey, value, className, onCommit, onClose }: { fieldKey
           if ("error" in read) setError(read.error);
           else save(read.day);
         }}
+        // Once the picker has read it: Esc closes the box, not also the window it is in (Show all).
+        onKeyDown={(e) => {
+          if (e.key === "Escape") e.stopPropagation();
+        }}
       >
         <KeepTyped
           unsaved={() => {
@@ -141,13 +145,14 @@ function DayEditor({ fieldKey, value, className, onCommit, onClose }: { fieldKey
           }}
           save={() => {
             const left = typedDay();
-            if ("error" in left) return typedDateNotSaved(COLUMN_MAP.get(fieldKey)?.title ?? "Date", typed.current ?? "", left.error);
+            if ("error" in left) return typedDateNotSaved(label, typed.current ?? "", left.error);
             if ("day" in left) save(left.day);
           }}
         />
         <DatePicker
           size="small"
           autoFocus
+          aria-label={label}
           open={open}
           // Shown as on every screen (DD.MM.YYYY).
           format={DATE_INPUT_FORMATS}
@@ -157,7 +162,7 @@ function DayEditor({ fieldKey, value, className, onCommit, onClose }: { fieldKey
           className="w-full min-w-[150px]"
           defaultValue={initial && initial.isValid() ? initial : undefined}
           // Greyed as typing refuses them: a day the field doesn't allow, and one too many years from today (S1-05).
-          disabledDate={(d) => yearOutOfReach(d.format("YYYY-MM-DD")) || !!blocked?.(d.format("YYYY-MM-DD"))}
+          disabledDate={(d) => yearOutOfReach(d.format("YYYY-MM-DD")) || !!blocked(d.format("YYYY-MM-DD"))}
           // Commit only when a day is picked — browsing months/years keeps the panel open.
           onChange={(d) => save(d ? d.format("YYYY-MM-DD") : "")}
           // A click away or Escape closes the panel: what was typed is saved first (leaveTypedDay).
@@ -222,8 +227,78 @@ const PICKER_CLASS = "w-full min-w-[200px] max-md:min-w-0";
 const STATUS_POPUP_WIDTH = 360;
 const PAST_DAY_FIELDS = new Set(["originalsReceivedDate", "telexReleaseReceivedDate", "deliveryOrderDate"]);
 
-/** Whether a day (YYYY-MM-DD) can't be picked in this field: one after `today` (Prague) in a B/L date. */
-export const dayBlocked = (fieldKey: string, day: string, today: string): boolean => PAST_DAY_FIELDS.has(fieldKey) && day > today;
+/** The actual days: tomorrow at the latest, as the server takes them (owner's decision, 24 Dec 2026). */
+const ACTUAL_DAY_FIELDS = new Set(["actualDeparture", "actualArrival"]);
+
+/**
+ * Whether a day (YYYY-MM-DD) can't be picked in this field: one after `today` (Prague) in a B/L date, one after
+ * tomorrow in an actual departure or arrival. `stored`: the day it already holds, which may be saved back.
+ */
+export const dayBlocked = (fieldKey: string, day: string, today: string, stored = ""): boolean =>
+  (PAST_DAY_FIELDS.has(fieldKey) && day > today) || (ACTUAL_DAY_FIELDS.has(fieldKey) && day > addDays(today, 1) && day !== stored);
+
+/** A cell opened from the keyboard: what it needs to be reached and read, and to get the focus back after the edit. */
+interface CellKeys {
+  onOpen: () => void;
+  /** Read out: the field and its value. */
+  label: string;
+  /** Off where the value has a link of its own (EditableLink: F2), or can't be edited. */
+  enabled: boolean;
+}
+
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
+/** A field (or the link in it) reached by Shift+Tab stops below the page's sticky header, not under it. */
+const BELOW_HEADER = "scroll-mt-24 [&_a]:scroll-mt-24";
+
+/** The field itself, or the link it holds, which F2 edits. */
+const focusCell = (el: HTMLElement) => (el.tabIndex >= 0 ? el : el.querySelector<HTMLElement>("a[href]"))?.focus({ preventScroll: true });
+
+/**
+ * Tab reaches a field that opens with a double click, and Enter, Space or F2 opens it. `leaving` is called as its
+ * editor closes: with the focus still in it (Enter, Esc, a value picked) the field takes it back, and Tab goes on from there.
+ */
+export function useCellKeys({ onOpen, label, enabled }: CellKeys) {
+  const row = useRef<HTMLElement | null>(null);
+  const cell = useRef<HTMLElement | null>(null);
+  const takeFocus = useRef(false);
+  // The field has the focus it took back, until the user moves on.
+  const holdsFocus = useRef(false);
+  const ref = useCallback((el: HTMLElement | null) => {
+    cell.current = el;
+    if (!el) return;
+    row.current = el.parentElement;
+    if (!takeFocus.current) return;
+    takeFocus.current = false;
+    focusCell(el);
+    holdsFocus.current = true;
+  }, []);
+  // The value just saved shows a moment later, and may put a link in the place of the text (or the text in the place
+  // of a link): what had the focus is gone then.
+  useLayoutEffect(() => {
+    if (holdsFocus.current && cell.current && [document.body, cell.current].includes(document.activeElement as HTMLElement)) focusCell(cell.current);
+  }, [enabled, label]);
+  const leaving = () => {
+    takeFocus.current = !!row.current?.contains(document.activeElement);
+  };
+  const onBlur = () => {
+    holdsFocus.current = false;
+  };
+  const cellProps = enabled
+    ? {
+        ref,
+        onBlur,
+        tabIndex: 0,
+        role: "button",
+        "aria-label": label,
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.target !== e.currentTarget || e.repeat || !["Enter", " ", "F2"].includes(e.key)) return;
+          e.preventDefault();
+          onOpen();
+        },
+      }
+    : { ref, onBlur };
+  return { cellProps, leaving, focusClass: `${BELOW_HEADER} ${enabled ? FOCUS_RING : ""}` };
+}
 const AIRPORT_FIELDS = new Set(["pol", "pod"]);
 const TERMINAL_FIELDS = new Set(["origin", "destination"]);
 
@@ -296,6 +371,14 @@ interface EditableCellProps {
   contactId?: string | null;
   /** The subject of an email to the stored contact; defaults to ShipmentEmailSubjectContext. */
   emailSubject?: string;
+  /** The field's name beside the cell, for a screen reader; the column's title otherwise. */
+  label?: string;
+  /** Why this field is closed to the user: it can't be opened, and says so. */
+  lockedReason?: string;
+  /** A dropdown that can be emptied here, besides those that can everywhere (CLEARABLE_DROPDOWNS). */
+  clearable?: boolean;
+  /** Typing in a dropdown finds its options, and Enter takes the one found. */
+  searchable?: boolean;
 }
 
 // A person cell (Handled By, Holiday Cover, Approved By…) shows the user's name, the stored e-mail on hover
@@ -313,6 +396,7 @@ export function EditableCell(props: EditableCellProps) {
   const editable = useContext(ShipmentDetailsEditableContext);
   const approvedByLocked = useContext(ApprovedByLockedContext);
   const creditCheckLocked = useContext(CreditCheckLockedContext);
+  if (props.lockedReason) return <EditableCellBody {...props} locked />;
   if ((props.fieldKey === "approvedBy" && approvedByLocked) || (props.fieldKey === "creditCheck" && creditCheckLocked)) return <EditableCellBody {...props} locked />;
   if (editable) return <EditableCellBody {...props} />;
   if (!DEPARTMENT_FIELDS.has(props.fieldKey)) return <EditableCellBody {...props} locked />;
@@ -339,6 +423,10 @@ function EditableCellBody({
   customerId: customerIdProp,
   contactId: contactIdProp,
   emailSubject: emailSubjectProp,
+  label: labelProp,
+  lockedReason,
+  clearable = false,
+  searchable = false,
   locked = false,
 }: EditableCellProps & { locked?: boolean }) {
   const [editing, setEditing] = useState(false);
@@ -403,6 +491,25 @@ function EditableCellBody({
     setEditing(true);
   };
 
+  const hasValue = original.length > 0;
+  // Dates are stored as ISO but shown in the unified DD.MM.YYYY display format (a kept time after it).
+  const shown = hasValue
+    ? isDate
+      ? col?.timeField ? shownDate(original) : formatDate(original)
+      : fieldKey === "status" ? statusLabel(original) : fieldKey === "loadType" ? loadTypeLabel(original, freightMode) : original
+    : placeholder;
+  const label = labelProp ?? col?.title ?? fieldKey;
+  // In the detail cards (dateTimeBoxes) Tab goes through the fields; a grid keeps its thousands of cells out of it.
+  const { cellProps, leaving, focusClass } = useCellKeys({
+    onOpen: startEditing,
+    label: `${label}: ${hasValue ? shown : "empty"}`,
+    enabled: dateTimeBoxes && !locked && !(isContact && hasValue && !!customerId),
+  });
+  const stopEditing = () => {
+    leaving();
+    setEditing(false);
+  };
+
   const commit = (typed: string) => {
     // An MRN in another form is not sent: the field stays open and says what is wrong (Esc leaves it as it was).
     const saw = openedOn.current;
@@ -412,20 +519,27 @@ function EditableCellBody({
     }
     const next = fieldKey === "mrn" && typed !== saw ? cleanMrn(typed) : typed;
     textOpen.current = false;
-    setEditing(false);
+    stopEditing();
     if (next !== saw) onCommit(fieldKey, next, undefined, saw);
   };
 
   // A contact is the person picked: the same name of another contact is a change too.
   const commitContact = (name: string, pickedId: string | null) => {
-    setEditing(false);
-    if (name !== original || pickedId !== contactId) onCommit(fieldKey, name, contactLinks(fieldKey, pickedId));
+    stopEditing();
+    if (name !== original || pickedId !== contactId) onCommit(fieldKey, name, contactLinks(fieldKey, pickedId), openedOn.current);
   };
 
   const cancel = () => {
     cancelledRef.current = true;
     textOpen.current = false;
-    setEditing(false);
+    stopEditing();
+  };
+  // Esc leaves the open field as it was: caught before an open list swallows it, and kept from the window the field
+  // is in (Show all, the field picker), which it closed with everything typed (MJ30-0737).
+  const cancelOnEsc = (e: React.KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.stopPropagation();
+    cancel();
   };
 
   const keepText = (
@@ -440,13 +554,6 @@ function EditableCellBody({
   );
 
   if (!editing) {
-    const hasValue = original.length > 0;
-    // Dates are stored as ISO but shown in the unified DD.MM.YYYY display format (a kept time after it).
-    const shown = hasValue
-      ? isDate
-        ? col?.timeField ? shownDate(original) : formatDate(original)
-        : fieldKey === "status" ? statusLabel(original) : fieldKey === "loadType" ? loadTypeLabel(original, freightMode) : original
-      : placeholder;
     const textClass = hasValue ? displayClassName : (emptyClassName ?? displayClassName);
     const textStyle = hasValue ? displayStyle : fillOnly(displayStyle);
     // A blank value's fill takes the whole field: behind the "—" alone it was a sliver nobody saw.
@@ -454,9 +561,10 @@ function EditableCellBody({
     return (
       <span
         // Locked, it reads as a plain value: no pointer, no hover and no hint to edit it.
-        className={`${className ?? ""} ${locked ? "" : "cursor-pointer hover:bg-slate-100"} rounded px-1 -mx-1 transition-colors ${multiline ? "block" : "flex items-center"}`}
-        title={hasValue || locked ? undefined : "Double-click to edit"}
+        className={`${className ?? ""} ${locked ? "" : "cursor-pointer hover:bg-slate-100"} ${focusClass} rounded px-1 -mx-1 transition-colors ${multiline ? "block" : "flex items-center"}`}
+        title={lockedReason ?? (hasValue || locked ? undefined : "Double-click to edit")}
         onDoubleClick={locked ? undefined : startEditing}
+        {...cellProps}
       >
         {multiline ? (
           // Address blocks keep their lines.
@@ -491,44 +599,44 @@ function EditableCellBody({
           ) : isDate && col?.timeField && dateTimeBoxes ? (
             // A date with a time keeps its two boxes, locked, when it isn't being edited (the detail
             // cards; a grid row keeps one text).
-            <DateTimeBoxes value={original} style={textStyle} title={locked ? undefined : "Double-click to edit"} />
+            <DateTimeBoxes value={original} style={textStyle} title={locked ? lockedReason : "Double-click to edit"} />
           ) : isUser && hasValue ? (
-            <PersonText value={original} className={textClass} style={textStyle} hint={locked ? "" : "Double-click to edit"} />
+            <PersonText value={original} className={textClass} style={textStyle} hint={locked ? (lockedReason ?? "") : "Double-click to edit"} />
           ) : (
-            <FadeText className={lineClass} style={textStyle} title={locked ? undefined : "Double-click to edit"}>
+            <FadeText className={lineClass} style={textStyle} title={locked ? lockedReason : "Double-click to edit"}>
               {shown}
             </FadeText>
           )
         )}
         {geoKind && <GeoFlag kind={geoKind} value={original} />}
         {isUser && hasValue && <UnlinkedPersonMark value={original} hint={locked ? "only the user in Handled By or Holiday Cover, or a manager, can pick one" : "double-click to pick one"} />}
+        {lockedReason && (
+          <Tooltip title={lockedReason}>
+            <LockOutlined className="ml-1.5 shrink-0 text-[11px] text-slate-400" aria-label={`Locked: ${lockedReason}`} />
+          </Tooltip>
+        )}
       </span>
     );
   }
 
   if (isUser) {
     // The picker gets who (an approval stamp's date is not theirs to edit); the same user picked
-    // again changes nothing. Escape is caught before the open list swallows it.
+    // again changes nothing.
     const { person } = splitPersonStamp(original);
     return (
-      <div
-        className={className}
-        onKeyDownCapture={(e) => {
-          if (e.key === "Escape") cancel();
-        }}
-      >
+      <div className={className} onKeyDownCapture={cancelOnEsc}>
         <UserPicker
           size="small"
           autoFocus
           defaultOpen
           className={PICKER_CLASS}
           popupMatchSelectWidth={false}
-          aria-label={col?.title}
+          aria-label={label}
           value={person}
           onChange={(email) => {
-            setEditing(false);
+            stopEditing();
             const next = personChange(original, email);
-            if (next !== null) onCommit(fieldKey, next);
+            if (next !== null) onCommit(fieldKey, next, undefined, openedOn.current);
           }}
           onBlur={() => setEditing(false)}
         />
@@ -538,19 +646,15 @@ function EditableCellBody({
 
   if (isContact) {
     return (
-      <div
-        className={className}
-        onKeyDownCapture={(e) => {
-          if (e.key === "Escape") cancel();
-        }}
-      >
+      // The Add contact dialog closes by its own Esc.
+      <div className={className} onKeyDownCapture={addingContact ? undefined : cancelOnEsc}>
         <CustomerContactPicker
           size="small"
           autoFocus
           defaultOpen
           className={PICKER_CLASS}
           popupMatchSelectWidth={false}
-          aria-label={col?.title}
+          aria-label={label}
           customerId={customerId}
           value={original}
           contactId={contactId}
@@ -569,8 +673,9 @@ function EditableCellBody({
 
   if (geoKind) {
     return (
-      <div className={className}>
+      <div className={className} onKeyDownCapture={cancelOnEsc}>
         <GeoSelect
+          aria-label={label}
           kind={geoKind}
           airports={airports}
           terminals={terminals}
@@ -589,20 +694,23 @@ function EditableCellBody({
   }
 
   if (isDate && col?.timeField) {
-    return <DateTimeEditor className={className} label={col.title} value={original} onCommit={commit} onCancel={cancel} />;
+    return <DateTimeEditor className={className} label={label} value={original} onCommit={commit} onCancel={cancel} />;
   }
 
   if (isDate) {
-    return <DayEditor fieldKey={fieldKey} value={original} className={className} onCommit={commit} onClose={() => setEditing(false)} />;
+    return <DayEditor fieldKey={fieldKey} label={label} value={original} className={className} onCommit={commit} onClose={stopEditing} />;
   }
 
   if (isDropdown) {
     return (
-      <div className={className}>
+      <div className={className} onKeyDownCapture={cancelOnEsc}>
         <Select
           size="small"
           autoFocus
           defaultOpen
+          aria-label={label}
+          showSearch={searchable}
+          optionFilterProp="label"
           className="w-full min-w-[140px]"
           // A status list wider than its 250 px column, so the longest statuses read in full (mock council S9-1).
           popupMatchSelectWidth={fieldKey === "status" ? STATUS_POPUP_WIDTH : true}
@@ -626,7 +734,7 @@ function EditableCellBody({
               : undefined
           }
           // A Service Name, typed before it was a list, can still be emptied: cleared, it saves "" (review of system-23).
-          allowClear={CLEARABLE_DROPDOWNS.has(fieldKey)}
+          allowClear={clearable || CLEARABLE_DROPDOWNS.has(fieldKey)}
           onChange={(v?: string) => commit(v ?? "")}
           onBlur={() => setEditing(false)}
         />
@@ -640,6 +748,7 @@ function EditableCellBody({
         {keepText}
         <Input.TextArea
           autoFocus
+          aria-label={label}
           autoSize={{ minRows: 2, maxRows: 6 }}
           maxLength={col?.maxLength}
           defaultValue={original}
@@ -648,9 +757,7 @@ function EditableCellBody({
             if (cancelledRef.current) return;
             commit(draft);
           }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") cancel();
-          }}
+          onKeyDown={cancelOnEsc}
         />
       </div>
     );
@@ -663,6 +770,7 @@ function EditableCellBody({
         ref={inputRef}
         size="small"
         autoFocus
+        aria-label={label}
         inputMode={digitsOnly ? "numeric" : undefined}
         maxLength={col?.maxLength}
         value={digitsOnly ? draft : undefined}
@@ -678,9 +786,7 @@ function EditableCellBody({
           if (cancelledRef.current) return;
           commit(draft);
         }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") cancel();
-        }}
+        onKeyDown={cancelOnEsc}
       />
       {problem && <div role="alert" className="mt-1 text-[11px] leading-snug text-red-600 whitespace-normal">{problem}</div>}
     </div>

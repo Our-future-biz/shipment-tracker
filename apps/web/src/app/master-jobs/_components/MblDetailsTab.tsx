@@ -1,11 +1,15 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Tooltip } from "antd";
 import { useMessages } from "@/lib/toast";
-import { apiErrorMessage } from "@/lib/api";
+import { ConfirmModal } from "@/components/ConfirmModal";
+import { isAirFreight } from "@/lib/chargeBasis";
+import { changedMeanwhile } from "@/lib/changedMeanwhile";
+import { isPlainClick, replaceQuery } from "@/lib/urlParams";
 import {
   CalendarOutlined,
   ContainerOutlined,
@@ -17,22 +21,22 @@ import {
   ProfileOutlined,
 } from "@ant-design/icons";
 import { CustomerLinkField } from "@/app/shipments/[jobNumber]/_components/CustomerLinkField";
-import { FreightModeContext, ShipmentDetailsEditableContext } from "@/app/shipments/[jobNumber]/_components/EditableCell";
+import { FreightModeContext } from "@/app/shipments/[jobNumber]/_components/EditableCell";
 import {
   COLUMN_MAP,
-  dateTimeUpdate,
   getCellConditionalStyle,
   getComputedValue,
   getRowConditionalStyle,
   joinDateTime,
 } from "@/lib/columnConfig";
-import { loadTypeLabel } from "@/lib/enums";
+import { isCancelled, loadTypeLabel } from "@/lib/enums";
+import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, originalsInHand, partySave, undone, type FieldSave, type PartySaw } from "../_lib/fieldSave";
 import { masterJobModeOf } from "../_lib/masterJobWords";
 import { LABEL, WRAP_NARROW } from "@/app/shipments/[jobNumber]/_components/detailStyles";
-import { EMPTY, LINK, REF } from "@/styles/ui";
+import { EMPTY, HINT, LINK, REF } from "@/styles/ui";
 import { useMasterJob, type MasterJobItem, type MasterJobUpdate } from "@/hooks/useMasterJobs";
 import type { interfaces } from "@/lib/api/client";
-import { FieldRow, IncotermRow, Label, MasterJobFieldCard, ROW, ReadOnlyRow, type StyleFor } from "./MasterJobFields";
+import { FieldRow, IncotermRow, Label, MasterJobFieldCard, ROW, ReadOnlyRow, SyncedLockContext, type MasterJobCommit, type StyleFor } from "./MasterJobFields";
 import { ProgressStages } from "@/app/shipments/[jobNumber]/_components/ShipmentSummary";
 import { carrierCardTitle, fieldsForMode, masterBolWord, modeLabel, progressStagesFor } from "@/app/shipments/[jobNumber]/freightModeFields";
 import { getStageFromFacts } from "@/app/shipments/[jobNumber]/_components/taskDefinitions";
@@ -60,14 +64,24 @@ function LockedLoadType({ value }: { value: string }) {
 
 // Container Number as a link, as on Shipment Details: a click opens the master job's Container
 // Details tab, where each container is listed with its seal, type and shipments.
-function ContainerNumberLinkRow({ value, href }: { value: string; href: string }) {
+function ContainerNumberLinkRow({ value, pathname, params }: { value: string; pathname: string; params: URLSearchParams }) {
   return (
     <div className={ROW}>
       <span className={LABEL}>Container Number</span>
       {value ? (
         <div className={`flex-1 min-w-0 truncate ${WRAP_NARROW}`}>
-          {/* A tab switch, as the tab strip does it: no new history entry. */}
-          <Link href={href} replace title="Open Container Details" className={`${LINK} ${REF} font-medium`}>
+          {/* A tab switch, as the tab strip does it: no new history entry and nothing asked of the server. */}
+          <Link
+            href={`${pathname}?${params.toString()}`}
+            replace
+            title="Open Container Details"
+            className={`${LINK} ${REF} font-medium`}
+            onClick={(e) => {
+              if (!isPlainClick(e)) return;
+              e.preventDefault();
+              replaceQuery(pathname, params);
+            }}
+          >
             {value}
           </Link>
         </div>
@@ -118,6 +132,18 @@ export const MJ_ANCHORS = {
   dates: "mj-key-dates",
 } as const;
 
+/** Rows whose name here differs from the Shipments column's, for a message about them. */
+const FIELD_LABELS: Record<string, string> = {
+  estimatedDeparture: "ETD Estimated",
+  actualDeparture: "ATD Actual",
+  estimatedArrival: "ETA Estimated",
+  actualArrival: "ATA Actual",
+  closingDate: "Closing Date (Cargo Closing)",
+  masterBolNumber: "Master BoL Number",
+  masterBolType: "Master BoL Type",
+  totalWeightKg: "Total Weight In KG",
+};
+
 /** The rows a date in the summary jumps to, by their names in Key Dates. */
 export const MJ_DATE_ROWS: Record<string, string> = {
   [MJ_ANCHORS.etd]: "ETD Estimated",
@@ -130,53 +156,95 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
   const qc = useQueryClient();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  // The same read as the page's (one cache), for the container numbers.
-  const { containers } = useMasterJob(mj.id);
+  // The same read as the page's (one cache), for the container numbers and what the shipments say of the MBL.
+  const { containers, shipments } = useMasterJob(mj.id);
   const data = rowData(mj);
+  // An OBL reads red until it is in hand, which only the shipments can say (MJ30-0661).
+  data.originalsReceivedDate = originalsInHand(shipments.map((s) => ({ ...s, cancelled: isCancelled(s.status) })));
   const styleFor = makeStyleFor(data);
+
+  // A Load Type picked, before it locks; a Master B/L another master job has, before it is on both.
+  const [lockingLoadType, setLockingLoadType] = useState<{ value: string; saw?: string } | null>(null);
+  const [duplicate, setDuplicate] = useState<{ fieldKey: string; change: FieldSave; mczNumber: string } | null>(null);
+  /** The last save of each field: an answer to an older one asks nothing any more. */
+  const lastSaved = useRef(new Map<string, FieldSave>());
+  /** The saves not answered yet, the oldest first, each with the master job as it showed before it. */
+  const onTheirWay = useRef<{ before: MasterJobItem; data: Partial<MasterJobItem> }[]>([]);
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+    };
+  }, []);
 
   // The master job as useMasterJob keeps it (hooks/useMasterJobs.ts), which the page shows.
   const cacheKey = ["master-jobs", "one", mj.id];
-  const save = async (patch: MasterJobUpdate) => {
+  const show = (values: (now: MasterJobItem) => Partial<MasterJobItem>) =>
+    qc.setQueryData<interfaces.MasterJobDetail>(cacheKey, (old) => old && { ...old, masterJob: { ...old.masterJob, ...values(old.masterJob) } });
+  const save = async (fieldKey: string, change: FieldSave, confirmDuplicateMasterBol = false) => {
     // The new value shows at once, as on a shipment, while the save (which also writes every house) runs.
     await qc.cancelQueries({ queryKey: cacheKey });
-    const before = qc.getQueryData<interfaces.MasterJobDetail>(cacheKey)?.masterJob;
-    qc.setQueryData<interfaces.MasterJobDetail>(cacheKey, (old) => old && { ...old, masterJob: { ...old.masterJob, ...patch } });
+    const sent = { before: qc.getQueryData<interfaces.MasterJobDetail>(cacheKey)?.masterJob ?? mj, data: change.data };
+    onTheirWay.current.push(sent);
+    show(() => change.data);
+    // Typed again: what is asked about the value before is answered by it.
+    lastSaved.current.set(fieldKey, change);
+    setDuplicate((asked) => (asked?.fieldKey === fieldKey ? null : asked));
+    const request: MasterJobUpdate = {
+      ...(change.data as MasterJobUpdate),
+      ...(change.expected ? { expected: change.expected } : {}),
+      ...(confirmDuplicateMasterBol ? { confirmDuplicateMasterBol } : {}),
+    };
     try {
-      await onSave(patch);
+      await onSave(request);
+      const warning = dayWarning(sent.before, fieldKey, change.typed);
+      if (warning) message.warning(warning);
     } catch (e) {
-      // Only what this save changed goes back (another save may be on its way), then it is read again.
-      if (before) {
-        const undo = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof MasterJobItem]])) as Partial<MasterJobItem>;
-        qc.setQueryData<interfaces.MasterJobDetail>(cacheKey, (old) => old && { ...old, masterJob: { ...old.masterJob, ...undo } });
+      // Only what this save changed goes back, and a colleague's value shows at once; useUpdateMasterJob reads it again.
+      show((now) => ({ ...undone(now, sent.before, sent.data), ...colleaguesValues(changedMeanwhile(e)) }));
+      // One typed over it goes back to what was there before both, should it fail too.
+      for (const later of onTheirWay.current.slice(onTheirWay.current.indexOf(sent) + 1)) {
+        later.before = { ...later.before, ...undone(later.before, sent.before, sent.data) };
       }
-      qc.invalidateQueries({ queryKey: cacheKey });
-      // The server's word: e.g. a save that would change a house the user may not change (lib/shipmentEditRule).
-      message.error(`Saving the master job failed: ${apiErrorMessage(e)}`);
+      const other = duplicateMasterBol(e);
+      if (other && onPage.current) {
+        // Held to what the server had when it asked (lib/heldSaves).
+        if (lastSaved.current.get(fieldKey) === change) setDuplicate({ fieldKey, change: { ...change, expected: request.expected }, mczNumber: other.mczNumber });
+      }
+      // The server's word otherwise: e.g. a save that would change a house the user may not change (lib/shipmentEditRule).
+      else message.error(notSaved(e, change, sent.before, fieldKey));
+    } finally {
+      onTheirWay.current = onTheirWay.current.filter((s) => s !== sent);
     }
   };
+  // The freight mode it goes by - its own, else its shipments' one while it has none - for its stages, its rows and
+  // every cell alike (Shipments review): a master job of air houses with no Freight Mode is air throughout.
+  const mode = masterJobModeOf(mj);
+  // Its rows in the words of its freight mode, as a shipment's (mock council S4-4): an air master job names its
+  // MAWB, flight and airports, and leaves out the empty sea-only rows (voyage, container, VGM / SI closings).
+  const named = (key: string, sea: string) => modeLabel(key, sea, mode);
+  const labelOf = (fieldKey: string) => named(fieldKey, FIELD_LABELS[fieldKey] ?? COLUMN_MAP.get(fieldKey)?.title ?? fieldKey);
   // A closing / deadline comes as "YYYY-MM-DD HH:MM" and is saved as its date and its time.
-  const handleCommit = (fieldKey: string, v: string) => {
-    const col = COLUMN_MAP.get(fieldKey);
-    save((col ? dateTimeUpdate(col, v) : { [fieldKey]: v }) as MasterJobUpdate);
-  };
+  const handleCommit: MasterJobCommit = (fieldKey, v, _links, saw) => void save(fieldKey, fieldSave(mj, fieldKey, v, saw, labelOf(fieldKey)));
 
   // The MBL's total weight is typed in kg and kept in tons; text that is no weight is refused.
-  const commitWeightKg = (_fieldKey: string, typed: string) => {
+  const commitWeightKg: MasterJobCommit = (fieldKey, typed, _links, saw) => {
     const tons = tonsFromKg(typed);
     if (tons === null) {
       message.warning(`"${typed}" is not a weight in kg`);
       return;
     }
-    if (tons !== mj.totalWeightTons) save({ totalWeightTons: tons });
+    if (tons !== mj.totalWeightTons) handleCommit(fieldKey, typed, undefined, saw);
   };
+  const commitParty = (field: "shipper" | "consignee", label: string) => (name: string, customerId: string | null, saw: PartySaw) =>
+    void save(field, partySave(field, { name, customerId }, saw, label));
 
   // The containers' numbers, as a shipment shows its own; the link opens their tab, the rest of the
   // address kept.
   const containerNumbers = containers.map((c) => c.containerNumber.trim()).filter(Boolean).join(", ");
   const containersParams = new URLSearchParams(searchParams.toString());
   containersParams.set("tab", "containers");
-  const containersHref = `${pathname}?${containersParams.toString()}`;
 
   // Laid out like the Shipment Details tab's main column: the overview (with the parties) and the
   // Key Dates in two columns, then Carrier & Bill of Lading beside References & Routing and
@@ -185,14 +253,9 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
   // status or delivery (those are its shipments'), so its own dates move it, by the shipment's
   // rule: departed = In transit, arrived = past Arrive at Port of Discharge.
   const stage = getStageFromFacts({ tradeDirection: mj.tradeDirection, actualDeparture: mj.actualDeparture, actualArrival: mj.actualArrival });
-  // The freight mode it goes by - its own, else its shipments' one while it has none - for its stages, its rows and
-  // every cell alike (Shipments review): a master job of air houses with no Freight Mode is air throughout.
-  const mode = masterJobModeOf(mj);
-  // The stages by its freight mode, as a shipment's bar: an air master job arrives at its airport (user council T9).
-  const stages = progressStagesFor(mode);
-  // Its rows in the words of its freight mode, as a shipment's (mock council S4-4): an air master job names its
-  // MAWB, flight and airports, and leaves out the empty sea-only rows (voyage, container, VGM / SI closings).
-  const named = (key: string, sea: string) => modeLabel(key, sea, mode);
+  // The stages by its freight mode, as a shipment's bar: an air master job arrives at its airport (user council T9), and
+  // a domestic truck goes through no customs, as its shipments (MJ30-0499).
+  const stages = progressStagesFor({ freightMode: mode, tradeDirection: mj.tradeDirection });
   const rowValue = (key: string): string | null | undefined =>
     key === "containerNumber" ? containerNumbers : (mj as unknown as Record<string, string | null | undefined>)[key];
   const byMode = <F extends { key: string; label: string }>(columns: F[][]): F[][] => columns.map((column) => fieldsForMode(column, mode, rowValue));
@@ -215,31 +278,37 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
 
   // Its people are changed only by them or a manager (anyone while neither is named), as a
   // shipment's people; the server refuses the same (masterJob.service).
-  const peopleEditable = canChangeShipmentDetails(user, mj);
-  const peopleRow = (row: React.ReactNode) => <ShipmentDetailsEditableContext.Provider value={peopleEditable}>{row}</ShipmentDetailsEditableContext.Provider>;
+  const peopleLock = canChangeShipmentDetails(user, mj) ? undefined : "Only the user in Handled By or Holiday Cover of this master job, or a manager, can change this";
+  // A field copied to the shipments would change them all: the server refuses it over one the user may not change.
+  const notTheirs = shipments.filter((s) => !canChangeShipmentDetails(user, s)).map((s) => s.jobNumber);
+  const syncedLock = notTheirs.length > 0 ? `Copied to every linked shipment, and only the user in Handled By or Holiday Cover, or a manager, can change ${notTheirs.join(", ")}` : "";
+  const loadTypeName = lockingLoadType ? loadTypeLabel(lockingLoadType.value, mode) : "";
 
   return (
-    // The freight mode reaches every cell, as on a shipment: by air Port of Loading and Port of Discharge also offer
-    // airports, by sea Destination ocean terminals, and by air a Full Load reads Single Shipment.
+    <SyncedLockContext.Provider value={syncedLock}>
+    {/* The freight mode reaches every cell, as on a shipment: by air Port of Loading and Port of Discharge also offer
+        airports, by sea Destination ocean terminals, and by air a Full Load reads Single Shipment. */}
     <FreightModeContext.Provider value={mode || undefined}>
     <div className="@container flex flex-col gap-4 min-w-0">
       {/* The master job's progress, above its cards as on Shipment Details */}
       <ProgressStages activeIndex={stage} factOf={stageFacts} stages={stages} ariaLabel="Master job progress" />
+      {/* A mouse shows it over each field; a finger has nothing to hover with. */}
+      <p className={`${HINT} hidden pointer-coarse:block`}>Double-tap a field to change it.</p>
       <MasterJobFieldCard
         cardId="masterJob.overview"
         icon={<ProfileOutlined />}
         title="Master Job Overview"
         columns={byMode([
           [
-            { key: "tradeDirection", label: "Trade Direction", row: <FieldRow label="Trade Direction" fieldKey="tradeDirection" value={mj.tradeDirection} onCommit={handleCommit} styleFor={styleFor} /> },
-            { key: "freightMode", label: "Freight Mode", row: <FieldRow label="Freight Mode" fieldKey="freightMode" value={mj.freightMode} onCommit={handleCommit} styleFor={styleFor} /> },
+            { key: "tradeDirection", label: "Trade Direction", row: <FieldRow label="Trade Direction" fieldKey="tradeDirection" value={mj.tradeDirection} onCommit={handleCommit} styleFor={styleFor} clearable /> },
+            { key: "freightMode", label: "Freight Mode", row: <FieldRow label="Freight Mode" fieldKey="freightMode" value={mj.freightMode} onCommit={handleCommit} styleFor={styleFor} clearable /> },
             {
               key: "loadType",
               label: "Load Type",
               row: mj.loadType ? (
                 <LockedLoadType value={loadTypeLabel(mj.loadType, mode)} />
               ) : (
-                <FieldRow label="Load Type" fieldKey="loadType" value={mj.loadType} onCommit={handleCommit} styleFor={styleFor} synced />
+                <FieldRow label="Load Type" fieldKey="loadType" value={mj.loadType} onCommit={(_key, value, _links, saw) => value && setLockingLoadType({ value, saw })} styleFor={styleFor} synced searchable />
               ),
             },
             { key: "incotermOrigin", label: "Incoterms Origin", row: <IncotermRow label="Incoterms Origin" fieldKey="incotermOrigin" value={mj.incotermOrigin} onCommit={handleCommit} /> },
@@ -256,12 +325,12 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
             {
               key: "shipper",
               label: "Shipper",
-              row: <CustomerLinkField label="Shipper" name={mj.shipper} customerId={mj.shipperId} onChange={(name, id) => save({ shipper: name, shipperId: id })} />,
+              row: <CustomerLinkField label="Shipper" name={mj.shipper} customerId={mj.shipperId} onChange={commitParty("shipper", "Shipper")} />,
             },
             {
               key: "consignee",
               label: "Consignee",
-              row: <CustomerLinkField label="Consignee" name={mj.consignee} customerId={mj.consigneeId} onChange={(name, id) => save({ consignee: name, consigneeId: id })} />,
+              row: <CustomerLinkField label="Consignee" name={mj.consignee} customerId={mj.consigneeId} onChange={commitParty("consignee", "Consignee")} />,
             },
             { key: "supplierPic", label: "Supplier's Contact", row: <FieldRow label="Supplier's Contact" fieldKey="supplierPic" value={mj.supplierPic} onCommit={handleCommit} styleFor={styleFor} synced /> },
           ],
@@ -309,9 +378,12 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
             [
               { key: "vessel", label: "Vessel", row: <FieldRow label={named("vessel", "Vessel")} fieldKey="vessel" value={mj.vessel} onCommit={handleCommit} styleFor={styleFor} synced /> },
               { key: "voyage", label: "Voyage", row: <FieldRow label="Voyage" fieldKey="voyage" value={mj.voyage} onCommit={handleCommit} styleFor={styleFor} synced /> },
-              { key: "containerNumber", label: "Container Number", row: <ContainerNumberLinkRow value={containerNumbers} href={containersHref} /> },
+              { key: "containerNumber", label: "Container Number", row: <ContainerNumberLinkRow value={containerNumbers} pathname={pathname} params={containersParams} /> },
               { key: "masterBolNumber", label: "Master BoL Number", row: <FieldRow label={named("masterBolNumber", "Master BoL Number")} fieldKey="masterBolNumber" value={mj.masterBolNumber} onCommit={handleCommit} styleFor={styleFor} synced /> },
-              { key: "masterBolType", label: "Master BoL Type", row: <FieldRow label={named("masterBolType", "Master BoL Type")} fieldKey="masterBolType" value={mj.masterBolType} onCommit={handleCommit} styleFor={styleFor} synced /> },
+              // The types are a sea bill's (OBL, SWB, Telex): an air waybill has none, so by air only one kept from before shows, to be taken out.
+              ...(isAirFreight(mode) && !mj.masterBolType
+                ? []
+                : [{ key: "masterBolType", label: "Master BoL Type", row: <FieldRow label={named("masterBolType", "Master BoL Type")} fieldKey="masterBolType" value={mj.masterBolType} onCommit={handleCommit} styleFor={styleFor} synced clearable /> }]),
             ],
           ])}
         />
@@ -363,8 +435,8 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
         title="Basic Information"
         columns={[
           [
-            { key: "personInCharge", label: "Handled By", row: peopleRow(<FieldRow label="Handled By" fieldKey="personInCharge" value={mj.personInCharge} onCommit={handleCommit} />) },
-            { key: "holidayCover", label: "Holiday Cover", row: peopleRow(<FieldRow label="Holiday Cover" fieldKey="holidayCover" value={mj.holidayCover} onCommit={handleCommit} />) },
+            { key: "personInCharge", label: "Handled By", row: <FieldRow label="Handled By" fieldKey="personInCharge" value={mj.personInCharge} onCommit={handleCommit} lockedReason={peopleLock} /> },
+            { key: "holidayCover", label: "Holiday Cover", row: <FieldRow label="Holiday Cover" fieldKey="holidayCover" value={mj.holidayCover} onCommit={handleCommit} lockedReason={peopleLock} /> },
           ],
           [
             { key: "createdBy", label: "Created By", row: <CreatedByRow value={mj.createdBy} /> },
@@ -372,7 +444,30 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
           ],
         ]}
       />
+      <ConfirmModal
+        open={!!lockingLoadType}
+        title={`Set Load Type to ${loadTypeName}?`}
+        description="This can't be changed once it is set. It is copied to every linked shipment and becomes part of the master job number."
+        confirmLabel={`Set ${loadTypeName}`}
+        onClose={() => setLockingLoadType(null)}
+        onConfirm={() => {
+          if (lockingLoadType) handleCommit("loadType", lockingLoadType.value, undefined, lockingLoadType.saw);
+          setLockingLoadType(null);
+        }}
+      />
+      <ConfirmModal
+        open={!!duplicate}
+        title={`${duplicate?.mczNumber ?? ""} already has this ${labelOf("masterBolNumber")}`}
+        description={`${duplicate?.change.typed ?? ""} was not saved here yet. With the same number on two master jobs, a document read by it may land on the wrong one.`}
+        confirmLabel="Save it here too"
+        onClose={() => setDuplicate(null)}
+        onConfirm={() => {
+          if (duplicate) void save(duplicate.fieldKey, duplicate.change, true);
+          setDuplicate(null);
+        }}
+      />
     </div>
     </FreightModeContext.Provider>
+    </SyncedLockContext.Provider>
   );
 }

@@ -28,7 +28,7 @@ interface SalesQuoteListRequest {
    * Words that all have to occur in the quote: in its reference, customer, service type,
    * direction, origin, destination, commodity, incoterm, owner (the owner user's e-mail or name,
    * or the owner text of an old quote), job number or status. Case and diacritics do not matter;
-   * at most five words are looked for.
+   * every word typed counts.
    */
   search?: string & MaxLen<200>;
   /**

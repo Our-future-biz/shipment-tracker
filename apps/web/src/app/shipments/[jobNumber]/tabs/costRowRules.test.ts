@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billedRealCostOpen, closesRow, curBoxAfter, ownDirectionFirst, placeForNewRow, typedNumbersAfterSave } from "./costRowRules";
+import { billedRealCostOpen, closesRow, copiedWithoutAmount, curBoxAfter, ownDirectionFirst, placeForNewRow, typedNumbersAfterSave } from "./costRowRules";
 import { chargeOptions } from "@/lib/chargeCodes";
 
 // A stand-in for an element: its tag, its type and the selectors it sits inside.
@@ -174,5 +174,14 @@ describe("the place of a copied or restored cost row", () => {
     expect(placeForNewRow([], 0, own)).toEqual({ sortOrder: 0, moves: [] });
     // rows deleted since: its place is past the end
     expect(after(rows(["A", 0]), 4)).toEqual(["A", "new"]);
+  });
+});
+
+describe("copiedWithoutAmount (MJ30-1988)", () => {
+  it("says how many copied rows had no estimate to copy, and nothing when all had one", () => {
+    expect(copiedWithoutAmount([{ estAmount: "100.00" }, { estAmount: "0.00" }])).toBe("");
+    // A master job's share of 120.00 EUR real, with no estimate.
+    expect(copiedWithoutAmount([{ estAmount: "100.00" }, { estAmount: "" }])).toBe("1 copied row has no estimate, so its selling amount is empty: type it in");
+    expect(copiedWithoutAmount([{ estAmount: "" }, { estAmount: null }])).toMatch(/^2 copied rows have no estimate/);
   });
 });

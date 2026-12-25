@@ -54,6 +54,11 @@ interface CardFieldToolsProps<F extends CardField> {
 export function CardFieldTools<F extends CardField>({ cardId, icon, title, fields, renderRow }: CardFieldToolsProps<F>) {
   const [showAll, setShowAll] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [hint, setHint] = useState(false);
+  const closePicker = () => {
+    setPicking(false);
+    setHint(false);
+  };
   const { visibleKeys, toggleField, resetCard, isCustomised } = useCardFields();
 
   const allKeys = fields.map((f) => f.key);
@@ -62,14 +67,15 @@ export function CardFieldTools<F extends CardField>({ cardId, icon, title, field
   return (
     <>
       <span className="ml-auto flex items-center gap-0.5 shrink-0">
-        <button onClick={() => setShowAll(true)} className={`${BTN_GHOST} ${BTN_SM} tabular-nums`}>
+        <button onClick={() => setShowAll(true)} className={`${BTN_GHOST} ${BTN_SM} tabular-nums scroll-mt-24`}>
           Show all ({allKeys.length})
         </button>
-        <Tooltip title="Choose which fields appear in this card">
+        {/* On a phone the tap that opens the window also brings the hint, which then lay over the window's buttons. */}
+        <Tooltip title="Choose which fields appear in this card" open={hint && !picking} onOpenChange={setHint}>
           <button
             onClick={() => setPicking(true)}
             aria-label="Choose which fields appear in this card"
-            className={`${ICON_BTN_GHOST} ${
+            className={`${ICON_BTN_GHOST} scroll-mt-24 ${
               isCustomised(cardId) ? "!bg-white !text-indigo-600 ring-1 ring-inset ring-indigo-200" : ""
             }`}
           >
@@ -86,7 +92,7 @@ export function CardFieldTools<F extends CardField>({ cardId, icon, title, field
         width={860}
         title={
           <span className="flex items-center gap-2">
-            <span className="text-slate-400">{icon}</span>
+            <span className="text-slate-400" aria-hidden>{icon}</span>
             <span className={MODAL_TITLE}>{title}</span>
             <span className={`ml-2 ${HINT} font-normal`}>{allKeys.length} fields</span>
           </span>
@@ -98,11 +104,11 @@ export function CardFieldTools<F extends CardField>({ cardId, icon, title, field
       {/* Okno vyberu poli - stejny seznam, jen se zaskrtavatky */}
       <Modal
         open={picking}
-        onCancel={() => setPicking(false)}
+        onCancel={closePicker}
         width={860}
         title={
           <span className="flex items-center gap-2">
-            <span className="text-slate-400">{icon}</span>
+            <span className="text-slate-400" aria-hidden>{icon}</span>
             <span className={MODAL_TITLE}>{title} — choose fields</span>
             <span className={`ml-2 ${HINT} font-normal`}>
               {shownKeys.length} of {allKeys.length} in card
@@ -115,7 +121,7 @@ export function CardFieldTools<F extends CardField>({ cardId, icon, title, field
             <button onClick={() => resetCard(cardId)} className={BTN}>
               Show all fields
             </button>
-            <button onClick={() => setPicking(false)} className={BTN_PRIMARY}>
+            <button onClick={closePicker} className={BTN_PRIMARY}>
               Done
             </button>
           </div>

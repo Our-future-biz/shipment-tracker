@@ -10,6 +10,7 @@ import { coLoadingSailingShipmentTable as links } from "../schemas/coLoadingSail
 import { coLoadingBoxCostChangeTable as costChanges } from "../schemas/coLoadingBoxCost.schema";
 import { coLoadingServiceTable } from "../schemas/coLoadingService.schema";
 import { cargoDimensionTable as dimensions } from "../schemas/cargoDimension.schema";
+import { masterJobTable } from "../schemas/masterJob.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
 import { coLoadingBoxCostRepository } from "./coLoadingBoxCost.repository";
 import { coLoadingPartyScreeningRepository } from "./coLoadingPartyScreening.repository";
@@ -91,6 +92,34 @@ const SHOWN_CHANGE: Record<(typeof SHOWN_FIELDS)[number], { kind: string; words:
   cutoffDate: { kind: "cutoff", words: "cut-off" },
   departureDate: { kind: "departure", words: "departure date" },
 };
+
+/**
+ * What a link keeps of its Short-shipped mark as it, or the sailing's Master Job, is taken off: the Master Job the
+ * shipment was left behind of and is still on - else what it kept already (leftBehindOf). For an update of links, while
+ * the sailing still has its Master Job.
+ */
+const keepLeftBehind = sql`CASE WHEN ${links.loadState} = 'short_shipped' THEN COALESCE((
+  SELECT ${sailings.masterJobId} FROM ${sailings}
+  JOIN ${shipmentTable} ON ${shipmentTable.masterJobId} = ${sailings.masterJobId} AND ${shipmentTable.companyId} = ${sailings.companyId}
+  WHERE ${sailings.id} = ${links.sailingId} AND ${sailings.companyId} = ${links.companyId} AND ${shipmentTable.id} = ${links.shipmentId}
+), ${links.leftBehindMasterJobId}) END`;
+
+/** On this sailing, or on one of its Master Job, anew: what an earlier link there kept (keepLeftBehind) is over, the live link says it now. */
+async function endLeftBehind(tx: Tx, companyId: string, shipmentIds: string[], on: { sailingId: string; masterJobId: string | null | undefined }): Promise<void> {
+  if (shipmentIds.length === 0) return;
+  await tx
+    .update(links)
+    .set({ leftBehindMasterJobId: null })
+    .where(
+      and(
+        eq(links.companyId, companyId),
+        inArray(links.shipmentId, shipmentIds),
+        isNotNull(links.deletedAt),
+        isNotNull(links.leftBehindMasterJobId),
+        or(eq(links.sailingId, on.sailingId), on.masterJobId ? eq(links.leftBehindMasterJobId, on.masterJobId) : undefined),
+      ),
+    );
+}
 
 /** How many days back the board keeps a slipped sailing in sight (Test Council S1-09): older ones are counted, not listed. */
 export const SLIPPED_DAYS = 60;
@@ -197,6 +226,8 @@ class CoLoadingSailingRepository {
           .returning({ id: links.id });
         // Thrown to undo the transaction: that is the "none" of all or none.
         if (rows.length !== shipmentIds.length) throw new LinkedMeanwhile();
+        // Linked Short-shipped, it is left behind as before.
+        if (loadState !== "short_shipped") await endLeftBehind(tx, companyId, shipmentIds, { sailingId, masterJobId: now.masterJobId });
         return "linked";
       });
     } catch (err) {
@@ -274,6 +305,7 @@ class CoLoadingSailingRepository {
           .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), inArray(links.shipmentId, shipmentIds), isNull(links.deletedAt)))
           .returning({ id: links.id });
         if (marked.length !== shipmentIds.length) throw new LinkedMeanwhile();
+        if (state !== "short_shipped") await endLeftBehind(tx, companyId, shipmentIds, { sailingId, masterJobId: now.masterJobId });
         await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: state, changedById: by.id, changedByName: by.name });
         return true;
       });
@@ -332,9 +364,63 @@ class CoLoadingSailingRepository {
     return row ?? null;
   }
 
+  /**
+   * The shipments that were not in this Master Job's box: Short-shipped on the live sailing it belongs to, or left behind
+   * there before the Master Job was taken off that sailing, or before they were - as long as they stay on it (keepLeftBehind).
+   */
+  async leftBehindOf(masterJobId: string, companyId: string, tx?: Tx): Promise<Set<string>> {
+    const rows = await (tx ?? db)
+      .select({ id: links.shipmentId })
+      .from(links)
+      .innerJoin(sailings, eq(sailings.id, links.sailingId))
+      .where(
+        and(
+          eq(links.companyId, companyId),
+          eq(links.loadState, "short_shipped"),
+          eq(sailings.companyId, companyId),
+          or(and(isNull(links.deletedAt), eq(sailings.masterJobId, masterJobId), isNull(sailings.deletedAt)), eq(links.leftBehindMasterJobId, masterJobId)),
+        ),
+      );
+    return new Set(rows.map((r) => r.id));
+  }
+
+  /** Of these shipments, those that were not in the box of the Master Job they are on (leftBehindOf). */
+  async leftBehindAmong(shipmentIds: string[], companyId: string): Promise<{ id: string; jobNumber: string }[]> {
+    if (shipmentIds.length === 0) return [];
+    const rows = await db
+      .select({ id: shipmentTable.id, jobNumber: shipmentTable.jobNumber, masterJobId: shipmentTable.masterJobId })
+      .from(shipmentTable)
+      .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, shipmentIds), isNotNull(shipmentTable.masterJobId), isNull(shipmentTable.deletedAt)))
+      .orderBy(asc(shipmentTable.jobNumber));
+    const behind = new Set<string>();
+    for (const masterJobId of new Set(rows.map((r) => r.masterJobId!))) for (const id of await this.leftBehindOf(masterJobId, companyId)) behind.add(id);
+    return rows.filter((r) => behind.has(r.id)).map(({ id, jobNumber }) => ({ id, jobNumber }));
+  }
+
+  /** The shipment left its Master Job: whether it was in that one's box says nothing any more. In the turn that takes it off. */
+  async forgetLeftBehind(tx: Tx, shipmentId: string, companyId: string): Promise<void> {
+    await tx
+      .update(links)
+      .set({ leftBehindMasterJobId: null })
+      .where(and(eq(links.companyId, companyId), eq(links.shipmentId, shipmentId), isNotNull(links.leftBehindMasterJobId)));
+  }
+
+  /** The carrier's ETA and the ATA these Master Jobs hold, by Master Job; one with neither, or deleted, is left out. */
+  async masterJobArrivals(masterJobIds: string[], companyId: string): Promise<Map<string, { estimatedArrival: string | null; actualArrival: string | null }>> {
+    if (masterJobIds.length === 0) return new Map();
+    const rows = await db
+      .select({ id: masterJobTable.id, estimatedArrival: masterJobTable.estimatedArrival, actualArrival: masterJobTable.actualArrival })
+      .from(masterJobTable)
+      .where(and(eq(masterJobTable.companyId, companyId), inArray(masterJobTable.id, masterJobIds), isNull(masterJobTable.deletedAt)));
+    return new Map(rows.filter((r) => r.estimatedArrival || r.actualArrival).map(({ id, ...arrival }) => [id, arrival]));
+  }
+
   /** Clears the sailing's Master Job and records it in the sailing's changes, together. */
   async clearMasterJob(sailingId: string, companyId: string, was: string, by: { id: string; name: string }): Promise<void> {
     await db.transaction(async (tx) => {
+      await tx.select({ id: sailings.id }).from(sailings).where(and(eq(sailings.id, sailingId), eq(sailings.companyId, companyId))).for("update");
+      // Those Short-shipped on it were not in the Master Job's box, whether it is still the sailing's or not.
+      await tx.update(links).set({ leftBehindMasterJobId: keepLeftBehind }).where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), isNull(links.deletedAt), eq(links.loadState, "short_shipped")));
       await tx.update(sailings).set({ masterJobId: null, updatedAt: new Date() }).where(and(eq(sailings.id, sailingId), eq(sailings.companyId, companyId)));
       await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "master_job", oldNote: was, newNote: "", changedById: by.id, changedByName: by.name });
     });
@@ -363,6 +449,9 @@ class CoLoadingSailingRepository {
       await judge(now);
       const set = await masterJob();
       await tx.update(sailings).set({ masterJobId: set.id, updatedAt: new Date() }).where(live);
+      // Left behind by another sailing of it, and now in this one's box: the mark here is the one that counts.
+      const here = await tx.select({ id: links.shipmentId }).from(links).where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), isNull(links.deletedAt)));
+      await endLeftBehind(tx, companyId, here.map((l) => l.id), { sailingId, masterJobId: set.id });
       await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "master_job", oldNote: "", newNote: set.mczNumber, changedById: by.id, changedByName: by.name });
       return set;
     });
@@ -399,7 +488,7 @@ class CoLoadingSailingRepository {
   async dropDeletedShipment(shipmentId: string, companyId: string, by: { id: string | null; name: string }): Promise<string | null> {
     const [row] = await db
       .update(links)
-      .set({ deletedAt: new Date(), updatedAt: new Date(), removedById: by.id, removedByName: by.name, removedReason: "shipment_deleted" })
+      .set({ deletedAt: new Date(), updatedAt: new Date(), removedById: by.id, removedByName: by.name, removedReason: "shipment_deleted", leftBehindMasterJobId: keepLeftBehind })
       .where(and(eq(links.companyId, companyId), eq(links.shipmentId, shipmentId), isNull(links.deletedAt)))
       .returning({ sailingId: links.sailingId });
     return row?.sailingId ?? null;
@@ -631,12 +720,13 @@ class CoLoadingSailingRepository {
         const now = new Date();
         const off = await tx
           .update(links)
-          .set({ deletedAt: now, updatedAt: now, removedById: by.id, removedByName: by.name, removedReason: "moved", movedToSailingId: toSailingId, removedNote: note })
+          .set({ deletedAt: now, updatedAt: now, removedById: by.id, removedByName: by.name, removedReason: "moved", movedToSailingId: toSailingId, removedNote: note, leftBehindMasterJobId: keepLeftBehind })
           .where(and(eq(links.companyId, companyId), eq(links.sailingId, fromSailingId), inArray(links.shipmentId, shipmentIds), isNull(links.deletedAt)))
           .returning({ id: links.id });
         // Thrown to undo the transaction: that is the "none" of all or none.
         if (off.length !== shipmentIds.length) throw new LinkedMeanwhile();
         await tx.insert(links).values(shipmentIds.map((shipmentId) => ({ companyId, sailingId: toSailingId, shipmentId, createdById: by.id, createdByName: by.name, linkedNote })));
+        await endLeftBehind(tx, companyId, shipmentIds, { sailingId: toSailingId, masterJobId: held.find((r) => r.id === toSailingId)?.masterJobId });
         return "moved";
       });
     } catch (err) {
@@ -662,7 +752,7 @@ class CoLoadingSailingRepository {
         }
         const off = await tx
           .update(links)
-          .set({ deletedAt: new Date(), updatedAt: new Date(), removedById: by.id, removedByName: by.name, removedReason: "removed", removedNote: note })
+          .set({ deletedAt: new Date(), updatedAt: new Date(), removedById: by.id, removedByName: by.name, removedReason: "removed", removedNote: note, leftBehindMasterJobId: keepLeftBehind })
           .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), inArray(links.shipmentId, shipmentIds), isNull(links.deletedAt)))
           .returning({ id: links.id });
         if (off.length !== shipmentIds.length) throw new LinkedMeanwhile();

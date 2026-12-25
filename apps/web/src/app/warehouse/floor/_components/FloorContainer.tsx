@@ -24,6 +24,7 @@ import { shortCountProblem, tallyReceives,
   TALLY_TONE,
   containerKind,
   containerStampBlocked,
+  countedHouses,
   nextContainerStamp,
   openHouses,
   strippingComplete,
@@ -142,7 +143,7 @@ export function FloorContainer({ id }: { id: string }) {
           {waiting.length > 0 && <span className="font-semibold text-amber-700">{waiting.length} waiting to send</span>}
         </div>
         <div className="mt-3 grid grid-cols-3 gap-2">
-          <KpiTile centered wrapLabel label="Houses" value={String(c.positions.length)} />
+          <KpiTile centered wrapLabel label="Houses" value={String(countedHouses(c.positions).length)} />
           <KpiTile centered wrapLabel label={TERMS.pieces} value={nf(c.totals.pieces)} />
           <KpiTile centered wrapLabel label={kind === "export" ? "Stuffed" : "Done"} value={`${kind === "export" ? c.positions.filter((h) => h.stuffedAt).length : tallyHouses(c).length - openHouses(c).length}`} />
         </div>
@@ -336,7 +337,7 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                 )}
                 <span className="min-w-0 flex-1">
                   <span className={`block ${REF} text-[16px] font-bold text-slate-900`}>
-                    {ref} <DangerousMark house={h} />
+                    {ref} <DangerousMark house={h} /> {h.cancelled && <Badge tone="r">Cancelled</Badge>}
                   </span>
                   <span className="block truncate text-[13px] text-slate-500">
                     {h.customer || "—"} · {nf(h.pieces)} colli expected
@@ -450,7 +451,7 @@ function StuffList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
               <span className="w-6 text-center text-[14px] font-bold tabular-nums text-slate-400">{i + 1}</span>
               <span className="min-w-0 flex-1">
                 <span className={`block ${REF} text-[16px] font-bold text-slate-900`}>
-                  {ref} <DangerousMark house={h} />
+                  {ref} <DangerousMark house={h} /> {h.cancelled && <Badge tone="r">Cancelled</Badge>}
                 </span>
                 <span className="block truncate text-[13px] text-slate-500">
                   {h.customer || "—"} · {nf(h.pieces)} colli · {nf(h.weightKg)} kg

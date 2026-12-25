@@ -175,25 +175,39 @@ export const dismissalTitle = (d: { cutoff: string; cutoffDate: string }): strin
 // ── Settings → Users: the jobs a person still handles (D13) ──
 
 export const HANDLED_BY_COUNT_NOT_READ = "How many jobs this person handles could not be read";
-export const HANDLES_NO_JOB = "No active job names this person in Handled By or Holiday Cover.";
+export const HANDLES_NO_JOB = "No active job or master job names this person in Handled By or Holiday Cover.";
 
+/** What the server counts of a person (HandledByCount). */
+interface HandledByNamed {
+  handledBy: number;
+  covers: number;
+  masterHandledBy?: number;
+  masterCovers?: number;
+}
+
+const masterJobsWord = (n: number) => `${n} master job${n === 1 ? "" : "s"}`;
 const jobsNaming = (n: number) => `${n} active job${n === 1 ? " names" : "s name"} this person`;
 
 /**
  * The warning before a user is deactivated, or null when no active job names them. The deactivation is never
  * held up by it. A job the person handles stays with them, URGENT on Shipments → Managers ("Handled By is not a
  * user"), until a manager hands it over. A job they only cover says it on Shipments → Managers too ("Holiday Cover
- * is not a user") until its cover is changed: said apart, in so many words (S16).
+ * is not a user") until its cover is changed: said apart, in so many words (S16). A master job is not on Shipments →
+ * Managers: it is said in a sentence of its own, with where to change it.
  */
-export function handledByWarning(count: { handledBy: number; covers: number }): string | null {
+export function handledByWarning(count: HandledByNamed): string | null {
   const { handledBy: n, covers: m } = count;
-  if (n <= 0 && m <= 0) return null;
   const handled = n > 0 ? `${jobsNaming(n)} in Handled By: ${n === 1 ? "it stays" : "they stay"} URGENT on Shipments → Managers until handed over` : "";
   const covered =
     m > 0
       ? `${m} active job${m === 1 ? " has" : "s have"} this person as Holiday Cover: ${m === 1 ? "it" : "they"} will show "Holiday Cover is not a user" on Shipments → Managers until changed`
       : "";
-  return [handled, covered].filter(Boolean).join(". ");
+  const onMasterJobs = [
+    count.masterHandledBy ? `${masterJobsWord(count.masterHandledBy)} in Handled By` : "",
+    count.masterCovers ? `${masterJobsWord(count.masterCovers)} in Holiday Cover` : "",
+  ].filter(Boolean);
+  const masterJobs = onMasterJobs.length ? `This person is named on ${onMasterJobs.join(" and on ")}: a manager names somebody else there, on Master Jobs` : "";
+  return [handled, covered, masterJobs].filter(Boolean).join(". ") || null;
 }
 
 // ── Handing over all of a person's jobs (X9, K18) ──

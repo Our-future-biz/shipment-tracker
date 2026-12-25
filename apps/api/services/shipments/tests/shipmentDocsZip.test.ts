@@ -4,6 +4,7 @@ import {
   COMMERCIAL_PAPERWORK,
   HOUSE_BOLS,
   houseTransportDocs,
+  isMasterBill,
   SHIPMENT_DOCS_ZIP_MAX_BYTES,
   shipmentDocEntryNames,
   shipmentDocsTooLarge,
@@ -94,5 +95,18 @@ describe("a master job's shipment documents in one ZIP", () => {
     expect(houseTransportDocs("Sea Freight")).toBe(HOUSE_BOLS);
     expect(houseTransportDocs("Rail Freight")).toBe(HOUSE_BOLS);
     expect(houseTransportDocs("")).toBe(HOUSE_BOLS);
+  });
+
+  it.each(["MBL.pdf", "scan_mbl_2.pdf", "MBL123456.pdf", "Master B-L.pdf", "master bl 77.pdf", "Master Bill of Lading.pdf", "MAWB 020-12345678.pdf", "MBOL.pdf"])("know a Master B/L by its name: %s", (name) =>
+    expect(isMasterBill(name)).toBe(true),
+  );
+
+  it.each(["HBL.pdf", "BL.pdf", "HBL+MBL.pdf", "House BL (master bl 77).pdf", "emblem.pdf", "scan.pdf", "Mastercard blok.pdf"])("take for the house's own: %s", (name) => expect(isMasterBill(name)).toBe(false));
+
+  it("know a Master B/L named by the master job's own number, as Document Reading names it", () => {
+    expect(isMasterBill("MSC-123-45.pdf", "MSC/123:45")).toBe(true);
+    expect(isMasterBill("MSC-123-46.pdf", "MSC/123:45")).toBe(false);
+    expect(isMasterBill("HBL to MSC-123-45.pdf", "MSC/123:45")).toBe(false);
+    expect(isMasterBill(".pdf", "")).toBe(false);
   });
 });

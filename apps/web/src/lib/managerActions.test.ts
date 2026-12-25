@@ -155,8 +155,18 @@ describe("handledByWarning", () => {
     expect(warning).not.toContain("URGENT");
     expect(warning).not.toContain("Handled By:");
   });
+  it("says the master jobs that name them, which Shipments → Managers does not list (MJ30-0088)", () => {
+    expect(handledByWarning({ handledBy: 0, covers: 0, masterHandledBy: 1, masterCovers: 0 })).toBe(
+      "This person is named on 1 master job in Handled By: a manager names somebody else there, on Master Jobs",
+    );
+    expect(handledByWarning({ handledBy: 1, covers: 0, masterHandledBy: 2, masterCovers: 1 })).toBe(
+      "1 active job names this person in Handled By: it stays URGENT on Shipments → Managers until handed over. " +
+        "This person is named on 2 master jobs in Handled By and on 1 master job in Holiday Cover: a manager names somebody else there, on Master Jobs",
+    );
+  });
   it("says nothing when no job names them", () => {
     expect(handledByWarning({ handledBy: 0, covers: 0 })).toBeNull();
+    expect(handledByWarning({ handledBy: 0, covers: 0, masterHandledBy: 0, masterCovers: 0 })).toBeNull();
   });
   it("links to the Team tab, where the person's row hands over all their jobs - and nowhere when no active job names them", () => {
     expect(handledByJobsHref(" Jan+ops@Firma.cz ", { handledBy: 2, covers: 0 })).toBe("/shipments/managers?tab=team");

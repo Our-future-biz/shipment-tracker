@@ -22,3 +22,16 @@ export function replaceQuery(pathname: string, params: URLSearchParams): void {
   const qs = params.toString();
   window.history.replaceState(null, "", qs ? `${pathname}?${qs}` : pathname);
 }
+
+/**
+ * Opens the page's own address with this query as a new step in the browser's history (Back returns from it), with no
+ * request, as replaceQuery writes it: what the page already holds opens at once, also with the network off.
+ */
+export function pushQuery(pathname: string, params: URLSearchParams): void {
+  const qs = params.toString();
+  window.history.pushState(null, "", qs ? `${pathname}?${qs}` : pathname);
+}
+
+/** Whether a click on a link is the plain one that opens it here: not one for a new tab or window. */
+export const isPlainClick = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): boolean =>
+  e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;

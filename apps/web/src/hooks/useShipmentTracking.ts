@@ -65,6 +65,8 @@ export interface RecordEventInput {
   containerNumber?: string;
   note?: string;
   taskKey?: string;
+  /** The day the date it sets has now, as the person was shown it ("" for none): another one by now refuses it. */
+  replaces?: string;
 }
 
 export const shipmentTrackingKey = (shipmentId: string) => ["shipment-tracking", shipmentId] as const;

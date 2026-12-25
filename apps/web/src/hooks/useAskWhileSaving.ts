@@ -2,13 +2,19 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { isLeavingApp, savingScreens } from "@/lib/confirmLeave";
+import { isLeavingApp, savingScreens, typedChecks } from "@/lib/confirmLeave";
 import { sessionToken } from "@/lib/auth/pageSession";
+import { MASTER_JOB_COSTS_WRITE_KEY, MASTER_JOB_WRITE_KEY } from "@/hooks/useMasterJobs";
 import { SHIPMENT_WRITE_KEY } from "@/hooks/useShipments";
 
 const SCREEN = "shipment-writes";
+/** The saves that wait for one another, and are lost while they wait when the page is closed. */
+const WAITING = [SHIPMENT_WRITE_KEY, MASTER_JOB_WRITE_KEY, MASTER_JOB_COSTS_WRITE_KEY];
 
-/** Closing or reloading the page is asked about while `unsaved` says so. Returns what takes it off again. */
+/**
+ * Closing or reloading the page is asked about while `unsaved` says so; the end of the session names it too
+ * (lib/api). Returns what takes it off again.
+ */
 export function askOnUnload(unsaved: () => boolean): () => void {
   const ask = (e: BeforeUnloadEvent) => {
     if (isLeavingApp() || !sessionToken() || !unsaved()) return;
@@ -17,7 +23,11 @@ export function askOnUnload(unsaved: () => boolean): () => void {
     e.returnValue = "";
   };
   window.addEventListener("beforeunload", ask);
-  return () => window.removeEventListener("beforeunload", ask);
+  typedChecks.add(unsaved);
+  return () => {
+    window.removeEventListener("beforeunload", ask);
+    typedChecks.delete(unsaved);
+  };
 }
 
 /**
@@ -39,7 +49,7 @@ export function useKeepTyped(unsaved: () => boolean, save: () => void): void {
 }
 
 /**
- * While a shipment is being saved, closing or reloading the page is asked about: a shipment's saves
+ * While a shipment (or a master job) is being saved, closing or reloading the page is asked about: a shipment's saves
  * go out one after another, and those still waiting were lost without a word - the last figures typed
  * in Container or Cargo Details (SH30-1058, SH30-1474). Another page of the app stops no save, so
  * nothing is asked there. Signing out and changing the company ask in the app's own words (savingScreens).
@@ -47,7 +57,7 @@ export function useKeepTyped(unsaved: () => boolean, save: () => void): void {
  * by itself. Returns what takes it off again.
  */
 export function askWhileSaving(queryClient: QueryClient): () => void {
-  const saving = () => queryClient.isMutating({ mutationKey: SHIPMENT_WRITE_KEY }) > 0;
+  const saving = () => WAITING.some((mutationKey) => queryClient.isMutating({ mutationKey }) > 0);
   const note = () => {
     if (saving()) savingScreens.add(SCREEN);
     else savingScreens.delete(SCREEN);

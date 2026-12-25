@@ -22,6 +22,23 @@ describe("splitPdfToPages", () => {
     await expect(splitPdfToPages(await pdf([100, 200, 300, 400, 500]), 3)).rejects.toEqual(new TooManyPagesError(5));
     expect(await splitPdfToPages(await pdf([100, 200, 300]), 3)).toHaveLength(3);
   });
+
+  // MJ30 #199: a House B/L read again was other bytes, so it was filed to its shipment twice.
+  it("cuts and joins the same pages to the same bytes at any time", async () => {
+    const file = await pdf([100, 200]);
+    const cut = async () => {
+      const pages = await splitPdfToPages(file);
+      return [...pages, await mergePagesToPdf(pages.map((base64) => ({ base64, mediaType: "application/pdf" })))];
+    };
+    vi.useFakeTimers({ now: new Date("2026-12-01T10:00:00Z"), toFake: ["Date"] });
+    try {
+      const first = await cut();
+      vi.setSystemTime(new Date("2026-12-02T11:30:00Z"));
+      expect(await cut()).toEqual(first);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("a PDF locked with a password", () => {

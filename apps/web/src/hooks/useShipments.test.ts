@@ -30,12 +30,20 @@ describe("what a shipment write leaves stale", () => {
   it("an edit: the Invoicing queue too, which lists the jobs with their status, customer and dates", () => {
     const keys = invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, { status: "Arrived [IMP]" }));
     expect(keys).toEqual(expect.arrayContaining([["shipments"], ["invoice-queue"]]));
-    // the master jobs only when the containers change
-    expect(keys).not.toContainEqual(["master-jobs"]);
-    expect(invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, { containers: [] }))).toContainEqual(["master-jobs"]);
     // the Import Instructions only when the direction changes: only an import has them
     expect(keys).not.toContainEqual(["import-instructions"]);
     expect(invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, { tradeDirection: "Import" }))).toContainEqual(["import-instructions"]);
+  });
+
+  it("an edit: the master jobs marked stale, and read again on screen when the containers change (MJ30-1162)", () => {
+    const masterJobs = (data: Parameters<typeof invalidateAfterShipmentUpdate>[1]) => {
+      const queryClient = new QueryClient();
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
+      invalidateAfterShipmentUpdate(queryClient, data);
+      return invalidate.mock.calls.map(([filters]) => filters).find((f) => f?.queryKey?.[0] === "master-jobs");
+    };
+    expect(masterJobs({ customer: "Alfa" })).toEqual({ queryKey: ["master-jobs"], refetchType: "none" });
+    expect(masterJobs({ containers: [] })).toEqual({ queryKey: ["master-jobs"], refetchType: "active" });
   });
 
   it("a new customer: the costs with their billing currency, and the invoice preview (OR30-1488)", () => {

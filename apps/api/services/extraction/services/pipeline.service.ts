@@ -4,12 +4,12 @@ import log from "encore.dev/log";
 import { shipments as shipmentsService } from "~encore/clients";
 import { classifyPages, extractFromPages } from "./extraction.service";
 import { splitPdfToPages, detectMediaType, mergePagesToPdf, ProtectedPdfError, TooManyPagesError } from "../lib/pdf";
-import { MBL_FIELDS, SHIPMENT_FIELDS } from "../lib/fields";
+import { MBL_FIELDS, SHIPMENT_DOCUMENT_FIELDS } from "../lib/fields";
 import { MASTER_JOB_PROMPT, MBL_PROMPT } from "../lib/prompts";
 import { applyTradeDirection } from "../lib/tradeDirection";
 import { groupHblPages, normalizeHblRef } from "../lib/hblGroups";
-import { cleanReading } from "../lib/readValues";
-import { canonicalizeRecords } from "./places.service";
+import { cleanReading, settleFreightMode } from "../lib/readValues";
+import { canonicalizeRecords, readBySea } from "./places.service";
 import { chargeReading } from "../lib/readingBudget";
 import type { PrepareResult, ExtractMblResult, ExtractHblResult, HblDocument, PipelineFile, ReadingMadeAlready, SkippedFile } from "../interfaces/interfaces";
 import type { ReadingMatches } from "../../shipments/interfaces/interfaces";
@@ -34,7 +34,7 @@ export interface SessionOwner {
   userId: string;
 }
 
-type MblRead = Pick<ExtractMblResult, "mblInfo" | "unreadPages" | "ambiguousDates" | "warnings">;
+type MblRead = Pick<ExtractMblResult, "mblInfo" | "document" | "unreadPages" | "ambiguousDates" | "warnings">;
 
 interface PipelineSession {
   owner: SessionOwner;
@@ -297,7 +297,14 @@ export async function existingHouses(shipments: Record<string, string>[]): Promi
   const byKey = new Map(found.map((m) => [billOfLadingKey(m.houseBol), m]));
   return houseBols.map((h) => {
     const m = billOfLadingKey(h) ? byKey.get(billOfLadingKey(h)) : undefined;
-    return m ? { id: m.shipmentId, number: m.jobNumber } : null;
+    if (!m) return null;
+    const { masterJob, cancelled } = m;
+    return {
+      id: m.shipmentId,
+      number: m.jobNumber,
+      ...(masterJob ? { masterJob: { id: masterJob.id, number: masterJob.mczNumber, masterBol: masterJob.masterBolNumber } } : {}),
+      ...(cancelled ? { cancelled } : {}),
+    };
   });
 }
 
@@ -335,12 +342,14 @@ async function readMbl(session: PipelineSession): Promise<MblRead> {
   }
   const notes = mblInfo ? cleanReading(mblInfo) : {};
   if (mblInfo) {
-    // A bill of lading is by sea: a carrier code is its port (mock council S4-2).
-    await canonicalizeRecords([mblInfo], { sea: true });
+    settleBolMode(mblInfo);
+    // A bill of lading is by sea: a carrier code is its port (mock council S4-2). An air waybill's is its airport.
+    await canonicalizeRecords([mblInfo], { sea: bySeaUnlessSaid(mblInfo) });
     applyTradeDirection(mblInfo);
   }
   session.mblInfo = mblInfo;
-  return { mblInfo, ...(mblPages.length > pages.length ? { unreadPages: mblPages.length - pages.length } : {}), ...notes };
+  const document = mblInfo ? await hblDocument(mblPages, mblInfo[MASTER_BOL]) : null;
+  return { mblInfo, ...(document ? { document } : {}), ...(mblPages.length > pages.length ? { unreadPages: mblPages.length - pages.length } : {}), ...notes };
 }
 
 // A consolidation's Master B/L runs its containers and cargo lines over many pages, its totals on the last
@@ -351,6 +360,35 @@ const MBL_SHARED_KEYS = [
   "POL", "POD", "Vessel", "Voyage", "Estimated Departure", "Estimated Arrival",
   "Shipping line / Coloader", "Booking Number", "Load Type",
 ];
+
+/**
+ * Fills a House B/L's blanks from the Master B/L's page (already in the database's form) and works out its Trade
+ * Direction after them, as it may have its POD only from there. The shipment is changed in place. Answers each label
+ * changed so with what the House B/L itself gave ("" when nothing): the page may turn out to be another master job's.
+ */
+function fillFromMbl(shipment: Record<string, string>, mblInfo: Record<string, string> | null): Record<string, string> {
+  const own = { ...shipment };
+  applyTradeDirection(own);
+  for (const key of MBL_SHARED_KEYS) {
+    if (!shipment[key] && mblInfo?.[key]) shipment[key] = mblInfo[key];
+  }
+  applyTradeDirection(shipment);
+  return Object.fromEntries(
+    [...MBL_SHARED_KEYS, "Trade Direction"].filter((key) => (shipment[key] ?? "") !== (own[key] ?? "")).map((key) => [key, own[key] ?? ""]),
+  );
+}
+
+// An air waybill's number: the airline's three digits and eight more ("020-1234 5675").
+const AWB_NUMBER = /^\d{3}[\s-]?\d{4}\s?\d{4}$/;
+
+/** How a B/L of a pre-alert travels, as the app names it: as read, else by air when its master number is an air waybill's. */
+function settleBolMode(record: Record<string, string>): void {
+  settleFreightMode(record);
+  if (!record["Freight Mode"] && AWB_NUMBER.test((record[MASTER_BOL] ?? "").trim())) record["Freight Mode"] = "Air Freight";
+}
+
+/** Whether a B/L of a pre-alert goes by sea: it does unless it says otherwise. */
+const bySeaUnlessSaid = (record: Record<string, string>): boolean => !record["Freight Mode"] || readBySea(record);
 
 export async function extractHblBatch(sessionId: string, batchIndex: number, who: SessionOwner): Promise<ExtractHblResult> {
   const session = getSessionOrThrow(sessionId, who);
@@ -405,9 +443,9 @@ async function readHblBatch(session: PipelineSession, hbls: PipelinePage[][], ba
         pages.map((p) => ({ base64: p.base64, mediaType: p.mediaType })),
         MASTER_JOB_PROMPT,
         pages.length === 1
-          ? `This is one House Bill of Lading page = 1 shipment. Extract a single shipment object with fields: ${SHIPMENT_FIELDS.join(", ")}, and 'Personal Reference' (the House B/L number). Return one JSON object.`
-          : `These ${pages.length} pages are ONE House Bill of Lading (continuation pages or copies of the same B/L) = 1 shipment. Combine them into a single shipment object with fields: ${SHIPMENT_FIELDS.join(", ")}, and 'Personal Reference' (the House B/L number). Return one JSON object.`,
-        SHIPMENT_FIELDS,
+          ? `This is one House Bill of Lading page = 1 shipment. Extract a single shipment object with fields: ${SHIPMENT_DOCUMENT_FIELDS.join(", ")}, and 'Personal Reference' (the House B/L number). Return one JSON object.`
+          : `These ${pages.length} pages are ONE House Bill of Lading (continuation pages or copies of the same B/L) = 1 shipment. Combine them into a single shipment object with fields: ${SHIPMENT_DOCUMENT_FIELDS.join(", ")}, and 'Personal Reference' (the House B/L number). Return one JSON object.`,
+        SHIPMENT_DOCUMENT_FIELDS,
         4096,
       );
       session.hblReads.set(key, shipment);
@@ -431,21 +469,16 @@ async function readHblBatch(session: PipelineSession, hbls: PipelinePage[][], ba
   const shipments = found.map((r) => r.shipment);
   const notes = shipments.map(cleanReading);
 
-  await canonicalizeRecords(shipments, { sea: true });
-
-  // Enrich with MBL shared info (already in the database's form)
-  if (session.mblInfo) {
-    for (const shipment of shipments) {
-      for (const key of MBL_SHARED_KEYS) {
-        if (!shipment[key] && session.mblInfo[key]) {
-          shipment[key] = session.mblInfo[key];
-        }
-      }
-    }
+  for (const shipment of shipments) {
+    settleBolMode(shipment);
+    // A house goes as its Master B/L does when neither says it itself.
+    if (!shipment["Freight Mode"] && session.mblInfo?.["Freight Mode"]) shipment["Freight Mode"] = session.mblInfo["Freight Mode"];
   }
+  // One lookup for each kind: by sea a carrier code is a port, by air an airport.
+  await canonicalizeRecords(shipments.filter(bySeaUnlessSaid), { sea: true });
+  await canonicalizeRecords(shipments.filter((s) => !bySeaUnlessSaid(s)), { sea: false });
 
-  // After the MBL's details: a House B/L may have its POD only from there.
-  shipments.forEach((shipment) => applyTradeDirection(shipment));
+  const filledFromMbl = shipments.map((shipment) => fillFromMbl(shipment, session.mblInfo));
 
   session.shipments.push(...shipments);
   const done = batchIndex + 1 >= totalBatches;
@@ -453,6 +486,7 @@ async function readHblBatch(session: PipelineSession, hbls: PipelinePage[][], ba
   return {
     shipments,
     documents: found.map((r) => r.document),
+    ...(filledFromMbl.some((filled) => Object.keys(filled).length > 0) ? { filledFromMbl } : {}),
     ...(notes.some((n) => n.ambiguousDates || n.warnings) ? { notes } : {}),
     ...(unreadHouseBols.length ? { unreadHouseBols } : {}),
     batchIndex,
@@ -463,11 +497,11 @@ async function readHblBatch(session: PipelineSession, hbls: PipelinePage[][], ba
 }
 
 /**
- * The pages of one House B/L as a file of its own, to be saved to the shipment made from it:
- * named after the B/L number as printed on it. Copies of the B/L sent in other uploaded files
+ * The pages of one House B/L (or of the Master B/L, `readNumber` its number) as a file of its own, to be saved to
+ * the shipment (or master job) made from it: named after the B/L number as printed on it. Copies of the B/L sent in other uploaded files
  * go into the same file. A page that can't be put into a PDF leaves the shipment without one.
  */
-async function hblDocument(pages: PipelinePage[]): Promise<HblDocument | null> {
+async function hblDocument(pages: PipelinePage[], readNumber = ""): Promise<HblDocument | null> {
   const source = pages[0];
   if (!source) return null;
   try {
@@ -475,7 +509,7 @@ async function hblDocument(pages: PipelinePage[]): Promise<HblDocument | null> {
     const fileBase64 = single ? source.base64 : await mergePagesToPdf(pages);
     const fileType = single ? source.mediaType : "application/pdf";
     const extension = fileType === "image/jpeg" ? ".jpg" : fileType === "image/png" ? ".png" : ".pdf";
-    const number = (pages.find((p) => p.ref)?.ref ?? "").trim().replace(/[\\/:*?"<>|]+/g, "-");
+    const number = (readNumber || (pages.find((p) => p.ref)?.ref ?? "")).trim().replace(/[\\/:*?"<>|]+/g, "-");
     const stem = source.fileName.replace(/\.[a-z0-9]+$/i, "");
     return {
       fileName: `${number || `${stem} p${pages.map((p) => p.filePageNum).join("-")}`}${extension}`,
@@ -486,7 +520,7 @@ async function hblDocument(pages: PipelinePage[]): Promise<HblDocument | null> {
       pages: pages.map((p) => p.filePageNum),
     };
   } catch (err) {
-    log.warn("pipeline: House B/L pages could not be cut out", { error: err instanceof Error ? err.message : String(err) });
+    log.warn("pipeline: B/L pages could not be cut out", { error: err instanceof Error ? err.message : String(err) });
     return null;
   }
 }

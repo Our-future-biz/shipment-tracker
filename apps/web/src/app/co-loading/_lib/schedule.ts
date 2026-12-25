@@ -1,4 +1,4 @@
-import { sailingTitle, stageOf } from "./sailings";
+import { carrierEta, sailingTitle, stageOf, type MasterJobArrival } from "./sailings";
 
 // The schedule to send (Owl Council 2, S11: the cheapest selling tool here; the owner's answer: dates
 // only). A service's next six sailings a customer can still book: cut-off, departure, ETA at the
@@ -17,6 +17,8 @@ export interface ScheduleSailing {
   departureDate: string | null;
   etaPort?: string | null;
   availableAtHub?: string | null;
+  /** The arrival its Master Job holds: the carrier's ETA, or the ATA. Known, it is what a customer is told, never the estimate. */
+  masterJobArrival?: MasterJobArrival | null;
 }
 
 export interface ScheduleRow {
@@ -58,6 +60,15 @@ export function bookableSailings<S extends ScheduleSailing>(sailings: readonly S
 const routeOf = (s: ScheduleSailing): string => [s.pol, s.pod, s.hub].filter(Boolean).join(" → ");
 
 /**
+ * The arrival a customer is told: the ATA or the carrier's ETA with the hub day from it, else the estimate from the
+ * service's transit days (carrierEta).
+ */
+const arrivalToSend = (s: ScheduleSailing): { eta: string | null | undefined; atHub: string | null | undefined } => {
+  const carrier = s.masterJobArrival?.actualArrival || carrierEta(s.masterJobArrival, s.departureDate);
+  return carrier ? { eta: carrier, atHub: s.masterJobArrival?.availableAtHub } : { eta: s.etaPort, atHub: s.availableAtHub };
+};
+
+/**
  * The schedule of a service's bookable sailings. A sailing's ports are its own (Edit sailing changes them): one route on
  * top only when every sailing listed takes it - else each row names its own, never the first sailing's over the others.
  */
@@ -70,14 +81,17 @@ export function scheduleOf(serviceName: string, sailings: readonly ScheduleSaili
     route: rowRoutes ? "" : (routes[0] ?? ""),
     rowRoutes,
     madeOn: fmt(today),
-    rows: next.map((s, i) => ({
-      sailing: sailingTitle(s),
-      route: routes[i] ?? "",
-      cutoff: s.cutoffDate ? fmt(s.cutoffDate) : "—",
-      departure: fmt(s.departureDate!),
-      eta: s.etaPort ? fmt(s.etaPort) : "—",
-      atHub: s.availableAtHub ? fmt(s.availableAtHub) : "—",
-    })),
+    rows: next.map((s, i) => {
+      const { eta, atHub } = arrivalToSend(s);
+      return {
+        sailing: sailingTitle(s),
+        route: routes[i] ?? "",
+        cutoff: s.cutoffDate ? fmt(s.cutoffDate) : "—",
+        departure: fmt(s.departureDate!),
+        eta: eta ? fmt(eta) : "—",
+        atHub: atHub ? fmt(atHub) : "—",
+      };
+    }),
   };
 }
 

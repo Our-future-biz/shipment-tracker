@@ -55,6 +55,10 @@ describe("the session a page works in", () => {
     page.noteSessionEnded();
     const login = await loadPage();
     expect(login.sessionEndedNoted()).toBe(true);
+    expect(login.unsavedWhenEnded()).toBe(false);
+    page.noteSessionEnded(true);
+    expect(login.sessionEndedNoted()).toBe(true);
+    expect(login.unsavedWhenEnded()).toBe(true);
     login.startSession("token-of-ann");
     expect(login.sessionEndedNoted()).toBe(false);
     login.noteSessionEnded();

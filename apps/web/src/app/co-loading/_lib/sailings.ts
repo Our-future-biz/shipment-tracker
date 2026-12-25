@@ -284,17 +284,32 @@ export interface MasterJobArrival {
 }
 
 /**
+ * The carrier's ETA as it may be told, or null: one before the departure is the ETA from before the sailing was moved,
+ * so the arrival worked out from the new departure is told instead.
+ */
+export const carrierEta = (masterJob: MasterJobArrival | null | undefined, departureDate: string | null | undefined): string | null => {
+  const eta = masterJob?.estimatedArrival || null;
+  return eta && departureDate && eta < departureDate ? null : eta;
+};
+
+/**
  * The sailing's arrival in words; "" when none is known. `fmt` writes a date. Once the sailing's
  * Master Job carries the ATA or the carrier's ETA, that is the arrival: "ATA 14.12.2026 · at hub
  * 17.12.2026", "carrier's ETA 14.12.2026 · …". Without it, the arrival is worked out from the departure
  * date and the service's transit days: "planned ETA 12.12.2026 · at hub 15.12.2026" before the sailing
  * leaves; once it has left, "… (estimated from its departure date)" - for a sailing that left before
  * "Departed" wrote the day it left, that date is still the planned one (Test Council S2-12).
+ * A sailing in a list carries its Master Job's arrival itself (`masterJobArrival`).
  */
-export function arrivalWords(s: { etaPort?: string | null; availableAtHub?: string | null; stage?: string | null }, fmt: (d: string) => string, masterJob?: MasterJobArrival | null): string {
+export function arrivalWords(
+  s: { departureDate?: string | null; etaPort?: string | null; availableAtHub?: string | null; stage?: string | null; masterJobArrival?: MasterJobArrival | null },
+  fmt: (d: string) => string,
+  masterJob: MasterJobArrival | null | undefined = s.masterJobArrival,
+): string {
   const atHub = (day: string | null | undefined) => (day ? ` · at hub ${fmt(day)}` : "");
   if (masterJob?.actualArrival) return `ATA ${fmt(masterJob.actualArrival)}${atHub(masterJob.availableAtHub)}`;
-  if (masterJob?.estimatedArrival) return `carrier's ETA ${fmt(masterJob.estimatedArrival)}${atHub(masterJob.availableAtHub)}`;
+  const eta = carrierEta(masterJob, s.departureDate);
+  if (eta) return `carrier's ETA ${fmt(eta)}${atHub(masterJob?.availableAtHub)}`;
   if (!s.etaPort) return "";
   const words = `ETA ${fmt(s.etaPort)}${atHub(s.availableAtHub)}`;
   return s.stage && stageHasLeft(s) ? `${words} (estimated from its departure date)` : `planned ${words}`;

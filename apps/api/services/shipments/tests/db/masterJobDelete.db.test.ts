@@ -52,17 +52,41 @@ describe("deleting an empty master job", () => {
     expect(await db.select().from(coLoadingBoxCostChangeTable).where(eq(coLoadingBoxCostChangeTable.sailingId, sailing!.id))).toMatchObject([{ kind: "master_job", oldNote: job.mczNumber, newNote: "", changedByName: "Jana Malá" }]);
   });
 
-  it("keeps one whose containers a colleague saved since, and takes no container or document once deleted", async () => {
+  it("is brought back as it was, with its sailing - unless that one has got another meanwhile (fault 23)", async () => {
+    const companyId = randomUUID();
+    const [job, other] = [await newJob(companyId), await newJob(companyId)];
+    const [service] = await db.insert(coLoadingServiceTable).values({ companyId, name: "TEST", direction: "import", mode: "sea_lcl" }).returning();
+    const [sailing] = await db.insert(coLoadingSailingTable).values({ companyId, serviceId: service!.id, vessel: "EVER TEST", pol: "CNSHA", pod: "DEHAM", hub: "CZPRG", containerType: "40HC", masterJobId: job.id }).returning();
+    const masterOfSailing = async () => (await db.select().from(coLoadingSailingTable).where(eq(coLoadingSailingTable.id, sailing!.id)))[0]!.masterJobId;
+
+    const first = await masterJobRepository.deleteEmpty(job.id, companyId, JANA);
+    expect(first!.undo).toMatchObject({ mczNumber: job.mczNumber, sailingIds: [sailing!.id] });
+    // Another company's, or one deleted another time, is not touched.
+    await masterJobRepository.restoreDeleted(job.id, randomUUID(), JANA, first!.undo!);
+    await masterJobRepository.restoreDeleted(job.id, companyId, JANA, { ...first!.undo!, deletedAt: new Date(0) });
+    expect(await masterJobRepository.getByIdForCompany(job.id, companyId)).toBeNull();
+    expect(await masterJobRepository.restoreDeleted(job.id, companyId, JANA, first!.undo!)).toBe(true);
+    expect(await masterJobRepository.getByIdForCompany(job.id, companyId)).toMatchObject({ mczNumber: job.mczNumber, deletedAt: null });
+    expect(await masterOfSailing()).toBe(job.id);
+    expect(await db.select().from(coLoadingBoxCostChangeTable).where(eq(coLoadingBoxCostChangeTable.sailingId, sailing!.id))).toHaveLength(2);
+
+    const second = await masterJobRepository.deleteEmpty(job.id, companyId, JANA);
+    await db.update(coLoadingSailingTable).set({ masterJobId: other.id }).where(eq(coLoadingSailingTable.id, sailing!.id));
+    expect(await masterJobRepository.restoreDeleted(job.id, companyId, JANA, second!.undo!)).toBe(false);
+    expect(await masterJobRepository.getByIdForCompany(job.id, companyId)).not.toBeNull();
+    expect(await masterOfSailing()).toBe(other.id);
+  });
+
+  it("keeps one whose containers a colleague saved since, and takes no document once deleted", async () => {
     const companyId = randomUUID();
     const job = await newJob(companyId);
     const box = { containerNumber: "MSKU1234565", sealNumber: "", type: "", shipmentIds: [] };
     const paper = { masterJobId: job.id, fileName: "mbl.pdf", fileSize: 3, fileType: "application/pdf", storageKey: "k", documentType: "MBL", uploadedById: JANA.id };
     await new Promise((done) => setTimeout(done, 5));
-    expect(await masterJobContainerRepository.replaceForMasterJob(job.id, companyId, [box])).toBe(true);
+    await db.transaction((tx) => masterJobContainerRepository.replaceInTurn(tx, job.id, companyId, [box]));
     expect(await masterJobRepository.deleteEmpty(job.id, companyId, JANA, job.updatedAt.toISOString())).toMatchObject({ deleted: false, changed: true });
 
     expect(await masterJobRepository.deleteEmpty(job.id, companyId, JANA)).toMatchObject({ deleted: true });
-    expect(await masterJobContainerRepository.replaceForMasterJob(job.id, companyId, [box, box])).toBe(false);
     expect(await masterJobDocumentRepository.addToLive(companyId, paper)).toBeNull();
     const live = await newJob(companyId);
     expect(await masterJobDocumentRepository.addToLive(companyId, { ...paper, masterJobId: live.id })).toMatchObject({ masterJobId: live.id });

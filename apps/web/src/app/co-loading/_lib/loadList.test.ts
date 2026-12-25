@@ -137,6 +137,19 @@ describe("the manifest", () => {
     expect(buildLoadListPdf(lists).getNumberOfPages()).toBe(3);
   });
 
+  it("counts a shipment on two containers with each container's part only, marked, and leaves a part nobody gave empty", () => {
+    const part = { shipmentId: "a", colli: 1, weightKg: 120, volumeCbm: 0.5 };
+    const both = { ...mj, containers: [{ ...mj.containers[0]!, shipmentIds: ["a"], parts: [part] }, { ...mj.containers[1]!, shipmentIds: ["a", "b"] }] };
+    const [first, second] = manifestsOf(sailingOf, "S", [ship("a"), ship("b")], rows.slice(0, 2), both, "2026-11-26");
+    expect(first!.rows[0]).toMatchObject({ colli: 1, weightKg: 120, volumeCbm: 0.5, marks: ["Part shipment"], missing: [] });
+    expect(first!.totals).toEqual({ shipments: 1, colli: 1, weightKg: 120, volumeCbm: 0.5 });
+    expect(second!.rows[0]).toMatchObject({ colli: 0, weightKg: 0, marks: ["Part shipment", "Weight missing", "Volume missing"], missing: ["Colli", "Weight"] });
+    expect(second!.lacking).toEqual(["a (Colli, Weight)"]);
+    // b is whole on the second one, and only its own figures add up there.
+    expect(second!.rows[1]!.marks).toEqual([]);
+    expect(second!.totals).toMatchObject({ colli: 1, weightKg: 100 });
+  });
+
   it("is one list, saying so, without a master job", () => {
     const [only] = manifestsOf(sailingOf, "Import from Shanghai", [ship("a")], rows.slice(0, 1), null, "2026-11-26");
     expect(only!.title).toBe("Manifest MSC Anna 445W");

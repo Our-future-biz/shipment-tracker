@@ -14,6 +14,7 @@ import type { Tx } from "../db/db";
 import { shipmentRepository, ATTENTION_TILE, INVOICING_FILTERS_WITH_LATE_CHARGES, type NewShipmentData, type ShipmentReference } from "../repositories/shipment.repository";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
+import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { shipmentRefCounterRepository } from "../repositories/shipmentRefCounter.repository";
 import { containerRepository } from "../repositories/container.repository";
 import { cargoItemRepository } from "../repositories/cargoItem.repository";
@@ -22,12 +23,12 @@ import { commercialInvoiceRepository } from "../repositories/commercialInvoice.r
 import { customsOfficeRequestRepository } from "../repositories/customsOfficeRequest.repository";
 import { carrierCodeOf } from "../lib/carriers";
 import { changedRefusal, changedSince, shipmentMrn, tidyText } from "../lib/writtenValues";
-import { linkedHouseData, syncedShipmentData } from "../lib/masterJobSync";
-import { CUSTOMS_CLEARED, EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf, ticksFromChanges, unticksFromChanges, type TrackingSource } from "../lib/trackingEvents";
+import { linkedHouseData, syncedShipmentData, withWholeVessel } from "../lib/masterJobSync";
+import { CUSTOMS_CLEARED, EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf, ticksFromChanges, unticksFromChanges, type TrackingKind, type TrackingSource } from "../lib/trackingEvents";
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
 import { invalidContainerNumber, invoiceValueByCurrency, isValidContainerNumber, matchContainerRows, normalizeContainerNumber, projectCargo } from "../lib/cargoProjection";
-import { CANCELLED_RELEASE, CANCELLED_STATUS, actionStamp, cancelReasonRefusal, isCancelledStatus, isCancelling, cfsDefault, exportBolDefaults, isCreditApproval, isCreditApproved, listedChoice, numberFieldsRefusal, startingStateDefaults, startingStatusFor, statusForDirection } from "../lib/fieldDefaults";
+import { CANCELLED_RELEASE, CANCELLED_STATUS, actionStamp, actualDayRefusal, cancelReasonRefusal, isCancelledStatus, isCancelling, cfsDefault, cfsFollowingHub, exportBolDefaults, exportHouseBolDefault, isCreditApproval, isCreditApproved, listedChoice, numberFieldsRefusal, startingStateDefaults, startingStatusFor, statusForDirection } from "../lib/fieldDefaults";
 import { USER_ID_COLUMNS, USER_ID_FIELDS, linkedUser, mayNameUser } from "../lib/userLinks";
 import { quoteLinksService } from "./quoteLinks.service";
 import { needsAttentionService } from "./needsAttention.service";
@@ -72,6 +73,7 @@ import { publicFields } from "../lib/rows";
 import { bookedDimensionsFromQuote } from "../lib/bookedDimensions";
 import { jobPortText } from "../lib/jobPorts";
 import { changesTaxDate } from "../lib/taxDate";
+import { withOpenInvoice } from "../lib/openInvoices";
 import { houseLoadTypeProblem, houseModeProblem, linkKindProblem, linkModeProblem, reviveModeProblem } from "../lib/masterJobKind";
 import { customsOfficeForProcedure, customsOfficeLockRefusal, customsOfficeRefusal } from "../lib/customsOffice";
 import {
@@ -288,6 +290,48 @@ export interface ReleaseExtras {
   expected?: Record<string, string>;
   /** The values were read off a document: a blank one is not written, so it never clears what is stored. */
   fromReading?: boolean;
+  /**
+   * The master job's own copy of its values onto the shipment, or its link to one (masterJob.service): the master
+   * job has judged the shipment's Load Type and Freight Mode itself, under its lock. Internal only.
+   */
+  judgedByMasterJob?: boolean;
+  /** Whether it has an open invoice, asked already for all the master job's shipments at once (openInvoicesAmong): not asked again. Internal only. */
+  invoiced?: boolean;
+  /** Whether it ever had an invoice, asked already in the same way (everInvoicedAmong). Internal only. */
+  hadInvoice?: boolean;
+}
+
+/** Why a new shipment can't be made on this master job, with these on it; null when it can. */
+function misfitOfNew(masterJob: MasterJobRecord, houses: readonly ShipmentRecord[], shipment: Pick<NewShipmentData, "loadType" | "freightMode" | "status">): string | null {
+  const made = [{ jobNumber: "The new shipment", loadType: shipment.loadType ?? "", freightMode: shipment.freightMode ?? "", status: shipment.status ?? "" }];
+  return linkKindProblem(masterJob, houses, made) ?? linkModeProblem(masterJob, houses, made);
+}
+
+/** An update worked out, ready to be written (prepareUpdate). */
+export interface PreparedUpdate {
+  /** Writes it, in the shipment's write turn. */
+  write: (tx: Tx) => Promise<void>;
+  /** Once committed: pushes, the customer's figures, the quote, the Co-Loading box. */
+  finish: () => Promise<void>;
+  /** The master job to hold through the write too, before the shipment (shipmentRepository.writeTurn). */
+  masterJobId?: string;
+}
+
+// The dates whose recording closes exceptions, as the fact it is (lib/trackingEvents EXCEPTIONS_CLOSED_BY).
+const CLOSING_DATES: Record<string, TrackingKind> = { actualDeparture: "departed", actualArrival: "arrived" };
+
+/** The exceptions a date closed that nothing closes once it is taken back: a "Rolled" stays closed by the ATA after the ATD is cleared. */
+function exceptionsLeftOpen(field: string, after: Record<string, unknown>): TrackingKind[] {
+  const closedBy = (f: string) => (CLOSING_DATES[f] ? (EXCEPTIONS_CLOSED_BY[CLOSING_DATES[f]!] ?? []) : []);
+  const held = Object.keys(CLOSING_DATES).filter((f) => f !== field && after[f]);
+  return closedBy(field).filter((kind) => !held.some((f) => closedBy(f).includes(kind)));
+}
+
+/** Whether a write changes what its master job judges a shipment by: its Load Type, its Freight Mode, or a cancelled one going again. */
+function kindChanges(existing: ShipmentRecord, data: Partial<NewShipmentRecord>): boolean {
+  const differs = (key: "loadType" | "freightMode") => key in data && (data[key] ?? "").trim().toLowerCase() !== (existing[key] ?? "").trim().toLowerCase();
+  const revived = isCancelledStatus(existing.status) && "status" in data && !isCancelledStatus(data.status);
+  return differs("loadType") || differs("freightMode") || revived;
 }
 
 // The most open jobs of a customer one answer lists (Accounts Receivable's work not yet invoiced).
@@ -512,7 +556,7 @@ function toShipmentItem(s: EnrichedShipment): ShipmentItem {
 function assertValidContainerNumbers(containers: ContainerLine[] | undefined, stored: readonly ContainerLine[] = []) {
   const bad = invalidContainerNumber(containers, stored);
   if (bad !== undefined) {
-    throw APIError.invalidArgument(`Container number "${bad}" must be 4 letters followed by 7 digits (e.g. MSKU1234567)`);
+    throw APIError.invalidArgument(`Container number "${bad}" must be 4 letters followed by 7 digits (e.g. MSKU1234565)`);
   }
 }
 
@@ -593,6 +637,8 @@ const MAX_REFERENCES_BY_JOB = 1000;
 // The reference backfill asks Invoicing about this many shipments at a time, right before it
 // renames them: the answer is the fresher for it (a job may be invoiced while the backfill runs).
 const NORMALIZE_CHUNK = 50;
+/** How many shipments one ask of _internalInvoicedShipments takes (its endpoint's limit). */
+const INVOICED_ASK = 500;
 
 // Requests may send "" for the customs priority; it is stored as Standard.
 type BlankablePriority = { customsPriority?: CustomsPriority | "" };
@@ -1194,9 +1240,13 @@ class ShipmentService {
   // The turn's lock on the shipment keeps two writes of it from both finding no event and both adding one.
   private async writeTrackingFacts(tx: Tx, existing: ShipmentRecord, changes: Partial<NewShipmentRecord>, userId: string, byPerson: boolean, origin?: TrackingSource): Promise<void> {
     const { companyId, id: shipmentId } = existing;
+    const after: Record<string, unknown> = { ...existing, ...changes };
     for (const { field, value } of heldFieldChanges(existing, changes)) {
       await shipmentTrackingEventRepository.supersede(shipmentId, companyId, field, value, userId, tx);
       if (value) await shipmentTrackingEventRepository.settle(shipmentId, companyId, field, value, userId, tx);
+      // Taken back: the exceptions it closed are open again, but for those another date of the shipment still closes. So
+      // are those a date taken back earlier had closed, held closed until now by this one (an ATD cleared before the ATA).
+      else await shipmentRepository.reopenExceptionsClosedBy(tx, shipmentId, companyId, Object.keys(CLOSING_DATES).filter((f) => !after[f]), exceptionsLeftOpen(field, after));
     }
     for (const fact of eventsFromChanges(existing, changes, { byPerson, origin, today: businessDay(new Date()) })) {
       const same = await shipmentTrackingEventRepository.findSameDay(shipmentId, companyId, fact.kind, fact.occurredOn, tx);
@@ -1570,10 +1620,13 @@ class ShipmentService {
     shipmentData.carrierCode = carrierCodeOf(shipmentData.shippingLine);
     assertCancelReason(shipmentData);
     assertBlDates(shipmentData);
+    const future = creatorRole === undefined ? null : actualDayRefusal(shipmentData, {}, businessDay(new Date()));
+    if (future) throw APIError.invalidArgument(future);
     assertMrn(shipmentData);
     // Made on a master job: it takes its values, as a shipment linked to it does.
     const masterJob = masterJobId ? await this.masterJobForNew(masterJobId, companyId, shipmentData) : null;
-    const fromMasterJob = masterJob ? linkedHouseData(syncedShipmentData(masterJob), shipmentData) : {};
+    const fromMasterJob = masterJob ? linkedHouseData(withWholeVessel(syncedShipmentData(masterJob), masterJob, shipmentData), shipmentData) : {};
+    clearStaleTimes(fromMasterJob, shipmentData, true);
     const read = fromReading ? { ...shipmentData } : null;
     if (masterJob) Object.assign(shipmentData, fromMasterJob, { masterJobId: masterJob.id, carrierCode: carrierCodeOf(masterJob.shippingLine || shipmentData.shippingLine) });
     const users = creatorRole === "superadmin" && creatorUserId ? withSuperadmin(usersOnce(), creatorUserId) : usersOnce();
@@ -1613,7 +1666,7 @@ class ShipmentService {
     await linkContacts(shipmentData, undefined, contactsOf, { picMode: "lenient", pic: !fromQuote });
     Object.assign(
       shipmentData,
-      exportBolDefaults(
+      (masterJob ? exportHouseBolDefault : exportBolDefaults)(
         shipmentData.tradeDirection ?? "",
         { houseBolType: shipmentData.houseBolType ?? "", masterBolType: shipmentData.masterBolType ?? "" },
         { freightMode: shipmentData.freightMode, department: shipmentData.department },
@@ -1662,30 +1715,36 @@ class ShipmentService {
     const alongside =
       hasDetailRows(rows) || cancelLine || shipmentData.customerId || masterJob || read
         ? async (tx: Tx, created: ShipmentRecord) => {
-            // The master job as its values were taken: changed or deleted meanwhile, nothing is created.
-            if (masterJob) {
-              const now = await masterJobRepository.lockLive(tx, masterJob.id, companyId);
-              if (!now || now.updatedAt.getTime() !== masterJob.updatedAt.getTime()) {
-                throw APIError.aborted(`${masterJob.mczNumber} was ${now ? "changed" : "deleted"} meanwhile, so the shipment was not created: ${now ? "try again" : "choose another master job"}`);
-              }
-            }
             if (hasDetailRows(rows)) await this.writeDetailRows(tx, created.id, companyId, rows);
             if (read && creatorUserId) await this.recordReading(tx, created, read, fromMasterJob, creatorUserId, hasDetailRows(rows));
             if (cancelLine) await this.recordCancelLine(companyId, created.id, cancelLine, tx);
             billingOwed = await oweBillingFollow(tx, { companyId, shipmentId: created.id, userId: creatorUserId ?? "", role: creatorRole }, null, created.customerId);
           }
         : undefined;
+    // Held before the shipment's number is taken: a save of a large master job would else have every create of the company wait.
+    const onMasterJob = masterJob
+      ? async (tx: Tx) => {
+          // The master job as its values were taken: changed or deleted meanwhile, nothing is created.
+          const now = await masterJobRepository.lockLive(tx, masterJob.id, companyId, { alone: true });
+          if (!now || now.updatedAt.getTime() !== masterJob.updatedAt.getTime()) {
+            throw APIError.aborted(`${masterJob.mczNumber} was ${now ? "changed" : "deleted"} meanwhile, so the shipment was not created: ${now ? "try again" : "choose another master job"}`);
+          }
+          // The shipments on it too, under its lock: of two made or linked at once the second sees the first (MJ30-1462).
+          const misfit = misfitOfNew(now, await shipmentRepository.findByMasterJobId(now.id, companyId, tx), shipmentData);
+          if (misfit) throw APIError.failedPrecondition(misfit);
+        }
+      : undefined;
     let shipment: ShipmentRecord;
     if (houseBol) {
       // A reading sent again (or twice at once) finds the shipment it made: a House B/L is one shipment.
-      const made = await shipmentRepository.createForHouseBol(companyId, houseBol, shipmentData, alongside);
+      const made = await shipmentRepository.createForHouseBol(companyId, houseBol, shipmentData, alongside, onMasterJob);
       if ("existing" in made) {
         const { id, jobNumber } = made.existing;
         throw APIError.alreadyExists(`House B/L ${houseBol} is already on shipment ${jobNumber}, so it is not created again`).withDetails({ shipmentId: id, jobNumber });
       }
       shipment = made.created;
     } else {
-      shipment = await shipmentRepository.createWithJobNumber(companyId, shipmentData, alongside);
+      shipment = await shipmentRepository.createWithJobNumber(companyId, shipmentData, alongside, onMasterJob);
     }
     await this.recalcCustomerRollups(shipment.customerId, companyId);
     // Billed in its customer's default currency from the start: sent now, retried by the push outbox's cron. Never throws.
@@ -1700,9 +1759,7 @@ class ShipmentService {
   private async masterJobForNew(masterJobId: string, companyId: string, shipment: Pick<NewShipmentData, "loadType" | "freightMode" | "status">): Promise<MasterJobRecord> {
     const masterJob = isUuid(masterJobId) ? await masterJobRepository.getByIdForCompany(masterJobId, companyId) : null;
     if (!masterJob) throw APIError.notFound("Master job not found");
-    const houses = await shipmentRepository.findByMasterJobId(masterJob.id, companyId);
-    const made = [{ jobNumber: "The new shipment", loadType: shipment.loadType ?? "", freightMode: shipment.freightMode ?? "", status: shipment.status ?? "" }];
-    const problem = linkKindProblem(masterJob, houses, made) ?? linkModeProblem(masterJob, houses, made);
+    const problem = misfitOfNew(masterJob, await shipmentRepository.findByMasterJobId(masterJob.id, companyId), shipment);
     if (problem) throw APIError.failedPrecondition(problem);
     return masterJob;
   }
@@ -1741,9 +1798,9 @@ class ShipmentService {
     if (!(await this.mayChangeDetails(shipment, userId, role))) throw APIError.permissionDenied(DETAILS_REFUSAL);
   }
 
-  /** Whether this person may change the shipment's details (lib/shipmentEditRule). */
-  async mayChangeDetails(shipment: { personInCharge: string; holidayCover: string }, userId: string, role: string): Promise<boolean> {
-    return isDetailsManager(role) || isOpenToPerson(shipment, "") || isOpenToPerson(shipment, await userEmailOf(userId).catch(() => ""));
+  /** Whether this person may change the shipment's details (lib/shipmentEditRule). `emailOf`: their e-mail, for a caller that asks about many shipments and looks it up once. */
+  async mayChangeDetails(shipment: { personInCharge: string; holidayCover: string }, userId: string, role: string, emailOf: () => Promise<string> = () => userEmailOf(userId)): Promise<boolean> {
+    return isDetailsManager(role) || isOpenToPerson(shipment, "") || isOpenToPerson(shipment, await emailOf().catch(() => ""));
   }
 
   /** For the actions that aren't a field edit but change the shipment: its master job, releasing its BoL. */
@@ -1768,6 +1825,27 @@ class ShipmentService {
     stillHolds?: StillHolds,
     extras: ReleaseExtras = {},
   ): Promise<ShipmentItem> {
+    const { write, finish, masterJobId } = await this.prepareUpdate(id, companyId, sent, userId, role, origin, stillHolds, extras);
+    await (masterJobId ? shipmentRepository.writeTurn(id, companyId, write, masterJobId) : shipmentRepository.writeTurn(id, companyId, write));
+    await finish();
+    return (await this.getById(id, companyId))!;
+  }
+
+  /**
+   * An update (its arguments) checked and worked out, but not written: `write` does it in the shipment's write turn,
+   * reading and writing on `tx` alone, and `finish` tells the rest of the app once that is committed. A master job's
+   * save writes all its shipments in its own one transaction this way (masterJobRepository.turn).
+   */
+  async prepareUpdate(
+    id: string,
+    companyId: string,
+    sent: ShipmentUpdateData,
+    userId: string,
+    role?: string,
+    origin?: TrackingSource,
+    stillHolds?: StillHolds,
+    extras: ReleaseExtras = {},
+  ): Promise<PreparedUpdate> {
     const existing = await shipmentRepository.getByIdForCompany(id, companyId);
     if (!existing) throw APIError.notFound("Shipment not found");
     const data = tidyText(sent, existing, extras.fromReading);
@@ -1802,8 +1880,15 @@ class ShipmentService {
     if (role !== undefined && !isDetailsManager(role)) await this.assertInvoicedJobRules(id, role, existing, shipmentData);
     assertBlDates(shipmentData, existing);
     assertMrn(shipmentData, existing);
-    await this.assertLoadTypeFitsMasterJob(existing, shipmentData);
-    await this.assertModeFitsMasterJob(existing, shipmentData);
+    // A person's: the app's own writes bring days judged where they were recorded.
+    const future = role === undefined ? null : actualDayRefusal(shipmentData, existing, businessDay(new Date()));
+    if (future) throw APIError.invalidArgument(future);
+    // Whether it still belongs on its master job. A master job's own save, or a link to it, has judged that itself.
+    const changesKind = !extras.judgedByMasterJob && kindChanges(existing, shipmentData);
+    if (changesKind) {
+      await this.assertLoadTypeFitsMasterJob(existing, shipmentData);
+      await this.assertModeFitsMasterJob(existing, shipmentData);
+    }
     // Only the warehouse writes the two dates, at its gate (its outbox is an app write, no role): a person's change is refused.
     if (role !== undefined) {
       const byWarehouse = warehouseDatesRefusal(existing, shipmentData);
@@ -1814,7 +1899,7 @@ class ShipmentService {
       delete shipmentData.warehouseReleasedDate;
     }
     if (shipmentData.shippingLine !== undefined) shipmentData.carrierCode = carrierCodeOf(shipmentData.shippingLine);
-    clearStaleTimes(shipmentData, existing);
+    clearStaleTimes(shipmentData, existing, extras.judgedByMasterJob);
     const users = usersOnce();
     await checkPeople(shipmentData, users, existing);
     await linkUsers(shipmentData, users, existing);
@@ -1848,7 +1933,7 @@ class ShipmentService {
     // ATA / ATD is the tax date; once the job is invoiced it is final (owner decision,
     // 14 Oct 2026) — correct it by crediting the invoice first. A trade-direction switch
     // that changes which of the two is the tax date counts too.
-    if (changesTaxDate(existing, shipmentData) && (await this.isInvoiced(id))) {
+    if (changesTaxDate(existing, shipmentData) && (extras.invoiced ?? (await this.isInvoiced(id)))) {
       throw APIError.failedPrecondition("The tax date (ATA / ATD, or a road job's delivery) and the trade direction can't change once the job is invoiced — credit the invoice first");
     }
 
@@ -1865,9 +1950,12 @@ class ShipmentService {
       const moved = after("status").trim() ? statusForDirection(after("status"), after("tradeDirection")) : startingStatusFor(after("tradeDirection"));
       if (moved) shipmentData.status = moved;
     }
+    // On a master job its type of the Master B/L is the master job's, none too: no default of the shipment's own (MJ30-0959).
+    const ownMasterBol = !existing.masterJobId && !extras.judgedByMasterJob;
+    Object.assign(shipmentData, cfsFollowingHub(existing, shipmentData));
     Object.assign(
       shipmentData,
-      exportBolDefaults(
+      (ownMasterBol ? exportBolDefaults : exportHouseBolDefault)(
         after("tradeDirection"),
         { houseBolType: after("houseBolType"), masterBolType: after("masterBolType") },
         { freightMode: after("freightMode"), department: after("department") },
@@ -1905,7 +1993,7 @@ class ShipmentService {
       ("freightMode" in shipmentData || "loadType" in shipmentData) &&
       jobNumberDigits(existing.jobNumber) !== null &&
       !referenceIsFinal(existing) &&
-      !(await this.hasHadInvoice(id));
+      !(extras.hadInvoice ?? (await this.hasHadInvoice(id)));
 
     // Approving the credit check records who did it and when. A manager's explicit approvedBy in
     // the same request wins - the stamp only fills the field the approval would leave untouched. A
@@ -1957,7 +2045,16 @@ class ShipmentService {
     const officeChangedBy = movesOffice ? ((await userNamesOf([userId])).get(userId) ?? "") : "";
 
     let pushesOwed = false;
-    const updated = await shipmentRepository.writeTurn(id, companyId, async (tx) => {
+    const inTurn = async (tx: Tx): Promise<ShipmentRecord | null> => {
+      // Its Load Type or Freight Mode, judged above against the master job it was on and that one's shipments: again
+      // under the locks, as another shipment may have been put on it - or this one on another - meanwhile (MJ30-1462).
+      if (changesKind) {
+        const current = await shipmentRepository.getInTurn(tx, id, companyId);
+        if (!current) throw APIError.notFound("Shipment not found");
+        if (current.masterJobId !== existing.masterJobId) throw APIError.aborted(changedRefusal(existing.jobNumber));
+        await this.assertLoadTypeFitsMasterJob(current, shipmentData, tx);
+        await this.assertModeFitsMasterJob(current, shipmentData, tx);
+      }
       if (stillHolds) {
         const current = await shipmentRepository.getInTurn(tx, id, companyId);
         if (!current) throw APIError.notFound("Shipment not found");
@@ -2056,35 +2153,44 @@ class ShipmentService {
         return { ...named, jobNumberFinal: true };
       }
       return named;
-    });
-    // Sent after the commit; what can't go now is retried by the push outbox's cron. Never throws.
-    if (pushesOwed) await deliverShipmentPushes(id);
-    // Recalc for the new customer, and for the old one when the link moved.
-    const newCustomerId = "customerId" in shipmentData ? shipmentData.customerId : existing.customerId;
-    await this.recalcCustomerRollups(newCustomerId, companyId);
-    if (existing.customerId && existing.customerId !== newCustomerId) {
-      await this.recalcCustomerRollups(existing.customerId, companyId);
-    }
-    if (updated && (updated.customer !== existing.customer || updated.customerPic !== existing.customerPic)) {
-      await this.tellParties(companyId, updated);
-    }
-    // The quote shows its shipment's reference (a changed Sales Number tells it below). Trucking's
-    // consignments follow it through the push outbox (renameInTurn); the warehouse keeps the reference it copied.
-    if (updated && updated.jobNumber !== existing.jobNumber && !salesNumberChanged) {
-      await this.tellQuote(companyId, updated.salesNumber.trim());
-    }
-    // A changed Sales Number takes the shipment from one quote and gives it to another: both
-    // are told, the new one without being marked Won.
-    if (salesNumberChanged) {
-      await this.tellQuote(companyId, nextSalesNumber ?? "");
-      await this.tellQuote(companyId, previousSalesNumber);
-    }
+    };
 
-    // Its cargo, or whether it counts, was changed: a Co-Loading box that this takes over its limit is told about (Council Outlay 14, C4),
-    // and so is a shipment that turned dangerous goods after it was linked (Owl Council 2, C10). Never throws.
-    if (BOX_FIGURE_FIELDS.some((field) => field in data)) await coLoadingSailingService.cargoChanged(id, companyId, userId);
+    let updated: ShipmentRecord | null = null;
+    const finish = async (): Promise<void> => {
+      // Sent after the commit; what can't go now is retried by the push outbox's cron. Never throws.
+      if (pushesOwed) await deliverShipmentPushes(id);
+      // Recalc for the new customer, and for the old one when the link moved.
+      const newCustomerId = "customerId" in shipmentData ? shipmentData.customerId : existing.customerId;
+      await this.recalcCustomerRollups(newCustomerId, companyId);
+      if (existing.customerId && existing.customerId !== newCustomerId) {
+        await this.recalcCustomerRollups(existing.customerId, companyId);
+      }
+      if (updated && (updated.customer !== existing.customer || updated.customerPic !== existing.customerPic)) {
+        await this.tellParties(companyId, updated);
+      }
+      // The quote shows its shipment's reference (a changed Sales Number tells it below). Trucking's
+      // consignments follow it through the push outbox (renameInTurn); the warehouse keeps the reference it copied.
+      if (updated && updated.jobNumber !== existing.jobNumber && !salesNumberChanged) {
+        await this.tellQuote(companyId, updated.salesNumber.trim());
+      }
+      // A changed Sales Number takes the shipment from one quote and gives it to another: both
+      // are told, the new one without being marked Won.
+      if (salesNumberChanged) {
+        await this.tellQuote(companyId, nextSalesNumber ?? "");
+        await this.tellQuote(companyId, previousSalesNumber);
+      }
 
-    return (await this.getById(id, companyId))!;
+      // Its cargo, or whether it counts, was changed: a Co-Loading box that this takes over its limit is told about (Council Outlay 14, C4),
+      // and so is a shipment that turned dangerous goods after it was linked (Owl Council 2, C10). Never throws.
+      if (BOX_FIGURE_FIELDS.some((field) => field in data)) await coLoadingSailingService.cargoChanged(id, companyId, userId);
+    };
+    return {
+      write: async (tx) => {
+        updated = await inTurn(tx);
+      },
+      finish,
+      masterJobId: changesKind ? (existing.masterJobId ?? undefined) : undefined,
+    };
   }
 
   // The letters of the reference as the row in the write turn reads after the write: its Freight
@@ -2258,6 +2364,11 @@ class ShipmentService {
     return count > 0;
   }
 
+  /** Of these jobs, those isInvoiced says yes to, in one ask. */
+  async openInvoicesAmong(ids: readonly string[], companyId: string): Promise<Set<string>> {
+    return new Set(await withOpenInvoice(companyId, ids));
+  }
+
   /**
    * A user's write on an invoiced job (lib/shipmentEditRule): a cancel is a manager's when the job
    * reads Invoiced before the write or after it, or has an open invoice (K22, mock test council n35);
@@ -2307,8 +2418,17 @@ class ShipmentService {
 
   /** Whether an invoice was ever issued for the job, a credited one too: its Internal Reference is then final. */
   async hasHadInvoice(id: string): Promise<boolean> {
-    const { shipmentIds } = await invoicing._internalInvoicedShipments({ shipmentIds: [id] });
-    return shipmentIds.length > 0;
+    return (await this.everInvoicedAmong([id])).size > 0;
+  }
+
+  /** Of these shipments, those an invoice was ever issued for (hasHadInvoice): one ask for as many as the endpoint takes. */
+  async everInvoicedAmong(ids: readonly string[]): Promise<Set<string>> {
+    const had = new Set<string>();
+    for (let i = 0; i < ids.length; i += INVOICED_ASK) {
+      const { shipmentIds } = await invoicing._internalInvoicedShipments({ shipmentIds: ids.slice(i, i + INVOICED_ASK) });
+      for (const id of shipmentIds) had.add(id);
+    }
+    return had;
   }
 
   async softDelete(id: string, companyId: string, userId?: string, role?: string): Promise<void> {
@@ -2742,13 +2862,13 @@ class ShipmentService {
   // job's, so a CZLCL job on a CZCONSOL master can't become Full Load while it is there. A Load Type
   // cleared, or one the master job has, goes through - the master job's own save writes its Load Type
   // onto its houses this way.
-  private async assertLoadTypeFitsMasterJob(existing: ShipmentRecord, shipmentData: Partial<NewShipmentRecord>): Promise<void> {
+  private async assertLoadTypeFitsMasterJob(existing: ShipmentRecord, shipmentData: Partial<NewShipmentRecord>, tx?: Tx): Promise<void> {
     if (!("loadType" in shipmentData) || !existing.masterJobId) return;
     const next = shipmentData.loadType ?? null;
     if ((next ?? "").trim().toLowerCase() === (existing.loadType ?? "").trim().toLowerCase()) return;
-    const masterJob = await masterJobRepository.getByIdForCompany(existing.masterJobId, existing.companyId);
-    if (!masterJob) return;
-    const others = (await shipmentRepository.findByMasterJobId(masterJob.id, existing.companyId)).filter((h) => h.id !== existing.id);
+    const on = await this.masterJobAround(existing, tx);
+    if (!on) return;
+    const { masterJob, others } = on;
     const problem = houseLoadTypeProblem({ jobNumber: existing.jobNumber, loadType: next }, masterJob, others);
     if (problem) throw APIError.failedPrecondition(problem);
   }
@@ -2756,33 +2876,42 @@ class ShipmentService {
   // A shipment on a master job keeps the master job's freight mode (lib/masterJobKind houseModeProblem):
   // a sea LCL job on a master job of sea shipments can't become rail while it is there. A cancelled one
   // set going again must fit too (reviveModeProblem).
-  private async assertModeFitsMasterJob(existing: ShipmentRecord, shipmentData: Partial<NewShipmentRecord>): Promise<void> {
+  private async assertModeFitsMasterJob(existing: ShipmentRecord, shipmentData: Partial<NewShipmentRecord>, tx?: Tx): Promise<void> {
     if (!existing.masterJobId) return;
     const next = "freightMode" in shipmentData ? (shipmentData.freightMode ?? null) : existing.freightMode;
     const changed = (next ?? "").trim().toLowerCase() !== (existing.freightMode ?? "").trim().toLowerCase();
     // A cancelled shipment set going again: its mode counts again, and the master job may be of another by now.
     const revived = (existing.status ?? "").trim() === CANCELLED_STATUS && "status" in shipmentData && (shipmentData.status ?? "").trim() !== CANCELLED_STATUS;
     if (!changed && !revived) return;
-    const masterJob = await masterJobRepository.getByIdForCompany(existing.masterJobId, existing.companyId);
-    if (!masterJob) return;
-    const others = (await shipmentRepository.findByMasterJobId(masterJob.id, existing.companyId)).filter((h) => h.id !== existing.id);
+    const on = await this.masterJobAround(existing, tx);
+    if (!on) return;
+    const { masterJob, others } = on;
     const house = { jobNumber: existing.jobNumber, loadType: existing.loadType, freightMode: next };
     const problem = (changed ? houseModeProblem(house, masterJob, others) : null) ?? (revived ? reviveModeProblem(house, masterJob, others) : null);
     if (problem) throw APIError.failedPrecondition(problem);
   }
 
-  /** Puts the shipment on the master job with this number. One deleted meanwhile is refused, not made anew without its details. */
-  async linkMasterJob(shipmentId: string, companyId: string, mczNumber: string): Promise<ShipmentRecord | null> {
-    const gone = `${mczNumber} was not found, it may have been deleted meanwhile: choose another master job`;
-    const masterJob = await masterJobRepository.findByMczNumber(mczNumber, companyId);
-    if (!masterJob) throw APIError.notFound(gone);
-    const linked = await shipmentRepository.putOnMasterJob(shipmentId, companyId, masterJob.id);
-    if (linked === "gone") throw APIError.aborted(gone);
-    return linked;
+  /** The master job a shipment is on and the other shipments on it - in `tx`, which holds them, when given; null for none. */
+  private async masterJobAround(shipment: ShipmentRecord, tx?: Tx): Promise<{ masterJob: MasterJobRecord; others: ShipmentRecord[] } | null> {
+    if (!shipment.masterJobId) return null;
+    const { companyId } = shipment;
+    const masterJob = tx ? await masterJobRepository.lockLive(tx, shipment.masterJobId, companyId) : await masterJobRepository.getByIdForCompany(shipment.masterJobId, companyId);
+    if (!masterJob) return null;
+    const houses = tx ? await shipmentRepository.findByMasterJobId(masterJob.id, companyId, tx) : await shipmentRepository.findByMasterJobId(masterJob.id, companyId);
+    return { masterJob, others: houses.filter((h) => h.id !== shipment.id) };
   }
 
-  async unlinkMasterJob(shipmentId: string, companyId: string): Promise<ShipmentRecord | null> {
-    return shipmentRepository.updateForCompany(shipmentId, companyId, { masterJobId: null });
+  /**
+   * In the shipment's write turn, with the new master job held (masterJobRepository.turn): puts it on this master job,
+   * or takes it off its own (null), with a line in its history by `userId` of the one it was on and the one it is on now.
+   */
+  async setMasterJobInTurn(tx: Tx, shipment: Pick<ShipmentRecord, "id" | "companyId" | "masterJobId">, to: Pick<MasterJobRecord, "id" | "mczNumber"> | null, userId: string): Promise<void> {
+    if ((shipment.masterJobId ?? null) === (to?.id ?? null)) return;
+    const { id, companyId } = shipment;
+    const from = shipment.masterJobId ? ((await masterJobRepository.mczNumbersByIds([shipment.masterJobId], companyId, tx)).get(shipment.masterJobId) ?? null) : null;
+    await shipmentRepository.updateForCompany(id, companyId, { masterJobId: to?.id ?? null }, tx);
+    await coLoadingSailingRepository.forgetLeftBehind(tx, id, companyId);
+    await shipmentAuditRepository.create({ companyId, shipmentId: id, userId, field: "masterJobMczNumber", oldValue: from, newValue: to?.mczNumber ?? null }, tx);
   }
 }
 

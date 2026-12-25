@@ -1,11 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { hasEveryWord, MAIN_SEARCH_DEFAULT_LIMIT, MAIN_SEARCH_MAX_LIMIT, mainSearchInput, mainSearchNumber } from "../mainSearch";
+import { hasEveryWord, MAIN_SEARCH_DEFAULT_LIMIT, MAIN_SEARCH_MAX_LIMIT, mainSearchInput, mainSearchNumber, undashedContainerNumber } from "../mainSearch";
 
 describe("mainSearchNumber: what a container number or warehouse reference is searched for", () => {
   it("is what was typed in capitals, its spaces left out", () => {
     expect(mainSearchNumber("mscu1234567")).toBe("MSCU1234567");
     expect(mainSearchNumber(" MSCU 123 4567 ")).toBe("MSCU1234567");
     expect(mainSearchNumber("whcz2026001")).toBe("WHCZ2026001");
+  });
+
+  // Mock test MJ30-2802: a container number copied from its papers was not found.
+  it("reads a container number with the dash before its check digit", () => {
+    for (const typed of ["TESU171700-9", "tesu 171700-9", "TESU-171700-9", "TESU-1717009", "TESU 171700 – 9"]) expect(mainSearchNumber(typed)).toBe("TESU1717009");
+    expect(mainSearchNumber("171700-9")).toBe("1717009");
+    // Any other text with a dash is still no number of ours.
+    expect(mainSearchNumber("176-12345675")).toBeNull();
+    expect(mainSearchNumber("TESU17170-9")).toBeNull();
+  });
+
+  it("gives a searched word's container number without its dashes, and nothing for a word without one", () => {
+    for (const word of ["tesu206152-7", "tesu-206152-7", "tesu-2061527"]) expect(undashedContainerNumber(word)).toBe("tesu2061527");
+    expect(undashedContainerNumber("206152-7")).toBe("2061527");
+    for (const word of ["tesu2061527", "176-12345675", "cz-0001", "hamburg"]) expect(undashedContainerNumber(word)).toBeNull();
   });
 
   it("is a part of a number from 4 characters", () => {

@@ -40,12 +40,14 @@ const DATE_TIME_PAIRS: Record<string, (typeof TIME_FIELDS)[number]> = {
 
 /**
  * A date moved to another day without a time of its own (a document read, a master job's date
- * copied onto a shipment) loses the time it had: that time was the old day's. Called on a write's
- * values, with the record as stored.
+ * copied onto a shipment) loses the time it had: that time was the old day's. A time saved before
+ * its day was no other day's, and stays - but not on the day a master job gives a shipment
+ * (`fromMasterJob`), which nobody gave that time. Called on a write's values, with the record as stored.
  */
-export function clearStaleTimes(data: Record<string, unknown>, existing: Record<string, unknown>): void {
+export function clearStaleTimes(data: Record<string, unknown>, existing: Record<string, unknown>, fromMasterJob = false): void {
   for (const [date, time] of Object.entries(DATE_TIME_PAIRS)) {
     if (!(date in data) || time in data || !existing[time]) continue;
-    if ((data[date] ?? null) !== (existing[date] ?? null)) data[time] = "";
+    if (!existing[date] && !(fromMasterJob && data[date])) continue;
+    if (data[date] !== existing[date]) data[time] = "";
   }
 }

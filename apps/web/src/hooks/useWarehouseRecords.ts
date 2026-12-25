@@ -255,6 +255,8 @@ export const useWarehouseContainer = (id: string | undefined) => {
     container: query.data,
     isLoading: query.isLoading,
     error: query.error,
+    /** Reads the container again, e.g. after a refusal: a colleague may have changed it. */
+    reload: query.refetch,
     /** Writes a container the server returned (floor mode's queue) into the cache. */
     onContainer,
     addPositions,

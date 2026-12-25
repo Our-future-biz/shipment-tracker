@@ -3,13 +3,17 @@
 import { useEffect, useState } from "react";
 
 // A filled table row is locked, so it is not changed by accident: a double-click on it opens it, and
-// a click anywhere else, the focus leaving it (Tab) or Enter in a field locks it again. One row is open at a time.
+// a click anywhere else, the focus leaving it (Tab) or Enter in a field locks it again. From the keyboard, Enter or F2 in
+// one of its fields opens it (openOnKey). One row is open at a time.
 
 /** The attribute the open row carries; a click inside it, or in a dropdown it opened, keeps it open. */
 export const OPEN_ROW_ATTR = "data-row-open";
 
-/** A locked row's input: it reads as text and takes no typing (it still takes the double-click that opens the row). */
-export const LOCKED_INPUT = "!border-transparent !bg-transparent !shadow-none !cursor-pointer";
+/**
+ * A locked row's input: it reads as text and takes no typing (it still takes the double-click that opens the row). Its
+ * frame shows while the focus is in it, so whoever goes by Tab sees where they are.
+ */
+export const LOCKED_INPUT = "!border-transparent focus-visible:!border-indigo-500 !bg-transparent !shadow-none !cursor-pointer";
 
 /** A locked row's select, checkbox or switch: it reads as it is, and a click on it does nothing (a double-click opens the row). */
 export const LOCKED_CONTROL =
@@ -45,10 +49,10 @@ export function useOpenRow() {
   }, [openKey]);
 
   /**
-   * Opens a row. Given the double-click that opened it, the field clicked (its [data-field] or td, else
+   * Opens a row. Given the double-click (or key) that opened it, the field clicked (its [data-field] or td, else
    * the row's first field) takes the cursor at its end, so the word the double-click selected is not typed over.
    */
-  const open = (key: string, e?: React.MouseEvent<HTMLElement>) => {
+  const open = (key: string, e?: React.SyntheticEvent<HTMLElement>) => {
     setOpenKey(key);
     if (!e) return;
     const row = e.currentTarget;
@@ -75,9 +79,18 @@ export function lockOnEnter(close: () => void) {
   return (e: React.KeyboardEvent) => {
     if (e.key !== "Enter") return;
     const field = e.target as HTMLElement;
-    // Enter in a select picks an option; it does not lock the row.
-    if (field.closest(".ant-select")) return;
+    // Enter in a select picks an option, and on an icon or a link does what it says; it does not lock the row.
+    if (field.closest(".ant-select, button, a")) return;
     field.blur?.();
     close();
+  };
+}
+
+/** Enter or F2 in a field of a locked row opens it, as a double-click does; its icons and links keep Enter for themselves. */
+export function openOnKey(open: (e: React.KeyboardEvent<HTMLElement>) => void) {
+  return (e: React.KeyboardEvent<HTMLElement>) => {
+    if ((e.key !== "Enter" && e.key !== "F2") || (e.target as HTMLElement).closest("button, a")) return;
+    e.preventDefault();
+    open(e);
   };
 }

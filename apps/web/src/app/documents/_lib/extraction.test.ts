@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseCreatePayload, bookingToMasterJobUpdate, containerNumbersOnFile, conflictsWithFile, containersAfterReading, currencyOptions, currencyProblem, customerNamed, fieldName, keepsPartyLink, keptPartyDetails, mblContainers, mblDefaultTicks, mblToMasterJobUpdate, normalizeExtracted, partyLinks, readCurrency, sameAsOnFile, sealNote, sealsOf, sealsOnFileBeside, withMblSeals, type ShipmentPartyDetails } from "./extraction";
+import { baseCreatePayload, bookingToMasterJobUpdate, containerNumbersOnFile, conflictsWithFile, containersAfterReading, currencyOptions, currencyProblem, customerNamed, fieldName, keepsPartyLink, keptPartyDetails, mblContainers, mblDefaultTicks, mblToMasterJobUpdate, normalizeExtracted, partyLinks, readCurrency, sameAsOnFile, sealNote, sealsOf, sealsOnFileBeside, withMblSeals, withSealsRead, type ShipmentPartyDetails } from "./extraction";
 
 const acme = { id: "k1", companyName: "Acme Logistics s.r.o." };
 const zelezny = { id: "k2", companyName: "Železný a syn" };
@@ -133,6 +133,16 @@ describe("Master B/L to master job", () => {
       shippingLine: "Atlantic Container Line",
       closingDate: "2026-02-20",
     });
+  });
+});
+
+// Decision 17 (MJ30 #189): read a second time, the Master B/L wrote over what somebody had corrected.
+describe("mblDefaultTicks beside a master job", () => {
+  it("ticks no value the master job holds otherwise; the same, a blank one and the containers stay ticked", () => {
+    const masterJob = { vessel: "EVER GIVEN", voyage: "12E", pol: "" } as NonNullable<Parameters<typeof mblDefaultTicks>[1]>;
+    const info = { Vessel: "MSC ANNA", Voyage: "12E", "Booking Number": "BK9", "Container Number": "ACLU9821217" };
+    expect(mblDefaultTicks(info, masterJob)).toEqual({ Vessel: false, Voyage: true, "Booking Number": true, "Container Number": true });
+    expect(mblDefaultTicks(info)).toEqual({ Vessel: true, Voyage: true, "Booking Number": true, "Container Number": true });
   });
 });
 
@@ -287,6 +297,29 @@ describe("a booking's closing with its hour (DR30, fault 27)", () => {
       siClosing: "2026-11-19",
       siClosingTime: "",
     });
+  });
+});
+
+// Retest of MJ30 #189: a seal read otherwise was neither marked nor saved, and nothing said so.
+describe("withSealsRead", () => {
+  const line = (containerNumber: string, sealNumber: string) => ({ containerNumber, sealNumber, type: "", shipmentIds: [] });
+  const read = [line("MSKU1234565", "NEWSEAL"), line("TCLU7654320", "T1")];
+  const clash = { containerNumber: "MSKU1234565", read: "NEWSEAL", onFile: "TS16C" };
+
+  it("fills an empty seal, keeps another one and names it", () => {
+    const got = withSealsRead([line("MSKU 123456-5", "TS16C"), line("TCLU7654320", ""), line("CAIU1112223", "X")], read, []);
+    expect(got.containers.map((c) => c.sealNumber)).toEqual(["TS16C", "T1", "X"]);
+    expect(got.sealed).toBe(1);
+    expect(got.kept).toEqual([clash]);
+  });
+
+  it("replaces only the seal the user saw", () => {
+    expect(withSealsRead([line("MSKU1234565", "TS16C")], read, [clash])).toMatchObject({ containers: [{ sealNumber: "NEWSEAL" }], sealed: 1, kept: [] });
+    expect(withSealsRead([line("MSKU1234565", "OTHER")], read, [clash])).toMatchObject({ sealed: 0, kept: [{ onFile: "OTHER" }] });
+  });
+
+  it("says nothing of the same seal", () => {
+    expect(withSealsRead([line("MSKU1234565", "NEWSEAL")], read, [])).toMatchObject({ sealed: 0, kept: [] });
   });
 });
 

@@ -1,7 +1,7 @@
 import type { interfaces } from "@/lib/api/client";
 import { TERMS } from "../../_lib/glossary";
 import { inOnPickupRun } from "./transportLegs";
-import { tallyReceives } from "../../_lib/containerPlan";
+import { CANCELLED_GATE, tallyReceives } from "../../_lib/containerPlan";
 
 // The gate stamps as steps in process order, per direction:
 //   inbound (příjem):  Gate-in → Draft receipt → Receipt → Gate-out
@@ -197,8 +197,7 @@ export const customsFromShipment = (m: { shipmentId?: string | null; handling?: 
 /** The B/L line of the release gates, as the server names it (services/releaseLines.ts). */
 export const BL_GATE = "B/L / release order";
 
-/** The line of a job cancelled in Shipments, set by the server only (api services/warehouse/services/cancelledJob.ts). */
-export const CANCELLED_GATE = "Job not cancelled";
+export { CANCELLED_GATE };
 
 /** The record's job is cancelled in Shipments and its cargo is still here: received (as its lifecycle says), not released. */
 export const jobCancelled = (m: { releaseGates: { g: string; s: string }[]; impRelease?: string | null; leftAt?: string | null; lifecycle?: { steps: { stage: string; done: boolean }[] } | null }) =>

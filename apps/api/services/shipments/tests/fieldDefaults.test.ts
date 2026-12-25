@@ -1,14 +1,47 @@
 import { describe, expect, it } from "vitest";
 import {
   actionStamp,
+  actualDayRefusal,
   cfsDefault,
+  cfsFollowingHub,
   exportBolDefaults,
+  exportHouseBolDefault,
   freightModeOf,
   isCreditApproval,
   listedChoice,
   numberFieldsRefusal,
   startingStateDefaults,
 } from "../lib/fieldDefaults";
+
+describe("exportHouseBolDefault", () => {
+  it("seeds only the House B/L's: the Master BoL Type is the master job's (MJ30-0793)", () => {
+    expect(exportHouseBolDefault("Export", {})).toEqual({ houseBolType: "OBL" });
+    expect(exportHouseBolDefault("Export", { houseBolType: "SWB" })).toEqual({});
+    expect(exportHouseBolDefault("Import", {})).toEqual({});
+  });
+});
+
+describe("cfsFollowingHub", () => {
+  it("moves a CFS filled in from the HUB along with it, and leaves a picked one", () => {
+    expect(cfsFollowingHub({ hub: "Praha", cfs: "Praha" }, { hub: "Brno" })).toEqual({ cfs: "Brno" });
+    expect(cfsFollowingHub({ hub: "Praha", cfs: "Praha" }, { hub: "" })).toEqual({ cfs: "" });
+    expect(cfsFollowingHub({ hub: "Praha", cfs: "Mělník" }, { hub: "Brno" })).toEqual({});
+    expect(cfsFollowingHub({ hub: "Praha", cfs: "" }, { hub: "Brno" })).toEqual({});
+    expect(cfsFollowingHub({ hub: "Praha", cfs: "Praha" }, { hub: "Brno", cfs: "Praha" })).toEqual({});
+    expect(cfsFollowingHub({ hub: "Praha", cfs: "Praha" }, { status: "x" } as never)).toEqual({});
+  });
+});
+
+describe("actualDayRefusal", () => {
+  it("takes an ATD / ATA of tomorrow at the latest, but one stored already", () => {
+    const at = (data: Record<string, unknown>, stored = {}) => actualDayRefusal(data, stored, "2026-12-24");
+    expect(at({ actualDeparture: "2026-12-25" })).toBeNull();
+    expect(at({ actualDeparture: "2026-12-26" })).toBe("ATD can't be in the future");
+    expect(at({ actualArrival: "2036-01-01" })).toBe("ATA can't be in the future");
+    expect(at({ actualArrival: "2036-01-01" }, { actualArrival: "2036-01-01" })).toBeNull();
+    expect(at({ actualArrival: null, estimatedArrival: "2027-02-01" })).toBeNull();
+  });
+});
 
 describe("exportBolDefaults", () => {
   it("seeds both BoL types for an export shipment", () => {

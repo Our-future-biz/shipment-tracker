@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // The Master Job as the box's one record (Owl Council 2, L7 / W9): what a warehouse container is made
 // from, and where the seal recorded at the warehouse's close goes back to.
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
-vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { findByMczNumber: vi.fn() } }));
+vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { findByMczNumber: vi.fn(), getByIdForCompany: vi.fn() } }));
 vi.mock("../../repositories/masterJobBox.repository", () => ({ masterJobBoxRepository: { facts: vi.fn() } }));
-vi.mock("../../services/masterJob.service", () => ({ masterJobService: { get: vi.fn(), setContainers: vi.fn() } }));
+vi.mock("../../services/masterJob.service", () => ({ masterJobService: { get: vi.fn(), setContainerSeal: vi.fn() } }));
 
+import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
 import { masterJobRepository } from "../../repositories/masterJob.repository";
 import { masterJobBoxRepository, type MasterJobBoxFacts } from "../../repositories/masterJobBox.repository";
 import { masterJobService } from "../../services/masterJob.service";
@@ -29,6 +30,7 @@ const detail = {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(masterJobService.get).mockResolvedValue(detail as never);
+  vi.mocked(masterJobRepository.getByIdForCompany).mockResolvedValue(detail.masterJob as never);
 });
 
 describe("a master job as a warehouse box", () => {
@@ -46,9 +48,9 @@ describe("a master job as a warehouse box", () => {
       { masterJobId: MJ, containerNumber: "TGHU1111110", sealNumber: "OLD1", type: "20' DC", shipmentIds: [H2, GONE] },
     ],
     houses: [
-      { id: H1, masterJobId: MJ, freightMode: "Sea Freight", status: "active" },
-      { id: H2, masterJobId: MJ, freightMode: "Sea Freight", status: "active" },
-      { id: H3, masterJobId: MJ2, freightMode: "Sea Freight", status: "active" },
+      { id: H1, masterJobId: MJ, jobNumber: "CZLCL00000001", freightMode: "Sea Freight", status: "active" },
+      { id: H2, masterJobId: MJ, jobNumber: "CZLCL00000002", freightMode: "Sea Freight", status: CANCELLED_STATUS },
+      { id: H3, masterJobId: MJ2, jobNumber: "CZFCL00000003", freightMode: "Sea Freight", status: "active" },
     ],
     // A Full Load's lines come from its houses' containers.
     houseContainers: [{ shipmentId: H3, containerNumber: "mscu 765 432-1", sealNumber: "S9", type: "40' HC" }],
@@ -59,7 +61,10 @@ describe("a master job as a warehouse box", () => {
     vi.mocked(masterJobRepository.findByMczNumber).mockResolvedValue({ id: MJ } as never);
     const [box] = await masterJobBoxService.boxes(COMPANY, { mczNumbers: [" MCZCONSOL00000030 "] });
     expect(masterJobRepository.findByMczNumber).toHaveBeenCalledWith("MCZCONSOL00000030", COMPANY);
-    expect(box).toEqual({ ...detail.masterJob, containers: detail.containers.map(({ id: _id, ...l }) => l) });
+    expect(box).toEqual({ ...detail.masterJob, containers: detail.containers.map(({ id: _id, ...l }) => l), houses: [
+      { shipmentId: H1, jobNumber: "CZLCL00000001", cancelled: false },
+      { shipmentId: H2, jobNumber: "CZLCL00000002", cancelled: true },
+    ] });
     // One asked by id and by number is answered once; one not found is left out.
     expect(await masterJobBoxService.boxes(COMPANY, { ids: [MJ], mczNumbers: ["MCZCONSOL00000030"] })).toHaveLength(1);
     vi.mocked(masterJobBoxRepository.facts).mockResolvedValue({ masterJobs: [], lines: [], houses: [], houseContainers: [] });
@@ -79,29 +84,19 @@ describe("a master job as a warehouse box", () => {
 });
 
 describe("the seal sent back", () => {
-  it("goes onto the master job's line of that container - and so onto its houses - the other lines as they are", async () => {
+  it("goes onto the master job's line of that container alone, whatever else is saved meanwhile", async () => {
+    vi.mocked(masterJobService.setContainerSeal).mockResolvedValue({ previous: "" });
     const res = await masterJobBoxService.sealBack(COMPANY, USER, MJ, "mscu 611 902-7", " CZ0084412 ");
     expect(res).toEqual({ mczNumber: "MCZCONSOL00000030", previous: "" });
-    expect(masterJobService.setContainers).toHaveBeenCalledWith(
-      MJ,
-      COMPANY,
-      [
-        { id: "l1", containerNumber: "MSCU6119027", sealNumber: "CZ0084412", type: "40' HC", shipmentIds: [H1] },
-        { id: "l2", containerNumber: "TGHU1111110", sealNumber: "OLD1", type: "20' DC", shipmentIds: [H2] },
-      ],
-      USER,
-    );
-  });
-
-  it("writes nothing when the line holds that seal already", async () => {
-    expect(await masterJobBoxService.sealBack(COMPANY, USER, MJ, "TGHU1111110", "OLD1")).toEqual({ mczNumber: "MCZCONSOL00000030", previous: "OLD1" });
-    expect(masterJobService.setContainers).not.toHaveBeenCalled();
+    expect(masterJobService.setContainerSeal).toHaveBeenCalledWith(MJ, COMPANY, "MSCU6119027", "CZ0084412", USER);
   });
 
   it("is refused for a container the master job does not list, and without a seal", async () => {
+    vi.mocked(masterJobService.setContainerSeal).mockResolvedValue(null);
     await expect(masterJobBoxService.sealBack(COMPANY, USER, MJ, "MSKU1234565", "S1")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/has no container MSKU1234565/) });
+    vi.mocked(masterJobService.setContainerSeal).mockClear();
     await expect(masterJobBoxService.sealBack(COMPANY, USER, MJ, "MSCU6119027", "  ")).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(masterJobBoxService.sealBack(COMPANY, USER, "not-an-id", "MSCU6119027", "S1")).rejects.toMatchObject({ code: "not_found" });
-    expect(masterJobService.setContainers).not.toHaveBeenCalled();
+    expect(masterJobService.setContainerSeal).not.toHaveBeenCalled();
   });
 });

@@ -124,6 +124,18 @@ describe("adding a document", () => {
     expect(bucket.upload).not.toHaveBeenCalled();
   });
 
+  it.each(["QUJD!!!REVG", "QUJD!!!!REVG", "QUJD!", "data:text/plain;base64,QUJD", "!!!!"])("refuses damaged content instead of storing a file nobody can open: %s", async (contentBase64) => {
+    await expect(
+      masterJobDocumentService.create(MJ, "c1", { fileName: "x.txt", fileType: "text/plain", contentBase64, documentType: "Other" }, "u1"),
+    ).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("damaged") });
+    expect(bucket.upload).not.toHaveBeenCalled();
+  });
+
+  it.each(["A", "AB", "ABC"])("takes whole base64 of any padding: %s", async (text) => {
+    await masterJobDocumentService.create(MJ, "c1", { fileName: "x.txt", fileType: "", contentBase64: Buffer.from(text).toString("base64"), documentType: "Other" }, "u1");
+    expect(Buffer.from(bucket.upload.mock.calls[0]![1] as Buffer).toString()).toBe(text);
+  });
+
   it("takes the stored bytes away again when the record can't be written", async () => {
     repo.addToLive.mockRejectedValueOnce(new Error("db down"));
     await expect(
@@ -260,6 +272,19 @@ describe("downloading the linked shipments' documents in one ZIP", () => {
     attachments.listByShipmentIdsOfTypes.mockResolvedValue([{ ...bl("a1", S1, "HBL.pdf"), customsStatus: "declined" }]);
     const res = await masterJobDocumentService.houseBols(MJ, "c1");
     expect(res).toMatchObject({ fileCount: 1, leftOut: [] });
+  });
+
+  it("leaves out a Master B/L filed on a house and names it: by its name, or by the master job's own number", async () => {
+    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZFULL00000006", masterBolNumber: "MSC/123" });
+    attachments.listByShipmentIdsOfTypes.mockResolvedValue([bl("a1", S1, "HBL.pdf"), bl("a2", S1, "MBL.pdf"), bl("a3", S2, "MSC-123.pdf")]);
+    const res = await masterJobDocumentService.houseBols(MJ, "c1");
+    expect(res).toMatchObject({
+      fileCount: 1,
+      // A house with nothing but the Master B/L has no House B/L.
+      withoutFiles: ["CZFCL00000061", "CZFCL00000062"],
+      leftOut: ["CZFCL00000060 - MBL.pdf (Master B/L)", "CZFCL00000061 - MSC-123.pdf (Master B/L)"],
+    });
+    expect(attachmentBucket.download).toHaveBeenCalledTimes(1);
   });
 
   it("names the download by the master job's mode: House AWBs by air (filed as Bills of Lading), CMRs by road", async () => {

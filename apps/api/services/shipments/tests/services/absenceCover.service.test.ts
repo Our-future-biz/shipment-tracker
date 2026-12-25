@@ -11,6 +11,7 @@ const covers = vi.hoisted(() => ({
   close: vi.fn(),
   moveTo: vi.fn(),
 }));
+const masterJobCovers = vi.hoisted(() => ({ companiesWithCover: vi.fn(), coveredOf: vi.fn(), setFor: vi.fn(), moveTo: vi.fn(), clear: vi.fn(), forget: vi.fn() }));
 const shipmentRepo = vi.hoisted(() => ({ getByIdForCompany: vi.fn() }));
 const shipmentService = vi.hoisted(() => ({ update: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), info: vi.fn() } }));
@@ -18,6 +19,7 @@ vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => clients);
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: vi.fn(async (companyId: string) => ({ userID: `svc-${companyId}`, companyID: companyId, role: "user" })) }));
 vi.mock("../../repositories/shipmentAbsenceCover.repository", () => ({ shipmentAbsenceCoverRepository: covers }));
+vi.mock("../../repositories/masterJobAbsenceCover.repository", () => ({ masterJobAbsenceCoverRepository: masterJobCovers }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: shipmentRepo }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService }));
 
@@ -76,8 +78,45 @@ beforeEach(() => {
   covers.close.mockResolvedValue(true);
   covers.markSet.mockResolvedValue(true);
   shipmentService.update.mockImplementation(inTurn);
+  masterJobCovers.companiesWithCover.mockResolvedValue([]);
+  masterJobCovers.coveredOf.mockResolvedValue([]);
+  masterJobCovers.setFor.mockResolvedValue(0);
   // Jan is a user of the company still.
   clients.auth.usersList.mockResolvedValue({ users: [{ id: "u-jan", email: "jan@firma.cz", displayName: "Jan Novák" }] });
+});
+
+describe("the absent user's master jobs (MJ30-2941)", () => {
+  const cover = { absenceId: "a-1", absentUserId: "u-jan", absentEmail: "jan@firma.cz", absentName: "Jan Novák", fromDate: "2026-11-16", toDate: "2026-11-20", coverEmail: "eva@firma.cz" };
+  const covered = (over = {}) => ({ id: "mj-1", personInCharge: "jan@firma.cz", holidayCover: "eva@firma.cz", cover, active: true, ...over });
+
+  it("take the cover of an absence in force, and none of one without a cover", async () => {
+    await absenceCoverService.applyForCompany(SVC, [absence(), absence({ id: "a-2", userId: "u-petr", userEmail: "petr@firma.cz", coverEmail: null })], NOW);
+    expect(masterJobCovers.setFor.mock.calls).toEqual([[COMPANY, cover]]);
+  });
+
+  it("keep it while the absence lasts, and lose it when it is over", async () => {
+    masterJobCovers.coveredOf.mockResolvedValue([covered()]);
+    await absenceCoverService.applyForCompany(SVC, [absence()], NOW);
+    expect(masterJobCovers.clear).not.toHaveBeenCalled();
+    await absenceCoverService.applyForCompany(SVC, [], NOW);
+    expect(masterJobCovers.clear).toHaveBeenCalledWith(COMPANY, "mj-1", "eva@firma.cz");
+  });
+
+  it("keep a leaver's cover while they still name the leaver", async () => {
+    clients.auth.usersList.mockResolvedValue({ users: [] });
+    masterJobCovers.coveredOf.mockResolvedValue([covered()]);
+    await absenceCoverService.applyForCompany(SVC, [], NOW);
+    expect(masterJobCovers.clear).not.toHaveBeenCalled();
+    masterJobCovers.coveredOf.mockResolvedValue([covered({ personInCharge: "petr@firma.cz" })]);
+    await absenceCoverService.applyForCompany(SVC, [], NOW);
+    expect(masterJobCovers.clear).toHaveBeenCalledWith(COMPANY, "mj-1", "eva@firma.cz");
+  });
+
+  it("never stop the shipments' covers when they can't be brought up to date", async () => {
+    masterJobCovers.coveredOf.mockRejectedValue(new Error("database down"));
+    covers.jobsToCover.mockResolvedValue([{ id: "s-1", jobNumber: "CZFCL00000001" }]);
+    await expect(absenceCoverService.applyForCompany(SVC, [absence()], NOW)).resolves.toMatchObject({ set: 1 });
+  });
 });
 
 describe("setting the cover of an absence in force", () => {

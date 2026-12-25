@@ -39,6 +39,10 @@ export const coLoadingSailingShipmentTable = pgTable(
     loadState: text("load_state").notNull().default("booked"),
     loadStateByName: text("load_state_by_name").notNull().default(""),
     loadStateAt: timestamp("load_state_at", { withTimezone: true }),
+    // Short-shipped here and still on this Master Job when the link was taken off, or when the Master Job was taken off
+    // the sailing: it keeps its own vessel and actual days all the same (coLoadingSailing.repository leftBehindOf). Null
+    // once it leaves the Master Job; while the two are still together the sailing says it itself.
+    leftBehindMasterJobId: uuid("left_behind_master_job_id"),
     // Whether the shipment was dangerous goods on the day it was linked (Owl Council 2, C10): one
     // that turns dangerous afterwards is told about, once (dangerous_told_at). Null on a link from
     // before this was remembered: nothing is told for those.

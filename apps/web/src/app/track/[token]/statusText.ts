@@ -133,7 +133,6 @@ export const TEXT = {
   shipment: { cs: "Zásilka", en: "Shipment" },
   yourReference: { cs: "Vaše reference", en: "Your reference" },
   planned: { cs: "Plán", en: "Planned" },
-  notConfirmed: { cs: "zatím nepotvrzeno", en: "not yet confirmed" },
   cargo: { cs: "Zboží", en: "Cargo" },
   linkInvalid: { cs: "Tento odkaz již neplatí.", en: "This link is no longer valid." },
   loadFailed: { cs: "Stránku se nepodařilo načíst. Zkuste to prosím za chvíli.", en: "Could not load this page. Please try again in a moment." },

@@ -13,7 +13,10 @@ import { shipmentCustomerNoticeTable } from "../schemas/shipmentCustomerNotice.s
 import { shipmentTrackingEventTable } from "../schemas/shipmentTrackingEvent.schema";
 import { shipmentRefCounterRepository, type Tx as CounterTx } from "./shipmentRefCounter.repository";
 import { jobNumberFor } from "../lib/jobNumber";
-import { masterJobNumberForms } from "../lib/masterJobNumber";
+import { MASTER_JOB_DIGITS_PATTERN, masterJobNumberForms, masterJobSearchDigits } from "../lib/masterJobNumber";
+import { shipmentWriteLock } from "./shipmentWriteLock";
+import { lockShipments } from "./rowLocks";
+import { againOnDeadlock } from "../../../lib/db/errors";
 import { masterJobTable } from "../schemas/masterJob.schema";
 import { coLoadingSailingShipmentTable } from "../schemas/coLoadingSailingShipment.schema";
 import { coLoadingSettingTable } from "../schemas/coLoadingSetting.schema";
@@ -31,6 +34,7 @@ import type { LinkedPersonField, UserIdField, UserLinkPlan } from "../lib/userLi
 const USER_ID_COLUMN = { personInCharge: "personInChargeUserId", holidayCover: "holidayCoverUserId" } as const satisfies Record<LinkedPersonField, UserIdField>;
 import { plainSalesReference } from "../../../lib/salesReference";
 import { plainSalesReferenceSql } from "../../../lib/db/salesReferenceSql";
+import { isUuid } from "../../../lib/uuid";
 import { BILL_OF_LADING_KEY_PATTERN, billOfLadingKey } from "../../../lib/billOfLading";
 
 /** A new shipment's own fields; the repository sets the company and the job number. */
@@ -185,6 +189,12 @@ const sameJobNumber = (word: string): SQL | undefined => {
   return digits === null ? undefined : sql`${JOB_NUMBER_DIGITS} LIKE ${`${digits}%`}`;
 };
 
+// The same for its master job: MCZ00000007, from before its Load Type gave it letters, finds the shipments of MCZCONSOL00000007 (MJ30-0337).
+const sameMczNumber = (word: string): SQL | undefined => {
+  const digits = masterJobSearchDigits(word);
+  return digits === null ? undefined : sql`substring(${MCZ_TEXT} from ${sql.raw(`'${MASTER_JOB_DIGITS_PATTERN}'`)}) LIKE ${`${digits}%`}`;
+};
+
 /** The person columns of the list's "all fields" search: Handled By and Holiday Cover. */
 const PERSON_COLUMNS = [...PERSON_SEARCH_COLUMNS].map((key) => SHIPMENT_COLUMNS[key]!);
 
@@ -217,10 +227,23 @@ export function searchMatch(companyId: string, search: string, columnKeys?: stri
   const chosenPeople = chosen ? [...new Set(columnKeys)].filter((key) => PERSON_SEARCH_COLUMNS.has(key)).map((key) => SHIPMENT_COLUMNS[key]!) : [];
   return jobsShowing(companyId, search, text, chosen ? columnKeys : undefined, (word) => [
     sameJobNumber(word),
+    !chosen || columnKeys.includes("masterJob") ? sameMczNumber(word) : undefined,
     names ? personNameMatch(people, names, word) : undefined,
     // Chosen columns: an e-mail typed is looked for in the chosen person columns only.
     chosen ? personEmailMatch(word, chosenPeople) : names ? personEmailMatch(word) : undefined,
   ]);
+}
+
+/**
+ * What a search lists first (MJ30, N16): a job one of whose searched fields is the text typed, then one that holds it
+ * as it is typed, then those the words are only spread over - "Hromada 001" before a job with both somewhere.
+ */
+export function closestFirst(search: string): SQL {
+  const typed = search.trim().replace(/\s+/g, " ").slice(0, 200);
+  const same = sql`lower(${typed}) IN (${sql.join(SEARCHED_TEXT.map((column) => sql`lower(${column})`), sql`, `)})`;
+  if (!typed.includes(" ")) return sql`CASE WHEN ${same} THEN 0 ELSE 1 END`;
+  const fields = sql`concat_ws(chr(10), ${sql.join(SEARCHED_TEXT.map((column) => sql`${column}`), sql`, `)})`;
+  return sql`CASE WHEN ${same} THEN 0 WHEN ${foldSql(fields)} LIKE ${`%${escapeLike(foldDiacritics(typed))}%`} THEN 1 ELSE 2 END`;
 }
 
 /** What the search finds in the shipments, or by the ids another service found; nothing searched stays nothing. */
@@ -494,6 +517,8 @@ export interface ShipmentListFilters {
   customerId?: string;
   /** The houses of the master job with this MCZ number. */
   masterJobMcz?: string;
+  /** Only the jobs not on this master job (its id). */
+  notOnMasterJob?: string;
   status?: string;
   /** UI status bucket — a coarse grouping over the many free-text status values. */
   statusBucket?: string;
@@ -639,13 +664,54 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
    * Runs `work` in one transaction that holds the shipment's write turn: what an update writes
    * (its audit entries, its containers and cargo lines, the shipment row) lands all or nothing,
    * and two writes of the same shipment take turns (the lock lasts until the transaction ends),
-   * so a line list is never half replaced or stored twice.
+   * so a line list is never half replaced or stored twice. `masterJobId`: this master job is held
+   * too, before the shipment (the order of masterJobRepository.turn) - for a write its other shipments allow or not.
    */
-  async writeTurn<T>(shipmentId: string, companyId: string, work: (tx: Tx) => Promise<T>): Promise<T> {
+  async writeTurn<T>(shipmentId: string, companyId: string, work: (tx: Tx) => Promise<T>, masterJobId?: string): Promise<T> {
     return db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`shipments-write:${companyId}:${shipmentId}`}))`);
+      if (masterJobId) {
+        await tx
+          .select({ id: masterJobTable.id })
+          .from(masterJobTable)
+          .where(and(eq(masterJobTable.id, masterJobId), eq(masterJobTable.companyId, companyId)))
+          .for("update");
+      }
+      await tx.execute(shipmentWriteLock(companyId, shipmentId));
       return work(tx);
     });
+  }
+
+  /**
+   * In the shipment's write turn: opens again the exceptions of these kinds that the recording of one of these dates
+   * closed, once the dates are taken back (MJ30-2860). An exception is closed in the very transaction that records the
+   * fact of the date, or that sets the date - its line in the history - where the fact was there before (a reading a
+   * person confirmed, a day set again). They keep that transaction's time (now()), which is how they are told to belong together.
+   */
+  async reopenExceptionsClosedBy(tx: Tx, shipmentId: string, companyId: string, fields: readonly string[], kinds: readonly string[]): Promise<void> {
+    if (!kinds.length || !fields.length) return;
+    const t = shipmentTrackingEventTable;
+    const h = shipmentAuditTable;
+    const facts = [
+      ...(await tx
+        .select({ at: sql<string>`${t.createdAt}::text` })
+        .from(t)
+        .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), inArray(t.effectField, [...fields]), isNull(t.deletedAt)))),
+      ...(await tx
+        .select({ at: sql<string>`${h.changedAt}::text` })
+        .from(h)
+        .where(and(eq(h.companyId, companyId), eq(h.shipmentId, shipmentId), inArray(h.field, [...fields])))),
+    ];
+    if (!facts.length) return;
+    await tx
+      .update(t)
+      .set({ resolvedAt: null, resolvedById: null, updatedAt: new Date() })
+      .where(and(
+        eq(t.companyId, companyId),
+        eq(t.shipmentId, shipmentId),
+        inArray(t.kind, [...kinds]),
+        isNull(t.deletedAt),
+        or(...facts.map((f) => sql`${t.resolvedAt} = ${f.at}::timestamptz`)),
+      ));
   }
 
   /**
@@ -675,7 +741,7 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
    * line. The job numbers rewritten.
    */
   async followQuoteRename(companyId: string, from: string, to: string, userId: string): Promise<string[]> {
-    return this.db.transaction(async (tx) => {
+    return againOnDeadlock(() => this.db.transaction(async (tx) => {
       const naming = await tx
         .select({ id: shipmentTable.id, jobNumber: shipmentTable.jobNumber, salesNumber: shipmentTable.salesNumber })
         .from(shipmentTable)
@@ -684,6 +750,8 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
           sql`${plainSalesReferenceSql(shipmentTable.salesNumber)} = ${plainSalesReference(from)}`,
           ne(shipmentTable.salesNumber, to),
         ))
+        // The one order of the locks (./rowLocks).
+        .orderBy(asc(shipmentTable.id))
         .for("update");
       if (!naming.length) return [];
       await tx
@@ -694,7 +762,7 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
         naming.map((s) => ({ companyId, shipmentId: s.id, userId, field: "salesNumber", oldValue: s.salesNumber, newValue: to })),
       );
       return naming.map((s) => s.jobNumber);
-    });
+    }));
   }
 
   /** The base update - inside a write turn when `tx` is given. */
@@ -853,14 +921,18 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
    * `alongside` writes what comes with the new shipment (its containers and cargo lines) in that
    * transaction too, handed the row just inserted: the shipment is stored with them or not at all,
    * so a failure there leaves no shipment behind for a retry to duplicate. Nobody else can see the
-   * row before the commit, so no write turn is needed for it.
+   * row before the commit, so no write turn is needed for it. `first` runs before the number is taken,
+   * for what the new shipment has to wait for (its master job): the number's counter is held to the end
+   * of the transaction, so a wait after it would have every create of the company wait too.
    */
   async createWithJobNumber(
     companyId: string,
     data: NewShipmentData,
     alongside?: (tx: Tx, created: ShipmentRecord) => Promise<void>,
+    first?: (tx: Tx) => Promise<void>,
   ): Promise<ShipmentRecord> {
     return db.transaction(async (tx) => {
+      await first?.(tx);
       const jobNumber = await nextJobNumber(tx, companyId, data);
       const [created] = await tx.insert(shipmentTable).values({ ...data, jobNumber, companyId }).returning();
       if (alongside) await alongside(tx, created!);
@@ -873,13 +945,14 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
    * company already has that House B/L (compared by billOfLadingKey): then nothing is inserted and
    * that shipment (the oldest) is returned. Check and insert are one transaction under an advisory
    * lock on the B/L, so of two creates at the same moment (a reading sent twice) the second finds
-   * the shipment of the first. `alongside` as in createWithJobNumber.
+   * the shipment of the first. `alongside` and `first` as in createWithJobNumber.
    */
   async createForHouseBol(
     companyId: string,
     houseBol: string,
     data: NewShipmentData,
     alongside?: (tx: Tx, created: ShipmentRecord) => Promise<void>,
+    first?: (tx: Tx) => Promise<void>,
   ): Promise<{ created: ShipmentRecord } | { existing: NamingShipment }> {
     const key = billOfLadingKey(houseBol);
     return db.transaction(async (tx) => {
@@ -890,26 +963,11 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
         .where(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), sql`${HOUSE_BOL_KEY} = ${key}`))
         .orderBy(asc(shipmentTable.createdAt), asc(shipmentTable.id));
       if (existing) return { existing };
+      await first?.(tx);
       const jobNumber = await nextJobNumber(tx, companyId, data);
       const [created] = await tx.insert(shipmentTable).values({ ...data, jobNumber, companyId }).returning();
       if (alongside) await alongside(tx, created!);
       return { created: created! };
-    });
-  }
-
-  /**
-   * Puts the shipment on the master job, the two checked together: "gone" when the master job was deleted
-   * meanwhile (masterJobRepository.deleteEmpty holds the same lock), and then nothing is written.
-   */
-  async putOnMasterJob(id: string, companyId: string, masterJobId: string): Promise<ShipmentRecord | null | "gone"> {
-    return db.transaction(async (tx) => {
-      const [masterJob] = await tx
-        .select({ id: masterJobTable.id })
-        .from(masterJobTable)
-        .where(and(eq(masterJobTable.id, masterJobId), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
-        .for("share");
-      if (!masterJob) return "gone";
-      return this.updateForCompany(id, companyId, { masterJobId }, tx);
     });
   }
 
@@ -936,6 +994,15 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       .from(shipmentTable)
       .where(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), inArray(HOUSE_BOL_KEY, keys)))
       .orderBy(asc(shipmentTable.createdAt), asc(shipmentTable.id));
+  }
+
+  /** The company's shipments among `ids` by their numbers, deleted ones too: what a refusal names one by. */
+  async jobNumbersEvenDeleted(ids: readonly string[], companyId: string): Promise<{ id: string; jobNumber: string }[]> {
+    if (!ids.length) return [];
+    return this.db
+      .select({ id: shipmentTable.id, jobNumber: shipmentTable.jobNumber })
+      .from(shipmentTable)
+      .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, [...ids])));
   }
 
   /** In the shipment's write turn: its House B/L figures become `value`. */
@@ -1170,8 +1237,9 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
     };
   }
 
-  async findByMasterJobId(masterJobId: string, companyId: string) {
-    return this.db
+  /** In `tx` when given: as the shipments on it are under its lock (masterJobRepository.turn). */
+  async findByMasterJobId(masterJobId: string, companyId: string, tx?: Tx) {
+    return (tx ?? this.db)
       .select()
       .from(shipmentTable)
       .where(and(
@@ -1196,6 +1264,8 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
         ),
       );
     }
+    // NULL is on none: "is distinct" counts it in.
+    if (f.notOnMasterJob && isUuid(f.notOnMasterJob)) clauses.push(sql`${shipmentTable.masterJobId} IS DISTINCT FROM ${f.notOnMasterJob}`);
     if (f.status) clauses.push(eq(shipmentTable.status, f.status));
     if (f.statusBucket && f.statusBucket !== "all") {
       const fragments = STATUS_BUCKETS[f.statusBucket];
@@ -1231,12 +1301,14 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       if (predicate) clauses.push(predicate);
     }
     // Every word typed, anywhere in these columns, without regard to diacritics or case.
-    const match = f.search ? orFoundIds(searchMatch(companyId, f.search, f.searchColumns, f.searchPeopleNames), f.foundIds) : undefined;
+    const search = f.search ?? "";
+    const match = search ? orFoundIds(searchMatch(companyId, search, f.searchColumns, f.searchPeopleNames), f.foundIds) : undefined;
     const where = and(...clauses, match);
     const direction = f.sortDirection === "asc" ? asc : desc;
     if (match) {
-      const { ids, total } = await this.searchPage(where, direction, f.limit, f.offset);
-      const rows = ids.length ? await this.db.select().from(shipmentTable).where(this.stillLive(companyId, ids)).orderBy(direction(shipmentTable.createdAt), direction(shipmentTable.id)) : [];
+      const order = [closestFirst(search), direction(shipmentTable.createdAt), direction(shipmentTable.id)];
+      const { ids, total } = await this.searchPage(where, order, f.limit, f.offset);
+      const rows = ids.length ? await this.db.select().from(shipmentTable).where(this.stillLive(companyId, ids)).orderBy(...order) : [];
       return { data: rows, total };
     }
 
@@ -1249,14 +1321,15 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
 
   /**
    * The main search (the top bar): the company's live shipments the Shipments search finds by
-   * these words (searchMatch over SEARCHED_TEXT), the newest `limit` of them and how many in all.
+   * these words (searchMatch over SEARCHED_TEXT), the closest (closestFirst) and newest `limit` of them and how many in all.
    * `foundIds`: the jobs another service found by it (their customs invoice's number). The same company
    * and deleted rules as listFiltered, which the Shipments list reads.
    */
   async searchMain(companyId: string, search: string, limit: number, foundIds?: readonly string[]) {
     const match = orFoundIds(searchMatch(companyId, search), foundIds);
     if (!match) return { rows: [], total: 0 };
-    const { ids, total } = await this.searchPage(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), match), desc, limit, 0);
+    const order = [closestFirst(search), desc(shipmentTable.createdAt), desc(shipmentTable.id)];
+    const { ids, total } = await this.searchPage(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), match), order, limit, 0);
     if (!ids.length) return { rows: [], total };
     const rows = await this.db
       .select({
@@ -1276,7 +1349,7 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       })
       .from(shipmentTable)
       .where(this.stillLive(companyId, ids))
-      .orderBy(desc(shipmentTable.createdAt), desc(shipmentTable.id));
+      .orderBy(...order);
     return { rows, total };
   }
 
@@ -1287,14 +1360,14 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
    * Without JIT, for this transaction only: the planner cannot tell how few jobs a search finds, so on a large
    * company it compiles the statement first, which takes longer than running it.
    */
-  private async searchPage(where: SQL | undefined, direction: typeof asc, limit: number, offset: number): Promise<{ ids: string[]; total: number }> {
+  private async searchPage(where: SQL | undefined, order: SQL[], limit: number, offset: number): Promise<{ ids: string[]; total: number }> {
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT set_config('jit', 'off', true)`);
       const page = await tx
         .select({ id: shipmentTable.id, total: sql<number>`count(*) OVER ()` })
         .from(shipmentTable)
         .where(where)
-        .orderBy(direction(shipmentTable.createdAt), direction(shipmentTable.id))
+        .orderBy(...order)
         .limit(limit)
         .offset(offset);
       if (page.length || !offset) return { ids: page.map((row) => row.id), total: Number(page[0]?.total ?? 0) };
@@ -1800,19 +1873,21 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
    */
   async setUserLinks(companyId: string, plans: readonly UserLinkPlan[]): Promise<number> {
     if (!plans.length) return 0;
-    return this.db.transaction(async (tx) => {
+    const live = and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt));
+    const otherwise = ({ field, value, userId }: UserLinkPlan) => and(eq(shipmentTable[field], value), sql`${shipmentTable[USER_ID_COLUMN[field]]} IS DISTINCT FROM ${userId}::uuid`);
+    return againOnDeadlock(() => this.db.transaction(async (tx) => {
+      await lockShipments(tx, and(live, or(...plans.map(otherwise))));
       const ids = new Set<string>();
-      for (const { field, value, userId } of plans) {
-        const column = shipmentTable[USER_ID_COLUMN[field]];
+      for (const plan of plans) {
         const rows = await tx
           .update(shipmentTable)
-          .set({ [USER_ID_COLUMN[field]]: userId })
-          .where(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), eq(shipmentTable[field], value), sql`${column} IS DISTINCT FROM ${userId}::uuid`))
+          .set({ [USER_ID_COLUMN[plan.field]]: plan.userId })
+          .where(and(live, otherwise(plan)))
           .returning({ id: shipmentTable.id });
         for (const r of rows) ids.add(r.id);
       }
       return ids.size;
-    });
+    }));
   }
 
   /** The columns that name people, of the company's live shipments: what the people backfill reads. */
@@ -1839,18 +1914,20 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
    */
   async rewritePeople(companyId: string, rewrites: PeopleRewrite[]): Promise<number> {
     if (!rewrites.length) return 0;
-    return this.db.transaction(async (tx) => {
+    const live = and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt));
+    return againOnDeadlock(() => this.db.transaction(async (tx) => {
+      await lockShipments(tx, and(live, or(...rewrites.map(({ field, from }) => eq(shipmentTable[field], from)))));
       let changed = 0;
       for (const { field, from, to } of rewrites) {
         const rows = await tx
           .update(shipmentTable)
           .set({ [field]: to })
-          .where(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), eq(shipmentTable[field], from)))
+          .where(and(live, eq(shipmentTable[field], from)))
           .returning({ id: shipmentTable.id });
         changed += rows.length;
       }
       return changed;
-    });
+    }));
   }
 
   // Company-scoped full scan for the dashboard aggregates.

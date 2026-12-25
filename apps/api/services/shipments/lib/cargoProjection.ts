@@ -28,7 +28,7 @@ export function teuForType(type: string): string {
   return "";
 }
 
-const sum = <T>(rows: T[], pick: (r: T) => number): number => rows.reduce((s, r) => s + pick(r), 0);
+const sum = <T>(rows: readonly T[], pick: (r: T) => number): number => rows.reduce((s, r) => s + pick(r), 0);
 
 const uniqJoin = (values: string[], sep: string): string =>
   [...new Set(values.map((v) => v.trim()).filter(Boolean))].join(sep);
@@ -64,15 +64,16 @@ export interface CargoProjection {
 }
 
 // What the projection reads of each line: a line as the API serves it, or its row as stored.
-type ContainerCargo = Pick<ContainerLine, "packages" | "grossWeight" | "volume" | "teu" | "type" | "packageType">;
-type ItemCargo = Pick<CargoItemLine, "pieces" | "grossWeight" | "packageType" | "hsCode" | "cargoDescription">;
-type DimensionCargo = Pick<CargoDimensionLine, "pieces" | "weightPerPcKg"> & PieceSizes;
+export type ContainerCargo = Pick<ContainerLine, "packages" | "grossWeight" | "volume" | "teu" | "type" | "packageType">;
+export type ItemCargo = Pick<CargoItemLine, "pieces" | "grossWeight" | "packageType" | "hsCode" | "cargoDescription">;
+export type DimensionCargo = Pick<CargoDimensionLine, "pieces" | "weightPerPcKg"> & PieceSizes;
 
-export function projectCargo(
-  containers: ContainerCargo[],
-  items: ItemCargo[],
-  dimensions: DimensionCargo[],
-): CargoProjection {
+/** The totals the projection shows, not rounded: from the containers, else the cargo lines, else the dimension lines. */
+export function cargoTotals(
+  containers: readonly ContainerCargo[],
+  items: readonly ItemCargo[],
+  dimensions: readonly DimensionCargo[],
+): { pcs: number; grossWeight: number; volume: number } {
   const dimPcs = sum(dimensions, (d) => num(d.pieces));
   const dimKg = sum(dimensions, (d) => num(d.pieces) * num(d.weightPerPcKg));
   const dimM3 = sum(dimensions, (d) => num(d.pieces) * dimensionVolumePerPiece(d));
@@ -80,6 +81,15 @@ export function projectCargo(
   const pcs = sum(containers, (c) => num(c.packages)) || sum(items, (i) => num(i.pieces)) || dimPcs;
   const grossWeight = sum(containers, (c) => num(c.grossWeight)) || sum(items, (i) => num(i.grossWeight)) || dimKg;
   const volume = sum(containers, (c) => num(c.volume)) || dimM3;
+  return { pcs, grossWeight, volume };
+}
+
+export function projectCargo(
+  containers: readonly ContainerCargo[],
+  items: readonly ItemCargo[],
+  dimensions: readonly DimensionCargo[],
+): CargoProjection {
+  const { pcs, grossWeight, volume } = cargoTotals(containers, items, dimensions);
   const teu = sum(containers, (c) => num(c.teu));
 
   // "2× 40' HC, 1× 20' GP" — types in first-seen order.
@@ -151,7 +161,7 @@ export interface ContainerRowMatch {
 // Lines are matched to existing rows by id. A new line from Container Details brings its own
 // id (a UUID made when the row was added), which the inserted row keeps, so that screen never
 // depends on position. Lines without an id come only from callers that do not echo ids (the
-// create wizard, document extraction, a master job renaming a house container); those adopt
+// create wizard, document extraction); those adopt
 // the unclaimed existing row at the same position, which keeps a renamed container's cargo.
 // An existing row no line claims is removed by the sync.
 export function matchContainerRows(existingIds: string[], lines: ContainerLine[]): ContainerRowMatch[] {
@@ -203,6 +213,9 @@ export interface HouseCargo {
   packages: string;
   weightKg: string;
   volumeM3: string;
+  /** The same not rounded, for a total over the houses; left out when there is none. */
+  weightKgExact?: number;
+  volumeM3Exact?: number;
   stackability: string;
 }
 
@@ -215,16 +228,22 @@ export function houseCargo(
   stored: { pcs: string; typeOfPackages: string; totalWeightTons: string | null; totalVolumeCbm: string | null },
   containers: ContainerCargo[],
   items: ItemCargo[],
-  dimensions: (DimensionCargo & { stackable: string })[],
+  dimensions: (DimensionCargo & { stackable: string; packageType: string })[],
 ): HouseCargo {
   const p = projectCargo(containers, items, dimensions);
   const tons = num(stored.totalWeightTons);
   const cbm = num(stored.totalVolumeCbm);
+  const exact = cargoTotals(containers, items, dimensions);
+  const kg = exact.grossWeight || tons * 1000;
+  const m3 = exact.volume || cbm;
   return {
     pieces: p.pcs || stored.pcs,
-    packages: p.typeOfPackages || stored.typeOfPackages,
+    // A type given only on a dimension line is shown too, last (MJ30-1182).
+    packages: p.typeOfPackages || stored.typeOfPackages || uniqJoin(dimensions.map((d) => d.packageType), ", "),
     weightKg: p.totalGrossWeightKg || (tons ? fmtNum(tons * 1000) : ""),
     volumeM3: p.totalVolumeM3 || (cbm ? fmtNum(cbm) : ""),
+    ...(kg ? { weightKgExact: kg } : {}),
+    ...(m3 ? { volumeM3Exact: m3 } : {}),
     stackability: cargoStackability(dimensions),
   };
 }

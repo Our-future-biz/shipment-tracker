@@ -7,7 +7,7 @@ import { conflictsWithFile, type ExtractedField } from "./extraction";
 export const HOUSE_BOL = "House BoL Number";
 
 // A B/L number as two are compared (as the server's billOfLadingKey): letters and digits, upper case.
-const bolKey = (ref: string | undefined) => (ref ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const bolKey = (ref: string | undefined) => (ref ?? "").toUpperCase().replace(/[^A-Z0-9À-ÖØ-öø-ɏ]/g, "");
 
 /** The House B/L the review holds (as read, or as the user edited it), trimmed; "" when none. */
 export function houseBolOf(fields: readonly ExtractedField[]): string {

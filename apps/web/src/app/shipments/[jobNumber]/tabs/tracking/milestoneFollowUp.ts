@@ -1,7 +1,10 @@
 import { getFilteredStatusOptions } from "@/lib/columnConfig";
-import { addDays, formatDate } from "@/lib/date";
+import { formatDate } from "@/lib/date";
 import { CANCELLED_STATUS } from "@/lib/enums";
 import { isBillingStatus } from "@/app/shipments/_components/billingRelease";
+
+// The ATD check is shared with the master jobs.
+export { ATD_DAYS_BEFORE_ETD, atdEditWarning, atdWarning } from "@/lib/atdWarning";
 
 // What the Record an event dialog says after a milestone (user council O3, owner's answer Q4 (a)):
 // Shipment Status stays a field set by hand - recording "Departed" writes the ATD, never the status -
@@ -99,28 +102,24 @@ export function billingHintAfter(kind: string, status: string | null | undefined
   return "Once its costs and sales are in, release the job for billing: Shipment Status → Billing on the job page.";
 }
 
-/** How many days before the ETD an ATD is still read as a normal early sailing. */
-export const ATD_DAYS_BEFORE_ETD = 3;
+/** The actual date each milestone sets (lib/trackingEvents on the server). */
+const ACTUAL_DATE_OF = { departed: "actualDeparture", arrived: "actualArrival", delivered: "actualDeliveryDate" } as const;
+/** Those a master job carries: changed on one of its shipments, they change on them all. */
+const ON_MASTER_JOB = new Set(["departed", "arrived"]);
+
+type ActualDates = Partial<Record<(typeof ACTUAL_DATE_OF)[keyof typeof ACTUAL_DATE_OF], string | null>>;
 
 /**
- * Why an ATD of `day` looks wrong, or "" when it doesn't: before the cargo's Closing, or more than
- * ATD_DAYS_BEFORE_ETD days before the ETD. A warning only - it is still saved.
+ * The day (YYYY-MM-DD) the shipment already has in the actual date a milestone of `kind` sets, "" for
+ * none; undefined for a kind that sets none (a new ETD or ETA is a plan, there to be moved).
  */
-export function atdWarning(day: string, shipment: { closingDate?: string | null; estimatedDeparture?: string | null }): string {
-  const closing = (shipment.closingDate ?? "").slice(0, 10);
-  const etd = (shipment.estimatedDeparture ?? "").slice(0, 10);
-  if (closing && day < closing) return `This ATD is before the cargo's Closing (${formatDate(closing)}). Check the date: the ATD is the job's tax date.`;
-  if (etd && day < addDays(etd, -ATD_DAYS_BEFORE_ETD)) return `This ATD is more than ${ATD_DAYS_BEFORE_ETD} days before the ETD (${formatDate(etd)}). Check the date: the ATD is the job's tax date.`;
-  return "";
+export function actualDayHeld(kind: string, shipment: ActualDates): string | undefined {
+  if (!Object.hasOwn(ACTUAL_DATE_OF, kind)) return undefined;
+  return (shipment[ACTUAL_DATE_OF[kind as keyof typeof ACTUAL_DATE_OF]] ?? "").slice(0, 10);
 }
 
-/**
- * The same warning for an ATD typed in its column (the Shipments grid, the job page) or written by a
- * document reading, not only one recorded in Record an event (mock council S7-4): `value` is the day
- * saved (YYYY-MM-DD, a time after it allowed). "" for any other field, a cleared ATD, or a day that
- * looks right. A warning only - the ATD is saved as typed.
- */
-export function atdEditWarning(fieldKey: string, value: string | null | undefined, shipment: { closingDate?: string | null; estimatedDeparture?: string | null } | undefined): string {
-  const day = /^\d{4}-\d{2}-\d{2}/.exec((value ?? "").trim())?.[0];
-  return fieldKey === "actualDeparture" && day && shipment ? atdWarning(day, shipment) : "";
+/** What the dialog asks before a day already known is replaced by another (owner's decision of 25 Dec 2026). */
+export function replaceDayQuestion(kind: string, sets: string, held: string, day: string, onMasterJob: boolean): string {
+  const everywhere = onMasterJob && ON_MASTER_JOB.has(kind) ? " It changes on the master job and all its shipments too." : "";
+  return `The ${sets} is already ${formatDate(held)}. Saving puts ${formatDate(day)} in its place.${everywhere}`;
 }

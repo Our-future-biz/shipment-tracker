@@ -25,7 +25,8 @@ vi.mock("../lib/pdf", () => {
     }),
   };
 });
-vi.mock("../services/places.service", () => ({ canonicalizeRecords: vi.fn() }));
+const canonicalize = vi.hoisted(() => vi.fn());
+vi.mock("../services/places.service", () => ({ canonicalizeRecords: canonicalize, readBySea: (r: Record<string, string>) => r["Freight Mode"] === "Sea Freight" }));
 // What the company made from a pre-alert already (Shipments): nothing, unless a test says so.
 const readingMatches = vi.hoisted(() => vi.fn(async (_req: { houseBols: string[]; masterBol: string }) => ({ shipments: [] as unknown[], masterJob: null as unknown })));
 vi.mock("~encore/clients", () => ({ shipments: { _internalReadingMatches: readingMatches } }));
@@ -265,6 +266,108 @@ describe("the master job of a pre-alert with no Master B/L page", () => {
     await extractMbl(sessionId, hal);
     expect((await extractHblBatch(sessionId, 0, hal)).existingMasterJob).toBeNull();
     readingMatches.mockReset();
+  });
+});
+
+// MJ30 #193: a master job without its Master B/L was not found, and a second reading made another one.
+describe("the shipment a house has already", () => {
+  it("comes with the master job it is on, and says when it is cancelled", async () => {
+    const who = { companyId: "c1", userId: "nel" };
+    readingMatches.mockImplementation(async ({ houseBols }) => ({
+      shipments: houseBols.map((houseBol) => ({
+        houseBol,
+        shipmentId: `id-${houseBol}`,
+        jobNumber: `CZ-${houseBol}`,
+        masterJob: houseBol === "H1" ? { id: "mj30", mczNumber: "MCZCONSOL00000030", masterBolNumber: "" } : null,
+        cancelled: houseBol === "H2",
+      })),
+      masterJob: null,
+    }));
+    vi.mocked(classifyPages).mockResolvedValueOnce([{ page: 1, type: "HBL", ref: "H1" }, { page: 2, type: "HBL", ref: "H2" }]);
+    const { sessionId } = await prepare([{ fileBase64: "2", fileName: "2.pdf" }], who);
+    vi.mocked(extractFromPages).mockReset();
+    vi.mocked(extractFromPages).mockResolvedValueOnce({ "House BoL Number": "H1" }).mockResolvedValueOnce({ "House BoL Number": "H2" });
+    expect((await extractHblBatch(sessionId, 0, who)).existing).toStrictEqual([
+      { id: "id-H1", number: "CZ-H1", masterJob: { id: "mj30", number: "MCZCONSOL00000030", masterBol: "" } },
+      { id: "id-H2", number: "CZ-H2", cancelled: true },
+    ]);
+    readingMatches.mockReset();
+  });
+});
+
+// MJ30 #196, #200: an air pre-alert's shipments were made as Sea Freight; the Master B/L's page was kept nowhere.
+describe("a Master B/L or air waybill of a pre-alert", () => {
+  const who = { companyId: "c1", userId: "ota" };
+  const read = async (mbl: Record<string, string>, house: Record<string, string>) => {
+    readingMatches.mockImplementation(async () => ({ shipments: [], masterJob: null }));
+    vi.mocked(classifyPages).mockResolvedValueOnce([{ page: 1, type: "MBL", ref: "" }, { page: 2, type: "HBL", ref: "H1" }]);
+    const { sessionId } = await prepare([{ fileBase64: "2", fileName: "alert.pdf" }], who);
+    vi.mocked(extractFromPages).mockReset();
+    vi.mocked(extractFromPages).mockResolvedValueOnce(mbl).mockResolvedValueOnce(house);
+    canonicalize.mockClear();
+    const master = await extractMbl(sessionId, who);
+    const batch = await extractHblBatch(sessionId, 0, who);
+    readingMatches.mockReset();
+    return { master, house: batch.shipments[0]! };
+  };
+
+  it("goes by air by its number, or as it says itself, its houses with it and its places as airports", async () => {
+    const byNumber = await read({ "Master BoL Number": "999-1603 3004" }, { "House BoL Number": "H1", POL: "PVG" });
+    expect(byNumber.master.mblInfo!["Freight Mode"]).toBe("Air Freight");
+    expect(byNumber.house["Freight Mode"]).toBe("Air Freight");
+    expect(canonicalize.mock.calls.filter(([records]) => records.length > 0).map(([, opts]) => opts)).toEqual([{ sea: false }, { sea: false }]);
+    expect((await read({ "Master BoL Number": "X", "Freight Mode": "by air" }, {})).house["Freight Mode"]).toBe("Air Freight");
+  });
+
+  it("leaves a B/L that says nothing as it was: by sea, the mode for the review to fill in", async () => {
+    const { master, house } = await read({ "Master BoL Number": "HLCU123" }, { "House BoL Number": "H1" });
+    expect(master.mblInfo).not.toHaveProperty("Freight Mode");
+    expect(house).not.toHaveProperty("Freight Mode");
+    expect(canonicalize.mock.calls.filter(([records]) => records.length > 0).map(([, opts]) => opts)).toEqual([{ sea: true }, { sea: true }]);
+  });
+
+  it("comes with the Master B/L's own page as a file named after its number", async () => {
+    expect((await read({ "Master BoL Number": "HLCU/123" }, {})).master.document).toMatchObject({ fileName: "HLCU-123.pdf", fileBase64: "page-0", sourceFileName: "alert.pdf", pages: [1] });
+  });
+});
+
+// Review of MJ30: a new master job made beside the one found got the found one's booking, vessel and dates through its houses.
+describe("what a House B/L has only from the Master B/L's page", () => {
+  const who = { companyId: "c1", userId: "pia" };
+  const page = { "Master BoL Number": "A", "Booking Number": "BK1", Vessel: "EVER A", POD: "Praha (CZPRG)" };
+  const read = async (mbl: Record<string, string> | null, houses: Record<string, string>[]) => {
+    readingMatches.mockImplementation(async () => ({ shipments: [], masterJob: null }));
+    vi.mocked(classifyPages).mockResolvedValueOnce([{ page: 1, type: "MBL", ref: "" }, ...houses.map((_, i) => ({ page: i + 2, type: "HBL", ref: `H${i}` }))]);
+    const { sessionId } = await prepare([{ fileBase64: String(houses.length + 1), fileName: "alert.pdf" }], who);
+    vi.mocked(extractFromPages).mockReset();
+    vi.mocked(extractFromPages).mockResolvedValueOnce(mbl && { ...mbl });
+    for (const house of houses) vi.mocked(extractFromPages).mockResolvedValueOnce({ ...house });
+    await extractMbl(sessionId, who);
+    const first = await extractHblBatch(sessionId, 0, who);
+    // Asked again it says the same, though the houses are filled by then.
+    expect((await extractHblBatch(sessionId, 0, who)).filledFromMbl).toEqual(first.filledFromMbl);
+    readingMatches.mockReset();
+    return first;
+  };
+
+  it("is named for each house, never what the house said itself, also when that equals the page's", async () => {
+    const { shipments, filledFromMbl } = await read(page, [{ Shipper: "ONE" }, { Vessel: "EVER A", "Booking Number": "BK2", POD: "Praha (CZPRG)" }]);
+    expect(shipments[0]).toEqual({ Shipper: "ONE", "Booking Number": "BK1", Vessel: "EVER A", POD: "Praha (CZPRG)", "Trade Direction": "Import" });
+    expect(filledFromMbl).toEqual([{ POD: "", Vessel: "", "Booking Number": "", "Trade Direction": "" }, {}]);
+  });
+
+  it("comes with the Trade Direction the house has without it", async () => {
+    const { shipments, filledFromMbl } = await read(page, [{ Destination: "Linz (ATLNZ)" }, { "Trade Direction": "EXP" }]);
+    expect(shipments.map((s) => s["Trade Direction"])).toEqual(["Import", "Import"]);
+    expect(filledFromMbl!.map((f) => f["Trade Direction"])).toEqual(["Export", "EXP"]);
+    // A POD abroad takes the reader's own answer off.
+    const abroad = await read({ ...page, POD: "Hamburg (DEHAM)" }, [{ "Trade Direction": "IMP" }]);
+    expect(abroad.shipments[0]).not.toHaveProperty("Trade Direction");
+    expect(abroad.filledFromMbl![0]!["Trade Direction"]).toBe("IMP");
+  });
+
+  it("is not there when nothing was filled", async () => {
+    expect(await read(null, [{ Shipper: "ONE", POD: "Praha (CZPRG)" }])).not.toHaveProperty("filledFromMbl");
   });
 });
 

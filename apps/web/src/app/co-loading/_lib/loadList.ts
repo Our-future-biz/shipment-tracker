@@ -40,7 +40,7 @@ export interface LoadListRow {
   hsCode: string;
   /** "Prepaid (CIF)" / "Collect (FOB)", read from the Incoterm; "" when none is set. */
   freight: string;
-  /** "DG UN 1263 · class 3", "Not stackable", "Out of gauge", "Temperature controlled", "Weight missing"… */
+  /** "Part shipment" (on a manifest: only what this container holds of it is counted), "DG UN 1263 · class 3", "Not stackable", "Out of gauge", "Temperature controlled", "Weight missing"… */
   marks: string[];
   delivery: string;
   /** What the manifest still lacks for this house ("HS code", "House B/L"…); [] when it is ready (Owl Council 2, L12). */
@@ -246,12 +246,23 @@ export const listUnready = (kind: LoadListKind, masterJob: { answered: boolean; 
 export const listFailedWords = (kind: LoadListKind): string =>
   `The ${isManifest(kind) ? "manifest's" : "load list's"} ${kind === "pdf" || kind === "manifestPdf" ? "PDF" : "CSV file"} could not be made. Try again.`;
 
+/** What one container holds of a shipment that is on more than one; a figure not known is 0. */
+export interface ContainerPart {
+  shipmentId: string;
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+}
+
+/** The mark of a shipment on more than one container: its row counts this container's part only. */
+export const PART_SHIPMENT = "Part shipment";
+
 /** A sailing's Master Job as the manifest reads it: its Master B/L, booking and containers with the shipments on each. */
 export interface ManifestMasterJob {
   mczNumber: string;
   masterBolNumber: string;
   bookingNumber: string;
-  containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[] }[];
+  containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[]; parts?: readonly ContainerPart[] }[];
   /** Its shipments by job number, the sailing's own or not (Test Council S2-06); left out by an API from before it. */
   houses?: readonly { shipmentId: string; jobNumber: string }[];
 }
@@ -262,7 +273,9 @@ export interface ManifestMasterJob {
  * container of the Master Job are a last list of their own, so nobody is left off. Without a Master
  * Job the sailing's one load list, titled a manifest, says so in its facts. A shipment on the Master
  * Job that is not linked to the sailing has no cargo on its lists, so each list names those of its
- * container under it (Test Council S2-06) - the ones on no container on the last list.
+ * container under it (Test Council S2-06) - the ones on no container on the last list. A shipment on
+ * more than one container is marked "Part shipment" on each and counted with that container's figures
+ * only; one nobody gave for it is left empty and named under the list, never the whole shipment's.
  */
 export function manifestsOf(
   sailing: Parameters<typeof loadListOf>[0],
@@ -282,17 +295,25 @@ export function manifestsOf(
       .filter((h) => pick(h.shipmentId))
       .map((h) => h.jobNumber)
       .sort((a, b) => a.localeCompare(b));
-  const of = (rows: readonly BoxRow[], title: string, facts: [string, string][], unlinked: string[]): LoadList => {
-    const list = loadListOf(sailing, serviceName, shipments, rows, madeOn, formatDate);
+  const of = (rows: readonly BoxRow[], title: string, facts: [string, string][], unlinked: string[], split: ReadonlySet<string> = new Set()): LoadList => {
+    const whole = loadListOf(sailing, serviceName, shipments, rows, madeOn, formatDate);
+    const parts = new Set(rows.filter((r) => split.has(r.shipmentId)).map((r) => r.jobNumber));
+    const list = parts.size === 0 ? whole : { ...whole, rows: whole.rows.map((r) => (parts.has(r.jobNumber) ? { ...r, marks: [PART_SHIPMENT, ...r.marks] } : r)) };
     return { ...list, title, facts: [...list.facts.filter(([label]) => label !== "Containers"), ...facts], notLinked: unlinked, lacking: list.rows.filter((r) => r.missing.length > 0).map((r) => `${r.jobNumber} (${r.missing.join(", ")})`) };
   };
   if (!masterJob || masterJob.containers.length === 0) {
     return [of(boxRows, `Manifest ${name}`, [["Master job", masterJob?.mczNumber || "none linked"], ["Master B/L", masterJob?.masterBolNumber || "—"], ["Booking", masterJob?.bookingNumber || "—"], ["Container", "—"]], jobsOf(() => true))];
   }
   const placed = new Set(masterJob.containers.flatMap((c) => c.shipmentIds));
+  const split = new Set(boxRows.map((r) => r.shipmentId).filter((id) => masterJob.containers.filter((c) => c.shipmentIds.includes(id)).length > 1));
+  const partOf = (row: BoxRow, c: ManifestMasterJob["containers"][number]): BoxRow => {
+    if (!split.has(row.shipmentId)) return row;
+    const part = c.parts?.find((p) => p.shipmentId === row.shipmentId) ?? { colli: 0, weightKg: 0, volumeCbm: 0 };
+    return { ...row, colli: part.colli, weightKg: part.weightKg, volumeCbm: part.volumeCbm, weightMissing: !(part.weightKg > 0), volumeMissing: !(part.volumeCbm > 0) };
+  };
   const lists = masterJob.containers.map((c) =>
     of(
-      boxRows.filter((r) => c.shipmentIds.includes(r.shipmentId)),
+      boxRows.filter((r) => c.shipmentIds.includes(r.shipmentId)).map((r) => partOf(r, c)),
       `Manifest ${name} — ${c.containerNumber || "container"}`,
       [
         ["Container", [c.containerNumber || "no number yet", c.type].filter(Boolean).join(" · ")],
@@ -301,6 +322,7 @@ export function manifestsOf(
         ["Booking", masterJob.bookingNumber || "—"],
       ],
       jobsOf((id) => c.shipmentIds.includes(id)),
+      split,
     ),
   );
   const rest = boxRows.filter((r) => !placed.has(r.shipmentId));

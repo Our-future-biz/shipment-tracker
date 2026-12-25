@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   billedOutOfSync,
+  lineTooHigh,
   lineTotalCents,
   notBilled,
   masterJobRef,
@@ -29,6 +30,45 @@ describe("master job cost split", () => {
     expect(lineTotalCents("875.00", "2")).toBe(175000);
     expect(lineTotalCents("100", null)).toBe(10000);
     expect(lineTotalCents("", "3")).toBeNull();
+  });
+
+  it("rounds half a cent up as the screen does, whatever the binary noise (faults 123, 135)", () => {
+    // 1.5 × 1.15 = 1.725; 1.75 × 59.30 = 103.775; 1.1 × 4.55 = 5.005; a credit goes the same way
+    expect(lineTotalCents("1.15", "1.5")).toBe(173);
+    expect(lineTotalCents("59.30", "1.75")).toBe(10378);
+    expect(lineTotalCents("4.55", "1.1")).toBe(501);
+    expect(lineTotalCents("-1.15", "1.5")).toBe(-173);
+    // 103.78 over three: 34.60 + 34.59 + 34.59
+    const shares = splitLine({ splitMethod: "shipment", estQty: null, estAmount: null, realQty: "1.75", realAmount: "59.30" }, houses);
+    expect(shares.map((s) => s.real)).toEqual(["34.60", "34.59", "34.59"]);
+  });
+
+  it("knows a line too high to share out, and shares nothing of it instead of failing (faults 130, 134)", () => {
+    expect(lineTooHigh("999999999999.99", "1")).toBe(false);
+    expect(lineTooHigh("999999999999.99", "1.01")).toBe(true);
+    expect(lineTooHigh("-999999999999.99", "2")).toBe(true);
+    expect(lineTooHigh(null, "999999999999")).toBe(false);
+    const line = { splitMethod: "shipment" as const, estQty: "999999999999", estAmount: "100.00", realQty: null, realAmount: null };
+    expect(shareLine(line, houses)).toMatchObject({ shares: [], onNobody: 0, over: 0 });
+    // The highest one allowed comes out to the cent.
+    const most = splitLine({ ...line, estQty: null, estAmount: "999999999999.99" }, houses);
+    expect(most.map((s) => s.est)).toEqual(["333333333333.33", "333333333333.33", "333333333333.33"]);
+  });
+
+  it("gives a cancelled shipment no part: the others share the whole line (decision 7)", () => {
+    const cancelled = [houses[0]!, { ...houses[1]!, cancelled: true }, houses[2]!];
+    const each = splitLine({ splitMethod: "shipment", estQty: null, estAmount: null, realQty: null, realAmount: "1080.00" }, cancelled);
+    expect(each).toEqual([{ shipmentId: "a", est: null, real: "540.00" }, { shipmentId: "c", est: null, real: "540.00" }]);
+    const byWm = splitLine({ splitMethod: "wm", estQty: null, estAmount: null, realQty: null, realAmount: "1080.00" }, cancelled);
+    expect(byWm).toEqual([{ shipmentId: "a", est: null, real: "1080.00" }]);
+  });
+
+  it("takes what a billed, then cancelled shipment carries off the line first", () => {
+    const line = { splitMethod: "shipment" as const, estQty: null, estAmount: null, realQty: null, realAmount: "1000.00", estCurrency: "EUR", realCurrency: "EUR" };
+    const carried = [{ lineId: "l", shipmentId: "b", est: null, estCurrency: "EUR", real: "333.33", realCurrency: "EUR" }];
+    const split = shareLine(line, [houses[0]!, { ...houses[1]!, cancelled: true }, houses[2]!], { carried, billed: new Set(["b"]) });
+    // 1000.00 - 333.33 = 666.67 = 333.34 + 333.33
+    expect(split.shares.map((s) => [s.shipmentId, s.real])).toEqual([["a", "333.34"], ["c", "333.33"]]);
   });
 
   it("splits by W/M, leaving out a shipment without one, to the cent", () => {
@@ -399,5 +439,7 @@ describe("a billed shipment in the split", () => {
     const rows = [share({ shipmentId: "b" })];
     expect(billedOutOfSync(billed, [written({ shipmentId: "b" })], rows, { current: [sold({ shipmentId: "b" })], wanted: soldAtCostRows(rows), invoiced: new Set() })).toEqual([]);
     expect(billedOutOfSync(new Set(), [], rows, { current: [], wanted: soldAtCostRows(rows), invoiced: new Set() })).toEqual([]);
+    // Its place only: a line copied above it and deleted again moved it down.
+    expect(billedOutOfSync(billed, [written({ shipmentId: "b", lineSort: 3 })], rows, { current: [sold({ shipmentId: "b" })], wanted: soldAtCostRows(rows), invoiced: new Set() })).toEqual([]);
   });
 });

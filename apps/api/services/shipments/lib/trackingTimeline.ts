@@ -68,11 +68,11 @@ const AIR_CHANGE_LABELS: Record<string, string> = { ...CHANGE_LABELS, vessel: "F
 export const TRACKING_AUDIT_FIELDS: readonly string[] = [...Object.keys(CHANGE_LABELS), "customsStatus"];
 
 // Fields only a module or a department keeps up. Who wrote one is shown with where it comes from.
+// Not the ETA warehouse: a person types it, on the shipment or its master job; the warehouse writes none.
 const SOURCE_OF_FIELD: Record<string, string> = {
   actualDeliveryDate: "Trucking",
   warehouseReceivedDate: "Warehouse",
   warehouseReleasedDate: "Warehouse",
-  etaWarehouse: "Warehouse",
   customsStatus: "Customs",
 };
 

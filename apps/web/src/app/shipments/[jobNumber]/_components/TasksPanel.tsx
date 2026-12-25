@@ -73,7 +73,7 @@ export function TasksPanel({ shipment }: { shipment: ShipmentItem }) {
                 disabled={completed || !!refusal}
                 aria-label={def.label}
                 onChange={() => tick(def.key)}
-                className="w-4 h-4 shrink-0 rounded border-slate-300 accent-indigo-600 cursor-pointer disabled:cursor-default"
+                className="scroll-mt-24 w-4 h-4 shrink-0 rounded border-slate-300 accent-indigo-600 cursor-pointer disabled:cursor-default"
               />
             </Tooltip>
             <span className={completed ? "text-slate-400 line-through" : i === nextIdx ? "text-slate-900 font-semibold" : "text-slate-700"}>
@@ -86,7 +86,7 @@ export function TasksPanel({ shipment }: { shipment: ShipmentItem }) {
                   <button
                     type="button"
                     onClick={() => setTakingBack({ taskKey: def.key, label: def.label })}
-                    className={`${LINK} ml-2 cursor-pointer bg-transparent border-none p-0 text-[11px]`}
+                    className={`${LINK} scroll-mt-24 ml-2 cursor-pointer bg-transparent border-none p-0 text-[11px]`}
                   >
                     Take back
                   </button>

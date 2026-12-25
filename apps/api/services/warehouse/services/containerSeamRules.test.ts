@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allSeen, closeRefusal, directionChangeRefusal, exportHouseFacts, exportHouseIssues, gateOutMissingFor, gateOutRefusal, papersSealChange, papersSealOf, sailingIssues, sealDiffers, type HouseBooking } from "./containerSeam";
+import { allSeen, closedSealChange, closeRefusal, directionChangeRefusal, exportHouseFacts, exportHouseIssues, gateOutMissingFor, gateOutRefusal, importLineIssues, notStuffedIssue, papersSealChange, papersSealOf, sailingIssues, sealDiffers, staleSealRefusal, type HouseBooking } from "./containerSeam";
 
 // Test Council S5-03, S5-05, S5-14: the pure rules of the box's seam added in fix step 4.
 
@@ -57,6 +57,69 @@ describe("a change of the seal on the papers of an import box (S5-03)", () => {
     expect(sealDiffers(after.seal, "MSC999999")).toBe(false);
     // A step recorded before the copy was kept goes by the seal itself.
     expect(papersSealOf({ seal: "MSC123456", sealPapersAtUnload: "", customsUnloadAt: new Date() })).toBe("MSC123456");
+  });
+});
+
+// Mock test system-30, MJ30-2625: anyone changed the seal of a closed box, with no reason and no History line.
+describe("a change of the seal of a closed export box, before it leaves", () => {
+  const box = { direction: "Loading", seal: "CZ0084412", closedAt: new Date(), gateOutAt: null };
+
+  it("is a manager's with a reason, and answers the history line that keeps what it was", () => {
+    expect(closedSealChange(box, "CZ0099999", false, "typed wrong at the close")).toEqual({ denied: expect.stringMatching(/only a manager changes the seal/) });
+    expect(closedSealChange(box, "CZ0099999", true, " ok ")).toEqual({ refused: expect.stringMatching(/Say why the seal is changed/) });
+    expect(closedSealChange(box, " CZ0099999 ", true, "typed wrong at the close")).toEqual({ label: "Seal changed after the close: CZ0099999", detail: "was CZ0084412 · reason: typed wrong at the close" });
+  });
+
+  it("is refused over a seal a colleague changed since the form was opened, showing the current one", () => {
+    const at = { ...box, seal: "NOVA-3", customsUnloadAt: null, strippingStartedAt: null };
+    expect(staleSealRefusal(at, "MOJE-4", "ZAV-2")).toMatch(/closed or its seal changed meanwhile: its seal is now NOVA-3.*Only a manager/);
+    expect(staleSealRefusal({ ...at, closedAt: null }, "MOJE-4", "ZAV-2")).toMatch(/^The seal was changed meanwhile: it is now NOVA-3/);
+    // The papers seal of an import box is not named before its customs step.
+    const papers = { ...at, direction: "Unloading", closedAt: null };
+    expect(staleSealRefusal(papers, "MOJE-4", "ZAV-2")).not.toMatch(/NOVA-3/);
+    expect(staleSealRefusal({ ...papers, customsUnloadAt: new Date() }, "MOJE-4", "ZAV-2")).toMatch(/NOVA-3/);
+    // Not touched, the same one typed, opened with the current one, or an older browser tab.
+    expect([staleSealRefusal(at, undefined, "ZAV-2"), staleSealRefusal(at, "NOVA-3 ", "ZAV-2"), staleSealRefusal(at, "MOJE-4", "NOVA-3"), staleSealRefusal(at, "MOJE-4", undefined)]).toEqual([null, null, null, null]);
+  });
+
+  it("never leaves the closed box without a seal", () => {
+    expect(closedSealChange(box, "  ", true, "typed wrong at the close")).toEqual({ refused: expect.stringMatching(/A closed container has a seal/) });
+  });
+
+  it("is nothing for the same seal, before the close, after the gate-out and for an import box", () => {
+    expect(closedSealChange(box, undefined, false, undefined)).toBeNull();
+    expect(closedSealChange(box, "CZ0084412 ", false, undefined)).toBeNull();
+    expect(closedSealChange({ ...box, closedAt: null }, "X1", false, undefined)).toBeNull();
+    expect(closedSealChange({ ...box, gateOutAt: new Date() }, "X1", false, undefined)).toBeNull();
+    expect(closedSealChange({ ...box, direction: "Unloading" }, "X1", false, undefined)).toBeNull();
+  });
+});
+
+// MJ30-2633: the seal of the close was written onto a shipment on the line that was never in the box.
+describe("a shipment on the master job's line that is not stuffed", () => {
+  const known = new Map([
+    ["s2", { name: "WCZ2", cancelled: false }],
+    ["s3", { name: "WCZ3", cancelled: true }],
+  ]);
+
+  it("holds the close, named - and one with no position in the warehouse is counted", () => {
+    expect(notStuffedIssue(["s1", "s2"], [], new Set(["s1"]), known, "MCZ1")).toBe("The line of master job MCZ1 also has WCZ2, not stuffed here — stuff it, or take it off that line first");
+    expect(notStuffedIssue(["s1", "s2", "s9"], [], new Set(["s1"]), known, "MCZ1")).toMatch(/also has WCZ2, 1 shipment with no position in the warehouse, not stuffed/);
+  });
+
+  it("is nothing when all are stuffed, for a cancelled one, and for one split over another box of the master job", () => {
+    expect(notStuffedIssue(["s1"], [], new Set(["s1"]), known, "MCZ1")).toBeNull();
+    expect(notStuffedIssue(["s1", "s3"], [], new Set(["s1"]), known, "MCZ1")).toBeNull();
+    expect(notStuffedIssue(["s1", "s2"], ["s2"], new Set(["s1"]), known, "MCZ1")).toBeNull();
+  });
+});
+
+// MJ30-2578: an import box said nothing of a house taken off its master job.
+describe("an import house no longer on the master job's line", () => {
+  it("is named, and nothing is said without a line to judge by or for a house with no shipment", () => {
+    const houses = [{ ref: "WCZ1", shipmentId: "s1" }, { ref: "WCZ2", shipmentId: "s2" }, { ref: "WCZ3", shipmentId: null }];
+    expect(importLineIssues(houses, ["s1"], "MCZ1")).toEqual(["WCZ2: in this container, but not on its line of master job MCZ1"]);
+    expect(importLineIssues(houses, null, "MCZ1")).toEqual([]);
   });
 });
 

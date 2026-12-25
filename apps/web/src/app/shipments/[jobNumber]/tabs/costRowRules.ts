@@ -144,3 +144,12 @@ export function ownDirectionFirst<T extends { value: string }>(options: T[], tra
   }
   return out;
 }
+
+/** What is said after Copy from buying of the rows that came without an amount - no estimate, the only figure copied - or "". */
+export function copiedWithoutAmount(rows: readonly { estAmount: string | null }[]): string {
+  const n = rows.filter((r) => !(r.estAmount ?? "").trim()).length;
+  if (!n) return "";
+  return n === 1
+    ? "1 copied row has no estimate, so its selling amount is empty: type it in"
+    : `${n} copied rows have no estimate, so their selling amounts are empty: type them in`;
+}

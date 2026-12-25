@@ -3,6 +3,7 @@ import type { ShipmentDeadline, ShipmentDueItem } from "../interfaces/interfaces
 import { ETD_PASSED_AFTER_DAYS, PASSED_DATE_KEPT_DAYS } from "./cockpitThresholds";
 import { withoutDismissed, type CutoffDismissed } from "./cutoffDismissals";
 import { cargoIn, cutoffsOf, timelineFactsOf, type CutoffJob, type OpsDay, type TimelineFacts } from "./managersCockpit";
+import { hasLeft } from "./managersCockpitExtra";
 
 // The Shipments list's Needs Attention - the two cards above the grid, the Overview tile
 // "Needs Attention" and the list that tile opens - on the deadline rules of Shipments → Managers
@@ -18,7 +19,8 @@ import { cargoIn, cutoffsOf, timelineFactsOf, type CutoffJob, type OpsDay, type 
 //             date - and a Closing only until the cargo is in. A missed one a manager
 //             dismissed is left out while it keeps its date (lib/cutoffDismissals), as on the cockpit
 //   dates     what this list has always shown as coming up - cargo ready, pick-up, ETD, ETA, ETA
-//             warehouse, planned delivery. They count while still ahead: the day after, they are gone
+//             warehouse, planned delivery. They count while still ahead: the day after, they are gone,
+//             and so is one whose step has happened (ATD, ATA, Warehouse Received, actual delivery)
 //
 // Nothing here asks how a job travels or which way: every Trade Direction, Domestic too, every mode.
 
@@ -28,6 +30,15 @@ export const NEEDS_ATTENTION_JOB_LIMIT = 2000;
 /** The plain dates a job has to be ready for, in the order they are shown when they fall on one day. */
 export const PLAIN_DATE_FIELDS = ["cargoReadinessDate", "pickupDate", "estimatedDeparture", "estimatedArrival", "etaWarehouse", "plannedDeliveryDate"] as const;
 type PlainDateField = (typeof PLAIN_DATE_FIELDS)[number];
+
+// What a planned date waits for has happened: it is no longer coming, though its day is still ahead.
+// A departure and an arrival are asked as the cut-offs ask them (hasLeft): the later step tells of the earlier.
+const HAPPENED: Partial<Record<PlainDateField, (job: DueJob) => boolean>> = {
+  estimatedDeparture: hasLeft,
+  estimatedArrival: (job) => !!job.actualArrival || !!job.actualDeliveryDate,
+  etaWarehouse: (job) => !!job.warehouseReceivedDate,
+  plannedDeliveryDate: (job) => !!job.actualDeliveryDate,
+};
 
 /** An active job as Needs Attention reads it: who it is, its cut-offs with their times and statuses, and its plain dates. */
 export interface DueJob extends CutoffJob, Record<PlainDateField, string | null> {
@@ -74,7 +85,7 @@ export function dueOf(job: DueJob, day: OpsDay, cargoIsIn: boolean | null, dismi
   }
   for (const field of PLAIN_DATE_FIELDS) {
     const date = job[field];
-    if (!date || date < day.today || date > day.attentionUntil) continue;
+    if (!date || date < day.today || date > day.attentionUntil || HAPPENED[field]?.(job)) continue;
     (date <= day.urgentUntil ? urgent : attention).push({ field, date, daysLeft: daysBetween(day.today, date), missed: false, time: "" });
   }
   return { urgent: urgent.sort(soonest), attention: attention.sort(soonest) };

@@ -49,6 +49,9 @@ vi.mock("../../repositories/container.repository", () => ({ containerRepository:
 vi.mock("../../db/db", () => ({ db: dbTx }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: vi.fn(async () => ({ id: "m1" })) } }));
 
+const sailings = vi.hoisted(() => ({ leftBehindOf: vi.fn(async () => new Set<string>()) }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: sailings }));
+
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { CUSTOMS_CLEARED } from "../../lib/trackingEvents";
 import { TRACKING_AUDIT_FIELDS } from "../../lib/trackingTimeline";
@@ -170,6 +173,31 @@ describe("recording an event", () => {
     expect(events.add).toHaveBeenCalledWith(expect.objectContaining({ kind: "arrived", occurredOn: "2026-11-05", effect: "applied", effectField: "actualArrival", effectValue: "2026-11-05", source: "user", note: "On the berth" }), TX);
   });
 
+  // Decision 20 (mock test MJ30-2904): a day already there is replaced only once the person saw it.
+  it("replaces the day the person was shown, and refuses one a colleague put there meanwhile", async () => {
+    shipments.getByIdForCompany.mockResolvedValue({ ...shipment, actualDeparture: "2026-11-03" });
+    await record({ kind: "departed", replaces: "2026-11-03" });
+    expect(service.update).toHaveBeenCalledWith("s1", "c1", { actualDeparture: "2026-11-05" }, "u1", "user", undefined, undefined, { expected: { actualDeparture: "2026-11-03" } });
+
+    service.update.mockClear();
+    events.add.mockClear();
+    await expect(record({ kind: "departed", replaces: "" })).rejects.toThrow("was changed meanwhile, so nothing was saved");
+    expect(service.update).not.toHaveBeenCalled();
+    expect(events.add).not.toHaveBeenCalled();
+    // The day it has already: nothing is replaced.
+    await record({ kind: "departed", occurredOn: "2026-11-03", replaces: "" });
+    expect(service.update).not.toHaveBeenCalled();
+    expect(events.add).toHaveBeenCalledOnce();
+  });
+
+  it("refuses it on a shipment of a master job too, before the master job is written", async () => {
+    shipments.getByIdForCompany.mockResolvedValue({ ...shipment, masterJobId: "m1", actualDeparture: "2026-11-03" });
+    await expect(record({ kind: "departed", replaces: "" })).rejects.toThrow("was changed meanwhile, so nothing was saved");
+    expect(masterJobs.update).not.toHaveBeenCalled();
+    await record({ kind: "departed", replaces: "2026-11-03" });
+    expect(masterJobs.update).toHaveBeenCalledWith("m1", "c1", { actualDeparture: "2026-11-05" }, "u1", EDITOR);
+  });
+
   it("never sets Warehouse Released: gate out is not recorded here, so the prepayment stop stays where a manager can give a reason", async () => {
     await expect(trackingService.record("s1", { ...ACTOR, role: "manager" }, { kind: "gate_out", occurredOn: "2026-11-05" }, NOW)).rejects.toThrow(`"gate_out" can't be recorded here`);
     expect(service.update).not.toHaveBeenCalled();
@@ -187,6 +215,14 @@ describe("recording an event", () => {
     await record();
     expect(masterJobs.update).toHaveBeenCalledWith("m1", "c1", { actualArrival: "2026-11-05" }, "u1", EDITOR);
     expect(service.update).not.toHaveBeenCalled();
+  });
+
+  it("writes the ATA of one left behind (Short-shipped) on the shipment alone, what the box does not decide on the master job", async () => {
+    shipments.getByIdForCompany.mockResolvedValue({ ...shipment, masterJobId: "m1" });
+    sailings.leftBehindOf.mockResolvedValueOnce(new Set(["s1"]));
+    await record();
+    expect(service.update).toHaveBeenCalledWith("s1", "c1", { actualArrival: "2026-11-05" }, "u1", "user");
+    expect(masterJobs.update).not.toHaveBeenCalled();
   });
 
   it("leaves no event when the master job refuses a house the person may not change", async () => {

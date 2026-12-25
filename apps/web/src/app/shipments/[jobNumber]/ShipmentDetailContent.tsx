@@ -100,7 +100,7 @@ import {
   LINK,
   REF,
 } from "@/styles/ui";
-import { MasterJobDialog, linkEach, linkedCount } from "../_components/MasterJobDialog";
+import { MasterJobDialog } from "../_components/MasterJobDialog";
 import { CancelReasonDialog } from "../_components/CancelReasonDialog";
 import { CancelledNotice } from "@/components/CancelledNotice";
 import { asksCancelReason, cancelOffered, cancelUpdate, isCancelled } from "../_components/cancelReason";
@@ -1173,7 +1173,7 @@ export function ShipmentDetailContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { updateField, updateShipment, deleteShipment, linkMasterJob, unlinkMasterJob } = useShipmentMutations();
+  const { updateField, updateShipment, deleteShipment, unlinkMasterJob } = useShipmentMutations();
   const [assignOpen, setAssignOpen] = useState(false);
   const [unlinkOpen, setUnlinkOpen] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
@@ -1404,18 +1404,6 @@ export function ShipmentDetailContent() {
   const salesNumber = (shipment.salesNumber ?? "").trim();
   const salesQuoteRef = isSalesQuoteRef(salesNumber) ? salesNumber : null;
 
-  // One request per shipment, each may be refused on its own (the details rule): the rest still link.
-  const handleAssignMasterJob = async (ids: string[], mczNumber: string) => {
-    const { linked, failed, error } = await linkEach(ids, (id) => linkMasterJob({ shipmentId: id, mczNumber }));
-    if (failed === 0) {
-      toast.success(`Linked to ${mczNumber}`);
-      setAssignOpen(false);
-      return;
-    }
-    if (linked > 0) toast.success(`Linked ${linkedCount(linked)} to ${mczNumber}`);
-    toast.error(`${linkedCount(failed)} not linked to ${mczNumber}: ${apiErrorMessage(error)}`);
-  };
-
   const confirmUnlinkMasterJob = async () => {
     setUnlinking(true);
     try {
@@ -1467,11 +1455,11 @@ export function ShipmentDetailContent() {
     setDeleting(true);
     try {
       await deleteShipment(shipment.id);
-      toast.success("Order deleted");
+      toast.success("Shipment deleted");
       setDeleteOpen(false);
       router.push("/shipments");
     } catch (e) {
-      toast.error(`Failed to delete order: ${apiErrorMessage(e)}`);
+      toast.error(`Failed to delete shipment: ${apiErrorMessage(e)}`);
     } finally {
       setDeleting(false);
     }
@@ -2184,7 +2172,7 @@ export function ShipmentDetailContent() {
       <MasterJobDialog
         open={assignOpen}
         onClose={() => setAssignOpen(false)}
-        onLink={handleAssignMasterJob}
+        shipments={[shipment]}
         initialSelectedIds={[shipment.id]}
       />
 
@@ -2202,8 +2190,12 @@ export function ShipmentDetailContent() {
         description={UNLINK_DESCRIPTION}
         confirmLabel="Remove"
         loading={unlinking}
+        // Under way it can't be called off, so the question stays until the server answered.
+        cancelDisabled={unlinking}
         onConfirm={confirmUnlinkMasterJob}
-        onClose={() => setUnlinkOpen(false)}
+        onClose={() => {
+          if (!unlinking) setUnlinkOpen(false);
+        }}
       />
 
 
@@ -2279,10 +2271,10 @@ export function ShipmentDetailContent() {
         width={520}
         title={
           <>
-            Delete order <span className={`${REF} font-bold`}>{shipment.jobNumber ?? shipment.id}</span>?
+            Delete shipment <span className={`${REF} font-bold`}>{shipment.jobNumber ?? shipment.id}</span>?
           </>
         }
-        description="The order is not erased: it is archived with all its details, and its reference can never be reused. This action is recorded against your account."
+        description="The shipment is not erased: it is archived with all its details, and its reference can never be reused. This action is recorded against your account."
         confirmLabel="Delete"
         loading={deleting}
         onConfirm={confirmDelete}

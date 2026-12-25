@@ -90,22 +90,11 @@ describe("what is read of a sailing (Council Outlay 14)", () => {
     expect(stale(sailingKey("s2", "utilization"))).toBe(false);
   });
 
-  it("a Loaded or Short-shipped mark reads again the shipments and the Master Jobs it writes onto, asked to leave the Master Job or not; another mark the sailing only", () => {
+  it("a mark reads again the sailing, and the shipments and the Master Jobs it may write onto - Booked too: it may take Short-shipped back", () => {
     const keys = [sailingKey("s1", "utilization"), sailingKey("s1", "notices"), ["shipments", "list"], ["master-jobs", "list"], ["master-job-tracking", "m1"]];
-    // Short-shipped on a sailing that has left takes back what the box gave a house in no Master Job, its ATD too, unasked.
-    for (const state of ["loaded", "short_shipped"]) {
-      const { qc, stale } = holding(keys);
-      void afterMark(qc, "s1", state);
-      for (const key of keys) expect(stale(key), `${state}: ${key.join("/")}`).toBe(true);
-    }
-    for (const state of ["booked", "in_hub"]) {
-      const { qc, stale } = holding(keys);
-      void afterMark(qc, "s1", state);
-      expect(stale(sailingKey("s1", "utilization"))).toBe(true);
-      expect(stale(sailingKey("s1", "notices"))).toBe(true);
-      expect(stale(["shipments", "list"])).toBe(false);
-      expect(stale(["master-jobs", "list"])).toBe(false);
-    }
+    const { qc, stale } = holding(keys);
+    void afterMark(qc);
+    for (const key of keys) expect(stale(key), key.join("/")).toBe(true);
   });
 
   it("a link, a move or a removal from a shipment's page reads again Co-Loading, the shipments and the Master Jobs it may take the shipment off", () => {

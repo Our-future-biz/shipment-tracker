@@ -15,6 +15,7 @@ describe("a save refused because someone changed the field meanwhile (CU30 #58)"
   it("names the other field the save was held to, a deadline as the screens show it and never an id", () => {
     const labels = { customsDeadline: "Customs Deadline", principalPartyId: "Principal Party" };
     expect(saveProblem(refused([{ field: "customsDeadline", now: "2026-12-28 10:00" }]), "Customs Priority", "Standard", labels)).toContain('Customs Deadline is now "28.12.2026 10:00"');
+    expect(saveProblem(refused([{ field: "eta", now: "2026-12-28" }]), "ETA", "2026-12-29")).toContain('ETA is now "28.12.2026". Your ETA ("29.12.2026")');
     expect(saveProblem(refused([{ field: "principalPartyId", now: "3c1e2f0a" }]), "Principal Party", "Alfa", labels)).toContain("Principal Party is now another one");
   });
 });

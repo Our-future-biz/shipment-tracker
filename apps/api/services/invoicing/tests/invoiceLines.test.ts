@@ -160,6 +160,12 @@ describe("a master job's invoice", () => {
     expect(placed([line({ shipmentId: A, bl: "" })])).toEqual({ problem: expect.stringContaining("names no B/L of CZ00000001") });
   });
 
+  it("keeps a letter with an accent apart in a B/L (MJ30-3292)", () => {
+    const accented = [{ ...houses[0]!, houseBolNumber: "TESTČ1" }];
+    expect(onMasterJob([line({ shipmentId: A, bl: "testč-1" })], accented, undefined)).not.toHaveProperty("problem");
+    expect(onMasterJob([line({ shipmentId: A, bl: "TEST1" })], accented, undefined)).toEqual({ problem: expect.stringContaining("not the House B/L") });
+  });
+
   it("lets a person send a line to any shipment of the master job, and to none outside it", () => {
     expect(placed([line({ shipmentId: B, bl: "GLSL26060771", chosen: true })])).not.toHaveProperty("problem");
     expect(placed([line({ shipmentId: OTHER, chosen: true })])).toEqual({ problem: expect.stringContaining("not on this master job") });

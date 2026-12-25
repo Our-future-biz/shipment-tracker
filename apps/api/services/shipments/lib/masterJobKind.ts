@@ -27,6 +27,8 @@ export interface KindedMasterJob {
 
 const filled = (loadType: string | null | undefined): string => (loadType ?? "").trim();
 const sameKind = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** "a Sea Freight", "an Air Freight". */
+const withArticle = (name: string) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
 // The first freight mode given (a house's own, else its master job's: a house takes the master job's).
 const modeOf = (...modes: (string | null | undefined)[]) => modes.find((m) => (m ?? "").trim()) ?? null;
 
@@ -118,7 +120,7 @@ export function linkKindProblem(masterJob: KindedMasterJob, houses: readonly Kin
     if (kind && own && !sameKind(kind.loadType, own)) {
       const why =
         kind.from === masterJob.mczNumber
-          ? `${masterJob.mczNumber} is a ${kind.name} master job`
+          ? `${masterJob.mczNumber} is ${withArticle(kind.name)} master job`
           : `${masterJob.mczNumber} holds ${kindShipments(kind.name)} (${kind.from})`;
       const ownName = loadTypeLabel(own, modeOf(shipment.freightMode, masterJob.freightMode));
       return `${shipment.jobNumber} is ${ownName} and can't go on ${masterJob.mczNumber}: ${why} - a shipment goes only on a master job of its own Load Type`;
@@ -162,7 +164,7 @@ export function linkModeProblem(masterJob: KindedMasterJob, houses: readonly Kin
     const mode = (shipment.freightMode ?? "").trim();
     const its = masterJobMode(masterJob.freightMode, taken);
     if (mode && its && !sameMode(mode, its)) {
-      const why = own ? `${masterJob.mczNumber} is a ${its} master job` : `${masterJob.mczNumber} holds ${its} shipments`;
+      const why = own ? `${masterJob.mczNumber} is ${withArticle(its)} master job` : `${masterJob.mczNumber} holds ${its} shipments`;
       return `${shipment.jobNumber} is ${mode} and can't go on ${masterJob.mczNumber}: ${why} - a shipment goes only on a master job of its own freight mode`;
     }
     taken.push(shipment);
@@ -192,7 +194,7 @@ export function houseModeProblem(shipment: KindedShipment, masterJob: KindedMast
   // By its going shipments only, as the link rule reads them: a cancelled one's mode never decides (group run 10 Dec).
   const its = masterJobMode(masterJob.freightMode, going(others));
   if (!wanted || !its || sameMode(wanted, its)) return null;
-  return `${shipment.jobNumber} is on ${masterJob.mczNumber}, a ${its} master job, so its Freight Mode stays ${its} - take it off the master job first`;
+  return `${shipment.jobNumber} is on ${masterJob.mczNumber}, ${withArticle(its)} master job, so its Freight Mode stays ${its} - take it off the master job first`;
 }
 
 /**
@@ -204,7 +206,7 @@ export function reviveModeProblem(shipment: KindedShipment, masterJob: KindedMas
   const own = (shipment.freightMode ?? "").trim();
   const its = masterJobMode(masterJob.freightMode, going(others));
   if (!own || !its || sameMode(own, its)) return null;
-  const why = (masterJob.freightMode ?? "").trim() ? `is a ${its} master job` : `holds ${its} shipments`;
+  const why = (masterJob.freightMode ?? "").trim() ? `is ${withArticle(its)} master job` : `holds ${its} shipments`;
   return `${shipment.jobNumber} is ${own} and ${masterJob.mczNumber} ${why} now - take it off the master job before it goes on again`;
 }
 
@@ -247,6 +249,6 @@ export function houseLoadTypeProblem(shipment: KindedShipment, masterJob: Kinded
   const wanted = filled(shipment.loadType);
   const kind = kindWithMode(masterJob, others);
   if (!wanted || !kind || sameKind(kind.loadType, wanted)) return null;
-  const why = kind.from === masterJob.mczNumber ? `a ${kind.name} master job` : `which holds ${kindShipments(kind.name)} (${kind.from})`;
+  const why = kind.from === masterJob.mczNumber ? `${withArticle(kind.name)} master job` : `which holds ${kindShipments(kind.name)} (${kind.from})`;
   return `${shipment.jobNumber} is on ${masterJob.mczNumber}, ${why}, so its Load Type stays ${kind.name} - take it off the master job first`;
 }

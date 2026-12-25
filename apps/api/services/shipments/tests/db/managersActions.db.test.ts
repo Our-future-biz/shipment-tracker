@@ -28,6 +28,7 @@ import { shipmentCutoffDismissalTable } from "../../schemas/shipmentCutoffDismis
 import { shipmentNoteTable } from "../../schemas/shipmentNote.schema";
 import { shipmentReleaseOverrideTable } from "../../schemas/shipmentReleaseOverride.schema";
 import { shipmentReleaseRequestTable } from "../../schemas/shipmentReleaseRequest.schema";
+import { masterJobTable } from "../../schemas/masterJob.schema";
 import { shipmentTable, type NewShipmentRecord } from "../../schemas/shipment.schema";
 import { WAREHOUSE_DATES_BY_WAREHOUSE } from "../../lib/shipmentEditRule";
 import { cutoffDismissalsOf } from "../../services/cutoffDismissal.service";
@@ -590,6 +591,28 @@ describe("how many active jobs name a person (the Users page's warning)", () => 
     // The same jobs the list's Handled By filter finds among the active ones.
     const { total } = await shipmentRepository.listFiltered(companyId, { tile: "active", handledBy: "jan@firma.cz", limit: 50, offset: 0, sortDirection: "asc" });
     expect(total).toBe(2);
+  });
+});
+
+describe("the master jobs a person is named on (MJ30-0088)", () => {
+  it("counts those with no shipment or an active one, not one whose shipments are all done, a deleted one or another company's", async () => {
+    const companyId = randomUUID();
+    let n = 0;
+    const newMaster = async (over: Partial<typeof masterJobTable.$inferInsert> = {}, company = companyId) =>
+      (await db.insert(masterJobTable).values({ companyId: company, mczNumber: `MCZ0000000${++n}`, personInCharge: "jan@firma.cz", ...over }).returning())[0]!;
+    await newMaster();
+    const running = await newMaster({ personInCharge: " Jan@Firma.cz — Jan Novák" });
+    await newJob(companyId, { masterJobId: running.id, invoicingStatus: "Invoiced" });
+    await newJob(companyId, { masterJobId: running.id });
+    const done = await newMaster();
+    await newJob(companyId, { masterJobId: done.id, invoicingStatus: "Invoiced" });
+    await newJob(companyId, { masterJobId: done.id, status: CANCELLED_STATUS });
+    await newMaster({ personInCharge: "eva@firma.cz", holidayCover: "JAN@firma.cz" });
+    await newMaster({ deletedAt: new Date() });
+    await newMaster({}, randomUUID());
+
+    expect(await handOverJobs.masterJobCounts(companyId, "jan@firma.cz")).toEqual({ handledBy: 2, covers: 1 });
+    expect(await handOverJobs.masterJobCounts(companyId, "nikdo@firma.cz")).toEqual({ handledBy: 0, covers: 0 });
   });
 });
 

@@ -24,6 +24,14 @@ describe("the CSV file of a list (CU30 #63)", () => {
 });
 
 describe("a column filter", () => {
+  it("finds a master job by its reference with other letters or none (MJ30-1499)", () => {
+    const s = job({ masterJobMczNumber: "MCZFULL00000313" });
+    const found = (value: string) => passesFilter(s, { key: "masterJob", value }, NO_NAMES);
+    for (const value of ["MCZ00000313", "mcz00000313", "MCZFULL00000313", "00000313", "MCZ000003"]) expect(found(value)).toBe(true);
+    expect(found("MCZ00000314")).toBe(false);
+    expect(passesFilter(job({ masterJobMczNumber: "" }), { key: "masterJob", value: "MCZ00000313" }, NO_NAMES)).toBe(false);
+  });
+
   it("finds a date as it is shown and as it is stored", () => {
     const s = job({ customsDeadline: "2026-12-24 10:00" });
     for (const value of ["24.12.2026", "2026-12-24"]) expect(passesFilter(s, { key: "customsDeadline", value }, NO_NAMES)).toBe(true);

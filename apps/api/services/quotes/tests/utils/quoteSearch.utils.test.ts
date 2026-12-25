@@ -95,8 +95,12 @@ describe("searchTokens", () => {
     expect(searchTokens("a\\")).toEqual(["a\\\\"]);
   });
 
-  it("looks for at most five words", () => {
-    expect(searchTokens("one two three four five six seven")).toEqual(["one", "two", "three", "four", "five"]);
+  it("looks for every word 200 characters can hold, one typed twice only once", () => {
+    const words = Array.from({ length: 60 }, (_, n) => `w${n}`);
+    expect(searchTokens(words.join(" "))).toEqual(words);
+    expect(searchTokens("Praha ittec PRAHA")).toEqual(["praha", "ittec"]);
+    // The database's bound, for a text no search takes.
+    expect(searchTokens(Array.from({ length: 150 }, (_, n) => `w${n}`).join(" "))).toHaveLength(100);
   });
 
   it("cuts a word to 50 characters - by character, and before it is escaped", () => {

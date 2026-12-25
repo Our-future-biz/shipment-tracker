@@ -2,6 +2,7 @@
 // entry point performed it (detail page, list, create wizard, quote copy,
 // document extraction).
 
+import { addDays } from "../../../lib/businessDate";
 import { INVOICED_STATUS } from "./jobNumber";
 import { freightKindOf } from "./trackingEvents";
 
@@ -45,6 +46,12 @@ export function exportBolDefaults(
   if (isBlank(current.houseBolType)) defaults.houseBolType = EXPORT_DEFAULT_BOL_TYPE;
   if (isBlank(current.masterBolType)) defaults.masterBolType = EXPORT_DEFAULT_BOL_TYPE;
   return defaults;
+}
+
+/** The same for a shipment on a master job, whose Master BoL Type is the master job's: the House B/L's alone. */
+export function exportHouseBolDefault(...args: Parameters<typeof exportBolDefaults>): { houseBolType?: string } {
+  const { houseBolType } = exportBolDefaults(...args);
+  return houseBolType ? { houseBolType } : {};
 }
 
 // The states a shipment starts in: nothing is approved or confirmed yet. Only
@@ -100,6 +107,28 @@ export function startingStateDefaults(current: {
 // Only a blank CFS is filled, so a CFS someone picked is never overwritten.
 export function cfsDefault(hub: string | null | undefined, cfs: string | null | undefined): { cfs?: string } {
   return !isBlank(hub) && isBlank(cfs) ? { cfs: (hub ?? "").trim() } : {};
+}
+
+/**
+ * The CFS of a write that changes the HUB and says nothing of the CFS (owner's decision, 24 Dec 2026): one filled in
+ * from the HUB - it reads the same - follows it; another one, picked by a person, stays.
+ */
+export function cfsFollowingHub(before: { hub?: string | null; cfs?: string | null }, write: { hub?: string | null; cfs?: string | null }): { cfs?: string } {
+  if (write.hub === undefined || write.cfs !== undefined || isBlank(before.cfs) || !eq(before.cfs, (before.hub ?? "").trim())) return {};
+  return { cfs: (write.hub ?? "").trim() };
+}
+
+// An ATD or ATA is a day that was, as on the Tracking tab (lib/trackingEvents recordRefusal): tomorrow at the latest,
+// for a port already in it (owner's decision, 24 Dec 2026). A day of further on moves the job's progress and its tax date.
+const ACTUAL_DAYS = { actualDeparture: "ATD", actualArrival: "ATA" } as const;
+
+/** Why this write of an ATD / ATA is refused, or null. One sent back as it is stored is no change. `today`: in Prague. */
+export function actualDayRefusal(data: Record<string, unknown>, stored: Record<string, unknown>, today: string): string | null {
+  for (const [key, label] of Object.entries(ACTUAL_DAYS)) {
+    const day = data[key];
+    if (typeof day === "string" && day > addDays(today, 1) && day !== stored[key]) return `${label} can't be in the future`;
+  }
+  return null;
 }
 
 // True when a write moves the credit check to approved — the moment the

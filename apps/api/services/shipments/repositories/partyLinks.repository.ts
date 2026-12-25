@@ -1,7 +1,8 @@
 import { and, eq, getTableColumns, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
-import { invoicing } from "~encore/clients";
-import { asCompany } from "../../../lib/internalCall";
+import { againOnDeadlock } from "../../../lib/db/errors";
+import { withOpenInvoice } from "../lib/openInvoices";
+import { byId, lockMasterJobs, lockShipments } from "./rowLocks";
 import { db } from "../db/db";
 import { shipmentTable } from "../schemas/shipment.schema";
 import { masterJobTable } from "../schemas/masterJob.schema";
@@ -59,9 +60,6 @@ const liveShipment = (companyId: string) => and(eq(shipmentTable.companyId, comp
 // Invoiced, however it is written - keeps the names it was billed with; a rename skips it.
 const FOLLOWS_RENAMES = sql`lower(btrim(${shipmentTable.invoicingStatus})) <> 'invoiced'`;
 
-/** How many shipments one ask of Invoicing's open invoices takes (its endpoint's limit). */
-const OPEN_INVOICE_ASK = 200;
-
 /**
  * Of these shipments, those with an issued, not credited invoice (Invoicing's own count): they keep the
  * names they were billed with too (n12). A charge added after invoicing sends a job back to Not
@@ -69,15 +67,7 @@ const OPEN_INVOICE_ASK = 200;
  * invoice was made out to. Asked only of the shipments a rename would change; a failure is thrown, so
  * the rename is rolled back and its event delivered again.
  */
-async function billedAmong(companyId: string, shipmentIds: string[]): Promise<string[]> {
-  const ids = [...new Set(shipmentIds)];
-  const billed: string[] = [];
-  for (let i = 0; i < ids.length; i += OPEN_INVOICE_ASK) {
-    const answer = await invoicing._internalOpenInvoiceShipments({ shipmentIds: ids.slice(i, i + OPEN_INVOICE_ASK) }, asCompany(companyId));
-    billed.push(...answer.shipmentIds);
-  }
-  return billed;
-}
+const billedAmong = withOpenInvoice;
 
 /** The rename's own conditions, and none of the shipments that keep their names for an open invoice. */
 const notBilled = (billed: string[]) => (billed.length ? notInArray(shipmentTable.id, billed) : undefined);
@@ -94,7 +84,8 @@ const takeTurn = (tx: Tx, key: string) => tx.execute(sql`select pg_advisory_xact
 
 // The rewrites below leave updatedAt alone: nobody edited the shipment, the Customer Database
 // renamed what it names (as the people backfill does, shipment.repository rewritePeople). They
-// write no history lines either, for the same reason.
+// write no history lines either, for the same reason. The rows are locked first, in the one order
+// (./rowLocks) - once Invoicing has answered, so nothing waits for it while they are held.
 class PartyLinksRepository {
   /**
    * Writes a customer's current name into the company's live copies that hold its id and differ:
@@ -103,15 +94,15 @@ class PartyLinksRepository {
    * one transaction.
    */
   async renameCustomer(companyId: string, customerId: string, currentName: CurrentName): Promise<PartyWrites> {
-    return db.transaction(async (tx) => {
+    return againOnDeadlock(() => db.transaction(async (tx) => {
       await takeTurn(tx, `shipments-customer-rename:${companyId}:${customerId}`);
       const name = await currentName();
       if (!name?.trim()) return NOTHING;
-      const candidates = await tx
-        .select({ id: shipmentTable.id })
-        .from(shipmentTable)
-        .where(and(liveShipment(companyId), FOLLOWS_RENAMES, or(...SHIPMENT_NAMES.map(({ id, text }) => and(eq(id, customerId), ne(text, name))))));
+      const renamed = and(liveShipment(companyId), FOLLOWS_RENAMES, or(...SHIPMENT_NAMES.map(({ id, text }) => and(eq(id, customerId), ne(text, name)))));
+      const candidates = await tx.select({ id: shipmentTable.id }).from(shipmentTable).where(renamed);
       const billed = candidates.length ? await billedAmong(companyId, candidates.map((r) => r.id)) : [];
+      await lockMasterJobs(tx, and(liveMasterJob(companyId), or(...MASTER_JOB_NAMES.map(({ id, text }) => and(eq(id, customerId), ne(text, name))))));
+      await lockShipments(tx, and(renamed, notBilled(billed)));
       let changed = 0;
       let parties: ShipmentParties[] = [];
       for (const { id, text, key } of SHIPMENT_NAMES) {
@@ -132,7 +123,7 @@ class PartyLinksRepository {
         changed += rows.length;
       }
       return { changed, parties };
-    });
+    }));
   }
 
   /**
@@ -141,15 +132,14 @@ class PartyLinksRepository {
    * party and the name differs, and the shipment is not invoiced nor has an open invoice, in one transaction.
    */
   async renameContact(companyId: string, customerId: string, contactId: string, currentName: CurrentName): Promise<PartyWrites> {
-    return db.transaction(async (tx) => {
+    return againOnDeadlock(() => db.transaction(async (tx) => {
       await takeTurn(tx, `shipments-contact-rename:${companyId}:${contactId}`);
       const name = await currentName();
       if (!name?.trim()) return NOTHING;
-      const candidates = await tx
-        .select({ id: shipmentTable.id })
-        .from(shipmentTable)
-        .where(and(liveShipment(companyId), FOLLOWS_RENAMES, or(...SHIPMENT_CONTACTS.map(({ id, party, text }) => and(eq(id, contactId), eq(party, customerId), ne(text, name))))));
+      const renamed = and(liveShipment(companyId), FOLLOWS_RENAMES, or(...SHIPMENT_CONTACTS.map(({ id, party, text }) => and(eq(id, contactId), eq(party, customerId), ne(text, name)))));
+      const candidates = await tx.select({ id: shipmentTable.id }).from(shipmentTable).where(renamed);
       const billed = candidates.length ? await billedAmong(companyId, candidates.map((r) => r.id)) : [];
+      await lockShipments(tx, and(renamed, notBilled(billed)));
       let changed = 0;
       let parties: ShipmentParties[] = [];
       for (const { id, party, text, key } of SHIPMENT_CONTACTS) {
@@ -162,7 +152,7 @@ class PartyLinksRepository {
         changed += rows.length;
       }
       return { changed, parties };
-    });
+    }));
   }
 
   /** The company's live shipments whose Customer is the customer: who a repeated customer rename tells. */
@@ -237,10 +227,20 @@ class PartyLinksRepository {
     const shipmentColumns = getTableColumns(shipmentTable);
     const masterJobColumns = getTableColumns(masterJobTable);
     const billed = new Set(rewrites.shipments.length ? await billedAmong(companyId, rewrites.shipments.map((r) => r.id)) : []);
-    return db.transaction(async (tx: Tx) => {
+    // Master jobs before shipments, each by its id: the one order of the locks (./rowLocks).
+    const inOrder = <T extends { id: string }>(rows: T[]): T[] => [...rows].sort(byId);
+    return againOnDeadlock(() => db.transaction(async (tx: Tx) => {
       let changed = 0;
       const parties: ShipmentParties[] = [];
-      for (const { id, from, to, values } of rewrites.shipments) {
+      for (const { id, from, to, values } of inOrder(rewrites.masterJobs)) {
+        const [row] = await tx
+          .update(masterJobTable)
+          .set(to)
+          .where(and(liveMasterJob(companyId), eq(masterJobTable.id, id), ...stillAs(masterJobColumns, from)))
+          .returning({ id: masterJobTable.id });
+        if (row) changed += values;
+      }
+      for (const { id, from, to, values } of inOrder(rewrites.shipments)) {
         if (billed.has(id)) continue;
         const [row] = await tx
           .update(shipmentTable)
@@ -251,16 +251,8 @@ class PartyLinksRepository {
         changed += values;
         if ("customer" in to || "customerPic" in to) parties.push(row);
       }
-      for (const { id, from, to, values } of rewrites.masterJobs) {
-        const [row] = await tx
-          .update(masterJobTable)
-          .set(to)
-          .where(and(liveMasterJob(companyId), eq(masterJobTable.id, id), ...stillAs(masterJobColumns, from)))
-          .returning({ id: masterJobTable.id });
-        if (row) changed += values;
-      }
       return { changed, parties };
-    });
+    }));
   }
 }
 

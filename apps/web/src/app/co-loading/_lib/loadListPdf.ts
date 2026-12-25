@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import { fontFile } from "@/lib/pdfFonts";
-import { lackingWords, LOAD_LIST_COLUMNS, loadListFileName, notLinkedWords, type LoadList, type LoadListRow } from "./loadList";
+import { lackingWords, LOAD_LIST_COLUMNS, loadListFileName, notLinkedWords, PART_SHIPMENT, type LoadList, type LoadListRow } from "./loadList";
 
 // A sailing's load list as a PDF (Council Outlay 14, A8): A4 landscape, the sailing's facts on top,
 // one row per shipment with the headings repeated on every page, the totals, and room to sign. Made
@@ -17,8 +17,8 @@ const LINE = "#cbd5e1";
 const HEAD = "#eef2ff";
 const UNICODE_FACE = "DejaVuSans";
 
-/** Column widths in mm, in the order of LOAD_LIST_COLUMNS; they add up to the page's width. */
-const WIDTHS = [8, 24, 22, 28, 28, 10, 16, 17, 18, 26, 20, 14, 20, 26] as const;
+/** Column widths in mm, in the order of LOAD_LIST_COLUMNS; they add up to the page's width. The shipment's holds the longest job number on one line. */
+export const WIDTHS = [8, 32, 22, 27, 27, 10, 16, 17, 18, 23, 20, 14, 20, 23] as const;
 const RIGHT = new Set([0, 5, 7, 8]);
 
 export interface PdfFonts {
@@ -264,11 +264,12 @@ export function buildLoadListPdf(lists: LoadList | readonly LoadList[], fonts?: 
   });
   });
 
+  const partNote = all.some((l) => l.rows.some((r) => r.marks.includes(PART_SHIPMENT))) ? " A part shipment counts with this container's part only." : "";
   const pages = doc.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
     doc.setPage(page);
     font("normal", 7.5, MUTED);
-    doc.text(clean("Weights and volumes are the shipments' declared figures, as Box utilization counts them."), MARGIN, PAGE_H - 7);
+    doc.text(clean("Weights and volumes are the shipments' declared figures, as Box utilization counts them." + partNote), MARGIN, PAGE_H - 7);
     doc.text(`Page ${page} of ${pages}`, MARGIN + WIDTH, PAGE_H - 7, { align: "right" });
   }
   return doc;

@@ -27,6 +27,20 @@ export function masterJobNumberDigits(mczNumber: string): string | null {
   return REFERENCE.exec(mczNumber.trim())?.[1] ?? null;
 }
 
+// A searched word (lib/db/textSearch searchTokens: lower case) typed as a master job's reference, its digits perhaps not all there yet.
+const SEARCHED_REFERENCE = new RegExp(`^MCZ${MASTER_JOB_LETTERS_PATTERN}([0-9]+)$`, "i");
+
+/**
+ * The digits of a searched word that is a reference, whatever letters it carries: a master job keeps its number and
+ * gets its letters with its Load Type, so mcz00000007 finds MCZCONSOL00000007. Null for any other word.
+ */
+export function masterJobSearchDigits(word: string): string | null {
+  return SEARCHED_REFERENCE.exec(word)?.[1] ?? null;
+}
+
+/** The digits of a stored reference, for a comparison with masterJobSearchDigits in SQL. */
+export const MASTER_JOB_DIGITS_PATTERN = "^MCZ[A-Z]*([0-9]+)$";
+
 /**
  * The reference with the letters this Load Type gives it, the number kept: MCZ00000007 as a
  * Consolidation → MCZCONSOL00000007. Text that is no MCZ reference stays as it is.

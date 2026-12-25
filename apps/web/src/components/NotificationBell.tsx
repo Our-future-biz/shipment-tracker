@@ -79,8 +79,8 @@ const shipmentChatHref = (shipmentId: string) => `/shipments?chat=${encodeURICom
 const verdictTitle = (v: CustomsVerdictNotice) => `Customs ${v.status} · ${v.jobNumber}`;
 const verdictText = (v: CustomsVerdictNotice) => `${v.fileName}${v.note ? ` — ${v.note}` : ""}`;
 
-// What the bell says about a shipment's dates.
-const trackingTitle = (n: TrackingBellNotice) => `${n.title} · ${n.jobNumber}`;
+// What the bell says about a shipment's dates: its number first, which a narrow line must not cut off.
+const trackingTitle = (n: TrackingBellNotice) => `${n.jobNumber} · ${n.title}`;
 const TRACKING_DOT: Record<TrackingBellNotice["kind"], string> = { date_moved: "bg-amber-500", to_confirm: "bg-indigo-500", not_told: "bg-red-500" };
 
 // A shipment somebody else made the user cover, with what is still to do on it.
@@ -1124,7 +1124,8 @@ export function NotificationBell() {
             {n.unread && <span role="img" aria-label="Unread" className={`shrink-0 w-2 h-2 rounded-full ${TRACKING_DOT[n.kind]}`} />}
             <span className={`min-w-0 flex-1 text-[13px] truncate ${n.unread ? "font-semibold text-slate-900" : "font-medium text-slate-500"}`}>{trackingTitle(n)}</span>
           </span>
-          <span className="text-[12px] text-slate-700 line-clamp-2">{n.text}</span>
+          {/* not cut: a shipment has four dates at most, and the last one moved is news too */}
+          <span className="block text-[12px] text-slate-700">{n.text}</span>
           <span className="block text-[11px] text-slate-400 mt-0.5">
             {[n.by, formatTime(n.at)].filter(Boolean).join(" · ")}
           </span>

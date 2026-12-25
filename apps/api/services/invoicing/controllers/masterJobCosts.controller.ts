@@ -1,7 +1,7 @@
 import { api } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { masterJobCostService } from "../services/masterJobCost.service";
-import type { MasterJobCostInput, MasterJobCostsView, MasterJobCostUpdate } from "../interfaces/interfaces";
+import type { MasterJobCostAdd, MasterJobCostsView, MasterJobCostUpdate, MasterJobSplitStanding } from "../interfaces/interfaces";
 
 // A master job's Costs Breakdown: buying lines shared out over its shipments. Every write answers
 // with the whole view: the split as it now stands, and whether the shipments carry it yet.
@@ -15,7 +15,17 @@ export const invoicingMasterJobCosts = api(
   async ({ masterJobId }: GetMasterJobCostsRequest): Promise<MasterJobCostsView> => masterJobCostService.view(getAuthData()!.companyID, masterJobId),
 );
 
-interface CreateMasterJobCostRequest extends MasterJobCostInput {
+interface MasterJobSplitStandingResponse {
+  standing: MasterJobSplitStanding;
+}
+
+/** Whether the master job's shipments carry its costs yet: asked before one of them is billed. */
+export const invoicingMasterJobSplitStanding = api(
+  { expose: true, auth: true, method: "GET", path: "/invoicing/master-jobs/:masterJobId/split-standing" },
+  async ({ masterJobId }: GetMasterJobCostsRequest): Promise<MasterJobSplitStandingResponse> => masterJobCostService.splitStanding(getAuthData()!.companyID, masterJobId),
+);
+
+interface CreateMasterJobCostRequest extends MasterJobCostAdd {
   masterJobId: string;
 }
 

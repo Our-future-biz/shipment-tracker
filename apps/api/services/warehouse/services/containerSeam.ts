@@ -89,6 +89,49 @@ export function papersSealChange(
 }
 
 /**
+ * Why a new seal typed over an out-of-date screen is refused, or null: the container no longer has the seal the
+ * form was opened with (`expected`; an older browser tab sends none). Shows the seal it has now - except the papers
+ * seal of an import box before its customs step, whose door seal is still to be read blind (S5-03).
+ */
+export function staleSealRefusal(
+  stored: { direction: string; seal: string; closedAt: Date | string | null; gateOutAt: Date | string | null; customsUnloadAt: Date | string | null; strippingStartedAt: Date | string | null },
+  next: string | undefined,
+  expected: string | undefined,
+): string | null {
+  const now = stored.seal.trim();
+  if (next === undefined || expected === undefined || next.trim() === now || expected.trim() === now) return null;
+  if (stored.direction === "Loading" && stored.closedAt && !stored.gateOutAt) {
+    return `The container was closed or its seal changed meanwhile: its seal is now ${now || "none"}, and nothing was saved. Only a manager changes it, with a reason — keep ${now || "it empty"} in the seal field, or save the new seal again`;
+  }
+  const blind = stored.direction !== "Loading" && !stored.customsUnloadAt && !stored.strippingStartedAt && !stored.gateOutAt;
+  if (blind) return "The seal on the papers was changed meanwhile, so nothing was saved — leave the seal field empty to keep it, or save the new seal again";
+  return `The seal was changed meanwhile: it is now ${now || "none"}, and nothing was saved — keep ${now || "it empty"} in the seal field, or save the new seal again`;
+}
+
+/**
+ * A change of the seal recorded at an export container's close, before it leaves (the owner's decision,
+ * 25 Dec 2026): a manager's, with a reason - answered as the history line to keep. Null when the save
+ * changes no seal, before the close (nothing is sealed yet), after the gate-out (the evidence rule has
+ * it then) and for an import container (papersSealChange).
+ */
+export function closedSealChange(
+  stored: { direction: string; seal: string; closedAt: Date | string | null; gateOutAt: Date | string | null },
+  next: string | undefined,
+  isManager: boolean,
+  reason: string | undefined,
+): { denied: string } | { refused: string } | { label: string; detail: string } | null {
+  if (next === undefined || next.trim() === stored.seal.trim()) return null;
+  if (stored.direction !== "Loading" || !stored.closedAt || stored.gateOutAt) return null;
+  if (!isManager) return { denied: "The container is closed under its seal: only a manager changes the seal number (with a reason)." };
+  const seal = next.trim();
+  if (!seal) return { refused: "A closed container has a seal — give the new number, or void the close" };
+  if (seal.length > SEAL_MAX) return { refused: `Keep the seal to ${SEAL_MAX} characters` };
+  const why = (reason ?? "").trim();
+  if (why.length < SEAL_REASON_MIN) return { refused: `Say why the seal is changed (at least ${SEAL_REASON_MIN} characters): the container is closed under seal ${stored.seal.trim() || "—"}` };
+  return { label: `Seal changed after the close: ${seal}`, detail: `was ${stored.seal.trim() || "—"} · reason: ${why}` };
+}
+
+/**
  * Why the save may not change the container's direction, or null. Once the box is gated in, or its
  * customs step is recorded, it is the import or export box it was stamped as: a plain user emptied a
  * gated-in import box, made it "Loading", changed the papers seal (an export box's is not checked),
@@ -360,11 +403,35 @@ export function sailingIssues(houses: readonly HouseBooking[], line: readonly st
   return out;
 }
 
+/**
+ * The houses of an import box that are no longer on its Master Job's line, in words: taken off the Master
+ * Job after they were added here. Said only - nothing is held for it. `line`: as for sailingIssues.
+ */
+export function importLineIssues(houses: readonly { ref: string; shipmentId: string | null }[], line: readonly string[] | null, masterJob = ""): string[] {
+  if (!line) return [];
+  return houses.filter((h) => h.shipmentId && !line.includes(h.shipmentId)).map((h) => `${h.ref}: in this container, but not on its line of master job ${masterJob}`.trim());
+}
+
+/**
+ * The shipments the Master Job's line puts in this export box that are not stuffed in it, in words; null when
+ * none. The seal of the close is written onto every shipment on the line, so one left out would be said to
+ * travel here. A cancelled one is not asked for, nor one that is on another line of the Master Job too
+ * (split over two boxes: its one position is in one of them). `known`: what is known of a shipment, by its id.
+ */
+export function notStuffedIssue(line: readonly string[], otherLines: readonly string[], stuffed: ReadonlySet<string>, known: ReadonlyMap<string, { name: string; cancelled: boolean }>, masterJob: string): string | null {
+  const missing = line.filter((id) => !stuffed.has(id) && !otherLines.includes(id) && !known.get(id)?.cancelled);
+  if (!missing.length) return null;
+  const names = missing.map((id) => known.get(id)?.name ?? "").filter(Boolean);
+  const unnamed = missing.length - names.length;
+  if (unnamed) names.push(`${unnamed} shipment${unnamed === 1 ? "" : "s"} with no position in the warehouse`);
+  return `The line of master job ${masterJob} also has ${names.join(", ")}, not stuffed here — stuff it, or take it off that line first`;
+}
+
 /** Why the export box may not be closed with these issues, by this person with this reason, or null. `seen`: allSeen. */
 export function closeRefusal(issues: readonly string[], isManager: boolean, reason: string | undefined, seen?: readonly string[]): { denied: string } | { refused: string } | null {
   if (!issues.length) return null;
   const list = issues.join("; ");
-  if (!isManager) return { denied: `The container cannot be closed yet — ${list}. Take the house out, or a manager closes it with a reason.` };
+  if (!isManager) return { denied: `The container cannot be closed yet — ${list}. Put it right, or a manager closes it with a reason.` };
   if ((reason ?? "").trim().length < GATE_OUT_REASON_MIN || !allSeen(issues, seen)) return { refused: `The container cannot be closed yet — ${list}. Give the reason it is closed anyway (at least ${GATE_OUT_REASON_MIN} characters).` };
   return null;
 }

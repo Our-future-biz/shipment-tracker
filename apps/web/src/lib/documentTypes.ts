@@ -59,7 +59,8 @@ export const requiredDocumentTypes = (dangerous: boolean): readonly string[] =>
  */
 export function guessDocumentType(fileName: string): string {
   // A short word stands apart from letters and digits only: "_" parts it too (CMR_88.pdf, MBL_910.pdf: SHP-0891).
-  const n = fileName.toLowerCase();
+  // One code per letter: a Mac keeps "ů" as "u" and a ring of its own, and "původ" was not found in it.
+  const n = fileName.normalize("NFC").toLowerCase();
   if (/((^|[^a-z])m?sds([^a-z]|$)|safety.?data.?sheet)/.test(n)) return "MSDS";
   if (/((^|[^a-z])dgd([^a-z]|$)|dangerous.?goods|(^|[^a-z])imo.?decl)/.test(n)) return "Dangerous Goods Declaration";
   // Not every word that starts so: an inventura or investice, and fakturace or fakturační údaje, are no invoice.
@@ -69,8 +70,12 @@ export function guessDocumentType(fileName: string): string {
   if (/(booking|rezervac)/.test(n)) return "Booking confirmation";
   if (/(customs|celni|celní|jsd|(^|[^a-z0-9])sad([^a-z0-9]|$))/.test(n)) return "Customs document";
   if (/((^|[^a-z0-9])cmr([^a-z0-9]|$)|(^|[^a-z0-9])pod([^a-z0-9]|$)|proof.?of.?delivery|dodac)/.test(n)) return "CMR / POD";
-  if (/(insur|pojist)/.test(n)) return "Insurance";
-  if (/(origin|puvod|původ|(^|[^a-z0-9])co([^a-z0-9]|$))/.test(n)) return "Certificate of origin";
+  if (/(insur|poji[sš]t)/.test(n)) return "Insurance";
+  // An original ("původní" in Czech) says nothing of the origin.
+  if (/(origin(?![aá])|p[uů]vod(?!n)|(^|[^a-z0-9])co([^a-z0-9]|$))/.test(n)) return "Certificate of origin";
+  // Last, as another document's name often gives the B/L or AWB it belongs to ("SAD BL 123.pdf"). Air Waybills
+  // are filed as Bills of Lading: they have no type of their own.
+  if (/(^|[^a-z0-9])(bl([^a-z0-9]|$)|[hm]?awb([^a-z]|$))/.test(n)) return "Bill of Lading";
   return "";
 }
 

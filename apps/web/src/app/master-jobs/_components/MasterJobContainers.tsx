@@ -1,22 +1,25 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { rowKey } from "@/lib/rowKey";
+import { useSearchParams } from "next/navigation";
 import { tabOutOfList } from "@/lib/tabOutOfList";
 import { Button, Input, Select, Tooltip, type InputRef } from "antd";
 import { useMessages } from "@/lib/toast";
 import { apiErrorMessage } from "@/lib/api";
 import { ContainerOutlined, PlusOutlined, WarningOutlined } from "@ant-design/icons";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
-import { CHECK_DIGIT_HINT, CONTAINER_NUMBER_HINT, containerType, containerTypeOptions } from "@/lib/cargo";
+import { CHECK_DIGIT_HINT, CONTAINER_NUMBER_EXAMPLE, CONTAINER_NUMBER_HINT, containerType, containerTypeOptions } from "@/lib/cargo";
 import { containerCheckDigitOk, containerNumberInput, isValidContainerNumber, normalizeContainerNumber } from "@/lib/container";
 import type { MasterJobContainerLine, MasterJobShipmentItem } from "@/hooks/useMasterJobs";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { isCancelled } from "@/lib/enums";
 import { useColumnWidths } from "@/hooks/useColumnWidths";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { ResizableTh } from "@/components/ResizableTh";
 import { EMPTY_STATE, LABEL_TEXT } from "@/styles/ui";
 import { CARD_BODY_PADDED, MasterJobCard } from "./MasterJobFields";
-import { LOCKED_CONTROL, LOCKED_INPUT, LOCKED_ROW, OPEN_ROW_ATTR, lockOnEnter, useOpenRow } from "../_lib/rowLock";
+import { afterSave, blankContainer, containersSave, draftChanged, draftOf, isUntouched, rebaseDraft, type ContainersSave, type DraftContainer } from "../_lib/containerDraft";
+import { LOCKED_CONTROL, LOCKED_INPUT, LOCKED_ROW, OPEN_ROW_ATTR, lockOnEnter, openOnKey, useOpenRow } from "../_lib/rowLock";
 
 interface MasterJobContainersProps {
   /** Anchor for the summary tile that jumps here. */
@@ -25,7 +28,7 @@ interface MasterJobContainersProps {
   fromShipments?: boolean;
   containers: MasterJobContainerLine[];
   shipments: MasterJobShipmentItem[];
-  onSave: (containers: MasterJobContainerLine[]) => Promise<unknown>;
+  onSave: (save: ContainersSave) => Promise<unknown>;
 }
 
 // The Container Details table look: column titles over a slate-200 rule, rows split by thin
@@ -34,43 +37,60 @@ const TH = `px-2 pb-2 text-left align-bottom whitespace-nowrap ${LABEL_TEXT} bor
 // overflow-hidden: a column dragged narrow clips its field instead of running into the next one.
 const TD = "px-2 py-1.5 align-middle text-[13px] text-slate-700 overflow-hidden";
 
-const emptyLine = (): MasterJobContainerLine => ({ containerNumber: "", sealNumber: "", type: "", shipmentIds: [] });
-const lineKey = (c: MasterJobContainerLine) => c.id ?? rowKey(c);
-// A row nobody has typed into, as in Container Details.
-const isBlankLine = (c: MasterJobContainerLine) =>
-  !c.containerNumber.trim() && !c.sealNumber.trim() && !c.type.trim() && c.shipmentIds.length === 0;
+// A field's value as text, for paper only: a field cuts what does not fit it, text goes on to the next line.
+const ON_PAPER = "hidden print:block break-words";
+
+// On a button that takes rows away: leaving a number for it says nothing about the number (MJ30-1041).
+const DROPS_ROWS = "data-drops-rows";
+const messageKey = (rowKey: string) => `master-job-container-number:${rowKey}`;
+
+// Keyed by the master job opened (?open=): what is typed belongs to it, and never goes over to the next one,
+// as when the browser's Back opens another on this same tab.
+export function MasterJobContainers(props: MasterJobContainersProps) {
+  return <ContainersCard key={useSearchParams().get("open") ?? ""} {...props} />;
+}
 
 // The containers on the master BL, each assigned to the houses whose cargo it
 // carries. Edited as one list and saved together; a save copies every house's
 // assigned containers onto that house.
-export function MasterJobContainers({ id, fromShipments, containers, shipments, onSave }: MasterJobContainersProps) {
+function ContainersCard({ id, fromShipments, containers, shipments, onSave }: MasterJobContainersProps) {
   const message = useMessages();
   // Column widths the user dragged, kept per user in this browser, as on the Shipments grid.
   const { user } = useAuth();
   const sizing = useColumnWidths(user?.id, "master-job-containers");
-  // The draft belongs to the server copy it was edited from: a fresh copy (after any save)
-  // replaces it.
-  const [edit, setEdit] = useState({ base: containers, rows: containers });
-  const draft = edit.base === containers ? edit.rows : containers;
-  const setDraft = (next: MasterJobContainerLine[] | ((rows: MasterJobContainerLine[]) => MasterJobContainerLine[])) =>
-    setEdit((e) => {
-      const rows = e.base === containers ? e.rows : containers;
-      return { base: containers, rows: typeof next === "function" ? next(rows) : next };
-    });
+  // The draft, and the server's containers it stands on (`base`, what a save is held to). `seen`: the copy last
+  // read; a fresh one is worked into the rows, so nothing typed goes away with it (_lib/containerDraft).
+  const [edit, setEdit] = useState<{ seen: MasterJobContainerLine[]; base: MasterJobContainerLine[]; rows: DraftContainer[] }>(() => ({
+    seen: containers,
+    base: containers,
+    rows: draftOf(containers),
+  }));
+  const editRef = useRef(edit);
+  editRef.current = edit;
+  const draft = edit.rows;
+  const setDraft = (next: (rows: DraftContainer[]) => DraftContainer[]) => setEdit((e) => ({ ...e, rows: next(e.rows) }));
   const [saving, setSaving] = useState(false);
+  // Not while a save is on its way: until it is answered nobody knows whether a fresh copy holds it already.
+  useEffect(() => {
+    const now = editRef.current;
+    if (saving || now.seen === containers) return;
+    const { rows, lost } = rebaseDraft(now.rows, now.base, containers);
+    setEdit({ seen: containers, base: containers, rows });
+    if (lost.length > 0) message.warning(`Somebody else changed the containers meanwhile. ${lost.join(". ")}.`);
+  }, [containers, saving, message]);
 
   // A new row nobody typed into is left out of the save and is no change. A saved row stays in
   // even when emptied (it then needs a number): only Delete takes a container off.
-  const savedKeys = new Set(containers.map(lineKey));
-  const untouched = (c: MasterJobContainerLine) => !savedKeys.has(lineKey(c)) && isBlankLine(c);
-  const lines = draft.filter((c) => !untouched(c));
-  const dirty = JSON.stringify(lines) !== JSON.stringify(containers);
+  const lines = draft.filter((c) => !isUntouched(c));
+  const dirty = draftChanged(draft, edit.base);
+  // Reload, a link, Back, and whatever asks confirmLeave: they ask before the changes are lost.
+  useUnsavedGuard(dirty, "master-job-containers");
   // The master job needs every container's number, each once (the server refuses the save
   // otherwise): what is wrong with a row's number, shown on it, keeps Save off.
   const numbers = lines.map((c) => normalizeContainerNumber(c.containerNumber));
   const listedTwice = (n: string) => numbers.indexOf(n) !== numbers.lastIndexOf(n);
-  const numberProblem = (c: MasterJobContainerLine): string | undefined => {
-    if (untouched(c)) return undefined;
+  const numberProblem = (c: DraftContainer): string | undefined => {
+    if (isUntouched(c)) return undefined;
     const n = normalizeContainerNumber(c.containerNumber);
     if (!n) return `Enter the container number: ${CONTAINER_NUMBER_HINT}`;
     if (!isValidContainerNumber(n)) return CONTAINER_NUMBER_HINT;
@@ -78,11 +98,13 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
     return undefined;
   };
   const canSave = dirty && lines.every((c) => !numberProblem(c));
+  // A Full Load keeps its containers on its shipments only: one with no shipment has nowhere to be saved.
+  const needsShipment = (c: DraftContainer) => !!fromShipments && !isUntouched(c) && c.shipmentIds.length === 0;
 
-  // A row with a valid number is locked: a double-click (or ⋯ > Edit) opens it, and a click
+  // A row with a valid number is locked: a double-click, Enter or F2 (or ⋯ > Edit) opens it, and a click
   // elsewhere, Tab out of it or Enter locks it again. A row still being typed stays open.
   const { openKey, open, close } = useOpenRow();
-  const houseOptions = shipments.map((s) => ({ value: s.id, label: s.jobNumber }));
+  const houseOptions = shipments.map((s) => ({ value: s.id, label: isCancelled(s.status) ? `${s.jobNumber} (Cancelled)` : s.jobNumber }));
   const [typeQuery, setTypeQuery] = useState("");
   const typeOptions = useMemo(() => containerTypeOptions(typeQuery), [typeQuery]);
 
@@ -96,27 +118,55 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
     numberInputs.current.get(key)?.focus({ cursor: "end" });
   });
 
-  const handleChange = (index: number, patch: Partial<MasterJobContainerLine>) =>
-    setDraft((rows) => rows.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+  const handleChange = (key: string, patch: Partial<MasterJobContainerLine>) =>
+    setDraft((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
   const addRow = () => {
-    const line = emptyLine();
-    focusNumber.current = lineKey(line);
+    const line = blankContainer();
+    focusNumber.current = line.key;
     setDraft((rows) => [...rows, line]);
   };
 
   // Leaving a number that is unfinished, or already in the list, says why Save stays off.
-  const warnNumber = (c: MasterJobContainerLine) => {
+  const warned = useRef(new Set<string>());
+  const warnNumber = (c: DraftContainer) => {
     const n = normalizeContainerNumber(c.containerNumber);
     if (!n) return;
-    if (!isValidContainerNumber(n)) message.error(`Container number "${n}" is not valid — it must be 4 letters and 7 digits, e.g. MSKU1234567`);
-    else if (listedTwice(n)) message.error(`Container ${n} is listed twice`);
+    const content = !isValidContainerNumber(n)
+      ? `Container number "${n}" is not valid — it must be 4 letters and 7 digits, e.g. ${CONTAINER_NUMBER_EXAMPLE}`
+      : listedTwice(n)
+        ? `Container ${n} is listed twice`
+        : null;
+    if (!content) return;
+    warned.current.add(c.key);
+    message.error({ key: messageKey(c.key), content });
   };
+  // It goes with what it was about: the number put right, the row deleted or discarded, the card left (MJ30-1041, MJ30-1050).
+  const wrongKeys = lines.filter(numberProblem).map((c) => c.key);
+  useEffect(() => {
+    for (const key of warned.current) {
+      if (wrongKeys.includes(key)) continue;
+      warned.current.delete(key);
+      message.destroy(messageKey(key));
+    }
+  });
+  useEffect(() => {
+    const keys = warned.current;
+    return () => keys.forEach((key) => message.destroy(messageKey(key)));
+  }, [message]);
 
   const handleSave = async () => {
+    const unassigned = lines.filter(needsShipment).map((c) => normalizeContainerNumber(c.containerNumber));
+    if (unassigned.length > 0) {
+      message.error(`A Full Load master job keeps its containers on its shipments: assign ${unassigned.join(", ")} to a shipment or delete it. Nothing was saved`);
+      return;
+    }
+    const sent = draft;
+    const save = containersSave(sent, edit.base);
     setSaving(true);
     try {
-      await onSave(lines.map((c) => ({ ...c, containerNumber: c.containerNumber.trim() })));
+      await onSave(save);
+      setEdit((e) => ({ ...e, ...afterSave(e.rows, sent, save) }));
       message.success("Containers saved and copied to the shipments");
     } catch (err) {
       message.error(`Saving the containers failed: ${apiErrorMessage(err)}`);
@@ -135,11 +185,17 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
       actions={
         <>
           {dirty && (
-            <Button size="small" onClick={() => setDraft(containers)} disabled={saving}>
+            <Button
+              size="small"
+              className="print:hidden"
+              {...{ [DROPS_ROWS]: "" }}
+              onClick={() => setDraft(() => draftOf(edit.base))}
+              disabled={saving}
+            >
               Discard
             </Button>
           )}
-          <Button size="small" type="primary" onClick={handleSave} disabled={!canSave} loading={saving}>
+          <Button size="small" type="primary" className="print:hidden" onClick={handleSave} disabled={!canSave} loading={saving}>
             Save containers
           </Button>
         </>
@@ -154,28 +210,28 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
             icon={<PlusOutlined className="text-[11px]" />}
             aria-label="Add container"
             onClick={addRow}
-            className="!absolute -top-1 right-[7px] z-10 !w-[22px] !h-[22px] !min-w-0 !p-0"
+            className="!absolute -top-1 right-[7px] z-10 !w-[22px] !h-[22px] !min-w-0 !p-0 print:!hidden"
           />
         </Tooltip>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto print:overflow-visible">
           {/* Fixed columns, so a column dragged to a width of its own (ResizableTh) keeps exactly that width. */}
-          <table className="w-full min-w-[760px] table-fixed border-collapse">
+          <table className="w-full min-w-[760px] print:min-w-0 table-fixed border-collapse">
             <thead>
               <tr>
-                <ResizableTh sizing={sizing} k="containerNumber" className={`${TH} overflow-hidden text-ellipsis w-[190px]`}>Container Number</ResizableTh>
-                <ResizableTh sizing={sizing} k="sealNumber" className={`${TH} overflow-hidden text-ellipsis w-[160px] !text-center`}>Seal Number</ResizableTh>
-                <ResizableTh sizing={sizing} k="type" className={`${TH} overflow-hidden text-ellipsis w-[150px] !text-center`}>Container Type</ResizableTh>
-                <ResizableTh sizing={sizing} k="shipments" className={`${TH} overflow-hidden text-ellipsis`}>Assigned Shipments</ResizableTh>
+                <ResizableTh sizing={sizing} k="containerNumber" className={`${TH} overflow-hidden text-ellipsis w-[190px] print:!w-[22%] print:whitespace-normal`}>Container Number</ResizableTh>
+                <ResizableTh sizing={sizing} k="sealNumber" className={`${TH} overflow-hidden text-ellipsis w-[160px] print:!w-[24%] print:whitespace-normal !text-center`}>Seal Number</ResizableTh>
+                <ResizableTh sizing={sizing} k="type" className={`${TH} overflow-hidden text-ellipsis w-[150px] print:!w-[16%] print:whitespace-normal !text-center`}>Container Type</ResizableTh>
+                <ResizableTh sizing={sizing} k="shipments" className={`${TH} overflow-hidden text-ellipsis print:!w-auto print:whitespace-normal`}>Assigned Shipments</ResizableTh>
                 {/* The actions column: the "+" above lies over it. */}
-                <th className={`${TH} w-9`} />
+                <th className={`${TH} w-9 print:hidden`} />
               </tr>
             </thead>
             <tbody>
               {draft.map((c, i) => {
-                const key = lineKey(c);
+                const key = c.key;
                 const problem = numberProblem(c);
                 const checkDigitOk = containerCheckDigitOk(c.containerNumber);
-                const locked = openKey !== key && !!c.containerNumber.trim() && !problem;
+                const locked = openKey !== key && !!c.containerNumber.trim() && !problem && !needsShipment(c);
                 return (
                 <tr
                   key={key}
@@ -184,8 +240,8 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
                   onDoubleClick={locked ? (e) => open(key, e) : undefined}
                   // A row being typed in is the open one, so it stays open when its number turns valid.
                   onFocus={locked ? undefined : () => openKey !== key && open(key)}
-                  onKeyDown={locked ? undefined : lockOnEnter(close)}
-                  title={locked ? "Double-click to edit" : undefined}
+                  onKeyDown={locked ? openOnKey((e) => open(key, e)) : lockOnEnter(close)}
+                  title={locked ? "Double-click to edit (Enter or F2 in a field)" : undefined}
                   className={`${i < draft.length - 1 ? "border-b border-slate-100" : ""} ${locked ? LOCKED_ROW : ""}`}
                 >
                   <td className={TD}>
@@ -207,13 +263,18 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
                             else numberInputs.current.delete(key);
                           }}
                           size="small"
-                          placeholder="MSKU1234567"
+                          placeholder={CONTAINER_NUMBER_EXAMPLE}
                           value={c.containerNumber}
                           // Red: unfinished, missing or listed twice, and Save stays off. Amber: the check digit does not fit.
                           status={problem ? "error" : checkDigitOk ? undefined : "warning"}
                           aria-label="Container number"
-                          onChange={(e) => handleChange(i, { containerNumber: containerNumberInput(e.target.value) })}
-                          onBlur={() => warnNumber(c)}
+                          onChange={(e) => handleChange(key, { containerNumber: containerNumberInput(e.target.value, c.containerNumber) })}
+                          onBlur={(e) => {
+                            // Off to the row's own menu, or to Discard: the row may be about to go.
+                            const to = e.relatedTarget;
+                            if (to?.closest(`[${DROPS_ROWS}]`) || (to?.closest("button") && e.currentTarget.closest("tr")?.contains(to))) return;
+                            warnNumber(c);
+                          }}
                         />
                       </Tooltip>
                     )}
@@ -222,11 +283,12 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
                     <Input
                       size="small"
                       readOnly={locked}
-                      className={`text-center ${locked ? LOCKED_INPUT : ""}`}
+                      className={`text-center print:!hidden ${locked ? LOCKED_INPUT : ""}`}
                       value={c.sealNumber}
                       aria-label="Seal number"
-                      onChange={(e) => handleChange(i, { sealNumber: e.target.value })}
+                      onChange={(e) => handleChange(key, { sealNumber: e.target.value })}
                     />
+                    <span className={`${ON_PAPER} text-center`}>{c.sealNumber}</span>
                   </td>
                   <td className={TD}>
                     {/* Container Details' grouped types, narrowed by typing; picked from the list only. */}
@@ -247,7 +309,7 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
                       popupMatchSelectWidth={180}
                       onChange={(type: string) => {
                         setTypeQuery("");
-                        handleChange(i, { type });
+                        handleChange(key, { type });
                       }}
                     />
                   </td>
@@ -255,7 +317,9 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
                     <Select
                       size="small"
                       mode="multiple"
-                      className={`w-full ${locked ? LOCKED_CONTROL : ""}`}
+                      status={needsShipment(c) ? "error" : undefined}
+                      title={needsShipment(c) ? "On a Full Load every container needs a shipment" : undefined}
+                      className={`w-full print:!hidden ${locked ? LOCKED_CONTROL : ""}`}
                       open={locked ? false : undefined}
                       tabIndex={locked ? -1 : undefined}
                       value={c.shipmentIds}
@@ -265,13 +329,14 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
                       options={houseOptions}
                       // Typed text finds the job number shown, not the id behind it.
                       optionFilterProp="label"
-                      onChange={(shipmentIds) => handleChange(i, { shipmentIds })}
+                      onChange={(shipmentIds) => handleChange(key, { shipmentIds })}
                     />
+                    <span className={ON_PAPER}>{houseOptions.filter((o) => c.shipmentIds.includes(o.value)).map((o) => o.label).join(", ")}</span>
                   </td>
                   {/* The row's menu works on a locked row too, without opening it; Edit opens it. */}
-                  <td className={`${TD} text-center`} onDoubleClick={(e) => e.stopPropagation()}>
+                  <td className={`${TD} text-center print:hidden`} onDoubleClick={(e) => e.stopPropagation()}>
                     <RowActionsMenu
-                      label="Container actions"
+                      label={`Actions for container ${c.containerNumber.trim() || i + 1}`}
                       onEdit={
                         locked
                           ? () => {
@@ -280,7 +345,7 @@ export function MasterJobContainers({ id, fromShipments, containers, shipments, 
                             }
                           : undefined
                       }
-                      onDelete={() => setDraft((rows) => rows.filter((_, j) => j !== i))}
+                      onDelete={() => setDraft((rows) => rows.filter((r) => r.key !== key))}
                     />
                   </td>
                 </tr>

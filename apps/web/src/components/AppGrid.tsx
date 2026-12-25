@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Input, Select, Tooltip, Popover, Pagination, Button, Badge, type InputRef } from "antd";
+import { Input, Select, Pagination, Button, type InputRef } from "antd";
 import { Table } from "@/components/Table";
 import { SearchOutlined, FilterOutlined, DownloadOutlined, SettingOutlined } from "@ant-design/icons";
 import type { ColumnType } from "antd/es/table";
@@ -11,15 +11,17 @@ import { SortableContext, arrayMove, horizontalListSortingStrategy } from "@dnd-
 import { DraggableHeaderCell } from "@/components/DraggableHeaderCell";
 import { ColumnChecklist } from "@/components/ColumnChecklist";
 import { ColumnFilterRows } from "@/components/ColumnFilterRows";
-import { BTN, BTN_GHOST, BTN_SM, CARD, HEADING, PAGE_TITLE } from "@/styles/ui";
-import { TOOLBAR_BUTTON_CLASS, activeGridFilters, matchesGridFilters, type GridFilter } from "@/components/gridFilters";
+import { GridPanel } from "@/components/GridPanel";
+import { BTN, BTN_GHOST, BTN_SM, CARD, HEADING, HINT, PAGE_TITLE } from "@/styles/ui";
+import { activeGridFilters, keptGridFilters, matchesGridFilters, type GridFilter } from "@/components/gridFilters";
 import { cellRender } from "@/components/gridColumns";
+import { inOrder, rowSearch, type RowOrder } from "@/components/gridRows";
 import { columnsFromLayout, knownColumns, parseColumnLayout, parseKeyList } from "@/components/gridLayout";
 import { downloadCsv } from "@/lib/csv";
 import { businessToday } from "@/lib/date";
-import { foldIncludes } from "@/lib/fold";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { resizableColumns, useColumnWidths } from "@/hooks/useColumnWidths";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 
 // The app's grid, with the same structure as the Shipments grid: title row, toolbar
 // (actions left; search, filters, column filters, columns and export right), bulk bar
@@ -38,6 +40,8 @@ export interface AppGridColumn<T> extends Omit<ColumnType<T>, "key" | "title"> {
   filterOptions?: string[];
   /** The column's filter must equal the picked option, not just be contained in the cell ("In Pohoda" is inside "Not in Pohoda"). */
   exactFilter?: boolean;
+  /** The search and the column's filter also find a row for which this says yes: by a text its cell does not hold as such. */
+  matches?: (row: T, query: string) => boolean;
   /** Rows with nothing to sort by in this column: last in both directions, not first when sorted from the top down. */
   sortEmpty?: (row: T) => boolean;
 }
@@ -54,6 +58,8 @@ function compareOf<T>(col: AppGridColumn<T> | undefined): ((a: T, b: T) => numbe
 
 const PAGE_SIZE_OPTIONS = [50, 100, 150, 200];
 
+// Read out on a column's title that can be moved (dnd-kit's own words are for a keyboard drag the grid does not have).
+const COLUMN_KEYS_HINT = "On a column's title, Shift + ← → moves the column and Shift + ↑ ↓ changes its width.";
 
 /** In place of the rows when a search or the column filters leave none of them. */
 const NOTHING_MATCHES = "Nothing matches the search or the filters.";
@@ -90,6 +96,11 @@ interface AppGridProps<T> {
   serverSearched?: boolean;
   columns: AppGridColumn<T>[];
   rows: T[];
+  /**
+   * Every row, when the page narrows `rows` by filters of its own (a load type, a date range): a ticked row they hide
+   * stays ticked, counted and exported, as one the search hides. Left out, the ticked rows are those among `rows`.
+   */
+  allRows?: T[];
   rowKey: (row: T) => string;
   loading?: boolean;
   onRowClick?: (row: T) => void;
@@ -110,7 +121,7 @@ interface AppGridProps<T> {
   /** Changes to this reset paging (e.g. an outside filter). */
   resetKey?: unknown;
   /**
-   * Keep the column filters for this browser tab (sessionStorage, under `storageKey`), so a list
+   * Keep the column filters for this browser tab (sessionStorage, under `storageKey` and the user), so a list
    * left for a record and come back to keeps them. Off, they last while the grid is shown.
    */
   rememberFilters?: boolean;
@@ -120,7 +131,20 @@ interface AppGridProps<T> {
    * (components/gridLayout legacyKnown). Left out, such a layout stays as it was.
    */
   addedLater?: readonly string[];
+  /** Held by a page that takes the grid off the screen for one of its records: the grid comes back as it was left. */
+  keptView?: KeptGridView;
 }
+
+interface GridView {
+  pageSize: number;
+  currentPage: number;
+  sort: Sort | null;
+  selectedKeys: React.Key[];
+  colFilters: GridFilter[];
+  /** What the page shown belongs to; anything else starts at the first one. */
+  narrowedBy: string;
+}
+export type KeptGridView = { current: GridView | null };
 
 const NONE_ADDED_LATER: readonly string[] = [];
 
@@ -136,6 +160,7 @@ export function AppGrid<T extends object>({
   serverSearched = false,
   columns,
   rows,
+  allRows = rows,
   rowKey,
   loading,
   onRowClick,
@@ -148,7 +173,9 @@ export function AppGrid<T extends object>({
   resetKey,
   rememberFilters = false,
   addedLater = NONE_ADDED_LATER,
+  keptView,
 }: AppGridProps<T>) {
+  const [kept] = useState(() => keptView?.current ?? null);
   const columnMap = useMemo(() => new Map(columns.map((c) => [c.key, c])), [columns]);
   const defaultVisible = useMemo(() => columns.filter((c) => c.defaultVisible !== false).map((c) => c.key), [columns]);
 
@@ -191,6 +218,7 @@ export function AppGrid<T extends object>({
 
   // Column widths the user dragged, kept per user in this browser.
   const { user } = useAuth();
+  const narrow = useNarrowWindow();
   const { widthOf, resizeProps, resetAll: resetWidths, hasWidths } = useColumnWidths(user?.id, storageKey);
 
   const [ownSearch, setOwnSearch] = useState("");
@@ -218,68 +246,74 @@ export function AppGrid<T extends object>({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const filtersKey = `${storageKey}:column-filters`;
-  const [colFilters, setColFiltersState] = useState<GridFilter[]>([]);
+  // Per user: the next one to sign in on this tab neither gets the last one's filters nor sees what they typed (MJ30-0206).
+  const filtersKey = rememberFilters && user ? `${storageKey}:column-filters:${user.id}` : null;
+  const [colFilters, setColFiltersState] = useState<GridFilter[]>(kept?.colFilters ?? []);
   // Brought back after the first render, as the columns are, so the server's page and the
   // browser's first one match.
   useEffect(() => {
-    if (!rememberFilters) return;
+    if (!filtersKey) return;
     try {
-      const saved = JSON.parse(sessionStorage.getItem(filtersKey) ?? "null");
-      if (Array.isArray(saved)) setColFiltersState(saved);
+      const saved = keptGridFilters(sessionStorage.getItem(filtersKey));
+      if (saved) setColFiltersState(saved);
     } catch {
       // Storage unavailable: no filters to bring back.
     }
-  }, [rememberFilters, filtersKey]);
+  }, [filtersKey]);
   const setColFilters = (next: GridFilter[]) => {
     setColFiltersState(next);
-    if (!rememberFilters) return;
+    if (!filtersKey) return;
     try {
       sessionStorage.setItem(filtersKey, JSON.stringify(next));
     } catch {
       // Storage unavailable: the filters last while the grid is shown.
     }
   };
-  const [pageSize, setPageSize] = useState(50);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
+  const [pageSize, setPageSize] = useState(kept?.pageSize ?? 50);
+  const [currentPage, setCurrentPage] = useState(kept?.currentPage ?? 1);
+  const [selectedKeys, setSelectedKeys] = useState<React.Key[]>(kept?.selectedKeys ?? []);
 
   const activeFilters = useMemo(() => activeGridFilters(colFilters), [colFilters]);
 
+  const found = useMemo(() => rowSearch(columns), [columns]);
   const filtered = useMemo(() => {
     const q = serverSearched ? "" : search.trim();
-    return rows.filter((r) => {
-      if (q && !columns.some((c) => foldIncludes(c.text(r), q))) return false;
-      // A filter on a column this grid no longer has narrows nothing.
-      return matchesGridFilters(
-        r,
-        activeFilters.filter((f) => columnMap.has(f.key)),
-        (row, key) => columnMap.get(key)?.text(row) ?? "",
-        (key) => columnMap.get(key)?.exactFilter === true,
-      );
-    });
-  }, [rows, columns, columnMap, search, serverSearched, activeFilters]);
+    // A filter on a column this grid no longer has narrows nothing.
+    const narrowing = activeFilters.filter((f) => columnMap.has(f.key));
+    return rows.filter(
+      (r) =>
+        found(r, q) &&
+        matchesGridFilters(
+          r,
+          narrowing,
+          (row, key) => columnMap.get(key)?.text(row) ?? "",
+          (key) => columnMap.get(key)?.exactFilter === true,
+          (row, key, value) => columnMap.get(key)?.matches?.(row, value) ?? false,
+        ),
+    );
+  }, [rows, found, columnMap, search, serverSearched, activeFilters]);
 
   // Column sorting: a column with a compare `sorter` sorts the whole filtered list (not only the
   // page shown), then the list is paged.
-  const [sort, setSort] = useState<Sort | null>(null);
-  const sorted = useMemo(() => {
+  const [sort, setSort] = useState<Sort | null>(kept?.sort ?? null);
+  const order = useMemo((): RowOrder<T> | null => {
     const compare = sort ? compareOf(columnMap.get(sort.key)) : null;
-    if (!sort || !compare) return filtered;
-    const dir = sort.order === "descend" ? -1 : 1;
-    const empty = columnMap.get(sort.key)?.sortEmpty;
-    const order = (rows: T[]) =>
-      rows
-        .map((r, i) => ({ r, i }))
-        .sort((a, b) => compare(a.r, b.r) * dir || a.i - b.i)
-        .map((x) => x.r);
-    if (!empty) return order(filtered);
-    return [...order(filtered.filter((r) => !empty(r))), ...filtered.filter((r) => empty(r))];
-  }, [filtered, sort, columnMap]);
+    if (!sort || !compare) return null;
+    return { compare, descending: sort.order === "descend", empty: columnMap.get(sort.key)?.sortEmpty };
+  }, [sort, columnMap]);
+  const sorted = useMemo(() => inOrder(filtered, order), [filtered, order]);
 
+  // In words, so that a grid come back to (keptView) knows its page still belongs to the same search, filters and order.
+  const narrowedBy = keptView ? JSON.stringify([search, activeFilters.map((f) => [f.key, f.value]), pageSize, resetKey, sort]) : "";
+  const pagedFor = useRef(kept?.narrowedBy);
   useEffect(() => {
+    if (narrowedBy && pagedFor.current === narrowedBy) return;
+    pagedFor.current = narrowedBy;
     setCurrentPage(1);
-  }, [search, activeFilters, pageSize, resetKey, sort]);
+  }, [search, activeFilters, pageSize, resetKey, sort, narrowedBy]);
+  useEffect(() => {
+    if (keptView) keptView.current = { pageSize, currentPage, sort, selectedKeys, colFilters, narrowedBy };
+  }, [keptView, pageSize, currentPage, sort, selectedKeys, colFilters, narrowedBy]);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const onDragEnd = ({ active, over }: DragEndEvent) => {
@@ -288,18 +322,30 @@ export function AppGrid<T extends object>({
     const to = visible.indexOf(String(over.id));
     if (from !== -1 && to !== -1) setVisible(arrayMove(visible, from, to));
   };
+  // The same by keyboard (Shift + left / right on a column's title): past the next column shown.
+  const latestVisible = useRef({ visible, setVisible });
+  latestVisible.current = { visible, setVisible };
 
   const visibleColumns = useMemo(() => visible.map((k) => columnMap.get(k)).filter((c): c is AppGridColumn<T> => !!c), [visible, columnMap]);
   const tableColumns = useMemo(
     () =>
       resizableColumns(
-        visibleColumns.map(({ text, defaultVisible: _dv, filterOptions: _fo, exactFilter: _ef, sortEmpty: _se, ...col }) => ({
+        visibleColumns.map(({ text, defaultVisible: _dv, filterOptions: _fo, exactFilter: _ef, matches: _m, sortEmpty: _se, ...col }, at) => ({
           ellipsis: true,
           ...col,
           render: cellRender(col, text),
           // Sorting is done above on the whole list; the table only shows the arrow.
           ...(compareOf(col as AppGridColumn<T>) ? { sorter: true, sortOrder: sort?.key === col.key ? sort.order : null } : {}),
-          onHeaderCell: () => ({ id: col.key }) as React.HTMLAttributes<HTMLTableCellElement>,
+          onHeaderCell: () =>
+            ({
+              id: col.key,
+              onMove: (by: -1 | 1) => {
+                const next = visibleColumns[at + by];
+                if (!next) return;
+                const { visible: keys, setVisible: save } = latestVisible.current;
+                save(arrayMove(keys, keys.indexOf(col.key), keys.indexOf(next.key)));
+              },
+            }) as React.HTMLAttributes<HTMLTableCellElement>,
         })),
         { widthOf, resizeProps },
       ),
@@ -316,8 +362,8 @@ export function AppGrid<T extends object>({
 
   const selectedRows = useMemo(() => {
     const set = new Set(selectedKeys.map(String));
-    return rows.filter((r) => set.has(rowKey(r)));
-  }, [rows, selectedKeys, rowKey]);
+    return set.size === 0 ? [] : allRows.filter((r) => set.has(rowKey(r)));
+  }, [allRows, selectedKeys, rowKey]);
 
   // Report the selection to the page (for actions outside the bulk bar). The rows array can be
   // a new (even empty) array on every render, so the effect keys off the selected rows' content:
@@ -374,56 +420,31 @@ export function AppGrid<T extends object>({
               <div className="w-px h-6 bg-slate-200 shrink-0" />
             </>
           )}
-          <Popover
-            trigger="click"
-            placement="bottomRight"
-            content={
-              <div className="w-[430px] -m-1">
-                <div className="flex items-center justify-between px-1 pb-2.5 mb-2.5 border-b border-slate-100">
-                  <span className={HEADING}>Filter by column</span>
-                  {colFilters.length > 0 && (
-                    <button onClick={() => setColFilters([])} className={`${BTN_GHOST} ${BTN_SM}`}>
-                      Clear all
-                    </button>
-                  )}
-                </div>
-                <ColumnFilterRows rows={colFilters} columns={filterColumns} onChange={setColFilters} />
-              </div>
-            }
-          >
-            <Tooltip title="Filters">
-              <Badge count={activeFilters.length} size="small" offset={[-4, 4]} className="[&_.ant-badge-count]:!bg-indigo-600">
-                <button aria-label="Filters" className={TOOLBAR_BUTTON_CLASS}>
-                  <FilterOutlined />
+          <GridPanel label="Filters" icon={<FilterOutlined />} count={activeFilters.length} width="w-[422px]">
+            <div className="flex items-center justify-between px-1 pb-2.5 mb-2.5 border-b border-slate-100">
+              <span className={HEADING}>Filter by column</span>
+              {colFilters.length > 0 && (
+                <button onClick={() => setColFilters([])} className={`${BTN_GHOST} ${BTN_SM}`}>
+                  Clear all
                 </button>
-              </Badge>
-            </Tooltip>
-          </Popover>
-          <Popover
-            trigger="click"
-            placement="bottomRight"
-            content={
-              <div className="w-[300px]">
-                <ColumnChecklist columns={columns} visible={visible} onChange={setVisible} />
-                <div className="flex justify-end gap-3">
-                  {hasWidths && (
-                    <Button size="small" type="link" onClick={resetWidths} title="Put every column back to its default width" className="px-0">
-                      Reset widths
-                    </Button>
-                  )}
-                  <Button size="small" type="link" onClick={() => setVisible(defaultVisible)} className="px-0">
-                    Reset to default
-                  </Button>
-                </div>
-              </div>
-            }
-          >
-            <Tooltip title="Columns">
-              <button aria-label="Columns" className={TOOLBAR_BUTTON_CLASS}>
-                <SettingOutlined />
-              </button>
-            </Tooltip>
-          </Popover>
+              )}
+            </div>
+            <ColumnFilterRows rows={colFilters} columns={filterColumns} onChange={setColFilters} />
+          </GridPanel>
+          <GridPanel label="Columns" icon={<SettingOutlined />} width="w-[300px]">
+            <ColumnChecklist columns={columns} visible={visible} onChange={setVisible} />
+            <div className="flex justify-end gap-3">
+              {hasWidths && (
+                <Button size="small" type="link" onClick={resetWidths} title="Put every column back to its default width" className="px-0">
+                  Reset widths
+                </Button>
+              )}
+              <Button size="small" type="link" onClick={() => setVisible(defaultVisible)} className="px-0">
+                Reset to default
+              </Button>
+            </div>
+            <div className={`${HINT} mt-1`}>{COLUMN_KEYS_HINT}</div>
+          </GridPanel>
           {!hideExport && (
             <button
               // In the order the grid is sorted in, as on screen.
@@ -439,11 +460,12 @@ export function AppGrid<T extends object>({
       </div>
 
       {/* Bulk action bar (shown when rows are selected) */}
-      {selectedKeys.length > 0 && (
+      {/* The rows it counts are the ones its buttons act on: a ticked row that is no longer there is not one. */}
+      {selectedRows.length > 0 && (
         <div className="flex items-center gap-2 bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-2.5">
-          <span className="text-sm text-indigo-700 font-medium">{selectedKeys.length} selected</span>
+          <span className="text-sm text-indigo-700 font-medium">{selectedRows.length} selected</span>
           {!hideExport && (
-            <Button size="small" icon={<DownloadOutlined />} onClick={() => exportCsv(selectedRows, visibleColumns, exportFilePrefix)}>
+            <Button size="small" icon={<DownloadOutlined />} onClick={() => exportCsv(inOrder(selectedRows, order), visibleColumns, exportFilePrefix)}>
               Export CSV
             </Button>
           )}
@@ -456,7 +478,12 @@ export function AppGrid<T extends object>({
 
       {/* Table */}
       <div className={`shipments-table app-grid ${CARD} overflow-clip`}>
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={onDragEnd}
+          accessibility={{ screenReaderInstructions: { draggable: COLUMN_KEYS_HINT } }}
+        >
           <SortableContext items={visible} strategy={horizontalListSortingStrategy}>
             <Table<T>
               dataSource={paged}
@@ -476,6 +503,8 @@ export function AppGrid<T extends object>({
                 preserveSelectedRowKeys: true,
                 fixed: true,
                 columnWidth: 44,
+                // Named by the row's first column (its reference), as a screen reader reads it.
+                getCheckboxProps: (r) => ({ disabled: false, "aria-label": `Select ${columns[0]?.text(r) || "row"}` }),
               }}
               scroll={{ x: "max-content" }}
               onRow={
@@ -502,10 +531,11 @@ export function AppGrid<T extends object>({
         </DndContext>
 
         {/* Bottom bar: rows-per-page on the left, pagination on the right */}
-        <div className="flex items-center justify-between gap-3 px-4 py-3 border-t border-slate-100">
-          <div className="flex items-center gap-2 text-[13px] text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-100">
+          <div className="flex items-center gap-2 text-[13px] text-slate-500 whitespace-nowrap">
             <span>Rows per page</span>
             <Select
+              aria-label="Rows per page"
               value={pageSize}
               onChange={setPageSize}
               options={PAGE_SIZE_OPTIONS.map((n) => ({ value: n, label: String(n) }))}
@@ -519,6 +549,8 @@ export function AppGrid<T extends object>({
             pageSize={pageSize}
             total={totalRows}
             showSizeChanger={false}
+            showLessItems={narrow}
+            className="[&_.ant-pagination-total-text]:whitespace-nowrap"
             onChange={setCurrentPage}
             showTotal={(total, range) => (firstLoad ? "" : `${range[0]}-${range[1]} of ${total} entries`)}
           />

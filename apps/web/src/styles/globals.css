@@ -189,6 +189,20 @@ thead.table-head-pinned {
   padding-bottom: 6px !important;
 }
 
+/* On a phone the messages open at the bottom: at the top one that waits for a click lay over a page's way back and
+   its buttons (MJ30-3029). As far up as the pop-ups there (ThemeProvider), clear of a bar with the Save button. */
+@media (max-width: 767.98px) {
+  .ant-message.ant-message-top {
+    top: auto !important;
+    bottom: 80px;
+  }
+  /* While a window is open they show above it instead (it starts 100 px down): its buttons are at the bottom. */
+  body:has(.ant-modal-wrap:not([style*="display: none"])) .ant-message.ant-message-top {
+    top: 8px !important;
+    bottom: auto;
+  }
+}
+
 /* A managers' cockpit card on a phone (components/cockpit/CockpitCard.tsx): the reference and the row's menu on one
    line, the signals under them over the card's whole width - beside the reference they had some 40px left. */
 @media (max-width: 767.98px) {

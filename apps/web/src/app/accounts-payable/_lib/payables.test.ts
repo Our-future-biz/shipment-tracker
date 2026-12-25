@@ -256,6 +256,16 @@ describe("filters", () => {
     expect(matchesFilters(apRow(invoice()), { ...f, search: "hapag" })).toBe(false);
   });
 
+  it("finds a master job's invoice by a shipment that carries a share of it (MJ30-2093)", () => {
+    const onMaster = apRow(invoice({ jobs: ["MCZ00000188"], claimJobs: [{ shipmentId: "s-94", jobNumber: "CZLCL00000094" }] }));
+    expect(matchesFilters(onMaster, { ...f, search: "CZLCL00000094" })).toBe(true);
+    expect(matchesFilters(onMaster, { ...f, search: "mcz00000188" })).toBe(true);
+    expect(matchesFilters(onMaster, { ...f, search: "CZLCL00000095" })).toBe(false);
+    // Billed, it left the master job and still carries its share.
+    const left = apRow(invoice({ jobs: ["MCZ00000188"], claimJobs: [], shareJobs: ["CZLCL00000095"] }));
+    expect(matchesFilters(left, { ...f, search: "CZLCL00000095" })).toBe(true);
+  });
+
   it("keeps only my jobs, leaving haulier invoices out (they name no Person in Charge here)", () => {
     expect(matchesFilters(apRow(invoice({ mine: true })), { ...f, onlyMine: true })).toBe(true);
     expect(matchesFilters(apRow(invoice()), { ...f, onlyMine: true })).toBe(false);
@@ -492,11 +502,11 @@ describe("the amount to pay (payableHint)", () => {
 });
 
 describe("links", () => {
-  it("opens a shipment's line on its Costs Breakdown and a master job's on the master jobs page", () => {
+  it("opens a shipment's line and a master job's on their Costs Breakdown (MJ30-1952)", () => {
     expect(lineHref({ kind: "job", shipmentId: "s-1", masterJobId: null })).toBe("/shipments/s-1?tab=costs");
-    expect(lineHref({ kind: "master_job", shipmentId: null, masterJobId: "m-1" })).toBe("/master-jobs?open=m-1");
+    expect(lineHref({ kind: "master_job", shipmentId: null, masterJobId: "m-1" })).toBe("/master-jobs?open=m-1&tab=costs");
     expect(expectedHref({ shipmentId: "s-1", masterJobId: null })).toBe("/shipments/s-1?tab=costs");
-    expect(expectedHref({ shipmentId: "", masterJobId: "m-1" })).toBe("/master-jobs?open=m-1");
+    expect(expectedHref({ shipmentId: "", masterJobId: "m-1" })).toBe("/master-jobs?open=m-1&tab=costs");
   });
 
   it("names a changed line's fields as Costs Breakdown does", () => {

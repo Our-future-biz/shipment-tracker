@@ -8,6 +8,8 @@ import type { ShipmentItem } from "../interfaces/interfaces";
 interface LinkMasterJobRequest {
   shipmentId: string;
   mczNumber: string & MinLen<1>;
+  /** The person said to link it although it is cancelled; without it a cancelled one is refused. */
+  cancelledConfirmed?: boolean;
 }
 
 interface LinkMasterJobResponse {
@@ -19,8 +21,7 @@ export const shipmentLinkMasterJob = api(
   { expose: true, auth: true, method: "POST", path: "/shipments/:shipmentId/master-job" },
   async (req: LinkMasterJobRequest): Promise<LinkMasterJobResponse> => {
     const auth = getAuthData()!;
-    await shipmentService.requireDetailsEditor(req.shipmentId, auth);
-    await masterJobService.attachShipment(req.shipmentId, auth.companyID, req.mczNumber, auth.userID);
+    await masterJobService.attachShipment(req.shipmentId, auth.companyID, req.mczNumber, auth.userID, { editor: auth, cancelledConfirmed: req.cancelledConfirmed });
     return { shipment: await shipmentService.get(req.shipmentId, auth.companyID) };
   },
 );

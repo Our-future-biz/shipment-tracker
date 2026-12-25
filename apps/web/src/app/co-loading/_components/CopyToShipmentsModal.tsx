@@ -6,7 +6,7 @@ import { AppModal } from "@/components/AppModal";
 import type { SailingShipmentFacts } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { HINT, REF, TD, TH } from "@/styles/ui";
-import { copyResultWords, factShown as shown } from "../_lib/shipmentFacts";
+import { changeWords, copyResultWords, factShown as shown } from "../_lib/shipmentFacts";
 
 // "Copy to linked shipments" (Council Outlay 14, A3): the sailing's vessel, voyage, departure (as
 // ETD) and cut-off (as Closing Date) written to its shipments by hand, after seeing what each holds
@@ -74,7 +74,7 @@ export function CopyToShipmentsModal({
       <div className="flex flex-col gap-3">
         {toChange.length === 0 ? (
           <p className="m-0 text-[13px] text-slate-700" role="status">
-            Every shipment already has what this sailing gives. A week is not copied as a vessel, and a date the sailing does not have is not copied either.
+            {skipped.length > 0 ? "Nothing to copy: the shipments that differ from this sailing are left alone, as below." : "Every shipment already has what this sailing gives."} A week is not copied as a vessel, and a date the sailing does not have is not copied either.
           </p>
         ) : (
           <div className="max-h-[50vh] overflow-auto">
@@ -126,9 +126,17 @@ export function CopyToShipmentsModal({
         )}
         {toChange.some((f) => f.changes.some((c) => c.old)) && <p className={`${HINT} m-0`}>A value in amber is on the shipment now and would be replaced.</p>}
         {skipped.length > 0 && (
-          <p className={`${HINT} m-0`}>
-            Left alone: {skipped.map((f) => `${f.jobNumber} (${f.skipped!.replace(/\.$/, "").toLowerCase()})`).join(", ")}.
-          </p>
+          <div className={HINT}>
+            Left alone though they differ:
+            <ul className="m-0 list-none p-0">
+              {skipped.map((f) => (
+                <li key={f.shipmentId}>
+                  <span className={REF}>{f.jobNumber}</span> ({f.skipped!.replace(/\.$/, "").toLowerCase()}) — {changeWords(f.changes).join(" · ")}
+                </li>
+              ))}
+            </ul>
+            {skipped.some((f) => f.fromMasterJob) && "Change the Master Job to change those in it: on this sailing's own, with “Update from the sailing” on the Master Job card."}
+          </div>
         )}
         {said && (
           <p className={`m-0 text-[13px] ${said.tone === "red" ? "text-red-600" : "text-amber-800"}`} role="alert">

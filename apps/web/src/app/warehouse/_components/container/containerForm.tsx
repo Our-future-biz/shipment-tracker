@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useGateLog } from "@/hooks/useGateLog";
 import type { WarehouseContainer } from "@/hooks/useWarehouseRecords";
-import type { interfaces } from "@/lib/api/client";
+import { ErrCode, isAPIError, type interfaces } from "@/lib/api/client";
 import { PACKINGS } from "@/app/warehouse/gate-log/_lib/gate";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
 import { addBlocked, EQUIPMENT_TYPES } from "@/app/warehouse/_lib/containerPlan";
+import { sealShown } from "@/app/warehouse/_lib/containerSeam";
 import { RecordFormModal, type FieldDef } from "../tabs/shared";
 
 // The container's record form (Containers tab and the container page): register / details and the
@@ -27,12 +28,40 @@ const SCHEDULE_STATUSES = ["Scheduled", "Arrived", "Devanning", "Devanned", "Emp
  * The words of the seal field (Test Council S5-03). On an import container it is the seal on the
  * papers - what the seal on the door is checked against at the customs step - and says so, so nobody
  * "corrects" it to the seal on the door. Once the container is gated in, or its customs step is
- * recorded, changing it is a manager's, with a reason (`locked`).
+ * recorded, changing it is a manager's, with a reason (`locked`) - as the seal of an export container is
+ * from its close until it has gone out.
  */
-export function sealField(container: Pick<WarehouseContainer, "direction" | "gateInAt" | "gateOutAt" | "customs"> | undefined): { label: string; locked: boolean } {
+export function sealField(container: (Pick<WarehouseContainer, "direction" | "gateInAt" | "gateOutAt" | "customs"> & { closedAt?: string | null }) | undefined): { label: string; locked: boolean } {
   if (!container) return { label: "Seal number (import: the seal on the papers)", locked: false };
-  if (container.direction === "Loading") return { label: "Seal number", locked: false };
+  if (container.direction === "Loading") return { label: "Seal number", locked: !!container.closedAt && !container.gateOutAt };
   return { label: "Seal on the papers", locked: !container.gateOutAt && (!!container.gateInAt || !!container.customs?.unload) };
+}
+
+/**
+ * Where the form stands with the seal of an import container:
+ * - "masterJob": its Master Job's line names the seal, so it is corrected there and has no field here - until the
+ *   stripping has started: the customs step, which reads it from there, is over then;
+ * - "hidden": the door seal is still to be read blind (sealShown), so the field stays empty and says why;
+ * - "shown": as any other field.
+ */
+export function sealEntry(container: (Parameters<typeof sealShown>[0] & { gateOutAt: string | null }) | undefined): "shown" | "hidden" | "masterJob" {
+  if (!container || container.direction === "Loading" || container.gateOutAt) return "shown";
+  if (container.fromMasterJob?.line?.sealNumber.trim() && !container.strippingStartedAt) return "masterJob";
+  return sealShown(container) === null && container.seal.trim() ? "hidden" : "shown";
+}
+
+/**
+ * What a save of the form sends: only what was changed since it was opened, so it never puts back a value a
+ * colleague changed meanwhile. A changed seal goes with the one the form was opened with (the server refuses it when
+ * the container has another by now) and its reason. `blind`: the seal was not shown at the opening - left empty it is
+ * no change.
+ */
+export function containerChanges(opened: Partial<WarehouseContainer>, blind: boolean, input: interfaces.WarehouseContainerInput): interfaces.WarehouseContainerInput {
+  const { sealChangeReason, ...values } = input;
+  const start = { ...opened, ...(blind ? { seal: "" } : {}) } as Record<string, unknown>;
+  const changed: interfaces.WarehouseContainerInput = Object.fromEntries(Object.entries(values).filter(([key, v]) => String(v ?? "") !== String(start[key] ?? "")));
+  if (changed.seal === undefined) return changed;
+  return { ...changed, expectedSeal: opened.seal ?? "", ...(sealChangeReason?.trim() ? { sealChangeReason } : {}) };
 }
 
 export function ContainerFormModal({
@@ -51,6 +80,9 @@ export function ContainerFormModal({
   onDelete?: () => Promise<unknown>;
 }) {
   const { movements } = useGateLog();
+  // As the form was opened: the page reads the container again behind it, the typed fields stay (RecordFormModal).
+  const [opened, setOpened] = useState(container);
+  const [blind] = useState(() => sealEntry(container) !== "shown");
 
   // A new container's first house: positions that may go into it (either direction; the server
   // takes the container's direction from the position when none is chosen).
@@ -67,6 +99,8 @@ export function ContainerFormModal({
 
   const stamped = !!container?.gateInAt;
   const seal = sealField(container);
+  const entry = sealEntry(container);
+  const mczNumber = container?.fromMasterJob ? container.fromMasterJob.mczNumber || container.masterJob : "";
   const identity: FieldDef[] = [
     { name: "number", label: "Container number", type: "container", required: true, placeholder: "MSCU6119027" },
     ...(container ? [] : [{ name: "movementId", label: "First house (position)", type: "select" as const, options: positionOptions }]),
@@ -75,9 +109,19 @@ export function ContainerFormModal({
     ...identity,
     { name: "direction", label: "Loading / unloading", type: "select", options: CONTAINER_DIRECTIONS, required: true },
     { name: "equipment", label: "Equipment", type: "select", options: EQUIPMENT_TYPES },
-    { name: "seal", label: seal.label },
+    ...(entry === "masterJob" ? [] : [{ name: "seal", label: entry === "hidden" ? "Seal on the papers (hidden until the customs step — type only to change it)" : seal.label }]),
     // The server asks it only when the seal really changes; left empty otherwise.
-    ...(seal.locked ? [{ name: "sealChangeReason", label: "Why the seal on the papers is changed (a manager's change — the seal on the door is recorded at the customs step)" }] : []),
+    ...(seal.locked && entry !== "masterJob"
+      ? [
+          {
+            name: "sealChangeReason",
+            label:
+              container?.direction === "Loading"
+                ? "Why the seal is changed after the close (a manager's change — sent to the master job again)"
+                : "Why the seal on the papers is changed (a manager's change — the seal on the door is recorded at the customs step)",
+          },
+        ]
+      : []),
     { name: "bookingNumber", label: "Booking number", section: "Sailing" },
     { name: "mblNumber", label: "MBL number" },
     { name: "vessel", label: "Vessel" },
@@ -90,8 +134,9 @@ export function ContainerFormModal({
     { name: "note", label: "Note", type: "textarea" },
   ];
   const scheduleFields: FieldDef[] = [
-    { name: "masterJob", label: "Master job", section: "Unloading / loading schedule" },
-    { name: "carrier", label: "Carrier" },
+    // A container made from a master job stays that one's; one made by hand may name one, which links nothing.
+    ...(container?.fromMasterJob ? [] : [{ name: "masterJob", label: "Master job (a note only — it links nothing)", section: "Unloading / loading schedule" }]),
+    { name: "carrier", label: "Carrier", section: "Unloading / loading schedule" },
     { name: "dischargePort", label: "Port of Discharge" },
     { name: "arrivedAt", label: "Arrived at WH", type: "datetime" },
     { name: "houses", label: "Houses expected", type: "number" },
@@ -101,26 +146,37 @@ export function ContainerFormModal({
     { name: "scheduleStatus", label: "Status", type: "select", options: SCHEDULE_STATUSES },
   ];
   const fields = mode === "register" ? (container ? registerFields : [...registerFields, ...scheduleFields]) : scheduleFields;
+  const notes = !container
+    ? ["Houses are added on the container page: the stuffing plan of an export container, the stripping tally of an import one."]
+    : mode === "register"
+      ? [
+          stamped ? "The yard dates follow the container's stamps. A plate entered after the gate-out of an export container is sent to the shipments of its houses." : "",
+          entry === "masterJob" ? `The seal on the papers comes from master job ${mczNumber}: correct it there, on the container's line.` : "",
+        ]
+      : [mczNumber ? `Made from master job ${mczNumber} — that link does not change here.` : ""];
 
   return (
     <RecordFormModal<interfaces.WarehouseContainerInput>
       open
       title={container ? `Container ${container.number}` : "New container"}
-      note={
-        container
-          ? stamped && mode === "register"
-            ? "The yard dates follow the container's stamps. A plate entered after the gate-out of an export container is sent to the shipments of its houses."
-            : undefined
-          : "Houses are added on the container page: the stuffing plan of an export container, the stripping tally of an import one."
-      }
+      note={notes.filter(Boolean).join(" ") || undefined}
       fields={fields}
-      initial={container ?? { direction: "Unloading", scheduleStatus: "Scheduled" }}
+      initial={container ? (blind ? { ...container, seal: "" } : container) : { direction: "Unloading", scheduleStatus: "Scheduled" }}
       saving={saving}
       onCancel={onClose}
-      onSubmit={(values) => {
+      onSubmit={async (values) => {
         // A cleared first house means "no house yet".
-        const input = "movementId" in values ? { ...values, movementId: values.movementId || null } : values;
-        return onSubmit(input);
+        if (!opened) return onSubmit("movementId" in values ? { ...values, movementId: values.movementId || null } : values);
+        const changes = containerChanges(opened, blind, values);
+        if (Object.keys(changes).length === 0) return;
+        try {
+          await onSubmit(changes);
+        } catch (e) {
+          // The refusal names the seal the container has now: the next save is judged against that one.
+          const now: unknown = isAPIError(e) && e.code === ErrCode.Aborted ? e.details?.seal : undefined;
+          if (typeof now === "string") setOpened({ ...opened, seal: now });
+          throw e;
+        }
       }}
       onDelete={onDelete}
       // The first house sets the direction: outbound cargo is stripped from an import container,

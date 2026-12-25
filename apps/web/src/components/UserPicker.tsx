@@ -26,7 +26,9 @@ export interface UserPickerProps
 }
 
 export function UserPicker({ value, onChange, placeholder = "Pick a user", "aria-label": ariaLabel, mark, ...rest }: UserPickerProps) {
-  const { users, isLoading, loaded } = useUsers();
+  const { users, isLoading, loaded, isError, refetch } = useUsers();
+  // A list that could not be read is asked for again each time the picker opens; nobody is said to be missing from it.
+  const failed = isError && !loaded;
   const current = (value ?? "").trim();
   const picked = userByEmail(current, users);
   // Marked only against a list that was read: a failed read is no proof nobody is a user.
@@ -62,7 +64,10 @@ export function UserPicker({ value, onChange, placeholder = "Pick a user", "aria
           {option.data.mark && <span className={`text-[11px] ${option.data.disabled ? "text-slate-400" : "text-amber-700"}`}>{option.data.mark}</span>}
         </span>
       )}
-      notFoundContent={isLoading ? "Loading users…" : "No user matches"}
+      onOpenChange={(open) => {
+        if (open && failed) void refetch();
+      }}
+      notFoundContent={isLoading ? "Loading users…" : failed ? "The users could not be loaded. Open the list again to retry." : "No user matches"}
       onChange={(email?: string) => onChange?.(email ?? "")}
     />
   );

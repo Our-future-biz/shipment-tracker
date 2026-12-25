@@ -295,30 +295,55 @@ describe("the payment on the lines (setLinesPaid)", () => {
     expect(await line(share.id)).toMatchObject({ paidOn: null });
     expect(await repo.paidDays(a, [id])).toEqual(new Map());
   });
+
+  it("marks the master job's line received with its shares, and leaves a share billed on its estimate alone (MJ30-2166, MJ30-2039)", async () => {
+    const a = randomUUID();
+    // 1,000.00 EUR, two shipments: 400.00 on one, and one billed before the invoice came that carries its estimate of 600.00.
+    const ml = await masterLine(a, { invoiceNumber: "MJ-2", realAmount: "1000.00", received: false });
+    await repo.sync(a, { masterJobIds: [ml.masterJobId] }, { source: "master_job" });
+    const id = (await master(ml.id)).supplierInvoiceId!;
+    const ref = `master:${ml.masterJobId}:${ml.id}`;
+    const share = await costLine(a, { sourceMasterJobRef: ref, realAmount: "400.00", received: false, receivedAt: null });
+    const billed = await costLine(a, { sourceMasterJobRef: ref, realAmount: null, estAmount: "600.00", estCurrency: "EUR", received: false, receivedAt: null });
+
+    const payment = { paidOn: "2026-11-12", paidAt: new Date("2026-11-12T09:00:00Z"), paidByUserId: randomUUID(), paidBy: "boss@test.cz" };
+    await decided(id, { status: "approved", ...payment });
+    await db.transaction((tx) => repo.setLinesPaid(tx, a, id, { pay: payment }));
+
+    expect(await master(ml.id)).toMatchObject({ received: true });
+    expect(await line(share.id)).toMatchObject({ received: true, paidOn: "2026-11-12" });
+    expect(await line(billed.id)).toMatchObject({ received: false, paidOn: null, realAmount: null });
+    // Accounts Payable finds the invoice by either shipment, never for another company (MJ30-2093).
+    expect(new Set((await repo.shareShipmentsOf(a, [ml])).get(ml.id))).toEqual(new Set([share.shipmentId, billed.shipmentId]));
+    expect((await repo.shareShipmentsOf(randomUUID(), [ml])).size).toBe(0);
+  });
 });
 
 describe("a refusal taking the lines off (takeLinesOff)", () => {
-  it("puts an estimated line back to its estimate, deletes any other, clears a master job's line, and answers them as they were", async () => {
+  it("puts an estimated line back to its estimate and deletes any other, on a job and on a master job, and answers them as they were", async () => {
     const a = randomUUID();
     const estimated = await costLine(a, { invoiceNumber: "R-1", estAmount: "90.00", estCurrency: "EUR" });
     const typed = await costLine(a, { invoiceNumber: "R-1", category: "thc", realAmount: "20.00" });
     await repo.sync(a, { all: true }, ORIGIN);
     const id = (await line(estimated.id)).supplierInvoiceId!;
-    const ml = await masterLine(a, { invoiceNumber: "R-1", supplierInvoiceId: id });
+    const ml = await masterLine(a, { invoiceNumber: "R-1", supplierInvoiceId: id, estAmount: "95.00", estCurrency: "EUR" });
+    const mlTyped = await masterLine(a, { invoiceNumber: "R-1", supplierInvoiceId: id, category: "other", realAmount: "70.00" });
 
     const kept = await db.transaction((tx) => repo.takeLinesOff(tx, a, id));
 
-    expect(kept).toHaveLength(3);
+    expect(kept).toHaveLength(4);
     expect(kept).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ table: "invoice_cost", lineId: estimated.id, ownerId: estimated.shipmentId, realAmount: "100.00" }),
         expect.objectContaining({ table: "invoice_cost", lineId: typed.id, category: "thc", realAmount: "20.00" }),
         expect.objectContaining({ table: "master_job_cost", lineId: ml.id, ownerId: ml.masterJobId, realAmount: "100.00" }),
+        expect.objectContaining({ table: "master_job_cost", lineId: mlTyped.id, category: "other", realAmount: "70.00" }),
       ]),
     );
     expect(await line(estimated.id)).toMatchObject({ deletedAt: null, estAmount: "90.00", realAmount: null, invoiceNumber: "", received: false, supplierInvoiceId: null });
     expect((await line(typed.id)).deletedAt).not.toBeNull();
-    expect(await master(ml.id)).toMatchObject({ realAmount: null, invoiceNumber: "", supplierInvoiceId: null });
+    expect(await master(ml.id)).toMatchObject({ deletedAt: null, estAmount: "95.00", realAmount: null, invoiceNumber: "", supplierInvoiceId: null });
+    expect((await master(mlTyped.id)).deletedAt).not.toBeNull();
   });
 });
 
@@ -368,6 +393,29 @@ describe("an invoice put right on its lines", () => {
     expect(await change(a, l, { supplierCustomerId: supplier })).toBe(id);
     expect(await invoice(id)).toMatchObject({ ...TOTALS, supplierKey: `c:${supplier}`, supplierCustomerId: supplier });
     expect(await eventsOf(id)).toEqual(["booked", "details_changed", "details_changed"]);
+  });
+
+  it("takes the supplier typed or corrected on a master job's line, unless it is linked to one or decided (MJ30-1625, MJ30-1626)", async () => {
+    const a = randomUUID();
+    const l = await masterLine(a, { invoiceNumber: "R-08", vendor: "" });
+    const changeMaster = async (values: Partial<typeof m.$inferInsert>) => {
+      await db.update(m).set(values).where(eq(m.id, l.id));
+      await repo.sync(a, { masterJobIds: [l.masterJobId] }, { source: "master_job" });
+      return (await master(l.id)).supplierInvoiceId;
+    };
+    const id = (await changeMaster({ vendor: "" }))!;
+    expect((await invoice(id)).vendor).toBe("");
+    await decided(id, TOTALS);
+    expect(await changeMaster({ vendor: "TEST Redeerei" })).toBe(id);
+    expect(await changeMaster({ vendor: "TEST Reederei GmbH" })).toBe(id);
+    expect(await invoice(id)).toMatchObject({ ...TOTALS, vendor: "TEST Reederei GmbH", invoiceNumber: "R-08", deletedAt: null });
+    // Paid under a name its line no longer has: the line stays on it, or the bill would be booked a second time.
+    await decided(id, { status: "approved", paidOn: "2026-11-12" });
+    expect(await changeMaster({ vendor: "Somebody else" })).toBe(id);
+    await decided(id, { status: "booked", paidOn: null, supplierKey: `c:${randomUUID()}` });
+    expect(await changeMaster({ vendor: "TEST Reederei" })).toBe(id);
+    expect((await invoice(id)).vendor).toBe("TEST Reederei GmbH");
+    expect(await invoicesOf(a)).toHaveLength(1);
   });
 
   it("is entered then by who put it right, so that manager does not approve alone what another entered (four eyes)", async () => {

@@ -313,7 +313,8 @@ export function matchesFilters(row: PayableRow, f: PayableFilters): boolean {
   }
   const i = row.invoice;
   if (f.onlyMine && !i.mine) return false;
-  return !f.search.trim() || hasWords(`${i.supplier} ${i.vendor} ${i.invoiceNumber} ${i.jobs.join(" ")}`, f.search);
+  // claimJobs: the shipments it bills, those of its master jobs too; shareJobs: one that left but still carries a share.
+  return !f.search.trim() || hasWords(`${i.supplier} ${i.vendor} ${i.invoiceNumber} ${i.jobs.join(" ")} ${(i.claimJobs ?? []).map((j) => j.jobNumber).join(" ")} ${(i.shareJobs ?? []).join(" ")}`, f.search);
 }
 
 export function expectedMatches(e: PayableExpected, f: PayableFilters): boolean {
@@ -657,8 +658,8 @@ export function expectedCsv(rows: readonly PayableExpected[]): string[][] {
 export const expectedHref = (e: Pick<PayableExpected, "shipmentId" | "masterJobId">): string | null =>
   lineHref({ kind: e.masterJobId ? "master_job" : "job", shipmentId: e.shipmentId || null, masterJobId: e.masterJobId });
 
-/** A line's job: a shipment opens on its Costs Breakdown, a master job on the master jobs page. */
+/** A line's job, a shipment or a master job: each opens on its Costs Breakdown. */
 export function lineHref(l: Pick<interfaces.PayableLineItem, "kind" | "shipmentId" | "masterJobId">): string | null {
-  if (l.kind === "master_job") return l.masterJobId ? `/master-jobs?open=${encodeURIComponent(l.masterJobId)}` : null;
+  if (l.kind === "master_job") return l.masterJobId ? `/master-jobs?open=${encodeURIComponent(l.masterJobId)}&tab=costs` : null;
   return l.shipmentId ? `/shipments/${encodeURIComponent(l.shipmentId)}?tab=costs` : null;
 }

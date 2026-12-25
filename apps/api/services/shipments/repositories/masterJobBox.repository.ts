@@ -24,7 +24,7 @@ export interface MasterJobBoxFacts {
   /** Their own container lines, in each one's order. */
   lines: { masterJobId: string; containerNumber: string; sealNumber: string; type: string; shipmentIds: string[] }[];
   /** Their live houses. */
-  houses: { id: string; masterJobId: string; freightMode: string; status: string }[];
+  houses: { id: string; jobNumber: string; masterJobId: string; freightMode: string; status: string }[];
   /** The containers of a Full Load's houses (its lines are read from them), in the houses' order. */
   houseContainers: { shipmentId: string; containerNumber: string; sealNumber: string; type: string }[];
 }
@@ -64,7 +64,7 @@ class MasterJobBoxRepository {
         .where(and(eq(l.companyId, companyId), inArray(l.masterJobId, live), isNull(l.deletedAt)))
         .orderBy(asc(l.position), asc(l.createdAt)),
       db
-        .select({ id: s.id, masterJobId: s.masterJobId, freightMode: s.freightMode, status: s.status })
+        .select({ id: s.id, jobNumber: s.jobNumber, masterJobId: s.masterJobId, freightMode: s.freightMode, status: s.status })
         .from(s)
         .where(and(eq(s.companyId, companyId), inArray(s.masterJobId, live), isNull(s.deletedAt))),
     ]);

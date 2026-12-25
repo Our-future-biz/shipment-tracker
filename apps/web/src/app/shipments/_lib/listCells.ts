@@ -2,6 +2,7 @@ import { getFieldValue, type ShipmentItem } from "@/hooks/useShipments";
 import { COLUMN_MAP, cellMatchesFilter, shownDate } from "@/lib/columnConfig";
 import { isReceivedTick, receivedValue } from "@/lib/customsReceived";
 import { loadTypeLabel } from "@/lib/enums";
+import { matchesMczSearch } from "@/lib/mcz";
 import { personText, type PeopleNames } from "@/lib/personNames";
 import { statusLabel } from "@/lib/shipmentStatus";
 
@@ -26,8 +27,10 @@ export function cellText(shipment: ShipmentItem, key: string, names: PeopleNames
 }
 
 // Whether a row passes a column filter: by what the cell shows, and by the stored value where that reads
-// otherwise - a status with its direction, a date as 2026-12-22.
+// otherwise - a status with its direction, a date as 2026-12-22. A master job by its reference with other letters or
+// none too, as the search finds it: MCZ00000007 is MCZFULL00000007 since it has a Load Type (MJ30-1499).
 export function passesFilter(shipment: ShipmentItem, { key, value }: { key: string; value: string }, names: PeopleNames): boolean {
+  if (key === "masterJob" && matchesMczSearch(getFieldValue(shipment, key), value)) return true;
   const stored = key === "status" ? shipment.status : isDateColumn(key) ? getFieldValue(shipment, key) : null;
   return cellMatchesFilter(cellText(shipment, key, names), stored, value);
 }

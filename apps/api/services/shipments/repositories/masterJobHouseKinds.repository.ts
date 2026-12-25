@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { db } from "../db/db";
 import { shipmentTable } from "../schemas/shipment.schema";
 
@@ -20,6 +20,27 @@ class MasterJobHouseKindsRepository {
     for (const r of rows) {
       if (!r.masterJobId) continue;
       out.set(r.masterJobId, [...(out.get(r.masterJobId) ?? []), { loadType: r.loadType ?? "", freightMode: r.freightMode ?? "", status: r.status ?? "" }]);
+    }
+    return out;
+  }
+
+  /**
+   * As ofMasterJobs, for every master job of the company at once, each kind with how many shipments are of it: the
+   * whole list in one read, without naming thousands of master jobs one by one.
+   */
+  async ofCompany(companyId: string): Promise<Map<string, { loadType: string; freightMode: string; status: string; shipments: number }[]>> {
+    const rows = await db
+      .select({ masterJobId: shipmentTable.masterJobId, loadType: shipmentTable.loadType, freightMode: shipmentTable.freightMode, status: shipmentTable.status, shipments: count() })
+      .from(shipmentTable)
+      .where(and(eq(shipmentTable.companyId, companyId), isNotNull(shipmentTable.masterJobId), isNull(shipmentTable.deletedAt)))
+      .groupBy(shipmentTable.masterJobId, shipmentTable.loadType, shipmentTable.freightMode, shipmentTable.status);
+    const out = new Map<string, { loadType: string; freightMode: string; status: string; shipments: number }[]>();
+    for (const r of rows) {
+      if (!r.masterJobId) continue;
+      const kind = { loadType: r.loadType ?? "", freightMode: r.freightMode ?? "", status: r.status ?? "", shipments: Number(r.shipments) };
+      const kinds = out.get(r.masterJobId);
+      if (kinds) kinds.push(kind);
+      else out.set(r.masterJobId, [kind]);
     }
     return out;
   }

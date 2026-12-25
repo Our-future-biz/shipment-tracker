@@ -138,6 +138,15 @@ describe("the list's Last event", () => {
     expect(lastEventOf({ actualArrival: "2026-10-22" }, { kind: "loaded", occurredOn: "2026-10-01", source: "user" })).toBe("Arrived 22.10.2026");
   });
 
+  // Mock test MJ30-1203: the list said "Discharged" of a flight its own Tracking calls "Ready for pick-up".
+  it("names it as the shipment's Tracking does, by how the job travels", () => {
+    const air = { tradeDirection: "Import", freightMode: "Air Freight" };
+    const rail = { tradeDirection: "Import", freightMode: "Rail Freight" };
+    expect(lastEventOf({ ...air, actualArrival: "2026-12-20" }, { kind: "discharged", occurredOn: "2026-12-22", source: "user" })).toBe("Ready for pick-up 22.12.2026");
+    expect(lastEventOf({ ...rail, actualDeparture: "2026-12-22" }, null)).toBe("Departed the terminal 22.12.2026");
+    expect(lastEventOf({ ...air, freightMode: "Sea Freight" }, { kind: "discharged", occurredOn: "2026-12-22", source: "user" })).toBe("Discharged 22.12.2026");
+  });
+
   it("leaves out an event that set a date the shipment no longer holds", () => {
     const arrived = { kind: "arrived", occurredOn: "2026-11-07", source: "user", effect: "applied", effectField: "actualArrival", effectValue: "2026-11-07" };
     expect(lastEventOf({ actualDeparture: "2026-10-01", actualArrival: "2026-11-05" }, arrived)).toBe("Arrived 05.11.2026");

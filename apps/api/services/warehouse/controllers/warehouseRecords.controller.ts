@@ -35,6 +35,10 @@ interface ContainerResponse {
 interface ContainerUpdateRequest extends WarehouseContainerInput {
   id: string;
 }
+interface ContainerUpdateResponse extends ContainerResponse {
+  /** Saved, but the new seal did not reach the master job: why, and what to do; "" when nothing to say. */
+  notice?: string;
+}
 
 export const warehouseContainerList = api(
   { expose: true, auth: true, method: "GET", path: "/warehouse/containers" },
@@ -52,11 +56,18 @@ export const warehouseMasterJobBox = api(
   },
 );
 
+interface FromMasterJobRequest {
+  mczNumber: string & MaxLen<40>;
+  containerNumber: string & MaxLen<50>;
+  /** Unloading (import) | Loading (export): asked only when the master job's Trade Direction is neither Import nor Export. */
+  direction?: string;
+}
+
 // A warehouse container made from one of a Master Job's container lines: nothing typed again.
 export const warehouseContainerFromMasterJob = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/containers/from-master-job" },
-  async ({ mczNumber, containerNumber }: { mczNumber: string & MaxLen<40>; containerNumber: string & MaxLen<50> }): Promise<ContainerResponse> => {
-    return { container: await svc.createFromMasterJob(company(), getAuthData()!.userID, mczNumber, containerNumber) };
+  async ({ mczNumber, containerNumber, direction }: FromMasterJobRequest): Promise<ContainerResponse> => {
+    return { container: await svc.createFromMasterJob(company(), getAuthData()!.userID, mczNumber, containerNumber, direction) };
   },
 );
 
@@ -73,9 +84,9 @@ export const warehouseContainerCreate = api(
 // container went out is sent to the shipments of the positions that left in it.
 export const warehouseContainerUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/warehouse/containers/:id" },
-  async ({ id, ...data }: ContainerUpdateRequest): Promise<ContainerResponse> => {
+  async ({ id, ...data }: ContainerUpdateRequest): Promise<ContainerUpdateResponse> => {
     const { companyID, userID, role } = getAuthData()!;
-    return { container: await svc.updateContainer(id, companyID, data, userID, role) };
+    return svc.updateContainer(id, companyID, data, userID, role);
   },
 );
 

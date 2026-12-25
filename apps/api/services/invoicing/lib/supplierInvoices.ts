@@ -2,6 +2,7 @@ import { addDays, businessDay, daysOverdue } from "../../../lib/businessDate";
 import { chargeLabel } from "../../../lib/chargeCodes";
 import { invoiceNumberKey, isCreditNoteRow, isSameDocument, looseNumberKey } from "./invoiceLines";
 import { qtyOrOne, round2 } from "./invoiceCalc";
+import { dayText } from "./issueWarnings";
 import { legalFormOf, nameKey } from "./supplierCosts";
 
 /**
@@ -496,12 +497,12 @@ export function paymentProblem(input: {
   vatStop?: string;
 }): string | null {
   if (input.status !== "approved") return "Approve the invoice first: only an approved invoice is paid";
-  if (input.paidOn) return `This invoice is marked paid already (${input.paidOn})`;
+  if (input.paidOn) return `This invoice is marked paid already (${dayText(input.paidOn)})`;
   if (input.vatStop) return input.vatStop;
   if (input.missingAmount) return input.missingAmount;
   if (input.noAmount) return NO_AMOUNT;
   if (input.openClaim) return "A claim on this invoice is open: settle or withdraw it before paying";
   if (input.day > input.today) return "The day it was paid cannot be after today";
-  if (input.bookedOn && input.day < input.bookedOn) return `The day it was paid cannot be before it was booked (${input.bookedOn})`;
+  if (input.bookedOn && input.day < input.bookedOn) return `The day it was paid cannot be before it was booked (${dayText(input.bookedOn)})`;
   return null;
 }

@@ -1,5 +1,60 @@
 import { describe, expect, it } from "vitest";
-import { partyCommit } from "./partyCommit";
+import { companyOptions, lookUpParty, partyChanged, partyCommit, tabOut } from "./partyCommit";
+
+describe("companyOptions", () => {
+  it("gives the list no value that begins with a typed text: it would mark that company by itself", () => {
+    const [option] = companyOptions([{ id: "c1", companyName: "RT K Alfa GmbH", roles: [] }]);
+    expect(option).toEqual({ value: "\nc1", id: "c1", label: "RT K Alfa GmbH" });
+  });
+});
+
+describe("tabOut", () => {
+  const press = (marked: boolean) => {
+    const done: string[] = [];
+    // The browser's one event, told on by React as two: one on the way in (this box), one on the way out (the list).
+    const nativeEvent = { preventDefault: () => void done.push("focus held back") };
+    tabOut({ stopPropagation: () => void done.push("kept from the list"), nativeEvent }, marked);
+    // What the list does with a Tab it is told of.
+    if (!done.includes("kept from the list")) nativeEvent.preventDefault();
+    return done;
+  };
+
+  it("lets the focus go on, and tells the list only when a company is marked", () => {
+    expect(press(false)).toEqual(["kept from the list"]);
+    expect(press(true)).toEqual([]);
+  });
+});
+
+describe("lookUpParty", () => {
+  const alfa = { id: "c1", companyName: "Alfa GmbH", roles: ["customer"] };
+
+  it("links a full name once the companies have answered", async () => {
+    expect(await lookUpParty(" alfa gmbh ", { name: "" }, async () => [alfa], true)).toEqual({ result: { kind: "set", name: "alfa gmbh", customerId: "c1" }, unread: false });
+  });
+
+  it("keeps the typed name when they could not be read, and says so", async () => {
+    expect(await lookUpParty("Alfa GmbH", { name: "" }, () => Promise.reject(new Error("offline")), true)).toEqual({
+      result: { kind: "set", name: "Alfa GmbH", customerId: null },
+      unread: true,
+    });
+  });
+
+  it("asks nothing for an emptied field or a linked name left as it was", async () => {
+    const never = () => Promise.reject(new Error("asked"));
+    expect((await lookUpParty(" ", { name: "Alfa GmbH", customerId: "c1" }, never, true)).unread).toBe(false);
+    expect(await lookUpParty("Alfa GmbH", { name: "Alfa GmbH", customerId: "c1" }, never, true)).toEqual({ result: { kind: "set", name: "Alfa GmbH", customerId: "c1" }, unread: false });
+  });
+});
+
+describe("partyChanged", () => {
+  it("is another name or another link, not the same party left as it was", () => {
+    expect(partyChanged({ name: "Acme", customerId: "c1" }, { name: "Acme ", customerId: "c1" })).toBe(false);
+    expect(partyChanged({ name: "Acme", customerId: null }, { name: "Acme" })).toBe(false);
+    expect(partyChanged({ name: "Acme", customerId: null }, { name: "Acme", customerId: "" })).toBe(false);
+    expect(partyChanged({ name: "Acme", customerId: "c1" }, { name: "Acme" })).toBe(true);
+    expect(partyChanged({ name: "Beta", customerId: null }, { name: "Acme" })).toBe(true);
+  });
+});
 
 const acme = { id: "c1", companyName: "Acme s.r.o.", roles: ["customer"] };
 const haul = { id: "s1", companyName: "Haul Trans", roles: ["haulier"] };

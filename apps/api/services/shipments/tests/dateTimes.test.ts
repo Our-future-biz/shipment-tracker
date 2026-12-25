@@ -26,5 +26,25 @@ describe("times beside the dates", () => {
     const untimed: Record<string, unknown> = { amsDeadline: "2026-11-25" };
     clearStaleTimes(untimed, { amsDeadline: null, amsDeadlineTime: "" });
     expect(untimed).toEqual({ amsDeadline: "2026-11-25" });
+
+    // a time saved before its day was no other day's
+    const first: Record<string, unknown> = { closingDate: "2026-11-25" };
+    clearStaleTimes(first, { closingDate: null, closingTime: "14:00" });
+    expect(first).toEqual({ closingDate: "2026-11-25" });
+  });
+
+  it("does not put a shipment's time without a day on the day its master job gives it", () => {
+    const own = { closingDate: null, closingTime: "10:00", vgmClosing: "2026-12-29", vgmClosingTime: "09:00" };
+    const given: Record<string, unknown> = { closingDate: "2026-12-30", vgmClosing: "2026-12-29" };
+    clearStaleTimes(given, own, true);
+    // The same day keeps its time: it is that day's.
+    expect(given).toEqual({ closingDate: "2026-12-30", closingTime: "", vgmClosing: "2026-12-29" });
+    const timed: Record<string, unknown> = { closingDate: "2026-12-30", closingTime: "14:00" };
+    clearStaleTimes(timed, own, true);
+    expect(timed).toEqual({ closingDate: "2026-12-30", closingTime: "14:00" });
+    // No day either way: nothing moved.
+    const none: Record<string, unknown> = { closingDate: null };
+    clearStaleTimes(none, own, true);
+    expect(none).toEqual({ closingDate: null });
   });
 });

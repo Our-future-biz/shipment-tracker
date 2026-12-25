@@ -19,7 +19,7 @@ import { normalizeContainerNumber } from "../../../lib/containerNumber";
 import { containerService, houseRaceError } from "./container.service";
 import { deliverDue } from "./shipmentOutbox.service";
 import { isManager, userName } from "./users";
-import { directionChangeRefusal, papersSealChange } from "./containerSeam";
+import { closedSealChange, directionChangeRefusal, papersSealChange, staleSealRefusal } from "./containerSeam";
 import { sql } from "drizzle-orm";
 import { warehouseContainerTable } from "../schemas/warehouseRecords.schema";
 import type { GateEvent } from "../schemas/gateMovement.schema";
@@ -106,10 +106,10 @@ function containerFields(input: WarehouseContainerInput) {
   if (input.direction !== undefined && !["Loading", "Unloading"].includes(input.direction)) {
     throw APIError.invalidArgument("Direction must be Loading or Unloading");
   }
-  // (`sealChangeReason` is a word for the history, not a field of the container: Test Council S5-03.)
-  const { sealChangeReason: _sealChangeReason, ...columns } = input;
+  // (`sealChangeReason` is a word for the history and `expectedSeal` what the form was opened with, not fields of the container: Test Council S5-03.)
+  const { sealChangeReason: _sealChangeReason, expectedSeal: _expectedSeal, ...columns } = input;
   const out: WarehouseContainerInput = { ...columns, ...(input.number !== undefined ? { number: input.number.trim().toUpperCase() } : {}) };
-  for (const key of ["bookingNumber", "mblNumber", "vessel", "voyage", "plate"] as const) if (out[key] !== undefined) out[key] = out[key]!.trim();
+  for (const key of ["seal", "bookingNumber", "mblNumber", "vessel", "voyage", "plate"] as const) if (out[key] !== undefined) out[key] = out[key]!.trim();
   return out;
 }
 
@@ -121,6 +121,12 @@ async function refuseNumberTaken(tx: Parameters<typeof containerRepository.other
 
 /** The container direction a position belongs in: výdej (import cargo) is stripped, příjem stuffed. */
 const directionForVisit = (visit: string) => (visit === "výdej" ? "Unloading" : "Loading");
+
+/** The container direction a Master Job's Trade Direction gives; null when it is neither Import nor Export (it is asked then). */
+export const directionForTrade = (tradeDirection: string): "Loading" | "Unloading" | null => (/export/i.test(tradeDirection) ? "Loading" : /import/i.test(tradeDirection) ? "Unloading" : null);
+
+/** An MCZ number as Master Jobs hold it: typed in small letters it is the same one. */
+const mczTyped = (mczNumber: string | undefined) => (mczNumber ?? "").trim().toUpperCase();
 
 class WarehouseRecordsService {
   async listContainers(companyId: string) {
@@ -178,12 +184,13 @@ class WarehouseRecordsService {
    * B/L, vessel and container lines, each with whether a live warehouse container of that number exists.
    */
   async masterJobBox(companyId: string, mczNumber: string): Promise<MasterJobBoxItem> {
-    const mcz = (mczNumber ?? "").trim();
+    const mcz = mczTyped(mczNumber);
     if (!mcz) throw APIError.invalidArgument("Type the master job's MCZ number");
     const [box] = (await shipments._internalMasterJobBoxes({ mczNumbers: [mcz] })).masterJobs;
     if (!box) throw APIError.notFound(`No master job ${mcz}`);
     const live = await containerRepository.listForCompany(companyId, 5000);
     const open = new Map(live.filter((c) => !c.gateOutAt).map((c) => [normalizeContainerNumber(c.number), c.id]));
+    const isCancelled = new Set((box.houses ?? []).filter((h) => h.cancelled).map((h) => h.shipmentId));
     return {
       id: box.id,
       mczNumber: box.mczNumber,
@@ -193,7 +200,10 @@ class WarehouseRecordsService {
       vessel: box.vessel,
       voyage: box.voyage,
       pod: box.pod,
-      containers: box.containers.map((l) => ({ containerNumber: l.containerNumber, sealNumber: l.sealNumber, type: l.type, houses: l.shipmentIds.length, inWarehouse: open.get(normalizeContainerNumber(l.containerNumber)) ?? null })),
+      containers: box.containers.map((l) => {
+        const cancelled = l.shipmentIds.filter((id) => isCancelled.has(id)).length;
+        return { containerNumber: l.containerNumber, sealNumber: l.sealNumber, type: l.type, houses: l.shipmentIds.length - cancelled, cancelled, inWarehouse: open.get(normalizeContainerNumber(l.containerNumber)) ?? null };
+      }),
     };
   }
 
@@ -203,16 +213,22 @@ class WarehouseRecordsService {
    * Job - nothing typed again. An import box keeps the line's seal as the seal on the papers (the seal
    * on the door is recorded at the customs step); an export box gets its seal at the close, which then
    * goes back onto the line. The houses on the line are offered first (and ticked) in the house picker.
+   * `askedDirection`: what the person said, used only when the Trade Direction is neither Import nor Export.
    */
-  async createFromMasterJob(companyId: string, userId: string, mczNumber: string, containerNumber: string) {
-    const mcz = (mczNumber ?? "").trim();
+  async createFromMasterJob(companyId: string, userId: string, mczNumber: string, containerNumber: string, askedDirection?: string) {
+    const mcz = mczTyped(mczNumber);
     const [box] = mcz ? (await shipments._internalMasterJobBoxes({ mczNumbers: [mcz] })).masterJobs : [];
     if (!box) throw APIError.notFound(`No master job ${mcz || "named"}`);
     const line = box.containers.find((l) => normalizeContainerNumber(l.containerNumber) === normalizeContainerNumber(containerNumber));
     if (!line) throw APIError.notFound(`Master job ${box.mczNumber} has no container ${containerNumber}`);
-    const direction = /export/i.test(box.tradeDirection) ? "Loading" : "Unloading";
+    const direction = directionForTrade(box.tradeDirection) ?? (askedDirection === "Loading" || askedDirection === "Unloading" ? askedDirection : null);
+    if (!direction) {
+      throw APIError.failedPrecondition(`Master job ${box.mczNumber} ${box.tradeDirection.trim() ? `is ${box.tradeDirection.trim()}` : "has no Trade Direction"} — say whether the container is unloaded here (import) or loaded (export)`);
+    }
+    const isCancelled = new Set((box.houses ?? []).filter((h) => h.cancelled).map((h) => h.shipmentId));
+    const houses = line.shipmentIds.filter((id) => !isCancelled.has(id)).length;
     const by = await userName(userId);
-    return this.createContainer(
+    const made = await this.createContainer(
       companyId,
       {
         number: line.containerNumber,
@@ -230,9 +246,17 @@ class WarehouseRecordsService {
       userId,
       {
         masterJobId: box.id,
-        events: [{ kind: "fromMasterJob", label: `Made from master job ${box.mczNumber}, container ${line.containerNumber} (${line.shipmentIds.length} house${line.shipmentIds.length === 1 ? "" : "s"} on it)`, at: new Date().toISOString(), by }],
+        events: [{ kind: "fromMasterJob", label: `Made from master job ${box.mczNumber}, container ${line.containerNumber} (${houses} house${houses === 1 ? "" : "s"} on it)`, at: new Date().toISOString(), by }],
       },
     );
+    // Deleted while the container was being made: Shipments looks for containers after its deletion, this looks for the
+    // master job after the container is there, so one of the two finds the other. One that can't be asked keeps it.
+    const still = await shipments._internalMasterJobBoxes({ ids: [box.id] }).catch(() => null);
+    if (still && still.masterJobs.length === 0) {
+      await this.deleteContainer(made.id, companyId);
+      throw APIError.failedPrecondition(`Master job ${box.mczNumber} was deleted meanwhile, so the container was not made`);
+    }
+    return made;
   }
 
   // The register form's position becomes a house of the container: only the direction and the
@@ -265,11 +289,16 @@ class WarehouseRecordsService {
     if (relinkTo && !movement) throw APIError.invalidArgument("Position not found");
     // No lock is held while auth answers. (A number or seal corrected after the gate-out is logged with the name too.)
     const by = relinkTo !== undefined || fields.number !== undefined || fields.seal !== undefined ? await userName(userId) : "";
+    if (fields.seal !== undefined) await this.refusePapersSealOfMasterJob(id, companyId, fields.seal);
     let owed: string[];
+    let sealSent = false;
     try {
       owed = await db.transaction(async (tx) => {
         const stored = await containerRepository.lock(tx, id, companyId);
         if (!stored) throw notFound("Container");
+        // A colleague changed the seal (or closed the box under one) since the form was opened: theirs is shown, not overwritten.
+        const stale = staleSealRefusal(stored, fields.seal, input.expectedSeal);
+        if (stale) throw APIError.aborted(stale).withDetails({ seal: stored.seal });
         // The typed yard dates follow the container's stamps once there are stamps.
         if (fields.gatedIn !== undefined && stored.gateInAt && fields.gatedIn !== stored.gatedIn) {
           throw APIError.failedPrecondition("Gated in follows the container's gate-in stamp — a manager can void the stamp");
@@ -304,6 +333,16 @@ class WarehouseRecordsService {
         if (sealChange && "denied" in sealChange) throw APIError.permissionDenied(sealChange.denied);
         if (sealChange && "refused" in sealChange) throw APIError.invalidArgument(sealChange.refused);
         if (sealChange) evidence.push({ kind: "papersSealChanged", label: sealChange.label, at: new Date().toISOString(), by, detail: sealChange.detail });
+        // The seal of a closed export box still here: a manager's, with a reason, logged - and sent to its Master Job again.
+        const closedChange = closedSealChange(stored, fields.seal, isManager(role), input.sealChangeReason);
+        if (closedChange && "denied" in closedChange) throw APIError.permissionDenied(closedChange.denied);
+        if (closedChange && "refused" in closedChange) throw APIError.invalidArgument(closedChange.refused);
+        if (closedChange) evidence.push({ kind: "closedSealChanged", label: closedChange.label, at: new Date().toISOString(), by, detail: closedChange.detail });
+        sealSent = !!closedChange;
+        // A box made from a Master Job stays that one's: a text typed over its number changed nothing but the text.
+        if (stored.masterJobId && fields.masterJob !== undefined && fields.masterJob.trim() !== stored.masterJob.trim()) {
+          throw APIError.failedPrecondition(`The container was made from master job ${stored.masterJob} — its master job does not change`);
+        }
         // The VGM of an export box is worked out and sent on its card (C13 / W7): what the old form typed - a
         // cargo weight, a method, "Submitted" - is no longer taken (Test Council S5-13); the tare stays.
         if (stored.direction === "Loading") for (const key of ["cargoKg", "vgmMethod", "vgmDeclaredBy", "vgmDeclaredAt", "vgmStatus"] as const) delete fields[key];
@@ -336,7 +375,23 @@ class WarehouseRecordsService {
     }
     // Delivered once committed: the shipments are another service.
     if (owed.length) await deliverDue({ shipmentIds: owed });
-    return this.containerById(id, companyId);
+    // One that could not be sent is in the container's history, its page offers to send it again, and the answer says it.
+    const notice = sealSent ? await containerService.sealToMasterJob(id, companyId, userId) : "";
+    return { container: await this.containerById(id, companyId), notice };
+  }
+
+  /**
+   * The seal on the papers of an import box made from a Master Job is its line's, read at the customs step: a
+   * correction typed here was thrown away there with no word. It is refused, saying where to correct it. A line
+   * that names no seal, or a Master Job that cannot be read, leaves the box its own. Once the stripping has started that
+   * step is over and reads nothing more: a manager corrects the seal here, with a reason (papersSealChange).
+   */
+  private async refusePapersSealOfMasterJob(id: string, companyId: string, seal: string): Promise<void> {
+    const c = await containerRepository.findById(id, companyId);
+    if (!c?.masterJobId || c.direction === "Loading" || c.gateOutAt || c.strippingStartedAt || seal.trim() === c.seal.trim()) return;
+    const lineSeal = await containerService.masterJobLineSeal(c);
+    if (!lineSeal || normalizeContainerNumber(lineSeal) === normalizeContainerNumber(seal)) return;
+    throw APIError.failedPrecondition(`The seal on the papers of this container comes from master job ${c.masterJob}: correct it there, on the container's line — the customs step reads it from there`);
   }
 
   // Deleting a container takes its houses out (kept as history); refused once a house is stuffed

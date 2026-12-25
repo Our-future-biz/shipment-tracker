@@ -41,7 +41,7 @@ export type LineMatch =
   | { kind: "ambiguous"; jobNumbers: string[] };
 
 /** A B/L as compared: capitals, without spaces or punctuation. */
-export const blKey = (bl: string | null | undefined): string => (bl ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+export const blKey = (bl: string | null | undefined): string => (bl ?? "").toUpperCase().replace(/[^A-Z0-9À-ÖØ-öø-ɏ]/g, "");
 
 // A shipment's field may hold more than one number ("A1, B2"); a space may sit inside one ("GLSL 2606").
 const blKeysOf = (field: string): string[] => field.split(/[,;]+/).map(blKey).filter(Boolean);

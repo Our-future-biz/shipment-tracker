@@ -6,6 +6,7 @@ const session = vi.hoisted(() => ({ token: "t" as string | null }));
 vi.mock("@/lib/auth/pageSession", async (original) => ({ ...(await original<object>()), sessionToken: () => session.token }));
 
 import { askOnUnload, askWhileSaving } from "./useAskWhileSaving";
+import { MASTER_JOB_COSTS_WRITE_KEY, MASTER_JOB_WRITE_KEY } from "./useMasterJobs";
 import { SHIPMENT_WRITE_KEY } from "./useShipments";
 
 // SH30-1058, SH30-1474: a page reloaded while saves were still waiting their turn lost them unsaid.
@@ -50,6 +51,16 @@ describe("closing or reloading the page while a shipment is being saved", () => 
     await second();
     expect(asked()).toBe(false);
     await vi.waitFor(() => expect(savingScreens.size).toBe(0));
+  });
+
+  it.each([
+    ["field", MASTER_JOB_WRITE_KEY],
+    ["buying cost", [...MASTER_JOB_COSTS_WRITE_KEY, "m1"]],
+  ])("is asked about for a master job's %s too", async (_what, key) => {
+    const write = save(key);
+    expect(asked()).toBe(true);
+    await write();
+    expect(asked()).toBe(false);
   });
 
   it("is not asked about for other saves, once the session is over, or once taken off", async () => {

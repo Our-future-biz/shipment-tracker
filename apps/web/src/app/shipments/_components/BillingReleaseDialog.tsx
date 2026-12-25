@@ -8,6 +8,8 @@ import { AppModal } from "@/components/AppModal";
 import { api } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { useInvoicing } from "@/hooks/useInvoicing";
+import { useMasterJobSplitStanding } from "@/hooks/useMasterJobSplitStanding";
+import { splitStandingWarning } from "@/lib/masterJobSplit";
 import { HINT } from "@/styles/ui";
 import { BILLING_HINT, billingGaps } from "./billingRelease";
 
@@ -28,7 +30,8 @@ export function BillingReleaseDialog({ shipment, onClose, onConfirm }: BillingRe
   // The task list's own cache entry (hooks/useShipmentTasks), read here with its error: a list not read is not "nothing ticked".
   // One retry only: a read that fails says "not checked" in a second or two, not "Checking…" for the default retries' ~7 s.
   const tasks = useQuery({ queryKey: ["shipment-tasks", shipment.id], queryFn: () => api.shipments.taskList(shipment.id), retry: 1 });
-  const loading = costs.isLoading || tasks.isLoading;
+  const split = useMasterJobSplitStanding(shipment.masterJobId);
+  const loading = costs.isLoading || tasks.isLoading || split.isFetching;
   const gaps = useMemo(
     () =>
       billingGaps({
@@ -39,7 +42,8 @@ export function BillingReleaseDialog({ shipment, onClose, onConfirm }: BillingRe
       }),
     [shipment, costs.data, costs.isError, tasks.data, tasks.isError],
   );
-  const unread = [costs.isError && "the Costs tab", tasks.isError && "the tasks"].filter((x): x is string => !!x);
+  const splitWarning = loading || split.isError ? null : splitStandingWarning(shipment.masterJobMczNumber, split.standing);
+  const unread = [costs.isError && "the Costs tab", tasks.isError && "the tasks", split.isError && "the split of the master job's costs"].filter((x): x is string => !!x);
 
   // Nothing missing and everything read: no warning to give, the status is set.
   const confirmed = useRef(false);
@@ -48,7 +52,7 @@ export function BillingReleaseDialog({ shipment, onClose, onConfirm }: BillingRe
     confirmed.current = true;
     onConfirm();
   };
-  const nothingMissing = !loading && gaps.length === 0 && unread.length === 0;
+  const nothingMissing = !loading && gaps.length === 0 && !splitWarning && unread.length === 0;
   useEffect(() => {
     if (nothingMissing) confirm();
   });
@@ -85,6 +89,11 @@ export function BillingReleaseDialog({ shipment, onClose, onConfirm }: BillingRe
                 ))}
               </ul>
             </>
+          )}
+          {splitWarning && (
+            <span className="flex items-start gap-1.5 font-medium text-amber-700">
+              <WarningOutlined aria-hidden className="mt-[3px]" /> {splitWarning}.
+            </span>
           )}
           {unread.length > 0 && <span className={HINT}>{`Could not read ${unread.join(" or ")}: not checked.`}</span>}
           <span className={HINT}>You can set Billing all the same.</span>

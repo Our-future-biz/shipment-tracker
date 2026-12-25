@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  AFTER_TOMORROW_ERROR,
   FUTURE_DAY_ERROR,
+  TIME_NEEDS_DATE,
   TYPE_DATE_HINT,
   TYPE_TIME_HINT,
   YEAR_SPAN,
@@ -64,6 +66,8 @@ describe("readTypedDay", () => {
     const afterToday = (day: string) => day > "2026-11-20";
     expect(readTypedDay("21.11.2026", afterToday)).toEqual({ error: FUTURE_DAY_ERROR });
     expect(readTypedDay("20.11.2026", afterToday)).toEqual({ day: "2026-11-20" });
+    // A field with a rule of its own says it in its own words.
+    expect(readTypedDay("21.11.2026", (day) => afterToday(day) && AFTER_TOMORROW_ERROR)).toEqual({ error: AFTER_TOMORROW_ERROR });
   });
 });
 
@@ -163,6 +167,13 @@ describe("resolveDateTime", () => {
     expect(resolveDateTime(picked, { date: "26.11.26", time: "9:30" })).toEqual({ value: "2026-11-26 09:30" });
     expect(resolveDateTime(picked, { date: null, time: "" })).toEqual({ value: "2026-11-24" });
     expect(resolveDateTime(picked, { date: "", time: null })).toEqual({ value: "" });
+  });
+
+  it("asks for the date of a time entered without one, and takes the time along with a date taken out", () => {
+    expect(resolveDateTime({ date: "", time: "" }, { time: "16:00" })).toEqual({ error: TIME_NEEDS_DATE, box: "date" });
+    expect(resolveDateTime({ date: "", time: "16:00" }, {})).toEqual({ error: TIME_NEEDS_DATE, box: "date" });
+    expect(resolveDateTime(picked, { date: "", time: "17:00" })).toEqual({ error: TIME_NEEDS_DATE, box: "date" });
+    expect(resolveDateTime(picked, { date: "" })).toEqual({ value: "" });
   });
 
   it("names the box that can't be read instead of keeping the old value", () => {

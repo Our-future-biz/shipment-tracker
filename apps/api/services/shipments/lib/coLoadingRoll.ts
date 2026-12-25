@@ -9,7 +9,7 @@ import { userByEmail, type CompanyUser } from "../../../lib/personPick";
 import type { ContainerLine } from "../interfaces/interfaces";
 import { notMarked } from "./coLoadingLoadState";
 import { sailingWeek, stageHasLeft } from "./coLoadingSailing";
-import { houseContainerLines, legacyContainerGroups, type MasterContainer } from "./masterJobSync";
+import { houseContainerLines, type MasterContainer } from "./masterJobSync";
 
 /** What a move may take with it; each is asked for, never done unasked. */
 export interface RollOptions {
@@ -201,7 +201,6 @@ export function rollWrite(shipment: RolledShipment, old: { sailing: RollSailing;
     const off = lines ? shipment.containers.filter((c) => !lines.includes(c)) : [];
     if (lines && off.length > 0) {
       data.containers = lines;
-      Object.assign(data, legacyContainerGroups(lines.map((l) => l.type)));
       gone.push(...off.map((c) => `container ${c.containerNumber || "with no number"}`));
     }
   }

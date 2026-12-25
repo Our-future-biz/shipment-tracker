@@ -2,9 +2,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/api", () => ({ api: {} }));
+vi.mock("@/lib/api", async (original) => ({ ...(await original<object>()), api: {} }));
 
-import type { MasterJobItem } from "@/hooks/useMasterJobs";
+import type { MasterJobItem, MasterJobShipmentItem } from "@/hooks/useMasterJobs";
 import { MasterJobFacts } from "./MasterJobFacts";
 
 // Mock test S21-044: an air master job's header said Master BoL, Shipping line and Ports.
@@ -19,6 +19,15 @@ describe("the master job header", () => {
       expect(html).not.toContain("Port of Loading");
       expect(html).not.toContain("Master BoL Number");
     }
+  });
+
+  it("counts the linked shipments without the cancelled ones", () => {
+    const houses = (statuses: string[]) =>
+      renderToStaticMarkup(
+        createElement(MasterJobFacts, { masterJob: { mczNumber: "MCZ00000001" } as MasterJobItem, shipments: statuses.map((status, i) => ({ id: `s${i}`, status })) as MasterJobShipmentItem[] }),
+      );
+    expect(houses(["Open", "Cancelled Shipment"])).toBe(houses(["Open"]));
+    expect(houses(["Open", "Open"])).not.toBe(houses(["Open"]));
   });
 
   it("keeps the sea words on a sea master job", () => {

@@ -1,22 +1,27 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { DatePicker, Tooltip } from "antd";
 import { ClearOutlined, LoadingOutlined, PlusOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
-import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
+import { AppGrid, type AppGridColumn, type KeptGridView } from "@/components/AppGrid";
 import { TOOLBAR_BUTTON_CLASS } from "@/components/gridFilters";
 import { COLUMN_MAP, DROPDOWN_OPTIONS, joinDateTime } from "@/lib/columnConfig";
-import { formatDate } from "@/lib/date";
+import { SHORT_DATE_FORMATS, formatDate, formatDateTime } from "@/lib/date";
 import { LOAD_TYPE_FILTER_OPTIONS, loadTypeLabel } from "@/lib/enums";
 import { masterJobModeOf } from "../_lib/masterJobWords";
-import { compareMczNumbers } from "@/lib/mcz";
+import { compareMczNumbers, matchesMczSearch } from "@/lib/mcz";
+import { normalizeMoneyInput, volumeInputText } from "@/lib/money";
+import { emailBehind, nameOf, personText, type PeopleNames } from "@/lib/personNames";
+import { isPlainClick, replaceQuery, replaceSearchParams } from "@/lib/urlParams";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 import type { MasterJobItem } from "@/hooks/useMasterJobs";
 import { PillTabs } from "@/components/SectionCard";
 import { Pill } from "@/components/Pill";
 import { BTN_PRIMARY, EMPTY, LINK, REF } from "@/styles/ui";
+import { boxText, etdRange, goTo, openParams } from "../_lib/listAddress";
 import { kgFromTons } from "../_lib/mblWeight";
 
 // An empty cell reads "—", as in every list of the app.
@@ -31,6 +36,8 @@ interface MasterJobsListProps {
   isError: boolean;
   creating: boolean;
   onCreate: () => void;
+  /** Holds the list's page, sorting and ticks while a master job is open. */
+  gridView: KeptGridView;
 }
 
 // The search, the load type and the ETD range live in the URL (?q=, ?load=, ?etd=from,to); the
@@ -40,7 +47,9 @@ interface MasterJobsListProps {
 type FilterKey = "q" | "load" | "etd";
 
 const byText = (a: string, b: string) => a.localeCompare(b);
-const byDate = (a: string | null, b: string | null) => (a ?? "").localeCompare(b ?? "");
+
+/** An ETD typed in the range: as it is shown, or without the zeros (1.1.2027). */
+const ETD_FORMATS = ["DD.MM.YYYY", ...SHORT_DATE_FORMATS];
 
 /** The Shipments grid's title and width for a field; one only the master job has takes `ownTitle`. */
 const asShipments = (key: string, ownTitle?: string) => {
@@ -55,21 +64,24 @@ interface ColumnOptions {
   hidden?: boolean;
   /** A reference people read out (BoL, booking, release): even figures and a slashed zero. */
   code?: boolean;
-  /** A number: right-aligned figures. */
-  number?: boolean;
+  /** A number: right-aligned figures, sorted by the value this reads from the text ("1 000", "9,5"). */
+  number?: (text: string) => string;
+  /** The values the column's filter is picked from; a row passes only with the picked one exactly. */
   filterOptions?: string[];
 }
 
 function textColumn(key: string, get: (m: MasterJobItem) => string, o: ColumnOptions = {}): AppGridColumn<MasterJobItem> {
+  const { number } = o;
+  const figure = (m: MasterJobItem, read: (text: string) => string) => parseFloat(read(get(m))) || 0;
   return {
     key,
     ...asShipments(key, o.title),
     ...(o.hidden ? { defaultVisible: false } : {}),
     ...(o.number ? { align: "right" as const } : {}),
-    ...(o.filterOptions ? { filterOptions: o.filterOptions } : {}),
+    ...(o.filterOptions ? { filterOptions: o.filterOptions, exactFilter: true } : {}),
     text: (m) => get(m),
     // A number sorts by its value ("250" before "1000"), text by its letters.
-    sorter: o.number ? (a, b) => (parseFloat(get(a)) || 0) - (parseFloat(get(b)) || 0) : (a, b) => byText(get(a), get(b)),
+    sorter: number ? (a, b) => figure(a, number) - figure(b, number) : (a, b) => byText(get(a), get(b)),
     render: (_, m) => {
       const v = get(m);
       if (!v) return orDash(v);
@@ -85,8 +97,9 @@ function dateColumn(
   get: (m: MasterJobItem) => string | null,
   o: { hidden?: boolean; time?: (m: MasterJobItem) => string } = {},
 ): AppGridColumn<MasterJobItem> {
+  const moment = (m: MasterJobItem) => joinDateTime(get(m), o.time?.(m));
   const shown = (m: MasterJobItem) => {
-    const [date, time] = joinDateTime(get(m), o.time?.(m)).split(" ");
+    const [date, time] = moment(m).split(" ");
     return date ? [formatDate(date), time].filter(Boolean).join(" ") : "";
   };
   return {
@@ -94,91 +107,64 @@ function dateColumn(
     ...asShipments(key),
     ...(o.hidden ? { defaultVisible: false } : {}),
     text: shown,
-    sorter: (a, b) => byDate(get(a), get(b)),
+    // By the day and the time shown with it: 08:30 before 12:00 of the same day.
+    sorter: (a, b) => byText(moment(a), moment(b)),
     render: (_, m) => <span className="tabular-nums whitespace-nowrap">{orDash(shown(m))}</span>,
   };
 }
 
-export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCreate }: MasterJobsListProps) {
-  const router = useRouter();
+/** One of the master job's people, as the Shipments grid has them: shown by name, found by the name or the e-mail. */
+function personColumn(key: string, get: (m: MasterJobItem) => string, names: PeopleNames): AppGridColumn<MasterJobItem> {
+  return {
+    key,
+    ...asShipments(key),
+    defaultVisible: false,
+    text: (m) => personText(get(m), names),
+    sorter: (a, b) => byText(nameOf(get(a), names), nameOf(get(b), names)),
+    render: (_, m) => <span title={emailBehind(get(m), names) || undefined}>{orDash(nameOf(get(m), names))}</span>,
+  };
+}
+
+
+// Reads the address itself, so the grid's columns stay the same while the search is typed.
+function MasterJobLink({ masterJob }: { masterJob: MasterJobItem }) {
   const searchParams = useSearchParams();
-  const get = (key: FilterKey) => searchParams.get(key) ?? "";
-  const q = get("q").trim().toLowerCase();
-  const load = get("load");
-  const [etdFrom, etdTo] = get("etd").split(",");
-  // The box keeps what is typed (spaces included); it follows the URL when that changes
-  // from outside, e.g. "Clear filters" or back/forward.
-  const urlQuery = get("q");
-  // What is typed belongs to the URL value it was typed over; a new URL value replaces it.
-  const [typed, setTyped] = useState({ over: urlQuery, text: urlQuery });
-  const query = typed.over === urlQuery ? typed.text : urlQuery;
-  const setQuery = (text: string) => setTyped({ over: urlQuery, text });
-
-  const setFilter = (key: FilterKey, value: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (value) params.set(key, value);
-    else params.delete(key);
-    const qs = params.toString();
-    router.replace(qs ? `/master-jobs?${qs}` : "/master-jobs", { scroll: false });
-  };
-
-  // "Clear filters" starts the ETD picker afresh: a range typed in it, with the cursor still there, was otherwise
-  // handed in by the picker as it lost focus, after the clear, and the filter came back (SHP-2605). A change from a
-  // picker that was cleared away is not taken.
-  const pickerGeneration = useRef(0);
-  const [picker, setPicker] = useState(0);
-  const clearFilters = () => {
-    pickerGeneration.current += 1;
-    setPicker(pickerGeneration.current);
-    // The box empties too: a search pasted in one go was typed over the empty address, so the cleared
-    // (empty) address brought it back (found checking SHP-2605).
-    setTyped({ over: "", text: "" });
-    router.replace("/master-jobs", { scroll: false });
-  };
-
-  const openHref = (id: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("open", id);
-    return `/master-jobs?${params.toString()}`;
-  };
-
-  const lines = useMemo(
-    () => [...new Set(masterJobs.map((m) => m.shippingLine.trim()).filter(Boolean))].sort(byText),
-    [masterJobs],
+  return (
+    // The row opens the same master job on click; without stopping the event here a
+    // Ctrl/Cmd-click would open a new tab and also navigate this one.
+    <Link
+      href={`/master-jobs?${openParams(searchParams.toString(), masterJob.id).toString()}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!isPlainClick(e)) return;
+        e.preventDefault();
+        goTo(openParams(window.location.search, masterJob.id));
+      }}
+      className={`${REF} font-semibold ${LINK}`}
+    >
+      {masterJob.mczNumber}
+    </Link>
   );
+}
 
-  const rows = useMemo(
-    () =>
-      // The search itself is the grid's (it reads every column, the hidden ones too); the page
-      // keeps its text in the URL.
-      masterJobs.filter((m) => {
-        if (load && loadTypeLabel(m.loadType, masterJobModeOf(m)) !== load) return false;
-        if (etdFrom && (!m.estimatedDeparture || m.estimatedDeparture < etdFrom)) return false;
-        if (etdTo && (!m.estimatedDeparture || m.estimatedDeparture > etdTo)) return false;
-        return true;
-      }),
-    [masterJobs, load, etdFrom, etdTo],
-  );
-
-  // The Shipments grid's columns (AppGrid): one line each, a plain-text value for search,
-  // column filters and export, and "—" for an empty cell. A field the shipments have too takes its
-  // title and width from the Shipments grid's own column (lib/columnConfig), so both lists name it
-  // the same way.
-  const columns: AppGridColumn<MasterJobItem>[] = [
+/**
+ * The Shipments grid's columns (AppGrid): one line each, a plain-text value for search,
+ * column filters and export, and "—" for an empty cell. A field the shipments have too takes its
+ * title and width from the Shipments grid's own column (lib/columnConfig), so both lists name it
+ * the same way. `lines`: the shipping lines the master jobs have.
+ */
+export function masterJobColumns(lines: string[], names: PeopleNames): AppGridColumn<MasterJobItem>[] {
+  return [
     {
       key: "mczNumber",
       ...asShipments("masterJob"),
       // The MCZ stays frozen on the left while the rest scrolls.
       fixed: "left",
       text: (m) => m.mczNumber,
+      // Also by the number it had before its Load Type gave it letters, as the main search finds it (MJ30-0146).
+      matches: (m, typed) => matchesMczSearch(m.mczNumber, typed),
       sorter: (a, b) => compareMczNumbers(a.mczNumber, b.mczNumber),
-      render: (_, m) => (
-        // The row opens the same master job on click; without stopping the event here a
-        // Ctrl/Cmd-click would open a new tab and also navigate this one.
-        <Link href={openHref(m.id)} onClick={(e) => e.stopPropagation()} className={`${REF} font-semibold ${LINK}`}>
-          {m.mczNumber}
-        </Link>
-      ),
+      render: (_, m) => <MasterJobLink masterJob={m} />,
     },
     textColumn("masterBolNumber", (m) => m.masterBolNumber, { code: true }),
     // By air a Full Load reads Single Shipment (and is filtered as one). A category, so a pill.
@@ -187,11 +173,13 @@ export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCre
       ...asShipments("loadType"),
       text: (m) => loadTypeLabel(m.loadType, masterJobModeOf(m)),
       filterOptions: LOAD_TYPE_FILTER_OPTIONS,
+      exactFilter: true,
+      sorter: (a, b) => byText(loadTypeLabel(a.loadType, masterJobModeOf(a)), loadTypeLabel(b.loadType, masterJobModeOf(b))),
       render: (_, m) => (m.loadType ? <Pill tone="slate">{loadTypeLabel(m.loadType, masterJobModeOf(m))}</Pill> : orDash("")),
     },
     textColumn("tradeDirection", (m) => m.tradeDirection, { filterOptions: DROPDOWN_OPTIONS["Trade Direction"] }),
     // picked under Filters from the lines the master jobs have
-    textColumn("shippingLine", (m) => m.shippingLine, { filterOptions: lines }),
+    textColumn("shippingLine", (m) => m.shippingLine.trim(), { filterOptions: lines }),
     textColumn("vessel", (m) => m.vessel),
     textColumn("voyage", (m) => m.voyage),
     textColumn("pol", (m) => m.pol),
@@ -233,14 +221,78 @@ export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCre
     textColumn("redeliveryDepot", (m) => m.redeliveryDepot, { hidden: true }),
     textColumn("supplierPic", (m) => m.supplierPic, { hidden: true }),
     // The MBL's own cargo totals, as the shipments' columns name them.
-    textColumn("pcs", (m) => m.pcs, { hidden: true, number: true }),
+    textColumn("pcs", (m) => m.pcs, { hidden: true, number: normalizeMoneyInput }),
     textColumn("typeOfPackages", (m) => m.typeOfPackages, { hidden: true }),
     // In kg, as the Shipments grid shows it; the master job keeps tons.
-    textColumn("totalWeightTons", (m) => kgFromTons(m.totalWeightTons), { hidden: true, number: true }),
-    textColumn("totalVolumeCbm", (m) => m.totalVolumeCbm, { hidden: true, number: true }),
+    textColumn("totalWeightTons", (m) => kgFromTons(m.totalWeightTons), { hidden: true, number: normalizeMoneyInput }),
+    textColumn("totalVolumeCbm", (m) => m.totalVolumeCbm, { hidden: true, number: volumeInputText }),
+    personColumn("personInCharge", (m) => m.personInCharge, names),
+    personColumn("holidayCover", (m) => m.holidayCover, names),
+    personColumn("createdBy", (m) => m.createdBy, names),
+    {
+      key: "createdOn",
+      ...asShipments("createdOn"),
+      defaultVisible: false,
+      text: (m) => formatDateTime(m.createdAt),
+      sorter: (a, b) => byText(a.createdAt, b.createdAt),
+      render: (_, m) => <span className="tabular-nums whitespace-nowrap">{formatDateTime(m.createdAt)}</span>,
+    },
   ];
+}
 
-  const filtered = !!(q || load || etdFrom || etdTo);
+export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCreate, gridView }: MasterJobsListProps) {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const get = (key: FilterKey) => searchParams.get(key) ?? "";
+  const load = get("load");
+  const [etdFrom, etdTo] = etdRange(get("etd"));
+  // The box holds what is typed until the address has it (_lib/listAddress), then follows the address.
+  const urlQuery = get("q");
+  const [typed, setTyped] = useState<string | null>(null);
+  const query = typed ?? urlQuery;
+  useEffect(() => {
+    setTyped((text) => boxText(text, urlQuery, new URLSearchParams(window.location.search).get("q") ?? ""));
+  }, [searchParams, urlQuery, typed]);
+
+  // Written into the address at once, from the address as it is now: two changes in a row both stay, however slow the
+  // server is (MJ30-0144).
+  const setFilter = (key: FilterKey, value: string) => replaceSearchParams(pathname, { [key]: value });
+
+  // "Clear filters" starts the ETD picker afresh: a range typed in it, with the cursor still there, was otherwise
+  // handed in by the picker as it lost focus, after the clear, and the filter came back (SHP-2605). A change from a
+  // picker that was cleared away is not taken.
+  const pickerGeneration = useRef(0);
+  const [picker, setPicker] = useState(0);
+  const clearFilters = () => {
+    pickerGeneration.current += 1;
+    setPicker(pickerGeneration.current);
+    setTyped(null);
+    replaceQuery(pathname, new URLSearchParams());
+  };
+
+  const lines = useMemo(
+    () => [...new Set(masterJobs.map((m) => m.shippingLine.trim()).filter(Boolean))].sort(byText),
+    [masterJobs],
+  );
+
+  const rows = useMemo(
+    () =>
+      // The search itself is the grid's (it reads every column, the hidden ones too); the page
+      // keeps its text in the URL.
+      masterJobs.filter((m) => {
+        if (load && loadTypeLabel(m.loadType, masterJobModeOf(m)) !== load) return false;
+        if (etdFrom && (!m.estimatedDeparture || m.estimatedDeparture < etdFrom)) return false;
+        if (etdTo && (!m.estimatedDeparture || m.estimatedDeparture > etdTo)) return false;
+        return true;
+      }),
+    [masterJobs, load, etdFrom, etdTo],
+  );
+
+  const names = usePeopleNames();
+  // The same columns from one render to the next: the grid keeps each row's text for the search by them.
+  const columns = useMemo(() => masterJobColumns(lines, names), [lines, names]);
+
+  const filtered = !!(urlQuery.trim() || load || etdFrom || etdTo);
 
   // With master jobs there, an empty list is a filtered one (the URL's or the grid's column filters).
   let emptyText = masterJobs.length > 0 ? "No master jobs match these filters." : "No master jobs yet - create the first one with New Master Job.";
@@ -269,7 +321,7 @@ export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCre
       searchPlaceholder="Search master jobs..."
       search={query}
       onSearchChange={(text) => {
-        setQuery(text);
+        setTyped(text);
         setFilter("q", text);
       }}
       filters={
@@ -278,7 +330,7 @@ export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCre
             key={picker}
             className="w-56"
             placeholder={["ETD from", "ETD to"]}
-            format="DD.MM.YYYY"
+            format={ETD_FORMATS}
             aria-label="ETD"
             value={etdFrom || etdTo ? [etdFrom ? dayjs(etdFrom) : null, etdTo ? dayjs(etdTo) : null] : null}
             onChange={(range) => {
@@ -308,9 +360,11 @@ export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCre
       }
       columns={columns}
       rows={rows}
+      allRows={masterJobs}
       rowKey={(m) => m.id}
       loading={isLoading}
-      onRowClick={(m) => router.push(openHref(m.id))}
+      onRowClick={(m) => goTo(openParams(window.location.search, m.id))}
+      keptView={gridView}
       storageKey="master-jobs"
       exportFilePrefix="master-jobs"
       emptyText={emptyText}

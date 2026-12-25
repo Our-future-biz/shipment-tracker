@@ -57,6 +57,23 @@ describe("tracking events", () => {
     expect(await shipmentTrackingEventRepository.findSameDay(s.id, s.companyId, "arrived", "2026-11-04")).toBeNull();
   });
 
+  it("a date taken back opens the exceptions it closed, also when its fact was a reading's, or the day was set again", async () => {
+    const s = await newShipment();
+    const base = { companyId: s.companyId, shipmentId: s.id };
+    const delayed = async () => (await eventsOf(s.id)).find((e) => e.kind === "delayed")!.resolvedAt;
+    await shipmentTrackingEventRepository.add({ ...base, kind: "delayed", occurredOn: "2026-11-03", note: "Storm" });
+    // Closed by a person's own word: no date taken back opens it.
+    const byHand = await shipmentTrackingEventRepository.add({ ...base, kind: "rolled", occurredOn: "2026-11-01", note: "Full", resolvedAt: new Date("2026-11-02T08:00:00Z") });
+    await shipmentTrackingEventRepository.add({ ...base, kind: "arrived", occurredOn: "2026-11-05", source: "document", externalId: "document:arrived:2026-11-05:", effect: "proposed", effectField: "actualArrival", effectValue: "2026-11-05" });
+    for (let i = 0; i < 2; i++) {
+      await shipmentService.update(s.id, s.companyId, { actualArrival: "2026-11-05" } as never, USER);
+      expect(await delayed()).not.toBeNull();
+      await shipmentService.update(s.id, s.companyId, { actualArrival: "" } as never, USER);
+      expect(await delayed()).toBeNull();
+    }
+    expect((await eventsOf(s.id)).find((e) => e.id === byHand.id)!.resolvedAt).not.toBeNull();
+  });
+
   it("a corrected or cleared date leaves its old fact off the Last event", async () => {
     const s = await newShipment();
     const latest = async () => (await shipmentTrackingEventRepository.latestPerShipment([s.id], s.companyId)).get(s.id);

@@ -1,9 +1,10 @@
-import { and, asc, eq, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import type { HandOverTarget } from "../lib/handOver";
 import { INVOICED_STATUS } from "../lib/jobNumber";
+import { masterJobTable } from "../schemas/masterJob.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
 import { directionMatch, handledByMatch, modeMatch } from "./shipment.repository";
 
@@ -64,6 +65,23 @@ class HandOverJobsRepository {
       db.select({ total: sql<number>`count(*)::int` }).from(shipmentTable).where(where),
     ]);
     return { jobs, total: count?.total ?? 0 };
+  }
+
+  /**
+   * How many master jobs name the person (`email`: lower case) in Handled By, and how many in Holiday Cover, for the
+   * Users page's warning. One whose shipments are all invoiced or cancelled is done and not counted; one with no
+   * shipment yet is.
+   */
+  async masterJobCounts(companyId: string, email: string): Promise<{ handledBy: number; covers: number }> {
+    const houses = sql`SELECT 1 FROM ${shipmentTable} WHERE ${shipmentTable.companyId} = ${companyId} AND ${shipmentTable.masterJobId} = ${masterJobTable.id} AND ${shipmentTable.deletedAt} IS NULL`;
+    const [row] = await db
+      .select({
+        handledBy: sql<number>`(count(*) FILTER (WHERE ${personEmailOf(masterJobTable.personInCharge)} = ${email}))::int`,
+        covers: sql<number>`(count(*) FILTER (WHERE ${personEmailOf(masterJobTable.holidayCover)} = ${email}))::int`,
+      })
+      .from(masterJobTable)
+      .where(and(eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt), sql`(NOT EXISTS (${houses}) OR EXISTS (${houses} AND ${ACTIVE}))`));
+    return { handledBy: row?.handledBy ?? 0, covers: row?.covers ?? 0 };
   }
 }
 

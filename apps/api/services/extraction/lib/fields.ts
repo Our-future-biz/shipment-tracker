@@ -19,7 +19,7 @@ export const SHIPMENT_FIELDS = [
   "Commercial Invoice Value",
 ];
 
-// A single document read into a shipment also says how the cargo travels; a pre-alert's House B/L is by sea.
+// A single document read into a shipment also says how the cargo travels, as a pre-alert's house does: a B/L or an air waybill.
 export const SHIPMENT_DOCUMENT_FIELDS = [...SHIPMENT_FIELDS, "Freight Mode"];
 
 // A customer's request for a quotation, read into a Sales quote. The labels are the ones the quote
@@ -55,7 +55,7 @@ export const BOOKING_FIELDS = [
 // A Master Bill of Lading, filed to its master job: what a booking confirmation gives, the B/L's own
 // details, and the containers with their seals (labels as the master-job review shows them).
 export const MBL_FIELDS = [
-  "Master BoL Number", "Master BoL Type", "Booking Number", "Shipping line / Coloader", "Load Type", "Trade Direction",
+  "Master BoL Number", "Master BoL Type", "Booking Number", "Shipping line / Coloader", "Load Type", "Trade Direction", "Freight Mode",
   "Shipper", "Consignee", "Vessel", "Voyage", "POL", "POD", "Destination",
   "Estimated Departure", "Estimated Arrival",
   "Cargo Closing", "VGM Closing", "SI Closing",

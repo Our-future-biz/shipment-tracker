@@ -55,12 +55,6 @@ function Row({ m, today }: { m: interfaces.PublicMilestone; today: string }) {
           ) : m.planned ? (
             <span className="text-slate-700">
               <Bi text={TEXT.planned} /> {formatDate(m.planned)}
-              {/* on a phone its own line, so the step's name keeps its room */}
-              {m.state === "unconfirmed" && (
-                <span className="block">
-                  <Bi text={TEXT.notConfirmed} />
-                </span>
-              )}
             </span>
           ) : (
             <span className={EMPTY}>—</span>

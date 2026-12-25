@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import type { interfaces } from "@/lib/api/client";
+import { APIError, ErrCode } from "@/lib/api";
+import { lineTotal, noteOwnSave, sendOverLost, wasOf, withOwnSaves, type OwnSaves } from "./costLine";
+
+const line = {
+  id: "l1", category: "ocean_freight", description: "", vendor: "Maersk", estQty: "1.00", estAmount: null, estCurrency: "EUR",
+  realQty: "1.00", realAmount: "1100.00", realCurrency: "EUR", invoiceNumber: "", splitMethod: "wm", inSplit: true, excludedShipmentIds: ["s1"],
+} as unknown as interfaces.MasterJobCostItem;
+
+describe("a line's total", () => {
+  it("is rounded to the cent as the shares are (faults 123, 135)", () => {
+    expect(lineTotal("1.15", "1.5")).toBe(1.73);
+    expect(lineTotal("59.30", "1.75")).toBe(103.78);
+    expect(lineTotal("4.55", "1.1")).toBe(5.01);
+    expect(lineTotal("-1.15", "1.5")).toBe(-1.73);
+    expect(lineTotal("875.00", "")).toBe(875);
+    expect(lineTotal(null, "2")).toBeNull();
+    // 34.60 + 34.59 + 34.59
+    expect(Math.round((34.6 + 34.59 + 34.59) * 100) / 100).toBe(lineTotal("59.30", "1.75"));
+  });
+});
+
+describe("what a save says the screen showed", () => {
+  it("names what it changes, a cost with its quantity and currency", () => {
+    expect(wasOf(line, { realAmount: "1150" })).toEqual({ realQty: "1.00", realAmount: "1100.00", realCurrency: "EUR" });
+    expect(wasOf(line, { estAmount: "5" })).toEqual({ estQty: "1.00", estAmount: "", estCurrency: "EUR" });
+    expect(wasOf(line, { vendor: "MSC" })).toEqual({ vendor: "Maersk" });
+    expect(wasOf(line, { excludedShipmentIds: [] })).toEqual({ excludedShipmentIds: ["s1"] });
+    expect(wasOf(line, { inSplit: false })).toEqual({ inSplit: true });
+  });
+
+  it("counts this screen's own save that is not on screen yet, not one the screen already shows", () => {
+    const own: OwnSaves = new Map();
+    noteOwnSave(own, { realQty: "2", vendor: undefined }, 100);
+    const was = wasOf(line, { realAmount: "1150" });
+    expect(withOwnSaves(was, own, 50)).toEqual({ ...was, realQty: "2" });
+    expect(withOwnSaves(was, own, 150)).toEqual(was);
+    expect(withOwnSaves(was, undefined, 50)).toEqual(was);
+    expect(own.has("vendor")).toBe(false);
+  });
+});
+
+describe("a save whose answer was lost", () => {
+  /** The line's vendor on the server: a save held to another one is refused. */
+  const server = (stored: { vendor: string }, vendor: string) => async (was: { vendor?: string }) => {
+    if (was.vendor !== stored.vendor) throw new APIError(409, { code: ErrCode.Aborted, message: "changed meanwhile" });
+    stored.vendor = vendor;
+    return stored.vendor;
+  };
+  const lostAfter = (send: (was: { vendor?: string }) => Promise<string>) => async (was: { vendor?: string }) => {
+    await send(was);
+    throw new TypeError("Failed to fetch");
+  };
+
+  it("is no colleague's change to the next one typed at once", async () => {
+    const stored = { vendor: "Maersk" };
+    const lost: OwnSaves = new Map();
+    await expect(sendOverLost({ vendor: "Maersk" }, { vendor: "MSC" }, lost, 50, lostAfter(server(stored, "MSC")))).rejects.toThrow("Failed to fetch");
+    expect(await sendOverLost({ vendor: "Maersk" }, { vendor: "CMA" }, lost, 50, server(stored, "CMA"))).toBe("CMA");
+  });
+
+  it("does not hide a colleague's change, nor a line read again since", async () => {
+    const stored = { vendor: "Maersk" };
+    const lost: OwnSaves = new Map();
+    await expect(sendOverLost({ vendor: "Maersk" }, { vendor: "MSC" }, lost, 50, lostAfter(server(stored, "MSC")))).rejects.toThrow("Failed to fetch");
+    await expect(sendOverLost({ vendor: "Maersk" }, { vendor: "CMA" }, lost, Date.now() + 1000, server(stored, "CMA"))).rejects.toThrow("changed meanwhile");
+    stored.vendor = "HAPAG";
+    await expect(sendOverLost({ vendor: "Maersk" }, { vendor: "CMA" }, lost, 50, server(stored, "CMA"))).rejects.toThrow("changed meanwhile");
+    expect(stored.vendor).toBe("HAPAG");
+  });
+});

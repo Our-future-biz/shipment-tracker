@@ -14,7 +14,7 @@ import { Badge, errorMessage } from "@/app/warehouse/gate-log/_lib/gate";
 import { btnDefault, btnPrimary } from "@/app/warehouse/gate-log/_components/job/fields";
 import { ReasonModal } from "@/app/warehouse/gate-log/_components/job/ReleaseGatesPanel";
 import { MRN_PLACEHOLDER } from "@/app/warehouse/gate-log/_lib/customsMrn";
-import { asksForReason, CUSTOMS_UNLOAD_HOWS, CUSTOMS_UNLOAD_LABEL, customsUnloadProblem, customsUnloadRequest, isCustomsUnloadHow, issuesShown, kgWords, papersSealNow, sealDiffers, sealShown, type CustomsUnloadDraft } from "@/app/warehouse/_lib/containerSeam";
+import { asksForReason, CUSTOMS_UNLOAD_HOWS, CUSTOMS_UNLOAD_LABEL, customsUnloadProblem, customsUnloadRequest, isCustomsUnloadHow, issuesShown, kgWords, masterSealState, papersSealNow, sealDiffers, waitsForCustoms, type CustomsUnloadDraft } from "@/app/warehouse/_lib/containerSeam";
 import { Card } from "../tabs/shared";
 
 // Where the box meets the warehouse (Owl Council 2, step 10): the customs step before an import box
@@ -269,9 +269,8 @@ export function MasterJobLine({ c, api }: { c: WarehouseContainer; api: Api }) {
   const toast = useToast();
   const mj = c.fromMasterJob;
   if (!mj) return null;
-  const sealOwed = !!c.closedAt && !!c.seal.trim() && c.masterSealSent !== c.seal.trim();
   // An import box's papers seal is not named before its customs step (S5-03): neither is the master job's.
-  const seal = sealShown(c);
+  const state = masterSealState(c);
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2">
       Master job{" "}
@@ -279,14 +278,25 @@ export function MasterJobLine({ c, api }: { c: WarehouseContainer; api: Api }) {
         {mj.mczNumber || "—"}
       </Link>
       {!mj.line && <Badge tone="a" title="The master job no longer lists this container, or could not be read">not on the master job</Badge>}
-      {c.closedAt && c.seal && c.masterSealSent === c.seal.trim() && <span className={HINT}>· seal sent back</span>}
-      {/* The seal on the Master Job now is another than the box's (Test Council S5-10): changed there since it was copied or sent. */}
-      {seal !== null && mj.line && mj.line.sealNumber.trim() && sealDiffers(mj.line.sealNumber, c.seal) && (
-        <Badge tone="a" title={c.direction === "Loading" ? "The master job's line names another seal than the one recorded at the close" : "The master job's line names another seal than this container's papers seal — the customs step compares the door with the master job's"}>
-          master job now says seal {mj.line.sealNumber.trim()}
+      {state.sent && <span className={HINT}>· seal sent back</span>}
+      {/* The seal on the Master Job now is another than the box's (Test Council S5-10): changed or emptied there since it was copied or sent. */}
+      {state.line !== null && (
+        <Badge
+          tone="a"
+          title={
+            c.direction === "Loading"
+              ? state.line
+                ? "The master job's line names another seal than the one recorded at the close"
+                : "The master job's line names no seal — the one recorded at the close is not on it"
+              : c.seal.trim()
+                ? "The master job's line names another seal than this container's own copy of the papers seal"
+                : "The master job's line names a seal; this container was made without one"
+          }
+        >
+          {state.line ? `master job now says seal ${state.line}` : "master job now has no seal"}
         </Badge>
       )}
-      {sealOwed && (
+      {state.offer && (
         <button
           type="button"
           className={`${btnDefault} !py-0`}
@@ -332,17 +342,22 @@ export function SealPlateModal({
   const close = kind === "close";
   const exportOut = kind === "gateOut" && containerKind(c.direction) === "export";
   // What the export box may not leave without (Owl Council 2, C5 / C13): a manager lets it go with a reason.
-  // The close is held the same way by a stuffed house that is no longer on the box's sailing (Test Council S5-05).
+  // The close is held the same way by a stuffed house that is no longer on the box's sailing (Test Council S5-05),
+  // and by a shipment on the box's Master Job line that is not stuffed.
   const issues = exportOut ? c.gateOutIssues : close ? closeIssuesOf(c) : [];
   // A manager is asked for the reason also when only the server found something (CU30-2275): else there was no field for it.
   const overridable = issues.length > 0 || asksForReason(refused);
-  const held = overridable && (!manager || reason.trim().length < 5);
-  const why = overridable && manager ? { overrideReason: reason.trim(), issuesSeen: issuesShown(issues, refused) } : {};
+  const reasoned = manager && reason.trim().length >= 5;
+  // Customs as last read from the shipments may be minutes old, and the gate-out reads it again: it may be pressed
+  // without a reason, by anyone, and is refused as before when customs has not cleared the houses.
+  const readAgain = exportOut && !reasoned && (waitsForCustoms(issues) || waitsForCustoms([refused]));
+  const held = overridable && !reasoned && !readAgain;
+  const why = overridable && reasoned ? { overrideReason: reason.trim(), issuesSeen: issuesShown(issues, refused) } : {};
   return (
     <Modal
       open
       title={`${CONTAINER_STAMP_LABEL[kind]} — ${c.number}`}
-      okText={overridable && manager ? (close ? "Close it anyway" : "Let it leave anyway") : CONTAINER_STAMP_LABEL[kind]}
+      okText={readAgain ? "Read customs again and gate out" : overridable && manager ? (close ? "Close it anyway" : "Let it leave anyway") : CONTAINER_STAMP_LABEL[kind]}
       okButtonProps={{ disabled: (close && !value.trim()) || held, danger: exportOut }}
       confirmLoading={saving}
       onCancel={onClose}
@@ -354,9 +369,14 @@ export function SealPlateModal({
           {refused && <Alert type="error" showIcon message={refused} />}
           {/* A refusal that names them all stands for the page's list; a lost connection's does not. */}
           {issues.length > 0 && !issues.every((i) => refused.includes(i)) && <GateOutIssues issues={issues} manager={manager} what={close ? "close" : "leave"} />}
+          {readAgain && (
+            <p className={`${HINT} mb-0 mt-2`}>
+              Customs is shown as last read from the shipments, up to 10 minutes ago. The gate-out reads it again: the container leaves if the houses are cleared by now and nothing else is missing.
+            </p>
+          )}
           {manager && overridable && (
             <label className="mt-2 flex flex-col gap-1">
-              <span className={LABEL_TEXT}>{close ? "Why it is closed anyway (required)" : "Why it leaves anyway (required)"}</span>
+              <span className={LABEL_TEXT}>{close ? "Why it is closed anyway (required)" : `Why it leaves anyway (required${readAgain ? " to let it go as it is" : ""})`}</span>
               <Input.TextArea aria-label={close ? "Why the container is closed anyway" : "Why the container leaves anyway"} autoSize={{ minRows: 2, maxRows: 4 }} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
             </label>
           )}

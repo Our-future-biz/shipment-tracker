@@ -172,6 +172,15 @@ export interface InvoicingData {
   generatedInvoices: GeneratedInvoiceItem[];
   /** Null when the costs were copied from no sales quote, or it could not be read. */
   costsQuote: CostsQuoteItem | null;
+  /** The master jobs its shares come from (sourceMasterJobRef), also one it is no longer on; left out when they could not be read. */
+  shareMasterJobs?: ShareMasterJob[];
+}
+
+/** A master job a shipment carries a share of. */
+export interface ShareMasterJob {
+  id: string;
+  /** "" when the master job is deleted */
+  mczNumber: string;
 }
 
 /** A generated invoice lists the cost lines ("breakdown") or only the total ("total"). */
@@ -930,6 +939,8 @@ export interface MasterJobHouseItem {
   jobNumber: string;
   /** W/M: the greater of tons and cbm (cargo dimensions, else the typed totals) */
   freightTon: number;
+  /** Cancelled Shipment: it is listed, but gets no part of the costs */
+  cancelled?: boolean;
 }
 
 /**
@@ -952,7 +963,29 @@ export interface MasterJobLineAmount {
   lineId: string;
   amount: string;
   currency: string;
+  /** In `over`: the line was taken out of the split, and this is all the billed shipments still carry of it */
+  outOfSplit?: boolean;
 }
+
+/** A shipment that gets no part of a line because its cost is on it already: from its quote, or kept by Trucking. */
+export interface MasterJobShareElsewhere {
+  lineId: string;
+  shipmentId: string;
+  by: "quote" | "trucking";
+}
+
+/** A shipment no longer on the master job, and not billed, that still carries a share: taking it off failed. */
+export interface MasterJobLeftCarrying {
+  shipmentId: string;
+  /** "" when the job could not be read */
+  jobNumber: string;
+}
+
+/**
+ * Whether a master job's costs are on its shipments: "none" - nothing to split; "not_processed" - no shipment carries
+ * them yet; "out_of_date" - changed since the split was processed; "processed" - the shipments carry the split.
+ */
+export type MasterJobSplitStanding = "none" | "not_processed" | "out_of_date" | "processed";
 
 /** Real − estimated buying cost: above 0 the cost came out higher than estimated (Profit Burning). */
 export interface MasterJobVsEstimateItem {
@@ -982,6 +1015,10 @@ export interface MasterJobSplitState {
   over: MasterJobLineAmount[];
   /** Billed shipments no longer on the master job and the part of its lines they keep: it is off what the others share */
   stillCarried: MasterJobStillCarried[];
+  /** Shipments of the lines' splits that get no part, or no estimate, as their cost comes from elsewhere: the parts then don't add up to the line */
+  elsewhere: MasterJobShareElsewhere[];
+  /** Shipments that left, not billed, whose share could not be taken off then: processing the split takes it off */
+  leftCarrying: MasterJobLeftCarrying[];
 }
 
 /** What a billed shipment that left the master job still carries of its lines. */
@@ -1023,9 +1060,38 @@ export interface MasterJobCostInput {
   sortOrder?: number;
 }
 
+export interface MasterJobCostAdd extends MasterJobCostInput {
+  /** The shipments to leave out of the line's split (a copy keeps those of its line) */
+  excludedShipmentIds?: string[];
+  /** Adds the line right below this one, the lines under it moving down; `sortOrder` is then not used */
+  afterCostId?: string;
+}
+
+/** What the screen showed of a line ("" for none): only what a save names is compared. */
+export interface MasterJobCostWas {
+  category?: string;
+  description?: string;
+  vendor?: string;
+  estQty?: string;
+  estAmount?: string;
+  estCurrency?: string;
+  realQty?: string;
+  realAmount?: string;
+  realCurrency?: string;
+  invoiceNumber?: string;
+  splitMethod?: MasterJobSplitMethod;
+  inSplit?: boolean;
+  excludedShipmentIds?: string[];
+}
+
 export interface MasterJobCostUpdate extends MasterJobCostInput {
   /** The shipments to leave out of this line's split, all of them: at least one shipment stays in */
   excludedShipmentIds?: string[];
+  /**
+   * What the screen showed of the line before this change: somebody else having changed one of these since, the save is
+   * refused (code aborted) and nothing is written. Left out: not checked. Not stored.
+   */
+  was?: MasterJobCostWas;
 }
 
 /**
@@ -1408,6 +1474,8 @@ export interface PayableInvoiceItem {
   claims: PayableClaimItem[];
   /** The jobs a claim on it can be raised on: its own, for a master job's line the shipments of that master job */
   claimJobs: { shipmentId: string; jobNumber: string }[];
+  /** The numbers of shipments that left its master job but still carry a share of it (billed before they left): found by them */
+  shareJobs?: string[];
   /** Why the VAT register's checks stop its approval and its payment (Czech VAT payers only); "" when they don't */
   vatStop: string;
   /** Linked to a company that is no longer in the Customer Database */

@@ -11,6 +11,7 @@ import { assertMaxChars } from "../../../lib/textLength";
 import { toDecimal } from "../lib/amounts";
 import { BILLED_LATE_DECIDED } from "../lib/billedLock";
 import { isCreditNoteRow } from "../lib/invoiceLines";
+import { dayText } from "../lib/issueWarnings";
 import { INVOICED } from "../lib/shipmentStatus";
 import { CANCELLED_STATUS } from "../lib/supplierCosts";
 import {
@@ -113,6 +114,8 @@ interface Context {
   factsRead: boolean;
   /** The day each job was first invoiced to the customer (an invoice that stands) */
   billedOn: Map<string, string>;
+  /** The shipments that carry a share of a master job's line, by the line's id */
+  shareShipments: Map<string, string[]>;
 }
 
 type PayableClaimFact = Awaited<ReturnType<typeof shipments._internalCostClaims>>["claims"][number];
@@ -281,11 +284,11 @@ class SupplierInvoiceService {
     extra: { shipmentIds?: string[]; masterJobIds?: string[] } = {},
   ): Promise<Context> {
     const masterIds = [...new Set([...masterLines.map((l) => l.masterJobId), ...headers.flatMap((h) => refusedOwners(h, "master_job_cost")), ...(extra.masterJobIds ?? [])])];
-    const masters = await mastersOf(masterIds);
+    const [masters, shareShipments] = await Promise.all([mastersOf(masterIds), repo.shareShipmentsOf(companyId, masterLines)]);
     // A master job's invoice bills its shipments: they say whether the customer was billed, and a claim is raised on them.
     const houses = [...masters.values()].flatMap((m) => m.shipmentIds);
     const claimShipments = [...new Set([...costLines.map((l) => l.shipmentId), ...houses])];
-    const shipmentIds = [...new Set([...claimShipments, ...headers.flatMap((h) => refusedOwners(h, "invoice_cost")), ...(extra.shipmentIds ?? [])])];
+    const shipmentIds = [...new Set([...claimShipments, ...headers.flatMap((h) => refusedOwners(h, "invoice_cost")), ...[...shareShipments.values()].flat(), ...(extra.shipmentIds ?? [])])];
     const supplierIds = [...new Set(headers.map(supplierIdOf).filter((id): id is string => !!id))];
     const [jobs, factsAnswer, claimsAnswer, billedOn, sameNumber, earlierNumbers] = await Promise.all([
       jobsOf(shipmentIds),
@@ -307,7 +310,7 @@ class SupplierInvoiceService {
       repo.withNumbers(companyId, headers.filter((h) => h.status !== "refused").map((h) => h.numberKey)),
       repo.earlierNumbers(companyId, headers.map((h) => h.id)),
     ]);
-    return { jobs, masters, facts: factsAnswer.facts, factsRead: factsAnswer.read, claims: claimsAnswer.claims, claimsRead: claimsAnswer.read, billedOn, sameNumber, earlierNumbers };
+    return { jobs, masters, facts: factsAnswer.facts, factsRead: factsAnswer.read, claims: claimsAnswer.claims, claimsRead: claimsAnswer.read, billedOn, sameNumber, earlierNumbers, shareShipments };
   }
 
   /** The rows of these invoices as Accounts Payable shows them. */
@@ -400,6 +403,10 @@ class SupplierInvoiceService {
         ],
         claims: claims.map((c) => claimItem(c, h.id)),
         claimJobs: shipmentIds.flatMap((id) => ctx.jobs.get(id) ?? []).map((j) => ({ shipmentId: j.id, jobNumber: j.jobNumber })),
+        shareJobs: [...new Set(masters.flatMap((l) => ctx.shareShipments.get(l.id) ?? []))]
+          .filter((id) => !shipmentIds.includes(id))
+          .flatMap((id) => ctx.jobs.get(id)?.jobNumber ?? [])
+          .sort(),
         vatStop: vatStopOf(facts),
         supplierGone: !!supplierId && ctx.factsRead && !facts,
         claimed: holdsPayment(claims),
@@ -711,7 +718,7 @@ class SupplierInvoiceService {
     const h = await this.header(actor, id);
     this.assertVersion(h, version);
     if (h.status === "refused") throw APIError.failedPrecondition("This invoice is refused already");
-    if (h.paidOn) throw APIError.failedPrecondition(`This invoice is marked paid (${h.paidOn}): take the payment back first`);
+    if (h.paidOn) throw APIError.failedPrecondition(`This invoice is marked paid (${dayText(h.paidOn)}): take the payment back first`);
     const by = await userEmailOf(actor.userID);
     const row = await repo.decide(
       actor.companyID,
@@ -736,7 +743,7 @@ class SupplierInvoiceService {
     const h = await this.header(actor, id);
     this.assertVersion(h, version);
     if (h.status !== "approved") throw APIError.failedPrecondition("This invoice is not approved");
-    if (h.paidOn) throw APIError.failedPrecondition(`This invoice is marked paid (${h.paidOn}): take the payment back first`);
+    if (h.paidOn) throw APIError.failedPrecondition(`This invoice is marked paid (${dayText(h.paidOn)}): take the payment back first`);
     const by = await userEmailOf(actor.userID);
     const row = await repo.decide(
       actor.companyID,
@@ -875,7 +882,7 @@ class SupplierInvoiceService {
     const h = await this.header(actor, id);
     this.assertVersion(h, version);
     if (h.status === "refused") throw APIError.failedPrecondition("This invoice was refused: it stays as it was");
-    if (h.paidOn) throw APIError.failedPrecondition(`This invoice is marked paid (${h.paidOn}): it stays as it was paid`);
+    if (h.paidOn) throw APIError.failedPrecondition(`This invoice is marked paid (${dayText(h.paidOn)}): it stays as it was paid`);
     if (h.status === "approved" && !this.canDecide(actor)) throw APIError.permissionDenied("This invoice is approved: only a manager changes it now");
     const day = (v: string | undefined, label: string) => {
       if (v === undefined) return undefined;
@@ -927,7 +934,7 @@ class SupplierInvoiceService {
     // noted meanwhile is seen.
     const refusal = (h: SupplierInvoiceRecord) =>
       h.paidOn
-        ? APIError.failedPrecondition(`This invoice is marked paid (${h.paidOn}): it stays as it was paid`)
+        ? APIError.failedPrecondition(`This invoice is marked paid (${dayText(h.paidOn)}): it stays as it was paid`)
         : h.status === "refused"
           ? APIError.failedPrecondition("This invoice was refused: the corrected invoice is booked as a new one")
           : null;
@@ -1066,7 +1073,7 @@ class SupplierInvoiceService {
     }
     if (!h || h.status === "refused") return;
     if (h.paidOn) {
-      throw APIError.failedPrecondition(`Supplier invoice ${h.invoiceNumber} is marked paid (${h.paidOn}): its lines stay as paid. Take the payment back on Finance → Accounts Payable first`);
+      throw APIError.failedPrecondition(`Supplier invoice ${h.invoiceNumber} is marked paid (${dayText(h.paidOn)}): its lines stay as paid. Take the payment back on Finance → Accounts Payable first`);
     }
     if (h.status !== "approved" || !changed.length) return;
     if (opts.keepDecided) throw APIError.failedPrecondition(BILLED_LATE_DECIDED);
@@ -1094,8 +1101,12 @@ class SupplierInvoiceService {
     const [was, will] = [supplierOf(line), supplierOf(next)];
     const sameSupplier = supplierKeyOf(was) === supplierKeyOf(will) && (!supplierKeyOf(will).startsWith("n:") || !otherLegalForm(was.vendor, will.vendor));
     const sameNumber = invoiceNumberKey(String(line.invoiceNumber ?? "")) === numberKey;
-    // A line keeps its invoice while its number (and, on a job, its supplier) stay: nothing joins anything then.
-    if (line.supplierInvoiceId && sameNumber && (!isCost || sameSupplier)) return null;
+    // A line keeps its invoice while its number and its supplier stay: nothing joins anything then. A master job's line
+    // names its supplier by text only, so one on an invoice linked to a supplier stays whatever the text says.
+    if (line.supplierInvoiceId && sameNumber) {
+      if (sameSupplier) return null;
+      if (!isCost && !(await repo.byId(companyId, line.supplierInvoiceId))?.supplierKey.startsWith("n:")) return null;
+    }
     // A master job's line joins the linked invoice its siblings are on first, as the sync matches it.
     const masterJobId = !isCost && typeof next.masterJobId === "string" ? next.masterJobId : "";
     const idOfKind = async (kind: "invoice" | "credit_note") =>
@@ -1118,7 +1129,7 @@ class SupplierInvoiceService {
     const h = await repo.byId(actor.companyID, id);
     if (!h || h.status === "refused") return;
     if (h.paidOn) {
-      throw APIError.failedPrecondition(`Supplier invoice ${h.invoiceNumber} is marked paid already (${h.paidOn}): a line can't join it. Take the payment back on Finance → Accounts Payable first`);
+      throw APIError.failedPrecondition(`Supplier invoice ${h.invoiceNumber} is marked paid already (${dayText(h.paidOn)}): a line can't join it. Take the payment back on Finance → Accounts Payable first`);
     }
     if (h.status === "approved" && !opts.checkOnly) await this.backToBooked(actor, h, { line: (line as { id?: string }).id ?? null, changed: ["line added"] });
   }

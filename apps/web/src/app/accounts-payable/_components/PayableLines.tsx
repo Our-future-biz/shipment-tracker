@@ -9,7 +9,8 @@ import { EMPTY, LINK, REF, TD, TH } from "@/styles/ui";
 import { lineHref } from "../_lib/payables";
 
 // An invoice opened to its lines (D1): per job, the charge, the estimate, what the invoice bills and the
-// difference. Amounts are not edited here: Costs Breakdown stays the one place for that.
+// difference. Amounts are not edited here: Costs Breakdown stays the one place for that. The Description takes the
+// width the others leave, cut short with its text on hover, so the Difference stays in sight in the invoice's panel.
 
 const HEAD = `${TH} first:pl-4 last:pr-4`;
 const CELL = `${TD} first:pl-4 last:pr-4`;
@@ -30,7 +31,7 @@ export function PayableLines({ lines }: { lines: interfaces.PayableLineItem[] })
   if (!lines.length) return <div className="px-4 py-3 text-[13px] text-slate-400">No lines on the jobs.</div>;
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[720px] border-collapse text-[13px]">
+      <table className="w-full min-w-[680px] border-collapse text-[13px]">
         <thead>
           <tr>
             <th className={HEAD}>Job</th>
@@ -55,14 +56,18 @@ export function PayableLines({ lines }: { lines: interfaces.PayableLineItem[] })
                     <span className={REF}>{l.jobNumber || "—"}</span>
                   )}
                   {l.kind === "master_job" && (
-                    <Pill tone="slate" className="ml-1.5" title="A master job's line, shared out to its jobs">
-                      Master job
-                    </Pill>
+                    <div className="mt-0.5">
+                      <Pill tone="slate" title="A master job's line, shared out to its jobs">
+                        Master job
+                      </Pill>
+                    </div>
                   )}
                   {l.customer && <div className="text-[12px] text-slate-500 max-w-[200px] truncate" title={l.customer}>{l.customer}</div>}
                 </td>
-                <td className={CELL}>{l.category ? chargeLabel(l.category) : <span className={EMPTY}>—</span>}</td>
-                <td className={`${CELL} max-w-[280px]`}>
+                <td className={CELL}>
+                  <div className="min-w-[110px]">{l.category ? chargeLabel(l.category) : <span className={EMPTY}>—</span>}</div>
+                </td>
+                <td className={`${CELL} w-full max-w-0`}>
                   <span className="block truncate" title={l.description}>
                     {l.description || <span className={EMPTY}>—</span>}
                   </span>

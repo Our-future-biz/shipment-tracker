@@ -23,4 +23,9 @@ describe("where the shipments stand against the split", () => {
     expect(words.map((w) => w.what)).toEqual(["Ocean freight: 1,000.00 CZK is on no shipment.", "A deleted cost: the billed shipments carry 16.67 EUR more than it now costs."]);
     expect(unevenSplit({}, String)).toEqual([]);
   });
+
+  it("says what the billed shipments still carry of a cost taken out of the split (fault 137)", () => {
+    const [words] = unevenSplit({ over: [amount({ amount: "2000.00", outOfSplit: true })] }, () => "Origin CFS handling");
+    expect(words!.what).toBe("Origin CFS handling: taken out of the split, but the billed shipments still carry 2,000.00 CZK of it.");
+  });
 });

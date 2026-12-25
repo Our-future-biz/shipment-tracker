@@ -58,8 +58,11 @@ import { useShipmentCreditRequests } from "@/hooks/useCreditOptions";
 import { useShipmentChangeRequests } from "@/hooks/useInvoiceChangeAsk";
 import { InvoiceChangeModal } from "./InvoiceChangeModal";
 import { InvoiceCustomerSelect } from "./InvoiceCustomerSelect";
+import { isOpenInvoice } from "../_lib/openInvoices";
 import { useShipmentReceivables, type ReceivableItem } from "@/hooks/useReceivables";
 import { useCreditWarningView } from "@/components/finance/CreditWarning";
+import { useMasterJobSplitStanding } from "@/hooks/useMasterJobSplitStanding";
+import { splitStandingWarning } from "@/lib/masterJobSplit";
 import { blockingChangeOn, waitingOn } from "../_lib/waitingRequest";
 import { arInvoiceHref, statusLabel as receivableStatusLabel, statusTitle as receivableStatusTitle, statusTone as receivableStatusTone } from "@/lib/accountsReceivable";
 
@@ -379,6 +382,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   const p = preview;
   // The invoiced customer's credit, read as the credit warning on a new quote or shipment reads it.
   const creditWarning = useCreditWarningView(p?.customerId ?? null);
+  const split = useMasterJobSplitStanding(shipment.masterJobId);
   const nextDuzp = duzp ?? p?.duzp;
   useEffect(() => {
     if (nextDuzp) onDuzpChange?.(nextDuzp);
@@ -408,6 +412,12 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   // (Council Outlay 10, D21; user council B6): a warning only, never a stop.
   warnings.push(...creditWarning.lines);
   if (creditWarning.isError) warnings.push("The customer's credit could not be checked: look at their limit and overdue invoices before issuing.");
+  // Its master job's costs not split to it yet, or changed since: a job billed already keeps the share it has either way.
+  if (docsLoaded && !docs.some(isOpenInvoice)) {
+    const splitWarning = splitStandingWarning(shipment.masterJobMczNumber, split.standing);
+    if (split.isError) warnings.push("Whether the master job's costs are split to this job could not be checked.");
+    else if (splitWarning) warnings.push(`${splitWarning}.`);
+  }
   const problems = p?.problems ?? [];
   // The invoice the dialog asks about: of a request without an answer, the one that was sent.
   const asked = unanswered?.preview ?? p;

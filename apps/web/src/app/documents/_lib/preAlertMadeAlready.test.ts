@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { APIError, ErrCode } from "@/lib/api";
 import {
+  bolKey,
+  masterBolAlsoOn,
+  notLinkedReason,
   changedMblLabels,
   houseRefusedAsMade,
   housesMadeAlready,
@@ -13,6 +16,33 @@ import {
   masterJobGone,
   otherHousesMbls,
 } from "./preAlertMadeAlready";
+
+// Decision 2 (MJ30 #192), and the server's key (MJ30-3292).
+describe("a Master B/L another master job has", () => {
+  it("reads that master job from the refusal, nothing from any other failure", () => {
+    const refused = (code: ErrCode, details?: unknown) => new APIError(400, { code, message: "no", details });
+    const details = { duplicateMasterBol: { id: "m2", mczNumber: "MCZ00000002" } };
+    expect(masterBolAlsoOn(refused(ErrCode.FailedPrecondition, details))).toBe("MCZ00000002");
+    expect(masterBolAlsoOn(refused(ErrCode.FailedPrecondition))).toBeNull();
+    expect(masterBolAlsoOn(refused(ErrCode.Aborted, details))).toBeNull();
+    expect(masterBolAlsoOn(new Error("offline"))).toBeNull();
+  });
+
+  it("is compared with its accents, spelling aside", () => {
+    expect(bolKey("test-č 1")).toBe("TESTČ1");
+    expect(bolKey("TESTČ1")).not.toBe(bolKey("TEST1"));
+  });
+});
+
+describe("a shipment the server refuses to link", () => {
+  it("says why, and a deleted shipment is not taken for a deleted master job", () => {
+    const refused = new APIError(404, { code: ErrCode.NotFound, message: "CZ1 was deleted, so nothing was linked to MCZ00000002", details: { notLinked: { reason: "deleted", shipments: [] } } });
+    expect(notLinkedReason(refused)).toBe("deleted");
+    expect(masterJobGone(refused)).toBe(false);
+    expect(notLinkedReason(new APIError(404, { code: ErrCode.NotFound, message: "Master job not found" }))).toBeNull();
+    expect(notLinkedReason(new Error("offline"))).toBeNull();
+  });
+});
 
 // X6: read again, the pre-alert's houses showed as new and HBLTEST-A1 was created twice.
 describe("a pre-alert read again", () => {

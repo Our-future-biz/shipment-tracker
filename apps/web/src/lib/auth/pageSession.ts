@@ -34,10 +34,10 @@ let endedUser: string | null = null;
 // (the server refused its token), so the login page says so. A sign-out, or a session again, takes it away.
 const ENDED_KEY = "session_ended";
 
-/** Notes that the server ended this page's session; called after dropSessionToken. */
-export function noteSessionEnded(): void {
+/** Notes that the server ended this page's session; called after dropSessionToken. `unsaved`: something typed went with it. */
+export function noteSessionEnded(unsaved = false): void {
   try {
-    sessionStorage.setItem(ENDED_KEY, "1");
+    sessionStorage.setItem(ENDED_KEY, unsaved ? "unsaved" : "1");
   } catch {
     // Storage refused: the login page opens without the reason.
   }
@@ -47,6 +47,15 @@ export function noteSessionEnded(): void {
 export function sessionEndedNoted(): boolean {
   try {
     return sessionStorage.getItem(ENDED_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether something typed was not saved when the session ended by itself. */
+export function unsavedWhenEnded(): boolean {
+  try {
+    return sessionStorage.getItem(ENDED_KEY) === "unsaved";
   } catch {
     return false;
   }
@@ -218,4 +227,21 @@ export function onPageSessionChange(listener: () => void): () => void {
 /** Tells the listeners the page's session changed (a request found it so, and was not sent). */
 export function reportPageSessionChange(): void {
   changeListeners.forEach((listener) => listener());
+}
+
+// Whoever keeps a page with unsaved changes open once its session ended (components/SessionChangedNotice).
+const endListeners = new Set<() => void>();
+
+/** Calls `listener` when the session ended on a page that stays for its unsaved changes; returns the unsubscribe. */
+export function onPageSessionEnd(listener: () => void): () => void {
+  endListeners.add(listener);
+  return () => {
+    endListeners.delete(listener);
+  };
+}
+
+/** Tells the listeners the session ended and the page stays; false when nobody is there to say so. */
+export function reportPageSessionEnd(): boolean {
+  endListeners.forEach((listener) => listener());
+  return endListeners.size > 0;
 }

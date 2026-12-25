@@ -5,7 +5,8 @@ const documentRequests = vi.hoisted(() => ({ waitingByShipmentIds: vi.fn() }));
 const officeRequests = vi.hoisted(() => ({ waitingByShipmentIds: vi.fn() }));
 const forms = vi.hoisted(() => ({ liveByShipmentIds: vi.fn() }));
 const audit = vi.hoisted(() => ({ latestByShipmentIds: vi.fn() }));
-const masterJobs = vi.hoisted(() => ({ cockpitFacts: vi.fn(), shipmentCounts: vi.fn() }));
+const masterJobs = vi.hoisted(() => ({ cockpitFacts: vi.fn() }));
+const houseKinds = vi.hoisted(() => ({ ofMasterJobs: vi.fn() }));
 const containers = vi.hoisted(() => ({ listByShipmentIds: vi.fn() }));
 const cargoItems = vi.hoisted(() => ({ listByShipmentIds: vi.fn() }));
 const dimensions = vi.hoisted(() => ({ listByShipmentIds: vi.fn() }));
@@ -19,6 +20,7 @@ vi.mock("../../repositories/customsOfficeRequest.repository", () => ({ customsOf
 vi.mock("../../repositories/shipmentImportInstruction.repository", () => ({ shipmentImportInstructionRepository: forms }));
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: audit }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: masterJobs }));
+vi.mock("../../repositories/masterJobHouseKinds.repository", () => ({ masterJobHouseKindsRepository: houseKinds }));
 vi.mock("encore.dev/log", () => ({ default: log }));
 // lib/remeasureNotice reads lib/personPick, which names encore.dev/api: the real one loads the Encore runtime.
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
@@ -105,7 +107,7 @@ beforeEach(() => {
   forms.liveByShipmentIds.mockResolvedValue([]);
   audit.latestByShipmentIds.mockResolvedValue([]);
   masterJobs.cockpitFacts.mockResolvedValue([]);
-  masterJobs.shipmentCounts.mockResolvedValue(new Map());
+  houseKinds.ofMasterJobs.mockResolvedValue(new Map());
   containers.listByShipmentIds.mockResolvedValue([]);
   cargoItems.listByShipmentIds.mockResolvedValue([]);
   dimensions.listByShipmentIds.mockResolvedValue([]);
@@ -394,11 +396,11 @@ describe("the reads of the cockpit's step 2 signals", () => {
       // Leaves soon too, but has a shipment - one that is not among the jobs read (invoiced, or beyond the cap).
       master("m4", { mczNumber: "MCZCONSOL00000040", estimatedDeparture: "2026-11-21" }),
     ]);
-    masterJobs.shipmentCounts.mockResolvedValue(new Map([["m4", 2]]));
+    houseKinds.ofMasterJobs.mockResolvedValue(new Map([["m4", [{ loadType: "", freightMode: "Sea Freight", status: "Billed [IMP]" }]]]));
 
     const out = await extraSignals(jobs, CTX);
-    // Only the master jobs that are no house's of the jobs read are counted.
-    expect(masterJobs.shipmentCounts).toHaveBeenCalledExactlyOnceWith(["m3", "m2", "m4"], COMPANY);
+    // Only the master jobs that are no house's of the jobs read are asked for their shipments.
+    expect(houseKinds.ofMasterJobs).toHaveBeenCalledExactlyOnceWith(["m3", "m2", "m4"], COMPANY);
     expect(texts(out.byJob.get("a"))).toEqual(["Master Job MCZCONSOL00000012: Closing on Fri 20.11. · SI not confirmed, cargo not received"]);
     expect(out.byJob.has("b")).toBe(false);
     expect(out.byJob.has("c")).toBe(false);
@@ -541,7 +543,7 @@ describe("a part that cannot be read", () => {
   });
 
   it("names the Master Jobs too when only their shipments could not be counted", async () => {
-    masterJobs.shipmentCounts.mockRejectedValue(new Error("no count"));
+    houseKinds.ofMasterJobs.mockRejectedValue(new Error("no answer"));
     const out = await extraSignals(JOBS, CTX);
     expect(out.notKnown).toEqual(["Master Jobs"]);
     expect(out.masterJobRows).toEqual([]);

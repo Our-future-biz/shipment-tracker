@@ -21,6 +21,7 @@ import {
   containerKind,
   containerStampBlocked,
   containerStampWrites,
+  countedHouses,
   liveSailingFacts,
   overFill,
 } from "@/app/warehouse/_lib/containerPlan";
@@ -35,7 +36,7 @@ import { StuffingPlan } from "./StuffingPlan";
 import { StrippingTally } from "./StrippingTally";
 import { BackLink } from "@/components/BackLink";
 import { CustomsStepCard, GateOutIssues, MasterJobLine, SealPlateModal, VgmCard } from "./ContainerSeam";
-import { sealNoticeWords, sealShown } from "@/app/warehouse/_lib/containerSeam";
+import { eventShown, sealNoticeWords, sealShown } from "@/app/warehouse/_lib/containerSeam";
 
 // One container and its houses — the container page. Its stamps in strict order (import:
 // gate-in → start stripping → gate-out; export: gate-in → close with the seal → gate-out), the
@@ -132,6 +133,7 @@ export function ContainerDetail({ id }: { id: string }) {
               <div className={`flex flex-wrap items-baseline gap-x-4 gap-y-0.5 ${HINT} mt-1`}>
                 <span>
                   Type <span className="font-semibold text-slate-900">{c.equipment || "—"}</span>
+                  {c.fromMasterJob?.line?.otherType && <span className="ml-1 text-amber-700">(master job says {c.fromMasterJob.line.otherType})</span>}
                 </span>
                 {/* An import box's seal is the one on the papers (Test Council S5-03): named so, never taken for the door's -
                     and not named at all before the customs step, whose door seal is read blind. */}
@@ -163,10 +165,11 @@ export function ContainerDetail({ id }: { id: string }) {
                     {live.changed.vessel && <span className="ml-1 text-amber-700">(made with {[c.vessel, c.voyage].filter(Boolean).join(" / ") || "none"})</span>}
                   </span>
                 )}
-                {(live.bookingNumber || c.mblNumber) && (
+                {(live.bookingNumber || live.mblNumber || live.changed.booking || live.changed.mbl) && (
                   <span>
-                    Booking / MBL <span className={`${REF} font-semibold text-slate-900`}>{[live.bookingNumber, c.mblNumber].filter(Boolean).join(" / ")}</span>
+                    Booking / MBL <span className={`${REF} font-semibold text-slate-900`}>{[live.bookingNumber, live.mblNumber].filter(Boolean).join(" / ") || "—"}</span>
                     {live.changed.booking && <span className="ml-1 text-amber-700">(booking was {c.bookingNumber || "none"})</span>}
+                    {live.changed.mbl && <span className="ml-1 text-amber-700">(MBL was {c.mblNumber || "none"})</span>}
                   </span>
                 )}
                 {c.plate && (
@@ -246,11 +249,11 @@ export function ContainerDetail({ id }: { id: string }) {
         {/* Import: the customs step before stripping (C7). Export: the VGM from the houses (C13 / W7) and what the box may not leave without (C5). */}
         {kind === "import" && <CustomsStepCard c={c} api={api} manager={manager} />}
         {/* A house rolled or taken off in Co-Loading after it was planned or stuffed here (Test Council S5-05). */}
-        {kind === "export" && !c.gateOutAt && (c.sailingIssues ?? []).length > 0 && (
+        {!c.gateOutAt && (c.sailingIssues ?? []).length > 0 && (
           <Alert
             type="warning"
             showIcon
-            message={`${c.sailingIssues!.length === 1 ? "A house is" : `${c.sailingIssues!.length} houses are`} no longer on this box's sailing`}
+            message={`Check the houses against this container's ${kind === "import" ? "master job" : c.fromMasterJob ? "sailing and master job" : "sailing"}`}
             description={
               <>
                 <ul className="m-0 pl-4">
@@ -258,7 +261,11 @@ export function ContainerDetail({ id }: { id: string }) {
                     <li key={issue}>{issue}</li>
                   ))}
                 </ul>
-                <p className="m-0 mt-1">Take a planned house off the plan. A stuffed one holds the close and the gate-out: take it out of the box, or a manager says why it goes anyway.</p>
+                <p className="m-0 mt-1">
+                  {kind === "import"
+                    ? "Taken off the master job, or its line changed, since they were added here. Take a house that is not in the box out of the container; one that is belongs on the master job's line."
+                    : "Take a planned house off the plan. A stuffed one holds the close and the gate-out: take it out of the box, or a manager says why it goes anyway."}
+                </p>
               </>
             }
           />
@@ -315,8 +322,14 @@ export function ContainerDetail({ id }: { id: string }) {
           saving={isSaving}
           onClose={() => setForm(null)}
           onSubmit={async (input) => {
-            const res = (await updateRecord(c.id, input)) as { container?: WarehouseContainer } | undefined;
+            const res = (await updateRecord(c.id, input).catch(async (e: unknown) => {
+              // Closed or changed by a colleague since the form was opened: read again, so the form asks the reason it needs now.
+              await api.reload();
+              throw e;
+            })) as { container?: WarehouseContainer; notice?: string } | undefined;
             if (res?.container) api.onContainer(res.container);
+            // A closed box's new seal is sent to its Master Job by the save: the server says why it could not be, and what to do.
+            if (res?.notice) toast.warning(sealNoticeWords(res.notice, false));
           }}
         />
       )}
@@ -377,10 +390,11 @@ function StampTag({ label, at, by, onVoid, voidReason }: { label: string; at: st
 function Totals({ c }: { c: WarehouseContainer }) {
   const t = c.totals;
   const over = overFill(t, t, c.equipment);
+  const counted = countedHouses(c.positions).length;
   const tile =(label: string, value: string, sub?: string) => <KpiTile label={label} value={value} hint={sub} />;
   return (
     <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-      {tile("Houses", String(c.positions.length))}
+      {tile("Houses", String(counted), counted < c.positions.length ? `without ${c.positions.length - counted} cancelled` : undefined)}
       {tile(TERMS.pieces, nf(t.pieces))}
       {tile(TERMS.weightKg, nf(t.kg), t.capacityKg ? `of ${nf(t.capacityKg)} kg` : undefined)}
       {/* The volume a box is planned to, as the Co-Loading box meter plans it: a share of the inside volume. */}
@@ -396,7 +410,8 @@ function Totals({ c }: { c: WarehouseContainer }) {
 }
 
 function ContainerHistory({ c }: { c: WarehouseContainer }) {
-  const events = [...c.events].reverse();
+  // The papers seal is not named here either before the customs step (S5-03).
+  const events = [...c.events].reverse().map((e) => eventShown(e, sealShown(c) === null));
   return (
     <Card title="History" extra={`${c.events.length} event${c.events.length === 1 ? "" : "s"}`}>
       {events.length === 0 ? (

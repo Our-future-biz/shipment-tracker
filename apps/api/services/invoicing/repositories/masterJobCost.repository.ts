@@ -153,6 +153,30 @@ class MasterJobCostRepository {
       .groupBy(t.vendor);
   }
 
+  /**
+   * Adds a line below `afterId`, the lines under it moving down one - all or nothing, so a copy never lands without
+   * them (fault 121). Null, with nothing written, when that line was deleted meanwhile.
+   */
+  async createAfter(companyId: string, masterJobId: string, values: Partial<NewMasterJobCostRecord>, afterId: string): Promise<MasterJobCostRecord | null> {
+    return db.transaction(async (tx) => {
+      await tx.execute(lockMasterJobCosts(masterJobId));
+      const lines = await tx
+        .select({ id: t.id, sortOrder: t.sortOrder })
+        .from(t)
+        .where(and(eq(t.companyId, companyId), eq(t.masterJobId, masterJobId), isNull(t.deletedAt)))
+        .orderBy(asc(t.sortOrder), asc(t.createdAt));
+      const found = lines.findIndex((l) => l.id === afterId);
+      if (found < 0) return null;
+      const place = found + 1;
+      for (const [i, l] of lines.entries()) {
+        const sortOrder = i < place ? i : i + 1;
+        if (l.sortOrder !== sortOrder) await tx.update(t).set({ sortOrder }).where(lineOf(l.id, companyId, masterJobId));
+      }
+      const [row] = await tx.insert(t).values({ ...values, sortOrder: place, companyId, masterJobId }).returning();
+      return row!;
+    });
+  }
+
   async create(companyId: string, masterJobId: string, values: Partial<NewMasterJobCostRecord>): Promise<MasterJobCostRecord> {
     const [{ next }] = await db
       .select({ next: sql<number>`coalesce(max(${t.sortOrder}), -1)::int + 1` })
@@ -170,8 +194,13 @@ class MasterJobCostRepository {
     return row ?? null;
   }
 
-  async update(id: string, companyId: string, masterJobId: string, values: Partial<NewMasterJobCostRecord>): Promise<MasterJobCostRecord | null> {
-    const [row] = await db.update(t).set({ ...values, updatedAt: new Date() }).where(lineOf(id, companyId, masterJobId)).returning();
+  /** `asRead`: the columns the write was judged on - a line whose one of them changed since is not written (null). */
+  async update(id: string, companyId: string, masterJobId: string, values: Partial<NewMasterJobCostRecord>, asRead: Partial<MasterJobCostRecord> = {}): Promise<MasterJobCostRecord | null> {
+    const unchanged = (Object.keys(asRead) as (keyof MasterJobCostRecord)[]).map((k) => {
+      const value = asRead[k];
+      return value == null ? isNull(t[k]) : eq(t[k], value);
+    });
+    const [row] = await db.update(t).set({ ...values, updatedAt: new Date() }).where(and(lineOf(id, companyId, masterJobId), ...unchanged)).returning();
     return row ?? null;
   }
 
@@ -201,13 +230,13 @@ class MasterJobCostRepository {
    * How many share rows the shipments carry, and whether they, and the selling rows the shares call for,
    * are exactly these on every shipment the split writes to. A billed shipment is left as it is: those
    * that differ from the split are named instead (billedKept). `rows`: what the split writes, and for each billed
-   * shipment what it would be given were it not billed.
+   * shipment what it would be given were it not billed. `carrying`: the shipments not billed that carry a share.
    */
   async splitState(
     companyId: string,
     masterJobId: string,
     rows: SplitRowValues[],
-  ): Promise<{ written: number; inSync: boolean; sellingOnInvoices: number; billedKept: string[] }> {
+  ): Promise<{ written: number; inSync: boolean; sellingOnInvoices: number; billedKept: string[]; carrying: string[] }> {
     const written = await db.select().from(invoiceCostTable).where(liveSplitRows(companyId, masterJobId));
     const wanted = soldAtCostRows(rows);
     const current = await currentSoldAtCost(db, companyId, masterJobId);
@@ -221,7 +250,22 @@ class MasterJobCostRepository {
       inSync: splitRowsInSync(notBilled(written, billed), notBilled(rows, billed)) && soldAtCostInSync(plan),
       sellingOnInvoices: plan.onInvoices,
       billedKept: billedOutOfSync(billed, written, rows, { current, wanted, invoiced, noRowFor }),
+      carrying: [...new Set(notBilled(written, billed).map((r) => r.shipmentId))],
     };
+  }
+
+  /** The master jobs a shipment carries a share of, buying or selling: the one it is on and any it left. */
+  async masterJobsCarriedBy(companyId: string, shipmentId: string): Promise<string[]> {
+    const refs: { ref: string | null }[] = [];
+    for (const c of [invoiceCostTable, invoiceSellingCostTable]) {
+      refs.push(
+        ...(await db
+          .selectDistinct({ ref: c.sourceMasterJobRef })
+          .from(c)
+          .where(and(eq(c.companyId, companyId), eq(c.shipmentId, shipmentId), isNotNull(c.sourceMasterJobRef), isNull(c.deletedAt)))),
+      );
+    }
+    return [...new Set(refs.map(({ ref }) => ref!.split(":")[1]!))].sort();
   }
 
   /**

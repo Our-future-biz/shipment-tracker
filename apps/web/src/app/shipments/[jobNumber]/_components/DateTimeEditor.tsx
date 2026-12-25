@@ -6,7 +6,7 @@ import { CheckOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { KeepTyped } from "@/components/KeepTyped";
 import { joinDateTime, splitDateTime } from "@/lib/columnConfig";
-import { DATE_INPUT_FORMATS, leavesEditor, resolveDateTime, typedDateNotSaved, yearOutOfReach } from "./typedDate";
+import { DATE_INPUT_FORMATS, TIME_NEEDS_DATE, leavesEditor, resolveDateTime, typedDateNotSaved, yearOutOfReach } from "./typedDate";
 
 const DATE_LABEL = "Date";
 const TIME_LABEL = "Time (optional)";
@@ -103,6 +103,8 @@ export function DateTimeEditor({ value, onCommit, onCancel, className, label = D
     <Tooltip open={!!error} title={error ? <span role="alert">{error.text}</span> : null} placement="topLeft">
       <div
         ref={wrapperRef}
+        role="group"
+        aria-label={label}
         // The boxes keep the width their text needs; in a narrow card the time goes under the date (O5).
         className={`flex flex-wrap items-center gap-1 ${className ?? ""}`}
         // Only real typing fires input events; a panel's hover preview doesn't.
@@ -115,8 +117,11 @@ export function DateTimeEditor({ value, onCommit, onCancel, className, label = D
           }
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") cancel();
-          else if (e.key === "Enter") save();
+          if (e.key === "Escape") {
+            // It closes the editor, not also the window it is in (Show all).
+            e.stopPropagation();
+            cancel();
+          } else if (e.key === "Enter") save();
         }}
         // Tab out of the editor saves, as a click elsewhere does (S1-04): the focus going from the date to the time
         // or the ✓, or into a picker's panel (rendered elsewhere in the page), stays in it. After the pickers have
@@ -133,7 +138,11 @@ export function DateTimeEditor({ value, onCommit, onCancel, className, label = D
           }}
           save={() => {
             const next = entered();
-            if ("error" in next) return typedDateNotSaved(label, typedText.current[next.box === "date" ? DATE_LABEL : TIME_LABEL] ?? "", next.error);
+            if ("error" in next) {
+              const inBox = typedText.current[next.box === "date" ? DATE_LABEL : TIME_LABEL];
+              const typed = next.error === TIME_NEEDS_DATE ? (typedText.current[TIME_LABEL] ?? latest.current.time) : (inBox ?? "");
+              return typedDateNotSaved(label, typed, next.error);
+            }
             save();
           }}
         />

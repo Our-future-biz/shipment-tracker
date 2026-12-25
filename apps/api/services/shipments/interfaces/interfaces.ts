@@ -493,6 +493,8 @@ export interface MasterJobHouseItem {
   jobNumber: string;
   /** W/M: the greater of tons and cbm */
   freightTon: number;
+  /** Cancelled Shipment: it gets no share of the costs */
+  cancelled?: boolean;
 }
 
 /** A house shipment as an invoice read line by line is checked against: its B/L says which lines are its. */
@@ -557,8 +559,14 @@ export interface MasterJobShipmentItem {
   weightKg: string;
   /** Volume in m³, formatted. */
   volumeM3: string;
+  /** The weight in kg and the volume in m³ not rounded, for a total over the shipments; left out when there is none. */
+  weightKgExact?: number;
+  volumeM3Exact?: number;
   /** "Stackable / Overstowable", "Not stackable / Not overstowable" or "". */
   cargoStackability: string;
+  /** YYYY-MM-DD its original B/L, or the telex release instead of it, came in; left out while it has not. */
+  originalsReceivedDate?: string;
+  telexReleaseReceivedDate?: string;
 }
 
 /** A chat message that tags the reader and that they have not opened yet. */
@@ -886,8 +894,9 @@ export interface MasterJobDocumentsZip {
   /** Files listed but no longer in storage, left out ("<job number> - <file name>"). */
   unreadable: string[];
   /**
-   * Left out on purpose: a cancelled shipment ("CZ00000012 (cancelled)") and a commercial document
-   * customs declined ("CZ00000013 - Invoice.pdf (declined by customs)").
+   * Left out on purpose: a cancelled shipment ("CZ00000012 (cancelled)"), a commercial document
+   * customs declined ("CZ00000013 - Invoice.pdf (declined by customs)") and, of the House BLs, a
+   * Master B/L filed on a house ("CZ00000013 - MBL.pdf (Master B/L)").
    */
   leftOut: string[];
 }
@@ -1831,6 +1840,8 @@ export interface SearchMasterJobItem {
   pod: string;
   /** Its live house shipments. */
   shipmentCount: number;
+  /** How it travels - its own Freight Mode, or its houses' one: an air one's Master B/L is a MAWB. */
+  freightMode?: string;
 }
 
 export interface SearchMasterJobsResponse {
@@ -1881,6 +1892,9 @@ export interface ReadingShipmentMatch {
   houseBol: string;
   shipmentId: string;
   jobNumber: string;
+  /** The live master job it is on, or null. */
+  masterJob: { id: string; mczNumber: string; masterBolNumber: string } | null;
+  cancelled: boolean;
 }
 
 /** What a document reading made already: shipments by House B/L, the master job of the Master B/L. */
@@ -1999,6 +2013,10 @@ export interface HandledByCount {
   handledBy: number;
   /** Active jobs with this e-mail in Holiday Cover. */
   covers: number;
+  /** Master jobs with this e-mail in Handled By, but for those whose shipments are all invoiced or cancelled. */
+  masterHandledBy?: number;
+  /** The same, in Holiday Cover. */
+  masterCovers?: number;
 }
 
 // ─── end of builder M's block ───
@@ -2516,9 +2534,16 @@ export interface SailingMasterJob {
     vgmClosingTime: string;
     vessel: string;
     voyage: string;
-    /** Its containers as the Master Job shows them: number, seal, type and the shipments on each. */
-    containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[] }[];
-    /** How many shipments are in it, the sailing's own or not. */
+    /**
+     * Its containers as the Master Job shows them: number, seal, type and the shipments on each. `parts`: what this
+     * container holds of the shipments that are on more than one of them; one with no figures of its own is left out.
+     */
+    containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[]; parts?: { shipmentId: string; colli: number; weightKg: number; volumeCbm: number }[] }[];
+    /** What the sailing has otherwise and may be written onto the Master Job and its shipments: the field, in words, with what the Master Job holds ("" for nothing) and what the sailing gives. */
+    changes: { field: string; label: string; old: string; next: string }[];
+    /** What differs and is only shown: the ports, the HUB, the ATD. */
+    mismatches: { label: string; masterJob: string; sailing: string }[];
+    /** How many shipments are in it, the sailing's own or not; cancelled ones are not counted. */
     shipmentCount: number;
     /**
      * Its shipments by job number, the sailing's own or not, cancelled ones left out: the manifest
@@ -2540,8 +2565,8 @@ export interface SailingMasterJob {
      */
     vgm?: { boxes: WarehouseVgmBox[] };
   } | null;
-  /** The sailing's shipments (cancelled ones left out), by job number: "on" its Master Job, in an"other", or in "none". */
-  shipments: { shipmentId: string; jobNumber: string; customer: string; place: "on" | "other" | "none" }[];
+  /** The sailing's shipments (cancelled ones left out), by job number: "on" its Master Job, in an"other", or in "none". `shortShipped`: marked so, it is not offered for the Master Job. */
+  shipments: { shipmentId: string; jobNumber: string; customer: string; place: "on" | "other" | "none"; shortShipped?: true }[];
 }
 
 /** A shipment whose customer is told from its sailing (Council Outlay 14, C6). */
@@ -2605,6 +2630,8 @@ export interface CoLoadingSailingItem {
    */
   etaPort?: string | null;
   availableAtHub?: string | null;
+  /** In the lists: the arrival its Master Job holds - the carrier's ETA, the ATA and the hub day from them - which goes before the estimate. Left out when it holds none. */
+  masterJobArrival?: { estimatedArrival: string | null; actualArrival: string | null; availableAtHub: string | null };
   /** Where it stands, set by hand: "open", "closed" (for cargo), "departed", "arrived" or "devanned". From "closed" on, linking asks for a reason. */
   stage: "open" | "closed" | "departed" | "arrived" | "devanned";
   /**
@@ -2789,6 +2816,8 @@ export interface SailingShipmentFacts {
   mismatches: { label: string; shipment: string; sailing: string }[];
   /** Why the shipment is left alone (in a master job, cancelled, departed); null when it is not. */
   skipped: string | null;
+  /** Left alone as it takes these from its master job, and still going: what differs is shown all the same. */
+  fromMasterJob?: true;
 }
 
 /** What "Copy to linked shipments" did. */
@@ -3421,6 +3450,8 @@ export interface MasterJobBox {
   shippingLine: string;
   /** Its containers, with the houses (shipment ids) on each. */
   containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[] }[];
+  /** The shipments on it, each once: the warehouse leaves the cancelled ones out of its counts and names a missing one by its job number. */
+  houses?: { shipmentId: string; jobNumber: string; cancelled: boolean }[];
 }
 
 /** An exception recorded on a Trucking consignment of the job (Owl Council 3, S5). */

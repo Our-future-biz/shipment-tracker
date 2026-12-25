@@ -1,6 +1,17 @@
 import { sql } from "drizzle-orm";
-import { date, index, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { date, index, jsonb, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
+
+/** The absence a master job's Holiday Cover was set for, and the cover set. */
+export interface MasterJobAbsenceCover {
+  absenceId: string;
+  absentUserId: string;
+  absentEmail: string;
+  absentName: string;
+  fromDate: string;
+  toDate: string;
+  coverEmail: string;
+}
 
 // A master job is one master bill of lading (MBL) with the house shipments
 // consolidated under it. The MBL details live here once; the transport fields
@@ -71,6 +82,9 @@ export const masterJobTable = pgTable(
     // Master job only: its own people, kept by e-mail as on a shipment, and who created it.
     personInCharge: text("person_in_charge").notNull().default(""),
     holidayCover: text("holiday_cover").notNull().default(""),
+    // The Holiday Cover the app set while Handled By is away (services/absenceCover.service), until that absence is
+    // over; it stays when somebody changes the cover meanwhile, so it is not set again. Null: none was set.
+    absenceCover: jsonb("absence_cover").$type<MasterJobAbsenceCover>(),
     createdBy: text("created_by").notNull().default(""),
   },
   (table) => [

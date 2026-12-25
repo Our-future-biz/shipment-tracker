@@ -1,0 +1,1 @@
+ALTER TABLE "master_job" ADD COLUMN "absence_cover" jsonb;

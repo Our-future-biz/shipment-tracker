@@ -65,6 +65,11 @@ interface MasterJobUpdateRequest extends MasterJobFields {
   expected?: Record<string, string>;
   /** The values were read off a document: a blank one is left out, so it never clears what is stored. Not stored. */
   fromReading?: boolean;
+  /**
+   * The user was told that another live master job has this Master B/L and wants it on this one too. Without it such a
+   * save is refused, nothing saved: code failed_precondition, details { duplicateMasterBol: { id, mczNumber } }. Not stored.
+   */
+  confirmDuplicateMasterBol?: boolean;
 }
 
 interface MasterJobUpdateResponse {
@@ -75,8 +80,8 @@ interface MasterJobUpdateResponse {
 export const masterJobUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/master-jobs/:masterJobId" },
   async (req: MasterJobUpdateRequest): Promise<MasterJobUpdateResponse> => {
-    const { masterJobId, expected, fromReading, ...data } = req;
+    const { masterJobId, expected, fromReading, confirmDuplicateMasterBol, ...data } = req;
     const auth = getAuthData()!;
-    return { masterJob: await masterJobService.update(masterJobId, auth.companyID, data, auth.userID, auth, { expected, fromReading }) };
+    return { masterJob: await masterJobService.update(masterJobId, auth.companyID, data, auth.userID, auth, { expected, fromReading, confirmDuplicateMasterBol }) };
   },
 );

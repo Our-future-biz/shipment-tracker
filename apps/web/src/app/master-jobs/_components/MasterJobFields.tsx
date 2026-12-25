@@ -1,9 +1,9 @@
 "use client";
 
-import { Fragment, useContext, useState } from "react";
+import { Fragment, createContext, useContext, useRef, useState } from "react";
 import { Select, Tooltip } from "antd";
 import { SyncOutlined } from "@ant-design/icons";
-import { EditableCell, FreightModeContext } from "@/app/shipments/[jobNumber]/_components/EditableCell";
+import { EditableCell, FreightModeContext, useCellKeys } from "@/app/shipments/[jobNumber]/_components/EditableCell";
 import { CARD, CARD_BODY, COLS2, LABEL, REF_KEYS, REF_VALUE, ROW } from "@/app/shipments/[jobNumber]/_components/detailStyles";
 import { CardFieldTools, type CardField } from "@/app/shipments/[jobNumber]/_components/CardFieldTools";
 import { useCardFields } from "@/app/shipments/[jobNumber]/useCardFields";
@@ -12,6 +12,7 @@ import { FadeText } from "@/components/FadeText";
 import { CARD_BAR, CARD_ICON, CARD_TITLE, EMPTY } from "@/styles/ui";
 import { incotermLabel } from "@/lib/incoterms";
 import { incotermOptionsFor } from "@/lib/columnConfig";
+import { DEPARTMENT_FIELDS } from "@/lib/shipmentEditRule";
 
 // Rows and cards of the master-job detail. They mirror the shipment detail's
 // DetailCard / FieldRow markup, which is bound to ShipmentItem, so the master
@@ -19,7 +20,11 @@ import { incotermOptionsFor } from "@/lib/columnConfig";
 // and body (detailStyles), the app's indigo title bar (styles/ui.ts), and the
 // shipment detail's own row and label.
 
-export type MasterJobCommit = (fieldKey: string, value: string) => void;
+/** `saw`: the value the field was opened on, which the save is held to. */
+export type MasterJobCommit = (fieldKey: string, value: string, links?: unknown, saw?: string) => void;
+
+/** Why the fields copied onto the linked shipments are closed to this user, "" when they are not. */
+export const SyncedLockContext = createContext("");
 
 /** A field's conditional-format colours (the Shipments list's rules), as Shipment Details colours its rows. */
 export type StyleFor = (fieldKey: string, value?: string | null) => React.CSSProperties | undefined;
@@ -103,6 +108,9 @@ export function MasterJobFieldCard({ cardId, icon, title, columns, className, id
   );
 }
 
+/** Whether the cards show the rows the user chose: before that every row is there for a moment, a hidden one too. */
+export const useCardsSettled = (): boolean => useCardFields().settled;
+
 interface FieldRowProps {
   label: string;
   /** Shipment column key — decides text, dropdown or date, same as on a shipment. */
@@ -114,6 +122,12 @@ interface FieldRowProps {
   /** Anchor for the summary tiles that jump to this row. */
   id?: string;
   styleFor?: StyleFor;
+  /** Why this field is closed to the user. */
+  lockedReason?: string;
+  /** A dropdown that can be emptied on a master job. */
+  clearable?: boolean;
+  /** Typing in the dropdown finds its options. */
+  searchable?: boolean;
 }
 
 export function Label({ label, synced }: { label: string; synced?: boolean }) {
@@ -129,12 +143,20 @@ export function Label({ label, synced }: { label: string; synced?: boolean }) {
   );
 }
 
-export function FieldRow({ label, fieldKey, value, onCommit, synced, id, styleFor }: FieldRowProps) {
+export function FieldRow({ label, fieldKey, value, onCommit, synced, id, styleFor, lockedReason, clearable, searchable }: FieldRowProps) {
+  // The server refuses a copied field that would change a shipment the user may not change; the departments' own
+  // fields are open to everyone there too (lib/shipmentEditRule).
+  const syncedLock = useContext(SyncedLockContext);
+  const locked = lockedReason || (synced && !DEPARTMENT_FIELDS.has(fieldKey) ? syncedLock : "") || undefined;
   return (
     <div id={id} data-jump={id ? "row" : undefined} className={`${ROW} scroll-mt-24`}>
       <Label label={label} synced={synced} />
       <EditableCell
         className="flex-1 min-w-0"
+        label={label}
+        lockedReason={locked}
+        clearable={clearable}
+        searchable={searchable}
         fieldKey={fieldKey}
         value={value}
         onCommit={onCommit}
@@ -172,29 +194,52 @@ export function IncotermRow({ label, fieldKey, value, onCommit }: FieldRowProps)
   const code = value ?? "";
   const freightMode = useContext(FreightModeContext);
   const options = incotermOptionsFor(freightMode, code).map((c) => ({ value: c, label: incotermLabel(c) }));
+  const openedOn = useRef(code);
+  const startEditing = () => {
+    openedOn.current = code;
+    setEditing(true);
+  };
+  const { cellProps, leaving, focusClass } = useCellKeys({ onOpen: startEditing, label: `${label}: ${incotermLabel(code) || "empty"}`, enabled: true });
+  const stopEditing = () => {
+    leaving();
+    setEditing(false);
+  };
   return (
     <div className={ROW}>
       <span className={LABEL}>{label}</span>
       {editing ? (
-        <Select
-          size="small"
-          autoFocus
-          defaultOpen
-          allowClear
-          className="flex-1 min-w-[220px]"
-          defaultValue={code || undefined}
-          options={options}
-          onChange={(v) => {
-            setEditing(false);
-            if ((v ?? "") !== code) onCommit(fieldKey, v ?? "");
+        <div
+          className="flex-1 min-w-0"
+          // Esc closes the field, not also the window it is in (Show all).
+          onKeyDownCapture={(e) => {
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            stopEditing();
           }}
-          onBlur={() => setEditing(false)}
-        />
+        >
+          <Select
+            size="small"
+            autoFocus
+            defaultOpen
+            allowClear
+            aria-label={label}
+            className="w-full min-w-[220px]"
+            defaultValue={code || undefined}
+            options={options}
+            onChange={(v) => {
+              const saw = openedOn.current;
+              stopEditing();
+              if ((v ?? "") !== saw) onCommit(fieldKey, v ?? "", undefined, saw);
+            }}
+            onBlur={() => setEditing(false)}
+          />
+        </div>
       ) : (
         <span
-          className="flex-1 min-w-0 cursor-pointer rounded px-1 -mx-1 hover:bg-slate-100 transition-colors block text-slate-900"
+          className={`flex-1 min-w-0 cursor-pointer rounded px-1 -mx-1 hover:bg-slate-100 transition-colors block text-slate-900 ${focusClass}`}
           title="Double-click to edit"
-          onDoubleClick={() => setEditing(true)}
+          onDoubleClick={startEditing}
+          {...cellProps}
         >
           {incotermLabel(code) || <span className={EMPTY}>—</span>}
         </span>

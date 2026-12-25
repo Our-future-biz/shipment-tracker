@@ -1,8 +1,9 @@
 import Client, { APIError, ErrCode, isAPIError } from "./client";
 import { withActingCompany } from "@/lib/actingCompany";
 import { keepReturnPath } from "@/lib/auth/returnTo";
+import { dirtyScreens, somethingUnsaved } from "@/lib/confirmLeave";
 import { FileUnreadableError } from "@/lib/files";
-import { SESSION_CHANGED_MESSAGE, dropSessionToken, noteSessionEnded, pageSessionChanged, reportPageSessionChange, sessionToken, tokenUser } from "@/lib/auth/pageSession";
+import { SESSION_CHANGED_MESSAGE, dropSessionToken, noteSessionEnded, pageSessionChanged, reportPageSessionChange, reportPageSessionEnd, sessionToken, tokenUser } from "@/lib/auth/pageSession";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4001";
 
@@ -19,14 +20,18 @@ export const apiFileUrl = (contentUrl: string, download = false): string =>
 // once per token, instead of every screen failing on its own. A late 401 of a token the page has
 // left since (it took over the same user's new sign-in, lib/auth/pageSession) ends nothing: only
 // the token the page works with now can end its session - again, when that one ends too.
+// A page whose screen holds unsaved changes (useUnsavedGuard) stays open instead: a sign-in of the same
+// user in another tab is its session again, so they can still be saved (components/SessionChangedNotice).
+// A field being typed in, or the save that was refused (`write`), can't be kept so: the login page names it.
 let endedToken: string | null = null;
-function endSession(token: string): void {
+function endSession(token: string, write: boolean): void {
   if (endedToken === token || sessionToken() !== token) return;
   endedToken = token;
   dropSessionToken({ pageStays: true });
   if (window.location.pathname.startsWith("/login")) return;
-  noteSessionEnded();
   keepReturnPath(window.location.pathname + window.location.search, tokenUser(token) ?? "");
+  if (dirtyScreens.size > 0 && reportPageSessionEnd()) return;
+  noteSessionEnded(write || somethingUnsaved());
   window.location.href = "/login";
 }
 
@@ -53,7 +58,7 @@ export const authFetcher: typeof fetch = async (input, init) => {
     withActingCompany(headers);
   }
   const res = await fetch(input, { ...init, headers });
-  if (res.status === 401 && token) endSession(token);
+  if (res.status === 401 && token) endSession(token, (init?.method ?? "GET").toUpperCase() !== "GET");
   return res;
 };
 

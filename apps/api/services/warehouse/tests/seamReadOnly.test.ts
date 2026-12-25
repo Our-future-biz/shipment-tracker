@@ -137,7 +137,7 @@ describe("one warehouse container per box (database)", () => {
     const other = await records.createContainer(c, { number: "MSKU1234566", equipment: "40' HC", direction: "Loading" }, user);
     expect(other.numberCheck).toBe("check_digit");
     await expect(records.updateContainer(other.id, c, { number: "MSKU 1234565" }, user)).rejects.toMatchObject({ code: "failed_precondition" });
-    await expect(records.updateContainer(first.id, c, { number: "MSKU1234565", seal: "S1" }, user)).resolves.toMatchObject({ seal: "S1" });
+    await expect(records.updateContainer(first.id, c, { number: "MSKU1234565", seal: "S1" }, user)).resolves.toMatchObject({ container: { seal: "S1" } });
     // Two forms at once: one container.
     const race = await Promise.allSettled([1, 2].map(() => records.createContainer(c, { number: "TGHU 111 111-0", equipment: "20' DC", direction: "Unloading" }, user)));
     expect(race.filter((r) => r.status === "fulfilled")).toHaveLength(1);

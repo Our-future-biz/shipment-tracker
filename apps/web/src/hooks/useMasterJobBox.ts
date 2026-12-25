@@ -21,7 +21,7 @@ export function useMasterJobBox() {
     [queryClient],
   );
   const make = useMutation({
-    mutationFn: (req: { mczNumber: string; containerNumber: string }) => api.warehouse.warehouseContainerFromMasterJob(req),
+    mutationFn: (req: { mczNumber: string; containerNumber: string; direction?: string }) => api.warehouse.warehouseContainerFromMasterJob(req),
     onSuccess: (_res, req) =>
       Promise.all([
         // As any new container (useWarehouseContainers): the lists, the report summary, and the positions,

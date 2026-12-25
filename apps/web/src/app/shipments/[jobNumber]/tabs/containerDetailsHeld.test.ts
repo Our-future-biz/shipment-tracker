@@ -43,6 +43,11 @@ describe("containerCountText", () => {
     expect(containerCountText([{ ...empty, type: "40' HC" }], new Set())).toBe("1 container");
     expect(containerCountText([box("20", "300"), empty], new Set(["c1", "new"]))).toBe("2 containers");
   });
+
+  it("does not count the cargo alone that a shipment taken off a master job kept", () => {
+    const kept: ContainerLine = { ...empty, packages: "8", packageType: "Pallet(s)", grossWeight: "800", volume: "2" };
+    expect(containerCountText([box("20", "300"), kept], new Set(["c1", "new"]))).toBe("1 container");
+  });
 });
 
 // A seal typed and its field not left was lost on a reload and on the browser's Back, unsaid.

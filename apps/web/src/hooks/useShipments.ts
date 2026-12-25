@@ -12,6 +12,7 @@ import { CO_LOADING_KEY } from "./useCoLoadingServices";
 import { api } from "@/lib/api";
 import { saveProblem } from "@/lib/changedMeanwhile";
 import { namesCustomsOffice } from "@/lib/customsOffices";
+import { sendHeld } from "@/lib/heldSaves";
 import { dropFromPlaces } from "@/lib/listPlace";
 import { atdEditWarning } from "@/app/shipments/[jobNumber]/tabs/tracking/milestoneFollowUp";
 import { COLUMNS, COLUMN_MAP, getComputedValue, COMPUTED_COLUMNS, dateTimeUpdate, joinDateTime } from "@/lib/columnConfig";
@@ -141,9 +142,9 @@ export function changesCustomerOf(shipmentId: string, variables: unknown): boole
 export const useCustomerSaving = (shipmentId: string): boolean =>
   useIsMutating({ mutationKey: SHIPMENT_WRITE_KEY, predicate: (m) => changesCustomerOf(shipmentId, m.state.variables) }) > 0;
 
-// Writes to one shipment, chained so each starts after the previous one settled.
+// Writes to one shipment (or one master job), chained so each starts after the previous one settled.
 const writeQueues = new Map<string, Promise<unknown>>();
-function queuedWrite<T>(id: string, write: () => Promise<T>): Promise<T> {
+export function queuedWrite<T>(id: string, write: () => Promise<T>): Promise<T> {
   const run = (writeQueues.get(id) ?? Promise.resolve()).catch(() => undefined).then(write);
   writeQueues.set(id, run);
   const clear = () => {
@@ -234,8 +235,9 @@ export function invalidateAfterShipmentUpdate(queryClient: QueryClient, data: co
   if (data.salesNumber !== undefined) invalidateQuoteLists(queryClient);
   // Only an import has Import Instructions (hooks/useImportInstructions).
   if (data.tradeDirection !== undefined) queryClient.invalidateQueries({ queryKey: ["import-instructions"] });
-  // A master job shows its houses' container numbers (a Full Load its containers too).
-  if (data.containers !== undefined) queryClient.invalidateQueries({ queryKey: ["master-jobs"] });
+  // A master job shows its houses: their customer, cargo and status, and their container numbers (a Full Load its
+  // containers too). Marked stale, to be read when next shown; read again at once only for the containers.
+  queryClient.invalidateQueries({ queryKey: ["master-jobs"], refetchType: data.containers !== undefined ? "active" : "none" });
   // A Co-Loading box counts its shipments' cargo and leaves a cancelled one out.
   invalidateCoLoadingViews(queryClient, BOX_FIELDS.some((field) => data[field] !== undefined));
 }
@@ -312,7 +314,8 @@ export const useShipmentMutations = () => {
     // Writes to the same shipment go out one after another (a second save, e.g. a blur right
     // after a container number was completed, waits for the first), so the server never runs
     // two syncs of the same rows at once. Different shipments still save in parallel.
-    mutationFn: ({ id, data }: { id: string; data: controllers.ShipmentUpdateRequest }) => queuedWrite(id, () => api.shipments.shipmentUpdate(id, data)),
+    mutationFn: ({ id, data }: { id: string; data: controllers.ShipmentUpdateRequest }) =>
+      queuedWrite(id, () => sendHeld(id, data, (request) => api.shipments.shipmentUpdate(id, request), (answer) => answer.shipment)),
     // Optimistic update for snappy inline editing. The query key carries the active
     // search/status, so patch every cached shipments page rather than one fixed key - and the
     // shipment read on its own, which is what the page of a shipment outside the list shows.
@@ -367,12 +370,6 @@ export const useShipmentMutations = () => {
     },
   });
 
-  const linkMasterJobMutation = useMutation({
-    mutationFn: ({ shipmentId, mczNumber }: { shipmentId: string; mczNumber: string }) =>
-      api.shipments.shipmentLinkMasterJob(shipmentId, { mczNumber }),
-    onSuccess: () => invalidateAfterMasterJobLink(queryClient),
-  });
-
   const unlinkMasterJobMutation = useMutation({
     mutationFn: (shipmentId: string) => api.shipments.shipmentUnlinkMasterJob(shipmentId),
     onSuccess: () => invalidateAfterMasterJobLink(queryClient),
@@ -423,11 +420,9 @@ export const useShipmentMutations = () => {
     updateShipment: updateMutation.mutateAsync,
     updateField,
     deleteShipment: deleteMutation.mutateAsync,
-    linkMasterJob: linkMasterJobMutation.mutateAsync,
     unlinkMasterJob: unlinkMasterJobMutation.mutateAsync,
     isCreating: createMutation.isPending,
     isDeleting: deleteMutation.isPending,
-    isLinkingMasterJob: linkMasterJobMutation.isPending,
   };
 };
 

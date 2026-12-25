@@ -78,6 +78,7 @@ import type {
   InvoicingData,
   SellingCostInput,
   SellingCostItem,
+  ShareMasterJob,
   QuoteImportResult,
   QuoteImportTarget,
   RealCostWas,
@@ -498,6 +499,22 @@ const isOpenInvoice = (h: { status: string; paidOn: string | null } | null) => !
 const onlyReorders = (input: SellingCostInput) =>
   Object.entries(input).every(([key, value]) => key === "sortOrder" || value === undefined);
 
+/**
+ * The master jobs these rows are shares of, by number ("" = deleted): a billed shipment that left one keeps its share,
+ * which is told by the master job it came from. Undefined when they can't be read: the costs load all the same.
+ */
+async function shareMasterJobsOf(rows: readonly { sourceMasterJobRef: string | null }[]): Promise<ShareMasterJob[] | undefined> {
+  const ids = [...new Set(rows.flatMap((r) => r.sourceMasterJobRef?.split(":")[1] ?? []))];
+  if (!ids.length) return [];
+  try {
+    const { masterJobs } = await shipments._internalMasterJobBasics({ ids });
+    return ids.map((id) => ({ id, mczNumber: masterJobs.find((m) => m.id === id)?.mczNumber ?? "" }));
+  } catch (err) {
+    log.warn(err, "the master jobs of a shipment's shares could not be read");
+    return undefined;
+  }
+}
+
 class InvoicingService {
   async getInvoicingData(shipmentId: string, companyId: string): Promise<InvoicingData> {
     const [costs, sellingCosts, additionalCharges, billingSettings, billingOverrides, generatedInvoices] = await Promise.all([
@@ -519,6 +536,7 @@ class InvoicingService {
       billingOverrides: billingOverrides.map(toOverrideItem),
       generatedInvoices: generatedInvoices.map(toInvoiceItem),
       costsQuote: await costsQuoteOf(billingSettings?.quoteRef),
+      shareMasterJobs: await shareMasterJobsOf([...costs, ...sellingCosts]),
     };
   }
 

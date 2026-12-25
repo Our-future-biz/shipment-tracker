@@ -6,13 +6,11 @@ import { Alert, Button } from "antd";
 import { XIcon } from "@phosphor-icons/react";
 import { useDebounced } from "@/hooks/useDebounced";
 import { useShipments, type ShipmentItem } from "@/hooks/useShipments";
-import { useToast } from "@/lib/toast";
 import { quoteHref } from "@/app/sales/_lib/quoteHref";
 import { ShipmentsTable } from "./ShipmentsTable";
 import { CustomsInvoicesNotSearched } from "@/components/CustomsInvoicesNotSearched";
 import { CreateShipmentWizard } from "./CreateShipmentWizard";
-import { MasterJobDialog, linkEach, linkedCount } from "./MasterJobDialog";
-import { apiErrorMessage } from "@/lib/api";
+import { MasterJobDialog } from "./MasterJobDialog";
 import { searchColumnsFor, searchesAllFields, shownColumnsParams } from "../_lib/allFieldsSearch";
 import { addressFiltersOf, withoutAddressFilter, type AddressFilterParam } from "../_lib/addressFilters";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
@@ -51,7 +49,7 @@ export const ShipmentsView = () => {
   const jobsOf = myJobsOf(searchParams, user?.email);
   // Until the user is loaded, no request: one without jobsOf would list every job first (review of S9-1).
   const waitingForUser = myJobsWaiting(searchParams, user?.email);
-  const { shipments, total, isLoading: listLoading, isSearching, isError, customsInvoicesNotRead, refetch, createShipment, linkMasterJob, isCreating } = useShipments({
+  const { shipments, total, isLoading: listLoading, isSearching, isError, customsInvoicesNotRead, refetch, createShipment, isCreating } = useShipments({
     search,
     searchColumns: searchColumnsFor(searchParams, shownColumns),
     statusBucket,
@@ -69,7 +67,6 @@ export const ShipmentsView = () => {
   };
   // A chip's ×: its parameter leaves the address, everything else in it stays.
   const clearAddressFilter = (param: AddressFilterParam) => writeAddress(withoutAddressFilter(searchParams, param));
-  const toast = useToast();
   const [createOpen, setCreateOpen] = useState(false);
   const [masterJobOpen, setMasterJobOpen] = useState(false);
   // Shipments ticked in the table when "Link to Master Job" was pressed.
@@ -104,18 +101,6 @@ export const ShipmentsView = () => {
     // Opened for a quote and closed without opening a shipment: back to that quote, in place of
     // the entry that asked for the wizard. Whoever came from a quote was not going to the list.
     if (fromQuote) router.replace(quoteHref(fromQuote));
-  };
-
-  // One request per shipment, each may be refused on its own (the details rule): the rest still link,
-  // and the toasts say how many did and why the others did not.
-  const handleLinkMasterJob = async (shipmentIds: string[], mczNumber: string) => {
-    const { linked, failed, error } = await linkEach(shipmentIds, (id) => linkMasterJob({ shipmentId: id, mczNumber }));
-    if (linked > 0) toast.success(`Linked ${linkedCount(linked)} to ${mczNumber}`);
-    if (failed === 0) {
-      setMasterJobOpen(false);
-      return;
-    }
-    toast.error(`${linkedCount(failed)} not linked to ${mczNumber}: ${apiErrorMessage(error)}`);
   };
 
   return (
@@ -183,7 +168,6 @@ export const ShipmentsView = () => {
         shipments={masterJobShipments}
         initialSelectedIds={masterJobPreselected}
         limitToSelected={masterJobPreselected.length > 0}
-        onLink={handleLinkMasterJob}
       />
 
       <CreateShipmentWizard

@@ -1,9 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { CANCELLED_STATUS } from "@/lib/enums";
-import { ATD_DAYS_BEFORE_ETD, atdEditWarning, atdWarning, billingHintAfter, offerableStatuses, sentOnlyHint, statusOfferAfter } from "./milestoneFollowUp";
+import { ATD_DAYS_BEFORE_ETD, actualDayHeld, atdEditWarning, atdWarning, billingHintAfter, offerableStatuses, replaceDayQuestion, sentOnlyHint, statusOfferAfter } from "./milestoneFollowUp";
 
 const exportJob = (status: string) => ({ tradeDirection: "Export", status });
 const importJob = (status: string) => ({ tradeDirection: "Import", status });
+
+// Mock test MJ30-2904: "Cargo shipped" offered today over an ATD the master job had given already.
+describe("a day the shipment has already", () => {
+  it("is the actual date the milestone sets, and nothing for one that sets none", () => {
+    const job = { actualDeparture: "2026-12-22", actualArrival: null };
+    expect(actualDayHeld("departed", job)).toBe("2026-12-22");
+    expect(actualDayHeld("arrived", job)).toBe("");
+    expect(actualDayHeld("eta_changed", job)).toBeUndefined();
+    expect(actualDayHeld("picked_up", job)).toBeUndefined();
+  });
+
+  it("is named before another takes its place, with the master job's other shipments", () => {
+    expect(replaceDayQuestion("departed", "ATD", "2026-12-22", "2026-12-24", true)).toBe(
+      "The ATD is already 22.12.2026. Saving puts 24.12.2026 in its place. It changes on the master job and all its shipments too.",
+    );
+    expect(replaceDayQuestion("departed", "ATD", "2026-12-22", "2026-12-24", false)).toBe("The ATD is already 22.12.2026. Saving puts 24.12.2026 in its place.");
+    expect(replaceDayQuestion("delivered", "delivery date", "2026-12-22", "2026-12-24", true)).not.toContain("master job");
+  });
+});
 
 describe("the status offered after a milestone (O3, Q4 (a))", () => {
   it("suggests the status that usually follows an export's pick-up and departure", () => {

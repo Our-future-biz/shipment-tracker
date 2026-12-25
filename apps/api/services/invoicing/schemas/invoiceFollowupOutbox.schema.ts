@@ -24,8 +24,9 @@ export type InvoiceFollowupPayload =
   // invoice's customer, so only its entries change (absent on rows written before 14 Dec 2026, CDB-1428)
   | { invoiceNumbers: string[]; status?: "Cancelled"; customerId?: string }
   // status_after_issue / status_after_credit: `charge` names the selling line whose change made the row (a charge
-  // added or taken away after invoicing: services/invoiceFollowups followupsOfSellingChange); absent after a document
-  | { shipmentId: string; charge?: string }
+  // added or taken away after invoicing: services/invoiceFollowups followupsOfSellingChange); absent after a document.
+  // `dropShares`: the whole invoice was credited or cancelled, so the shipment gives up its shares of master jobs it has left
+  | { shipmentId: string; charge?: string; dropShares?: true }
   // receivable_state: the invoice (never a credit note)
   | { invoiceId: string };
 

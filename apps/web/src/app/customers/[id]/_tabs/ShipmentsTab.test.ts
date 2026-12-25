@@ -22,7 +22,7 @@ const pinnedRight = () => (renderToStaticMarkup(createElement(ShipmentsTab, { cu
 
 describe("deleting a shipment on the customer's card", () => {
   it("shows the server's reason when it is refused", () => {
-    expect(readFileSync(join(__dirname, "ShipmentsTab.tsx"), "utf8")).toContain("Failed to delete order: ${apiErrorMessage(e)}");
+    expect(readFileSync(join(__dirname, "ShipmentsTab.tsx"), "utf8")).toContain("Failed to delete shipment: ${apiErrorMessage(e)}");
   });
 });
 

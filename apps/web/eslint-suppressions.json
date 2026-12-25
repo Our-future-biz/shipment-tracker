@@ -264,9 +264,6 @@
   "src/app/master-jobs/_components/MasterJobShipments.tsx": {
     "import/no-restricted-paths": {
       "count": 1
-    },
-    "no-restricted-imports": {
-      "count": 1
     }
   },
   "src/app/master-jobs/_components/MasterJobsView.tsx": {

@@ -129,7 +129,7 @@ class HandOverService {
   }
 
   /**
-   * How many ACTIVE jobs name this person in Handled By, and how many in Holiday Cover - the Users
+   * How many ACTIVE jobs, and master jobs, name this person in Handled By, and how many in Holiday Cover - the Users
    * page's warning before a user is deactivated (D13), so the jobs can be handed over. `email` as
    * sent, any case.
    */
@@ -137,7 +137,8 @@ class HandOverService {
     const asked = (email ?? "").trim().toLowerCase();
     // "nobody" is the list filter's word for the jobs nobody handles: no person to count.
     if (!asked || asked === "nobody") throw APIError.invalidArgument("email is required: the person's e-mail");
-    return shipmentRepository.handledByCounts(companyId, asked);
+    const [jobs, masterJobs] = await Promise.all([shipmentRepository.handledByCounts(companyId, asked), handOverJobsRepository.masterJobCounts(companyId, asked)]);
+    return { ...jobs, masterHandledBy: masterJobs.handledBy, masterCovers: masterJobs.covers };
   }
 
   /**

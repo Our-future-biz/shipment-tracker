@@ -1,0 +1,1 @@
+ALTER TABLE "co_loading_sailing_shipment" ADD COLUMN "left_behind_master_job_id" uuid;

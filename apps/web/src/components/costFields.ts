@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from "react";
-import { amountTypingAllowed } from "@/lib/money";
+import { amountTypingAllowed, num } from "@/lib/money";
 
 // The fields of the cost tables (a shipment's Costs Breakdown, a master job's Buying costs): one
 // look and one way of typing an amount in both. Their currency is CurrencyPicker.
@@ -33,7 +33,8 @@ export function onlyNumbers(e: KeyboardEvent<HTMLInputElement>) {
 }
 
 /** Why a typed amount is not saved: it follows "Could not save the change: ". */
-export const notAnAmount = (text: string) => `"${text}" is not a valid amount (max. 2 decimals)`;
+export const notAnAmount = (text: string) =>
+  Math.abs(num(text)) >= 1e12 ? `"${text}" is too high (max. 12 digits before the decimal point)` : `"${text}" is not a valid amount (max. 2 decimals)`;
 
 /** An amber warning over a cost table: the icon in WARNING_ICON, the text in WARNING_TEXT with its lead in bold. */
 export const WARNING_BANNER = "flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3";

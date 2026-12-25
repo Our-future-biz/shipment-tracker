@@ -12,6 +12,7 @@ import { attachmentContentUrl, companyOfDocumentChangeToken, documentChangeConte
 import { canManageDocuments } from "../lib/documentRules";
 import { DOCUMENT_REPLACED_FIELD, documentName, verdictWords } from "../lib/documentHistory";
 import { typedComment, withoutMark } from "../lib/selfClosed";
+import { uploadType } from "../lib/uploadType";
 import { DocumentNoLongerApproved, documentChangeRequestRepository as requests, type DocumentChangeRequestRow } from "../repositories/documentChangeRequest.repository";
 import { shipmentAttachmentRepository as attachments } from "../repositories/shipmentAttachment.repository";
 import { attachmentBucket } from "../storage/attachmentBucket";
@@ -101,7 +102,7 @@ class DocumentChangeRequestService {
 
     const requestedByName = await nameOf(actor.userID);
     const newStorageKey = `${shipmentId}/${randomUUID()}`;
-    await attachmentBucket.upload(newStorageKey, bytes, { contentType: input.fileType || "application/octet-stream" });
+    await attachmentBucket.upload(newStorageKey, bytes, { contentType: uploadType(input.fileType) });
     // The file goes up first; a request that then can't be stored takes it away again. The document is read again in the
     // shipment's write turn: one deleted, or whose approval was taken back, meanwhile would leave a request nobody can grant.
     const created = await documentTurn(shipmentId, actor.companyID, actor.userID, async (tx) => {

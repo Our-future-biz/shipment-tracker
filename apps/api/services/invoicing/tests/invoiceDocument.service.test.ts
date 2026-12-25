@@ -57,6 +57,8 @@ const outbox = vi.hoisted(() => {
       for (const r of add) rows.push({ ...r, id: `o${rows.length + 1}`, attempts: 0, status: "pending" });
       return add;
     }),
+    owesDroppedShares: vi.fn(async (_company: string, shipmentId: string) =>
+      rows.some((r) => r.shipmentId === shipmentId && r.status !== "sent" && !!(r.payload as { dropShares?: true }).dropShares)),
     claimDue: vi.fn(async (_limit: number, invoiceId?: string) => {
       const due = rows.filter((r) => r.status === "pending" && (!invoiceId || r.invoiceId === invoiceId));
       for (const r of due) {
@@ -78,6 +80,20 @@ const clients = vi.hoisted(() => ({
 // What the receivable_state follow-up reads when it is sent (Accounts Receivable): an invoice's figures, credit notes, payments.
 const receivables = vi.hoisted(() => ({ figuresOne: vi.fn(), creditNotesOf: vi.fn(), paymentsOf: vi.fn() }));
 
+// The shares a credited shipment kept of master jobs it has left: `gone` names the master jobs whose share was given up.
+const masterCosts = vi.hoisted(() => {
+  const gone: string[] = [];
+  return {
+    gone,
+    houses: vi.fn(),
+    masterJobsCarriedBy: vi.fn(async (): Promise<string[]> => []),
+    dropSplitRowsOutside: vi.fn(async (_company: string, masterJobId: string, shipmentIds: () => Promise<string[]>) => {
+      await shipmentIds();
+      gone.push(masterJobId);
+    }),
+  };
+});
+vi.mock("../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: masterCosts }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: "c1", role: "user" }) }));
 vi.mock("../repositories/invoice.repository", () => ({ invoiceRepository: repo, lockInvoiceRow: repo.lockInvoiceRow }));
 vi.mock("../repositories/creditNoteRequest.repository", () => ({ creditNoteRequestRepository: requests }));
@@ -111,6 +127,7 @@ vi.mock("~encore/clients", () => ({
     shipmentGet: clients.shipmentGet,
     shipmentUpdate: clients.shipmentUpdate,
     shipmentList: clients.shipmentList,
+    _internalMasterJobHouses: masterCosts.houses,
     _internalShipmentReferenceFinal: clients.shipmentReferenceFinal,
     _internalImportInstructionsDuty: clients.importInstructionsDuty,
   },
@@ -146,6 +163,7 @@ vi.mock("encore.dev/api", () => {
 });
 
 import { invoiceDocumentService, pragueToday } from "../services/invoiceDocument.service";
+import { deliverInvoiceFollowups } from "../services/invoiceFollowups.service";
 
 const COMPANY = "00000000-0000-0000-0000-000000000001";
 const USER = "00000000-0000-0000-0000-0000000000u1";
@@ -535,6 +553,36 @@ describe("issue", () => {
     expect(outbox.rows.map((r) => [r.kind, r.status])).toEqual([["customer_invoice", "sent"], ["status_after_issue", "sent"]]);
   });
 
+  describe("while a credit still owes taking off the shares of a master job the shipment has left", () => {
+    const owed = { id: "o-credit", kind: "status_after_credit", invoiceId: "cn1", shipmentId: SHIPMENT, status: "retry", attempts: 1, payload: { shipmentId: SHIPMENT, dropShares: true } };
+    const [own, share] = [sellRow({}), sellRow({ id: "s2", category: "THC Destination", amount: "4999.50", currency: "CZK" })];
+    beforeEach(() => {
+      masterCosts.gone.length = 0;
+      outbox.rows.push({ ...owed });
+      masterCosts.masterJobsCarriedBy.mockResolvedValueOnce(["mj-left"]);
+      // The share's selling row is there until the share is given up.
+      selling.listByShipmentId.mockImplementation(async () => (masterCosts.gone.length ? [own] : [own, share]));
+    });
+
+    it("takes them off first, so the new invoice bills only the shipment's own line", async () => {
+      masterCosts.houses.mockResolvedValue({ houses: [] });
+      await invoiceDocumentService.issue(SHIPMENT, COMPANY, USER, { idempotencyKey: "k-owed" });
+      expect(masterCosts.gone).toEqual(["mj-left"]);
+      const [, header, lines] = repo.issue.mock.calls[0]!;
+      expect(lines.map((l: { sourceSellingCostId: string }) => l.sourceSellingCostId)).toEqual(["s1"]);
+      expect(header.gross).toBe("25000.00");
+    });
+
+    it("refuses with the reason while Shipments doesn't answer: nothing is issued", async () => {
+      masterCosts.houses.mockRejectedValueOnce(new Error("shipments is down"));
+      await expect(invoiceDocumentService.issue(SHIPMENT, COMPANY, USER, { idempotencyKey: "k-owed-2" })).rejects.toMatchObject({
+        code: "unavailable",
+        message: expect.stringMatching(/master job this shipment has left are still being taken off after its credit/),
+      });
+      expect(repo.issue).not.toHaveBeenCalled();
+    });
+  });
+
   // Mock council R11 (S5-5): a Prospect's first issued invoice makes it Active; the invoice stands if that fails.
   it("makes a Prospect customer Active once its invoice is issued, and only a Prospect", async () => {
     clients.customerGet.mockResolvedValue({ customer: { ...customer, status: "Prospect" } });
@@ -856,7 +904,7 @@ describe("shipmentsWithOpenInvoices", () => {
 
 describe("credit", () => {
   const original = {
-    id: "inv1", kind: "invoice", status: "issued", number: "INV2026CZ00000028-001", shipmentId: SHIPMENT, customerId: CUSTOMER,
+    id: "inv1", kind: "invoice", status: "issued", number: "INV2026CZ00000028-001", shipmentId: SHIPMENT, companyId: COMPANY, customerId: CUSTOMER,
     currency: "EUR", fxRate: "25.000000", fxWeek: "2026-W42", supplier: { ...profile, bankAccount: null }, customer,
     shipment: { jobNumber: "CZ00000028", jobYear: 2026 },
     net: "100.00", vat: "21.00", gross: "121.00", netCzk: "2500.00", vatCzk: "525.00", grossCzk: "3025.00",
@@ -891,6 +939,9 @@ describe("credit", () => {
     expect(trucking.lock).toHaveBeenCalledWith({}, SHIPMENT);
     expect(trucking.retireNettedSets).toHaveBeenCalledWith({}, COMPANY, SHIPMENT);
     expect(cn.number).toBe("CN2026CZ00000028-001");
+    // Billed no more, it gives up its shares of master jobs it has left - before its statuses are worked out (MJ30-0410).
+    expect(masterCosts.masterJobsCarriedBy).toHaveBeenCalledExactlyOnceWith(COMPANY, SHIPMENT);
+    expect(masterCosts.masterJobsCarriedBy.mock.invocationCallOrder[0]!).toBeLessThan(clients.shipmentGet.mock.invocationCallOrder.at(-1)!);
     // the credit note and the invoice it reverses stop counting as owed
     expect(clients.invoiceCreate).toHaveBeenCalledWith(expect.objectContaining({ invoiceNumber: "CN2026CZ00000028-001", status: "Credited" }), expect.anything());
     expect(clients.invoiceMarkCredited).toHaveBeenCalledWith({ invoiceNumbers: ["INV2026CZ00000028-001"], customerId: CUSTOMER }, expect.anything());
@@ -1407,6 +1458,36 @@ describe("cancelling an invoice on its issue day", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it("Shipments was down at the credit: the share of a master job it has left still goes later, and once", async () => {
+    masterCosts.gone.length = 0;
+    masterCosts.masterJobsCarriedBy.mockResolvedValueOnce(["mj-left"]).mockResolvedValueOnce(["mj-left"]);
+    masterCosts.houses.mockRejectedValueOnce(new Error("shipments is down"));
+    clients.shipmentGet.mockRejectedValueOnce(new Error("shipments is down"));
+    await expect(invoiceDocumentService.cancelOnIssueDay(request as never, approver)).resolves.toMatchObject({ status: "cancelled" });
+    // The cancellation stands, the share is still there, and the follow-up waits to be sent again.
+    expect(masterCosts.gone).toEqual([]);
+    const row = outbox.rows.find((r) => r.kind === "status_after_credit")!;
+    expect(row).toMatchObject({ status: "retry", payload: { shipmentId: SHIPMENT, dropShares: true } });
+
+    // The cron's next run, as the user who cancelled it: the master job has another shipment only.
+    row.status = "pending";
+    masterCosts.houses.mockResolvedValue({ houses: [{ shipmentId: "ship-other" }] });
+    await deliverInvoiceFollowups();
+    expect(masterCosts.gone).toEqual(["mj-left"]);
+    expect(masterCosts.houses).toHaveBeenLastCalledWith({ masterJobId: "mj-left" }, { authData: expect.objectContaining({ companyID: COMPANY, userID: "manager-1" }) });
+    expect(row.status).toBe("sent");
+    await deliverInvoiceFollowups();
+    expect(masterCosts.gone).toEqual(["mj-left"]);
+  });
+
+  it("moves the statuses even when the share can't go just now, and tries the share again", async () => {
+    masterCosts.masterJobsCarriedBy.mockResolvedValueOnce(["mj-left"]);
+    masterCosts.dropSplitRowsOutside.mockRejectedValueOnce(new Error("a lock was not given"));
+    await invoiceDocumentService.cancelOnIssueDay(request as never, approver);
+    expect(clients.shipmentUpdate).toHaveBeenCalledWith(expect.objectContaining({ invoicingStatus: "Not Invoiced" }), expect.anything());
+    expect(outbox.rows.find((r) => r.kind === "status_after_credit")).toMatchObject({ status: "retry" });
+  });
+
   it("cancels it under the credit notes' series lock, approves the request and puts the job back to bill", async () => {
     const cancelled = await invoiceDocumentService.cancelOnIssueDay(request as never, approver);
     expect(cancelled.status).toBe("cancelled");
@@ -1418,6 +1499,8 @@ describe("cancelling an invoice on its issue day", () => {
     expect(requests.withdrawForInvoice).toHaveBeenCalledWith({}, COMPANY, "inv1", { id: "manager-1", name: "boss@test.cz" }, expect.stringMatching(/cancelled/));
     // no credit note: nothing issued
     expect(repo.issue).not.toHaveBeenCalled();
+    // Billed no more: its shares of master jobs it has left go too.
+    expect(masterCosts.masterJobsCarriedBy).toHaveBeenCalledExactlyOnceWith(COMPANY, SHIPMENT);
     expect(outbox.rows.map((r) => r.kind)).toEqual(["mark_credited", "status_after_credit"]);
     expect(clients.invoiceMarkCredited).toHaveBeenCalledWith({ invoiceNumbers: ["INV2026CZ00000028-001"], status: "Cancelled", customerId: CUSTOMER }, expect.anything());
     expect(clients.shipmentUpdate).toHaveBeenCalledWith({ shipmentId: SHIPMENT, invoicingStatus: "Not Invoiced", status: "Billing [IMP]" }, { authData: expect.objectContaining({ appWrite: true }) });

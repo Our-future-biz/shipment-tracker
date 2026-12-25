@@ -25,6 +25,14 @@ describe("dayBlocked", () => {
     }
     expect(dayBlocked("estimatedArrival", "2026-12-24", "2026-11-19")).toBe(false);
   });
+
+  it("takes an actual departure or arrival up to tomorrow, and a later day only when it is stored already", () => {
+    for (const field of ["actualDeparture", "actualArrival"]) {
+      expect(dayBlocked(field, "2027-01-01", "2026-12-31")).toBe(false);
+      expect(dayBlocked(field, "2027-01-02", "2026-12-31")).toBe(true);
+      expect(dayBlocked(field, "2027-01-02", "2026-12-31", "2027-01-02")).toBe(false);
+    }
+  });
 });
 
 // Test run of system-29, #31: a required field left blank is red on the job page too, as in the list.

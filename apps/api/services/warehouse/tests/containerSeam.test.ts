@@ -181,7 +181,7 @@ describe("the seam in the warehouse (database)", () => {
     // step never turns the red "Seal differs" green: it is judged by the papers seal as it stood at the step.
     await expect(records.updateContainer(box.id, c, { seal: "MSC999999" }, user, "user")).rejects.toMatchObject({ code: "permission_denied" });
     await expect(records.updateContainer(box.id, c, { seal: "MSC999999" }, user, "manager")).rejects.toThrow(/Say why the seal on the papers is changed/);
-    const retyped = await records.updateContainer(box.id, c, { seal: "MSC999999", sealChangeReason: "B/L corrected by the carrier" }, user, "manager");
+    const { container: retyped } = await records.updateContainer(box.id, c, { seal: "MSC999999", sealChangeReason: "B/L corrected by the carrier" }, user, "manager");
     expect(retyped.seal).toBe("MSC999999");
     expect(retyped.customs).toMatchObject({ sealDiffers: true, sealOnPapers: "MSC123456" });
     expect(retyped.events.at(-1)).toMatchObject({ kind: "papersSealChanged", label: "Seal on the papers changed: MSC999999", detail: "was MSC123456 · reason: B/L corrected by the carrier" });
@@ -213,7 +213,7 @@ describe("the seam in the warehouse (database)", () => {
     expect(after.events.filter((e) => e.kind === "papersSealChanged")).toEqual([]);
     // A box not gated in may still be turned; turned into an import box, the seal it is given is logged as one.
     const other = await records.createContainer(c, { number: "TGHU 111 111-0", equipment: "20' DC", direction: "Loading", seal: "OLD1" }, user);
-    const turned = await records.updateContainer(other.id, c, { direction: "Unloading", seal: "MSC777777" }, user, "user");
+    const { container: turned } = await records.updateContainer(other.id, c, { direction: "Unloading", seal: "MSC777777" }, user, "user");
     expect(turned.events.at(-1)).toMatchObject({ kind: "papersSealChanged", label: "Seal on the papers: MSC777777", detail: "was OLD1" });
   });
 
@@ -278,7 +278,7 @@ describe("the seam in the warehouse (database)", () => {
     const box = await records.createFromMasterJob(c, user, "MCZCONSOL00000030", "MSCU 611 902-7");
     expect(box).toMatchObject({ number: "MSCU6119027", equipment: "40' HC", direction: "Loading", bookingNumber: "BKG-77", mblNumber: "MEDU1234567", vessel: "MSC ANNA", voyage: "123E", masterJob: "MCZCONSOL00000030", dischargePort: "Shanghai (CNSHA)", carrier: "MSC" });
     // With the Master Job's other lines' houses (S5-07: none here) and its vessel and booking as they are now (S5-10).
-    expect(box.fromMasterJob).toEqual({ id: mj.id, mczNumber: "MCZCONSOL00000030", line: { shipmentIds: [s1], sealNumber: "" }, otherLineShipmentIds: [], now: { vessel: "MSC ANNA", voyage: "123E", bookingNumber: "BKG-77" } });
+    expect(box.fromMasterJob).toEqual({ id: mj.id, mczNumber: "MCZCONSOL00000030", line: { shipmentIds: [s1], sealNumber: "", otherType: "" }, cancelledShipmentIds: [], otherLineShipmentIds: [], now: { vessel: "MSC ANNA", voyage: "123E", bookingNumber: "BKG-77", masterBolNumber: "MEDU1234567" } });
     expect(box.events[0]).toMatchObject({ kind: "fromMasterJob", label: "Made from master job MCZCONSOL00000030, container MSCU6119027 (1 house on it)" });
     // One box, one container: the same line again is refused while this one is in.
     expect((await records.masterJobBox(c, "MCZCONSOL00000030")).containers[0]!.inWarehouse).toBe(box.id);
@@ -314,12 +314,100 @@ describe("the seam in the warehouse (database)", () => {
     expect(boxes.sealBack).toHaveBeenLastCalledWith({ masterJobId: mj.id, containerNumber: "MSCU6119027", seal: "CZ0084412" });
     expect(again.container.masterSealSent).toBe("CZ0084412");
     expect(again.container.events.at(-1)).toMatchObject({ kind: "sealSentBack", label: "Seal CZ0084412 sent to master job MCZCONSOL00000030" });
-    // Sent: nothing is sent twice.
-    await containerService.sealToMasterJob(box.id, c, user);
-    expect(boxes.sealBack).toHaveBeenCalledTimes(5);
+    // (This pinned "sent: nothing is sent twice": changed for MJ30 fault 170 - the line may have been emptied there
+    // since, so the button sends the same seal again; Shipments writes nothing when it already holds it.)
+    boxes.sealBack.mockResolvedValue({ mczNumber: "MCZCONSOL00000030", previous: "" });
+    await containerService.sendSealBack(box.id, c, user);
+    expect(boxes.sealBack).toHaveBeenCalledTimes(6);
+
+    // The seal of the closed box: a manager's change, with a reason, in History and sent again (decision 11).
+    await expect(records.updateContainer(box.id, c, { seal: "CZ0099999", sealChangeReason: "typed wrong at the close" }, user, "user")).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(records.updateContainer(box.id, c, { seal: "CZ0099999" }, user, "manager")).rejects.toMatchObject({ code: "invalid_argument" });
+    const { container: changed, notice } = await records.updateContainer(box.id, c, { seal: "CZ0099999", sealChangeReason: "typed wrong at the close" }, user, "manager");
+    expect(changed).toMatchObject({ seal: "CZ0099999", masterSealSent: "CZ0099999" });
+    expect(notice).toBe("");
+    expect(changed.events.find((e) => e.kind === "closedSealChanged")).toMatchObject({ detail: "was CZ0084412 · reason: typed wrong at the close" });
+    expect(boxes.sealBack).toHaveBeenLastCalledWith({ masterJobId: mj.id, containerNumber: "MSCU6119027", seal: "CZ0099999" });
+    // Saved, but the master job could not be reached: the save says so, not only the container's history.
+    boxes.sealBack.mockRejectedValueOnce(new Error("shipments down"));
+    expect(await records.updateContainer(box.id, c, { seal: "CZ0088888", sealChangeReason: "typed wrong again" }, user, "manager")).toMatchObject({
+      container: { seal: "CZ0088888", masterSealSent: "CZ0099999" },
+      notice: "The seal was not sent to the master job: the master job could not be reached — send it again from the container page.",
+    });
+    // Its master job is not another one because somebody typed over the text.
+    await expect(records.updateContainer(box.id, c, { masterJob: "MCZCONSOL00000099" }, user, "manager")).rejects.toMatchObject({ code: "failed_precondition" });
+
+    // What says which containers were made from a master job (the refusal to delete it).
+    expect((await containerService.containersOfMasterJobs(c, [mj.id])).containers).toEqual([{ id: box.id, masterJobId: mj.id, number: "MSCU6119027", gateOutAt: null }]);
+    expect((await containerService.containersOfMasterJobs(randomUUID(), [mj.id])).containers).toEqual([]);
+
     // The master job not answering leaves the container with its own MCZ text and no line.
     boxes.fail = true;
-    expect((await containerService.detail(box.id, c)).fromMasterJob).toEqual({ id: mj.id, mczNumber: "MCZCONSOL00000030", line: null, otherLineShipmentIds: [], now: null });
+    expect((await containerService.detail(box.id, c)).fromMasterJob).toEqual({ id: mj.id, mczNumber: "MCZCONSOL00000030", line: null, cancelledShipmentIds: [], otherLineShipmentIds: [], now: null });
+  });
+
+  it("holds the close while a shipment on the master job's line is not stuffed, and leaves a cancelled one out (MJ30-2633)", async () => {
+    const c = randomUUID();
+    const [s1, s2, s3] = [randomUUID(), randomUUID(), randomUUID()];
+    const imported = await warehouseImportService.importShipments(c, user, [s1]);
+    const line = { containerNumber: "MSCU6119027", sealNumber: "", type: "40' HC", shipmentIds: [s1, s2, s3] };
+    const mj = { id: randomUUID(), mczNumber: "MCZCONSOL00000034", tradeDirection: "Domestic", freightMode: "Sea Freight", bookingNumber: "", masterBolNumber: "", vessel: "", voyage: "", pod: "", shippingLine: "", containers: [line], houses: [{ shipmentId: s2, jobNumber: "CZLCL00000014", cancelled: false }, { shipmentId: s3, jobNumber: "CZLCL00000015", cancelled: true }] };
+    boxes.list = [mj];
+    boxes.sealBack.mockResolvedValue({ mczNumber: mj.mczNumber, previous: "" });
+    // The number in small letters is the same one; the cancelled shipment is not counted.
+    expect((await records.masterJobBox(c, "mczconsol00000034")).containers[0]).toMatchObject({ houses: 2, cancelled: 1 });
+    // Neither Import nor Export: the person says which.
+    await expect(records.createFromMasterJob(c, user, mj.mczNumber, "MSCU6119027")).rejects.toThrow(/is Domestic — say whether/);
+    const box = await records.createFromMasterJob(c, user, mj.mczNumber, "MSCU6119027", "Loading");
+    const id = imported.find((r) => r.shipmentId === s1)!.movementId!;
+    await gateMovementRepository.update(id, c, { visit: "příjem", handling: "Export", operationType: "Cargo storage", colli: 1, weightKg: 100, measureCbm: 1 });
+    await gateMovementService.stamp(id, c, user, "expDraft");
+    await gateMovementService.stamp(id, c, user, "expReceipt");
+    await containerService.addPositions(box.id, c, user, [id]);
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await containerService.setStuffed(box.id, c, user, id, true);
+    await expect(containerService.sendSealBack(box.id, c, user)).rejects.toThrow(/not closed yet/);
+    const [issue] = (await containerService.detail(box.id, c)).closeIssues;
+    expect(issue).toMatch(/also has CZLCL00000014 \(no position in the warehouse\), not stuffed here/);
+    await expect(containerService.stamp(box.id, c, user, "user", "close", { seal: "S1" })).rejects.toMatchObject({ code: "permission_denied" });
+    const closed = await containerService.stamp(box.id, c, user, "manager", "close", { seal: "S1", overrideReason: "it follows by the next box", issuesSeen: [issue!] });
+    expect(closed.container.closeIssues).toEqual([]);
+    // The line gone from the master job: the house in the box is on no line of it (fault 171).
+    mj.containers = [];
+    expect((await containerService.detail(box.id, c)).sailingIssues).toEqual([expect.stringMatching(/not on this container's line of master job MCZCONSOL00000034/)]);
+  });
+
+  it("refuses the seal on the papers typed over the master job's, and names a house taken off the line (MJ30 faults 172, 173)", async () => {
+    const c = randomUUID();
+    const s1 = randomUUID();
+    const imported = await warehouseImportService.importShipments(c, user, [s1]);
+    const id = imported[0]!.movementId!;
+    await gateMovementRepository.update(id, c, { visit: "výdej", handling: "Import", colli: 4, weightKg: 400, measureCbm: 2 });
+    const mj = { id: randomUUID(), mczNumber: "MCZCONSOL00000035", tradeDirection: "Import", freightMode: "Sea Freight", bookingNumber: "", masterBolNumber: "", vessel: "", voyage: "", pod: "", shippingLine: "", containers: [{ containerNumber: "MSCU6119027", sealNumber: "MSC123456", type: "40' HC", shipmentIds: [s1] }] };
+    boxes.list = [mj];
+    const box = await records.createFromMasterJob(c, user, mj.mczNumber, "MSCU6119027");
+    await expect(records.updateContainer(box.id, c, { seal: "MSC999999" }, user, "user")).rejects.toThrow(/comes from master job MCZCONSOL00000035: correct it there/);
+    await expect(containerService.sendSealBack(box.id, c, user)).rejects.toThrow(/import container/);
+    expect((await containerService.addPositions(box.id, c, user, [id])).sailingIssues).toEqual([]);
+    mj.containers[0]!.shipmentIds = [];
+    expect((await containerService.detail(box.id, c)).sailingIssues).toEqual([expect.stringMatching(/in this container, but not on its line of master job MCZCONSOL00000035/)]);
+    // The line names no seal: the box has its own, as before.
+    mj.containers[0]!.sealNumber = "";
+    expect(await records.updateContainer(box.id, c, { seal: "MSC999999" }, user, "user")).toMatchObject({ container: { seal: "MSC999999" }, notice: "" });
+  });
+
+  it("keeps no container of a master job deleted while it was being made", async () => {
+    const c = randomUUID();
+    const mj = { id: randomUUID(), mczNumber: "MCZCONSOL00000039", tradeDirection: "Export", freightMode: "Sea Freight", bookingNumber: "", masterBolNumber: "", vessel: "", voyage: "", pod: "", shippingLine: "", containers: [{ containerNumber: "MSCU6119027", sealNumber: "", type: "40' HC", shipmentIds: [] as string[] }] };
+    boxes.list = [mj];
+    const { shipments } = await import("~encore/clients");
+    vi.mocked(shipments._internalMasterJobBoxes).mockImplementationOnce(async () => {
+      // Read once more as it is, then deleted.
+      boxes.list = [];
+      return { masterJobs: [mj] } as never;
+    });
+    await expect(records.createFromMasterJob(c, user, mj.mczNumber, "MSCU6119027")).rejects.toMatchObject({ code: "failed_precondition", message: "Master job MCZCONSOL00000039 was deleted meanwhile, so the container was not made" });
+    expect(await records.listContainers(c)).toEqual([]);
   });
 
   it("reads the papers seal of an import box live from its master job's line at the customs step (Test Council S5-03)", async () => {
@@ -334,6 +422,13 @@ describe("the seam in the warehouse (database)", () => {
     const recorded = await containerService.recordCustomsUnload(box.id, c, user, { how: "officer", sealArrived: "MSC777777" });
     expect(recorded).toMatchObject({ seal: "MSC777777", customs: { sealDiffers: false, sealOnPapers: "MSC777777" } });
     expect(recorded.events.slice(-2).map((e) => e.kind)).toEqual(["papersSealChanged", "customsUnload"]);
+    // Until the stripping starts a wrong one is corrected on the master job; from then on by a manager here, with a reason.
+    const change = { seal: "MSC888888", sealChangeReason: "Typing mistake on the papers" };
+    await expect(records.updateContainer(box.id, c, change, user, "manager")).rejects.toThrow(/comes from master job/);
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await containerService.stamp(box.id, c, user, "user", "strippingStart");
+    await expect(records.updateContainer(box.id, c, change, user, "user")).rejects.toMatchObject({ code: "permission_denied" });
+    expect(await records.updateContainer(box.id, c, change, user, "manager")).toMatchObject({ container: { seal: "MSC888888" } });
   });
 
   // Review of fix step 4: the read behind the desk's Master Job card had no test, and said "VGM sent" when the box

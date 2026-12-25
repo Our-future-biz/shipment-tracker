@@ -11,6 +11,7 @@ import { masterJobMode } from "../lib/masterJobKind";
 import {
   COMMERCIAL_PAPERWORK,
   houseTransportDocs,
+  isMasterBill,
   SHIPMENT_DOCS_TOO_LARGE_AS_READ,
   SHIPMENT_DOCS_ZIP_MAX_BYTES,
   shipmentDocsTooLarge,
@@ -22,6 +23,7 @@ import {
 import type { MasterJobDocumentRecord } from "../schemas/masterJobDocument.schema";
 import { masterJobDocumentBucket } from "../storage/masterJobDocumentBucket";
 import { canManageDocuments } from "../lib/documentRules";
+import { uploadType } from "../lib/uploadType";
 import { userNames } from "../../../lib/userNames";
 import { withSuperadminNames } from "../../../lib/superadminNames";
 import { companyOfMasterJobDocumentToken, masterJobDocumentContentUrl } from "../lib/contentToken";
@@ -62,6 +64,17 @@ export interface NewMasterJobDocument {
 
 const NOT_FOUND = "Document not found";
 
+/**
+ * The bytes of a file sent as base64, or null when it is not that. Buffer.from skips what is no base64 (and
+ * reads a "data:…;base64," prefix as content), which would store a file nobody can open: whole base64 comes
+ * in fours, and each four gives three bytes, less the padding.
+ */
+function bytesOfBase64(content: string): Buffer | null {
+  const padding = content.endsWith("==") ? 2 : content.endsWith("=") ? 1 : 0;
+  const bytes = Buffer.from(content, "base64");
+  return content.length % 4 === 0 && bytes.length === (content.length / 4) * 3 - padding ? bytes : null;
+}
+
 class MasterJobDocumentService {
   async list(masterJobId: string, companyId: string): Promise<MasterJobDocumentItem[]> {
     await this.requireMasterJob(masterJobId, companyId);
@@ -77,12 +90,13 @@ class MasterJobDocumentService {
   async create(masterJobId: string, companyId: string, file: NewMasterJobDocument, uploadedById: string): Promise<MasterJobDocumentItem> {
     await this.requireMasterJob(masterJobId, companyId);
     // Every document comes with its file and its type, so nothing in the list is unfiled.
-    const bytes = Buffer.from(file.contentBase64, "base64");
+    const bytes = bytesOfBase64(file.contentBase64);
+    if (!bytes) throw APIError.invalidArgument("The file's content is damaged (it is not valid base64): it was not saved");
     if (bytes.length === 0) throw APIError.invalidArgument("The file is empty");
     const documentType = file.documentType.trim();
     if (!documentType) throw APIError.invalidArgument("Choose the document type");
     const storageKey = `${masterJobId}/${randomUUID()}`;
-    await masterJobDocumentBucket.upload(storageKey, bytes, { contentType: file.fileType || "application/octet-stream" });
+    await masterJobDocumentBucket.upload(storageKey, bytes, { contentType: uploadType(file.fileType) });
     try {
       const row = await masterJobDocumentRepository.addToLive(companyId, {
         masterJobId,
@@ -157,7 +171,7 @@ class MasterJobDocumentService {
     return this.shipmentDocs(await this.masterJobOf(masterJobId, companyId), companyId, COMMERCIAL_PAPERWORK);
   }
 
-  private async masterJobOf(masterJobId: string, companyId: string): Promise<{ id: string; mczNumber: string; freightMode: string }> {
+  private async masterJobOf(masterJobId: string, companyId: string): Promise<{ id: string; mczNumber: string; freightMode: string; masterBolNumber: string }> {
     const masterJob = isUuid(masterJobId) ? await masterJobRepository.getByIdForCompany(masterJobId, companyId) : null;
     if (!masterJob) throw APIError.notFound("Master job not found");
     return masterJob;
@@ -166,12 +180,12 @@ class MasterJobDocumentService {
   /**
    * The linked shipments' files of the download's types in one ZIP, by job number and each one's
    * files oldest first, with the shipments that have none. A deleted shipment is no longer linked,
-   * so its files are not in it; a cancelled one's are left out, and so is commercial paperwork
-   * customs declined - both named in `leftOut`. Refused when the files come to more than one
-   * download holds (lib/shipmentDocsZip SHIPMENT_DOCS_ZIP_MAX_BYTES).
+   * so its files are not in it; a cancelled one's are left out, and so are commercial paperwork
+   * customs declined and a Master B/L among the House BLs - all named in `leftOut`. Refused when
+   * the files come to more than one download holds (lib/shipmentDocsZip SHIPMENT_DOCS_ZIP_MAX_BYTES).
    */
   private async shipmentDocs(
-    masterJob: { id: string; mczNumber: string },
+    masterJob: { id: string; mczNumber: string; masterBolNumber: string },
     companyId: string,
     downloadOf: ShipmentDocsDownload | ((linked: readonly { freightMode: string | null; status: string | null }[]) => ShipmentDocsDownload),
   ): Promise<MasterJobDocumentsZip> {
@@ -187,9 +201,13 @@ class MasterJobDocumentService {
     const order = new Map(shipments.map((s, i) => [s.id, i]));
     listed.sort((a, b) => (order.get(a.shipmentId) ?? 0) - (order.get(b.shipmentId) ?? 0));
     // A commercial invoice or packing list customs declined is not the one to send on.
-    const declined = (r: (typeof listed)[number]) => !!download.leavesOutDeclined && r.customsStatus === "declined";
-    for (const r of listed.filter(declined)) leftOut.push(`${jobNumberOf.get(r.shipmentId) ?? ""} - ${r.fileName} (declined by customs)`);
-    const rows = listed.filter((r) => !declined(r));
+    // Nor is the Master B/L filed on a house, which is not for the house's customer.
+    const whyLeftOut = (r: (typeof listed)[number]): string => {
+      if (download.leavesOutDeclined && r.customsStatus === "declined") return "declined by customs";
+      return download.leavesOutMaster && isMasterBill(r.fileName, masterJob.masterBolNumber) ? download.leavesOutMaster : "";
+    };
+    const rows = listed.filter((r) => !whyLeftOut(r));
+    for (const r of listed.filter(whyLeftOut)) leftOut.push(`${jobNumberOf.get(r.shipmentId) ?? ""} - ${r.fileName} (${whyLeftOut(r)})`);
 
     // Refused before anything is downloaded when the stored sizes already come to more than one
     // download holds; a file stored with no size is counted as it comes down, stopping there.

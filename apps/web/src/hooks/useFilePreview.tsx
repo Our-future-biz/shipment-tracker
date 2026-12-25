@@ -28,6 +28,11 @@ export type PreviewSource =
 /** A link that no longer leads to the file: expired (after an hour) or the file is gone. */
 class GoneError extends Error {}
 
+/** The list was read again for a fresh link, and the file is no longer in it: somebody deleted it. */
+class DeletedError extends Error {}
+
+const isDeleted = (err: unknown) => err instanceof DeletedError || isNotFound(err);
+
 /** Thrown by a `load` that knows why there is nothing to show; its message is what the user reads. */
 export class PreviewUnavailableError extends Error {}
 
@@ -44,8 +49,9 @@ export async function loadPreviewSource(source: PreviewSource): Promise<Blob> {
   try {
     return await (await fetchLink(source.contentUrl)).blob();
   } catch (err) {
-    const fresh = err instanceof GoneError && source.refreshUrl ? await source.refreshUrl() : null;
-    if (!fresh) throw err;
+    if (!(err instanceof GoneError) || !source.refreshUrl) throw err;
+    const fresh = await source.refreshUrl();
+    if (!fresh) throw new DeletedError();
     return (await fetchLink(fresh)).blob();
   }
 }
@@ -78,12 +84,12 @@ async function viewUrlOf(blob: Blob, type: PreviewType): Promise<string> {
   return "";
 }
 
-const failureMessage = (err: unknown) =>
+export const failureMessage = (err: unknown) =>
   err instanceof PreviewUnavailableError
     ? err.message
     : err instanceof GoneError
       ? "The file could not be found. Its link may have expired: close this and open the file again from the list."
-      : isNotFound(err)
+      : isDeleted(err)
         ? "The file could not be found. It may have been deleted."
         : "The file could not be loaded. Check the connection and try again.";
 
@@ -179,7 +185,7 @@ export function useFilePreview() {
           ? err.message
           : err instanceof GoneError
             ? `${source.fileName} could not be found: its link may have expired. Open it again from the list.`
-            : isNotFound(err)
+            : isDeleted(err)
               ? `${source.fileName} could not be found. It may have been deleted.`
               : `Could not download ${source.fileName}`,
       );

@@ -1,9 +1,23 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { swallowSecondClick } from "./swallowSecondClick";
+import { isSecondClick, swallowSecondClick } from "./swallowSecondClick";
 
 afterEach(() => vi.useRealTimers());
 
 const click = (detail: number) => Object.assign(new Event("click", { cancelable: true }), { detail });
+
+describe("a click beside a dialog the first click of a double-click opened (C-nove 3)", () => {
+  it("is the second one by the browser's count, or by coming right after the dialog opened", () => {
+    expect(isSecondClick(click(2))).toBe(true);
+    for (const openFor of [40, 120, 250, 500]) expect(isSecondClick(click(1), openFor)).toBe(true);
+  });
+
+  it("closes the dialog when it comes later, or when it is a key", () => {
+    expect(isSecondClick(click(1))).toBe(false);
+    expect(isSecondClick(click(1), 700)).toBe(false);
+    expect(isSecondClick(click(0), 40)).toBe(false);
+    expect(isSecondClick(new Event("keydown"), 40)).toBe(false);
+  });
+});
 
 describe("the second click of a double-click on a dialog's button", () => {
   it("is kept from what lies under the dialog; a click of its own, and a later one, are not", () => {

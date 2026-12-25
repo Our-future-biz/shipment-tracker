@@ -1,3 +1,4 @@
+import { billOfLadingKey } from "../../../lib/billOfLading";
 import { chargeLabel, toChargeCode } from "../../../lib/chargeCodes";
 import { splitCents } from "./costSplit";
 
@@ -52,10 +53,8 @@ const MAX_CENTS = 99_999_999_999_999;
 const centsOf = (amount: string) => Math.round(Number(amount) * 100);
 const labelOf = (line: Pick<InvoicePostLine, "item" | "category">) => line.item?.trim() || line.category || "A line";
 
-/** A B/L as compared: capitals, without spaces or punctuation (as the screens compare it). */
-const blKey = (bl: string | undefined) => (bl ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 // A shipment's field may hold more than one number ("A1, B2").
-const blKeysOf = (field: string) => field.split(/[,;]+/).map(blKey).filter(Boolean);
+const blKeysOf = (field: string) => field.split(/[,;]+/).map(billOfLadingKey).filter(Boolean);
 
 /** An invoice number as compared for a repeat: without spaces, in capitals ("as 2607 07595" is AS260707595). */
 export const invoiceNumberKey = (invoiceNumber: string): string => invoiceNumber.replace(/\s+/g, "").toUpperCase();
@@ -105,7 +104,7 @@ export function onMasterJob(
     if (line.shipmentId) {
       const house = houseFor(label, line.shipmentId);
       if (typeof house === "string") return { problem: house };
-      if (!line.chosen && !blKeysOf(house.houseBolNumber).includes(blKey(line.bl))) {
+      if (!line.chosen && !blKeysOf(house.houseBolNumber).includes(billOfLadingKey(line.bl))) {
         const bl = line.bl?.trim();
         return { problem: `${label}: ${bl ? `${bl} is not the House B/L of ${house.jobNumber}` : `it names no B/L of ${house.jobNumber}`}; choose the shipment for it` };
       }

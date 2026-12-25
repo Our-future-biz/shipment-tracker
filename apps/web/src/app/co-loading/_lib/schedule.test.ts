@@ -77,6 +77,29 @@ describe("the schedule", () => {
     expect(buildSchedulePdf(differ).getNumberOfPages()).toBe(1);
   });
 
+  it("gives the carrier's ETA, or the ATA, with the hub day from it once the Master Job holds one - else the planned one", () => {
+    const s = scheduleOf(
+      "X",
+      [
+        sailing("WEEK 50", "2026-12-10", { masterJobArrival: { estimatedArrival: "2026-12-29", actualArrival: null, availableAtHub: "2027-01-04" } }),
+        sailing("WEEK 51", "2026-12-17", { masterJobArrival: { estimatedArrival: "2026-12-29", actualArrival: null, availableAtHub: null } }),
+        sailing("WEEK 52", "2026-12-24"),
+      ],
+      today,
+      fmt,
+    );
+    expect(s.rows.map((r) => [r.eta, r.atHub])).toEqual([["29.12.2026", "04.01.2027"], ["29.12.2026", "—"], ["21.12.2026", "24.12.2026"]]);
+    // Moved to a day after the carrier's ETA: that ETA is of the old departure, the planned one is told.
+    const moved = scheduleOf("X", [sailing("WEEK 50", "2026-12-20", { masterJobArrival: { estimatedArrival: "2026-12-19", actualArrival: null, availableAtHub: "2026-12-22" } })], today, fmt);
+    expect(moved.rows.map((r) => [r.eta, r.atHub])).toEqual([["21.12.2026", "24.12.2026"]]);
+    const old = { estimatedArrival: "2026-12-19", actualArrival: null, availableAtHub: "2026-12-22" };
+    expect(arrivalWords({ departureDate: "2026-12-20", etaPort: "2027-01-10", masterJobArrival: old }, fmt)).toBe("planned ETA 10.01.2027");
+    expect(arrivalWords({ departureDate: "2026-12-10", etaPort: "2027-01-10", masterJobArrival: old }, fmt)).toBe("carrier's ETA 19.12.2026 · at hub 22.12.2026");
+    expect(arrivalWords({ departureDate: "2026-12-20", masterJobArrival: { ...old, actualArrival: "2026-12-19" } }, fmt)).toBe("ATA 19.12.2026 · at hub 22.12.2026");
+    // A sailing in a list says the same: its Master Job's arrival comes with it.
+    expect(arrivalWords({ etaPort: "2026-12-21", masterJobArrival: { estimatedArrival: "2026-12-29", actualArrival: null, availableAtHub: null } }, fmt)).toBe("carrier's ETA 29.12.2026");
+  });
+
   it("says the sailings are being read, or could not be read, never 'no sailing open' before it knows (Test Council S2-10)", () => {
     const none = scheduleOf("X", [], today, fmt);
     expect(scheduleView({ isLoading: true, isError: false }, none)).toBe("loading");

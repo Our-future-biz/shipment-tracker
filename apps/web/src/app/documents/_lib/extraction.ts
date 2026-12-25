@@ -629,7 +629,15 @@ const closingText = (day: string, hour: string | null | undefined) => [day, day 
 
 /** The master job's current value for a booking label, to show conflicts in the review. */
 export function bookingExistingValue(masterJob: interfaces.MasterJobItem | undefined, label: string): string {
-  const field = BOOKING_TO_MASTER_JOB[label];
+  return masterJobValue(masterJob, BOOKING_TO_MASTER_JOB[label], label);
+}
+
+/** The master job's current value for a Master B/L label, to show what filing it would replace. */
+export function mblExistingValue(masterJob: interfaces.MasterJobItem | undefined, label: string): string {
+  return masterJobValue(masterJob, MBL_TO_MASTER_JOB[label], label);
+}
+
+function masterJobValue(masterJob: interfaces.MasterJobItem | undefined, field: (MasterJobTextField & keyof interfaces.MasterJobItem) | undefined, label: string): string {
   if (!masterJob || !field) return "";
   const value = masterJob[field];
   if (typeof value !== "string") return "";
@@ -706,7 +714,7 @@ export function withBookingEquipment(extracted: Record<string, string>): Record<
 // ─── MBL shared info → master job ──────────────────────────────────
 
 /** MBL detail labels and the master-job field each one is filed to. */
-export const MBL_TO_MASTER_JOB: Record<string, MasterJobTextField> = {
+export const MBL_TO_MASTER_JOB: Record<string, MasterJobTextField & keyof interfaces.MasterJobItem> = {
   "Booking Number": "bookingNumber",
   "Shipping line / Coloader": "shippingLine",
   "Load Type": "loadType",
@@ -742,7 +750,7 @@ export const MBL_TO_MASTER_JOB: Record<string, MasterJobTextField> = {
 /** The MBL detail whose tick files its containers to the master job. */
 export const MBL_CONTAINERS_LABEL = "Container Number";
 
-/** The containers' seals, in the order of their numbers: filed with the containers, no tick of their own. */
+/** The containers' seals, in the order of their numbers: filed with the containers. Their tick is only for replacing others on file. */
 export const MBL_SEALS_LABEL = SEAL_LABEL;
 
 /** CNTR count/length/type rows only describe the containers; they have no tick of their own. */
@@ -789,6 +797,38 @@ export function mblContainers(info: Record<string, string>): interfaces.MasterJo
   }));
 }
 
+type Sealed = Pick<interfaces.MasterJobContainerLine, "containerNumber" | "sealNumber">;
+
+/** A container whose seal on file is another one than the one read. */
+export interface SealClash {
+  containerNumber: string;
+  read: string;
+  onFile: string;
+}
+
+/**
+ * The containers with the seals read put on them. A container with another seal keeps it (`kept`) unless that one is
+ * among `replace`, the clashes the user saw and ticked: a seal changed since the review is not written over unseen.
+ */
+export function withSealsRead<T extends Sealed>(containers: readonly T[], read: readonly Sealed[], replace: readonly SealClash[]): { containers: T[]; sealed: number; kept: SealClash[] } {
+  const sealOf = new Map(read.map((c) => [c.containerNumber, c.sealNumber]));
+  const kept: SealClash[] = [];
+  let sealed = 0;
+  const lines = containers.map((c) => {
+    const containerNumber = parseContainerNumbers(c.containerNumber)[0] ?? "";
+    const seal = sealOf.get(containerNumber);
+    const onFile = c.sealNumber.trim();
+    if (!seal || seal === onFile) return c;
+    if (onFile && !replace.some((r) => r.containerNumber === containerNumber && r.onFile === onFile)) {
+      kept.push({ containerNumber, read: seal, onFile });
+      return c;
+    }
+    sealed += 1;
+    return { ...c, sealNumber: seal };
+  });
+  return { containers: lines, sealed, kept };
+}
+
 /** The master-job update for the ticked MBL details (container numbers are filed separately). */
 export function mblToMasterJobUpdate(
   info: Record<string, string>,
@@ -817,15 +857,16 @@ const MBL_OPTION_LISTS: Record<string, string> = {
 
 /**
  * Which MBL details start ticked: everything with a home on the master job, except a
- * value that isn't one of the field's options (e.g. Master BoL Type "MBL") — the user
- * can still tick it.
+ * value that isn't one of the field's options (e.g. Master BoL Type "MBL") and one the
+ * master job (`masterJob`, when there is one) holds another value for, as a booking's (MJ30 #189:
+ * a second reading wrote over what somebody had corrected) — the user can still tick it.
  */
-export function mblDefaultTicks(info: Record<string, string>): Record<string, boolean> {
+export function mblDefaultTicks(info: Record<string, string>, masterJob?: interfaces.MasterJobItem): Record<string, boolean> {
   const ticks: Record<string, boolean> = {};
   for (const [label, value] of Object.entries(info)) {
     if (!value || !(label in MBL_TO_MASTER_JOB || label === MBL_CONTAINERS_LABEL)) continue;
     const options = MBL_OPTION_LISTS[label] ? DROPDOWN_OPTIONS[MBL_OPTION_LISTS[label]] : undefined;
-    ticks[label] = !options || options.includes(value);
+    ticks[label] = (!options || options.includes(value)) && !conflictsWithFile(label, value, mblExistingValue(masterJob, label));
   }
   return ticks;
 }

@@ -61,7 +61,7 @@ class TrackingBellRepository {
           or(isNull(read.readAt), sql`${audit.changedAt} > ${read.readAt}`, gte(audit.changedAt, readSince)),
         ),
       )
-      .orderBy(desc(audit.changedAt))
+      .orderBy(desc(audit.changedAt), desc(audit.id))
       .limit(limit);
   }
 

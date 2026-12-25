@@ -34,7 +34,7 @@ import { shipmentCommentRepository } from "../repositories/shipmentComment.repos
 import { coLoadingSailingRepository as repo, SailingChangedMeanwhile, type LinkedCargo, type MoveJudge, type RemovalJudge, type SailingShown } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingServiceService } from "./coLoadingService.service";
-import { arrivalOf } from "../lib/coLoadingSettings";
+import { arrivalOf, hubDayOf } from "../lib/coLoadingSettings";
 import { serviceFillers, type ServiceFillers } from "../lib/coLoadingFillers";
 import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
 import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
@@ -67,6 +67,25 @@ const toItem = (r: CoLoadingSailingRecord, transit?: Transit): CoLoadingSailingI
   // An ETA at the port and "available at hub", from the departure and the service's transit days.
   ...arrivalOf(r.departureDate, transit),
 });
+
+/**
+ * The arrival these sailings' Master Jobs hold, by sailing (Test Council S2-12, as the sailing's own page shows it): the
+ * carrier's ETA, the ATA and the hub day worked out from them. One read, and none when no sailing has a Master Job.
+ */
+async function masterJobArrivalsOf(rows: readonly CoLoadingSailingRecord[], transitOf: (r: CoLoadingSailingRecord) => Transit, companyId: string): Promise<Map<string, Pick<CoLoadingSailingItem, "masterJobArrival">>> {
+  const ids = [...new Set(rows.flatMap((r) => (r.masterJobId ? [r.masterJobId] : [])))];
+  if (ids.length === 0) return new Map();
+  const arrivals = await repo.masterJobArrivals(ids, companyId);
+  return new Map(
+    rows.flatMap((r) => {
+      const held = r.masterJobId ? arrivals.get(r.masterJobId) : undefined;
+      if (!held) return [];
+      const day = held.actualArrival ?? held.estimatedArrival;
+      const hubDays = transitOf(r)?.hubDays;
+      return [[r.id, { masterJobArrival: { ...held, availableAtHub: day && typeof hubDays === "number" ? hubDayOf(day, hubDays) : null } }] as const];
+    }),
+  );
+}
 
 /** How many shipments' money Invoicing answers in one call. */
 const MONEY_AT_ONCE = 500;
@@ -264,11 +283,11 @@ class CoLoadingSailingService {
     const service = await coLoadingServiceService.get(serviceId, companyId);
     const rows = await repo.listByService(serviceId, companyId);
     // Each sailing with how full its box is, so every open box is seen on the one list.
-    const [cargo, planningPct] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId)]);
+    const [cargo, planningPct, arrivals] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId), masterJobArrivalsOf(rows, () => service, companyId)]);
     return rows.map((r) => {
       const box = fillOf(r, service, planningPct, cargo.get(r.id) ?? []);
       // Its short-shipped cargo as the board counts it (COL-1022); who is still to be told is not read for the list.
-      return { ...toItem(r, service), ...boardMarks(r.id, box, null), fill: boxFillOf(box) };
+      return { ...toItem(r, service), ...arrivals.get(r.id), ...boardMarks(r.id, box, null), fill: boxFillOf(box) };
     });
   }
 
@@ -923,7 +942,12 @@ class CoLoadingSailingService {
     // The boxes on the water (Owl Council 2, L6): left and not yet devanned, where most of an import box's work is.
     const water = await repo.onTheWaterOfServices(services.map((s) => s.id), companyId);
     const all = [...coming, ...water];
-    const [cargo, notTold, screening] = await Promise.all([repo.boxShipmentsOf(all.map((c) => c.id), companyId), this.notToldOf(all, companyId), this.screeningMarksOf(all, companyId)]);
+    const [cargo, notTold, screening, arrivals] = await Promise.all([
+      repo.boxShipmentsOf(all.map((c) => c.id), companyId),
+      this.notToldOf(all, companyId),
+      this.screeningMarksOf(all, companyId),
+      masterJobArrivalsOf(all, (c) => services.find((s) => s.id === c.serviceId), companyId),
+    ]);
     const row = (c: CoLoadingSailingRecord) => {
       const service = services.find((s) => s.id === c.serviceId);
       if (!service) return [];
@@ -931,6 +955,7 @@ class CoLoadingSailingService {
       return [
         {
           ...toItem(c, service),
+          ...arrivals.get(c.id),
           serviceLabel: service.name,
           fill: boxFillOf(box),
           free: { cbm: box.volume?.free ?? null, kg: box.weight?.free ?? null },
@@ -1430,7 +1455,7 @@ class CoLoadingSailingService {
     if (!service) return { open: false, name: "", sailings: [] };
     const [coming, planningPct] = await Promise.all([repo.comingOfServices([service.id], companyId, today()), coLoadingServiceService.planningVolumePct(companyId)]);
     const next = coming.slice(0, count);
-    const cargo = await repo.boxShipmentsOf(next.map((c) => c.id), companyId);
+    const [cargo, arrivals] = await Promise.all([repo.boxShipmentsOf(next.map((c) => c.id), companyId), masterJobArrivalsOf(next, () => service, companyId)]);
     return {
       open: true,
       name: service.name,
@@ -1438,6 +1463,7 @@ class CoLoadingSailingService {
         const box = fillOf(c, service, planningPct, cargo.get(c.id) ?? []);
         return {
           ...toItem(c, service),
+          ...arrivals.get(c.id),
           serviceLabel: service.name,
           fill: boxFillOf(box),
           free: { cbm: box.volume?.free ?? null, kg: box.weight?.free ?? null },

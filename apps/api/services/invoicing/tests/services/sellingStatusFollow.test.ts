@@ -21,6 +21,7 @@ vi.mock("../../repositories/sellingCost.repository", () => ({ sellingCostReposit
 vi.mock("../../repositories/invoiceFollowupOutbox.repository", () => ({ invoiceFollowupOutboxRepository: { enqueue: repos.enqueue, claimDue: repos.claimDue } }));
 vi.mock("../../repositories/receivable.repository", () => ({ receivableRepository: {} }));
 const clients = vi.hoisted(() => ({ shipmentGet: vi.fn(), shipmentUpdate: vi.fn() }));
+vi.mock("../../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: {} }));
 vi.mock("~encore/clients", () => ({ shipments: { shipmentGet: clients.shipmentGet, shipmentUpdate: clients.shipmentUpdate }, customers: {} }));
 const auth = vi.hoisted(() => ({ getAuthData: vi.fn() }));
 vi.mock("~encore/auth", () => auth);

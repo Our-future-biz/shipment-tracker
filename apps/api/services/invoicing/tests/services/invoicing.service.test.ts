@@ -9,7 +9,7 @@ vi.mock("../../repositories/supplierInvoice.repository", () => ({
 }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
-vi.mock("~encore/clients", () => ({ quotes: { salesQuoteGet: vi.fn() }, shipments: { shipmentGet: vi.fn() }, customers: { customerGet: vi.fn(), _internalCompaniesWithRole: vi.fn() } }));
+vi.mock("~encore/clients", () => ({ quotes: { salesQuoteGet: vi.fn() }, shipments: { shipmentGet: vi.fn(), _internalMasterJobBasics: vi.fn() }, customers: { customerGet: vi.fn(), _internalCompaniesWithRole: vi.fn() } }));
 // What a selling line's write owes the shipment's statuses (services/sellingStatusFollow, tested by itself): the
 // hook handed to the write and the send after it, stood in for so that the wiring is seen.
 const follow = vi.hoisted(() => ({ after: vi.fn(), deliver: vi.fn() }));
@@ -392,6 +392,20 @@ describe("getInvoicingData", () => {
     const data = await invoicingService.getInvoicingData(SHIPMENT, COMPANY);
     expect(data.costsQuote).toEqual({ quoteNumber: REF, validUntil: "2026-11-30", ownerName: "Jana Nováková" });
     expect(salesQuoteGet).toHaveBeenCalledWith({ quoteNumber: REF });
+  });
+
+  it("names the master jobs its shares come from, a deleted one with no number (MJ30-2044, MJ30-0411)", async () => {
+    settingsWith("");
+    const share = (masterJobId: string) => ({ id: masterJobId, sourceMasterJobRef: `master:${masterJobId}:line-1`, createdAt: new Date(), updatedAt: new Date() });
+    Object.assign(sellingCostRepository, { listByShipmentId: vi.fn(async () => [share("mj-left"), share("mj-gone"), share("mj-left")]) });
+    vi.mocked(shipments._internalMasterJobBasics).mockResolvedValueOnce({ masterJobs: [{ id: "mj-left", mczNumber: "MCZCONSOL00000099" }] } as never);
+    expect((await invoicingService.getInvoicingData(SHIPMENT, COMPANY)).shareMasterJobs).toEqual([
+      { id: "mj-left", mczNumber: "MCZCONSOL00000099" },
+      { id: "mj-gone", mczNumber: "" },
+    ]);
+    expect(shipments._internalMasterJobBasics).toHaveBeenCalledWith({ ids: ["mj-left", "mj-gone"] });
+    vi.mocked(shipments._internalMasterJobBasics).mockRejectedValueOnce(new Error("shipments is down"));
+    expect((await invoicingService.getInvoicingData(SHIPMENT, COMPANY)).shareMasterJobs).toBeUndefined();
   });
 
   it("asks nothing for a reference that names no sales quote", async () => {

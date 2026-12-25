@@ -1,5 +1,5 @@
 import { api } from "encore.dev/api";
-import type { MinLen } from "encore.dev/validate";
+import type { MaxLen, MinLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { masterJobService } from "../services/masterJob.service";
 import { shipmentService } from "../services/shipment.service";
@@ -13,17 +13,18 @@ interface MasterJobShipmentsResponse {
 
 interface MasterJobShipmentsLinkRequest {
   masterJobId: string;
-  shipmentIds: string[] & MinLen<1>;
+  shipmentIds: string[] & MinLen<1> & MaxLen<500>;
+  /** The person said to link the cancelled ones too; without it they are refused, nothing linked. */
+  cancelledConfirmed?: boolean;
 }
 
-// Links shipments to the master job and copies its MBL details onto them.
+// Links shipments to the master job and copies its MBL details onto them: all of them or none. A refusal names the
+// ones in the way in its details, { notLinked: { reason, shipments } }.
 export const masterJobShipmentsLink = api(
   { expose: true, auth: true, method: "POST", path: "/master-jobs/:masterJobId/shipments" },
   async (req: MasterJobShipmentsLinkRequest): Promise<MasterJobShipmentsResponse> => {
     const auth = getAuthData()!;
-    // Checked for all of them first, so a refusal links none.
-    for (const id of req.shipmentIds) await shipmentService.requireDetailsEditor(id, auth);
-    return masterJobService.linkShipments(req.masterJobId, auth.companyID, req.shipmentIds, auth.userID);
+    return masterJobService.linkShipments(req.masterJobId, auth.companyID, req.shipmentIds, auth.userID, { editor: auth, cancelledConfirmed: req.cancelledConfirmed });
   },
 );
 

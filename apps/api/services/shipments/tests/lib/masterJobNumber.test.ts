@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { masterJobLetters, masterJobNumberDigits, masterJobNumberFor, masterJobNumberForms } from "../../lib/masterJobNumber";
+import { MASTER_JOB_DIGITS_PATTERN, masterJobLetters, masterJobNumberDigits, masterJobNumberFor, masterJobNumberForms, masterJobSearchDigits } from "../../lib/masterJobNumber";
 
 describe("a master job's reference", () => {
   it("takes its letters from the Load Type", () => {
@@ -36,5 +36,12 @@ describe("a master job's reference", () => {
     expect(masterJobNumberForms("MCZ00000007").sort()).toEqual(["MCZ00000007", "MCZCONSOL00000007", "MCZFULL00000007", "MCZPROJECT00000007"]);
     expect(masterJobNumberForms("MCZCONSOL00000007")).toContain("MCZ00000007");
     expect(masterJobNumberForms("OLD-7")).toEqual(["OLD-7"]);
+  });
+
+  it("is searched by its digits, whatever letters the searched word carries", () => {
+    expect(masterJobSearchDigits("mcz00000007")).toBe("00000007");
+    expect(masterJobSearchDigits("mczconsol0007")).toBe("0007");
+    for (const word of ["mcz", "00000007", "czfcl00000007", "mczlcl00000007"]) expect(masterJobSearchDigits(word)).toBeNull();
+    expect(new RegExp(MASTER_JOB_DIGITS_PATTERN).exec("MCZCONSOL00000007")?.[1]).toBe("00000007");
   });
 });

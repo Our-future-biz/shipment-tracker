@@ -9,7 +9,7 @@ import { mblToMasterJobUpdate } from "./extraction";
 
 export type MadeAlready = interfaces.ReadingMadeAlready;
 
-const MASTER_BOL = "Master BoL Number";
+export const MASTER_BOL = "Master BoL Number";
 
 /** For each house of a batch answer, in step with its shipments: the shipment made already, or null. */
 export function housesMadeAlready(res: Pick<interfaces.ExtractHblResult, "shipments" | "existing">): (MadeAlready | null)[] {
@@ -23,9 +23,23 @@ export function houseRefusedAsMade(err: unknown): MadeAlready | null {
   return typeof shipmentId === "string" && typeof jobNumber === "string" ? { id: shipmentId, number: jobNumber } : null;
 }
 
-/** Whether a shipment was refused because the master job it was to go on has been deleted. */
+/** The other master job a refused save names as having its Master B/L already (nothing was saved); null for any other failure. */
+export function masterBolAlsoOn(err: unknown): string | null {
+  if (!isAPIError(err) || err.code !== ErrCode.FailedPrecondition) return null;
+  const { duplicateMasterBol } = (err.details ?? {}) as { duplicateMasterBol?: { mczNumber?: unknown } };
+  return typeof duplicateMasterBol?.mczNumber === "string" ? duplicateMasterBol.mczNumber : null;
+}
+
+/** Why the server refused to link a shipment to a master job ("cancelled", "deleted", ...); null for any other failure. */
+export function notLinkedReason(err: unknown): string | null {
+  if (!isAPIError(err)) return null;
+  const { notLinked } = (err.details ?? {}) as { notLinked?: { reason?: unknown } };
+  return typeof notLinked?.reason === "string" ? notLinked.reason : null;
+}
+
+/** Whether a shipment was refused because the master job it was to go on has been deleted (not: the shipment itself). */
 export const masterJobGone = (err: unknown): boolean =>
-  isAPIError(err) && ((err.code === ErrCode.NotFound && /master job|master-job|MCZ/i.test(err.message)) || (err.code === ErrCode.Aborted && err.message.includes("deleted meanwhile")));
+  isAPIError(err) && !notLinkedReason(err) && ((err.code === ErrCode.NotFound && /master job|master-job|MCZ/i.test(err.message)) || (err.code === ErrCode.Aborted && err.message.includes("deleted meanwhile")));
 
 /** The Master B/L labels whose field a refused save names as changed by somebody meanwhile; none for any other refusal. */
 export function changedMblLabels(err: unknown, mblInfo: Record<string, string>): string[] {
@@ -40,8 +54,8 @@ export function madeAlreadyNumbers(existing: readonly (MadeAlready | null)[]): s
   return [...new Set(existing.flatMap((e) => (e ? [e.number] : [])))];
 }
 
-// A B/L number as two are compared (as the server's billOfLadingKey): letters and digits, upper case.
-const bolKey = (ref: string | undefined) => (ref ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+// A B/L number as two are compared (as the server's billOfLadingKey): letters, also with an accent, and digits, upper case.
+export const bolKey = (ref: string | null | undefined) => (ref ?? "").toUpperCase().replace(/[^A-Z0-9À-ÖØ-öø-ɏ]/g, "");
 
 /**
  * The Master B/L the houses read name, when every house names one and the same; "" otherwise. Review of

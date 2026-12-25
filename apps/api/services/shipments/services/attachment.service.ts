@@ -21,6 +21,7 @@ import type { AttachmentCustomsStatus, AttachmentFileLink, AttachmentItem } from
 import { documentTurn, type NoteHistory } from "./documentTurn";
 import { shipmentService } from "./shipment.service";
 import { moduleUploader } from "../lib/moduleUploader";
+import { uploadType } from "../lib/uploadType";
 
 /** An attachment row as the API shows it: who uploaded and reviewed it by name (the e-mail for a user with none; mock test of 21 Nov) and the uploader's id, a download link, no storage key. */
 function toItem(row: ShipmentAttachmentRecord, names: Map<string, string>): AttachmentItem {
@@ -104,7 +105,7 @@ class AttachmentService {
     const bytes = Buffer.from(file.contentBase64, "base64");
     if (bytes.length === 0) throw APIError.invalidArgument("The file is empty");
     const storageKey = `${shipmentId}/${randomUUID()}`;
-    await attachmentBucket.upload(storageKey, bytes, { contentType: file.fileType || "application/octet-stream" });
+    await attachmentBucket.upload(storageKey, bytes, { contentType: uploadType(file.fileType) });
     try {
       const row = await documentTurn(shipmentId, companyId, uploadedById, (tx) =>
         shipmentAttachmentRepository.createForCompany(
@@ -145,7 +146,7 @@ class AttachmentService {
     if (await shipmentAttachmentRepository.findBySourceRef(shipmentId, companyId, file.sourceRef)) return { created: false };
     const bytes = Buffer.from(file.contentBase64, "base64");
     const storageKey = `${shipmentId}/${randomUUID()}`;
-    await attachmentBucket.upload(storageKey, bytes, { contentType: file.fileType || "application/octet-stream" });
+    await attachmentBucket.upload(storageKey, bytes, { contentType: uploadType(file.fileType) });
     const { fileName, fileType, documentType, sourceRef } = file;
     let created: boolean;
     try {
@@ -193,7 +194,7 @@ class AttachmentService {
   ): Promise<void> {
     const bytes = Buffer.from(file.contentBase64, "base64");
     const storageKey = `${shipmentId}/${randomUUID()}`;
-    await attachmentBucket.upload(storageKey, bytes, { contentType: file.fileType || "application/octet-stream" });
+    await attachmentBucket.upload(storageKey, bytes, { contentType: uploadType(file.fileType) });
     const { fileName, fileType, documentType, sourceRef } = file;
     try {
       await work(async (tx) => {

@@ -1,26 +1,31 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { Button, Spin } from "antd";
 import { useMessages } from "@/lib/toast";
 import { DeleteOutlined, InboxOutlined } from "@ant-design/icons";
 import { BTN, CARD } from "@/styles/ui";
 import { BackLink } from "@/components/BackLink";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import type { KeptGridView } from "@/components/AppGrid";
 import { apiErrorMessage } from "@/lib/api";
+import { confirmLeave } from "@/lib/confirmLeave";
+import { answerLost } from "@/lib/masterJobLink";
+import { replaceQuery, replaceSearchParams } from "@/lib/urlParams";
 import { useCreateMasterJob, useDeleteMasterJob, useMasterJob, useMasterJobs, useUpdateMasterJob } from "@/hooks/useMasterJobs";
 import { MasterJobsList } from "./MasterJobsList";
 import { MJ_ANCHORS, MJ_DATE_ROWS, MblDetailsTab } from "./MblDetailsTab";
 import { MasterJobShipments } from "./MasterJobShipments";
 import { MasterJobContainers } from "./MasterJobContainers";
-import { FULL_LOAD } from "@/lib/enums";
+import { FULL_LOAD, isCancelled } from "@/lib/enums";
 import { MasterJobFacts } from "./MasterJobFacts";
-import { CARD_BODY_PADDED, MasterJobCard, jumpTo } from "./MasterJobFields";
+import { CARD_BODY_PADDED, MasterJobCard, jumpTo, useCardsSettled } from "./MasterJobFields";
 import { MasterJobCostsTab } from "./MasterJobCostsTab";
 import { MasterJobDocumentsTab } from "./MasterJobDocumentsTab";
 import { MasterJobTrackingTab } from "./MasterJobTrackingTab";
 import { masterBolWord, showsContainerTab } from "@/app/shipments/[jobNumber]/freightModeFields";
+import { goTo, listParamsOf, openParams } from "../_lib/listAddress";
 import { masterJobModeOf } from "../_lib/masterJobWords";
 
 // Tabs of an opened master job; more will follow. Documents sits where it does on a shipment, after the costs.
@@ -60,12 +65,14 @@ export function masterJobTabs(mode: string, containerCount: number): { key: Deta
 // inside the page (?open=<id>) with its tabs (?tab=<key>). Back returns to the
 // list exactly as it was left — only the opened master job and its tab leave the URL.
 export function MasterJobsView() {
-  const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const message = useMessages();
   const openId = searchParams.get("open");
 
-  const { masterJobs, isLoading, isError } = useMasterJobs();
+  const { masterJobs, isLoading, isError } = useMasterJobs({ shown: !openId });
+  // The list's page, sorting and ticks, while a master job is open in its place.
+  const gridView = useRef<KeptGridView["current"]>(null);
   const createMasterJob = useCreateMasterJob();
   const deleteMasterJob = useDeleteMasterJob();
   const updateMasterJob = useUpdateMasterJob();
@@ -76,34 +83,53 @@ export function MasterJobsView() {
   // first, is left out, so a master job opened from the list starts there.
   const rawTab = searchParams.get("tab");
   const detailTab: DetailTab = isDetailTab(rawTab) ? rawTab : "mbl";
-  const setDetailTab = (tab: DetailTab) => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (tab === "mbl") params.delete("tab");
-    else params.set("tab", tab);
-    router.replace(`/master-jobs?${params.toString()}`, { scroll: false });
-  };
-
-  const openMasterJob = (id: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("open", id);
-    params.delete("tab");
-    router.push(`/master-jobs?${params.toString()}`);
+  // In the address at once, with no request: what the tab shows is here already (a slow network or none). False when
+  // the user stays on the tab, for the containers or files typed there and not saved.
+  const setDetailTab = (tab: DetailTab): boolean => {
+    if (tab !== detailTab) {
+      if (!confirmLeave()) return false;
+      // Colleagues' changes: the header and the tab then say the same.
+      void detail.reload();
+    }
+    replaceSearchParams(pathname, { tab: tab === "mbl" ? null : tab });
+    return true;
   };
 
   // Back to the list as it was left: its search and filters stay, only the opened master job and its tab go.
-  const listParams = new URLSearchParams(searchParams.toString());
-  listParams.delete("open");
-  listParams.delete("tab");
-  const listQs = listParams.toString();
+  const listQs = listParamsOf(searchParams.toString()).toString();
   const listHref = listQs ? `/master-jobs?${listQs}` : "/master-jobs";
 
+  // Where the user is once the server has answered: they may have gone on to another page meanwhile, and stay there.
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+    };
+  }, []);
+  const stillOn = (id: string | null) => onPage.current && new URLSearchParams(window.location.search).get("open") === id;
+
+  // One at a time, from the click until the new one is open: the button is free again for a moment in between, and a
+  // quick second click made another master job.
+  const creatingOne = useRef(false);
+  useEffect(() => {
+    if (openId) creatingOne.current = false;
+  }, [openId]);
   const handleCreate = async () => {
+    if (creatingOne.current) return;
+    creatingOne.current = true;
     try {
       const { masterJob } = await createMasterJob.mutateAsync();
       message.success(`${masterJob.mczNumber} created`);
-      openMasterJob(masterJob.id);
-    } catch {
-      message.error("Creating the master job failed");
+      if (stillOn(null)) goTo(openParams(window.location.search, masterJob.id));
+      else creatingOne.current = false;
+    } catch (err) {
+      creatingOne.current = false;
+      message.error(
+        answerLost(err)
+          ? `It is not known whether the master job was created: ${apiErrorMessage(err)}. Look for it in the list before you create another.`
+          : `The master job could not be created: ${apiErrorMessage(err)}`,
+      );
     }
   };
 
@@ -114,9 +140,9 @@ export function MasterJobsView() {
     try {
       await deleteMasterJob.mutateAsync({ id });
       message.success(`${mczNumber} deleted`);
-      router.replace(listHref);
+      if (stillOn(id)) replaceQuery(pathname, listParamsOf(window.location.search));
     } catch (err) {
-      message.error(apiErrorMessage(err));
+      message.error(answerLost(err) ? `It is not known whether ${mczNumber} was deleted: ${apiErrorMessage(err)}` : apiErrorMessage(err));
     } finally {
       setDeleting(null);
     }
@@ -125,14 +151,31 @@ export function MasterJobsView() {
   // A tab the master job does not show (an air master job's Container Details with none) opens the first.
   const shownTab: DetailTab = tabs.some((t) => t.key === detailTab) ? detailTab : "mbl";
 
-  // A date that waits for MBL Details: the tab follows the URL, so it is shown a moment later.
-  const pendingJump = useRef<string | null>(null);
+  // A date that waits for MBL Details, and for the user's choice of rows there: until it is read a hidden row is on
+  // the page for a moment, and the jump went to it without a word (MJ30-0462).
+  const [pendingJump, setPendingJump] = useState<string | null>(null);
+  const cardsSettled = useCardsSettled();
   useEffect(() => {
-    if (shownTab !== "mbl" || !pendingJump.current) return;
-    const hidden = jumpToDateRow(pendingJump.current);
+    if (shownTab !== "mbl" || !pendingJump || !cardsSettled) return;
+    const hidden = jumpToDateRow(pendingJump);
     if (hidden) message.info(hidden);
-    pendingJump.current = null;
-  }, [shownTab, message]);
+    setPendingJump(null);
+  }, [shownTab, pendingJump, cardsSettled, message]);
+
+  // On a phone the strip is wider than the screen: the open tab is brought into it (a reload on Tracking).
+  const tabStrip = useRef<HTMLElement>(null);
+  const hasTabs = !!mj;
+  useEffect(() => {
+    const strip = tabStrip.current;
+    const open = strip?.querySelector('[aria-current="page"]')?.getBoundingClientRect();
+    if (!strip || !open) return;
+    const box = strip.getBoundingClientRect();
+    if (open.left < box.left) strip.scrollLeft += open.left - box.left;
+    else if (open.right > box.right) strip.scrollLeft += open.right - box.right;
+  }, [shownTab, hasTabs]);
+
+  // Cancelled ones stay listed but are not counted, here and in the header.
+  const linked = detail.shipments.filter((s) => !isCancelled(s.status)).length;
 
   // A count in the summary opens its tab (Container Details, Linked Shipments); a date jumps to its
   // row on MBL Details, opening that tab first when another is open.
@@ -141,13 +184,7 @@ export function MasterJobsView() {
       setDetailTab(target === MJ_ANCHORS.shipments ? "shipments" : "containers");
       return;
     }
-    if (shownTab === "mbl") {
-      const hidden = jumpToDateRow(target);
-      if (hidden) message.info(hidden);
-      return;
-    }
-    pendingJump.current = target;
-    setDetailTab("mbl");
+    if (shownTab === "mbl" || setDetailTab("mbl")) setPendingJump(target);
   };
 
   // An opened master job: the shipment detail page's shape - a white header band with the
@@ -160,7 +197,7 @@ export function MasterJobsView() {
           {/* The way back is the app's back link; the row keeps the height of Shipment Details'
               action row, so the summary card sits where it does there. */}
           <div className="flex items-center justify-between gap-x-6 gap-y-2 flex-wrap min-h-8">
-            <BackLink href={listHref}>Master Jobs</BackLink>
+            <BackLink href={listHref} onBack={() => goTo(listParamsOf(window.location.search))}>Master Jobs</BackLink>
             {mj && (
               <button type="button" className={BTN} onClick={() => setDeleting(mj.id)}>
                 <DeleteOutlined />
@@ -174,10 +211,14 @@ export function MasterJobsView() {
               open={deleting === mj.id}
               danger
               title={`Delete ${mj.mczNumber}?`}
-              description="Only an empty master job can be deleted: one with no shipments, costs or documents. This cannot be undone."
+              description="Only an empty master job can be deleted: one with no shipments, costs, documents or warehouse containers. This cannot be undone."
               confirmLabel="Delete"
               loading={deleteMasterJob.isPending}
-              onClose={() => setDeleting(null)}
+              // Once confirmed it can't be stopped: the question stays until the server has answered.
+              cancelDisabled={deleteMasterJob.isPending}
+              onClose={() => {
+                if (!deleteMasterJob.isPending) setDeleting(null);
+              }}
               onConfirm={() => void handleDelete(mj.id, mj.mczNumber)}
             />
           )}
@@ -190,7 +231,7 @@ export function MasterJobsView() {
               </div>
 
               {/* Tabs, in the shipment header's look */}
-              <nav aria-label="Master job sections" className="flex gap-0 mt-3.5 -mb-px overflow-x-auto">
+              <nav ref={tabStrip} aria-label="Master job sections" className="flex gap-0 mt-3.5 -mb-px overflow-x-auto">
                 {tabs.map((tab) => {
                   const selected = shownTab === tab.key;
                   return (
@@ -200,7 +241,7 @@ export function MasterJobsView() {
                       aria-current={selected ? "page" : undefined}
                       onClick={() => {
                         // A tab picked by hand drops a date's jump still on its way.
-                        pendingJump.current = null;
+                        setPendingJump(null);
                         setDetailTab(tab.key);
                       }}
                       className={`px-[9px] min-[1400px]:px-3.5 2xl:px-4 py-2.5 text-[13px] whitespace-nowrap cursor-pointer transition-colors bg-transparent border-0 border-b-2 ${
@@ -237,7 +278,7 @@ export function MasterJobsView() {
               <MasterJobCard
                 id={MJ_ANCHORS.shipments}
                 icon={<InboxOutlined />}
-                title={`Linked shipments (${detail.shipments.length})`}
+                title={`Linked shipments (${linked})`}
                 bodyClassName={CARD_BODY_PADDED}
               >
                 <MasterJobShipments
@@ -293,6 +334,7 @@ export function MasterJobsView() {
           isError={isError}
           creating={createMasterJob.isPending}
           onCreate={handleCreate}
+          gridView={gridView}
         />
       </div>
     </div>

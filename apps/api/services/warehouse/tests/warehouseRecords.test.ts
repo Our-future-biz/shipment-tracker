@@ -22,7 +22,7 @@ describe("container register", () => {
     expect(created).toMatchObject({ number: "MSCU 611 902-7", customer: "Alpine Trading", handling: "Import", vgmKg: 18570, daysOnYard: 4 });
     expect((await gateMovementService.get(m.id, c)).containers).toEqual([{ id: created.id, number: "MSCU 611 902-7", type: "40' HC" }]);
 
-    const updated = await svc.updateContainer(created.id, c, { seal: "CZ0084412", gatedOut: "" });
+    const { container: updated } = await svc.updateContainer(created.id, c, { seal: "CZ0084412", gatedOut: "" });
     expect(updated.seal).toBe("CZ0084412");
     expect(updated.daysOnYard).toBeGreaterThan(4);
 

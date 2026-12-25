@@ -22,6 +22,27 @@ describe("a master job's tabs by its freight mode (mock test S21-044)", () => {
   });
 });
 
+// No browser in these tests: what the screen does with a step is read from its source.
+describe("the steps of the page", () => {
+  const read = (...path: string[]) => readFileSync(join(__dirname, ...path), "utf8");
+  const view = read("MasterJobsView.tsx");
+
+  it("ask before a tab with unsaved changes is left, and jump to a date only when the tab changed", () => {
+    expect(view).toMatch(/if \(tab !== detailTab\) \{\s*if \(!confirmLeave\(\)\) return false;/);
+    expect(view).toContain('if (shownTab === "mbl" || setDetailTab("mbl")) setPendingJump(target);');
+  });
+
+  it("create one master job for a double click", () => {
+    expect(view).toMatch(/if \(creatingOne\.current\) return;\s*creatingOne\.current = true;/);
+  });
+
+  it("save a typed company on Enter, unless an arrow key went into the offered ones", () => {
+    const field = read("..", "..", "shipments", "[jobNumber]", "_components", "CustomerLinkField.tsx");
+    expect(field).toMatch(/onKeyDownCapture[\s\S]*e\.key === "Enter" && !\(arrowed\.current && options\.length > 0\)\) \{\s*e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*commitFreeText\(\);/);
+    expect(field).toContain("defaultActiveFirstOption={false}");
+  });
+});
+
 // The browser's Back saves what is typed (KeepTyped) when another master job, or none, is already open.
 it("saves a field of MBL Details to the master job it was typed in, not to the one open by then", () => {
   const view = readFileSync(join(__dirname, "MasterJobsView.tsx"), "utf8");

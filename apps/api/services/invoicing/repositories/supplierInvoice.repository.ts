@@ -29,6 +29,7 @@ import {
   type SameNumberInvoice,
   type SupplierOfLine,
 } from "../lib/supplierInvoices";
+import { masterJobRef } from "../lib/masterJobSplit";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -342,12 +343,15 @@ class SupplierInvoiceRepository {
         const numbered = !!invoiceNumberKey(line.invoiceNumber);
         const kept = line.supplierInvoiceId ? linkedById.get(line.supplierInvoiceId) : undefined;
         // A decided invoice keeps its lines while its supplier's name is the same, whatever legal form each is typed with.
-        const sameSupplier = table === "master" || (!!kept && (staysWithSupplier(kept, line) || (kept.status !== "booked" && kept.supplierKey === supplierKeyOf(line))));
+        // A master job's line names its supplier by text only: it stays on an invoice linked to a supplier, and on a
+        // decided one, whatever the text says; on one known by the name only, a name put right moves the record.
+        const masterStays = table === "master" && !!kept && (!kept.supplierKey.startsWith("n:") || kept.status !== "booked" || !!kept.paidOn);
+        const sameSupplier = masterStays || (!!kept && (staysWithSupplier(kept, line) || (kept.status !== "booked" && kept.supplierKey === supplierKeyOf(line))));
         const sameNumber = !!kept && baseNumberKey(kept.numberKey) === invoiceNumberKey(line.invoiceNumber);
         if (kept && numbered && sameSupplier && sameNumber) return;
         const siblingKey = table === "master" && numbered && line.masterJobId ? masterSiblingKey({ ...line, masterJobId: line.masterJobId }) : "";
         const sibling = (Number(line.realAmount ?? 0) < 0 ? creditSiblings.get(siblingKey) : undefined) ?? masterSiblings.get(siblingKey);
-        if (kept && numbered && !sibling && (sameSupplier || sameNumber) && (await moveRecord(table, kept, line, sameSupplier))) return;
+        if (kept && numbered && !sibling && (sameSupplier || sameNumber || table === "master") && (await moveRecord(table, kept, line, sameSupplier))) return;
         const header = numbered ? (sibling ?? (await headerFor(line, table === "master" ? "master_job" : origin.source))) : null;
         const want = header?.id ?? null;
         if (line.supplierInvoiceId === want) return;
@@ -793,6 +797,22 @@ class SupplierInvoiceRepository {
     return db.select().from(m).where(and(eq(m.companyId, companyId), isNull(m.deletedAt), inArray(m.supplierInvoiceId, invoiceIds)));
   }
 
+  /** The shipments that carry a share of these master job lines, by line: those on the master job, and a billed one that left it. */
+  async shareShipmentsOf(companyId: string, lines: Pick<MasterJobCostRecord, "id" | "masterJobId">[]): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    if (!lines.length) return out;
+    const lineOf = new Map(lines.map((l) => [masterJobRef(l.masterJobId, l.id), l.id]));
+    const rows = await db
+      .selectDistinct({ ref: c.sourceMasterJobRef, shipmentId: c.shipmentId })
+      .from(c)
+      .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), inArray(c.sourceMasterJobRef, [...lineOf.keys()])));
+    for (const r of rows) {
+      const lineId = lineOf.get(r.ref!)!;
+      out.set(lineId, [...(out.get(lineId) ?? []), r.shipmentId]);
+    }
+    return out;
+  }
+
   /** The company's job lines still waiting for an invoice (the Expected tab, JOB_EXPECTED), the newest up to `limit`. */
   async expectedLines(companyId: string, limit: number): Promise<InvoiceCostRecord[]> {
     return db
@@ -919,6 +939,11 @@ class SupplierInvoiceRepository {
         .update(c)
         .set({ ...change.pay, updatedAt: now })
         .where(and(lines, isNull(c.paidOn)));
+      // A master job's line of a paid invoice is received as a job's is: its shares are written paid, and a paid row is a received one.
+      await tx
+        .update(m)
+        .set({ received: true, updatedAt: now })
+        .where(and(eq(m.companyId, companyId), isNull(m.deletedAt), eq(m.supplierInvoiceId, invoiceId), eq(m.received, false)));
     } else {
       const { paidOn, paidAt, fromLines } = change.takeBack;
       const stampedByIt = fromLines
@@ -937,7 +962,8 @@ class SupplierInvoiceRepository {
   /**
    * A master job's invoice is paid once, at the master job, and its shares on the jobs follow (D16): each share
    * of a line of a paid invoice is paid as the invoice was, and a share of a line whose invoice is not paid (any
-   * more) is unpaid. Shares are read-only on the jobs, so their Paid comes from here only. For one invoice's
+   * more) is unpaid. A share with no real cost - its shipment was billed before the invoice came - carries nothing of
+   * the invoice, so it is not paid with it. Shares are read-only on the jobs, so their Paid comes from here only. For one invoice's
    * lines, or a master job's (after its split is processed, which may write new shares).
    */
   async sharesFollowPaid(tx: Tx | null, companyId: string, scope: { invoiceId: string } | { masterJobId: string }): Promise<void> {
@@ -952,6 +978,7 @@ class SupplierInvoiceRepository {
        WHERE s.company_id = ${companyId}::uuid AND s.deleted_at IS NULL
          AND s.source_master_job_ref = 'master:' || l.master_job_id::text || ':' || l.id::text
          AND l.company_id = ${companyId}::uuid AND l.deleted_at IS NULL AND ${which}
+         AND s.real_amount IS NOT NULL
          AND h.paid_on IS NOT NULL AND s.paid_on IS DISTINCT FROM h.paid_on`);
     await run.execute(sql`
       UPDATE invoice_cost s
@@ -961,12 +988,12 @@ class SupplierInvoiceRepository {
        WHERE s.company_id = ${companyId}::uuid AND s.deleted_at IS NULL AND s.paid_on IS NOT NULL
          AND s.source_master_job_ref = 'master:' || l.master_job_id::text || ':' || l.id::text
          AND l.company_id = ${companyId}::uuid AND ${which}
-         AND (h.id IS NULL OR h.paid_on IS NULL)`);
+         AND (h.id IS NULL OR h.paid_on IS NULL OR s.real_amount IS NULL)`);
   }
 
   /**
    * Takes a refused invoice's lines off their jobs (D12): a line that was an estimate goes back to it, any other
-   * line is deleted. A master job's line loses its invoice and real cost; its shares follow at the next split.
+   * line is deleted - a master job's line likewise; its shares follow at the next split.
    * Answers the lines as they were, which the invoice keeps.
    */
   async takeLinesOff(tx: Tx, companyId: string, invoiceId: string): Promise<RefusedLine[]> {
@@ -982,11 +1009,9 @@ class SupplierInvoiceRepository {
       if (l.estAmount !== null) await tx.update(c).set(back).where(eq(c.id, l.id));
       else await tx.update(c).set({ deletedAt: now, supplierInvoiceId: null, updatedAt: now }).where(eq(c.id, l.id));
     }
-    if (masters.length) {
-      await tx
-        .update(m)
-        .set({ realAmount: null, realQty: null, invoiceNumber: "", received: false, supplierInvoiceId: null, updatedAt: now })
-        .where(inArray(m.id, masters.map((l) => l.id)));
+    for (const l of masters) {
+      if (l.estAmount !== null) await tx.update(m).set({ realAmount: null, realQty: null, invoiceNumber: "", received: false, supplierInvoiceId: null, updatedAt: now }).where(eq(m.id, l.id));
+      else await tx.update(m).set({ deletedAt: now, supplierInvoiceId: null, updatedAt: now }).where(eq(m.id, l.id));
     }
     return kept;
   }

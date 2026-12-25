@@ -135,6 +135,14 @@ describe("the milestones", () => {
     expect(row(t, "delivered")?.recorded).toMatchObject({ by: "", source: "Trucking" });
   });
 
+  // Mock test MJ30-2843: a person types the ETA warehouse; "Warehouse" beside it named somebody who never did.
+  it("doesn't call the warehouse the source of an ETA warehouse somebody typed", () => {
+    const t = build({ shipment: shipment({ etaWarehouse: "2027-02-10" }), audit: [audit("etaWarehouse", null, "2027-02-10")] });
+    expect(row(t, "gateIn")?.recorded).toMatchObject({ source: "" });
+    const received = build({ shipment: shipment({ etaWarehouse: "2027-02-10", warehouseReceivedDate: "2027-02-09" }), audit: [audit("warehouseReceivedDate", null, "2027-02-09")] });
+    expect(row(received, "gateIn")?.recorded).toMatchObject({ source: "Warehouse" });
+  });
+
   it("leaves out an optional row holding nothing and shows it once it has a date", () => {
     expect(row(build(), "gateIn")).toBeUndefined();
     expect(row(build({ shipment: shipment({ etaWarehouse: "2026-11-20" }) }), "gateIn")).toMatchObject({ planned: "2026-11-20" });

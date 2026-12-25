@@ -72,6 +72,17 @@ export interface ReadingMadeAlready {
   id: string;
   /** The shipment's job number, or the master job's MCZ number. */
   number: string;
+  /** The live master job a shipment is on, with its Master B/L ("" when it has none); absent when it is on none. */
+  masterJob?: ReadingMasterJob;
+  /** The shipment is cancelled; absent when it is not. */
+  cancelled?: boolean;
+}
+
+/** The master job a house read before is on. */
+export interface ReadingMasterJob {
+  id: string;
+  number: string;
+  masterBol: string;
 }
 
 export interface ExtractMblResult {
@@ -79,6 +90,8 @@ export interface ExtractMblResult {
   message?: string;
   /** The company's live master job that has this Master B/L already: the pre-alert's houses go to it. */
   existingMasterJob?: ReadingMadeAlready | null;
+  /** The Master B/L's own pages as a file, to be saved to the master job; absent when they couldn't be cut out. */
+  document?: HblDocument;
   /** Master B/L pages past what one reading takes, which were not read; absent when all were. */
   unreadPages?: number;
   /** The labels in `mblInfo` whose date could be read two ways: kept as printed. */
@@ -121,6 +134,12 @@ export interface ExtractHblResult {
    * pre-alert's houses go to the one batch 0 names.
    */
   existingMasterJob?: ReadingMadeAlready | null;
+  /**
+   * For each shipment, in the same order: the labels filled in from the Master B/L's page, or worked out from what was
+   * (the Trade Direction), each with what the House B/L itself gave ("" when nothing); {} when none. Absent when no
+   * shipment has any.
+   */
+  filledFromMbl?: Record<string, string>[];
   /** What to look at in each shipment, in the same order; {} when nothing. */
   notes?: HblReadingNotes[];
   /** House B/Ls of this batch nothing could be read from: their number, or their file and pages. No shipment is made of them. */

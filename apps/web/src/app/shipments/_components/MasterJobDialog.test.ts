@@ -1,22 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { chosenIds, linkEach, linkedCount, shipmentsOffered } from "./MasterJobDialog";
-
-describe("linkEach", () => {
-  it("links the others when one is refused, and says how many and why", async () => {
-    const refusal = new Error("Only the Person in Charge, Holiday Cover or a manager can change CZE0002");
-    const linked: string[] = [];
-    const result = await linkEach(["a", "b", "c"], async (id) => {
-      if (id === "b") throw refusal;
-      linked.push(id);
-    });
-    expect(linked).toEqual(["a", "c"]);
-    expect(result).toEqual({ linked: 2, failed: 1, error: refusal });
-  });
-
-  it("has no error when every one links", async () => {
-    expect(await linkEach(["a"], async () => undefined)).toEqual({ linked: 1, failed: 0, error: undefined });
-  });
-});
+import { CANCELLED_STATUS } from "@/lib/enums";
+import { chosenIds, linkedCount, loadTypeNames, shipmentsOffered, tickedAtOpening } from "./MasterJobDialog";
 
 describe("linkedCount", () => {
   it("counts shipments", () => {
@@ -54,7 +38,24 @@ describe("the shipments the dialog lists", () => {
   it("links only what it lists when the grid chose: a ticked quote's number is not linked unseen", () => {
     const listed = shipmentsOffered(all, "", ["q", "a", "b"]);
     expect(chosenIds(["q", "a", "b"], new Set(["b"]), listed)).toEqual(["a"]);
-    // picked in the dialog itself: whatever is ticked and may be linked
-    expect(chosenIds(["a", "c"], new Set())).toEqual(["a", "c"]);
+    expect(chosenIds(["a", "c"], new Set(), all)).toEqual(["a", "c"]);
+    // one it has not read is not linked unseen
+    expect(chosenIds(["a", "x"], new Set(), all)).toEqual(["a"]);
+  });
+
+  it("ticks a cancelled shipment only by hand (the owner's decision 7)", () => {
+    const known = [{ id: "a", status: CANCELLED_STATUS }, { id: "b", status: "" }];
+    expect(tickedAtOpening(["a", "b"], known)).toEqual(["b"]);
+  });
+
+  it("keeps the tick of one cancelled while the dialog is open: it is asked about, not left out (retest of 114)", () => {
+    const ticked = tickedAtOpening(["a", "b"], [{ id: "a", status: "" }, { id: "b", status: "" }]);
+    const readAgain = [{ id: "a", status: CANCELLED_STATUS }, { id: "b", status: "" }];
+    expect(chosenIds(ticked, new Set(), readAgain)).toEqual(["a", "b"]);
+  });
+
+  it("names the Load Types as each shipment's freight mode does (fault 111)", () => {
+    const air = { loadType: "Full Load", freightMode: "Air Freight" };
+    expect(loadTypeNames([{ loadType: "Consolidation", freightMode: "Sea Freight" }, air])).toEqual(["Consolidation", "Single Shipment"]);
   });
 });

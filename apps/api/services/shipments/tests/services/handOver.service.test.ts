@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const shipments = vi.hoisted(() => ({ getByIdForCompany: vi.fn(), handledByCounts: vi.fn() }));
 const service = vi.hoisted(() => ({ update: vi.fn() }));
-const personJobs = vi.hoisted(() => ({ ofPerson: vi.fn() }));
+const personJobs = vi.hoisted(() => ({ ofPerson: vi.fn(), masterJobCounts: vi.fn() }));
 vi.mock("../../repositories/handOverJobs.repository", () => ({ handOverJobsRepository: personJobs }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
@@ -183,9 +183,11 @@ describe("handing jobs over", () => {
     expect(auth.usersList).toHaveBeenCalledTimes(1);
   });
 
-  it("counts, for the Users page, the active jobs a person is named on - by e-mail in any case; nobody is no person", async () => {
+  it("counts, for the Users page, the active jobs and master jobs a person is named on - by e-mail in any case; nobody is no person", async () => {
     shipments.handledByCounts.mockResolvedValue({ handledBy: 2, covers: 1 });
-    await expect(handOverService.handledByCount("c1", " Jan@Firma.cz ")).resolves.toEqual({ handledBy: 2, covers: 1 });
+    personJobs.masterJobCounts.mockResolvedValue({ handledBy: 1, covers: 0 });
+    await expect(handOverService.handledByCount("c1", " Jan@Firma.cz ")).resolves.toEqual({ handledBy: 2, covers: 1, masterHandledBy: 1, masterCovers: 0 });
+    expect(personJobs.masterJobCounts).toHaveBeenCalledWith("c1", "jan@firma.cz");
     expect(shipments.handledByCounts).toHaveBeenCalledWith("c1", "jan@firma.cz");
     await expect(handOverService.handledByCount("c1", " ")).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(handOverService.handledByCount("c1", "Nobody")).rejects.toMatchObject({ code: "invalid_argument" });

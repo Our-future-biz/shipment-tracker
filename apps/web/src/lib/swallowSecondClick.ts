@@ -21,6 +21,12 @@ export function swallowSecondClick(target: Pick<Window, "addEventListener" | "re
 
 /**
  * Whether a dialog's wish to close came from the second click of a double-click. The first one opened the dialog,
- * and the second lands on the grey beside it: not a wish to close it.
+ * and the second lands on the grey beside it: not a wish to close it. `openFor`: how long the dialog has been open, in
+ * milliseconds, where it is known: a click that soon is the second one too, also when the browser counts it as a click
+ * of its own. A little longer than a double-click, as the dialog opens only after the first click is handled. A key
+ * (Esc) is never one.
  */
-export const isSecondClick = (e: unknown): boolean => typeof e === "object" && e !== null && "detail" in e && Number(e.detail) > 1;
+export const isSecondClick = (e: unknown, openFor = Infinity): boolean => {
+  if (typeof e !== "object" || e === null || !("detail" in e)) return false;
+  return Number(e.detail) > 1 || (Number(e.detail) === 1 && openFor <= DOUBLE_CLICK_MS + 50);
+};

@@ -55,8 +55,9 @@ export function escapeLike(text: string): string {
 }
 
 // More words than this are not looked for, and no word longer than this: what one search may
-// cost the database is bounded.
-const MAX_TOKENS = 5;
+// cost the database is bounded. As many words as the 200 characters a search takes can hold, so none
+// is left out unsaid (mock test MJ30-2798). A word typed twice is looked for once.
+const MAX_TOKENS = 100;
 const MAX_TOKEN_LENGTH = 50;
 
 /**
@@ -65,9 +66,7 @@ const MAX_TOKEN_LENGTH = 50;
  */
 export function searchTokens(text: string): string[] {
   return (
-    foldDiacritics(text)
-      .split(/\s+/)
-      .filter(Boolean)
+    [...new Set(foldDiacritics(text).split(/\s+/).filter(Boolean))]
       .slice(0, MAX_TOKENS)
       // Cut by character, and before escaping: a pattern must not end in half an escape.
       .map((word) => escapeLike(Array.from(word).slice(0, MAX_TOKEN_LENGTH).join("")))

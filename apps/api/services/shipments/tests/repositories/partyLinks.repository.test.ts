@@ -13,6 +13,10 @@ const fake = vi.hoisted(() => {
     returned: [] as Record<string, unknown>[][],
     executed: [] as unknown[],
     selects: [] as { fields: Record<string, unknown>; table: unknown; where: unknown }[],
+    /** Every lock of the rows to be written. */
+    held: [] as { table: unknown; where: unknown; order: unknown[] }[],
+    /** What the next transaction fails with instead of its commit. */
+    fails: [] as unknown[],
   };
   const run = (name: string) => ({
     execute: async (query: unknown) => {
@@ -21,11 +25,21 @@ const fake = vi.hoisted(() => {
     },
     select: (fields: Record<string, unknown>) => ({
       from: (table: unknown) => ({
-        where: async (where: unknown) => {
-          state.steps.push(`${name} select`);
-          state.selects.push({ fields, table, where });
-          return state.returned.shift() ?? [];
-        },
+        where: (where: unknown) => ({
+          then: (resolve: (rows: unknown[]) => unknown, reject: (reason: unknown) => unknown) => {
+            state.steps.push(`${name} select`);
+            state.selects.push({ fields, table, where });
+            return Promise.resolve(state.returned.shift() ?? []).then(resolve, reject);
+          },
+          // The rows a rewrite holds before it writes (repositories/rowLocks).
+          orderBy: (...order: unknown[]) => ({
+            for: async () => {
+              state.steps.push(`${name} lock`);
+              state.held.push({ table, where, order });
+              return [];
+            },
+          }),
+        }),
       }),
     }),
     update: (table: unknown) => ({
@@ -46,6 +60,7 @@ const fake = vi.hoisted(() => {
     transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => {
       state.steps.push("begin");
       const result = await work(tx);
+      if (state.fails.length) throw state.fails.shift();
       state.steps.push("commit");
       return result;
     },
@@ -81,6 +96,8 @@ beforeEach(() => {
   fake.state.returned = [];
   fake.state.executed = [];
   fake.state.selects = [];
+  fake.state.held = [];
+  fake.state.fails = [];
   openInvoices.mockReset();
   openInvoices.mockResolvedValue({ shipmentIds: [] });
 });
@@ -100,7 +117,9 @@ describe("renameCustomer", () => {
 
     // The name is read once this customer's renames have given it its turn, inside the transaction;
     // then the shipments it would change are read, and Invoicing asked which have an open invoice.
-    expect(fake.state.steps).toEqual(["begin", "tx execute", "read name", "tx select", "tx update", "tx update", "tx update", "tx update", "tx update", "tx update", "tx update", "commit"]);
+    expect(fake.state.steps).toEqual(["begin", "tx execute", "read name", "tx select", "tx lock", "tx lock", "tx update", "tx update", "tx update", "tx update", "tx update", "tx update", "tx update", "commit"]);
+    // All it writes is held first, as a master job's save holds it: the master jobs, then the shipments, by id.
+    expect(fake.state.held.map((l) => [l.table, sent(l.order[0]).sql])).toEqual([[masterJobTable, '"master_job"."id" asc'], [shipmentTable, '"shipment"."id" asc']]);
     expect(openInvoices).toHaveBeenCalledWith({ shipmentIds: ["s-1", "s-2"] }, { authData: { userID: "", companyID: COMPANY, role: "user" } });
     expect(sent(fake.state.executed[0])).toEqual({ sql: "select pg_advisory_xact_lock(hashtext($1))", params: [`shipments-customer-rename:${COMPANY}:${ALFA}`] });
     const [customer, shipper, consignee, agent, principal, mjShipper, mjConsignee] = fake.state.updates;
@@ -147,6 +166,12 @@ describe("renameCustomer", () => {
     expect(fake.state.steps).not.toContain("tx update");
   });
 
+  it("is run again when Postgres rolled it back to break a deadlock", async () => {
+    fake.state.fails = [Object.assign(new Error("deadlock detected"), { code: "40P01" })];
+    await partyLinksRepository.renameCustomer(COMPANY, ALFA, current("Alfa s.r.o."));
+    expect(fake.state.steps.filter((s) => s === "begin" || s === "commit")).toEqual(["begin", "begin", "commit"]);
+  });
+
   it("writes nothing when the customer is gone or has no name", async () => {
     await expect(partyLinksRepository.renameCustomer(COMPANY, ALFA, current(null))).resolves.toEqual({ changed: 0, parties: [] });
     await expect(partyLinksRepository.renameCustomer(COMPANY, ALFA, current("  "))).resolves.toEqual({ changed: 0, parties: [] });
@@ -165,7 +190,7 @@ describe("renameContact", () => {
     fake.state.returned = [[{ id: "s-1" }, { id: "s-3" }], [renamed], [], [{ id: "s-3" }]];
     await expect(partyLinksRepository.renameContact(COMPANY, ALFA, PETR, current("Petr Masák"))).resolves.toEqual({ changed: 2, parties: [renamed] });
 
-    expect(fake.state.steps).toEqual(["begin", "tx execute", "read name", "tx select", "tx update", "tx update", "tx update", "tx update", "commit"]);
+    expect(fake.state.steps).toEqual(["begin", "tx execute", "read name", "tx select", "tx lock", "tx update", "tx update", "tx update", "tx update", "commit"]);
     expect(openInvoices).toHaveBeenCalledWith({ shipmentIds: ["s-1", "s-3"] }, expect.anything());
     expect(sent(fake.state.executed[0]).params).toEqual([`shipments-contact-rename:${COMPANY}:${PETR}`]);
     const [pic, shipperContact, consigneeContact, agentContact] = fake.state.updates;
@@ -210,15 +235,16 @@ describe("partiesOfCustomer / partiesOfContact", () => {
 
 describe("applyLinks", () => {
   it("changes each row only while it holds what the rewrite was planned from, and hands over the shipments whose Customer or PIC changed", async () => {
-    fake.state.returned = [[{ id: "s-1", customer: "Alfa s.r.o.", customerPic: "Petr Masák" }], [], [{ id: "s-3", customer: "X", customerPic: "" }], [{ id: "m-1" }]];
+    // The master jobs before the shipments, each by its id, however they came.
+    fake.state.returned = [[{ id: "m-1" }], [{ id: "s-1", customer: "Alfa s.r.o.", customerPic: "Petr Masák" }], [], [{ id: "s-3", customer: "X", customerPic: "" }]];
     const written = await partyLinksRepository.applyLinks(
       COMPANY,
       {
         shipments: [
+          { id: "s-3", from: { shipperContact: "eva" }, to: { shipperContact: "Eva Nová" }, values: 1 },
           { id: "s-1", from: { customerPicContactId: null, customerPic: "Petr" }, to: { customerPicContactId: PETR, customerPic: "Petr Masák" }, values: 1 },
           // Edited since the read: nothing changes, nothing counts.
           { id: "s-2", from: { customer: "Old" }, to: { customer: "New" }, values: 1 },
-          { id: "s-3", from: { shipperContact: "eva" }, to: { shipperContact: "Eva Nová" }, values: 1 },
         ],
         masterJobs: [{ id: "m-1", from: { shipper: "ALFA" }, to: { shipper: "Alfa s.r.o." }, values: 1 }],
       },
@@ -226,7 +252,7 @@ describe("applyLinks", () => {
     // s-3 changed its Shipper Contact only: nobody copies that.
     expect(written).toEqual({ changed: 3, parties: [{ id: "s-1", customer: "Alfa s.r.o.", customerPic: "Petr Masák" }] });
     expect(fake.state.steps).toEqual(["begin", "tx update", "tx update", "tx update", "tx update", "commit"]);
-    const [first, , , masterJob] = fake.state.updates;
+    const [masterJob, first] = fake.state.updates;
     expect(first!.table).toBe(shipmentTable);
     expect(first!.values).toEqual({ customerPicContactId: PETR, customerPic: "Petr Masák" });
     expect(sent(first!.where)).toEqual({

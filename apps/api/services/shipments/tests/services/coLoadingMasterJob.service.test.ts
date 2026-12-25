@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const repo = vi.hoisted(() => ({ get: vi.fn(), boxShipments: vi.fn(), setMasterJobJudged: vi.fn(), sailingOfMasterJob: vi.fn(), clearMasterJob: vi.fn() }));
-const masterJobs = vi.hoisted(() => ({ getByIdForCompany: vi.fn(), findByMczNumber: vi.fn(), mczNumbersByIds: vi.fn() }));
-const masterJobService = vi.hoisted(() => ({ get: vi.fn(), create: vi.fn(), update: vi.fn(), linkShipments: vi.fn() }));
+const masterJobs = vi.hoisted(() => ({ getByIdForCompany: vi.fn(), findByMczNumber: vi.fn(), mczNumbersByIds: vi.fn(), deleteEmpty: vi.fn() }));
+const masterJobService = vi.hoisted(() => ({ get: vi.fn(), create: vi.fn(), update: vi.fn(), linkShipments: vi.fn(), detachShipment: vi.fn() }));
 const services = vi.hoisted(() => ({ requireOpen: vi.fn(), get: vi.fn() }));
-const shipments = vi.hoisted(() => ({ requireDetailsEditor: vi.fn() }));
+const shipments = vi.hoisted(() => ({ requireDetailsEditor: vi.fn(), update: vi.fn() }));
+const shipmentRows = vi.hoisted(() => ({ findByMasterJobId: vi.fn(), getByIdForCompany: vi.fn() }));
+const cargoLines = vi.hoisted(() => ({ containers: vi.fn(), items: vi.fn(), dimensions: vi.fn() }));
 const logged = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: logged }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
@@ -14,6 +16,10 @@ vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository:
 vi.mock("../../services/masterJob.service", () => ({ masterJobService }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: shipments }));
+vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: shipmentRows }));
+vi.mock("../../repositories/container.repository", () => ({ containerRepository: { listByShipmentIds: cargoLines.containers } }));
+vi.mock("../../repositories/cargoItem.repository", () => ({ cargoItemRepository: { listByShipmentIds: cargoLines.items } }));
+vi.mock("../../repositories/cargoDimension.repository", () => ({ cargoDimensionRepository: { listByShipmentIds: cargoLines.dimensions } }));
 // What the warehouse says of the Master Job's export boxes (Test Council S5-Q4 (b)): nothing, unless a test says so.
 const warehouse = vi.hoisted(() => ({ vgm: vi.fn() }));
 vi.mock("../../services/coLoadingWarehouseFacts", () => ({ warehouseVgmOf: warehouse.vgm }));
@@ -31,7 +37,7 @@ const A = "00000000-0000-4000-8000-0000000000a1";
 const B = "00000000-0000-4000-8000-0000000000b2";
 const USER = { userID: "u-user", companyID: COMPANY, role: "user" };
 const sailing = (more = {}) => ({ id: SAILING, serviceId: "svc", vessel: "MSC Anna", voyage: "445W", departureDate: "2026-12-05", cutoffDate: "2026-12-01", masterJobId: null as string | null, ...more });
-const cargo = (id: string, jobNumber: string, masterJobId: string | null = null) => ({ id, jobNumber, customer: "Alfa", status: "Booked [IMP]", masterJobId });
+const cargo = (id: string, jobNumber: string, masterJobId: string | null = null, more = {}) => ({ id, jobNumber, customer: "Alfa", status: "Booked [IMP]", masterJobId, freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Import", loadState: "", ...more });
 const made = { id: "mj-new", mczNumber: "MCZLCL00000012", vessel: "", voyage: "", estimatedDeparture: null, closingDate: null };
 const detail = { masterJob: { id: "mj-new", mczNumber: "MCZLCL00000012", masterBolNumber: "", vessel: "MSC Anna", voyage: "445W" }, containers: [], shipments: [] };
 
@@ -45,7 +51,7 @@ const underLock = (now = sailing()) =>
 beforeEach(() => {
   vi.clearAllMocks();
   // An import service with no transit days, unless a test says otherwise; the warehouse shows nothing.
-  services.get.mockResolvedValue({ id: "svc", direction: "import", transitDays: null, hubDays: null });
+  services.get.mockResolvedValue({ id: "svc", mode: "sea_lcl", direction: "import", transitDays: null, hubDays: null });
   warehouse.vgm.mockResolvedValue({ shown: false, boxes: [] });
   repo.get.mockResolvedValue(sailing());
   repo.boxShipments.mockResolvedValue([cargo(A, "CZLCL1"), cargo(B, "CZLCL2")]);
@@ -53,6 +59,16 @@ beforeEach(() => {
   services.requireOpen.mockResolvedValue({ id: "svc" });
   shipments.requireDetailsEditor.mockResolvedValue(undefined);
   masterJobs.getByIdForCompany.mockResolvedValue(null);
+  masterJobs.deleteEmpty.mockResolvedValue({ deleted: true });
+  masterJobService.detachShipment.mockResolvedValue(undefined);
+  masterJobService.linkShipments.mockResolvedValue(undefined);
+  masterJobService.update.mockResolvedValue(undefined);
+  shipmentRows.findByMasterJobId.mockResolvedValue([]);
+  shipmentRows.getByIdForCompany.mockResolvedValue(null);
+  shipments.update.mockResolvedValue(undefined);
+  cargoLines.containers.mockResolvedValue([]);
+  cargoLines.items.mockResolvedValue([]);
+  cargoLines.dimensions.mockResolvedValue([]);
   masterJobService.create.mockResolvedValue(made);
   masterJobService.get.mockResolvedValue(detail);
   underLock();
@@ -85,11 +101,11 @@ describe("\"Create master job\" from a sailing", () => {
     expect(masterJobService.linkShipments).not.toHaveBeenCalled();
   });
 
-  it("checks who may change each shipment's details before anything is made: one refusal makes nothing", async () => {
+  it("checks who may change each shipment's details before anything is made: one refusal makes nothing, and names every one refused", async () => {
     shipments.requireDetailsEditor.mockImplementation(async (id: string) => {
       if (id === B) throw APIError.permissionDenied("Only its Person in Charge changes CZLCL2's details.");
     });
-    await expect(service.create(SAILING, [A, B], USER)).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(service.create(SAILING, [A, B], USER)).rejects.toMatchObject({ code: "permission_denied", message: "Only the user in Handled By or Holiday Cover, or a manager, can change CZLCL2. Nothing was put on the Master Job: untick it to go on with the others." });
     expect(shipments.requireDetailsEditor).toHaveBeenCalledWith(A, USER);
     expect(repo.setMasterJobJudged).not.toHaveBeenCalled();
     expect(masterJobService.create).not.toHaveBeenCalled();
@@ -100,6 +116,39 @@ describe("\"Create master job\" from a sailing", () => {
     await expect(service.create(SAILING, [A], USER)).rejects.toMatchObject({ code: "failed_precondition", message: "CZLCL1 is in another Master Job: take it off that one first." });
     await expect(service.create(SAILING, [B], USER)).rejects.toMatchObject({ code: "failed_precondition" });
     expect(masterJobService.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses shipments that cannot be on one Master Job before anything is made", async () => {
+    repo.boxShipments.mockResolvedValue([cargo(A, "CZLCL1"), cargo(B, "CZLCL2", null, { loadType: "Full Load" })]);
+    await expect(service.create(SAILING, [A, B], USER)).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(masterJobService.create).not.toHaveBeenCalled();
+  });
+
+  it("takes the Master Job back when its shipments cannot be linked, so the next try starts anew", async () => {
+    masterJobService.linkShipments.mockRejectedValue(APIError.failedPrecondition("CZLCL2 cannot be linked"));
+    shipmentRows.findByMasterJobId.mockResolvedValue([{ id: A }]);
+    await expect(service.create(SAILING, [A, B], USER)).rejects.toMatchObject({ message: "CZLCL2 cannot be linked" });
+    expect(masterJobService.detachShipment).toHaveBeenCalledWith(A, COMPANY, "u-user");
+    expect(masterJobs.deleteEmpty).toHaveBeenCalledWith("mj-new", COMPANY, { id: "u-user", name: "Jana Nová" });
+  });
+
+  it("says the Master Job was made when it could not be taken back", async () => {
+    masterJobService.linkShipments.mockRejectedValue(APIError.failedPrecondition("CZLCL2 cannot be linked."));
+    masterJobs.deleteEmpty.mockResolvedValue({ deleted: false });
+    await expect(service.create(SAILING, [A, B], USER)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "CZLCL2 cannot be linked. The Master Job MCZLCL00000012 was made and is on the sailing now: put the shipments on it there, or unlink it and delete it.",
+    });
+  });
+
+  it("puts a Short-shipped shipment on only once confirmed, and gives it no say in what the Master Job starts with", async () => {
+    repo.boxShipments.mockResolvedValue([cargo(A, "CZLCL1"), cargo(B, "CZLCL2", null, { loadState: "short_shipped" })]);
+    await expect(service.create(SAILING, [A, B], USER)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("CZLCL2 is marked Short-shipped") });
+    expect(masterJobService.create).not.toHaveBeenCalled();
+    await service.create(SAILING, [A, B], USER, true);
+    // It has no say in what the Master Job starts with.
+    expect(masterJobService.create).toHaveBeenCalledWith(COMPANY, "u-user", [A]);
+    expect(masterJobService.linkShipments).toHaveBeenCalledWith("mj-new", COMPANY, [A, B], "u-user");
   });
 
   it("is refused on a closed service: nothing is made", async () => {
@@ -132,6 +181,18 @@ describe("linking an existing Master Job to a sailing", () => {
     expect(repo.setMasterJobJudged).not.toHaveBeenCalled();
   });
 
+  it("refuses one of another kind: by air, a full load, the opposite direction - by its shipments when it says nothing itself", async () => {
+    for (const odd of [{ freightMode: "Air Freight" }, { loadType: "Full Load" }, { tradeDirection: "Export" }]) {
+      masterJobs.findByMczNumber.mockResolvedValue({ ...found, ...odd });
+      await expect(service.link(SAILING, "MCZLCL00000007", USER)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("only Sea LCL import Master Jobs can be linked to this sailing.") });
+    }
+    masterJobs.findByMczNumber.mockResolvedValue(found);
+    shipmentRows.findByMasterJobId.mockResolvedValue([cargo(A, "CZLCL9", "mj-7", { tradeDirection: "Export" })]);
+    await expect(service.link(SAILING, "MCZLCL00000007", USER)).rejects.toMatchObject({ message: expect.stringContaining("holds CZLCL9, which is Export") });
+    expect(shipmentRows.findByMasterJobId).toHaveBeenCalledWith("mj-7", COMPANY);
+    expect(repo.setMasterJobJudged).not.toHaveBeenCalled();
+  });
+
   it("refuses one another sailing took at the same moment, in a sentence: the database keeps one sailing per Master Job", async () => {
     repo.setMasterJobJudged.mockRejectedValue(Object.assign(new Error("duplicate key"), { cause: { code: "23505", constraint: "co_loading_sailing_one_master_job" } }));
     await expect(service.link(SAILING, "MCZLCL00000007", USER)).rejects.toMatchObject({ code: "failed_precondition", message: "MCZLCL00000007 was made the Master Job of another sailing meanwhile: nothing was linked." });
@@ -146,7 +207,47 @@ describe("linking an existing Master Job to a sailing", () => {
   });
 });
 
+describe("the sailing's vessel and dates on its Master Job, after the question", () => {
+  const onSailing = { id: "mj-1", mczNumber: "MCZLCL00000001", vessel: "MSC Old", voyage: "445W", estimatedDeparture: "2026-12-05", closingDate: "2026-12-01", actualDeparture: null };
+  const change = { field: "vessel", label: "Vessel", old: "MSC Old", next: "MSC Anna" };
+  beforeEach(() => {
+    repo.get.mockResolvedValue(sailing({ masterJobId: "mj-1" }));
+    masterJobs.getByIdForCompany.mockResolvedValue(onSailing);
+  });
+
+  it("are written by the Master Job's own save, with who asks and what was seen", async () => {
+    await service.copyFacts(SAILING, [change], USER);
+    expect(masterJobService.update).toHaveBeenCalledWith("mj-1", COMPANY, { vessel: "MSC Anna" }, "u-user", { userID: "u-user", role: "user" }, { expected: { vessel: "MSC Old" } });
+  });
+
+  it("are refused when something changed since they were shown, or on a closed service: nothing is saved", async () => {
+    await expect(service.copyFacts(SAILING, [{ ...change, old: "MSC Older" }], USER)).rejects.toMatchObject({ code: "aborted" });
+    await expect(service.copyFacts(SAILING, [], USER)).rejects.toMatchObject({ code: "aborted" });
+    services.requireOpen.mockRejectedValue(APIError.failedPrecondition("closed"));
+    await expect(service.copyFacts(SAILING, [change], USER)).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(masterJobService.update).not.toHaveBeenCalled();
+  });
+});
+
 describe("a sailing's Master Job, read", () => {
+  it("counts no cancelled shipment, and says what of a split one is in each container", async () => {
+    repo.get.mockResolvedValue(sailing({ masterJobId: "mj-new" }));
+    const box = (containerNumber: string, shipmentIds: string[]) => ({ containerNumber, sealNumber: "", type: "40' HC", shipmentIds });
+    masterJobService.get.mockResolvedValue({
+      ...detail,
+      containers: [box("MSCU 111111-1", [A, B]), box("MSCU2222222", [A])],
+      shipments: [{ id: A, jobNumber: "CZLCL1", status: "Booked [IMP]" }, { id: B, jobNumber: "CZLCL2", status: "Cancelled Shipment" }],
+    });
+    cargoLines.containers.mockResolvedValue([
+      { id: "c1", shipmentId: A, containerNumber: "MSCU1111111", packages: "4", grossWeight: "900", volume: "3" },
+      { id: "c2", shipmentId: A, containerNumber: "MSCU2222222", packages: "6", grossWeight: "1100", volume: "5" },
+    ]);
+    const read = await service.get(SAILING, COMPANY);
+    expect(cargoLines.containers).toHaveBeenCalledWith([A], COMPANY);
+    expect(read.masterJob!.shipmentCount).toBe(1);
+    expect(read.masterJob!.containers.map((c) => c.parts)).toEqual([[{ shipmentId: A, colli: 4, weightKg: 900, volumeCbm: 3 }], [{ shipmentId: A, colli: 6, weightKg: 1100, volumeCbm: 5 }]]);
+  });
+
   it("is none when the Master Job was deleted since", async () => {
     repo.get.mockResolvedValue(sailing({ masterJobId: "mj-gone" }));
     masterJobService.get.mockRejectedValue(APIError.notFound("Master job not found"));

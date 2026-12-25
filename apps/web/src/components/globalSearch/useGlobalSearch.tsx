@@ -9,6 +9,7 @@ import { useSalesPermissions } from "@/hooks/useSalesPermissions";
 import { visibleNavItems } from "@/components/AppSidebar";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Pill } from "@/components/Pill";
+import { isAirFreight } from "@/lib/chargeBasis";
 import { formatDate } from "@/lib/date";
 import { money } from "@/lib/money";
 import { quoteHref } from "@/app/sales/_lib/quoteHref";
@@ -74,7 +75,7 @@ const masterJobs: Source<interfaces.SearchMasterJobItem> = {
     title: m.mczNumber || m.masterBolNumber,
     isRef: true,
     subtitle: line(
-      m.masterBolNumber && `MBL ${m.masterBolNumber}`,
+      m.masterBolNumber && `${isAirFreight(m.freightMode) ? "MAWB" : "MBL"} ${m.masterBolNumber}`,
       [m.vessel, m.voyage].filter(Boolean).join(" "),
       route(m.pol, m.pod),
       `${m.shipmentCount} ${m.shipmentCount === 1 ? "shipment" : "shipments"}`,

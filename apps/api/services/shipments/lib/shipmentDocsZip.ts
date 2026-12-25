@@ -3,8 +3,8 @@ import { zipSync } from "fflate";
 // A master job's downloads of its linked shipments' documents in one ZIP, from its Documents tab:
 // "Download House BLs" (flat, each file named with its shipment's job number) and "Download all
 // commercial paperwork" (a folder per shipment). Either way the houses can be told apart unpacked.
-// Neither holds a cancelled house's files, nor the commercial paperwork customs declined: the answer
-// names what was left out, so nobody looks for it in the ZIP.
+// Neither holds a cancelled house's files, the House BLs no Master B/L, the commercial paperwork none
+// customs declined: the answer names what was left out, so nobody looks for it in the ZIP.
 
 /** A download: the document types it takes, what the ZIP is called after the master job, its layout. */
 export interface ShipmentDocsDownload {
@@ -15,15 +15,20 @@ export interface ShipmentDocsDownload {
   layout: "flat" | "folders";
   /** Leaves out the files customs declined (the commercial paperwork customs reviews): not the papers to send on. */
   leavesOutDeclined?: boolean;
+  /** Leaves out the master's own document filed among the houses' (isMasterBill), under this name. */
+  leavesOutMaster?: string;
 }
 
-/** Each house's Bill of Lading, as filed on a shipment's Documents tab. */
-export const HOUSE_BOLS: ShipmentDocsDownload = { types: ["Bill of Lading"], title: "House BLs", layout: "flat" };
+/**
+ * Each house's Bill of Lading, as filed on a shipment's Documents tab. That type is a Master B/L's too,
+ * and a customer or an agent is not to be sent one: it is told apart by isMasterBill and left out.
+ */
+export const HOUSE_BOLS: ShipmentDocsDownload = { types: ["Bill of Lading"], title: "House BLs", layout: "flat", leavesOutMaster: "Master B/L" };
 
 // By air the house's transport document is its Air Waybill, by road its CMR. Documents have no Air
 // Waybill type: an air house's AWB is filed as a "Bill of Lading", so only the name changes. A CMR
 // is filed as "CMR / POD" (lib/requiredDocuments), so a road master job takes that type.
-const HOUSE_AWBS: ShipmentDocsDownload = { ...HOUSE_BOLS, title: "House AWBs" };
+const HOUSE_AWBS: ShipmentDocsDownload = { ...HOUSE_BOLS, title: "House AWBs", leavesOutMaster: "Master AWB" };
 const HOUSE_CMRS: ShipmentDocsDownload = { types: ["CMR / POD"], title: "CMRs", layout: "flat" };
 
 /** The houses' transport documents for a master job of this freight mode: AWBs by air, CMRs by road, else BLs. */
@@ -32,6 +37,22 @@ export function houseTransportDocs(freightMode: string | null | undefined): Ship
   if (/^air/i.test(mode)) return HOUSE_AWBS;
   if (/^road/i.test(mode)) return HOUSE_CMRS;
   return HOUSE_BOLS;
+}
+
+const MASTER_BILL = /(^|[^a-z0-9])m(bl|bol|awb)([^a-z]|$)|master[^a-z0-9]{0,3}(b[^a-z0-9]?l([^a-z]|$)|bol([^a-z]|$)|bill|awb|air.?way)/;
+const HOUSE_BILL = /(^|[^a-z0-9])h(bl|bol|awb)([^a-z]|$)|house/;
+const bare = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * Whether a file typed "Bill of Lading" is the Master B/L (or Master AWB), not a house's: its name says so
+ * (one that names the house's too holds both, and stays), or is the master job's own Master B/L number, as
+ * Document Reading names the file it read. Any other name says nothing, so the file counts as the house's.
+ */
+export function isMasterBill(fileName: string, masterBolNumber = ""): boolean {
+  const name = fileName.toLowerCase();
+  if (MASTER_BILL.test(name)) return !HOUSE_BILL.test(name);
+  const number = bare(masterBolNumber);
+  return !!number && bare(name.replace(/\.[a-z0-9]+$/, "")) === number;
 }
 
 /** The commercial paperwork: the Commercial Documents group, each house's Commercial Invoices and packing lists. */

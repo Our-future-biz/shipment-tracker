@@ -429,9 +429,10 @@ function stillHolds(dates: LastEventDates, e: LastEventFact): boolean {
 /**
  * The list's "Last event": what happened last on the shipment, from its latest stored event and
  * its actual dates (jobs older than the events have only those). The later step wins a day's tie.
+ * It is named as the shipment's own Tracking names it, by how the job travels (labelOfKind).
  * An event that set a date the shipment no longer holds (corrected or cleared since) didn't happen.
  */
-export function lastEventOf(dates: LastEventDates, stored: LastEventFact | null): string {
+export function lastEventOf(dates: LastEventDates & Partial<JobMode>, stored: LastEventFact | null): string {
   const event = stored && stillHolds(dates, stored) ? stored : null;
   let day = "";
   let kind = "";
@@ -450,6 +451,7 @@ export function lastEventOf(dates: LastEventDates, stored: LastEventFact | null)
     source = SOURCE_LABELS[event.source as TrackingSource] ?? "";
   }
   if (!day) return "";
-  return [`${TRACKING_KINDS[kind as TrackingKind].label} ${czDay(day)}`, source].filter(Boolean).join(" · ");
+  const { tradeDirection = "", freightMode = "", department } = dates;
+  return [`${labelOfKind(kind as TrackingKind, { tradeDirection, freightMode, department })} ${czDay(day)}`, source].filter(Boolean).join(" · ");
 }
 

@@ -84,6 +84,35 @@ describe("a request of the page", () => {
     expect(localStorage.getItem("auth_token")).toBeNull();
   });
 
+  // MJ30-2999 to MJ30-3001: what was typed went with the page, unsaid.
+  it("stays open on a 401 while a screen holds unsaved changes and the page can say so", async () => {
+    const page = await loadPage();
+    const { dirtyScreens } = await import("@/lib/confirmLeave");
+    fetchMock.mockResolvedValue(new Response("{}", { status: 401 }));
+    const ended = vi.fn();
+    page.onPageSessionEnd(ended);
+    dirtyScreens.add("master-job-containers");
+    await page.authFetcher("http://api/bell");
+    expect(ended).toHaveBeenCalledOnce();
+    expect(window.location.href).toBe("/sales/quote/QCZ1?tab=costs");
+    expect(page.sessionToken()).toBeNull();
+  });
+
+  it.each([
+    ["a read, nothing typed", "GET", false, false],
+    ["a read while a field holds something typed", "GET", true, true],
+    ["a save", "PATCH", false, true],
+  ])("tells the login page whether something was not saved: %s", async (_, method, typed, noted) => {
+    const page = await loadPage();
+    const { typedChecks } = await import("@/lib/confirmLeave");
+    typedChecks.add(() => typed);
+    fetchMock.mockResolvedValue(new Response("{}", { status: 401 }));
+    await page.authFetcher("http://api/quotes", { method });
+    expect(window.location.href).toBe("/login");
+    expect(page.sessionEndedNoted()).toBe(true);
+    expect(page.unsavedWhenEnded()).toBe(noted);
+  });
+
   // A token as the server signs it, naming its user in `sub`: the page takes over only that user's next sign-in.
   const jwt = (sub: string, n: number) => `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ sub, n })).replace(/=+$/, "")}.sig${n}`;
 

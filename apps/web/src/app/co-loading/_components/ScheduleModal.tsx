@@ -92,7 +92,7 @@ export function ScheduleModal({ open, onClose, service }: { open: boolean; onClo
           </tbody>
         </table>
       )}
-      {service.transitDays === null && schedule.rows.length > 0 && <p className={`${HINT} m-0 mt-2`}>No transit days are set on the service, so no ETA is given — a manager sets them with &ldquo;Transit days&rdquo;.</p>}
+      {service.transitDays === null && schedule.rows.some((r) => r.eta === "—") && <p className={`${HINT} m-0 mt-2`}>No transit days are set on the service, so a sailing without the carrier&apos;s ETA has none — a manager sets them with &ldquo;Transit days&rdquo;.</p>}
     </AppModal>
   );
 }

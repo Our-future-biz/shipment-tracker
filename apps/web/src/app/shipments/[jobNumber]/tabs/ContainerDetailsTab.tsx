@@ -15,6 +15,7 @@ import { uuid } from "@/lib/uuid";
 import { containerCheckDigitOk, containerNumberInput, isValidContainerNumber, normalizeContainerNumber } from "@/lib/container";
 import {
   CHECK_DIGIT_HINT,
+  CONTAINER_NUMBER_EXAMPLE,
   CONTAINER_NUMBER_HINT,
   containerTypeOptions,
   num,
@@ -49,9 +50,11 @@ export const isBlankContainer = (c: ContainerLine) =>
   !c.grossWeight.trim() &&
   !c.volume.trim();
 
-/** How many containers the list holds, in words: an empty row, there only to type into, is none (SH30-0463, SH30-0645). */
+/** How many containers the list holds, in words: an empty row, there only to type into, is none (SH30-0463, SH30-0645).
+ * Nor is a line of cargo alone: what a shipment taken off a master job keeps of the container it was in. */
 export const containerCountText = (rows: ContainerLine[], savedIds: ReadonlySet<string>): string => {
-  const n = rows.filter((c) => !isBlankContainer(c) || savedIds.has(c.id ?? "")).length;
+  const named = (c: ContainerLine) => [c.containerNumber, c.sealNumber, c.type].some((v) => v.trim());
+  const n = rows.filter((c) => named(c) || (isBlankContainer(c) && savedIds.has(c.id ?? ""))).length;
   return `${n} container${n === 1 ? "" : "s"}`;
 };
 
@@ -228,7 +231,7 @@ export function ContainerDetailsTab({
   };
   const persist = () => save(rowsRef.current);
   const sayInvalid = (typed: string) =>
-    messageApi.error(`Container number "${typed}" is not valid — it must be 4 letters and 7 digits, e.g. MSKU1234567`);
+    messageApi.error(`Container number "${typed}" is not valid — it must be 4 letters and 7 digits, e.g. ${CONTAINER_NUMBER_EXAMPLE}`);
   // The browser's Back with a number not finished: nothing can be saved, so it is said, as leaving its field would.
   useKeepTyped(
     () => containersTyped(rowsRef.current, baseContainers.current),
@@ -262,7 +265,7 @@ export function ContainerDetailsTab({
   // is not needed for it to stick.
   // Typing keeps only 4 letters then 7 digits (containerNumberInput).
   const setContainerNumber = (i: number, raw: string) => {
-    const value = containerNumberInput(raw);
+    const value = containerNumberInput(raw, rowsRef.current[i]?.containerNumber);
     const complete = value !== "" && isValidContainerNumber(value);
     patch(i, { containerNumber: value });
     if (!complete) return;
@@ -382,7 +385,7 @@ export function ContainerDetailsTab({
   // read mode also offers Edit, as Cargo Details and the master job's containers do.
   const rowMenu = (c: ContainerLine, i: number, locked = false) => readOnly ? <span /> : (
     <RowActionsMenu
-      label="Container actions"
+      label={`Actions for container ${c.containerNumber.trim() || i + 1}`}
       onEdit={locked ? () => openRow(i, "containerNumber") : undefined}
       // A row with anything in it asks first; an empty row just goes.
       onDelete={() => (isBlankContainer(c) || !c.id ? remove(i) : setConfirmDeleteId(c.id))}
@@ -455,7 +458,7 @@ export function ContainerDetailsTab({
                       size="small"
                       status={!isValidContainerNumber(c.containerNumber) ? "error" : !containerCheckDigitOk(c.containerNumber) ? "warning" : undefined}
                       value={c.containerNumber}
-                      placeholder="MSKU1234567"
+                      placeholder={CONTAINER_NUMBER_EXAMPLE}
                       onChange={(e) => setContainerNumber(i, e.target.value)}
                       onBlur={() => normalizeContainerAt(i)}
                     />

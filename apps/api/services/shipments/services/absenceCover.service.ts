@@ -26,6 +26,7 @@ import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { INVOICED_STATUS } from "../lib/jobNumber";
 import { personEmail } from "../lib/shipmentEditRule";
 import { shipmentAbsenceCoverRepository as covers } from "../repositories/shipmentAbsenceCover.repository";
+import { masterJobAbsenceCoverRepository as masterJobCovers } from "../repositories/masterJobAbsenceCover.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import type { ShipmentAbsenceCoverRecord } from "../schemas/shipmentAbsenceCover.schema";
 import { shipmentService, type StillHolds } from "./shipment.service";
@@ -196,7 +197,39 @@ class AbsenceCoverService {
         else if (outcome === "failed") result.failed++;
       }
     }
+    // Best effort beside the shipments': what fails is tried again by the next run.
+    await this.#coverMasterJobs(companyId, absences, live).catch((err: unknown) => log.warn(err, "absence cover: the master jobs' covers were not brought up to date", { companyId }));
     return result;
+  }
+
+  // The absent user's master jobs take the same cover by the same rules (MJ30-2941): the notes to a master job's
+  // people reach the cover, who may then change them too. Such a cover is kept on the master job itself.
+  async #coverMasterJobs(companyId: string, absences: readonly CoverAbsence[], known: ReadonlySet<string> | null): Promise<void> {
+    const covered = await masterJobCovers.coveredOf(companyId);
+    const rows = covered.map((c): OpenCover => ({ ...c.cover, id: c.id, shipmentId: c.id, setAt: new Date() }));
+    const plans = planOpenCovers(rows, absences);
+    const live = known ?? (plans.some((p) => p.action === "clear" && p.why === "over") ? await liveUserIds() : null);
+    for (const [i, plan] of plans.entries()) {
+      const { cover, ...masterJob } = covered[i]!;
+      if (plan.action === "move") {
+        await masterJobCovers.moveTo(companyId, masterJob.id, { ...cover, absenceId: plan.to.id, fromDate: plan.to.fromDate, toDate: plan.to.toDate });
+      }
+      if (plan.action !== "clear" || overNotKnown(plan.why, plan.row, absences, live)) continue;
+      const leaver = clearWhy(plan.why, cover.absentUserId, live) === "left" ? leaverCover(cover, masterJob, masterJob.active) : "clear";
+      if (leaver === "clear") await masterJobCovers.clear(companyId, masterJob.id, cover.coverEmail);
+      else if (leaver === "done") await masterJobCovers.forget(companyId, masterJob.id);
+    }
+    for (const a of standingCovers(absences)) {
+      await masterJobCovers.setFor(companyId, {
+        absenceId: a.id,
+        absentUserId: a.userId,
+        absentEmail: emailKey(a.userEmail),
+        absentName: a.userName,
+        fromDate: a.fromDate,
+        toDate: a.toDate,
+        coverEmail: emailKey(a.coverEmail),
+      });
+    }
   }
 
   // Sets the absence's cover on one job. The row comes first, so a run that stops before the job's write leaves
@@ -290,7 +323,7 @@ export interface AbsenceCoverRun extends AbsenceCoverResult {
 export async function runAbsenceCovers(now = new Date()): Promise<AbsenceCoverRun> {
   const day = businessDay(now);
   const { absences } = await auth._internalAbsencesInForce({ day });
-  const companies = [...new Set([...absences.map((a) => a.companyId), ...(await covers.companiesWithOpen())])];
+  const companies = [...new Set([...absences.map((a) => a.companyId), ...(await covers.companiesWithOpen()), ...(await masterJobCovers.companiesWithCover())])];
   const total: AbsenceCoverRun = { companies: companies.length, companiesFailed: 0, set: 0, cleared: 0, left: 0, moved: 0, failed: 0 };
   for (const companyId of companies) {
     try {

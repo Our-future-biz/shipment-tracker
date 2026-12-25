@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksForReason, customsUnloadProblem, customsUnloadRequest, houseBoxSealShown, isCustomsUnloadHow, issueSentence, issuesShown, kgWords, papersSealNow, sealDiffers, sealNoticeWords, sealShown, type CustomsUnloadDraft } from "./containerSeam";
+import { asksForReason, customsUnloadProblem, customsUnloadRequest, directionKnown, eventShown, houseBoxSealShown, isCustomsUnloadHow, issueSentence, issuesShown, kgWords, masterSealState, papersSealNow, sealDiffers, sealNoticeWords, sealShown, waitsForCustoms, type CustomsUnloadDraft } from "./containerSeam";
 
 // Owl Council 2, C7: the customs step before an import box is stripped, as the dialog asks it.
 
@@ -59,6 +59,8 @@ describe("which seal a screen names", () => {
     expect(sealShown(box({ customs: { unload }, fromMasterJob: { line: { sealNumber: "MJ999" } } }))).toBe("MJ999");
     // An older box stripped before the step was asked.
     expect(sealShown(box({ strippingStartedAt: "2026-11-20T08:00:00.000Z" }))).toBe("MSK123");
+    // The stripping started: a manager corrects the container's own, and that is the one shown.
+    expect(sealShown(box({ customs: { unload }, strippingStartedAt: "2026-11-20T08:00:00.000Z", fromMasterJob: { line: { sealNumber: "MJ999" } } }))).toBe("MSK123");
   });
 
   it("an export box's seal is the one of its close, always shown", () => {
@@ -72,6 +74,59 @@ describe("which seal a screen names", () => {
     expect(houseBoxSealShown({ ...house, tallyOutcome: "received" })).toBe("MSK123");
     expect(houseBoxSealShown({ ...house, gateOutAt: "2026-11-21T08:00:00.000Z" })).toBe("MSK123");
     expect(houseBoxSealShown({ ...house, direction: "Loading" })).toBe("MSK123");
+  });
+});
+
+// Mock test system-30, faults 169 and 178: "seal sent back" stood beside a line that had no seal, or another one.
+describe("the box's seal against its master job's line", () => {
+  const box = (over: Partial<Parameters<typeof masterSealState>[0]> = {}) => ({ direction: "Loading", seal: "S1", closedAt: "2026-12-24T08:00:00Z", masterSealSent: "S1", strippingStartedAt: null, customs: { unload: null }, fromMasterJob: { line: { sealNumber: "S1" }, now: {} }, ...over });
+
+  it("is said sent only while the line holds it, and offered again when it does not", () => {
+    expect(masterSealState(box())).toEqual({ sent: true, line: null, offer: false });
+    expect(masterSealState(box({ fromMasterJob: { line: { sealNumber: "" }, now: {} } }))).toEqual({ sent: false, line: "", offer: true });
+    expect(masterSealState(box({ fromMasterJob: { line: { sealNumber: "S2" }, now: {} } }))).toEqual({ sent: false, line: "S2", offer: true });
+    expect(masterSealState(box({ masterSealSent: "" }))).toEqual({ sent: false, line: null, offer: true });
+  });
+
+  it("goes by what was sent while the master job cannot be read, and is on no line once the container is off it", () => {
+    expect(masterSealState(box({ fromMasterJob: { line: null, now: null } }))).toEqual({ sent: true, line: null, offer: false });
+    expect(masterSealState(box({ fromMasterJob: { line: null, now: {} } }))).toEqual({ sent: false, line: null, offer: false });
+  });
+
+  it("says nothing of an export box not closed yet, or a box made by hand", () => {
+    const nothing = { sent: false, line: null, offer: false };
+    expect(masterSealState(box({ closedAt: null, seal: "", masterSealSent: "" }))).toEqual(nothing);
+    expect(masterSealState(box({ fromMasterJob: null }))).toEqual(nothing);
+  });
+
+  it("names the line's seal on an import box made without one, once the papers seal may be shown", () => {
+    const imp = box({ direction: "Unloading", seal: "", closedAt: null, masterSealSent: "", fromMasterJob: { line: { sealNumber: "MJ9" }, now: {} } });
+    expect(masterSealState(imp).line).toBeNull();
+    expect(masterSealState({ ...imp, customs: { unload: { at: "x" } } })).toEqual({ sent: false, line: "MJ9", offer: false });
+  });
+});
+
+describe("the history while the papers seal must not be seen (MJ30-2571)", () => {
+  it("leaves the seal out, and keeps who, when and why", () => {
+    const changed = { kind: "papersSealChanged", label: "Seal on the papers changed: SECRET2", detail: "was SECRET1 · reason: B/L corrected", by: "Eva" };
+    const hidden = eventShown(changed, true);
+    expect(JSON.stringify(hidden)).not.toMatch(/SECRET/);
+    expect(hidden).toMatchObject({ by: "Eva", detail: expect.stringMatching(/reason: B\/L corrected$/) });
+    expect(eventShown(changed, false)).toBe(changed);
+    expect(eventShown({ kind: "customsUnload", label: "Cleared at the port — seal as arrived X (papers: SECRET1, differs) · T1 26CZ" }, true).label).toBe("Cleared at the port — seal as arrived X · T1 26CZ");
+    expect(eventShown({ kind: "gateIn", label: "Container gate-in" }, true).label).toBe("Container gate-in");
+  });
+});
+
+describe("what the gate-out and the from-a-master-job dialogs go by", () => {
+  it("knows an issue customs may have settled since (MJ30-3118)", () => {
+    expect(waitsForCustoms(["The VGM is not sent"])).toBe(false);
+    expect(waitsForCustoms(["The VGM is not sent", "WCZ1: no export MRN"])).toBe(true);
+    expect(waitsForCustoms(["WCZ1: not cleared for export (Waiting For Commercial Paperwork)"])).toBe(true);
+  });
+
+  it("asks the direction of a master job that is neither Import nor Export", () => {
+    expect(["Import", "Export", "Domestic", ""].map(directionKnown)).toEqual([true, true, false, false]);
   });
 });
 

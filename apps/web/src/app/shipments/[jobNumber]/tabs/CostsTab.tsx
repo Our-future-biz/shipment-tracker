@@ -20,12 +20,15 @@ import { AmountInput, RealCostInput } from "./RealCostInput";
 import { RealCostSaveDropped, realCostSaves, shownRealCost, type ShownRealCost } from "./realCostQueue";
 import { ambiguousQty, lineSaves, replacesLines, shownParts, textAfterFailure, type TextAfterSave } from "./lineSaves";
 import { basisWords, locksAt, noRateDate } from "./costsRows";
+import { masterJobTagOf } from "./masterJobTag";
 import { isDeliveryDated } from "@/lib/deliveryDated";
 import { uuid } from "@/lib/uuid";
 import { StoredTextInput } from "./StoredTextInput";
-import { billedRealCostOpen, closesRow, curBoxAfter, ownDirectionFirst, placeForNewRow, typedNumbersAfterSave } from "./costRowRules";
+import { billedRealCostOpen, closesRow, copiedWithoutAmount, curBoxAfter, ownDirectionFirst, placeForNewRow, typedNumbersAfterSave } from "./costRowRules";
 import { asData, computeTotals, isSalesQuoteRef, quoteProfitIn } from "@/app/sales/_lib/salesQuote";
+import { useMasterJobSplitStanding } from "@/hooks/useMasterJobSplitStanding";
 import { useSalesQuoteByRef } from "@/hooks/useSalesQuote";
+import { splitStandingWarning } from "@/lib/masterJobSplit";
 import { useShipmentSellingAmountRequests } from "@/hooks/useSellingAmountRequests";
 import { SoldAtCostAmount, SoldAtCostRemove } from "./SoldAtCostAmount";
 import { invalidateInvoicingDerived } from "@/hooks/useInvoiceQueue";
@@ -302,7 +305,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   // server refuses anyone else, who asks for the row's deletion instead).
   const { user } = useAuth();
   const mayUntickSplit = isDetailsManager(user?.role ?? "");
-  const masterJobRows = new Set([...(data?.costs ?? []), ...(data?.sellingCosts ?? [])].filter((c) => c.sourceMasterJobRef).map((c) => c.id));
+  const masterJobRows = new Map([...(data?.costs ?? []), ...(data?.sellingCosts ?? [])].flatMap((c) => (c.sourceMasterJobRef ? [[c.id, c.sourceMasterJobRef]] : [])));
   // What a selling row of a master job's share is compared with: the share's real cost, or else its estimate.
   const soldAtCostOf = (sellingId: string): number | null => {
     const ref = data?.sellingCosts?.find((c) => c.id === sellingId)?.sourceMasterJobRef;
@@ -319,19 +322,12 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     if (requestsWaiting < lastWaiting.current) void queryClient.invalidateQueries({ queryKey: ["invoicing", shipment.id] });
     lastWaiting.current = requestsWaiting;
   }, [requestsWaiting, queryClient, shipment.id]);
-  const masterJobTag = shipment.masterJobId
-    ? {
-        label: `Split from ${shipment.masterJobMczNumber ?? "the master job"}`,
-        href: `/master-jobs?open=${shipment.masterJobId}`,
-        title: "This shipment's share of a master job cost - change it in the master job's Costs Breakdown",
-      }
-    : { label: "Split from a master job", href: null, title: "This shipment's share of a master job cost" };
   // Trucking's rows and a master job's shares are read-only here: a reorder leaves them where they are
   // (the server refuses to move them), on both sides.
   const ownRow = (r: { id: string }) => !truckingRefs.has(r.id) && !masterJobRows.has(r.id);
   const truckingTagOf = (id: string) =>
     truckingCostTag(truckingRefs.get(id), { consignments: jobConsignments, tripRefs, shipmentId: shipment.id }) ??
-    (masterJobRows.has(id) ? masterJobTag : null);
+    masterJobTagOf(masterJobRows.get(id), shipment, data?.shareMasterJobs);
 
   // Costs feed the shipment's totals (list rows, the customer's rollups), so those refresh too.
   const invalidate = () => {
@@ -524,6 +520,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   // invoice is credited (the server refuses it too). Selling rows can still come and change: they go
   // on the next invoice, and each shows it is not on an invoice yet, so the change in profit is seen.
   const billed = (invoiceDocs?.invoices ?? []).some(isOpenInvoice);
+  const { standing: splitStanding } = useMasterJobSplitStanding(shipment.masterJobId);
+  const splitWarning = splitStandingWarning(shipment.masterJobMczNumber, splitStanding);
   const notInvoiced = (r: SellingRow) => notInvoicedMark(r, invoiceDocs?.invoices ?? []);
   const notInvoicedPill = (r: SellingRow) => {
     const mark = notInvoiced(r);
@@ -790,6 +788,9 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     ]);
     await invalidate();
     message.success(`Copied ${rows.length} row(s) from buying`);
+    // Real is never used: a row with no estimate comes with no amount, and that is said.
+    const noAmount = copiedWithoutAmount(rows);
+    if (noAmount) message.warning(noAmount);
   };
 
   /* ── Copy from quote (mockup: openQuoteModal / doQuoteImport) ──
@@ -887,6 +888,12 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
           description="The rows on the issued invoice and the buying costs stay as they are until the invoice is credited. Selling rows can still be added and changed: they go on the next invoice. A supplier's invoice that comes later can still be booked on its line, here or through Document / Text Reading: fill in its invoice number first, then its real cost on a line that has none yet: its quantity, currency and amount. It can still be put right here until its supplier invoice is approved on Finance → Accounts Payable; then it stays as it is, as the estimate and a real cost from before the billing do. Its payment is noted on Finance → Accounts Payable."
         />
       )}
+      {invoiceDocs && !billed && splitWarning && (
+        <div className={`${WARNING_BANNER} mb-4`}>
+          <WarningOutlined className={WARNING_ICON} />
+          <span className={WARNING_TEXT}>{splitWarning}.</span>
+        </div>
+      )}
       {/* ═══════════ 1. BUYING COSTS ═══════════ */}
       <div className="mb-4">
       <SectionCard
@@ -959,15 +966,15 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                         <TruckingCostTagLink tag={truckingTag} />
                       </td>
                       <td className={CELL}><span className={READ}>{r.vendor}</span></td>
-                      <td className={CELL}><span className={`${READ} text-center`}>{r.estQty}</span></td>
-                      <td className={CELL}><span className={`${READ} text-right tabular-nums`}>{r.estAmount}</span></td>
+                      <td className={CELL}><span className={`${READ} text-center`}>{amountInBox(r.estQty)}</span></td>
+                      <td className={CELL}><span className={`${READ} text-right tabular-nums`}>{amountInBox(r.estAmount)}</span></td>
                       <td className={CELL}><span className={READ_SELECT}>{r.estCurrency}</span></td>
-                      <td className={`${CELL} ${SPLIT}`}><span className={`${READ} text-center`}>{r.realQty}</span></td>
+                      <td className={`${CELL} ${SPLIT}`}><span className={`${READ} text-center`}>{amountInBox(r.realQty)}</span></td>
                       <RealPair
                         curFirst={billed}
                         amount={
                           <td className={`${CELL} ${t.buyRowOver[r.id] ? "bg-red-100" : t.buyRowUnder[r.id] ? "bg-emerald-100" : ""}`}>
-                            <span className={`${READ} text-right tabular-nums`}>{r.realAmount}</span>
+                            <span className={`${READ} text-right tabular-nums`}>{amountInBox(r.realAmount)}</span>
                           </td>
                         }
                         cur={<td className={CELL}><span className={READ_SELECT}>{r.realCurrency}</span></td>}

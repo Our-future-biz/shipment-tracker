@@ -15,6 +15,7 @@ vi.mock("../../repositories/receivable.repository", () => ({ receivableRepositor
 vi.mock("../../repositories/invoiceFollowupOutbox.repository", () => ({ invoiceFollowupOutboxRepository: {} }));
 vi.mock("../../repositories/invoice.repository", () => ({ invoiceRepository: {} }));
 vi.mock("../../repositories/sellingCost.repository", () => ({ sellingCostRepository: {} }));
+vi.mock("../../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: {} }));
 const clients = vi.hoisted(() => ({ invoiceReceivable: vi.fn(), invoicePost: vi.fn(), invoiceStatuses: vi.fn() }));
 vi.mock("~encore/clients", () => ({
   customers: {
@@ -85,7 +86,7 @@ describe("which documents write it", () => {
     expect(followupsOfCreditNote(partial, invoice, ACTOR).map((r) => [r.kind, r.invoiceId, r.payload])).toEqual([
       ["customer_invoice", "cn1", expect.objectContaining({ invoiceId: "cn1", status: "Credited" })],
       ["mark_credited", "cn1", { invoiceNumbers: ["INV2026CZ00000031-001"], customerId: "cust1" }],
-      ["status_after_credit", "cn1", { shipmentId: "ship1" }],
+      ["status_after_credit", "cn1", { shipmentId: "ship1", dropShares: true }],
       ["receivable_state", "cn1", { invoiceId: "inv1" }],
     ]);
     expect(followupsOfPartialCreditNote(partial, invoice, ACTOR).map((r) => [r.kind, r.payload])).toEqual([

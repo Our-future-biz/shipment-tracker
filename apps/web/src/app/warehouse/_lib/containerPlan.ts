@@ -139,27 +139,43 @@ export function overFill(t: Pick<PlanTotals, "cbm" | "kg" | "capacityCbm" | "cap
 
 /**
  * What holds the close of an export box (Test Council S5-05): its stuffed houses that are no longer on
- * the box's sailing or its Master Job's line - of the sailing issues, those the gate-out is held by too
- * (a house only planned is named on the page, and holds nothing).
+ * the box's sailing or its Master Job's line, and the shipments that line has that are not stuffed here.
+ * The server names them (closeIssues); before it did: of the sailing issues, those the gate-out is held by
+ * too (a house only planned is named on the page, and holds nothing).
  */
-export const closeIssuesOf = (c: Pick<Container, "gateOutIssues"> & { sailingIssues?: string[] }): string[] => (c.sailingIssues ?? []).filter((i) => c.gateOutIssues.includes(i));
+export const closeIssuesOf = (c: Pick<Container, "gateOutIssues"> & { sailingIssues?: string[]; closeIssues?: string[] }): string[] =>
+  c.closeIssues ?? (c.sailingIssues ?? []).filter((i) => c.gateOutIssues.includes(i));
 
 /**
- * The vessel, voyage and booking a container shows (Test Council S5-10): for a box made from a Master
- * Job, as the Master Job holds them now - with whether that is another vessel or booking than the box
- * was made with; otherwise, and while the Master Job cannot be read, the box's own.
+ * The vessel, voyage, booking and Master B/L a container shows (Test Council S5-10): for a box made from a
+ * Master Job, as the Master Job holds them now - with whether that is another vessel, booking or Master B/L
+ * than the box was made with; otherwise, and while the Master Job cannot be read, the box's own.
  */
-export function liveSailingFacts(c: Pick<Container, "vessel" | "voyage" | "bookingNumber"> & { fromMasterJob?: { now?: { vessel: string; voyage: string; bookingNumber: string } | null } | null }): {
+export function liveSailingFacts(
+  c: Pick<Container, "vessel" | "voyage" | "bookingNumber" | "mblNumber"> & { fromMasterJob?: { now?: { vessel: string; voyage: string; bookingNumber: string; masterBolNumber?: string } | null } | null },
+): {
   vessel: string;
   voyage: string;
   bookingNumber: string;
-  changed: { vessel: boolean; booking: boolean };
+  mblNumber: string;
+  changed: { vessel: boolean; booking: boolean; mbl: boolean };
 } {
   const now = c.fromMasterJob?.now;
-  if (!now) return { vessel: c.vessel, voyage: c.voyage, bookingNumber: c.bookingNumber, changed: { vessel: false, booking: false } };
+  if (!now) return { vessel: c.vessel, voyage: c.voyage, bookingNumber: c.bookingNumber, mblNumber: c.mblNumber, changed: { vessel: false, booking: false, mbl: false } };
   const same = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
-  return { vessel: now.vessel, voyage: now.voyage, bookingNumber: now.bookingNumber, changed: { vessel: !same(now.vessel, c.vessel) || !same(now.voyage, c.voyage), booking: !same(now.bookingNumber, c.bookingNumber) } };
+  const mblNumber = now.masterBolNumber ?? c.mblNumber;
+  return {
+    vessel: now.vessel,
+    voyage: now.voyage,
+    bookingNumber: now.bookingNumber,
+    mblNumber,
+    changed: { vessel: !same(now.vessel, c.vessel) || !same(now.voyage, c.voyage), booking: !same(now.bookingNumber, c.bookingNumber), mbl: !same(mblNumber, c.mblNumber) },
+  };
 }
+
+/** The houses a container is said to hold: a cancelled shipment's is not counted, unless its cargo is in it (stuffed) or came out of it (tallied) - as the server's totals. */
+export const countedHouses = <H extends { cancelled?: boolean; stuffedAt: string | null; tallyOutcome: string; tallyPieces: number | null }>(houses: readonly H[]): H[] =>
+  houses.filter((h) => !h.cancelled || !!h.stuffedAt || tallyReceives(h.tallyOutcome, h.tallyPieces));
 
 /** The fill bar's tooltip: volume and weight against the capacity, the capacity in cbm to one decimal as the tile shows it (64.9, not 65). */
 export function fillTip(t: Pick<PlanTotals, "cbm" | "kg" | "capacityCbm" | "capacityKg" | "fillCbmPct" | "fillKgPct" | "overCapacity">): string {
@@ -233,8 +249,20 @@ const sameNumber = (a: string | null | undefined, b: string | null | undefined) 
   return x !== "" && x === y;
 };
 
-/** The container as the house match reads it: its number, Master B/L, and the houses its Master Job puts on it - and on its other boxes. */
-type MatchBox = { number?: string | null; mblNumber?: string | null; fromMasterJob?: { line: { shipmentIds: string[] } | null; otherLineShipmentIds?: string[] } | null };
+/** The container as the house match reads it: its number, Master B/L, and the houses its Master Job puts on it - and on its other boxes. `now` is null while the Master Job could not be read. */
+type MatchBox = {
+  number?: string | null;
+  mblNumber?: string | null;
+  fromMasterJob?: { line: { shipmentIds: string[] } | null; otherLineShipmentIds?: string[]; now?: object | null; cancelledShipmentIds?: string[] } | null;
+};
+type MatchHouse = { shipmentId?: string | null; containerNumber?: string | null; mblNumber?: string | null; releaseGates?: { g: string }[] };
+
+/** The line of a job cancelled in Shipments, set by the server only (api services/warehouse/services/cancelledJob.ts). Here, as steps.ts reads this file and not the other way. */
+export const CANCELLED_GATE = "Job not cancelled";
+
+/** The position's shipment is cancelled in Shipments, as its record or the container's Master Job says it. */
+export const candidateCancelled = (c: MatchBox, m: MatchHouse): boolean =>
+  !!m.releaseGates?.some((x) => x.g === CANCELLED_GATE) || (!!m.shipmentId && !!c.fromMasterJob?.cancelledShipmentIds?.includes(m.shipmentId));
 
 /**
  * Why a position belongs in this container by its papers, or null when it does not.
@@ -245,26 +273,43 @@ type MatchBox = { number?: string | null; mblNumber?: string | null; fromMasterJ
  *   own container number names another box. The Master B/L alone counts only for a box made by hand,
  *   and only for a position with no container number - and such a match is offered, not ticked
  *   (matchedFirst).
+ * - A shipment that carries the container's number but is not on its Master Job's line was taken off it, or never
+ *   put on it: said so ("offMasterJob") and not ticked. While the Master Job cannot be read, the number counts.
  */
-export function houseMatch(c: MatchBox, m: { shipmentId?: string | null; containerNumber?: string | null; mblNumber?: string | null }): "masterJob" | "container" | "mbl" | null {
+export function houseMatch(c: MatchBox, m: MatchHouse): "masterJob" | "container" | "offMasterJob" | "mbl" | null {
   if (m.shipmentId && c.fromMasterJob?.line?.shipmentIds.includes(m.shipmentId)) return "masterJob";
   if (m.shipmentId && c.fromMasterJob?.otherLineShipmentIds?.includes(m.shipmentId)) return null;
-  if (sameNumber(c.number, m.containerNumber)) return "container";
+  if (sameNumber(c.number, m.containerNumber)) return m.shipmentId && (c.fromMasterJob?.line || c.fromMasterJob?.now) ? "offMasterJob" : "container";
   if (c.fromMasterJob || normalizeContainerNumber(m.containerNumber) !== "") return null;
   return sameNumber(c.mblNumber, m.mblNumber) ? "mbl" : null;
 }
 
-export const HOUSE_MATCH_LABEL = { masterJob: "On the master job", container: "Same container number", mbl: "Same Master B/L" } as const;
+export const HOUSE_MATCH_LABEL = { masterJob: "On the master job", container: "Same container number", offMasterJob: "Same container number, not on the master job", mbl: "Same Master B/L" } as const;
+
+/** The badge's colour: green for one that belongs in the container, amber for one to look at first. */
+export const HOUSE_MATCH_TONE: Record<keyof typeof HOUSE_MATCH_LABEL, Tone> = { masterJob: "g", container: "g", offMasterJob: "a", mbl: "a" };
 
 /**
  * The candidates with those that belong in the container first (the order otherwise kept), and the
  * ids of those ticked when the picker opens: a match by the Master B/L alone is listed first with its
- * badge but left unticked (S5-07) - the Master B/L may cover more than one box.
+ * badge but left unticked (S5-07) - the Master B/L may cover more than one box - and so is one that is
+ * not on the Master Job, and a cancelled shipment's.
  */
-export function matchedFirst<M extends { id: string; shipmentId?: string | null; containerNumber?: string | null; mblNumber?: string | null }>(c: MatchBox, candidates: M[]): { rows: M[]; matching: string[] } {
+export function matchedFirst<M extends { id: string } & MatchHouse>(c: MatchBox, candidates: M[]): { rows: M[]; matching: string[] } {
   const hit = candidates.filter((m) => houseMatch(c, m) !== null);
   const ids = new Set(hit.map((m) => m.id));
-  return { rows: [...hit, ...candidates.filter((m) => !ids.has(m.id))], matching: hit.filter((m) => houseMatch(c, m) !== "mbl").map((m) => m.id) };
+  const ticked = hit.filter((m) => ["masterJob", "container"].includes(houseMatch(c, m)!) && !candidateCancelled(c, m));
+  return { rows: [...hit, ...candidates.filter((m) => !ids.has(m.id))], matching: ticked.map((m) => m.id) };
+}
+
+/**
+ * What is ticked once the list of matching positions is `matching` now: those that match since the last time
+ * (`seen`) are ticked too, the others stay as the person left them. Null when nothing new matches.
+ */
+export function tickNewMatches(picked: readonly string[], seen: readonly string[], matching: readonly string[]): { picked: string[]; seen: string[] } | null {
+  const fresh = matching.filter((id) => !seen.includes(id));
+  if (!fresh.length) return null;
+  return { picked: [...picked, ...fresh.filter((id) => !picked.includes(id))], seen: [...seen, ...fresh] };
 }
 
 /** What names a position in the picker beside its warehouse ref: job number and House B/L, when it has them. */

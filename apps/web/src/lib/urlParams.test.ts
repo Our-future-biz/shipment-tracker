@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { replaceQuery, replaceSearchParams } from "./urlParams";
+import { isPlainClick, pushQuery, replaceQuery, replaceSearchParams } from "./urlParams";
 
 function fakeWindow(search: string) {
   const replaceState = vi.fn();
@@ -22,6 +22,24 @@ describe("replaceSearchParams", () => {
     const replaceState = fakeWindow("?invoice=abc");
     replaceSearchParams("/accounts-payable", { invoice: null, tab: "" });
     expect(replaceState).toHaveBeenCalledWith(null, "", "/accounts-payable");
+  });
+});
+
+describe("pushQuery", () => {
+  it("adds a step to the history", () => {
+    const pushState = vi.fn();
+    vi.stubGlobal("window", { history: { pushState } });
+    pushQuery("/master-jobs", new URLSearchParams("q=a&open=m1"));
+    pushQuery("/master-jobs", new URLSearchParams());
+    expect(pushState.mock.calls).toEqual([[null, "", "/master-jobs?q=a&open=m1"], [null, "", "/master-jobs"]]);
+  });
+});
+
+describe("isPlainClick", () => {
+  it("leaves a click for a new tab to the browser", () => {
+    const click = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
+    expect(isPlainClick(click)).toBe(true);
+    for (const other of [{ button: 1 }, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }]) expect(isPlainClick({ ...click, ...other })).toBe(false);
   });
 });
 

@@ -1,4 +1,4 @@
-import { APIError } from "encore.dev/api";
+import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers, shipments } from "~encore/clients";
 import { carryOverBeforeTelling, NOT_CHECKED } from "./receivableCarryOver";
@@ -6,6 +6,7 @@ import { invoiceFollowupOutboxRepository } from "../repositories/invoiceFollowup
 import type { InvoiceFollowupOutboxRecord, NewInvoiceFollowupOutboxRecord } from "../schemas/invoiceFollowupOutbox.schema";
 import type { InvoiceRecord } from "../schemas/invoice.schema";
 import { invoiceRepository } from "../repositories/invoice.repository";
+import { masterJobCostRepository } from "../repositories/masterJobCost.repository";
 import { sellingCostRepository } from "../repositories/sellingCost.repository";
 import { countInvoicedLines } from "../lib/billingQueue";
 import { statusesAfterCredit, statusesAfterIssue, type ChargeCount, type StatusPatch } from "../lib/shipmentStatus";
@@ -75,7 +76,7 @@ export function followupsOfCreditNote(
   return rowsOf(creditNote, original.shipmentId, actor, [
     { kind: "customer_invoice", payload: customerEntry(creditNote, "Credited") },
     { kind: "mark_credited", payload: { invoiceNumbers: [original.number, ...partialCreditNoteNumbers], customerId: original.customerId } },
-    { kind: "status_after_credit", payload: { shipmentId: original.shipmentId } },
+    { kind: "status_after_credit", payload: { shipmentId: original.shipmentId, dropShares: true } },
     receivableState(original),
   ]);
 }
@@ -87,7 +88,7 @@ export function followupsOfCreditNote(
 export function followupsOfCancellation(invoice: InvoiceRecord, actor: FollowupActor): NewInvoiceFollowupOutboxRecord[] {
   return rowsOf(invoice, invoice.shipmentId, actor, [
     { kind: "mark_credited", payload: { invoiceNumbers: [invoice.number], status: "Cancelled", customerId: invoice.customerId } },
-    { kind: "status_after_credit", payload: { shipmentId: invoice.shipmentId } },
+    { kind: "status_after_credit", payload: { shipmentId: invoice.shipmentId, dropShares: true } },
   ]);
 }
 
@@ -220,6 +221,45 @@ export async function followStatuses(companyId: string, shipmentId: string, kind
   if (changes(patch)) await shipments.shipmentUpdate({ shipmentId, ...patch }, { authData: { ...authData, appWrite: true } });
 }
 
+/**
+ * A shipment billed no more gives up the shares it kept of master jobs it has left, also of one deleted since (owner's
+ * decision of 25 Dec 2026). Sent as the row's user, so the cron can do it with nobody signed in. Safe to repeat: a
+ * shipment billed again keeps them, and the master job it is on is left to its split. No statuses to follow from here:
+ * the shares go only from a shipment with no open invoice, whose own row looks at them next.
+ */
+async function dropSharesOfLeftMasterJobs(companyId: string, shipmentId: string, actor: FollowupActor): Promise<void> {
+  const authData = { userID: actor.userId, companyID: companyId, role: actor.role };
+  const housesNow = async (masterJobId: string) => {
+    try {
+      return (await shipments._internalMasterJobHouses({ masterJobId }, { authData })).houses.map((h) => h.shipmentId);
+    } catch (err) {
+      if (err instanceof APIError && err.code === ErrCode.NotFound) return [];
+      throw err;
+    }
+  };
+  // One master job that fails doesn't hold up the others.
+  const failures: unknown[] = [];
+  for (const masterJobId of await masterJobCostRepository.masterJobsCarriedBy(companyId, shipmentId)) {
+    await masterJobCostRepository.dropSplitRowsOutside(companyId, masterJobId, () => housesNow(masterJobId)).catch((err: unknown) => failures.push(err));
+  }
+  if (failures.length) throw failures[0];
+}
+
+/**
+ * Before a job is billed again: shares a credit still owes to take off (Shipments was down then) go now, so the new
+ * invoice never bills a charge of a master job the job has left. Refuses while they can't go. The follow-up itself stays
+ * to be sent, for the statuses; the shares gone, it takes nothing more.
+ */
+export async function dropOwedShares(companyId: string, shipmentId: string, actor: FollowupActor): Promise<void> {
+  if (!(await invoiceFollowupOutboxRepository.owesDroppedShares(companyId, shipmentId))) return;
+  try {
+    await dropSharesOfLeftMasterJobs(companyId, shipmentId, actor);
+  } catch (err) {
+    log.warn(err, "an invoice was refused: the shares of master jobs the shipment has left could not be taken off", { companyId, shipmentId });
+    throw APIError.unavailable("The costs of a master job this shipment has left are still being taken off after its credit, so the invoice would bill them again. Try again in a few minutes");
+  }
+}
+
 /** Sends one follow-up; throws when the service did not take it. Safe to send again. */
 export async function sendFollowup(row: InvoiceFollowupOutboxRecord): Promise<void> {
   const authData = { userID: row.actingUserId, companyID: row.companyId, role: row.actingRole };
@@ -243,9 +283,20 @@ export async function sendFollowup(row: InvoiceFollowupOutboxRecord): Promise<vo
       );
       return;
     case "status_after_issue":
-    case "status_after_credit":
-      await followStatuses(row.companyId, String(payload.shipmentId), row.kind, { userId: row.actingUserId, role: row.actingRole });
+    case "status_after_credit": {
+      const shipmentId = String(payload.shipmentId);
+      const actor = { userId: row.actingUserId, role: row.actingRole };
+      // The shares go first, so the statuses are worked out without them; ones that can't go now don't hold the statuses back.
+      let notDropped: unknown = null;
+      if (payload.dropShares) await dropSharesOfLeftMasterJobs(row.companyId, shipmentId, actor).catch((err: unknown) => (notDropped = err));
+      try {
+        await followStatuses(row.companyId, shipmentId, row.kind, actor);
+      } catch (err) {
+        throw notDropped ?? err;
+      }
+      if (notDropped) throw notDropped;
       return;
+    }
     case "receivable_state": {
       // The state as it is now (not as when the row was written): safe to repeat, never older than what was sent.
       const state = await receivableStateNow(row.companyId, String(payload.invoiceId));

@@ -33,6 +33,8 @@ import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { isDetailsManager, isOpenToPerson } from "../lib/shipmentEditRule";
 import { shipmentService, type ShipmentUpdateData } from "./shipment.service";
 import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSailing.repository";
+import { cargoDimensionRepository } from "../repositories/cargoDimension.repository";
+import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { containerRepository } from "../repositories/container.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
 import { masterJobContainerRepository } from "../repositories/masterJobContainer.repository";
@@ -44,6 +46,7 @@ import { coLoadingServiceService } from "./coLoadingService.service";
 import { masterJobService } from "./masterJob.service";
 import { keptBehindRefusal, plannedNote, stuffedRefusal, type WarehouseFact } from "../lib/coLoadingWarehouseRule";
 import { isLeaving, notMarked } from "../lib/coLoadingLoadState";
+import { keptCargo } from "../lib/masterJobSync";
 import { warehouseFactsOf } from "./coLoadingWarehouseFacts";
 
 type Actor = { userID: string; companyID: string; role: string };
@@ -186,6 +189,12 @@ async function writeOnto(
   if (Object.keys(write.data).length === 0) return done;
   const sendsContainers = "containers" in write.data;
   try {
+    // Its colli, weight and volume stay as it showed them with the container, as off a master job (lib/masterJobSync keptCargo).
+    if (sendsContainers) {
+      const [items, dimensions] = await Promise.all([cargoItemRepository.listByShipmentId(shipmentId, actor.companyID), cargoDimensionRepository.listByShipmentId(shipmentId, actor.companyID)]);
+      const kept = keptCargo(containers, write.data.containers as ContainerLine[], items, dimensions);
+      Object.assign(write.data, kept.figures, { containers: kept.lines });
+    }
     await shipmentService.update(shipmentId, actor.companyID, write.data as ShipmentUpdateData, actor.userID, actor.role, undefined, undefined, {
       keepCargoOfRemovedContainers: sendsContainers,
       ...(sendsContainers ? { expectedContainers: containers } : {}),
@@ -201,13 +210,20 @@ async function writeOnto(
   }
 }
 
-/** Takes these houses off the sailing's Master Job by its own leave (which asks for its split to be processed again, S1-Q4). The ones taken off; the others are named. */
-async function takeOff(sailing: CoLoadingSailingRecord, houses: readonly { id: string; jobNumber: string }[], actor: Actor, notes: string[]): Promise<Set<string>> {
-  const left = new Set<string>();
+/**
+ * Takes these houses off the sailing's Master Job by its own leave (which asks for its split to be processed again, S1-Q4,
+ * and takes the Master Job's containers off them). The ones taken off, with the containers that went, in words; the others are named.
+ */
+async function takeOff(sailing: CoLoadingSailingRecord, houses: readonly { id: string; jobNumber: string }[], actor: Actor, notes: string[]): Promise<Map<string, string[]>> {
+  const left = new Map<string, string[]>();
+  // Only to say what went: a read that fails says nothing and stops nothing.
+  const containersOf = async (id: string) => (await containerRepository.listByShipmentId(id, actor.companyID).catch(() => [])).map((c) => c.containerNumber);
   for (const h of houses) {
     try {
+      const had = await containersOf(h.id);
       await masterJobService.unlinkShipment(sailing.masterJobId!, actor.companyID, h.id, actor.userID);
-      left.add(h.id);
+      const has = had.length > 0 ? await containersOf(h.id) : [];
+      left.set(h.id, had.filter((number) => !has.includes(number)).map((number) => `container ${number || "with no number"}`));
     } catch (err) {
       notes.push(`${h.jobNumber} could not be taken off the Master Job of ${nameOf(sailing)}: ${whyNot(err)}`);
       if (!(err instanceof APIError)) log.warn(err, "Co-Loading: a shipment could not be taken off the sailing's Master Job", { shipmentId: h.id });
@@ -247,11 +263,11 @@ async function takeBack(
   afterLeaving: boolean,
   actor: Actor,
   answer: { leftMasterJob: number; notes: string[] },
-): Promise<Set<string>> {
+): Promise<ReadonlyMap<string, string[]>> {
   const departed = afterLeaving && stageHasLeft(sailing.stage);
   // The Master Job as it stood: what it gave each house is compared with it.
   const masterJob = sailing.masterJobId && (offMj.length > 0 || departed) ? await masterJobToCompare(sailing, offMj.length > 0 ? offMj : shipments, actor, answer.notes) : null;
-  const left = offMj.length > 0 ? await takeOff(sailing, offMj, actor, answer.notes) : new Set<string>();
+  const left = offMj.length > 0 ? await takeOff(sailing, offMj, actor, answer.notes) : new Map<string, string[]>();
   answer.leftMasterJob += left.size;
   const day: SailingDeparted | null = departed ? { departureDate: sailing.departureDate, masterJobAtd: masterJob?.actualDeparture ?? null } : null;
   for (const s of shipments) {
@@ -260,7 +276,8 @@ async function takeBack(
     const inNone = off || !s.masterJobId;
     if (!off && !(day && inNone)) continue;
     const write = await writeOnto(s.id, s.jobNumber, { sailing: factsOf(sailing, null), masterJob: off ? masterJob : null, departed: inNone ? day : null }, null, actor, answer.notes);
-    if (write && write.cleared.length > 0) answer.notes.push(`${s.jobNumber}: taken off it as the box's - ${listWords(write.cleared)}.`);
+    const cleared = [...(left.get(s.id) ?? []), ...(write?.cleared ?? [])];
+    if (cleared.length > 0) answer.notes.push(`${s.jobNumber}: taken off it as the box's - ${listWords(cleared)}.`);
   }
   return left;
 }
@@ -299,6 +316,33 @@ async function lateDeparture(sailing: CoLoadingSailingRecord, shipments: readonl
     } catch (err) {
       notes.push(`${s.jobNumber}: the actual departure ${dayWords(day)} was not written - ${whyNot(err)}`);
       if (!(err instanceof APIError)) log.warn(err, "Co-Loading: a shipment did not take its sailing's departure", { shipmentId: s.id });
+    }
+  }
+}
+
+/**
+ * Shipments left behind of their Master Job (`before`) that no longer are, their Short-shipped mark taken back: each takes
+ * the Master Job's vessel, voyage, ATD and ATA at once (masterJobService.giveBoxFacts). One that can't is named with why;
+ * the mark or link stands.
+ */
+async function backInBox(before: readonly { id: string; jobNumber: string }[], actor: Actor, notes: string[]): Promise<void> {
+  if (before.length === 0) return;
+  const notGiven = (jobs: string, why: string) => notes.push(`${jobs}: the vessel, voyage, ATD and ATA of the Master Job were not written - ${why.replace(/\.$/, "")}.`);
+  let still: Set<string>;
+  try {
+    still = new Set((await repo.leftBehindAmong(before.map((s) => s.id), actor.companyID)).map((s) => s.id));
+  } catch (err) {
+    notGiven(jobsOf(before), "it could not be read whether they are in its box now: check them yourself");
+    log.warn(err, "Co-Loading: the shipments left behind could not be read after a mark or a link", {});
+    return;
+  }
+  for (const s of before.filter((b) => !still.has(b.id))) {
+    try {
+      const why = await masterJobService.giveBoxFacts(s.id, actor.companyID, { userID: actor.userID, role: actor.role });
+      if (why) notGiven(s.jobNumber, why);
+    } catch (err) {
+      notGiven(s.jobNumber, whyNot(err));
+      if (!(err instanceof APIError)) log.warn(err, "Co-Loading: a shipment did not take its Master Job's vessel and actual days", { shipmentId: s.id });
     }
   }
 }
@@ -355,7 +399,7 @@ class CoLoadingRollService {
     const old = stageHasLeft(from.stage) ? from : await readAgain(from, actor.companyID, before, outcome.notes);
     const hasLeft = stageHasLeft(old.stage);
     const oldMj = from.masterJobId && (leaving.length > 0 || hasLeft) ? await masterJobToCompare(from, leaving.length > 0 ? leaving : before, actor, outcome.notes) : null;
-    const left = leaving.length > 0 ? await takeOff(from, leaving, actor, outcome.notes) : new Set<string>();
+    const left = leaving.length > 0 ? await takeOff(from, leaving, actor, outcome.notes) : new Map<string, string[]>();
     outcome.leftMasterJob = left.size;
     const stillOn = new Set(onOld.filter((s) => !left.has(s.id)).map((s) => s.id));
     if (!options.leaveMasterJob && onOld.length > 0) outcome.notes.push(`${shipmentsWords(onOld.length)} ${onOld.length === 1 ? "is" : "are"} still on the Master Job of ${nameOf(from)}: its Master B/L and dates keep being written to ${onOld.length === 1 ? "it" : "them"}.`);
@@ -388,7 +432,7 @@ class CoLoadingRollService {
         ...(stillOn.has(s.id) ? [`it is still on the Master Job of ${nameOf(from)}`] : []),
         ...(write && !write.failed ? write.stale : []),
       ];
-      done.set(s.id, { written: write?.written ?? [], cleared: write?.cleared ?? [], stale });
+      done.set(s.id, { written: write?.written ?? [], cleared: [...(left.get(s.id) ?? []), ...(write?.cleared ?? [])], stale });
     }
 
     // The ETA is the service's transit days: not read, the person who rolled is told too, not only the chat (COL-2744).
@@ -463,7 +507,8 @@ class CoLoadingRollService {
    * (`leaveMasterJob`, on by default) - held to its own rule first - so the box's ATD never reaches
    * it (Test Council S1-01), and gives back what the box gave it, its departure too; on a sailing that
    * has left, one in no Master Job then gives back the day it left as its ATD (Review R1-M1). A
-   * shipment marked Loaded on a sailing that has left takes the day it left (S1-07).
+   * shipment marked Loaded on a sailing that has left takes the day it left (S1-07). One whose Short-shipped mark is
+   * taken back while it is on its Master Job takes that one's vessel and actual days (backInBox).
    */
   async mark(sailingId: string, shipmentIds: string[], state: string, leaveMasterJob: boolean, actor: Actor): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> {
     const from = isUuid(sailingId) ? await repo.get(sailingId, actor.companyID) : null;
@@ -481,8 +526,10 @@ class CoLoadingRollService {
       const behind = keptBehindRefusal(asked, await warehouseFactsOf(asked.map((s) => s.id)), "marked");
       if (behind) throw APIError.failedPrecondition(behind);
     }
+    const behind = state === "short_shipped" ? [] : await repo.leftBehindAmong(shipmentIds.filter(isUuid), actor.companyID);
     const { marked } = await coLoadingSailingService.setLoadStates(sailingId, shipmentIds, state, actor);
     const answer = { marked, leftMasterJob: 0, notes: [] as string[] };
+    await backInBox(behind, actor, answer.notes);
     // The stage as it is now, after the mark: one set to Departed while this mark was on its way has
     // written its ATD on the shipment already, and Short-shipped takes it back as after any departure (COL-2803).
     // Departed looks again too, once its dates are written (takeBackLate): whichever of the two ends last finds it.
@@ -509,8 +556,11 @@ class CoLoadingRollService {
         if (behind) throw APIError.failedPrecondition(behind);
       }
     }
+    // One left behind of its Master Job, taken off that sailing and linked to it anew, is in the box again.
+    const behind = loadState === "short_shipped" ? [] : await repo.leftBehindAmong(shipmentIds.filter(isUuid), actor.companyID);
     const { linked } = await coLoadingSailingService.linkShipments(sailingId, shipmentIds, actor, reason, loadState);
     const notes: string[] = [];
+    await backInBox(behind, actor, notes);
     if (loadState === "loaded") {
       try {
         const sailing = await repo.get(sailingId, actor.companyID);

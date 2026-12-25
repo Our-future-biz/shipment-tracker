@@ -10,6 +10,12 @@ export const dirtyScreens = new Set<string>();
 /** The screens whose save is on its way: another page of the app does not stop it, leaving the app may. */
 export const savingScreens = new Set<string>();
 
+/** For each field that saves as it is left, and each save on its way (askOnUnload): whether it holds something not stored yet. */
+export const typedChecks = new Set<() => boolean>();
+
+/** Whether something typed on this page is not stored yet, in a guarded screen or in a field that saves as it is left. */
+export const somethingUnsaved = (): boolean => dirtyScreens.size > 0 || [...typedChecks].some((unsaved) => unsaved());
+
 /** Whether `href` is the page already open, its tab and filters included. */
 export function isOpenPage(href: string): boolean {
   const { origin, pathname, search } = window.location;
@@ -48,6 +54,12 @@ export function confirmLeaveApp(): boolean {
   dirtyWhenLeft = dirty;
   leavingApp = true;
   return true;
+}
+
+/** The app is left as above, the user having been told of the unsaved changes on the page itself: nothing is asked again. */
+export function leaveAppTold(): void {
+  dirtyWhenLeft = [...dirtyScreens];
+  leavingApp = true;
 }
 
 export const isLeavingApp = (): boolean => leavingApp;

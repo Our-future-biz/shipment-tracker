@@ -2,7 +2,7 @@
 
 import { CopyButton } from "@/components/CopyButton";
 import { formatDate } from "@/lib/date";
-import { loadTypeLabel } from "@/lib/enums";
+import { isCancelled, loadTypeLabel } from "@/lib/enums";
 import { masterJobModeOf } from "../_lib/masterJobWords";
 import { modeLabel } from "@/app/shipments/[jobNumber]/freightModeFields";
 import { EMPTY, LABEL_TEXT, PAGE_TITLE, REF } from "@/styles/ui";
@@ -30,7 +30,8 @@ function Fact({ label, className = "", children }: FactProps) {
 const dash = <span className={EMPTY}>—</span>;
 
 /** A plain value that is cut instead of widening its column; below xl, where the columns are narrow, it wraps, as in ShipmentFacts. */
-const text = (v: string | null | undefined) => (v ? <span className="truncate max-xl:whitespace-normal max-xl:break-words" title={v}>{v}</span> : dash);
+const CUT = "truncate max-xl:whitespace-normal max-xl:break-words";
+const text = (v: string | null | undefined) => (v ? <span className={CUT} title={v}>{v}</span> : dash);
 
 interface MasterJobFactsProps {
   masterJob: MasterJobItem;
@@ -61,7 +62,8 @@ export function MasterJobFacts({ masterJob: mj, shipments, onJump = jumpTo }: Ma
       <Fact label="Master Job" className="col-span-full xl:col-span-1">
         {/* The master job number is the page's title, as the job number is on a shipment. */}
         <div className="flex items-center gap-1 min-w-0">
-          <h1 className={`${PAGE_TITLE} ${REF} truncate`} title={mj.mczNumber}>
+          {/* One long word: on a phone it goes on to a second line rather than being cut. */}
+          <h1 className={`${PAGE_TITLE} ${REF} min-w-0 max-xl:break-all xl:truncate`} title={mj.mczNumber}>
             {mj.mczNumber}
           </h1>
           <CopyButton text={mj.mczNumber} what="master job number" />
@@ -69,7 +71,7 @@ export function MasterJobFacts({ masterJob: mj, shipments, onJump = jumpTo }: Ma
       </Fact>
       <Fact label={label("masterBolNumber", "Master BoL Number")}>
         {mj.masterBolNumber ? (
-          <span className={`${REF} truncate`} title={mj.masterBolNumber}>
+          <span className={`${REF} ${CUT}`} title={mj.masterBolNumber}>
             {mj.masterBolNumber}
           </span>
         ) : (
@@ -89,10 +91,11 @@ export function MasterJobFacts({ masterJob: mj, shipments, onJump = jumpTo }: Ma
       </Fact>
       <Fact label={label("pod", "Port of Discharge")}>
         <span className="min-w-0">
-          {mj.pod ? <span className="block truncate" title={mj.pod}>{mj.pod}</span> : dash}
+          {mj.pod ? <span className={`block ${CUT}`} title={mj.pod}>{mj.pod}</span> : dash}
           {/* the final destination, as the shipment header's Port of Discharge fact shows it */}
           {mj.destination && mj.destination !== mj.pod && (
-            <span className="block truncate text-[12px] font-normal text-slate-500" title={mj.destination}>
+            // Wraps in a wide window too: it was cut up to 1536 px, the word "Destination" taking half of the room.
+            <span className="block break-words text-[12px] font-normal text-slate-500" title={mj.destination}>
               Destination: {mj.destination}
             </span>
           )}
@@ -115,7 +118,8 @@ export function MasterJobFacts({ masterJob: mj, shipments, onJump = jumpTo }: Ma
           title="Go to Linked Shipments"
           className={`${CHIP} border-0 cursor-pointer transition-colors hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500`}
         >
-          {linkedCount(shipments.length)}
+          {/* A cancelled one stays linked but is not counted. */}
+          {linkedCount(shipments.filter((s) => !isCancelled(s.status)).length)}
         </button>
       </Fact>
     </div>

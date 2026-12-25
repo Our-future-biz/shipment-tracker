@@ -38,6 +38,7 @@ import { containerRepository } from "../repositories/container.repository";
 import { customsOfficeRequestRepository } from "../repositories/customsOfficeRequest.repository";
 import { documentChangeRequestRepository } from "../repositories/documentChangeRequest.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
+import { masterJobHouseKindsRepository } from "../repositories/masterJobHouseKinds.repository";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { shipmentImportInstructionRepository } from "../repositories/shipmentImportInstruction.repository";
@@ -152,9 +153,9 @@ export async function extraSignals(jobs: readonly ExtraJob[], ctx: ExtraContext)
     part(`${EXTRA_PARTS.remeasurements}, ${EXTRA_PARTS.statusAges}`, () => run(() => shipmentAuditRepository.latestByShipmentIds(companyId, historyAsks))),
     part(EXTRA_PARTS.masterJobs, async () => {
       const rows = await run(() => masterJobRepository.cockpitFacts(companyId, masterJobIds, today, masterJobWindowEnd(today, holidays)));
-      // Only a master job that is no house's of the jobs read can be without a shipment: those are counted.
+      // Only a master job that is no house's of the jobs read can be without a shipment: those are asked for theirs.
       const loose = rows.filter((m) => !masterJobIds.includes(m.id)).map((m) => m.id);
-      return { rows, houses: await run(() => masterJobRepository.shipmentCounts(loose, companyId)) };
+      return { rows, houses: await run(() => masterJobHouseKindsRepository.ofMasterJobs(loose, companyId)) };
     }),
   ]);
 
@@ -249,8 +250,8 @@ export async function extraSignals(jobs: readonly ExtraJob[], ctx: ExtraContext)
   }
 
   const masterJobRows: MasterJobRow[] = (masters?.rows ?? []).flatMap((m): MasterJobRow[] => {
-    // A master job one of the jobs read is a house of has a shipment, whatever the count would say.
-    const signals = masterJobIds.includes(m.id) ? [] : masterJobRowSignals(m, masters!.houses.get(m.id) ?? 0, today, holidays);
+    // A master job one of the jobs read is a house of has a shipment: its own were not asked for.
+    const signals = masterJobIds.includes(m.id) ? [] : masterJobRowSignals(m, masters!.houses.get(m.id) ?? [], today, holidays);
     if (!signals.length) return [];
     const direction = m.tradeDirection.trim().toLowerCase();
     const customer = direction === "export" ? m.shipper || m.consignee : m.consignee || m.shipper;

@@ -12,7 +12,7 @@ import { DecimalInput } from "@/components/DecimalInput";
 import { uuid } from "@/lib/uuid";
 import { formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
-import { shortCountProblem, TALLY_CONDITIONS, TALLY_LABEL, TALLY_TONE, openHouses, planCandidates, strippingComplete, tallyBlocked as tallyBlockedOf, tallyExempt, tallyHouses, HOUSE_MATCH_LABEL, houseMatch, housePapers, matchedFirst } from "@/app/warehouse/_lib/containerPlan";
+import { shortCountProblem, TALLY_CONDITIONS, TALLY_LABEL, TALLY_TONE, openHouses, planCandidates, strippingComplete, tallyBlocked as tallyBlockedOf, tallyExempt, tallyHouses, candidateCancelled, HOUSE_MATCH_LABEL, HOUSE_MATCH_TONE, houseMatch, housePapers, matchedFirst } from "@/app/warehouse/_lib/containerPlan";
 import { stageLabel, stageTone } from "@/app/warehouse/_lib/lifecycle";
 import { conditionNotGood } from "@/app/warehouse/_lib/tallyCondition";
 import { Badge, errorMessage, nf } from "@/app/warehouse/gate-log/_lib/gate";
@@ -23,6 +23,7 @@ import { Card } from "../tabs/shared";
 import { warehouseRecordKeys } from "@/hooks/warehouseKeys";
 import { EMPTY, HINT, ICON_BTN, LINK, REF, TD, TH } from "@/styles/ui";
 import { DangerousMark } from "./DangerousMark";
+import { CancelledConfirm } from "./CancelledConfirm";
 import { voidNoticeTitle } from "@/app/warehouse/gate-log/_lib/history";
 
 // The stripping tally of an import container: after its gate-in each house is counted (pieces,
@@ -212,6 +213,7 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
                         <div className="flex flex-wrap items-center gap-1">
                           <Badge tone={stageTone(h.stage)}>{stageLabel(h.stage, h.stageLabel)}</Badge>
                           <DangerousMark house={h} />
+                          {h.cancelled && <Badge tone="r">Cancelled</Badge>}
                         </div>
                         {exempt && <div className="text-[11px] text-slate-500 max-w-[220px] whitespace-normal">Not tallied. {exempt}</div>}
                       </td>
@@ -436,6 +438,14 @@ function AddHouses({
   onAdd: () => void;
 }) {
   const [show, setShow] = useState(false);
+  // A cancelled shipment is added only once the person confirms it.
+  const [confirming, setConfirming] = useState(false);
+  const cancelledPicked = candidates.filter((m) => picked.includes(m.id) && candidateCancelled(container, m));
+  const addPicked = () => {
+    onAdd();
+    setConfirming(false);
+    setShow(false);
+  };
   return (
     <Card title="Add houses" extra={`${candidates.length} outbound positions not received yet`}>
       {!show ? (
@@ -460,16 +470,15 @@ function AddHouses({
           okButtonProps={{ disabled: !picked.length }}
           confirmLoading={saving}
           onCancel={() => setShow(false)}
-          onOk={() => {
-            onAdd();
-            setShow(false);
-          }}
+          onOk={() => (cancelledPicked.length ? setConfirming(true) : addPicked())}
           destroyOnHidden
         >
           <p className={`${HINT} mt-0`}>
             Outbound positions not received yet and not in another container.
             {matching.length > 0 ? ` Those on the master job's line or booked under this container number come first and are ticked — untick what is not in the box.` : ""}
             {candidates.some((m) => houseMatch(container, m) === "mbl") ? " One with only the same Master B/L is listed with them, not ticked: that Master B/L may cover another box too." : ""}
+            {candidates.some((m) => houseMatch(container, m) === "offMasterJob") ? " One with this container number that is not on the master job's line is listed with them, not ticked." : ""}
+            {candidates.some((m) => candidateCancelled(container, m)) ? " A cancelled shipment is never ticked." : ""}
           </p>
           <div className="max-h-[360px] overflow-y-auto">
             {candidates.map((m) => (
@@ -479,14 +488,20 @@ function AddHouses({
                   {housePapers(m) && <span className="tabular-nums"> · {housePapers(m)}</span>} · {nf(m.colli)} colli · {nf(m.weightKg)} kg
                   <DangerousMark house={m} className="ml-1.5" />
                   {houseMatch(container, m) && (
-                    <Badge tone={houseMatch(container, m) === "mbl" ? "a" : "g"} className="ml-1.5">
+                    <Badge tone={HOUSE_MATCH_TONE[houseMatch(container, m)!]} className="ml-1.5">
                       {HOUSE_MATCH_LABEL[houseMatch(container, m)!]}
+                    </Badge>
+                  )}
+                  {candidateCancelled(container, m) && (
+                    <Badge tone="r" className="ml-1.5">
+                      Cancelled
                     </Badge>
                   )}
                 </Checkbox>
               </div>
             ))}
           </div>
+          <CancelledConfirm open={confirming} refs={cancelledPicked.map((m) => m.positionRef || m.gateRef)} loading={saving} onClose={() => setConfirming(false)} onConfirm={addPicked} />
         </Modal>
       )}
     </Card>

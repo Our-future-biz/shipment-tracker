@@ -469,13 +469,13 @@ export function useSailingRemoved(id: string) {
 
 /**
  * A mark set by hand on a sailing's shipments (Owl Council 2, L1): the box's rows, its customers to tell and its history
- * show it, so every view of the sailing is read again. Loaded and Short-shipped write onto the shipments too, so the
- * shipments and the Master Jobs are read again with them: Loaded on a sailing that has left gives a shipment its ATD
- * (Test Council S1-07); Short-shipped takes it off the Master Job when asked (S1-01) and, on a sailing that has left,
- * takes back what the box gave one in no Master Job, its ATD too (Review R1-M1) - asked to leave the Master Job or not.
+ * show it, so every view of the sailing is read again. A mark writes onto the shipments too, so the shipments and the
+ * Master Jobs are read again with them: Loaded on a sailing that has left gives a shipment its ATD (Test Council S1-07);
+ * Short-shipped takes it off the Master Job when asked (S1-01) and, on a sailing that has left, takes back what the box
+ * gave one in no Master Job, its ATD too (Review R1-M1) - asked to leave the Master Job or not; and any mark that takes
+ * Short-shipped back gives the shipment its Master Job's vessel, voyage, ATD and ATA.
  */
-export const afterMark = (qc: QueryClient, sailingId: string, state: string) =>
-  state === "loaded" || state === "short_shipped" ? invalidateAfterMasterJobLink(qc) : qc.invalidateQueries({ queryKey: sailingKey(sailingId) });
+export const afterMark = (qc: QueryClient) => invalidateAfterMasterJobLink(qc);
 
 /**
  * Linking shipments to a sailing (its box) and taking them off. The shipments lists are read again
@@ -503,7 +503,7 @@ export function useSailingShipmentLinks(sailingId: string) {
   // Where shipments stand in the box, marked by hand (Owl Council 2, L1): what it leaves stale, see afterMark.
   const mark = useMutation({
     mutationFn: (input: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingLoadStates(sailingId, input),
-    onSuccess: (_answer, input) => afterMark(qc, sailingId, input.state),
+    onSuccess: () => afterMark(qc),
   });
   // The shipment leaves this sailing for another: both boxes change, and the old Master Job when it is taken off it - all of Co-Loading is read again.
   const settleAll = () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["master-jobs"] })]);
@@ -651,8 +651,13 @@ export function useSailingNotices(id: string) {
   return { notices: query.data ?? null, isLoading: query.isLoading, isError: query.isError, record };
 }
 
+/** The sailing's shipments picked for its Master Job; one marked Short-shipped is taken only when confirmed. */
+export type MasterJobPick = { shipmentIds: string[]; shortShippedConfirmed?: boolean };
+/** What the sailing has otherwise than its Master Job, as the server gives it. */
+export type MasterJobChange = { field: string; label: string; old: string; next: string };
+
 /**
- * A sailing's Master Job (Council Outlay 14, C2): read, made from the sailing's shipments, linked by its MCZ number, more shipments put on it, unlinked.
+ * A sailing's Master Job (Council Outlay 14, C2): read, made from the sailing's shipments, linked by its MCZ number, more shipments put on it, the sailing's vessel and dates written onto it, unlinked.
  * A Master Job writes onto its shipments, so the shipments lists, the Master Jobs and every view of the sailing are read again.
  * Under the sailing's key: its list of the sailing's shipments is read again when one is linked, moved or taken off.
  */
@@ -666,11 +671,17 @@ export function useSailingMasterJob(id: string) {
   };
   // A refused change may still have changed something (a Master Job made, its shipments not linked): read again either way.
   const reread = () => qc.invalidateQueries({ queryKey: key });
-  const create = useMutation({ mutationFn: (shipmentIds: string[]) => api.shipments.coLoadingSailingMasterJobSet(id, { shipmentIds }), onSuccess: settle, onError: reread });
+  const create = useMutation({ mutationFn: (picked: MasterJobPick) => api.shipments.coLoadingSailingMasterJobSet(id, picked), onSuccess: settle, onError: reread });
   const link = useMutation({ mutationFn: (mczNumber: string) => api.shipments.coLoadingSailingMasterJobSet(id, { mczNumber }), onSuccess: settle, onError: reread });
-  const putOn = useMutation({ mutationFn: (shipmentIds: string[]) => api.shipments.coLoadingSailingMasterJobShipments(id, { shipmentIds }), onSuccess: settle, onError: reread });
+  const putOn = useMutation({ mutationFn: (picked: MasterJobPick) => api.shipments.coLoadingSailingMasterJobShipments(id, picked), onSuccess: settle, onError: reread });
+  // The differences as they were shown: the server refuses when they are others by now.
+  const copyFacts = useMutation({
+    mutationFn: (changes: MasterJobChange[]) => api.shipments.coLoadingSailingMasterJobFacts(id, { changes: changes.map(({ field, old, next }) => ({ field, old, next })) }),
+    onSuccess: settle,
+    onError: reread,
+  });
   const unlink = useMutation({ mutationFn: () => api.shipments.coLoadingSailingMasterJobUnlink(id), onSuccess: settle });
-  return { data: query.data ?? null, isLoading: query.isLoading, isError: query.isError, create, link, putOn, unlink };
+  return { data: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch, create, link, putOn, copyFacts, unlink };
 }
 
 /** A service's money settings (Council Outlay 14, B4), for managers: the box costs a new sailing starts with, and the minimum earning per W/M. Saving reads every sailing's earnings again. */

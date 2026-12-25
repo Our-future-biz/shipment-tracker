@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A service's next sailings for a Sea LCL quote (Council Outlay 14, C7), against stand-ins for the
 // database and the services: which service is asked for, how many sailings come, and what each holds.
-const repo = vi.hoisted(() => ({ comingOfServices: vi.fn(), boxShipmentsOf: vi.fn() }));
+const repo = vi.hoisted(() => ({ comingOfServices: vi.fn(), boxShipmentsOf: vi.fn(), masterJobArrivals: vi.fn(), listByService: vi.fn() }));
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), planningVolumePct: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
@@ -52,6 +52,7 @@ beforeEach(() => {
   services.planningVolumePct.mockResolvedValue(85);
   repo.comingOfServices.mockResolvedValue([1, 2, 3, 4].map(sailing));
   repo.boxShipmentsOf.mockResolvedValue(new Map());
+  repo.masterJobArrivals.mockResolvedValue(new Map());
 });
 afterEach(() => vi.useRealTimers());
 
@@ -68,6 +69,19 @@ describe("nextOfService", () => {
     expect(answer.sailings[0]).toMatchObject({ serviceId: SERVICE, serviceLabel: "Import from Shanghai", cutoffDate: "2026-12-01", departureDate: "2026-12-11", cancelled: 0, dangerous: 0 });
     expect(answer.sailings[0]).toHaveProperty("fill");
     expect(answer.sailings[0]).toHaveProperty("free");
+  });
+
+  it("gives the arrival its Master Job holds, with the hub day from it - here and in the service's list", async () => {
+    const rows = [{ ...sailing(1), masterJobId: "mj-1" }, { ...sailing(2), masterJobId: "mj-2" }, sailing(3)];
+    repo.comingOfServices.mockResolvedValue(rows);
+    repo.listByService.mockResolvedValue(rows);
+    services.list.mockResolvedValue([{ ...open, transitDays: 30, hubDays: 3 }]);
+    services.get.mockResolvedValue({ ...open, transitDays: 30, hubDays: 3 });
+    repo.masterJobArrivals.mockResolvedValue(new Map([["mj-1", { estimatedArrival: "2027-01-11", actualArrival: null }]]));
+    const held = [{ estimatedArrival: "2027-01-11", actualArrival: null, availableAtHub: "2027-01-14" }, undefined, undefined];
+    expect((await service.nextOfService(SERVICE, COMPANY, 3)).sailings.map((s) => s.masterJobArrival)).toEqual(held);
+    expect((await service.list(SERVICE, COMPANY)).map((s) => s.masterJobArrival)).toEqual(held);
+    expect(repo.masterJobArrivals).toHaveBeenCalledWith(["mj-1", "mj-2"], COMPANY);
   });
 
   it("gives none, and says the service is not open, for a closed service or one the company does not have", async () => {

@@ -356,6 +356,8 @@ describe("a sailing's facts beside one of its shipments (Council Outlay 14, A3)"
 
   it("leaves a shipment in a master job, a cancelled one and a departed one alone, and says why", () => {
     expect(shipmentFactsDiff(named, job({ masterJobId: "m1" }), CANCELLED).skipped).toBe("In a master job: its vessel and dates come from there.");
+    expect(shipmentFactsDiff(named, job({ masterJobId: "m1" }), CANCELLED).fromMasterJob).toBe(true);
+    expect(shipmentFactsDiff(named, job({ masterJobId: "m1", actualDeparture: "2026-12-10" }), CANCELLED)).not.toHaveProperty("fromMasterJob");
     expect(shipmentFactsDiff(named, job({ status: CANCELLED }), CANCELLED).skipped).toBe("Cancelled.");
     expect(shipmentFactsDiff(named, job({ actualDeparture: "2026-12-10" }), CANCELLED).skipped).toBe("Has departed already.");
   });

@@ -14,7 +14,7 @@ export interface HouseBlFigures extends CargoFigures {
 const figure = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
 
 // A B/L number as two are compared (as the server's billOfLadingKey): letters and digits, upper case.
-const bolKey = (ref: string | null | undefined) => (ref ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const bolKey = (ref: string | null | undefined) => (ref ?? "").toUpperCase().replace(/[^A-Z0-9À-ÖØ-öø-ɏ]/g, "");
 
 /**
  * The kept figures of the shipment's House B/L `houseBol`; null when there are none, they can't be read, or

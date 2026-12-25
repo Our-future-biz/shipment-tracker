@@ -43,6 +43,8 @@ interface GeoSelectProps {
    * city more often than an airport (a quote's Origin / Destination, User Council S22).
    */
   placesFirst?: boolean;
+  /** Names the field for screen readers. */
+  "aria-label"?: string;
 }
 
 interface GeoOption {
@@ -110,6 +112,7 @@ export function GeoSelect({
   showWhere = false,
   seaports = false,
   placesFirst = false,
+  "aria-label": ariaLabel,
 }: GeoSelectProps) {
   const current = (value ?? "").trim();
   const unmatched = isUnmatched(kind, current);
@@ -174,6 +177,8 @@ export function GeoSelect({
     if (kind !== "place") return "No country found";
     if (places.isFetching || airportList.isFetching || terminalList.isFetching) return "Searching…";
     if (debounced.length < 2) return "Type at least 2 letters";
+    // A search that failed is no word that there is no such place (only the searches this field makes).
+    if (places.isError || (airports && airportList.isError) || (terminals && terminalList.isError)) return "The search failed. Type the place again.";
     if (airports) return "No airport or place found";
     if (terminals) return "No terminal or place found";
     return "No place found";
@@ -182,6 +187,7 @@ export function GeoSelect({
   return (
     <Select
       showSearch
+      aria-label={ariaLabel}
       size={size}
       autoFocus={autoFocus}
       defaultOpen={defaultOpen}

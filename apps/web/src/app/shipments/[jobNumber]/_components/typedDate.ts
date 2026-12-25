@@ -18,6 +18,10 @@ export const TYPE_DATE_HINT = `Type the date as 26.11.2026. ${ESC_KEEPS_DATE}`;
 export const TYPE_TIME_HINT = "Type the time as 16:00. Esc keeps the old date and time";
 /** A typed day the field doesn't allow, as its picker greys out (EditableCell dayBlocked). */
 export const FUTURE_DAY_ERROR = `This date can't be in the future. ${ESC_KEEPS_DATE}`;
+/** The same for an actual departure or arrival, which may be tomorrow's: another time zone is a day ahead. */
+export const AFTER_TOMORROW_ERROR = `An actual date can't be later than tomorrow. ${ESC_KEEPS_DATE}`;
+/** A cut-off's time with no date beside it. */
+export const TIME_NEEDS_DATE = "A time is saved only with its date: enter the date too. Esc keeps the old date and time";
 
 /**
  * How many years from this one a date may be (mock council S1-05). Any four-digit year was taken, so a slip such
@@ -81,12 +85,16 @@ export function parseTypedTime(text: string): string | null {
 /** What a typed date box says once Enter reads it: the day ("" for a box emptied), or why not. */
 export type TypedDay = { day: string } | { error: string };
 
-export function readTypedDay(text: string, blocked?: (day: string) => boolean, now: Date = new Date()): TypedDay {
+/** Whether the field doesn't allow a day, or why not where that has its own words. */
+export type BlockedDay = (day: string) => boolean | string;
+
+export function readTypedDay(text: string, blocked?: BlockedDay, now: Date = new Date()): TypedDay {
   if (text.trim() === "") return { day: "" };
   const day = parseTypedDay(text);
   if (!day) return { error: TYPE_DATE_HINT };
   if (yearOutOfReach(day, now)) return { error: yearOutOfReachError(day) };
-  if (blocked?.(day)) return { error: FUTURE_DAY_ERROR };
+  const why = blocked?.(day);
+  if (why) return { error: typeof why === "string" ? why : FUTURE_DAY_ERROR };
   return { day };
 }
 
@@ -98,7 +106,7 @@ export type DayLeave = { close: true } | TypedDay;
  * after its panel has closed, and by then the editor is gone, so a typed date was silently lost
  * (user council O4). Escape, or nothing typed, just closes and leaves the date as it was.
  */
-export function leaveTypedDay(typed: string | null, escaped: boolean, blocked?: (day: string) => boolean): DayLeave {
+export function leaveTypedDay(typed: string | null, escaped: boolean, blocked?: BlockedDay): DayLeave {
   if (escaped || typed === null) return { close: true };
   return readTypedDay(typed, blocked);
 }
@@ -137,5 +145,7 @@ export function resolveDateTime(
       time = hhmm;
     }
   }
+  // A time entered with no date was dropped without a word. The date taken out of the box takes its time with it.
+  if (!date && time && (!picked.date || typed.time != null)) return { error: TIME_NEEDS_DATE, box: "date" };
   return { value: date ? joinDateTime(date, time) : "" };
 }

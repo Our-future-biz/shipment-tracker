@@ -97,6 +97,8 @@ export interface WarehouseContainerHouse {
   openExceptions: number;
   /** A supervisor override lets the cargo move although exceptions are open (not on hold). */
   overridden: boolean;
+  /** Its shipment is cancelled in Shipments: marked, and left out of the totals unless its cargo is in the container. */
+  cancelled: boolean;
   /** The position is archived. */
   archived: boolean;
   /** What customs (or its cancelled job) still asks of a house of an export container, in words; [] when nothing or it is an import box. Said only: the gate-out checks it. */
@@ -170,8 +172,14 @@ export interface WarehouseContainerItem extends WarehouseContainerFields {
    * Houses planned or stuffed in an export box that are no longer on the box's sailing or on its
    * Master Job's line (Test Council S5-05: rolled or taken off in Co-Loading since), in words; []
    * when none, or when Co-Loading could not be asked. The stuffed ones hold the close and the gate-out.
+   * For an import box: its houses that are no longer on its Master Job's line (said only).
    */
   sailingIssues: string[];
+  /**
+   * What holds the close of an export box, in words: its stuffed houses among `sailingIssues`, and the
+   * shipments its Master Job's line has that are not stuffed; [] once it is closed.
+   */
+  closeIssues: string[];
   /** The Co-Loading sailings its houses are booked on, each once (read-only, through the shipment); none when no house is on a sailing. */
   sailings: { sailingId: string; serviceId: string; name: string }[];
   totals: WarehouseContainerTotals;
@@ -241,10 +249,13 @@ export interface WarehouseContainerInput {
   /** After the gate-out a new plate is sent to the shipments of the positions that left in it. */
   plate?: string;
   /**
-   * Why the seal on the papers of an import container is changed once it is gated in or its customs step
-   * is recorded: a manager's change, kept in the container's history (Test Council S5-03).
+   * Why the seal is changed: on the papers of an import container once it is gated in or its customs step
+   * is recorded (Test Council S5-03), or of an export container closed and not gone out yet. A manager's
+   * change, kept in the container's history.
    */
   sealChangeReason?: string;
+  /** The seal the form was opened with, sent with a changed one: another by now, the save is refused (aborted, details.seal). */
+  expectedSeal?: string;
 }
 
 // ---------- Dock slots ----------
@@ -508,11 +519,13 @@ export interface ContainerMasterJob {
   id: string;
   mczNumber: string;
   /**
-   * The Master Job's container line of this number: the houses on it and its seal; null when it lists no
-   * such container or could not be read - and, on the containers list, for a box that has gone out (its
-   * Master Job is read on its own page only).
+   * The Master Job's container line of this number: the houses on it, its seal, and its type when that is another
+   * than the container's ("" when it is the same); null when it lists no such container or could not be read -
+   * and, on the containers list, for a box that has gone out (its Master Job is read on its own page only).
    */
-  line: { shipmentIds: string[]; sealNumber: string } | null;
+  line: { shipmentIds: string[]; sealNumber: string; otherType: string } | null;
+  /** The shipments on the Master Job that are cancelled: the picker marks them and never ticks them. */
+  cancelledShipmentIds: string[];
   /**
    * The houses (shipment ids) on the Master Job's OTHER container lines (Test Council S5-07): one
    * Master B/L over two boxes - the picker never offers the other box's houses as this box's. [] when
@@ -520,11 +533,11 @@ export interface ContainerMasterJob {
    */
   otherLineShipmentIds: string[];
   /**
-   * The vessel, voyage and booking as the Master Job holds them now (Test Council S5-10: the box kept
-   * them as they were on the day it was made); null when the Master Job could not be read, or was not
-   * (a gone-out box on the containers list).
+   * The vessel, voyage, booking and Master B/L as the Master Job holds them now (Test Council S5-10: the
+   * box kept them as they were on the day it was made); null when the Master Job could not be read, or
+   * was not (a gone-out box on the containers list).
    */
-  now: { vessel: string; voyage: string; bookingNumber: string } | null;
+  now: { vessel: string; voyage: string; bookingNumber: string; masterBolNumber: string } | null;
 }
 
 /** The VGM of an export container, worked out from its stuffed houses (Owl Council 2, C13 / W7). */
@@ -571,7 +584,8 @@ export interface MasterJobBoxItem {
   vessel: string;
   voyage: string;
   pod: string;
-  containers: { containerNumber: string; sealNumber: string; type: string; houses: number; inWarehouse: string | null }[];
+  /** `houses`: the shipments on the line, without the cancelled ones (`cancelled` of them). */
+  containers: { containerNumber: string; sealNumber: string; type: string; houses: number; cancelled: number; inWarehouse: string | null }[];
 }
 
 /** A warehouse export container made from a Master Job, as the desk's Master Job card reads it (Test Council S5-Q4). */
@@ -584,5 +598,15 @@ export interface WarehouseMasterJobBox {
   /** Sent, and the box weighs another figure now (houses stuffed or taken out since, a new re-weigh, tare or dunnage changed): it is to be sent again. */
   sentDiffers: boolean;
   /** ISO; null while the box has not gone out. */
+  gateOutAt: string | null;
+}
+
+/** A warehouse container made from a Master Job, as Shipments names it when the Master Job is to be deleted. */
+export interface MasterJobContainer {
+  id: string;
+  masterJobId: string;
+  /** The container's number as the warehouse holds it. */
+  number: string;
+  /** ISO; null while the container has not gone out. */
   gateOutAt: string | null;
 }

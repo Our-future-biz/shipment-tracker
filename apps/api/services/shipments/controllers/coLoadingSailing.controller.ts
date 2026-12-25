@@ -511,16 +511,32 @@ export const coLoadingSailingMasterJob = api(
 // "Create master job" from the sailing with these of its shipments, or - with mczNumber - links an existing one. One Master Job per sailing.
 export const coLoadingSailingMasterJobSet = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/master-job" },
-  async ({ id, shipmentIds, mczNumber }: { id: string; shipmentIds?: string[] & MaxLen<200>; mczNumber?: string & MaxLen<40> }): Promise<SailingMasterJob> => {
-    return mczNumber ? coLoadingMasterJobService.link(id, mczNumber, getAuthData()!) : coLoadingMasterJobService.create(id, shipmentIds ?? [], getAuthData()!);
+  async ({ id, shipmentIds, mczNumber, shortShippedConfirmed }: { id: string; shipmentIds?: string[] & MaxLen<200>; mczNumber?: string & MaxLen<40>; shortShippedConfirmed?: boolean }): Promise<SailingMasterJob> => {
+    return mczNumber ? coLoadingMasterJobService.link(id, mczNumber, getAuthData()!) : coLoadingMasterJobService.create(id, shipmentIds ?? [], getAuthData()!, shortShippedConfirmed === true);
   },
 );
 
-// Puts more of the sailing's shipments on its Master Job, by the Master Job's own rules.
+// Puts more of the sailing's shipments on its Master Job, by the Master Job's own rules. One marked Short-shipped is refused
+// without `shortShippedConfirmed`.
 export const coLoadingSailingMasterJobShipments = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/master-job/shipments" },
-  async ({ id, shipmentIds }: { id: string; shipmentIds: string[] & MaxLen<200> }): Promise<SailingMasterJob> => {
-    return coLoadingMasterJobService.putOn(id, shipmentIds, getAuthData()!);
+  async ({ id, shipmentIds, shortShippedConfirmed }: { id: string; shipmentIds: string[] & MaxLen<200>; shortShippedConfirmed?: boolean }): Promise<SailingMasterJob> => {
+    return coLoadingMasterJobService.putOn(id, shipmentIds, getAuthData()!, shortShippedConfirmed === true);
+  },
+);
+
+interface SailingMasterJobFactsRequest {
+  id: string;
+  /** The differences the person confirmed, as the sailing's Master Job read gave them: others by now are refused (aborted), nothing saved */
+  changes: { field: string & MaxLen<40>; old: string & MaxLen<400>; next: string & MaxLen<400> }[] & MaxLen<10>;
+}
+
+// Writes the sailing's vessel, voyage, departure (ETD) and cut-off (Closing Date) onto its Master Job and, by the Master Job's own
+// save, onto the shipments on it - once a person confirmed the differences. Refused while the service is closed.
+export const coLoadingSailingMasterJobFacts = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/master-job/facts" },
+  async ({ id, changes }: SailingMasterJobFactsRequest): Promise<SailingMasterJob> => {
+    return coLoadingMasterJobService.copyFacts(id, changes, getAuthData()!);
   },
 );
 

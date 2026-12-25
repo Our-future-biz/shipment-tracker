@@ -425,10 +425,33 @@ export interface ShipmentFactsDiff {
   mismatches: { label: string; shipment: string; sailing: string }[];
   /** Why the shipment is left alone, in words; null when it is not. */
   skipped: string | null;
+  /** Skipped as it takes these from its master job, and still going: what differs is shown all the same. */
+  fromMasterJob?: true;
+}
+
+/**
+ * What a sailing gives that its holder (a shipment, or the sailing's Master Job) has otherwise: the vessel and the
+ * voyage once the vessel is named (a week is no vessel), the departure date as the ETD and the cut-off as the Closing
+ * Date - each only where the sailing has it.
+ */
+export function factChanges(
+  sailing: Pick<SailingStored, "vessel" | "voyage" | "departureDate" | "cutoffDate">,
+  holder: { vessel?: string | null; voyage?: string | null; estimatedDeparture?: string | null; closingDate?: string | null },
+): FactChange[] {
+  const changes: FactChange[] = [];
+  const give = (field: CopiedField, label: string, old: string | null | undefined, next: string | null) => {
+    if (next && next !== (old ?? "").trim()) changes.push({ field, label, old: (old ?? "").trim(), next });
+  };
+  const named = sailingWeek(sailing.vessel) === null;
+  give("vessel", "Vessel", holder.vessel, named ? sailing.vessel : null);
+  give("voyage", "Voyage", holder.voyage, named ? sailing.voyage : null);
+  give("estimatedDeparture", "ETD", holder.estimatedDeparture, sailing.departureDate);
+  give("closingDate", "Closing Date", holder.closingDate, sailing.cutoffDate);
+  return changes;
 }
 
 /** A place read for comparing: its UN/LOCODE when it carries one ("Shanghai (CNSHA)"), else its text, in lower case. */
-const placeKey = (place: string) => (/\(([A-Za-z]{5})\)\s*$/.exec(place)?.[1] ?? place).trim().toLowerCase();
+export const placeKey = (place: string) => (/\(([A-Za-z]{5})\)\s*$/.exec(place)?.[1] ?? place).trim().toLowerCase();
 
 /**
  * A sailing's facts beside one of its shipments. The copy writes the vessel and the voyage once the
@@ -451,15 +474,7 @@ export function shipmentFactsDiff(sailing: SailingStored, shipment: ShipmentFact
       : shipment.actualDeparture
         ? "Has departed already."
         : null;
-  const changes: FactChange[] = [];
-  const give = (field: CopiedField, label: string, old: string | null, next: string | null) => {
-    if (next && next !== (old ?? "").trim()) changes.push({ field, label, old: (old ?? "").trim(), next });
-  };
-  const named = sailingWeek(sailing.vessel) === null;
-  give("vessel", "Vessel", shipment.vessel, named ? sailing.vessel : null);
-  give("voyage", "Voyage", shipment.voyage, named ? sailing.voyage : null);
-  give("estimatedDeparture", "ETD", shipment.estimatedDeparture, sailing.departureDate);
-  give("closingDate", "Closing Date", shipment.closingDate, sailing.cutoffDate);
   // A skipped shipment still shows what differs: the row says why nothing will be written.
-  return { changes, mismatches, skipped };
+  const fromMasterJob = !!shipment.masterJobId && shipment.status !== cancelledStatus && !shipment.actualDeparture;
+  return { changes: factChanges(sailing, shipment), mismatches, skipped, ...(fromMasterJob ? { fromMasterJob: true as const } : {}) };
 }

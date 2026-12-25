@@ -31,6 +31,11 @@ interface TrackingEventRecordRequest {
   note?: string & MaxLen<4000>;
   /** The checklist tick this event comes with. */
   taskKey?: string;
+  /**
+   * The day the shipment has now in the date this sets, as the person was shown it ("" for none): another
+   * one by now refuses the recording (aborted). Left out, nothing is compared.
+   */
+  replaces?: string;
 }
 
 // A person records a dated fact. One that sets a shipment field goes through the normal update.

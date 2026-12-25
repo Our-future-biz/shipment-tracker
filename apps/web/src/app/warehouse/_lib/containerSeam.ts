@@ -54,9 +54,11 @@ export function customsUnloadRequest(d: CustomsUnloadDraft): { how: CustomsUnloa
 /**
  * The seal on the papers the door seal will be judged against when the customs step is recorded (S5-03):
  * for a box made from a Master Job, its line's seal as the desk holds it now, when it names one; else the
- * container's own. The server reads the same (container.service recordCustomsUnload).
+ * container's own. The server reads the same (container.service recordCustomsUnload). Once the stripping has started
+ * that step is over, and the container's own counts: a manager corrects it there.
  */
-export const papersSealNow = (c: { seal: string; fromMasterJob?: { line: { sealNumber: string } | null } | null }): string => c.fromMasterJob?.line?.sealNumber?.trim() || c.seal;
+export const papersSealNow = (c: { seal: string; strippingStartedAt?: string | null; fromMasterJob?: { line: { sealNumber: string } | null } | null }): string =>
+  (!c.strippingStartedAt && c.fromMasterJob?.line?.sealNumber?.trim()) || c.seal;
 
 /**
  * The seal a screen may name for a box, or null while it must not be shown (Test Council S5-03). The door seal of
@@ -76,6 +78,49 @@ export function sealShown(c: {
   if (!c.customs.unload && !c.strippingStartedAt) return null;
   return papersSealNow(c);
 }
+
+/**
+ * How the box's seal stands against its Master Job's line, for the page's header.
+ * - `sent`: the line holds the seal of the close, sent there (or the line could not be read to say otherwise).
+ * - `line`: the seal the line names instead ("" when it names none); null when there is nothing to say - the same
+ *   seal, an export box not closed yet, or an import box whose papers seal must not be shown (sealShown).
+ * - `offer`: the seal of a closed export box is not on the line: offered to be sent (again).
+ */
+export function masterSealState(
+  c: Parameters<typeof sealShown>[0] & { closedAt: string | null; masterSealSent: string; fromMasterJob?: { line: { sealNumber: string } | null; now?: object | null } | null },
+): { sent: boolean; line: string | null; offer: boolean } {
+  const nothing = { sent: false, line: null, offer: false };
+  if (!c.fromMasterJob) return nothing;
+  const onLine = c.fromMasterJob.line?.sealNumber.trim() ?? null;
+  const own = c.seal.trim();
+  const same = onLine !== null && normalizeContainerNumber(onLine) === normalizeContainerNumber(own);
+  if (c.direction !== "Loading") return { ...nothing, line: onLine && !same && sealShown(c) !== null ? onLine : null };
+  if (!c.closedAt || !own) return nothing;
+  const wasSent = c.masterSealSent === own;
+  // The master job was read and does not list the container: its seal is on no line there.
+  if (onLine === null) return { sent: wasSent && !c.fromMasterJob.now, line: null, offer: !wasSent };
+  return { sent: wasSent && same, line: same ? null : onLine, offer: !wasSent || !same };
+}
+
+/**
+ * A line of the container's history as the page may show it: while the papers seal must not be seen (sealShown null),
+ * a line that names it is said without it. What the seal was is in the history again once the customs step is recorded.
+ */
+export function eventShown<E extends { kind: string; label: string; detail?: string }>(e: E, hidden: boolean): E {
+  if (!hidden) return e;
+  if (e.kind === "papersSealChanged") {
+    const reason = /reason: (.*)$/.exec(e.detail ?? "")?.[1];
+    return { ...e, label: "Seal on the papers changed", detail: `The seal is shown once the customs step is recorded${reason ? ` · reason: ${reason}` : ""}` };
+  }
+  if (e.kind === "customsUnload") return { ...e, label: e.label.replace(/ \(papers: [^)]*\)/, "") };
+  return e;
+}
+
+/** A Master Job's Trade Direction says whether its container is unloaded or loaded here; any other (Domestic, none) is asked (the server's directionForTrade). */
+export const directionKnown = (tradeDirection: string): boolean => /import|export/i.test(tradeDirection);
+
+/** Of what holds the gate-out, something only customs changes: the warehouse's copy may be minutes old, and the gate-out reads it again. */
+export const waitsForCustoms = (issues: readonly string[]): boolean => issues.some((i) => /\bMRN\b|not cleared/i.test(i));
 
 /**
  * The same for the box a gate record is a house of, which carries no customs step: an import box's seal once this

@@ -222,8 +222,8 @@ describe("which container row a line updates", () => {
 
 describe("a house's cargo on its master job", () => {
   const stored = { pcs: "", typeOfPackages: "", totalWeightTons: null, totalVolumeCbm: null };
-  const dim = (over: Partial<Record<"pieces" | "weightPerPcKg" | "lengthCm" | "widthCm" | "heightCm" | "stackable", string>> = {}) => ({
-    pieces: "2", weightPerPcKg: "100", lengthCm: "100", widthCm: "100", heightCm: "50", volumePerPcM3: "", stackable: "", ...over,
+  const dim = (over: Partial<Record<"pieces" | "weightPerPcKg" | "lengthCm" | "widthCm" | "heightCm" | "stackable" | "packageType", string>> = {}) => ({
+    pieces: "2", weightPerPcKg: "100", lengthCm: "100", widthCm: "100", heightCm: "50", volumePerPcM3: "", stackable: "", packageType: "", ...over,
   });
 
   it("is worked out from the dimension rows: pieces, weight, volume and stackability", () => {
@@ -243,9 +243,21 @@ describe("a house's cargo on its master job", () => {
     expect(houseCargo(typed, [container({ packages: "", packageType: "Cartons" })], [], [])).toMatchObject({ pieces: "22", packages: "Cartons" });
   });
 
+  it("shows a package type given only on a dimension line, after the shipment's own (MJ30-1182)", () => {
+    const lines = [dim({ packageType: "Crates" }), dim({ packageType: "Crates" })];
+    expect(houseCargo(stored, [], [], lines)).toMatchObject({ packages: "Crates" });
+    expect(houseCargo({ ...stored, typeOfPackages: "Pallets" }, [], [], lines)).toMatchObject({ packages: "Pallets" });
+  });
+
+  it("gives the weight and volume not rounded too, for a total; none when there is none", () => {
+    const small = dim({ pieces: "1", weightPerPcKg: "10.04", heightCm: "1.2345" });
+    expect(houseCargo(stored, [], [], [small])).toMatchObject({ weightKgExact: 10.04, volumeM3Exact: expect.closeTo(0.012345, 9) });
+    expect(houseCargo(stored, [], [], [])).not.toHaveProperty("weightKgExact");
+  });
+
   it("falls back to the stored fields on a shipment without rows, weight from tons to kg", () => {
     const cargo = houseCargo({ pcs: "12", typeOfPackages: "Pallets", totalWeightTons: "1.25", totalVolumeCbm: "3.5" }, [], [], []);
-    expect(cargo).toEqual({ pieces: "12", packages: "Pallets", weightKg: "1,250", volumeM3: "3.5", stackability: "" });
+    expect(cargo).toEqual({ pieces: "12", packages: "Pallets", weightKg: "1,250", volumeM3: "3.5", weightKgExact: 1250, volumeM3Exact: 3.5, stackability: "" });
   });
 });
 

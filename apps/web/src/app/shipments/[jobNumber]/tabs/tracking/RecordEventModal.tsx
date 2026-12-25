@@ -4,15 +4,16 @@ import { useState } from "react";
 import { Alert, Button, Checkbox, DatePicker, Input, Select, TimePicker } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { AppModal } from "@/components/AppModal";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { useShipmentMutations, type ShipmentItem } from "@/hooks/useShipments";
 import { useTrackingActions, type ShipmentTracking, type TrackingRecordableKind } from "@/hooks/useShipmentTracking";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
 import { statusLabel } from "@/lib/shipmentStatus";
-import { addDays, businessToday } from "@/lib/date";
+import { addDays, businessToday, formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { atdWarning, billingHintAfter, sentOnlyHint, statusOfferAfter } from "./milestoneFollowUp";
+import { actualDayHeld, atdWarning, billingHintAfter, replaceDayQuestion, sentOnlyHint, statusOfferAfter } from "./milestoneFollowUp";
 import { composePlace, mayLieAhead } from "./trackingText";
 
 const GROUPS: { key: TrackingRecordableKind["group"]; label: string }[] = [
@@ -46,7 +47,9 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
   const [kind, setKindState] = useState(firstKind);
   // Today on the company's calendar (Prague), wherever the browser is.
   const today = businessToday();
-  const [day, setDay] = useState<Dayjs | null>(dayjs(today));
+  // A day the shipment has already (an ATD its master job gave) is offered instead of today: saving keeps it.
+  const [day, setDay] = useState<Dayjs | null>(dayjs(actualDayHeld(firstKind, shipment) || today));
+  const [replacing, setReplacing] = useState(false);
   const [time, setTime] = useState<Dayjs | null>(null);
   const [place, setPlace] = useState(placeOf(firstKind, shipment));
   // A terminal or depot is typed in its own box, not after the prefilled port (User Council O23).
@@ -67,11 +70,18 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
   const latestDay = addDays(today, 1);
   const tooLate = (d: Dayjs | null, k: string) => !!d && !mayLieAhead(tracking.recordable.find((r) => r.kind === k)?.sets) && d.format("YYYY-MM-DD") > latestDay;
 
+  // The day the date this event sets has now; undefined when it sets none.
+  const held = tracking.recordable.find((r) => r.kind === kind)?.sets ? actualDayHeld(kind, shipment) : undefined;
+
   const setKind = (next: string) => {
     setKindState(next);
     setPlace(placeOf(next, shipment));
     setPlaceDetail("");
-    if (tooLate(day, next)) setDay(dayjs(today));
+    const heldNext = actualDayHeld(next, shipment);
+    // The day offered was the other event's own, not one chosen for this.
+    const wasOffered = !!held && day?.format("YYYY-MM-DD") === held;
+    if (heldNext) setDay(dayjs(heldNext));
+    else if (wasOffered || tooLate(day, next)) setDay(dayjs(today));
     setStatusTicked(false);
     setNextStatus(statusOfferAfter(next, shipment)?.suggested ?? "");
   };
@@ -87,6 +97,9 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
   // A warning, never a refusal: an ATD before the Closing or days before the ETD is most often a slip.
   const atdCheck = kind === "departed" && day ? atdWarning(day.format("YYYY-MM-DD"), shipment) : "";
 
+  // Another day than the one known: asked about before it is saved.
+  const replacesDay = !!held && !!day && day.format("YYYY-MM-DD") !== held;
+
   const save = () => {
     if (!canSave) return;
     setError(null);
@@ -99,8 +112,10 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
         containerNumber: container || undefined,
         note: note.trim() || undefined,
         taskKey,
+        replaces: held,
       },
       {
+        onSettled: () => setReplacing(false),
         onSuccess: () => {
           // The status is the job's own write, after the event is kept; a refusal of it is said as any
           // status change's is (updateField), and the event stays recorded.
@@ -121,7 +136,7 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
       footer={
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="primary" loading={record.isPending} disabled={!canSave} onClick={save}>
+          <Button type="primary" loading={record.isPending} disabled={!canSave} onClick={() => (replacesDay ? setReplacing(true) : save())}>
             Save
           </Button>
         </div>
@@ -187,6 +202,13 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
           def?.taxDate && <Alert type="info" showIcon message={`This sets the ${def.sets}. It can be the job's tax date, and the ČNB rate locks on it.`} />
         )}
         {!lockedByInvoice && def?.sets && !def.taxDate && <p className={`${HINT} m-0`}>This sets the {def.sets}.</p>}
+        {held && !lockedByInvoice && (
+          <Alert
+            type={replacesDay ? "warning" : "info"}
+            showIcon
+            message={replacesDay ? `The ${def?.sets} is already ${formatDate(held)}. You will be asked before it is replaced.` : `The ${def?.sets} is already ${formatDate(held)}. Saving keeps it.`}
+          />
+        )}
         {atdCheck && !lockedByInvoice && <Alert type="warning" showIcon message={atdCheck} />}
         {statusOffer && (
           <div>
@@ -212,6 +234,17 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
           </div>
         )}
         {billingHint && <p className={`${HINT} m-0`}>{billingHint}</p>}
+        {replacing && replacesDay && def && (
+          <ConfirmModal
+            open
+            title={`Replace the ${def.sets}?`}
+            description={replaceDayQuestion(kind, def.sets, held, day.format("YYYY-MM-DD"), !!shipment.masterJobId)}
+            confirmLabel="Replace"
+            loading={record.isPending}
+            onClose={() => setReplacing(false)}
+            onConfirm={save}
+          />
+        )}
       </div>
     </AppModal>
   );

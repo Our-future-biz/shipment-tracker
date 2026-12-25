@@ -39,7 +39,7 @@ export const isWritten = (f: Pick<ExtractedField, "approved" | "extractedValue">
 function containerProblem(value: string): string | null {
   // Every number has to be whole: one that is not would be left out without a word (parseContainerNumbers).
   const bad = incompleteContainers(value)[0] ?? parseContainerNumbers(value).find((n) => !isValidContainerNumber(n));
-  return bad ? `Container Number "${bad}" must be 4 letters followed by 7 digits (e.g. MSKU1234567).` : null;
+  return bad ? `Container Number "${bad}" must be 4 letters followed by 7 digits (e.g. MSKU1234565).` : null;
 }
 
 // One value as it is written, or why it can't be.

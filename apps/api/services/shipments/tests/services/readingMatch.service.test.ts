@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Documents → Shipments asks for the shipment of a House B/L before a reading creates a new job.
 // Run against stand-ins for the repositories and the shipment service.
 const shipments = vi.hoisted(() => ({ liveByHouseBols: vi.fn() }));
-const masterJobs = vi.hoisted(() => ({ liveByMasterBol: vi.fn() }));
+const masterJobs = vi.hoisted(() => ({ liveByMasterBol: vi.fn(), liveShipmentsByIds: vi.fn(), getByIdForCompany: vi.fn() }));
 const service = vi.hoisted(() => ({ getById: vi.fn() }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: shipments }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: masterJobs }));
@@ -64,11 +64,16 @@ describe("matches", () => {
       { id: "s2", jobNumber: "CZ00000011", key: "HBL1", status: "Booked [EXP]" },
       { id: "s3", jobNumber: "CZ00000012", key: "HBL2", status: "Cancelled Shipment" },
     ]);
+    // s2 is on a live master job, s3 on one deleted since (MJ30 #193: the reading finds it by its shipment).
+    masterJobs.liveShipmentsByIds.mockResolvedValue([{ id: "s2", masterJobId: "m1" }, { id: "s3", masterJobId: "m2" }]);
+    masterJobs.getByIdForCompany.mockImplementation(async (id: string) => (id === "m1" ? { id, mczNumber: "MCZ00000030", masterBolNumber: "" } : null));
     const { shipments: found, masterJob } = await readingMatchService.matches("c1", ["hbl-1", "HBL2", "HBL3"], "");
     expect(found).toEqual([
-      { houseBol: "hbl-1", shipmentId: "s2", jobNumber: "CZ00000011" },
-      { houseBol: "HBL2", shipmentId: "s3", jobNumber: "CZ00000012" },
+      { houseBol: "hbl-1", shipmentId: "s2", jobNumber: "CZ00000011", masterJob: { id: "m1", mczNumber: "MCZ00000030", masterBolNumber: "" }, cancelled: false },
+      { houseBol: "HBL2", shipmentId: "s3", jobNumber: "CZ00000012", masterJob: null, cancelled: true },
     ]);
+    expect(masterJobs.liveShipmentsByIds).toHaveBeenCalledWith("c1", ["s2", "s3"]);
+    expect(masterJobs.getByIdForCompany).toHaveBeenCalledWith("m1", "c1");
     expect(masterJob).toBeNull();
   });
 });

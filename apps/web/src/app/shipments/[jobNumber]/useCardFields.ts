@@ -27,7 +27,7 @@ export function useCardFields() {
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  const { data } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: userPrefKey(PREF_KEY),
     queryFn: () => readUserPref(PREF_KEY),
     staleTime: 5 * 60 * 1000,
@@ -76,5 +76,6 @@ export function useCardFields() {
   /** true = uzivatel si kartu upravil */
   const isCustomised = useCallback((cardId: string) => Array.isArray(map[cardId]), [map]);
 
-  return { visibleKeys, toggleField, resetCard, isCustomised, loaded, isSaving: save.isPending };
+  // `settled`: the cards show what they will show: the choices were read, or could not be.
+  return { visibleKeys, toggleField, resetCard, isCustomised, loaded, settled: loaded || isError, isSaving: save.isPending };
 }

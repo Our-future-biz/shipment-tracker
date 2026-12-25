@@ -14,7 +14,7 @@ import { RecordedBy } from "./RecordedBy";
 import { CELL_LINE, CELL_TEXT, DATE_TEXT, GROUP_BAND, GROUP_GAP, MAIN_TEXT, TABLE, TABLE_BOX, TBODY, TROW } from "./trackingUi";
 import { customerStates, nothingPlanned, type CustomerState } from "./trackingText";
 import { Bi } from "@/app/haulier/_components/Bi";
-import { LEG_TITLES, TEXT, plannedPassed, stateText, stepText } from "@/app/track/[token]/statusText";
+import { LEG_TITLES, plannedPassed, stateText, stepText } from "@/app/track/[token]/statusText";
 
 const LEGS: { key: TrackingMilestone["leg"]; label: string }[] = [
   { key: "origin", label: "Origin" },
@@ -93,12 +93,6 @@ function MilestoneRow({ m, shownState, customerView, taxDateWords, onOpen, onTel
           <>
             {formatDate(m.planned)}
             {m.plannedTime && ` ${m.plannedTime}`}
-            {/* the column is narrow, so on its own line, as the link prints it on a phone */}
-            {customerView && state === "unconfirmed" && (
-              <div className={HINT}>
-                <Bi text={TEXT.notConfirmed} />
-              </div>
-            )}
           </>
         ) : (
           <span className={EMPTY}>—</span>

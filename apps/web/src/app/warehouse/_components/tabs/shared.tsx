@@ -334,13 +334,13 @@ export function RecordFormModal<V extends object>({
               label={f.label}
               className={f.full || f.type === "textarea" ? "col-span-full" : undefined}
               normalize={
-                f.type === "container" ? (v: string) => containerNumberInput(v ?? "") : picker ? (d: Dayjs | null) => pickerStored(d, picker) : undefined
+                f.type === "container" ? (v: string, before?: string) => containerNumberInput(v ?? "", before) : picker ? (d: Dayjs | null) => pickerStored(d, picker) : undefined
               }
               getValueProps={picker ? (v: unknown) => ({ value: pickerValue(v) }) : undefined}
               rules={[
                 ...(f.required ? [{ required: true, message: `${f.label} is required` }] : []),
                 ...(f.type === "container"
-                  ? [{ validator: (_: unknown, v?: string) => (isValidContainerNumber(v) ? Promise.resolve() : Promise.reject(new Error("4 letters + 7 digits, e.g. MSKU1234567"))) }]
+                  ? [{ validator: (_: unknown, v?: string) => (isValidContainerNumber(v) ? Promise.resolve() : Promise.reject(new Error("4 letters + 7 digits, e.g. MSKU1234565"))) }]
                   : []),
                 ...(f.validate
                   ? [{ validator: (_: unknown, v?: string) => { const why = f.validate!(v ?? ""); return why ? Promise.reject(new Error(why)) : Promise.resolve(); } }]

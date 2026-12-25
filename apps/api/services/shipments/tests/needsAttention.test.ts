@@ -125,8 +125,12 @@ describe("the plain dates", () => {
     expect(due({ tradeDirection: "Domestic", closingDate: "2026-11-17" }).urgent).toEqual(["closingDate 2026-11-17 missed"]);
   });
 
-  it("keeps a departure or arrival date in its window after the vessel left or arrived: the list shows what the day holds", () => {
-    expect(due({ estimatedDeparture: "2026-11-18", actualDeparture: "2026-11-18", estimatedArrival: "2026-11-19" }).urgent).toEqual(["estimatedDeparture 2026-11-18", "estimatedArrival 2026-11-19"]);
+  // Mock test MJ30-2883: a shipment that had left, by its master job's ATD, stayed listed for its ETD.
+  it("drops a date whose step has happened, though its day is still ahead", () => {
+    expect(due({ estimatedDeparture: "2026-11-18", actualDeparture: "2026-11-18", estimatedArrival: "2026-11-19" }).urgent).toEqual(["estimatedArrival 2026-11-19"]);
+    expect(due({ estimatedDeparture: "2026-11-18", estimatedArrival: "2026-11-19", actualArrival: "2026-11-18", etaWarehouse: "2026-11-19" }).urgent).toEqual(["etaWarehouse 2026-11-19"]);
+    expect(due({ etaWarehouse: "2026-11-19", warehouseReceivedDate: "2026-11-18", plannedDeliveryDate: "2026-11-19" }).urgent).toEqual(["plannedDeliveryDate 2026-11-19"]);
+    expect(due({ estimatedArrival: "2026-11-19", plannedDeliveryDate: "2026-11-19", actualDeliveryDate: "2026-11-18" })).toEqual(NOTHING);
   });
 });
 
@@ -170,8 +174,8 @@ describe("the cut-offs, as Shipments → Managers judges them", () => {
     const filings = { vgmClosing: "2026-11-16", vgm: "Pending", siClosing: "2026-11-17", shippingInstructions: "", ams: "Pending", amsDeadline: "2026-11-13", isf: "Pending (Red)", isfDeadline: null, estimatedDeparture: "2026-11-19" };
     expect(due(filings).urgent).toEqual(["amsDeadline 2026-11-13 missed", "isfDeadline 2026-11-15 missed", "vgmClosing 2026-11-16 missed", "siClosing 2026-11-17 missed", "estimatedDeparture 2026-11-19"]);
     expect(due({ ...filings, vgm: "Confirmed (Green)", shippingInstructions: "Confirmed", ams: "Filed", isf: "Not Applicable" }).urgent).toEqual(["estimatedDeparture 2026-11-19"]);
-    expect(due({ ...filings, actualDeparture: "2026-11-18" }).urgent).toEqual(["estimatedDeparture 2026-11-19"]);
-    expect(due({ ...filings, actualArrival: "2026-11-18" }).urgent).toEqual(["estimatedDeparture 2026-11-19"]);
+    expect(due({ ...filings, actualDeparture: "2026-11-18" })).toEqual(NOTHING);
+    expect(due({ ...filings, actualArrival: "2026-11-18" })).toEqual(NOTHING);
     expect(due({ ...filings, estimatedDeparture: "2026-11-18" }).urgent).toHaveLength(5);
     // A vessel's ETD of yesterday: "ETD passed, no ATD" starts tomorrow, so all four stay today.
     expect(due({ ...filings, estimatedDeparture: "2026-11-17" }).urgent).toHaveLength(4);

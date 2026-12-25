@@ -124,6 +124,7 @@ Rules:
 - Booking Number: the carrier's booking number, if printed separately from the B/L number
 - Shipping line / Coloader: the carrier that issued the B/L (the shipping line's name, e.g. "Atlantic Container Line")
 - Shipper and Consignee: the parties as named on the B/L (company name only)
+- Freight Mode: exactly "Air Freight" for an air waybill (MAWB), "Sea Freight" for a bill of lading or sea waybill. On an air waybill the Master BoL Number is the AWB number (e.g. "020-12345675")
 - Load Type, as the receiving forwarder sees the container (a carrier's B/L always covers whole containers, so that alone says nothing): "Consolidation" when the container holds a groupage of many consignments - several cargo lines of different goods, each with its own marks, HS code or export reference (ITN), or a consolidator / NVOCC (e.g. Vanguard, ECU, Shipco, CTL) as shipper; "Full Load" when one shipper's own cargo fills the containers (one consignment, FCL). If unsure, leave it out
 - Trade Direction: "IMP" or "EXP". ${TRADE_DIRECTION_RULE}
 - Estimated Departure: the shipped-on-board date (or the ETD if no on-board date). Estimated Arrival: the ETA at the POD, if printed
@@ -177,6 +178,7 @@ Rules:
 - Return a JSON ARRAY of objects. Each object = one shipment OR one MBL info block.
 - Date format: YYYY-MM-DD (e.g., 2025-03-15). ${DATE_RULE}
 - Load Type: "FCL" or "LCL"
+- Freight Mode: exactly "Air Freight" for an air waybill (HAWB, MAWB), "Sea Freight" for a bill of lading or sea waybill. On a house air waybill the House BoL Number is the HAWB number and the Master BoL Number the MAWB number
 - ${WEIGHT_RULE}
 - H/BL & M/BL type: "OBL", "SWB", "TLX", "Express"
 - Trade Direction: "IMP" or "EXP". ${TRADE_DIRECTION_RULE}

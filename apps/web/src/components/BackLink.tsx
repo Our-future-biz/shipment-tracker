@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeftOutlined } from "@ant-design/icons";
+import { isPlainClick } from "@/lib/urlParams";
 import { LINK } from "@/styles/ui";
 
 interface BackLinkProps {
@@ -9,13 +10,26 @@ interface BackLinkProps {
   className?: string;
   // Off for a second way back beside another, which carries the arrow for both.
   arrow?: boolean;
+  /** Goes back within the page instead of following the link; a click for a new tab still follows it. */
+  onBack?: () => void;
 }
 
 // The way back from a record: a link above its title, named after the place it leads to.
 // A real link, so that place can also be opened in a new tab, in the app's link colour (LINK).
-export function BackLink({ href, children, className = "", arrow = true }: BackLinkProps) {
+export function BackLink({ href, children, className = "", arrow = true, onBack }: BackLinkProps) {
   return (
-    <Link href={href} className={`inline-flex items-center gap-1.5 text-[13px] ${LINK} ${className}`}>
+    <Link
+      href={href}
+      className={`inline-flex items-center gap-1.5 text-[13px] ${LINK} ${className}`}
+      onClick={
+        onBack &&
+        ((e) => {
+          if (!isPlainClick(e)) return;
+          e.preventDefault();
+          onBack();
+        })
+      }
+    >
       {arrow && <ArrowLeftOutlined className="text-[11px]" />}
       {children}
     </Link>

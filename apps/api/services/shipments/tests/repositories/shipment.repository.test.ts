@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, getTableColumns, sql, type SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
+import { BILL_OF_LADING_KEY_PATTERN } from "../../../../lib/billOfLading";
 
 // The parts of the repository that find the shipments of a sales quote and tell what the
 // shipments say about customers, run against a stand-in for the database that records what is
@@ -41,6 +42,7 @@ const fake = vi.hoisted(() => {
             state.reads.push({ fields, where, orderBy });
             // A read is awaited as it is, or cut first.
             return Object.assign(Promise.resolve(state.found), {
+              for: async () => state.found,
               limit: (limit: number) => {
                 state.limits.push(limit);
                 return Object.assign(Promise.resolve(state.found), { offset: async () => state.found });
@@ -118,6 +120,7 @@ import { LETTERED_SALES_REFERENCE, PLAIN_SALES_REFERENCE_REPLACEMENT, SALES_REFE
 import {
   INVOICING_FILTERS_WITH_LATE_CHARGES,
   attentionMatch,
+  closestFirst,
   directionMatch,
   handledByMatch,
   invoicingPredicate,
@@ -230,7 +233,7 @@ describe("createForHouseBol", () => {
     // One lock per B/L of the company, however the B/L is written.
     expect(sent(fake.state.locks[0])).toEqual(HOUSE_LOCK);
     const [read] = fake.state.reads;
-    expect(sent(read!.where)).toEqual({ sql: `(${LIVE} and ${HOUSE_KEY_SQL} = $3)`, params: [COMPANY, "[^A-Z0-9]", "HBLTESTA1"] });
+    expect(sent(read!.where)).toEqual({ sql: `(${LIVE} and ${HOUSE_KEY_SQL} = $3)`, params: [COMPANY, BILL_OF_LADING_KEY_PATTERN, "HBLTESTA1"] });
     expect(read!.orderBy.map((order) => sent(order).sql)).toEqual(OLDEST_FIRST);
   });
 
@@ -248,7 +251,7 @@ describe("liveByHouseBols", () => {
     fake.state.found = [{ ...FIRST, key: "HBLTESTA1", status: "Booked [IMP]" }];
     await expect(shipmentRepository.liveByHouseBols(COMPANY, ["HBLTEST-A1", "hbltest a1", "HBL/B2", " - "])).resolves.toEqual([{ ...FIRST, key: "HBLTESTA1", status: "Booked [IMP]" }]);
     const [read] = fake.state.reads;
-    expect(sent(read!.where).params).toEqual([COMPANY, "[^A-Z0-9]", "HBLTESTA1", "HBLB2"]);
+    expect(sent(read!.where).params).toEqual([COMPANY, BILL_OF_LADING_KEY_PATTERN, "HBLTESTA1", "HBLB2"]);
     // The status: a cancelled shipment is offered only when no other has the House B/L (review of system-23).
     expect(Object.keys(read!.fields)).toEqual(["id", "jobNumber", "key", "status"]);
   });
@@ -297,6 +300,11 @@ describe("createWithJobNumber", () => {
     expect(fake.state.steps).toEqual(["begin", "tx job number", "tx insert", "commit"]);
     expect(fake.state.allocations).toEqual([[COMPANY, "CZ"]]);
     expect(fake.state.inserted).toEqual([{ jobNumber: "CZ00000102", pol: "Hamburg", companyId: COMPANY }]);
+  });
+
+  it("waits for what is to be locked first before it takes the job number, so the company's counter is not held meanwhile", async () => {
+    await shipmentRepository.createWithJobNumber(COMPANY, { pol: "Hamburg" } as never, undefined, async (tx) => void (await tx.execute(sql`select 1`)));
+    expect(fake.state.steps).toEqual(["begin", "tx lock", "tx job number", "tx insert", "commit"]);
   });
 
   it("writes what comes with the new shipment in that transaction, handed the row, before the commit", async () => {
@@ -476,6 +484,12 @@ describe("a person searched by the name the grid shows (mock council S7-5)", () 
     expect(chosenTyped.sql).not.toContain("holiday_cover");
   });
 
+  it("looks for a container's number typed with its dash without it too (MJ30-2802)", () => {
+    const { params } = sent(searchMatch(COMPANY, "TESU206152-7"));
+    expect(params).toContain(storedPattern("tesu206152-7"));
+    expect(params).toContain(storedPattern("tesu2061527"));
+  });
+
   it("searching chosen columns: a person column's e-mail domain finds no job either (group recheck S22-019)", () => {
     const { sql: text } = sent(searchMatch(COMPANY, "logistics", ["personInCharge", "holidayCover", "pol"], names));
     expect(text).not.toMatch(/, "shipment"\."(person_in_charge|holiday_cover)"[,)]/);
@@ -543,6 +557,18 @@ describe("searchMatch", () => {
 // The columns whose shown value comes from the job's rows and documents. What they find in real rows
 // is tests/db/shownSearch; here, that the stored value alone is never what is searched, and that every
 // read of the rows stays in the company.
+describe("what a search lists first (N16)", () => {
+  it("is a field that is the text typed, then one that holds it, then the words spread over the job", () => {
+    const one = sent(closestFirst(" CZFCL00000001 "));
+    expect(one.params).toEqual(["CZFCL00000001"]);
+    expect(one.sql).toMatch(/^CASE WHEN lower\(\$1\) IN \(lower\("shipment"\."job_number"\), .*\) THEN 0 ELSE 1 END$/);
+    const several = sent(closestFirst("Hromada  001"));
+    expect(several.params[0]).toBe("Hromada 001");
+    expect(several.params.at(-1)).toBe("%hromada 001%");
+    expect(several.sql).toMatch(/THEN 0 WHEN .* LIKE \$\d+ THEN 1 ELSE 2 END$/);
+  });
+});
+
 describe("searchMatch in the columns worked out from the job's rows", () => {
   const SHOWN = ["cargoDescription", "hsCode", "typeOfPackages", "pcs", "totalWeightTons", "totalVolumeCbm", "containerTypeSummary", "totalTeu", "commercialInvoiceValue", "customsStatus", "csRecvInvoice", "csRecvPacking"];
 
@@ -992,6 +1018,34 @@ describe("the reference writes", () => {
   });
 });
 
+describe("the exceptions a date taken back opens again (MJ30-2860)", () => {
+  it("are those closed at the moment its fact was recorded, or the date itself was set", async () => {
+    const ID = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
+    // A fact read from a document at one moment, and the date a person confirmed from it later.
+    const answers = [[{ at: "2026-11-05 08:00:00.000001+00" }], [{ at: "2026-11-06 09:00:00.000002+00" }]];
+    const reads: unknown[] = [];
+    const updates: { values: Record<string, unknown>; where: unknown }[] = [];
+    const tx = {
+      select: () => ({ from: () => ({ where: async (where: unknown) => (reads.push(where), answers.shift() ?? []) }) }),
+      update: () => ({ set: (values: Record<string, unknown>) => ({ where: async (where: unknown) => void updates.push({ values, where }) }) }),
+    } as never;
+    await shipmentRepository.reopenExceptionsClosedBy(tx, ID, COMPANY, ["actualArrival"], ["delayed", "rolled"]);
+    expect(reads.map(sent)).toEqual([
+      expect.objectContaining({ params: [COMPANY, ID, "actualArrival"], sql: expect.stringContaining('"shipment_tracking_event"."effect_field" in ($3)') }),
+      expect.objectContaining({ params: [COMPANY, ID, "actualArrival"], sql: expect.stringContaining('"shipment_audit"."field" in ($3)') }),
+    ]);
+    expect(updates).toHaveLength(1);
+    expect(updates[0]!.values).toMatchObject({ resolvedAt: null, resolvedById: null });
+    expect(sent(updates[0]!.where)).toEqual({
+      sql: expect.stringContaining('("shipment_tracking_event"."resolved_at" = $5::timestamptz or "shipment_tracking_event"."resolved_at" = $6::timestamptz)'),
+      params: [COMPANY, ID, "delayed", "rolled", "2026-11-05 08:00:00.000001+00", "2026-11-06 09:00:00.000002+00"],
+    });
+    // Neither a fact nor a line: nothing is opened.
+    await shipmentRepository.reopenExceptionsClosedBy(tx, ID, COMPANY, ["actualArrival"], ["delayed"]);
+    expect(updates).toHaveLength(1);
+  });
+});
+
 describe("rewritePeople", () => {
   it("replaces each value in the company's live shipments that still hold it, in one transaction, without touching updatedAt", async () => {
     fake.state.updatedRows = 2;
@@ -1000,10 +1054,12 @@ describe("rewritePeople", () => {
       { field: "createdBy", from: "1. 10. 2026 8:00:00 — Jan Novák", to: "1. 10. 2026 8:00:00 — jan@firma.cz" },
     ]);
     expect(changed).toBe(4);
-    expect(fake.state.steps).toEqual(["begin", "tx update", "tx update", "commit"]);
+    // All of them are locked first, by their ids, so it never holds one a save on many waits for (rowLocks).
+    expect(fake.state.steps).toEqual(["begin", "tx read", "tx update", "tx update", "commit"]);
+    expect(fake.state.reads[0]!.orderBy.map((order) => sent(order).sql)).toEqual(['"shipment"."id" asc']);
     expect(fake.state.updates.map((u) => u.values)).toEqual([{ personInCharge: "jan@firma.cz" }, { createdBy: "1. 10. 2026 8:00:00 — jan@firma.cz" }]);
-    expect(sent(fake.state.updates[0]!.where)).toEqual({ sql: `(${LIVE} and "shipment"."person_in_charge" = $2)`, params: [COMPANY, "Jan Novák"] });
-    expect(sent(fake.state.updates[1]!.where)).toEqual({ sql: `(${LIVE} and "shipment"."created_by" = $2)`, params: [COMPANY, "1. 10. 2026 8:00:00 — Jan Novák"] });
+    expect(sent(fake.state.updates[0]!.where)).toEqual({ sql: `((${LIVE}) and "shipment"."person_in_charge" = $2)`, params: [COMPANY, "Jan Novák"] });
+    expect(sent(fake.state.updates[1]!.where)).toEqual({ sql: `((${LIVE}) and "shipment"."created_by" = $2)`, params: [COMPANY, "1. 10. 2026 8:00:00 — Jan Novák"] });
   });
 
   it("opens no transaction when there is nothing to change", async () => {

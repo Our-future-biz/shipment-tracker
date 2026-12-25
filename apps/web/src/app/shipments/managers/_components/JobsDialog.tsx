@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, type Key, type ReactNode } from "react";
-import { Modal } from "antd";
+import { Modal, Tooltip } from "antd";
 import { Table } from "@/components/Table";
 import type { ColumnsType, TableProps } from "antd/es/table";
 import { plural, type CockpitCardDef, type CockpitList } from "@/components/cockpit/CockpitCard";
@@ -80,6 +80,15 @@ export function JobsDialog<R extends object>({ card, list, onClose, columns, row
           getCheckboxProps: (row) => {
             const why = notSelectable(row);
             return { disabled: why !== null, title: why ?? undefined };
+          },
+          // A greyed box takes no pointer, so its own title never shows: the reason stands around it.
+          renderCell: (_checked, row, _index, box) => {
+            const why = notSelectable(row);
+            return why === null ? box : (
+              <Tooltip title={why}>
+                <span className="inline-flex">{box}</span>
+              </Tooltip>
+            );
           },
         }}
       />

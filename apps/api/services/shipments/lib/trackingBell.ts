@@ -36,30 +36,70 @@ export interface DateMovedRow {
   readAt: Date | null;
 }
 
-/** The moves worth a line, newest first. The sales person hears only of a big move, or once the customer was told a date. */
+/**
+ * The day each row moved its date from: what it held before or, for a date filled in again after it
+ * was cleared, the last day known of it. Null for a first filling-in.
+ */
+function daysMovedFrom(rows: readonly DateMovedRow[]): Map<DateMovedRow, string | null> {
+  const from = new Map<DateMovedRow, string | null>();
+  const lastKnown = new Map<string, string>();
+  for (const row of [...rows].reverse()) {
+    const date = `${row.shipmentId}:${row.field}`;
+    from.set(row, isDay(row.oldValue) ? row.oldValue.slice(0, 10) : (lastKnown.get(date) ?? null));
+    const known = isDay(row.newValue) ? row.newValue : row.oldValue;
+    if (isDay(known)) lastKnown.set(date, known.slice(0, 10));
+  }
+  return from;
+}
+
+/**
+ * The moves worth a line, newest first (`rows` are read so). A line says every date of the shipment
+ * that moved that day, by one save or several: from the first day it had to the last. A date put back
+ * where it was, or cleared and left so, says nothing. The sales person hears only of a big move, or
+ * once the customer was told a date.
+ */
 export function datesMovedNotices(rows: readonly DateMovedRow[], names: ReadonlyMap<string, string>, toldShipments: ReadonlySet<string>): TrackingBellNotice[] {
-  const seen = new Set<string>();
-  const out: TrackingBellNotice[] = [];
+  const movedFrom = daysMovedFrom(rows);
+  // Each date's day: its newest row, and what the oldest that moved it moved it from.
+  const days = new Map<string, { once: string; row: DateMovedRow; from: string | null }>();
   for (const row of rows) {
-    if (!isDay(row.oldValue) || !isDay(row.newValue) || row.oldValue.slice(0, 10) === row.newValue.slice(0, 10)) continue;
-    const days = daysBetween(row.oldValue.slice(0, 10), row.newValue.slice(0, 10));
-    if (!row.ownShipment && !toldShipments.has(row.shipmentId) && Math.abs(days) < SALES_TOLD_FROM_DAYS) continue;
     const once = `${row.shipmentId}:${businessDay(row.changedAt)}`;
-    if (seen.has(once)) continue;
-    seen.add(once);
-    out.push({
+    const date = `${once}:${row.field}`;
+    const from = movedFrom.get(row) ?? null;
+    const day = days.get(date);
+    if (!day) days.set(date, { once, row, from });
+    else if (from) day.from = from;
+  }
+  // `row`: the newest move told, which times the line.
+  const lines = new Map<string, { row: DateMovedRow; moves: { field: string; text: string; by: string }[] }>();
+  for (const { once, row, from } of days.values()) {
+    if (!isDay(row.newValue)) continue;
+    const to = row.newValue.slice(0, 10);
+    if (!from || from === to) continue;
+    if (!row.ownShipment && !toldShipments.has(row.shipmentId) && Math.abs(daysBetween(from, to)) < SALES_TOLD_FROM_DAYS) continue;
+    const move = { field: row.field, text: `${czDay(from)} → ${czDay(to)}`, by: names.get(row.userId) ?? "" };
+    const line = lines.get(once);
+    if (line) line.moves.push(move);
+    else lines.set(once, { row, moves: [move] });
+  }
+  const order = (field: string) => (BELL_DATE_FIELDS as readonly string[]).indexOf(field);
+  const label = (field: string) => LABEL[field] ?? field;
+  return [...lines].map(([once, { row, moves }]) => {
+    const sorted = [...moves].sort((a, b) => order(a.field) - order(b.field));
+    const by = [...new Set(moves.map((m) => m.by).filter(Boolean))].join(", ");
+    return {
       key: `moved:${once}`,
       kind: "date_moved",
       shipmentId: row.shipmentId,
       jobNumber: row.jobNumber,
-      title: `${LABEL[row.field] ?? row.field} moved`,
-      text: `${czDay(row.oldValue)} → ${czDay(row.newValue)}`,
-      by: names.get(row.userId) ?? "",
+      // The bell's line is narrow: more than two are counted, the text names them.
+      title: sorted.length > 2 ? `${sorted.length} dates moved` : `${sorted.map((m) => label(m.field)).join(", ")} moved`,
+      text: sorted.length === 1 ? sorted[0]!.text : sorted.map((m) => `${label(m.field)} ${m.text}`).join(" · "),
+      by,
       at: row.changedAt.toISOString(),
       unread: !row.readAt || row.changedAt > row.readAt,
-    });
-  }
-  return out;
+    };
+  });
 }
 
 export interface ProposedRow {

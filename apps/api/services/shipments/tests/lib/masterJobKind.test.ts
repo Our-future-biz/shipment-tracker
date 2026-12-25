@@ -17,6 +17,13 @@ describe("masterJobKind", () => {
   });
 });
 
+describe("the refusals' wording", () => {
+  it("puts the right article before a kind or a mode (MJ30-2716)", () => {
+    const air = { mczNumber: "MCZCONSOL00000009", loadType: "Consolidation", freightMode: "Air Freight" };
+    expect(linkModeProblem(air, [], [{ jobNumber: "CZLCL00000089", loadType: "Consolidation", freightMode: "Sea Freight" }])).toContain("is an Air Freight master job");
+  });
+});
+
 describe("linkKindProblem", () => {
   it("lets a CZLCL job on a CZCONSOL master and a CZFCL job on a CZFULL one", () => {
     expect(linkKindProblem(consol, [], [lcl])).toBeNull();

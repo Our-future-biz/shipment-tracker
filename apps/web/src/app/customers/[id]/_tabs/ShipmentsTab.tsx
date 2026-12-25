@@ -136,10 +136,10 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
     if (!deleteTarget) return;
     try {
       await deleteShipment(deleteTarget.id);
-      toast.success("Order deleted");
+      toast.success("Shipment deleted");
       setDeleteTarget(null);
     } catch (e) {
-      toast.error(`Failed to delete order: ${apiErrorMessage(e)}`);
+      toast.error(`Failed to delete shipment: ${apiErrorMessage(e)}`);
     }
   };
 
@@ -252,7 +252,7 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
             size="small"
             danger
             icon={<DeleteOutlined />}
-            aria-label={`Delete order ${r.jobNumber}`}
+            aria-label={`Delete shipment ${r.jobNumber}`}
             onClick={() => setDeleteTarget(r)}
           />
         </div>
@@ -336,8 +336,8 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDelete}
-        title="Delete order"
-        description={`Delete order ${deleteTarget?.jobNumber ?? ""}? This deletes the shipment for the whole company, not only on this customer's page. It will be archived with all its details (not erased), its reference can never be reused, and the action is recorded against your account.`}
+        title="Delete shipment"
+        description={`Delete shipment ${deleteTarget?.jobNumber ?? ""}? This deletes the shipment for the whole company, not only on this customer's page. It will be archived with all its details (not erased), its reference can never be reused, and the action is recorded against your account.`}
         confirmLabel="Delete"
         danger
         loading={isDeleting}

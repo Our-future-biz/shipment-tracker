@@ -9,7 +9,7 @@ import type { useWarehouseContainer, WarehouseContainer, ContainerHouse } from "
 import { useToast } from "@/lib/toast";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
-import { dropHouse, HOUSE_MATCH_LABEL, houseMatch, housePapers, matchedFirst, moveHouse, overFill, planCandidates, planTotals } from "@/app/warehouse/_lib/containerPlan";
+import { candidateCancelled, countedHouses, dropHouse, HOUSE_MATCH_LABEL, HOUSE_MATCH_TONE, houseMatch, housePapers, matchedFirst, moveHouse, overFill, planCandidates, planTotals, tickNewMatches } from "@/app/warehouse/_lib/containerPlan";
 import { issueSentence } from "@/app/warehouse/_lib/containerSeam";
 import { stageLabel, stageTone } from "@/app/warehouse/_lib/lifecycle";
 import { Badge, errorMessage, nf } from "@/app/warehouse/gate-log/_lib/gate";
@@ -18,6 +18,7 @@ import { Card } from "../tabs/shared";
 import { FillBar } from "./FillBar";
 import { EMPTY, ICON_BTN, LINK, REF, TD, TH } from "@/styles/ui";
 import { DangerousMark } from "./DangerousMark";
+import { CancelledConfirm } from "./CancelledConfirm";
 
 // The stuffing plan of an export container: which inbound positions go in, in order, with their
 // pieces / weight / volume against the capacity of the container type (over capacity is a warning).
@@ -43,17 +44,22 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
     () => matchedFirst(c, closed ? [] : planCandidates(movements, c.direction, c.id)),
     [movements, c, closed],
   );
-  // ... and are ticked once, when the list first has them; what is ticked after that is the user's.
-  const [preTicked, setPreTicked] = useState(false);
-  if (!preTicked && matching.length > 0) {
-    setPreTicked(true);
-    setPicked(matching);
+  // ... and are ticked, each once, when the list first has it: one received later is ticked too, one the person unticked stays so.
+  const [seen, setSeen] = useState<string[]>([]);
+  const ticked = tickNewMatches(picked, seen, matching);
+  if (ticked) {
+    setSeen(ticked.seen);
+    setPicked(ticked.picked);
   }
+  // A cancelled shipment is added only once the person confirms it.
+  const [confirming, setConfirming] = useState(false);
+  // Without one that is no longer offered (added elsewhere, released since): the server would refuse them all for it.
   const pickedRows = candidates.filter((m) => picked.includes(m.id));
+  const cancelledPicked = pickedRows.filter((m) => candidateCancelled(c, m));
   // Against what the container takes as the server says it: the app's one capacity table, planned as Co-Loading plans.
   const projected = planTotals(c.totals, [
-    ...c.positions.map((h) => ({ pieces: h.pieces, kg: h.weightKg, cbm: h.cbm })),
-    ...pickedRows.map((m) => ({ pieces: m.colli, kg: m.weightKg, cbm: m.measureCbm })),
+    ...countedHouses(c.positions).map((h) => ({ pieces: h.pieces, kg: h.weightKg, cbm: h.cbm })),
+    ...pickedRows.filter((m) => !candidateCancelled(c, m)).map((m) => ({ pieces: m.colli, kg: m.weightKg, cbm: m.measureCbm })),
   ]);
 
   // Past the planned fill is amber and says what still fits; red is for the weight or the inside volume (Test Council S5-08).
@@ -63,11 +69,13 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
 
   const add = async () => {
     try {
-      await api.addPositions.mutateAsync(picked);
-      toast.success(`${picked.length} position${picked.length === 1 ? "" : "s"} added to the plan`);
+      await api.addPositions.mutateAsync(pickedRows.map((m) => m.id));
+      toast.success(`${pickedRows.length} position${pickedRows.length === 1 ? "" : "s"} added to the plan`);
       setPicked([]);
     } catch (e) {
       toast.error(errorMessage(e, "Failed to add the positions"));
+    } finally {
+      setConfirming(false);
     }
   };
   const reorder = (next: string[]) => {
@@ -137,6 +145,11 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
                         {h.positionRef || h.gateRef}
                       </Link>
                       <DangerousMark house={h} className="ml-1.5" />
+                      {h.cancelled && (
+                        <Badge tone="r" className="ml-1.5" title={h.stuffedAt ? "The shipment is cancelled, and its cargo is in the container" : "The shipment is cancelled: not counted in the totals"}>
+                          Cancelled
+                        </Badge>
+                      )}
                       {/* Said while the house can still be left out (CU30-2274): it goes in as before, the gate-out asks for it. */}
                       {(h.customsIssues ?? []).map((issue) => (
                         <div key={issue} className="max-w-[260px] text-[11px] font-semibold text-amber-700">
@@ -228,6 +241,8 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
             Inbound positions received in the warehouse, not on hold and not in another container — by Port of Discharge, then ETD.
             {matching.length > 0 ? ` ${matching.length} on the master job's line or booked under this container number come first and are ticked.` : ""}
             {candidates.some((m) => houseMatch(c, m) === "mbl") ? " One with only the same Master B/L is listed with them, not ticked: that Master B/L may cover another box too." : ""}
+            {candidates.some((m) => houseMatch(c, m) === "offMasterJob") ? " One with this container number that is not on the master job's line is listed with them, not ticked." : ""}
+            {candidates.some((m) => candidateCancelled(c, m)) ? " A cancelled shipment is never ticked." : ""}
           </p>
           {candidates.length === 0 ? (
             <div className="p-4 text-xs text-slate-400">Nothing to add right now.</div>
@@ -245,8 +260,13 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
                     {housePapers(m) && <span className="text-slate-500 tabular-nums"> · {housePapers(m)}</span>}
                     <DangerousMark house={m} className="ml-1.5" />
                     {houseMatch(c, m) && (
-                      <Badge tone="g" className="ml-1.5">
+                      <Badge tone={HOUSE_MATCH_TONE[houseMatch(c, m)!]} className="ml-1.5">
                         {HOUSE_MATCH_LABEL[houseMatch(c, m)!]}
+                      </Badge>
+                    )}
+                    {candidateCancelled(c, m) && (
+                      <Badge tone="r" className="ml-1.5">
+                        Cancelled
                       </Badge>
                     )}
                     <span className="block text-[11px] text-slate-500 tabular-nums">
@@ -265,10 +285,11 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
               {nf(projected.pieces)} colli · {nf(projected.kg)} kg · {nf(projected.cbm, 2)} cbm
             </div>
             {projectedOver && <div className={`text-[11px] font-semibold ${projectedOver.level === "over" ? "text-red-600" : "text-amber-700"}`}>{projectedOver.text}</div>}
-            <button type="button" className={`${btnPrimary} self-start`} disabled={!picked.length || api.addPositions.isPending} onClick={add}>
-              Add {picked.length || ""} to the plan
+            <button type="button" className={`${btnPrimary} self-start`} disabled={!pickedRows.length || api.addPositions.isPending} onClick={() => (cancelledPicked.length ? setConfirming(true) : void add())}>
+              Add {pickedRows.length || ""} to the plan
             </button>
           </div>
+          <CancelledConfirm open={confirming} refs={cancelledPicked.map((m) => m.positionRef || m.gateRef)} loading={api.addPositions.isPending} onClose={() => setConfirming(false)} onConfirm={() => void add()} />
         </Card>
       )}
     </div>

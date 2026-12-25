@@ -51,7 +51,9 @@ export function containerTypeOptions(query: string) {
 }
 
 // What a container number field says about a wrong one (Container Details, the master job's containers).
-export const CONTAINER_NUMBER_HINT = "4 letters + 7 digits, e.g. MSKU1234567";
+/** The example the app shows: its check digit fits (MJ30-0992). */
+export const CONTAINER_NUMBER_EXAMPLE = "MSKU1234565";
+export const CONTAINER_NUMBER_HINT = `4 letters + 7 digits, e.g. ${CONTAINER_NUMBER_EXAMPLE}`;
 // A warning, not a refusal: the number stays as typed, because a wrong-looking one can still be real.
 export const CHECK_DIGIT_HINT = "The last digit doesn't fit this number's check digit: a typing mistake? Check it against the booking.";
 

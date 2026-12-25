@@ -13,6 +13,17 @@ export const MAX_FILE_BYTES = 37 * 1024 * 1024;
 export const tooLargeToSend = (file: { size: number }): string =>
   file.size > MAX_FILE_BYTES ? `The file is ${sizeOverLimit(file.size)}; the largest that can be sent is ${formatFileSize(MAX_FILE_BYTES)}. Make it smaller or split it` : "";
 
+/**
+ * What is said of the files that could not be added, every one of them named; those with the same reason
+ * together: "a.pdf, b.pdf: The file is empty; c.pdf: the server could not be reached".
+ */
+export function notAddedMessage(failed: readonly { name: string; reason: string }[]): string {
+  const namesBy = new Map<string, string[]>();
+  for (const { name, reason } of failed) namesBy.set(reason, [...(namesBy.get(reason) ?? []), name]);
+  const text = [...namesBy].map(([reason, names]) => `${names.join(", ")}: ${reason}`).join("; ");
+  return failed.length > 1 ? `${failed.length} files were not added. ${text}` : text;
+}
+
 /** The browser could not read a chosen file: it was moved, deleted or changed on the disk since. */
 export class FileUnreadableError extends Error {
   constructor() {

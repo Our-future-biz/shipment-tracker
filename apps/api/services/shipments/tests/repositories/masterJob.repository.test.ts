@@ -61,7 +61,9 @@ const fake = vi.hoisted(() => {
 vi.mock("../../db/db", () => ({ db: fake.db }));
 vi.mock("../../repositories/shipmentRefCounter.repository", () => ({ shipmentRefCounterRepository: fake.counter }));
 
-import { masterJobRepository } from "../../repositories/masterJob.repository";
+import { BILL_OF_LADING_KEY_PATTERN } from "../../../../lib/billOfLading";
+import { storedPattern } from "../../../../lib/db/textSearch";
+import { masterJobRepository, masterJobSearchMatch } from "../../repositories/masterJob.repository";
 
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const KEPT = { id: "master-job-8", mczNumber: "MCZCONSOL99990008" };
@@ -73,7 +75,7 @@ const sent = (piece: unknown) => {
 const MBL_LOCK = { sql: "select pg_advisory_xact_lock(hashtext($1))", params: [`master-job-mbl:${COMPANY}:HLCUX6TEST001`] };
 const LIVE_BY_KEY = {
   sql: `("master_job"."company_id" = $1 and "master_job"."deleted_at" is null and regexp_replace(upper("master_job"."master_bol_number"), $2, '', 'g') = $3)`,
-  params: [COMPANY, "[^A-Z0-9]", "HLCUX6TEST001"],
+  params: [COMPANY, BILL_OF_LADING_KEY_PATTERN, "HLCUX6TEST001"],
 };
 
 beforeEach(() => {
@@ -82,6 +84,18 @@ beforeEach(() => {
   fake.state.locks = [];
   fake.state.reads = [];
   fake.state.inserted = [];
+});
+
+describe("masterJobSearchMatch", () => {
+  it("looks for a container's number typed with its dash without it too, on the master BL and its houses (MJ30-2802)", () => {
+    const dashed = sent(masterJobSearchMatch("TESU206152-7"));
+    expect(dashed.params).toContain("%tesu206152-7%");
+    expect(dashed.params).toContain(storedPattern("tesu2061527"));
+    expect(dashed.sql.split('string_agg("master_job_container"."container_number"')).toHaveLength(3);
+    expect(dashed.sql.split('string_agg("container"."container_number"')).toHaveLength(3);
+    // Any other word reads the containers once.
+    expect(sent(masterJobSearchMatch("TESU2061527")).sql.split('string_agg("master_job_container"."container_number"')).toHaveLength(2);
+  });
 });
 
 describe("findOrCreateForMasterBol", () => {

@@ -19,6 +19,7 @@ import { BoxFillChip } from "./BoxFillChip";
 import { EditSailingModal } from "./EditSailingModal";
 import { SailingLogTab } from "./SailingLogTab";
 import { SailingMasterJobCard } from "./SailingMasterJobCard";
+import { SailingMasterJobFactsModal } from "./SailingMasterJobFactsModal";
 import { SailingScreeningCard } from "./SailingScreeningCard";
 import { SailingStageControl } from "./SailingStageControl";
 import { BoxUtilizationTab } from "./BoxUtilizationTab";
@@ -83,7 +84,14 @@ export function CoLoadingSailingPage() {
   // The parties' sanctions screening (Owl Council 2, C9): a match or a party not screened is marked on every tab.
   const { screening } = useSailingScreening(sailing?.id ?? "");
   // The carrier's ETA or the ATA once the sailing's Master Job carries one (Test Council S2-12): the arrival in the header.
-  const { data: masterJob } = useSailingMasterJob(sailing?.id ?? "");
+  const sailingMasterJob = useSailingMasterJob(sailing?.id ?? "");
+  const { data: masterJob } = sailingMasterJob;
+  // Its vessel or dates were edited: the Master Job is read again and, where it differs now, asked about.
+  const [askingMasterJob, setAskingMasterJob] = useState(false);
+  const askMasterJob = async () => {
+    const read = await sailingMasterJob.refetch();
+    if (read.data?.masterJob?.changes?.length) setAskingMasterJob(true);
+  };
   const arrival = sailing ? arrivalWords(sailing, formatDate, masterJob?.masterJob) : "";
   // What needs a look on this sailing, on every tab (Council Outlay 14, A7): the sailing's read brings the board's own counts of
   // its customers not told and its short-shipped cargo (Owl Council 2, S2, L6). Managers also hear of a box with no costs close to departure.
@@ -130,7 +138,8 @@ export function CoLoadingSailingPage() {
             )}
           </span>
           {/* A removed sailing has no page: back to its service's list. */}
-          {sailing && <EditSailingModal open={editing} onClose={() => setEditing(false)} sailing={sailing} isManager={isManager} onRemoved={() => router.replace(`/co-loading/${sailing.serviceId}`)} />}
+          {sailing && <EditSailingModal open={editing} onClose={() => setEditing(false)} sailing={sailing} isManager={isManager} onRemoved={() => router.replace(`/co-loading/${sailing.serviceId}`)} onFactsSaved={() => void askMasterJob()} />}
+          {sailing && <SailingMasterJobFactsModal open={askingMasterJob} onClose={() => setAskingMasterJob(false)} sailingName={sailingTitle(sailing)} sailingMasterJob={sailingMasterJob} />}
         </div>
 
         {sailing && (

@@ -127,3 +127,28 @@ describe("guessDocumentType: an underscore parts a word (SHP-0891, 0900, 1019)",
     ["co2_report.pdf", ""],
   ])("%s", (name, type) => expect(guessDocumentType(name)).toBe(type));
 });
+
+describe("guessDocumentType: the names of the master job tests (MJ30-2187 to 2189)", () => {
+  it.each([
+    ["BL.pdf", "Bill of Lading"],
+    ["AWB.pdf", "Bill of Lading"],
+    ["MAWB 020-12345678.pdf", "Bill of Lading"],
+    ["HAWB02012345678.pdf", "Bill of Lading"],
+    ["pojištění.pdf", "Insurance"],
+    ["pojistka.pdf", "Insurance"],
+    ["original BL.pdf", "Bill of Lading"],
+    ["původní BL.pdf", "Bill of Lading"],
+    ["original.pdf", ""],
+    ["originál.pdf", ""],
+    ["Certificate of Origin.pdf", "Certificate of origin"],
+    ["O13-24-původ příklad.pdf", "Certificate of origin"],
+    // Another document that names its B/L stays what it is.
+    ["SAD BL 123.pdf", "Customs document"],
+    ["Packing list BL 123.pdf", "Packing list"],
+    ["blok.pdf", ""],
+  ])("%s", (name, type) => {
+    expect(guessDocumentType(name)).toBe(type);
+    // As a Mac keeps the name, each accent apart from its letter.
+    expect(guessDocumentType(name.normalize("NFD"))).toBe(type);
+  });
+});

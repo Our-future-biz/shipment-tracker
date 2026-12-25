@@ -11,7 +11,9 @@ import type { interfaces } from "@/lib/api/client";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { PreviewButton } from "@/components/PreviewButton";
 import { useMasterJobDocuments, type MasterJobDocumentItem } from "@/hooks/useMasterJobDocuments";
-import { base64ToBlob, fileToBase64, saveBlob } from "@/lib/files";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
+import { base64ToBlob, fileToBase64, notAddedMessage, saveBlob, tooLargeToSend } from "@/lib/files";
+import { foldIncludes } from "@/lib/fold";
 import { COMMERCIAL_PAPERWORK_WORDS, docsDownloadNotice, houseDocsDownload, type DocsDownloadWords } from "../_lib/shipmentDocsDownload";
 import { masterJobModeOf } from "../_lib/masterJobWords";
 import { formatDate } from "@/lib/date";
@@ -32,6 +34,9 @@ import { BTN, BTN_BAR, BTN_PRIMARY, CARD_BAR, CARD_ICON, CARD_TITLE, INPUT, LINK
 
 /** Focus ring for the tab's own links. */
 const FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1";
+
+/** A text cut off on screen is whole in print, where no hover shows the rest. */
+const ON_PAPER = "print:whitespace-normal print:break-words";
 
 /** Whether a drag carries files (not text or a link). */
 const isFileDrag = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
@@ -92,13 +97,18 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
   const toast = useToast();
   const filePreview = useFilePreview();
   const canManageDocuments = useCanManageDocuments();
-  const { documents, isLoading, isError, refetch, refresh, previewSource } = useMasterJobDocuments(masterJob.id);
+  // isLoadingError: only a list that was never read. One that fails to be read again stays as it was.
+  const { documents, isLoading, isLoadingError, isRefetchError, isFetching, refetch, refresh, previewSource } = useMasterJobDocuments(masterJob.id);
+  // Until the list is read nobody knows how many files there are: no "0 files" then, nor beside "Could not load".
+  const listRead = !isLoading && !isLoadingError;
   // With no Freight Mode of its own, by its shipments' one: air houses give AWBs, not B/Ls (n31).
   const houseDocs = houseDocsDownload(masterJobModeOf(masterJob));
   const [search, setSearch] = useState("");
 
   // Files get their type BEFORE they are uploaded, so nothing reaches the list unfiled.
   const [pending, setPending] = useState<PendingFile[]>([]);
+  // The box lives in this tab only: files in it not added yet, or on their way, are not left without a question.
+  useUnsavedGuard(pending.some((p) => p.status !== "added"), "master-job-documents");
   const nextPendingId = useRef(0);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -118,7 +128,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
     mutationFn: (documentId: string) => api.shipments.masterJobDocumentDelete(masterJob.id, documentId),
     // Read again either way: a document someone else already deleted leaves the list too.
     onSettled: refresh,
-    onError: (e) => toast.error(e instanceof Error && e.message ? e.message : "Could not delete the document"),
+    onError: (e) => toast.error(`Could not delete the document: ${apiErrorMessage(e)}`),
   });
 
   // Saves the given lines one after another: Add to list on one line, or Add to list all.
@@ -128,8 +138,14 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
       setPending((list) => list.map((x) => (x.id === id ? { ...x, status } : x)));
     const ids = new Set(lines.map((p) => p.id));
     setPending((list) => list.map((x) => (ids.has(x.id) ? { ...x, status: "saving" } : x)));
-    const failed: string[] = [];
+    const failed: { name: string; reason: string }[] = [];
     for (const p of lines) {
+      const tooLarge = tooLargeToSend(p.file);
+      if (tooLarge) {
+        failed.push({ name: p.name, reason: tooLarge });
+        setStatus(p.id, "waiting");
+        continue;
+      }
       try {
         const contentBase64 = await fileToBase64(p.file);
         await api.shipments.masterJobDocumentCreate(masterJob.id, {
@@ -142,7 +158,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
       } catch (err) {
         // The real reason (size limit, network, server), not a generic failure.
         console.error("Master job document upload failed", p.name, err);
-        failed.push(`${p.name}: ${err instanceof Error ? err.message : "unknown error"}`);
+        failed.push({ name: p.name, reason: apiErrorMessage(err) });
         // Back to waiting, so the user can try again without picking the file again.
         setStatus(p.id, "waiting");
       }
@@ -151,14 +167,12 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
     await refresh();
     setPending(clearedWhenDone);
 
-    if (failed.length > 0) toast.error(failed[0] ?? "Could not add the document");
+    if (failed.length > 0) toast.error(notAddedMessage(failed));
     else toast.success(lines.length === 1 ? "Document added" : `${lines.length} documents added`);
   };
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return q ? documents.filter((d) => d.fileName.toLowerCase().includes(q)) : documents;
-  }, [documents, search]);
+  // Whatever the accents, and however they are kept: a Mac's file names hold each apart from its letter.
+  const filtered = useMemo(() => documents.filter((d) => foldIncludes(d.fileName, search)), [documents, search]);
 
   // Both cards take dropped files, so a drop that just misses the strip still lands. Only a drag of
   // files is taken - text dragged onto the search box goes in as usual.
@@ -201,8 +215,8 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
       />
 
       {/* Add documents, with no title bar (Browse says it): Browse, the drop strip (a click on it opens
-          the picker too) and the files waiting for their type. */}
-      <section aria-label="Add documents" className={CARD} {...dropProps}>
+          the picker too) and the files waiting for their type. Nothing of it belongs on paper. */}
+      <section aria-label="Add documents" className={`${CARD} print:hidden`} {...dropProps}>
         <div className="p-4">
           <input
             ref={fileInputRef}
@@ -349,14 +363,15 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
       {/* Documents: how many, the search, and one table for all the groups, so their columns line up;
           each group is a band over its files, and a group with none is just its band. */}
       <section aria-labelledby="mj-docs-title" className={CARD} {...dropProps}>
-        <div className={CARD_BAR}>
+        {/* The buttons and the search go under the title, and under each other, where they do not fit beside it. */}
+        <div className={`${CARD_BAR} flex-wrap`}>
           <span aria-hidden className={`${CARD_ICON} shrink-0`}>
             <FileTextOutlined />
           </span>
-          <h3 id="mj-docs-title" className={`${CARD_TITLE} min-w-0`}>
+          <h3 id="mj-docs-title" className={`${CARD_TITLE} shrink-0`}>
             Documents
           </h3>
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2 print:hidden">
             {/* Named by the master job's mode: House AWBs by air, CMRs by road (the server picks them the same way). */}
             <ShipmentDocsDownloadButton {...houseDocs} load={() => api.shipments.masterJobHouseBols(masterJob.id)} />
             <ShipmentDocsDownloadButton
@@ -365,7 +380,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
               words={COMMERCIAL_PAPERWORK_WORDS}
               load={() => api.shipments.masterJobCommercialPaperwork(masterJob.id)}
             />
-            <CountChip count={docPlural(documents.length)} />
+            {listRead && <CountChip count={docPlural(documents.length)} />}
             <label className={`${INPUT} flex items-center gap-2 w-[200px] sm:w-[240px] focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100`}>
               <SearchOutlined aria-hidden className="text-slate-400" />
               <input
@@ -379,7 +394,16 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
           </div>
         </div>
         <div className="p-4">
-          {isError ? (
+          {isRefetchError && (
+            // The list as last read stays, but a file just added may not be in it: it is not added twice for that.
+            <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 text-[13px] text-amber-700 print:hidden">
+              The list could not be read again, so the newest files may be missing from it.
+              <button type="button" onClick={() => refetch()} disabled={isFetching} className={BTN}>
+                Retry
+              </button>
+            </div>
+          )}
+          {isLoadingError ? (
             // A list that failed to load is not an empty one.
             <div role="alert" className="flex items-center gap-3 text-[13px] text-red-600">
               Could not load the documents.
@@ -388,13 +412,15 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
               </button>
             </div>
           ) : (
-            <div className="relative overflow-x-auto">
-              <table className="w-full table-fixed border-separate border-spacing-0 min-w-[620px]">
+            // On paper nothing can be scrolled to: the table fits the page, its long texts going on to the next line.
+            <div className="relative overflow-x-auto print:overflow-visible">
+              <table className="w-full table-fixed border-separate border-spacing-0 min-w-[760px] print:min-w-0">
                 <thead>
                   <tr>
-                    <th scope="col" className={`${TH} w-[40%]`}>File</th>
-                    <th scope="col" className={TH}>Document type</th>
-                    <th scope="col" className={`${TH} w-[180px]`}>Uploaded by</th>
+                    {/* The file takes what the others leave (228px at least), as on a shipment: the type stays readable at any width. */}
+                    <th scope="col" className={TH}>File</th>
+                    <th scope="col" className={`${TH} w-[196px] print:w-[130px]`}>Document type</th>
+                    <th scope="col" className={`${TH} w-[180px] print:w-[120px]`}>Uploaded by</th>
                     <th scope="col" className={`${TH} w-[92px]`}>Date</th>
                     <th scope="col" className={`${TH} w-[64px]`}>
                       <span className="sr-only">Actions</span>
@@ -422,7 +448,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
                         >
                           <span className="inline-flex items-center gap-2">
                             {group.title}
-                            <CountChip count={all.length} />
+                            {listRead && <CountChip count={all.length} />}
                           </span>
                         </th>
                       </tr>
@@ -439,7 +465,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
                                     rel="noreferrer"
                                     onClick={filePreview.previewOnClick(previewSource(file))}
                                     title={file.fileName}
-                                    className={`block truncate text-[13px] font-medium rounded-sm ${LINK} ${FOCUS}`}
+                                    className={`block truncate ${ON_PAPER} text-[13px] font-medium rounded-sm ${LINK} ${FOCUS}`}
                                   >
                                     {file.fileName}
                                   </a>
@@ -449,12 +475,12 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
                             <td className={TD}>
                               {/* The type is chosen before a file is added and is fixed from then on; a wrong one
                                   is put right by deleting the file and adding it again. */}
-                              <span className="block truncate whitespace-nowrap text-[13px] text-slate-700" title={documentTypeLabel(file.documentType)}>
+                              <span className={`block truncate ${ON_PAPER} text-[13px] text-slate-700`} title={documentTypeLabel(file.documentType)}>
                                 {documentTypeLabel(file.documentType)}
                               </span>
                             </td>
                             <td className={TD}>
-                              <span className="block truncate text-[13px] text-slate-700" title={file.uploadedByName || "Unknown"}>
+                              <span className={`block truncate ${ON_PAPER} text-[13px] text-slate-700`} title={file.uploadedByName || "Unknown"}>
                                 {file.uploadedByName || "Unknown"}
                               </span>
                             </td>
@@ -462,7 +488,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
                               <span className="block whitespace-nowrap text-[13px] text-slate-700 tabular-nums">{formatDate(file.createdAt)}</span>
                             </td>
                             <td className={TD}>
-                              <div className="flex items-center justify-end gap-0.5">
+                              <div className="flex items-center justify-end gap-0.5 print:hidden">
                                 <PreviewButton fileName={file.fileName} onClick={() => void filePreview.open(previewSource(file))} />
                                 {/* Download and Delete behind "⋯", as on a shipment's documents. Download stays on
                                     the page, and a link that no longer works says so. */}

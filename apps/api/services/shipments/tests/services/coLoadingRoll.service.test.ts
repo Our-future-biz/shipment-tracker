@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf: vi.fn(), linksForDeparture: vi.fn(), sailingsOf: vi.fn(), shipmentsToLink: vi.fn() }));
+const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf: vi.fn(), linksForDeparture: vi.fn(), sailingsOf: vi.fn(), shipmentsToLink: vi.fn(), leftBehindAmong: vi.fn() }));
 const sailings = vi.hoisted(() => ({ moveShipment: vi.fn(), moveShipments: vi.fn(), setStage: vi.fn(), unlinkShipment: vi.fn(), unlinkShipments: vi.fn(), setLoadStates: vi.fn(), linkShipments: vi.fn() }));
 const shipments = vi.hoisted(() => ({ update: vi.fn() }));
-const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn() }));
+const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn(), giveBoxFacts: vi.fn() }));
 const stored = vi.hoisted(() => ({ shipment: vi.fn(), houses: vi.fn(), masterJob: vi.fn(), masterJobContainers: vi.fn(), containers: vi.fn() }));
 const chat = vi.hoisted(() => ({ post: vi.fn(), users: vi.fn(), email: vi.fn() }));
 const serviceOf = vi.hoisted(() => ({ get: vi.fn() }));
@@ -18,6 +18,8 @@ vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: {
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: stored.masterJob } }));
 vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: { listByMasterJobId: stored.masterJobContainers } }));
 vi.mock("../../repositories/container.repository", () => ({ containerRepository: { listByShipmentId: stored.containers } }));
+vi.mock("../../repositories/cargoItem.repository", () => ({ cargoItemRepository: { listByShipmentId: async () => [] } }));
+vi.mock("../../repositories/cargoDimension.repository", () => ({ cargoDimensionRepository: { listByShipmentId: async () => [] } }));
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: chat.users, userEmailOf: chat.email }));
 vi.mock("../../services/coLoadingSailing.service", () => ({ coLoadingSailingService: sailings }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: serviceOf }));
@@ -76,6 +78,9 @@ beforeEach(() => {
   // A refusal one test sets must not stay for the next.
   vi.resetAllMocks();
   hub.facts.mockResolvedValue(new Map());
+  // None was left behind of its Master Job, unless a test says so.
+  repo.leftBehindAmong.mockResolvedValue([]);
+  masterJobs.giveBoxFacts.mockResolvedValue(null);
   repo.get.mockImplementation(async (id: string) =>
     id === FROM ? sailing(FROM, "WEEK 51", { masterJobId: MCZ, departureDate: "2026-12-01", cutoffDate: "2026-11-28" }) : id === TO ? sailing(TO, "WEEK 52", { departureDate: "2026-12-08", cutoffDate: "2026-12-05" }) : null,
   );
@@ -329,6 +334,45 @@ describe("Remove from sailing and the Short-shipped mark, off the Master Job (S1
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
     await service.mark(FROM, [A], "loaded", true, USER);
     expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
+  });
+});
+
+describe("a Short-shipped mark taken back while the shipment stays on the Master Job (F-1)", () => {
+  const [a, b] = [{ id: A, jobNumber: "CZLCL00000001" }, { id: B, jobNumber: "CZLCL00000002" }];
+
+  it("gives it the Master Job's vessel, voyage, ATD and ATA at once, once the mark is saved", async () => {
+    repo.leftBehindAmong.mockResolvedValueOnce([a]).mockResolvedValue([]);
+    sailings.setLoadStates.mockImplementation(async () => {
+      expect(masterJobs.giveBoxFacts).not.toHaveBeenCalled();
+      return { marked: 2 };
+    });
+    expect(await service.mark(FROM, [A, B], "booked", false, USER)).toEqual({ marked: 2, leftMasterJob: 0, notes: [] });
+    // Only the one that was left behind; a mark on another writes nothing on it.
+    expect(masterJobs.giveBoxFacts.mock.calls).toEqual([[A, COMPANY, { userID: "u-user", role: "user" }]]);
+  });
+
+  it("does so for one linked again to the sailing it was left behind of", async () => {
+    repo.leftBehindAmong.mockResolvedValueOnce([a]).mockResolvedValue([]);
+    sailings.linkShipments.mockResolvedValue({ linked: 1 });
+    await service.link(FROM, [A], USER);
+    expect(masterJobs.giveBoxFacts).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the mark and says so when the values can't be written, and leaves one still left behind alone", async () => {
+    repo.leftBehindAmong.mockResolvedValueOnce([a, b]).mockResolvedValue([b]);
+    sailings.setLoadStates.mockResolvedValue({ marked: 2 });
+    masterJobs.giveBoxFacts.mockResolvedValue("it is already invoiced, and its ATA / ATD can't change: credit the invoice first");
+    expect(await service.mark(FROM, [A, B], "booked", false, USER)).toMatchObject({
+      marked: 2,
+      notes: ["CZLCL00000001: the vessel, voyage, ATD and ATA of the Master Job were not written - it is already invoiced, and its ATA / ATD can't change: credit the invoice first."],
+    });
+    expect(masterJobs.giveBoxFacts).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not asked about when a shipment is marked Short-shipped", async () => {
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    await service.mark(FROM, [A], "short_shipped", false, USER);
+    expect(repo.leftBehindAmong).not.toHaveBeenCalled();
   });
 });
 
@@ -907,6 +951,14 @@ describe("a house that did not sail gives back what the box gave it, its departu
 });
 
 describe("a take-off's write keeps the house's cargo lines (Review R1-M3)", () => {
+  it("names a container the Master Job took back itself when the shipment left it (owner's decision 21)", async () => {
+    let reads = 0;
+    stored.containers.mockImplementation(async (id: string) => (id === A && reads++ === 0 ? [line("c1", "MSKU1234567")] : []));
+    sailings.unlinkShipment.mockResolvedValue(undefined);
+    const answer = await service.remove(FROM, [A], "customer's request", true, MANAGER, true);
+    expect(answer.notes).toEqual([expect.stringContaining("taken off it as the box's - container MSKU1234567, ")]);
+  });
+
   it("asks the shipment's update to keep the cargo of a container it takes off, and only when it sends containers", async () => {
     sailings.unlinkShipment.mockResolvedValue(undefined);
     await service.remove(FROM, [A], "Cargo not ready", true, USER, true);

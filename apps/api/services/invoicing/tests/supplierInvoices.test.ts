@@ -555,7 +555,7 @@ describe("paymentProblem", () => {
   });
 
   it("pays it once", () => {
-    expect(paymentProblem({ ...base, paidOn: "2026-11-10" })).toBe("This invoice is marked paid already (2026-11-10)");
+    expect(paymentProblem({ ...base, paidOn: "2026-11-10" })).toBe("This invoice is marked paid already (10.11.2026)");
   });
 
   it("holds it while a claim is open (D15)", () => {
@@ -564,7 +564,7 @@ describe("paymentProblem", () => {
 
   it("refuses a day after today or before it was booked", () => {
     expect(paymentProblem({ ...base, day: "2026-11-18" })).toMatch(/after today/);
-    expect(paymentProblem({ ...base, day: "2026-11-02" })).toBe("The day it was paid cannot be before it was booked (2026-11-03)");
+    expect(paymentProblem({ ...base, day: "2026-11-02" })).toBe("The day it was paid cannot be before it was booked (03.11.2026)");
   });
 
   it("does not pay an invoice with no amount (User Council A1)", () => {

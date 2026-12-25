@@ -1,4 +1,5 @@
 import { splitCents } from "./costSplit";
+import { round2 } from "./invoiceCalc";
 import type { InvoiceCostRecord, NewInvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import type { MasterJobSplitMethod } from "../schemas/masterJobCost.schema";
 
@@ -23,22 +24,26 @@ export function splitRowColumns({ lineSort, ...row }: SplitRowValues) {
   return { ...row, sortOrder: SPLIT_SORT_BASE + lineSort };
 }
 
+// What a billed shipment's share is judged on: its place among the lines (moved by a line copied above it) changes no cost.
+const BILLED_FIELDS = SPLIT_FIELDS.filter((f) => f !== "sortOrder");
+
 /** Whether a row in a shipment's Costs Breakdown already says what its share would write. */
-export function splitRowUnchanged(written: Pick<InvoiceCostRecord, (typeof SPLIT_FIELDS)[number]>, row: SplitRowValues): boolean {
+export function splitRowUnchanged(written: Pick<InvoiceCostRecord, (typeof SPLIT_FIELDS)[number]>, row: SplitRowValues, fields: readonly (typeof SPLIT_FIELDS)[number][] = SPLIT_FIELDS): boolean {
   const values = splitRowColumns(row);
-  return SPLIT_FIELDS.every((f) => (written[f] ?? null) === (values[f] ?? null));
+  return fields.every((f) => (written[f] ?? null) === (values[f] ?? null));
 }
 
 /** Whether the shipments carry exactly these shares: one row each, saying the same, and no others. */
 export function splitRowsInSync(
   written: (Pick<InvoiceCostRecord, "shipmentId" | "sourceMasterJobRef" | (typeof SPLIT_FIELDS)[number]>)[],
   rows: SplitRowValues[],
+  fields: readonly (typeof SPLIT_FIELDS)[number][] = SPLIT_FIELDS,
 ): boolean {
   if (written.length !== rows.length) return false;
   const byKey = new Map(written.map((r) => [`${r.shipmentId} ${r.sourceMasterJobRef}`, r]));
   return rows.every((row) => {
     const current = byKey.get(`${row.shipmentId} ${row.sourceMasterJobRef}`);
-    return !!current && splitRowUnchanged(current, row);
+    return !!current && splitRowUnchanged(current, row, fields);
   });
 }
 
@@ -179,7 +184,7 @@ export function billedOutOfSync(
   return [...billed].sort().filter((shipmentId) => {
     const of = <T extends { shipmentId: string }>(list: readonly T[]) => list.filter((r) => r.shipmentId === shipmentId);
     const plan = planSoldAtCost(of(selling.current), of(selling.wanted), selling.invoiced, selling.noRowFor);
-    return !splitRowsInSync(of(written), of(rows)) || !soldAtCostInSync(plan) || plan.onInvoices > 0;
+    return !splitRowsInSync(of(written), of(rows), BILLED_FIELDS) || !soldAtCostInSync(plan) || plan.onInvoices > 0;
   });
 }
 
@@ -188,6 +193,8 @@ export interface SplitHouse {
   shipmentId: string;
   jobNumber: string;
   freightTon: number;
+  /** Cancelled Shipment: shown, but it gets no part of a line. */
+  cancelled?: boolean;
 }
 
 export interface SplitLineInput {
@@ -226,13 +233,22 @@ export interface SplitShare {
 export const masterJobRef = (masterJobId: string, lineId: string) => `master:${masterJobId}:${lineId}`;
 export const masterJobRefPrefix = (masterJobId: string) => `master:${masterJobId}:`;
 
-/** A line's total: its amount times its quantity (no quantity counts as 1), in cents; null when it has no amount. */
+/** The most a line may come to, in cents: a share is stored with 12 digits before the point, and one shipment may carry it all. */
+export const MAX_LINE_CENTS = 99_999_999_999_999;
+
+/** Whether a side of the line comes to more than can be shared out. */
+export const lineTooHigh = (amount: string | null, qty: string | null): boolean => Math.abs(lineTotalCents(amount, qty) ?? 0) > MAX_LINE_CENTS;
+
+/**
+ * A line's total: its amount times its quantity (no quantity counts as 1), in cents, half a cent away from zero as the
+ * screen rounds it (round2); null when it has no amount.
+ */
 export function lineTotalCents(amount: string | null, qty: string | null): number | null {
   if (amount == null || amount.trim() === "") return null;
   const a = Number(amount);
   if (!Number.isFinite(a)) return null;
   const q = qty == null || qty.trim() === "" ? 1 : Number(qty);
-  return Math.round(a * (Number.isFinite(q) ? q : 1) * 100);
+  return Math.round(round2(a * (Number.isFinite(q) ? q : 1)) * 100);
 }
 
 /** What a carried share counts as: its real cost, and its estimate while it has none (lib/jobCostTotals countedCost). */
@@ -285,10 +301,10 @@ export function splitWeights(method: MasterJobSplitMethod, houses: SplitHouse[])
   return houses.map((h) => (method === "shipment" ? 1 : Math.max(0, Number.isFinite(h.freightTon) ? h.freightTon : 0)));
 }
 
-/** The shipments a line is shared out over: the master job's, without those taken out of its split. */
+/** The shipments a line is shared out over: the master job's, without the cancelled ones and those taken out of its split. */
 export function housesInSplit(line: Pick<SplitLineInput, "excludedShipmentIds">, houses: SplitHouse[]): SplitHouse[] {
   const out = new Set(line.excludedShipmentIds ?? []);
-  return houses.filter((h) => !out.has(h.shipmentId));
+  return houses.filter((h) => !h.cancelled && !out.has(h.shipmentId));
 }
 
 /** How the billed shipments stand in the split. */
@@ -325,14 +341,16 @@ const NONE_BILLED: SplitStanding = { carried: [], billed: new Set() };
  * (a line added after the billing) gets nothing, and the others carry it all. What nobody is left to carry, and what
  * the billed ones carry above the line's cost, is told (onNobody, over), not lost.
  *
- * A shipment taken out of the line's split, or that weighs nothing (W/M 0 under a W/M split), gets no part; with
+ * A cancelled shipment, one taken out of the line's split, or that weighs nothing (W/M 0 under a W/M split), gets no part; with
  * nothing to split by - a line not in the split, no shipments, or none with a W/M - nobody does.
  */
 export function shareLine(line: SplitLineInput & { estCurrency?: string; realCurrency?: string }, houses: SplitHouse[], standing: SplitStanding = NONE_BILLED): LineSplit {
   const estTotal = lineTotalCents(line.estAmount, line.estQty);
   const realTotal = lineTotalCents(line.realAmount, line.realQty);
   const currency = (realTotal != null ? line.realCurrency : line.estCurrency) ?? "CZK";
-  if (line.inSplit === false) return { shares: [], onNobody: 0, over: 0, currency };
+  // A line saved before its total had a limit (MAX_LINE_CENTS) is not shared out: processing the split names it.
+  const tooHigh = lineTooHigh(line.estAmount, line.estQty) || lineTooHigh(line.realAmount, line.realQty);
+  if (line.inSplit === false || tooHigh) return { shares: [], onNobody: 0, over: 0, currency };
   const inSplit = housesInSplit(line, houses);
   const weights = splitWeights(line.splitMethod, inSplit);
 

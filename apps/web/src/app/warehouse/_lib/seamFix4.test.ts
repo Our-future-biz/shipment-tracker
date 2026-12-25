@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { closeIssuesOf, liveSailingFacts, overFill, planTotals } from "./containerPlan";
-import { sealField } from "../_components/container/containerForm";
+import { containerChanges, sealEntry, sealField } from "../_components/container/containerForm";
 import { dangerousOffNeedsReason } from "../gate-log/_components/job/DangerousField";
 import { keepWords } from "../gate-log/_components/job/HandoverKeep";
 import { vgmSentWords } from "@/app/co-loading/_lib/masterJobVgm";
@@ -32,15 +32,16 @@ describe("a box past its planned fill (S5-08)", () => {
 });
 
 describe("a box made from a Master Job shows the vessel and booking as they are now (S5-10)", () => {
-  const box = { vessel: "MSC ANNA", voyage: "123E", bookingNumber: "BKG-77" };
+  // (These tests pinned vessel and booking only: the Master B/L follows the Master Job too, MJ30 fault 174.)
+  const box = { vessel: "MSC ANNA", voyage: "123E", bookingNumber: "BKG-77", mblNumber: "MEDU1" };
   it("shows its own for a box made by hand, and while the Master Job cannot be read", () => {
-    expect(liveSailingFacts(box)).toEqual({ ...box, changed: { vessel: false, booking: false } });
+    expect(liveSailingFacts(box)).toEqual({ ...box, changed: { vessel: false, booking: false, mbl: false } });
     expect(liveSailingFacts({ ...box, fromMasterJob: { now: null } })).toMatchObject({ voyage: "123E", changed: { vessel: false } });
   });
 
   it("shows the Master Job's, and marks what the box was made with when it is another", () => {
-    expect(liveSailingFacts({ ...box, fromMasterJob: { now: { vessel: "MSC ANNA", voyage: "124E", bookingNumber: "BKG-77" } } })).toEqual({ vessel: "MSC ANNA", voyage: "124E", bookingNumber: "BKG-77", changed: { vessel: true, booking: false } });
-    expect(liveSailingFacts({ ...box, fromMasterJob: { now: { vessel: "msc anna ", voyage: "123E", bookingNumber: "BKG-90" } } }).changed).toEqual({ vessel: false, booking: true });
+    expect(liveSailingFacts({ ...box, fromMasterJob: { now: { vessel: "MSC ANNA", voyage: "124E", bookingNumber: "BKG-77", masterBolNumber: "MEDU2" } } })).toEqual({ vessel: "MSC ANNA", voyage: "124E", bookingNumber: "BKG-77", mblNumber: "MEDU2", changed: { vessel: true, booking: false, mbl: true } });
+    expect(liveSailingFacts({ ...box, fromMasterJob: { now: { vessel: "msc anna ", voyage: "123E", bookingNumber: "BKG-90" } } }).changed).toEqual({ vessel: false, booking: true, mbl: false });
   });
 });
 
@@ -50,6 +51,8 @@ describe("what holds the close of an export box (S5-05)", () => {
     const planned = "WCZ3: planned here, but booked on WEEK 52 — the box sails with WEEK 51";
     expect(closeIssuesOf({ gateOutIssues: ["The VGM is not sent", stuffed], sailingIssues: [stuffed, planned] })).toEqual([stuffed]);
     expect(closeIssuesOf({ gateOutIssues: ["The VGM is not sent"] })).toEqual([]);
+    // As the server names them, a shipment on the line that is not stuffed included (MJ30-2633).
+    expect(closeIssuesOf({ gateOutIssues: [], sailingIssues: [planned], closeIssues: ["The line of master job MCZ1 also has WCZ2, not stuffed here"] })).toEqual(["The line of master job MCZ1 also has WCZ2, not stuffed here"]);
   });
 });
 
@@ -64,6 +67,49 @@ describe("the seal field of a container (S5-03)", () => {
     expect(sealField({ ...box, gateInAt: "2026-11-26T08:00:00Z" }).locked).toBe(true);
     expect(sealField({ ...box, customs: { ...box.customs, unload: { at: "x", by: "Eva", how: "officer", label: "", note: "" } } }).locked).toBe(true);
     expect(sealField({ ...box, gateInAt: "2026-11-26T08:00:00Z", gateOutAt: "2026-11-27T08:00:00Z" }).locked).toBe(false);
+  });
+
+  it("asks the reason on an export box from its close until it has gone out (MJ30-2625)", () => {
+    const closed = { ...box, direction: "Loading", gateInAt: "x", closedAt: "2026-12-24T08:00:00Z" };
+    expect(sealField(closed).locked).toBe(true);
+    expect(sealField({ ...closed, closedAt: null }).locked).toBe(false);
+    expect(sealField({ ...closed, gateOutAt: "2026-12-24T09:00:00Z" }).locked).toBe(false);
+  });
+
+  it("has no field for a seal the master job names, and an empty one while the seal must not be shown (MJ30-2571)", () => {
+    const papers = { ...box, seal: "SECRET1", strippingStartedAt: null };
+    expect(sealEntry(undefined)).toBe("shown");
+    expect(sealEntry(papers)).toBe("hidden");
+    expect(sealEntry({ ...papers, seal: "" })).toBe("shown");
+    expect(sealEntry({ ...papers, fromMasterJob: { line: { sealNumber: "MJ1" } } })).toBe("masterJob");
+    expect(sealEntry({ ...papers, fromMasterJob: { line: { sealNumber: "" } } })).toBe("hidden");
+    expect(sealEntry({ ...papers, strippingStartedAt: "x" })).toBe("shown");
+    // The customs step is over: nothing reads the master job's seal any more.
+    expect(sealEntry({ ...papers, strippingStartedAt: "x", fromMasterJob: { line: { sealNumber: "MJ1" } } })).toBe("shown");
+    expect(sealEntry({ ...papers, gateOutAt: "x", fromMasterJob: { line: { sealNumber: "MJ1" } } })).toBe("shown");
+    expect(sealEntry({ ...papers, direction: "Loading" })).toBe("shown");
+  });
+});
+
+describe("what a save of the container's form sends", () => {
+  const opened = { number: "TEMU8200335", seal: "ZAV-2", note: "", pieces: null, weightKg: 100 };
+  const form = { number: "TEMU8200335", seal: "ZAV-2", sealChangeReason: "", note: "", pieces: null, weightKg: 100 };
+
+  it("leaves out what was not changed, the seal above all", () => {
+    expect(containerChanges(opened, false, form)).toEqual({});
+    expect(containerChanges(opened, false, { ...form, note: "call the driver", sealChangeReason: "nothing" })).toEqual({ note: "call the driver" });
+    expect(containerChanges(opened, false, { ...form, weightKg: null })).toEqual({ weightKg: null });
+  });
+
+  it("sends a changed seal with the one the form was opened with, and its reason", () => {
+    expect(containerChanges(opened, false, { ...form, seal: "NOVA-3" })).toEqual({ seal: "NOVA-3", expectedSeal: "ZAV-2" });
+    expect(containerChanges(opened, false, { ...form, seal: "NOVA-3", sealChangeReason: "typed wrong" })).toEqual({ seal: "NOVA-3", expectedSeal: "ZAV-2", sealChangeReason: "typed wrong" });
+    expect(containerChanges(opened, false, { ...form, seal: "" })).toEqual({ seal: "", expectedSeal: "ZAV-2" });
+  });
+
+  it("takes a seal not shown and left empty as no change", () => {
+    expect(containerChanges(opened, true, { ...form, seal: "" })).toEqual({});
+    expect(containerChanges(opened, true, { ...form, seal: "PAP-9" })).toEqual({ seal: "PAP-9", expectedSeal: "ZAV-2" });
   });
 });
 

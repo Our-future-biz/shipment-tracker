@@ -1,0 +1,92 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Button } from "antd";
+import { AppModal } from "@/components/AppModal";
+import type { useSailingMasterJob } from "@/hooks/useCoLoadingServices";
+import { apiErrorMessage } from "@/lib/api";
+import { useMessages } from "@/lib/toast";
+import { HINT, TD, TH } from "@/styles/ui";
+import { factShown } from "../_lib/shipmentFacts";
+
+/**
+ * "Change the Master Job too?": asked after the sailing was edited, and from its Master Job card while the two differ. Shows
+ * what the Master Job holds and what the sailing gives; nothing is written until it is confirmed. The Master Job writes it
+ * onto its shipments, by its own rules.
+ */
+export function SailingMasterJobFactsModal({ open, onClose, sailingName, sailingMasterJob }: { open: boolean; onClose: () => void; sailingName: string; sailingMasterJob: ReturnType<typeof useSailingMasterJob> }) {
+  const { data, copyFacts } = sailingMasterJob;
+  const message = useMessages();
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setError(null), [open]);
+  const masterJob = data?.masterJob;
+  const changes = masterJob?.changes ?? [];
+
+  const handleCopy = async () => {
+    if (!masterJob) return;
+    try {
+      await copyFacts.mutateAsync(changes);
+      message.success(`${masterJob.mczNumber} and its shipments changed to sailing ${sailingName}`);
+      onClose();
+    } catch (err) {
+      // In the server's words; the hook reads the differences again.
+      setError(apiErrorMessage(err));
+    }
+  };
+
+  return (
+    <AppModal
+      open={open && !!masterJob}
+      onClose={onClose}
+      closable={!copyFacts.isPending}
+      title={`Change ${masterJob?.mczNumber ?? "the Master Job"} and its shipments too?`}
+      subtitle={`The sailing ${sailingName} differs from its Master Job.`}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose} disabled={copyFacts.isPending}>
+            Leave them as they are
+          </Button>
+          <Button type="primary" loading={copyFacts.isPending} disabled={changes.length === 0} onClick={() => void handleCopy()}>
+            Change them
+          </Button>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        {changes.length === 0 ? (
+          <p className="m-0 text-[13px] text-slate-700" role="status">
+            The Master Job has what this sailing gives.
+          </p>
+        ) : (
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className={TH}>Field</th>
+                <th className={TH}>Now on the Master Job</th>
+                <th className={TH}>Becomes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {changes.map((c) => (
+                <tr key={c.field}>
+                  <td className={TD}>{c.label}</td>
+                  <td className={`${TD} ${c.old ? "font-medium !text-amber-700" : "!text-slate-400"}`}>{factShown(c.field, c.old)}</td>
+                  <td className={`${TD} font-medium`}>{factShown(c.field, c.next)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p className={`${HINT} m-0`}>
+          The Master Job writes these onto all its shipments. The ports and the HUB are never changed from here.
+          {changes.some((c) => c.field === "estimatedDeparture") && " Its ETA stays as it is: correct it on the Master Job once the carrier gives a new one."}
+        </p>
+        {error && (
+          <p className="m-0 text-[13px] text-red-600" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </AppModal>
+  );
+}

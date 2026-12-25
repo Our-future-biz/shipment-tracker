@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   addBlocked,
+  candidateCancelled,
+  countedHouses,
+  tickNewMatches,
   DRY_BOX_CAPACITY,
   dryBoxCapacityText,
   fillTip,
@@ -193,8 +196,40 @@ describe("positions that belong in the box by their papers", () => {
   it("match first by the container's Master Job line (Owl Council 2, L7)", () => {
     const fromMj = { ...box, fromMasterJob: { line: { shipmentIds: ["s1"] } } };
     expect(houseMatch(fromMj, { shipmentId: "s1" })).toBe("masterJob");
-    expect(houseMatch(fromMj, { shipmentId: "s2", containerNumber: "MSKU1234565" })).toBe("container");
     expect(houseMatch({ ...box, fromMasterJob: { line: null } }, { shipmentId: "s1" })).toBeNull();
+  });
+
+  // (The test above pinned such a shipment as "container", ticked: changed for MJ30-2577 - it was taken off the master job.)
+  it("marks a shipment with the container's number that is not on the master job, and does not tick it", () => {
+    const off = { id: "p2", shipmentId: "s2", containerNumber: "MSKU1234565" };
+    const read = { ...box, fromMasterJob: { line: { shipmentIds: ["s1"] }, now: {} } };
+    expect(houseMatch(read, off)).toBe("offMasterJob");
+    // The master job was read and no longer lists the container at all.
+    expect(houseMatch({ ...box, fromMasterJob: { line: null, now: {} } }, off)).toBe("offMasterJob");
+    // It could not be read: the number counts, as for a box made by hand and a record with no shipment.
+    expect(houseMatch({ ...box, fromMasterJob: { line: null, now: null } }, off)).toBe("container");
+    expect(houseMatch(read, { containerNumber: "MSKU1234565" })).toBe("container");
+    expect(matchedFirst(read, [off, { id: "p1", shipmentId: "s1" }])).toMatchObject({ rows: [{ id: "p2" }, { id: "p1" }], matching: ["p1"] });
+  });
+
+  it("never ticks a cancelled shipment, by its record or by the master job (MJ30-2579)", () => {
+    const read = { ...box, fromMasterJob: { line: { shipmentIds: ["s1", "s2", "s3"] }, now: {}, cancelledShipmentIds: ["s2"] } };
+    const rows = [{ id: "p1", shipmentId: "s1", releaseGates: [{ g: "Job not cancelled" }] }, { id: "p2", shipmentId: "s2" }, { id: "p3", shipmentId: "s3", releaseGates: [{ g: "Customs" }] }];
+    expect(rows.map((m) => candidateCancelled(read, m))).toEqual([true, true, false]);
+    expect(matchedFirst(read, rows).matching).toEqual(["p3"]);
+  });
+
+  it("ticks one that matches later, and leaves an unticked one unticked", () => {
+    const first = tickNewMatches([], [], ["a", "b"]);
+    expect(first).toEqual({ picked: ["a", "b"], seen: ["a", "b"] });
+    // "b" was unticked by the person, then "c" was received.
+    expect(tickNewMatches(["a"], first!.seen, ["a", "b", "c"])).toEqual({ picked: ["a", "c"], seen: ["a", "b", "c"] });
+    expect(tickNewMatches(["a"], ["a", "b", "c"], ["a", "b", "c"])).toBeNull();
+  });
+
+  it("counts a cancelled shipment's house only when its cargo is in the box or came out of it", () => {
+    const h = (id: string, over = {}) => ({ id, cancelled: true, stuffedAt: null, tallyOutcome: "", tallyPieces: null, ...over });
+    expect(countedHouses([h("live", { cancelled: false }), h("planned"), h("stuffed", { stuffedAt: T }), h("came", { tallyOutcome: "received" }), h("no", { tallyOutcome: "not_arrived" })]).map((x) => x.id)).toEqual(["live", "stuffed", "came"]);
   });
 
   it("match by the container number however it is typed, else by the Master B/L", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Alert, Checkbox, Segmented, Select, Spin, Tooltip } from "antd";
 import { useMessages } from "@/lib/toast";
@@ -14,16 +14,20 @@ import { useLatestRates } from "@/lib/fx";
 import { eurTotal, type EurTotal } from "../_lib/eurTotal";
 import { masterJobModeOf } from "../_lib/masterJobWords";
 import { splitStatus, unevenSplit } from "../_lib/splitWords";
+import { lineTotal, noteOwnSave, sendOverLost, wasOf, withOwnSaves, type OwnSaves } from "../_lib/costLine";
+import { CostInput } from "./CostInput";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { ProfitVsEstimate } from "@/components/ProfitVsEstimate";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
 import { CurrencyPicker } from "@/components/CurrencyPicker";
 import { CATEGORY_SELECT, FIELD, WARNING_BANNER, WARNING_ICON, WARNING_TEXT, notAnAmount, onlyNumbers } from "@/components/costFields";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { BTN_PRIMARY, BTN_SM, CARD, EMPTY_STATE, HINT, ICON_BTN_DANGER, ICON_BTN_GHOST, LABEL_TEXT, LINK, REF, TD_TOTAL, TH } from "@/styles/ui";
-import { LOCKED_CONTROL, LOCKED_INPUT, OPEN_ROW_ATTR, lockOnEnter, useOpenRow } from "../_lib/rowLock";
+import { BTN, BTN_PRIMARY, BTN_SM, CARD, EMPTY_STATE, HINT, ICON_BTN_DANGER, ICON_BTN_GHOST, LABEL_TEXT, LINK, REF, TD_TOTAL, TH } from "@/styles/ui";
+import { LOCKED_CONTROL, LOCKED_INPUT, OPEN_ROW_ATTR, lockOnEnter, openOnKey, useOpenRow } from "../_lib/rowLock";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useColumnWidths } from "@/hooks/useColumnWidths";
+import { MASTER_JOB_COSTS_WRITE_KEY } from "@/hooks/useMasterJobs";
 import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
 import { invalidateInvoicingDerived } from "@/hooks/useInvoiceQueue";
 import { formatDate } from "@/lib/date";
@@ -32,7 +36,9 @@ import { ResizableTh } from "@/components/ResizableTh";
 
 type View = interfaces.MasterJobCostsView;
 type Line = interfaces.MasterJobCostItem;
-type Patch = controllers.UpdateMasterJobCostRequest;
+type Patch = Omit<controllers.UpdateMasterJobCostRequest, "was">;
+/** A line as the screen showed it, and when that was loaded: what a save of it is judged on. */
+type Shown = { line: Line; at: number };
 
 // Under "master-jobs": linking or unlinking a shipment (which refreshes those) shows the new split too.
 const costsKey = (masterJobId: string) => ["master-jobs", masterJobId, "costs"] as const;
@@ -41,6 +47,17 @@ const costsKey = (masterJobId: string) => ["master-jobs", masterJobId, "costs"] 
    a thick line between the estimate and the real cost, and a grey totals row. */
 // overflow-hidden: a column dragged narrow (ResizableTh) clips its field instead of running into the next one.
 const CELL = "px-[6px] py-[6px] border-b border-slate-100 align-middle text-[13px] text-slate-700 overflow-hidden";
+/* Category stays in sight while the table is moved sideways, so the row is known: from 1024 px, as a narrower screen has no
+   room for it, and only up to STAYS_MAX wide, if the user dragged it wider. The scroll padding brings a field reached by
+   Tab out from under it. */
+const CATEGORY = "w-[208px] min-w-[208px] max-w-[208px]";
+const STAYS = "lg:!sticky lg:left-0 lg:z-[1] bg-white print:!static";
+const STAYS_MAX = 208;
+const ROOM_FOR_FOCUS = "scroll-pl-2 scroll-pr-6 lg:scroll-pl-[216px]";
+/* On paper every column fits the page's width: the page is printed lying, and where the browser keeps it standing the
+   table is smaller. A ticked box prints as ticked. */
+const LYING_PAGE = "@media print { @page { size: A4 landscape } }";
+const PRINTED = "print:[zoom:0.4] print:landscape:[zoom:0.6] [print-color-adjust:exact]";
 const HEAD = `${TH} !px-[6px] overflow-hidden text-ellipsis`;
 const SPLIT_LINE = "border-l-[3px] border-l-slate-900";
 const FOOT_LINE = "border-t-2 border-slate-200";
@@ -54,13 +71,6 @@ const SPLIT_OPTIONS = [
   { value: "wm", label: "W/M" },
   { value: "shipment", label: "Per shipment" },
 ];
-
-/** A line's total as the shipments are charged it: amount × quantity (none counts as 1). */
-function lineTotal(amount: string | null, qty: string | null): number | null {
-  if (amount == null || amount === "") return null;
-  const q = qty == null || qty === "" ? 1 : Number(qty);
-  return Number(amount) * (Number.isFinite(q) ? q : 1);
-}
 
 /**
  * What a line comes to in the split: its real cost once its amount is filled in, even when it comes to 0, and its
@@ -102,9 +112,12 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   const { user } = useAuth();
   const costSizing = useColumnWidths(user?.id, "master-job-costs");
   const splitSizing = useColumnWidths(user?.id, "master-job-split");
-  const { data, isLoading, isError, error } = useQuery({
+  const categoryStays = (costSizing.widthOf("category") ?? 0) > STAYS_MAX ? "" : STAYS;
+  const { data, dataUpdatedAt, isError, isFetching, error, refetch } = useQuery({
     queryKey: costsKey(masterJob.id),
     queryFn: () => api.invoicing.invoicingMasterJobCosts(masterJob.id),
+    // A read that failed is tried again by itself until the server answers.
+    refetchInterval: (query) => (query.state.status === "error" ? 15_000 : false),
   });
   // A filled buying cost is locked: a double-click opens its row, a click elsewhere locks it again. A
   // line not filled yet (just added) stays open. Each field still saves as before. An amount typed as 0 is filled in.
@@ -113,7 +126,9 @@ export function MasterJobCostsTab({ masterJob }: Props) {
 
   // With several saves on their way (fields left one after another) an answer can arrive after a
   // later one's: the view is then read again once the last is in, rather than taken from either.
-  const writeKey = ["master-job-costs-write", masterJob.id];
+  const writeKey = [...MASTER_JOB_COSTS_WRITE_KEY, masterJob.id];
+  // The writes go out one after another, so a save is judged on the one before it (withOwnSaves).
+  const scope = { id: `master-job-costs:${masterJob.id}` };
   const overlapped = useRef(false);
   const applied = (view: View) => {
     if (queryClient.isMutating({ mutationKey: writeKey }) > 1) {
@@ -124,6 +139,8 @@ export function MasterJobCostsTab({ masterJob }: Props) {
       overlapped.current = false;
       void queryClient.invalidateQueries({ queryKey: costsKey(masterJob.id) });
     } else {
+      // A read begun before this save would put the view from before it back.
+      void queryClient.cancelQueries({ queryKey: costsKey(masterJob.id) });
       queryClient.setQueryData(costsKey(masterJob.id), view);
     }
     void queryClient.invalidateQueries({ queryKey: ["invoicing"] });
@@ -140,38 +157,64 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   // A failed save leaves the view as the server has it now (an answer skipped above included).
   const failed = (what: string) => (err: unknown) => {
     message.error(`${what}: ${apiErrorMessage(err)}`);
+    // With another save still on its way the view is read after that one: read now, it could come back from before it.
+    if (queryClient.isMutating({ mutationKey: writeKey }) > 1) {
+      overlapped.current = true;
+      return;
+    }
     overlapped.current = false;
     void queryClient.invalidateQueries({ queryKey: costsKey(masterJob.id) });
   };
 
+  // This screen's own saves of each line, for the next one not to take them for a colleague's.
+  const ownSaves = useRef(new Map<string, OwnSaves>());
+  // And those whose answer was lost: the server may have them.
+  const lostSaves = useRef(new Map<string, OwnSaves>());
+  // The line just added: its Category takes the focus once it is on screen.
+  const newLine = useRef<string | null>(null);
   // A new line: Qty = 1 on both sides (the currencies are CZK until changed).
   const add = useMutation({
     mutationKey: writeKey,
+    scope,
     mutationFn: () => api.invoicing.invoicingMasterJobCostAdd(masterJob.id, { splitMethod: "wm", estQty: "1", realQty: "1" }),
-    onSuccess: applied,
+    onSuccess: (view: View) => {
+      newLine.current = view.lines.find((l) => !data?.lines.some((o) => o.id === l.id))?.id ?? null;
+      applied(view);
+    },
     onError: failed("Could not add the buying cost"),
   });
   const update = useMutation({
     mutationKey: writeKey,
-    mutationFn: ({ id, patch }: { id: string; patch: Patch }) => api.invoicing.invoicingMasterJobCostUpdate(masterJob.id, id, patch),
-    onSuccess: applied,
+    scope,
+    mutationFn: ({ shown: { line, at }, patch }: { shown: Shown; patch: Patch }) => {
+      const lost: OwnSaves = lostSaves.current.get(line.id) ?? new Map();
+      lostSaves.current.set(line.id, lost);
+      return sendOverLost(withOwnSaves(wasOf(line, patch), ownSaves.current.get(line.id), at), patch, lost, at, (was) =>
+        api.invoicing.invoicingMasterJobCostUpdate(masterJob.id, line.id, { ...patch, was }),
+      );
+    },
+    onSuccess: (view: View, { shown, patch }) => {
+      const own: OwnSaves = ownSaves.current.get(shown.line.id) ?? new Map();
+      noteOwnSave(own, patch, Date.now());
+      ownSaves.current.set(shown.line.id, own);
+      applied(view);
+    },
     onError: failed("Could not save the change"),
   });
   const remove = useMutation({
     mutationKey: writeKey,
+    scope,
     mutationFn: (id: string) => api.invoicing.invoicingMasterJobCostDelete(masterJob.id, id),
     onSuccess: applied,
     onError: failed("Could not delete the row"),
   });
-  // A copy goes in below its line, with what it costs and how it is split; not its invoice number or
-  // Received, which belong to one invoice. The lines below it move down one.
+  // A copy goes in below its line, with what it costs, how it is split and the shipments taken out of it; not its invoice
+  // number or Received, which belong to one invoice. One write, so it is there whole or not at all.
   const duplicate = useMutation({
     mutationKey: writeKey,
-    mutationFn: async ({ line, index, all }: { line: Line; index: number; all: Line[] }) => {
-      // The shipments taken out of the line stay out of the copy too. They are set once it is added,
-      // so it comes out of the split until then (the server checks a line in it against Trucking).
-      const excluded = line.excludedShipmentIds.length > 0;
-      const added = await api.invoicing.invoicingMasterJobCostAdd(masterJob.id, {
+    scope,
+    mutationFn: (line: Line) =>
+      api.invoicing.invoicingMasterJobCostAdd(masterJob.id, {
         category: line.category,
         description: line.description,
         vendor: line.vendor,
@@ -182,29 +225,17 @@ export function MasterJobCostsTab({ masterJob }: Props) {
         realAmount: line.realAmount ?? undefined,
         realCurrency: line.realCurrency,
         splitMethod: line.splitMethod,
-        inSplit: excluded ? false : line.inSplit,
-        sortOrder: index + 1,
-      });
-      const fresh = added.lines.filter((l) => !all.some((o) => o.id === l.id));
-      const copy = fresh.find((l) => l.sortOrder === index + 1) ?? fresh[0];
-      await Promise.all([
-        ...all.flatMap((l, i) => {
-          const sortOrder = i <= index ? i : i + 1;
-          return l.sortOrder === sortOrder ? [] : [api.invoicing.invoicingMasterJobCostUpdate(masterJob.id, l.id, { sortOrder })];
-        }),
-        ...(copy && excluded
-          ? [api.invoicing.invoicingMasterJobCostUpdate(masterJob.id, copy.id, { inSplit: line.inSplit, excludedShipmentIds: line.excludedShipmentIds })]
-          : []),
-      ]);
-      // The answers came in any order: the view is read once they are all in.
-      return api.invoicing.invoicingMasterJobCosts(masterJob.id);
-    },
+        inSplit: line.inSplit,
+        ...(line.excludedShipmentIds.length ? { excludedShipmentIds: line.excludedShipmentIds } : {}),
+        afterCostId: line.id,
+      }),
     onSuccess: applied,
     onError: failed("Could not duplicate the row"),
   });
   // The shares are in the shipments' Costs Breakdowns (and their totals) the moment this answers.
   const processSplit = useMutation({
     mutationKey: writeKey,
+    scope,
     mutationFn: () => api.invoicing.invoicingMasterJobProcessSplit(masterJob.id),
     onSuccess: (view: View) => {
       applied(view);
@@ -213,22 +244,27 @@ export function MasterJobCostsTab({ masterJob }: Props) {
     onError: failed("Could not process the split"),
   });
 
-  const save = (line: Line, patch: Patch) => update.mutate({ id: line.id, patch });
+  const save = (line: Line, patch: Patch) => update.mutate({ shown: { line, at: dataUpdatedAt }, patch });
+  // A field typed in: what the save is judged on is the line as it was when the typing began. The box takes the line's
+  // value again when it is not saved (CostInput).
+  const saveTyped = (shown: Shown, patch: Patch) => update.mutateAsync({ shown, patch });
   // An amount typed as people write it ("1 250,50"); one that isn't a number is refused here.
-  const saveAmount = (line: Line, field: "estQty" | "estAmount" | "realQty" | "realAmount", text: string) => {
+  const saveAmount = (field: "estQty" | "estAmount" | "realQty" | "realAmount") => (text: string, shown: Shown, again: boolean) => {
     const value = normaliseAmount(text);
-    if (value === null) return message.error(`Could not save the change: ${notAnAmount(text)}`);
-    if (value !== (line[field] == null ? "" : String(Number(line[field])))) save(line, { [field]: value });
+    if (value === null) {
+      message.error(`Could not save the change: ${notAnAmount(text)}`);
+      return undefined;
+    }
+    const now = shown.line[field];
+    return !again && value === (now == null ? "" : String(Number(now))) ? undefined : saveTyped(shown, { [field]: value });
   };
-  const saveText = (line: Line, field: "description" | "vendor", text: string) => {
-    if (text.trim() !== line[field]) save(line, { [field]: text.trim() });
-  };
+  const saveText = (field: "description" | "vendor") => (text: string, shown: Shown, again: boolean) =>
+    !again && text.trim() === shown.line[field] ? undefined : saveTyped(shown, { [field]: text.trim() });
   // Received follows the invoice number being filled in; it can't be ticked by hand. Only a changed
   // number is saved, as on a shipment's Costs Breakdown: leaving the field as it was changes nothing.
-  const saveInvoiceNumber = (line: Line, text: string) => {
+  const saveInvoiceNumber = (text: string, shown: Shown, again: boolean) => {
     const invoiceNumber = text.trim();
-    if (invoiceNumber === line.invoiceNumber) return;
-    save(line, { invoiceNumber, received: invoiceNumber !== "" });
+    return !again && invoiceNumber === shown.line.invoiceNumber ? undefined : saveTyped(shown, { invoiceNumber, received: invoiceNumber !== "" });
   };
   // A currency change on Estimated is mirrored to Real while Real is empty - a real amount filled in, even 0, keeps its
   // own - and not on a paid invoice's line, whose real side stays as paid (the server would refuse the whole change).
@@ -240,8 +276,40 @@ export function MasterJobCostsTab({ masterJob }: Props) {
       excludedShipmentIds: inSplit ? line.excludedShipmentIds.filter((id) => id !== shipmentId) : [...line.excludedShipmentIds, shipmentId],
     });
 
-  if (isError) return <Alert type="error" showIcon message={`Could not load the costs: ${apiErrorMessage(error)}`} />;
-  if (isLoading || !data) {
+  const busy = add.isPending || update.isPending || remove.isPending || duplicate.isPending || processSplit.isPending;
+  // The line whose deletion is asked about.
+  const [removing, setRemoving] = useState<{ line: Line; name: string } | null>(null);
+  // A box or an icon is greyed while its change is saved, which takes the focus off it: it gets it back.
+  const table = useRef<HTMLDivElement>(null);
+  const focusBack = useRef<HTMLElement | null>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  // Delete was confirmed: once its question is closed, the focus goes to Add buying cost.
+  const deleted = useRef(false);
+  useEffect(() => {
+    if (busy) return;
+    const added = newLine.current && table.current?.querySelector<HTMLElement>(`[data-cost-line="${newLine.current}"] input[type="search"]`);
+    const field = added || focusBack.current;
+    if (added) newLine.current = null;
+    focusBack.current = null;
+    if (field?.isConnected && (added || !document.activeElement || document.activeElement === document.body)) field.focus();
+  }, [busy, data]);
+
+  const loadError = isError && (
+    <Alert
+      type="error"
+      showIcon
+      message={`Could not load the costs: ${apiErrorMessage(error)}`}
+      description={data ? "The costs below are as they were last loaded." : undefined}
+      action={
+        <button type="button" onClick={() => void refetch()} disabled={isFetching} className={`${BTN} ${BTN_SM}`}>
+          {isFetching && <LoadingOutlined />}
+          Try again
+        </button>
+      }
+    />
+  );
+  if (!data) {
+    if (loadError) return loadError;
     return (
       <div className={`${CARD} p-8 flex justify-center`}>
         <Spin />
@@ -272,19 +340,22 @@ export function MasterJobCostsTab({ masterJob }: Props) {
       {stillCarried
         .map((s) => `${goneName(s.jobNumber)} still carries ${byCurrency(s.shares.map((c) => ({ total: Number(c.amount), currency: c.currency }))).map(([currency, total]) => `${money(total)} ${currency}`).join(" + ")}`)
         .join("; ")}
-      : billed and no longer on this Master Job. The others share the rest. Credit {stillCarried.length === 1 ? "its invoice" : "their invoices"} and process the
+      : billed and no longer on this Master Job.{houses.some((h) => !h.cancelled) ? " The others share the rest." : ""} Credit {stillCarried.length === 1 ? "its invoice" : "their invoices"} and process the
       split again to share the whole cost out.
     </span>
   );
   // For checking the total: the same amounts in EUR at today's ČNB rates, without the ROE %. The split itself stays in the currencies as received.
   const allInEur = eurTotal(allIn, rates);
-  const housesInLine = (l: Line) => houses.filter((h) => !l.excludedShipmentIds.includes(h.shipmentId));
+  // A cancelled shipment is listed and marked, but gets no part and isn't counted.
+  const counted = houses.filter((h) => !h.cancelled);
+  const allCancelled = houses.length > 0 && counted.length === 0;
+  const housesInLine = (l: Line) => counted.filter((h) => !l.excludedShipmentIds.includes(h.shipmentId));
   // The shipments that would carry a part of the line: by W/M, only those with a W/M.
-  const carriersOf = (l: Line) => houses.filter((h) => l.splitMethod !== "wm" || h.freightTon > 0);
+  const carriersOf = (l: Line) => counted.filter((h) => l.splitMethod !== "wm" || h.freightTon > 0);
   const carriersInLine = (l: Line) => carriersOf(l).filter((h) => !l.excludedShipmentIds.includes(h.shipmentId));
   // Only a shipment still in a W/M line's split is missing a share by having no W/M.
-  const noWm = houses.filter((h) => !(h.freightTon > 0) && splitLines.some((l) => l.splitMethod === "wm" && !l.excludedShipmentIds.includes(h.shipmentId)));
-  const totalWm = houses.reduce((sum, h) => sum + h.freightTon, 0);
+  const noWm = counted.filter((h) => !(h.freightTon > 0) && splitLines.some((l) => l.splitMethod === "wm" && !l.excludedShipmentIds.includes(h.shipmentId)));
+  const totalWm = counted.reduce((sum, h) => sum + h.freightTon, 0);
   // Every shipment still in the line's split unlinked since (or, by W/M, left with no W/M): its cost
   // lands on nobody. A W/M line no shipment has a W/M for is the "no W/M" warning's.
   const nobodyCarries = splitLines.filter((l) => carriersOf(l).length > 0 && carriersInLine(l).length === 0 && !(split.onNobody ?? []).some((a) => a.lineId === l.id));
@@ -302,30 +373,97 @@ export function MasterJobCostsTab({ masterJob }: Props) {
     </div>
   ));
   const billedHere = new Set(split.billed ?? []);
-  const busy = add.isPending || update.isPending || remove.isPending || duplicate.isPending || processSplit.isPending;
+  // Who gets no part of a line as the cost is on it already: said, or the parts would not seem to add up.
+  const elsewhere = split.elsewhere ?? [];
+  const elsewhereNames = houses.filter((h) => elsewhere.some((e) => e.shipmentId === h.shipmentId)).map((h) => h.jobNumber);
+  const leftCarrying = split.leftCarrying ?? [];
   // Each line and the whole master job against their estimates, worked out on the server at today's ČNB rates.
   const { vsEstimate, totalVsEstimate: totalVs } = data;
   const status = splitStatus(split);
-  const duplicateLine = (line: Line, index: number) => duplicate.mutate({ line, index, all: lines });
+  const leftCarryingNote = leftCarrying.length > 0 && (
+    <div className={`${WARNING_BANNER} mx-4 mt-3 mb-3`}>
+      <WarningOutlined className={WARNING_ICON} />
+      <span className={WARNING_TEXT}>
+        <strong>
+          {leftCarrying.map((s) => goneName(s.jobNumber)).join(", ")} left this Master Job, but still {leftCarrying.length === 1 ? "carries its" : "carry their"} share of the
+          costs.
+        </strong>{" "}
+        Process the split to take it off.
+      </span>
+    </div>
+  );
+  const footer = (
+    <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-100 px-4 py-3">
+      {splitLines.some((l) => l.category === "container_demurrage") && (
+        <span className={`${HINT} mr-auto`}>Container demurrage also goes to each shipment&apos;s selling, at the same amount.</span>
+      )}
+      {split.sellingOnInvoices > 0 && (
+        <span className="text-[12px] text-amber-700">
+          {split.sellingOnInvoices} demurrage selling row{split.sellingOnInvoices === 1 ? " is" : "s are"} on an issued invoice and stay
+          {split.sellingOnInvoices === 1 ? "s" : ""} as invoiced: credit the invoice to change {split.sellingOnInvoices === 1 ? "it" : "them"}.
+        </span>
+      )}
+      {/* A billed shipment keeps what it carries of the split, buying and selling, until its invoice is credited. */}
+      {(split.billedKept ?? []).length > 0 && (
+        <span className="text-[12px] text-amber-700">
+          {split.billedKept.map((id) => houses.find((h) => h.shipmentId === id)?.jobNumber ?? id).join(", ")}{" "}
+          {split.billedKept.length === 1 ? "is" : "are"} billed and keep{split.billedKept.length === 1 ? "s" : ""} the costs{" "}
+          {split.billedKept.length === 1 ? "it carries" : "they carry"}: processing doesn&apos;t change {split.billedKept.length === 1 ? "it" : "them"}. Credit the
+          invoice to change {split.billedKept.length === 1 ? "it" : "them"}.
+        </span>
+      )}
+      {stillCarriedNote}
+      {status && (
+        <Tooltip title={status.sentence}>
+          <Pill tone={status.tone}>{status.label}</Pill>
+        </Tooltip>
+      )}
+      {allIn.length > 0 && (
+        <span className="whitespace-nowrap text-[13px] font-semibold tabular-nums text-slate-900">
+          All in:{" "}
+          {allIn
+            .map(([currency, total]) => `${money(total)} ${currency}`)
+            .join(" + ")}
+          {!(allIn.length === 1 && allIn[0]![0] === "EUR") && ratesReady && (
+            <Tooltip title={`At the rates of ${fixingLabel || "today's ČNB fixing"}, without the ROE %. The split stays in the currencies as received.`}>
+              <span className="ml-1.5 text-indigo-700"> = {eurText(allInEur)}</span>
+            </Tooltip>
+          )}
+        </span>
+      )}
+      <button
+        type="button"
+        disabled={split.inSync || busy}
+        onClick={() => processSplit.mutate()}
+        className={`${BTN_PRIMARY} ${BTN_SM}`}
+      >
+        {processSplit.isPending && <LoadingOutlined />}
+        Process the split
+      </button>
+    </div>
+  );
 
   return (
     <div className="flex flex-col gap-4">
+      <style>{LYING_PAGE}</style>
+      {loadError}
       <SectionCard
         title="Buying costs"
         bodyClassName="rounded-b-xl overflow-hidden"
         extra={
-          <button type="button" onClick={() => add.mutate()} disabled={add.isPending} className={`${BTN_PRIMARY} ${BTN_SM}`}>
+          <button ref={addButton} type="button" onClick={() => add.mutate()} disabled={add.isPending} className={`${BTN_PRIMARY} ${BTN_SM}`}>
             {add.isPending ? <LoadingOutlined /> : <PlusOutlined />}
             Add buying cost
           </button>
         }
       >
         <p className={`m-0 px-4 pt-3 pb-2 ${HINT}`}>
-          Each line is split over the {houses.length} linked shipment{houses.length === 1 ? "" : "s"}, and Process the split puts it in their
-          Costs Breakdown, read-only there.
+          Each line is split over the {counted.length} linked shipment{counted.length === 1 ? "" : "s"}, and Process the split puts it in their
+          Costs Breakdown, read-only there. Double-click a filled line to change it: on a touch screen tap it twice, from the keyboard press Enter
+          in it.
         </p>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1300px] border-separate border-spacing-0">
+        <div ref={table} className={`overflow-x-auto ${ROOM_FOR_FOCUS} print:overflow-visible`}>
+          <table className={`w-full min-w-[1360px] border-separate border-spacing-0 ${PRINTED}`}>
             <thead>
               <tr>
                 <th colSpan={4} className="border-b border-slate-200" />
@@ -348,13 +486,13 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                 </ResizableTh>
                 {/* The shipment's column widths. The master job's own columns (In split, Vs estimate, Split)
                     leave less room, so each keeps at least its width in the shipment's narrowest table (1240px). */}
-                <ResizableTh sizing={costSizing} k="category" className={`${HEAD} w-[13%] min-w-[160px]`}>Category</ResizableTh>
+                <ResizableTh sizing={costSizing} k="category" className={`${HEAD} ${CATEGORY} ${categoryStays}`}>Category</ResizableTh>
                 <ResizableTh sizing={costSizing} k="description" className={`${HEAD} w-[12%] min-w-[150px]`}>Description</ResizableTh>
                 <ResizableTh sizing={costSizing} k="vendor" className={`${HEAD} w-[8%] min-w-[100px]`}>Vendor</ResizableTh>
-                <ResizableTh sizing={costSizing} k="estQty" className={`${HEAD} !text-center w-[4%] min-w-[50px]`}>Qty</ResizableTh>
+                <ResizableTh sizing={costSizing} k="estQty" className={`${HEAD} !text-center w-[6%] min-w-[80px]`}>Qty</ResizableTh>
                 <ResizableTh sizing={costSizing} k="estAmount" className={`${HEAD} text-right w-[8%] min-w-[100px]`}>Est. Amount</ResizableTh>
                 <ResizableTh sizing={costSizing} k="estCurrency" className={`${HEAD} w-[6%] min-w-[75px]`}>Cur</ResizableTh>
-                <ResizableTh sizing={costSizing} k="realQty" className={`${HEAD} ${SPLIT_LINE} !text-center w-[4%] min-w-[50px]`}>Qty</ResizableTh>
+                <ResizableTh sizing={costSizing} k="realQty" className={`${HEAD} ${SPLIT_LINE} !text-center w-[6%] min-w-[80px]`}>Qty</ResizableTh>
                 <ResizableTh sizing={costSizing} k="realCost" className={`${HEAD} text-right w-[8%] min-w-[100px]`}>Real Cost</ResizableTh>
                 <ResizableTh sizing={costSizing} k="realCurrency" className={`${HEAD} w-[6%] min-w-[75px]`}>Cur</ResizableTh>
                 <ResizableTh sizing={costSizing} k="invoiceNumber" className={`${HEAD} w-[8%] min-w-[100px]`}>Invoice number</ResizableTh>
@@ -363,7 +501,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                 <ResizableTh sizing={costSizing} k="split" className={HEAD} title="How the line is shared out: by W/M (freight tons), or the same part for each shipment.">
                   Split
                 </ResizableTh>
-                <th className={`${HEAD} w-[70px]`} />
+                <th className={`${HEAD} w-[70px] print:hidden`} />
               </tr>
             </thead>
             <tbody>
@@ -380,6 +518,8 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                 const locked = openKey !== line.id && filled(line);
                 const control = locked ? LOCKED_CONTROL : "";
                 const input = locked ? LOCKED_INPUT : "";
+                const shown: Shown = { line, at: dataUpdatedAt };
+                const name = `row ${index + 1}, ${[line.category ? chargeLabel(line.category) : "no category yet", line.description, line.vendor].filter(Boolean).join(", ")}`;
                 const lockedProps = locked ? { open: false, tabIndex: -1 } : {};
                 // A line of a supplier invoice marked paid stays as paid: its real cost, invoice number and vendor
                 // are refused until the payment is taken back on Finance → Accounts Payable (D11), and it isn't deleted.
@@ -389,16 +529,20 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                 const paidTitle = paidOn
                   ? `On a supplier invoice marked paid on ${formatDate(paidOn)}: its real cost, invoice number and vendor stay as paid until the payment is taken back on Finance → Accounts Payable`
                   : undefined;
+                const rowTitle = paidTitle ?? (locked ? "Double-click to edit" : undefined);
+                // The whole value too: a narrow column cuts it off.
+                const fullTitle = (value: string | null) => [value, rowTitle].filter(Boolean).join("\n") || undefined;
                 return (
                 <tr
                   key={line.id}
+                  data-cost-line={line.id}
                   {...(locked ? {} : { [OPEN_ROW_ATTR]: "" })}
                   onDoubleClick={locked ? (e) => open(line.id, e) : undefined}
                   // The row being typed in is the open one.
                   onFocus={locked ? undefined : () => openKey !== line.id && open(line.id)}
-                  onKeyDown={locked ? undefined : lockOnEnter(close)}
-                  title={paidTitle ?? (locked ? "Double-click to edit" : undefined)}
-                  className={`hover:bg-slate-50/60 ${locked ? "cursor-pointer" : ""}`}
+                  onKeyDown={locked ? openOnKey((e) => open(line.id, e)) : lockOnEnter(close)}
+                  title={rowTitle}
+                  className={`group hover:bg-slate-50/60 ${locked ? "cursor-pointer" : ""}`}
                 >
                   <td className={`${CELL} text-center`}>
                     <Checkbox
@@ -406,11 +550,14 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                       tabIndex={locked ? -1 : undefined}
                       checked={line.inSplit}
                       disabled={busy}
-                      onChange={(e) => save(line, { inSplit: e.target.checked })}
+                      onChange={(e) => {
+                        focusBack.current = e.nativeEvent.target as HTMLElement;
+                        save(line, { inSplit: e.target.checked });
+                      }}
                       aria-label={`${line.category ? chargeLabel(line.category) : "This cost"} in the split`}
                     />
                   </td>
-                  <td className={CELL}>
+                  <td className={`${CELL} max-w-[208px] ${categoryStays} group-hover:bg-slate-50`} title={fullTitle(line.category ? chargeLabel(line.category) : null)}>
                     <Select
                       variant="borderless"
                       className={`${CATEGORY_SELECT} ${control}`}
@@ -418,7 +565,8 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                       showSearch
                       optionFilterProp="label"
                       placeholder="—"
-                      value={line.category || undefined}
+                      // null, not undefined, for none: the box would keep a pick that was refused (fault 117).
+                      value={line.category || null}
                       options={chargeOptions(line.category, masterJobModeOf(masterJob))}
                       popupMatchSelectWidth={380}
                       onChange={(v: string) => save(line, { category: v })}
@@ -426,31 +574,31 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                     />
                   </td>
                   <td className={CELL}>
-                    <input readOnly={locked} className={`${FIELD} ${input}`} key={`d${line.description}`} defaultValue={line.description} onBlur={(e) => saveText(line, "description", e.target.value)} aria-label="Description" />
+                    <CostInput stored={line.description} shown={shown} onSave={saveText("description")} readOnly={locked} className={`${FIELD} ${input}`} title={fullTitle(line.description)} aria-label="Description" />
                   </td>
                   <td className={CELL}>
-                    <input readOnly={billing} className={`${FIELD} ${billingInput}`} key={`v${line.vendor}`} defaultValue={line.vendor} placeholder="—" onBlur={(e) => !paidOn && saveText(line, "vendor", e.target.value)} aria-label="Vendor" />
+                    <CostInput stored={line.vendor} shown={shown} onSave={saveText("vendor")} readOnly={billing} className={`${FIELD} ${billingInput}`} title={fullTitle(line.vendor)} placeholder="—" aria-label="Vendor" />
                   </td>
                   <td className={CELL}>
-                    <input key={`eq${line.estQty}`} defaultValue={line.estQty ?? ""} inputMode="decimal" onKeyDown={onlyNumbers} onBlur={(e) => saveAmount(line, "estQty", e.target.value)} readOnly={locked} className={`${FIELD} text-center ${input}`} aria-label="Estimated quantity" />
+                    <CostInput stored={line.estQty ?? ""} shown={shown} onSave={saveAmount("estQty")} inputMode="decimal" onKeyDown={onlyNumbers} readOnly={locked} className={`${FIELD} text-center ${input}`} title={fullTitle(line.estQty)} aria-label="Estimated quantity" />
                   </td>
                   <td className={CELL}>
-                    <input key={`ea${line.estAmount}`} defaultValue={line.estAmount ?? ""} inputMode="decimal" onKeyDown={onlyNumbers} onBlur={(e) => saveAmount(line, "estAmount", e.target.value)} readOnly={locked} className={`${FIELD} text-right ${input}`} aria-label="Estimated amount" />
+                    <CostInput stored={line.estAmount ?? ""} shown={shown} onSave={saveAmount("estAmount")} inputMode="decimal" onKeyDown={onlyNumbers} readOnly={locked} className={`${FIELD} text-right ${input}`} title={fullTitle(line.estAmount)} aria-label="Estimated amount" />
                   </td>
                   <td className={CELL}>
                     <CurrencyPicker locked={locked} value={line.estCurrency} onChange={(v) => saveEstCurrency(line, v)} ariaLabel="Estimated currency" />
                   </td>
                   <td className={`${CELL} ${SPLIT_LINE}`}>
-                    <input key={`rq${line.realQty}`} defaultValue={line.realQty ?? ""} inputMode="decimal" onKeyDown={onlyNumbers} onBlur={(e) => !paidOn && saveAmount(line, "realQty", e.target.value)} readOnly={billing} className={`${FIELD} text-center ${billingInput}`} aria-label="Real quantity" />
+                    <CostInput stored={line.realQty ?? ""} shown={shown} onSave={saveAmount("realQty")} inputMode="decimal" onKeyDown={onlyNumbers} readOnly={billing} className={`${FIELD} text-center ${billingInput}`} title={fullTitle(line.realQty)} aria-label="Real quantity" />
                   </td>
                   <td className={CELL}>
-                    <input key={`ra${line.realAmount}`} defaultValue={line.realAmount ?? ""} inputMode="decimal" onKeyDown={onlyNumbers} onBlur={(e) => !paidOn && saveAmount(line, "realAmount", e.target.value)} readOnly={billing} className={`${FIELD} text-right ${billingInput}`} aria-label="Real Cost" />
+                    <CostInput stored={line.realAmount ?? ""} shown={shown} onSave={saveAmount("realAmount")} inputMode="decimal" onKeyDown={onlyNumbers} readOnly={billing} className={`${FIELD} text-right ${billingInput}`} title={fullTitle(line.realAmount)} aria-label="Real Cost" />
                   </td>
                   <td className={CELL}>
                     <CurrencyPicker locked={billing} value={line.realCurrency} onChange={(v) => !paidOn && save(line, { realCurrency: v })} ariaLabel="Real currency" />
                   </td>
                   <td className={CELL}>
-                    <input readOnly={billing} className={`${FIELD} ${billingInput}`} key={`in${line.invoiceNumber}`} defaultValue={line.invoiceNumber} onBlur={(e) => !paidOn && saveInvoiceNumber(line, e.target.value)} aria-label="Invoice number" />
+                    <CostInput stored={line.invoiceNumber} shown={shown} onSave={saveInvoiceNumber} readOnly={billing} className={`${FIELD} ${billingInput}`} title={fullTitle(line.invoiceNumber)} aria-label="Invoice number" />
                     {line.supplierInvoiceId && (
                       <Tooltip title={paidOn ? `Paid on ${formatDate(paidOn)}, noted for the whole invoice on Finance → Accounts Payable` : "Its payment is noted for the whole invoice on Finance → Accounts Payable"}>
                         <Link href={apInvoiceHref(line.supplierInvoiceId)} className={`${LINK} block mt-0.5 text-[11px] leading-[14px]`}>
@@ -475,7 +623,13 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                   <td className={CELL}>
                     {/* Locked, it is out of reach of the keyboard too (its options take the focus and
                         the arrow keys); inert also lets the double-click through to the row. */}
-                    <div inert={locked}>
+                    <div
+                      inert={locked}
+                      // Reached by Tab while half in sight, the browser leaves it so.
+                      onFocus={(e) => {
+                        if (e.target.matches(":focus-visible")) e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+                      }}
+                    >
                       <Segmented
                         size="small"
                         className={control}
@@ -488,9 +642,18 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                     </div>
                   </td>
                   {/* Duplicate and Delete work on a locked row too, without opening it. */}
-                  <td className={`${CELL} text-center whitespace-nowrap`} onDoubleClick={(e) => e.stopPropagation()}>
+                  <td className={`${CELL} text-center whitespace-nowrap print:hidden`} onDoubleClick={(e) => e.stopPropagation()}>
                     <Tooltip title="Duplicate row">
-                      <button type="button" disabled={busy} onClick={() => duplicateLine(line, index)} aria-label="Duplicate buying cost row" className={ICON_BTN_GHOST}>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={(e) => {
+                          focusBack.current = e.currentTarget;
+                          duplicate.mutate(line);
+                        }}
+                        aria-label={`Duplicate ${name}`}
+                        className={ICON_BTN_GHOST}
+                      >
                         <CopyOutlined />
                       </button>
                     </Tooltip>
@@ -498,14 +661,14 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                       // A disabled button fires no hover: the span takes it, so the reason still shows.
                       <Tooltip title="On a supplier invoice marked paid: take the payment back on Finance → Accounts Payable to delete it">
                         <span className="inline-flex">
-                          <button type="button" disabled aria-label="Delete buying cost row" className={ICON_BTN_DANGER}>
+                          <button type="button" disabled aria-label={`Delete ${name}`} className={ICON_BTN_DANGER}>
                             <DeleteOutlined />
                           </button>
                         </span>
                       </Tooltip>
                     ) : (
                       <Tooltip title="Delete row">
-                        <button type="button" disabled={busy} onClick={() => remove.mutate(line.id)} aria-label="Delete buying cost row" className={ICON_BTN_DANGER}>
+                        <button type="button" disabled={busy} onClick={() => setRemoving({ line, name: line.category ? chargeLabel(line.category) : "this cost" })} aria-label={`Delete ${name}`} className={ICON_BTN_DANGER}>
                           <DeleteOutlined />
                         </button>
                       </Tooltip>
@@ -554,12 +717,14 @@ export function MasterJobCostsTab({ masterJob }: Props) {
         </div>
       </SectionCard>
 
-      <SectionCard title="Split over the shipments" extra={<CountChip count={houses.length} />} bodyClassName="rounded-b-xl overflow-hidden">
+      <SectionCard title="Split over the shipments" extra={<CountChip count={counted.length} />} bodyClassName="rounded-b-xl overflow-hidden">
         {houses.length === 0 ? (
           <>
             <p className={`m-0 px-4 ${EMPTY_STATE}`}>No shipments are linked yet — the costs are split once there are some (Linked Shipments tab).</p>
+            {leftCarryingNote}
             {uneven.length > 0 && <div className="pb-3">{uneven}</div>}
-            {stillCarriedNote && <div className="border-t border-slate-100 px-4 py-3">{stillCarriedNote}</div>}
+            {/* What a shipment that left still carries comes off it by processing: there is no other way to it here. */}
+            {split.inSync ? stillCarriedNote && <div className="border-t border-slate-100 px-4 py-3">{stillCarriedNote}</div> : footer}
           </>
         ) : (
           <>
@@ -575,6 +740,15 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                 </span>
               </div>
             )}
+            {allCancelled && splitLines.length > 0 && (
+              <div className={`${WARNING_BANNER} mx-4 mt-3`}>
+                <WarningOutlined className={WARNING_ICON} />
+                <span className={WARNING_TEXT}>
+                  <strong>Every shipment on this Master Job is cancelled</strong>, so none gets a part of its costs.
+                </span>
+              </div>
+            )}
+            {leftCarryingNote}
             {nobodyCarries.length > 0 && (
               <div className={`${WARNING_BANNER} mx-4 mt-3`}>
                 <WarningOutlined className={WARNING_ICON} />
@@ -587,11 +761,11 @@ export function MasterJobCostsTab({ masterJob }: Props) {
             {uneven}
             <p className={`m-0 px-4 pt-3 pb-2 ${HINT}`}>
               {splitLines.length > 0
-                ? "Untick a shipment to take it out of a line's split: the ticked shipments share the whole line. A billed shipment keeps the part it was billed with."
+                ? "Untick a shipment to take it out of a line's split: the ticked shipments share the whole line. A billed shipment keeps the part it was billed with, and a cancelled one gets none."
                 : "No cost is in the split: tick In split on a buying cost to share it out."}
             </p>
-            <div className="overflow-x-auto">
-              <table className="w-full border-separate border-spacing-0 [&_td:first-child]:!pl-4 [&_th:first-child]:!pl-4 [&_td:last-child]:!pr-4 [&_th:last-child]:!pr-4">
+            <div className="overflow-x-auto print:overflow-visible">
+              <table className="w-full border-separate border-spacing-0 print:[zoom:0.6] [print-color-adjust:exact] [&_td:first-child]:!pl-4 [&_th:first-child]:!pl-4 [&_td:last-child]:!pr-4 [&_th:last-child]:!pr-4">
                 <thead>
                   <tr>
                     <ResizableTh sizing={splitSizing} k="shipment" className={HEAD}>Shipment</ResizableTh>
@@ -599,7 +773,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                     {splitLines.map((l) => (
                       <ResizableTh key={l.id} sizing={splitSizing} k={`line:${l.id}`} className={`${HEAD} !text-right`} title={l.description}>
                         {l.category ? chargeLabel(l.category) : "Cost"}
-                        <span className="block font-normal normal-case text-slate-400">{l.splitMethod === "wm" ? "by W/M" : "per shipment"}</span>
+                        <span className="block font-normal normal-case text-slate-500">{l.splitMethod === "wm" ? "by W/M" : "per shipment"}</span>
                       </ResizableTh>
                     ))}
                   </tr>
@@ -611,6 +785,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                         <Link href={`/shipments/${h.shipmentId}?tab=costs`} className={`${REF} font-semibold ${LINK}`}>
                           {h.jobNumber}
                         </Link>
+                        {h.cancelled && <Pill tone="slate" className="ml-2">Cancelled</Pill>}
                         {billedHere.has(h.shipmentId) && <span className="block text-[11px] text-slate-500">Billed: keeps its part</span>}
                       </td>
                       <td className={`${CELL} text-right tabular-nums`}>
@@ -626,24 +801,39 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                         const s = shareOf(l.id, h.shipmentId);
                         const real = s?.real != null ? `${money(Number(s.real))} ${s.realCurrency ?? l.realCurrency}` : null;
                         const est = s?.est != null ? `${money(Number(s.est))} ${s.estCurrency ?? l.estCurrency}` : null;
-                        const inSplit = !l.excludedShipmentIds.includes(h.shipmentId);
+                        const inSplit = !h.cancelled && !l.excludedShipmentIds.includes(h.shipmentId);
+                        const from = elsewhere.find((e) => e.lineId === l.id && e.shipmentId === h.shipmentId)?.by;
                         // The last shipment that carries it stays in: the line's cost has to land somewhere.
                         const carriers = carriersInLine(l);
                         const last = inSplit && carriers.length === 1 && carriers[0]!.shipmentId === h.shipmentId;
                         return (
                           <td key={l.id} className={`${CELL} text-right tabular-nums`}>
                             <div className="flex items-start justify-end gap-3">
-                              <Tooltip title={last ? "At least one shipment stays in the split" : undefined}>
+                              <Tooltip title={h.cancelled ? "Cancelled: it gets no part of the costs" : last ? "At least one shipment stays in the split" : undefined}>
                                 <Checkbox
                                   checked={inSplit}
-                                  disabled={busy || last}
-                                  onChange={(e) => saveInSplit(l, h.shipmentId, e.target.checked)}
+                                  disabled={busy || last || h.cancelled}
+                                  onChange={(e) => {
+                                    focusBack.current = e.nativeEvent.target as HTMLElement;
+                                    saveInSplit(l, h.shipmentId, e.target.checked);
+                                  }}
                                   aria-label={`${h.jobNumber} in the split of ${l.category ? chargeLabel(l.category) : "this cost"}`}
                                 />
                               </Tooltip>
                               <div className="min-w-[110px]">
                                 {real ?? est ?? EMPTY_CELL}
-                                {real && est && <span className="block text-[11px] text-slate-400">est. {est}</span>}
+                                {from && (
+                                  <Tooltip
+                                    title={
+                                      from === "quote"
+                                        ? "Its estimate comes from its quote, so the split gives it none"
+                                        : "Trucking keeps this cost on the shipment, so the split gives it none: it would count twice"
+                                    }
+                                  >
+                                    <span className="block text-[11px] text-slate-500 cursor-help">{from === "quote" ? "from its quote" : "from Trucking"}</span>
+                                  </Tooltip>
+                                )}
+                                {real && est && <span className="block text-[11px] text-slate-500">est. {est}</span>}
                               </div>
                             </div>
                           </td>
@@ -680,7 +870,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                     <td className={FOOT_LABEL}>Line total</td>
                     <td className={`${FOOT} whitespace-nowrap`}>
                       <span className="mr-3 font-normal text-slate-500">
-                        {houses.length} shipment{houses.length === 1 ? "" : "s"}
+                        {counted.length} shipment{counted.length === 1 ? "" : "s"}
                       </span>
                       {totalWm.toFixed(3)}
                     </td>
@@ -706,9 +896,9 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                               {(total / lineWm).toFixed(2)} W/M)
                             </span>
                           )}
-                          {inLine.length < houses.length && (
+                          {inLine.length < counted.length && (
                             <span className="block text-[11px] font-normal text-slate-500">
-                              {inLine.length} of {houses.length} shipments{byWm ? ` · ${lineWm.toFixed(3)} W/M` : ""}
+                              {inLine.length} of {counted.length} shipments{byWm ? ` · ${lineWm.toFixed(3)} W/M` : ""}
                             </span>
                           )}
                         </td>
@@ -718,57 +908,34 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                 </tfoot>
               </table>
             </div>
-            <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-100 px-4 py-3">
-              {splitLines.some((l) => l.category === "container_demurrage") && (
-                <span className={`${HINT} mr-auto`}>Container demurrage also goes to each shipment&apos;s selling, at the same amount.</span>
-              )}
-              {split.sellingOnInvoices > 0 && (
-                <span className="text-[12px] text-amber-700">
-                  {split.sellingOnInvoices} demurrage selling row{split.sellingOnInvoices === 1 ? " is" : "s are"} on an issued invoice and stay
-                  {split.sellingOnInvoices === 1 ? "s" : ""} as invoiced: credit the invoice to change {split.sellingOnInvoices === 1 ? "it" : "them"}.
-                </span>
-              )}
-              {/* A billed shipment keeps what it carries of the split, buying and selling, until its invoice is credited. */}
-              {(split.billedKept ?? []).length > 0 && (
-                <span className="text-[12px] text-amber-700">
-                  {split.billedKept.map((id) => houses.find((h) => h.shipmentId === id)?.jobNumber ?? id).join(", ")}{" "}
-                  {split.billedKept.length === 1 ? "is" : "are"} billed and keep{split.billedKept.length === 1 ? "s" : ""} the costs{" "}
-                  {split.billedKept.length === 1 ? "it carries" : "they carry"}: processing doesn&apos;t change {split.billedKept.length === 1 ? "it" : "them"}. Credit the
-                  invoice to change {split.billedKept.length === 1 ? "it" : "them"}.
-                </span>
-              )}
-              {stillCarriedNote}
-              {status && (
-                <Tooltip title={status.sentence}>
-                  <Pill tone={status.tone}>{status.label}</Pill>
-                </Tooltip>
-              )}
-              {allIn.length > 0 && (
-                <span className="whitespace-nowrap text-[13px] font-semibold tabular-nums text-slate-900">
-                  All in:{" "}
-                  {allIn
-                    .map(([currency, total]) => `${money(total)} ${currency}`)
-                    .join(" + ")}
-                  {!(allIn.length === 1 && allIn[0]![0] === "EUR") && ratesReady && (
-                    <Tooltip title={`At the rates of ${fixingLabel || "today's ČNB fixing"}, without the ROE %. The split stays in the currencies as received.`}>
-                      <span className="ml-1.5 text-indigo-700"> = {eurText(allInEur)}</span>
-                    </Tooltip>
-                  )}
-                </span>
-              )}
-              <button
-                type="button"
-                disabled={split.inSync || busy}
-                onClick={() => processSplit.mutate()}
-                className={`${BTN_PRIMARY} ${BTN_SM}`}
-              >
-                {processSplit.isPending && <LoadingOutlined />}
-                Process the split
-              </button>
-            </div>
+            {elsewhereNames.length > 0 && (
+              <p className={`m-0 px-4 py-2 ${HINT}`}>
+                {elsewhereNames.join(", ")} {elsewhereNames.length === 1 ? "has" : "have"} a part of these costs from {elsewhereNames.length === 1 ? "its" : "their"} quote
+                or from Trucking instead of from the split, so the parts don&apos;t add up to the line total.
+              </p>
+            )}
+            {footer}
           </>
         )}
       </SectionCard>
+      <ConfirmModal
+        open={!!removing}
+        onClose={() => setRemoving(null)}
+        onConfirm={() => {
+          if (removing) remove.mutate(removing.line.id);
+          deleted.current = true;
+          setRemoving(null);
+        }}
+        // The focus goes back to the bin that asked, which goes with its row (or is greyed until then).
+        afterClose={() => {
+          if (deleted.current) addButton.current?.focus();
+          deleted.current = false;
+        }}
+        title={`Delete ${removing?.name ?? "this cost"}?`}
+        description="The cost goes from this Master Job, and it can't be brought back. The shipments carry their part until the split is processed again."
+        confirmLabel="Delete"
+        danger
+      />
     </div>
   );
 }

@@ -898,12 +898,12 @@ describe("A25: Master Jobs", () => {
 
   it("makes a Master Job with no shipment linked a row of its own 10 working days before its ETD", () => {
     // Wednesday the 18th: the tenth working day on is Wednesday 2 Dec (Y5).
-    expect(masterJobRowSignals(master({ estimatedDeparture: day(14) }), 0, TODAY)).toEqual([{ rank: 36, text: "No shipment linked · ETD on Wed 02.12.", urgent: false, area: "details", kind: "master_job" }]);
-    expect(masterJobRowSignals(master({ estimatedDeparture: day(10) }), 0, TODAY).map((s) => s.text)).toEqual(["No shipment linked · ETD on Sat 28.11."]);
-    expect(masterJobRowSignals(master({ estimatedDeparture: TODAY }), 0, TODAY).map((s) => s.text)).toEqual(["No shipment linked · ETD today"]);
-    expect(masterJobRowSignals(master({ estimatedDeparture: day(15) }), 0, TODAY)).toEqual([]);
-    expect(masterJobRowSignals(master({ estimatedDeparture: day(-1) }), 0, TODAY)).toEqual([]);
-    expect(masterJobRowSignals(master({ estimatedDeparture: day(15) }), 0, TODAY, ["2026-11-30"])).toHaveLength(1);
+    expect(masterJobRowSignals(master({ estimatedDeparture: day(14) }), [], TODAY)).toEqual([{ rank: 36, text: "No shipment linked · ETD on Wed 02.12.", urgent: false, area: "details", kind: "master_job" }]);
+    expect(masterJobRowSignals(master({ estimatedDeparture: day(10) }), [], TODAY).map((s) => s.text)).toEqual(["No shipment linked · ETD on Sat 28.11."]);
+    expect(masterJobRowSignals(master({ estimatedDeparture: TODAY }), [], TODAY).map((s) => s.text)).toEqual(["No shipment linked · ETD today"]);
+    expect(masterJobRowSignals(master({ estimatedDeparture: day(15) }), [], TODAY)).toEqual([]);
+    expect(masterJobRowSignals(master({ estimatedDeparture: day(-1) }), [], TODAY)).toEqual([]);
+    expect(masterJobRowSignals(master({ estimatedDeparture: day(15) }), [], TODAY, ["2026-11-30"])).toHaveLength(1);
   });
 
   it("reads the Master Jobs as far ahead as the rule speaks of: the tenth working day", () => {
@@ -911,14 +911,19 @@ describe("A25: Master Jobs", () => {
     expect(masterJobWindowEnd(TODAY, ["2026-11-30"])).toBe("2026-12-03");
     // Every ETD up to it is a row; the day after is not.
     const end = masterJobWindowEnd(TODAY, NONE);
-    expect(masterJobRowSignals(master({ estimatedDeparture: end }), 0, TODAY)).toHaveLength(1);
-    expect(masterJobRowSignals(master({ estimatedDeparture: addDays(end, 1) }), 0, TODAY)).toEqual([]);
+    expect(masterJobRowSignals(master({ estimatedDeparture: end }), [], TODAY)).toHaveLength(1);
+    expect(masterJobRowSignals(master({ estimatedDeparture: addDays(end, 1) }), [], TODAY)).toEqual([]);
   });
 
   it("says nothing for one that has a shipment, has departed, or has no ETD - as before", () => {
-    expect(masterJobRowSignals(master({ estimatedDeparture: day(2) }), 1, TODAY)).toEqual([]);
-    expect(masterJobRowSignals(master({ estimatedDeparture: day(2), actualDeparture: TODAY }), 0, TODAY)).toEqual([]);
-    expect(masterJobRowSignals(master(), 0, TODAY)).toEqual([]);
+    const live = { status: "Booked For Further Transport [IMP]" };
+    const cancelled = { status: "Cancelled Shipment" };
+    expect(masterJobRowSignals(master({ estimatedDeparture: day(2) }), [live], TODAY)).toEqual([]);
+    expect(masterJobRowSignals(master({ estimatedDeparture: day(2) }), [cancelled, live], TODAY)).toEqual([]);
+    // A cancelled shipment is not counted: a Master Job left with no other sails empty (mock test MJ30-2895).
+    expect(masterJobRowSignals(master({ estimatedDeparture: TODAY }), [cancelled], TODAY).map((s) => s.text)).toEqual(["Only cancelled shipments linked · ETD today"]);
+    expect(masterJobRowSignals(master({ estimatedDeparture: day(2), actualDeparture: TODAY }), [], TODAY)).toEqual([]);
+    expect(masterJobRowSignals(master(), [], TODAY)).toEqual([]);
   });
 });
 

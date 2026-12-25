@@ -4,6 +4,7 @@ import { seaPortText } from "../../../lib/geo/carrierPorts";
 import { masterJobRepository } from "../repositories/masterJob.repository";
 import { masterJobBoxRepository } from "../repositories/masterJobBox.repository";
 import { normalizeContainerNumber } from "../lib/cargoProjection";
+import { isCancelledStatus } from "../lib/fieldDefaults";
 import { masterJobMode } from "../lib/masterJobKind";
 import { containersFromHouses, FULL_LOAD } from "../lib/masterJobSync";
 import type { MasterJobBox } from "../interfaces/interfaces";
@@ -53,6 +54,7 @@ class MasterJobBoxService {
         pod: seaPortText(m.pod, m.freightMode || masterJobMode("", houses)),
         shippingLine: m.shippingLine,
         containers: containers.map((c) => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, type: c.type, shipmentIds: [...c.shipmentIds] })),
+        houses: houses.map((h) => ({ shipmentId: h.id, jobNumber: h.jobNumber, cancelled: isCancelledStatus(h.status) })),
       });
     }
     return out;
@@ -68,15 +70,11 @@ class MasterJobBoxService {
     const number = normalizeContainerNumber(containerNumber);
     const clean = seal.trim().slice(0, 500);
     if (!number || !clean) throw APIError.invalidArgument("Name the container and the seal");
-    const d = await masterJobService.get(masterJobId, companyId);
-    const line = d.containers.find((c) => normalizeContainerNumber(c.containerNumber) === number);
-    if (!line) throw APIError.failedPrecondition(`Master job ${d.masterJob.mczNumber} has no container ${containerNumber} — add it there, then send the seal again`);
-    const previous = line.sealNumber;
-    if (previous.trim() !== clean) {
-      const lines = d.containers.map((c) => ({ ...(c.id ? { id: c.id } : {}), containerNumber: c.containerNumber, sealNumber: c === line ? clean : c.sealNumber, type: c.type, shipmentIds: [...c.shipmentIds] }));
-      await masterJobService.setContainers(masterJobId, companyId, lines, userId);
-    }
-    return { mczNumber: d.masterJob.mczNumber, previous };
+    const masterJob = await masterJobRepository.getByIdForCompany(masterJobId, companyId);
+    if (!masterJob) throw APIError.notFound("Master job not found");
+    const had = await masterJobService.setContainerSeal(masterJob.id, companyId, number, clean, userId);
+    if (!had) throw APIError.failedPrecondition(`Master job ${masterJob.mczNumber} has no container ${containerNumber} — add it there, then send the seal again`);
+    return { mczNumber: masterJob.mczNumber, previous: had.previous };
   }
 }
 

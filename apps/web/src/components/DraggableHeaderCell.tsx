@@ -1,6 +1,6 @@
 "use client";
 
-import type { PointerEvent as ReactPointerEvent, ThHTMLAttributes } from "react";
+import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ThHTMLAttributes } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
@@ -8,6 +8,8 @@ import { CSS } from "@dnd-kit/utilities";
 // the column's id comes from its onHeaderCell(). Cells without an id are plain headers.
 // A column that also gets `onResizeWidth` (with an id or without) has a handle on its right edge: dragged, it sets the
 // column's width; double-clicked, `onResetWidth` gives the column its own width back.
+// By keyboard, on the title: Shift + up / down makes the column wider / narrower, and with `onMove` Shift + left /
+// right moves it (MJ30-3062).
 type DraggableHeaderCellProps = ThHTMLAttributes<HTMLTableCellElement> & {
   id?: string;
   /** Stays where it is: it cannot be dragged, but a column dropped on it is still caught (and refused there). */
@@ -15,10 +17,36 @@ type DraggableHeaderCellProps = ThHTMLAttributes<HTMLTableCellElement> & {
   /** Told the width while the edge is dragged, and once more with `done` when it is let go. */
   onResizeWidth?: (width: number, done: boolean) => void;
   onResetWidth?: () => void;
+  /** Moves the column one place left (-1) or right (1). */
+  onMove?: (by: -1 | 1) => void;
 };
 
-export function DraggableHeaderCell({ id, pinned, style, className, onResizeWidth, onResetWidth, children, ...rest }: DraggableHeaderCellProps) {
+/** How much one press of a key changes a column's width, in pixels. */
+const WIDTH_STEP = 20;
+
+export function DraggableHeaderCell({ id, pinned, style, className, onResizeWidth, onResetWidth, onMove, onKeyDown, children, ...props }: DraggableHeaderCellProps) {
   const { setNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({ id: id ?? "", disabled: pinned ? { draggable: true } : false });
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTableCellElement>) => {
+    const cell = e.currentTarget;
+    // On the title itself, not in a control inside it.
+    if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.target === cell) {
+      if (onResizeWidth && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        onResizeWidth(cell.getBoundingClientRect().width + (e.key === "ArrowUp" ? WIDTH_STEP : -WIDTH_STEP), true);
+        return;
+      }
+      if (onMove && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        onMove(e.key === "ArrowLeft" ? -1 : 1);
+        // The cell is put in its new place, which can take the focus off it: it stays on the column moved.
+        requestAnimationFrame(() => cell.focus());
+        return;
+      }
+    }
+    onKeyDown?.(e);
+  };
+  const rest = { ...props, onKeyDown: handleKeyDown };
 
   const handle = onResizeWidth && <ResizeHandle onResize={onResizeWidth} onReset={onResetWidth} />;
 

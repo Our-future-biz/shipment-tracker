@@ -53,6 +53,7 @@ import { invoiceFollowupOutboxRepository } from "../repositories/invoiceFollowup
 import {
   chargeCountOf,
   deliverInvoiceFollowups,
+  dropOwedShares,
   followupsOfCreditNote,
   followupsOfInvoice,
   followupsOfCancellation,
@@ -768,6 +769,7 @@ class InvoiceDocumentService {
     const key = params.idempotencyKey?.trim() || null;
     const sameRequest = (r: InvoiceRecord) => r.kind === "invoice" && r.shipmentId === shipmentId;
     return issueOnce(companyId, key, sameRequest, async () => {
+      await dropOwedShares(companyId, shipmentId, actorOf(userId));
       const ctx = await loadContext(shipmentId, companyId, params);
       if (ctx.problems.length) throw APIError.failedPrecondition(ctx.problems.join("; "));
       // Anything the user saw in the preview and that is another one now, by name.

@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { foldDiacritics, foldedHolds, joinedText, searchTokens } from "../../../lib/db/textSearch";
+import { undashedContainerNumber } from "../../../lib/mainSearch";
 import { cargoDimensionTable } from "../schemas/cargoDimension.schema";
 import { cargoItemTable } from "../schemas/cargoItem.schema";
 import { commercialInvoiceTable } from "../schemas/commercialInvoice.schema";
@@ -246,7 +247,9 @@ export function jobsShowing(
   if (!words.length) return undefined;
   const rows = shownRows(companyId, keys && new Set(keys), words);
   const everyWord = words.map((word, at) => {
-    const ways = [foldedHolds(sql`shown.text`, word), rows.inRows(at), ...orWord(word)].filter((x): x is SQL => !!x);
+    // A container's number typed with its dash (TESU206152-7) is kept without it: looked for in the same text, nothing more is read.
+    const container = undashedContainerNumber(word);
+    const ways = [foldedHolds(sql`shown.text`, word), container ? foldedHolds(sql`shown.text`, container) : undefined, rows.inRows(at), ...orWord(word)].filter((x): x is SQL => !!x);
     return sql`(${sql.join(ways, sql` OR `)})`;
   });
   // OFFSET 0: the text is put together once per job, not once per word.
